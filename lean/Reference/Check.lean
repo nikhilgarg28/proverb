@@ -2599,7 +2599,8 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       let some tok := (f.children n).findRev? (fun t => f.kind t == "Ident" || f.kind t == "Int") | return false
       let some field := a.fields.find? (·.name == f.text tok) | return false
       return visibleFrom w field.vis a.file sc.file && !field.logical &&
-        (reprBytes w field.ty).run' {}
+        ((reprBytes w field.ty).run' {} || f.deriveItems.any fun (start, stop) =>
+          start ≤ f.elems[n]!.start && f.elems[n]!.start < stop)
     if !ok then report "P0329" n
     expect n (.int "usize") exp
     return .int "usize"

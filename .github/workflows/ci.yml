@@ -245,6 +245,12 @@ jobs:
           export LEAN_PATH="$PWD/lean/.lake/build/lib/lean"
           cd compiler
           PROVERB_BYTE_ORACLE=1 cargo test -p proverb-driver --test byte_readers
+      - name: Check big-endian numbers and records on s390x
+        working-directory: ${{ steps.validation.outputs.root }}/compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-user gcc-s390x-linux-gnu libc6-dev-s390x-cross
+          cargo test -p proverb-driver --test byte_order -- --ignored
       - name: Exported programs are up to date
         working-directory: ${{ steps.validation.outputs.root }}/lean
         run: |

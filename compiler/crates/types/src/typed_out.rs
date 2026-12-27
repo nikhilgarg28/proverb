@@ -503,6 +503,20 @@ pub fn emit_impl(
             None => e.ty(decl, imp.self_ty)?,
         },
     };
+    // Byte witnesses supply the receiver’s size and count predicate.
+    // Mirror the specialization of a direct query in unsized_measure.
+    let byte_tail = if let Some((Def::Item(interface), _)) = &imp.interface
+        && (resolved.world.is_lang(*interface, "bytes.from")
+            || resolved.world.is_lang(*interface, "bytes.into"))
+        && let Kind::Adt(id, _) = sigs.interner.global_kind(imp.self_ty)
+        && crate::unsized_kind(sigs, sigs.interner.global_kind(imp.self_ty))
+        && let t::Ty::Adt { args, .. } = e.tys[self_ty.0 as usize].clone()
+    {
+        let field = sigs.adts[&id].fields.last().expect("unsized tail");
+        Some(e.ty_with(decl, field.ty, &args)?)
+    } else {
+        None
+    };
     let mut assoc_tys = Vec::new();
     for (name, value) in &imp.inherited {
         assoc_tys.push((name.clone(), e.ty(decl, *value)?));
@@ -618,6 +632,7 @@ pub fn emit_impl(
     e.type_impls(decl)?;
     let locals = std::mem::take(&mut e.locals);
     let kind = t::DeclKind::Impl(t::ImplDecl {
+        byte_tail,
         type_params,
         indices,
         locals,

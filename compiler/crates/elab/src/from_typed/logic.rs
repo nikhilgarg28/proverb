@@ -3838,8 +3838,19 @@ impl Types<'_> {
             args.push(self.image(node, *u)?);
         }
         for n in &iface.assocs {
-            // `Self::I::N` in the interface is `a::I::N` here.
-            args.push(self.assoc_term(node, a, tr, targs, n)?);
+            // The interface abstracts over unsized receivers too. In a
+            // default executable method Self has a runtime type binder,
+            // with the same size and fits bindings as any other parameter.
+            if a == "Self" && interface.is_none() && n == super::RECEIVER_SIZE {
+                args.push(t_::lam(
+                    t_::var(a),
+                    super::receiver_layout_size(self.env.pointer_width, a),
+                ));
+            } else if a == "Self" && interface.is_none() && n == super::RECEIVER_FITS {
+                args.push(super::sized_fits(self.env.pointer_width, a));
+            } else {
+                args.push(self.assoc_term(node, a, tr, targs, n)?);
+            }
         }
         args.extend(iface.super_dicts_at(self.env, a));
         Ok((
@@ -3931,6 +3942,17 @@ impl Types<'_> {
                     ),
                 }),
             };
+        }
+        if n == super::RECEIVER_LAYOUT {
+            return Ok(t_::var(&k::layout_name(a)));
+        }
+        if n == super::RECEIVER_SIZE {
+            return Ok(if a == "Self" {
+                t_::var(super::RECEIVER_SIZE)
+            } else {
+                let snap = self.assoc_term(node, a, tr, args, super::RECEIVER_SNAPSHOT)?;
+                t_::lam(snap, super::receiver_layout_size(self.env.pointer_width, a))
+            });
         }
         if n == super::RECEIVER_FITS {
             return Ok(if a == "Self" {
@@ -4079,8 +4101,37 @@ impl Types<'_> {
                 assocs.push(self.snapshot_type(node, i.self_ty)?);
                 continue;
             }
+            if n == super::RECEIVER_LAYOUT {
+                assocs.push(self.binding_layout(node, i.self_ty)?);
+                continue;
+            }
+            if n == super::RECEIVER_SIZE {
+                let mut x = t_::bound(0);
+                let ty = i.byte_tail.unwrap_or(i.self_ty);
+                if i.byte_tail.is_some() {
+                    let t::Ty::Adt { path, .. } = self.d.ty(i.self_ty) else {
+                        return unsupported(node, "a byte tail without its record");
+                    };
+                    let Some((name, _)) = self
+                        .env
+                        .structs
+                        .get(self.d.path_of(*path))
+                        .and_then(|s| s.fields.last())
+                    else {
+                        return unsupported(node, "a byte tail without its field");
+                    };
+                    x = c::TmTree::Field {
+                        t: Arc::new(x),
+                        f: name.clone(),
+                    };
+                }
+                let body = self.measure_bytes(node, ty, x, false, false)?;
+                assocs.push(t_::lam(self.snapshot_type(node, i.self_ty)?, body));
+                continue;
+            }
             if n == super::RECEIVER_FITS {
-                let body = self.measure_bytes(node, i.self_ty, t_::bound(0), true, false)?;
+                let ty = i.byte_tail.unwrap_or(i.self_ty);
+                let body = self.measure_bytes(node, ty, t_::bound(0), true, false)?;
                 assocs.push(t_::lam(t_::c("Nat", &[]), body));
                 continue;
             }
@@ -6199,6 +6250,7 @@ impl Types<'_> {
         let within = crate_of(self.d.path_of(self.d.path));
         let strategy = match self.d.strategy(node) {
             None => return Ok(c::TmTree::Hole { id }),
+            Some(t::Strategy::ReaderField) => t_::c(super::strategy::READER_FIELD, &[]),
             Some(t::Strategy::Compute) => t_::c(COMPUTE, &[]),
             Some(t::Strategy::Linear) => t_::c(LINEAR, &[]),
             Some(t::Strategy::Run(e)) => {
@@ -9081,8 +9133,13 @@ impl Types<'_> {
         // Lower the argument even when its value will drop out. It may
         // have obligations of its own, for example an index bound.
         let input = self.term(arg, s)?;
-        if fits && s.interface.is_some() && matches!(self.d.ty(ty), t::Ty::Param(p) if p=="Self") {
-            return Ok(t_::app(t_::var(super::RECEIVER_FITS), input));
+        if s.interface.is_some() && matches!(self.d.ty(ty), t::Ty::Param(p) if p=="Self") {
+            let query = if fits {
+                super::RECEIVER_FITS
+            } else {
+                super::RECEIVER_SIZE
+            };
+            return Ok(t_::app(t_::var(query), input));
         }
         // ByteSequences.slice_value_fits: the count stored in a slice
         // is already bounded by usize::MAX, even at stride zero.
@@ -9107,7 +9164,10 @@ impl Types<'_> {
         let size = |t| -> R<_> {
             Ok(tr::apps(
                 tr::c("Layout.size", &[]),
-                [tr::nat(c::layout::max_size(width)), self.layout(node, t)?],
+                [
+                    tr::nat(c::layout::max_size(width)),
+                    self.binding_layout(node, t)?,
+                ],
             ))
         };
         let length = |elem: c::TmTree| {
@@ -9801,6 +9861,19 @@ impl Types<'_> {
                     // image, and the fn takes no binder for it.
                     if let Some((_, u)) = b.bindings.iter().find(|(m, _)| m == n) {
                         args.push(self.image(node, *u)?);
+                        continue;
+                    }
+                    if n == super::RECEIVER_LAYOUT {
+                        args.push(t_::var(&k::layout_name(&q.name)));
+                        continue;
+                    }
+                    if n == super::RECEIVER_SIZE {
+                        let snap =
+                            self.assoc_term(node, &q.name, tr, &b.args, super::RECEIVER_SNAPSHOT)?;
+                        args.push(t_::lam(
+                            snap,
+                            super::receiver_layout_size(self.env.pointer_width, &q.name),
+                        ));
                         continue;
                     }
                     if n == super::RECEIVER_FITS {
@@ -11072,7 +11145,23 @@ impl Types<'_> {
                     t_::slice_list(width, byte, t_::bound(0)),
                 )
             }
-            (None, Some(item)) if item == "bytes.elements" => {
+            // A range proof carries no information beyond the stored
+            // value. The prelude proves this once for all such pairs.
+            (None, Some(item))
+                if matches!(
+                    item.as_str(),
+                    "bytes.same_u8" | "bytes.same_u32" | "bytes.same_array"
+                ) =>
+            {
+                let Some(("PSigma", [1, 0], args)) = domains.first().and_then(super::trees::spine)
+                else {
+                    return unsupported(node, "a snapshot equality without its range");
+                };
+                t_::apps(t_::c("Bytes.same_snapshot", &[]), args.into_iter().cloned())
+            }
+            (None, Some(item))
+                if matches!(item.as_str(), "bytes.elements" | "bytes.element_count") =>
+            {
                 let [p] = f.params.as_slice() else {
                     return unsupported(node, "an array projection without its parameter");
                 };
@@ -11086,7 +11175,11 @@ impl Types<'_> {
                 let n = len_tm(len);
                 t_::lam(
                     t_::array_ty(ty.clone(), n.clone()),
-                    t_::array_list(ty, n, t_::bound(0)),
+                    if item == "bytes.elements" {
+                        t_::array_list(ty, n, t_::bound(0))
+                    } else {
+                        t_::array_length(ty, n, t_::bound(0))
+                    },
                 )
             }
             (None, Some(item)) if item == "slice.snapshots" => {
@@ -11102,10 +11195,25 @@ impl Types<'_> {
                 )
             }
             (None, Some(item)) => match logic_lang_item(item) {
+                Some(name @ "Layout.same_array") => {
+                    let [left, right, count] = f.type_params.as_slice() else {
+                        return unsupported(node, "two element layouts and a count");
+                    };
+                    let max = layout::max_size(self.env.pointer_width);
+                    t_::apps(
+                        t_::c(name, &[]),
+                        [
+                            c::TmTree::Nat { n: max.to_string() },
+                            t_::var(&k::layout_name(&left.name)),
+                            t_::var(&k::layout_name(&right.name)),
+                            t_::var(&count.name),
+                        ],
+                    )
+                }
                 // The checked array law takes the element layout, the count
                 // and a proof of representability. Its remaining argument
                 // is supplied at the source call.
-                Some(name @ "Layout.array_size") => {
+                Some(name @ ("Layout.array_size" | "Layout.nonempty_array")) => {
                     let [elem, count] = f.type_params.as_slice() else {
                         return unsupported(node, "the array size lemma's type and count");
                     };
@@ -12014,13 +12122,17 @@ pub(super) fn logic_lang_item(item: &str) -> Option<&'static str> {
         "list.drop" => "List.drop",
         "list.splice" => "List.splice",
         "int.to_bits" => "Int.toBits",
+        "int.of_bits" => "Int.ofBits",
+        "int.signed_bytes" => "Int.signed_bytes",
         // of a type's layout (`mach.value`)
         "layout.size" => "Layout.size",
         "layout.align" => "Layout.align",
         "layout.log" => "Layout.log",
         "layout.count" => "Layout.count",
         "layout.fits" => "Layout.in_range",
+        "layout.same_array" => "Layout.same_array",
         "layout.array_size" => "Layout.array_size",
+        "layout.nonempty_array" => "Layout.nonempty_array",
         "bytes.octet" => "Bytes.octet",
         // function extensionality (`logic.funext`)
         "funext" => "funext",
@@ -12703,6 +12815,12 @@ impl Types<'_> {
 
     /// The layout of the run-time type `a` (`Kernel.layoutTerm`,
     /// `mach.value`), as Core gives it.
+    fn binding_layout(&self, node: t::NodeId, a: t::TyId) -> R<c::TmTree> {
+        self.with_layout_type(node, a, |t, open| {
+            c::layout::binding_layout(&mut self.env.layout_declarations(open), t)
+        })
+    }
+
     pub(super) fn layout(&self, node: t::NodeId, a: t::TyId) -> R<c::TmTree> {
         self.with_layout_type(node, a, |t, open| self.env.layout(t, open))
     }

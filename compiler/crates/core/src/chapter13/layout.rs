@@ -56,7 +56,7 @@ pub fn layout_type(w: u32) -> Tm {
 
 /// The layout of every logical type: none takes any bytes.
 pub fn logical(w: u32) -> Tm {
-    Rule(w, None).term(Layout::ZERO)
+    Rule(w, None, false).term(Layout::ZERO)
 }
 
 /// The layout of `t` as a term; none where a part's is not known.
@@ -64,13 +64,26 @@ pub fn logical(w: u32) -> Tm {
 /// A length that is a const parameter is a parameter where `t` stands: those
 /// of a declaration on the way are replaced by its arguments.
 pub fn layout_of<'d, D: Declarations<'d>>(d: &mut D, t: &Ty) -> Option<Tm> {
+    layout_term(d, t, false)
+}
+
+/// The term used in an associated binding. Evidence compares bindings
+/// structurally, before admitting the program's definitions. Instantiating a
+/// generic implementation and forming the receiver's binding directly must
+/// yield the same term, even when every layout has become known.
+pub fn binding_layout<'d, D: Declarations<'d>>(d: &mut D, t: &Ty) -> Option<Tm> {
+    layout_term(d, t, true)
+}
+
+fn layout_term<'d, D: Declarations<'d>>(d: &mut D, t: &Ty, binding: bool) -> Option<Tm> {
     let mut walk = Walk {
         d,
         found: Default::default(),
         exceeded: None,
+        binding,
     };
     let layout = of(&mut walk, DEPTH, t.clone())?;
-    Some(Rule(walk.d.width(), None).term(layout))
+    Some(Rule(walk.d.width(), None, binding).term(layout))
 }
 
 /// The size or alignment of a layout fits `usize` by `Layout.fits`
@@ -129,6 +142,7 @@ pub fn offset_of<'d, D: Declarations<'d>>(d: &mut D, t: &Ty, field: &str) -> Opt
         d,
         found: Default::default(),
         exceeded: Some(&exceeded),
+        binding: false,
     };
     let t = walk.d.normal(t.clone());
     let Ty::Named {
@@ -150,7 +164,7 @@ pub fn offset_of<'d, D: Declarations<'d>>(d: &mut D, t: &Ty, field: &str) -> Opt
     // Check the entire record even for an offset known to be zero.
     // A field after the requested one can make the record oversized.
     let whole = of(&mut walk, DEPTH, t.clone());
-    let rule = Rule(walk.d.width(), walk.exceeded);
+    let rule = Rule(walk.d.width(), walk.exceeded, false);
     let offset = |n| {
         Some(FieldOffset {
             bytes: Some(n),
@@ -256,7 +270,7 @@ fn units(bytes: u128, log: u32) -> u128 {
 
 /// The prelude's `Layout` definitions at a pointer width.
 #[derive(Clone, Copy)]
-struct Rule<'a>(u32, Option<&'a Cell<bool>>);
+struct Rule<'a>(u32, Option<&'a Cell<bool>>, bool);
 
 impl Rule<'_> {
     /// Proof terms use the empty layout on overflow (mach.value.size).
@@ -336,6 +350,13 @@ impl Rule<'_> {
     /// `Layout.aligned`: a struct of the layout `l` declared with the
     /// alignment `n` (`layout.repr.align`).
     fn aligned(self, n: Len, l: Layout) -> Layout {
+        if self.2 {
+            let n = match &n {
+                Len::Lit { n } => nat(u128::from(*n)),
+                Len::Param { name } => var(name),
+            };
+            return Layout::Open(self.call("Layout.aligned", [n, self.term(l)]));
+        }
         let n = match (&l, n) {
             (Layout::Known { count: 0, .. }, _) => return l,
             (Layout::Known { log, count, .. }, Len::Lit { n }) => {
@@ -357,6 +378,13 @@ impl Rule<'_> {
     }
 
     fn array(self, l: Layout, n: &Len) -> Layout {
+        if self.2 {
+            let n = match n {
+                Len::Lit { n } => nat(u128::from(*n)),
+                Len::Param { name } => var(name),
+            };
+            return Layout::Open(self.call("Layout.array", [self.term(l), n]));
+        }
         let n = match (&l, n) {
             (Layout::Known { count: 0, .. }, Len::Lit { .. }) => return Layout::ZERO,
             (Layout::Known { log, count, .. }, Len::Lit { n }) => {
@@ -481,11 +509,12 @@ impl Rule<'_> {
     }
 
     fn r#struct(self, fields: impl IntoIterator<Item = Layout>) -> Layout {
-        self.whole(
-            fields
-                .into_iter()
-                .fold(Parts::NONE, |p, l| self.field(p, l)),
-        )
+        let start = if self.2 {
+            Parts::Open(self.parts(Parts::NONE))
+        } else {
+            Parts::NONE
+        };
+        self.whole(fields.into_iter().fold(start, |p, l| self.field(p, l)))
     }
 }
 
@@ -494,6 +523,7 @@ struct Walk<'w, D> {
     d: &'w mut D,
     found: Found,
     exceeded: Option<&'w Cell<bool>>,
+    binding: bool,
 }
 
 /// Layouts by the type and the depth left, for types with arguments: one that
@@ -523,7 +553,7 @@ fn of<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> Option
 
 /// The layout of `t`, whose associated types are resolved.
 fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> Option<Layout> {
-    let rule = Rule(w.d.width(), w.exceeded);
+    let rule = Rule(w.d.width(), w.exceeded, w.binding);
     let align = w.d.scalar_align();
     // a declaration's parameters, and the types and evidence it is at
     type At<'t> = (&'t [super::TyParam], &'t [(String, Ty)], &'t [super::Ev]);
@@ -564,7 +594,10 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
             // Descriptor placement never inspects the borrowed storage.
             // In proofs a slice inherits its element's range condition
             // even when substituted for a trait's abstract Self.
-            if w.exceeded.is_none()
+            if w.binding {
+                let element = of(w, depth, *elem)?;
+                Layout::Open(rule.call("Layout.slice", [rule.term(element), rule.term(descriptor)]))
+            } else if w.exceeded.is_none()
                 && let Layout::Open(element) = of(w, depth, *elem)?
             {
                 Layout::Open(rule.call("Layout.slice", [element, rule.term(descriptor)]))
@@ -597,7 +630,23 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
             if let Some(s) = w.d.r#struct(&name) {
                 let types = types(&s.type_params);
                 let at = (&s.type_params[..], &types[..], &evidence.0[..]);
-                let l = rule.record(fields(w, depth, s.fields.iter().map(|f| &f.1), Some(at))?);
+                let field_types = s.fields.iter().map(|f| &f.1);
+                let ls = fields(w, depth, field_types.clone(), Some(at))?;
+                let l = if w.binding {
+                    // Decide whether the fields repeat on the declaration.
+                    // Substitution can make two distinct parameters equal.
+                    let mut ts = field_types.filter(|t| !matches!(t, Ty::Logical { .. }));
+                    match ts.next() {
+                        None => Layout::ZERO,
+                        Some(_) if ls.len() == 1 => ls[0].clone(),
+                        Some(t) if ts.all(|u| u == t) => {
+                            rule.array(ls[0].clone(), &Len::Lit { n: ls.len() as u64 })
+                        }
+                        _ => rule.r#struct(ls),
+                    }
+                } else {
+                    rule.record(ls)
+                };
                 return Some(match &s.align {
                     Some(n) => rule.aligned(n.subst(&types), l),
                     None => l,
@@ -617,11 +666,14 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
                 .collect::<Option<Vec<_>>>()?;
             // a struct of C: the tag, then the union of the payloads
             // (`layout.repr.tag`)
+            let start = if w.binding {
+                Parts::Open(rule.parts(Parts::NONE))
+            } else {
+                Parts::NONE
+            };
             if let Some(tag) = &e.tag {
                 let tag = of(w, depth, tag.clone())?;
-                let payloads = variants
-                    .into_iter()
-                    .fold(Parts::NONE, |p, l| rule.variant(p, l));
+                let payloads = variants.into_iter().fold(start, |p, l| rule.variant(p, l));
                 return Some(rule.r#struct([tag, rule.whole(payloads)]));
             }
             if !e.union && variants.len() == 2 {
@@ -629,9 +681,7 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
                 let a = variants.pop().expect("two variants");
                 return Some(rule.either(a, b));
             }
-            let parts = variants
-                .into_iter()
-                .fold(Parts::NONE, |p, l| rule.variant(p, l));
+            let parts = variants.into_iter().fold(start, |p, l| rule.variant(p, l));
             match e.union {
                 true => rule.whole(parts),
                 false => rule.tagged(parts),

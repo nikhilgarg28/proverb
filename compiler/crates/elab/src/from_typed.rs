@@ -1376,7 +1376,9 @@ fn logic_generics(d: &t::TypedDecl, params: &[t::TyParam]) -> Vec<LogicGeneric> 
                 if q.logical {
                     fixed.push(RECEIVER_SNAPSHOT.into());
                 }
+                fixed.push(RECEIVER_LAYOUT.into());
                 fixed.push(RECEIVER_FITS.into());
+                fixed.push(RECEIVER_SIZE.into());
                 (d.path_of(b.r#trait).to_string(), fixed)
             });
             LogicGeneric {
@@ -4158,19 +4160,33 @@ fn elaborate_with_reads(
 }
 
 const RECEIVER_SNAPSHOT: &str = "$receiver_snapshot";
+
+/// A logical member can quantify over the receiver's layout even
+/// when its model and snapshot types determine no size.
+const RECEIVER_LAYOUT: &str = "$receiver_layout";
+
 /// A law mentioning fits<Self> depends on how the receiver interprets
 /// byte counts. Neither its model nor its snapshot determines that rule.
 const RECEIVER_FITS: &str = "$receiver_fits";
 
-fn sized_fits(width: u32, name: &str) -> c::TmTree {
+/// For a byte writer the size of the receiver's value may also
+/// depend on its snapshot, for example the length of a slice.
+const RECEIVER_SIZE: &str = "$receiver_size";
+
+fn receiver_layout_size(width: u32, name: &str) -> c::TmTree {
     use c::tree as tr;
-    let size = tr::apps(
+    tr::apps(
         tr::c("Layout.size", &[]),
         [
             tr::nat(c::layout::max_size(width)),
             tr::var(&c::kernel::layout_name(name)),
         ],
-    );
+    )
+}
+
+fn sized_fits(width: u32, name: &str) -> c::TmTree {
+    use c::tree as tr;
+    let size = receiver_layout_size(width, name);
     tr::lam(
         tr::c("Nat", &[]),
         tr::eq(tr::c("Nat", &[]), tr::bound(0), size),
@@ -4190,12 +4206,21 @@ fn hides_a_parameter(
     if i.type_params.is_empty() {
         return Ok(false);
     }
-    let mut shown = vec![];
-    c::kernel::ty_params_of(carrier, &mut shown);
+    // Match the two kinds of parameters distinguished by Core. An
+    // array shows its length just as it shows its element type.
+    let (mut types, mut lengths) = (vec![], vec![]);
+    let mut collect = |ty: &c::Ty| {
+        c::kernel::ty_params_of(ty, &mut types);
+        c::kernel::const_params_of(ty, &mut lengths);
+    };
+    collect(carrier);
     for a in &tr.args {
-        c::kernel::ty_params_of(&tys.ty(st, node, *a)?, &mut shown);
+        collect(&tys.ty(st, node, *a)?);
     }
-    Ok(i.type_params.iter().any(|q| !shown.contains(&q.name)))
+    Ok(i.type_params.iter().any(|q| {
+        let shown = if q.r#const { &lengths } else { &types };
+        !shown.contains(&q.name)
+    }))
 }
 
 /// The interface's hidden associated type for the snapshot type of the
@@ -4520,6 +4545,18 @@ fn build_interface(
                 iface.assocs.push(RECEIVER_SNAPSHOT.into());
                 iface.params.push("Self".into());
             }
+            let layout = c::kernel::layout_name("Self");
+            if iface
+                .members
+                .iter()
+                .any(|(_, ty)| ty.any_var(&|x| x == layout))
+            {
+                iface.assocs.push(RECEIVER_LAYOUT.into());
+                iface.params.push(layout.clone());
+                iface
+                    .families
+                    .insert(layout, c::layout::layout_type(env.pointer_width));
+            }
             if iface
                 .members
                 .iter()
@@ -4530,6 +4567,18 @@ fn build_interface(
                 iface.families.insert(
                     RECEIVER_FITS.into(),
                     c::tree::pi(c::tree::c("Nat", &[]), c::TmTree::Sort { u: 0 }),
+                );
+            }
+            if iface
+                .members
+                .iter()
+                .any(|(_, ty)| ty.any_var(&|x| x == RECEIVER_SIZE))
+            {
+                iface.assocs.push(RECEIVER_SIZE.into());
+                iface.params.push(RECEIVER_SIZE.into());
+                iface.families.insert(
+                    RECEIVER_SIZE.into(),
+                    c::tree::pi(c::tree::var("Self"), c::tree::c("Nat", &[])),
                 );
             }
             // likewise an associated type's snapshot, which the trait
@@ -8642,8 +8691,15 @@ impl Types<'_> {
                     out.bindings.push((n.clone(), ty));
                     continue;
                 }
-                let snapshot = if n == RECEIVER_FITS {
+                let snapshot = if n == RECEIVER_LAYOUT {
+                    c::tree::var(&c::kernel::layout_name(recv))
+                } else if n == RECEIVER_FITS {
                     sized_fits(self.env.pointer_width, recv)
+                } else if n == RECEIVER_SIZE {
+                    c::tree::lam(
+                        c::tree::var(recv),
+                        receiver_layout_size(self.env.pointer_width, recv),
+                    )
                 } else if n == RECEIVER_SNAPSHOT {
                     c::TmTree::Var { x: recv.into() }
                 } else if argument_snapshot(n).is_some()
@@ -9221,7 +9277,7 @@ fn prim_call_body(
 fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
     Some(match item {
         "mem.ptr_cast" => c::MemOp::PtrCast,
-        "mem.transmute" => c::MemOp::Transmute,
+        "mem.transmute" | "mem.read_representation" => c::MemOp::Transmute,
         "mem.offset" => c::MemOp::Offset,
         "mem.fresh_empty" => c::MemOp::FreshEmpty,
         "mem.reserve_system" => c::MemOp::ReserveSystem,

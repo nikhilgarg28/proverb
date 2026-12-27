@@ -221,15 +221,21 @@ fn package_json(
                     {
                         return None;
                     }
-                    Some((f.text.as_str(), &f.parsed, f.expansion.as_ref().map(|e|e.written)))
+                    let expansion = f.expansion.as_ref();
+                    let derives: Vec<_> = expansion.into_iter()
+                        .flat_map(|e| &e.origins)
+                        .filter(|o| f.expanded_derives.iter().any(|&n| f.parsed.tree.node(n).span() == o.at))
+                        .map(|o| (o.generated.start, o.generated.end))
+                        .collect();
+                    Some((f.text.as_str(), &f.parsed, expansion.map(|e| e.written), derives))
                 })
             });
             let raw;
-            let (text, parsed, generated_from) = match selected {
+            let (text, parsed, generated_from, derives) = match selected {
                 Some(selected) => selected,
                 None => {
                     raw = proverb_syntax::parse(text);
-                    (text.as_str(), &raw, None)
+                    (text.as_str(), &raw, None, Vec::new())
                 }
             };
             let mut elems = Vec::with_capacity(parsed.tree.len() * 4);
@@ -256,7 +262,7 @@ fn package_json(
                 }
                 _ => None,
             };
-            json!({ "path": path, "text": text, "elems": elems, "block": block, "generatedFrom": generated_from })
+            json!({ "path": path, "text": text, "elems": elems, "block": block, "generatedFrom": generated_from, "deriveItems": derives })
         })
         .collect();
     json!({ "name": p.name, "standard": p.standard, "files": files })

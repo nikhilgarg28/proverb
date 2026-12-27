@@ -1,6 +1,8 @@
 //! An independent decoder for bytes.value. Share declarations and input
 //! bytes with the Lean model, never a validity result computed by the
 //! compiler. Run with PROVERB_BYTE_ORACLE=1 after building ByteScalars.
+#[path = "common/workspace.rs"]
+mod workspace;
 use std::fmt::Write;
 use std::io::Write as _;
 use std::process::{Command, Stdio};
@@ -26,6 +28,9 @@ struct Type {
 }
 
 const LIMIT: usize = 15;
+// Include nested variants, padding on both sides of a field, empty
+// guards, arrays of enums and an empty array of an aligned record.
+const SAMPLE: usize = 36;
 
 impl Type {
     fn accepts(self, types: &[Type], b: &[u8]) -> bool {
@@ -92,6 +97,7 @@ impl Type {
 #[derive(Default)]
 struct Cases {
     types: Vec<Type>,
+    sample: Vec<Vec<(Vec<u8>, bool)>>,
     rows: String,
     yes: usize,
     no: usize,
@@ -103,11 +109,17 @@ impl Cases {
         let t = Type { size, align, kind };
         writeln!(self.rows, "0 {}", t.describe(&self.types)).unwrap();
         self.types.push(t);
+        if id < SAMPLE {
+            self.sample.push(Vec::new());
+        }
         id
     }
 
     fn read(&mut self, i: usize, bytes: &[u8]) -> bool {
         let ok = self.types[i].accepts(&self.types, bytes);
+        if i < SAMPLE {
+            self.sample[i].push((bytes.to_vec(), ok));
+        }
         self.yes += usize::from(ok);
         self.no += usize::from(!ok);
         write!(self.rows, "1 {i} {}", u8::from(ok)).unwrap();
@@ -116,6 +128,91 @@ impl Cases {
         }
         self.rows.push('\n');
         ok
+    }
+
+    // Compile a bounded native sample of the same declarations and
+    // inputs. The other byte order and the model's deliberately small
+    // usize limit are tested only between the two interpreters.
+    fn program(&self) -> (String, usize) {
+        let mut src = String::from("use foundation::mem::TryFromBytes;\n");
+        let mut main = String::from("fn main() -> u32 {\n");
+        let mut names = Vec::<String>::new();
+        let mut count = 0;
+        let mut records = 0;
+        let mut enums = 0;
+        let mut arrays = 0;
+        for (id, ty) in self.types.iter().enumerate().take(SAMPLE) {
+            let name = format!("Case{id}");
+            let mut declare = |repr, item: String| {
+                writeln!(src, "#[repr({repr})]\n#[derive(TryFromBytes)]\n{item}").unwrap();
+                name.clone()
+            };
+            let t = match ty.kind {
+                Kind::Bits if ty.size == 0 => "()".into(),
+                Kind::Bits => format!("u{}", ty.size * 8),
+                Kind::Bool => "bool".into(),
+                Kind::Char(cfg!(target_endian = "big")) => "char".into(),
+                Kind::Text => "str".into(),
+                Kind::Empty => declare(
+                    "C",
+                    format!("struct {name} {{ #[check(false)] h: @(1 === 2) }}"),
+                ),
+                Kind::Array(i, n) if !names[i].is_empty() => {
+                    arrays += 1;
+                    format!("[{}; {n}]", names[i])
+                }
+                Kind::Slice(i) if !names[i].is_empty() => format!("[{}]", names[i]),
+                Kind::Pair(i, j, _) if !names[i].is_empty() && !names[j].is_empty() => {
+                    records += 1;
+                    declare(
+                        "C",
+                        format!("struct {name} {{ a: {}, b: {} }}", names[i], names[j]),
+                    )
+                }
+                Kind::Tagged(t, i, u, j, _) if !names[i].is_empty() && !names[j].is_empty() => {
+                    enums += 1;
+                    declare(
+                        "C, u8",
+                        format!(
+                            "enum {name} {{ A({}) = {t}, B({}) = {u} }}",
+                            names[i], names[j]
+                        ),
+                    )
+                }
+                _ => String::new(),
+            };
+            if !t.is_empty() && !self.sample[id].is_empty() {
+                writeln!(src, "fn read{id}() -> bool {{").unwrap();
+                for (k, (b, ok)) in self.sample[id].iter().enumerate() {
+                    if let Kind::Slice(i) = ty.kind
+                        && b.len() > LIMIT * self.types[i].size
+                    {
+                        continue;
+                    }
+                    // Two invalid bytes suffice here. The other two
+                    // implementations check all 256 possible bools.
+                    if matches!(ty.kind, Kind::Bool) && !matches!(k, 0 | 1 | 2 | 255) {
+                        continue;
+                    }
+                    let fail = if *ok { "!" } else { "" };
+                    writeln!(src, "let b{k}: [u8; {}] = {b:?};", b.len()).unwrap();
+                    writeln!(
+                        src,
+                        "if {fail}<{t} as TryFromBytes>::check(&b{k}[..]) {{ return false; }}"
+                    )
+                    .unwrap();
+                    count += 1;
+                }
+                src.push_str("true\n}\n");
+                writeln!(main, "if !read{id}() {{ return {}; }}", id + 1).unwrap();
+            }
+            names.push(t);
+        }
+        assert!(arrays > 0 && records > 1 && enums > 1);
+        eprintln!("{records} records, {arrays} arrays, {enums} enums, {count} native reads");
+        src.push_str(&main);
+        src.push_str("0\n}\n");
+        (src, count)
     }
 
     fn compare(&self) {
@@ -255,7 +352,19 @@ fn readers_agree_on_native_values_and_field_boundaries() {
         cases.no
     );
     assert!(cases.yes >= 500 && cases.no >= 3000);
+
     if std::env::var_os("PROVERB_BYTE_ORACLE").is_some() {
         cases.compare();
+        let (src, count) = cases.program();
+        assert!(count >= 300);
+        let w = workspace::Workspace::new();
+        w.write("main.prvb", &src);
+        let run = w.run(&["run", "--backend", "c", "main.prvb"]);
+        assert!(
+            run.status.success(),
+            "reader mismatch, exit code is case index + 1: {:?}\n{}\n{src}",
+            run.status.code(),
+            String::from_utf8_lossy(&run.stderr)
+        );
     }
 }

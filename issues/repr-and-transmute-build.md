@@ -954,3 +954,40 @@ Planned at the owner's request, after RFC 0111 was accepted.
   zero in place of the observed address made the test fail at address
   33 for an empty slice with a two-byte stride. These are model tests.
   Lifetime lowering and tests against native code remain to be done.
+
+### Readers and consuming conversions
+
+- Added the executable readers in `foundation::mem`, including the UTF-8
+  test, and the generated readers for records and tagged payloads. A
+  record test reads only the preceding fields it uses. Its proof has to
+  give both directions of the field's condition. The tag selects the
+  payload before its fields are read.
+- For a repeated field the layout calculation used by the proof has to
+  keep its form through substitution. Otherwise the evidence checked for
+  `[T; N]` and the evidence obtained for `[u8; 4]` disagree, even though
+  their sizes at that instance are both four. Kept the structural
+  calculation for those bindings in the kernel.
+- Added `IntoBytes::transmute` and the proof steps for a producer and
+  an all-bytes reader, for parts, and for bounds on a tag, a boolean or
+  a character. The test with two booleans needs the bound on the right
+  as well as the left of a conjunction. Integer sums use the target's
+  byte order in the generated primitive implementations.
+- Compared 8,167 reads of 528 types with the Lean reader and the
+  independent decoder. 1,114 succeeded and 7,053 failed. Also compiled
+  and ran the generated checks on the host. The numeric conversion test
+  tries every pair of equal-width numbers, including signed zero,
+  signalling and quiet NaNs. It returned 42 in dev and release on C,
+  LLVM and Cranelift. So did a representation copy from offset one.
+- Cross-compiled C for s390x, linked it statically with GCC and ran it
+  under QEMU, once with native 128-bit integers and once with the
+  portable pair of halves. Both printed `89abcdef`, `1234abcd` and
+  `0102030405060708090a0b0c0d0e0f10`. Reversing the members in the
+  portable declaration reversed the halves of the last line. CI runs
+  both versions.
+- Inspected three conversions in C output compiled by Clang at
+  `-O3 -fomit-frame-pointer`, keeping an out-of-line copy of each
+  function. On x86-64 the 32- and 64-bit conversions take one move
+  apiece and the 128-bit one takes two. On AArch64 all three are a
+  return. The 32-bit result is in a general register in Proverb's C
+  representation. The Rust comparison uses a floating-point register
+  and a move into it. Neither emits a call to copy the bytes.

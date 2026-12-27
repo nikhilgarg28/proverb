@@ -5,7 +5,36 @@
 // 0082 layer 1) will be written here.
 
 use foundation::proof::Goal;
-use foundation::logical::{List, Nat, Snap, pow, pow2_pos};
+use foundation::logical::{
+    List,
+    False,
+    Nat,
+    Snap,
+    drop_list,
+    get,
+    head_cons,
+    head_or,
+    len,
+    length,
+    length_is_len,
+    len_skip,
+    len_zero,
+    pow,
+    mul_le,
+    pow2_pos,
+    pred,
+    pred_pos,
+    read_at,
+    succ_mul,
+    read_is_get,
+    skip,
+    snapshots,
+    skip_start,
+    subst,
+    suffix_at,
+    take_list,
+    view_length,
+};
 
 // A type's layout as proofs see it (RFC 0082 `mach.value`): the size and
 // alignment of `T` itself, not of its snapshot type: `Snap<u32>` has
@@ -23,13 +52,6 @@ pub logic fn layout_align<T: ?Discard>() -> Nat;
 // An oversized part has size zero in a proof, even in an empty array.
 #[attr(Lang { item: "layout.fits" })]
 pub logic fn layout_fits<T: ?Discard>() -> Prop;
-
-// This is Layout.array_size from the kernel's checked prelude. The
-// premise includes the element's layout even at a count of zero.
-#[attr(Lang { item: "layout.array_size" })]
-logic fn array_size<T, const N: usize>(_f: @(layout_fits<[T; N]>())) -> @(
-    layout_fits<T>() && layout_size<[T; N]>() === N * layout_size<T>()
-);
 
 // The exponent of `T`'s alignment, and its size in units of its alignment:
 // the kernel's `Layout.log` and `Layout.count`, of which `layout_align`
@@ -173,7 +195,7 @@ pub logic fn value_size<T: ?Discard>(_x: Snap<T>) -> Nat {
 // The bytes of a field or element, in address order (`bytes.value`).
 // The empty range is also the input to a zero-sized field's reader.
 pub logic fn part(b: List<Snap<u8>>, i: Nat, n: Nat) -> List<Snap<u8>> {
-    logical::take(logical::skip(b, i), n)
+    logical::drop_list(i, logical::take_list(i + n, b))
 }
 
 // The classes of values and their representations (RFC 0111).
@@ -181,13 +203,55 @@ pub logic fn part(b: List<Snap<u8>>, i: Nat, n: Nat) -> List<Snap<u8>> {
 #[attr(Lang { item: "bytes.into" })]
 pub trait IntoBytes {
     logic fn bytes(x: Snap<Self>) -> List<Snap<u8>>;
+
+    logic fn bytes_count(x: Snap<Self>) -> @(len(Self::bytes(x)) === value_size<Self>(x));
+
+    fn transmute<B: TryFromBytes>(self) -> (b: B)
+        needs(
+            size: @(layout_size<Self>() === layout_size<B>()),
+            valid: @(B::valid(Self::bytes(snap!(self)))),
+        )
+        gives(@(B::reads(Self::bytes(snap!(self)), snap!(b))))
+    {
+        take_representation<Self, B>(self) # (size, valid)
+    }
+}
+
+pub logic fn bytes_len<T: IntoBytes>(x: Snap<T>) -> @(len(T::bytes(x)) === value_size<T>(x)) {
+    T::bytes_count(x)
 }
 
 #[attr(Lang { item: "bytes.try" })]
-pub trait TryFromBytes {}
+pub trait TryFromBytes {
+    logic fn valid(b: List<Snap<u8>>) -> Prop;
+
+    logic fn reads(b: List<Snap<u8>>, x: Snap<Self>) -> Prop;
+
+    fn check(b: &[u8]) -> (ok: bool)
+        gives(
+            @(layout_fits<Self>() ==> (ok <==> Self::valid(<[u8] as IntoBytes>::bytes(snap!(b))))),
+        );
+}
 
 #[attr(Lang { item: "bytes.from" })]
-pub trait FromBytes: TryFromBytes {}
+pub trait FromBytes: TryFromBytes {
+    logic fn any(b: List<Snap<u8>>, n: @(fits<Self>(len(b)))) -> @(Self::valid(b));
+}
+
+// The consuming operation moves its source. A checked field uses the
+// same representation copy through a borrow of its byte slice.
+#[attr(Lang { item: "mem.transmute" })]
+fn take_representation<A: ?Discard + IntoBytes, B: TryFromBytes>(a: A) -> (b: B)
+    needs(@(layout_size<A>() === layout_size<B>()), @(B::valid(A::bytes(snap!(a)))))
+    gives(@(B::reads(A::bytes(snap!(a)), snap!(b))));
+
+#[attr(Lang { item: "mem.read_representation" })]
+fn read_representation<B: TryFromBytes>(a: &[u8]) -> (b: B)
+    needs(
+        @(len(<[u8] as IntoBytes>::bytes(snap!(a))) === layout_size<B>()),
+        @(B::valid(<[u8] as IntoBytes>::bytes(snap!(a)))),
+    )
+    gives(@(B::reads(<[u8] as IntoBytes>::bytes(snap!(a)), snap!(b))));
 
 // A byte is the low eight bits of a natural. The proof it fits and the
 // projections below are definitions in the kernel.
@@ -214,7 +278,7 @@ logic fn elements<T: ?Discard, const N: usize>(x: Snap<[T; N]>) -> List<Snap<T>>
 // The target fixes the order. Always include high zero bytes.
 #[cfg(target_endian = "little")]
 #[decreases(width)]
-logic fn digits(n: Nat, width: Nat) -> List<Snap<u8>> {
+pub logic fn digits(n: Nat, width: Nat) -> List<Snap<u8>> {
     if decide!(width === 0) {
         List::Nil
     } else {
@@ -224,7 +288,7 @@ logic fn digits(n: Nat, width: Nat) -> List<Snap<u8>> {
 
 #[cfg(target_endian = "big")]
 #[decreases(width)]
-logic fn digits(n: Nat, width: Nat) -> List<Snap<u8>> {
+pub logic fn digits(n: Nat, width: Nat) -> List<Snap<u8>> {
     if decide!(width === 0) {
         List::Nil
     } else {
@@ -236,11 +300,21 @@ impl IntoBytes for u8 {
     logic fn bytes(x: Snap<u8>) -> List<Snap<u8>> {
         List::Cons(x, List::Nil)
     }
+
+    logic fn bytes_count(x: Snap<u8>) -> @(len(<u8 as IntoBytes>::bytes(x)) === value_size<u8>(x)) {
+        prove!(_) by |g: Goal| g.open(names!(<u8 as IntoBytes>::bytes)).check()
+    }
 }
 
 impl IntoBytes for u16 {
     logic fn bytes(x: Snap<u16>) -> List<Snap<u8>> {
         digits(x.as_nat(), 2)
+    }
+
+    logic fn bytes_count(x: Snap<u16>) -> @(
+        len(<u16 as IntoBytes>::bytes(x)) === value_size<u16>(x)
+    ) {
+        prove!(_) by |g: Goal| g.open(names!(<u16 as IntoBytes>::bytes)).check()
     }
 }
 
@@ -248,11 +322,23 @@ impl IntoBytes for u32 {
     logic fn bytes(x: Snap<u32>) -> List<Snap<u8>> {
         digits(x.as_nat(), 4)
     }
+
+    logic fn bytes_count(x: Snap<u32>) -> @(
+        len(<u32 as IntoBytes>::bytes(x)) === value_size<u32>(x)
+    ) {
+        prove!(_) by |g: Goal| g.open(names!(<u32 as IntoBytes>::bytes)).check()
+    }
 }
 
 impl IntoBytes for u64 {
     logic fn bytes(x: Snap<u64>) -> List<Snap<u8>> {
         digits(x.as_nat(), 8)
+    }
+
+    logic fn bytes_count(x: Snap<u64>) -> @(
+        len(<u64 as IntoBytes>::bytes(x)) === value_size<u64>(x)
+    ) {
+        prove!(_) by |g: Goal| g.open(names!(<u64 as IntoBytes>::bytes)).check()
     }
 }
 
@@ -260,11 +346,23 @@ impl IntoBytes for u128 {
     logic fn bytes(x: Snap<u128>) -> List<Snap<u8>> {
         digits(x.as_nat(), 16)
     }
+
+    logic fn bytes_count(x: Snap<u128>) -> @(
+        len(<u128 as IntoBytes>::bytes(x)) === value_size<u128>(x)
+    ) {
+        prove!(_) by |g: Goal| g.open(names!(<u128 as IntoBytes>::bytes)).check()
+    }
 }
 
 impl IntoBytes for usize {
     logic fn bytes(x: Snap<usize>) -> List<Snap<u8>> {
         digits(x.as_nat(), layout_size<usize>())
+    }
+
+    logic fn bytes_count(x: Snap<usize>) -> @(
+        len(<usize as IntoBytes>::bytes(x)) === value_size<usize>(x)
+    ) {
+        prove!(_) by |g: Goal| g.open(names!(<usize as IntoBytes>::bytes)).check()
     }
 }
 
@@ -272,11 +370,21 @@ impl IntoBytes for i8 {
     logic fn bytes(x: Snap<i8>) -> List<Snap<u8>> {
         digits(logical::integer_bits(pow(256, 1), x.as_int()), 1)
     }
+
+    logic fn bytes_count(x: Snap<i8>) -> @(len(<i8 as IntoBytes>::bytes(x)) === value_size<i8>(x)) {
+        prove!(_) by |g: Goal| g.open(names!(<i8 as IntoBytes>::bytes)).check()
+    }
 }
 
 impl IntoBytes for i16 {
     logic fn bytes(x: Snap<i16>) -> List<Snap<u8>> {
         digits(logical::integer_bits(pow(256, 2), x.as_int()), 2)
+    }
+
+    logic fn bytes_count(x: Snap<i16>) -> @(
+        len(<i16 as IntoBytes>::bytes(x)) === value_size<i16>(x)
+    ) {
+        prove!(_) by |g: Goal| g.open(names!(<i16 as IntoBytes>::bytes)).check()
     }
 }
 
@@ -284,17 +392,35 @@ impl IntoBytes for i32 {
     logic fn bytes(x: Snap<i32>) -> List<Snap<u8>> {
         digits(logical::integer_bits(pow(256, 4), x.as_int()), 4)
     }
+
+    logic fn bytes_count(x: Snap<i32>) -> @(
+        len(<i32 as IntoBytes>::bytes(x)) === value_size<i32>(x)
+    ) {
+        prove!(_) by |g: Goal| g.open(names!(<i32 as IntoBytes>::bytes)).check()
+    }
 }
 
 impl IntoBytes for i64 {
     logic fn bytes(x: Snap<i64>) -> List<Snap<u8>> {
         digits(logical::integer_bits(pow(256, 8), x.as_int()), 8)
     }
+
+    logic fn bytes_count(x: Snap<i64>) -> @(
+        len(<i64 as IntoBytes>::bytes(x)) === value_size<i64>(x)
+    ) {
+        prove!(_) by |g: Goal| g.open(names!(<i64 as IntoBytes>::bytes)).check()
+    }
 }
 
 impl IntoBytes for i128 {
     logic fn bytes(x: Snap<i128>) -> List<Snap<u8>> {
         digits(logical::integer_bits(pow(256, 16), x.as_int()), 16)
+    }
+
+    logic fn bytes_count(x: Snap<i128>) -> @(
+        len(<i128 as IntoBytes>::bytes(x)) === value_size<i128>(x)
+    ) {
+        prove!(_) by |g: Goal| g.open(names!(<i128 as IntoBytes>::bytes)).check()
     }
 }
 
@@ -305,11 +431,23 @@ impl IntoBytes for isize {
             layout_size<isize>(),
         )
     }
+
+    logic fn bytes_count(x: Snap<isize>) -> @(
+        len(<isize as IntoBytes>::bytes(x)) === value_size<isize>(x)
+    ) {
+        prove!(_) by |g: Goal| g.open(names!(<isize as IntoBytes>::bytes)).check()
+    }
 }
 
 impl IntoBytes for f32 {
     logic fn bytes(x: Snap<f32>) -> List<Snap<u8>> {
         digits(x.to_bits().as_nat(), 4)
+    }
+
+    logic fn bytes_count(x: Snap<f32>) -> @(
+        len(<f32 as IntoBytes>::bytes(x)) === value_size<f32>(x)
+    ) {
+        prove!(_) by |g: Goal| g.open(names!(<f32 as IntoBytes>::bytes)).check()
     }
 }
 
@@ -317,11 +455,21 @@ impl IntoBytes for f64 {
     logic fn bytes(x: Snap<f64>) -> List<Snap<u8>> {
         digits(x.to_bits().as_nat(), 8)
     }
+
+    logic fn bytes_count(x: Snap<f64>) -> @(
+        len(<f64 as IntoBytes>::bytes(x)) === value_size<f64>(x)
+    ) {
+        prove!(_) by |g: Goal| g.open(names!(<f64 as IntoBytes>::bytes)).check()
+    }
 }
 
 impl IntoBytes for () {
     logic fn bytes(_x: Snap<()>) -> List<Snap<u8>> {
         List::Nil
+    }
+
+    logic fn bytes_count(x: Snap<()>) -> @(len(<() as IntoBytes>::bytes(x)) === value_size<()>(x)) {
+        prove!(_) by |g: Goal| g.open(names!(<() as IntoBytes>::bytes)).check()
     }
 }
 
@@ -333,11 +481,27 @@ impl IntoBytes for bool {
             List::Cons(0, List::Nil)
         }
     }
+
+    logic fn bytes_count(x: Snap<bool>) -> @(
+        len(<bool as IntoBytes>::bytes(x)) === value_size<bool>(x)
+    ) {
+        if decide!(x === true) {
+            prove!(_) by |g: Goal| g.open(names!(<bool as IntoBytes>::bytes)).check()
+        } else {
+            prove!(_) by |g: Goal| g.open(names!(<bool as IntoBytes>::bytes)).check()
+        }
+    }
 }
 
 impl IntoBytes for char {
     logic fn bytes(x: Snap<char>) -> List<Snap<u8>> {
         digits(scalar(x), 4)
+    }
+
+    logic fn bytes_count(x: Snap<char>) -> @(
+        len(<char as IntoBytes>::bytes(x)) === value_size<char>(x)
+    ) {
+        prove!(_) by |g: Goal| g.open(names!(<char as IntoBytes>::bytes)).check()
     }
 }
 
@@ -345,12 +509,56 @@ impl IntoBytes for str {
     logic fn bytes(x: Snap<str>) -> List<Snap<u8>> {
         text_bytes(x)
     }
+
+    logic fn bytes_count(x: Snap<str>) -> @(
+        len(<str as IntoBytes>::bytes(x)) === value_size<str>(x)
+    ) {
+        prove!(_) by |g: Goal| g.open(names!(<str as IntoBytes>::bytes)).check()
+    }
 }
 
 logic fn sequence<T: IntoBytes>(xs: List<Snap<T>>) -> List<Snap<u8>> {
     match xs {
         List::Nil => List::Nil,
         List::Cons(x, rest) => logical::append(T::bytes(x), sequence<T>(rest)),
+    }
+}
+
+// Each array snapshot carries the count of its list.
+#[attr(Lang { item: "bytes.element_count" })]
+logic fn element_count<T: ?Discard, const N: usize>(x: Snap<[T; N]>) -> @(
+    len(elements<T, N>(x)) === N
+) {
+    ..
+}
+
+#[attr(Lang { item: "layout.nonempty_array" })]
+pub logic fn nonempty_array<T, const N: usize>(_h: @(!(layout_size<[T; N]>() === 0))) -> @(
+    layout_size<[T; N]>() === N * layout_size<T>()
+);
+
+logic fn sequence_size<T: IntoBytes>(xs: List<Snap<T>>) -> @(
+    len(sequence<T>(xs)) === len(xs) * layout_size<T>()
+) {
+    match xs {
+        List::Nil => {
+            let _n = logical::len_nil<Snap<T>>();
+            let _z = logical::len_nil<Snap<u8>>();
+            let _empty = logical::zero_mul(layout_size<T>());
+            prove!(_) by |g: Goal| g.open(names!(sequence)).substitute().check()
+        },
+        List::Cons(x, rest) => {
+            let _last = bytes_len<T>(x);
+            let _more = sequence_size<T>(rest);
+            let _joined = logical::len_append(T::bytes(x), sequence<T>(rest));
+            let _length = logical::len_cons(x, rest);
+            let _succ = succ_mul(len(rest), layout_size<T>());
+            let _step = prove!(
+                sequence<T>(List::Cons(x, rest)) === logical::append(T::bytes(x), sequence<T>(rest))
+            )
+                by |g: Goal| g.open(names!(sequence)).check();
+            prove!(_) by |g: Goal| g.substitute().check()
+        },
     }
 }
 
@@ -362,11 +570,71 @@ impl<T: IntoBytes, const N: usize> IntoBytes for [T; N] {
             sequence<T>(elements<T, N>(x))
         }
     }
+
+    logic fn bytes_count(x: Snap<[T; N]>) -> @(
+        len(<[T; N] as IntoBytes>::bytes(x)) === value_size<[T; N]>(x)
+    ) {
+        let expanded: @(
+            <[T; N] as IntoBytes>::bytes(x)
+                === if decide!(layout_size<[T; N]>() === 0) {
+                    List::Nil
+                } else {
+                    sequence<T>(elements<T, N>(x))
+                }
+        ) = prove!(<[T; N] as IntoBytes>::bytes(x) === unfold!(<[T; N] as IntoBytes>::bytes(x)));
+        if decide!(layout_size<[T; N]>() === 0) {
+            let zero: @(decide!(layout_size<[T; N]>() === 0) === true) = _;
+            let _bytes: @(<[T; N] as IntoBytes>::bytes(x) === List::Nil) =
+                subst(
+                    zero,
+                    |q: bool| <[T; N] as IntoBytes>::bytes(x)
+                        === if q {
+                            List::Nil
+                        } else {
+                            sequence<T>(elements<T, N>(x))
+                        },
+                    expanded,
+                );
+            let _empty = logical::len_nil<Snap<u8>>();
+            prove!(_) by |g: Goal| g.substitute().check()
+        } else {
+            let positive: @(decide!(layout_size<[T; N]>() === 0) === false) = _;
+            let _bytes: @(<[T; N] as IntoBytes>::bytes(x) === sequence<T>(elements<T, N>(x))) =
+                subst(
+                    positive,
+                    |q: bool| <[T; N] as IntoBytes>::bytes(x)
+                        === if q {
+                            List::Nil
+                        } else {
+                            sequence<T>(elements<T, N>(x))
+                        },
+                    expanded,
+                );
+            let _size = nonempty_array<T, N>(_);
+            let _len = element_count<T, N>(x);
+            let _parts = sequence_size<T>(elements<T, N>(x));
+            let _whole =
+                subst(
+                    _len,
+                    |n: Nat| len(sequence<T>(elements<T, N>(x))) === n * layout_size<T>(),
+                    _parts,
+                );
+            let _combined: @(len(sequence<T>(elements<T, N>(x))) === layout_size<[T; N]>()) = _;
+            prove!(_) by |g: Goal| g.substitute().check()
+        }
+    }
 }
 
 impl<T: IntoBytes> IntoBytes for [T] {
     logic fn bytes(x: Snap<[T]>) -> List<Snap<u8>> {
         sequence<T>(logical::snapshots<T>(x))
+    }
+
+    logic fn bytes_count(x: Snap<[T]>) -> @(
+        len(<[T] as IntoBytes>::bytes(x)) === value_size<[T]>(x)
+    ) {
+        let _parts = sequence_size<T>(snapshots<T>(x));
+        prove!(_) by |g: Goal| g.open(names!(<[T] as IntoBytes>::bytes)).check()
     }
 }
 
@@ -391,82 +659,3291 @@ logic fn sequence_of_bytes(xs: List<Snap<u8>>) -> @(sequence<u8>(xs) === xs) {
     }
 }
 
-logic fn byte_slice(x: Snap<[u8]>) -> @(<[u8] as IntoBytes>::bytes(x) === logical::snapshots(x)) {
+pub logic fn byte_slice(x: Snap<[u8]>) -> @(
+    <[u8] as IntoBytes>::bytes(x) === logical::snapshots(x)
+) {
     let identity: @(sequence<u8>(logical::snapshots(x)) === logical::snapshots(x)) =
         sequence_of_bytes(logical::snapshots(x));
     prove!(_) by |g: Goal| g.open(names!(<[u8] as IntoBytes>::bytes)).check()
 }
 
-impl TryFromBytes for u8 {}
+// The number at an index has a total definition. The runtime reader
+// supplies the bound and proves the result for an actual element.
+logic fn digit(b: List<Snap<u8>>, i: Nat) -> Nat {
+    head_or(skip(b, i), 0).as_nat()
+}
 
-impl TryFromBytes for u16 {}
+logic fn digit_at(xs: List<Snap<u8>>, i: Nat, h: @(i < len(xs))) -> @(
+    (get(xs, i) # (h)).as_nat() === digit(xs, i)
+) {
+    let parts = suffix_at(xs, i, h);
+    let step = head_cons(get(xs, i) # (h), skip(xs, i + 1), 0);
+    let at = prove!(head_or(skip(xs, i), 0) === get(xs, i) # (h));
+    let byte = prove!(digit(xs, i) === unfold!(digit(xs, i)));
+    _
+}
 
-impl TryFromBytes for u32 {}
+fn read_byte(b: &[u8], i: usize) -> (v: u8)
+    needs(h: @(i < b.len()))
+    gives(@(v === digit(snapshots(snap!(b)), i)))
+{
+    let v = b[i];
+    let xs: List<Snap<u8>> = snapshots(snap!(b));
+    let _eq = length_is_len(xs);
+    let n: @(i < len(xs)) = _;
+    let a: @(i < length(xs)) = _;
+    let read = read_is_get(xs, i, a, n);
+    let _at = prove!(v === read_at(xs, i, a).as_nat());
+    let byte = digit_at(xs, i, n);
+    v
+}
 
-impl TryFromBytes for u64 {}
+fn byte_part(b: &[u8], i: usize, n: usize) -> (p: &[u8])
+    needs(f: @(i + n <= b.len()))
+    gives(@(snapshots(snap!(p)) === part(snapshots(snap!(b)), i, n)), @(p.len() === n))
+{
+    let end = i + n;
+    let xs: List<Snap<u8>> = snapshots(snap!(b));
+    let _size = view_length(xs, i, end, _, _);
+    let p = &b[i..end];
+    let row = prove!(snapshots(snap!(p)) === drop_list(i, take_list(i + n, xs)));
+    let opened: @(snapshots(snap!(p)) === unfold!(part(xs, i, n))) = _;
+    let eq: @(snapshots(snap!(p)) === part(xs, i, n)) = prove!(_)
+        by |g: Goal| g.open(names!(part)).check();
+    p
+}
 
-impl TryFromBytes for u128 {}
+impl TryFromBytes for u8 {
+    logic fn valid(b: List<Snap<u8>>) -> Prop {
+        fits<u8>(len(b))
+    }
 
-impl TryFromBytes for usize {}
+    logic fn reads(b: List<Snap<u8>>, x: Snap<u8>) -> Prop {
+        b === <u8 as IntoBytes>::bytes(x)
+    }
 
-impl TryFromBytes for i8 {}
+    fn check(b: &[u8]) -> (ok: bool)
+        gives(
+            @(
+                layout_fits<u8>()
+                    ==> (ok <==> <u8 as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b))))
+            ),
+        )
+    {
+        let _bytes = byte_slice(snap!(b));
+        let yes = b.len() == size_of<u8>();
+        let opened: @(yes <==> unfold!(<u8 as TryFromBytes>::valid(snapshots(snap!(b))))) = _;
+        let _proved: @(yes <==> <u8 as TryFromBytes>::valid(snapshots(snap!(b)))) = prove!(_)
+            by |g: Goal| g.open(names!(<u8 as TryFromBytes>::valid)).check();
+        let _contract: @(
+            yes <==> <u8 as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b)))
+        ) = prove!(_) by |g: Goal| g.substitute().check();
+        yes
+    }
+}
 
-impl TryFromBytes for i16 {}
+impl FromBytes for u8 {
+    logic fn any(b: List<Snap<u8>>, n: @(fits<u8>(len(b)))) -> @(<u8 as TryFromBytes>::valid(b)) {
+        let h: @(unfold!(<u8 as TryFromBytes>::valid(b))) = n;
+        prove!(_) by |g: Goal| g.open(names!(<u8 as TryFromBytes>::valid)).check()
+    }
+}
 
-impl TryFromBytes for i32 {}
+impl TryFromBytes for u16 {
+    logic fn valid(b: List<Snap<u8>>) -> Prop {
+        fits<u16>(len(b))
+    }
 
-impl TryFromBytes for i64 {}
+    logic fn reads(b: List<Snap<u8>>, x: Snap<u16>) -> Prop {
+        b === <u16 as IntoBytes>::bytes(x)
+    }
 
-impl TryFromBytes for i128 {}
+    fn check(b: &[u8]) -> (ok: bool)
+        gives(
+            @(
+                layout_fits<u16>()
+                    ==> (ok <==> <u16 as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b))))
+            ),
+        )
+    {
+        let _bytes = byte_slice(snap!(b));
+        let yes = b.len() == size_of<u16>();
+        let opened: @(yes <==> unfold!(<u16 as TryFromBytes>::valid(snapshots(snap!(b))))) = _;
+        let _proved: @(yes <==> <u16 as TryFromBytes>::valid(snapshots(snap!(b)))) = prove!(_)
+            by |g: Goal| g.open(names!(<u16 as TryFromBytes>::valid)).check();
+        let _contract: @(
+            yes <==> <u16 as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b)))
+        ) = prove!(_) by |g: Goal| g.substitute().check();
+        yes
+    }
+}
 
-impl TryFromBytes for isize {}
+impl FromBytes for u16 {
+    logic fn any(b: List<Snap<u8>>, n: @(fits<u16>(len(b)))) -> @(<u16 as TryFromBytes>::valid(b)) {
+        let h: @(unfold!(<u16 as TryFromBytes>::valid(b))) = n;
+        prove!(_) by |g: Goal| g.open(names!(<u16 as TryFromBytes>::valid)).check()
+    }
+}
 
-impl TryFromBytes for f32 {}
+impl TryFromBytes for u32 {
+    logic fn valid(b: List<Snap<u8>>) -> Prop {
+        fits<u32>(len(b))
+    }
 
-impl TryFromBytes for f64 {}
+    logic fn reads(b: List<Snap<u8>>, x: Snap<u32>) -> Prop {
+        b === <u32 as IntoBytes>::bytes(x)
+    }
 
-impl TryFromBytes for () {}
+    fn check(b: &[u8]) -> (ok: bool)
+        gives(
+            @(
+                layout_fits<u32>()
+                    ==> (ok <==> <u32 as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b))))
+            ),
+        )
+    {
+        let _bytes = byte_slice(snap!(b));
+        let yes = b.len() == size_of<u32>();
+        let opened: @(yes <==> unfold!(<u32 as TryFromBytes>::valid(snapshots(snap!(b))))) = _;
+        let _proved: @(yes <==> <u32 as TryFromBytes>::valid(snapshots(snap!(b)))) = prove!(_)
+            by |g: Goal| g.open(names!(<u32 as TryFromBytes>::valid)).check();
+        let _contract: @(
+            yes <==> <u32 as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b)))
+        ) = prove!(_) by |g: Goal| g.substitute().check();
+        yes
+    }
+}
 
-impl TryFromBytes for bool {}
+impl FromBytes for u32 {
+    logic fn any(b: List<Snap<u8>>, n: @(fits<u32>(len(b)))) -> @(<u32 as TryFromBytes>::valid(b)) {
+        let h: @(unfold!(<u32 as TryFromBytes>::valid(b))) = n;
+        prove!(_) by |g: Goal| g.open(names!(<u32 as TryFromBytes>::valid)).check()
+    }
+}
 
-impl TryFromBytes for char {}
+impl TryFromBytes for u64 {
+    logic fn valid(b: List<Snap<u8>>) -> Prop {
+        fits<u64>(len(b))
+    }
 
-impl TryFromBytes for str {}
+    logic fn reads(b: List<Snap<u8>>, x: Snap<u64>) -> Prop {
+        b === <u64 as IntoBytes>::bytes(x)
+    }
 
-impl<T: TryFromBytes, const N: usize> TryFromBytes for [T; N] {}
+    fn check(b: &[u8]) -> (ok: bool)
+        gives(
+            @(
+                layout_fits<u64>()
+                    ==> (ok <==> <u64 as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b))))
+            ),
+        )
+    {
+        let _bytes = byte_slice(snap!(b));
+        let yes = b.len() == size_of<u64>();
+        let opened: @(yes <==> unfold!(<u64 as TryFromBytes>::valid(snapshots(snap!(b))))) = _;
+        let _proved: @(yes <==> <u64 as TryFromBytes>::valid(snapshots(snap!(b)))) = prove!(_)
+            by |g: Goal| g.open(names!(<u64 as TryFromBytes>::valid)).check();
+        let _contract: @(
+            yes <==> <u64 as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b)))
+        ) = prove!(_) by |g: Goal| g.substitute().check();
+        yes
+    }
+}
 
-impl<T: TryFromBytes> TryFromBytes for [T] {}
+impl FromBytes for u64 {
+    logic fn any(b: List<Snap<u8>>, n: @(fits<u64>(len(b)))) -> @(<u64 as TryFromBytes>::valid(b)) {
+        let h: @(unfold!(<u64 as TryFromBytes>::valid(b))) = n;
+        prove!(_) by |g: Goal| g.open(names!(<u64 as TryFromBytes>::valid)).check()
+    }
+}
 
-impl FromBytes for u8 {}
+impl TryFromBytes for u128 {
+    logic fn valid(b: List<Snap<u8>>) -> Prop {
+        fits<u128>(len(b))
+    }
 
-impl FromBytes for u16 {}
+    logic fn reads(b: List<Snap<u8>>, x: Snap<u128>) -> Prop {
+        b === <u128 as IntoBytes>::bytes(x)
+    }
 
-impl FromBytes for u32 {}
+    fn check(b: &[u8]) -> (ok: bool)
+        gives(
+            @(
+                layout_fits<u128>()
+                    ==> (
+                        ok <==> <u128 as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b)))
+                    )
+            ),
+        )
+    {
+        let _bytes = byte_slice(snap!(b));
+        let yes = b.len() == size_of<u128>();
+        let opened: @(yes <==> unfold!(<u128 as TryFromBytes>::valid(snapshots(snap!(b))))) = _;
+        let _proved: @(yes <==> <u128 as TryFromBytes>::valid(snapshots(snap!(b)))) = prove!(_)
+            by |g: Goal| g.open(names!(<u128 as TryFromBytes>::valid)).check();
+        let _contract: @(
+            yes <==> <u128 as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b)))
+        ) = prove!(_) by |g: Goal| g.substitute().check();
+        yes
+    }
+}
 
-impl FromBytes for u64 {}
+impl FromBytes for u128 {
+    logic fn any(b: List<Snap<u8>>, n: @(fits<u128>(len(b)))) -> @(
+        <u128 as TryFromBytes>::valid(b)
+    ) {
+        let h: @(unfold!(<u128 as TryFromBytes>::valid(b))) = n;
+        prove!(_) by |g: Goal| g.open(names!(<u128 as TryFromBytes>::valid)).check()
+    }
+}
 
-impl FromBytes for u128 {}
+impl TryFromBytes for usize {
+    logic fn valid(b: List<Snap<u8>>) -> Prop {
+        fits<usize>(len(b))
+    }
 
-impl FromBytes for usize {}
+    logic fn reads(b: List<Snap<u8>>, x: Snap<usize>) -> Prop {
+        b === <usize as IntoBytes>::bytes(x)
+    }
 
-impl FromBytes for i8 {}
+    fn check(b: &[u8]) -> (ok: bool)
+        gives(
+            @(
+                layout_fits<usize>()
+                    ==> (
+                        ok <==> <usize as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b)))
+                    )
+            ),
+        )
+    {
+        let _bytes = byte_slice(snap!(b));
+        let yes = b.len() == size_of<usize>();
+        let opened: @(yes <==> unfold!(<usize as TryFromBytes>::valid(snapshots(snap!(b))))) = _;
+        let _proved: @(yes <==> <usize as TryFromBytes>::valid(snapshots(snap!(b)))) = prove!(_)
+            by |g: Goal| g.open(names!(<usize as TryFromBytes>::valid)).check();
+        let _contract: @(
+            yes <==> <usize as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b)))
+        ) = prove!(_) by |g: Goal| g.substitute().check();
+        yes
+    }
+}
 
-impl FromBytes for i16 {}
+impl FromBytes for usize {
+    logic fn any(b: List<Snap<u8>>, n: @(fits<usize>(len(b)))) -> @(
+        <usize as TryFromBytes>::valid(b)
+    ) {
+        let h: @(unfold!(<usize as TryFromBytes>::valid(b))) = n;
+        prove!(_) by |g: Goal| g.open(names!(<usize as TryFromBytes>::valid)).check()
+    }
+}
 
-impl FromBytes for i32 {}
+impl TryFromBytes for i8 {
+    logic fn valid(b: List<Snap<u8>>) -> Prop {
+        fits<i8>(len(b))
+    }
 
-impl FromBytes for i64 {}
+    logic fn reads(b: List<Snap<u8>>, x: Snap<i8>) -> Prop {
+        b === <i8 as IntoBytes>::bytes(x)
+    }
 
-impl FromBytes for i128 {}
+    fn check(b: &[u8]) -> (ok: bool)
+        gives(
+            @(
+                layout_fits<i8>()
+                    ==> (ok <==> <i8 as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b))))
+            ),
+        )
+    {
+        let _bytes = byte_slice(snap!(b));
+        let yes = b.len() == size_of<i8>();
+        let opened: @(yes <==> unfold!(<i8 as TryFromBytes>::valid(snapshots(snap!(b))))) = _;
+        let _proved: @(yes <==> <i8 as TryFromBytes>::valid(snapshots(snap!(b)))) = prove!(_)
+            by |g: Goal| g.open(names!(<i8 as TryFromBytes>::valid)).check();
+        let _contract: @(
+            yes <==> <i8 as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b)))
+        ) = prove!(_) by |g: Goal| g.substitute().check();
+        yes
+    }
+}
 
-impl FromBytes for isize {}
+impl FromBytes for i8 {
+    logic fn any(b: List<Snap<u8>>, n: @(fits<i8>(len(b)))) -> @(<i8 as TryFromBytes>::valid(b)) {
+        let h: @(unfold!(<i8 as TryFromBytes>::valid(b))) = n;
+        prove!(_) by |g: Goal| g.open(names!(<i8 as TryFromBytes>::valid)).check()
+    }
+}
 
-impl FromBytes for f32 {}
+impl TryFromBytes for i16 {
+    logic fn valid(b: List<Snap<u8>>) -> Prop {
+        fits<i16>(len(b))
+    }
 
-impl FromBytes for f64 {}
+    logic fn reads(b: List<Snap<u8>>, x: Snap<i16>) -> Prop {
+        b === <i16 as IntoBytes>::bytes(x)
+    }
 
-impl FromBytes for () {}
+    fn check(b: &[u8]) -> (ok: bool)
+        gives(
+            @(
+                layout_fits<i16>()
+                    ==> (ok <==> <i16 as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b))))
+            ),
+        )
+    {
+        let _bytes = byte_slice(snap!(b));
+        let yes = b.len() == size_of<i16>();
+        let opened: @(yes <==> unfold!(<i16 as TryFromBytes>::valid(snapshots(snap!(b))))) = _;
+        let _proved: @(yes <==> <i16 as TryFromBytes>::valid(snapshots(snap!(b)))) = prove!(_)
+            by |g: Goal| g.open(names!(<i16 as TryFromBytes>::valid)).check();
+        let _contract: @(
+            yes <==> <i16 as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b)))
+        ) = prove!(_) by |g: Goal| g.substitute().check();
+        yes
+    }
+}
 
-impl<T: FromBytes, const N: usize> FromBytes for [T; N] {}
+impl FromBytes for i16 {
+    logic fn any(b: List<Snap<u8>>, n: @(fits<i16>(len(b)))) -> @(<i16 as TryFromBytes>::valid(b)) {
+        let h: @(unfold!(<i16 as TryFromBytes>::valid(b))) = n;
+        prove!(_) by |g: Goal| g.open(names!(<i16 as TryFromBytes>::valid)).check()
+    }
+}
 
-impl<T: FromBytes> FromBytes for [T] {}
+impl TryFromBytes for i32 {
+    logic fn valid(b: List<Snap<u8>>) -> Prop {
+        fits<i32>(len(b))
+    }
+
+    logic fn reads(b: List<Snap<u8>>, x: Snap<i32>) -> Prop {
+        b === <i32 as IntoBytes>::bytes(x)
+    }
+
+    fn check(b: &[u8]) -> (ok: bool)
+        gives(
+            @(
+                layout_fits<i32>()
+                    ==> (ok <==> <i32 as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b))))
+            ),
+        )
+    {
+        let _bytes = byte_slice(snap!(b));
+        let yes = b.len() == size_of<i32>();
+        let opened: @(yes <==> unfold!(<i32 as TryFromBytes>::valid(snapshots(snap!(b))))) = _;
+        let _proved: @(yes <==> <i32 as TryFromBytes>::valid(snapshots(snap!(b)))) = prove!(_)
+            by |g: Goal| g.open(names!(<i32 as TryFromBytes>::valid)).check();
+        let _contract: @(
+            yes <==> <i32 as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b)))
+        ) = prove!(_) by |g: Goal| g.substitute().check();
+        yes
+    }
+}
+
+impl FromBytes for i32 {
+    logic fn any(b: List<Snap<u8>>, n: @(fits<i32>(len(b)))) -> @(<i32 as TryFromBytes>::valid(b)) {
+        let h: @(unfold!(<i32 as TryFromBytes>::valid(b))) = n;
+        prove!(_) by |g: Goal| g.open(names!(<i32 as TryFromBytes>::valid)).check()
+    }
+}
+
+impl TryFromBytes for i64 {
+    logic fn valid(b: List<Snap<u8>>) -> Prop {
+        fits<i64>(len(b))
+    }
+
+    logic fn reads(b: List<Snap<u8>>, x: Snap<i64>) -> Prop {
+        b === <i64 as IntoBytes>::bytes(x)
+    }
+
+    fn check(b: &[u8]) -> (ok: bool)
+        gives(
+            @(
+                layout_fits<i64>()
+                    ==> (ok <==> <i64 as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b))))
+            ),
+        )
+    {
+        let _bytes = byte_slice(snap!(b));
+        let yes = b.len() == size_of<i64>();
+        let opened: @(yes <==> unfold!(<i64 as TryFromBytes>::valid(snapshots(snap!(b))))) = _;
+        let _proved: @(yes <==> <i64 as TryFromBytes>::valid(snapshots(snap!(b)))) = prove!(_)
+            by |g: Goal| g.open(names!(<i64 as TryFromBytes>::valid)).check();
+        let _contract: @(
+            yes <==> <i64 as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b)))
+        ) = prove!(_) by |g: Goal| g.substitute().check();
+        yes
+    }
+}
+
+impl FromBytes for i64 {
+    logic fn any(b: List<Snap<u8>>, n: @(fits<i64>(len(b)))) -> @(<i64 as TryFromBytes>::valid(b)) {
+        let h: @(unfold!(<i64 as TryFromBytes>::valid(b))) = n;
+        prove!(_) by |g: Goal| g.open(names!(<i64 as TryFromBytes>::valid)).check()
+    }
+}
+
+impl TryFromBytes for i128 {
+    logic fn valid(b: List<Snap<u8>>) -> Prop {
+        fits<i128>(len(b))
+    }
+
+    logic fn reads(b: List<Snap<u8>>, x: Snap<i128>) -> Prop {
+        b === <i128 as IntoBytes>::bytes(x)
+    }
+
+    fn check(b: &[u8]) -> (ok: bool)
+        gives(
+            @(
+                layout_fits<i128>()
+                    ==> (
+                        ok <==> <i128 as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b)))
+                    )
+            ),
+        )
+    {
+        let _bytes = byte_slice(snap!(b));
+        let yes = b.len() == size_of<i128>();
+        let opened: @(yes <==> unfold!(<i128 as TryFromBytes>::valid(snapshots(snap!(b))))) = _;
+        let _proved: @(yes <==> <i128 as TryFromBytes>::valid(snapshots(snap!(b)))) = prove!(_)
+            by |g: Goal| g.open(names!(<i128 as TryFromBytes>::valid)).check();
+        let _contract: @(
+            yes <==> <i128 as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b)))
+        ) = prove!(_) by |g: Goal| g.substitute().check();
+        yes
+    }
+}
+
+impl FromBytes for i128 {
+    logic fn any(b: List<Snap<u8>>, n: @(fits<i128>(len(b)))) -> @(
+        <i128 as TryFromBytes>::valid(b)
+    ) {
+        let h: @(unfold!(<i128 as TryFromBytes>::valid(b))) = n;
+        prove!(_) by |g: Goal| g.open(names!(<i128 as TryFromBytes>::valid)).check()
+    }
+}
+
+impl TryFromBytes for isize {
+    logic fn valid(b: List<Snap<u8>>) -> Prop {
+        fits<isize>(len(b))
+    }
+
+    logic fn reads(b: List<Snap<u8>>, x: Snap<isize>) -> Prop {
+        b === <isize as IntoBytes>::bytes(x)
+    }
+
+    fn check(b: &[u8]) -> (ok: bool)
+        gives(
+            @(
+                layout_fits<isize>()
+                    ==> (
+                        ok <==> <isize as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b)))
+                    )
+            ),
+        )
+    {
+        let _bytes = byte_slice(snap!(b));
+        let yes = b.len() == size_of<isize>();
+        let opened: @(yes <==> unfold!(<isize as TryFromBytes>::valid(snapshots(snap!(b))))) = _;
+        let _proved: @(yes <==> <isize as TryFromBytes>::valid(snapshots(snap!(b)))) = prove!(_)
+            by |g: Goal| g.open(names!(<isize as TryFromBytes>::valid)).check();
+        let _contract: @(
+            yes <==> <isize as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b)))
+        ) = prove!(_) by |g: Goal| g.substitute().check();
+        yes
+    }
+}
+
+impl FromBytes for isize {
+    logic fn any(b: List<Snap<u8>>, n: @(fits<isize>(len(b)))) -> @(
+        <isize as TryFromBytes>::valid(b)
+    ) {
+        let h: @(unfold!(<isize as TryFromBytes>::valid(b))) = n;
+        prove!(_) by |g: Goal| g.open(names!(<isize as TryFromBytes>::valid)).check()
+    }
+}
+
+impl TryFromBytes for f32 {
+    logic fn valid(b: List<Snap<u8>>) -> Prop {
+        fits<f32>(len(b))
+    }
+
+    logic fn reads(b: List<Snap<u8>>, x: Snap<f32>) -> Prop {
+        b === <f32 as IntoBytes>::bytes(x)
+    }
+
+    fn check(b: &[u8]) -> (ok: bool)
+        gives(
+            @(
+                layout_fits<f32>()
+                    ==> (ok <==> <f32 as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b))))
+            ),
+        )
+    {
+        let _bytes = byte_slice(snap!(b));
+        let yes = b.len() == size_of<f32>();
+        let opened: @(yes <==> unfold!(<f32 as TryFromBytes>::valid(snapshots(snap!(b))))) = _;
+        let _proved: @(yes <==> <f32 as TryFromBytes>::valid(snapshots(snap!(b)))) = prove!(_)
+            by |g: Goal| g.open(names!(<f32 as TryFromBytes>::valid)).check();
+        let _contract: @(
+            yes <==> <f32 as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b)))
+        ) = prove!(_) by |g: Goal| g.substitute().check();
+        yes
+    }
+}
+
+impl FromBytes for f32 {
+    logic fn any(b: List<Snap<u8>>, n: @(fits<f32>(len(b)))) -> @(<f32 as TryFromBytes>::valid(b)) {
+        let h: @(unfold!(<f32 as TryFromBytes>::valid(b))) = n;
+        prove!(_) by |g: Goal| g.open(names!(<f32 as TryFromBytes>::valid)).check()
+    }
+}
+
+impl TryFromBytes for f64 {
+    logic fn valid(b: List<Snap<u8>>) -> Prop {
+        fits<f64>(len(b))
+    }
+
+    logic fn reads(b: List<Snap<u8>>, x: Snap<f64>) -> Prop {
+        b === <f64 as IntoBytes>::bytes(x)
+    }
+
+    fn check(b: &[u8]) -> (ok: bool)
+        gives(
+            @(
+                layout_fits<f64>()
+                    ==> (ok <==> <f64 as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b))))
+            ),
+        )
+    {
+        let _bytes = byte_slice(snap!(b));
+        let yes = b.len() == size_of<f64>();
+        let opened: @(yes <==> unfold!(<f64 as TryFromBytes>::valid(snapshots(snap!(b))))) = _;
+        let _proved: @(yes <==> <f64 as TryFromBytes>::valid(snapshots(snap!(b)))) = prove!(_)
+            by |g: Goal| g.open(names!(<f64 as TryFromBytes>::valid)).check();
+        let _contract: @(
+            yes <==> <f64 as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b)))
+        ) = prove!(_) by |g: Goal| g.substitute().check();
+        yes
+    }
+}
+
+impl FromBytes for f64 {
+    logic fn any(b: List<Snap<u8>>, n: @(fits<f64>(len(b)))) -> @(<f64 as TryFromBytes>::valid(b)) {
+        let h: @(unfold!(<f64 as TryFromBytes>::valid(b))) = n;
+        prove!(_) by |g: Goal| g.open(names!(<f64 as TryFromBytes>::valid)).check()
+    }
+}
+
+impl TryFromBytes for () {
+    logic fn valid(b: List<Snap<u8>>) -> Prop {
+        fits<()>(len(b))
+    }
+
+    logic fn reads(b: List<Snap<u8>>, x: Snap<()>) -> Prop {
+        b === <() as IntoBytes>::bytes(x)
+    }
+
+    fn check(b: &[u8]) -> (ok: bool)
+        gives(
+            @(
+                layout_fits<()>()
+                    ==> (ok <==> <() as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b))))
+            ),
+        )
+    {
+        let _bytes = byte_slice(snap!(b));
+        let yes = b.len() == size_of<()>();
+        let opened: @(yes <==> unfold!(<() as TryFromBytes>::valid(snapshots(snap!(b))))) = _;
+        let _proved: @(yes <==> <() as TryFromBytes>::valid(snapshots(snap!(b)))) = prove!(_)
+            by |g: Goal| g.open(names!(<() as TryFromBytes>::valid)).check();
+        let _contract: @(
+            yes <==> <() as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b)))
+        ) = prove!(_) by |g: Goal| g.substitute().check();
+        yes
+    }
+}
+
+impl FromBytes for () {
+    logic fn any(b: List<Snap<u8>>, n: @(fits<()>(len(b)))) -> @(<() as TryFromBytes>::valid(b)) {
+        let h: @(unfold!(<() as TryFromBytes>::valid(b))) = n;
+        prove!(_) by |g: Goal| g.open(names!(<() as TryFromBytes>::valid)).check()
+    }
+}
+
+impl TryFromBytes for bool {
+    logic fn valid(b: List<Snap<u8>>) -> Prop {
+        fits<bool>(len(b)) && digit(b, 0) <= 1
+    }
+
+    logic fn reads(b: List<Snap<u8>>, x: Snap<bool>) -> Prop {
+        b === <bool as IntoBytes>::bytes(x)
+    }
+
+    fn check(b: &[u8]) -> (ok: bool)
+        gives(
+            @(
+                layout_fits<bool>()
+                    ==> (
+                        ok <==> <bool as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b)))
+                    )
+            ),
+        )
+    {
+        let _bytes = byte_slice(snap!(b));
+        let n = b.len();
+        if n == 1 {
+            let v = read_byte(&b, 0);
+            let yes = v <= 1;
+            let opened: @(yes <==> unfold!(<bool as TryFromBytes>::valid(snapshots(snap!(b))))) = _;
+            let _proved: @(yes <==> <bool as TryFromBytes>::valid(snapshots(snap!(b)))) = prove!(_)
+                by |g: Goal| g.open(names!(<bool as TryFromBytes>::valid)).check();
+            let _contract: @(
+                yes <==> <bool as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b)))
+            ) = prove!(_) by |g: Goal| g.substitute().check();
+            yes
+        } else {
+            let opened: @(!unfold!(<bool as TryFromBytes>::valid(snapshots(snap!(b))))) = _;
+            let _bad: @(!<bool as TryFromBytes>::valid(snapshots(snap!(b)))) = prove!(_)
+                by |g: Goal| g.open(names!(<bool as TryFromBytes>::valid)).check();
+            let _contract: @(
+                !<bool as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b)))
+            ) = prove!(_) by |g: Goal| g.substitute().check();
+            false
+        }
+    }
+}
+
+fn is_scalar(d: u8, c: u8, a: u8) -> (ok: bool)
+    gives(@(ok <==> (d === 0 && c <= 16 && (c === 0 ==> !(216 <= a && a < 224)))))
+{
+    if d != 0 {
+        return false;
+    }
+    if c > 16 {
+        return false;
+    }
+    if c != 0 {
+        return true;
+    }
+    if a < 216 {
+        return true;
+    }
+    a >= 224
+}
+
+logic fn scalar_code(d: Nat, c: Nat, a: Nat) -> Prop {
+    d === 0 && c <= 16 && (c === 0 ==> !(216 <= a && a < 224))
+}
+
+// Positions of the three most significant bytes of a native u32.
+// ByteScalars.scalar_digits proves that the fourth byte cannot affect validity.
+#[cfg(target_endian = "little")]
+const CHAR_TOP: usize = 3;
+
+#[cfg(target_endian = "big")]
+const CHAR_TOP: usize = 0;
+
+#[cfg(target_endian = "little")]
+const CHAR_HIGH: usize = 2;
+
+#[cfg(target_endian = "big")]
+const CHAR_HIGH: usize = 1;
+
+#[cfg(target_endian = "little")]
+const CHAR_MID: usize = 1;
+
+#[cfg(target_endian = "big")]
+const CHAR_MID: usize = 2;
+
+logic fn certify(
+    xs: List<Snap<u8>>,
+    d: Nat,
+    c: Nat,
+    a: Nat,
+    t: Prop,
+    h: @(t <==> scalar_code(d, c, a)),
+    hi: @(digit(xs, CHAR_TOP) === d),
+    mid: @(digit(xs, CHAR_HIGH) === c),
+    lo: @(digit(xs, CHAR_MID) === a),
+) -> @(t <==> scalar_code(digit(xs, CHAR_TOP), digit(xs, CHAR_HIGH), digit(xs, CHAR_MID))) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+impl TryFromBytes for char {
+    logic fn valid(b: List<Snap<u8>>) -> Prop {
+        fits<char>(len(b))
+            && scalar_code(digit(b, CHAR_TOP), digit(b, CHAR_HIGH), digit(b, CHAR_MID))
+    }
+
+    logic fn reads(b: List<Snap<u8>>, x: Snap<char>) -> Prop {
+        b === <char as IntoBytes>::bytes(x)
+    }
+
+    fn check(b: &[u8]) -> (ok: bool)
+        gives(
+            @(
+                layout_fits<char>()
+                    ==> (
+                        ok <==> <char as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b)))
+                    )
+            ),
+        )
+    {
+        let _bytes = byte_slice(snap!(b));
+        let n = b.len();
+        if n == 4 {
+            let d = read_byte(&b, CHAR_TOP);
+            let c = read_byte(&b, CHAR_HIGH);
+            let a = read_byte(&b, CHAR_MID);
+            let yes = is_scalar(d, c, a);
+            let _verified: @(yes <==> scalar_code(d, c, a)) = prove!(_)
+                by |g: Goal| g.open(names!(scalar_code)).check();
+            let _high = prove!(d === digit(snapshots(snap!(b)), CHAR_TOP));
+            let _middle = prove!(c === digit(snapshots(snap!(b)), CHAR_HIGH));
+            let _low = prove!(a === digit(snapshots(snap!(b)), CHAR_MID));
+            let _length = prove!(fits<char>(len(snapshots(snap!(b)))));
+            let _e = certify(snapshots(snap!(b)), d, c, a, yes, _verified, _, _, _);
+            let opened: @(yes <==> unfold!(<char as TryFromBytes>::valid(snapshots(snap!(b))))) = _;
+            let _proved: @(yes <==> <char as TryFromBytes>::valid(snapshots(snap!(b)))) = prove!(_)
+                by |g: Goal| g.open(names!(<char as TryFromBytes>::valid)).check();
+            let _contract: @(
+                yes <==> <char as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b)))
+            ) = prove!(_) by |g: Goal| g.substitute().check();
+            yes
+        } else {
+            let opened: @(!unfold!(<char as TryFromBytes>::valid(snapshots(snap!(b))))) = _;
+            let _bad: @(!<char as TryFromBytes>::valid(snapshots(snap!(b)))) = prove!(_)
+                by |g: Goal| g.open(names!(<char as TryFromBytes>::valid)).check();
+            let _contract: @(
+                !<char as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b)))
+            ) = prove!(_) by |g: Goal| g.substitute().check();
+            false
+        }
+    }
+}
+
+// This is Layout.array_size from the kernel's checked prelude. The
+// premise includes the element's layout even at a count of zero.
+#[attr(Lang { item: "layout.array_size" })]
+pub logic fn array_size<T, const N: usize>(_f: @(layout_fits<[T; N]>())) -> @(
+    layout_fits<T>() && layout_size<[T; N]>() === N * layout_size<T>()
+);
+
+// Equal extents survive repetition, including when both arrays
+// overflow and their logical sizes are zero.
+#[attr(Lang { item: "layout.same_array" })]
+pub logic fn same_array_size<T, U, const N: usize>(
+    _size: @(layout_size<T>() === layout_size<U>()),
+    _align: @(layout_align<T>() === layout_align<U>()),
+) -> @(layout_size<[T; N]>() === layout_size<[U; N]>());
+
+pub logic fn part_size(b: List<Snap<u8>>, i: Nat, n: Nat, _h: @(i + n <= len(b))) -> @(
+    len(part(b, i, n)) === n
+) {
+    let _bound = length_is_len(b);
+    let _length = view_length(b, i, i + n, _, _);
+    let _same = length_is_len(drop_list(i, take_list(i + n, b)));
+    let _size = prove!(len(drop_list(i, take_list(i + n, b))) === n);
+    prove!(_) by |g: Goal| g.open(names!(part)).check()
+}
+
+// The parts of the writer are in element order even for a width of zero.
+logic fn take_prefix(xs: List<Snap<u8>>, ys: List<Snap<u8>>) -> @(
+    take_list(length(xs), logical::append(xs, ys)) === xs
+) {
+    match xs {
+        List::Nil => {
+            let _nil = logical::append_nil(ys);
+            let _zero: @(take_list(0, ys) === List::Nil) = match ys {
+                List::Nil => _,
+                List::Cons(_, _) => _,
+            };
+            prove!(_) by |g: Goal| g.substitute().check()
+        },
+        List::Cons(x, rest) => {
+            let _step = logical::append_cons(x, rest, ys);
+            let _ih: @(take_list(length(rest), logical::append(rest, ys)) === rest) =
+                take_prefix(rest, ys);
+            let _lift = logical::congr(_ih, |tail: List<Snap<u8>>| List::Cons(x, tail));
+            prove!(_) by |g: Goal| g.substitute().check()
+        },
+    }
+}
+
+logic fn skip_prefix(xs: List<Snap<u8>>, ys: List<Snap<u8>>, i: Nat, end: Nat) -> @(
+    drop_list(i + length(xs), take_list(end + length(xs), logical::append(xs, ys)))
+        === drop_list(i, take_list(end, ys))
+) {
+    match xs {
+        List::Nil => {
+            let _nil = logical::append_nil(ys);
+            prove!(_) by |g: Goal| g.substitute().check()
+        },
+        List::Cons(x, rest) => {
+            let _step = logical::append_cons(x, rest, ys);
+            let _ih: @(
+                drop_list(
+                    i + length(rest),
+                    take_list(end + length(rest), logical::append(rest, ys)),
+                )
+                    === drop_list(i, take_list(end, ys))
+            ) =
+                skip_prefix(rest, ys, i, end);
+            prove!(_) by |g: Goal| g.substitute().check()
+        },
+    }
+}
+
+logic fn first_part(xs: List<Snap<u8>>, ys: List<Snap<u8>>, n: Nat, _size: @(len(xs) === n)) -> @(
+    part(logical::append(xs, ys), 0, n) === xs
+) {
+    let _n = length_is_len(xs);
+    let _step = take_prefix(xs, ys);
+    let _end = prove!(length(xs) === 0 + n);
+    let _drop = logical::drop_zero(take_list(0 + n, logical::append(xs, ys)));
+    let _t: @(take_list(0 + n, logical::append(xs, ys)) === xs) =
+        subst(_end, |j: Nat| take_list(j, logical::append(xs, ys)) === xs, _step);
+    let _p: @(drop_list(0, take_list(0 + n, logical::append(xs, ys))) === xs) =
+        logical::trans(_drop, _t);
+    let e: @(
+        part(logical::append(xs, ys), 0, n)
+            === drop_list(0, take_list(0 + n, logical::append(xs, ys)))
+    ) = prove!(
+        part(logical::append(xs, ys), 0, n) === unfold!(part(logical::append(xs, ys), 0, n))
+    );
+    logical::trans(e, _p)
+}
+
+logic fn later_part(
+    xs: List<Snap<u8>>,
+    ys: List<Snap<u8>>,
+    i: Nat,
+    n: Nat,
+    _size: @(len(xs) === n),
+) -> @(part(logical::append(xs, ys), i + n, n) === part(ys, i, n)) {
+    let _n = length_is_len(xs);
+    let _step = skip_prefix(xs, ys, i, i + n);
+    let _end = prove!(length(xs) === n);
+    let _p: @(
+        drop_list(i + n, take_list(i + n + n, logical::append(xs, ys)))
+            === drop_list(i, take_list(i + n, ys))
+    ) =
+        subst(
+            _end,
+            |j: Nat| drop_list(i + j, take_list(i + n + j, logical::append(xs, ys)))
+                === drop_list(i, take_list(i + n, ys)),
+            _step,
+        );
+    let e: @(
+        part(logical::append(xs, ys), i + n, n)
+            === drop_list(i + n, take_list(i + n + n, logical::append(xs, ys)))
+    ) = prove!(
+        part(logical::append(xs, ys), i + n, n) === unfold!(part(logical::append(xs, ys), i + n, n))
+    );
+    let t: @(part(ys, i, n) === drop_list(i, take_list(i + n, ys))) = prove!(
+        part(ys, i, n) === unfold!(part(ys, i, n))
+    );
+    logical::trans(logical::trans(e, _p), logical::sym(t))
+}
+
+logic fn sequence_part<T: IntoBytes>(xs: List<Snap<T>>, i: Nat) -> @(
+    forall |h: @(i < length(xs))|
+        part(sequence<T>(xs), i * layout_size<T>(), layout_size<T>())
+            === T::bytes(read_at(xs, i, h))
+) {
+    match xs {
+        List::Nil => |_h| {
+            let _z: @(length<Snap<T>>(List::Nil) === 0) = _;
+            let _no: @(False) = _;
+            _
+        },
+        List::Cons(x, rest) => {
+
+            let _size = bytes_len<T>(x);
+            let _more = sequence_size<T>(rest);
+            let _step = prove!(
+                sequence<T>(List::Cons(x, rest)) === logical::append(T::bytes(x), sequence<T>(rest))
+            )
+                by |g: Goal| g.open(names!(sequence)).check();
+            logical::index_cases(
+                |j: Nat| forall |h: @(j < length(List::Cons(x, rest)))|
+                    part(sequence<T>(List::Cons(x, rest)), j * layout_size<T>(), layout_size<T>())
+                        === T::bytes(read_at(List::Cons(x, rest), j, h)),
+                i,
+                |_h| {
+                    let _zero = logical::zero_mul(layout_size<T>());
+                    let _first =
+                        first_part(T::bytes(x), sequence<T>(rest), layout_size<T>(), _size);
+                    prove!(_) by |g: Goal| g.substitute().check()
+                },
+                |k, _h| {
+                    let _len: @(length(List::Cons(x, rest)) === length(rest) + 1) = _;
+                    let p: @(k < length(rest)) = _;
+                    let _ih: @(
+                        part(sequence<T>(rest), k * layout_size<T>(), layout_size<T>())
+                            === T::bytes(read_at(rest, k, p))
+                    ) =
+                        sequence_part<T>(rest, k)(p);
+                    let _inc = logical::succ_mul(k, layout_size<T>());
+                    let _later =
+                        later_part(
+                            T::bytes(x),
+                            sequence<T>(rest),
+                            k * layout_size<T>(),
+                            layout_size<T>(),
+                            _size,
+                        );
+                    prove!(_) by |g: Goal| g.substitute().check()
+                },
+            )
+        },
+    }
+}
+
+pub logic fn slice_part<T: IntoBytes>(x: Snap<[T]>, i: Nat, h: @(i < len(snapshots(x)))) -> @(
+    part(<[T] as IntoBytes>::bytes(x), i * layout_size<T>(), layout_size<T>()) === T::bytes(x[i])
+) {
+    let xs = snapshots<T>(x);
+    let lk = length_is_len(xs);
+    let bound: @(i < length(xs)) = subst(logical::sym(lk), |n: Nat| i < n, h);
+    let _item: @(part(sequence<T>(xs), i * layout_size<T>(), layout_size<T>()) === T::bytes(x[i])) =
+        sequence_part<T>(xs, i)(bound);
+    prove!(_) by |g: Goal| g.open(names!(<[T] as IntoBytes>::bytes)).check()
+}
+
+// An empty representation can also come from nonempty arrays of
+// zero-sized elements. For these the sequence of all the parts is
+// empty, too. Overflow is excluded by the layout premise.
+logic fn array_sequence<T: IntoBytes, const N: usize>(
+    x: Snap<[T; N]>,
+    f: @(layout_fits<[T; N]>()),
+) -> @(<[T; N] as IntoBytes>::bytes(x) === sequence<T>(elements<T, N>(x))) {
+    let expanded: @(
+        <[T; N] as IntoBytes>::bytes(x)
+            === if decide!(layout_size<[T; N]>() === 0) {
+                List::Nil
+            } else {
+                sequence<T>(elements<T, N>(x))
+            }
+    ) = prove!(<[T; N] as IntoBytes>::bytes(x) === unfold!(<[T; N] as IntoBytes>::bytes(x)));
+    if decide!(layout_size<[T; N]>() === 0) {
+        let _size = array_size<T, N>(f);
+        let _parts = sequence_size<T>(elements<T, N>(x));
+        let _whole: @(len(sequence<T>(elements<T, N>(x))) === N * layout_size<T>()) =
+            subst(
+                element_count<T, N>(x),
+                |n: Nat| len(sequence<T>(elements<T, N>(x))) === n * layout_size<T>(),
+                _parts,
+            );
+        let _empty = len_zero(sequence<T>(elements<T, N>(x)), _);
+        let zero: @(decide!(layout_size<[T; N]>() === 0) === true) = _;
+        let nil: @(<[T; N] as IntoBytes>::bytes(x) === List::Nil) =
+            subst(
+                zero,
+                |q: bool| <[T; N] as IntoBytes>::bytes(x)
+                    === if q {
+                        List::Nil
+                    } else {
+                        sequence<T>(elements<T, N>(x))
+                    },
+                expanded,
+            );
+        logical::trans(nil, logical::sym(_empty))
+    } else {
+        let positive: @(decide!(layout_size<[T; N]>() === 0) === false) = _;
+        subst(
+            positive,
+            |q: bool| <[T; N] as IntoBytes>::bytes(x)
+                === if q {
+                    List::Nil
+                } else {
+                    sequence<T>(elements<T, N>(x))
+                },
+            expanded,
+        )
+    }
+}
+
+pub logic fn array_part<T: IntoBytes, const N: usize>(
+    x: Snap<[T; N]>,
+    i: Nat,
+    h: @(i < N),
+    f: @(layout_fits<[T; N]>()),
+) -> @(
+    part(<[T; N] as IntoBytes>::bytes(x), i * layout_size<T>(), layout_size<T>()) === T::bytes(x[i])
+) {
+    let xs = elements<T, N>(x);
+    let at: @(length(xs) === N) = logical::trans(length_is_len(xs), element_count<T, N>(x));
+    let bound: @(i < length(xs)) = subst(logical::sym(at), |n: Nat| i < n, h);
+    let item: @(part(sequence<T>(xs), i * layout_size<T>(), layout_size<T>()) === T::bytes(x[i])) =
+        sequence_part<T>(xs, i)(bound);
+    subst(
+        logical::sym(array_sequence<T, N>(x, f)),
+        |b: List<Snap<u8>>| part(b, i * layout_size<T>(), layout_size<T>()) === T::bytes(x[i]),
+        item,
+    )
+}
+
+logic fn transfer(p: Nat -> Prop, i: Nat, j: Nat, eq: @(j === i), next: @(p(i))) -> @(p(j)) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn carry<T: TryFromBytes>(
+    a: List<Snap<u8>>,
+    b: List<Snap<u8>>,
+    eq: @(b === a),
+    h: @(T::valid(a)),
+) -> @(T::valid(b)) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+fn check_items<T: TryFromBytes>(b: &[u8], count: usize) -> (ok: bool)
+    gives(
+        @(
+            (layout_fits<T>() && count * layout_size<T>() === b.len())
+                ==> (
+                    ok
+                        <==> forall |j: Nat|
+                            j < count
+                                ==> T::valid(
+                                    part(
+                                        snapshots(snap!(b)),
+                                        j * layout_size<T>(),
+                                        layout_size<T>(),
+                                    ),
+                                )
+                )
+        ),
+    )
+{
+    let xs: List<Snap<u8>> = snapshots(snap!(b));
+    let stride = size_of<T>();
+    let mut i = 0usize;
+    let mut start = 0usize;
+    let mut space: @(start <= b.len()) = _;
+    let mut index: @(start === i * layout_size<T>()) = {
+        let zero = foundation::logical::zero_mul(layout_size<T>());
+        _
+    };
+    let mut bound: @(i <= count) = _;
+    let mut prefix: @(
+        (layout_fits<T>() && count * layout_size<T>() === b.len())
+            ==> forall |j: Nat| j < i ==> T::valid(part(xs, j * layout_size<T>(), layout_size<T>()))
+    ) =
+        |_f, _j, _h| unreachable(_);
+    while i < count {
+        let step = succ_mul(i, layout_size<T>());
+        let _stride = prove!(stride === layout_size<T>());
+        if b.len() - start < stride {
+            let _short: @(!((layout_fits<T>() && count * layout_size<T>() === b.len()))) = {
+                let top = mul_le(i + 1, count, layout_size<T>(), _);
+                _
+            };
+            return false;
+        }
+        let p = &byte_part(&b, start, stride);
+        let _start = prove!(start === i * layout_size<T>());
+        let _at = prove!(snapshots(snap!(p)) === part(xs, start, stride));
+        let _here: @(
+            snapshots(snap!(p)) === part(xs, i * layout_size<T>(), layout_size<T>())
+        ) = prove!(_) by |g: Goal| g.substitute().check();
+        let _bytes = byte_slice(snap!(p));
+        let yes = T::check(&p);
+        let test: @(
+            layout_fits<T>() ==> (yes <==> T::valid(<[u8] as IntoBytes>::bytes(snap!(p))))
+        ) = _;
+        let _repr: @(
+            <[u8] as IntoBytes>::bytes(snap!(p))
+                === part(xs, i * layout_size<T>(), layout_size<T>())
+        ) = _;
+        if yes {
+            let holds: @(
+                (layout_fits<T>() && count * layout_size<T>() === b.len())
+                    ==> T::valid(<[u8] as IntoBytes>::bytes(snap!(p)))
+            ) =
+                |_f| {
+                    let _known = test(_);
+                    _
+                };
+            let current: @(
+                (layout_fits<T>() && count * layout_size<T>() === b.len())
+                    ==> T::valid(part(xs, i * layout_size<T>(), layout_size<T>()))
+            ) =
+                |f| carry<T>(
+                    <[u8] as IntoBytes>::bytes(snap!(p)),
+                    part(xs, i * layout_size<T>(), layout_size<T>()),
+                    _,
+                    holds(f),
+                );
+            let extended: @(
+                (layout_fits<T>() && count * layout_size<T>() === b.len())
+                    ==> forall |j: Nat|
+                        j < i + 1 ==> T::valid(part(xs, j * layout_size<T>(), layout_size<T>()))
+            ) =
+                |f, j, _h| if decide!(j < i) {
+                    prefix(f, j, _)
+                } else {
+                    transfer(
+                        |k: Nat| T::valid(part(xs, k * layout_size<T>(), layout_size<T>())),
+                        model!(i),
+                        j,
+                        _,
+                        current(f),
+                    )
+                };
+            let next = i + 1;
+            let eq = prove!((i + 1) * layout_size<T>() === next * layout_size<T>())
+                by |g: Goal| g.substitute().check();
+            let later: @(start + stride === next * layout_size<T>()) = _;
+            start += stride;
+            space = _;
+            i = next;
+            index = later;
+            bound = _;
+            prefix = extended;
+        } else {
+            let cannot: @(
+                (layout_fits<T>() && count * layout_size<T>() === b.len())
+                    ==> !(
+                        forall |j: Nat|
+                            j < count ==> T::valid(part(xs, j * layout_size<T>(), layout_size<T>()))
+                    )
+            ) =
+                |_f, h| {
+                    let _known = test(_);
+                    let at = h(i, _);
+                    let here =
+                        carry<T>(
+                            part(xs, i * layout_size<T>(), layout_size<T>()),
+                            <[u8] as IntoBytes>::bytes(snap!(p)),
+                            _repr,
+                            at,
+                        );
+                    _
+                };
+            let _reject: @(
+                (layout_fits<T>() && count * layout_size<T>() === b.len())
+                    ==> (
+                        false
+                            <==> forall |j: Nat|
+                                j < count
+                                    ==> T::valid(part(xs, j * layout_size<T>(), layout_size<T>()))
+                    )
+            ) =
+                |f| {
+                    let no = cannot(f);
+                    _
+                };
+            return false;
+        }
+    }
+    let done: @(
+        (layout_fits<T>() && count * layout_size<T>() === b.len())
+            ==> forall |j: Nat|
+                j < count ==> T::valid(part(xs, j * layout_size<T>(), layout_size<T>()))
+    ) =
+        |f, j, _h| prefix(f, j, _);
+    let _accept: @(
+        (layout_fits<T>() && count * layout_size<T>() === b.len())
+            ==> (
+                true
+                    <==> forall |j: Nat|
+                        j < count ==> T::valid(part(xs, j * layout_size<T>(), layout_size<T>()))
+            )
+    ) =
+        |f| {
+            let yes = done(f);
+            _
+        };
+    true
+}
+
+// Name the index proof so the law for the reader opens without a
+// fresh proof obligation for each access.
+logic fn array_at<T, const N: usize>(x: Snap<[T; N]>, i: Nat, _h: @(i < N)) -> Snap<T> {
+    x[i]
+}
+
+impl<T: TryFromBytes, const N: usize> TryFromBytes for [T; N] {
+    logic fn valid(b: List<Snap<u8>>) -> Prop {
+        fits<[T; N]>(len(b))
+            && (
+                layout_fits<[T; N]>()
+                    ==> forall |j: Nat|
+                        j < N ==> T::valid(part(b, j * layout_size<T>(), layout_size<T>()))
+            )
+    }
+
+    logic fn reads(b: List<Snap<u8>>, x: Snap<[T; N]>) -> Prop {
+        fits<[T; N]>(len(b))
+            && (
+                layout_fits<[T; N]>()
+                    ==> forall |j: Nat|
+                        forall |h: @(j < N)|
+                            T::reads(
+                                part(b, j * layout_size<T>(), layout_size<T>()),
+                                array_at<T, N>(x, j, h),
+                            )
+            )
+    }
+
+    fn check(b: &[u8]) -> (ok: bool)
+        gives(
+            @(
+                layout_fits<[T; N]>()
+                    ==> (
+                        ok
+                            <==> <[T; N] as TryFromBytes>::valid(
+                                <[u8] as IntoBytes>::bytes(snap!(b)),
+                            )
+                    )
+            ),
+        )
+    {
+        let _bytes = byte_slice(snap!(b));
+        let xs: List<Snap<u8>> = snapshots(snap!(b));
+        if b.len() != size_of<[T; N]>() {
+            let opened: @(!unfold!(<[T; N] as TryFromBytes>::valid(xs))) = _;
+            let _bad: @(!<[T; N] as TryFromBytes>::valid(xs)) = prove!(_)
+                by |g: Goal| g.open(names!(<[T; N] as TryFromBytes>::valid)).check();
+            let _contract: @(
+                !<[T; N] as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b)))
+            ) = prove!(_) by |g: Goal| g.substitute().check();
+            return false;
+        }
+        let yes = check_items<T>(&b, N);
+        let tested: @(
+            (layout_fits<T>() && N * layout_size<T>() === b.len())
+                ==> (
+                    yes
+                        <==> forall |j: Nat|
+                            j < N ==> T::valid(part(xs, j * layout_size<T>(), layout_size<T>()))
+                )
+        ) = _;
+        let opened: @(
+            layout_fits<[T; N]>() ==> (yes <==> unfold!(<[T; N] as TryFromBytes>::valid(xs)))
+        ) =
+            |f| {
+                let _size = array_size<T, N>(f);
+                let _extent = prove!(layout_size<[T; N]>() === N * layout_size<T>());
+                let _values = tested(_);
+                _
+            };
+        let _result: @(
+            layout_fits<[T; N]>() ==> (yes <==> <[T; N] as TryFromBytes>::valid(xs))
+        ) = prove!(_) by |g: Goal| g.open(names!(<[T; N] as TryFromBytes>::valid)).check();
+        let _contract: @(
+            layout_fits<[T; N]>()
+                ==> (yes <==> <[T; N] as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b))))
+        ) =
+            |f| {
+                let _answer = _result(f);
+                prove!(_) by |g: Goal| g.substitute().check()
+            };
+        yes
+    }
+}
+
+impl<T: FromBytes, const N: usize> FromBytes for [T; N] {
+    logic fn any(b: List<Snap<u8>>, n: @(fits<[T; N]>(len(b)))) -> @(
+        <[T; N] as TryFromBytes>::valid(b)
+    ) {
+        let all: @(
+            layout_fits<[T; N]>()
+                ==> forall |j: Nat|
+                    j < N ==> T::valid(part(b, j * layout_size<T>(), layout_size<T>()))
+        ) =
+            |f, j, _h| {
+                let _size = array_size<T, N>(f);
+                let _extent = prove!(layout_size<[T; N]>() === N * layout_size<T>());
+                let _top = mul_le(j + 1, N, layout_size<T>(), _);
+                let _step = succ_mul(j, layout_size<T>());
+                let _fits = prove!(len(b) === layout_size<[T; N]>());
+                let _count = prove!((j + 1) * layout_size<T>() <= N * layout_size<T>());
+                let _end = prove!(j * layout_size<T>() + layout_size<T>() <= len(b));
+                let _width = part_size(b, j * layout_size<T>(), layout_size<T>(), _);
+                T::any(part(b, j * layout_size<T>(), layout_size<T>()), _)
+            };
+        let opened: @(unfold!(<[T; N] as TryFromBytes>::valid(b))) = _;
+        prove!(_) by |g: Goal| g.open(names!(<[T; N] as TryFromBytes>::valid)).check()
+    }
+}
+
+impl<T: TryFromBytes> TryFromBytes for [T] {
+    logic fn valid(b: List<Snap<u8>>) -> Prop {
+        fits<[T]>(len(b))
+            && (
+                forall |j: Nat|
+                    j < len(b) / layout_size<T>()
+                        ==> T::valid(part(b, j * layout_size<T>(), layout_size<T>()))
+            )
+    }
+
+    logic fn reads(b: List<Snap<u8>>, x: Snap<[T]>) -> Prop {
+        fits<[T]>(len(b)) && len(snapshots(x)) === len(b) / layout_size<T>()
+            && (
+                forall |j: Nat|
+                    j < len(snapshots(x))
+                        ==> T::reads(part(b, j * layout_size<T>(), layout_size<T>()), x[j])
+            )
+    }
+
+    fn check(b: &[u8]) -> (ok: bool)
+        gives(
+            @(
+                layout_fits<[T]>()
+                    ==> (ok <==> <[T] as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b))))
+            ),
+        )
+    {
+        let _bytes = byte_slice(snap!(b));
+        let xs: List<Snap<u8>> = snapshots(snap!(b));
+        let stride = size_of<T>();
+        let n = b.len();
+        if stride == 0 {
+            let opened: @(!unfold!(<[T] as TryFromBytes>::valid(xs))) = _;
+            let _bad: @(!<[T] as TryFromBytes>::valid(xs)) = prove!(_)
+                by |g: Goal| g.open(names!(<[T] as TryFromBytes>::valid)).check();
+            let _contract: @(
+                !<[T] as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b)))
+            ) = prove!(_) by |g: Goal| g.substitute().check();
+            return false;
+        }
+        let count = n / stride;
+        let remainder = n % stride;
+        let _stride = prove!(stride === layout_size<T>());
+        let _len = prove!(n === len(xs));
+        let _div: @(count === len(xs) / stride) = subst(_len, |q: Nat| count === q / stride, _);
+        let _rem: @(remainder === len(xs) % stride) =
+            subst(_len, |q: Nat| remainder === q % stride, _);
+        let _count: @(count === len(xs) / layout_size<T>()) =
+            subst(_stride, |q: Nat| count === len(xs) / q, _div);
+        let _mod: @(remainder === len(xs) % layout_size<T>()) =
+            subst(_stride, |q: Nat| remainder === len(xs) % q, _rem);
+        if remainder != 0 {
+            let opened: @(!unfold!(<[T] as TryFromBytes>::valid(xs))) = _;
+            let _bad: @(!<[T] as TryFromBytes>::valid(xs)) = prove!(_)
+                by |g: Goal| g.open(names!(<[T] as TryFromBytes>::valid)).check();
+            let _contract: @(
+                !<[T] as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b)))
+            ) = prove!(_) by |g: Goal| g.substitute().check();
+            return false;
+        }
+        let _width = prove!(len(xs) / layout_size<T>() * layout_size<T>() === len(xs));
+        let _eq = prove!(len(xs) / layout_size<T>() === count);
+        let _span: @(count * layout_size<T>() === len(xs)) =
+            subst(_eq, |q: Nat| q * layout_size<T>() === len(xs), _width);
+        let yes = check_items<T>(&b, count);
+        let tested: @(
+            (layout_fits<T>() && count * layout_size<T>() === b.len())
+                ==> (
+                    yes
+                        <==> forall |j: Nat|
+                            j < count ==> T::valid(part(xs, j * layout_size<T>(), layout_size<T>()))
+                )
+        ) = _;
+        let opened: @(layout_fits<[T]>() ==> (yes <==> unfold!(<[T] as TryFromBytes>::valid(xs)))) =
+            |_f| {
+                let _fits = prove!(fits<[T]>(len(xs)));
+                let _checked = tested(_);
+                let _values =
+                    subst(
+                        _count,
+                        |q: Nat| yes
+                            <==> (
+                                forall |j: Nat|
+                                    j < q
+                                        ==> T::valid(
+                                            part(xs, j * layout_size<T>(), layout_size<T>()),
+                                        )
+                            ),
+                        _checked,
+                    );
+                _
+            };
+        let _result: @(layout_fits<[T]>() ==> (yes <==> <[T] as TryFromBytes>::valid(xs))) = prove!(
+            _
+        )
+            by |g: Goal| g.open(names!(<[T] as TryFromBytes>::valid)).check();
+        let _contract: @(
+            layout_fits<[T]>()
+                ==> (yes <==> <[T] as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b))))
+        ) =
+            |f| {
+                let _answer = _result(f);
+                prove!(_) by |g: Goal| g.substitute().check()
+            };
+        yes
+    }
+}
+
+impl<T: FromBytes> FromBytes for [T] {
+    logic fn any(b: List<Snap<u8>>, n: @(fits<[T]>(len(b)))) -> @(<[T] as TryFromBytes>::valid(b)) {
+        let _positive = prove!(0 < layout_size<T>());
+        let _exact = prove!(len(b) % layout_size<T>() === 0);
+        let _size = prove!(len(b) / layout_size<T>() * layout_size<T>() === len(b));
+        let all: @(
+            forall |j: Nat|
+                j < len(b) / layout_size<T>()
+                    ==> T::valid(part(b, j * layout_size<T>(), layout_size<T>()))
+        ) =
+            |j, _h| {
+                let _top = mul_le(j + 1, len(b) / layout_size<T>(), layout_size<T>(), _);
+                let _step = succ_mul(j, layout_size<T>());
+                let _count = prove!(
+                    (j + 1) * layout_size<T>() <= (len(b) / layout_size<T>()) * layout_size<T>()
+                );
+                let _end = prove!(j * layout_size<T>() + layout_size<T>() <= len(b));
+                let _width = part_size(b, j * layout_size<T>(), layout_size<T>(), _);
+                T::any(part(b, j * layout_size<T>(), layout_size<T>()), _)
+            };
+        let opened: @(unfold!(<[T] as TryFromBytes>::valid(b))) = _;
+        prove!(_) by |g: Goal| g.open(names!(<[T] as TryFromBytes>::valid)).check()
+    }
+}
+
+// Select by a byte threshold. State transitions below share this proof.
+logic fn below(x: Nat, limit: Nat, a: Nat, b: Nat) -> Nat {
+    if decide!(x < limit) {
+        a
+    } else {
+        b
+    }
+}
+
+fn select(x: u8, limit: u8, a: u8, b: u8) -> (v: u8) gives(@(v === below(x, limit, a, b))) {
+    let open: @(
+        below(x, limit, a, b)
+            === if decide!(x < limit) {
+                a
+            } else {
+                b
+            }
+    ) = prove!(below(x, limit, a, b) === unfold!(below(x, limit, a, b)));
+    if x < limit {
+        let yes: @(decide!(x < limit) === true) = _;
+        let _low: @(below(x, limit, a, b) === a) =
+            subst(
+                yes,
+                |q: bool| below(x, limit, a, b)
+                    === if q {
+                        a
+                    } else {
+                        b
+                    },
+                open,
+            );
+        return a;
+    }
+    let no: @(decide!(x < limit) === false) = _;
+    let _high: @(below(x, limit, a, b) === b) =
+        subst(
+            no,
+            |q: bool| below(x, limit, a, b)
+                === if q {
+                    a
+                } else {
+                    b
+                },
+            open,
+        );
+    b
+}
+
+// State 0 is a boundary, 1..3 count ordinary continuation bytes and
+// 8 rejects. E0, ED, F0 and F4 enter 4..7 to exclude overlong sequences,
+// surrogate code points and values beyond U+10FFFF on the next byte.
+
+logic fn leader(b: Nat) -> Nat {
+    below(
+        b,
+        128,
+        0,
+        below(
+            b,
+            194,
+            8,
+            below(
+                b,
+                224,
+                1,
+                below(
+                    b,
+                    225,
+                    4,
+                    below(
+                        b,
+                        237,
+                        2,
+                        below(
+                            b,
+                            238,
+                            5,
+                            below(
+                                b,
+                                240,
+                                2,
+                                below(b, 241, 6, below(b, 244, 3, below(b, 245, 7, 8))),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
+}
+
+fn run_leader(b: u8) -> (r: u8) gives(@(r === leader(b))) {
+    let out =
+        select(
+            b,
+            128,
+            0,
+            select(
+                b,
+                194,
+                8,
+                select(
+                    b,
+                    224,
+                    1,
+                    select(
+                        b,
+                        225,
+                        4,
+                        select(
+                            b,
+                            237,
+                            2,
+                            select(
+                                b,
+                                238,
+                                5,
+                                select(
+                                    b,
+                                    240,
+                                    2,
+                                    select(b, 241, 6, select(b, 244, 3, select(b, 245, 7, 8))),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        );
+    let _equation = prove!(leader(b) === unfold!(leader(b)));
+    let _answer: @(out === leader(b)) = prove!(_) by |g: Goal| g.substitute().check();
+    out
+}
+
+logic fn continuation(s: Nat, b: Nat) -> Nat {
+    below(
+        s,
+        2,
+        0,
+        below(
+            s,
+            3,
+            1,
+            below(
+                s,
+                4,
+                2,
+                below(
+                    s,
+                    5,
+                    below(b, 160, 8, 1),
+                    below(
+                        s,
+                        6,
+                        below(b, 160, 1, 8),
+                        below(s, 7, below(b, 144, 8, 2), below(s, 8, below(b, 144, 2, 8), 8)),
+                    ),
+                ),
+            ),
+        ),
+    )
+}
+
+fn run_continuation(s: u8, b: u8) -> (r: u8) gives(@(r === continuation(s, b))) {
+    let out =
+        select(
+            s,
+            2,
+            0,
+            select(
+                s,
+                3,
+                1,
+                select(
+                    s,
+                    4,
+                    2,
+                    select(
+                        s,
+                        5,
+                        select(b, 160, 8, 1),
+                        select(
+                            s,
+                            6,
+                            select(b, 160, 1, 8),
+                            select(
+                                s,
+                                7,
+                                select(b, 144, 8, 2),
+                                select(s, 8, select(b, 144, 2, 8), 8),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        );
+    let _equation = prove!(continuation(s, b) === unfold!(continuation(s, b)));
+    let _answer: @(out === continuation(s, b)) = prove!(_) by |g: Goal| g.substitute().check();
+    out
+}
+
+logic fn advance(s: Nat, b: Nat) -> Nat {
+    below(s, 1, leader(b), below(b, 128, 8, below(b, 192, continuation(s, b), 8)))
+}
+
+fn run_advance(s: u8, b: u8) -> (r: u8) gives(@(r === advance(s, b))) {
+    let out =
+        select(s, 1, run_leader(b), select(b, 128, 8, select(b, 192, run_continuation(s, b), 8)));
+    let _equation = prove!(advance(s, b) === unfold!(advance(s, b)));
+    let _answer: @(out === advance(s, b)) = prove!(_) by |g: Goal| g.substitute().check();
+    out
+}
+
+logic fn remaining(xs: List<Snap<u8>>, state: Nat) -> Prop {
+    match xs {
+        List::Nil => state === 0,
+        List::Cons(b, rest) => remaining(rest, advance(state, b.as_nat())),
+    }
+}
+
+logic fn utf8(xs: List<Snap<u8>>) -> Prop {
+    remaining(xs, 0)
+}
+
+logic fn next_byte(xs: List<Snap<u8>>, i: Nat, h: @(i < len(xs)), state: Nat) -> @(
+    remaining(skip(xs, i), state)
+        <==> remaining(skip(xs, i + 1), advance(state, (get(xs, i) # (h)).as_nat()))
+) {
+    let _next = suffix_at(xs, i, h);
+    let _head: @(
+        remaining(List::Cons(get(xs, i) # (h), skip(xs, i + 1)), state)
+            <==> remaining(skip(xs, i + 1), advance(state, (get(xs, i) # (h)).as_nat()))
+    ) = prove!(_) by |g: Goal| g.open(names!(remaining)).check();
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+fn check_utf8(b: &[u8]) -> (ok: bool) gives(@(ok <==> utf8(snapshots(snap!(b))))) {
+    let xs: List<Snap<u8>> = snapshots(snap!(b));
+    let _length = length_is_len(xs);
+    let _start = skip_start(xs);
+    let _open: @(utf8(xs) <==> remaining(xs, 0)) = prove!(_)
+        by |g: Goal| g.open(names!(utf8)).check();
+    let n = b.len();
+    let _size = prove!(n === len(xs));
+    let mut i = 0usize;
+    let mut state = 0u8;
+    let mut bound: @(i <= n) = _;
+    let mut suffix: @(utf8(xs) <==> remaining(skip(xs, i), state)) = prove!(_)
+        by |g: Goal| g.substitute().check();
+    while i < n {
+        let byte = b[i];
+        let a: @(i < length(xs)) = _;
+        let h: @(i < len(xs)) = _;
+        let _read = read_is_get(xs, i, a, h);
+        let _at = prove!(byte === read_at(xs, i, a).as_nat());
+        let _same = prove!(byte === (get(xs, i) # (h)).as_nat());
+        let next = run_advance(state, byte);
+        let _code = prove!(next === advance(state, byte));
+        let _step = next_byte(xs, i, h, state);
+        let later: @(utf8(xs) <==> remaining(skip(xs, i + 1), next)) = prove!(_)
+            by |g: Goal| g.substitute().check();
+        state = next;
+        i += 1;
+        bound = _;
+        suffix = later;
+    }
+    let _end = prove!(i === n);
+    let _n = prove!(i === len(xs));
+    let _last: @(len(skip(xs, i)) + i === len(xs)) = len_skip(xs, i, _);
+    let z = prove!(len(skip(xs, i)) === 0);
+    let _nil: @(skip(xs, i) === List::Nil) = len_zero(skip(xs, i), z);
+    let _empty: @(remaining(List::Nil, state) <==> state === 0) = prove!(_)
+        by |g: Goal| g.open(names!(remaining)).check();
+    let _suffix: @(utf8(xs) <==> remaining(List::Nil, state)) =
+        subst(_nil, |q: List<Snap<u8>>| utf8(xs) <==> remaining(q, state), suffix);
+    let _done: @(utf8(xs) <==> state === 0) = _;
+    state == 0
+}
+
+impl TryFromBytes for str {
+    logic fn valid(b: List<Snap<u8>>) -> Prop {
+        fits<str>(len(b)) && utf8(b)
+    }
+
+    logic fn reads(b: List<Snap<u8>>, x: Snap<str>) -> Prop {
+        b === <str as IntoBytes>::bytes(x)
+    }
+
+    fn check(b: &[u8]) -> (ok: bool)
+        gives(
+            @(
+                layout_fits<str>()
+                    ==> (ok <==> <str as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b))))
+            ),
+        )
+    {
+        let _bytes = byte_slice(snap!(b));
+        let yes = check_utf8(&b);
+        let n = b.len();
+        let _limit = prove!(n <= usize::MAX);
+        let _width = prove!(len(snapshots(snap!(b))) === n);
+        let _size = prove!(len(snapshots(snap!(b))) <= usize::MAX);
+        let _fits = prove!(fits<str>(len(snapshots(snap!(b)))));
+        let opened: @(yes <==> unfold!(<str as TryFromBytes>::valid(snapshots(snap!(b))))) = _;
+        let _proved: @(yes <==> <str as TryFromBytes>::valid(snapshots(snap!(b)))) = prove!(_)
+            by |g: Goal| g.open(names!(<str as TryFromBytes>::valid)).check();
+        let _contract: @(
+            yes <==> <str as TryFromBytes>::valid(<[u8] as IntoBytes>::bytes(snap!(b)))
+        ) = prove!(_) by |g: Goal| g.substitute().check();
+        yes
+    }
+}
+
+// Each field check reads only its own bytes, even when they are empty.
+// Padding does not enter its precondition or its test.
+pub fn check_field<T: TryFromBytes>(b: &[u8], i: usize) -> (yes: bool)
+    gives(
+        @(yes ==> i + layout_size<T>() <= b.len()),
+        @(
+            (layout_fits<T>() && i + layout_size<T>() <= b.len())
+                ==> (
+                    yes
+                        <==> T::valid(
+                            part(<[u8] as IntoBytes>::bytes(snap!(b)), i, layout_size<T>()),
+                        )
+                )
+        ),
+    )
+{
+    let _bytes = byte_slice(snap!(b));
+    let xs: List<Snap<u8>> = snapshots(snap!(b));
+    let width = size_of<T>();
+    if i > b.len() {
+        return false;
+    }
+    if width > b.len() - i {
+        return false;
+    }
+    let p = &byte_part(&b, i, width);
+    let _size = prove!(width === layout_size<T>());
+    let _at = prove!(snapshots(snap!(p)) === part(xs, i, width));
+    let _part: @(snapshots(snap!(p)) === part(xs, i, layout_size<T>())) = prove!(_)
+        by |g: Goal| g.substitute().check();
+    let _bytes_p = byte_slice(snap!(p));
+    let _same = prove!(<[u8] as IntoBytes>::bytes(snap!(p)) === part(xs, i, layout_size<T>()));
+    let _rev = prove!(xs === <[u8] as IntoBytes>::bytes(snap!(b)));
+    let _exact: @(
+        <[u8] as IntoBytes>::bytes(snap!(p))
+            === part(<[u8] as IntoBytes>::bytes(snap!(b)), i, layout_size<T>())
+    ) =
+        subst(
+            _rev,
+            |q: List<Snap<u8>>| <[u8] as IntoBytes>::bytes(snap!(p))
+                === part(q, i, layout_size<T>()),
+            _same,
+        );
+    let value = T::check(&p);
+    let test: @(
+        layout_fits<T>() ==> (value <==> T::valid(<[u8] as IntoBytes>::bytes(snap!(p))))
+    ) = _;
+    let _result: @(
+        layout_fits<T>()
+            ==> (
+                value <==> T::valid(part(<[u8] as IntoBytes>::bytes(snap!(b)), i, layout_size<T>()))
+            )
+    ) =
+        |f| subst(_exact, |q: List<Snap<u8>>| value <==> T::valid(q), test(f));
+    value
+}
+
+// A derived reader tests every field before interpreting any of
+// them. A guard is given a fresh value even when its field's bytes
+// are not aligned in the input slice.
+pub fn read_field<T: TryFromBytes>(b: &[u8], i: usize) -> (x: T)
+    needs(
+        @(i + layout_size<T>() <= b.len()),
+        valid: @(T::valid(part(<[u8] as IntoBytes>::bytes(snap!(b)), i, layout_size<T>()))),
+    )
+    gives(@(T::reads(part(<[u8] as IntoBytes>::bytes(snap!(b)), i, layout_size<T>()), snap!(x))))
+{
+    let _bytes = byte_slice(snap!(b));
+    let xs: List<Snap<u8>> = snapshots(snap!(b));
+    let width = size_of<T>();
+    let p = &byte_part(&b, i, width);
+    let _size = prove!(width === layout_size<T>());
+    let _at = prove!(snapshots(snap!(p)) === part(xs, i, width));
+    let _part: @(snapshots(snap!(p)) === part(xs, i, layout_size<T>())) = prove!(_)
+        by |g: Goal| g.substitute().check();
+    let _bytes_p = byte_slice(snap!(p));
+    let _same = prove!(<[u8] as IntoBytes>::bytes(snap!(p)) === part(xs, i, layout_size<T>()));
+    let _rev = prove!(xs === <[u8] as IntoBytes>::bytes(snap!(b)));
+    let _exact: @(
+        <[u8] as IntoBytes>::bytes(snap!(p))
+            === part(<[u8] as IntoBytes>::bytes(snap!(b)), i, layout_size<T>())
+    ) =
+        subst(
+            _rev,
+            |q: List<Snap<u8>>| <[u8] as IntoBytes>::bytes(snap!(p))
+                === part(q, i, layout_size<T>()),
+            _same,
+        );
+    let _bytes_eq = prove!(
+        part(<[u8] as IntoBytes>::bytes(snap!(b)), i, layout_size<T>())
+            === <[u8] as IntoBytes>::bytes(snap!(p))
+    );
+    let _valid: @(T::valid(<[u8] as IntoBytes>::bytes(snap!(p)))) =
+        subst(_bytes_eq, |q: List<Snap<u8>>| T::valid(q), valid);
+    let _width = part_size(xs, i, layout_size<T>(), _);
+    let _back = prove!(part(xs, i, layout_size<T>()) === <[u8] as IntoBytes>::bytes(snap!(p)));
+    let _length: @(len(<[u8] as IntoBytes>::bytes(snap!(p))) === layout_size<T>()) =
+        subst(_back, |q: List<Snap<u8>>| len(q) === layout_size<T>(), _width);
+    let x = read_representation<T>(&p) # (_length, _valid);
+    let _read: @(T::reads(<[u8] as IntoBytes>::bytes(snap!(p)), snap!(x))) = _;
+    let _part_read = subst(_exact, |q: List<Snap<u8>>| T::reads(q, snap!(x)), _read);
+    x
+}
+
+// A named join keeps both results available to the derived proof.
+pub fn both(a: bool, b: bool) -> (ok: bool) gives(@(ok <==> (a && b))) {
+    if a {
+        b
+    } else {
+        false
+    }
+}
+
+// Place the next member of a variant's payload. At runtime, subtract
+// the remainder from the upper bound. The proof uses the same rounded
+// size as Layout.field, even for a field of size zero.
+pub fn payload_offset<T>(n: usize) -> (at: usize)
+    needs(_align: @(1 <= layout_align<T>()), _size: @(n + layout_align<T>() <= usize::MAX))
+    gives(
+        @(at === (n + pred(layout_align<T>())) / layout_align<T>() * layout_align<T>()),
+        @(at <= n + layout_align<T>()),
+    )
+{
+    let a = align_of<T>();
+    let _a = prove!(a === layout_align<T>());
+    let _p = pred_pos(a, _);
+    let top = n + a - 1;
+    let _sum = prove!(top === n + pred(a));
+    let remainder = top % a;
+    let _qr = prove!(top === top / a * a + remainder);
+    let pos = top - remainder;
+    let _at = prove!(pos === top / a * a);
+    let _result: @(pos === (n + pred(a)) / a * a) = subst(_sum, |q: Nat| pos === q / a * a, _at);
+    let _out = subst(_a, |q: Nat| pos === (n + pred(q)) / q * q, _result);
+    pos
+}
+
+// Read an integer tag once, even when the enum has many cases. Padding
+// and payload bytes do not participate. The logical number is unsigned,
+// so negative discriminants are compared at their declared width.
+pub logic fn code8(xs: List<Snap<u8>>) -> Nat {
+    digit(xs, 0)
+}
+
+pub fn read_code8(b: &[u8]) -> (tag: u64)
+    needs(_n: @(1 <= b.len()))
+    gives(@(tag === code8(snapshots(snap!(b)))))
+{
+    let d0 = read_byte(&b, 0);
+    let tag: u64 = (d0 as u64);
+    let xs: List<Snap<u8>> = snapshots(snap!(b));
+    let _val = prove!(tag === d0);
+    let _d0 = prove!(d0 === digit(xs, 0));
+    let _calc: @(tag === digit(xs, 0)) = prove!(_) by |g: Goal| g.linear();
+    let _sum = prove!(tag === unfold!(code8(xs)));
+    let _value: @(tag === code8(xs)) = prove!(_) by |g: Goal| g.open(names!(code8)).check();
+    tag
+}
+
+#[cfg(target_endian = "little")]
+pub logic fn code16(xs: List<Snap<u8>>) -> Nat {
+    digit(xs, 0) + 256 * digit(xs, 1)
+}
+
+#[cfg(target_endian = "little")]
+pub fn read_code16(b: &[u8]) -> (tag: u64)
+    needs(_n: @(2 <= b.len()))
+    gives(@(tag === code16(snapshots(snap!(b)))))
+{
+    let d0 = read_byte(&b, 0);
+    let d1 = read_byte(&b, 1);
+    let tag: u64 = (d0 as u64) + 256 * (d1 as u64);
+    let xs: List<Snap<u8>> = snapshots(snap!(b));
+    let _val = prove!(tag === d0 + 256 * d1);
+    let _d0 = prove!(d0 === digit(xs, 0));
+    let _d1 = prove!(d1 === digit(xs, 1));
+    let _calc: @(tag === digit(xs, 0) + 256 * digit(xs, 1)) = prove!(_) by |g: Goal| g.linear();
+    let _sum = prove!(tag === unfold!(code16(xs)));
+    let _value: @(tag === code16(xs)) = prove!(_) by |g: Goal| g.open(names!(code16)).check();
+    tag
+}
+
+#[cfg(target_endian = "big")]
+pub logic fn code16(xs: List<Snap<u8>>) -> Nat {
+    digit(xs, 1) + 256 * digit(xs, 0)
+}
+
+#[cfg(target_endian = "big")]
+pub fn read_code16(b: &[u8]) -> (tag: u64)
+    needs(_n: @(2 <= b.len()))
+    gives(@(tag === code16(snapshots(snap!(b)))))
+{
+    let d1 = read_byte(&b, 1);
+    let d0 = read_byte(&b, 0);
+    let tag: u64 = (d1 as u64) + 256 * (d0 as u64);
+    let xs: List<Snap<u8>> = snapshots(snap!(b));
+    let _val = prove!(tag === d1 + 256 * d0);
+    let _d1 = prove!(d1 === digit(xs, 1));
+    let _d0 = prove!(d0 === digit(xs, 0));
+    let _calc: @(tag === digit(xs, 1) + 256 * digit(xs, 0)) = prove!(_) by |g: Goal| g.linear();
+    let _sum = prove!(tag === unfold!(code16(xs)));
+    let _value: @(tag === code16(xs)) = prove!(_) by |g: Goal| g.open(names!(code16)).check();
+    tag
+}
+
+#[cfg(target_endian = "little")]
+pub logic fn code32(xs: List<Snap<u8>>) -> Nat {
+    digit(xs, 0) + 256 * digit(xs, 1) + 65536 * digit(xs, 2) + 16777216 * digit(xs, 3)
+}
+
+#[cfg(target_endian = "little")]
+pub fn read_code32(b: &[u8]) -> (tag: u64)
+    needs(_n: @(4 <= b.len()))
+    gives(@(tag === code32(snapshots(snap!(b)))))
+{
+    let d0 = read_byte(&b, 0);
+    let d1 = read_byte(&b, 1);
+    let d2 = read_byte(&b, 2);
+    let d3 = read_byte(&b, 3);
+    let tag: u64 = (d0 as u64) + 256 * (d1 as u64) + 65536 * (d2 as u64) + 16777216 * (d3 as u64);
+    let xs: List<Snap<u8>> = snapshots(snap!(b));
+    let _val = prove!(tag === d0 + 256 * d1 + 65536 * d2 + 16777216 * d3);
+    let _d0 = prove!(d0 === digit(xs, 0));
+    let _d1 = prove!(d1 === digit(xs, 1));
+    let _d2 = prove!(d2 === digit(xs, 2));
+    let _d3 = prove!(d3 === digit(xs, 3));
+    let _calc: @(
+        tag === digit(xs, 0) + 256 * digit(xs, 1) + 65536 * digit(xs, 2) + 16777216 * digit(xs, 3)
+    ) = prove!(_) by |g: Goal| g.linear();
+    let _sum = prove!(tag === unfold!(code32(xs)));
+    let _value: @(tag === code32(xs)) = prove!(_) by |g: Goal| g.open(names!(code32)).check();
+    tag
+}
+
+#[cfg(target_endian = "big")]
+pub logic fn code32(xs: List<Snap<u8>>) -> Nat {
+    digit(xs, 3) + 256 * digit(xs, 2) + 65536 * digit(xs, 1) + 16777216 * digit(xs, 0)
+}
+
+#[cfg(target_endian = "big")]
+pub fn read_code32(b: &[u8]) -> (tag: u64)
+    needs(_n: @(4 <= b.len()))
+    gives(@(tag === code32(snapshots(snap!(b)))))
+{
+    let d3 = read_byte(&b, 3);
+    let d2 = read_byte(&b, 2);
+    let d1 = read_byte(&b, 1);
+    let d0 = read_byte(&b, 0);
+    let tag: u64 = (d3 as u64) + 256 * (d2 as u64) + 65536 * (d1 as u64) + 16777216 * (d0 as u64);
+    let xs: List<Snap<u8>> = snapshots(snap!(b));
+    let _val = prove!(tag === d3 + 256 * d2 + 65536 * d1 + 16777216 * d0);
+    let _d3 = prove!(d3 === digit(xs, 3));
+    let _d2 = prove!(d2 === digit(xs, 2));
+    let _d1 = prove!(d1 === digit(xs, 1));
+    let _d0 = prove!(d0 === digit(xs, 0));
+    let _calc: @(
+        tag === digit(xs, 3) + 256 * digit(xs, 2) + 65536 * digit(xs, 1) + 16777216 * digit(xs, 0)
+    ) = prove!(_) by |g: Goal| g.linear();
+    let _sum = prove!(tag === unfold!(code32(xs)));
+    let _value: @(tag === code32(xs)) = prove!(_) by |g: Goal| g.open(names!(code32)).check();
+    tag
+}
+
+#[cfg(target_endian = "little")]
+pub logic fn code64(xs: List<Snap<u8>>) -> Nat {
+    digit(xs, 0) + 256 * digit(xs, 1) + 65536 * digit(xs, 2) + 16777216 * digit(xs, 3)
+        + 4294967296 * digit(xs, 4)
+        + 1099511627776 * digit(xs, 5)
+        + 281474976710656 * digit(xs, 6)
+        + 72057594037927936 * digit(xs, 7)
+}
+
+#[cfg(target_endian = "little")]
+pub fn read_code64(b: &[u8]) -> (tag: u64)
+    needs(_n: @(8 <= b.len()))
+    gives(@(tag === code64(snapshots(snap!(b)))))
+{
+    let d0 = read_byte(&b, 0);
+    let d1 = read_byte(&b, 1);
+    let d2 = read_byte(&b, 2);
+    let d3 = read_byte(&b, 3);
+    let d4 = read_byte(&b, 4);
+    let d5 = read_byte(&b, 5);
+    let d6 = read_byte(&b, 6);
+    let d7 = read_byte(&b, 7);
+    let tag: u64 =
+        (d0 as u64) + 256 * (d1 as u64) + 65536 * (d2 as u64) + 16777216 * (d3 as u64)
+            + 4294967296 * (d4 as u64)
+            + 1099511627776 * (d5 as u64)
+            + 281474976710656 * (d6 as u64)
+            + 72057594037927936 * (d7 as u64);
+    let xs: List<Snap<u8>> = snapshots(snap!(b));
+    let _val = prove!(
+        tag
+            === d0 + 256 * d1 + 65536 * d2 + 16777216 * d3 + 4294967296 * d4 + 1099511627776 * d5
+                + 281474976710656 * d6
+                + 72057594037927936 * d7
+    );
+    let _d0 = prove!(d0 === digit(xs, 0));
+    let _d1 = prove!(d1 === digit(xs, 1));
+    let _d2 = prove!(d2 === digit(xs, 2));
+    let _d3 = prove!(d3 === digit(xs, 3));
+    let _d4 = prove!(d4 === digit(xs, 4));
+    let _d5 = prove!(d5 === digit(xs, 5));
+    let _d6 = prove!(d6 === digit(xs, 6));
+    let _d7 = prove!(d7 === digit(xs, 7));
+    let _calc: @(
+        tag
+            === digit(xs, 0) + 256 * digit(xs, 1) + 65536 * digit(xs, 2) + 16777216 * digit(xs, 3)
+                + 4294967296 * digit(xs, 4)
+                + 1099511627776 * digit(xs, 5)
+                + 281474976710656 * digit(xs, 6)
+                + 72057594037927936 * digit(xs, 7)
+    ) = prove!(_) by |g: Goal| g.linear();
+    let _sum = prove!(tag === unfold!(code64(xs)));
+    let _value: @(tag === code64(xs)) = prove!(_) by |g: Goal| g.open(names!(code64)).check();
+    tag
+}
+
+#[cfg(target_endian = "big")]
+pub logic fn code64(xs: List<Snap<u8>>) -> Nat {
+    digit(xs, 7) + 256 * digit(xs, 6) + 65536 * digit(xs, 5) + 16777216 * digit(xs, 4)
+        + 4294967296 * digit(xs, 3)
+        + 1099511627776 * digit(xs, 2)
+        + 281474976710656 * digit(xs, 1)
+        + 72057594037927936 * digit(xs, 0)
+}
+
+#[cfg(target_endian = "big")]
+pub fn read_code64(b: &[u8]) -> (tag: u64)
+    needs(_n: @(8 <= b.len()))
+    gives(@(tag === code64(snapshots(snap!(b)))))
+{
+    let d7 = read_byte(&b, 7);
+    let d6 = read_byte(&b, 6);
+    let d5 = read_byte(&b, 5);
+    let d4 = read_byte(&b, 4);
+    let d3 = read_byte(&b, 3);
+    let d2 = read_byte(&b, 2);
+    let d1 = read_byte(&b, 1);
+    let d0 = read_byte(&b, 0);
+    let tag: u64 =
+        (d7 as u64) + 256 * (d6 as u64) + 65536 * (d5 as u64) + 16777216 * (d4 as u64)
+            + 4294967296 * (d3 as u64)
+            + 1099511627776 * (d2 as u64)
+            + 281474976710656 * (d1 as u64)
+            + 72057594037927936 * (d0 as u64);
+    let xs: List<Snap<u8>> = snapshots(snap!(b));
+    let _val = prove!(
+        tag
+            === d7 + 256 * d6 + 65536 * d5 + 16777216 * d4 + 4294967296 * d3 + 1099511627776 * d2
+                + 281474976710656 * d1
+                + 72057594037927936 * d0
+    );
+    let _d7 = prove!(d7 === digit(xs, 7));
+    let _d6 = prove!(d6 === digit(xs, 6));
+    let _d5 = prove!(d5 === digit(xs, 5));
+    let _d4 = prove!(d4 === digit(xs, 4));
+    let _d3 = prove!(d3 === digit(xs, 3));
+    let _d2 = prove!(d2 === digit(xs, 2));
+    let _d1 = prove!(d1 === digit(xs, 1));
+    let _d0 = prove!(d0 === digit(xs, 0));
+    let _calc: @(
+        tag
+            === digit(xs, 7) + 256 * digit(xs, 6) + 65536 * digit(xs, 5) + 16777216 * digit(xs, 4)
+                + 4294967296 * digit(xs, 3)
+                + 1099511627776 * digit(xs, 2)
+                + 281474976710656 * digit(xs, 1)
+                + 72057594037927936 * digit(xs, 0)
+    ) = prove!(_) by |g: Goal| g.linear();
+    let _sum = prove!(tag === unfold!(code64(xs)));
+    let _value: @(tag === code64(xs)) = prove!(_) by |g: Goal| g.open(names!(code64)).check();
+    tag
+}
+
+pub logic fn code_word(xs: List<Snap<u8>>) -> Nat {
+    if decide!(layout_size<usize>() === 4) {
+        code32(xs)
+    } else {
+        code64(xs)
+    }
+}
+
+pub fn read_code_word(b: &[u8]) -> (tag: u64)
+    needs(_n: @(layout_size<usize>() <= b.len()))
+    gives(@(tag === code_word(snapshots(snap!(b)))))
+{
+    let xs: List<Snap<u8>> = snapshots(snap!(b));
+    if size_of<usize>() == 4 {
+        let tag = read_code32(&b);
+        let _read = prove!(tag === code32(xs));
+        let _opened: @(code_word(xs) === code32(xs)) = prove!(_)
+            by |g: Goal| g.open(names!(code_word)).check();
+        tag
+    } else {
+        let tag = read_code64(&b);
+        let _read = prove!(tag === code64(xs));
+        let _opened: @(code_word(xs) === code64(xs)) = prove!(_)
+            by |g: Goal| g.open(names!(code_word)).check();
+        tag
+    }
+}
+
+pub logic fn word_tag(short: Nat, wide: Nat) -> Nat {
+    if decide!(layout_size<usize>() === 4) {
+        short
+    } else {
+        wide
+    }
+}
+
+pub fn select_word(short: u64, wide: u64) -> (v: u64) gives(@(v === word_tag(short, wide))) {
+    if size_of<usize>() == 4 {
+        let _value: @(short === word_tag(short, wide)) = prove!(_)
+            by |g: Goal| g.open(names!(word_tag)).check();
+        short
+    } else {
+        let _value: @(wide === word_tag(short, wide)) = prove!(_)
+            by |g: Goal| g.open(names!(word_tag)).check();
+        wide
+    }
+}
+
+pub fn either(a: bool, b: bool) -> (ok: bool) gives(@(ok <==> (a || b))) {
+    if a {
+        true
+    } else {
+        b
+    }
+}
+
+// Case analysis is necessary for disjunction. Keep it linear in the
+// number of variants by combining two known tests at a time.
+pub logic fn disjoin(
+    p: Prop,
+    q: Prop,
+    a: bool,
+    b: bool,
+    ok: bool,
+    _x: @(a <==> p),
+    _y: @(b <==> q),
+    _z: @(ok <==> (a || b)),
+) -> @(ok <==> (p || q)) {
+    if a {
+        _
+    } else if b {
+        _
+    } else {
+        _
+    }
+}
+
+// Reuse the completed variant proof when adding the length test.
+// Reconstructing it from all the field checks repeats case analysis.
+pub logic fn with_length(n: Prop, p: Prop, yes: bool, _length: @(n), _checked: @(yes <==> p)) -> @(
+    yes <==> (n && p)
+) {
+    _
+}
+
+#[attr(Lang { item: "bytes.same_u8" })]
+logic fn same_u8(x: Snap<u8>, y: Snap<u8>, _h: @(x.as_nat() === y.as_nat())) -> @(x === y) {
+    ..
+}
+
+#[attr(Lang { item: "bytes.same_u32" })]
+logic fn same_u32(x: Snap<u32>, y: Snap<u32>, _h: @(x.as_nat() === y.as_nat())) -> @(x === y) {
+    ..
+}
+
+pub logic fn code_of_u8(x: Snap<u8>) -> @(x.as_nat() === code8(<u8 as IntoBytes>::bytes(x))) {
+    prove!(_) by |g: Goal| g.open(names!(<u8 as IntoBytes>::bytes, code8, digit)).check()
+}
+
+logic fn unique_u8(
+    b: List<Snap<u8>>,
+    x: Snap<u8>,
+    y: Snap<u8>,
+    r: @(<u8 as TryFromBytes>::reads(b, x)),
+    s: @(<u8 as TryFromBytes>::reads(b, y)),
+) -> @(x === y) {
+    let _w = code_of_u8(x);
+    let _v = code_of_u8(y);
+    let _p0 = prove!(<u8 as TryFromBytes>::reads(b, x) ==> b === <u8 as IntoBytes>::bytes(x))
+        by |g: Goal| g.open(names!(<u8 as TryFromBytes>::reads)).check();
+    let _p = _p0(r);
+    let _q0 = prove!(<u8 as TryFromBytes>::reads(b, y) ==> b === <u8 as IntoBytes>::bytes(y))
+        by |g: Goal| g.open(names!(<u8 as TryFromBytes>::reads)).check();
+    let _q = _q0(s);
+    let _n = prove!(x.as_nat() === y.as_nat()) by |g: Goal| g.substitute().check();
+    same_u8(x, y, _n)
+}
+
+logic fn unique_u32(
+    b: List<Snap<u8>>,
+    x: Snap<u32>,
+    y: Snap<u32>,
+    r: @(<u32 as TryFromBytes>::reads(b, x)),
+    s: @(<u32 as TryFromBytes>::reads(b, y)),
+) -> @(x === y) {
+    let _w = code_of_u32(x);
+    let _v = code_of_u32(y);
+    let _p0 = prove!(<u32 as TryFromBytes>::reads(b, x) ==> b === <u32 as IntoBytes>::bytes(x))
+        by |g: Goal| g.open(names!(<u32 as TryFromBytes>::reads)).check();
+    let _p = _p0(r);
+    let _q0 = prove!(<u32 as TryFromBytes>::reads(b, y) ==> b === <u32 as IntoBytes>::bytes(y))
+        by |g: Goal| g.open(names!(<u32 as TryFromBytes>::reads)).check();
+    let _q = _q0(s);
+    let _n = prove!(x.as_nat() === y.as_nat()) by |g: Goal| g.substitute().check();
+    same_u32(x, y, _n)
+}
+
+logic fn same_list<X: Logical + Copy>(xs: List<X>) -> @(
+    forall |ys: List<X>|
+        length(xs) === length(ys)
+            ==> (
+                forall |i: Nat|
+                    forall |a: @(i < length(xs))|
+                        forall |b: @(i < length(ys))| read_at(xs, i, a) === read_at(ys, i, b)
+            )
+                ==> xs === ys
+) {
+    match xs {
+        List::Nil => |ys: List<X>| match ys {
+            List::Nil => |_size, _at| _,
+            List::Cons(y, vy) => |_size, _at| {
+                let _x0: @(length<X>(List::Nil) === 0) = _;
+                let _y1: @(length(List::Cons(y, vy)) === length(vy) + 1) = _;
+                let _no: @(False) = _;
+                _
+            },
+        },
+        List::Cons(x, vx) => |ys: List<X>| match ys {
+            List::Nil => |_size, _at| {
+                let _y0: @(length<X>(List::Nil) === 0) = _;
+                let _x1: @(length(List::Cons(x, vx)) === length(vx) + 1) = _;
+                let _no: @(False) = _;
+                _
+            },
+            List::Cons(y, vy) => |_size, at| {
+                let _x1: @(length(List::Cons(x, vx)) === length(vx) + 1) = _;
+                let _y1: @(length(List::Cons(y, vy)) === length(vy) + 1) = _;
+                let _head: @(x === y) = at(0, _, _);
+                let _at: @(
+                    forall |i: Nat|
+                        forall |a: @(i < length(vx))|
+                            forall |b: @(i < length(vy))| read_at(vx, i, a) === read_at(vy, i, b)
+                ) =
+                    |i: Nat, _a, _b| {
+                        let j: Nat = i + 1;
+                        at(j, _, _)
+                    };
+                let _tail: @(vx === vy) = same_list(vx)(vy, _, _at);
+                prove!(_) by |g: Goal| g.substitute().check()
+            },
+        },
+    }
+}
+
+#[attr(Lang { item: "bytes.same_array" })]
+logic fn same_elements<T: ?Discard, const N: usize>(
+    x: Snap<[T; N]>,
+    y: Snap<[T; N]>,
+    _equal: @(elements<T, N>(x) === elements<T, N>(y)),
+) -> @(x === y) {
+    ..
+}
+
+// Equal array snapshots follow from pointwise equality, including N = 0.
+logic fn same_array<T, const N: usize>(
+    x: Snap<[T; N]>,
+    y: Snap<[T; N]>,
+    at: @(forall |i: Nat| i < N ==> x[i] === y[i]),
+) -> @(x === y) {
+    let xs = elements<T, N>(x);
+    let ys = elements<T, N>(y);
+    let _nx = element_count<T, N>(x);
+    let _ny = element_count<T, N>(y);
+    let _lx = length_is_len(xs);
+    let _ly = length_is_len(ys);
+    let nx: @(length(xs) === N) = logical::trans(_lx, _nx);
+    let ny: @(length(ys) === N) = logical::trans(_ly, _ny);
+    let pointwise: @(
+        forall |i: Nat|
+            forall |a: @(i < length(xs))|
+                forall |b: @(i < length(ys))| read_at(xs, i, a) === read_at(ys, i, b)
+    ) =
+        |i: Nat, a, _b| at(i, subst(nx, |n: Nat| i < n, a));
+    let eq = same_list(xs)(ys, logical::trans(nx, logical::sym(ny)), pointwise);
+    same_elements<T, N>(x, y, eq)
+}
+
+logic fn same_items<T: TryFromBytes, const N: usize>(
+    b: List<Snap<u8>>,
+    x: Snap<[T; N]>,
+    y: Snap<[T; N]>,
+    r: @(<[T; N] as TryFromBytes>::reads(b, x)),
+    s: @(<[T; N] as TryFromBytes>::reads(b, y)),
+    fits: @(layout_fits<[T; N]>()),
+    one: @(
+        forall |c: List<Snap<u8>>|
+            forall |a: Snap<T>| forall |d: Snap<T>| T::reads(c, a) ==> T::reads(c, d) ==> a === d
+    ),
+) -> @(forall |i: Nat| i < N ==> x[i] === y[i]) {
+    let openx = prove!(
+        <[T; N] as TryFromBytes>::reads(b, x) ==> unfold!(<[T; N] as TryFromBytes>::reads(b, x))
+    )
+        by |g: Goal| g.open(names!(<[T; N] as TryFromBytes>::reads)).check();
+    let openy = prove!(
+        <[T; N] as TryFromBytes>::reads(b, y) ==> unfold!(<[T; N] as TryFromBytes>::reads(b, y))
+    )
+        by |g: Goal| g.open(names!(<[T; N] as TryFromBytes>::reads)).check();
+    let ax = openx(r);
+    let ay = openy(s);
+    let a: @(
+        layout_fits<[T; N]>()
+            ==> forall |i: Nat|
+                forall |h: @(i < N)|
+                    T::reads(
+                        part(b, i * layout_size<T>(), layout_size<T>()),
+                        array_at<T, N>(x, i, h),
+                    )
+    ) = _;
+    let d: @(
+        layout_fits<[T; N]>()
+            ==> forall |i: Nat|
+                forall |h: @(i < N)|
+                    T::reads(
+                        part(b, i * layout_size<T>(), layout_size<T>()),
+                        array_at<T, N>(y, i, h),
+                    )
+    ) = _;
+    |i: Nat, h| {
+        let valid =
+            one(
+                part(b, i * layout_size<T>(), layout_size<T>()),
+                array_at<T, N>(x, i, h),
+                array_at<T, N>(y, i, h),
+                a(fits, i, h),
+                d(fits, i, h),
+            );
+        let _x: @(array_at<T, N>(x, i, h) === x[i]) = prove!(
+            array_at<T, N>(x, i, h) === unfold!(array_at<T, N>(x, i, h))
+        );
+        let _y: @(array_at<T, N>(y, i, h) === y[i]) = prove!(
+            array_at<T, N>(y, i, h) === unfold!(array_at<T, N>(y, i, h))
+        );
+        logical::trans(logical::sym(_x), logical::trans(valid, _y))
+    }
+}
+
+// The uniqueness argument is required before a checker may substitute
+// its decoded value into a later field's predicate.
+pub trait UniqueRead: TryFromBytes {
+    logic fn one(
+        b: List<Snap<u8>>,
+        x: Snap<Self>,
+        y: Snap<Self>,
+        p: @(Self::reads(b, x)),
+        q: @(Self::reads(b, y)),
+        f: @(layout_fits<Self>()),
+    ) -> @(x === y);
+}
+
+pub logic fn reads_one<T: UniqueRead>(
+    b: List<Snap<u8>>,
+    x: Snap<T>,
+    y: Snap<T>,
+    p: @(T::reads(b, x)),
+    q: @(T::reads(b, y)),
+    f: @(layout_fits<T>()),
+) -> @(x === y) {
+    T::one(b, x, y, p, q, f)
+}
+
+impl UniqueRead for u8 {
+    logic fn one(
+        b: List<Snap<u8>>,
+        x: Snap<u8>,
+        y: Snap<u8>,
+        p: @(<u8 as TryFromBytes>::reads(b, x)),
+        q: @(<u8 as TryFromBytes>::reads(b, y)),
+        _f: @(layout_fits<u8>()),
+    ) -> @(x === y) {
+        unique_u8(b, x, y, p, q)
+    }
+}
+
+impl UniqueRead for u32 {
+    logic fn one(
+        b: List<Snap<u8>>,
+        x: Snap<u32>,
+        y: Snap<u32>,
+        p: @(<u32 as TryFromBytes>::reads(b, x)),
+        q: @(<u32 as TryFromBytes>::reads(b, y)),
+        _f: @(layout_fits<u32>()),
+    ) -> @(x === y) {
+        unique_u32(b, x, y, p, q)
+    }
+}
+
+impl<T: UniqueRead, const N: usize> UniqueRead for [T; N] {
+    logic fn one(
+        b: List<Snap<u8>>,
+        x: Snap<[T; N]>,
+        y: Snap<[T; N]>,
+        p: @(<[T; N] as TryFromBytes>::reads(b, x)),
+        q: @(<[T; N] as TryFromBytes>::reads(b, y)),
+        _f: @(layout_fits<[T; N]>()),
+    ) -> @(x === y) {
+        let _range = array_size<T, N>(_f);
+        let unique: @(
+            forall |c: List<Snap<u8>>|
+                forall |a: Snap<T>|
+                    forall |d: Snap<T>| T::reads(c, a) ==> T::reads(c, d) ==> a === d
+        ) =
+            |c, a, d, r, s| reads_one<T>(c, a, d, r, s, _);
+        let all = same_items<T, N>(b, x, y, p, q, _f, unique);
+        same_array<T, N>(x, y, all)
+    }
+}
+
+// Combine the equivalence established by the field's own test with
+// the implications between its proposition and the guard on all reads.
+// Do this once, before instantiating the quantified propositions.
+pub logic fn guard_equivalent<p: Prop, q: Prop>(
+    yes: bool,
+    _test: @(yes <==> p),
+    _forward: @(p ==> q),
+    _back: @(q ==> p),
+) -> @(yes <==> q) {
+    _
+}
+
+// The two scalar conditions of transmute.proof use the source
+// number, independent of the target's byte order.
+pub logic fn valid_bool(x: Snap<u8>, _h: @(x.as_nat() < 2)) -> @(
+    <bool as TryFromBytes>::valid(<u8 as IntoBytes>::bytes(x))
+) {
+    let _n = bytes_len<u8>(x);
+    let _a = code_of_u8(x);
+    let _b = prove!(x.as_nat() === digit(<u8 as IntoBytes>::bytes(x), 0))
+        by |g: Goal| g.open(names!(code8)).check();
+    let _opened: @(unfold!(<bool as TryFromBytes>::valid(<u8 as IntoBytes>::bytes(x)))) = _;
+    prove!(_) by |g: Goal| g.open(names!(<bool as TryFromBytes>::valid)).check()
+}
+
+logic fn digit_bound(xs: List<Snap<u8>>, i: Nat) -> @(digit(xs, i) < 256) {
+    let b: Snap<u8> = head_or(skip(xs, i), 0);
+    let _n = prove!(b.as_nat() < 256);
+    let _d = prove!(digit(xs, i) === b.as_nat()) by |g: Goal| g.open(names!(digit)).check();
+    _
+}
+
+logic fn scalar_digits(
+    n: Nat,
+    a: Nat,
+    b: Nat,
+    c: Nat,
+    d: Nat,
+    _number: @(n === a + 256 * b + 65536 * c + 16777216 * d),
+    _a: @(a < 256),
+    _b: @(b < 256),
+    _h: @(n < 0xD800 || 0xE000 <= n && n < 0x110000),
+) -> @(d === 0 && c <= 16 && (c === 0 ==> !(216 <= b && b < 224))) {
+    if decide!(n < 0xD800) {
+        let _top = prove!(d === 0) by |g: Goal| g.linear();
+        let _hi = prove!(c === 0) by |g: Goal| g.linear();
+        let _mid = prove!(b < 216) by |g: Goal| g.linear();
+        _
+    } else {
+        let _range = prove!(0xE000 <= n && n < 0x110000);
+        let _top = prove!(d === 0) by |g: Goal| g.linear();
+        let _hi = prove!(c <= 16) by |g: Goal| g.linear();
+        let _mid: @(c === 0 ==> !(216 <= b && b < 224)) =
+            |_zero| {
+                let _m = prove!(224 <= b) by |g: Goal| g.linear();
+                _
+            };
+        _
+    }
+}
+
+#[cfg(target_endian = "little")]
+const CHAR_LOW: usize = 0;
+
+#[cfg(target_endian = "big")]
+const CHAR_LOW: usize = 3;
+
+pub logic fn valid_char(
+    x: Snap<u32>,
+    h: @(x.as_nat() < 0xD800 || 0xE000 <= x.as_nat() && x.as_nat() < 0x110000),
+) -> @(<char as TryFromBytes>::valid(<u32 as IntoBytes>::bytes(x))) {
+    let xs: List<Snap<u8>> = <u32 as IntoBytes>::bytes(x);
+    let _n = bytes_len<u32>(x);
+    let _a = code_of_u32(x);
+    let _code = prove!(x.as_nat() === code32(xs));
+    let _number = prove!(
+        x.as_nat()
+            === digit(xs, CHAR_LOW) + 256 * digit(xs, CHAR_MID) + 65536 * digit(xs, CHAR_HIGH)
+                + 16777216 * digit(xs, CHAR_TOP)
+    )
+        by |g: Goal| g.open(names!(code32)).check();
+    let _range =
+        scalar_digits(
+            x.as_nat(),
+            digit(xs, CHAR_LOW),
+            digit(xs, CHAR_MID),
+            digit(xs, CHAR_HIGH),
+            digit(xs, CHAR_TOP),
+            _number,
+            digit_bound(xs, CHAR_LOW),
+            digit_bound(xs, CHAR_MID),
+            h,
+        );
+    let _scalar = prove!(
+        scalar_code(digit(xs, CHAR_TOP), digit(xs, CHAR_HIGH), digit(xs, CHAR_MID))
+    )
+        by |g: Goal| g.open(names!(scalar_code)).check();
+    let _opened: @(unfold!(<char as TryFromBytes>::valid(xs))) = _;
+    prove!(_) by |g: Goal| g.open(names!(<char as TryFromBytes>::valid)).check()
+}
+
+// For nonempty fixed-size byte arrays the writer is the list of
+// snapshots itself. An array that does not fit is not such an array.
+logic fn array_digit<const N: usize>(
+    b: Snap<[u8; N]>,
+    i: Nat,
+    h: @(i < N),
+    _p: @(!(layout_size<[u8; N]>() === 0)),
+) -> @(b[i].as_nat() === digit(<[u8; N] as IntoBytes>::bytes(b), i)) {
+    let xs = elements<u8, N>(b);
+    let _size = element_count<u8, N>(b);
+    let _length = length_is_len(xs);
+    let bound: @(i < len(xs)) = subst(logical::sym(_size), |n: Nat| i < n, h);
+    let at: @(i < length(xs)) = subst(logical::sym(_length), |n: Nat| i < n, bound);
+    let _read = read_is_get(xs, i, at, bound);
+    let _at = digit_at(xs, i, bound);
+    let _value: @(b[i].as_nat() === digit(xs, i)) = prove!(_) by |g: Goal| g.substitute().check();
+    let expanded: @(
+        <[u8; N] as IntoBytes>::bytes(b)
+            === if decide!(layout_size<[u8; N]>() === 0) {
+                List::Nil
+            } else {
+                sequence<u8>(xs)
+            }
+    ) = prove!(<[u8; N] as IntoBytes>::bytes(b) === unfold!(<[u8; N] as IntoBytes>::bytes(b)));
+    let positive: @(decide!(layout_size<[u8; N]>() === 0) === false) = _;
+    let seq: @(<[u8; N] as IntoBytes>::bytes(b) === sequence<u8>(xs)) =
+        subst(
+            positive,
+            |q: bool| <[u8; N] as IntoBytes>::bytes(b)
+                === if q {
+                    List::Nil
+                } else {
+                    sequence<u8>(xs)
+                },
+            expanded,
+        );
+    let eq = logical::trans(seq, sequence_of_bytes(xs));
+    subst(logical::sym(eq), |ys: List<Snap<u8>>| b[i].as_nat() === digit(ys, i), _value)
+}
+
+// Turn digits back into their source number. The arithmetic is shared
+// by both byte orders and signs. At 128 bits, expand each half before
+// combining them to keep the linear proofs small.
+logic fn split_octet(v: Nat) -> @(v === v % 256 + 256 * (v / 256)) {
+    _
+}
+
+logic fn expand16(v: Nat, _limit: @(v < 65536)) -> @(v === v % 256 + 256 * (v / 256 % 256)) {
+    let _part0 = split_octet(v);
+    let _part1 = split_octet(v / 256);
+    let _end = prove!(v / 256 / 256 === 0);
+    _
+}
+
+logic fn expand64(v: Nat, _limit: @(v < 18446744073709551616)) -> @(
+    v
+        === v % 256 + 256 * (v / 256 % 256) + 65536 * (v / 256 / 256 % 256)
+            + 16777216 * (v / 256 / 256 / 256 % 256)
+            + 4294967296 * (v / 256 / 256 / 256 / 256 % 256)
+            + 1099511627776 * (v / 256 / 256 / 256 / 256 / 256 % 256)
+            + 281474976710656 * (v / 256 / 256 / 256 / 256 / 256 / 256 % 256)
+            + 72057594037927936 * (v / 256 / 256 / 256 / 256 / 256 / 256 / 256 % 256)
+) {
+    let _part0 = split_octet(v);
+    let _part1 = split_octet(v / 256);
+    let _part2 = split_octet(v / 256 / 256);
+    let _part3 = split_octet(v / 256 / 256 / 256);
+    let _part4 = split_octet(v / 256 / 256 / 256 / 256);
+    let _part5 = split_octet(v / 256 / 256 / 256 / 256 / 256);
+    let _part6 = split_octet(v / 256 / 256 / 256 / 256 / 256 / 256);
+    let _part7 = split_octet(v / 256 / 256 / 256 / 256 / 256 / 256 / 256);
+    let _end = prove!(v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 === 0);
+    _
+}
+
+logic fn u128_exhausted(v: Nat, _limit: @(v < 340282366920938463463374607431768211456)) -> @(
+    v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256
+        / 256
+        === 0
+) {
+    _
+}
+
+logic fn eight_digits(n: Nat) -> @(
+    n
+        === (n % 256) + 256 * (n / 256 % 256) + 65536 * (n / 256 / 256 % 256)
+            + 16777216 * (n / 256 / 256 / 256 % 256)
+            + 4294967296 * (n / 256 / 256 / 256 / 256 % 256)
+            + 1099511627776 * (n / 256 / 256 / 256 / 256 / 256 % 256)
+            + 281474976710656 * (n / 256 / 256 / 256 / 256 / 256 / 256 % 256)
+            + 72057594037927936 * (n / 256 / 256 / 256 / 256 / 256 / 256 / 256 % 256)
+            + 18446744073709551616 * (n / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256)
+) {
+    let _step0 = split_octet(n);
+    let _step1 = split_octet(n / 256);
+    let _step2 = split_octet(n / 256 / 256);
+    let _step3 = split_octet(n / 256 / 256 / 256);
+    let _step4 = split_octet(n / 256 / 256 / 256 / 256);
+    let _step5 = split_octet(n / 256 / 256 / 256 / 256 / 256);
+    let _step6 = split_octet(n / 256 / 256 / 256 / 256 / 256 / 256);
+    let _step7 = split_octet(n / 256 / 256 / 256 / 256 / 256 / 256 / 256);
+    _
+}
+
+logic fn join_halves(
+    value: Nat,
+    high: Nat,
+    end: Nat,
+    d0: Nat,
+    d1: Nat,
+    d2: Nat,
+    d3: Nat,
+    d4: Nat,
+    d5: Nat,
+    d6: Nat,
+    d7: Nat,
+    d8: Nat,
+    d9: Nat,
+    d10: Nat,
+    d11: Nat,
+    d12: Nat,
+    d13: Nat,
+    d14: Nat,
+    d15: Nat,
+    low: @(
+        value
+            === d0 + 256 * d1 + 65536 * d2 + 16777216 * d3 + 4294967296 * d4 + 1099511627776 * d5
+                + 281474976710656 * d6
+                + 72057594037927936 * d7
+                + 18446744073709551616 * high
+    ),
+    more: @(
+        high
+            === d8 + 256 * d9 + 65536 * d10 + 16777216 * d11 + 4294967296 * d12
+                + 1099511627776 * d13
+                + 281474976710656 * d14
+                + 72057594037927936 * d15
+                + 18446744073709551616 * end
+    ),
+    z: @(end === 0),
+) -> @(
+    value
+        === d0 + 256 * d1 + 65536 * d2 + 16777216 * d3 + 4294967296 * d4 + 1099511627776 * d5
+            + 281474976710656 * d6
+            + 72057594037927936 * d7
+            + 18446744073709551616 * d8
+            + 4722366482869645213696 * d9
+            + 1208925819614629174706176 * d10
+            + 309485009821345068724781056 * d11
+            + 79228162514264337593543950336 * d12
+            + 20282409603651670423947251286016 * d13
+            + 5192296858534827628530496329220096 * d14
+            + 1329227995784915872903807060280344576 * d15
+) {
+    _
+}
+
+logic fn expand128(v: Nat, _limit: @(v < 340282366920938463463374607431768211456)) -> @(
+    v
+        === v % 256 + 256 * (v / 256 % 256) + 65536 * (v / 256 / 256 % 256)
+            + 16777216 * (v / 256 / 256 / 256 % 256)
+            + 4294967296 * (v / 256 / 256 / 256 / 256 % 256)
+            + 1099511627776 * (v / 256 / 256 / 256 / 256 / 256 % 256)
+            + 281474976710656 * (v / 256 / 256 / 256 / 256 / 256 / 256 % 256)
+            + 72057594037927936 * (v / 256 / 256 / 256 / 256 / 256 / 256 / 256 % 256)
+            + 18446744073709551616 * (v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 % 256)
+            + 4722366482869645213696
+                * (v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 % 256)
+            + 1208925819614629174706176
+                * (v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 % 256)
+            + 309485009821345068724781056
+                * (v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 % 256)
+            + 79228162514264337593543950336
+                * (v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 % 256)
+            + 20282409603651670423947251286016
+                * (
+                    v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256
+                        % 256
+                )
+            + 5192296858534827628530496329220096
+                * (
+                    v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256
+                        / 256
+                        % 256
+                )
+            + 1329227995784915872903807060280344576
+                * (
+                    v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256
+                        / 256
+                        / 256
+                        % 256
+                )
+) {
+    let _next0 = eight_digits(v);
+    let _next8 = eight_digits(v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256);
+    let _zero = u128_exhausted(v, _limit);
+    join_halves(
+        v,
+        v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256,
+        v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256
+            / 256,
+        v % 256,
+        v / 256 % 256,
+        v / 256 / 256 % 256,
+        v / 256 / 256 / 256 % 256,
+        v / 256 / 256 / 256 / 256 % 256,
+        v / 256 / 256 / 256 / 256 / 256 % 256,
+        v / 256 / 256 / 256 / 256 / 256 / 256 % 256,
+        v / 256 / 256 / 256 / 256 / 256 / 256 / 256 % 256,
+        v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 % 256,
+        v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 % 256,
+        v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 % 256,
+        v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 % 256,
+        v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 % 256,
+        v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 % 256,
+        v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 % 256,
+        v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256
+            % 256,
+        _next0,
+        _next8,
+        _zero,
+    )
+}
+
+logic fn expand32(v: Nat, _limit: @(v < 4294967296)) -> @(
+    v
+        === v % 256 + 256 * (v / 256 % 256) + 65536 * (v / 256 / 256 % 256)
+            + 16777216 * (v / 256 / 256 / 256 % 256)
+) {
+    let _a = prove!(v === v % 256 + 256 * (v / 256));
+    let _b = prove!(v / 256 === v / 256 % 256 + 256 * (v / 256 / 256));
+    let _c = prove!(v / 256 / 256 === v / 256 / 256 % 256 + 256 * (v / 256 / 256 / 256));
+    let _d = prove!(
+        v / 256 / 256 / 256 === v / 256 / 256 / 256 % 256 + 256 * (v / 256 / 256 / 256 / 256)
+    );
+    let _e = prove!(v / 256 / 256 / 256 / 256 === 0);
+    _
+}
+
+logic fn expand8(v: Nat, _limit: @(v < 256)) -> @(v === v % 256) {
+    let _d = split_octet(v);
+    let _z = prove!(v / 256 === 0);
+    _
+}
+
+pub logic fn decode8(v: Nat, bound: @(v < 256)) -> @(v === code8(digits(v, 1))) {
+    let _number = expand8(v, bound);
+    let _d0 = prove!(digit(digits(v, 1), 0) === v % 256) by |g: Goal| g.open(names!(digit)).check();
+    prove!(_) by |g: Goal| g.open(names!(code8)).check()
+}
+
+pub logic fn array_sum8(b: Snap<[u8; 1]>) -> @(
+    code8(<[u8; 1] as IntoBytes>::bytes(b)) === b[0].as_nat()
+) {
+    let _d0 = array_digit<1>(b, 0, _, _);
+    prove!(_) by |g: Goal| g.open(names!(code8)).substitute().check()
+}
+
+#[cfg(target_endian = "little")]
+pub logic fn decode16(v: Nat, bound: @(v < 65536)) -> @(v === code16(digits(v, 2))) {
+    let _number = expand16(v, bound);
+    let _d0 = prove!(digit(digits(v, 2), 0) === v % 256) by |g: Goal| g.open(names!(digit)).check();
+    let _d1 = prove!(digit(digits(v, 2), 1) === v / 256 % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    prove!(_) by |g: Goal| g.open(names!(code16)).check()
+}
+
+#[cfg(target_endian = "little")]
+pub logic fn array_sum16(b: Snap<[u8; 2]>) -> @(
+    code16(<[u8; 2] as IntoBytes>::bytes(b)) === b[0].as_nat() + 256 * b[1].as_nat()
+) {
+    let _d0 = array_digit<2>(b, 0, _, _);
+    let _d1 = array_digit<2>(b, 1, _, _);
+    prove!(_) by |g: Goal| g.open(names!(code16)).substitute().check()
+}
+
+#[cfg(target_endian = "big")]
+pub logic fn decode16(v: Nat, bound: @(v < 65536)) -> @(v === code16(digits(v, 2))) {
+    let _number = expand16(v, bound);
+    let _d0 = prove!(digit(digits(v, 2), 1) === v % 256) by |g: Goal| g.open(names!(digit)).check();
+    let _d1 = prove!(digit(digits(v, 2), 0) === v / 256 % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    prove!(_) by |g: Goal| g.open(names!(code16)).check()
+}
+
+#[cfg(target_endian = "big")]
+pub logic fn array_sum16(b: Snap<[u8; 2]>) -> @(
+    code16(<[u8; 2] as IntoBytes>::bytes(b)) === b[1].as_nat() + 256 * b[0].as_nat()
+) {
+    let _d0 = array_digit<2>(b, 0, _, _);
+    let _d1 = array_digit<2>(b, 1, _, _);
+    prove!(_) by |g: Goal| g.open(names!(code16)).substitute().check()
+}
+
+pub logic fn code_of_u16(x: Snap<u16>) -> @(x.as_nat() === code16(<u16 as IntoBytes>::bytes(x))) {
+    let _n = decode16(x.as_nat(), _);
+    prove!(_) by |g: Goal| g.open(names!(<u16 as IntoBytes>::bytes)).check()
+}
+
+#[cfg(target_endian = "little")]
+pub logic fn decode32(v: Nat, bound: @(v < 4294967296)) -> @(v === code32(digits(v, 4))) {
+    let _number = expand32(v, bound);
+    let _d0 = prove!(digit(digits(v, 4), 0) === v % 256) by |g: Goal| g.open(names!(digit)).check();
+    let _d1 = prove!(digit(digits(v, 4), 1) === v / 256 % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d2 = prove!(digit(digits(v, 4), 2) === v / 256 / 256 % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d3 = prove!(digit(digits(v, 4), 3) === v / 256 / 256 / 256 % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    prove!(_) by |g: Goal| g.open(names!(code32)).check()
+}
+
+#[cfg(target_endian = "little")]
+pub logic fn array_sum32(b: Snap<[u8; 4]>) -> @(
+    code32(<[u8; 4] as IntoBytes>::bytes(b))
+        === b[0].as_nat() + 256 * b[1].as_nat() + 65536 * b[2].as_nat() + 16777216 * b[3].as_nat()
+) {
+    let _d0 = array_digit<4>(b, 0, _, _);
+    let _d1 = array_digit<4>(b, 1, _, _);
+    let _d2 = array_digit<4>(b, 2, _, _);
+    let _d3 = array_digit<4>(b, 3, _, _);
+    prove!(_) by |g: Goal| g.open(names!(code32)).substitute().check()
+}
+
+#[cfg(target_endian = "big")]
+pub logic fn decode32(v: Nat, bound: @(v < 4294967296)) -> @(v === code32(digits(v, 4))) {
+    let _number = expand32(v, bound);
+    let _d0 = prove!(digit(digits(v, 4), 3) === v % 256) by |g: Goal| g.open(names!(digit)).check();
+    let _d1 = prove!(digit(digits(v, 4), 2) === v / 256 % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d2 = prove!(digit(digits(v, 4), 1) === v / 256 / 256 % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d3 = prove!(digit(digits(v, 4), 0) === v / 256 / 256 / 256 % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    prove!(_) by |g: Goal| g.open(names!(code32)).check()
+}
+
+#[cfg(target_endian = "big")]
+pub logic fn array_sum32(b: Snap<[u8; 4]>) -> @(
+    code32(<[u8; 4] as IntoBytes>::bytes(b))
+        === b[3].as_nat() + 256 * b[2].as_nat() + 65536 * b[1].as_nat() + 16777216 * b[0].as_nat()
+) {
+    let _d0 = array_digit<4>(b, 0, _, _);
+    let _d1 = array_digit<4>(b, 1, _, _);
+    let _d2 = array_digit<4>(b, 2, _, _);
+    let _d3 = array_digit<4>(b, 3, _, _);
+    prove!(_) by |g: Goal| g.open(names!(code32)).substitute().check()
+}
+
+pub logic fn code_of_u32(x: Snap<u32>) -> @(x.as_nat() === code32(<u32 as IntoBytes>::bytes(x))) {
+    let _n = decode32(x.as_nat(), _);
+    prove!(_) by |g: Goal| g.open(names!(<u32 as IntoBytes>::bytes)).check()
+}
+
+#[cfg(target_endian = "little")]
+pub logic fn decode64(v: Nat, bound: @(v < 18446744073709551616)) -> @(v === code64(digits(v, 8))) {
+    let _number = expand64(v, bound);
+    let _d0 = prove!(digit(digits(v, 8), 0) === v % 256) by |g: Goal| g.open(names!(digit)).check();
+    let _d1 = prove!(digit(digits(v, 8), 1) === v / 256 % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d2 = prove!(digit(digits(v, 8), 2) === v / 256 / 256 % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d3 = prove!(digit(digits(v, 8), 3) === v / 256 / 256 / 256 % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d4 = prove!(digit(digits(v, 8), 4) === v / 256 / 256 / 256 / 256 % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d5 = prove!(digit(digits(v, 8), 5) === v / 256 / 256 / 256 / 256 / 256 % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d6 = prove!(digit(digits(v, 8), 6) === v / 256 / 256 / 256 / 256 / 256 / 256 % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d7 = prove!(digit(digits(v, 8), 7) === v / 256 / 256 / 256 / 256 / 256 / 256 / 256 % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    prove!(_) by |g: Goal| g.open(names!(code64)).check()
+}
+
+#[cfg(target_endian = "little")]
+pub logic fn array_sum64(b: Snap<[u8; 8]>) -> @(
+    code64(<[u8; 8] as IntoBytes>::bytes(b))
+        === b[0].as_nat() + 256 * b[1].as_nat() + 65536 * b[2].as_nat() + 16777216 * b[3].as_nat()
+            + 4294967296 * b[4].as_nat()
+            + 1099511627776 * b[5].as_nat()
+            + 281474976710656 * b[6].as_nat()
+            + 72057594037927936 * b[7].as_nat()
+) {
+    let _d0 = array_digit<8>(b, 0, _, _);
+    let _d1 = array_digit<8>(b, 1, _, _);
+    let _d2 = array_digit<8>(b, 2, _, _);
+    let _d3 = array_digit<8>(b, 3, _, _);
+    let _d4 = array_digit<8>(b, 4, _, _);
+    let _d5 = array_digit<8>(b, 5, _, _);
+    let _d6 = array_digit<8>(b, 6, _, _);
+    let _d7 = array_digit<8>(b, 7, _, _);
+    prove!(_) by |g: Goal| g.open(names!(code64)).substitute().check()
+}
+
+#[cfg(target_endian = "big")]
+pub logic fn decode64(v: Nat, bound: @(v < 18446744073709551616)) -> @(v === code64(digits(v, 8))) {
+    let _number = expand64(v, bound);
+    let _d0 = prove!(digit(digits(v, 8), 7) === v % 256) by |g: Goal| g.open(names!(digit)).check();
+    let _d1 = prove!(digit(digits(v, 8), 6) === v / 256 % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d2 = prove!(digit(digits(v, 8), 5) === v / 256 / 256 % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d3 = prove!(digit(digits(v, 8), 4) === v / 256 / 256 / 256 % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d4 = prove!(digit(digits(v, 8), 3) === v / 256 / 256 / 256 / 256 % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d5 = prove!(digit(digits(v, 8), 2) === v / 256 / 256 / 256 / 256 / 256 % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d6 = prove!(digit(digits(v, 8), 1) === v / 256 / 256 / 256 / 256 / 256 / 256 % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d7 = prove!(digit(digits(v, 8), 0) === v / 256 / 256 / 256 / 256 / 256 / 256 / 256 % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    prove!(_) by |g: Goal| g.open(names!(code64)).check()
+}
+
+#[cfg(target_endian = "big")]
+pub logic fn array_sum64(b: Snap<[u8; 8]>) -> @(
+    code64(<[u8; 8] as IntoBytes>::bytes(b))
+        === b[7].as_nat() + 256 * b[6].as_nat() + 65536 * b[5].as_nat() + 16777216 * b[4].as_nat()
+            + 4294967296 * b[3].as_nat()
+            + 1099511627776 * b[2].as_nat()
+            + 281474976710656 * b[1].as_nat()
+            + 72057594037927936 * b[0].as_nat()
+) {
+    let _d0 = array_digit<8>(b, 0, _, _);
+    let _d1 = array_digit<8>(b, 1, _, _);
+    let _d2 = array_digit<8>(b, 2, _, _);
+    let _d3 = array_digit<8>(b, 3, _, _);
+    let _d4 = array_digit<8>(b, 4, _, _);
+    let _d5 = array_digit<8>(b, 5, _, _);
+    let _d6 = array_digit<8>(b, 6, _, _);
+    let _d7 = array_digit<8>(b, 7, _, _);
+    prove!(_) by |g: Goal| g.open(names!(code64)).substitute().check()
+}
+
+pub logic fn code_of_u64(x: Snap<u64>) -> @(x.as_nat() === code64(<u64 as IntoBytes>::bytes(x))) {
+    let _n = decode64(x.as_nat(), _);
+    prove!(_) by |g: Goal| g.open(names!(<u64 as IntoBytes>::bytes)).check()
+}
+
+#[cfg(target_endian = "little")]
+pub logic fn code128(xs: List<Snap<u8>>) -> Nat {
+    digit(xs, 0) + 256 * digit(xs, 1) + 65536 * digit(xs, 2) + 16777216 * digit(xs, 3)
+        + 4294967296 * digit(xs, 4)
+        + 1099511627776 * digit(xs, 5)
+        + 281474976710656 * digit(xs, 6)
+        + 72057594037927936 * digit(xs, 7)
+        + 18446744073709551616 * digit(xs, 8)
+        + 4722366482869645213696 * digit(xs, 9)
+        + 1208925819614629174706176 * digit(xs, 10)
+        + 309485009821345068724781056 * digit(xs, 11)
+        + 79228162514264337593543950336 * digit(xs, 12)
+        + 20282409603651670423947251286016 * digit(xs, 13)
+        + 5192296858534827628530496329220096 * digit(xs, 14)
+        + 1329227995784915872903807060280344576 * digit(xs, 15)
+}
+
+#[cfg(target_endian = "little")]
+pub logic fn decode128(v: Nat, bound: @(v < 340282366920938463463374607431768211456)) -> @(
+    v === code128(digits(v, 16))
+) {
+    let _number = expand128(v, bound);
+    let _d0 = prove!(digit(digits(v, 16), 0) === v % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d1 = prove!(digit(digits(v, 16), 1) === v / 256 % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d2 = prove!(digit(digits(v, 16), 2) === v / 256 / 256 % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d3 = prove!(digit(digits(v, 16), 3) === v / 256 / 256 / 256 % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d4 = prove!(digit(digits(v, 16), 4) === v / 256 / 256 / 256 / 256 % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d5 = prove!(digit(digits(v, 16), 5) === v / 256 / 256 / 256 / 256 / 256 % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d6 = prove!(digit(digits(v, 16), 6) === v / 256 / 256 / 256 / 256 / 256 / 256 % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d7 = prove!(digit(digits(v, 16), 7) === v / 256 / 256 / 256 / 256 / 256 / 256 / 256 % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d8 = prove!(
+        digit(digits(v, 16), 8) === v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 % 256
+    )
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d9 = prove!(
+        digit(digits(v, 16), 9) === v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 % 256
+    )
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d10 = prove!(
+        digit(digits(v, 16), 10)
+            === v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 % 256
+    )
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d11 = prove!(
+        digit(digits(v, 16), 11)
+            === v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 % 256
+    )
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d12 = prove!(
+        digit(digits(v, 16), 12)
+            === v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 % 256
+    )
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d13 = prove!(
+        digit(digits(v, 16), 13)
+            === v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256
+                % 256
+    )
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d14 = prove!(
+        digit(digits(v, 16), 14)
+            === v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256
+                / 256
+                % 256
+    )
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d15 = prove!(
+        digit(digits(v, 16), 15)
+            === v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256
+                / 256
+                / 256
+                % 256
+    )
+        by |g: Goal| g.open(names!(digit)).check();
+    prove!(_) by |g: Goal| g.open(names!(code128)).check()
+}
+
+#[cfg(target_endian = "little")]
+pub logic fn array_sum128(b: Snap<[u8; 16]>) -> @(
+    code128(<[u8; 16] as IntoBytes>::bytes(b))
+        === b[0].as_nat() + 256 * b[1].as_nat() + 65536 * b[2].as_nat() + 16777216 * b[3].as_nat()
+            + 4294967296 * b[4].as_nat()
+            + 1099511627776 * b[5].as_nat()
+            + 281474976710656 * b[6].as_nat()
+            + 72057594037927936 * b[7].as_nat()
+            + 18446744073709551616 * b[8].as_nat()
+            + 4722366482869645213696 * b[9].as_nat()
+            + 1208925819614629174706176 * b[10].as_nat()
+            + 309485009821345068724781056 * b[11].as_nat()
+            + 79228162514264337593543950336 * b[12].as_nat()
+            + 20282409603651670423947251286016 * b[13].as_nat()
+            + 5192296858534827628530496329220096 * b[14].as_nat()
+            + 1329227995784915872903807060280344576 * b[15].as_nat()
+) {
+    let _d0 = array_digit<16>(b, 0, _, _);
+    let _d1 = array_digit<16>(b, 1, _, _);
+    let _d2 = array_digit<16>(b, 2, _, _);
+    let _d3 = array_digit<16>(b, 3, _, _);
+    let _d4 = array_digit<16>(b, 4, _, _);
+    let _d5 = array_digit<16>(b, 5, _, _);
+    let _d6 = array_digit<16>(b, 6, _, _);
+    let _d7 = array_digit<16>(b, 7, _, _);
+    let _d8 = array_digit<16>(b, 8, _, _);
+    let _d9 = array_digit<16>(b, 9, _, _);
+    let _d10 = array_digit<16>(b, 10, _, _);
+    let _d11 = array_digit<16>(b, 11, _, _);
+    let _d12 = array_digit<16>(b, 12, _, _);
+    let _d13 = array_digit<16>(b, 13, _, _);
+    let _d14 = array_digit<16>(b, 14, _, _);
+    let _d15 = array_digit<16>(b, 15, _, _);
+    prove!(_) by |g: Goal| g.open(names!(code128)).substitute().check()
+}
+
+#[cfg(target_endian = "big")]
+pub logic fn code128(xs: List<Snap<u8>>) -> Nat {
+    digit(xs, 15) + 256 * digit(xs, 14) + 65536 * digit(xs, 13) + 16777216 * digit(xs, 12)
+        + 4294967296 * digit(xs, 11)
+        + 1099511627776 * digit(xs, 10)
+        + 281474976710656 * digit(xs, 9)
+        + 72057594037927936 * digit(xs, 8)
+        + 18446744073709551616 * digit(xs, 7)
+        + 4722366482869645213696 * digit(xs, 6)
+        + 1208925819614629174706176 * digit(xs, 5)
+        + 309485009821345068724781056 * digit(xs, 4)
+        + 79228162514264337593543950336 * digit(xs, 3)
+        + 20282409603651670423947251286016 * digit(xs, 2)
+        + 5192296858534827628530496329220096 * digit(xs, 1)
+        + 1329227995784915872903807060280344576 * digit(xs, 0)
+}
+
+#[cfg(target_endian = "big")]
+pub logic fn decode128(v: Nat, bound: @(v < 340282366920938463463374607431768211456)) -> @(
+    v === code128(digits(v, 16))
+) {
+    let _number = expand128(v, bound);
+    let _d0 = prove!(digit(digits(v, 16), 15) === v % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d1 = prove!(digit(digits(v, 16), 14) === v / 256 % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d2 = prove!(digit(digits(v, 16), 13) === v / 256 / 256 % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d3 = prove!(digit(digits(v, 16), 12) === v / 256 / 256 / 256 % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d4 = prove!(digit(digits(v, 16), 11) === v / 256 / 256 / 256 / 256 % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d5 = prove!(digit(digits(v, 16), 10) === v / 256 / 256 / 256 / 256 / 256 % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d6 = prove!(digit(digits(v, 16), 9) === v / 256 / 256 / 256 / 256 / 256 / 256 % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d7 = prove!(digit(digits(v, 16), 8) === v / 256 / 256 / 256 / 256 / 256 / 256 / 256 % 256)
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d8 = prove!(
+        digit(digits(v, 16), 7) === v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 % 256
+    )
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d9 = prove!(
+        digit(digits(v, 16), 6) === v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 % 256
+    )
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d10 = prove!(
+        digit(digits(v, 16), 5)
+            === v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 % 256
+    )
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d11 = prove!(
+        digit(digits(v, 16), 4)
+            === v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 % 256
+    )
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d12 = prove!(
+        digit(digits(v, 16), 3)
+            === v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 % 256
+    )
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d13 = prove!(
+        digit(digits(v, 16), 2)
+            === v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256
+                % 256
+    )
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d14 = prove!(
+        digit(digits(v, 16), 1)
+            === v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256
+                / 256
+                % 256
+    )
+        by |g: Goal| g.open(names!(digit)).check();
+    let _d15 = prove!(
+        digit(digits(v, 16), 0)
+            === v / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256 / 256
+                / 256
+                / 256
+                % 256
+    )
+        by |g: Goal| g.open(names!(digit)).check();
+    prove!(_) by |g: Goal| g.open(names!(code128)).check()
+}
+
+#[cfg(target_endian = "big")]
+pub logic fn array_sum128(b: Snap<[u8; 16]>) -> @(
+    code128(<[u8; 16] as IntoBytes>::bytes(b))
+        === b[15].as_nat() + 256 * b[14].as_nat() + 65536 * b[13].as_nat()
+            + 16777216 * b[12].as_nat()
+            + 4294967296 * b[11].as_nat()
+            + 1099511627776 * b[10].as_nat()
+            + 281474976710656 * b[9].as_nat()
+            + 72057594037927936 * b[8].as_nat()
+            + 18446744073709551616 * b[7].as_nat()
+            + 4722366482869645213696 * b[6].as_nat()
+            + 1208925819614629174706176 * b[5].as_nat()
+            + 309485009821345068724781056 * b[4].as_nat()
+            + 79228162514264337593543950336 * b[3].as_nat()
+            + 20282409603651670423947251286016 * b[2].as_nat()
+            + 5192296858534827628530496329220096 * b[1].as_nat()
+            + 1329227995784915872903807060280344576 * b[0].as_nat()
+) {
+    let _d0 = array_digit<16>(b, 0, _, _);
+    let _d1 = array_digit<16>(b, 1, _, _);
+    let _d2 = array_digit<16>(b, 2, _, _);
+    let _d3 = array_digit<16>(b, 3, _, _);
+    let _d4 = array_digit<16>(b, 4, _, _);
+    let _d5 = array_digit<16>(b, 5, _, _);
+    let _d6 = array_digit<16>(b, 6, _, _);
+    let _d7 = array_digit<16>(b, 7, _, _);
+    let _d8 = array_digit<16>(b, 8, _, _);
+    let _d9 = array_digit<16>(b, 9, _, _);
+    let _d10 = array_digit<16>(b, 10, _, _);
+    let _d11 = array_digit<16>(b, 11, _, _);
+    let _d12 = array_digit<16>(b, 12, _, _);
+    let _d13 = array_digit<16>(b, 13, _, _);
+    let _d14 = array_digit<16>(b, 14, _, _);
+    let _d15 = array_digit<16>(b, 15, _, _);
+    prove!(_) by |g: Goal| g.open(names!(code128)).substitute().check()
+}
+
+pub logic fn code_of_u128(x: Snap<u128>) -> @(
+    x.as_nat() === code128(<u128 as IntoBytes>::bytes(x))
+) {
+    let _n = decode128(x.as_nat(), _);
+    prove!(_) by |g: Goal| g.open(names!(<u128 as IntoBytes>::bytes)).check()
+}
+
+// A signed number in range and its unsigned representation at the
+// same width. Both operations and the proof come from the prelude.
+#[attr(Lang { item: "int.of_bits" })]
+pub logic fn signed_bits(h: Nat, v: Nat) -> Int {
+    ..
+}
+
+#[attr(Lang { item: "int.signed_bytes" })]
+pub logic fn signed_bytes(
+    h: Nat,
+    x: Int,
+    _positive: @(1 <= h),
+    _low: @(snap!(0i8).as_int() - h <= x),
+    _high: @(x < h),
+) -> @(
+    logical::integer_bits(h + h, x) < h + h && signed_bits(h, logical::integer_bits(h + h, x)) === x
+) {
+    ..
+}

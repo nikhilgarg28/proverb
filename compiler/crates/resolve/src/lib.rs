@@ -680,8 +680,7 @@ impl Resolved {
     pub fn trait_in_scope(&self, file: FileId, at: Span, trait_id: ItemId) -> bool {
         let world = &self.world;
         let module = world.file(file).module;
-        !world.organized_modules.contains_key(&module)
-            || world.item(trait_id).module == module
+        world.item(trait_id).module == module
             || world
                 .prelude
                 .values()

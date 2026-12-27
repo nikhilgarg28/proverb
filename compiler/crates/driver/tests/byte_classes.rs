@@ -236,3 +236,610 @@ fn a_slice_contract_uses_the_elements_size_limit() {
          fn main() {}",
     );
 }
+
+#[test]
+fn text_checks_each_boundary_and_rejects_a_partial_character() {
+    use std::fmt::Write;
+    let mut source = String::from("use foundation::mem::TryFromBytes;\nfn main() -> u32 {\n");
+    for (i, input) in [
+        "",
+        "00",
+        "7f",
+        "c280",
+        "dfbf",
+        "e0a080",
+        "ed9fbf",
+        "ee8080",
+        "efbfbf",
+        "f0908080",
+        "f48fbfbf",
+        "61c280e0a080f09080802e",
+        "80",
+        "c0af",
+        "c1bf",
+        "e09fbf",
+        "eda080",
+        "edbfbf",
+        "f08fbfbf",
+        "f4908080",
+        "f5808080",
+        "ff",
+        "e1",
+        "e180",
+        "f18080",
+        "c200",
+        "61c2",
+        "61c28080",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let bytes: Vec<_> = (0..input.len())
+            .step_by(2)
+            .map(|j| u8::from_str_radix(&input[j..j + 2], 16).unwrap())
+            .collect();
+        let fail = if std::str::from_utf8(&bytes).is_ok() {
+            "!"
+        } else {
+            ""
+        };
+        let n = bytes.len();
+        writeln!(source, "let data{i}: [u8; {n}] = {bytes:?};").unwrap();
+        writeln!(
+            source,
+            "if {fail}str::check(&data{i}[..]) {{ return {}; }}",
+            i + 1
+        )
+        .unwrap();
+    }
+    source.push_str("42\n}");
+    runs::runs(&source);
+}
+
+#[test]
+fn readers_check_element_count_width_and_values() {
+    runs::runs(
+        "use foundation::mem::TryFromBytes;
+         fn main() -> u32 {
+             let empty: [u8; 0] = [];
+             let yes = [0u8, 1, 0, 1];
+             let no = [1u8, 0, 2, 1];
+             let bad = [255u8];
+             if !<() as TryFromBytes>::check(&empty[..]) { return 1; }
+             if <[()] as TryFromBytes>::check(&empty[..]) { return 2; }
+             if !<[(); 3] as TryFromBytes>::check(&empty[..]) { return 3; }
+             if !<[bool; 0] as TryFromBytes>::check(&empty[..]) { return 4; }
+             if !<[bool] as TryFromBytes>::check(&empty[..]) { return 5; }
+             if !<[bool; 4] as TryFromBytes>::check(&yes[..]) { return 6; }
+             if <[bool; 4] as TryFromBytes>::check(&no[..]) { return 7; }
+             if <[bool; 3] as TryFromBytes>::check(&yes[..]) { return 8; }
+             if <[bool; 5] as TryFromBytes>::check(&yes[..]) { return 9; }
+             if !<[bool] as TryFromBytes>::check(&yes[..]) { return 10; }
+             if <[bool] as TryFromBytes>::check(&no[..]) { return 11; }
+             if !<[u16] as TryFromBytes>::check(&no[..]) { return 12; }
+             if <[u16] as TryFromBytes>::check(&bad[..]) { return 13; }
+             if bool::check(&bad[..]) { return 14; }
+             if !f32::check(&no[..]) { return 15; }
+             if f64::check(&no[..]) { return 16; }
+             42
+         }",
+    );
+}
+
+#[test]
+fn character_limits_use_the_native_digit_order() {
+    use std::fmt::Write;
+    let mut source = String::from("use foundation::mem::TryFromBytes;\nfn main() -> u32 {\n");
+    for (i, value) in [
+        0u32,
+        0x41,
+        0xd7ff,
+        0xd800,
+        0xdfff,
+        0xe000,
+        0x10ffff,
+        0x110000,
+        u32::MAX,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let bytes = value.to_ne_bytes();
+        let fail = if char::from_u32(value).is_some() {
+            "!"
+        } else {
+            ""
+        };
+        writeln!(source, "let data{i}: [u8; 4] = {bytes:?};").unwrap();
+        writeln!(
+            source,
+            "if {fail}char::check(&data{i}[..]) {{ return {}; }}",
+            i + 1
+        )
+        .unwrap();
+    }
+    source.push_str("42\n}");
+    runs::runs(&source);
+}
+
+#[test]
+fn record_readers_ignore_padding_but_test_empty_fields() {
+    runs::runs(
+        "use foundation::mem::{TryFromBytes, FromBytes};
+         #[repr(C)]
+         #[derive(FromBytes)]
+         struct Gap { a: u8, b: u32 }
+         #[repr(C)]
+         #[derive(FromBytes)]
+         struct WithUnit { a: u8, unit: () }
+         #[repr(C)]
+         #[derive(TryFromBytes)]
+         struct Guard { #[check(false)] h: @(1 === 2) }
+         #[repr(C)]
+         #[derive(TryFromBytes)]
+         struct Outer { x: u8, guard: Guard }
+         #[repr(transparent)]
+         #[derive(TryFromBytes)]
+         struct Run { guard: Guard, bytes: [u8] }
+         fn main() -> u32 {
+             let none: [u8; 0] = [];
+             let one = [1u8];
+             let padded = [1u8, 255, 255, 255, 2, 0, 0, 0];
+             if !Gap::check(&padded[..]) || Gap::check(&one[..]) { return 1; }
+             if !WithUnit::check(&one[..]) || WithUnit::check(&none[..]) { return 2; }
+             if Guard::check(&none[..]) || Outer::check(&one[..]) { return 3; }
+             if Run::check(&one[..]) { return 4; }
+             42
+         }",
+    );
+}
+
+#[test]
+fn a_transparent_reader_takes_all_the_bytes_of_its_tail() {
+    runs::runs(
+        "use foundation::mem::{TryFromBytes, FromBytes};
+         #[repr(transparent)]
+         #[derive(TryFromBytes)]
+         struct Wrap<T: TryFromBytes> { x: T }
+         #[repr(transparent)]
+         #[derive(FromBytes)]
+         struct Values<T: FromBytes> { xs: [T] }
+         #[repr(transparent)]
+         #[derive(TryFromBytes)]
+         struct Path { text: str }
+         fn main() -> u32 {
+             let one = [1u8];
+             let two = [195u8, 169];
+             let no = [255u8];
+             if !Wrap<bool>::check(&one[..]) || Wrap<bool>::check(&no[..]) { return 1; }
+             if Values<u16>::check(&one[..]) || !Values<u16>::check(&two[..]) { return 2; }
+             if !Path::check(&two[..]) || Path::check(&no[..]) { return 3; }
+             42
+         }",
+    );
+}
+
+#[test]
+fn a_signed_tag_is_read_at_its_declared_width() {
+    use std::fmt::Write;
+    let mut source = String::from(
+        "use foundation::mem::{IntoBytes, TryFromBytes};
+         #[repr(isize)]
+         #[derive(IntoBytes, TryFromBytes)]
+         enum Code { Cold = -2, Warm, Hot = 0x1f }
+         fn main() -> u32 {
+             let short = [255u8];
+             if Code::check(&short[..]) { return 1; }\n",
+    );
+    for (i, n) in [-2isize, -1, 31, 0, 1, 2, 254, 255, 0x1f00]
+        .into_iter()
+        .enumerate()
+    {
+        let bytes = n.to_ne_bytes();
+        let width = bytes.len();
+        let fail = if matches!(n, -2 | -1 | 31) { "!" } else { "" };
+        writeln!(source, "let data{i}: [u8; {width}] = {bytes:?};").unwrap();
+        writeln!(
+            source,
+            "if {fail}Code::check(&data{i}[..]) {{ return {}; }}",
+            i + 2
+        )
+        .unwrap();
+    }
+    source.push_str("42\n}");
+    runs::runs(&source);
+}
+
+#[test]
+fn a_written_test_cannot_use_an_offset_reserved_for_the_derive() {
+    refused(
+        "use foundation::mem::TryFromBytes;
+         #[repr(C)]
+         struct Empty { x: () }
+         #[repr(C)]
+         #[derive(TryFromBytes)]
+         struct Test { #[check(offset_of!(Empty, x) == 0)] h: @(0 === 0) }
+         fn main() {}",
+        "P0297",
+        "has no known offset",
+    );
+}
+
+#[test]
+fn a_generic_reader_uses_instantiated_offsets_and_sizes() {
+    runs::runs(
+        "use foundation::mem::{TryFromBytes, FromBytes};
+         #[repr(C)]
+         #[derive(TryFromBytes)]
+         struct Message<T: TryFromBytes> { tag: u8, payload: T, end: u16 }
+         #[repr(C)]
+         #[derive(FromBytes)]
+         struct Parts<T: FromBytes> { a: u8, b: T }
+         fn main() -> u32 {
+             let bad = [1u8, 2, 0, 0];
+             let good = [1u8, 1, 0, 0];
+             let padded = [1u8, 255, 255, 255, 0, 0, 0, 0, 1, 0, 255, 255];
+             if Message<bool>::check(&bad[..]) || !Message<bool>::check(&good[..]) { return 1; }
+             if Message<u32>::check(&good[..]) || !Message<u32>::check(&padded[..]) { return 2; }
+             if Parts<u16>::check(&padded[..]) || !Parts<u16>::check(&bad[..]) { return 3; }
+             42
+         }",
+    );
+}
+
+#[test]
+fn the_reader_proves_bounds_only_in_generated_code() {
+    accepted(
+        "use foundation::mem::FromBytes;
+         #[repr(C)]
+         #[derive(FromBytes)]
+         struct Fields<T: FromBytes> { first: u8, second: u32, mid: T, end: u16 }
+         fn main() {}",
+    );
+    refused(
+        "use foundation::mem::{layout_size, layout_fits};
+         #[repr(C)]
+         struct Fields<T> { first: u8, mid: T, end: u16 }
+         logic fn inside<T>(fits: @(layout_fits<Fields<T>>())) -> @(
+             layout_fits<T>() && offset_of!(Fields<T>, mid) + layout_size<T>() <= layout_size<Fields<T>>()
+         ) { _ }
+         fn main() {}",
+        "P0312",
+        "no fact",
+    );
+}
+
+#[test]
+fn a_tag_selects_the_payload_including_a_zero_byte_guard() {
+    runs::runs(
+        "use foundation::mem::TryFromBytes;
+         #[repr(C)]
+         #[derive(TryFromBytes)]
+         struct Guard { #[check(false)] h: @(1 === 2) }
+         #[repr(u8)]
+         #[derive(TryFromBytes)]
+         enum Gate { Open, Blocked(Guard) }
+         #[repr(C, u8)]
+         #[derive(TryFromBytes)]
+         enum Shape { Empty, Line(u32), Mark(bool) }
+         fn main() -> u32 {
+             let open = [0u8];
+             let blocked = [1u8];
+             if !Gate::check(&open[..]) || Gate::check(&blocked[..]) { return 1; }
+             let empty = [0u8, 255, 255, 255, 255, 255, 255, 255];
+             let line = [1u8, 255, 255, 255, 255, 255, 255, 255];
+             let good = [2u8, 255, 255, 255, 1, 255, 255, 255];
+             let bad = [2u8, 1, 1, 1, 255, 0, 0, 0];
+             let gap = [3u8, 0, 0, 0, 1, 0, 0, 0];
+             if !Shape::check(&empty[..]) || !Shape::check(&line[..]) { return 2; }
+             if !Shape::check(&good[..]) || Shape::check(&bad[..]) || Shape::check(&gap[..]) { return 3; }
+             42
+         }",
+    );
+}
+
+#[test]
+fn a_payload_starts_after_its_tag_and_rounds_each_field() {
+    runs::runs(
+        "use foundation::mem::TryFromBytes;
+         #[repr(C, u8)]
+         #[derive(TryFromBytes)]
+         enum Shape { Empty, Box(u8, u16, bool) }
+         #[repr(C, u64)]
+         #[derive(TryFromBytes)]
+         enum Wide { Mark(bool) }
+         fn main() -> u32 {
+             let good = [1u8, 255, 255, 255, 255, 255, 1, 255];
+             let bad = [1u8, 1, 1, 1, 1, 1, 255, 1];
+             if !Shape::check(&good[..]) || Shape::check(&bad[..]) { return 1; }
+             let valid = [0u8, 0, 0, 0, 0, 0, 0, 0, 1, 255, 255, 255, 255, 255, 255, 255];
+             let invalid = [0u8, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0];
+             let n = foundation::mem::size_of<Wide>();
+             if !Wide::check(&valid[..n]) || Wide::check(&invalid[..n]) { return 2; }
+             42
+         }",
+    );
+}
+
+#[test]
+fn repeated_generic_fields_have_distinct_extents() {
+    runs::runs(
+        "use foundation::mem::{TryFromBytes, FromBytes};
+         #[repr(C)]
+         #[derive(TryFromBytes)]
+         struct Three<T: TryFromBytes> { a: T, b: T, c: T }
+         #[repr(C)]
+         #[derive(FromBytes)]
+         struct Pair<T: FromBytes> { first: T, second: T }
+         fn main() -> u32 {
+             let good = [1u8, 0, 1];
+             let middle = [1u8, 2, 0];
+             let last = [1u8, 0, 255];
+             let empty: [u8; 0] = [];
+             let words = [0u8, 1, 0, 2];
+             if !Three<bool>::check(&good[..]) { return 1; }
+             if Three<bool>::check(&middle[..]) || Three<bool>::check(&last[..]) { return 2; }
+             if Pair<u16>::check(&good[..]) || !Pair<u16>::check(&words[..]) { return 3; }
+             if !Pair<()>::check(&empty[..]) { return 4; }
+             42
+         }",
+    );
+}
+
+#[test]
+fn record_checks_read_values_and_stop_before_an_invalid_index() {
+    // The same byte repeated four times gives the same word in both
+    // byte orders. An invalid index must not reach the second guard.
+    runs::runs(
+        "use foundation::mem::TryFromBytes;
+         #[repr(C)]
+         #[derive(TryFromBytes)]
+         struct Span {
+             lo: u32, hi: u32,
+             #[check(lo <= hi)] ordered: @(lo <= hi),
+         }
+         #[repr(C)]
+         #[derive(TryFromBytes)]
+         struct Entry {
+             n: u8, a: [u8; 4],
+             #[check(n < 4)] h: @(n < 4),
+             #[check(a[n as usize] == 0)] z: @(a[n as usize] === 0),
+         }
+         fn main() -> u32 {
+             let ordered = [0xffu8, 1,1,1,1, 2,2,2,2];
+             let reversed = [2u8,2,2,2, 1,1,1,1];
+             let equal = [9u8; 8];
+             if !Span::check(&ordered[1..]) || !Span::check(&equal[..]) { return 1; }
+             if Span::check(&reversed[..]) || Span::check(&ordered[..]) { return 2; }
+             let end = [3u8, 1,2,3,0];
+             let nonzero = [2u8, 1,2,3,0];
+             let past = [4u8, 0,0,0,0];
+             let far = [255u8, 0,0,0,0];
+             if !Entry::check(&end[..]) || Entry::check(&nonzero[..]) { return 3; }
+             if Entry::check(&past[..]) || Entry::check(&far[..]) { return 4; }
+             42
+         }",
+    );
+}
+
+#[test]
+fn consuming_a_word_as_float_preserves_its_nan_payload() {
+    runs::runs(
+        "use foundation::mem::{IntoBytes, bytes_len, FromBytes};
+         fn bits(x: u32) -> f32 {
+             let _l = bytes_len<u32>(snap!(x));
+             let _v = <f32 as FromBytes>::any(<u32 as IntoBytes>::bytes(snap!(x)), _);
+             x.transmute<f32>()
+         }
+         fn main() -> u32 {
+             let f = bits(2143294004);
+             let _l = bytes_len<f32>(snap!(f));
+             let _v = <u32 as FromBytes>::any(<f32 as IntoBytes>::bytes(snap!(f)), _);
+             let n: u32 = f.transmute();
+             if n == 2143294004 {42} else {1}
+         }",
+    );
+}
+
+#[test]
+fn the_source_of_a_checked_read_may_be_unaligned() {
+    runs::runs(
+        "use foundation::mem::{read_field, part_size, part, IntoBytes, FromBytes, byte_slice};
+         use foundation::logical::{len, List, Snap, subst, snapshots};
+         fn read(b: &[u8]) -> u32 needs(@(5 <= b.len())) {
+             let _e = byte_slice(snap!(b));
+             let xs: List<Snap<u8>> = <[u8] as IntoBytes>::bytes(snap!(b));
+             let _repr = prove!(snapshots(snap!(b)) === xs);
+             let _length: @(len(xs) === b.len()) = subst(_repr, |q:List<Snap<u8>>|len(q) === b.len(), _);
+             let _size = part_size(xs, 1, 4, _);
+             let _valid = <u32 as FromBytes>::any(part(xs,1,4),_);
+             read_field<u32>(&b, 1)
+         }
+         fn main() -> u32 {
+             let bytes = [0xffu8, 1, 2, 2, 1];
+             let n = read(&bytes[..]);
+             if n == 0x01020201u32 { 42 } else { 1 }
+         }",
+    );
+}
+
+#[test]
+fn a_conversion_needs_valid_bytes_equal_sizes_and_a_known_target() {
+    for (call, code) in [
+        ("2u8.transmute<bool>()", "P0312"),
+        ("0u8.transmute<u16>()", "P0312"),
+        ("0u8.transmute()", "P0201"),
+    ] {
+        refused(
+            &format!("use foundation::mem::IntoBytes; fn main() {{ let _bad = {call}; }}"),
+            code,
+            "transmute",
+        );
+    }
+}
+
+#[test]
+fn equal_sizes_and_alignments_survive_repetition() {
+    accepted(
+        "use foundation::mem::{layout_size,layout_align,same_array_size,array_size,layout_fits};
+
+         logic fn same<T,U,const N:usize>(s:@(layout_size<T>()===layout_size<U>()),
+            a:@(layout_align<T>()===layout_align<U>())) -> @(layout_size<[T;N]>()===layout_size<[U;N]>()) {
+            same_array_size<T,U,N>(s,a)
+         }
+         logic fn extent<T,const N:usize>(f:@(layout_fits<[T;N]>())) -> @(layout_size<[T;N]>()===N*layout_size<T>()) {
+            let _s=array_size<T,N>(f);
+            _
+         }
+         fn main(){}",
+    );
+}
+
+#[test]
+fn numeric_bounds_prove_scalar_validity() {
+    accepted(
+        "use foundation::mem::IntoBytes;
+         fn flag(x:u8) -> bool needs(@(x < 2)) { x.transmute() }
+         fn letter(x:u32) -> char needs(@(x < 0xD800 || 0xE000 <= x && x < 0x110000)) { x.transmute() }
+         fn main() {}",
+    );
+}
+
+#[test]
+fn tag_intervals_follow_the_numbers_including_gaps() {
+    runs::runs(
+        "use foundation::mem::{TryFromBytes, IntoBytes};
+         #[repr(u8)]
+         #[derive(TryFromBytes)]
+         enum Color { Red, Green, Blue }
+         #[repr(u8)]
+         #[derive(TryFromBytes)]
+         enum Kind { Ack = 4, Data = 1, Reset = 5 }
+         fn color(n:u8) -> Color needs(@(n < 3)) { n.transmute() }
+         fn kind(n:u8) -> Kind needs(@(n === 1 || 4 <= n && n <= 5)) { n.transmute() }
+         fn main() -> u32 {
+             let c = match color(1) { Color::Red => 1, Color::Green => 40, Color::Blue => 3 };
+             match kind(5) { Kind::Ack => 1, Kind::Data => 0, Kind::Reset => if c == 40 {42} else {3} }
+         }",
+    );
+}
+
+#[test]
+fn validity_follows_from_bounds_and_extents() {
+    accepted(
+        "use foundation::mem::{IntoBytes, FromBytes, TryFromBytes, part, layout_size};
+         use foundation::logical::Snap;
+         fn to<A: IntoBytes, B: FromBytes>(a: A) -> B
+             needs(@(layout_size<A>() === layout_size<B>())) { a.transmute() }
+         fn array<T: FromBytes>(x: u32) -> [T; 2]
+             needs(@(layout_size<[T; 2]>() === 4)) { x.transmute() }
+         fn nested(x: u64) -> [[u8; 2]; 4] { x.transmute() }
+         logic fn high(n: Snap<u32>) -> @(
+            <u16 as TryFromBytes>::valid(part(<u32 as IntoBytes>::bytes(n), 2, 2))
+         ) { _ }
+         fn main() {}",
+    );
+    for program in [
+        include_str!("../../../../litmus/transmute/generic-any-bytes.accept.prvb"),
+        include_str!("../../../../litmus/transmute/packet.accept.prvb"),
+        include_str!("../../../../litmus/transmute/two-bools-by-hand.accept.prvb"),
+    ] {
+        accepted(program);
+    }
+    for program in [
+        include_str!("../../../../litmus/transmute/generic-some-bytes.reject.prvb"),
+        include_str!("../../../../litmus/transmute/two-bools.reject.prvb"),
+        include_str!("../../../../litmus/transmute/signed-to-bool.reject.prvb"),
+    ] {
+        refused(program, "P0312", "cannot prove");
+    }
+}
+
+#[test]
+fn integer_sums_use_the_build_targets_byte_order() {
+    accepted(include_str!(
+        "../../../../litmus/bytes-class/byte-order.accept.prvb"
+    ));
+    if cfg!(target_endian = "little") {
+        refused(
+            include_str!("../../../../litmus/bytes-class/byte-order-other.reject.prvb"),
+            "P0312",
+            "cannot prove",
+        );
+    }
+}
+
+#[test]
+fn equal_width_numbers_preserve_bits_across_each_pair() {
+    runs::runs(&numeric_conversions());
+}
+
+// Use the unsigned type of a width as the independent observation of
+// every result. For a pair A, B the path is unsigned -> A -> B ->
+// unsigned, so a float is never compared or converted numerically.
+fn numeric_conversions() -> String {
+    use std::fmt::Write as _;
+    let mut source = String::from("use foundation::mem::IntoBytes;\n");
+    let mut tests = Vec::new();
+    for width in [8, 16, 32, 64, 128] {
+        let unsigned = format!("u{width}");
+        let mut types = vec![unsigned.clone(), format!("i{width}")];
+        if width == 32 || width == 64 {
+            types.push(format!("f{width}"));
+        }
+        if width == usize::BITS {
+            types.extend(["usize".to_owned(), "isize".to_owned()]);
+        }
+        let sign = 1_u128 << (width - 1);
+        let max = u128::MAX >> (128 - width);
+        let mut words = vec![0, 1, sign - 1, sign, max];
+        // Signed zero, infinities, finite extremes and quiet and
+        // signaling NaNs with a nonzero payload, of both signs.
+        if width == 32 || width == 64 {
+            let exponent = if width == 32 {
+                0x7f80_0000
+            } else {
+                0x7ff0_0000_0000_0000
+            };
+            let quiet = if width == 32 { 1 << 22 } else { 1 << 51 };
+            for mask in [0, sign] {
+                for word in [
+                    exponent - 1,
+                    exponent,
+                    exponent | 0x1234,
+                    exponent | quiet | 0x1234,
+                ] {
+                    words.push(mask | word);
+                }
+            }
+        }
+        writeln!(source, "fn check{width}(bits: {unsigned}) -> bool {{").unwrap();
+        let mut checks = vec![];
+        for a in &types {
+            for b in &types {
+                let n = checks.len();
+                writeln!(
+                    source,
+                    "let a{n}: {a} = bits.transmute();
+                    let b{n}: {b} = a{n}.transmute();
+                    let c{n}: {unsigned} = b{n}.transmute();"
+                )
+                .unwrap();
+                checks.push(format!("c{n} == bits"));
+            }
+        }
+        writeln!(source, "{} }}", checks.join(" && ")).unwrap();
+        tests.extend(
+            words
+                .into_iter()
+                .map(|bits| format!("check{width}({bits}{unsigned})")),
+        );
+    }
+    writeln!(
+        source,
+        "fn main() -> u32 {{ if {} {{ 42 }} else {{ 1 }} }}",
+        tests.join(" && ")
+    )
+    .unwrap();
+    source
+}

@@ -1132,6 +1132,12 @@ impl<'a> Emit<'a> {
             _ => None,
         };
         Ok(Evidence::Strategy(match named {
+            // A derive marks its layout proof with an explicit call to
+            // check. Only these generated proofs can apply the kernel's
+            // field lemmas. In particular, a #[check] is user code.
+            Some("check") if std.file(self.file).in_derive(e.span().start) => {
+                Some(t::Strategy::ReaderField)
+            }
             Some("check") => None,
             Some("compute") => Some(t::Strategy::Compute),
             Some(_) => Some(t::Strategy::Linear),

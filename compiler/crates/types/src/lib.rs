@@ -81,6 +81,25 @@ pub struct FileTypes {
 /// rejects the derive. A check outside the generated code keeps its code.
 fn finish_diagnostics(resolved: &Resolved, files: &mut [FileTypes]) {
     for (file, types) in resolved.world.files.iter().zip(files) {
+        // Once a class has been rejected at its bound, the missing
+        // operations in that particular generated impl are consequences
+        // of the rejection. Keep errors in other derives and in the
+        // author's expressions, including field tests.
+        if let Some(expansion) = &file.expansion {
+            let rejected: Vec<_> = types
+                .diags
+                .iter()
+                .filter(|d| d.code == codes::BYTE_DERIVE)
+                .map(|d| d.primary.span)
+                .collect();
+            if !rejected.is_empty() {
+                types.diags.retain(|d| {
+                    !expansion
+                        .origin(d.primary.span.start)
+                        .is_some_and(|o| rejected.contains(&o.at))
+                });
+            }
+        }
         // The generated helper receives every preceding field. The
         // author of a test need not mention every one in its expression.
         types.diags.retain(|d| {

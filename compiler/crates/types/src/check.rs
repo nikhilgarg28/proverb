@@ -11918,6 +11918,26 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 _ => found.push(method),
             }
         }
+        // A loose example can also call methods without an import.
+        // Only fall back to those candidates if none is in scope by
+        // the ordinary rules. Otherwise adding an unrelated library
+        // trait silently makes a previously unambiguous call ambiguous.
+        let reader = self.cx.reader;
+        if found.len() > 1 && !reader.organized(self.file) {
+            let in_scope = |method| {
+                self.supplying_trait(method).is_none_or(|id| {
+                    reader.trait_in_scope(self.file, at.span(), id)
+                        || self
+                            .f
+                            .bounds
+                            .iter()
+                            .any(|b| b.interface == id && receiver == Some(b.receiver))
+                })
+            };
+            if found.iter().copied().any(in_scope) {
+                found.retain(|&method| in_scope(method));
+            }
+        }
         match importable {
             Some(id) if found.is_empty() => Err(id),
             _ if found.is_empty() => Ok(private.into_iter().collect()),
@@ -12946,7 +12966,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     {
                         Some("the field is not visible here")
                     } else if part.logical
-                        || !crate::repr_bytes(self.cx.sigs, part.ty, &mut FastMap::default())
+                        || (!crate::repr_bytes(self.cx.sigs, part.ty, &mut FastMap::default())
+                            && !reader
+                                .unrecorded()
+                                .world
+                                .file(self.file)
+                                .in_derive(n.span().start))
                     {
                         Some("the field has no bytes")
                     } else {
@@ -13196,9 +13221,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let mutable = self.mutable_place == Some(n.index());
         let bty = self.check_place(base, None, mutable);
+        // A captured sequence can occur as an argument of a logical
+        // call in a runtime body. Its elements are already snapshots,
+        // so this is always a logical read, with a Nat index.
+        let logical = self.logic
+            || (!mutable
+                && matches!(self.kind(bty), Kind::Std(Std::Snap, args)
+                    if matches!(self.kind(self.tys.at(args, 0)), Kind::Array(..) | Kind::Slice(_))));
         // Element brackets are accessor calls. Bounds on abstract
         // receivers supply their index type, as with method syntax.
-        if !self.logic && idx.kind() != K::RangeExpr {
+        if !logical && idx.kind() != K::RangeExpr {
             let (interface, member) = if mutable {
                 ("IndexMut", "index_mut")
             } else {
@@ -13241,7 +13273,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         // in logical code an array, a slice or std's `List` is indexed by
         // a `Nat`, as `List`'s `get` (`logic.index`)
-        if self.logic && idx.kind() != K::RangeExpr {
+        if logical && idx.kind() != K::RangeExpr {
             let elem = match self.kind(bty) {
                 Kind::Array(e, _) | Kind::Slice(e) => Some(e),
                 Kind::Std(Std::Snap, args) => match self.kind(self.tys.at(args, 0)) {
@@ -13265,7 +13297,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         Reason::Said("an index in logical code is a `Nat`"),
                     ),
                 };
-                self.check(idx, Some(&exp));
+                self.logical(|s| s.check(idx, Some(&exp)));
                 return e;
             }
         }

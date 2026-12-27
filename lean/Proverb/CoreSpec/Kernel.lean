@@ -2847,8 +2847,7 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
   let zero : KTm := .app (c "Layout.zero") max
   -- of a size and alignment in bytes; both are powers of two
   let scalar (size align : Nat) : KTm :=
-    if size == align then apps (c "Layout.scalar") [max, .nat (Nat.log2 size)]
-    else apps (c "Layout.make") [max, .nat (Nat.log2 align), .nat (size / align)]
+    apps (c "Layout.make") [max, .nat (Nat.log2 align), .nat (size / align)]
   let word := scalar (P.usize / 8) (P.usize / 8)
   let noParts : KTm := apps (c "Layout.placed") [.nat 0, .nat 0, c "Bool.false"]
   let whole (parts : KTm) : KTm := apps (c "Layout.whole") [max, parts]
@@ -2882,10 +2881,12 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
       | some d, _ =>
         -- One field preserves its pointer marker. Two or more identical
         -- fields have an array's stride, size limit and empty layout.
-        let parts := (all (d.fields.map fun f => P.partTyAt d.typeParams args es f.2)).filter (· != zero)
+        -- A trait binding must keep the same shape after substitution.
+        let declared := runtime (d.fields.map (·.2))
+        let parts := declared.map fun t => go (depth - 1) (P.partTyAt d.typeParams args es t)
         let fields := match parts with
           | [x] => x
-          | x :: xs => if xs.all (· == x) then
+          | x :: _ => if declared.all (fun t => some t == declared.head?) then
               apps (c "Layout.array") [max, x, .nat parts.length]
             else struct parts
           | [] => zero

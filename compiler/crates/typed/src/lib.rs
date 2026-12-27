@@ -567,6 +567,11 @@ pub struct ImplDecl {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub member_impls: Vec<(String, Vec<(u32, ImplRef)>)>,
     pub r#trait: Option<TraitRef>,
+    /// For the byte classes, the instantiated unsized field of a
+    /// transparent wrapper. It determines the receiver's byte count
+    /// predicate, including through the trait's abstract Self.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub byte_tail: Option<TyId>,
     pub self_ty: TyId,
     pub assoc_tys: Vec<(String, TyId)>,
     pub members: Vec<(String, PathId)>,
@@ -817,6 +822,9 @@ pub enum PrimProof {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Strategy {
+    /// A generated reader's proof that a field fits its record. Never
+    /// selected by a written hole or a source strategy.
+    ReaderField,
     /// `std::proof::compute`, by itself.
     Compute,
     /// `std::proof::linear`, by itself.

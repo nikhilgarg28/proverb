@@ -214,6 +214,7 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
             bytes.push(("bytes.try", path, id, at));
         }
         let byte_site = bytes.first().map(|b| b.3);
+        let source_file = id;
         for (key, path, id, at) in bytes {
             let what = format!(
                 "the `{}` implementation derived for `{name}`",
@@ -230,25 +231,57 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
                 }
             }
             let logical = std_name("LogicalModule");
-            let value_size = std_name("ValueSize");
+            let mem = std_name("MemModule");
+            let goal = std_name("Goal");
             if key == "bytes.into" {
-                imports.insert(
-                    "logical",
-                    quote!("use foundation::logical as" [logical] ";"),
-                );
-                if input.joins_fields() {
+                imports.insert("logical", quote!("use foundation::logical as "[logical]";"));
+                imports.insert("mem", quote!("use foundation::mem as "[mem]";"));
+                imports.insert("goal", quote!("use foundation::proof::Goal as "[goal]";"));
+            }
+            let item = if key == "bytes.into" || (decl.kind() == K::EnumItem && key == "bytes.from")
+            {
+                input.byte_class(key, &path, &receiver, &logical, &mem, &goal)
+            } else {
+                let check = std_name("Check");
+                imports.insert("logical", quote!("use foundation::logical as "[logical]";"));
+                imports.insert("mem", quote!("use foundation::mem as "[mem]";"));
+                imports.insert("goal", quote!("use foundation::proof::Goal as "[goal]";"));
+                if decl.kind() != K::EnumItem {
                     imports.insert(
-                        "value_size",
-                        quote!("use foundation::mem::value_size as" [value_size] ";"),
+                        "check",
+                        quote!("use foundation::proof::check as "[check]";"),
                     );
                 }
-            }
-            generate(
-                &mut suffix,
-                input.byte_class(key, &path, &receiver, &logical, &value_size),
-                at,
-                what,
-            );
+                // The law is available exactly where the declaration and
+                // all its fields (including proofs) can be named.
+                let public = std::iter::once(decl)
+                    .chain(
+                        decl.children()
+                            .filter(|l| matches!(l.kind(), K::FieldList | K::TupleFieldList))
+                            .flat_map(|l| l.children())
+                            .filter(|n| matches!(n.kind(), K::Field | K::TupleField)),
+                    )
+                    .min_by_key(|&n| world.visibility_of(source_file, n))
+                    .and_then(|n| n.child(K::Vis))
+                    .map(|n| Tokens::capture(n, text))
+                    .unwrap_or_default();
+                let ctx = template::Reader {
+                    public: &public,
+                    prefix: &prefix,
+                    logical: &logical,
+                    mem: &mem,
+                    goal: &goal,
+                    check: &check,
+                };
+                if decl.kind() == K::EnumItem {
+                    input.tag_reader(&ctx, &receiver).unwrap_or_else(|| {
+                        input.byte_class(key, &path, &receiver, &logical, &mem, &goal)
+                    })
+                } else {
+                    input.record_reader(&ctx, &receiver, key == "bytes.from")
+                }
+            };
+            generate(&mut suffix, item, at, what);
         }
         let first = direct
             .first()

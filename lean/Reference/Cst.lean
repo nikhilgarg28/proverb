@@ -37,6 +37,9 @@ structure SFile where
   block : Option String := none
   /-- Start of the suffix added by derive expansion. -/
   generatedFrom : Option Nat := none
+  /-- Items emitted by a derive request. Code copied from a field test
+  has the test as its origin instead and has no extra visibility. -/
+  deriveItems : Array (Nat × Nat) := #[]
   deriving Inhabited
 
 structure SPackage where
@@ -224,7 +227,8 @@ def fileOfJson (kinds : Array String) (tokens : Array Bool) (j : Json) : Except 
   let bytes := text.toUTF8
   let block := (j.getObjValAs? String "block").toOption
   let generatedFrom := (j.getObjValAs? Nat "generatedFrom").toOption
-  return { path, bytes, elems, block, generatedFrom, lines := lineStarts bytes }
+  let deriveItems := (j.getObjValAs? (Array (Nat × Nat)) "deriveItems").toOption.getD #[]
+  return { path, bytes, elems, block, generatedFrom, deriveItems, lines := lineStarts bytes }
 
 def packageOfJson (kinds : Array String) (tokens : Array Bool) (j : Json) : Except String SPackage := do
   let name ← j.getObjValAs? String "name"

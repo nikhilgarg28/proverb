@@ -234,6 +234,17 @@ impl File {
         }
     }
 
+    /// The derive itself, excluding code copied from a user's field test.
+    /// Distinguish them by the origin of the generated item.
+    pub fn in_derive(&self, pos: u32) -> bool {
+        let Some(origin) = self.expansion.as_ref().and_then(|x| x.origin(pos)) else {
+            return false;
+        };
+        self.expanded_derives
+            .iter()
+            .any(|&n| self.parsed.tree.node(n).span() == origin.at)
+    }
+
     /// A generated test belongs to a particular proof field. Match the
     /// expansion's source span, never a generated name or diagnostic text.
     pub fn field_test(&self, pos: u32) -> Option<(Span, &str)> {

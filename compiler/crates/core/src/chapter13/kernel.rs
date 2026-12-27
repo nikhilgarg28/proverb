@@ -3793,7 +3793,7 @@ impl<'p> Impls<'p, '_> {
                 (variable.clone(), |k, st, t| k.image(st, t)),
                 (model_name(variable), |k, st, t| k.model_image(st, t)),
                 (model_fn_name(variable), |k, st, t| k.model_fn(st, t)),
-                (layout_name(variable), |k, st, t| k.layout(st, t)),
+                (layout_name(variable), |k, st, t| k.binding_layout(st, t)),
                 (ExactAs::Itself.name(variable), |k, st, t| k.exact(st, t)),
                 (ExactAs::Snap.name(variable), |k, st, t| {
                     k.exact_as(st, ExactAs::Snap, t)
@@ -5566,7 +5566,17 @@ impl<'p> Kernel<'p> {
                 out.push((f, self.model_fn_within(st, read, at, t)));
             }
             if wanted.has(&l) {
-                out.push((l, self.layout(st, t)));
+                let binding = params
+                    .iter()
+                    .flat_map(|q| &q.bounds)
+                    .flat_map(|b| &b.bindings)
+                    .any(|(_, u)| matches!(u, Ty::Logical { .. }) && u.any_name(st, &|x| x == l));
+                let layout = if binding {
+                    self.binding_layout(st, t)
+                } else {
+                    self.layout(st, t)
+                };
+                out.push((l, layout));
             }
             for (x, name) in exact {
                 if wanted.has(&name) {
@@ -5679,6 +5689,14 @@ impl<'p> Kernel<'p> {
                 let t = self.norm_ty(st, t);
                 super::any::unknown_of(st, "the layout", &t)
             }
+        }
+    }
+
+    fn binding_layout(&self, st: &mut Store, t: &Ty) -> Tm {
+        let result = super::layout::binding_layout(&mut self.layout_declarations(st), t);
+        match result {
+            Some(l) => super::tree::id(st, &l),
+            None => self.layout(st, t),
         }
     }
 

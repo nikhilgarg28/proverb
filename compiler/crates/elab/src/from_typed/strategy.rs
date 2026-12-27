@@ -130,6 +130,7 @@ pub(super) fn name(path: &str, opens: Option<Opens>) -> Tree {
 
 /// In a request, `std::proof::compute` and `std::proof::linear` by
 /// themselves: they take the goal as it is.
+pub(super) const READER_FIELD: &str = "$reader_field";
 pub(super) const COMPUTE: &str = "$compute";
 pub(super) const LINEAR: &str = "$linear";
 
@@ -360,6 +361,14 @@ pub(super) fn prove(
     };
     let mut strategy = *strategy;
     let direct = match mk::as_const(st, strategy) {
+        Some(READER_FIELD) => {
+            if let Some(proof) = super::search::field_bound(k, st, l, want)
+                .or_else(|| search.check(k, st, l, &prop(want)))
+            {
+                return Ok(proof);
+            }
+            Some(("check", None))
+        }
         Some(LINEAR) => match linear::prove(k, st, l, want) {
             Ok(proof) => return Ok(proof),
             Err(why) => Some(("linear", Some(why.reason()))),

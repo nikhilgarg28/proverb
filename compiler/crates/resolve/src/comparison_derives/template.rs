@@ -1,5 +1,9 @@
 //! Built-in derive templates. The resolver supplies the selected trait
 //! and bound paths. No lookup or string parsing happens in these templates.
+mod reader;
+mod tagged;
+pub(super) use reader::Reader;
+
 use proverb_syntax::{
     Kind as K, Node,
     expansion::{Input, Tokens},
@@ -54,20 +58,107 @@ impl<'a> Declaration<'a> {
         path: &Tokens,
         receiver: &Tokens,
         logical: &Tokens,
-        value_size: &Tokens,
+        mem: &Tokens,
+        goal: &Tokens,
     ) -> Tokens {
         let (generics, constraints) = self.byte_head();
+        let value_size = quote!([mem]"::value_size");
         let members = if key == "bytes.into" {
             let writer = if self.decl.kind() == K::EnumItem {
                 self.tag_bytes(path, logical)
             } else {
-                self.field_bytes(path, logical, value_size)
+                self.field_bytes(path, logical, &value_size)
             };
-            quote!("logic fn bytes(x: "[logical]"::Snap<Self>) -> "[logical]"::List<"[logical]"::Snap<u8>> {"[writer]"}")
+            let proof = self.writer_length(path, receiver, logical, mem, goal);
+            quote!("logic fn bytes(x: "[logical]"::Snap<Self>) -> "[logical]"::List<"[logical]"::Snap<u8>> {"[writer]"}
+                    logic fn bytes_count(x: "[logical]"::Snap<Self>) -> @("[logical]"::len(<Self as "[path]">::bytes(x)) === "[value_size]"<Self>(x)) {"[proof]"}")
         } else {
             Tokens::default()
         };
         quote!("impl"[generics][path]"for"[receiver][constraints]"{"[members]"}")
+    }
+
+    /// Open only the writer under construction. Each field's interface
+    /// proves the length of the part it contributes. The concatenations
+    /// follow the same right-associated order as field_bytes.
+    fn writer_length(
+        &self,
+        path: &Tokens,
+        receiver: &Tokens,
+        l: &Tokens,
+        m: &Tokens,
+        goal: &Tokens,
+    ) -> Tokens {
+        let close = quote!("prove!(_) by |g: "[goal]"| g.open(names!(<"[receiver]" as "[path]">::bytes)).check()");
+        if self.decl.kind() == K::EnumItem {
+            let Some((tag, _)) = proverb_syntax::declared_tag(self.decl, self.text) else {
+                return close;
+            };
+            let ty = Tokens::capture(tag, self.text);
+            let name = Tokens::capture(self.decl.child(K::Ident).unwrap(), self.text);
+            let mut arms = Tokens::default();
+            for (variant, next) in self.explicit_tags() {
+                let Some(id) = variant.child(K::Ident) else {
+                    continue;
+                };
+                let case = Tokens::capture(id, self.text);
+                let magnitude = Tokens::integer(next.unsigned_abs());
+                let value = if next < 0 {
+                    quote!("-"[magnitude])
+                } else {
+                    magnitude
+                };
+                arms.splice(&quote!([name]"::"[case]"=> {let _tag = <"[ty]" as "[path]">::bytes_count("[value]");"[close]"},"));
+            }
+            return quote!("match x {"[arms]"}");
+        }
+        let mut facts = Tokens::default();
+        let mut acc = Tokens::default();
+        let parts: Vec<_> = fields(self.decl).enumerate().collect();
+        for &(i, f) in parts.iter().rev() {
+            let Some(t) = f.children().find(|n| n.kind().is_type_node()) else {
+                continue;
+            };
+            let ty = Tokens::capture(t, self.text);
+            let name = f
+                .child(K::Ident)
+                .map_or_else(|| Tokens::index(i), |n| Tokens::capture(n, self.text));
+            let len = Tokens::ident(format!("_field{i}"));
+            let width = Tokens::ident(format!("_combined{i}"));
+            let bytes = quote!("<"[ty]" as "[path]">::bytes(x."[name]")");
+            facts.splice(&quote!("let "[len]" = <"[ty]" as "[path]">::bytes_count(x."[name]");"));
+            if acc.is_empty() {
+                acc = bytes;
+            } else {
+                facts.splice(&quote!("let "[width]" = "[l]"::len_append("[bytes]","[acc]");"));
+                acc = quote!([l]"::append("[bytes]","[acc]")");
+            }
+        }
+        if !self.joins_fields() {
+            return quote!([facts][close]);
+        }
+        if self.generic()
+            && let Some(t) = parts[0].1.children().find(|n| n.kind().is_type_node())
+            && parts.iter().all(|(_, f)| {
+                f.children()
+                    .find(|n| n.kind().is_type_node())
+                    .is_some_and(|u| u.text(self.text) == t.text(self.text))
+            })
+        {
+            let n = Tokens::integer(parts.len() as u128);
+            let ty = Tokens::capture(t, self.text);
+            facts.splice(&quote!("let _product = "[m]"::nonempty_array<"[ty]","[n]">(_);"));
+        }
+        // First account for the appended lists, then reduce the
+        // writer's zero-size branch. Substitution must see the inner
+        // append before the outer one can have a known size.
+        if !self.generic() {
+            facts.splice(&quote!(
+                "let _total: @("[l]"::len("[acc]") === "[m]"::value_size<"[receiver]">(x)) =
+                    prove!(_) by |g:"[goal]"| g.substitute().check();"
+            ));
+        }
+        quote!("if decide!("[m]"::value_size<"[receiver]">(x) === 0) {"[close]"} else {"[facts][close]"}")
     }
 
     /// A successful derive proves that these parts cover the whole
@@ -122,8 +213,28 @@ impl<'a> Declaration<'a> {
         }
         let ty = Tokens::capture(tag, self.text);
         let name = Tokens::capture(self.decl.child(K::Ident).unwrap(), self.text);
-        let mut next = 0i128;
         let mut arms = Tokens::default();
+        for (variant, next) in self.explicit_tags() {
+            let Some(id) = variant.child(K::Ident) else {
+                continue;
+            };
+            let case = Tokens::capture(id, self.text);
+            let magnitude = Tokens::integer(next.unsigned_abs());
+            let value = if next < 0 {
+                quote!("-"[magnitude])
+            } else {
+                magnitude
+            };
+            arms.splice(&quote!([name]"::"[case]"=> <"[ty]"as"[path]">::bytes("[value]"),"));
+        }
+        quote!("match x {"[arms]"}")
+    }
+
+    /// Keep the reader and writer on the same numbering, including
+    /// implicit successors after explicit negative or hexadecimal tags.
+    fn explicit_tags(&self) -> Vec<(Node<'a>, i128)> {
+        let mut next = 0i128;
+        let mut tags = vec![];
         for variant in self
             .decl
             .child(K::VariantList)
@@ -131,10 +242,6 @@ impl<'a> Declaration<'a> {
             .flat_map(|l| l.children())
             .filter(|n| n.kind() == K::Variant)
         {
-            let Some(id) = variant.child(K::Ident) else {
-                continue;
-            };
-            let case = Tokens::capture(id, self.text);
             if let Some(n) = variant.child(K::Int) {
                 let written = n.text(self.text).replace('_', "");
                 let (value, _) = proverb_syntax::integer_parts(&written);
@@ -147,16 +254,10 @@ impl<'a> Declaration<'a> {
                     magnitude
                 };
             }
-            let magnitude = Tokens::integer(next.unsigned_abs());
-            let value = if next < 0 {
-                quote!("-"[magnitude])
-            } else {
-                magnitude
-            };
-            arms.splice(&quote!([name]"::"[case]"=> <"[ty]"as"[path]">::bytes("[value]"),"));
+            tags.push((variant, next));
             next = next.saturating_add(1);
         }
-        quote!("match x {"[arms]"}")
+        tags
     }
 
     /// A check is ordinary executable code. It can borrow earlier data
@@ -164,7 +265,7 @@ impl<'a> Declaration<'a> {
     /// postcondition requires both implications, even for a constant test.
     pub(super) fn byte_checks(&self, prefix: &str) -> Vec<(Tokens, proverb_syntax::Span, String)> {
         let (generics, constraints) = self.byte_head();
-        let mut params = Tokens::default();
+        let mut previous: Vec<(Node<'a>, Node<'a>, bool)> = Vec::new();
         let mut checks = Vec::new();
         let ok = Tokens::ident(format!("{prefix}Ok"));
         for field in self
@@ -180,26 +281,50 @@ impl<'a> Declaration<'a> {
             ) else {
                 continue;
             };
-            let name = Tokens::capture(n, self.text);
-            let ty = Tokens::capture(t, self.text);
-            if let Some(proof) = field.proof_annotation() {
-                if let Some(test) = field
+            if let Some(proof) = field.proof_annotation()
+                && let Some(test) = field
                     .children()
                     .filter(|c| c.kind() == K::Attr)
                     .find_map(|a| a.child(K::FieldCheck))
-                    && let Some(expr) = test.children().find(|n| !n.is_token())
-                    && let Some(stmt) = proof.children().find(|n| !n.is_token())
-                {
-                    let method = Tokens::ident(format!("{prefix}Check{}", checks.len()));
-                    let body = Tokens::capture(expr, self.text);
-                    let p = Tokens::capture(stmt, self.text);
-                    let item = quote!("fn"[method][generics]"("[params]")->("[ok]":bool)"[constraints]"gives(@("[ok]"<==>("[p]"))){"[body]"}");
-                    checks.push((item, test.span(), n.text(self.text).to_string()));
+                && let Some(expr) = test.children().find(|n| !n.is_token())
+                && let Some(stmt) = proof.children().find(|n| !n.is_token())
+            {
+                // Tests borrow all preceding values. An earlier
+                // test need not mention every one of them.
+                let mut used = Vec::new();
+                idents(expr, self.text, &mut used);
+                idents(stmt, self.text, &mut used);
+                for &(_, ty, _) in &previous {
+                    idents(ty, self.text, &mut used);
                 }
-                params.splice(&quote!([name]":"[ty]","));
-            } else {
-                params.splice(&quote!([name]": &"[ty]","));
+                let mut params = Tokens::default();
+                for (i, &(name, ty, is_proof)) in previous.iter().enumerate() {
+                    let arg = if used.contains(&name.text(self.text)) {
+                        Tokens::capture(name, self.text)
+                    } else {
+                        Tokens::ident(format!("_{prefix}Unused{i}"))
+                    };
+                    let ty = Tokens::capture(ty, self.text);
+                    let mode = if is_proof {
+                        Tokens::default()
+                    } else {
+                        quote!("&")
+                    };
+                    params.splice(&quote!([arg]":"[mode][ty]","));
+                }
+                let method = Tokens::ident(format!("{prefix}Check{}", checks.len()));
+                let body = Tokens::capture(expr, self.text);
+                let p = Tokens::capture(stmt, self.text);
+                // Module names have already been collected when derives
+                // expand. An inherent method is available to the reader
+                // through the same lookup as the generated valid_parts.
+                let receiver = self.receiver();
+                let item = quote!("impl"[generics][receiver][constraints]"{
+                        fn "[method]"("[params]")->("[ok]":bool) gives(@("[ok]"<==>("[p]"))){"[body]"}
+                    }");
+                checks.push((item, test.span(), n.text(self.text).to_string()));
             }
+            previous.push((n, t, field.proof_annotation().is_some()));
         }
         checks
     }
