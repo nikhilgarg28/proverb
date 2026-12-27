@@ -29,6 +29,7 @@ import Reference.Validity.Integer
 import Reference.Validity.Literal
 import Reference.Validity.LogicalField
 import Reference.Validity.NoSpecialization
+import Reference.Validity.NominalOverlap
 import Reference.Validity.NominalCopy
 import Reference.Validity.NominalDepth
 import Reference.Validity.Obligation

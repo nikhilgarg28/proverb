@@ -776,6 +776,15 @@
           "core.check.trait"
         ],
         "scope": "Two distinct declaration occurrences with full receiver-and-argument substitution traces against one registered implementation rule out Core admission. This remains true for duplicate entries and unused declarations."
+      },
+      {
+        "proof": "NominalOverlap.agreement",
+        "rules": [
+          "gen.impl.no-specialization",
+          "gen.impl.coherence",
+          "core.check.trait"
+        ],
+        "scope": "For any two Core implementations whose heads are forests of nominal constructors, the real Core overlap test and the source structural algebra agree. Both reduce to trait identity and equality of the constructor forests. Logical indices and evidence at each occurrence are arbitrary."
       }
     ]
   }

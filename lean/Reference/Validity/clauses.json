@@ -718,7 +718,7 @@
       },
       {
         "quote": "Two implementations of one trait whose heads unify, with their parameters renamed apart, are rejected, so at most one applies.",
-        "scope": "Whole-program Core admission requires exactly one overlapping declaration occurrence for each original implementation, including unused ones. In the source structural algebra, the complete overlap decision is equivalent to a common finite-tree instance under independent substitutions. The kernel's separate unifier and its relationship to concrete evidence still need the corresponding result for Core types. For arbitrary Core declarations a successful overlap test has a trace threading a single substitution from the receiver through all ordinary arguments and requiring the same trait and arity. The trace decomposes nominal types, tuples, pointers, slices, functions, arrays, logical types and primitive atoms according to the real Core unifier. With no right-hand binders the whole written head enters the trace unchanged. The variable-binding steps and normalization still need a common-instance interpretation.",
+        "scope": "Whole-program Core admission requires exactly one overlapping declaration occurrence for each original implementation, including unused ones. In the source structural algebra, the complete overlap decision is equivalent to a common finite-tree instance under independent substitutions. The kernel's separate unifier and its relationship to concrete evidence still need the corresponding result for Core types. For arbitrary Core declarations a successful overlap test has a trace threading a single substitution from the receiver through all ordinary arguments and requiring the same trait and arity. The trace decomposes nominal types, tuples, pointers, slices, functions, arrays, logical types and primitive atoms according to the real Core unifier. With no right-hand binders the whole written head enters the trace unchanged. The variable-binding steps and normalization still need a common-instance interpretation. On all ground nominal forests the complete independent Core unifier succeeds exactly at equal constructor trees and preserves any incoming substitution. The proof requires no recursion budget or bound on the index and evidence payloads.",
         "proofs": [
           "NoSpecialization.counted",
           "NoSpecialization.admitted",
@@ -779,7 +779,15 @@
           "CoreOverlap.identity_bounds",
           "CoreOverlap.monomorphic",
           "CoreOverlap.same_arity",
-          "CoreOverlap.conflict"
+          "CoreOverlap.conflict",
+          "NominalOverlap.stable",
+          "NominalOverlap.stable_args",
+          "NominalOverlap.stable_map",
+          "NominalOverlap.unifies",
+          "NominalOverlap.unifies_args",
+          "NominalOverlap.kernel",
+          "NominalOverlap.agreement",
+          "NominalOverlap.rejects"
         ]
       }
     ]
@@ -1490,11 +1498,14 @@
     "parts": [
       {
         "quote": "The frontend diagnoses overlap across the selected build graph before bodies are checked, and the core checks it independently even without a use.",
-        "scope": "On all extracted source heads, every reported location and only those locations have an earlier head of the same trait with a common structural instance. The real unifier terminates on every equation list. All legal heads must still be connected to extraction, and Core has its own unifier.",
+        "scope": "On all extracted source heads, every reported location and only those locations have an earlier head of the same trait with a common structural instance. The real unifier terminates on every equation list. All legal heads must still be connected to extraction, and Core has its own unifier. The structural-pattern decision also agrees with the independent Core overlap test on arbitrary ground nominal forests.",
         "proofs": [
           "NoSpecialization.source",
           "HeadUnification.overlap_iff",
-          "HeadUnification.source_reports"
+          "HeadUnification.source_reports",
+          "NominalOverlap.ground",
+          "NominalOverlap.ground_args",
+          "NominalOverlap.agreement"
         ]
       }
     ]
@@ -1504,7 +1515,7 @@
     "parts": [
       {
         "quote": "There is no specialization: no implementation overrides another.",
-        "scope": "The generic selector returns exactly the sole matching declaration occurrence and substitution. A second match anywhere forces ambiguity, independent of order. For all extracted source heads the actual report detects a pair exactly when independent assignments of finite structural trees give both the same receiver and arguments. The complete unifier terminates at every depth, including repeated variables and cyclic equations. Core independently checks overlaps even for unused implementations. Coverage of source head extraction and the Core common-instance bridge remain open. Any two successful Core traces at distinct table positions against the same registered implementation force whole-program rejection, including unused declarations.",
+        "scope": "The generic selector returns exactly the sole matching declaration occurrence and substitution. A second match anywhere forces ambiguity, independent of order. For all extracted source heads the actual report detects a pair exactly when independent assignments of finite structural trees give both the same receiver and arguments. The complete unifier terminates at every depth, including repeated variables and cyclic equations. Core independently checks overlaps even for unused implementations. Coverage of source head extraction and the Core common-instance bridge remain open. Any two successful Core traces at distinct table positions against the same registered implementation force whole-program rejection, including unused declarations. For every finite ground nominal forest, two original implementations of the same trait with that receiver and arguments force rejection. Their logical indices and evidence may differ independently at every occurrence. Both overlap decisions are derived from the common structure.",
         "proofs": [
           "NoSpecialization.singleton",
           "NoSpecialization.selects",
@@ -1527,7 +1538,12 @@
           "CoreOverlap.overlap_iff",
           "CoreOverlap.monomorphic",
           "CoreOverlap.same_arity",
-          "CoreOverlap.conflict"
+          "CoreOverlap.conflict",
+          "NominalOverlap.unifies",
+          "NominalOverlap.unifies_args",
+          "NominalOverlap.kernel",
+          "NominalOverlap.agreement",
+          "NominalOverlap.rejects"
         ]
       }
     ]

@@ -210,8 +210,12 @@ step passed to the next. For a nominal head, its name and arguments enter
 that trace and its logical indices and evidence do not. An array first
 checks its count and carries the resulting substitution to its element.
 A parameter-free declaration enters the check unchanged, even when its
-head contains a nested binder. Coverage of source extraction, Core
-variable binding and agreement with concrete evidence remain open.
+head contains a nested binder. [NominalOverlap](NominalOverlap.lean)
+connects both actual unifiers on entire forests of ground nominal constructors.
+Their results agree at every nesting depth. Core admission rejects duplicate
+nominal heads with the same trait, even when their indices and evidence differ
+at every constructor. Source extraction, Core variable binding and agreement
+with concrete evidence remain open.
 
 ## Reading a claim
 

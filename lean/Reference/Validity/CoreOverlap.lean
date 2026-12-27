@@ -29,10 +29,14 @@ theorem sequence (vs : List String) (s out : Substitution) (ps qs : List Ty) :
         cases Option.some.inj h
         exact .done
       · intro h; cases h; rfl
-    | cons q qs => rw [unifyTys.eq_def]; exact ⟨fun h => by cases h, fun h => by cases h⟩
+    | cons q qs =>
+      rw [unifyTys.eq_def]
+      constructor <;> intro h <;> cases h
   | cons p ps ih =>
     cases qs with
-    | nil => rw [unifyTys.eq_def]; exact ⟨fun h => by cases h, fun h => by cases h⟩
+    | nil =>
+      rw [unifyTys.eq_def]
+      constructor <;> intro h <;> cases h
     | cons q qs =>
       rw [unifyTys.eq_def]
       change (unifyTy vs s p q).bind (fun m => unifyTys vs m ps qs) = some out ↔ _
@@ -70,7 +74,9 @@ theorem tuple (vs : List String) (s out : Substitution) (ps qs : List Ty) (a b :
 theorem pointers (vs : List String) (s : Substitution) (p q : Ty) :
     unifyTy vs s (.ptr p) (.ptr q) = unifyTy vs s p q ∧
       unifyTy vs s (.slice p) (.slice q) = unifyTy vs s p q := by
-  constructor <;> conv_lhs => rw [unifyTy.eq_def]
+  constructor
+  · rw [unifyTy.eq_def vs s (.ptr p) (.ptr q)]
+  · rw [unifyTy.eq_def vs s (.slice p) (.slice q)]
 
 -- spec: core.check.trait
 theorem array (vs : List String) (s out : Substitution) (p q : Ty) (m n : Len) :
@@ -112,14 +118,14 @@ theorem atoms (vs : List String) (s : Substitution) {p q : Ty} (x : Atomic p) (y
 theorem logical (vs : List String) (s : Substitution) (A B : KTy) (f g : Form KTm KTy) :
     unifyTy vs s (.logical A f) (.logical B g) =
       (if A == B then unifyForms vs s [f] [g] else none) := by
-  conv_lhs => rw [unifyTy.eq_def]
+  rw [unifyTy.eq_def vs s (.logical A f) (.logical B g)]
 
 -- spec: core.check.trait
 private def variables (i j : Impl) : List String :=
   i.typeParams.map (·.name) ++ j.typeParams.map (·.name ++ "'")
 
 -- spec: core.check.trait
-private def rightHead (j : Impl) : List Ty :=
+def rightHead (j : Impl) : List Ty :=
   let ren := j.typeParams.map fun q => (q.name, {q with name := q.name ++ "'"}.arg)
   (j.ty :: j.args).map (·.subst ren id id)
 
