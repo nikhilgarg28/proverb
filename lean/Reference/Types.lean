@@ -1186,6 +1186,15 @@ partial def typeHead (w : World) (d : RDef) (fuel : Nat := aliasLimit) : Option 
     typeHead w (← w.files[fi]!.names[← (segments f target).1.back?]?) (fuel - 1)
   | _ => none
 
+/-- The implementation that the declaration `decl` stands in, whose `Self` it
+may name (`const.local`). -/
+def ownerAround (w : World) (fi decl : Nat) : Option Owner := do
+  let tf ← w.files[fi]?
+  let f := tf.src
+  let type ← ((f.nodes (← f.implAround? decl)).filter (isType <| f.kind ·)).back?
+  let base ← typeHead w (← tf.names[← (segments f type).1.back?]?)
+  return .block base fi type
+
 /-- What the parameters of a declaration stand for at these arguments: one
 without an argument is its default. -/
 def standing (w : World) (fi decl : Nat) (args : List Want) : List (Nat × Want) :=
@@ -1354,7 +1363,7 @@ def declaration? (c : ConstCx) (n : Nat) : Option (Want × Option String) := do
     let kind := c.w.kinds.getD key ""
     guard (["ConstItem", "StaticItem"].contains kind)
     let (fi, decl) ← c.w.locate key
-    return (declaredWant { c with file := fi, owner := none } decl,
+    return (declaredWant { c with file := fi, owner := ownerAround c.w fi decl } decl,
       if kind == "StaticItem" then some key else none)
   | _ => none
 
@@ -1854,7 +1863,7 @@ partial def declared (c : ConstCx) (decl : Nat) : Eval ConstValue := do
 
 partial def item (c : ConstCx) (key : String) : Eval ConstValue := do
   let some (fi, decl) := c.w.locate key | throw .unsupported
-  declared { c with file := fi, owner := none } decl
+  declared { c with file := fi, owner := ownerAround c.w fi decl } decl
 
 partial def nameValue (c : ConstCx) (n : Nat) : Eval ConstValue := do
   match (c.nameTok n).bind c.def? with
@@ -1873,7 +1882,7 @@ partial def formed (c : ConstCx) (n : Nat) (target : Want) : Eval (Option ConstV
   | .own => return none
   | .static key =>
     let some (fi, decl) := c.w.locate key | throw .unsupported
-    let there := { c with file := fi, owner := none }
+    let there := { c with file := fi, owner := ownerAround c.w fi decl }
     let len := match slice, shape c.w (there.declaredWant decl) with
       | true, .array _ len => (c.lengthOf len).toOption
       | _, _ => none
@@ -3197,6 +3206,27 @@ private def implHead (tf : TFile) (n : Nat) : String × List String × Array Str
     if f.isToken i then tokens := tokens.push (f.text i)
   return (tf.pkg, f.dirs, tokens)
 
+/-- Enter the constant or static `n` with its type. -/
+def declareValue (w : World) (fi n : Nat) : World := Id.run do
+  let tf := w.files[fi]!
+  let f := tf.src
+  let some t := (f.nodes n).find? (isType <| f.kind ·) | return w
+  let around := (f.implAround? n).bind fun i => ((f.nodes i).filter (isType <| f.kind ·)).back?
+  let sc : TyScope := { file := fi, generics := #[], selfTy := none }
+  let selfTy := around.map (readTy w sc)
+  let ty := readTy w { sc with selfTy } t
+  -- the name of a `static mut` is its handle (`static.mut.handle`)
+  let ty := match w.lang.get? "mem.static_mut" with
+    | some handle => if f.kind n == "StaticItem" && f.has n "Mut" then .adt handle [ty] else ty
+    | none => ty
+  let w := { w with values := w.values.insert (keyOf tf n) ty }
+  -- a constant of a logical type is a logical constant (`const.logical`): a
+  -- logic fn with no parameters
+  if f.kind n != "ConstItem" || !logicalTy w fi t then return w
+  return { w with
+    fnOf := w.fnOf.insert (keyOf tf n) w.fns.size
+    fns := w.fns.push { constantFn f fi n #[] ty with owner := selfTy } }
+
 def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
   let mut w : World := { files, pointerBits, byPath := {}, adts := {}, fns := #[], methods := {}, ifaceMethods := {}, localFns := {}, fnOf := {},
                          ifaces := {}, values := {}, kinds := {} }
@@ -3214,6 +3244,8 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
     for n in tf.src.nodes 0 do
       if itemKinds.contains (tf.src.kind n) then
         w := { w with kinds := w.kinds.insert (keyOf tf n) (tf.src.kind n) }
+    for n in tf.src.localConstants do
+      w := { w with kinds := w.kinds.insert (keyOf tf n) (tf.src.kind n) }
   -- the implementations without a trait, whose constants types may name
   for fi in [0:files.size] do
     let tf := files[fi]!
@@ -3461,21 +3493,9 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
           if f.kind m == "FnItem" then
             w := { w with fnOf := w.fnOf.insert (keyOf tf m) w.fns.size,
                           fns := w.fns.push (collectFn w fi m #[] none) }
-      | "ConstItem" | "StaticItem" =>
-        let sc : TyScope := { file := fi, generics := #[], selfTy := none }
-        if let some t := (f.nodes n).find? (fun c => isType (f.kind c)) then
-          let ty := readTy w sc t
-          -- the name of a `static mut` is its handle (`static.mut.handle`)
-          let ty := match w.lang.get? "mem.static_mut" with
-            | some handle => if f.kind n == "StaticItem" && f.has n "Mut" then .adt handle [ty] else ty
-            | none => ty
-          w := { w with values := w.values.insert (keyOf tf n) ty }
-          -- a constant of a logical type is a logical constant
-          -- (`const.logical`): a logic fn with no parameters
-          if f.kind n == "ConstItem" && logicalTy w fi t then
-            w := { w with fnOf := w.fnOf.insert (keyOf tf n) w.fns.size,
-                          fns := w.fns.push (constantFn f fi n #[] ty) }
+      | "ConstItem" | "StaticItem" => w := declareValue w fi n
       | _ => pure ()
+    for n in f.localConstants do w := declareValue w fi n
   for fi in [0:files.size] do
     let tf := files[fi]!
     for n in nestedFunctions tf.src 0 do

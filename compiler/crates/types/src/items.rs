@@ -5108,7 +5108,19 @@ fn value(
         filled: None,
         equalities: Vec::new(),
     };
+    // `Self` in a constant that a function of an implementation declares
+    // (`const.local`); a mistake in that type is reported where it stands
+    let owner = item
+        .local
+        .then(|| crate::associated::around(decl))
+        .flatten();
+    if let Some(of) = owner.and_then(crate::associated::implemented) {
+        let reported = lower.diags.len();
+        lower.self_ty = Some(lower.ty(of));
+        lower.diags.truncate(reported);
+    }
     let ty = lower.ty(tnode);
+    let self_ty = lower.self_ty;
     // the name of a `static mut` is its handle (`static.mut.handle`)
     let ty = match world.lang_item(STATIC_MUT) {
         Some(handle) if item.kind == ItemKind::Static && decl.child(K::Mut).is_some() => {
@@ -5127,7 +5139,10 @@ fn value(
     let logical = logical_type_node(reader, item.file, tnode);
     if item.kind == ItemKind::Const && (logical || in_parts(sigs.interner.kind(ty))) {
         let constant = constant_fn(reader, item.file, decl, ty, logical, None);
-        sigs.fns.push(constant);
+        sigs.fns.push(FnSig {
+            self_ty,
+            ..constant
+        });
     }
 }
 
@@ -5904,12 +5919,15 @@ impl Sigs {
     /// implementation.
     pub(crate) fn has_function(&self, of: crate::associated::Root, name: &str) -> bool {
         let own = match of {
-            crate::associated::Root::Data(id) => {
-                self.adt_methods.get(&id).is_some_and(|all| all.contains_key(name))
-            }
+            crate::associated::Root::Data(id) => self
+                .adt_methods
+                .get(&id)
+                .is_some_and(|all| all.contains_key(name)),
             crate::associated::Root::Primitive(i) => {
                 let kind = crate::associated::primitive_kind(i).method_key();
-                self.primitive_methods.get(&kind).is_some_and(|all| all.contains_key(name))
+                self.primitive_methods
+                    .get(&kind)
+                    .is_some_and(|all| all.contains_key(name))
             }
         };
         own || self.derived_method(name).is_some()
@@ -5930,12 +5948,13 @@ pub(crate) fn declared_const(
     };
     // which one it is was read with its declaration
     let id = match constant.of {
-        crate::associated::Root::Data(of) => {
-            *sigs.impls_of.unrecorded().get(&of)?.iter().find(|id| is(id))?
-        }
-        crate::associated::Root::Primitive(_) => {
-            (0..impls.len() as u32).map(ImplId).find(is)?
-        }
+        crate::associated::Root::Data(of) => *sigs
+            .impls_of
+            .unrecorded()
+            .get(&of)?
+            .iter()
+            .find(|id| is(id))?,
+        crate::associated::Root::Primitive(_) => (0..impls.len() as u32).map(ImplId).find(is)?,
     };
     let decl = constant.decl.index();
     let k = (sigs.impls[id.0 as usize].consts.iter()).position(|c| c.node == decl)?;

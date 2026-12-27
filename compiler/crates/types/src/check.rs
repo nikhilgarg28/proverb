@@ -1592,7 +1592,10 @@ pub(crate) fn check_initializer(cx: &Cx<'_>, id: ItemId) -> Vec<(FileId, Diagnos
     };
     let item = cx.reader.item(id);
     let decl = cx.reader.node(item.file, item.node);
-    let scope = item_scope(item, ty);
+    let scope = FnSig {
+        self_ty: self_of_local(cx, item, decl),
+        ..item_scope(item, ty)
+    };
     let mut fcx = Fcx::new(cx, &scope);
     // a constant that is a function was checked as its body
     if (item.kind == ItemKind::Static || cx.sigs.fn_of_item.get(&id).is_none())
@@ -1613,6 +1616,18 @@ pub(crate) fn check_initializer(cx: &Cx<'_>, id: ItemId) -> Vec<(FileId, Diagnos
         fcx.literal_type(ty, item.kind.noun(), item.name_span);
     }
     fcx.finish().diags
+}
+
+/// What `Self` stands for in a constant or a static that a function of an
+/// implementation declares (`const.local`), if it is written there.
+fn self_of_local(cx: &Cx<'_>, item: &proverb_resolve::Item, decl: Node<'_>) -> Option<Ty> {
+    if !item.local || !decl.subtree().any(|n| n.kind() == K::SelfUpper) {
+        return None;
+    }
+    let at = (item.file, crate::associated::around(decl)?.index());
+    let mut impls = cx.sigs.impls.unrecorded().iter();
+    let i = impls.position(|imp| !imp.gone() && (imp.file, imp.node) == at)?;
+    Some(cx.sigs.impls[i].self_ty)
 }
 
 /// Where the constant or static `decl` says its type.
@@ -9296,7 +9311,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let Some(of) = of.filter(|of| !sigs.has_function(*of, last.text(self.text))) else {
                 return self.unknown();
             };
-            self.report(crate::constants::no_constant(&self.cx.reader, of, self.file, path));
+            self.report(crate::constants::no_constant(
+                &self.cx.reader,
+                of,
+                self.file,
+                path,
+            ));
             return self.error_ty();
         };
         let owner = &sigs.impls[imp.0 as usize];
@@ -14306,11 +14326,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let def = self.cx.reader.def(self.file, last.index());
         let adt_id = match def {
             Some(Def::Item(id)) => self.cx.sigs.adts.get(&id).map(|_| id),
-            Some(Def::SelfType) => self.f.owner.and_then(|o| {
-                match self.tys.kind(self.cx.sigs.impls[o.0 as usize].self_ty) {
-                    Kind::Adt(id, _) => Some(id),
-                    _ => None,
-                }
+            Some(Def::SelfType) => self.f.self_ty.and_then(|ty| match self.tys.kind(ty) {
+                Kind::Adt(id, _) => Some(id),
+                _ => None,
             }),
             _ => None,
         };

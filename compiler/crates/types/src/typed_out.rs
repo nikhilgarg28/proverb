@@ -136,7 +136,8 @@ fn unsupported<T>(node: Node<'_>, what: impl Into<String>) -> R<T> {
 /// Module and name identify visible items. Private declarations in
 /// sibling files may share a spelling. Mark each colliding private item
 /// by its source identity so declarations and references agree regardless
-/// of the order in which the files were read.
+/// of the order in which the files were read. So is each constant and static
+/// of a block, whose name another block may use again.
 pub fn item_path(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> String {
     let world = &resolved.world;
     let item = world.item(id);
@@ -144,12 +145,9 @@ pub fn item_path(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> String {
     let mut path = module.path.join("::");
     path.push_str("::");
     path.push_str(&item.name);
-    if item.vis == proverb_resolve::Vis::File
-        && module
-            .names
-            .get(&item.name)
-            .is_some_and(|ids| ids.iter().any(|&other| other != id))
-    {
+    let names = || module.names.get(&item.name);
+    let clashes = || names().is_some_and(|ids| ids.iter().any(|&other| other != id));
+    if item.local || item.vis == proverb_resolve::Vis::File && clashes() {
         path.push('#');
         path.push_str(&sigs.identities.mark(item.file, item.node));
     }
@@ -3482,6 +3480,8 @@ impl<'a> Emit<'a> {
                 | K::TraitItem
                 | K::ImplItem
                 | K::TypeItem
+                | K::ConstItem
+                | K::StaticItem
                 | K::PropItem
                 | K::PermItem
                 | K::UseItem => {}

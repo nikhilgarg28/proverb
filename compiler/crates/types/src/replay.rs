@@ -1110,9 +1110,10 @@ impl Revisions {
                 );
                 named.push(header.named);
             }
-            // a local function's header is part of its enclosing function's
-            // text (`Place::Body`); these keep the older keys sound
-            for &index in &names.local_functions {
+            // the header of a function or a constant in a block is part of its
+            // enclosing function's text (`Place::Body`); these keep the older
+            // keys sound
+            for &index in names.local_functions.iter().chain(&names.local_constants) {
                 let decl = file.parsed.tree.node(index);
                 let mut header = Hasher::new();
                 project(
@@ -1389,10 +1390,8 @@ impl Revisions {
         let file = resolved.world.file(file_id);
         let root = file.parsed.tree.root();
         let full = || self.content(resolved, file_id, root);
-        if !resolved.files[file_id.0 as usize]
-            .local_functions
-            .is_empty()
-        {
+        let names = &resolved.files[file_id.0 as usize];
+        if !names.local_functions.is_empty() || !names.local_constants.is_empty() {
             return full();
         }
         let mut hash = Hasher::new();

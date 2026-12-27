@@ -37,6 +37,7 @@ pub mod replay;
 mod revise;
 mod select;
 mod specs;
+pub use associated::implemented;
 pub use specs::closure_restatement;
 pub mod ty;
 pub mod typed_out;

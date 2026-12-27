@@ -179,6 +179,7 @@ impl Resolved {
             let (names, new) = (&self.files[i], &fresh.files[i]);
             assert_eq!(names.diags, new.diags, "{}", file.path);
             assert_eq!(names.local_functions, new.local_functions, "{}", file.path);
+            assert_eq!(names.local_constants, new.local_constants, "{}", file.path);
             assert_eq!(
                 names.owned_assumptions, new.owned_assumptions,
                 "{}",
@@ -338,8 +339,9 @@ impl ResolutionSession {
         let (given, changes) = Snapshot::sources(last.as_deref(), &inputs, threads);
         let followed = match (&mut last, &changes) {
             (Some(last), Some(changes)) => {
-                last.advance(&given, changes).is_some()
-                    || last.follow(&given, changes, threads).is_some()
+                !last.changes_local_items(&given, changes)
+                    && (last.advance(&given, changes).is_some()
+                        || last.follow(&given, changes, threads).is_some())
             }
             _ => false,
         };
@@ -530,6 +532,23 @@ impl Snapshot {
             edits: Arc::default(),
             declarations: Some(Arc::new(declarations)),
         })
+    }
+
+    /// Whether a declaration that differs holds a constant or a static of a
+    /// block, before or after: those are items (`const.local`), which only a
+    /// whole resolution gives numbers.
+    fn changes_local_items(&self, given: &[Arc<Source>], changes: &[Change]) -> bool {
+        let holds = |source: &Source, at: &u32| {
+            let node = source.parsed.tree.node(*at);
+            !crate::package::local_items(node, &source.text).is_empty()
+        };
+        (self.sources.iter().zip(given))
+            .zip(changes)
+            .any(|((old, new), change)| {
+                let both = [change.changed(), change.bodies()].concat();
+                (both.iter().chain(change.removed())).any(|at| holds(old, at))
+                    || (both.iter().chain(change.added())).any(|at| holds(new, at))
+            })
     }
 
     /// Advance to the revision `given`, whatever differs. None, with nothing

@@ -458,15 +458,16 @@ impl Page {
     fn first(&self) -> [u8; Self::HEADER] { self.header }
 }
 struct Ring<const N: usize> { at: [u8; N] }
-fn of_leaf(r: Ring<Leaf::HEADER>, bytes: Ring<{ BITS * 2 }>) -> usize {
+fn of_leaf(r: Ring<Leaf::HEADER>, bytes: Ring<{ FOUR * 2 }>) -> usize {
     r.at.len() + bytes.at.len()
 }
 const TWICE: usize = Page::HEADER * 2;
-const BITS: usize = (u8::BITS / 2) as usize;
+const FOUR: usize = (u8::MAX / 64) as usize + 1;
 fn main() -> u32 {
     let page = Page { header: [7; Page::HEADER], body: [1; TWICE] };
     let first = page.first();
-    let all = of_leaf(Ring { at: first }, Ring { at: [0; 8] }) + page.body.len();
+    let bytes = of_leaf(Ring { at: first }, Ring { at: [0; 8] });
+    let all = bytes.wrapping_add(page.body.len());
     if all == 20 { 42 } else { 1 }
 }",
     );
@@ -522,6 +523,205 @@ use page::Page;
     ] {
         refused(&format!("{page}{rest}\nfn main() {{}}"), code, message);
     }
+}
+
+/// `const.local`: a constant or a static of a block is in scope in the whole
+/// block, and one name may stand for another value in the next.
+#[test]
+fn a_block_declares_constants_and_statics() {
+    runs(
+        "const SIZE: usize = 2;
+fn table(i: usize) -> u32 needs(@(i < 4)) {
+    static SQUARES: [u32; SIZE] = [0, 1, LAST - 5, LAST];
+    const SIZE: usize = 4;
+    const LAST: u32 = 9;
+    SQUARES[i]
+}
+fn shadow(on: bool) -> usize {
+    let outer: [u8; SIZE] = [0; SIZE];
+    let inner = if on {
+        const SIZE: usize = 3;
+        let of_block: [u8; SIZE] = [0; 3];
+        of_block.len()
+    } else {
+        const SIZE: usize = 5;
+        SIZE
+    };
+    outer.len().wrapping_mul(10).wrapping_add(inner)
+}
+fn main() -> u32 {
+    if shadow(true) != 23 || shadow(false) != 25 { return 1; }
+    table(3).wrapping_add(table(2)).wrapping_add(29)
+}",
+    );
+}
+
+/// A generic function's static names nothing of an instance, so that all of
+/// them can use one.
+#[test]
+fn a_generic_function_has_a_static() {
+    runs(
+        "fn bytes<T>(_x: T) -> Static<u32> {
+    static ONE: u32 = 21;
+    ONE
+}
+fn main() -> u32 {
+    let (a, b) = (bytes(1u8), bytes(2u64));
+    a.*.wrapping_add(b.*)
+}",
+    );
+}
+
+/// `Self` in a constant of a block is the type of the `impl` around it, where
+/// that is one type. A closure's block may have constants too.
+#[test]
+fn a_constant_of_a_block_names_self_and_others() {
+    runs(
+        "use std::mem::size_of;
+#[derive(Copy, Literal)]
+struct Page { at: u32, len: u32 }
+trait Sized { fn bytes(&self) -> usize; }
+impl Page {
+    const LEN: u32 = 8;
+    fn first() -> u32 {
+        const START: Self = Self { at: 4, len: Self::LEN };
+        const LEN: u32 = START.len * 2;
+        START.at + LEN
+    }
+}
+impl Sized for Page {
+    fn bytes(&self) -> usize {
+        const BYTES: usize = size_of<Self>();
+        let of: [u8; BYTES] = [0; 8];
+        of.len()
+    }
+}
+fn main() -> u32 {
+    let add = |x: u32| -> u32 {
+        const MORE: u32 = 14;
+        x.wrapping_add(MORE)
+    };
+    let page = Page { at: 0, len: 0 };
+    if page.bytes() != 8 { return 1; }
+    add(Page::first()).wrapping_add(8)
+}",
+    );
+}
+
+/// A closure uses the constants of the blocks around it, in its types and in
+/// closures inside it too, and does not capture them.
+#[test]
+fn a_closure_uses_the_constants_around_it() {
+    runs(
+        "use std::mem::size_of;
+struct Page { a: u32, b: u32 }
+trait Bytes { fn bytes(&self) -> usize; }
+impl Bytes for Page {
+    fn bytes(&self) -> usize {
+        const EACH: usize = size_of<Self>();
+        let times = |n: usize| -> usize { n.wrapping_mul(EACH) };
+        times(2)
+    }
+}
+fn apply(f: |u32| -> u32, x: u32) -> u32 { f(x) }
+fn nested(x: u32) -> u32 {
+    let outer = |x: u32| -> u32 {
+        const IN: u32 = OUT + 1;
+        let inner = |y: u32| -> u32 { y.wrapping_add(IN).wrapping_add(OUT) };
+        inner(x)
+    };
+    const OUT: u32 = 2;
+    outer(x)
+}
+fn main() -> u32 {
+    const LEN: usize = LAST + 1;
+    const LAST: usize = 1;
+    static TEN: [u32; LEN] = [3, 7];
+    let same = |xs: [u32; LEN]| -> [u32; LEN] { xs };
+    let sum = |x: u32| -> u32 { TEN[0].wrapping_add(TEN[LAST]).wrapping_add(x) };
+    let pointer: fn(u32) -> u32 = |x| x.wrapping_add(TEN[0]);
+    let shadowed = {
+        const LAST: u32 = 4;
+        apply(|x| x.wrapping_add(LAST), 1)
+    };
+    let page = Page { a: 1, b: 2 };
+    if page.bytes() != 16 { return 1; }
+    let two = same([1, 2]);
+    let parts = two[LAST].wrapping_add(shadowed).wrapping_add(pointer(2));
+    sum(parts).wrapping_add(nested(1)).wrapping_add(14)
+}",
+    );
+}
+
+/// A constant of a logical type in a block is one for proofs.
+#[test]
+fn a_block_declares_a_constant_for_proofs() {
+    runs(
+        "fn small(n: u32) -> (r: u32) needs(@(n < 10)) gives(@(r < 20)) {
+    const HIGH: Nat = 10;
+    prove!(n < HIGH);
+    n + 10
+}
+fn main() -> u32 { small(9) + 23 }",
+    );
+}
+
+/// Such a constant has one value for the whole program.
+#[test]
+fn a_constant_of_a_block_names_nothing_of_a_call() {
+    for (function, message) in [
+        (
+            "fn f(n: usize) -> usize { const M: usize = n; M }",
+            "a constant cannot use the parameter `n`",
+        ),
+        (
+            "fn f() -> usize { let n = 3; const M: [u8; n] = [0; 3]; M.len() }",
+            "a constant cannot use the local `n`",
+        ),
+        (
+            "fn f<T>() -> usize { const M: usize = std::mem::size_of<T>(); M }",
+            "a constant in a function cannot use its generic parameter `T`",
+        ),
+        (
+            "fn f<const N: usize>() -> usize { static M: [u8; N] = [0; N]; 0 }",
+            "a static in a function cannot use its generic parameter `N`",
+        ),
+        (
+            "struct S<T> { t: T }
+impl<T> S<T> { fn f() -> usize { const M: usize = std::mem::size_of<T>(); M } }",
+            "a constant in a function cannot use the generic parameter `T` of the block around it",
+        ),
+        (
+            "struct S<T> { t: T }
+impl<T> S<T> { fn f() -> usize { const M: usize = std::mem::size_of<Self>(); M } }",
+            "a constant in a function cannot use this `Self`",
+        ),
+        (
+            "trait Tr { fn f(&self) -> usize { const M: usize = std::mem::size_of<Self>(); M } }",
+            "a constant in a function cannot use this `Self`",
+        ),
+        (
+            "fn f() -> u32 { static mut M: u32 = 0; 0 }",
+            "a function cannot declare a `static mut`",
+        ),
+    ] {
+        refused(&format!("{function}\nfn main() {{}}"), "P0132", message);
+    }
+    refused(
+        "fn f() -> u32 { { const M: u32 = 1; } M }\nfn main() {}",
+        "P0100",
+        "`M`",
+    );
+    refused(
+        "fn f() -> u32 { const M: u32 = 1; const M: u32 = 2; M }\nfn main() {}",
+        "P0101",
+        "`M`",
+    );
+    refused(
+        "fn f() -> u32 { const M: u32 = N + 1; const N: u32 = M; M }\nfn main() {}",
+        "P0337",
+        "`M`",
+    );
 }
 
 /// `const.eval`: what an initializer gives has a limit.

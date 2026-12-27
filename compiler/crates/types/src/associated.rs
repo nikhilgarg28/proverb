@@ -142,12 +142,12 @@ impl Head {
 
 /// The type that an implementation is of, as it is written: last, after a
 /// trait's name.
-pub(crate) fn implemented(imp: Node<'_>) -> Option<Node<'_>> {
+pub fn implemented(imp: Node<'_>) -> Option<Node<'_>> {
     imp.children().filter(|c| is_type_node(c.kind())).last()
 }
 
 /// The implementation that `n` stands in.
-fn around(n: Node<'_>) -> Option<Node<'_>> {
+pub(crate) fn around(n: Node<'_>) -> Option<Node<'_>> {
     std::iter::successors(n.parent(), |n| n.parent()).find(|n| n.kind() == K::ImplItem)
 }
 
@@ -174,7 +174,10 @@ pub(crate) fn qualifier(reader: &Reader<'_>, file: FileId, path: Node<'_>) -> Op
 /// type.
 fn constants_of(reader: &Reader<'_>, file: FileId, imp: Node<'_>) -> Option<Root> {
     if imp.child(K::For).is_some()
-        || !imp.child(K::ItemList)?.children().any(|c| c.kind() == K::ConstItem)
+        || !imp
+            .child(K::ItemList)?
+            .children()
+            .any(|c| c.kind() == K::ConstItem)
     {
         return None;
     }
@@ -336,7 +339,12 @@ impl HeadIndex {
                 c.kind() == K::ConstItem
                     && c.child(K::Ident).is_some_and(|own| own.text(text) == name)
             })?;
-            Some(Constant { of, file, owner, decl })
+            Some(Constant {
+                of,
+                file,
+                owner,
+                decl,
+            })
         });
         // One that is found was read where it is declared, and another of
         // its name is an error of its own. A signature says so all the

@@ -122,11 +122,16 @@ impl Spot {
         (file, reader.node(file, node))
     }
 
-    /// The implementation that it is declared in.
-    fn owner(self) -> Option<Owner> {
+    /// The implementation that it is declared in, also in a function of it.
+    fn owner(self, reader: &Reader<'_>) -> Option<Owner> {
         match self {
             Self::Associated { file, owner, .. } => Some((file, owner)),
-            Self::Item(_) | Self::Size(_) => None,
+            Self::Item(id) => {
+                let item = reader.item(id);
+                let declared = item.local.then(|| reader.node(item.file, item.node))?;
+                Some((item.file, crate::associated::around(declared)?.index()))
+            }
+            Self::Size(_) => None,
         }
     }
 }
@@ -241,7 +246,7 @@ pub(crate) fn declared_value(reader: &Reader<'_>, sigs: &Sigs, spot: Spot) -> R<
     let mut eval = Eval::new(ConstCx::of_body(reader, sigs));
     let value = eval.declared(spot)?;
     let (file, decl) = spot.declaration(reader);
-    let ty = eval.declared_ty(file, decl, spot.owner());
+    let ty = eval.declared_ty(file, decl, spot.owner(reader));
     let bytes = eval.bytes(&value, &ty);
     if bytes <= BYTES {
         return Ok(value);
@@ -259,10 +264,7 @@ pub(crate) fn declared_value(reader: &Reader<'_>, sigs: &Sigs, spot: Spot) -> R<
 }
 
 /// The value of an implementation's associated constant, `usize::MAX`.
-pub(crate) fn associated_value(
-    cx: ConstCx<'_, '_>,
-    constant: &Constant<'_>,
-) -> R<ConstValue> {
+pub(crate) fn associated_value(cx: ConstCx<'_, '_>, constant: &Constant<'_>) -> R<ConstValue> {
     Eval::new(cx).associated(constant)
 }
 
@@ -296,10 +298,7 @@ pub(crate) fn count(cx: ConstCx<'_, '_>, (file, e): (FileId, Node<'_>)) -> R<Cou
 /// constant by its name, for an expression that no body checks: each is one
 /// that a value of the type has. Gives the indices, which are counts
 /// themselves.
-pub(crate) fn reads<'r>(
-    cx: ConstCx<'_, 'r>,
-    (file, e): (FileId, Node<'r>),
-) -> R<Vec<Node<'r>>> {
+pub(crate) fn reads<'r>(cx: ConstCx<'_, 'r>, (file, e): (FileId, Node<'r>)) -> R<Vec<Node<'r>>> {
     let eval = Eval::new(cx);
     let mut indices = vec![];
     let mut e = unparenthesized(e);
@@ -627,7 +626,7 @@ impl<'e, 'r> Eval<'e, 'r> {
         let (file, decl) = spot.declaration(self.reader);
         let init = initializer(decl).ok_or(NoValue::Unsupported)?;
         self.active.push(spot);
-        let outer = std::mem::replace(&mut self.owner, spot.owner());
+        let outer = std::mem::replace(&mut self.owner, spot.owner(self.reader));
         let want = self.declared_ty(file, decl, self.owner);
         let value = self.expr(file, init, &want);
         self.owner = outer;
@@ -1540,8 +1539,8 @@ impl<'e, 'r> Eval<'e, 'r> {
                 _ => Err(NoValue::Unsupported),
             },
             (ConstValue::Int(a), ConstValue::Int(b), Some(int)) => {
-                let result =
-                    arithmetic::binary(&op, int, self.cx.target, a, b).ok_or(NoValue::Unsupported)?;
+                let result = arithmetic::binary(&op, int, self.cx.target, a, b)
+                    .ok_or(NoValue::Unsupported)?;
                 self.settled((file, e), int, || format!("{a} {op} {b}"), result)
             }
             (a, b, _) => Err(self.defined(file, e, &[&a, &b])),

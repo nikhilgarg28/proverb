@@ -881,7 +881,18 @@ pub fn miss() -> u32 needs(&Globals, &Abort) {
     Err(hit().wrapping_mul(1000).wrapping_add(miss()))
 }
 ";
+    // One function has constants of its own, and a closure that uses them.
+    const BLOCKS: &str = "
+pub fn plain(x: u32) -> u32 { x.wrapping_mul(2) }
+pub fn stepped(x: u32) -> u32 {
+    const STEP: u32 = 2;
+    static ROW: [u32; 2] = [3, STEP];
+    let add = |n: u32| -> u32 { n.wrapping_add(ROW[1]).wrapping_add(STEP) };
+    add(plain(x))
+}
+";
     const USES: &str = "
+use crate::blocks::stepped;
 use crate::lead::{Hold, Lead, LeadMut};
 use crate::values::{LIMITS, PAIR, Page};
 pub fn stored() -> u32 {
@@ -891,7 +902,8 @@ pub fn stored() -> u32 {
 }
 pub fn sum() -> u32 {
     let sum = Page::SIZE.wrapping_add(Page::BOTH.1).wrapping_mul(100);
-    sum.wrapping_add(PAIR.0).wrapping_add(LIMITS.1).wrapping_add(stored())
+    let sum = sum.wrapping_add(PAIR.0).wrapping_add(LIMITS.1).wrapping_add(stored());
+    sum.wrapping_add(stepped(1).wrapping_mul(10000))
 }
 #[test] fn values() -> Result<(), u32> { Err(sum()) }
 ";
@@ -961,6 +973,23 @@ pub fn passed(h: High<u32>) -> u32 needs(@(about(h))) { told(h) }
             "const MORE: u32 = 41;\npub const PAIR",
             true,
         ),
+        ("blocks", "STEP: u32 = 2", "STEP: u32 = 5", true),
+        ("blocks", "[3, STEP]", "[STEP, 4]", true),
+        (
+            "blocks",
+            "static ROW: [u32; 2]",
+            "static ROW: [u32; MORE]",
+            false,
+        ),
+        (
+            "blocks",
+            "const STEP",
+            "const MORE: usize = 2; const STEP",
+            true,
+        ),
+        ("blocks", "x.wrapping_mul(2)", "x.wrapping_mul(3)", true),
+        ("blocks", "STEP: u32 = 5", "STEP: u32 = x", false),
+        ("blocks", "STEP: u32 = x", "STEP: u32 = 6", true),
         ("counts", "HITS: u32 = 10", "HITS: u32 = 11", true),
         (
             "counts",
@@ -1007,10 +1036,11 @@ pub fn passed(h: High<u32>) -> u32 needs(@(about(h))) { told(h) }
     let mut files = [
         (
             "lib",
-            "pub mod values;\npub mod counts;\npub mod lead;\npub mod uses;\npub mod sizes;\npub mod items;\npub mod models;\n"
+            "pub mod values;\npub mod blocks;\npub mod counts;\npub mod lead;\npub mod uses;\npub mod sizes;\npub mod items;\npub mod models;\n"
                 .to_owned(),
         ),
         ("values", VALUES.to_owned()),
+        ("blocks", BLOCKS.to_owned()),
         ("counts", COUNTS.to_owned()),
         ("lead", lead),
         ("uses", USES.to_owned()),

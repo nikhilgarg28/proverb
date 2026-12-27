@@ -130,6 +130,16 @@ def dirs (f : SFile) : List String :=
 /-- The name of the file. -/
 def base (f : SFile) : String := (f.path.splitOn "/").getLast!
 
+/-- The constants and statics that the blocks of a file declare
+(`const.local`). -/
+def localConstants (f : SFile) : Array Nat :=
+  ((Array.range f.elems.size).filter (f.kind · == "Block")).flatMap fun b =>
+    (f.nodes b).filter (["ConstItem", "StaticItem"].contains <| f.kind ·)
+
+/-- The implementation of the file that the node `n` stands in. -/
+def implAround? (f : SFile) (n : Nat) : Option Nat :=
+  (f.nodes 0).find? fun i => f.kind i == "ImplItem" && i < n && n < f.elems[i]!.next
+
 /-- The item a declaration's `#[attr(Lang { item: ".." })]` names. -/
 def langAttr (f : SFile) (n : Nat) : Option String := Id.run do
   for a in f.nodes n do

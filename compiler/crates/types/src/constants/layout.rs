@@ -52,7 +52,9 @@ pub(crate) fn size_call<'r>(
         (_, true) => Query::Align,
         _ => return None,
     };
-    let types = last_args(callee).into_iter().flat_map(|args| args.children());
+    let types = last_args(callee)
+        .into_iter()
+        .flat_map(|args| args.children());
     Some((query, types.filter(|c| !c.is_token()).collect()))
 }
 
