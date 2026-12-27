@@ -57,3 +57,10 @@ and [follow-up](https://github.com/nikhilgarg28/proverb/pull/920#issuecomment-81
 Revised the draft and examples. Recorded the separate
 [method-bound compiler failure](trait-method-where-on-impl-parameter.md).
 The RFC as a whole remains open.
+
+### 2026-12-27, PR #920 second review
+
+The [review of 15506aca](https://github.com/nikhilgarg28/proverb/pull/920#issuecomment-8110861772)
+found that refusing every index in a header would stop arrays from
+implementing an anchor such as `Borrow`. Narrowed `gen.whenever.domain`
+to indices that can narrow a head, and added three examples.

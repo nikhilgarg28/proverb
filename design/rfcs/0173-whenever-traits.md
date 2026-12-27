@@ -136,15 +136,18 @@ works too. Qualification selects a name and cannot create evidence.
   Two traits with identical requirements remain distinct. A caller with
   both bounds can disambiguate `code` with `<K as First<Q>>::code(&key)`.
   No name is imported implicitly.
-- Exclude indexed heads from this check in v1. An anchor and guard
-  for every `Two<a, b>` cannot be covered by a provider for `Two<a, a>`.
-  Erasing indices suffices to detect overlap, but would miss the gap at
-  `Two<0, 1>`. Reject the indexed anchor itself and any indexed provider
-  or matching guard head. The restriction also covers constant indices
-  and headers encountered when expanding prerequisites. A future extension
-  would need to retain index equalities and prove the provider applies
-  at every allowed index. It would affect examples such as arrays with
-  a length parameter.
+- An index must not narrow a head in v1. A provider for `Two<a, a>` does
+  not cover an anchor and guard for every `Two<a, b>`. Erasing indices
+  suffices to detect overlap, but would miss the gap at `Two<0, 1>`. So
+  every logical or constant argument in a header is a parameter of that
+  implementation, written there once and mentioned in no bound. Such a
+  header applies at every index, and comparing its ordinary types is
+  enough. `gen.impl.const` already asks this of constants. This admits
+  `impl<T, const N: usize> Borrow<[T]> for [T; N]` and heads over
+  `Ref<k, T>`. The same holds for guard heads and for headers met when
+  expanding prerequisites. It still refuses an implementation that must
+  write one index twice, such as `Extra<Two<a, b>> for Wrap<Two<a, b>>`.
+  A future extension would need to carry index equalities.
 
 ### Who owes the implementation?
 
@@ -304,7 +307,7 @@ records a decision boundary. The other outcomes remain proposals.
 | `gen.whenever.acyclic` | `litmus-packages/whenever/chain.accept.json`, `litmus-packages/whenever/cycle.reject.json` |
 | `gen.whenever.owner` | `litmus-packages/whenever/foreign-declaration.reject.json`, `litmus-packages/whenever/future-type.accept.json`, `litmus-packages/whenever/repaired.accept.json` |
 | `gen.whenever.requires` | `litmus-packages/whenever/explicit.accept.json`, `litmus-packages/whenever/helper-cycle.reject.json`, `litmus-packages/whenever/implement.accept.json`, `litmus-packages/whenever/missing-query.reject.json`, `litmus-packages/whenever/too-weak.reject.json` |
-| `gen.whenever.domain` | `litmus-packages/whenever/head-parameters.accept.json`, `litmus-packages/whenever/indexed-guard.reject.json`, `litmus-packages/whenever/two-indices.reject.json` |
+| `gen.whenever.domain` | `litmus-packages/whenever/array-length.accept.json`, `litmus-packages/whenever/distinct-indices.accept.json`, `litmus-packages/whenever/fixed-index.reject.json`, `litmus-packages/whenever/head-parameters.accept.json`, `litmus-packages/whenever/indexed-guard.reject.json`, `litmus-packages/whenever/two-indices.reject.json` |
 | `gen.whenever.regions` | `litmus-packages/whenever/before.accept.json`, `litmus-packages/whenever/constructed-gap.reject.json`, `litmus-packages/whenever/constructed.accept.json`, `litmus-packages/whenever/correlated.accept.json`, `litmus-packages/whenever/explicit.accept.json`, `litmus-packages/whenever/missed-head.reject.json`, `litmus-packages/whenever/no-pair.accept.json`, `litmus-packages/whenever/pair.open.json`, `litmus-packages/whenever/projected-gap.reject.json`, `litmus-packages/whenever/projected.accept.json`, `litmus-packages/whenever/shared-element.accept.json`, `litmus-packages/whenever/two-heads.accept.json` |
 | `gen.whenever.coverage` | `litmus-packages/whenever/after.reject.json`, `litmus-packages/whenever/chain-missing.reject.json`, `litmus-packages/whenever/chain.accept.json`, `litmus-packages/whenever/constructed-gap.reject.json`, `litmus-packages/whenever/constructed.accept.json`, `litmus-packages/whenever/discard-only.reject.json`, `litmus-packages/whenever/enumerated.reject.json`, `litmus-packages/whenever/explicit.accept.json`, `litmus-packages/whenever/fixed-receiver.reject.json`, `litmus-packages/whenever/linear.accept.json`, `litmus-packages/whenever/missed-head.reject.json`, `litmus-packages/whenever/projected-gap.reject.json`, `litmus-packages/whenever/projected.accept.json`, `litmus-packages/whenever/repaired.accept.json`, `litmus-packages/whenever/shared-element.accept.json`, `litmus-packages/whenever/too-strong.reject.json`, `litmus-packages/whenever/two-heads.accept.json` |
 | `gen.whenever.use` | `litmus-packages/whenever/both-bounds.accept.json`, `litmus-packages/whenever/chain.accept.json`, `litmus-packages/whenever/future-type.accept.json`, `litmus-packages/whenever/implement.accept.json`, `litmus-packages/whenever/reverse.accept.json`, `litmus-packages/whenever/same-guards.accept.json`, `litmus-packages/whenever/separate-bounds.reject.json`, `litmus-packages/whenever/visit-explicit.accept.json`, `litmus-packages/whenever/visit.reject.json` |
@@ -431,9 +434,9 @@ Explicit use is settled for this version of the proposal.
 
 ### Checks and implementation sequence
 
-The 44 package cases are design fixtures. In scratch copies we replaced
+The 47 package cases are design fixtures. In scratch copies we replaced
 conditional declarations with ordinary parameter bounds and supertraits
-and ran `proverb check` through Core. All 20 positive controls checked.
+and ran `proverb check` through Core. All 22 positive controls checked.
 The explicit `Visit` signature checked, the split signature failed at
 the call, and the circular proof failed with P0326. Ordinary versions
 can omit providers, so these checks cannot test mandatory coverage.

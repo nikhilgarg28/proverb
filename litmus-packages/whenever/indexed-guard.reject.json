@@ -1,5 +1,5 @@
 {
-  "question": "Can the checker ignore logical indices on a matching receiver guard?",
+  "question": "Can the checker ignore a repeated index on a matching receiver guard?",
   "spec": [
     "gen.whenever.domain"
   ],
@@ -14,6 +14,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "indexed guard"
+    "contains": "repeated index"
   }
 }

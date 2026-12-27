@@ -1,5 +1,5 @@
 {
-  "question": "Can an indexed anchor be covered by matching its erased head alone?",
+  "question": "Does a provider for equal indices cover an anchor for every pair of indices?",
   "spec": [
     "gen.whenever.domain"
   ],
@@ -14,6 +14,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "indexed anchor"
+    "contains": "repeated index"
   }
 }

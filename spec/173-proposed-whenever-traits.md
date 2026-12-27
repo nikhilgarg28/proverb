@@ -54,14 +54,18 @@ to the provider, including evidence passed through helpers. Coverage
 cannot justify a premise or a proof.
 
 r[gen.whenever.domain]
-The first version compares ordinary type patterns. Reject a logical
-or constant parameter, argument or index constraint in an anchor or
-provider implementation header. Also reject an indexed implementation
-needed for a guard or prerequisite intersection if its ordinary head
-can match. Test applicability to this restriction before using that
-intersection. Unrelated implementations are unaffected. A free type
-variable remains universal and may stand for an indexed type. Erasing
-indices for the ordinary overlap check never establishes coverage.
+The first version accepts logical and constant arguments only where they
+cannot narrow a head. In the header of an anchor implementation or a
+provider, each such argument is a parameter of that implementation, and
+each such parameter is written there once. A bound may not mention it.
+So `[T; N]` and `Two<a, b>` are allowed. Reject a repeated index, as in
+`Two<a, a>`, a fixed one, as in `Two<a, 0>`, and an index constraint. Hold
+an implementation needed for a guard or prerequisite intersection to the
+same form if its ordinary head can match, before using the intersection.
+Also reject an intersection that would equate two index parameters of one
+header. Unrelated implementations are unaffected. A free type variable
+remains universal and may stand for an indexed type. Erasing indices for
+the ordinary overlap check never establishes coverage.
 
 ## Coverage
 
