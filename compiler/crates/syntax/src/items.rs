@@ -372,13 +372,25 @@ impl P<'_> {
     }
 
     /// `#[...]`: its contents are kept as tokens, but for the measure of
-    /// `#[decreases(e)]`, for `#[decidable(p)]` and for the alignment of
+    /// `#[decreases(e)]`, for `#[check(c)]`, for `#[decidable(p)]` and for the alignment of
     /// `#[repr(align(e))]`.
     fn attr(&mut self) {
         let m = self.open();
         self.bump();
         let open = self.tok(0);
         self.bump();
+        // The executable test of a proof field (`bytes.class.derive`).
+        if self.at_word(0, "check") {
+            let check = self.open();
+            self.bump();
+            self.expect(LParen, "`(` before the field test");
+            self.expr();
+            self.expect(RParen, "`)`");
+            self.close(check, FieldCheck);
+            self.expect(RBracket, "`]` after the field test");
+            self.close(m, Attr);
+            return;
+        }
         // `#[decreases(e)]`: the measure is an expression of the function's
         // parameters (logic.fn.total), so it is parsed as one.
         if self.at_word(0, "decreases") && self.nth(1) == LParen {

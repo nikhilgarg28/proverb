@@ -221,13 +221,18 @@ pub fn const_mark(path: Node<'_>) -> Option<Node<'_>> {
 }
 
 /// The measure of `#[decreases(e)]` (`logic.fn.total`), an expression.
-/// Other attributes hold tokens alone, a `Decidable` or a `ReprAlign`.
+/// Other attributes hold tokens alone, a `FieldCheck`, a `Decidable` or a `ReprAlign`.
 pub fn decreases_measure(attr: Node<'_>) -> Option<Node<'_>> {
     if attr.kind() != Kind::Attr {
         return None;
     }
-    attr.children()
-        .find(|c| !c.is_token() && !matches!(c.kind(), Kind::Decidable | Kind::ReprAlign))
+    attr.children().find(|c| {
+        !c.is_token()
+            && !matches!(
+                c.kind(),
+                Kind::FieldCheck | Kind::Decidable | Kind::ReprAlign
+            )
+    })
 }
 
 /// The fixed layout in a selected declaration. An alignment alone

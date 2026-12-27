@@ -533,3 +533,15 @@ Planned at the owner's request, after RFC 0111 was accepted.
   together, with a warning for the unused parameter. The running checker
   also saw the new P0297 page before it knew its code. A clean check
   after rebuilding is still due.
+
+### Field tests for byte derives
+
+- Parse and format `#[check(c)]` as an expression. Resolve the preceding
+  fields in the test and proposition in both front ends. The configuration
+  pass reports P0297 for a misplaced or repeated test.
+- The focused syntax and name resolution tests passed. The formatter
+  corpus passed on the first run. Updated the list of recognized attributes
+  in the syntax diagnostics and reran that test successfully. The Lean
+  reference compiler built with the new syntax.
+- The check that the test and proposition imply each other belongs to the
+  derive. This syntax step alone does not establish it.

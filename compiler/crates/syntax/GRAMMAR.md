@@ -58,6 +58,7 @@ item        = attr* vis? ( use | function | trait | impl | const | static | modu
                          | `extern`? (struct | enum | type-item | prop) )
 attr        = `#` `[` `derive` `(` list(derive-entry) `)` `]`   -- at most one
             | `#` `[` `repr` `(` layout `)` `]`
+            | `#` `[` `check` `(` expr `)` `]`   -- a proof field
             | `#` `[` tokens `]`
 layout      = `C` | `transparent` | (`C` `,`)? (`align` `(` expr `)` | tag-type)
 tag-type    = `i8` | `i16` | `i32` | `i64` | `isize` | `u8` | `u16` | `u32` | `u64` | `usize`
@@ -380,6 +381,15 @@ pub struct Pair<T>(pub T, T);
 struct Buffer<T, const N: usize = 4> {
     items: [T; N],
     ..,
+}
+
+#[repr(C)]
+#[derive(TryFromBytes)]
+struct Span {
+    lo: u32,
+    hi: u32,
+    #[check(lo <= hi)]
+    ordered: @(lo <= hi),
 }
 
 #[repr(transparent)]

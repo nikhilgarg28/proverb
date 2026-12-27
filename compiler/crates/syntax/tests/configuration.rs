@@ -304,3 +304,51 @@ fn fixed_layouts_are_checked_on_the_declaration() {
         assert_eq!(parsed.diags[0].code, proverb_syntax::codes::REPR);
     }
 }
+
+#[test]
+fn proof_field_checks_survive_selection_as_expressions() {
+    let src = "struct Span { lo: u32, hi: u32, #[check(lo <= hi)] ordered: @(lo <= hi) }";
+    let selected = select(parse(src), src, &configuration(&[]));
+    assert!(selected.diags.is_empty(), "{:?}", selected.diags);
+    let field = selected
+        .tree
+        .root()
+        .child(Kind::StructItem)
+        .unwrap()
+        .child(Kind::FieldList)
+        .unwrap()
+        .children()
+        .filter(|f| f.kind() == Kind::Field)
+        .nth(2)
+        .unwrap();
+    let attr = field.child(Kind::Attr).unwrap();
+    assert!(proverb_syntax::decreases_measure(attr).is_none());
+    assert!(
+        attr.child(Kind::FieldCheck)
+            .unwrap()
+            .child(Kind::BinExpr)
+            .is_some()
+    );
+
+    for malformed in ["#[check()]", "#[check(a) extra]", "#[check(a, b)]"] {
+        let source = format!("struct Bad {{ a: bool, {malformed} h: @(a) }}");
+        assert!(!parse(&source).diags.is_empty(), "{source}");
+    }
+    for (source, reason) in [
+        ("#[check(true)] fn f() {}", "this is not a proof field"),
+        (
+            "struct Bad { #[check(false)] n: u8 }",
+            "this is not a proof field",
+        ),
+        (
+            "struct Bad { #[check(true)] #[check(true)] h: @(1 === 1) }",
+            "a second `#[check]` here",
+        ),
+    ] {
+        let selected = select(parse(source), source, &configuration(&[]));
+        assert_eq!(selected.diags.len(), 1, "{source}: {:?}", selected.diags);
+        let d = &selected.diags[0];
+        assert_eq!(d.code.0, 297);
+        assert_eq!(d.primary.text, reason);
+    }
+}

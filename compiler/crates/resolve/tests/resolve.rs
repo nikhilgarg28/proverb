@@ -746,3 +746,26 @@ fn organized_imports_beside_the_library_match_clean_resolution() {
         );
     }
 }
+
+#[test]
+fn a_proof_field_test_sees_only_the_fields_before_it() {
+    for (test, bad) in [
+        ("n < 4", None),
+        ("later < 4", Some("later")),
+        ("h", Some("h")),
+    ] {
+        let src = format!("struct Row {{ n: u32, #[check({test})] h: @(n < 4), later: u32 }}");
+        let resolved = resolve(PackageSource::from_example(&src));
+        let errors: Vec<_> = resolved
+            .files
+            .iter()
+            .flat_map(|file| &file.diags)
+            .map(|d| (d.code.0, d.primary.span.start))
+            .collect();
+        let expected: Vec<_> = bad
+            .into_iter()
+            .map(|name| (100, src.find(&format!("({name}")).unwrap() as u32 + 1))
+            .collect();
+        assert_eq!(errors, expected, "{src}");
+    }
+}

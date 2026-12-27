@@ -201,6 +201,8 @@ kinds! {
         Attr,
         // `decidable(p)` of `#[decidable(p)]`
         Decidable,
+        // `check(e)` of a proof field (`bytes.class.derive`)
+        FieldCheck,
         CfgExpr,
         AttributedForm,
         AbortExpr,

@@ -3319,6 +3319,14 @@ impl<'w> R<'w> {
                                 format!("the field `{called}` of `{name}`"),
                             )
                         });
+                        // The proof and its test see the same preceding fields.
+                        for test in field
+                            .children()
+                            .filter(|a| a.kind() == Kind::Attr)
+                            .filter_map(|a| a.child(Kind::FieldCheck))
+                        {
+                            self.children(test);
+                        }
                         self.children(field);
                         if let Some(field_name) = field_name {
                             self.bind_group(from, field_name, LocalKind::Field);

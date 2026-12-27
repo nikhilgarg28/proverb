@@ -368,3 +368,17 @@ enum Message<T> {
 ",
     );
 }
+
+#[test]
+fn check_on_a_proof_field() {
+    golden(
+        "struct Span{lo:u32,hi:u32,#[check(lo <= hi)]ordered:@(lo<=hi)}",
+        "struct Span {
+    lo: u32,
+    hi: u32,
+    #[check(lo <= hi)]
+    ordered: @(lo <= hi),
+}
+",
+    );
+}

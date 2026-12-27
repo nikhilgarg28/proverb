@@ -617,13 +617,24 @@ partial def moduleRest : P Unit := do
   if ← at_ "LBrace" then discard itemList else expect "Semi"
 
 /-- `#[...]`: its contents are kept as tokens, but for the measure of
-`#[decreases(e)]`, for `#[decidable(p)]` and for the alignment of
+`#[decreases(e)]`, for `#[check(c)]`, for `#[decidable(p)]` and for the alignment of
 `#[repr(align(e))]`. -/
 partial def attr : P Unit := do
   let m ← openN
   bump
   let o ← tok 0
   bump
+  -- A proof field's check sees the preceding fields, in declaration order.
+  if ← atWord 0 "check" then
+    let d ← openN
+    bump
+    expect "LParen"
+    expr
+    expect "RParen"
+    discard <| close d "FieldCheck"
+    expect "RBracket"
+    discard <| close m "Attr"
+    return
   -- `#[decreases(e)]`: the measure is an expression (logic.fn.total).
   if (← atWord 0 "decreases") && (← nth 1) == "LParen" then
     bumpN 2

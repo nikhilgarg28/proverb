@@ -1,6 +1,8 @@
 //! Explicit configuration inputs and selection over parsed source.
 
-use crate::codes::{BAD_CONFIGURATION, OLD_SPELLING, REPR, SIGNATURE_GATE, UNKNOWN_ATTRIBUTE};
+use crate::codes::{
+    BAD_CONFIGURATION, BYTE_DERIVE, OLD_SPELLING, REPR, SIGNATURE_GATE, UNKNOWN_ATTRIBUTE,
+};
 use crate::lex::{Tok, lex};
 use crate::tree::Elem;
 use crate::{Diagnostic, Kind, Node, Parsed, Span, Tree};
@@ -469,7 +471,7 @@ impl Selector<'_> {
                 Self::skip_payload(tokens)?;
                 Ok(true)
             }
-            "test" | "path" | "decreases" | "decidable" | "repr" | "attr" => {
+            "test" | "path" | "decreases" | "check" | "decidable" | "repr" | "attr" => {
                 if depth > 0 && !matches!(name, "path" | "test") {
                     return Err(format!("unsupported conditional attribute `{name}`"));
                 }
@@ -540,7 +542,7 @@ impl Selector<'_> {
                     )
                     .note(
                         "the attributes are `derive`, `cfg`, `cfg_attr`, `test`, `path`, \
-                         `decreases`, `decidable`, `repr` and `attr`",
+                         `decreases`, `decidable`, `check`, `repr` and `attr`",
                     ),
                 );
                 Self::skip_payload(tokens)?;
@@ -667,6 +669,7 @@ impl Selector<'_> {
         // parser reports a second list written directly
         let mut saw_derive: Option<bool> = None;
         let mut saw_repr = false;
+        let mut saw_check = false;
         if node.kind() == Kind::CfgExpr {
             if self.place == Place::Signature {
                 self.signature_gate(span, "`cfg!` in what a declaration says to its users");
@@ -728,6 +731,28 @@ impl Selector<'_> {
                             && &self.text[w[1].start as usize..w[1].end as usize] == "test"
                     }) {
                         test_marker = Some(attr_span);
+                    }
+                    if child.child(Kind::FieldCheck).is_some() && self.elems.len() > start {
+                        let wrong = node.kind() != Kind::Field || node.proof_annotation().is_none();
+                        if wrong || std::mem::replace(&mut saw_check, true) {
+                            self.elems.truncate(start);
+                            let (message, label, help) = if wrong {
+                                (
+                                    "`#[check]` needs a proof field",
+                                    "this is not a proof field",
+                                    "put the test before the field it proves, such as `#[check(n != 0)] h: @(n !== 0)`",
+                                )
+                            } else {
+                                (
+                                    "a proof field has one test",
+                                    "a second `#[check]` here",
+                                    "use one test that proves the whole proposition",
+                                )
+                            };
+                            self.diags.push(
+                                Diagnostic::new(BYTE_DERIVE, message, attr_span, label).help(help),
+                            );
+                        }
                     }
                     if attributed && self.elems.len() > start {
                         self.elems.truncate(start);
