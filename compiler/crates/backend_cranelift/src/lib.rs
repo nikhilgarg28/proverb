@@ -472,8 +472,8 @@ fn write_static<'a>(
     layout::static_parts(p, s, &lookup, |offset, part| {
         let at = offset as usize;
         let (ty, value) = match part {
-            layout::StaticPart::Tag(v) => {
-                write(at, &v.to_le_bytes());
+            layout::StaticPart::Tag { value: v, bytes: n } => {
+                write(at, &v.to_le_bytes()[..n]);
                 return Ok(());
             }
             layout::StaticPart::Scalar(ty, value) => (ty, value),

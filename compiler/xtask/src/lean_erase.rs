@@ -341,6 +341,31 @@ impl Canon<'_> {
             .map(|e| e.name.as_str())
             .collect();
         untagged.sort_unstable();
+        let mut tags: Vec<(&str, J)> = self
+            .p
+            .enums
+            .iter()
+            .filter_map(|e| {
+                let bits = e.tag?;
+                Some((
+                    e.name.as_str(),
+                    if bits == 32 {
+                        json!("u32")
+                    } else {
+                        tagged("int", json!([bits, false]))
+                    },
+                ))
+            })
+            .collect();
+        let mut tag_values: Vec<_> = self
+            .p
+            .enums
+            .iter()
+            .filter(|e| e.tag.is_some())
+            .map(|e| (&e.name, &e.tag_values))
+            .collect();
+        tag_values.sort_unstable_by_key(|(name, _)| *name);
+        tags.sort_unstable_by_key(|(name, _)| *name);
         // the declared alignments, by the name of the struct
         let mut aligned: Vec<(&str, u64)> = (self.p.structs.iter())
             .filter_map(|s| Some((s.name.as_str(), s.align?)))
@@ -357,6 +382,8 @@ impl Canon<'_> {
             "structs": structs.into_values().collect::<Vec<_>>(),
             "enums": enums.into_values().collect::<Vec<_>>(),
             "untagged": untagged,
+            "tags": tags,
+            "tagValues": tag_values,
             "aligned": aligned,
             "shared": shared,
             "functions": functions.into_values().collect::<Vec<_>>(),
@@ -648,7 +675,7 @@ mod tests {
             serde_json::to_vec(&empty).unwrap(),
         )
         .unwrap();
-        let ir = json!({"enums":[], "functions":[], "statics":[], "structs":[], "untagged":[], "aligned":[], "shared":[]});
+        let ir = json!({"enums":[], "functions":[], "statics":[], "structs":[], "untagged":[], "tags":[], "tagValues":[], "aligned":[], "shared":[]});
         let answer =
             |name: &str| json!({"name":name, "erased":ir, "shared":ir, "threshold":ir}).to_string();
         for name in ["first", "second"] {

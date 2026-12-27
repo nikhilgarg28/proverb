@@ -415,7 +415,7 @@ def structDecl (s : Kernel.StructDecl) : String :=
 
 def enumDecl (e : Kernel.EnumDecl) : String :=
   (if e.plain then "#[plain]\n" else "") ++ (if e.linear then "#[linear]\n" else "") ++ (if e.copy then "#[copy]\n" else "")
-    ++ dropAttr e.drop ++ "enum " ++ e.name ++ generics (e.typeParams.map tyParam) [] ++ " { "
+    ++ (e.tag.elim "" fun t => s!"#[repr(C, {ty t})]\n") ++ dropAttr e.drop ++ "enum " ++ e.name ++ generics (e.typeParams.map tyParam) [] ++ " { "
     ++ commas (e.variants.map fun (v, ts) => match ts with
       | [] => v
       | _ => v ++ "(" ++ commas (ts.map ty) ++ ")") ++ " }\n"

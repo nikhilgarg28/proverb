@@ -90,7 +90,7 @@ fn declaration(p: &Program, ty: TypeId, state: &mut [u8], out: &mut String) -> R
             // a union stores no tag (`types.union`), nor does an enum
             // stored as a nullable pointer
             if !d.untagged && p.nullable(id).is_none() {
-                out.push_str("  uint32_t tag;\n");
+                writeln!(out, "  uint{}_t tag;", p.tag_bits(id)).unwrap();
             }
             if d.variants
                 .iter()
@@ -511,7 +511,11 @@ fn initializer(
             let v = *variants.next().expect("a verified static initializer");
             let mut parts = vec![];
             if !p.enums[id].untagged && p.nullable(id).is_none() {
-                parts.push(format!(".tag = UINT32_C({v})"));
+                parts.push(format!(
+                    ".tag = UINT{}_C({})",
+                    p.tag_bits(id),
+                    p.tag_value(id, v)
+                ));
             }
             for (i, t) in p.enums[id].variants[v].fields.iter().enumerate() {
                 let value = initializer(p, *t, scalars, variants, constant)?;

@@ -273,6 +273,8 @@ impl EnumDecl {
             drop: _,
             model,
             union: _,
+            tag: _,
+            tag_values: _,
             phantom: _,
         } = self;
         ty_params(type_params, m);

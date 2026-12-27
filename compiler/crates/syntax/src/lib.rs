@@ -240,9 +240,28 @@ pub fn fixed_repr<'a>(decl: Node<'a>, text: &SourceText) -> Option<Node<'a>> {
             if words.next()?.text(text) != "repr" {
                 return None;
             }
-            words
-                .next()
-                .filter(|w| matches!(w.text(text), "C" | "transparent"))
+            words.next().filter(|w| w.text(text) != "align")
+        })
+}
+
+/// The integer in a selected enum layout and whether it follows `C`.
+pub fn declared_tag<'a>(decl: Node<'a>, text: &SourceText) -> Option<(Node<'a>, bool)> {
+    if decl.kind() != Kind::EnumItem {
+        return None;
+    }
+    decl.children()
+        .filter(|c| c.kind() == Kind::Attr)
+        .find_map(|a| {
+            let mut words = a.children().filter(|c| c.kind() == Kind::Ident);
+            if words.next()?.text(text) != "repr" {
+                return None;
+            }
+            let first = words.next()?;
+            if first.text(text) == "C" {
+                Some((words.next()?, true))
+            } else {
+                Some((first, false))
+            }
         })
 }
 

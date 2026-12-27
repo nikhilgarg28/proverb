@@ -206,6 +206,22 @@ struct Layout {
     variants: Vec<Vec<Option<Operand>>>,
     /// When and how an enum has no tag ([`crate::Program::nullable`]).
     nullable: Option<Nullable>,
+    tag_bits: u32,
+    tag_values: Vec<u64>,
+}
+
+impl Layout {
+    fn tag_value(&self, v: usize) -> Operand {
+        let n = self.tag_values.get(v).copied().unwrap_or(v as u64);
+        match self.tag_bits {
+            32 => Operand::U32(n as u32),
+            bits => Operand::Integer {
+                bits,
+                signed: false,
+                value: crate::IntegerValue::Unsigned(u128::from(n)),
+            },
+        }
+    }
 }
 
 /// A `bool` known when a body runs; none for one that is false whatever the
@@ -570,6 +586,8 @@ impl Fx<'_, '_> {
                 fields: vec![],
                 variants: vec![],
                 nullable: None,
+                tag_bits: 32,
+                tag_values: vec![],
             };
             self.sh().layouts.push((t.clone(), Rc::new(l)));
             return Ok((size, align));
@@ -632,6 +650,8 @@ impl Fx<'_, '_> {
             fields,
             variants: vec![],
             nullable: None,
+            tag_bits: 32,
+            tag_values: vec![],
         })
     }
 
@@ -678,6 +698,8 @@ impl Fx<'_, '_> {
                     fields: vec![],
                     variants: vec![],
                     nullable: None,
+                    tag_bits: 32,
+                    tag_values: vec![],
                 }
             }
             Ty::Tuple { elems, .. } => self.tuple_layout(elems)?,
@@ -712,12 +734,24 @@ impl Fx<'_, '_> {
                         fields: vec![],
                         variants: payloads.into_iter().map(|p| p.fields).collect(),
                         nullable: None,
+                        tag_bits: 32,
+                        tag_values: vec![],
                     });
                     self.sh().layouts.push((t.clone(), l.clone()));
                     return Ok(l);
                 }
-                let start = self.align_up(self.cx.usize_const(4), union_align.clone());
-                let align = self.max(self.cx.usize_const(4), union_align);
+                let decl = declared(&self.cx.p.enums, name).expect("enum");
+                let tag_bits = match decl.tag {
+                    Some(Ty::Int { width, .. }) => width,
+                    _ => 32,
+                };
+                let tag_values = decl.tag_values.clone();
+                let tag_bytes = self.cx.usize_const(u64::from(tag_bits / 8));
+                let tag_alignment = self
+                    .cx
+                    .usize_const(u64::from(self.cx.p.scalar_align.int(tag_bits)));
+                let start = self.align_up(tag_bytes.clone(), union_align.clone());
+                let align = self.max(tag_alignment.clone(), union_align);
                 let end = self.add(start.clone(), union_size.clone());
                 let filled = self.align_up(end, align.clone());
                 // With no payload bytes the enum is its tag.
@@ -733,14 +767,10 @@ impl Fx<'_, '_> {
                 ));
                 let size = self.temp(self.cx.usize_rty());
                 let al = self.temp(self.cx.usize_rty());
-                let tag_size = self.entry_child(Stmt::Assign(
-                    Place::local(size),
-                    Value::Use(self.cx.usize_const(4)),
-                ));
-                let tag_align = self.entry_child(Stmt::Assign(
-                    Place::local(al),
-                    Value::Use(self.cx.usize_const(4)),
-                ));
+                let tag_size =
+                    self.entry_child(Stmt::Assign(Place::local(size), Value::Use(tag_bytes)));
+                let tag_align =
+                    self.entry_child(Stmt::Assign(Place::local(al), Value::Use(tag_alignment)));
                 let yes = self.entry_child(Stmt::Block(vec![tag_size, tag_align]));
                 let full_size =
                     self.entry_child(Stmt::Assign(Place::local(size), Value::Use(filled)));
@@ -752,7 +782,11 @@ impl Fx<'_, '_> {
                 let mut align = Operand::Read(Place::local(al));
                 let mut start = start;
                 let sizes: Vec<_> = payloads.iter().map(|p| p.size.clone()).collect();
-                let nullable = self.nullable(&types, &sizes)?;
+                let nullable = if tag_values.is_empty() {
+                    self.nullable(&types, &sizes)?
+                } else {
+                    None
+                };
                 if let Some(n) = &nullable {
                     let id = self.type_id(byte_ptr());
                     size = self.select_word(&n.holds, Operand::SizeOf(id), size);
@@ -773,6 +807,8 @@ impl Fx<'_, '_> {
                     fields: vec![],
                     variants,
                     nullable,
+                    tag_bits,
+                    tag_values,
                 }
             }
             _ => return Err(unsupported("a value of this generic type in a shared body")),
@@ -1740,12 +1776,12 @@ impl Fx<'_, '_> {
             self.names = saved.clone();
             lowered.push((vi, arm));
         }
-        self.tag_chain(tag, lowered)
+        self.tag_chain(&layout, tag, lowered)
     }
 
     /// The start of the dynamic enum at the address in `l`, where its tag is.
-    fn tag_place(&mut self, l: LocalId) -> Place {
-        let tag = self.offset(l, self.cx.usize_const(0), RTy::int(32, false));
+    fn tag_place(&mut self, l: LocalId, bits: u32) -> Place {
+        let tag = self.offset(l, self.cx.usize_const(0), RTy::int(bits, false));
         Place::local(tag).deref()
     }
 
@@ -1766,8 +1802,8 @@ impl Fx<'_, '_> {
     /// temporary: its tag or, where it has none, whether it is the null
     /// pointer.
     fn dyn_tag(&mut self, l: LocalId, layout: &Layout) -> LocalId {
-        let tag = self.tag_place(l);
-        let v = self.temp(RTy::int(32, false));
+        let tag = self.tag_place(l, layout.tag_bits);
+        let v = self.temp(RTy::int(layout.tag_bits, false));
         let set = |o| Stmt::Assign(Place::local(v), Value::Use(o));
         let Some(n) = &layout.nullable else {
             self.emit(set(Operand::Read(tag)));
@@ -1797,8 +1833,8 @@ impl Fx<'_, '_> {
     /// whose payload is written after: by its tag or, where it has none, by
     /// the null pointer, which the payload of the other variant replaces.
     fn write_tag(&mut self, l: LocalId, layout: &Layout, v: u32) {
-        let tag = self.tag_place(l);
-        let v = Value::Use(Operand::U32(v));
+        let tag = self.tag_place(l, layout.tag_bits);
+        let v = Value::Use(layout.tag_value(v as usize));
         let Some(n) = &layout.nullable else {
             self.emit(Stmt::Assign(tag, v));
             return;
@@ -1836,13 +1872,18 @@ impl Fx<'_, '_> {
             self.names = saved.clone();
             lowered.push((vi, body));
         }
-        self.tag_chain(tag, lowered)
+        self.tag_chain(&layout, tag, lowered)
     }
 
     /// The arms of a case on `tag`, which are exhaustive
     /// (`core.check.case`): the last is the `else` of a test of each
     /// other's tag.
-    fn tag_chain(&mut self, tag: LocalId, mut lowered: Vec<(usize, StmtId)>) -> Result<StmtId> {
+    fn tag_chain(
+        &mut self,
+        layout: &Layout,
+        tag: LocalId,
+        mut lowered: Vec<(usize, StmtId)>,
+    ) -> Result<StmtId> {
         let (_, mut chain) = lowered
             .pop()
             .ok_or_else(|| unsupported("a case with no arms"))?;
@@ -1854,7 +1895,7 @@ impl Fx<'_, '_> {
                     Op::Eq,
                     Overflow::Checked,
                     Operand::Read(Place::local(tag)),
-                    Operand::U32(vi as u32),
+                    layout.tag_value(vi),
                 ),
             ));
             let branch = self.emit(Stmt::If(Operand::Read(Place::local(is)), arm, chain));
@@ -2297,7 +2338,7 @@ impl Fx<'_, '_> {
                             Op::Eq,
                             Overflow::Checked,
                             Operand::Read(Place::local(tag)),
-                            Operand::U32(vi as u32),
+                            layout.tag_value(vi),
                         ),
                     ));
                     let branch = self.emit(Stmt::If(Operand::Read(Place::local(is)), arm, chain));

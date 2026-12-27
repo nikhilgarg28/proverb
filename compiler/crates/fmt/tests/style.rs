@@ -354,3 +354,17 @@ fn f(t: fn(u32) -> u32 needs(&Abort), u: u32) -> (fn() gives(Heap)) needs(&Abort
 ",
     );
 }
+
+#[test]
+fn declared_variant_tags() {
+    golden(
+        "#[repr(C, i8)]enum Message<T>{Empty=-1,Data(T)=4,Done}",
+        "#[repr(C, i8)]
+enum Message<T> {
+    Empty = -1,
+    Data(T) = 4,
+    Done,
+}
+",
+    );
+}

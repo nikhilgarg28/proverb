@@ -2887,3 +2887,21 @@ fn a_write_to_an_immutable_element_is_reported_once() {
         assert!(rendered.contains(error), "{source}: {rendered}");
     }
 }
+
+#[test]
+fn declared_tags_are_distinct_and_fit_before_conversion_to_bits() {
+    for source in [
+        "#[repr(u8)] enum Kind { A = 1, B = 0, C }",
+        "#[repr(u8)] enum Kind { A = 255, B }",
+        "#[repr(i8)] enum Kind { A = -129 }",
+        "#[repr(u8)] enum Kind { A = -1 }",
+        "#[repr(u64)] enum Kind { A = 18446744073709551616 }",
+        "enum Kind { A = 1 }",
+        "union Kind { A(u32) = 1 }",
+    ] {
+        let (resolved, checked) = after_prefix(PackageSource::from_example(source));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let shown = checked.render(&resolved);
+        assert!(shown.contains("P0298"), "{source}\n{shown}");
+    }
+}

@@ -157,6 +157,8 @@ pub enum Rule {
     LogicTransport,
     #[serde(rename = "perm.struct")]
     PermStruct,
+    #[serde(rename = "layout.repr.tag")]
+    LayoutReprTag,
     #[serde(rename = "types.class.phantom")]
     TypesClassPhantom,
     #[serde(rename = "types.tuple.dependent")]
@@ -241,6 +243,7 @@ impl Rule {
             Rule::MemBlockUninit => "mem.block.uninit",
             Rule::LogicTransport => "logic.transport",
             Rule::PermStruct => "perm.struct",
+            Rule::LayoutReprTag => "layout.repr.tag",
             Rule::TypesClassPhantom => "types.class.phantom",
             Rule::TypesTupleDependent => "types.tuple.dependent",
         }

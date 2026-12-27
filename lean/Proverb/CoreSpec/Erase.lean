@@ -430,6 +430,10 @@ structure IProgram where
   enums : List (String × List (String × List IType))
   /-- The enums that store no tag: the unions (`types.union`), by name. -/
   untagged : List String := []
+  /-- The integers that store the tags of enums with a declared tag
+  (`layout.repr.tag`), by the name of the enum. -/
+  tags : List (String × IType) := []
+  tagValues : List (String × List Nat) := []
   /-- The structs declared with an alignment (`layout.repr.align`), by name:
   a power of two, in bytes. -/
   aligned : List (String × Nat) := []
@@ -623,6 +627,8 @@ structure DynLayout where
   variants : List (List (Option IOperand)) := []
   /-- When and how an enum has no tag (`CoreSpec.Layout.nullVariant`). -/
   nullable : Option Nullable := none
+  tagBits : Nat := 32
+  tagValues : List Nat := []
   deriving Inhabited
 
 /-- The state of a shared body (`body/shared.rs`). -/
@@ -1227,6 +1233,9 @@ structure Reg where
   enums : List (String × List (String × List IType)) := []
   /-- The unions among `enums`. -/
   untagged : List String := []
+  /-- The types of the declared tags among `enums`. -/
+  tags : List (String × IType) := []
+  tagValues : List (String × List Nat) := []
   /-- The declared alignments among `structs`. -/
   aligned : List (String × Nat) := []
   /-- The `StaticMut`s among `structs`. -/
@@ -1323,6 +1332,10 @@ partial def itype : RTy → RM (Option IType)
         modify fun r => { r with enums := r.enums ++ [(name, [])] }
         if P.enums.any (fun d => d.name == n && d.union) then
           modify fun r => { r with untagged := r.untagged ++ [name] }
+        if let some d := P.enums.find? (·.name == n) then
+          if let some (.int w ..) := d.tag then
+            let tag ← needed (← itype (.int w false))
+            modify fun r => { r with tags := r.tags ++ [(name, tag)], tagValues := r.tagValues ++ [(name, d.tagValues)] }
         let vs ← liftM (enumVariants P ty)
         let mut variants := []
         for (v, payload) in vs do
@@ -1600,8 +1613,15 @@ partial def layout (t : Kernel.Ty) : FxM DynLayout := do
           let l : DynLayout := { size, align := unionAlign, variants := payloads.map (·.fields) }
           modifySh fun s => { s with layouts := s.layouts ++ [(tyKey t, l)] }
           return l
-        let start ← alignUp (← wordC 4) unionAlign
-        let align ← maxE (← wordC 4) unionAlign
+        let decl := P.enums.find? (·.name == n)
+        let tagValues := decl.map (·.tagValues) |>.getD []
+        let tagBits := match decl.bind (·.tag) with
+          | some (.int w ..) => w
+          | _ => 32
+        let tagSize ← wordC (tagBits / 8)
+        let tagAlign ← wordC (P.scalarAlign.int tagBits)
+        let start ← alignUp tagSize unionAlign
+        let align ← maxE tagAlign unionAlign
         let stop ← addE start unionSize
         let filled ← alignUp stop align
         -- With no payload bytes the enum is its tag.
@@ -1610,9 +1630,9 @@ partial def layout (t : Kernel.Ty) : FxM DynLayout := do
         let size ← temp (← wordR)
         let al ← temp (← wordR)
         entry (.ite (.read ⟨empty, []⟩)
-          (.block [.assign ⟨size, []⟩ (.use (← wordC 4)), .assign ⟨al, []⟩ (.use (← wordC 4))])
+          (.block [.assign ⟨size, []⟩ (.use tagSize), .assign ⟨al, []⟩ (.use tagAlign)])
           (.block [.assign ⟨size, []⟩ (.use filled), .assign ⟨al, []⟩ (.use align)]))
-        let nullable ← nullable (types.zip (payloads.map (·.size)))
+        let nullable ← if tagValues.isEmpty then nullable (types.zip (payloads.map (·.size))) else pure none
         let (size, align, start) ← match nullable with
           | none => pure (IOperand.read ⟨size, []⟩, IOperand.read ⟨al, []⟩, start)
           | some n => do
@@ -1629,7 +1649,7 @@ partial def layout (t : Kernel.Ty) : FxM DynLayout := do
               | some off => do pure (some (← addE off start))
               | none => pure none]
           variants := variants ++ [offs]
-        pure { size, align, variants, nullable }
+        pure { size, align, variants, nullable, tagBits, tagValues }
       else throw (EraseError.of (unsupported "a value of this generic type in a shared body"))
     | _ => throw (EraseError.of (unsupported "a value of this generic type in a shared body"))
   modifySh fun s => { s with layouts := s.layouts ++ [(tyKey t, l)] }
@@ -1912,11 +1932,15 @@ def dynPayloadField (l : Nat) (t : Kernel.Ty) (v j : Nat) : LM PlaceL := do
   | none => pure (.erased ft)
   | some off => dynPart P l off ft
 
+def DynLayout.tagValue (ly : DynLayout) (v : Nat) : IOperand :=
+  let bits := ly.tagValues[v]?.getD v
+  if ly.tagBits == 32 then .u32 bits else .integer ly.tagBits false bits
+
 /-- The variant of the dynamic enum whose address is in `l`, read into a
 temporary: its tag or, where it has none, whether it is the null pointer. -/
 def dynTag (l : Nat) (ly : DynLayout) : LM Nat := do
-  let tagPtr ← offsetL l (← liftM (wordC 0)) (.int 32 false)
-  let v ← liftM (temp (.int 32 false))
+  let tagPtr ← offsetL l (← liftM (wordC 0)) (.int ly.tagBits false)
+  let v ← liftM (temp (.int ly.tagBits false))
   let set := fun o => IStmt.assign ⟨v, []⟩ (.use o)
   let tag := set (.read ⟨tagPtr, [.deref]⟩)
   match ly.nullable with
@@ -1934,8 +1958,8 @@ def dynTag (l : Nat) (ly : DynLayout) : LM Nat := do
 whose payload is written after: by its tag or, where it has none, by the
 null pointer, which the payload of the other variant replaces. -/
 def writeTag (l : Nat) (ly : DynLayout) (v : Nat) : LM Unit := do
-  let tagPtr ← offsetL l (← liftM (wordC 0)) (.int 32 false)
-  let tag := IStmt.assign ⟨tagPtr, [.deref]⟩ (.use (.u32 v))
+  let tagPtr ← offsetL l (← liftM (wordC 0)) (.int ly.tagBits false)
+  let tag := IStmt.assign ⟨tagPtr, [.deref]⟩ (.use (ly.tagValue v))
   match ly.nullable with
   | none => emit tag
   | some n => do
@@ -1944,12 +1968,12 @@ def writeTag (l : Nat) (ly : DynLayout) (v : Nat) : LM Unit := do
 
 /-- The arms of a case on `tag`, which are exhaustive (`core.check.case`):
 the last is the `else` of a test of each other's tag. -/
-def tagChain (tag : Nat) (lowered : List (Nat × IStmt)) : LM Unit := do
+def tagChain (ly : DynLayout) (tag : Nat) (lowered : List (Nat × IStmt)) : LM Unit := do
   let some (_, last) := lowered.getLast? | throwE (unsupported "a case with no arms")
   let mut chain := last
   for (vi, arm) in lowered.dropLast.reverse do
     let is ← liftM (temp .bool)
-    chain := .block [.assign ⟨is, []⟩ (.prim .eq .checked (.read ⟨tag, []⟩) (.u32 vi)),
+    chain := .block [.assign ⟨is, []⟩ (.prim .eq .checked (.read ⟨tag, []⟩) (ly.tagValue vi)),
       .ite (.read ⟨is, []⟩) arm chain]
   emit chain
 
@@ -2867,7 +2891,7 @@ def glueDyn (x : Nat) (t : Kernel.Ty) : LM IStmt := do
       | none => .block []
     for (vi, arm) in arms.dropLast.reverse do
       let is ← liftM (temp .bool)
-      chain := .block [.assign ⟨is, []⟩ (.prim .eq .checked (.read ⟨tag, []⟩) (.u32 vi)),
+      chain := .block [.assign ⟨is, []⟩ (.prim .eq .checked (.read ⟨tag, []⟩) (ly.tagValue vi)),
         .ite (.read ⟨is, []⟩) arm chain]
     return .block (pre.toList ++ [chain])
   | _ => throwE (unsupported "the drop of a value of this generic type")
@@ -3663,14 +3687,15 @@ partial def caseDyn (l : Nat) (t : Kernel.Ty) (arms : List (String × Option (Li
     let body ← nested i body
     lowered := lowered ++ [(vi, IStmt.block (pre.toList ++ [body]))]
     setNames saved
-  tagChain tag lowered
+  tagChain ly tag lowered
 
 /-- `case p of ..` on a dynamic place whose address is in `l`, its arms
 reaching the payload through `p` (`core.syntax.case-place`). -/
 partial def casePlaceDyn (l : Nat) (t : Kernel.Ty) (arms : List (String × Stmt KTm KTy)) :
     LM Unit := do
   let vs ← liftE (enumVariants P t)
-  let tag ← dynTag l (← liftM (layout P t))
+  let ly ← liftM (layout P t)
+  let tag ← dynTag l ly
   let saved ← names
   let mut lowered := []
   for ((v, body), i) in arms.zipIdx do
@@ -3679,7 +3704,7 @@ partial def casePlaceDyn (l : Nat) (t : Kernel.Ty) (arms : List (String × Stmt 
     let body ← nested i body
     setNames saved
     lowered := lowered ++ [(vi, body)]
-  tagChain tag lowered
+  tagChain ly tag lowered
 
 end
 
@@ -4332,6 +4357,7 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
   let byName {α : Type} (xs : List (String × α)) := xs.toArray.qsort (·.1 < ·.1) |>.toList
   pure { word, scalarAlign := P.scalarAlign, statics, structs := byName reg.structs, enums := byName reg.enums
          untagged := reg.untagged.toArray.qsort (· < ·) |>.toList, aligned := byName reg.aligned
+         tags := byName reg.tags, tagValues := byName reg.tagValues
          shared := reg.shared.toArray.qsort (· < ·) |>.toList
          functions := functions.toArray.qsort (·.name < ·.name) |>.toList }
 
@@ -4456,6 +4482,8 @@ def IProgram.json (p : IProgram) : Json :=
     ("enums", arr (p.enums.map fun (n, vs) =>
       arr [toJson n, arr (vs.map fun (v, ts) => arr [toJson v, arr (ts.map IType.json)])])),
     ("untagged", arr (p.untagged.map toJson)),
+    ("tagValues", toJson p.tagValues),
+    ("tags", arr (p.tags.map fun (n, t) => arr [toJson n, t.json])),
     ("aligned", arr (p.aligned.map fun (n, a) => arr [toJson n, toJson a])),
     ("shared", arr (p.shared.map toJson)),
     ("functions", arr (p.functions.map fun f => Json.mkObj [

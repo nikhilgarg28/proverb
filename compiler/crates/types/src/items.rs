@@ -130,6 +130,9 @@ pub struct AdtSig {
     /// when a declaration has a separate implementation.
     #[serde(default)]
     pub fixed_repr: Option<(FileId, Span, bool)>,
+    pub tag: Option<IntTy>,
+    pub tag_values: Vec<u64>,
+    pub c_payload: bool,
     /// declared `: Copy`, `: !Discard`, `: Logical`
     pub copy: bool,
     pub not_discard: bool,
@@ -4655,6 +4658,79 @@ fn collect_file(
     }
 }
 
+/// Assign the next tag in the mathematical integers before converting to
+/// bits. In particular, the successor of the largest value does not wrap.
+fn variant_tags(
+    decl: Node<'_>,
+    text: &str,
+    tag: Option<IntTy>,
+    target: proverb_target::Target,
+) -> Result<Vec<u64>, Diagnostic> {
+    let mut values = Vec::new();
+    let mut used = FastMap::default();
+    let mut next = 0i128;
+    for variant in decl
+        .child(K::VariantList)
+        .into_iter()
+        .flat_map(|vs| vs.children())
+        .filter(|v| v.kind() == K::Variant)
+    {
+        let written = variant.child(K::Int);
+        let Some(tag) = tag else {
+            if let Some(n) = written {
+                return Err(Diagnostic::new(
+                    codes::VARIANT_TAG,
+                    "a tag needs an enum with an integer `repr`",
+                    n.span(),
+                    "no integer tag here",
+                )
+                .help("leave out the tag or give the enum an integer representation"));
+            }
+            continue;
+        };
+        let bits = tag.bits(target);
+        let limit = 1i128 << (bits - u32::from(tag.signed()));
+        let min = if tag.signed() { -limit } else { 0 };
+        let at = written.unwrap_or(variant).span();
+        let value = match written {
+            None => Some(next),
+            Some(n) => crate::check::int_value(n.text(text)).and_then(|(n, suffix)| {
+                if suffix.is_some_and(|s| s != crate::check::Suffix::Int(tag)) {
+                    return None;
+                }
+                let n = i128::try_from(n).ok()?;
+                Some(if variant.child(K::Minus).is_some() {
+                    -n
+                } else {
+                    n
+                })
+            }),
+        };
+        let Some(value) = value.filter(|n| (min..limit).contains(n)) else {
+            return Err(Diagnostic::new(
+                codes::VARIANT_TAG,
+                format!("this tag does not fit `{}`", tag.name()),
+                at,
+                "outside the tag type",
+            )
+            .help(format!("choose a tag from {min} to {}", limit - 1)));
+        };
+        if let Some(earlier) = used.insert(value, at) {
+            return Err(Diagnostic::new(
+                codes::VARIANT_TAG,
+                format!("two variants have the tag {value}"),
+                at,
+                "the same tag again",
+            )
+            .also(earlier, "the first variant with this tag")
+            .help("give the second variant a different tag"));
+        }
+        next = value + 1;
+        values.push(value.rem_euclid(1i128 << bits) as u64);
+    }
+    Ok(values)
+}
+
 /// A struct, enum or union.
 fn data(
     reader: &Reader<'_>,
@@ -4689,6 +4765,17 @@ fn data(
     derive_arguments(reader, class_file, class_decl, &mut sigs.diags);
     let align = proverb_syntax::declared_align(class_decl);
     let class_text = reader.text(class_file);
+    let declared_tag = proverb_syntax::declared_tag(class_decl, class_text);
+    let tag = declared_tag.and_then(|(t, _)| IntTy::from_name(t.text(class_text)));
+    let c_payload = declared_tag.is_some_and(|(_, c)| c);
+    let tag_values = if kind == AdtKind::Struct {
+        Vec::new()
+    } else {
+        variant_tags(decl, text, tag, sigs.target).unwrap_or_else(|d| {
+            sigs.diags.push((file, d));
+            vec![]
+        })
+    };
     let fixed_repr = proverb_syntax::fixed_repr(class_decl, class_text).map(|name| {
         (
             class_file,
@@ -4859,6 +4946,9 @@ fn data(
             variants,
             align,
             fixed_repr,
+            tag,
+            tag_values,
+            c_payload,
             copy,
             not_discard,
             logical,

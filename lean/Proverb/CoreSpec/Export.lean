@@ -357,6 +357,7 @@ instance : ToJson EnumDecl where
     ("drop", toJson d.drop), ("model", toJson d.model)] ++
     (if d.linear then [("linear", toJson true)] else []) ++
     (if d.union then [("union", toJson true)] else []) ++
+    (d.tag.elim [] fun t => [("tag", toJson t), ("tagValues", toJson d.tagValues)]) ++
     (if d.phantom then [("phantom", toJson true)] else []))
 
 instance : FromJson EnumDecl where
@@ -374,6 +375,8 @@ instance : FromJson EnumDecl where
              model := ← opt "model" none
              linear := ← opt "linear" false
              union := ← opt "union" false
+             tag := ← opt "tag" none
+             tagValues := ← opt "tagValues" []
              phantom := ← opt "phantom" false }
 deriving instance ToJson, FromJson for BoundDecl
 deriving instance ToJson, FromJson for ScalarAlign

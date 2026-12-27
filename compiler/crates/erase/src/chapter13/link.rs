@@ -1121,12 +1121,20 @@ impl Linker<'_, '_> {
                 }
                 let e = self.program.enums.len();
                 let id = self.reserve(t, Type::Enum(e));
-                let untagged = declared(&self.cx.p.enums, name).is_some_and(|d| d.union);
+                let decl = declared(&self.cx.p.enums, name);
+                let untagged = decl.is_some_and(|d| d.union);
+                let tag = match decl.and_then(|d| d.tag.as_ref()) {
+                    Some(Ty::Int { width, .. }) => Some(*width),
+                    _ => None,
+                };
+                let tag_values = decl.map(|d| d.tag_values.clone()).unwrap_or_default();
                 self.image().enums.push(Enum {
                     name: t.to_string(),
                     linkage: crate::Linkage::Internal,
                     variants: vec![],
                     untagged,
+                    tag,
+                    tag_values,
                 });
                 let mut variants = vec![];
                 for (v, payload) in self.cx.enum_variants(&ty)? {

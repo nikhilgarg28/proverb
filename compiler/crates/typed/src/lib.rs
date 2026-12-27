@@ -423,6 +423,12 @@ pub struct StructDecl {
 pub struct EnumDecl {
     pub type_params: Vec<TyParam>,
     pub variants: Vec<(String, Vec<FieldDecl>)>,
+    /// The type of a declared tag (`layout.repr.tag`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<IntTy>,
+    /// The tag bit patterns in variant order. Empty for a compiler-chosen tag.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tag_values: Vec<u64>,
     pub logical: bool,
     /// Declared `Copy`, as for a struct.
     #[serde(default)]

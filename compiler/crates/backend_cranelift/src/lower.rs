@@ -153,11 +153,20 @@ impl Lower<'_, '_> {
             self.copy(ptr, value.value, self.shared.layouts[value.ty.0].size);
         }
     }
-    /// The variant of the enum of type `ty` at `ptr`, as an `i32`.
+    /// The type of the tag that the enum of type `ty` stores.
+    fn tag(&self, ty: TypeId) -> types::Type {
+        let Type::Enum(e) = self.shared.p.types[ty.0] else {
+            unreachable!("verified enum")
+        };
+        types::Type::int(self.shared.p.tag_bits(e) as u16).expect("verified tag")
+    }
+    /// The variant of the enum of type `ty` at `ptr`, as wide as its tag, or
+    /// an `i32` if it has none.
     fn variant(&mut self, ptr: ir::Value, ty: TypeId) -> ir::Value {
         let flags = MemFlagsData::new();
         let Some(null) = self.shared.layouts[ty.0].null else {
-            return self.b.ins().load(types::I32, flags, ptr, 0);
+            let tag = self.tag(ty);
+            return self.b.ins().load(tag, flags, ptr, 0);
         };
         let pointer = self.b.ins().load(types::I64, flags, ptr, 0);
         let is_null = self.b.ins().icmp_imm_u(IntCC::Equal, pointer, 0);
@@ -1185,7 +1194,11 @@ impl Lower<'_, '_> {
                 // a union stores no tag (`types.union`), and the zeroed
                 // pointer of a nullable enum is already null
                 if !self.shared.p.enums[*e].untagged && self.shared.layouts[ty.0].null.is_none() {
-                    let tag = self.b.ins().iconst(types::I32, *variant as i64);
+                    let bits = self.tag(ty);
+                    let tag = self
+                        .b
+                        .ins()
+                        .iconst(bits, self.shared.p.tag_value(*e, *variant) as i64);
                     self.b.ins().store(MemFlagsData::new(), tag, ptr, 0);
                 }
                 for (i, field) in fields.iter().enumerate() {
@@ -1418,7 +1431,10 @@ impl Lower<'_, '_> {
                     .collect::<Vec<_>>();
                 let mut switch = Switch::new();
                 for (arm, block) in arms.iter().zip(&blocks) {
-                    switch.set_entry(arm.variant as u128, *block);
+                    let Type::Enum(e) = self.shared.p.types[ty.0] else {
+                        unreachable!("verified enum")
+                    };
+                    switch.set_entry(u128::from(self.shared.p.tag_value(e, arm.variant)), *block);
                 }
                 switch.emit(&mut self.b, tag, invalid);
                 self.b.switch_to_block(invalid);

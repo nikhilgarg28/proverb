@@ -1005,7 +1005,22 @@ fn representation(
             "store each unaligned field as an array of bytes",
         ));
     }
+    let tag = |t: &Tok| {
+        matches!(
+            word(t),
+            "i8" | "i16" | "i32" | "i64" | "isize" | "u8" | "u16" | "u32" | "u64" | "usize"
+        )
+    };
     match args {
+        [t] if tag(t) && position == Kind::EnumItem => Ok(()),
+        [c, comma, t]
+            if word(c) == "C"
+                && comma.kind == Kind::Comma
+                && tag(t)
+                && position == Kind::EnumItem =>
+        {
+            Ok(())
+        }
         [c] if word(c) == "C" => match position {
             Kind::StructItem | Kind::UnionItem => Ok(()),
             Kind::EnumItem => Err((

@@ -271,12 +271,17 @@ impl Emit<'_> {
                 }
             }
             Value::Enum(id, v, fields) => {
+                let tag = format!(
+                    "UINT{}_C({})",
+                    self.p.tag_bits(*id),
+                    self.p.tag_value(*id, *v)
+                );
                 if self.p.enums[*id].variants[*v]
                     .fields
                     .iter()
                     .all(|t| self.p.zero_sized(*t))
                 {
-                    format!("(pv_e{id}){{.tag = UINT32_C({v})}}")
+                    format!("(pv_e{id}){{.tag = {tag}}}")
                 } else {
                     let fs = fields
                         .iter()
@@ -287,7 +292,7 @@ impl Emit<'_> {
                         .map(|(i, o)| format!(".f{i} = {}", self.operand(o)))
                         .collect::<Vec<_>>()
                         .join(", ");
-                    format!("(pv_e{id}){{.tag = UINT32_C({v}), .payload.v{v} = {{{fs}}}}}")
+                    format!("(pv_e{id}){{.tag = {tag}, .payload.v{v} = {{{fs}}}}}")
                 }
             }
             Value::Address(p) => {
@@ -492,7 +497,12 @@ impl Emit<'_> {
                 self.line(format!("switch ({variant}) {{"));
                 self.depth += 1;
                 for arm in arms {
-                    self.line(format!("case {}:", arm.variant));
+                    let v = self.p.tag_value(id, arm.variant);
+                    if self.p.enums[id].tag.is_some() {
+                        self.line(format!("case UINT{}_C({v}):", self.p.tag_bits(id)));
+                    } else {
+                        self.line(format!("case {v}:"));
+                    }
                     self.depth += 1;
                     for (field, id) in arm
                         .binds

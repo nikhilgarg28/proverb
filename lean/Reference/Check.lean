@@ -8277,6 +8277,43 @@ partial def logicalArgErrors (w : World) (sc : TyScope) (found : String → Opti
     out := out.push (f.line n)
   return out
 
+/-- Number the variants before truncating to the tag width. In particular
+the successor of the largest signed or unsigned value is an error. -/
+def tagErrors (w : World) (a : Adt) : Array (String × Nat) := Id.run do
+  if a.kind != "EnumItem" && a.kind != "UnionItem" then return #[]
+  let f := w.files[a.file]!.src
+  let repr := ((f.nodes a.node).filter (f.kind · == "Attr")).findSome? fun n => do
+    let names := ((f.children n).filter (f.kind · == "Ident")).map f.text
+    guard (names[0]? == some "repr")
+    let t ← names.back?
+    return (n, names[1]? == some "C", t)
+  let mut out := #[]
+  if let some (n, c, _) := repr then
+    let bytes := fun t => t != Ty.proof && t != .tuple [] && !(t matches .array _ (.number 0))
+    if hasClass w a.file a.node "Logical" || (a.kind == "EnumItem" &&
+        (a.variants.isEmpty || hasClass w a.file a.node "Phantom" ||
+          (!c && a.variants.any (fun v => v.2.any bytes)))) then
+      out := out.push ("P0296", f.line n)
+  let mut used : List Int := []
+  let mut next : Int := 0
+  for v in ((f.child a.node "VariantList").map f.nodes).getD #[] do
+    if f.kind v != "Variant" then continue
+    let written := f.child v "Int"
+    let err := ("P0298", f.line (written.getD v))
+    let some (_, _, t) := repr | if written.isSome then return out.push err else continue
+    if a.kind == "UnionItem" then
+      if written.isSome then return out.push err
+      continue
+    if let some n := written then
+      let some mag := intValue (f.text n) | return out.push err
+      if (suffix (f.text n)).any (· != t) then return out.push err
+      next := if f.has v "Minus" then -Int.ofNat mag else Int.ofNat mag
+    if used.contains next || !literalFits t next.natAbs (decide (next < 0)) w.pointerBits then
+      return out.push err
+    used := next :: used
+    next := next + 1
+  return out
+
 def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Array FileResult × Array String := Id.run do
   let mut w := build files pointerBits
   let mut out : Array FileResult := files.map fun tf =>
@@ -8623,7 +8660,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
     let (ci, _) := w.structSpecs.getD (a.file, a.node) (a.file, a.node)
     if !skipped ci then
       out := out.modify ci fun r =>
-        { r with errors := r.errors ++ (literalErrors w a).map (("P0260", ·)) }
+        { r with errors := r.errors ++ (literalErrors w a).map (("P0260", ·)) ++ tagErrors w a }
   -- each field's type is an application its declarations admit, a later
   -- field taking an earlier one as a logical argument (`types.param.index`)
   for (_, a) in w.adts.toList do

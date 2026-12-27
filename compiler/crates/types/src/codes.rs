@@ -136,6 +136,8 @@ pub const CONST_ARGUMENT_IN_HEAD: Code = Code(295);
 /// A `repr` that does not fit its declaration (`layout.repr.align`), also
 /// reported where the attribute is read.
 pub const REPR: Code = proverb_syntax::codes::REPR;
+/// A duplicate, out-of-range or misplaced variant tag (`layout.repr.tag`).
+pub const VARIANT_TAG: Code = Code(298);
 /// A try block whose carrier type nothing says (`ops.try.target`).
 pub const TRY_CARRIER: Code = Code(287);
 /// RFC 0050 U2: a parameter nothing uses
@@ -228,6 +230,7 @@ pub const ALL: &[Code] = &[
     COMPUTED_CONST_ARGUMENT,
     CONST_ARGUMENT_IN_HEAD,
     REPR,
+    VARIANT_TAG,
     WITNESS_ESCAPES,
     PROOF_PARTS,
 ];

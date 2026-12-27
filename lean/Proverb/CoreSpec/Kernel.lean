@@ -1312,6 +1312,12 @@ structure EnumDecl where
   /-- A union (`types.union`): its tag is logical, so it has no `case`
   (`core.check.select`) and holds no tag at run time. -/
   union : Bool := false
+  /-- The type of an enum with a declared tag's tag, an integer (`layout.repr.tag`): a
+  value is a struct of C of the tag and a union of the payloads. Any other enum
+  has a tag of the compiler's choice, or none. -/
+  tag : Option Ty := none
+  /-- Stored bit patterns in variant order. Empty for compiler-chosen tags. -/
+  tagValues : List Nat := []
   /-- Declared `Phantom` (`types.class.phantom`): at most one variant, whose
   payloads are Phantom (`types.class.phantom`). -/
   phantom : Bool := false
@@ -2816,6 +2822,9 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
         let variants := d.variants.map fun v => struct (all (v.2.map fun t => P.partTyAt d.typeParams args es t))
         let parts := variants.foldl (fun p t => apps (c "Layout.variant") [max, p, t]) noParts
         if d.union then whole parts else
+        -- a struct of C: the tag, then the union of the payloads
+        -- (`layout.repr.tag`)
+        if let some tag := d.tag then struct [go (depth - 1) tag, whole parts] else
         match variants with
         | [a, b] => apps (c "Layout.either") [max, a, b]
         | _ => apps (c "Layout.tagged") [max, parts]
@@ -5980,6 +5989,17 @@ def Program.check (P : Program) : Chk Unit := do
       throw { decl := d.name, rule := "types.class.phantom", detail := "an enum declared Phantom has more than one variant" }
     if d.phantom && !d.variants.all (·.2.all (isPhantom { P with scope := d.typeParams } ·)) then
       throw { decl := d.name, rule := "types.class.phantom", detail := "a payload of a type declared Phantom has a runtime representation" }
+  -- A declared tag always distinguishes the variants, including at open types.
+  for d in P.enums do
+    let valid := match d.tag with
+      | none => d.tagValues.isEmpty
+      | some (.int w _ size) =>
+        [8, 16, 32, 64].contains w && (!size || w == P.usize) &&
+        !d.union && !d.phantom && !d.variants.isEmpty && d.tagValues.length == d.variants.length &&
+        d.tagValues.all (fun n => decide (n < 2 ^ w)) && decide d.tagValues.Nodup
+      | _ => false
+    unless valid do
+      throw { decl := d.name, rule := "layout.repr.tag", detail := "each variant needs a distinct bit pattern of the declared integer type" }
   for d in P.enums do
     if d.linear && d.plain then
       throw { decl := d.name, rule := "core.check.drop-def", detail := "a linear enum cannot be plain" }

@@ -169,3 +169,34 @@ fn two_fields_that_may_have_bytes_cannot_be_transparent() {
         "may both have bytes",
     );
 }
+
+#[test]
+fn sparse_tags_round_trip_in_shared_and_concrete_code() {
+    runs(
+        r#"
+use foundation::mem::{align_of, layout_size, size_of};
+#[repr(i8)]
+enum Code { Bad = -1, Ok, Last = 127 }
+#[repr(C, u16)]
+enum Message<T> { Empty = 4, Data(T) = 550, Done }
+#[repr(C, u8)]
+enum Slot { Empty, Full(Ptr<u32>) }
+
+logic fn stored() -> @(layout_size<Slot>() === 2 * layout_size<usize>()) { _ }
+logic fn small() -> @(layout_size<Code>() === 1 && layout_size<Message<u32>>() === 8) { _ }
+fn code(c: Code) -> u32 {
+    match c { Code::Bad => 1, Code::Ok => 2, Code::Last => 3 }
+}
+fn read<T>(x: Message<T>) -> u32 {
+    match x { Message::Empty => 1, Message::Data(_) => 2, Message::Done => 3 }
+}
+fn width<T>() -> usize { size_of<Message<T>>() }
+fn main() -> u32 {
+    if width<u32>() != 8 || width<u8>() != 4 || align_of<Code>() != 1 { return 1; }
+    if code(Code::Bad) != 1 || code(Code::Ok) != 2 || code(Code::Last) != 3 { return 2; }
+    if read(Message::Data(9u32)) != 2 || read<u8>(Message::Done) != 3 { return 3; }
+    42
+}
+"#,
+    );
+}

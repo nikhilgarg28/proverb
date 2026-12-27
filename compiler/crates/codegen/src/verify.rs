@@ -196,13 +196,35 @@ fn check_types(
             match p.types[t.0] {
                 Type::Array(t, _) => work.push((t, false)),
                 Type::Struct(s) => work.extend(p.structs[s].fields.iter().map(|f| (f.ty, false))),
-                Type::Enum(e) => work.extend(
-                    p.enums[e]
-                        .variants
-                        .iter()
-                        .flat_map(|v| &v.fields)
-                        .map(|t| (*t, false)),
-                ),
+                Type::Enum(e) => {
+                    let d = &p.enums[e];
+                    let valid = match d.tag {
+                        None => d.tag_values.is_empty(),
+                        Some(bits @ (8 | 16 | 32 | 64)) => {
+                            !d.untagged
+                                && !d.variants.is_empty()
+                                && d.tag_values.len() == d.variants.len()
+                                && d.tag_values
+                                    .iter()
+                                    .all(|&v| u128::from(v) < (1u128 << bits))
+                                && d.tag_values
+                                    .iter()
+                                    .collect::<std::collections::HashSet<_>>()
+                                    .len()
+                                    == d.variants.len()
+                        }
+                        _ => false,
+                    };
+                    if !valid {
+                        return Err(format!("{}: invalid stored enum tags", d.name));
+                    }
+                    work.extend(
+                        d.variants
+                            .iter()
+                            .flat_map(|v| &v.fields)
+                            .map(|t| (*t, false)),
+                    );
+                }
                 _ => (),
             }
         }

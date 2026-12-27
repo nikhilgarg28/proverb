@@ -201,8 +201,8 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
         let visit = |at: u32, part: StaticPart<'_>| {
             let at = at as usize;
             let (v, ty) = match part {
-                StaticPart::Tag(v) => {
-                    bytes[at..at + 4].copy_from_slice(&v.to_le_bytes());
+                StaticPart::Tag { value: v, bytes: n } => {
+                    bytes[at..at + n].copy_from_slice(&v.to_le_bytes()[..n]);
                     return Ok(());
                 }
                 StaticPart::Scalar(ty, v) => (v, ty),

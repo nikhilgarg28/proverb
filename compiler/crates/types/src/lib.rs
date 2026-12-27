@@ -2356,6 +2356,36 @@ fn check_representation(sigs: &Sigs, adt: &AdtSig) -> Option<(FileId, Diagnostic
             "a logical type has no run-time layout",
             "remove the attribute",
         )
+    } else if let Some(tag) = adt.tag {
+        if adt.variants.is_empty() || adt.phantom {
+            (
+                format!("`{}` has no stored variant", adt.name),
+                "an integer tag needs at least one variant and a runtime representation",
+                "remove the attribute",
+            )
+        } else if !adt.c_payload
+            && let Some(v) = adt.variants.iter().find(|v| {
+                v.payload
+                    .iter()
+                    .any(|&t| repr_bytes(sigs, t, &mut Vec::new()))
+            })
+        {
+            return Some((
+                file,
+                Diagnostic::new(
+                    codes::REPR,
+                    format!("`{}` has a payload with bytes", v.name),
+                    at,
+                    "an integer alone only stores the tag",
+                )
+                .help(format!(
+                    "use `#[repr(C, {})]` to store both tag and payload",
+                    tag.name()
+                )),
+            ));
+        } else {
+            return None;
+        }
     } else if transparent {
         let mut seen = Vec::new();
         let mut fields = adt

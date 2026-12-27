@@ -130,6 +130,12 @@ pub struct Enum {
     /// A union (`types.union`): no tag is stored, every payload starts at
     /// offset 0.
     pub untagged: bool,
+    /// Width in bits and stored bit patterns of a declared integer tag.
+    /// Both are absent when the compiler chooses the representation.
+    #[serde(default)]
+    pub tag: Option<u32>,
+    #[serde(default)]
+    pub tag_values: Vec<u64>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub struct LocalId(pub usize);
@@ -933,6 +939,24 @@ impl Program {
         }
         Some((path, t))
     }
+    /// The width in bits of the tag of an enum that stores one.
+    pub fn tag_bits(&self, e: usize) -> u32 {
+        self.enums[e].tag.unwrap_or(32)
+    }
+
+    pub fn tag_value(&self, e: usize, variant: usize) -> u64 {
+        self.enums[e]
+            .tag_values
+            .get(variant)
+            .copied()
+            .unwrap_or(variant as u64)
+    }
+
+    /// Whether some variant of the enum has a payload with bytes.
+    pub fn has_payload(&self, e: usize) -> bool {
+        let mut fields = self.enums[e].variants.iter().flat_map(|v| &v.fields);
+        fields.any(|t| !self.zero_sized(*t))
+    }
     /// The one field that is not zero-sized, with its position.
     fn sole_field(&self, fields: impl Iterator<Item = TypeId>) -> Option<(usize, TypeId)> {
         let mut live = fields.enumerate().filter(|&(_, t)| !self.zero_sized(t));
@@ -971,6 +995,7 @@ impl Program {
         let Enum {
             variants,
             untagged: false,
+            tag: None,
             ..
         } = &self.enums[e]
         else {

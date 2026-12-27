@@ -1163,6 +1163,10 @@ impl P<'_> {
                             P::type_element,
                         );
                     }
+                    if p.eat(Eq) {
+                        p.eat(Minus);
+                        p.expect(Int, "the integer tag");
+                    }
                     p.close(m, Variant);
                 },
             );

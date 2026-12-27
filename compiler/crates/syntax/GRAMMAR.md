@@ -59,7 +59,8 @@ item        = attr* vis? ( use | function | trait | impl | const | static | modu
 attr        = `#` `[` `derive` `(` list(derive-entry) `)` `]`   -- at most one
             | `#` `[` `repr` `(` layout `)` `]`
             | `#` `[` tokens `]`
-layout      = `C` | `transparent` | (`C` `,`)? `align` `(` expr `)`
+layout      = `C` | `transparent` | (`C` `,`)? (`align` `(` expr `)` | tag-type)
+tag-type    = `i8` | `i16` | `i32` | `i64` | `isize` | `u8` | `u16` | `u32` | `u64` | `usize`
 derive-entry = `!`? type (`(` list(name (`(` list(derive-entry) `)`)? ) `)`)?
 
 -- Explicit modules. An impl mod has no visibility.
@@ -97,7 +98,7 @@ struct      = `struct` name generics? where?
             | `struct` name generics? `(` list(attr* vis? type) `)` where? `;`   -- a tuple struct
             -- `struct Name(index: T)`, an old permission record, is one error: indices are generic parameters
 enum        = (`enum` | `union`) name generics? where?
-              `{` list( attr* name (`(` list(type) `)`)? ) `}`
+              `{` list( attr* name (`(` list(type) `)`)? (`=` `-`? integer)? ) `}`
 trait       = `trait` name generics? (`:` bounds)? where? `{` (item | `..`)* `}`
 impl        = `derive`? `impl` generics? type (`for` type)? where? `{` (item | `..`)* `}`
 type-item   = `type` name generics? (`:` bounds)? (`=` type)? `;`
@@ -393,6 +394,13 @@ struct Block {
 #[repr(align(ALIGN))]
 struct Aligned<T, const ALIGN: usize> {
     value: T,
+}
+
+#[repr(C, i8)]
+enum Message<T> {
+    Empty = -1,
+    Data(T) = 4,
+    Done,
 }
 
 enum Maybe<T> {
