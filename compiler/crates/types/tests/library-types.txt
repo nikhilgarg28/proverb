@@ -8502,150 +8502,150 @@ std/clone.prvb:
   7:29 dest: T, held by `&mut`
   7:43 source: T, held by `&`
 std/borrow.prvb:
-  90:19 x: <[T] as Model>::M
-  94:16 self: [T], held by `&`
-  94:26 r: [T]
-  100:24 self: [T], held by `&mut`
-  100:34 r: [T]
-  111:19 x: <[T; N] as Model>::M
-  115:16 self: [T; N], held by `&`
-  115:26 r: [T]
-  121:19 x: <(T,) as Model>::M
-  125:16 self: (T,), held by `&`
-  125:26 r: T
-  131:24 self: (T,), held by `&mut`
-  131:34 r: T
-  142:24 a: <(T,) as Model>::M
-  142:42 b: <(T,) as Model>::M
-  142:60 h: @(..)
-  145:23 g: Goal
-  149:9 a: <(T,) as Model>::M
-  150:9 b: <(T,) as Model>::M
-  151:9 h: @(..)
-  153:13 x: @(..)
-  153:57 g: Goal
-  154:13 y: @(..)
+  91:19 x: <[T] as Model>::M
+  95:16 self: [T], held by `&`
+  95:26 r: [T]
+  101:24 self: [T], held by `&mut`
+  101:34 r: [T]
+  112:19 x: <[T; N] as Model>::M
+  116:16 self: [T; N], held by `&`
+  116:26 r: [T]
+  122:19 x: <(T,) as Model>::M
+  126:16 self: (T,), held by `&`
+  126:26 r: T
+  132:24 self: (T,), held by `&mut`
+  132:34 r: T
+  143:24 a: <(T,) as Model>::M
+  143:42 b: <(T,) as Model>::M
+  143:60 h: @(..)
+  146:23 g: Goal
+  150:9 a: <(T,) as Model>::M
+  151:9 b: <(T,) as Model>::M
+  152:9 h: @(..)
+  154:13 x: @(..)
   154:57 g: Goal
-  155:13 p: @(..)
-  155:27 z: <T as Model>::M
-  156:19 z: <T as Model>::M
-  161:30 x: <(T,) as Model>::M
-  162:23 g: Goal
-  168:9 a: <(T,) as Model>::M
-  169:9 b: <(T,) as Model>::M
-  170:9 h: @(..)
-  172:23 g: Goal
-  176:9 a: <(T,) as Model>::M
-  177:9 b: <(T,) as Model>::M
-  178:9 h: @(..)
-  180:13 x: @(..)
-  180:57 g: Goal
-  181:13 y: @(..)
+  155:13 y: @(..)
+  155:57 g: Goal
+  156:13 p: @(..)
+  156:27 z: <T as Model>::M
+  157:19 z: <T as Model>::M
+  162:30 x: <(T,) as Model>::M
+  163:23 g: Goal
+  169:9 a: <(T,) as Model>::M
+  170:9 b: <(T,) as Model>::M
+  171:9 h: @(..)
+  173:23 g: Goal
+  177:9 a: <(T,) as Model>::M
+  178:9 b: <(T,) as Model>::M
+  179:9 h: @(..)
+  181:13 x: @(..)
   181:57 g: Goal
-  182:13 p: @(..)
-  182:27 z: <T as Model>::M
-  183:19 z: <T as Model>::M
-  188:19 x: bool
-  192:16 self: bool, held by `&`
-  192:26 r: bool
-  198:24 self: bool, held by `&mut`
-  198:34 r: bool
-  209:24 a: bool
-  209:33 b: bool
-  209:42 h: @(..)
-  210:23 g: Goal
-  213:23 a: bool
-  213:32 b: bool
-  213:41 h: @(..)
-  214:23 g: Goal
-  219:30 x: bool
-  220:13 e: @(..)
-  220:55 g: Goal
-  221:19 a: bool
-  228:18 self: bool, held by `&`
-  228:28 r: bool
-  229:13 p: @(..)
-  229:61 g: Goal
-  233:20 self: bool, held by `&`
-  233:26 target: bool, held by `&mut`
-  236:13 p: @(..)
-  236:61 g: Goal
-  242:27 a: bool
-  242:36 b: bool
-  242:45 h: @(..)
-  245:23 g: Goal
-  249:9 a: bool
-  250:9 b: bool
-  251:9 h: @(..)
-  253:13 x: @(..)
-  253:55 g: Goal
-  254:13 y: @(..)
+  182:13 y: @(..)
+  182:57 g: Goal
+  183:13 p: @(..)
+  183:27 z: <T as Model>::M
+  184:19 z: <T as Model>::M
+  189:19 x: bool
+  193:16 self: bool, held by `&`
+  193:26 r: bool
+  199:24 self: bool, held by `&mut`
+  199:34 r: bool
+  210:24 a: bool
+  210:33 b: bool
+  210:42 h: @(..)
+  211:23 g: Goal
+  214:23 a: bool
+  214:32 b: bool
+  214:41 h: @(..)
+  215:23 g: Goal
+  220:30 x: bool
+  221:13 e: @(..)
+  221:55 g: Goal
+  222:19 a: bool
+  229:18 self: bool, held by `&`
+  229:28 r: bool
+  230:13 p: @(..)
+  230:61 g: Goal
+  234:20 self: bool, held by `&`
+  234:26 target: bool, held by `&mut`
+  237:13 p: @(..)
+  237:61 g: Goal
+  243:27 a: bool
+  243:36 b: bool
+  243:45 h: @(..)
+  246:23 g: Goal
+  250:9 a: bool
+  251:9 b: bool
+  252:9 h: @(..)
+  254:13 x: @(..)
   254:55 g: Goal
-  255:13 p: @(..)
-  255:27 z: bool
-  256:19 z: bool
-  261:19 x: Nat
-  265:16 self: char, held by `&`
-  265:26 r: char
-  271:24 self: char, held by `&mut`
-  271:34 r: char
-  282:24 a: Nat
-  282:32 b: Nat
-  282:40 h: @(..)
-  283:23 g: Goal
-  286:23 a: Nat
-  286:31 b: Nat
-  286:39 h: @(..)
-  287:23 g: Goal
-  292:27 a: Nat
-  292:35 b: Nat
-  292:43 h: @(..)
-  293:23 g: Goal
-  296:26 a: Nat
-  296:34 b: Nat
-  296:42 h: @(..)
-  297:23 g: Goal
-  304:18 self: char, held by `&`
-  304:28 r: char
-  305:13 p: @(..)
-  305:61 g: Goal
-  309:20 self: char, held by `&`
-  309:26 target: char, held by `&mut`
-  312:13 p: @(..)
-  312:61 g: Goal
-  325:25 self: Cow<R, O>, held by `&`
-  325:35 r: bool
-  339:22 self: Cow<R, O>, held by `&`
-  339:32 r: bool
-  355:23 self: Cow<Ref<k, T>, <T as ToOwned>::Owned>
-  355:33 r: <T as ToOwned>::Owned
-  359:31 x: Ref<k, T>
-  360:28 o: <T as ToOwned>::Owned
-  365:27 x: Ref<k, T>
-  366:24 x: <T as ToOwned>::Owned
-  370:24 self: Cow<Ref<k, T>, <T as ToOwned>::Owned>, held by `&mut`
-  370:34 r: <T as ToOwned>::Owned
-  374:31 x: Ref<k, T>, held by `&mut`
-  375:28 o: <T as ToOwned>::Owned, held by `&mut`
-  380:13 old: Cow<Ref<k, T>, <T as ToOwned>::Owned>
-  383:24 o: <T as ToOwned>::Owned, held by `&mut`
-  390:20 self: Cow<Ref<k, T>, O>, held by `&`
-  390:30 r: T
-  394:31 x: Ref<k, T>, held by `&`
-  395:28 o: O, held by `&`
-  400:27 x: Ref<k, T>, held by `&`
-  401:24 o: O, held by `&`
-  407:42 x: Ref<k, T>
-  407:60 r: Cow<Ref<k, T>, <T as ToOwned>::Owned>
-  416:24 self: [T; N], held by `&mut`
-  416:34 r: [T]
-  422:13 n: usize
-  423:13 xs: List<Snap<T>>
-  424:13 size: @(..)
-  425:13 exact: @(..)
-  429:18 x: Snap<[T]>
-  431:22 l: List<Snap<T>>
-  431:52 v: Snap<T>
+  255:13 y: @(..)
+  255:55 g: Goal
+  256:13 p: @(..)
+  256:27 z: bool
+  257:19 z: bool
+  262:19 x: Nat
+  266:16 self: char, held by `&`
+  266:26 r: char
+  272:24 self: char, held by `&mut`
+  272:34 r: char
+  283:24 a: Nat
+  283:32 b: Nat
+  283:40 h: @(..)
+  284:23 g: Goal
+  287:23 a: Nat
+  287:31 b: Nat
+  287:39 h: @(..)
+  288:23 g: Goal
+  293:27 a: Nat
+  293:35 b: Nat
+  293:43 h: @(..)
+  294:23 g: Goal
+  297:26 a: Nat
+  297:34 b: Nat
+  297:42 h: @(..)
+  298:23 g: Goal
+  305:18 self: char, held by `&`
+  305:28 r: char
+  306:13 p: @(..)
+  306:61 g: Goal
+  310:20 self: char, held by `&`
+  310:26 target: char, held by `&mut`
+  313:13 p: @(..)
+  313:61 g: Goal
+  326:25 self: Cow<R, O>, held by `&`
+  326:35 r: bool
+  340:22 self: Cow<R, O>, held by `&`
+  340:32 r: bool
+  356:23 self: Cow<Ref<k, T>, <T as ToOwned>::Owned>
+  356:33 r: <T as ToOwned>::Owned
+  360:31 x: Ref<k, T>
+  361:28 o: <T as ToOwned>::Owned
+  366:27 x: Ref<k, T>
+  367:24 x: <T as ToOwned>::Owned
+  371:24 self: Cow<Ref<k, T>, <T as ToOwned>::Owned>, held by `&mut`
+  371:34 r: <T as ToOwned>::Owned
+  375:31 x: Ref<k, T>, held by `&mut`
+  376:28 o: <T as ToOwned>::Owned, held by `&mut`
+  381:13 old: Cow<Ref<k, T>, <T as ToOwned>::Owned>
+  384:24 o: <T as ToOwned>::Owned, held by `&mut`
+  391:20 self: Cow<Ref<k, T>, O>, held by `&`
+  391:30 r: T
+  395:31 x: Ref<k, T>, held by `&`
+  396:28 o: O, held by `&`
+  401:27 x: Ref<k, T>, held by `&`
+  402:24 o: O, held by `&`
+  408:42 x: Ref<k, T>
+  408:60 r: Cow<Ref<k, T>, <T as ToOwned>::Owned>
+  417:24 self: [T; N], held by `&mut`
+  417:34 r: [T]
+  423:13 n: usize
+  424:13 xs: List<Snap<T>>
+  425:13 size: @(..)
+  426:13 exact: @(..)
+  430:18 x: Snap<[T]>
+  432:22 l: List<Snap<T>>
+  432:52 v: Snap<T>
 std/convert.prvb:
   2:30 x: T
   2:40 y: T

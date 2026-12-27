@@ -6,6 +6,7 @@ use std::logical::{
     congr,
     subst,
     List,
+    length,
     snapshots,
     take_list,
     take_length,
