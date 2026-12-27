@@ -96,6 +96,11 @@ The scope job checks the proposed tree even on design-only changes.
   and the trust model. It cross-references literal mentions of IDs so that
   unnumbered revisions can be found. Classifying those passages, checking
   decisions and finding unstated assumptions still require human review.
+* A clause can use `"rfc": "0072"` to anchor its quote in the Design section
+  of an accepted RFC whose Rules table names the same rule ID. These quotes
+  carry their own proof links and preserve all unmapped text in the marked
+  specification paragraph. A changed or withdrawn design makes its affected
+  claims stale. Quotes from different sources have independent text spans.
 * New rules need an explicit pending note in the log of a relevant file
   in `issues/`. This allows a design PR to precede the build PR. Changed
   rules need a new pending note or a review note explaining why the model
@@ -172,9 +177,3 @@ The one computed argument in the initial inventory is the label forwarded
 by the local `bad` function in the implementation-foundedness checker.
 The literal arguments to that wrapper are listed separately. No proposed
 mapping above changes an emitted code or establishes the meaning of a rule.
-
-A clause can use `"rfc": "0072"` to anchor its quote in the Design section
-of an accepted RFC whose Rules table names the same rule ID. These quotes
-carry their own proof links and preserve all unmapped text in the marked
-specification paragraph. A changed or withdrawn design makes its affected
-claims stale. Quotes from different sources have independent text spans.

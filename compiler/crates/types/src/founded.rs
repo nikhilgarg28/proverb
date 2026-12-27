@@ -144,7 +144,7 @@ fn head_names_associated(sigs: &Sigs, store: &impl Store, t: Ty) -> bool {
                 .is_none_or(|s| is_union(sigs, store, s) || inside(s))
         }
         Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => list(l),
-        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => inside(e),
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) | Kind::Entry(e, _) => inside(e),
         Kind::Arrow(a, b) => inside(a) || inside(b),
         Kind::FnPtr(l, r, _) => list(l) || inside(r),
         _ => false,

@@ -395,12 +395,12 @@
     ]
   },
   "core.check.impl.founded": {
-    "open": "The accepted head-form amendment is anchored in RFC 0072. Ground all recursive positions, source-world formation, the rest of the form and bound rules and Core admission. Reconcile the older marked text with the accepted revisions before whole-rule review.",
+    "open": "Ground source-world formation, determine the treatment of existential trait-value binders and bodies, and establish the remaining implementation bound rules and Core admission. Reconcile the older marked text with the accepted revisions before whole-rule review.",
     "parts": [
       {
         "rfc": "0072",
         "quote": "`ModelOf<S<B..>>` for a run-time struct or enum `S`, where no `Model` is implemented for `S` at any arguments. `B..` are any types a head may name (M3). A union's model is its snapshot, and a logical struct's is the struct itself, so neither counts.",
-        "scope": "For a resolved projection over a nominal receiver the source head gate has an exact two-sided decision from the language item, member, declaration, class, written Model table and inner head check. The union exclusion is checked here. Every other receiver shape is rejected. A bad head in any registered declaration produces P0236 at that implementation before its bounds and members are read.",
+        "scope": "At every position reached from a resolved implementation receiver or argument, an ordinary projection is forbidden and the structural exception requires the model language item, member, runtime nominal declaration and absence of a written replacement. The path judgment covers nominal and tuple parts, array elements, pointer and snapshot targets, logical arrows, and function-pointer parameters, contract entries and results. Success of the executable gate is equivalent to validity of every such path. A violation produces P0236 at the implementation before its bounds and members are read.",
         "proofs": [
           "HeadAdmission.replacement",
           "HeadAdmission.structural",
@@ -410,7 +410,10 @@
           "HeadAdmission.admitted_pattern",
           "HeadAdmission.error",
           "HeadAdmission.instance_error",
-          "HeadAdmission.reported"
+          "HeadAdmission.reported",
+          "HeadAdmission.layer",
+          "HeadAdmission.all_positions",
+          "HeadAdmission.admits"
         ]
       }
     ]

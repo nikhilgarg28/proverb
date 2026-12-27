@@ -141,7 +141,7 @@ def headNamesAssociated (w : World) : Ty → Bool
   | .tuple ts | .adt _ ts => ts.attach.any fun t =>
     have _ := List.sizeOf_lt_of_mem t.property
     headNamesAssociated w t.val
-  | .array e _ | .slice e | .ptr e | .snap e | .lent e _ => headNamesAssociated w e
+  | .array e _ | .slice e | .ptr e | .snap e | .lent e _ | .entry e _ => headNamesAssociated w e
   | .arrow a b => headNamesAssociated w a || headNamesAssociated w b
   | .fnPtr ps r _ =>
     (ps.attach.any fun t =>
