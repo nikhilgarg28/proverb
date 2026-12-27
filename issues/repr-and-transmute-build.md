@@ -1003,3 +1003,16 @@ Planned at the owner's request, after RFC 0111 was accepted.
   The homogeneous generic writers still need the case where the
   outer layout is too large. The two examples with views of a
   record or of text wait for the view operations.
+
+### Pointer tags in the machine
+
+- Proved the round trip for every mask and word width. A tagged word
+  keeps the block and the identity of a zero-sized cell as provenance.
+  Its offset and tag are recovered from the bits. The proof does not
+  require different blocks to have different base addresses.
+- Proved the arithmetic tests for low and high masks. Checked a high
+  tag, a noncontiguous tag on a null pointer, and two locations with
+  equal addresses after the address calculation wraps. Replacing the
+  identity with zero broke the proof and both equal-address tests.
+  `lake build Proverb.Machine.Tagged` passed after restoring it.
+  This is the model step. The backend tests still have to follow.
