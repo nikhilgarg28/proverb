@@ -4089,3 +4089,34 @@ fn empty() -> usize { let a: [u32; 0] = []; let s = &a.read(); s.len() }
         panic!("{}", error.rendered);
     }
 }
+
+#[test]
+fn mutable_slice_extent_belongs_to_the_returned_range() {
+    let source = r#"
+fn lend(s: &mut [u32]) -> (r: &mut [u32])
+    gives(@(r.len() === s.len()), @(final!(r).len() === r.len()))
+{
+    &mut s
+}
+
+fn change(s: &mut [u32]) {
+    s.reverse();
+}
+
+fn caller(a: &mut [u32; 4]) -> (n: usize) gives(@(n === 2)) {
+    let part = &mut lend(&mut a[1..3]);
+    change(&mut part);
+    part.len()
+}
+"#;
+    if let Some(error) = litmus::report(source).all().next() {
+        panic!("{}", error.rendered);
+    }
+    for wrong in [
+        source.replace("final!(r).len() === r.len()", "final!(r).len() === 0"),
+        source.replace("n === 2", "n === 4"),
+    ] {
+        assert_ne!(source, wrong);
+        assert!(litmus::report(&wrong).all().any(|e| e.code == "P0312"));
+    }
+}
