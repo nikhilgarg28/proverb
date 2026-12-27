@@ -1,0 +1,85 @@
+# Grounding the Lean model in the Proverb specification
+
+The [English rules](../../../spec/README.md) define the language. Phase 1
+aims to give every current requirement a formal statement and prove that
+the executable Lean model respects those statements. An accepted rule
+counts even when implementation has yet to start. Keep proposals visible
+without assigning them the authority of accepted language. Check the
+status of the relevant RFC and the legacy decisions before interpreting
+a rule. A chapter filename can still say “proposed” after acceptance.
+
+## What constitutes evidence
+
+1. Identify a clause and write the judgment in terms a reviewer can
+   compare with the English. State the domain and all assumptions.
+   Defining validity as success of the function under review gives no
+   independent account of the rule.
+2. Give each observable choice a reason. Link the executable decision,
+   its specification and its proof to the relevant rules. Separate
+   incidental choices such as diagnostic wording. If two interpretations
+   permit different programs, record the question in [issues](../../../issues/README.md).
+3. Prove agreement for the actual function on its whole stated domain.
+   For a deterministic stage, [Stage](Stage.lean) requires
+
+   ```lean
+   check i = .ok o    ↔ valid i o
+   check i = .error e ↔ rejects i e
+   ```
+
+   Use `Stage.ofDecision` when only the verdict and successful output
+   matter. The adapter forgets error details and proves rejection exactly
+   when no output is valid. A checker that silently skips inputs, or reports
+   a timeout as a rejection, cannot be justified that way. For a permitted
+   choice among outputs, compare observations or prove existence of a valid
+   output. For interpreters, account for divergence, aborts and stuck states.
+4. Check the joins. `Stage.thenDo` proves agreement for two stages sharing
+   an intermediate type. A later failure needs an earlier valid result.
+   Where an adapter is needed, prove it preserves the required information.
+   Establish that callers supply every applicable input and discharge
+   every premise. A local expression theorem leaves whole-program
+   coverage open. Prove transformation and erasure preserve the specified
+   observations separately.
+5. Review in both directions. For each English rule find a proof for
+   each requirement. For each semantic decision in Lean find the English
+   authority, or prove the choice unobservable. Track remaining work even
+   when an ID already has citations. Neither the number of links nor a
+   passing kernel check settles the interpretation of the prose.
+
+## Review boundaries
+
+| Module | Checked claim | Outside the claim |
+| --- | --- | --- |
+| [Integer](Integer.lean) | All integer spellings, target width, signedness, literal admission and the body range diagnostic condition | Parsing the magnitude, inferring its type, collecting all literals and rendering diagnostics |
+| [Arithmetic](Arithmetic.lean) | Exact conversion and truncation, including the unique in-range representative of the low bits at any positive width. Selected arithmetic and comparison results | Selection of operations, source preconditions including signed remainder, and the rest of the interpreter |
+| [Configuration](Configuration.lean) | Evaluation, nested attribute expansion, placement tests and recursive selection of loaded forms, including inactive children | Parsing, establishing the target facts, loading files, validating supplied test metadata and enforcing selection in the rest of the pipeline |
+| [Resolution](Resolution.lean) | Scope and visibility queries, requests in arbitrary import trees, glob detection and membership of each method candidate | Building the correct scopes, diagnosing ambiguity, binding every use and inferring call arguments |
+| [Orphan](Orphan.lean) | The ordered ownership test on normalized ordinary heads | Normalization, identifying every applicable implementation and coherence beyond ownership |
+
+These proofs cover scoped parts of the corresponding rules. No stage of
+the whole compiler has been certified here. In particular, the configuration
+and orphan models operate on structured inputs. A proof about a helper does
+not show the source pipeline calls it. The [traversal theorem](Traversal.lean)
+lets a successful list computation account for every input in order, even
+when an individual output is empty.
+
+## Reproducing the checks
+
+Run `lake build Reference.Validity` in `lean/`. The model test target
+`lake build ElabTests` also imports [the audit](../Validity.lean). The audit
+checks public declarations in `Reference.Validity` for transitive axiom
+dependencies beyond Lean's `propext`, `Classical.choice` and `Quot.sound`.
+This includes the proofs inside each stage record.
+
+From the repository root, run
+
+```sh
+python3 .github/scripts/test_lean_coverage.py
+python3 .github/scripts/lean_coverage.py --base origin/main --out /tmp/rules.json --declarations /tmp/declarations.json
+```
+
+The [inventory](../../../.github/scripts/README.md#lean-coverage) separates
+proof citations, ordinary definitions and executable examples. It includes
+unlinked rules and untagged helpers. Phase 1 remains open until missing
+clauses, unaccounted semantic choices and stage boundaries have been
+resolved and reviewed. Existing differential tests continue independently.
+Phase 2 broadens the Rust comparison against the grounded Lean model.

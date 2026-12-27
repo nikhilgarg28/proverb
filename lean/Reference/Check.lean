@@ -6765,8 +6765,7 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
       if !signed name then report "P0206" n
   for (n, t, magnitude, negative) in (← get).literals do
     if let some name := literalInt (← zonk t) then
-      -- The unsigned-minus error already explains this invalid operand.
-      if !(negative && !signed name) && !literalFits name magnitude negative w.pointerBits then
+      if literalRangeError name magnitude negative w.pointerBits then
         report "P0207" n
   for (c, callee, selected) in (← get).unfolds do unfoldAccess w s c callee selected
   anyWitnesses w

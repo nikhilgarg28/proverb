@@ -53,7 +53,7 @@ Run `python3 .github/scripts/lean_coverage.py --base origin/main` on committed
 changes and `python3 .github/scripts/test_lean_coverage.py` for its controls.
 The scope job checks the proposed tree even on design-only changes.
 
-* In `lean/Reference/`, `lean/Proverb/CoreSpec/` and `lean/SourceRunMain.lean`,
+* In `lean/Reference/`, `lean/Proverb/` and `lean/SourceRunMain.lean`,
   precede new named Lean definitions with `-- spec: types.primitive` (one
   or more space-separated rule IDs) or `-- plumbing: encode a JSON result`
   (explain the nonsemantic work). Existing unannotated definitions are
@@ -66,6 +66,14 @@ The scope job checks the proposed tree even on design-only changes.
   inductive and theorem declarations. CI saves this in
   `declarations-coverage.json`. A name can occur in several namespaces.
   Counts include examples and helpers in the audited directories.
+* The [validity modules](../../lean/Reference/Validity/README.md) require
+  citations on all recognized semantic definitions, inductives and theorems.
+  `Stage` and `Traversal` supply generic proof infrastructure. List each
+  module in `lean/Reference/Validity.lean` so that `ElabTests` builds it and
+  checks the axiom dependencies of the public validity declarations.
+  The inventory rejects the loss of the last validity theorem citation for
+  a previously linked ID. It counts theorem declarations and distinct rule
+  IDs separately. A citation alone gives no credit for an entire rule.
 * New rules need an explicit pending note in the log of a relevant file
   in `issues/`. This allows a design PR to precede the build PR. Changed
   rules need a new pending note or a review note explaining why the model

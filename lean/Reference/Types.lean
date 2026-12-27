@@ -113,13 +113,16 @@ def hiddenLogical : Nat := 4
 
 def unit : Ty := .tuple []
 
+-- spec: types.primitive
 def intNames : List String :=
   ["i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize"]
 
+-- spec: types.primitive
 def signed (n : String) : Bool := n.startsWith "i"
 
 /-- Representation width under the selected target. Nominal source type
 identity remains the integer's name (`types.primitive`, T12/T12b). -/
+-- spec: types.primitive
 def width (n : String) (pointerBits : Nat := 64) : Nat :=
   match n with
   | "i8" | "u8" => 8
@@ -132,12 +135,19 @@ def width (n : String) (pointerBits : Nat := 64) : Nat :=
 /-- Literal admission uses unbounded magnitudes and treats a directly
 negated literal as one signed value (`types.literal.range`). Unsigned
 negation is a separate operator error, even for zero. -/
+-- spec: types.literal.range ops.int.neg
 def literalFits (name : String) (magnitude : Nat) (negative : Bool)
     (pointerBits : Nat := 64) : Bool :=
   if signed name then
     let limit := 2 ^ (width name pointerBits - 1)
     if negative then magnitude ≤ limit else magnitude < limit
   else !negative && magnitude < 2 ^ width name pointerBits
+
+/-- In a body, an unsigned minus is already diagnosed at the operator.
+Only report an additional range error for a legal choice of sign. -/
+-- spec: types.literal.range ops.int.neg
+def literalRangeError (name : String) (magnitude : Nat) (negative : Bool) (pointerBits : Nat) : Bool :=
+  !(negative && !signed name) && !literalFits name magnitude negative pointerBits
 
 partial def Ty.text : Ty → String
   | .int n => n

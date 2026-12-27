@@ -84,6 +84,35 @@ class Coverage(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'unknown spec link'):
             audit.link_file('A.lean', text, '', {})
 
+    def test_rule_changes_after_attributes_and_inside_fences(self):
+        text = 'r[a.b]\nFirst\n#[cfg(x)]\n````\n# label\nr[example]\n```\n````\nLast\n## Next\n'
+        self.assertEqual(list(audit.rules(text)), ['a.b'])
+        self.assertTrue(audit.rules(text)['a.b'].endswith('Last'))
+        p = self.put('spec/one.md', text.replace('Last', 'Changed'))
+        with self.assertRaisesRegex(ValueError, 'a.b: record'):
+            audit.check_boundary({p: text}, self.evidence)
+
+    def test_validity_modules_require_citations_and_reachable_proofs(self):
+        path = 'lean/Reference/Validity/Decision.lean'
+        for body in ['theorem decided : True', 'inductive Permitted : Prop',
+                     '-- plumbing: choice\ndef decide := false']:
+            with self.assertRaisesRegex(ValueError, 'semantic rule link'):
+                audit.link_file(path, body, body, {})
+        old = '-- spec: rule.one\ntheorem decided : True'
+        with self.assertRaisesRegex(ValueError, 'lost validity theorem links'):
+            audit.validity_roots({}, {path: old})
+        rows = {path: audit.link_file(path, old, '', {'rule.one': {}})}
+        root = self.put('lean/Reference/Validity.lean', 'import Reference.Validity.Another')
+        with self.assertRaisesRegex(ValueError, 'missing from the proof audit'):
+            audit.validity_roots(rows, {})
+        self.put(root, 'import Reference.Validity.Decision')
+        self.put('lean/lakefile.toml', '[[lean_lib]]\nname="ElabTests"')
+        with self.assertRaisesRegex(ValueError, 'must build'):
+            audit.validity_roots(rows, {})
+        self.put('lean/lakefile.toml',
+                 '[[lean_lib]]\nname="ElabTests"\nroots=["Reference.Validity"]')
+        audit.validity_roots(rows, {'lean/Reference/Validity/Old.lean': old})
+
     def test_orphan_step_and_missing_litmus(self):
         self.put('spec/basic.md', 'r[a.b]\nA.')
         self.put('lean/RULES.tsv', '')

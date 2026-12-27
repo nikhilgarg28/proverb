@@ -7,10 +7,13 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = 'lean/source.json'
-MODEL = ('lean/Reference/', 'lean/Proverb/CoreSpec/', 'lean/SourceRunMain.lean')
+MODEL = ('lean/Reference/', 'lean/Proverb/', 'lean/SourceRunMain.lean')
+VALIDITY = 'lean/Reference/Validity/'
+INFRASTRUCTURE = {VALIDITY + file for file in ('Stage.lean', 'Traversal.lean')}
 DECL = re.compile(r"^\s*(?:@\[[^\]]+\]\s*)?(?:(?:private|protected|noncomputable|partial|unsafe|public)\s+)*"
                   r"(def|inductive|theorem)\s+([^\s(\[{:=]+)")
 FIELDS = {'def': 'definitions', 'inductive': 'judgments', 'theorem': 'theorems'}
@@ -33,23 +36,26 @@ def read(path):
 
 
 def rules(text):
-    """Like xtask's repo::rules, ignore examples of markers in code fences."""
-    result, fence = {}, False
-    lines = text.splitlines()
-    for i, line in enumerate(lines):
-        if line.startswith('```'):
-            fence = not fence
-        match = re.fullmatch(r'r\[([^\]]+)\]', line)
-        if match and not fence:
-            key = match[1]
-            require(key not in result, f'duplicate rule {key}')
-            body = []
-            for part in lines[i+1:]:
-                if part.startswith(('r[', '#')):
-                    break
-                body.extend(part.split())
-            result[key] = ' '.join(body)
-    return result
+    """Cover all clauses up to the next heading or rule, including fenced examples."""
+    result, fence, key = {}, None, None
+    for line in text.splitlines():
+        if not fence:
+            match = re.fullmatch(r'r\[([^\]]+)\]', line)
+            if match:
+                key = match[1]
+                require(key not in result, f'duplicate rule {key}')
+                result[key] = []
+                continue
+            if re.match(r'^#{1,6}(?:\s|$)', line):
+                key = None
+        marker = re.match(r'^(?:```+|~~~+)', line)
+        if marker and fence is None:
+            fence = marker[0]
+        elif fence and line.startswith(fence) and not line[len(fence):].strip():
+            fence = None
+        if key is not None:
+            result[key].append(line.rstrip())
+    return {key: '\n'.join(lines).strip() for key, lines in result.items()}
 
 
 def declarations(text):
@@ -64,7 +70,8 @@ def declarations(text):
 
 def link_file(path, text, before, index):
     # Retain existing untagged definitions outside the joined source path.
-    # Judgments and theorems are opt-in, with separate evidence per kind.
+    # The checked validity modules also require links for judgments and proofs.
+    semantic = path.startswith(VALIDITY) and path not in INFRASTRUCTURE
     exempt = Counter(name for _, kind, name, note in declarations(before)
                      if kind == 'def' and not note.startswith(('-- spec: ', '-- plumbing: ')))
     audit = []
@@ -81,6 +88,8 @@ def link_file(path, text, before, index):
         elif kind == 'def':
             require(exempt[name], f'{path} {name}: add -- spec: <rule ids> or -- plumbing: <reason>')
             exempt[name] -= 1
+        if semantic:
+            require('rules' in row, f'{path} {name}: add a semantic rule link to this {kind}')
         audit.append(row)
     return audit
 
@@ -149,6 +158,31 @@ def check_boundary(changed, evidence):
             require(key in reviewed, f'{key}: record Lean pending or reviewed in issues/')
 
 
+def validity_roots(audit, changed):
+    """A cited proof file must actually be built by the model tests."""
+    previous = {rule for path, old in changed.items() if path.startswith(VALIDITY)
+                for _, kind, _, note in declarations(old)
+                if kind == 'theorem' and note.startswith('-- spec: ')
+                for rule in note.removeprefix('-- spec: ').split()}
+    cited = {rule for row in validity_proofs(audit) for rule in row['rules']}
+    require(not previous - cited, f'lost validity theorem links: {sorted(previous - cited)}')
+    expected = {p.removeprefix('lean/').removesuffix('.lean').replace('/', '.')
+                for p in audit if p.startswith(VALIDITY)}
+    if not expected:
+        return
+    imports = (ROOT / 'lean/Reference/Validity.lean').read_text().splitlines()
+    missing = sorted(m for m in expected if f'import {m}' not in imports)
+    require(not missing, f'validity modules missing from the proof audit: {missing}')
+    lake = tomllib.loads((ROOT / 'lean/lakefile.toml').read_text())
+    require(any(lib['name'] == 'ElabTests' and 'Reference.Validity' in lib.get('roots', [])
+                for lib in lake.get('lean_lib', [])), 'ElabTests must build Reference.Validity')
+
+
+def validity_proofs(audit):
+    return [d for path, rows in audit.items() if path.startswith(VALIDITY)
+            for d in rows if d['kind'] == 'theorem' and 'rules' in d]
+
+
 def inventory(changed):
     index = {}
     for path in sorted((ROOT / 'spec').rglob('*.md')):
@@ -172,6 +206,7 @@ def inventory(changed):
         if rel in ('lean/Reference/Source.lean', 'lean/SourceRunMain.lean'):
             before = ''
         audit[rel] = link_file(rel, text, before, index)
+    validity_roots(audit, changed)
     evidence = read(MANIFEST)
     check_boundary(changed, evidence)
     for step, refs in evidence['steps'].items():
@@ -259,7 +294,11 @@ def main():
     unlinked = sum(not (row.get('index') or row['definitions'] or row['litmus']
                           or row.get('judgments') or row.get('theorems'))
                    for row in index.values())
+    proofs = validity_proofs(audit)
+    proved_parts = {rule for proof in proofs for rule in proof['rules']}
     lines = ['### Lean reference coverage', '',
+             f'{len(proofs)} scoped theorem declarations in the validity modules cite '
+             f'{len(proved_parts)} rule IDs. {len(index) - len(proved_parts)} IDs have no such citation.',
              f"{len(index)} rules including proposals. {counts['index']} in RULES.tsv, "
              f"{counts['definitions']} with explicitly linked definitions, "
              f"{counts['steps']} linked to translation steps, {counts['litmus']} cited by selected litmus files.",
