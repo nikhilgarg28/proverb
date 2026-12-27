@@ -1765,7 +1765,7 @@ def traitCases : List TraitCase := proofFieldModelCases ++ nestedProofModelCases
   ownModelGiven,
   genericWitnessInField,
   boundedOwnModel [dictName "T" "Size"] "ok" "a struct's own model that reads a bound of its type parameter",
-  boundedOwnModel [] "core.struct.model"
+  boundedOwnModel [] "core.check.trait"
     "a struct's own model whose definition takes a bound the struct does not give",
   pickTuple (tupleModel (.nat 0)) "ok"
     "an implementation's witness at a tuple argument is a tuple of its components' models",
