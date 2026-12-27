@@ -718,10 +718,27 @@
       },
       {
         "quote": "Two implementations of one trait whose heads unify, with their parameters renamed apart, are rejected, so at most one applies.",
-        "scope": "Whole-program Core admission requires exactly one overlapping declaration occurrence for each original implementation, including unused ones. The semantic characterization of the overlap predicate and its relationship to concrete evidence remain open.",
+        "scope": "Whole-program Core admission requires exactly one overlapping declaration occurrence for each original implementation, including unused ones. The semantic characterization of the overlap predicate and its relationship to concrete evidence remain open. In the finite structural-pattern algebra, variable renaming preserves and reflects common instances. Constructor decomposition and fresh-variable substitution preserve the solutions required by overlap testing. A variable occurring under a constructor cannot equal that finite tree.",
         "proofs": [
           "NoSpecialization.counted",
-          "NoSpecialization.admitted"
+          "NoSpecialization.admitted",
+          "HeadInstance.arguments",
+          "HeadInstance.decompose",
+          "HeadInstance.repeated",
+          "HeadInstance.substitute_tree",
+          "HeadInstance.substitute_forest",
+          "HeadInstance.rename_forest",
+          "HeadInstance.sub_length",
+          "HeadInstance.rename_length",
+          "HeadInstance.renamed",
+          "HeadInstance.unchanged",
+          "HeadInstance.unchanged_args",
+          "HeadInstance.replace_tree",
+          "HeadInstance.propagated",
+          "HeadInstance.eliminate",
+          "HeadInstance.occurs_bound",
+          "HeadInstance.occurs_bound_args",
+          "HeadInstance.cyclic"
         ]
       }
     ]
@@ -1444,7 +1461,7 @@
     "parts": [
       {
         "quote": "There is no specialization: no implementation overrides another.",
-        "scope": "The generic selector returns exactly the sole matching declaration occurrence and its substitution. Permuting the declarations preserves every successful answer. Two matches anywhere force ambiguity. On extracted source heads and admitted Core declarations the overlap checks run independently of use. Both matching and structural overlap still need to be related to common instances.",
+        "scope": "The generic selector returns exactly the sole matching declaration occurrence and its substitution. Permuting the declarations preserves every successful answer. Two matches anywhere force ambiguity. On extracted source heads and admitted Core declarations the overlap checks run independently of use. Both matching and structural overlap still need to be related to common instances. In the finite structural-pattern algebra, variable renaming preserves and reflects common instances. Constructor decomposition and fresh-variable substitution preserve the solutions required by overlap testing. A variable occurring under a constructor cannot equal that finite tree.",
         "proofs": [
           "NoSpecialization.singleton",
           "NoSpecialization.selects",
@@ -1452,7 +1469,11 @@
           "NoSpecialization.ambiguous",
           "NoSpecialization.source",
           "NoSpecialization.counted",
-          "NoSpecialization.admitted"
+          "NoSpecialization.admitted",
+          "HeadInstance.repeated",
+          "HeadInstance.renamed",
+          "HeadInstance.eliminate",
+          "HeadInstance.cyclic"
         ]
       }
     ]

@@ -189,6 +189,19 @@ a ranked parameter scope, the optional binding returned by the real search
 agrees with paths through declarations when matching paths agree. Deriving
 those premises for every admitted scope is open. [Independent fix and regression](https://github.com/nikhilgarg28/proverb/pull/942).
 
+[NoSpecialization](NoSpecialization.lean) relates the generic selector to
+one matching occurrence in the declaration list. An earlier or later
+second match causes ambiguity. It also follows the source overlap report
+and the separate Core check on unused declarations.
+[HeadInstance](HeadInstance.lean) gives a common instance an independent
+meaning. Each declaration can assign its variables finite trees, and
+both assignments must produce the same receiver and arguments. The
+unifier's even/odd renaming represents exactly that condition. Splitting
+constructor equations and substituting for a variable preserve
+satisfiability. A variable cannot equal a tree containing it below a
+constructor. Agreement of the full recursive solver with that judgment
+and the coverage of source head extraction remain open.
+
 ## Reading a claim
 
 For each proof, the [clause index](clauses.json) quotes the part of a rule

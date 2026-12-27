@@ -234,12 +234,15 @@ jobs:
           fi
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       # Compiled, built in parallel and cached by lake; listed in lakefile.toml.
-      - name: The model's tests
+      - name: Check the specification proofs with Lean
         working-directory: ${{ steps.validation.outputs.root }}/lean
         run: |
-          python3 run-tests.py
+          lake build Reference.Validity
           # A restored olean can predate a JSON-only edit to the clause index.
           lake env lean Reference/Validity.lean
+      - name: The model's tests
+        working-directory: ${{ steps.validation.outputs.root }}/lean
+        run: python3 run-tests.py
       - name: Exported programs are up to date
         working-directory: ${{ steps.validation.outputs.root }}/lean
         run: |

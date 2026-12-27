@@ -752,6 +752,14 @@
           "core.check.trait"
         ],
         "scope": "Each original implementation in an accepted Core program has exactly one overlapping occurrence in the original table, including declarations that no client selects."
+      },
+      {
+        "proof": "HeadInstance.renamed",
+        "rules": [
+          "core.check.trait",
+          "gen.impl.no-specialization"
+        ],
+        "scope": "Two finite structural heads have a common instance under independent substitutions exactly when they have the same arity and one substitution satisfies the actual equations formed after assigning their variables disjoint names."
       }
     ]
   }
