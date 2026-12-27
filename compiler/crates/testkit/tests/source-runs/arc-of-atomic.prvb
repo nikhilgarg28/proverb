@@ -1,0 +1,36 @@
+//~ exit 42
+// Two owners change one number through an `Atomic` in an `Arc`
+// (`std.sync.own`). The number is linear, so the last owner ends it.
+use std::alloc::Malloc;
+use std::perm::{Abort, Heap};
+use std::sync::{Arc, Atomic, Relaxed};
+
+fn add(count: &Arc<Atomic<u32>>, n: u32) {
+    count.get().fetch_add(n, Relaxed {});
+}
+
+fn end(count: Arc<Atomic<u32>>) -> u32 needs(&Heap, m: &mut Malloc) {
+    match count.into_inner() {
+        Some(n) => n.into_inner(),
+        None => 0,
+    }
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut _m = Malloc {};
+    match Atomic::new(1u32) {
+        Err(_n) => 1,
+        Ok(n) => match Arc::new(n) {
+            Err(n) => {
+                n.into_inner();
+                2
+            }
+            Ok(first) => {
+                let second = first.clone();
+                add(&first, 20);
+                add(&second, 21);
+                end(first).wrapping_add(end(second))
+            },
+        },
+    }
+}
