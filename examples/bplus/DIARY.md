@@ -28,10 +28,12 @@ its subtree, plus a guarantee about the ordered set after each edit.
 I used the suffix case to design the proposed
 [slice lemmas](https://github.com/nikhilgarg28/proverb/pull/962).
 The two copy guarantees share an intermediate page and offset.
-Those are the arguments I would give `compose_ranges`. The caller
-then needs just one `range_at` for the requested rank. The prefix still
-needs its own preservation guarantee. The checked example here uses the
-existing list primitives.
+With `restored = compose(moved, joined)`, the caller can recover one
+suffix key with `at(restored, inside)`. To recover the whole page,
+`join(kept, restored)` needs the separate prefix guarantee. The
+[proof methods proposal](https://github.com/nikhilgarg28/proverb/pull/970)
+would let this read `kept.join(moved.compose(joined))`. The checked
+example here uses the existing list primitives.
 
 ## How much can two scans tell us?
 
