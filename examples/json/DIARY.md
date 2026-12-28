@@ -245,8 +245,11 @@ With [#967](https://github.com/nikhilgarg28/proverb/pull/967) the
 second example checks. I proved the direct snapshot equal to the one
 through a named loan. After a write, reusing the old snapshot failed
 with P0312. Reading through a conflicting exclusive loan failed with
-P0307. This covers the full `[..]` range. The byte string still needs
-separate work.
+P0307. This covers the full `[..]` range. The [byte string fix](https://github.com/nikhilgarg28/proverb/pull/973/commits/5562a8d73808db742fe2ec4e199be9c642456655)
+in #973 also lets me pass `b"abc"` directly to a shared byte slice.
+The driver tests use empty strings, embedded zeroes and bytes above
+127 on C and Cranelift in both profiles. An LLVM release test picked
+up a one-byte edit. A mutable borrow still fails with P0220.
 
 In a deliberately failing client, the strategy diagnostic with
 [#964](https://github.com/nikhilgarg28/proverb/pull/964) now names

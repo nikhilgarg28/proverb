@@ -52,6 +52,13 @@ Even forwarding `prior(j, p, q)` directly in `push` failed. Binding its
 result and using `g.search(names!())` worked. I'd like to see the goal
 and the inferred proposition side by side at the inner expression.
 
+I repeated that change with the [diagnostic test](https://github.com/nikhilgarg28/proverb/pull/973/commits/96fa42c2a2d49c8ac52656a46a7ce8353a0322d3) in #973.
+P0200 moved from `let prev` at 252:9 to `prior(j, p, q)` at 259:13.
+It now shows the two quantified propositions. The first refers to the
+runtime slice, the second to a saved list and its read proof. Both text
+and JSON followed the call to 260:13 when I added a line. For a closure
+with several statements, locating the first bad one is still open.
+
 ### Changes in scratch copies
 
 | Change | Outcome |

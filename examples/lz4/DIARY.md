@@ -103,6 +103,12 @@ I tested the boundary in scratch copies.
 | Reject all blocks that need a match | Checked. `extended_match` and `overlapping_match_and_exact_fit` failed. |
 | Read from `start - distance + i` | Checked and all eight tests passed. |
 
+I tried the mask mutation again with the [diagnostic test](https://github.com/nikhilgarg28/proverb/pull/973/commits/96fa42c2a2d49c8ac52656a46a7ce8353a0322d3)
+in #973. It now points to the failed `_` at 433:39 and shows both
+`let low = token & 7` and the claim `low === (t & 15)`. After inserting
+a line, text and JSON reported 434:39. The original diagnostic pointed
+at the declaration on line 192. Both compilers rejected the change.
+
 I have a proof of what success means, plus a sufficient condition for
 success. Completeness for compressed blocks, termination of the executable
 decoder, and the contents of unused output space remain outside the proof.

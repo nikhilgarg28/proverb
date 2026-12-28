@@ -3,8 +3,8 @@
 The [delivery plan](PLAN.md) pairs each new feature with its build and
 gives the compile-time checks for both. [PR #973][polish] now
 holds the 14 reports from the [five diaries](PROGRAMS.md#field-notes)
-and six from proof inference. Seven of the 20 are marked resolved on
-that branch. The diagnostic fix is partial and 12 other reports remain
+and six from proof inference. Eight of the 20 are marked resolved on
+that branch. The diagnostic fix is partial and 11 other reports remain
 open. The PR also fixes a spelling difference outside the 20 that arose
 while writing the slice RFC. None of the fixes is in the baseline [`6537054ed`][base].
 
@@ -32,6 +32,7 @@ experiments for their original measurements and tests.
 | [Bare proposition names][proof-inference-named-propositions] | [The spelling fix][polish] matches `@p` and `@(p)` by the resolved binding. | A hole alone still gives P0281. The shadowing test keeps the original binding. |
 | [Projected operands][proof-inference-projected-terms] | [The projection fix][polish] uses the checked field types in `h: @(p.x == p.y)` to resolve `exact(h)`. | A swapped result or different receiver fails. Reading a proof itself from a field remains open. |
 | [Byte string as a slice][byte-string-slice] | [Byte string lowering][polish] passes `b"abc"` to `&[u8]` through an immutable array. The driver tests cover empty, zero and non-UTF-8 bytes. | Ordinary text still requires UTF-8. By-value byte-array expressions are outside this fix. |
+| [Location of a failed proof step][proof-inner-expression] | [#973][polish] points to `prior(j, p, q)` and shows both propositions. The LZ4 mask failure names the hole and shows the assignment and required claim. Both sites follow line shifts in text and JSON. | A closure with several possible failing statements still uses the enclosing site. |
 
 ## Four inference cases still to address
 
@@ -49,7 +50,7 @@ the explicit calls and negative controls. Inferred calls still need work.
 | [Named facts][proof-inference-fact-names] | A name introduced by `if h: ...` or `let y # (h) = give(x)` needs help even though `exact<Nat>(h)` works. | Use the branch condition or instantiated `gives`, with the right snapshot. |
 | [Proof field][proof-inference-proof-fields] | `exact(p.same)` fails. Supplying `Nat` exposes a second failure at field access. | Substitute the receiver into the declared field type and support the projection in logic. |
 
-## Eight further reports from the programs
+## Seven further reports from the programs
 
 | Problem | What works today | Status |
 |---|---|---|
@@ -59,7 +60,6 @@ the explicit calls and negative controls. Inferred calls still need work.
 | [Generic proposition with a logical trait bound][prop-logical-trait-bounds] | The map uses an existential predicate in place of `Seen<K: Copy + Key>`. | Still open. [#902][902] supplies an alternative to the custom hash interface. A generic proposition still has to accept such a bound. |
 | [Initial values of a repeated array][repeated-array-contents] | The allocator proves a `reset` loop. The checker sees `replicate` through the loan and knows the length. | Need a lemma or direct support for reading any in-bounds element of `replicate(n, v)`. |
 | [Whole-array equality][compare-fixed-arrays] | Tree tests loop over elements. | `a == [1u32, 2]` gives P0300. The comparison APIs in [#893][893] and borrowed views in [#941][941] do not demonstrate that operator. |
-| [Location of the first failing proof step][proof-inner-expression] | Extracting a small lemma localizes the error. | Returning `prior(j, p, q)` directly still points to `let prev`. Show expected and inferred claims at the inner expression. [The diagnostic fix][polish] improves names only. |
 | [Which assertion aborted a test][test-assert-locations] | Small named cases help. A two-assertion test reports `explicit abort`. | Include file, line and failing predicate in the report, including JSON output. |
 
 ## Which suggestions can share a solution?
@@ -117,25 +117,25 @@ the scope of each build.
 [base]: https://github.com/nikhilgarg28/proverb/commit/6537054edd02f3ee24aafc2a2aa07c27743e68f9
 [slice]: https://github.com/nikhilgarg28/proverb/blob/7b2a35410ea0d3665d303c1cef8eedda8151d05f/design/rfcs/0181-slice-proofs.md
 [methods]: https://github.com/nikhilgarg28/proverb/blob/f0bcf000756e542fd021243a6fab3ccd5914c6c1/design/rfcs/0182-proof-methods.md
-[branch-join-bound]: https://github.com/nikhilgarg28/proverb/blob/5562a8d73808db742fe2ec4e199be9c642456655/issues/branch-join-bound.md
-[byte-string-slice]: https://github.com/nikhilgarg28/proverb/blob/5562a8d73808db742fe2ec4e199be9c642456655/issues/byte-string-slice.md
-[capture-slice-expression]: https://github.com/nikhilgarg28/proverb/blob/5562a8d73808db742fe2ec4e199be9c642456655/issues/capture-slice-expression.md
-[checked-add-body]: https://github.com/nikhilgarg28/proverb/blob/5562a8d73808db742fe2ec4e199be9c642456655/issues/checked-add-body.md
-[compare-fixed-arrays]: https://github.com/nikhilgarg28/proverb/blob/5562a8d73808db742fe2ec4e199be9c642456655/issues/compare-fixed-arrays.md
-[option-match-proof]: https://github.com/nikhilgarg28/proverb/blob/5562a8d73808db742fe2ec4e199be9c642456655/issues/option-match-proof.md
-[proof-inner-expression]: https://github.com/nikhilgarg28/proverb/blob/5562a8d73808db742fe2ec4e199be9c642456655/issues/proof-inner-expression.md
-[prop-logical-trait-bounds]: https://github.com/nikhilgarg28/proverb/blob/5562a8d73808db742fe2ec4e199be9c642456655/issues/prop-logical-trait-bounds.md
-[repeated-array-contents]: https://github.com/nikhilgarg28/proverb/blob/5562a8d73808db742fe2ec4e199be9c642456655/issues/repeated-array-contents.md
-[returned-proof-after-match]: https://github.com/nikhilgarg28/proverb/blob/5562a8d73808db742fe2ec4e199be9c642456655/issues/returned-proof-after-match.md
-[strategy-runtime-names]: https://github.com/nikhilgarg28/proverb/blob/5562a8d73808db742fe2ec4e199be9c642456655/issues/strategy-runtime-names.md
-[test-assert-locations]: https://github.com/nikhilgarg28/proverb/blob/5562a8d73808db742fe2ec4e199be9c642456655/issues/test-assert-locations.md
-[try-generic-index-bound]: https://github.com/nikhilgarg28/proverb/blob/5562a8d73808db742fe2ec4e199be9c642456655/issues/try-generic-index-bound.md
-[zero-length-array-repeat]: https://github.com/nikhilgarg28/proverb/blob/5562a8d73808db742fe2ec4e199be9c642456655/issues/zero-length-array-repeat.md
-[proof-inference-call-results]: https://github.com/nikhilgarg28/proverb/blob/5562a8d73808db742fe2ec4e199be9c642456655/issues/proof-inference-call-results.md
-[proof-inference-fact-names]: https://github.com/nikhilgarg28/proverb/blob/5562a8d73808db742fe2ec4e199be9c642456655/issues/proof-inference-fact-names.md
-[proof-inference-named-propositions]: https://github.com/nikhilgarg28/proverb/blob/5562a8d73808db742fe2ec4e199be9c642456655/issues/proof-inference-named-propositions.md
-[proof-inference-projected-terms]: https://github.com/nikhilgarg28/proverb/blob/5562a8d73808db742fe2ec4e199be9c642456655/issues/proof-inference-projected-terms.md
-[proof-inference-proof-expressions]: https://github.com/nikhilgarg28/proverb/blob/5562a8d73808db742fe2ec4e199be9c642456655/issues/proof-inference-proof-expressions.md
-[proof-inference-proof-fields]: https://github.com/nikhilgarg28/proverb/blob/5562a8d73808db742fe2ec4e199be9c642456655/issues/proof-inference-proof-fields.md
+[branch-join-bound]: https://github.com/nikhilgarg28/proverb/blob/ac2da5050a3ec9695636757123b8c1aa60a79ca1/issues/branch-join-bound.md
+[byte-string-slice]: https://github.com/nikhilgarg28/proverb/blob/ac2da5050a3ec9695636757123b8c1aa60a79ca1/issues/byte-string-slice.md
+[capture-slice-expression]: https://github.com/nikhilgarg28/proverb/blob/ac2da5050a3ec9695636757123b8c1aa60a79ca1/issues/capture-slice-expression.md
+[checked-add-body]: https://github.com/nikhilgarg28/proverb/blob/ac2da5050a3ec9695636757123b8c1aa60a79ca1/issues/checked-add-body.md
+[compare-fixed-arrays]: https://github.com/nikhilgarg28/proverb/blob/ac2da5050a3ec9695636757123b8c1aa60a79ca1/issues/compare-fixed-arrays.md
+[option-match-proof]: https://github.com/nikhilgarg28/proverb/blob/ac2da5050a3ec9695636757123b8c1aa60a79ca1/issues/option-match-proof.md
+[proof-inner-expression]: https://github.com/nikhilgarg28/proverb/blob/ac2da5050a3ec9695636757123b8c1aa60a79ca1/issues/proof-inner-expression.md
+[prop-logical-trait-bounds]: https://github.com/nikhilgarg28/proverb/blob/ac2da5050a3ec9695636757123b8c1aa60a79ca1/issues/prop-logical-trait-bounds.md
+[repeated-array-contents]: https://github.com/nikhilgarg28/proverb/blob/ac2da5050a3ec9695636757123b8c1aa60a79ca1/issues/repeated-array-contents.md
+[returned-proof-after-match]: https://github.com/nikhilgarg28/proverb/blob/ac2da5050a3ec9695636757123b8c1aa60a79ca1/issues/returned-proof-after-match.md
+[strategy-runtime-names]: https://github.com/nikhilgarg28/proverb/blob/ac2da5050a3ec9695636757123b8c1aa60a79ca1/issues/strategy-runtime-names.md
+[test-assert-locations]: https://github.com/nikhilgarg28/proverb/blob/ac2da5050a3ec9695636757123b8c1aa60a79ca1/issues/test-assert-locations.md
+[try-generic-index-bound]: https://github.com/nikhilgarg28/proverb/blob/ac2da5050a3ec9695636757123b8c1aa60a79ca1/issues/try-generic-index-bound.md
+[zero-length-array-repeat]: https://github.com/nikhilgarg28/proverb/blob/ac2da5050a3ec9695636757123b8c1aa60a79ca1/issues/zero-length-array-repeat.md
+[proof-inference-call-results]: https://github.com/nikhilgarg28/proverb/blob/ac2da5050a3ec9695636757123b8c1aa60a79ca1/issues/proof-inference-call-results.md
+[proof-inference-fact-names]: https://github.com/nikhilgarg28/proverb/blob/ac2da5050a3ec9695636757123b8c1aa60a79ca1/issues/proof-inference-fact-names.md
+[proof-inference-named-propositions]: https://github.com/nikhilgarg28/proverb/blob/ac2da5050a3ec9695636757123b8c1aa60a79ca1/issues/proof-inference-named-propositions.md
+[proof-inference-projected-terms]: https://github.com/nikhilgarg28/proverb/blob/ac2da5050a3ec9695636757123b8c1aa60a79ca1/issues/proof-inference-projected-terms.md
+[proof-inference-proof-expressions]: https://github.com/nikhilgarg28/proverb/blob/ac2da5050a3ec9695636757123b8c1aa60a79ca1/issues/proof-inference-proof-expressions.md
+[proof-inference-proof-fields]: https://github.com/nikhilgarg28/proverb/blob/ac2da5050a3ec9695636757123b8c1aa60a79ca1/issues/proof-inference-proof-fields.md
 [polish]: https://github.com/nikhilgarg28/proverb/pull/973
 [inference-build]: https://github.com/nikhilgarg28/proverb/pull/974
