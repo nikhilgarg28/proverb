@@ -4,10 +4,10 @@
 
 ## Review map
 
-Keep one design PR and one build PR for each new language feature.
-Keep fixes to existing behavior, diagnostics, tests and small library
-improvements together in [#973][polish]. Put each fix and its failing
-control in a focused commit. The examples and this plan stay in [#952][examples].
+Each new language feature gets one design PR and one build PR. Group
+fixes to existing behavior, diagnostics, tests and small library
+improvements in [#973][polish]. Put each fix and its failing control
+in a focused commit. The examples and this plan stay in [#952][examples].
 A proposed RFC still needs an owner decision. A draft build can establish
 a reference test today without enabling the proposed language rule.
 
@@ -118,6 +118,21 @@ cannot silently strengthen a client's assumptions. Keep mutation runs
 opt-in and outside normal checking.
 
 ## Compile-time acceptance criteria
+
+Compare two release drivers built with the same toolchain and features.
+
+```sh
+python3 examples/compare_checks.py /path/to/base/proverb /path/to/head/proverb --samples 6
+```
+
+The [runner](compare_checks.py) checks all five packages with one worker.
+It alternates the order of the drivers, discards a warmup pair, and
+verifies the typed-body counts for a fresh check and an unchanged
+repeat. Each row shows the two medians, the median of the paired
+differences and the smallest and largest differences in milliseconds.
+Use `--json` to keep driver hashes and the individual stage reports.
+Use `--package json` to isolate one workload. This measures checking
+only. Run the client tests and incremental suite separately.
 
 **Target zero overhead on unchanged code.** These are engineering targets
 for reviewing the PRs. The repository's existing gates still apply.
