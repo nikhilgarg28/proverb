@@ -114,6 +114,54 @@ every tag with an independent byte bitmap. The two deterministic traces
 check 1,024 steps per policy. A separate fragmentation case made the
 alignment requirement much easier to understand than a long failing trace.
 
+## Starting with a fresh arena
+
+I tried the [same scenario without the reset loop](initial.patch) on
+[#973 at `5e9086755`](https://github.com/nikhilgarg28/proverb/commit/5e90867556ac01b498366c34b279fc92e615f7f0).
+For an arbitrary legal width the client now proves that the initial
+64 bytes are free, takes a block, releases it, then gets the entire arena
+back at offset zero. The signature still asks only for the width bounds.
+The original example stays runnable on the baseline compiler.
+
+The key change is a checked read lemma for the list behind `[zero; 64]`.
+Here `x` is the snapshot of the initializer, `j` is any index in the
+arena and `b` proves it is in bounds.
+
+```proverb
+let same: @(read_at(initial, j, b) === x) =
+    std::logical::repeated_at(64, x, j)(b);
+trans(congr(same, |byte: Snap<u8>| u8::model(byte)), val)
+```
+
+I still had to say that the snapshot models zero (`val`), connect the
+list length to the capacity and project the equality through the byte
+model. That costs a dozen lines inside `Free::Clear`. Once I had `Free`,
+the existing `prefix_fits` and `restored` lemmas worked unchanged.
+The final proof now matches the option directly. Only its `None` arm
+needs an explicit impossibility proof.
+
+Changing the initializer to one failed at `u8::model(x) === 0`.
+Changing the final claim alone to `Some(1)` failed at that claim.
+Both produced P0312. After restoring the original, the incremental check
+with warnings denied and all six client tests passed. This exercises
+the proof of reclamation. Reapplying the patch to a clean checkout,
+I checked that the two functions differed from their templates only
+inside five proof blocks. Omitting any one failed at its goal. Choosing
+the highest fitting address still verified. The `buddy_bitmap` test
+caught that change, since the contract leaves the choice of placement
+open for smaller blocks.
+
+To repeat the experiment, use a clean checkout of this PR and put the
+driver from the linked revision on `PATH`.
+
+```sh
+git apply examples/allocators/initial.patch
+python3 -B examples/check_scenarios.py --package allocators --mutations
+cd examples/allocators
+proverb check --lib --deny-warnings --verify-incremental
+proverb test --json
+```
+
 ## Measurements
 
 Five samples of `python3 examples/bench.py allocators --samples 5 --json`
