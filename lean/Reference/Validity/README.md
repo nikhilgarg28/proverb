@@ -733,6 +733,53 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### From a using head to its exits
+
+For `using (a.lend(), b.lend_mut())`, the two places have separate
+holds but share one lifetime. The generated calls enter the places
+from left to right. On exit, local drops run first, one call ends
+the lifetime, both components exit in reverse order, then the holds
+are released in reverse order. [The example](PeriodExitCases.lean)
+checks the exact list and every early jump kind.
+
+* [Parsing](PeriodAs.lean) splits at the first outer `as`, preserving
+  casts inside grouped expressions. [A rejected pattern](PeriodPattern.lean)
+  cannot turn that marker into a cast. [Call provenance](PeriodAccess.lean)
+  distinguishes the generated protocol from a direct or indirect
+  reference to the same runtime function in the body.
+* [Trait choice](PeriodChoice.lean) considers the written mark and
+  actual authority separately. Writing `&mut` needs a mutable place
+  even if the only implementation is shared. [Acquisition](PeriodHold.lean)
+  reserves the place with the chosen mode. [Until exit](PeriodGuard.lean)
+  both the hold name and its backing place are protected.
+* [The Core receiver judgment](PeriodRun.lean) tracks symbolic variables.
+  An exclusive entry exposes a fresh final variable to the entry
+  contract. The [exit](PeriodCalls.lean) advances that binding again.
+  [Release](PeriodStore.lean) writes the exit variable to the original
+  place. This prevents relying on its old value. Runtime contents may
+  still be equal.
+* [Grouping](PeriodSlots.lean) uses type equalities known at definition
+  time. Later substitutions retain the original distinct identities.
+  Taking a permission [out of its slot](PeriodUse.lean) affects every
+  component sharing it. [Cleanup](PeriodCleanup.lean) reserves a matching
+  local before drops only for an empty slot. It takes the other payments
+  from slots after drops, including those replenished during cleanup.
+  [A missing payment](PeriodFlow.lean) at any crossing rejects the paths
+  together. [Nested scopes and locals](PeriodStack.lean) unwind newest first.
+
+The [order proof](PeriodLaws.lean) covers every permutation of distinct
+period calls within the begin and end phases. Plans coincide for at
+most one period. For `P, Q, P`, ending `P` first or `Q` first gives
+different Core calls. The order between distinct periods remains open
+in `ops.using.period.one`. The theorem for `ops.using.order` concerns
+the relative order of components, drops and releases in either case.
+
+These judgments take resolved identities, typed projections, ordinary
+call evidence, exact local matches and a path-specific drop service as
+inputs. They check the order and timing of cleanup. Constructing the
+drop service and checking all auxiliary permissions, including `Holds`,
+remain separate obligations.
+
 ### Using an alias as a parameter
 
 Suppose `let x = &mut a[i];` is followed by a change to `i`, a move

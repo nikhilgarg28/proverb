@@ -2542,6 +2542,48 @@ example : RuleTask.apply (some (Transforms.AliasBinder.pipeline (.tuple [1,2])
     [.during 3,.duringMut 3])) .pending = .reject (.inr ()) := rfl
 end
 
+section
+open Validity.PeriodExitCases (policy pairBlock result gone)
+open Validity.PeriodCases (context input both)
+open Validity.YieldExamples (a)
+
+example : RuleTask.apply (some (Transforms.PeriodAs.stage
+    [.group .paren [.word 3,.asMark,.word 4],.asMark,.word 5])) .pending =
+    .advance (.filled ⟨[.group .paren [.word 3,.asMark,.word 4]],some [.word 5]⟩) := rfl
+
+example : RuleTask.apply (some (Transforms.PeriodChoice.stage both .exclusive .mutable))
+    .pending = .advance (.filled .scopeMut) := rfl
+
+example : RuleTask.apply (some (Transforms.PeriodChoice.stage both .shared .mutable))
+    .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.PeriodOnly.stage
+    [.written .value (.protocol (.stop 4))])) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.PeriodRun.stage context
+    ⟨3,0,[⟨[],.current .logical ⟨a,.read⟩⟩]⟩ (input a .plain))) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.PeriodVersions.stage .exclusive ⟨2,3,4⟩))
+    .pending = .advance (.filled ⟨3,8,9⟩) := rfl
+
+example : RuleTask.apply (some (Transforms.PeriodTake.stage ⟨none,some 8⟩ (some 17)))
+    .pending = .advance (.filled (.localBefore 8)) := rfl
+
+example : RuleTask.apply (some (Transforms.PeriodTake.stage ⟨some 1,some 8⟩ (some 17)))
+    .pending = .advance (.filled (.slotAfter 17)) := rfl
+
+example : RuleTask.apply (some (Transforms.PeriodCleanup.stage policy pairBlock))
+    .pending = .advance (.filled result) := rfl
+
+example : RuleTask.apply (some (Transforms.PeriodFlow.every policy
+    [⟨2,pairBlock,[.endOf (.block 2)]⟩,⟨2,gone,[.jump .propagate [.block 2]]⟩]))
+    .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.PeriodStack.stage policy
+    [.scope 1 pairBlock,.localVar 2,.alias 3])) .pending =
+    .advance (.filled [.release 3,.drop 2,.endScope 1 result]) := rfl
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -2887,7 +2929,19 @@ run_cmd do
         `Reference.Validity.AliasCases, `Reference.Validity.AliasFrozen,
         `Reference.Validity.AliasAccess, `Reference.Validity.AliasKeys,
         `Reference.Validity.AliasBinder, `Reference.Validity.AliasEscape,
-        `Reference.Validity.AliasKeyCases, `Reference.Validity.AliasFields].any
+        `Reference.Validity.AliasKeyCases, `Reference.Validity.AliasFields,
+        `Reference.Validity.PeriodAs, `Reference.Validity.PeriodChoice,
+        `Reference.Validity.PeriodOnly, `Reference.Validity.PeriodContract,
+        `Reference.Validity.PeriodGuard, `Reference.Validity.PeriodVersions,
+        `Reference.Validity.PeriodHold, `Reference.Validity.PeriodRun,
+        `Reference.Validity.PeriodStore, `Reference.Validity.PeriodSlots,
+        `Reference.Validity.PeriodSchedule, `Reference.Validity.PeriodLaws,
+        `Reference.Validity.PeriodAccess, `Reference.Validity.PeriodTake,
+        `Reference.Validity.PeriodPayments, `Reference.Validity.PeriodCleanup,
+        `Reference.Validity.PeriodFlow, `Reference.Validity.PeriodStack,
+        `Reference.Validity.PeriodCases, `Reference.Validity.PeriodUse,
+        `Reference.Validity.PeriodTuple, `Reference.Validity.PeriodExitCases,
+        `Reference.Validity.PeriodPattern, `Reference.Validity.PeriodCalls].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

@@ -140,6 +140,31 @@
     }
   },
   "Core checking": {
+    "PeriodCalls": {
+      "Reference.Validity.Stage.check": ["authorized"],
+      "evidence": ["exact_pair", "finals"]
+    },
+    "PeriodStore": {
+      "evidence": ["actual", "blocked", "exclusive_end", "unchanged"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.PeriodStore.execute": ["executed"]
+    },
+    "PeriodRun": {
+      "evidence": ["exclusive", "released", "shared"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.PeriodRun.run": ["checked"]
+    },
+    "PeriodVersions": {
+      "evidence": ["forget", "fresh", "no_reuse", "retains"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.PeriodVersions.update": ["updated"]
+    },
+    "PeriodGuard": {
+      "Reference.Validity.Stage.check": ["blocked"],
+      "evidence": ["both"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.PeriodGuard.scan": ["scanned"]
+    },
     "AliasChild": {
       "evidence": ["authority", "call", "retains"]
     },
@@ -1232,6 +1257,12 @@
     }
   },
   "Parsing": {
+    "PeriodAs": {
+      "Reference.Validity.PeriodAs.split": ["exact_split", "first"],
+      "Reference.Validity.Stage.check": ["cast", "name", "nested"],
+      "evidence": ["correct", "no_fallback"],
+      "stage": ["stage"]
+    },
     "TupleSyntax": {
       "Reference.Validity.Stage.check": ["roundtrip"],
       "evidence": ["grouping", "written"],
@@ -2527,6 +2558,71 @@
     }
   },
   "Source checking": {
+    "PeriodExitCases": {
+      "Reference.Validity.Stage.check": ["cleanup", "escape", "lost", "named", "nested", "ordered", "pick"],
+      "evidence": ["relay"],
+      "stage": ["drops"]
+    },
+    "PeriodUse": {
+      "Reference.Validity.Stage.check": ["shared"],
+      "evidence": ["relay"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.PeriodUse.applyAt": ["changed"],
+      "verdict Reference.Validity.PeriodUse.use": ["used"]
+    },
+    "PeriodCases": {
+      "Reference.Validity.Stage.check": ["borrowed", "forbidden", "insufficient", "logical", "mixed", "twice"],
+      "evidence": ["again"]
+    },
+    "PeriodStack": {
+      "Reference.Validity.Stage.check": ["failure", "latest"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.PeriodStack.finish": ["finished"],
+      "verdict Reference.Validity.PeriodStack.unwind": ["unwound"]
+    },
+    "PeriodFlow": {
+      "Reference.Validity.Stage.check": ["crossing", "missing", "one_bad"],
+      "stage": ["every", "stage"],
+      "verdict Reference.Validity.PeriodFlow.paths": ["all"],
+      "verdict Reference.Validity.PeriodFlow.walk": ["walked"]
+    },
+    "PeriodCleanup": {
+      "Reference.Validity.Stage.check": ["fails"],
+      "evidence": ["paid_once", "possible"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.PeriodCleanup.close": ["closed"]
+    },
+    "PeriodPayments": {
+      "evidence": ["complete", "keys", "one"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.PeriodPayments.pay": ["paid"],
+      "verdict Reference.Validity.PeriodPayments.settle": ["settled"]
+    },
+    "PeriodTake": {
+      "Reference.Validity.PeriodTake.reserve": ["reserved"],
+      "Reference.Validity.Stage.check": ["fallback", "missing", "refill"],
+      "evidence": ["borrowed"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.PeriodTake.take": ["taken"]
+    },
+    "PeriodAccess": {
+      "Reference.Validity.Stage.check": ["anywhere", "body", "indirect"],
+      "evidence": ["custom"]
+    },
+    "PeriodLaws": {
+      "Reference.Validity.Stage.check": ["agreement"],
+      "evidence": ["all_orders", "component", "paired", "singleton", "witness"]
+    },
+    "PeriodSchedule": {
+      "Reference.Validity.PeriodSchedule.plan": ["planned"],
+      "evidence": ["canonical", "ordered", "unique_periods"],
+      "stage": ["stage"]
+    },
+    "PeriodHold": {
+      "evidence": ["other", "receiver_mode", "reserved"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.PeriodHold.hold": ["held"]
+    },
     "AliasFields": {
       "Reference.Validity.Stage.check": ["compare", "ignored", "payload", "projection", "readers", "selected", "write_through", "wrong_field"],
       "stage": ["read"]
@@ -3696,6 +3792,41 @@
     }
   },
   "Source typing": {
+    "PeriodPattern": {
+      "Reference.Validity.Stage.check": ["omitted", "wrong"],
+      "evidence": ["matched", "skipped"],
+      "stage": ["pipeline", "stage"],
+      "verdict Reference.Validity.PeriodPattern.bind": ["bound"],
+      "verdict Reference.Validity.Stage.check": ["boundary"]
+    },
+    "PeriodTuple": {
+      "Reference.Validity.PeriodTuple.flatten": ["layout"],
+      "Reference.Validity.Stage.check": ["expanded", "pair", "regroup"],
+      "evidence": ["away", "single", "stored"],
+      "stage": ["pipeline", "stage"]
+    },
+    "PeriodSlots": {
+      "Reference.Validity.PeriodSlots.slots": ["order"],
+      "evidence": ["different", "generic", "held", "one", "select", "used"]
+    },
+    "PeriodContract": {
+      "Reference.Validity.PeriodContract.members": ["same"],
+      "evidence": ["permissions", "protocol", "selected"]
+    },
+    "PeriodOnly": {
+      "Reference.Validity.PeriodOnly.allowed": ["permitted"],
+      "Reference.Validity.Stage.check": ["direct", "exact_source", "forbidden", "hand", "helper"],
+      "evidence": ["surrounding"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.PeriodOnly.inspect": ["inspected"]
+    },
+    "PeriodChoice": {
+      "Reference.Validity.PeriodChoice.compatible": ["coherent"],
+      "Reference.Validity.PeriodChoice.receiver": ["used"],
+      "evidence": ["rights"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.PeriodChoice.choose": ["chosen"]
+    },
     "AliasBinder": {
       "Reference.Validity.Stage.check": ["failure"],
       "stage": ["pipeline", "stage"],

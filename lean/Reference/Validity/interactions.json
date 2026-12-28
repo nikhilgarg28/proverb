@@ -7330,5 +7330,156 @@
         "scope": "A live shared loan forbids replacing the root. Its key cannot remain free at the enclosing destination either."
       }
     ]
+  },
+  "Reading and entering a using head": {
+    "rules": [
+      "core.check.enter.exclusive",
+      "ops.using.as",
+      "ops.using.exclusive",
+      "ops.using.head",
+      "ops.using.needs",
+      "ops.using.only",
+      "ops.using.period",
+      "ops.using.period.only"
+    ],
+    "open": "Derive the typed tuple operands, ordinary patterns and full implementation witnesses from source. Connect the receiver projection to the complete Core checks for the other call arguments.",
+    "evidence": [
+      {
+        "proof": "PeriodPattern.boundary",
+        "rules": [
+          "ops.using.as",
+          "ops.using.head"
+        ],
+        "scope": "Only the suffix at the first outer marker is checked as a pattern. It must match exactly the tuple of results in entry order."
+      },
+      {
+        "proof": "PeriodChoice.chosen",
+        "rules": [
+          "ops.using.exclusive",
+          "ops.using.head",
+          "ops.using.period"
+        ],
+        "scope": "A coherent component chooses precisely the implementation allowed by its receiver mark and the authority of the underlying place."
+      },
+      {
+        "proof": "PeriodContract.permissions",
+        "rules": [
+          "ops.using.period",
+          "ops.using.needs",
+          "ops.using.exclusive"
+        ],
+        "scope": "Both receiver variants preserve the extra permission roles and their order on both calls."
+      },
+      {
+        "proof": "PeriodCalls.exact_pair",
+        "rules": [
+          "ops.using.exclusive",
+          "core.check.enter.exclusive",
+          "ops.using.period.only"
+        ],
+        "scope": "The two calls on a validated path use one hold, the chosen component's implementation and the right mode on both sides."
+      },
+      {
+        "proof": "PeriodCalls.authorized",
+        "rules": [
+          "ops.using.only",
+          "core.check.enter.exclusive",
+          "ops.using.exclusive"
+        ],
+        "scope": "The generated calls satisfy the access rule. An explicit reference to the actual selected entry is still forbidden."
+      },
+      {
+        "proof": "PeriodAccess.anywhere",
+        "rules": [
+          "ops.using.only",
+          "ops.using.period.only"
+        ],
+        "scope": "Every written reference to a reserved runtime function is rejected, even within a surrounding generated protocol."
+      },
+      {
+        "proof": "PeriodStore.blocked",
+        "rules": [
+          "core.check.enter.exclusive",
+          "ops.using.exclusive"
+        ],
+        "scope": "An exclusive receiver protects both the name of the hold and the original place through the whole checked body."
+      },
+      {
+        "proof": "PeriodStore.actual",
+        "rules": [
+          "core.check.enter.exclusive",
+          "ops.using.exclusive"
+        ],
+        "scope": "Release gives the saved receiver location the contents produced by exit and restores the prior reservations."
+      }
+    ]
+  },
+  "Keys, payments and exits of a using block": {
+    "rules": [
+      "elab.hold",
+      "ops.using.deed",
+      "ops.using.order",
+      "ops.using.period.key",
+      "ops.using.period.one",
+      "values.drop.order"
+    ],
+    "open": "Resolve the order of distinct period calls and compose the permission search and drop services with the general typed control flow.",
+    "evidence": [
+      {
+        "proof": "PeriodSlots.one",
+        "rules": [
+          "ops.using.period.key",
+          "ops.using.period.one",
+          "ops.using.order"
+        ],
+        "scope": "The period owners reached through component positions are exactly the distinct groups used for the period calls."
+      },
+      {
+        "proof": "PeriodLaws.agreement",
+        "rules": [
+          "ops.using.period.one",
+          "ops.using.order"
+        ],
+        "scope": "For at most one period type, all choices of ordering yield identical complete plans."
+      },
+      {
+        "proof": "PeriodUse.shared",
+        "rules": [
+          "ops.using.period.one",
+          "ops.using.deed"
+        ],
+        "scope": "Moving one token prevents a borrow through any other component with the same group key."
+      },
+      {
+        "proof": "PeriodCleanup.paid_once",
+        "rules": [
+          "ops.using.period.one",
+          "ops.using.deed",
+          "values.drop.order",
+          "ops.using.order",
+          "elab.hold"
+        ],
+        "scope": "Every component has a payment and every key has only one payment even when several components share it."
+      },
+      {
+        "proof": "PeriodTake.reserved",
+        "rules": [
+          "ops.using.period.one",
+          "ops.using.deed",
+          "values.drop.order",
+          "elab.hold"
+        ],
+        "scope": "A named local goes into the pre-drop reserve exactly when the slot is empty and the local is the selected candidate."
+      },
+      {
+        "proof": "PeriodFlow.one_bad",
+        "rules": [
+          "ops.using.order",
+          "ops.using.period.one",
+          "elab.hold"
+        ],
+        "scope": "One path with a failed exit prevents success for all of the paths together."
+      }
+    ]
   }
 }

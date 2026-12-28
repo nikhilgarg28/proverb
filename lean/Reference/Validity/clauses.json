@@ -1227,6 +1227,73 @@
       "litmus/values-open/drop-type-made-whole.accept.prvb": "ExitExamples.put_back"
     }
   },
+  "core.check.enter.exclusive": {
+    "complete": "The receiver projection of a typed Core path takes the valid call contracts, the operand valuation, the first unused variable number, intervening binder count and attempted accesses as inputs. This same receiver judgment applies to DuringMut under RFC 0145. Checking the key, auxiliary arguments, exit identity and permission is separate.",
+    "parts": [
+      {
+        "quote": "`enter v := f(&mut x) -> (ys)`, with `f` an implementation's `ScopeMut::enter`, passes `x` by `&mut`: its content becomes a fresh variable, which is the `final` value the entry's `gives` may mention ([core.check.call](#checking-statements)).",
+        "scope": "Pass the exclusive hold to enter and expose exactly its fresh final variable.",
+        "exhaustive": "The entry call uses the selected implementation and the name and mode of the hold. Its postcondition variable is the next unused variable, distinct from every existing variable.",
+        "authority": {
+          "chapter": "spec/145-proposed-block-lifetimes.md",
+          "rfc": "0145",
+          "passage": "| `core.check.enter`, `core.check.enter.exclusive`, `core.check.enter.pinned` (chapter 13) | Extended by `core.check.enter.key`. |"
+        },
+        "proofs": [
+          "PeriodRun.checked",
+          "PeriodRun.exclusive",
+          "PeriodCalls.exact_pair",
+          "PeriodCalls.finals",
+          "PeriodCalls.authorized",
+          "PeriodVersions.updated",
+          "PeriodVersions.fresh",
+          "PeriodVersions.no_reuse"
+        ]
+      },
+      {
+        "quote": "From the entry to the exit, `x` is itself held by `&mut`, so no statement reads, writes, holds or enters it or a place that overlaps it.",
+        "scope": "Exclude all competing uses through the hold name or through the original projection.",
+        "exhaustive": "Every attempted read, write, move or further reservation is checked against both paths. Under sound separation, overlap rejects at either path independent of younger reservations. Independent siblings can still be used.",
+        "proofs": [
+          "PeriodGuard.scanned",
+          "PeriodGuard.both",
+          "PeriodGuard.blocked",
+          "PeriodStore.blocked",
+          "PeriodCases.twice",
+          "PeriodCases.logical",
+          "PeriodCases.mixed"
+        ]
+      },
+      {
+        "quote": "The exit is called with `&mut x`, which gives `x` another fresh content: the scope may have written the place at any time before.",
+        "scope": "Advance the symbolic store again at the exclusive exit.",
+        "exhaustive": "The second call takes the same receiver by the same mode. Its final variable is strictly above the entry variable and all intervening binders. The receiver judgment allows the old and new variables to denote different values.",
+        "proofs": [
+          "PeriodRun.released",
+          "PeriodRun.shared",
+          "PeriodVersions.forget",
+          "PeriodVersions.retains",
+          "PeriodCalls.finals"
+        ]
+      },
+      {
+        "quote": "`release x` then gives the held place that content, as for any hold of mode `&mut`.",
+        "scope": "Put the exit result at the original place.",
+        "exhaustive": "The saved operand projection reads back exactly the exit final variable after release. Only earlier reservations remain. The symbolic binding differs from the original in the exclusive case and is retained in the shared case.",
+        "proofs": [
+          "PeriodStore.executed",
+          "PeriodStore.actual",
+          "PeriodStore.unchanged",
+          "PeriodStore.exclusive_end",
+          "PeriodCases.again"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/ops-using/exclusive-and-shared-head.accept.prvb": "PeriodCases.mixed",
+      "litmus/ops-using/exclusive-entered-twice.reject.prvb": "PeriodCases.twice"
+    }
+  },
   "core.check.evidence": {
     "open": "Validate the full implementation and bound evidence syntax, scoped bindings, equalities, application obligations and all substitution sites. The route table assumes well-formed written evidence.",
     "parts": [
@@ -3414,6 +3481,71 @@
           "SepCases.empty",
           "SepCases.ends",
           "SepCases.any_index"
+        ]
+      }
+    ]
+  },
+  "elab.hold": {
+    "open": "Connect these plans to the general Core local declarations and to alias, join and loop states. Check auxiliary permissions under RFC 0150 and the order of calls for different period types.",
+    "parts": [
+      {
+        "quote": "Each is released at the end of the block and before every `return`, `break`, `continue` and `?` that leaves it, after the locals declared since have been dropped and ended. For `using`, the call of the scope's `exit` with what it holds comes just before the release. Holds are released in the reverse of the order in which they began, and interleave with the drops of [elab.drop-order](#rules-that-need-more-than-a-table-row) in the order of [ops.using.order](06-operations.md).",
+        "scope": "On the lexical suffix of resolved frames, emit the matching releases in reverse order. The first event that leaves a using body forces that path's exit. Locals drop before the period ends and before component exits, which precede release.",
+        "authority": {
+          "chapter": "spec/145-proposed-block-lifetimes.md",
+          "rfc": "0145",
+          "passage": "| The `using` row and `elab.hold` (chapter 14) | The calls of `ops.using.period.one`, on every way out of the block. |"
+        },
+        "proofs": [
+          "PeriodSchedule.ordered",
+          "PeriodSchedule.canonical",
+          "PeriodSchedule.planned",
+          "PeriodSchedule.unique_periods",
+          "PeriodFlow.walked",
+          "PeriodFlow.crossing",
+          "PeriodFlow.missing",
+          "PeriodFlow.all",
+          "PeriodFlow.one_bad",
+          "PeriodStack.finished",
+          "PeriodStack.unwound",
+          "PeriodStack.latest",
+          "PeriodStack.failure",
+          "PeriodExitCases.nested",
+          "PeriodExitCases.escape"
+        ]
+      },
+      {
+        "quote": "What the `exit` is passed is taken, before those locals are dropped, from the place [ops.using.deed](06-operations.md) says.",
+        "scope": "Apply RFC 0049's timing amendment. Reserve a matching local when the block slot is empty before drops and otherwise use the post-drop slot.",
+        "authority": {
+          "chapter": "spec/49-proposed-drop-contracts.md",
+          "rfc": "0049",
+          "passage": "| `ops.using.deed`, `ops.using.period.one`, `elab.hold` | What an `exit`, or the `end` of a period, consumes is taken from the block's place after the block's locals are dropped, as `values.drop.order` says |"
+        },
+        "proofs": [
+          "PeriodTake.taken",
+          "PeriodTake.missing",
+          "PeriodTake.borrowed",
+          "PeriodTake.fallback",
+          "PeriodTake.refill",
+          "PeriodTake.reserved",
+          "PeriodCleanup.closed",
+          "PeriodCleanup.possible",
+          "PeriodCleanup.fails",
+          "PeriodCleanup.paid_once",
+          "PeriodExitCases.named"
+        ]
+      },
+      {
+        "quote": "Where there is no permission to take the program is rejected; its core program could not exit the scope ([core.check.enter.pinned](13-core.md)).",
+        "scope": "An unpaid key forbids exit even if all other keys have payments.",
+        "proofs": [
+          "PeriodPayments.paid",
+          "PeriodPayments.settled",
+          "PeriodPayments.keys",
+          "PeriodPayments.complete",
+          "PeriodPayments.one",
+          "PeriodCleanup.fails"
         ]
       }
     ]
@@ -15799,6 +15931,239 @@
       }
     ]
   },
+  "ops.using.as": {
+    "complete": "The delimiter grammar supplies balanced token groups up to the opening brace of the body. The ordinary pattern judgment handles the suffix and the expression grammar handles casts within groups.",
+    "parts": [
+      {
+        "quote": "In the head of a `using` block, an `as` that is not inside parentheses, brackets or braces begins the pattern; it is never a cast.",
+        "scope": "Separate the operand and optional pattern and pass only the suffix to the pattern judgment.",
+        "exhaustive": "A successful partition reconstructs the complete input. Its head has no outer marker. These properties characterize exactly one partition. A rejected suffix cannot become a cast. Omission, skipped components and wrong arity exercise the pattern boundary.",
+        "proofs": [
+          "PeriodAs.correct",
+          "PeriodAs.first",
+          "PeriodAs.exact_split",
+          "PeriodAs.name",
+          "PeriodAs.no_fallback",
+          "PeriodPattern.matched",
+          "PeriodPattern.bound",
+          "PeriodPattern.boundary",
+          "PeriodPattern.wrong",
+          "PeriodPattern.omitted",
+          "PeriodPattern.skipped"
+        ]
+      },
+      {
+        "quote": "A cast in the head is parenthesized: `using (x as T) ..`.",
+        "scope": "Retain all nested markers for ordinary expression parsing.",
+        "exhaustive": "The group law holds for every payload in parentheses, brackets and braces, with or without a following outer marker. Indexing with a cast leaves that cast in the operand.",
+        "proofs": [
+          "PeriodAs.nested",
+          "PeriodAs.cast"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/ops-using/cast-in-head.reject.json": "PeriodPattern.wrong",
+      "litmus-packages/ops-using/cast-parenthesized.accept.json": "PeriodAs.cast",
+      "litmus-packages/ops-using/one-scope.accept.json": "PeriodAs.name"
+    }
+  },
+  "ops.using.deed": {
+    "open": "Derive the exact local matches and routing of unnamed results across multiple blocks or multiple eligible places. Check joins, loop states and extra permissions under RFC 0150. Reconcile the older package and single-file examples with RFC 0145.",
+    "parts": [
+      {
+        "quote": "The permission `enter` gives, `Held<k>`, is kept in a place of the block that has no name. It may be lent, passed by value or put in a value like any owned permission; passing it by value leaves the place empty. While the place is empty, a permission of its type that a call in the block gives, and that the source does not name, is put in it.",
+        "scope": "At a selected block slot, borrowing preserves its contents. Moving or packing empties the slot. An unnamed return of the required type can refill that empty slot with a different token.",
+        "proofs": [
+          "PeriodUse.used",
+          "PeriodUse.changed",
+          "PeriodUse.shared",
+          "PeriodUse.relay",
+          "PeriodTuple.stored",
+          "PeriodTuple.away",
+          "PeriodExitCases.relay"
+        ]
+      },
+      {
+        "quote": "Every inserted `exit` consumes the permission in its block's place. If the place is empty there, it consumes instead one that a local declared in the block holds, found by exact type as for a call. This happens before the block's locals are dropped. A block that has neither at some exit is rejected at that exit. An `exit` never takes a permission from an enclosing block's place or from a local declared outside the block.",
+        "scope": "RFC 0049 changes the timing of the take. Given a local fallback match from this block for an empty slot, set it aside before local drops. Otherwise consume the matching post-drop slot, failing if it is unavailable.",
+        "authority": {
+          "chapter": "spec/49-proposed-drop-contracts.md",
+          "rfc": "0049",
+          "passage": "| `ops.using.deed`, `ops.using.period.one`, `elab.hold` | What an `exit`, or the `end` of a period, consumes is taken from the block's place after the block's locals are dropped, as `values.drop.order` says |"
+        },
+        "proofs": [
+          "PeriodTake.taken",
+          "PeriodTake.missing",
+          "PeriodTake.borrowed",
+          "PeriodTake.fallback",
+          "PeriodTake.refill",
+          "PeriodTake.reserved",
+          "PeriodCleanup.closed",
+          "PeriodCleanup.possible",
+          "PeriodCleanup.fails",
+          "PeriodCleanup.paid_once",
+          "PeriodExitCases.named",
+          "PeriodExitCases.lost",
+          "PeriodExitCases.cleanup"
+        ]
+      },
+      {
+        "quote": "A head of several places has one such place for each component, and each `exit` consumes its own component's.",
+        "scope": "RFC 0145 replaces the old count with one payment for each distinct key. The two components of a shared period use the same payment.",
+        "authority": {
+          "chapter": "spec/145-proposed-block-lifetimes.md",
+          "rfc": "0145",
+          "passage": "| `ops.using.deed`, `ops.using.order` (chapter 6) | One permission for each key in place of one for each component. All `end` calls come before the exits that need them. |"
+        },
+        "proofs": [
+          "PeriodPayments.paid",
+          "PeriodPayments.settled",
+          "PeriodPayments.keys",
+          "PeriodPayments.complete",
+          "PeriodPayments.one"
+        ]
+      }
+    ]
+  },
+  "ops.using.exclusive": {
+    "complete": "The input supplies the resolved implementations, typed place, ordinary call obligations and every attempted use during the block. The exclusive trait changes the receiver mode of the shared interface. Its other associated members and types are common parameters. The model tracks symbolic contents, with a fresh supply above all in-scope variables. Overlap exclusion uses the ordinary separation kernel's soundness for the evaluated operands.",
+    "parts": [
+      {
+        "quote": "`std::lifetime::ScopeMut` is the trait of a scope that needs its place exclusively. It has the members of `Scope`, except that `enter` and `exit` take `&mut self`.",
+        "scope": "Select the exclusive receiver on both methods, preserving every other role on the common interface.",
+        "exhaustive": "The two receiver variants have the same interface after replacing the mode. Both families retain the additional permission slots from RFC 0150. During receives an existing key and also supplies Body. The recorded calls use the selected trait and hold name.",
+        "authority": [
+          {
+            "chapter": "spec/145-proposed-block-lifetimes.md",
+            "rfc": "0145",
+            "passage": "| `ops.using`, `ops.using.exclusive`, `ops.using.head` (chapter 6) | A component may implement any of the four traits. `DuringMut` holds its place as `ScopeMut` does. |"
+          },
+          {
+            "chapter": "spec/150-proposed-waiting-and-fibers.md",
+            "rfc": "0150",
+            "passage": "| `ops.using`, `ops.using.exclusive`, `ops.using.period` (RFC 0145) | the traits gain the types of `ops.using.needs`, and `enter` and `exit` the permissions |"
+          }
+        ],
+        "proofs": [
+          "PeriodContract.same",
+          "PeriodContract.protocol",
+          "PeriodContract.selected",
+          "PeriodContract.permissions",
+          "PeriodCalls.exact_pair",
+          "PeriodCalls.authorized"
+        ]
+      },
+      {
+        "quote": "A place entered through `ScopeMut` is one that may be borrowed by `&mut`, and until the exit no other use of it, or of a place that overlaps it, is allowed, a second entry included.",
+        "scope": "Require mutable authority for an exclusive receiver and protect the whole place until exit.",
+        "exhaustive": "Acquisition checks the original path and all earlier holds. Both the underlying place and its held name remain reserved for every body use with all younger holds. Conflict excludes any overlapping runtime or proof use, including another hold or entry.",
+        "proofs": [
+          "PeriodGuard.scanned",
+          "PeriodGuard.both",
+          "PeriodGuard.blocked",
+          "PeriodHold.held",
+          "PeriodHold.receiver_mode",
+          "PeriodHold.reserved",
+          "PeriodHold.other",
+          "PeriodRun.checked",
+          "PeriodStore.blocked",
+          "PeriodCases.logical",
+          "PeriodCases.mixed"
+        ]
+      },
+      {
+        "quote": "What was known of the place's value before the block does not hold after it.",
+        "scope": "Invalidate old content facts and restore the original location on release.",
+        "exhaustive": "The entry final and the released variable are fresh even with zero body binders. Before and after can have arbitrary values in the receiver model alone. Release writes the latter variable to the saved projection and removes this reservation. Shared entry preserves the variable and the store.",
+        "proofs": [
+          "PeriodVersions.updated",
+          "PeriodVersions.fresh",
+          "PeriodVersions.no_reuse",
+          "PeriodVersions.forget",
+          "PeriodVersions.retains",
+          "PeriodRun.released",
+          "PeriodRun.exclusive",
+          "PeriodRun.shared",
+          "PeriodStore.executed",
+          "PeriodStore.actual",
+          "PeriodStore.unchanged",
+          "PeriodStore.exclusive_end",
+          "PeriodCalls.finals",
+          "PeriodCases.again"
+        ]
+      },
+      {
+        "quote": "A type that implements only one of the two traits is entered through that one. For a type that implements both, a head written `&mut p` is entered through `ScopeMut`, and any other head through `Scope`. A head written `&p` is never entered through `ScopeMut`. A head written `&mut p` needs a place that may be borrowed by `&mut`, whichever trait it is entered through; where the type implements only `Scope`, the place is held shared. ``` let v = &mut x.lend_mut(); // v: LendingMut<u32>, a ScopeMut using v as mut a { using v as mut b { .. } // error: v is held exclusively } ```",
+        "scope": "Choose between implementations using both the written mark and the authority on the resolved place.",
+        "exhaustive": "The selection relation covers absence, a sole implementation and both variants of one family. A written shared borrow precludes exclusive entry. A mutable mark requires mutable authority even when only a shared implementation exists. The example with a stored lender rejects a second entry under the active reservation.",
+        "proofs": [
+          "PeriodChoice.coherent",
+          "PeriodChoice.used",
+          "PeriodChoice.chosen",
+          "PeriodChoice.rights",
+          "PeriodCases.borrowed",
+          "PeriodCases.forbidden",
+          "PeriodCases.insufficient",
+          "PeriodCases.twice",
+          "PeriodExitCases.relay"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/ops-using/borrowed-heads.accept.prvb": "PeriodCases.borrowed",
+      "litmus/ops-using/deed-back-exclusive.accept.prvb": "PeriodExitCases.relay",
+      "litmus/ops-using/exclusive-again-after-block.accept.prvb": "PeriodCases.again",
+      "litmus/ops-using/exclusive-and-shared-head.accept.prvb": "PeriodCases.mixed",
+      "litmus/ops-using/exclusive-entered-twice.reject.prvb": "PeriodCases.twice",
+      "litmus/ops-using/exclusive-names-entered-place.reject.prvb": "PeriodCases.logical",
+      "litmus/ops-using/exclusive-of-shared-borrow.reject.prvb": "PeriodCases.forbidden",
+      "litmus/ops-using/exclusive-of-shared-place.reject.prvb": "PeriodCases.insufficient"
+    }
+  },
+  "ops.using.head": {
+    "open": "Connect expression evaluation and the outer tuple syntax to typed place lists. Check the whole head's simultaneous separation, ordinary tuple interface and grouping, including mixed cases and the older two-lend example.",
+    "parts": [
+      {
+        "quote": "A parenthesized list of two or more expressions as the head of a `using` block is a tuple of places (`core.check.place-tuple`): each component is evaluated, left to right, to its place, two components must be apart unless both are held shared, and each is held as [ops.using](#scopes) says for its own type, never moved. Each component's type implements `Scope` or `ScopeMut`, so one head may enter some places shared and others exclusively.",
+        "scope": "For each evaluated component check its selected trait and receiver authority. Check against preceding holds. Any overlapping accepted pair must be shared. The tuple layout used for one place preserves component order.",
+        "authority": {
+          "chapter": "spec/145-proposed-block-lifetimes.md",
+          "rfc": "0145",
+          "passage": "| `ops.using`, `ops.using.exclusive`, `ops.using.head` (chapter 6) | A component may implement any of the four traits. `DuringMut` holds its place as `ScopeMut` does. |"
+        },
+        "proofs": [
+          "PeriodChoice.coherent",
+          "PeriodChoice.used",
+          "PeriodChoice.chosen",
+          "PeriodChoice.rights",
+          "PeriodHold.held",
+          "PeriodHold.receiver_mode",
+          "PeriodHold.reserved",
+          "PeriodHold.other",
+          "PeriodCases.borrowed",
+          "PeriodCases.mixed",
+          "PeriodTuple.layout",
+          "PeriodTuple.expanded",
+          "PeriodTuple.regroup",
+          "PeriodTuple.pair"
+        ]
+      },
+      {
+        "quote": "The pattern is matched against the tuple of the values the components' `enter` returns, with `_` binding nothing for its component. A pattern of another arity is rejected.",
+        "scope": "Match the optional pattern against the ordered results. A skip consumes a position and emits no binding. A failed suffix remains a pattern error.",
+        "exhaustive": "An inductive match is equivalent to an exact arity check and filtering the zipped names and results. Every skipped component retains its place in the input traversal.",
+        "proofs": [
+          "PeriodPattern.matched",
+          "PeriodPattern.bound",
+          "PeriodPattern.boundary",
+          "PeriodPattern.wrong",
+          "PeriodPattern.omitted",
+          "PeriodPattern.skipped"
+        ]
+      }
+    ]
+  },
   "ops.using.key": {
     "open": "Check the conversion from arbitrary dependent value types to free key occurrences and the choice of destination scope. Resolve the older tuple-keys-named acceptance, which expects two names for a single Period under RFC 0145. See issues/using-key-examples.md on the design branch.",
     "parts": [
@@ -15855,12 +16220,172 @@
       }
     ]
   },
+  "ops.using.needs": {
+    "open": "Check the associated types and implementation signatures, simultaneous availability of the permissions, their distinct body rights and their preservation at exit. Reconcile tuple Merged needs.",
+    "parts": [
+      {
+        "quote": "`During` and `DuringMut` also have a type `Body`, since the permission of their block is that of the key (`ops.using.period`). A `Body` is the first entry that `enter` gives and the first that `exit` needs. The block keeps it in between as it keeps a `Held` (`ops.using.deed`), and lends it to the body with `&mut` only. `enter` and `exit` list the three of the table after what they have today, in the order given here.",
+        "scope": "Compare entry and exit permission roles. During gives Body first and consumes it first. The three additional positions occur at the end of both argument lists with shared, exclusive and exclusive modes.",
+        "proofs": [
+          "PeriodContract.same",
+          "PeriodContract.protocol",
+          "PeriodContract.selected",
+          "PeriodContract.permissions"
+        ]
+      }
+    ]
+  },
+  "ops.using.only": {
+    "complete": "The resolution input already identifies the runtime member behind a direct, qualified, generic or imported name. Written calls, method uses and function values are distinguished from calls inserted by the block. Logical predicates and defining a method are outside runtime use.",
+    "parts": [
+      {
+        "quote": "`enter` and `exit` of `Scope` and `ScopeMut` are called only by `using`.",
+        "scope": "Reserve both scope methods for the block's generated calls, including the additional scope traits of RFC 0145.",
+        "exhaustive": "The access judgment accepts a runtime reference exactly when it is an ordinary source use or a generated call. Surrounding a program by a generated protocol keeps its source restrictions unchanged. Both recorded receiver calls are admitted.",
+        "authority": {
+          "chapter": "spec/145-proposed-block-lifetimes.md",
+          "rfc": "0145",
+          "passage": "| `ops.using.key`, `ops.using.only` (chapter 6) | Extended by `ops.using.period.key` and `ops.using.period.only`. |"
+        },
+        "proofs": [
+          "PeriodOnly.permitted",
+          "PeriodOnly.inspected",
+          "PeriodOnly.surrounding",
+          "PeriodOnly.helper",
+          "PeriodAccess.body",
+          "PeriodCalls.authorized"
+        ]
+      },
+      {
+        "quote": "A program cannot call them, as it cannot call a destructor.",
+        "scope": "Exclude direct and indirect invocation by the program.",
+        "exhaustive": "For every position in a list of uses, a written reference to a reserved member rejects. The source characterization also excludes the destructor method and permits ordinary helpers.",
+        "proofs": [
+          "PeriodOnly.forbidden",
+          "PeriodOnly.exact_source",
+          "PeriodOnly.direct",
+          "PeriodAccess.anywhere",
+          "PeriodAccess.indirect"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/ops-using/enter-called.reject.json": "PeriodOnly.direct",
+      "litmus-packages/ops-using/helper-borrows-token.accept.json": "PeriodOnly.helper",
+      "litmus/ops-using/using-enter-called.reject.prvb": "PeriodOnly.direct"
+    }
+  },
+  "ops.using.order": {
+    "complete": "Check order on a resolved head and the lexical stack of active scopes and drop sites at each crossing. Each block has its own drop service and permission search results. Ordering between distinct period types is an explicit parameter of the separate period rule. The component and cleanup laws hold for every such order.",
+    "parts": [
+      {
+        "quote": "Scopes are exited and locals are dropped in the reverse of the order in which they were entered and declared.",
+        "scope": "End scopes and locals in reverse declaration order on every exit.",
+        "exhaustive": "The last frame is the first to finish. The relation accounts for the entire reversed suffix of frames. Within a block all remaining locals drop newest first. A failing drop or missing permission prevents successful cleanup. Each path closes at the first crossing and any failing exit invalidates the path set.",
+        "proofs": [
+          "PeriodPayments.paid",
+          "PeriodPayments.settled",
+          "PeriodPayments.keys",
+          "PeriodPayments.complete",
+          "PeriodPayments.one",
+          "PeriodCleanup.closed",
+          "PeriodCleanup.possible",
+          "PeriodCleanup.fails",
+          "PeriodCleanup.paid_once",
+          "PeriodFlow.walked",
+          "PeriodFlow.crossing",
+          "PeriodFlow.missing",
+          "PeriodFlow.all",
+          "PeriodFlow.one_bad",
+          "PeriodStack.finished",
+          "PeriodStack.unwound",
+          "PeriodStack.latest",
+          "PeriodStack.failure",
+          "PeriodExitCases.nested",
+          "PeriodExitCases.escape",
+          "PeriodExitCases.cleanup",
+          "PeriodExitCases.lost"
+        ]
+      },
+      {
+        "quote": "The components of a head of several places are entered left to right, after every one of them is held, and exited right to left, each before its hold is released.",
+        "scope": "Hold all places before the first entry, enter in source order, exit in reverse order, then release in reverse order.",
+        "exhaustive": "Induction on the full slot sequence characterizes all four lists uniquely. Every owner occurs once in the permission list. Period calls cover exactly the period owners, all ends precede component exits, and no permutation of different period calls changes these relative orders.",
+        "authority": {
+          "chapter": "spec/145-proposed-block-lifetimes.md",
+          "rfc": "0145",
+          "passage": "| `ops.using.deed`, `ops.using.order` (chapter 6) | One permission for each key in place of one for each component. All `end` calls come before the exits that need them. |"
+        },
+        "proofs": [
+          "PeriodSlots.order",
+          "PeriodSlots.used",
+          "PeriodSlots.held",
+          "PeriodSlots.select",
+          "PeriodSlots.different",
+          "PeriodSlots.one",
+          "PeriodSlots.generic",
+          "PeriodSchedule.ordered",
+          "PeriodSchedule.canonical",
+          "PeriodSchedule.planned",
+          "PeriodSchedule.unique_periods",
+          "PeriodLaws.singleton",
+          "PeriodLaws.agreement",
+          "PeriodLaws.all_orders",
+          "PeriodLaws.component",
+          "PeriodLaws.paired",
+          "PeriodLaws.witness",
+          "PeriodExitCases.ordered"
+        ]
+      },
+      {
+        "quote": "*(informative)* The language knows the trait and nothing about what implements it. Lending a place for a lifetime is one implementation ([life.lend](10-lifetimes.md)); a lock and a transaction are others. ``` fn pick(xs: &Vec<User>, allowed: &Set<Id>) -> u32 { using allowed.lend() as allowed { // allowed: Ref<k, Set<Id>> let mut total = 0; for u in xs.iter().filter(move |u| allowed.contains(&u.id)) { total += u.score; } total } // exit ends k here } ```",
+        "scope": "Specialize the order to the example of filtering a lent collection.",
+        "exhaustive": "For one lender the local drops first, the lifetime ends, the component exits with the fact supplied by that end and the hold is released. The informative loop introduces no other scope order requirement.",
+        "proofs": [
+          "PeriodExitCases.pick"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/ops-using/exit-order.accept.json": "PeriodExitCases.cleanup",
+      "litmus-packages/ops-using/token-ended.reject.json": "PeriodExitCases.lost",
+      "litmus-packages/ops-using/two-scopes.accept.json": "PeriodExitCases.ordered"
+    }
+  },
+  "ops.using.period": {
+    "open": "Formalize Period's complete logical and permission interface, the corresponding implementation checks and the transfer of entry facts and proof of over at each matching call.",
+    "parts": [
+      {
+        "quote": "`DuringMut` has the same members, and its `enter` and `exit` take `&mut self`. A component of a `using` head may be of a type that implements `During` or `DuringMut`. Which one is used is decided as between `Scope` and `ScopeMut`, and the place is held and kept from other uses as it is for those ([ops.using.exclusive](06-operations.md)). A type that implements `Scope` or `ScopeMut` implements neither `During` nor `DuringMut`.",
+        "scope": "Compare receiver modes and extra permission roles for the two during traits. Resolve each mark with the ordinary choice rules, check the hold and exclude a type offering both families.",
+        "authority": {
+          "chapter": "spec/150-proposed-waiting-and-fibers.md",
+          "rfc": "0150",
+          "passage": "| `ops.using`, `ops.using.exclusive`, `ops.using.period` (RFC 0145) | the traits gain the types of `ops.using.needs`, and `enter` and `exit` the permissions |"
+        },
+        "proofs": [
+          "PeriodChoice.coherent",
+          "PeriodChoice.used",
+          "PeriodChoice.chosen",
+          "PeriodContract.same",
+          "PeriodContract.protocol",
+          "PeriodContract.selected",
+          "PeriodContract.permissions",
+          "PeriodHold.held",
+          "PeriodHold.receiver_mode",
+          "PeriodHold.reserved",
+          "PeriodHold.other",
+          "PeriodCases.forbidden"
+        ]
+      }
+    ]
+  },
   "ops.using.period.key": {
     "complete": "A resolved nonempty head is flattened in source order. Period identifiers represent equality of Period types at the definition site. Scope and ScopeMut positions get distinct identities, including when they have the same Key type. Names are already resolved logical binders.",
     "parts": [
       {
         "quote": "In `using<K>` the head has one key for each `Period` type among its components, and one for each component that is a `Scope` or `ScopeMut`, in the order in which each first occurs.",
-        "scope": "Collect one key per distinct period and one per ordinary scope in first-occurrence order.",
+        "scope": "Collect one key per distinct period and one per ordinary scope in first-occurrence order. Numbered component positions map to the same keys as the binder. The filtered list of periods has one occurrence per contributing type. Specialization retains the definition-site identities.",
         "exhaustive": "The positional equation identifies every input owner. The inductive traversal retains an owner exactly on its first visit. The result has no duplicates, and membership is equivalent to a contributing input position. Both kinds of lend share a period identity.",
         "proofs": [
           "AliasKeys.position",
@@ -15869,7 +16394,15 @@
           "AliasKeys.distinct",
           "AliasKeys.once",
           "AliasKeyCases.mixed",
-          "AliasKeyCases.separate"
+          "AliasKeyCases.separate",
+          "PeriodSlots.order",
+          "PeriodSlots.used",
+          "PeriodSlots.held",
+          "PeriodSlots.select",
+          "PeriodSlots.different",
+          "PeriodSlots.one",
+          "PeriodSlots.generic",
+          "PeriodTuple.single"
         ]
       },
       {
@@ -15889,6 +16422,140 @@
       "litmus-packages/using-period/a-name-for-each.reject.json": "AliasKeyCases.extra",
       "litmus-packages/using-period/beside-another-scope.accept.json": "AliasKeyCases.mixed",
       "litmus-packages/using-period/one-name.accept.json": "AliasKeyCases.three"
+    }
+  },
+  "ops.using.period.one": {
+    "open": "Resolve the relative order of begin and end between distinct period types. Both schedules satisfy the group constraints but can emit different calls. Connect the period evidence to fully checked call arguments, the generic type equality judgment and the complete permission search.",
+    "parts": [
+      {
+        "quote": "The components of one head whose `Key` is the same type `P` share one key. The block 1. holds every component's place; 2. calls `P::begin` once for each such `P`; 3. enters the components left to right, those that share `P` for its key;",
+        "scope": "For the resolved slots, deduplicate period types and preserve each component position. Check holds before the ordered component entries and exactly one begin per period. The schedule parameters permute only distinct periods.",
+        "proofs": [
+          "PeriodSlots.order",
+          "PeriodSlots.used",
+          "PeriodSlots.held",
+          "PeriodSlots.select",
+          "PeriodSlots.different",
+          "PeriodSlots.one",
+          "PeriodSlots.generic",
+          "PeriodSchedule.ordered",
+          "PeriodSchedule.canonical",
+          "PeriodSchedule.planned",
+          "PeriodSchedule.unique_periods",
+          "PeriodLaws.singleton",
+          "PeriodLaws.agreement",
+          "PeriodLaws.all_orders",
+          "PeriodLaws.component",
+          "PeriodLaws.paired",
+          "PeriodLaws.witness",
+          "PeriodAccess.custom",
+          "PeriodExitCases.ordered"
+        ]
+      },
+      {
+        "quote": "4. runs the body, with one permission `Held<k>` for each `P` ([ops.using.deed](06-operations.md));",
+        "scope": "Index the block's permission store by the original key groups. A move or packing operation makes the token unavailable to every component sharing that group until a matching replacement. One reusable permission suffices for repeated shared borrows.",
+        "proofs": [
+          "PeriodUse.used",
+          "PeriodUse.changed",
+          "PeriodUse.shared",
+          "PeriodUse.relay",
+          "PeriodTuple.single",
+          "PeriodTuple.stored",
+          "PeriodTuple.away",
+          "PeriodPayments.one"
+        ]
+      },
+      {
+        "quote": "5. at every exit from the body, calls `P::end` with that permission and exits the components right to left, those that share `P` with the proof of `over(k)` that `end` gave; 6. releases every hold, right to left.",
+        "scope": "Check the first boundary of each body path. Save named fallback locals before the drops, then examine the resulting block slots. Require exactly one payment per group and end every period before the reverse component exits and releases. The same key indexes entry and exit evidence.",
+        "authority": {
+          "chapter": "spec/49-proposed-drop-contracts.md",
+          "rfc": "0049",
+          "passage": "| `ops.using.deed`, `ops.using.period.one`, `elab.hold` | What an `exit`, or the `end` of a period, consumes is taken from the block's place after the block's locals are dropped, as `values.drop.order` says |"
+        },
+        "proofs": [
+          "PeriodTake.taken",
+          "PeriodTake.missing",
+          "PeriodTake.borrowed",
+          "PeriodTake.fallback",
+          "PeriodTake.refill",
+          "PeriodTake.reserved",
+          "PeriodPayments.paid",
+          "PeriodPayments.settled",
+          "PeriodPayments.keys",
+          "PeriodPayments.complete",
+          "PeriodPayments.one",
+          "PeriodCleanup.closed",
+          "PeriodCleanup.possible",
+          "PeriodCleanup.fails",
+          "PeriodCleanup.paid_once",
+          "PeriodFlow.walked",
+          "PeriodFlow.crossing",
+          "PeriodFlow.missing",
+          "PeriodFlow.all",
+          "PeriodFlow.one_bad",
+          "PeriodExitCases.cleanup",
+          "PeriodExitCases.lost",
+          "PeriodExitCases.escape",
+          "PeriodSchedule.planned",
+          "PeriodLaws.paired",
+          "PeriodLaws.component"
+        ]
+      },
+      {
+        "quote": "Whether two components have the same `Key` is decided where the block is checked. In a generic function two keys are the same only if the bounds there say so, whatever the types turn out to be.",
+        "scope": "Definition-site period identifiers survive type substitution. Specializing two parameters to the same type cannot collapse their two original groups.",
+        "proofs": [
+          "PeriodSlots.generic",
+          "PeriodSlots.one"
+        ]
+      },
+      {
+        "quote": "A head that names one place of a tuple type whose components are such scopes means a head of the components, in order.",
+        "scope": "A single resolved tuple place contributes its ordered component list.",
+        "exhaustive": "The ordered layout judgment has exactly the flattening as its result. Regrouping preserves the entire scheduled program for every fixed choice of period order.",
+        "proofs": [
+          "PeriodTuple.layout",
+          "PeriodTuple.expanded",
+          "PeriodTuple.regroup",
+          "PeriodTuple.pair"
+        ]
+      }
+    ]
+  },
+  "ops.using.period.only": {
+    "complete": "Check the runtime members identified by RFC 0145 under Only through using. This covers begin and end for any Period implementation, and enter and exit for both during traits. Logical over and entered are predicates in contracts.",
+    "parts": [
+      {
+        "quote": "The functions of `Period`, and `enter` and `exit` of `During` and `DuringMut`, are named only by the calls that `using` makes, as [ops.using.only](06-operations.md) says of `Scope`.",
+        "scope": "Use resolved member identity and the provenance of the call.",
+        "exhaustive": "All runtime references are classified. The schedule projects to generated calls only, including when two components share a user-defined period. Their exit calls obey the same restriction even though the key is already available.",
+        "proofs": [
+          "PeriodOnly.permitted",
+          "PeriodOnly.inspected",
+          "PeriodOnly.surrounding",
+          "PeriodAccess.body",
+          "PeriodAccess.custom",
+          "PeriodCalls.exact_pair"
+        ]
+      },
+      {
+        "quote": "A program can't call them or use them as values.",
+        "scope": "Block written invocations and uses as values anywhere in a body.",
+        "exhaustive": "The insertion of a block's enter and exit calls cannot authorize a written use, including use as a method or a value. The prohibition holds for every prefix and suffix.",
+        "proofs": [
+          "PeriodOnly.forbidden",
+          "PeriodOnly.exact_source",
+          "PeriodOnly.hand",
+          "PeriodAccess.anywhere",
+          "PeriodAccess.indirect"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/using-period/a-period-of-its-own.accept.json": "PeriodAccess.custom",
+      "litmus-packages/using-period/begin-by-hand.reject.json": "PeriodOnly.hand"
     }
   },
   "perm.find": {
@@ -20231,6 +20898,30 @@
       "litmus/values-drop/drop-of-nested-fields.accept.prvb": "ExitExamples.nested",
       "litmus/values-drop/drop-self-overwritten-open.reject.prvb": "DropFields.overwrite"
     }
+  },
+  "values.drop.order": {
+    "open": "Derive the ordered list of eligible drops including unnamed permissions, retained results and deferred proof and Phantom entries. Implement the service that checks each drop, its new permissions and their destination on every path.",
+    "parts": [
+      {
+        "quote": "At the end of a `using` block, on every way out, the drops of its locals come before anything that ends the block, its `exit` and the `end` of a period ([ops.using.period.one](145-proposed-block-lifetimes.md)), and find the permission that the block holds. What ends the block takes that permission from the block's place ([ops.using.deed](06-operations.md)) after them. Only if the place is empty before the drops, and a local declared in the block holds such a permission, is that one taken, and before the drops.",
+        "scope": "For each key take an available local fallback before the drops only if the block place is empty. Supply precisely those reservations to the drop service. The remaining slots are taken after the drops. An initially empty place can be filled by cleanup.",
+        "proofs": [
+          "PeriodTake.taken",
+          "PeriodTake.missing",
+          "PeriodTake.borrowed",
+          "PeriodTake.fallback",
+          "PeriodTake.refill",
+          "PeriodTake.reserved",
+          "PeriodCleanup.closed",
+          "PeriodCleanup.possible",
+          "PeriodCleanup.fails",
+          "PeriodCleanup.paid_once",
+          "PeriodExitCases.cleanup",
+          "PeriodExitCases.escape",
+          "PeriodExitCases.named"
+        ]
+      }
+    ]
   },
   "values.drop.param": {
     "complete": "The input is a resolved, individually well-formed header and a well-formed application of the owner type. The original constraints outside Drop are discharged by ordinary typing. Contract parts describe the facts visible at the checking point. A permitted transfer changes the home of a value. Ending an occurrence must account for the written method or its fields. The ordinary permission judgment supplies the state after a call.",
