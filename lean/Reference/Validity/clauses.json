@@ -1473,9 +1473,32 @@
     }
   },
   "core.check.hold": {
-    "open": "Verify hold construction, name binding, mode selection, index freezing, changes through aliases and release. Show how open establishes the recorded access.",
+    "open": "Relate Core's explicit apart list to ordered and oriented evidence after the owner decision. Connect paths and the store to the general Core open and release judgments.",
     "parts": [
       {
+        "quote": "`hold x = M p apart (us)` needs `p` whole and not used against a hold in force.",
+        "scope": "Require whole present storage, authority and successful comparisons against every older hold. The solver supplies evidence in an internal traversal order.",
+        "proofs": [
+          "AliasBind.entered",
+          "AliasBind.compatible",
+          "AliasExecute.initialized",
+          "AliasCases.empty",
+          "AliasGuard.tested"
+        ]
+      },
+      {
+        "quote": "It binds `x` as a name for `p`, of `p`'s type and mode `M`, with `p`'s content, and records the hold.",
+        "scope": "Establish a fresh name and retain the original reservation.",
+        "proofs": [
+          "AliasBind.unused",
+          "AliasBind.identity",
+          "AliasBind.records",
+          "AliasReach.older"
+        ]
+      },
+      {
+        "quote": "While it is in force, a place that overlaps `p` is not used except through `x` if `M` is `&mut`, and is only read (copied, passed or held by `&`, branched on by `case &`) if `M` is `&`. A use that this forbids is a use *against* the hold.",
+        "scope": "Compare each use to the active context, including returned places and older or younger holds. Any actual overlap requires two readers.",
         "proofs": [
           "Access.overlap",
           "Access.yielded",
@@ -1524,10 +1547,58 @@
           "YieldAliases.downgraded",
           "YieldAliases.shared_write",
           "YieldAliases.call_parent",
-          "YieldMixed.parent_blocked"
-        ],
-        "quote": "While it is in force, a place that overlaps `p` is not used except through `x` if `M` is `&mut`, and is only read (copied, passed or held by `&`, branched on by `case &`) if `M` is `&`.",
-        "scope": "On resolved places, canRead checks for shared access on every overlapping hold. canWrite requires no overlapping hold and exclusive access. The latter is checked for each root, including yielded components, relative to sharedOpenOn. The actual operand branch requires read access on copy and write access on move, including the respective failure labels. Traversal through a payload opened for sharing rules out mutation even when nested. For every syntactic place, both the declarative operand judgment and the concrete kernel copy branch require a whole value, Copy membership, a sized type and readable access. Copy returns precisely that value and the original store. The executable statement carries through the generator produced by lookup. An initialized whole local must be readable for a successful copy, including at a free associated member type. An independent new hold is compared to every active hold. Sound proofs maintain pairwise compatibility under acquisition and removal of holds at their fixed paths. A resolved alias reservation keeps its original path and mode during accessor return. Names returned from calls keep the entire borrowed input list active."
+          "YieldMixed.parent_blocked",
+          "AliasGuard.permits",
+          "AliasGuard.blocked",
+          "AliasBody.at_use",
+          "AliasBody.blocked",
+          "AliasStep.no_bypass",
+          "AliasReach.denied",
+          "AliasReach.readers",
+          "AliasReach.no_proofs",
+          "AliasCall.protected_use",
+          "AliasAccess.slice",
+          "AliasAccess.field",
+          "AliasAccess.twice",
+          "AliasAccess.reaccess",
+          "AliasAccess.outer"
+        ]
+      },
+      {
+        "quote": "Through a hold of mode `&`, `x` is only read; through one of mode `&mut`, `x` is used as a parameter held by `&mut` is, and its content changes as that parameter's would.",
+        "scope": "Use parameter effects for a fresh projection and retain the parent across nested calls. Shared state is unchanged. An ordinary return through a mutable name writes the updated contents back.",
+        "proofs": [
+          "AliasCell.performed",
+          "AliasCell.shared",
+          "AliasFocus.write_through",
+          "AliasFocus.nested",
+          "AliasStore.original",
+          "AliasStore.restored",
+          "AliasStore.shared",
+          "AliasStore.other",
+          "AliasChild.authority",
+          "AliasChild.retains",
+          "AliasChild.call",
+          "AliasNormal.writeback",
+          "AliasStep.stepped",
+          "AliasStep.unchanged",
+          "AliasStep.assigns",
+          "AliasStep.other",
+          "AliasBody.computed",
+          "AliasBody.count",
+          "AliasBody.same",
+          "AliasCall.unchanged",
+          "AliasReach.through",
+          "AliasReach.permitted"
+        ]
+      },
+      {
+        "quote": "A path `p` is fixed at the hold: each index in it is an operand evaluated there.",
+        "scope": "Keep exactly the path operands saved at binding.",
+        "proofs": [
+          "AliasBind.fixed",
+          "AliasBind.identity"
+        ]
       }
     ]
   },
@@ -15729,11 +15800,35 @@
     ]
   },
   "ops.using.key": {
-    "open": "Cover matching the key pattern to period groups, source naming and general value escape across every containing type.",
+    "open": "Check the conversion from arbitrary dependent value types to free key occurrences and the choice of destination scope. Resolve the older tuple-keys-named acceptance, which expects two names for a single Period under RFC 0145. See issues/using-key-examples.md on the design branch.",
     "parts": [
       {
+        "quote": "`using<K> HEAD ..` matches the irrefutable pattern of logical variables `K` against the key: `using<k>` for one scope, `using<(j, k)>` for a pair. `K` has the shape of the head's key and writes no types or bounds.",
+        "scope": "Match the resolved logical pattern against the ordered period and scope keys, including the amended count.",
+        "exhaustive": "Only a single name or an exactly matching tuple can name the nonempty key list. An annotation, bound or refutable pattern always fails.",
+        "authority": {
+          "chapter": "spec/145-proposed-block-lifetimes.md",
+          "rfc": "0145",
+          "passage": "| `ops.using.key`, `ops.using.only` (chapter 6) | Extended by `ops.using.period.key` and `ops.using.period.only`. |"
+        },
+        "proofs": [
+          "AliasKeys.position",
+          "AliasKeys.collected",
+          "AliasKeys.contains",
+          "AliasKeys.distinct",
+          "AliasKeys.once",
+          "AliasBinder.bound",
+          "AliasBinder.resolved",
+          "AliasBinder.failure",
+          "AliasKeyCases.mixed",
+          "AliasKeyCases.three",
+          "AliasKeyCases.extra",
+          "AliasKeyCases.separate"
+        ]
+      },
+      {
         "quote": "The key is a logical variable local to the block: no value whose type mentions it outlives the block, whether by being returned, assigned or pushed to an outer place, or captured by a closure that outlives it.",
-        "scope": "For closure entry types and captures, a boundary cannot discard a needed block key. Specializing a method generic has no effect on the free occurrences of the enclosing key.",
+        "scope": "Given resolved free names, a value passing to any outer destination must retain only live keys. Every occurrence in a nested type, closure entry or capture counts. Packaging a bound index introduces no free key in the outer type.",
         "proofs": [
           "ClosureCallers.no_escape",
           "ClosureEscape.carries",
@@ -15742,10 +15837,59 @@
           "ClosureEscape.trapped",
           "ClosureEscape.transitive",
           "ClosureScopeCases.handle",
-          "ClosureScopeCases.leaves"
+          "ClosureScopeCases.leaves",
+          "AliasEscape.local_only",
+          "AliasEscape.assign",
+          "AliasEscape.escape",
+          "AliasEscape.blocked"
+        ]
+      },
+      {
+        "quote": "Without `<K>` the key has no name in the source.",
+        "scope": "Omit all source names while retaining the internal key list.",
+        "exhaustive": "Every nonempty group with an omitted pattern has exactly one result with no visible names.",
+        "proofs": [
+          "AliasKeyCases.hidden",
+          "AliasBinder.resolved"
         ]
       }
     ]
+  },
+  "ops.using.period.key": {
+    "complete": "A resolved nonempty head is flattened in source order. Period identifiers represent equality of Period types at the definition site. Scope and ScopeMut positions get distinct identities, including when they have the same Key type. Names are already resolved logical binders.",
+    "parts": [
+      {
+        "quote": "In `using<K>` the head has one key for each `Period` type among its components, and one for each component that is a `Scope` or `ScopeMut`, in the order in which each first occurs.",
+        "scope": "Collect one key per distinct period and one per ordinary scope in first-occurrence order.",
+        "exhaustive": "The positional equation identifies every input owner. The inductive traversal retains an owner exactly on its first visit. The result has no duplicates, and membership is equivalent to a contributing input position. Both kinds of lend share a period identity.",
+        "proofs": [
+          "AliasKeys.position",
+          "AliasKeys.collected",
+          "AliasKeys.contains",
+          "AliasKeys.distinct",
+          "AliasKeys.once",
+          "AliasKeyCases.mixed",
+          "AliasKeyCases.separate"
+        ]
+      },
+      {
+        "quote": "`K` is a single name if there is one key, and otherwise a tuple of that many.",
+        "scope": "Match the written names against the resulting sequence.",
+        "exhaustive": "For an explicit binder the composed judgment accepts exactly a single name for a singleton and a tuple of matching length for two or more keys, pairing them in order. Rejection is equivalent to no matching output.",
+        "proofs": [
+          "AliasBinder.bound",
+          "AliasBinder.resolved",
+          "AliasBinder.failure",
+          "AliasKeyCases.three",
+          "AliasKeyCases.extra"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/using-period/a-name-for-each.reject.json": "AliasKeyCases.extra",
+      "litmus-packages/using-period/beside-another-scope.accept.json": "AliasKeyCases.mixed",
+      "litmus-packages/using-period/one-name.accept.json": "AliasKeyCases.three"
+    }
   },
   "perm.find": {
     "complete": "At an omitted position, use the evaluated identities fixed by the call. The separate parameter and place judgments supply visible contributions, agreement, specialization, ordinary rights and compatibility. RFC 0003 allows multiple matches and fixes explicit parameters only from written inputs or defaults.",
@@ -19023,6 +19167,115 @@
       "litmus/core-semantics/zero-sized-layout.accept.prvb": "CellLayout.outer"
     }
   },
+  "values.alias": {
+    "complete": "At each typed binding, the input provides the evaluated place, an environment of index operands, the mode available there and the typed projections of its contents. Body instructions supply ordinary operation effects and any nested reservations still live at the use. A trace is a finite path, possibly a prefix.",
+    "parts": [
+      {
+        "quote": "`let x = &p;` and `let x = &mut p;` bind `x` as an *alias* of the place `p`.",
+        "scope": "Introduce the requested kind of alias at a resolved place.",
+        "exhaustive": "A successful entry has an ordinary type, sufficient authority, a fresh name, whole contents and evidence against the whole earlier context. The name acquires the same contents and keeps the new reservation active. The route through that name starts with the rights of the parameter.",
+        "proofs": [
+          "AliasBind.unused",
+          "AliasBind.entered",
+          "AliasBind.identity",
+          "AliasBind.records",
+          "AliasExecute.executed",
+          "AliasExecute.initialized",
+          "AliasReach.through",
+          "AliasReach.permitted",
+          "AliasCases.empty"
+        ]
+      },
+      {
+        "quote": "The place expression is evaluated once, at the binding: an index in it is fixed then, whatever happens later to the variables it was computed from.",
+        "scope": "Capture the original place including each evaluated index.",
+        "exhaustive": "The list of saved operands is exactly the traversal of the path at binding. The same saved path determines the final store update. A changed environment selecting a different cell cannot retarget the original assignment.",
+        "proofs": [
+          "AliasBind.fixed",
+          "AliasFrozen.changed",
+          "AliasFrozen.selected",
+          "AliasCall.bound_once",
+          "AliasStore.original"
+        ]
+      },
+      {
+        "quote": "From the binding to the end of the enclosing block, `x` is used as a parameter of that mode is used inside a function: it is read, its methods are called, it is passed on as `&x` or `&mut x`, and through a `&mut` alias it and its parts are assigned. ``` let s = &mut v[1..]; s.sort(); s.reverse(); ```",
+        "scope": "Apply the corresponding parameter rules up to the lexical boundary.",
+        "exhaustive": "The unique cut checks exactly the live instructions and leaves the continuation intact. Each use checks earlier and younger reservations and then the parameter action. All successful outcomes and all failures agree with passing the original argument. Typed calls, comparisons, matches and proofs read the selected projection. Mutable actions and assignments update it and preserve independent projections. A derived borrow retains the parent and returns precisely a call effect. The slice example composes arbitrary sort and reverse effects in order.",
+        "proofs": [
+          "AliasValue.borrowed",
+          "AliasCell.performed",
+          "AliasCell.shared",
+          "AliasCell.bare",
+          "AliasCell.assign",
+          "AliasCell.no_redirect",
+          "AliasFocus.write_through",
+          "AliasFocus.siblings",
+          "AliasFocus.nested",
+          "AliasStep.stepped",
+          "AliasStep.unchanged",
+          "AliasStep.assigns",
+          "AliasStep.other",
+          "AliasStep.no_bypass",
+          "AliasBody.computed",
+          "AliasBody.count",
+          "AliasBody.same",
+          "AliasBody.at_use",
+          "AliasBody.fixed",
+          "AliasBody.blocked",
+          "AliasProgram.separate",
+          "AliasProgram.pending",
+          "AliasProgram.partitioned",
+          "AliasProgram.unique",
+          "AliasExecute.same_name",
+          "AliasExecute.boundary",
+          "AliasCall.equivalent",
+          "AliasCall.success",
+          "AliasCall.failure",
+          "AliasCall.unchanged",
+          "AliasCall.protected_use",
+          "AliasStore.returned",
+          "AliasStore.restored",
+          "AliasStore.shared",
+          "AliasStore.other",
+          "AliasChild.authority",
+          "AliasChild.retains",
+          "AliasChild.call",
+          "AliasNormal.done",
+          "AliasNormal.writeback",
+          "AliasCases.move_out",
+          "AliasCases.copy",
+          "AliasCases.swap",
+          "AliasCases.slice",
+          "AliasCases.redirect",
+          "AliasCases.lost",
+          "AliasAccess.field",
+          "AliasAccess.outer",
+          "AliasFields.selected",
+          "AliasFields.projection",
+          "AliasFields.wrong_field",
+          "AliasFields.ignored",
+          "AliasFields.payload",
+          "AliasFields.compare",
+          "AliasFields.write_through",
+          "AliasFields.readers"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/fn-contract/requirement-shared-field-argument-variant-2.reject.prvb": "AliasFields.ignored",
+      "litmus/fn-contract/requirement-shared-field-argument.accept.prvb": "AliasFields.selected",
+      "litmus/fn-contract/shared-payload-guarantee.reject.prvb": "AliasFields.payload",
+      "litmus/values-alias/alias-index-frozen.accept.prvb": "AliasFrozen.changed",
+      "litmus/values-alias/alias-slice.accept.prvb": "AliasCases.slice",
+      "litmus/values-hold/comparisons-while-fields-held.accept.prvb": "AliasFields.compare",
+      "litmus/values-hold/release-one-shared-reader-variant-2.reject.prvb": "AliasFields.readers",
+      "litmus/values-hold/release-one-shared-reader.reject.prvb": "AliasFields.wrong_field",
+      "litmus/values-hold/shared-field-hold-projection-variant-2.reject.prvb": "AliasFields.wrong_field",
+      "litmus/values-hold/shared-field-hold-projection-variant-3.reject.prvb": "AliasAccess.field",
+      "litmus/values-hold/shared-field-hold-projection.accept.prvb": "AliasFields.projection"
+    }
+  },
   "values.alias.dependent": {
     "complete": "Apply the field-opening judgment at the binding site and retain the saved types for subsequent whole use. The field declarations supply sibling references and the ordinary dependency check handles nested paths.",
     "parts": [
@@ -19048,11 +19301,12 @@
     ]
   },
   "values.alias.exclusive": {
-    "open": "Cover ordinary accesses in both execution and logic, saved observations, extents and access via derived loans.",
+    "complete": "The input distinguishes current accesses from already captured snapshots or models and from addresses. Live holds include all older and still-active younger bindings on the path. Semantic exclusion assumes that the separation solver's evidence rechecks and the kernel is sound for the operand valuation.",
     "parts": [
       {
         "quote": "While a `&mut` alias lasts, no place that overlaps `p` is used except through the alias, in runtime code or in logical code.",
-        "scope": "Return loans are compared with the original mode and path of a still-held reservation. Even sharing a previously exclusive alias cannot authorize bypassing that alias.",
+        "scope": "Prevent every overlapping access outside the exclusive route while the reservation is live.",
+        "exhaustive": "Every successful acquisition extends the earlier compatible context. Current uses are checked identically in proofs and in execution, even with younger loans. Any actual overlap through another name forces both modes to be shared. A fresh route allows exactly the parameter effects until a younger hold restricts them. A loan through that route retains the parent and has no greater authority.",
         "proofs": [
           "YieldApart.safe",
           "YieldApart.joined",
@@ -19065,10 +19319,91 @@
           "YieldAliases.alias_parent",
           "YieldAliases.downgraded",
           "YieldAliases.shared_write",
-          "YieldMixed.parent_blocked"
+          "YieldMixed.parent_blocked",
+          "AliasGuard.tested",
+          "AliasGuard.checked",
+          "AliasGuard.same",
+          "AliasGuard.permits",
+          "AliasGuard.blocked",
+          "AliasBind.records",
+          "AliasBind.compatible",
+          "AliasStep.no_bypass",
+          "AliasBody.at_use",
+          "AliasBody.blocked",
+          "AliasCall.protected_use",
+          "AliasReach.no_proofs",
+          "AliasReach.through",
+          "AliasReach.permitted",
+          "AliasReach.older",
+          "AliasReach.denied",
+          "AliasChild.authority",
+          "AliasChild.retains",
+          "AliasChild.call",
+          "AliasFrozen.changed",
+          "AliasFrozen.selected",
+          "AliasFrozen.index_bound",
+          "AliasFrozen.unchecked",
+          "AliasAccess.current_read",
+          "AliasAccess.jump",
+          "AliasAccess.twice",
+          "AliasAccess.reaccess",
+          "AliasAccess.outer"
+        ]
+      },
+      {
+        "quote": "A snapshot or model captured before the binding remains usable.",
+        "scope": "Keep past observations and permit pointer expressions under RFC 0121.",
+        "exhaustive": "Old observations and pointer queries need no evidence about current contents at any path, with any live reservations. A current proof read still requires the ordinary check. A path observing before and after assignment retains both observations.",
+        "authority": {
+          "chapter": "spec/121-proposed-asm-code.md",
+          "rfc": "0121",
+          "passage": "`values.alias.exclusive`, `values.local` and `logic.capture`: `p.ptr()` does not use `p`, which may be lent, moved out or without a value."
+        },
+        "proofs": [
+          "AliasGuard.timeless",
+          "AliasAccess.remembered",
+          "AliasAccess.address"
+        ]
+      },
+      {
+        "quote": "While a `&` alias lasts, overlapping places may be read and not written. ``` let s = &mut v[1..]; v.push(0); // reject: v overlaps s ```",
+        "scope": "Allow overlapping reads and exclude changes under a shared loan. Reject a write to the whole vector while its suffix is lent exclusively.",
+        "exhaustive": "Read-only comparisons require no proof of separation. The shared route preserves every cell, the whole state and the backing store. An overlapping move or write fails even after another reader has left. Containment of a borrowed slice within its root gives the same conflict.",
+        "proofs": [
+          "AliasCell.shared",
+          "AliasStep.unchanged",
+          "AliasCall.unchanged",
+          "AliasBody.same",
+          "AliasStore.shared",
+          "AliasReach.readers",
+          "AliasAccess.root_read",
+          "AliasAccess.field",
+          "AliasAccess.slice",
+          "AliasFields.readers",
+          "AliasReach.denied"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus-packages/asm-code/address-of-a-lent-place.accept.json": "AliasAccess.address",
+      "litmus-packages/asm-code/jump-ends-an-alias.accept.json": "AliasAccess.jump",
+      "litmus/fn-accessor/accessor-result-and-its-argument.reject.prvb": "YieldMixed.parent_blocked",
+      "litmus/fn-accessor/alias-lasts-at-an-overlapping-result.reject.prvb": "YieldAliases.alias_parent",
+      "litmus/fn-accessor/alias-part-and-held-part.reject.prvb": "YieldAliases.bypass",
+      "litmus/fn-accessor/exclusive-alias-and-held-place.reject.prvb": "YieldAliases.alias_parent",
+      "litmus/fn-accessor/exclusive-alias-and-place-both-shared.reject.prvb": "YieldAliases.downgraded",
+      "litmus/fn-accessor/exclusive-aliases-apart.accept.prvb": "YieldAliases.two_names",
+      "litmus/fn-accessor/shared-alias-and-exclusive-place.reject.prvb": "YieldAliases.shared_write",
+      "litmus/fn-accessor/shared-alias-and-held-place.accept.prvb": "YieldAliases.shared_pair",
+      "litmus/values-alias/alias-read-keeps-root-readable.accept.prvb": "AliasAccess.root_read",
+      "litmus/values-alias/alias-root-read-in-proof.reject.prvb": "AliasAccess.current_read",
+      "litmus/values-alias/alias-root-used.reject.prvb": "AliasAccess.slice",
+      "litmus/values-alias/alias-shared-root-changed.reject.prvb": "AliasAccess.field",
+      "litmus/values-alias/alias-twice.reject.prvb": "AliasAccess.twice",
+      "litmus/values-match/indexed-match-borrows-variant-2.reject.prvb": "AliasFrozen.unchecked",
+      "litmus/values-match/indexed-match-borrows-variant-3.reject.prvb": "AliasAccess.reaccess",
+      "litmus/values-match/indexed-match-borrows.accept.prvb": "AliasFrozen.changed"
+    }
   },
   "values.alias.extent": {
     "complete": "For a binding the input is a control-flow path from acquisition, with resolved lexical identities, scopes crossed by each jump and the dependencies of each return. This is the duration of the binding, including shared temporaries. A dependency passed out of the block continues as a caller obligation.",
@@ -19141,6 +19476,173 @@
       "litmus/values-match/borrowed-binding-holds-place-variant-2.reject.prvb": "BundleEdges.stale",
       "litmus/values-match/borrowed-binding-holds-place.reject.prvb": "BundleEdges.arm"
     }
+  },
+  "values.alias.fixed": {
+    "complete": "Binding identity is the resolved root plus the projections and index values captured at entry. Changes to the contents use typed projections with read and write laws. The shared-scope examples additionally check the separate escape restriction on a library handle.",
+    "parts": [
+      {
+        "quote": "An alias names one place for its whole extent.",
+        "scope": "Retain the place for the entire extent.",
+        "exhaustive": "Every accepted path carries the binding-time name and saved operands through the first boundary. The writeback location is exactly the one read at entry, even after changes to index variables.",
+        "proofs": [
+          "AliasBind.identity",
+          "AliasBind.fixed",
+          "AliasExecute.same_name",
+          "AliasCall.bound_once",
+          "AliasFrozen.selected",
+          "AliasFrozen.changed",
+          "AliasStore.original"
+        ]
+      },
+      {
+        "quote": "`x = e;` assigns through a `&mut` alias.",
+        "scope": "Assign through the mutable name.",
+        "exhaustive": "The assignment case succeeds exactly for exclusive authority at the parameter boundary. It replaces the selected contents and preserves independent siblings, including on a nested write. Whole-store return through a shared name is the identity.",
+        "proofs": [
+          "AliasCell.assign",
+          "AliasFocus.write_through",
+          "AliasFocus.siblings",
+          "AliasFocus.nested",
+          "AliasStep.assigns",
+          "AliasStep.other",
+          "AliasStore.returned",
+          "AliasStore.restored",
+          "AliasStore.shared",
+          "AliasStore.other",
+          "AliasNormal.writeback",
+          "AliasCases.swap",
+          "AliasCases.empty",
+          "AliasCases.slice",
+          "AliasFields.compare",
+          "AliasFields.write_through"
+        ]
+      },
+      {
+        "quote": "Nothing makes `x` name another place. ``` let cur = &mut list.head; cur = &mut cur.next; // reject: not an expression, and an alias is fixed ```",
+        "scope": "Exclude redirection at every instruction.",
+        "exhaustive": "No accepted body can contain a redirection, even through a mutable alias. An attempted assignment of a borrow fails. The shared-scope witnesses separately exclude direct mutation of the held root and escape of a type mentioning a local key.",
+        "proofs": [
+          "AliasCell.no_redirect",
+          "AliasBody.fixed",
+          "AliasCases.redirect",
+          "AliasEscape.assign",
+          "AliasEscape.escape",
+          "AliasEscape.blocked"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/life-lend/shared-scope-key-variant-2.reject.prvb": "AliasEscape.assign",
+      "litmus/life-lend/shared-scope-key-variant-3.reject.prvb": "AliasEscape.escape",
+      "litmus/life-lend/shared-scope-key-variant-4.reject.prvb": "AliasEscape.blocked",
+      "litmus/life-lend/shared-scope-key.reject.prvb": "AliasEscape.escape"
+    }
+  },
+  "values.alias.meaning": {
+    "complete": "The comparison is between a named loan and an argument held over the same typed body path, with identical control events, separation obligations and initial contents. Ordinary effects are shared between the two judgments.",
+    "parts": [
+      {
+        "quote": "The rest of the block behaves as the body of a function that takes `p` by that mode, called where the binding stands.",
+        "scope": "Compare alias checking to a call at the binding, including unfinished, released and transferred groups.",
+        "exhaustive": "The argument judgment uses the actual place, authority, key, block and type at the call site. The equivalence preserves the entire result, including all observations, returned contents, exit plan, saved name and unprocessed suffix. Failure is equivalent to absence of any permitted call result.",
+        "proofs": [
+          "AliasBind.unused",
+          "AliasBind.entered",
+          "AliasProgram.separate",
+          "AliasProgram.pending",
+          "AliasProgram.partitioned",
+          "AliasProgram.unique",
+          "AliasExecute.executed",
+          "AliasExecute.same_name",
+          "AliasExecute.boundary",
+          "AliasExecute.initialized",
+          "AliasCall.equivalent",
+          "AliasCall.success",
+          "AliasCall.failure",
+          "AliasNormal.done"
+        ]
+      },
+      {
+        "quote": "Every rule for an alias is the rule for an argument held for the duration of a call.",
+        "scope": "Apply parameter rights and restrictions throughout the body and on return.",
+        "exhaustive": "Induction over the instruction path uses exactly the parameter judgment at every reached state. No older hold can disappear. Passing a part on borrows with sufficient authority, preserves the parent and acts as a call at that projection. Shared calls leave storage unchanged. Ordinary return puts the final whole contents at the same site.",
+        "proofs": [
+          "AliasValue.borrowed",
+          "AliasCell.performed",
+          "AliasCell.shared",
+          "AliasCell.bare",
+          "AliasCell.assign",
+          "AliasStep.stepped",
+          "AliasStep.unchanged",
+          "AliasBody.computed",
+          "AliasBody.count",
+          "AliasBody.same",
+          "AliasBody.at_use",
+          "AliasBody.fixed",
+          "AliasBody.blocked",
+          "AliasCall.unchanged",
+          "AliasStore.returned",
+          "AliasStore.original",
+          "AliasStore.restored",
+          "AliasStore.shared",
+          "AliasStore.other",
+          "AliasReach.through",
+          "AliasReach.permitted",
+          "AliasChild.authority",
+          "AliasChild.retains",
+          "AliasChild.call",
+          "AliasNormal.writeback",
+          "AliasCases.move_out",
+          "AliasCases.copy",
+          "AliasCases.swap",
+          "AliasCases.empty",
+          "AliasCases.lost"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/values-alias/alias-shared-moved-out.reject.prvb": "AliasCases.move_out"
+    }
+  },
+  "values.alias.not-value": {
+    "complete": "Operate on the place and ordinary type supplied by resolution and typing. A signature's mode describes a use of a value of that type.",
+    "parts": [
+      {
+        "quote": "An alias has the type of its place and a mode.",
+        "scope": "Keep the type and the mode separately when introducing a name.",
+        "exhaustive": "Every successful introduction preserves the actual type and contents, fixes the original path and records the requested mode.",
+        "proofs": [
+          "AliasBind.identity"
+        ]
+      },
+      {
+        "quote": "It has no type that can be written in a field, a parameter, a result or a generic argument.",
+        "scope": "Reject attempts to spell a type for an alias or to assign a new loan to one.",
+        "exhaustive": "The structural judgment excludes a reference under all constructors, at every written site including generic arguments. Only parameter and result annotations may carry a separate mode.",
+        "proofs": [
+          "AliasType.clean",
+          "AliasType.nested",
+          "AliasType.all_types",
+          "AliasType.checked",
+          "AliasType.no_alias",
+          "AliasType.annotation",
+          "AliasPosition.no_value",
+          "AliasCell.no_redirect"
+        ]
+      },
+      {
+        "quote": "Where a value is wanted, `x` reads or moves the value at the place, as a parameter does.",
+        "scope": "Use the current contents in every value position.",
+        "exhaustive": "Shared and exclusive names follow the same copy or move table as ordinary parameters, including rejection of a shared move. Even a successful read leaves the borrow itself unavailable as a value.",
+        "proofs": [
+          "AliasPosition.expression",
+          "AliasCell.bare",
+          "AliasValue.borrowed",
+          "AliasCases.move_out",
+          "AliasCases.copy"
+        ]
+      }
+    ]
   },
   "values.alias.result": {
     "complete": "Returning a resolved alias after ordinary mode and separation checking. The handoff carries an arbitrary retained hold payload. The full group restoration judgment consumes it and the final observation at access end.",
@@ -19858,7 +20360,7 @@
     "parts": [
       {
         "quote": "During a `&mut` access to a place, no other access to that place or any part of it is allowed. During a `&` access, no `&mut` access is.",
-        "scope": "Independent loans checked together, or acquired by successive holds, share a concrete cell only when both are shared. Removing a hold preserves this invariant.",
+        "scope": "Independent loans checked together, or acquired by successive holds, share a concrete cell only when both are shared. Removing a hold preserves this invariant. For every current use with the live reservations supplied, rechecked separation proofs forbid all overlapping accesses except pairs of readers.",
         "proofs": [
           "SepPair.protected_pair",
           "SepPlan.safe",
@@ -19871,7 +20373,10 @@
           "SepSafety.inferred",
           "SepSafety.hold",
           "SepGroups.together",
-          "SepIndex.same"
+          "SepIndex.same",
+          "AliasGuard.tested",
+          "AliasGuard.permits",
+          "AliasGuard.blocked"
         ]
       }
     ]
@@ -20009,6 +20514,26 @@
       "litmus/values-match/mutable-field-arms-access-variant-2.reject.prvb": "SepRecords.snapshot",
       "litmus/values-match/mutable-field-arms-access.reject.prvb": "SepRecords.guard"
     }
+  },
+  "values.modes.bare": {
+    "complete": "The ordinary expression judgment supplies a resolved operand, its move authority, the current contents if initialized and the Copy decision for that type.",
+    "parts": [
+      {
+        "quote": "A bare variable in expression position always denotes its value, moved or copied.",
+        "scope": "Read the value of an owned or borrowed variable in expression position.",
+        "exhaustive": "The successful result is exactly the value in the slot. Copy preserves it, a move leaves it empty. An empty operand and a non-Copy value behind a shared borrow are exactly the failures. The same equations govern parameter and alias reads in a block.",
+        "proofs": [
+          "AliasValue.read_iff",
+          "AliasValue.exactly",
+          "AliasValue.unavailable",
+          "AliasValue.borrowed",
+          "AliasCell.bare",
+          "AliasCases.move_out",
+          "AliasCases.copy",
+          "AliasCases.swap"
+        ]
+      }
+    ]
   },
   "values.modes.call-site": {
     "open": "Prove surface argument and dot-call treatment, parameter modes and the implicit value marker convention at all calls.",
@@ -20595,6 +21120,50 @@
       "litmus-packages/place-tuples/proof-through-trait.accept.json": "LoanCases.through_trait",
       "litmus-packages/place-tuples/proof-unproved.reject.json": "LoanCases.unproved",
       "litmus-packages/place-tuples/proof.accept.json": "LoanCases.proof"
+    }
+  },
+  "values.second-class": {
+    "complete": "Classify a borrow at its resolved use site. Ordinary checks still determine whether the place can be borrowed, whether an accessor can yield it and how long the loan lives. In the type tree, signature modes annotate parameter and result slots. A library Ref is an ordinary constructor.",
+    "parts": [
+      {
+        "quote": "A borrow is not a value. `&x` and `&mut x` may be passed as arguments, returned by accessors, and given a name for the rest of a block ([values.alias](#naming-a-place)).",
+        "scope": "Classify both loan modes by the form of the consumer.",
+        "exhaustive": "The accepting derivations are precisely matching argument, matching accessor return and alias binding. All preserve the place and mode. No derivation constructs an expression value.",
+        "proofs": [
+          "AliasPosition.routed",
+          "AliasPosition.places"
+        ]
+      },
+      {
+        "quote": "They cannot be stored in a field or a collection, and no expression has a borrow as its value.",
+        "scope": "Exclude value contexts, including aggregate and collection storage.",
+        "exhaustive": "Every value position fails for both modes and any place representation. The place tuple check agrees independently. Reading the bound variable returns ordinary contents only.",
+        "proofs": [
+          "AliasPosition.no_value",
+          "AliasPosition.tuple",
+          "AliasPosition.expression",
+          "AliasCell.no_redirect",
+          "AliasCases.redirect"
+        ]
+      },
+      {
+        "quote": "No type contains a reference.",
+        "scope": "Exclude a reference anywhere inside a type.",
+        "exhaustive": "Over arbitrary finite constructor trees, acceptance of the type component is equivalent to the absence of a reference at every depth. Separate slot annotations are admitted only on parameters and results.",
+        "proofs": [
+          "AliasType.clean",
+          "AliasType.nested",
+          "AliasType.all_types",
+          "AliasType.checked",
+          "AliasType.no_alias",
+          "AliasType.annotation",
+          "AliasType.field"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/values-place-tuple/taken-by-value.reject.prvb": "AliasPosition.tuple",
+      "litmus/values-second-class/ref-not-storable.reject.prvb": "AliasType.field"
     }
   }
 }

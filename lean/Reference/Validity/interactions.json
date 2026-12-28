@@ -7214,5 +7214,121 @@
         "scope": "A single lexical exit with a missing value anywhere in its tree rules out success for all paths together."
       }
     ]
+  },
+  "Alias binding, parameter effects and the original place": {
+    "rules": [
+      "core.check.hold",
+      "values.alias",
+      "values.alias.exclusive",
+      "values.alias.fixed",
+      "values.alias.meaning",
+      "values.alias.not-value",
+      "values.exclusive",
+      "values.modes.bare",
+      "values.second-class"
+    ],
+    "open": "Construct the typed paths, projections, younger holds and method effects from general expressions. Connect the Core order for explicit apart proofs and path cleanup to the same context.",
+    "evidence": [
+      {
+        "proof": "AliasCell.bare",
+        "rules": [
+          "values.modes.bare",
+          "values.alias",
+          "values.alias.meaning",
+          "values.alias.not-value"
+        ],
+        "scope": "A bare occurrence in a value position observes precisely the contents. Only the exclusive parameter can move a non-Copy value."
+      },
+      {
+        "proof": "AliasPosition.expression",
+        "rules": [
+          "values.alias.not-value",
+          "values.second-class"
+        ],
+        "scope": "A successful read returns the ordinary operand value and the corresponding borrow still cannot occupy the expression position."
+      },
+      {
+        "proof": "AliasCell.no_redirect",
+        "rules": [
+          "values.alias",
+          "values.alias.fixed",
+          "values.second-class",
+          "values.alias.not-value"
+        ],
+        "scope": "The shared and exclusive parameter judgments both forbid replacing the name with another borrow."
+      },
+      {
+        "proof": "AliasStore.original",
+        "rules": [
+          "values.alias",
+          "values.alias.fixed",
+          "values.alias.meaning",
+          "core.check.hold"
+        ],
+        "scope": "On ordinary release the final body state is precisely the contents read back at the saved binding location."
+      },
+      {
+        "proof": "AliasCall.protected_use",
+        "rules": [
+          "values.alias",
+          "core.check.hold",
+          "values.alias.exclusive"
+        ],
+        "scope": "Every accepted path forces a competing use overlapping the original argument to be shared on both sides, even in a logical expression."
+      },
+      {
+        "proof": "AliasChild.call",
+        "rules": [
+          "values.alias",
+          "values.alias.meaning",
+          "core.check.hold",
+          "values.alias.exclusive"
+        ],
+        "scope": "A nested loan with the same typed projection returns the effect of passing that projection as a parameter while the enclosing reservation remains active."
+      },
+      {
+        "proof": "AliasGuard.blocked",
+        "rules": [
+          "core.check.hold",
+          "values.exclusive",
+          "values.alias.exclusive"
+        ],
+        "scope": "Any soundly checked live hold prevents overlapping incompatible access regardless of proof or runtime context."
+      }
+    ]
+  },
+  "Lifetime groups, key names and escape": {
+    "rules": [
+      "ops.using.key",
+      "ops.using.period.key",
+      "values.alias.fixed"
+    ],
+    "open": "Connect the extraction of free occurrences to general dependent types and reconcile the older two-lend package examples with the accepted grouping rule.",
+    "evidence": [
+      {
+        "proof": "AliasKeys.once",
+        "rules": [
+          "ops.using.period.key",
+          "ops.using.key"
+        ],
+        "scope": "The grouping output contains each contributing owner exactly once."
+      },
+      {
+        "proof": "AliasBinder.resolved",
+        "rules": [
+          "ops.using.period.key",
+          "ops.using.key"
+        ],
+        "scope": "Resolving a written binder against the flattened head yields exactly the matches for its ordered groups."
+      },
+      {
+        "proof": "AliasEscape.blocked",
+        "rules": [
+          "values.alias.fixed",
+          "ops.using.key"
+        ],
+        "scope": "A live shared loan forbids replacing the root. Its key cannot remain free at the enclosing destination either."
+      }
+    ]
   }
 }

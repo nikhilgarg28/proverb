@@ -2500,6 +2500,48 @@ example : RuleTask.apply (some (Transforms.BundleAlias.stage
     .advance (.filled ⟨.path 3 [],[.range ⟨0,.literal 0⟩ ⟨1,.parameter 9⟩]⟩) := rfl
 end
 
+section
+open Validity.AliasCases (use sample scalar arg)
+open Validity.SepCases (root solve)
+open Validity.YieldExamples (a b)
+
+example : RuleTask.apply (some (Transforms.AliasValue.stage Nat ⟨.owned,false,some 7⟩))
+    .pending = .advance (.filled ⟨7,none⟩) := rfl
+
+example : RuleTask.apply (some (Transforms.AliasType.stage
+    ⟨.argument,none,.join (.atom 1) (.reference .shared (.atom 2))⟩)) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.AliasPosition.stage .shared a .collection)) .pending =
+    .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.AliasGuard.stage solve [⟨a,.write⟩]
+    (.current .logical ⟨a,.read⟩))) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.AliasGuard.stage solve [⟨a,.write⟩]
+    (.pointer a))) .pending = .advance (.filled ()) := rfl
+
+example : RuleTask.apply (some (Transforms.AliasFields.read 42 7
+    (.through b.path (.look .argument)))) .pending =
+    .advance (.filled ⟨(some 42,some 7),some 7⟩) := rfl
+
+example : RuleTask.apply (some (Transforms.AliasExecute.stage (scalar Nat .exclusive)
+    (sample 7 [use (.value false),use (.assign 42)]))) .pending =
+    .advance (.filled (Validity.AliasNormal.output (scalar Nat .exclusive) (arg root 7)
+      [use (.value false),use (.assign 42)] [] ⟨some 42,[some 7,none]⟩ 42)) := by
+  rw [RuleTask.advance_iff]
+  exact Validity.AliasCases.swap 7 42
+
+example : RuleTask.apply (some (Transforms.AliasExecute.stage (scalar Nat .shared)
+    (sample 7 [use (.value false)]))) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.AliasBinder.pipeline (.tuple [1,2])
+    [.during 3,.scope,.duringMut 3])) .pending =
+    .advance (.filled ⟨[.period 3,.own 1],[(.period 3,1),(.own 1,2)]⟩) := rfl
+
+example : RuleTask.apply (some (Transforms.AliasBinder.pipeline (.tuple [1,2])
+    [.during 3,.duringMut 3])) .pending = .reject (.inr ()) := rfl
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -2833,7 +2875,19 @@ run_cmd do
         `Reference.Validity.BundleCall, `Reference.Validity.BundleLower,
         `Reference.Validity.BundleAgreement, `Reference.Validity.BundleGroups,
         `Reference.Validity.BundleReaders, `Reference.Validity.BundleEdges,
-        `Reference.Validity.BundleRepair].any
+        `Reference.Validity.BundleRepair,
+        `Reference.Validity.AliasValue, `Reference.Validity.AliasType,
+        `Reference.Validity.AliasPosition, `Reference.Validity.AliasCell,
+        `Reference.Validity.AliasGuard, `Reference.Validity.AliasFocus,
+        `Reference.Validity.AliasBind, `Reference.Validity.AliasStep,
+        `Reference.Validity.AliasBody, `Reference.Validity.AliasProgram,
+        `Reference.Validity.AliasExecute, `Reference.Validity.AliasCall,
+        `Reference.Validity.AliasStore, `Reference.Validity.AliasReach,
+        `Reference.Validity.AliasChild, `Reference.Validity.AliasNormal,
+        `Reference.Validity.AliasCases, `Reference.Validity.AliasFrozen,
+        `Reference.Validity.AliasAccess, `Reference.Validity.AliasKeys,
+        `Reference.Validity.AliasBinder, `Reference.Validity.AliasEscape,
+        `Reference.Validity.AliasKeyCases, `Reference.Validity.AliasFields].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

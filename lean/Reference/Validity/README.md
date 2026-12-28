@@ -733,6 +733,52 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Using an alias as a parameter
+
+Suppose `let x = &mut a[i];` is followed by a change to `i`, a move
+out of `x`, and an assignment to `x`. Which cell gets the new value?
+[The binding](AliasBind.lean) records the root, type, mode and each
+index operand at entry. [The store theorem](AliasStore.lean) puts
+the result back at exactly that location on ordinary release.
+[Changing the index](AliasFrozen.lean) distinguishes the two cells.
+The [move and replacement](AliasCases.lean) succeed together. Leaving
+the slot empty at the end fails.
+
+[The call equivalence](AliasCall.lean) compares two judgments over
+a typed control path. One [executes a named binding](AliasExecute.lean).
+The other passes the original argument and checks the rest of the
+block as a parameter body. They accept exactly the same outputs,
+including the observed values, exit action and remaining instructions.
+They also agree on rejection. This comparison uses a common
+[parameter judgment](AliasCell.lean) for individual actions.
+
+* [A bare variable](AliasValue.lean) provides its value. A loan
+  [fits only a place position](AliasPosition.lean). The [type
+  judgment](AliasType.lean) distinguishes a parameter mode from a
+  reference nested anywhere in a proposed type.
+* The [live reservations](AliasBody.lean) check every current use,
+  including in a proof. [Snapshots, models captured earlier and
+  pointer expressions](AliasAccess.lean) do not read the current
+  contents. [A new loan](AliasChild.lean) through a projection keeps
+  the parent held and has the effect of a call on that projection.
+  [Field examples](AliasFields.lean) distinguish a valid loan of the
+  wrong field from a proof of the required value.
+* In a `using` head, [the first occurrence](AliasKeys.lean) of a
+  `Period` type contributes a key. Each ordinary scope contributes
+  its own. [Binder checking](AliasBinder.lean) preserves that order.
+  [Two lends of one period](AliasKeyCases.lean) cannot take two names.
+  The older `tuple-keys-named` package still expects success. Keep
+  `ops.using.key` open pending reconciliation of the examples and
+  derivation of [free keys](AliasEscape.lean) from general dependent
+  types.
+
+The input supplies typed paths and storage projections, ordinary
+operation prerequisites and effects, younger holds, captured terms
+and the equality classes of resolved period types. Exclusion at
+overlapping places assumes rechecked separation proofs sound for the
+given operands. The order of serialized Core `apart` proofs remains
+a separate question.
+
 ### Place tuples and the lifetime of an alias
 
 A call such as `swap((&mut a, &mut b))` borrows two locations together.

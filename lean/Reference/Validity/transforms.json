@@ -140,6 +140,18 @@
     }
   },
   "Core checking": {
+    "AliasChild": {
+      "evidence": ["authority", "call", "retains"]
+    },
+    "AliasReach": {
+      "Reference.Validity.Stage.check": ["denied", "readers"],
+      "evidence": ["no_proofs", "older", "permitted", "through"]
+    },
+    "AliasStore": {
+      "evidence": ["original", "other", "restored", "shared"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.AliasStore.ordinary": ["returned"]
+    },
     "BundleCall": {
       "Reference.Validity.Stage.check": ["failed_child", "sent", "still"],
       "evidence": ["group_only"],
@@ -2515,6 +2527,80 @@
     }
   },
   "Source checking": {
+    "AliasFields": {
+      "Reference.Validity.Stage.check": ["compare", "ignored", "payload", "projection", "readers", "selected", "write_through", "wrong_field"],
+      "stage": ["read"]
+    },
+    "AliasKeyCases": {
+      "Reference.Validity.Stage.check": ["extra", "hidden", "mixed", "separate", "three"]
+    },
+    "AliasEscape": {
+      "Reference.Validity.Stage.check": ["assign", "blocked", "escape"],
+      "evidence": ["local_only"]
+    },
+    "AliasAccess": {
+      "Reference.Validity.Stage.check": ["address", "current_read", "field", "jump", "outer", "reaccess", "remembered", "root_read", "slice", "twice"]
+    },
+    "AliasFrozen": {
+      "Reference.Validity.AliasFrozen.openIndex": ["index_bound"],
+      "Reference.Validity.Stage.check": ["changed"],
+      "evidence": ["selected", "unchecked"]
+    },
+    "AliasCases": {
+      "Reference.Validity.Stage.check": ["copy", "empty", "lost", "move_out", "redirect", "slice", "swap"]
+    },
+    "AliasNormal": {
+      "evidence": ["done", "writeback"]
+    },
+    "AliasCall": {
+      "Reference.Validity.Stage.check": ["failure"],
+      "evidence": ["bound_once", "equivalent", "protected_use", "unchanged"],
+      "verdict Reference.Validity.Stage.check": ["success"]
+    },
+    "AliasExecute": {
+      "evidence": ["boundary", "initialized", "same_name"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.AliasExecute.execute": ["executed"]
+    },
+    "AliasProgram": {
+      "Reference.Validity.AliasProgram.split": ["pending", "separate", "unique"],
+      "evidence": ["partitioned"],
+      "stage": ["stage"]
+    },
+    "AliasBody": {
+      "evidence": ["at_use", "blocked", "count", "fixed", "same"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.AliasBody.run": ["computed"]
+    },
+    "AliasStep": {
+      "evidence": ["assigns", "no_bypass", "other", "unchanged"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.AliasStep.step": ["stepped"]
+    },
+    "AliasFocus": {
+      "Reference.Validity.AliasFocus.part": ["write_through"],
+      "evidence": ["nested", "siblings"]
+    },
+    "AliasGuard": {
+      "Reference.Validity.AliasGuard.test": ["tested"],
+      "Reference.Validity.Stage.check": ["blocked", "same", "timeless"],
+      "evidence": ["permits"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.AliasGuard.check": ["checked"]
+    },
+    "AliasCell": {
+      "Reference.Validity.Stage.check": ["assign", "no_redirect"],
+      "evidence": ["shared"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.AliasCell.run": ["performed"],
+      "verdict Reference.Validity.Stage.check": ["bare"]
+    },
+    "AliasValue": {
+      "Reference.Validity.Stage.check": ["borrowed", "unavailable"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.AliasValue.read": ["read_iff"],
+      "verdict Reference.Validity.Stage.check": ["exactly"]
+    },
     "BundleRepair": {
       "Reference.Validity.Stage.check": ["accept_repair", "reject_stale"],
       "evidence": ["opened"],
@@ -3610,6 +3696,38 @@
     }
   },
   "Source typing": {
+    "AliasBinder": {
+      "Reference.Validity.Stage.check": ["failure"],
+      "stage": ["pipeline", "stage"],
+      "verdict Reference.Validity.AliasBinder.bind": ["bound"],
+      "verdict Reference.Validity.Stage.check": ["resolved"]
+    },
+    "AliasKeys": {
+      "Reference.Validity.AliasKeys.assign": ["position"],
+      "Reference.Validity.AliasKeys.collect": ["collected"],
+      "Reference.Validity.AliasKeys.groups": ["once"],
+      "evidence": ["contains", "distinct"],
+      "stage": ["stage"]
+    },
+    "AliasBind": {
+      "Reference.Validity.AliasBind.fresh": ["unused"],
+      "evidence": ["compatible", "fixed", "identity", "records"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.AliasBind.enter": ["entered"]
+    },
+    "AliasPosition": {
+      "Reference.Validity.Stage.check": ["expression", "no_value", "tuple"],
+      "evidence": ["places"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.AliasPosition.route": ["routed"]
+    },
+    "AliasType": {
+      "Reference.Validity.AliasType.proper": ["clean"],
+      "Reference.Validity.Stage.check": ["field", "no_alias"],
+      "evidence": ["all_types", "annotation", "nested"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.AliasType.check": ["checked"]
+    },
     "BundleBorrow": {
       "evidence": ["rights"],
       "stage": ["ready", "reservations", "runtime", "stage"],
