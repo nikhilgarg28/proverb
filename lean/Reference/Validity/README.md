@@ -733,6 +733,58 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Restoring every borrowed parent
+
+Suppose an accessor returns two disjoint mutable fields of an ordered
+pair. The type of each field permits replacing the pair `(0, 0)` with
+`(1, 0)`. That single legal mutation refutes the accessor's restoration
+obligation. [The same counterexample](RestChecks.lean) applies when
+only the first field is returned through an alias. Keeping it shared
+or restricting the returned type to values at most the saved upper
+bound admits a proof.
+
+[The body law](RestLaw.lean) quantifies over every reachable yield
+and every final store allowed by the signature. Each site starts with
+the typed decomposition of the borrowed inputs at yield, including
+storage retained by the accessor. Each parent supplies its required
+type, permission and invariant judgments on that store. The signature
+sees only result contents. [The definition check](RestDefinition.lean)
+matches exposed modes and addresses against the resolved return,
+checks the initial result types and uses a proof or refutation of the
+body obligation. Evidence for an arbitrary proposition must already
+be resolved at this boundary. Proof search is a separate question.
+
+* [Collection](RestGather.lean) accepts the exact mutable ending
+  stream. It preserves every origin, path, offset and extent. It takes
+  shared and retained values from the saved frame. A moved-out piece,
+  a different address or an extra ending fails.
+* [Universal restoration](RestRelease.lean) holds exactly when every
+  successful release recovers every required parent judgment. The
+  converse matters. Each permitted store has an actual release, so
+  a caller check cannot hide a counterexample. The
+  [dependent-field examples](RestDependent.lean) revisit a stale
+  proof field and two permissions indexed by an old length.
+* A [nested release](RestTree.lean) supplies child stores to its
+  continuation before the outer release. Either order of independent
+  siblings gives the same stores in binding order. [Induction on the
+  forest](RestNest.lean) establishes progress for complete requests
+  and all parent obligations for certified definitions.
+* [Access](RestAccess.lean) reverts to the previous reservations
+  only on success. A [forwarded view](RestTransfer.lean) carries the
+  certificate with its group. Publication uses the last write in
+  that slot and requires all other final contents too.
+* [A split slice](RestBacking.lean) recovers the whole view in the
+  same final memory, including empty halves. Concatenation describes
+  the mathematical sequence observed at the original address.
+  [Erasure](RestErase.lean) removes all hold and restoration evidence
+  and preserves the ordered runtime instructions and their effect.
+
+These are local judgments over typed inputs. The [slot](RestSlots.lean)
+and [group](RestCases.lean) examples formalize the obligations of
+the linked programs. Extracting the frame from executable lowering,
+constructing the full Core name environment and proving checker
+correspondence remain separate work.
+
 ### Accessor origins and the two observation times
 
 Consider `let x = &mut p.a` followed by a return of `(x.b, p.a.c)`.
@@ -778,10 +830,10 @@ results while the earlier reservation is still exclusive.
 
 These judgments take ordinary typing, the resolved reservations and
 the group restoration decision as inputs. They cover the origins, result
-shape, handoff and observation rules. Proving that every permissible
-mutation restores the entire parent, including its permissions and
-dependent fields, remains part of `fn.accessor.restore`. No executable
-checker correspondence is assumed.
+shape, handoff and observation rules. The [restoration law](RestLaw.lean)
+supplies the condition under which every permitted mutation restores
+the parent, including its permissions and dependent fields. No
+executable checker correspondence is assumed.
 
 ### Separating fields and indexed places
 

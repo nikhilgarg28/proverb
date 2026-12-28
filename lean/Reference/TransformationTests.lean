@@ -2422,6 +2422,38 @@ example : RuleTask.apply (some (Transforms.YieldLife.enter .exclusive [fact true
 
 end
 
+section
+open Validity.RestChecks (addr pairParts unsafe_pair site)
+open Validity.RestCases (two update pair nested outer)
+open Validity.RestTypes (any)
+open Validity.YieldExamples (a b)
+
+example : RuleTask.apply (some (Transforms.RestDefinition.stage
+    (site (pairParts 0 0)) (.isFalse unsafe_pair) (Validity.YieldAliases.pair a b)))
+    .pending = .reject (.inr ()) := rfl
+
+example : RuleTask.apply (some (Transforms.RestRelease.stage (any Nat) (two 7 8)
+    ⟨.parent,[],update 11 12⟩)) .pending = .advance (.filled (pair 11 12)) := rfl
+
+example : RuleTask.apply (some (Transforms.RestRelease.stage (any Nat) (two 7 8)
+    ⟨.parent,[],[(addr 0,none),(addr 1,some 7)]⟩)) .pending =
+    .reject (.inl (.inr ())) := rfl
+
+example : RuleTask.apply (some (Transforms.RestRelease.stage (any Nat) (two 7 8)
+    ⟨.component 0,[],update 11 12⟩)) .pending = .reject (.inl (.inl ())) := rfl
+
+example : RuleTask.apply (some (Transforms.RestRelease.stage (any Nat) (two 7 8)
+    ⟨.parent,[1],update 11 12⟩)) .pending = .reject (.inl (.inl ())) := rfl
+
+example : RuleTask.apply (some (Transforms.RestTree.stage Nat (outer (nested 1 2))))
+    .pending = .advance (.filled [pair 3 2 ++ [(addr 2,0),(addr 3,4)]]) := rfl
+
+example : RuleTask.apply (some (Transforms.RestErase.stage Nat Nat
+    [.inl (.start Validity.RestAccess.inner),.inr 27,.inl (.pass Validity.RestAccess.inner)]))
+    .pending = .advance (.filled [27]) := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -2734,7 +2766,17 @@ run_cmd do
         `Reference.Validity.YieldWrites, `Reference.Validity.YieldEnd,
         `Reference.Validity.YieldFacts, `Reference.Validity.YieldPublish,
         `Reference.Validity.YieldLife, `Reference.Validity.YieldReceipts,
-        `Reference.Validity.YieldPublic, `Reference.Validity.YieldReads].any
+        `Reference.Validity.YieldPublic, `Reference.Validity.YieldReads,
+        `Reference.Validity.RestFrame, `Reference.Validity.RestGather,
+        `Reference.Validity.RestLaw, `Reference.Validity.RestRelease,
+        `Reference.Validity.RestTree, `Reference.Validity.RestNest,
+        `Reference.Validity.RestTypes, `Reference.Validity.RestSlice,
+        `Reference.Validity.RestBacking, `Reference.Validity.RestDefinition,
+        `Reference.Validity.RestTransfer, `Reference.Validity.RestChecks,
+        `Reference.Validity.RestDependent, `Reference.Validity.RestCases,
+        `Reference.Validity.RestAccess, `Reference.Validity.RestSlots,
+        `Reference.Validity.RestErase,
+        `Reference.Validity.RestConnect].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

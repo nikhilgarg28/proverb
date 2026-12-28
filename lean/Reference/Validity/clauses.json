@@ -386,7 +386,7 @@
     ]
   },
   "core.check.accessor-def": {
-    "open": "Supply trusted-body coverage, whole-parent checks and the proof of restoration for all permitted mutations. Relate concrete permission lookup to the resolved storage root in issues/core-relations-readings.md.",
+    "open": "Relate concrete permission lookup to the resolved storage root in issues/core-relations-readings.md item 9. The universal check starts after the caller-independent public type judgment and the complete cut have been supplied.",
     "parts": [
       {
         "quote": "In the definition of an accessor, `return places (p..; t..)` yields the places corresponding to its declared borrowed result components. Each returned place must be rooted as [fn.accessor.origin](04-functions.md) requires: in a parameter held by `&` or `&mut`, in a static, in a name bound by a hold of a place or an accessor call so rooted, or in storage reached through a permission held by `&` or `&mut`. A `&mut` result needs a `&mut` root, and a static is never one. A local, including a by-value parameter, is not a root.",
@@ -497,15 +497,58 @@
           "YieldReturn.disjoint",
           "YieldReturn.conflict"
         ]
+      },
+      {
+        "quote": "A trusted declaration has no body, and this rule does not apply to it. It does apply to a trusted function that has one ([mod.std.trusted.checked](16-modules.md)).",
+        "scope": "Skip body checks for a declaration with no body. Apply exactly the same check to a body under either trust flag.",
+        "proofs": [
+          "RestDefinition.inspected",
+          "RestDefinition.trusted"
+        ]
+      },
+      {
+        "quote": "The body additionally proves [fn.accessor.restore](04-functions.md) for the final mutations allowed by the result modes/types, including restoration of dependent parent fields and permissions. Its signature, not a hidden obligation at each caller, justifies that restoration.",
+        "scope": "At every reachable return require the body law for the same declared modes, resolved addresses, public types and parent requirements. Valid proofs and concrete counterexamples are the inputs to the resolved proof boundary.",
+        "authority": {
+          "chapter": "spec/135-proposed-contracts-as-parameters.md",
+          "rfc": "0135",
+          "passage": "| `core.syntax.functions`, `core.syntax.statements`, `core.check.accessor`, `core.check.accessor-def`, `core.check.accessor.pass`, `core.check.return`, `core.check.release` | The forms and checks under [The core](#the-core). |"
+        },
+        "proofs": [
+          "RestLaw.result_count",
+          "RestLaw.violates",
+          "RestLaw.conjunction",
+          "RestLaw.cases_covered",
+          "RestLaw.weaker",
+          "RestLaw.receipt",
+          "RestRelease.universal",
+          "RestRelease.sound",
+          "RestDefinition.approved",
+          "RestDefinition.accepted",
+          "RestDefinition.invalid",
+          "RestDefinition.through_release",
+          "RestChecks.safe",
+          "RestChecks.counter",
+          "RestChecks.unsafe_pair",
+          "RestChecks.apart_but_invalid",
+          "RestChecks.unsafe_alias",
+          "RestChecks.alias",
+          "RestChecks.shared",
+          "RestChecks.refined",
+          "RestDependent.reclose",
+          "RestDependent.stale",
+          "RestDependent.permissions",
+          "RestDependent.forbid"
+        ]
       }
     ]
   },
   "core.check.accessor.pass": {
-    "open": "Model the complete transfer set, retained remainder, symbolic obligations and group release.",
+    "open": "Link the resolved transfer set to full local cleanup and symbolic proof instantiation across mixed positions.",
     "parts": [
       {
         "quote": "When an accessor returns one or more held places, each is checked against its corresponding declared result mode and origin. The necessary holds pass to the caller with their complete restoration obligations, including retained remainder; no parent is released piecemeal. For each mutable returned component, its eventual content is the enclosing result's `final`, not the current content at the return. Shared components keep their contents.",
-        "scope": "Check all mode and origin correspondences. Trace the original hold through multiple handoffs and through all writes to one slot. The slot supplies its eventual value at release.",
+        "scope": "Check all mode and origin correspondences. Trace the original hold through multiple handoffs and through all writes to one slot. The slot supplies its eventual value at release. The payload now includes the group, certificate, dependent obligations and all other mutable endings. The slot that passes through the enclosing return supplies its eventual observation at release.",
         "authority": {
           "chapter": "spec/135-proposed-contracts-as-parameters.md",
           "rfc": "0135",
@@ -535,7 +578,13 @@
           "YieldEnd.unchanged",
           "YieldEnd.deferred",
           "YieldPublish.settled",
-          "YieldReceipts.nested"
+          "YieldReceipts.nested",
+          "RestTransfer.finished",
+          "RestTransfer.carries",
+          "RestTransfer.preserved",
+          "RestTransfer.last",
+          "RestTransfer.facts",
+          "RestTransfer.blocked"
         ]
       }
     ]
@@ -2022,7 +2071,7 @@
     ]
   },
   "core.check.release": {
-    "open": "Construct the active hold forest and implement the full group restoration, permission, final-substitution, extent and release premises.",
+    "open": "Account for the names after release, path updates, fresh argument variables, full substitution at mixed positions and the entered or pinned checks.",
     "parts": [
       {
         "quote": "Each shared result keeps its yielded content; each mutable result supplies its final content. Only then are the `gives` entries mentioning `final` bound to `zs`, with those component contents and argument variables substituted.",
@@ -2053,6 +2102,75 @@
           "YieldReceipts.ignored",
           "YieldReceipts.wrong_input",
           "YieldReceipts.old_slot"
+        ]
+      },
+      {
+        "quote": "Every hold derived from `x` or a component has ended first, and every exclusive yielded component is whole.",
+        "scope": "Check the child forest before outer release. Require the complete stream of exclusive results. A component alone cannot release any parent.",
+        "proofs": [
+          "RestFrame.unchanged",
+          "RestFrame.footprint",
+          "RestFrame.location",
+          "RestFrame.whole",
+          "RestFrame.current",
+          "RestGather.complete",
+          "RestGather.sound",
+          "RestGather.exact_group",
+          "RestGather.missing",
+          "RestGather.displaced",
+          "RestTree.checked",
+          "RestTree.unique",
+          "RestTree.child_first",
+          "RestTree.no_bypass",
+          "RestNest.checked_all",
+          "RestNest.possible",
+          "RestNest.progress",
+          "RestNest.failed",
+          "RestCases.replacement",
+          "RestCases.missing",
+          "RestCases.split",
+          "RestCases.reversed",
+          "RestCases.through_alias",
+          "RestCases.inner_first",
+          "RestCases.incomplete",
+          "RestCases.early",
+          "RestRelease.begun",
+          "RestRelease.waiting",
+          "RestRelease.partial_group",
+          "RestRelease.pending",
+          "RestRelease.moved"
+        ]
+      },
+      {
+        "quote": "The checked restoration accounts for all final yielded contents and retained remainder and establishes the parents' types and invariants as [fn.accessor.restore](04-functions.md) requires.",
+        "scope": "Recover the whole cut including its retained parts under the universal certificate. Restore the earlier access context only on success.",
+        "proofs": [
+          "RestBacking.join",
+          "RestBacking.release",
+          "RestBacking.wrong_size",
+          "RestBacking.empty_left",
+          "RestBacking.empty_right",
+          "RestDefinition.through_release",
+          "RestAccess.blocked",
+          "RestAccess.ended",
+          "RestAccess.available",
+          "RestAccess.parent_held",
+          "RestAccess.nested",
+          "RestRelease.typed",
+          "RestRelease.released",
+          "RestRelease.arbitrary_write",
+          "RestRelease.universal",
+          "RestRelease.sound"
+        ]
+      },
+      {
+        "quote": "A single component cannot release the parent or establish its final facts.",
+        "scope": "A final fact requires the whole group release. Pending children still block final observations.",
+        "proofs": [
+          "RestTransfer.last",
+          "RestTransfer.facts",
+          "RestTransfer.blocked",
+          "RestRelease.partial_group"
         ]
       }
     ]
@@ -3566,6 +3684,223 @@
       "litmus/fn-accessor/alias-of-local-returned.reject.prvb": "YieldExamples.renamed",
       "litmus/fn-accessor/shared-accessor-chosen-element.accept.prvb": "YieldExamples.frozen",
       "litmus/life-project/shared-local.reject.prvb": "YieldExamples.selector"
+    }
+  },
+  "fn.accessor.restore": {
+    "complete": "The rule starts with a typed yield. The cut describes the borrowed inputs at that site as addressed parts with the shared observations, exclusive slots and all retained storage. Each parent carries its type, permission and invariant judgments on this representation. Ordinary typing supplies the public result type judgment, physical layout, required parent predicates and reachable sites. The body proves the universal law over those sites. Deciding arbitrary proof obligations or computing the cut from source is outside this rule.",
+    "parts": [
+      {
+        "quote": "One parent hold connects all results of an accessor invocation to its borrowed arguments.",
+        "scope": "Reserve the entire borrowed argument group behind the result layout, regardless of which slot is in use.",
+        "exhaustive": "The exposed modes and home addresses must equal all returned places in order. A live group includes every borrowed input. Access against an exclusive parent reservation is impossible, while independent sibling access is still possible. Overlapping exclusive results fail the earlier separation judgment.",
+        "proofs": [
+          "RestLaw.result_count",
+          "RestDefinition.approved",
+          "RestDefinition.accepted",
+          "RestAccess.blocked",
+          "RestAccess.parent_held",
+          "RestAccess.nested",
+          "RestTransfer.carries",
+          "RestConnect.invoked",
+          "RestConnect.overlap"
+        ]
+      },
+      {
+        "quote": "Before it ends, every derived hold has ended, every exclusive result is whole, and all yielded parts and retained remainder are accounted for, with origins and extents preserved.",
+        "scope": "Require a parent request with no live child. Collect every exclusive ending in its original position and retain shared and saved contents.",
+        "exhaustive": "Collection succeeds exactly for the full original address sequence, including path, offset and extent. Each mutable position consumes one present final value. The entire mutable stream must match, with no extra, absent, moved-out or relocated occurrence. Shared and retained positions take the stored values. Ending a component alone cannot succeed.",
+        "proofs": [
+          "RestFrame.unchanged",
+          "RestFrame.footprint",
+          "RestFrame.location",
+          "RestFrame.whole",
+          "RestFrame.current",
+          "RestGather.complete",
+          "RestGather.sound",
+          "RestGather.exact_group",
+          "RestGather.missing",
+          "RestGather.displaced",
+          "RestTypes.tested",
+          "RestTypes.unrestricted",
+          "RestTypes.mutable_eq",
+          "RestTypes.retained_eq",
+          "RestTypes.shared_eq",
+          "RestTypes.two",
+          "RestRelease.begun",
+          "RestRelease.typed",
+          "RestRelease.released",
+          "RestRelease.waiting",
+          "RestRelease.partial_group",
+          "RestRelease.pending",
+          "RestRelease.moved",
+          "RestCases.replacement",
+          "RestCases.missing",
+          "RestCases.reversed",
+          "RestCases.early",
+          "RestCases.through_alias",
+          "RestSlots.no_replace"
+        ]
+      },
+      {
+        "quote": "The accessor's checked restoration re-establishes every borrowed parent's required type, permissions and invariants from final contents.",
+        "scope": "Re-establish the requested type, permissions and invariants of every parent on the reconstructed final store.",
+        "exhaustive": "The group theorem returns the three judgments for each parent simultaneously. The dependent-field instance uses the existing close check on the final cells. Changing an index leaves an old proof unusable, and changing a length invalidates both retained range permissions. Replacement and insertion use the contents at yield, including a parent rebuilt from a by-value input.",
+        "proofs": [
+          "RestLaw.conjunction",
+          "RestLaw.receipt",
+          "RestRelease.sound",
+          "RestDependent.reclose",
+          "RestDependent.stale",
+          "RestDependent.permissions",
+          "RestDependent.forbid",
+          "RestChecks.safe",
+          "RestSlots.linear",
+          "RestSlots.conditional",
+          "RestSlots.put",
+          "RestCases.split"
+        ]
+      },
+      {
+        "quote": "Only then are the parent arguments available and the accessor's final facts established.",
+        "scope": "Return the borrowed arguments to the surrounding environment and expose the final batch only upon group success.",
+        "exhaustive": "The end judgment returns the original outside reservations and the whole group of final contents. The final facts require this same release, using the latest value rather than the receipt. The Slot cases distinguish a missing precondition, a failing discard, a false receipt or final claim and an insufficient public guarantee.",
+        "proofs": [
+          "RestAccess.ended",
+          "RestAccess.available",
+          "RestTransfer.facts",
+          "RestTransfer.blocked",
+          "RestSlots.replace",
+          "RestSlots.old_contents",
+          "RestSlots.old_result",
+          "RestSlots.no_full",
+          "RestSlots.branch",
+          "RestSlots.discard",
+          "RestSlots.no_relation"
+        ]
+      },
+      {
+        "quote": "Its body must justify this restoration for every mutation its result types and modes permit; disjointness alone does not preserve a cross-field invariant.",
+        "scope": "Quantify over all reachable cuts and all mode-permitted final contents satisfying the result types, including writes no current caller makes.",
+        "exhaustive": "The body law is equivalent at each site to restoration on every successful group release. Every permitted mutation has such a release. Two disjoint mutable fields and one mutable alias both allow a write falsifying the same ordered pair requirement. Sharing or enforcing the bound in the signature gives a positive proof.",
+        "proofs": [
+          "RestLaw.violates",
+          "RestLaw.cases_covered",
+          "RestLaw.weaker",
+          "RestRelease.universal",
+          "RestRelease.arbitrary_write",
+          "RestDefinition.invalid",
+          "RestDefinition.through_release",
+          "RestChecks.counter",
+          "RestChecks.unsafe_pair",
+          "RestChecks.apart_but_invalid",
+          "RestChecks.unsafe_alias",
+          "RestChecks.alias",
+          "RestChecks.shared",
+          "RestChecks.refined"
+        ]
+      },
+      {
+        "quote": "No hidden caller obligation or stale proof may justify restoration.",
+        "scope": "The terminal check consults only readiness, whole final values, addresses and the public type judgment. Parent obligations cannot restrict those writes.",
+        "exhaustive": "The signature sees the ordered result contents, without retained parent data. There is no caller proof input. A counterexample refutes the body even if the initial proof was valid and the caller planned to leave the original value untouched.",
+        "proofs": [
+          "RestRelease.released",
+          "RestRelease.universal",
+          "RestRelease.arbitrary_write",
+          "RestDefinition.accepted",
+          "RestDefinition.invalid",
+          "RestDependent.reclose",
+          "RestDependent.stale",
+          "RestDependent.permissions",
+          "RestDependent.forbid"
+        ]
+      },
+      {
+        "quote": "Nested accessors restore their inner views before their parent view.",
+        "scope": "Require all dependent views to be restored first, allowing either visitation order for independent siblings.",
+        "exhaustive": "For arbitrary finite forests the two orders agree on exact successful stores. Every well-typed completion progresses. Under the body certificates, success is equivalent to recursively establishing every parent requirement. The continuation consumes the inner final store, including when the enclosing caller writes again. An unfinished child cannot be bypassed.",
+        "proofs": [
+          "RestTree.checked",
+          "RestTree.unique",
+          "RestTree.child_first",
+          "RestTree.no_bypass",
+          "RestNest.checked_all",
+          "RestNest.possible",
+          "RestNest.progress",
+          "RestNest.failed",
+          "RestCases.inner_first",
+          "RestCases.incomplete",
+          "RestCases.early",
+          "RestAccess.nested"
+        ]
+      },
+      {
+        "quote": "Restoring a slice split returns access to the original storage, not a concatenated copy.",
+        "scope": "A mutable split returns the view at the original location, including empty halves.",
+        "exhaustive": "For every split point through the original extent and every permitted replacement, both views read from one final memory at consecutive offsets. The proof reads that very same memory at the original address for the entire parent. List concatenation describes the observed sequence. No fresh storage or memory update occurs at release.",
+        "proofs": [
+          "RestSlice.contents",
+          "RestSlice.allowed",
+          "RestSlice.safe",
+          "RestSlice.original",
+          "RestSlice.adjacent",
+          "RestBacking.join",
+          "RestBacking.release",
+          "RestBacking.wrong_size",
+          "RestBacking.empty_left",
+          "RestBacking.empty_right"
+        ]
+      },
+      {
+        "quote": "If an accessor passes a yielded place to its caller, the dependent restoration obligations pass with the hold.",
+        "scope": "Pass the dependent group and its proof with any yielded slot.",
+        "exhaustive": "Returning a member carries the same cut, type judgment, certificate and outstanding children. Forwarding preserves this payload through any caller writes, with the final value filling the matching hole in the group. The group checks every other ending too.",
+        "proofs": [
+          "RestTransfer.finished",
+          "RestTransfer.carries",
+          "RestTransfer.preserved",
+          "RestTransfer.last",
+          "RestTransfer.facts",
+          "RestTransfer.blocked",
+          "RestConnect.again",
+          "RestSlots.replace"
+        ]
+      },
+      {
+        "quote": "Hold bookkeeping and restoration evidence are static and introduce no runtime borrow flags.",
+        "scope": "Erase the static group, forwarding and restoration evidence while preserving actual operations.",
+        "exhaustive": "Projection drops exactly those annotations, for any nesting and at any trace position. Folding any runtime transition over the projected stream gives exactly the same state as executing only the dynamic instructions of the annotated trace.",
+        "proofs": [
+          "RestErase.erased",
+          "RestErase.invisible",
+          "RestErase.complete",
+          "RestErase.simulate"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/fn-accessor/accessor-replaces-parent-before-yield.accept.prvb": "RestSlots.put",
+      "litmus/fn-accessor/conditional-accessor-entry-tags-variant-2.reject.prvb": "RestSlots.discard",
+      "litmus/fn-accessor/conditional-accessor-entry-tags.reject.prvb": "RestSlots.branch",
+      "litmus/fn-accessor/conditional-accessor-retains-or-inserts.accept.prvb": "RestSlots.conditional",
+      "litmus/fn-accessor/dependent-field-through-alias.reject.prvb": "RestChecks.alias",
+      "litmus/fn-accessor/exclusive-aliases-apart.accept.prvb": "RestCases.through_alias",
+      "litmus/fn-accessor/mutable-payload-accessor-exclusive-variant-2.reject.prvb": "RestSlots.old_result",
+      "litmus/fn-accessor/mutable-payload-accessor-exclusive-variant-3.reject.prvb": "RestSlots.no_replace",
+      "litmus/fn-accessor/mutable-payload-accessor-exclusive-variant-4.reject.prvb": "RestSlots.no_full",
+      "litmus/fn-accessor/mutable-payload-accessor-exclusive-variant-5.reject.prvb": "RestSlots.old_result",
+      "litmus/fn-accessor/mutable-payload-accessor-exclusive-variant-6.reject.prvb": "RestAccess.parent_held",
+      "litmus/fn-accessor/mutable-payload-accessor-exclusive-variant-7.reject.prvb": "RestSlots.old_contents",
+      "litmus/fn-accessor/mutable-payload-accessor-exclusive-variant-8.reject.prvb": "RestSlots.no_relation",
+      "litmus/fn-accessor/mutable-payload-accessor-exclusive.reject.prvb": "RestSlots.old_contents",
+      "litmus/fn-accessor/mutable-payload-accessor-linear.accept.prvb": "RestSlots.linear",
+      "litmus/type-numeric/accessor-dependent-parent.reject.prvb": "RestChecks.apart_but_invalid",
+      "litmus/type-numeric/accessor-replacement.accept.prvb": "RestCases.replacement",
+      "litmus/type-numeric/accessor-replacement.reject.prvb": "RestCases.missing",
+      "litmus/type-numeric/nested-accessor.accept.prvb": "RestCases.inner_first",
+      "litmus/type-numeric/nested-accessor.reject.prvb": "RestAccess.nested",
+      "litmus/type-numeric/tuple-accessor.accept.prvb": "RestCases.split",
+      "litmus/type-numeric/tuple-accessor.reject.prvb": "RestConnect.overlap"
     }
   },
   "fn.accessor.yield": {
@@ -19464,7 +19799,7 @@
       },
       {
         "quote": "Closing checks each field against its declared type under the current values of its siblings.",
-        "scope": "Reconstruct initialized children and validate each held type under the current sibling observations. Rebuild the whole value in field order.",
+        "scope": "Reconstruct initialized children and validate each held type under the current sibling observations. Rebuild the whole value in field order. An accessor must be able to close the same record under every permitted mutation. A stale proof and two retained permissions illustrate failed reassembly.",
         "exhaustive": "Initialization is equivalent to the absence of any moved child. Success requires every current conversion and determines the reconstructed terms. Every unchanged opening closes and the result agrees with implicit reconstruction for every whole use.",
         "proofs": [
           "FieldRepack.collected",
@@ -19483,7 +19818,11 @@
           "FieldAgreement.retained",
           "FieldCases.moved",
           "FieldCases.drop_one",
-          "FieldCases.repaired"
+          "FieldCases.repaired",
+          "RestDependent.reclose",
+          "RestDependent.stale",
+          "RestDependent.permissions",
+          "RestDependent.forbid"
         ]
       },
       {

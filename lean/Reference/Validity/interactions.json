@@ -7067,5 +7067,70 @@
         "scope": "The immediate and deferred public lists specialize at the same receipt, with eventual contents supplied only after group restoration."
       }
     ]
+  },
+  "Accessor restoration over all permitted mutations": {
+    "rules": [
+      "core.check.accessor-def",
+      "core.check.accessor.pass",
+      "core.check.release",
+      "fn.accessor.restore",
+      "values.open.dependent"
+    ],
+    "open": "Construct the typed frame from lowering and verify the complete release environment, including freshness and pinning. The body theorem is conditional on ordinary typing, the declared result types and actual parent predicates.",
+    "evidence": [
+      {
+        "proof": "RestRelease.universal",
+        "rules": [
+          "fn.accessor.restore",
+          "core.check.accessor-def",
+          "core.check.release"
+        ],
+        "scope": "Every permitted mutation has a release. The body law is equivalent to satisfying all parent requirements on all those releases."
+      },
+      {
+        "proof": "RestDefinition.through_release",
+        "rules": [
+          "fn.accessor.restore",
+          "core.check.accessor-def",
+          "core.check.release"
+        ],
+        "scope": "After the owned operand, origin and separation checks and the definition proof, every permitted write has an exact successful end with restored parents."
+      },
+      {
+        "proof": "RestDependent.reclose",
+        "rules": [
+          "fn.accessor.restore",
+          "core.check.accessor-def",
+          "values.open.dependent"
+        ],
+        "scope": "Dependent parent restoration coincides with rechecking every field against the final observations."
+      },
+      {
+        "proof": "RestDependent.forbid",
+        "rules": [
+          "fn.accessor.restore",
+          "core.check.accessor-def",
+          "values.open.dependent"
+        ],
+        "scope": "Two stale permissions prevent a definition from passing even when the mutable result alone has the correct type."
+      },
+      {
+        "proof": "RestTransfer.facts",
+        "rules": [
+          "fn.accessor.restore",
+          "core.check.accessor.pass",
+          "core.check.release"
+        ],
+        "scope": "Only the final contents of the complete transferred group justify publishing the final propositions."
+      },
+      {
+        "proof": "RestNest.checked_all",
+        "rules": [
+          "fn.accessor.restore",
+          "core.check.release"
+        ],
+        "scope": "Regardless of the traversal order, the release of a certified forest establishes each nested parent judgment."
+      }
+    ]
   }
 }

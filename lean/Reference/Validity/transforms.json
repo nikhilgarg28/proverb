@@ -140,6 +140,64 @@
     }
   },
   "Core checking": {
+    "RestConnect": {
+      "Reference.Validity.RestAccess.live": ["invoked"],
+      "Reference.Validity.Stage.check": ["again", "overlap"]
+    },
+    "RestAccess": {
+      "evidence": ["available", "blocked", "nested", "parent_held"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.RestAccess.endAt": ["ended"]
+    },
+    "RestTransfer": {
+      "Reference.Validity.Stage.check": ["blocked", "last"],
+      "evidence": ["carries", "facts", "preserved"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.RestTransfer.finish": ["finished"]
+    },
+    "RestDefinition": {
+      "Reference.Validity.Stage.check": ["invalid", "through_release", "trusted"],
+      "stage": ["definition", "obligations", "stage"],
+      "verdict Reference.Validity.RestDefinition.approve": ["approved"],
+      "verdict Reference.Validity.RestDefinition.inspect": ["inspected"],
+      "verdict Reference.Validity.Stage.check": ["accepted"]
+    },
+    "RestTypes": {
+      "evidence": ["mutable_eq", "retained_eq", "shared_eq", "two", "unrestricted"],
+      "stage": ["any", "require"],
+      "verdict Reference.Validity.RestTypes.test": ["tested"]
+    },
+    "RestNest": {
+      "Reference.Validity.Stage.check": ["failed"],
+      "evidence": ["possible", "progress"],
+      "verdict Reference.Validity.Stage.check": ["checked_all"]
+    },
+    "RestTree": {
+      "Reference.Validity.Stage.check": ["no_bypass"],
+      "evidence": ["child_first", "unique"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.RestTree.verify": ["checked"]
+    },
+    "RestRelease": {
+      "Reference.Validity.Stage.check": ["arbitrary_write", "moved", "partial_group", "pending", "waiting"],
+      "evidence": ["sound", "universal"],
+      "stage": ["gate", "signature", "stage"],
+      "verdict Reference.Validity.RestRelease.beginAt": ["begun"],
+      "verdict Reference.Validity.RestRelease.fitsTypes": ["typed"],
+      "verdict Reference.Validity.Stage.check": ["released"]
+    },
+    "RestGather": {
+      "Reference.Validity.RestGather.collect": ["complete"],
+      "Reference.Validity.Stage.check": ["displaced", "missing"],
+      "evidence": ["sound"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.RestGather.collect": ["exact_group"]
+    },
+    "RestFrame": {
+      "Reference.Validity.RestFrame.initial": ["unchanged"],
+      "Reference.Validity.RestFrame.receipts": ["current", "whole"],
+      "evidence": ["footprint", "location"]
+    },
     "YieldLife": {
       "Reference.Validity.Stage.check": ["blocked"],
       "evidence": ["observations"],
@@ -675,6 +733,11 @@
     }
   },
   "Erasure": {
+    "RestErase": {
+      "Reference.Validity.RestErase.erase": ["erased", "invisible"],
+      "evidence": ["complete", "simulate"],
+      "stage": ["stage"]
+    },
     "LoanErase": {
       "Reference.Validity.LoanErase.erase": ["erased", "every", "inner", "nonempty", "retained", "supplied"],
       "Reference.Validity.Stage.check": ["compiled", "invisible"],
@@ -1175,6 +1238,29 @@
     }
   },
   "Proof obligations": {
+    "RestDependent": {
+      "Reference.Validity.FieldClose.report": ["permissions"],
+      "evidence": ["forbid", "reclose", "stale"]
+    },
+    "RestChecks": {
+      "Reference.Validity.Stage.check": ["alias", "apart_but_invalid"],
+      "evidence": ["counter", "refined", "safe", "shared", "unsafe_alias", "unsafe_pair"],
+      "stage": ["bounded"]
+    },
+    "RestBacking": {
+      "Reference.Validity.Stage.check": ["release", "wrong_size"],
+      "evidence": ["empty_left", "empty_right", "join"]
+    },
+    "RestSlice": {
+      "Reference.Validity.RestSlice.left": ["adjacent"],
+      "Reference.Validity.RestSlice.observe": ["contents"],
+      "evidence": ["allowed", "original", "safe"],
+      "stage": ["sizes"]
+    },
+    "RestLaw": {
+      "Reference.Validity.RestLaw.outputs": ["result_count"],
+      "evidence": ["cases_covered", "conjunction", "receipt", "violates", "weaker"]
+    },
     "YieldPublish": {
       "Reference.Validity.YieldPublish.emit": ["emitted", "future", "only_declared", "private_choice"],
       "Reference.Validity.YieldPublish.phrase": ["settled"],
@@ -2395,6 +2481,15 @@
     }
   },
   "Source checking": {
+    "RestSlots": {
+      "Reference.Validity.RestSlots.getOrPut": ["branch"],
+      "Reference.Validity.Stage.check": ["conditional", "linear", "no_replace", "old_contents", "old_result", "put", "replace"],
+      "Reference.Validity.YieldPublish.emit": ["no_relation"],
+      "evidence": ["discard", "no_full"]
+    },
+    "RestCases": {
+      "Reference.Validity.Stage.check": ["early", "incomplete", "inner_first", "missing", "replacement", "reversed", "split", "through_alias"]
+    },
     "YieldReads": {
       "Reference.Validity.Stage.check": ["conditional", "front", "replaced"],
       "Reference.Validity.YieldReads.inspect": ["grid", "inner", "original", "outer", "selected"],
