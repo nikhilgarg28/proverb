@@ -12171,6 +12171,41 @@ fn proof_hole_packages_reach_their_decided_verdicts() {
     assert_eq!(packages_reach_their_verdicts("proof-holes", &[]), 33);
 }
 
+#[test]
+fn try_keeps_the_index_bound_under_an_unrelated_eq_requirement() {
+    let w = Workspace::new();
+    let source = r#"pub struct Bag<K: Copy, V: Copy, const N: usize> { xs: [(K, V); N] }
+
+impl<K: Copy + Eq, V: Copy, const N: usize> Bag<K, V, N> {
+    fn index(&self, i: usize) -> (r: Option<usize>)
+        gives(@(match r { Some(j) => j < N, None => true }))
+    {
+        if i < N { Some(i) } else { None }
+    }
+
+    pub fn get(&self, pos: usize) -> Option<V> {
+        let i = self.index(pos)?;
+        let (_, v) = self.xs[i];
+        Some(v)
+    }
+}
+"#;
+    w.write("main.prvb", source);
+    let out = w.run(&["check", "main.prvb"]);
+    assert!(out.status.success(), "{}", text(&out));
+
+    // Branching on Some exposes a guarantee. It cannot create one.
+    let missing = source.replace("gives(@(match r { Some(j) => j < N, None => true }))", "");
+    w.write("main.prvb", &missing);
+    let out = w.run(&["check", "main.prvb"]);
+    let errors = text(&out);
+    assert!(!out.status.success(), "{errors}");
+    assert!(
+        errors.contains("P0312") && errors.contains("self.xs[i]"),
+        "{errors}"
+    );
+}
+
 /// RFC 0002's examples. The two over a `using` block wait for scopes of
 /// any type, which only the built-in lending has today.
 #[test]
