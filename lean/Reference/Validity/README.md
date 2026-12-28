@@ -661,6 +661,28 @@ including the recursive tree, a number with a proof of its bound, and
 the distinction between a proposition field and a proof field. The
 axiom audit excludes classical choice throughout these four modules.
 
+### Bounded universal decisions
+
+[RangeBound](RangeBound.lean) starts with a resolved premise. The input
+identifies the binder, comparison orientation, scope of each endpoint
+and whether the endpoint is well formed in the outer context. The first
+usable upper bound determines a position and exclusive limit. Reversing
+a comparison preserves that limit. An inclusive bound adds one in Nat.
+Other conjuncts retain their meaning. [RangePlan](RangePlan.lean)
+proves that removing just the chosen occurrence gives an equivalent
+bounded proposition. A lower bound in a chain stays in the premise.
+
+[RangeRun](RangeRun.lean) requires a decision of the residual proposition
+under the selected bound, even when the range is empty. If it is missing,
+selection cannot retry a later bound. The semantic run records a visit
+at every index, using increasing order for a deterministic trace. A false
+answer is a successful computation. Limits on the resources available
+to a strategy are separate. [RangeCases](RangeCases.lean) composes two
+bounded decisions. The outer choice is stable under changes to later
+values that leave the outer candidates unchanged. The inner bound may
+depend on the outer index. All four decided fixtures have witnesses,
+including a call whose index precondition follows from the range itself.
+
 ### Transport of logical arguments
 
 [TransportStep](TransportStep.lean) starts with a chosen position among

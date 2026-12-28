@@ -2174,5 +2174,48 @@
         "scope": "Computation on constructed values agrees exactly with matching the variant and all compared fields."
       }
     ]
+  },
+  "Bounded quantifiers and decisions with preconditions": {
+    "rules": [
+      "logic.decide.decider",
+      "logic.decide.fn",
+      "logic.decide.forms",
+      "logic.decide.range"
+    ],
+    "open": "Relate resolved parts to general formation, fact flow and signature lookup. Account for strategy evaluation budgets independently of semantic truth.",
+    "evidence": [
+      {
+        "proof": "RangePlan.chosen",
+        "rules": [
+          "logic.decide.range",
+          "logic.decide.forms"
+        ],
+        "scope": "Exactly the first usable bound of an implication over Nat is selected."
+      },
+      {
+        "proof": "RangePlan.failure",
+        "rules": [
+          "logic.decide.range",
+          "logic.decide.forms"
+        ],
+        "scope": "A wrong binder type or absence of a usable upper bound explains every failed selection."
+      },
+      {
+        "proof": "RangeRun.correct",
+        "rules": [
+          "logic.decide.range",
+          "logic.decide.decider"
+        ],
+        "scope": "The finite computation supplies the required equivalence at the original universal proposition."
+      },
+      {
+        "proof": "RangeCases.application",
+        "rules": [
+          "logic.decide.range",
+          "logic.decide.fn"
+        ],
+        "scope": "The in-range hypothesis at each visit justifies a call with a dependent index precondition."
+      }
+    ]
   }
 }

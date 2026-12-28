@@ -3263,10 +3263,11 @@
     "parts": [
       {
         "quote": "A **decider** of a proposition `P(xs)` is a logic fn `d(xs) -> bool` with a proof of `d(xs) === true <==> P(xs)`. `decide!(P)` is a call of `P`'s decider.",
-        "scope": "A derived identity call succeeds exactly with an applicable entry and the bit that decides the proposition. The three color alternatives exercise the selected call.",
+        "scope": "A derived identity call succeeds exactly with an applicable entry and the bit that decides the proposition. The three color alternatives exercise the selected call. For bounded universal propositions the constructed iteration supplies the proof of the exact result.",
         "proofs": [
           "DecidableInstance.evaluated",
-          "DeriveDecisionCases.cost_cases"
+          "DeriveDecisionCases.cost_cases",
+          "RangeRun.correct"
         ]
       }
     ]
@@ -3342,6 +3343,18 @@
       "litmus/logic-decide/search-reads-a-decision.accept.prvb": "DecisionCases.search"
     }
   },
+  "logic.decide.fn": {
+    "open": "Complete attribute placement, signature and cross-module opacity, ordinary and recursive calls, termination measures and production of a decision from a body.",
+    "parts": [
+      {
+        "quote": "The decider has the fn's parameters and `needs`.",
+        "scope": "In the list example the generated body of small_at carries its actual index precondition. The enclosing quantifier supplies it on every call.",
+        "proofs": [
+          "RangeCases.application"
+        ]
+      }
+    ]
+  },
   "logic.decide.forms": {
     "open": "Complete the mutually dependent form rules, including fact flow, type and member lookup, negative evidence and diagnostics. Resolve the remaining table rows and exclusions.",
     "parts": [
@@ -3360,6 +3373,14 @@
         "scope": "Given both exactness and a decision of identity, the same bit decides the chosen relation and its negation.",
         "proofs": [
           "DecidableMember.relation"
+        ]
+      },
+      {
+        "quote": "| `forall \\|i: Nat\\| P` | `logic.decide.range` |",
+        "scope": "The range selection check covers the shape of the binder and its premise. The independent range judgment also checks the residual decision.",
+        "proofs": [
+          "RangePlan.chosen",
+          "RangePlan.failure"
         ]
       }
     ]
@@ -3386,6 +3407,92 @@
         ]
       }
     ]
+  },
+  "logic.decide.range": {
+    "complete": "At the resolved quantifier boundary covers the order of bound selection, validity and failure of a decision for the remaining proposition, all visits and the original universal truth condition. Resolution supplies binder occurrences, scope and endpoint well-formedness in the outer context.",
+    "parts": [
+      {
+        "quote": "`forall |i: Nat| P ==> Q` has a decider when one of the `&&` parts of `P` bounds `i`: it is `i < e` or `i <= e`, also written `e > i` or `e >= i` or as the end of a chain `a <= i < e`.",
+        "scope": "Flattening preserves conjunctions and the earlier links of a chain. Both orientations of strict and inclusive upper bounds normalize to an exclusive limit.",
+        "exhaustive": "Every comparison orientation and endpoint status. Other conjuncts remain in the residual premise. Strict and inclusive bounds include the case of zero.",
+        "proofs": [
+          "RangeBound.split_at",
+          "RangeBound.flattened",
+          "RangeBound.recognized",
+          "RangeBound.interval",
+          "RangePlan.chain",
+          "RangeCases.from_index"
+        ]
+      },
+      {
+        "quote": "The bound used is the first, from the left, whose `e` does not mention `i` or a later variable and needs no other part of `P` to be well-formed.",
+        "scope": "The selected occurrence has a usable endpoint and all earlier parts fail that test. An expression mentioning the binder, a later binder or needing other facts is skipped.",
+        "exhaustive": "The two directions characterize every split of any finite ordered conjunction. Includes multiple usable bounds and no usable bound.",
+        "proofs": [
+          "RangeBound.skipped",
+          "RangeBound.found",
+          "RangeBound.complete",
+          "RangeBound.selected",
+          "RangeBound.absent",
+          "RangeBound.positions",
+          "RangeBound.stable",
+          "RangePlan.chosen",
+          "RangeCases.independent",
+          "RangeCases.earliest",
+          "RangeCases.below_first"
+        ]
+      },
+      {
+        "quote": "The proposition without that part must have a decider for an `i` within the bound.",
+        "scope": "Remove exactly the selected occurrence. The body must supply a decision under the selected bound. A missing decision rejects at that occurrence without looking for another.",
+        "exhaustive": "The residual is the implication from every unselected part. Supplied and missing evidence are distinct even for an empty range.",
+        "proofs": [
+          "RangePlan.remove",
+          "RangePlan.equivalent",
+          "RangeRun.errors",
+          "RangeCases.no_retry"
+        ]
+      },
+      {
+        "quote": "The decider tries each such `i`.",
+        "scope": "For every in-range index the run visits it once, records the bit justified by its body and returns true exactly when the original universal proposition holds.",
+        "exhaustive": "Every finite limit including zero. The trace uses ascending order as a representation of the visits. This judgment assumes the supplied decisions complete. Resource limits belong to the evaluation strategy.",
+        "proofs": [
+          "RangeRun.indices",
+          "RangeRun.reads",
+          "RangeRun.computes",
+          "RangeRun.correct",
+          "RangeRun.executed",
+          "RangeCases.application"
+        ]
+      },
+      {
+        "quote": "`forall |i: Nat, j: Nat| P ==> Q` is a `forall` over `i` of one over `j`, so `P` bounds `i` without `j`.",
+        "scope": "A later binder is unavailable for selecting the outer limit. Once that limit is fixed, each inner selection may depend on the earlier value. Nested decisions agree with the two-binder proposition.",
+        "exhaustive": "Arbitrary residual predicates depending on both variables, arbitrary inner limits and decisions. The theorem composes again with an inner decision for more variables.",
+        "proofs": [
+          "RangeCases.independent",
+          "RangeCases.nested",
+          "RangeCases.telescope"
+        ]
+      },
+      {
+        "quote": "A `forall` over another type has no decider. ```proverb logic fn all_small(l: List<Nat>) -> bool { decide!(forall |i: Nat| i < len(l) ==> l[i] < 10) } // accept logic fn all(p: Nat -> bool) -> bool { decide!(forall |i: Nat| p(i)) } // reject: P0325 ```",
+        "scope": "The selection stage rejects any non-Nat binder and a Nat binder without an implication containing a valid upper bound.",
+        "exhaustive": "The binder partition covers all three input shapes. Includes a list-length guard for safe indexing and a lower bound without an upper bound.",
+        "proofs": [
+          "RangePlan.failure",
+          "RangeCases.unbounded",
+          "RangeCases.application"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/logic-decide/bounded-forall.accept.prvb": "RangeCases.from_index",
+      "litmus/logic-decide/fn-with-needs.accept.prvb": "RangeCases.application",
+      "litmus/logic-decide/bound-needs-another-part.reject.prvb": "RangeCases.below_first",
+      "litmus/logic-decide/unbounded-forall.reject.prvb": "RangeCases.unbounded"
+    }
   },
   "logic.eq": {
     "complete": "The equality judgment starts at a pair of values of the same logical type. The governing text of RFC 0120 retains only identity as the basis for substitution. The mechanisms that request individual substitutions have separate rules.",

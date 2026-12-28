@@ -524,6 +524,29 @@
     }
   },
   "Proof obligations": {
+    "RangeCases": {
+      "Reference.Validity.RangeRun.evaluate": ["from_index", "nested", "telescope"],
+      "Reference.Validity.RangeRun.run": ["application"],
+      "decide Reference.Validity.RangePlan.select": ["below_first", "earliest", "independent", "unbounded"],
+      "decide Reference.Validity.RangeRun.run": ["no_retry"]
+    },
+    "RangeRun": {
+      "Reference.Validity.RangeRun.evaluate": ["computes", "correct", "indices", "reads"],
+      "Reference.Validity.RangeRun.run": ["errors"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.RangeRun.run": ["executed"]
+    },
+    "RangePlan": {
+      "Reference.Validity.RangePlan.select": ["chain", "failure"],
+      "evidence": ["equivalent", "remove"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.RangePlan.select": ["chosen"]
+    },
+    "RangeBound": {
+      "Reference.Validity.RangeBound.find": ["absent", "positions", "selected", "stable"],
+      "Reference.Validity.RangeBound.limit": ["recognized", "skipped"],
+      "evidence": ["complete", "flattened", "found", "interval", "split_at"]
+    },
     "DecisionCases": {
       "Reference.Validity.DecisionFact.learn": ["bare"],
       "Reference.Validity.LogicalIf.named": ["named"],

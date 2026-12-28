@@ -103,6 +103,10 @@ import Reference.Validity.ParameterMove
 import Reference.Validity.Place
 import Reference.Validity.Primitive
 import Reference.Validity.Projection
+import Reference.Validity.RangeBound
+import Reference.Validity.RangeCases
+import Reference.Validity.RangePlan
+import Reference.Validity.RangeRun
 import Reference.Validity.ProofConstant
 import Reference.Validity.ProjectionBinding
 import Reference.Validity.ProjectionRead

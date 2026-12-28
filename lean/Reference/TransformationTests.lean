@@ -520,6 +520,36 @@ example : RuleTask.apply (some (Transforms.DecidableInstance.stage (A := fun _ =
     {tagged true with entries := fun _ => none})) .pending = .reject () := rfl
 end
 
+section
+open Validity.RangeBound Validity.RangeCases
+
+example : RuleTask.apply (some (Transforms.RangePlan.stage .otherType)) .pending =
+    .reject .wrongType := rfl
+example : RuleTask.apply (some (Transforms.RangePlan.stage .noImplication)) .pending =
+    .reject .noUpper := rfl
+example : RuleTask.apply (some (Transforms.RangeCases.below_first [3])) .pending =
+    .reject .noUpper := rfl
+example : RuleTask.apply (some (Transforms.RangeCases.unbounded 0)) .pending =
+    .reject .noUpper := rfl
+example : RuleTask.apply (some (Transforms.RangeCases.earliest 9 1)) .pending =
+    .advance (.filled ⟨[],.upper .le (.outer 9),[bound 1],10⟩) := rfl
+example : RuleTask.apply (some (Transforms.RangeCases.independent 2 3)) .pending =
+    .advance (.filled ⟨[.upper .lt (.later (fun _ => 2)),.upper .le (.current (fun i => i+1))],
+      .upper .ge (.outer 3),[],4⟩) := rfl
+example : RuleTask.apply (some (Transforms.RangePlan.stage
+    (.nat (.atom (.upper .gt (.outer 2)))))) .pending =
+    .advance (.filled ⟨[],.upper .gt (.outer 2),[],2⟩) := rfl
+example : RuleTask.apply (some (Transforms.RangeCases.no_retry 0 2 (fun _ => True)
+    (fun _ => none) rfl)) .pending = .reject (.noBody ⟨[],bound 0,[bound 2],0⟩) := rfl
+example : RuleTask.apply (some (Transforms.RangeRun.stage (.atom (bound 0))
+    (small []) (underBound []))) .pending = .advance (.filled ⟨[],true⟩) := rfl
+example : RuleTask.apply (some (Transforms.RangeRun.stage (.atom (bound 3))
+    (small [0,10,9]) (underBound [0,10,9]))) .pending =
+    .advance (.filled ⟨[(0,true),(1,false),(2,true)],false⟩) := rfl
+example : RuleTask.apply (some (Transforms.RangeCases.from_index [4,0,0] 1)) .pending =
+    .advance (.filled ⟨[(0,true),(1,true),(2,true)],true⟩) := rfl
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -533,7 +563,9 @@ run_cmd do
         `Reference.Validity.DecidableMember, `Reference.Validity.DecidableLibrary,
         `Reference.Validity.DecidableTuple, `Reference.Validity.DecidableCases,
         `Reference.Validity.DecidableDerive, `Reference.Validity.DecidableRequest,
-        `Reference.Validity.DecidableInstance, `Reference.Validity.DeriveDecisionCases].any
+        `Reference.Validity.DecidableInstance, `Reference.Validity.DeriveDecisionCases,
+        `Reference.Validity.RangeBound, `Reference.Validity.RangePlan,
+        `Reference.Validity.RangeRun, `Reference.Validity.RangeCases].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do
