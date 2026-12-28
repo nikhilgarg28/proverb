@@ -210,6 +210,8 @@ def attach_retirements(index, retirements):
             require(not row.get('parts') and not row.get('stale'),
                     f'{key}: cannot retire a current or stale claim')
             row['retirement'] = dict(authority=anchor, accepted=accepted)
+            if revisions:
+                row['unreviewedRevisions'] = []
 
 
 def attach_references(index, entries):
@@ -393,10 +395,13 @@ def attach_clauses(index, audit, records, changed):
     witnesses = semantic_witnesses(records)
     for key, row in index.items():
         body = ' '.join(row['english'].split())
-        if key in amendments:
-            row['revisions'] = amendments[key]
+        revisions = amendments.get(key, [])
+        if revisions:
+            row['revisions'] = revisions
+            row['unreviewedRevisions'] = list(revisions)
         else:
             row.pop('revisions', None)
+            row.pop('unreviewedRevisions', None)
         row['unmapped'] = [body]
         if key not in records:
             continue
@@ -444,7 +449,18 @@ def attach_clauses(index, audit, records, changed):
             source = part.get('rfc')
             english = accepted_design(source, key) if 'rfc' in part else body
             start = english.find(quote)
-            current = 'authority' not in part or current_authority(part['authority'], amendments.get(key, []))
+            anchors = part.get('authority', [])
+            if not isinstance(anchors, list):
+                anchors = [anchors]
+            require('authority' not in part or anchors, f'{key}: empty authority list')
+            current = True
+            for anchor in anchors:
+                if not current_authority(anchor, revisions):
+                    current = False
+                elif 'revision' in anchor:
+                    cited = dict(anchor, revision=' '.join(anchor['revision'].split()))
+                    if cited in row['unreviewedRevisions']:
+                        row['unreviewedRevisions'].remove(cited)
             if not current or start < 0 or english.find(quote, start + 1) >= 0:
                 # Design-only edits may invalidate a citation before a build
                 # updates it. Keep the gap visible across subsequent runs.
@@ -453,6 +469,13 @@ def attach_clauses(index, audit, records, changed):
                 row['stale'] = True
             else:
                 spans.setdefault(source, []).append((start, start + len(quote)))
+        # A new amendment leaves the old paragraph and all its citations
+        # intact. A whole-rule review must explicitly account for that row.
+        pending = row.get('unreviewedRevisions')
+        if review == 'complete' and pending:
+            require(CLAUSES not in changed or previous.get(key) == record,
+                    f'{key}: review accepted amendments before claiming coverage: {pending}')
+            row['stale'] = True
         if row.get('stale'):
             continue
         for intervals in spans.values():
@@ -722,6 +745,9 @@ def main():
              f"{sum(bool(r['unmapped']) for r in index.values())} IDs have unmapped text. "
              f"Stale claims excluded for {len(stale)} IDs. All claims need English review.",
              f"{len(sections)} unmarked sections, trust documents and accepted revision rows to classify separately.",
+             f"{sum(len(r.get('unreviewedRevisions', [])) for r in index.values())} of "
+             f"{sum(len(r.get('revisions', [])) for r in index.values())} accepted amendment "
+             f"links to marked rules await review.",
              f"{len(index)} rules including proposals. {counts['index']} in RULES.tsv, "
              f"{counts['definitions']} with explicitly linked definitions, "
              f"{counts['steps']} linked to translation steps, {counts['litmus']} cited by selected litmus files.",

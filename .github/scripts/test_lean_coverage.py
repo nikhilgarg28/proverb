@@ -278,8 +278,9 @@ throw (CoreSpec.err rule "detail")
     def test_retirement_requires_unique_authority_and_no_active_claims(self):
         anchor = dict(rfc='0002', revision='Retired.')
         entry = dict(rules={'a.b': []}, authority=anchor)
-        rows = {'a.b': dict(revisions=[anchor])}
+        rows = {'a.b': dict(revisions=[anchor], unreviewedRevisions=[anchor])}
         audit.attach_retirements(rows, [entry])
+        self.assertEqual(rows['a.b']['unreviewedRevisions'], [])
         with self.assertRaisesRegex(ValueError, 'duplicate'):
             audit.attach_retirements(rows, [entry])
         for row in [{}, dict(revisions=[anchor, dict(rfc='0003', revision='Restored.')]),
@@ -375,6 +376,54 @@ throw (CoreSpec.err rule "detail")
                  '| Rule | Examples |\n|---|---|\n| `a.b` | Sample. |\n'
                  '| Rule | What changed | Decision |\n|---|---|---|\n| `a.b` | Maybe. | Open. |')
         self.assertEqual(list(audit.revision_rows()), [])
+
+    def test_new_amendment_invalidates_whole_review_with_unchanged_text(self):
+        part = dict(quote='Old.', scope='Old.', exhaustive='Only clause.', proofs=['Demo.go'])
+        records = {'a.b': dict(parts=[part], complete='Whole rule.')}
+        rows = {audit.VALIDITY + 'Demo.lean': [dict(kind='theorem', name='go', rules=['a.b'])]}
+        index = {'a.b': dict(english='Old.')}
+        rfc = '- **Status:** accepted\n| Rule | Revision |\n|---|---|\n| `a.b` | New. |'
+        self.put('design/rfcs/0009-update.md', rfc)
+        audit.attach_clauses(index, rows, records, {})
+        self.assertTrue(index['a.b'].get('stale'))
+        self.assertEqual(index['a.b']['unreviewedRevisions'], [dict(rfc='0009', revision='New.')])
+        with self.assertRaisesRegex(ValueError, 'review accepted amendments'):
+            audit.attach_clauses(index, rows, records, {audit.CLAUSES: '{}'})
+        partial = {'a.b': dict(parts=[part], open='Review the amendment.')}
+        index = {'a.b': dict(english='Old.')}
+        audit.attach_clauses(index, rows, partial, {})
+        self.assertNotIn('stale', index['a.b'])
+        self.assertEqual(index['a.b']['unreviewedRevisions'], index['a.b']['revisions'])
+
+    def test_chapter_and_multiple_amendments_are_all_checked(self):
+        text = '- **Status:** accepted\n| Rule | Change |\n|---|---|\n| `a.b` | Revision. |'
+        path = self.put('design/rfcs/0008-first.md', text)
+        other = self.put('design/rfcs/0009-next.md', text)
+        chapter = self.put('spec/first.md', '[RFC 0008](../design/rfcs/0008-first.md)\nCurrent.')
+        anchors = [dict(rfc='0008', chapter=chapter, passage='Current.'),
+                   dict(rfc='0008', revision='Revision.'), dict(rfc='0009', revision='Revision.')]
+        part = dict(quote='Old.', scope='Updated.', exhaustive='All.', proofs=['Demo.go'], authority=anchors)
+        records = {'a.b': dict(parts=[part], complete='Both reviewed.')}
+        rows = {audit.VALIDITY + 'Demo.lean': [dict(kind='theorem', name='go', rules=['a.b'])]}
+
+        def read():
+            index = {'a.b': dict(english='Old.')}
+            audit.attach_clauses(index, rows, records, {})
+            return index['a.b']
+
+        self.assertNotIn('stale', read())
+        self.assertEqual(read()['unreviewedRevisions'], [])
+        self.put(other, text.replace('Revision.', 'Changed.'))
+        self.assertTrue(read().get('stale'))
+        self.put(other, text)
+        self.put(path, text.replace('accepted', 'proposed'))
+        self.assertTrue(read().get('stale'))
+        self.put(path, text)
+        self.put(chapter, 'No longer current.')
+        self.assertTrue(read().get('stale'))
+        part['authority'] = []
+        with self.assertRaisesRegex(ValueError, 'empty authority'):
+            read()
 
     def test_accepted_amendments_only_attach_to_the_rule_column(self):
         text = ('- **Status:** accepted\n## Rules revised when built\n'

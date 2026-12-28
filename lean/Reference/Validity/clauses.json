@@ -2156,13 +2156,24 @@
     "parts": [
       {
         "quote": "`#[model(derive(PartialEquiv, Equiv))]` asks for those implementations on the structural model. Without it the structural model has no `==`.",
-        "scope": "Install the requested model relations with their required parents and components. No request for PartialEquiv leaves the structural model without equality.",
+        "scope": "Install the requested model relations with their required parents and components. No request for PartialEquiv leaves the structural model without equality. RFC 0028 moves the request inside the Model derive. This judgment begins after the attribute is read by gen.derive.args.",
         "exhaustive": "The decision fixes the exact installed level for every resolved request, component evidence map and parent map. It produces ordinary declared members for each available level. Omission cannot fall back to a manual entry.",
         "proofs": [
           "CheckedDerive.structural",
           "CheckedDerive.omitted",
           "CheckedDerive.members",
           "CheckedDerive.installed"
+        ],
+        "authority": [
+          {
+            "rfc": "0028",
+            "chapter": "spec/30-proposed-surface-grammar.md",
+            "passage": "`gen.derive.model` and `gen.derive.model.relations`: the relations are asked for with `#[derive(Model(derive(PartialEquiv, Equiv)))]` (`gen.derive.args`), in place of a separate `#[model(derive(PartialEquiv, Equiv))]`. The example becomes `#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Clone)]`."
+          },
+          {
+            "rfc": "0028",
+            "revision": "The relations are asked for with `#[derive(Model(derive(PartialEquiv, Equiv)))]` (`gen.derive.args`)."
+          }
         ]
       },
       {
@@ -2175,7 +2186,7 @@
       },
       {
         "quote": "``` #[derive(Model, PartialEq, Eq, Clone)] #[model(derive(PartialEquiv, Equiv))] struct Point { x: u32, y: u32 } // ModelOf<Point> is a logical struct { x: Nat, y: Nat } with field-wise ==. // Point's derived eq compares field by field, and is checked to agree with it. ```",
-        "scope": "Point maps both u32 fields into Nat. Its generated comparison is checked against the fieldwise relation on those same two model fields.",
+        "scope": "Point maps both u32 fields into Nat. Its generated comparison is checked against the fieldwise relation on those same two model fields. The current spelling uses one nested derive for Point.",
         "exhaustive": "The example computes the model for arbitrary coordinates and checks the comparison contract universally. The shared-shape proof also covers arbitrary aggregate declarations.",
         "proofs": [
           "StructuralDerive.projected",
@@ -2184,7 +2195,12 @@
           "StructuralCases.both_code",
           "StructuralCases.point",
           "CheckedDerive.matching"
-        ]
+        ],
+        "authority": {
+          "rfc": "0028",
+          "chapter": "spec/30-proposed-surface-grammar.md",
+          "passage": "`gen.derive.model` and `gen.derive.model.relations`: the relations are asked for with `#[derive(Model(derive(PartialEquiv, Equiv)))]` (`gen.derive.args`), in place of a separate `#[model(derive(PartialEquiv, Equiv))]`. The example becomes `#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Clone)]`."
+        }
       }
     ]
   },
@@ -3871,11 +3887,17 @@
           "IndexRequest.prepared",
           "IndexCases.places"
         ],
-        "authority": {
-          "chapter": "spec/138-proposed-constants.md",
-          "rfc": "0138",
-          "passage": "`types.param.const`, revised: A const parameter is declared `const N: T` in the generic parameters of a function, method, struct, enum, union, trait, implementation, logic fn or type alias. `T` is `Literal` and `Structural`, holds no proof, and names no generic parameter. A logical parameter `n: T` may be declared in the same places, a trait among them with a parameter of any logical type (`gen.trait.logical` is revised, which allows only an opaque one)."
-        }
+        "authority": [
+          {
+            "chapter": "spec/138-proposed-constants.md",
+            "rfc": "0138",
+            "passage": "`types.param.const`, revised: A const parameter is declared `const N: T` in the generic parameters of a function, method, struct, enum, union, trait, implementation, logic fn or type alias. `T` is `Literal` and `Structural`, holds no proof, and names no generic parameter. A logical parameter `n: T` may be declared in the same places, a trait among them with a parameter of any logical type (`gen.trait.logical` is revised, which allows only an opaque one)."
+          },
+          {
+            "rfc": "0138",
+            "revision": "Constants are members; a logical parameter may have any logical type"
+          }
+        ]
       },
       {
         "quote": "`trait Allocator<by: AllocId>` is implemented by an allocator for its own identity, and a bound `A: Allocator<a>` asks for an allocator of identity `a`.",
@@ -10419,11 +10441,17 @@
         "quote": "`N` is an integer const parameter or a literal.",
         "scope": "The original literal or parameter restriction is superseded. Every length uses the const argument judgment at usize.",
         "exhaustive": "All resolved expressions are checked, including computed constants and lengths of a different type.",
-        "authority": {
-          "chapter": "spec/138-proposed-constants.md",
-          "rfc": "0138",
-          "passage": "`types.array`, revised in one sentence: in `[T; N]`, `N` is a const argument of type `usize` (`types.arg.const`)."
-        },
+        "authority": [
+          {
+            "chapter": "spec/138-proposed-constants.md",
+            "rfc": "0138",
+            "passage": "`types.array`, revised in one sentence: in `[T; N]`, `N` is a const argument of type `usize` (`types.arg.const`)."
+          },
+          {
+            "rfc": "0138",
+            "revision": "As chapter 138 says"
+          }
+        ],
         "proofs": [
           "ConstForm.length",
           "ArrayLayout.constant_length",
@@ -10725,11 +10753,17 @@
         "quote": "So a struct with a proof field or a logical field is not `Literal`, and a refined type cannot yet be the type of a constant or a static.",
         "scope": "RFC 0138 allows proof types and proof fields. The separate ban on other logical fields remains. A proof-bearing literal constant can succeed although the same type fails const parameter admission.",
         "exhaustive": "The proof case works for every aggregate kind. A field without Literal still fails the general derivation and instance tests. The constant and parameter checks use the same type.",
-        "authority": {
-          "chapter": "spec/138-proposed-constants.md",
-          "rfc": "0138",
-          "passage": "`types.class.literal`, revised in one point: a proof type `@P` is `Literal`, and a struct, enum or union that declares `Literal` may have a field of such a type."
-        },
+        "authority": [
+          {
+            "chapter": "spec/138-proposed-constants.md",
+            "rfc": "0138",
+            "passage": "`types.class.literal`, revised in one point: a proof type `@P` is `Literal`, and a struct, enum or union that declares `Literal` may have a field of such a type."
+          },
+          {
+            "rfc": "0138",
+            "revision": "A proof is `Literal`; a const argument and a constant of a type parameter form handles; a bare literal also as a result and in a comparison"
+          }
+        ],
         "proofs": [
           "LiteralClass.proof_field",
           "LiteralClass.parameter",
@@ -11026,11 +11060,17 @@
         "quote": "A const parameter is an integer.",
         "scope": "All nine generic declaration kinds admit a const binder exactly for a closed Literal and Structural type with no proof component. They also permit logical parameters, including a non-opaque type on a trait. Literal evidence comes from the recursive class judgment. A proof component disqualifies a parameter even when the refined type can initialize a constant. The Structural component is a visible implementation with a checked law.",
         "exhaustive": "The success and fault judgments cover every class combination and any nested proof and generic occurrences. List traversal preserves declared types and order for any number of parameters. The accepted amendment supplies both the const and logical parameter clauses.",
-        "authority": {
-          "chapter": "spec/138-proposed-constants.md",
-          "rfc": "0138",
-          "passage": "`types.param.const`, revised: A const parameter is declared `const N: T` in the generic parameters of a function, method, struct, enum, union, trait, implementation, logic fn or type alias. `T` is `Literal` and `Structural`, holds no proof, and names no generic parameter. A logical parameter `n: T` may be declared in the same places, a trait among them with a parameter of any logical type (`gen.trait.logical` is revised, which allows only an opaque one)."
-        },
+        "authority": [
+          {
+            "chapter": "spec/138-proposed-constants.md",
+            "rfc": "0138",
+            "passage": "`types.param.const`, revised: A const parameter is declared `const N: T` in the generic parameters of a function, method, struct, enum, union, trait, implementation, logic fn or type alias. `T` is `Literal` and `Structural`, holds no proof, and names no generic parameter. A logical parameter `n: T` may be declared in the same places, a trait among them with a parameter of any logical type (`gen.trait.logical` is revised, which allows only an opaque one)."
+          },
+          {
+            "rfc": "0138",
+            "revision": "As chapter 138 says"
+          }
+        ],
         "proofs": [
           "ConstParameter.admitted",
           "ConstParameter.errors",

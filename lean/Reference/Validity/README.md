@@ -345,6 +345,14 @@ requirement. A whole rule requires exhaustive coverage of all its clauses
 and a positive review of the English. The audit checks its text coverage and theorem references.
 A review still has to check that those theorems express the English.
 
+An accepted RFC can change a rule without editing its marked paragraph.
+Each affected clause cites the governing row in `authority`, optionally
+alongside other authorities such as the chapter text. The coverage
+report lists uncited rows in `unreviewedRevisions`. An added, changed
+or removed amendment invalidates the previous whole-rule review and
+any joint proof relying on it. This check covers the recognized revision
+tables. Prose amendments still require separate review.
+
 The [interaction register](interactions.json) lists decisions shared by
 rules. Each entry identifies which rules a theorem relates, the scope of
 that proof and the remaining obligation. In the per-rule report,
