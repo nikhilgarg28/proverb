@@ -733,6 +733,41 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Proofs in tuples of borrowed places
+
+[RFC 0136](../../../spec/136-proposed-places-with-proofs.md) gives a
+shared tuple argument a local list of proof terms at each expanded
+tuple. The [source judgment](LoanSource.lean) separates that list from
+the places while retaining the order of both. An inner tuple supplied
+as one place contributes no extra terms. [LoanBoundary](LoanBoundary.lean)
+proves when a whole place is required, including an exclusive loan of a
+tuple with proofs or a tuple with a nonproof logical component.
+
+[LoanTime](LoanTime.lean) uses the observations after evaluating all
+arguments. [LoanCheck](LoanCheck.lean) checks the components at those
+observations. An inner group starts with the enclosing prefix. On return,
+the continuation sees that group as one value. [LoanOrder](LoanOrder.lean)
+identifies the proof term at each position. [LoanAgreement](LoanAgreement.lean)
+shows that ordinary by-value construction gives the identical value.
+
+[LoanReplay.equivalent](LoanReplay.lean) relates the two judgments at the
+same resolved type. Every successful [Core argument](LoanCore.lean) can be
+written in source order with explicit proofs and checked again to give the
+same argument and value. For the forward direction the ordinary proof
+provider must produce terms that pass the term judgment at their goals.
+[LoanErase](LoanErase.lean) proves that projecting directly to the ordinary
+tree of places agrees with checking and then erasing every proof list.
+Every expanded node contains a place.
+
+These are spec judgments. Ordinary name and type resolution supply the
+declarations, place identities, types, access rights and tuple representation.
+The [nine litmus programs](../../../litmus-packages/place-tuples) have
+[semantic witnesses](LoanCases.lean) using [a small fact context](LoanFacts.lean).
+For the trait example the selected associated type equality is an input.
+[Additional cases](LoanGuards.lean) check whole places, permission state,
+empty inner groups, misplaced terms and two individually ordered lists.
+Running the programs through the existing checkers remains separate.
+
 ### Dependent tuples and stale fields
 
 [TupleDeclaration](TupleDeclaration.lean) takes the free occurrences of each

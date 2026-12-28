@@ -2272,6 +2272,57 @@ example (n : Nat) : RuleTask.apply (some (Transforms.FieldRepack.stage rules wor
 
 end
 
+section
+open Validity.LoanCases (exampleAt triple argument direct plain cross outerResult across pair)
+open Validity.LoanGuards (two separate both double wire no_places)
+open Validity.LoanFacts (datum)
+
+example : RuleTask.apply (some (Transforms.LoanCore.pipeline
+    (exampleAt 0 1) (triple 0 1) (argument none))) .pending =
+      .advance (.filled direct) := by
+  rw [RuleTask.advance_iff]
+  exact Validity.LoanCases.proof.1
+
+example : RuleTask.apply (some (Transforms.LoanTime.stage
+    (exampleAt 0 1) (triple 0 1) [(1,datum 9)] (argument (some 7))))
+    .pending = .reject (.inr ()) := by
+  rw [RuleTask.reject_iff]
+  exact Validity.LoanCases.after_change.1
+
+example : RuleTask.apply (some (Transforms.LoanCore.stage
+    (exampleAt 2 1) [] (triple 0 1) (plain 7))) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.LoanCore.stage
+    (exampleAt 0 1) [] cross outerResult.core)) .pending =
+      .advance (.filled outerResult.values) := by
+  rw [RuleTask.advance_iff]
+  exact Validity.LoanCases.about_outer.2.1
+
+example : RuleTask.apply (some (Transforms.LoanReplay.stage cross
+    (Validity.LoanShape.written outerResult.core))) .pending = .advance (.filled across) := rfl
+
+example : RuleTask.apply (some (Transforms.LoanErase.stage outerResult.core)) .pending =
+    .advance (.filled (.one 0 (.node (.one 1 (.one 2 .nil)) .nil))) := by
+  rw [RuleTask.advance_iff]
+  exact Validity.LoanCases.erasure
+
+example : RuleTask.apply (some (Transforms.LoanSource.stage .read (pair no_places)
+    (.place .read 0 (.nested (.term (some 8) .nil) .nil)))) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.LoanSource.stage .write (triple 0 1)
+    (.place .write 0 (.place .write 1 (.term (some 7) .nil))))) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.LoanCore.stage two [] double (wire [7,8])))
+    .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.LoanCore.stage two [] both (separate 7 8)))
+    .pending = .advance (.filled [datum 0,datum 3,.proof 8]) := rfl
+
+example : RuleTask.apply (some (Transforms.LoanCore.stage two [] both (separate 8 7)))
+    .pending = .reject () := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -2556,7 +2607,14 @@ run_cmd do
         `Reference.Validity.FieldOpening, `Reference.Validity.FieldFreeze,
         `Reference.Validity.FieldIndices, `Reference.Validity.FieldClose,
         `Reference.Validity.FieldRepack, `Reference.Validity.FieldCases,
-        `Reference.Validity.FieldAgreement].any
+        `Reference.Validity.FieldAgreement,
+        `Reference.Validity.LoanShape, `Reference.Validity.LoanSource,
+        `Reference.Validity.LoanBoundary, `Reference.Validity.LoanRead,
+        `Reference.Validity.LoanCheck, `Reference.Validity.LoanOrder,
+        `Reference.Validity.LoanCore, `Reference.Validity.LoanAgreement,
+        `Reference.Validity.LoanErase, `Reference.Validity.LoanTime,
+        `Reference.Validity.LoanFacts, `Reference.Validity.LoanCases,
+        `Reference.Validity.LoanGuards, `Reference.Validity.LoanReplay].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

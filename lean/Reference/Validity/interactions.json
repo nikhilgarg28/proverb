@@ -6797,5 +6797,73 @@
         "scope": "Any successful dependent close agrees with ordinary reconstruction for the same whole use."
       }
     ]
+  },
+  "Proofs on borrowed tuples, by-value construction and erasure": {
+    "rules": [
+      "core.check.place-tuple.proofs",
+      "types.tuple.dependent",
+      "values.place.tuple.proofs"
+    ],
+    "open": "Connect the resolved loan and place observations to the full call and ownership rules. Check the implementation's representation of tuple arguments and proof terms during the separate correspondence pass.",
+    "evidence": [
+      {
+        "proof": "LoanReplay.equivalent",
+        "rules": [
+          "values.place.tuple.proofs",
+          "core.check.place-tuple.proofs"
+        ],
+        "scope": "With sound hole production, Core accepts exactly the groups and values produced at this resolved source boundary."
+      },
+      {
+        "proof": "LoanReplay.representable",
+        "rules": [
+          "values.place.tuple.proofs",
+          "core.check.place-tuple.proofs"
+        ],
+        "scope": "Each Core success reconstructs an explicit source sequence giving the exact original group, value and erased place tree."
+      },
+      {
+        "proof": "LoanAgreement.identical",
+        "rules": [
+          "values.place.tuple.proofs",
+          "core.check.place-tuple.proofs",
+          "types.tuple.dependent"
+        ],
+        "scope": "The explicit terms of any accepted group construct exactly the same tuple by value, independently of proof synthesis."
+      },
+      {
+        "proof": "LoanAgreement.nested",
+        "rules": [
+          "values.place.tuple.proofs",
+          "core.check.place-tuple.proofs",
+          "types.tuple.dependent"
+        ],
+        "scope": "Decomposing a checked inner tuple recovers the exact outer prefix and the single value passed to the remainder."
+      },
+      {
+        "proof": "LoanTime.component",
+        "rules": [
+          "values.place.tuple.proofs",
+          "core.check.place-tuple.proofs"
+        ],
+        "scope": "Every newly loaned place contributes its call-time observation to the same position after any further prefix extension."
+      },
+      {
+        "proof": "LoanErase.compiled",
+        "rules": [
+          "values.place.tuple.proofs",
+          "core.check.place-tuple.proofs"
+        ],
+        "scope": "Source projection and erasure after successful checking agree on the exact ordinary place tree."
+      },
+      {
+        "proof": "LoanErase.every",
+        "rules": [
+          "values.place.tuple.proofs",
+          "core.check.place-tuple.proofs"
+        ],
+        "scope": "Every expanded node in the tree of a Core success contains at least one place."
+      }
+    ]
   }
 }

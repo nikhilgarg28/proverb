@@ -1417,6 +1417,146 @@
       }
     ]
   },
+  "core.check.place-tuple.proofs": {
+    "complete": "The shared Core group at an already resolved parameter type. The ordinary loan judgment supplies the same place identities and immutable observations it uses without proof lists. Core consumes explicit proof term identities, with no proof search premise. Tuple components use the ordinary operand judgment and the supplied tuple snapshot and model identities. Source correspondence assumes every synthesized proof term checks at the goal it solves.",
+    "parts": [
+      {
+        "quote": "In an argument `&(p, ..; t..)`, a tuple of places gives, beside its parts, one term for each proof component of the tuple type `T` that the parameter has there, in order.",
+        "scope": "Use one ordered proof list per expanded level, independent of the ordered stream of places.",
+        "exhaustive": "For arbitrary trees the list is exactly the proof projection of the checked values. Each position uses the count of earlier proof values. A missing, surplus or misplaced term cannot represent the same checked argument. Merging the two streams recovers the source order.",
+        "proofs": [
+          "LoanShape.partition",
+          "LoanShape.lists",
+          "LoanOrder.nonproof",
+          "LoanOrder.shape",
+          "LoanOrder.ordered",
+          "LoanOrder.slot",
+          "LoanOrder.same",
+          "LoanReplay.merged",
+          "LoanReplay.inverse",
+          "LoanReplay.ordered",
+          "LoanReplay.representable",
+          "LoanReplay.equivalent",
+          "LoanCore.lifted",
+          "LoanCore.injective",
+          "LoanCore.unchanged",
+          "LoanCore.checked",
+          "LoanCore.ordered",
+          "LoanCore.wrong_number",
+          "LoanGuards.in_order",
+          "LoanGuards.interleaved",
+          "LoanGuards.misplaced",
+          "LoanGuards.levels"
+        ]
+      },
+      {
+        "quote": "A part that is a single place gives no terms, whatever its type.",
+        "scope": "A single place has no attached proof terms even at an inner tuple type with proofs.",
+        "exhaustive": "The single-place constructor consumes one place and no term regardless of the child type. An expanded child has an independent check and cannot be empty.",
+        "proofs": [
+          "LoanCheck.sound",
+          "LoanCheck.complete",
+          "LoanCheck.executed",
+          "LoanCore.ordered",
+          "LoanGuards.intact",
+          "LoanGuards.inner_empty",
+          "LoanGuards.logical"
+        ]
+      },
+      {
+        "quote": "The places are read as those of `&(p, ..)`.",
+        "scope": "Read each place from the common final state and retain the ordered tree of its original identities.",
+        "exhaustive": "The read of each head determines the next prefix. All prior writes enter the call state and no computation interleaves new writes with checking. Place identity, order, nesting and the presence of at least one place per expanded level are preserved.",
+        "proofs": [
+          "LoanTime.append",
+          "LoanTime.preserved",
+          "LoanTime.last",
+          "LoanTime.observed_last",
+          "LoanTime.chunks",
+          "LoanTime.agree",
+          "LoanTime.head",
+          "LoanTime.component",
+          "LoanErase.retained",
+          "LoanErase.supplied",
+          "LoanErase.every",
+          "LoanErase.nonempty",
+          "LoanErase.nested",
+          "LoanGuards.permission"
+        ]
+      },
+      {
+        "quote": "The tuple is then checked against `T` from left to right and from the outside in, as one built by value is (`types.tuple.dependent`): the term of a place is its component's value, and later components, also those inside a nested tuple, are checked with that value in place of its name.",
+        "scope": "Specialize left to right starting with the enclosing prefix. Recurse before the next sibling and rejoin with the inner tuple as one component. Reuse the judgments for by-value terms.",
+        "exhaustive": "The recursive judgment and its decision coincide. Each component sees exactly its preceding values. All inner occurrences can read enclosing positions. The by-value proof for explicit Core inputs works independently of the hole provider and covers arbitrary arity and nesting.",
+        "proofs": [
+          "LoanRead.verified",
+          "LoanRead.solved",
+          "LoanRead.supplied",
+          "LoanRead.inferred",
+          "LoanRead.reified",
+          "LoanCheck.sound",
+          "LoanCheck.complete",
+          "LoanCheck.executed",
+          "LoanAgreement.by_value",
+          "LoanAgreement.constructed",
+          "LoanAgreement.identical",
+          "LoanAgreement.simultaneous",
+          "LoanAgreement.position",
+          "LoanAgreement.earlier",
+          "LoanAgreement.nested",
+          "LoanAgreement.assembled",
+          "LoanFacts.checked",
+          "LoanFacts.proved",
+          "LoanFacts.rechecks",
+          "LoanFacts.exact_bound",
+          "LoanFacts.specific",
+          "LoanCases.proof",
+          "LoanCases.other_place",
+          "LoanCases.in_pair",
+          "LoanCases.about_outer",
+          "LoanGuards.levels"
+        ]
+      },
+      {
+        "quote": "The parameter's value is the tuple.",
+        "scope": "Return the complete checked tuple value, including the explicit proof terms.",
+        "exhaustive": "The full list constructs the same tuple by value and is unique. Replaying a checked Core argument with explicit source terms returns both that list and the exact original Core group.",
+        "proofs": [
+          "LoanCore.checked",
+          "LoanCore.source",
+          "LoanCore.replay",
+          "LoanCore.accepted",
+          "LoanCore.refused",
+          "LoanCore.unchanged",
+          "LoanAgreement.identical",
+          "LoanAgreement.assembled",
+          "LoanReplay.representable",
+          "LoanReplay.equivalent"
+        ]
+      },
+      {
+        "quote": "The proofs have no value at run time, so the argument compiles as `&(p, ..)` does.",
+        "scope": "Project to the ordinary nested place argument for execution, discarding every proof list.",
+        "exhaustive": "At each level projection retains precisely the place identities and subtrees. It is independent of all term lists. Starting at the source and projecting directly gives the same result as checking and erasing the emitted argument.",
+        "proofs": [
+          "LoanErase.erased",
+          "LoanErase.invisible",
+          "LoanErase.inner",
+          "LoanErase.supplied",
+          "LoanErase.retained",
+          "LoanErase.compiled",
+          "LoanCases.erasure",
+          "LoanGuards.levels"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/place-tuples/proof-about-outer.accept.json": "LoanCases.about_outer",
+      "litmus-packages/place-tuples/proof-in-a-pair.accept.json": "LoanCases.in_pair",
+      "litmus-packages/place-tuples/proof-of-other-place.reject.json": "LoanCases.other_place",
+      "litmus-packages/place-tuples/proof.accept.json": "LoanCases.proof"
+    }
+  },
   "core.check.prim": {
     "open": "Finish signature shapes and declaration checks, proof checking, operand evaluation and erasure, agreement of snapshots with evaluated arguments, bit operations and the remaining primitives.",
     "parts": [
@@ -17301,7 +17441,7 @@
       },
       {
         "quote": "A tuple expression checked against such a type checks each component with the earlier components' values in place of their names;",
-        "scope": "Check the supplied components in order at their specialized types. Previous runtime data supplies its model, a permission its state. Each arm receives the same expected declaration with its own premises.",
+        "scope": "Check the supplied components in order at their specialized types. Previous runtime data supplies its model, a permission its state. Each arm receives the same expected declaration with its own premises. Borrowed tuples and by-value construction agree exactly on the completed component list at the same ordinary goals. An inner group extends the enclosing prefix for its own checks and contributes one tuple value back to its parent.",
         "exhaustive": "For any arity and any well-scoped declaration, prefix substitution and substitution from the completed result admit exactly the same ordered values. The position theorem characterizes every supplied operand. A failed arm prevents a successful join at any position.",
         "proofs": [
           "TupleValues.parameter",
@@ -17330,7 +17470,17 @@
           "TupleJoinCases.max_join",
           "TupleJoinCases.inside_option",
           "TupleJoinCases.wrong",
-          "TupleJoinCases.wrong_branch"
+          "TupleJoinCases.wrong_branch",
+          "LoanRead.verified",
+          "LoanRead.solved",
+          "LoanAgreement.by_value",
+          "LoanAgreement.constructed",
+          "LoanAgreement.identical",
+          "LoanAgreement.simultaneous",
+          "LoanAgreement.position",
+          "LoanAgreement.earlier",
+          "LoanAgreement.nested",
+          "LoanAgreement.assembled"
         ]
       },
       {
@@ -18387,5 +18537,156 @@
         "scope": "On a successful Core move of an open local field all sibling lookups keep their original type and content. Their initialization is preserved independently of the moved field."
       }
     ]
+  },
+  "values.place.tuple.proofs": {
+    "complete": "RFC 0136 at a resolved tuple parameter. Inputs are the classified component declarations with free occurrences numbered in their enclosing prefix, place operands with their modes, and terms or explicit holes. The ordinary loan judgment supplies resolved places, their call-time observations and access legality. Ordinary type checking, proof provision and tuple representation supply the other inputs. The trait example starts at the selected associated type equality.",
+    "parts": [
+      {
+        "quote": "Where a parameter is taken by `&` and its type is a tuple type with proof components (`types.tuple.dependent`), a tuple of places may be passed for it.",
+        "scope": "Pass a shared tuple by its parts and obtain one checked tuple value. Pass the same type through a generic parameter once its associated type has been resolved.",
+        "exhaustive": "The source relation covers arbitrary interleavings and nested declarations. Separating and merging the streams are inverse judgments. Every successful derivation with a sound proof provider gives exactly the checked Core group and value. Every accepted Core group has an explicit source derivation.",
+        "proofs": [
+          "LoanShape.partition",
+          "LoanShape.lists",
+          "LoanSource.lowered",
+          "LoanSource.separated",
+          "LoanBoundary.chosen",
+          "LoanBoundary.shared",
+          "LoanCore.replay",
+          "LoanCore.source",
+          "LoanCore.accepted",
+          "LoanCore.refused",
+          "LoanReplay.merged",
+          "LoanReplay.inverse",
+          "LoanReplay.ordered",
+          "LoanReplay.representable",
+          "LoanReplay.equivalent",
+          "LoanCases.through_trait",
+          "LoanCases.proof"
+        ]
+      },
+      {
+        "quote": "Each proof component is written by value: a name, any other proof term, or `_`. `&` before a proof is an error.",
+        "scope": "Accept terms by value, named or compound, or a written proof hole. Reject borrowing a proof component.",
+        "exhaustive": "Only the term constructor can match a proof. A written term retains its exact identity and checks against its specialized proposition. A hole needs a proof from the provider. Every checked component corresponds to its exact entry in the local list.",
+        "proofs": [
+          "LoanSource.borrowed",
+          "LoanRead.verified",
+          "LoanRead.solved",
+          "LoanRead.supplied",
+          "LoanRead.inferred",
+          "LoanRead.reified",
+          "LoanOrder.nonproof",
+          "LoanOrder.shape",
+          "LoanOrder.ordered",
+          "LoanOrder.slot",
+          "LoanOrder.same",
+          "LoanFacts.checked",
+          "LoanFacts.proved",
+          "LoanFacts.rechecks",
+          "LoanFacts.exact_bound",
+          "LoanFacts.specific",
+          "LoanCases.proof",
+          "LoanCases.unproved",
+          "LoanCases.borrowed",
+          "LoanCases.other_place",
+          "LoanGuards.in_order",
+          "LoanGuards.interleaved"
+        ]
+      },
+      {
+        "quote": "Each other component is a place, `&x`, or again such a tuple of places; a permission is a place.",
+        "scope": "Require a matching place loan or an inner tuple at every remaining position. Permissions are places. Retain the entire ordered tree of loans.",
+        "exhaustive": "The relation distinguishes ordinary fields, permissions, whole nested places, expanded children, proofs and logical components at every position. Successful lowering and checking preserve the original place tree.",
+        "proofs": [
+          "LoanSource.lowered",
+          "LoanSource.sized",
+          "LoanErase.supplied",
+          "LoanErase.retained",
+          "LoanErase.compiled",
+          "LoanCheck.sound",
+          "LoanCheck.complete",
+          "LoanCheck.executed",
+          "LoanCases.in_pair",
+          "LoanGuards.intact",
+          "LoanGuards.permission"
+        ]
+      },
+      {
+        "quote": "A component's proposition is about the values that the places have when the call is made, after its arguments are evaluated.",
+        "scope": "Evaluate dependent propositions at the call after all argument evaluation effects.",
+        "exhaustive": "Any split of an ordered write trace gives the same stage. The last write at each place determines its observation, with unchanged observations elsewhere. The old proof fails after the example write and a proof about the new observation succeeds.",
+        "proofs": [
+          "LoanTime.append",
+          "LoanTime.preserved",
+          "LoanTime.last",
+          "LoanTime.observed_last",
+          "LoanTime.chunks",
+          "LoanTime.agree",
+          "LoanTime.head",
+          "LoanTime.component",
+          "LoanFacts.exact_bound",
+          "LoanFacts.specific",
+          "LoanCases.after_change",
+          "LoanCases.other_place"
+        ]
+      },
+      {
+        "quote": "They stand in place of the names of the components, also of those of an enclosing tuple.",
+        "scope": "Use each earlier observation in place of its binder, retaining the entire earlier prefix on entering an inner tuple. Only the finished inner tuple joins the parent prefix.",
+        "exhaustive": "The position theorem gives the exact specialized goal at arbitrary depth. The resulting terms construct the identical tuple in the by-value judgment. An outer position survives any additional inner prefix.",
+        "proofs": [
+          "LoanAgreement.by_value",
+          "LoanAgreement.constructed",
+          "LoanAgreement.identical",
+          "LoanAgreement.simultaneous",
+          "LoanAgreement.position",
+          "LoanAgreement.earlier",
+          "LoanAgreement.nested",
+          "LoanAgreement.assembled",
+          "LoanTime.component",
+          "LoanCases.about_outer",
+          "LoanCases.in_pair",
+          "LoanGuards.levels"
+        ]
+      },
+      {
+        "quote": "Every tuple of places, nested or not, has at least one place.",
+        "scope": "Require a place at every expanded level. Do not impose this on a suffix of an operand list.",
+        "exhaustive": "The source guard covers the root and every recursive expansion. Every node of the erased tree of a checked argument is nonempty, including nodes with inner loans only.",
+        "proofs": [
+          "LoanSource.sized",
+          "LoanSource.no_loan",
+          "LoanErase.nonempty",
+          "LoanErase.nested",
+          "LoanErase.every",
+          "LoanGuards.inner_empty"
+        ]
+      },
+      {
+        "quote": "A tuple type with a logical component that is not a proof, and a tuple type with proofs taken by `&mut`, take one place of the whole type, not a tuple of places.",
+        "scope": "A direct nonproof logical field or an exclusive tuple with proofs requires the whole place. Check a single loan by the ordinary judgment at the whole type.",
+        "exhaustive": "For every input and output the only allowed form under either condition is exactly an ordinary whole loan. Expanding an inner tuple has its own checks. Supplying that tuple as a single place requires no separate proof list.",
+        "proofs": [
+          "LoanBoundary.only_whole",
+          "LoanBoundary.logical",
+          "LoanBoundary.exclusive",
+          "LoanBoundary.chosen",
+          "LoanSource.sized",
+          "LoanCases.exclusive",
+          "LoanGuards.logical",
+          "LoanGuards.intact"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/place-tuples/proof-after-change.reject.json": "LoanCases.after_change",
+      "litmus-packages/place-tuples/proof-borrowed.reject.json": "LoanCases.borrowed",
+      "litmus-packages/place-tuples/proof-exclusive.reject.json": "LoanCases.exclusive",
+      "litmus-packages/place-tuples/proof-in-a-pair.accept.json": "LoanCases.in_pair",
+      "litmus-packages/place-tuples/proof-through-trait.accept.json": "LoanCases.through_trait",
+      "litmus-packages/place-tuples/proof-unproved.reject.json": "LoanCases.unproved",
+      "litmus-packages/place-tuples/proof.accept.json": "LoanCases.proof"
+    }
   }
 }

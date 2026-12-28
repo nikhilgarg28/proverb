@@ -140,6 +140,38 @@
     }
   },
   "Core checking": {
+    "LoanReplay": {
+      "Reference.Validity.Stage.check": ["representable"],
+      "evidence": ["ordered"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.LoanReplay.merge": ["merged"],
+      "verdict Reference.Validity.LoanSource.lower": ["inverse"],
+      "verdict Reference.Validity.Stage.check": ["equivalent"]
+    },
+    "LoanAgreement": {
+      "Reference.Validity.Stage.check": ["assembled", "identical"],
+      "Reference.Validity.TupleValues.read": ["earlier"],
+      "evidence": ["by_value", "constructed", "nested", "position", "simultaneous"]
+    },
+    "LoanCore": {
+      "Reference.Validity.LoanCore.recover": ["lifted"],
+      "Reference.Validity.Stage.check": ["accepted", "wrong_number"],
+      "evidence": ["injective", "ordered", "refused", "replay", "unchanged"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.LoanCore.check": ["checked"]
+    },
+    "LoanOrder": {
+      "Reference.Validity.LoanOrder.proofOf": ["nonproof"],
+      "Reference.Validity.LoanShape.ghost": ["shape"],
+      "Reference.Validity.LoanShape.written": ["same"],
+      "evidence": ["ordered", "slot"]
+    },
+    "LoanCheck": {
+      "Reference.Validity.LoanCheck.run": ["complete"],
+      "evidence": ["sound"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.LoanCheck.run": ["executed"]
+    },
     "MergedCases": {
       "Reference.Validity.MergedEffect.change": ["keep_other_field"],
       "Reference.Validity.Stage.check": ["clash", "joined", "kept", "lent", "lost", "needs", "parameter", "reused", "sequential", "shared", "simultaneous", "single", "third"]
@@ -496,6 +528,12 @@
     }
   },
   "Erasure": {
+    "LoanErase": {
+      "Reference.Validity.LoanErase.erase": ["erased", "every", "inner", "nonempty", "retained", "supplied"],
+      "Reference.Validity.Stage.check": ["compiled", "invisible"],
+      "evidence": ["nested"],
+      "stage": ["stage"]
+    },
     "MergedPassing": {
       "Reference.Validity.MergedPassing.weave": ["exact_stream"],
       "evidence": ["aliasable", "produces", "split"],
@@ -990,6 +1028,11 @@
     }
   },
   "Proof obligations": {
+    "LoanRead": {
+      "Reference.Validity.LoanRead.verify": ["verified"],
+      "evidence": ["inferred", "reified", "supplied"],
+      "verdict Reference.Validity.LoanRead.solve": ["solved"]
+    },
     "CaptureSchedule": {
       "Reference.Validity.Stage.check": ["equivalent", "rejects"],
       "evidence": ["identical"],
@@ -2181,6 +2224,27 @@
     }
   },
   "Source checking": {
+    "LoanGuards": {
+      "Reference.Validity.Stage.check": ["in_order", "inner_empty", "intact", "interleaved", "levels", "logical", "misplaced", "permission"]
+    },
+    "LoanCases": {
+      "Reference.Validity.Stage.check": ["about_outer", "after_change", "borrowed", "erasure", "exclusive", "in_pair", "other_place", "proof", "through_trait", "unproved"]
+    },
+    "LoanFacts": {
+      "Reference.Validity.LoanFacts.bound": ["exact_bound"],
+      "evidence": ["rechecks", "specific"],
+      "verdict Reference.Validity.LoanFacts.check": ["checked"],
+      "verdict Reference.Validity.LoanFacts.prove": ["proved"]
+    },
+    "LoanTime": {
+      "Reference.Validity.LoanTime.after": ["last", "preserved"],
+      "evidence": ["agree", "append", "chunks", "component", "head", "observed_last"],
+      "stage": ["stage"]
+    },
+    "LoanCore": {
+      "stage": ["pipeline"],
+      "verdict Reference.Validity.Stage.check": ["source"]
+    },
     "FieldAgreement": {
       "Reference.Validity.FieldClose.report": ["discharged", "obligation", "retained"],
       "evidence": ["from_source", "same_types"]
@@ -3134,6 +3198,23 @@
     }
   },
   "Source typing": {
+    "LoanBoundary": {
+      "Reference.Validity.Stage.check": ["exclusive", "logical", "shared"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.LoanBoundary.choose": ["chosen"],
+      "verdict Reference.Validity.Stage.check": ["only_whole"]
+    },
+    "LoanSource": {
+      "Reference.Validity.LoanShape.count": ["sized"],
+      "Reference.Validity.Stage.check": ["borrowed", "no_loan"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.LoanSource.lower": ["lowered"],
+      "verdict Reference.Validity.LoanSource.split": ["separated"]
+    },
+    "LoanShape": {
+      "Reference.Validity.LoanShape.fields": ["partition"],
+      "Reference.Validity.LoanShape.written": ["lists"]
+    },
     "TupleClass": {
       "Reference.Validity.Stage.check": ["permission"],
       "Reference.Validity.TupleClass.canCopy": ["proof"],
