@@ -1840,8 +1840,9 @@ pub struct OwnModel {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TraitDecl {
-    /// Enclosing parameters as refined by a required method. Defaults
-    /// already retain this information in their function signature.
+    /// Enclosing parameters refined by required methods, or by explicit
+    /// class requirements on defaults. Ordinary bounds on defaults live
+    /// in their function signatures.
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
     pub member_bounds: Vec<(String, Vec<TyParam>)>,
     /// Explicit ownership requirements on Self or a trait argument.
