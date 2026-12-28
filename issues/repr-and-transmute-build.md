@@ -2191,3 +2191,19 @@ passed for a fieldless enum and for one with a unit payload.
 Widening the condition from n < 2 to n < 3 failed with P0312.
 The target-selection driver test passed too, including the emitted
 big-endian code. Workspace Clippy passed with warnings denied.
+
+### 2026-12-28, repeated measurements and source checks
+
+After the change to module spec lookups in e81e0847, the same
+single-copy package took 4,767,807,254 instructions in the release
+type checker, down 8.65% from 5,219,178,345. Both Callgrind runs
+measured the check after resolution, on the same 2,784 files. The
+corpus includes rejected programs. Each run reported 311 resolution
+errors and 741 type errors. This measures one copy locally. The
+gate above measures twenty copies against main.
+
+The 32-bit comparison also agreed on all 6,140 types and 18 errors
+in the 56 focused programs at 7837d3b5, with the unsupported functions
+reported separately. Checking that commit against the combined trees
+of 603, 605 and main at 6537054e gave 508 changed files, no errors
+and the same 13 expectation changes with the allowance enabled.
