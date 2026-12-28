@@ -409,6 +409,11 @@ fn main() -> u32 needs(Heap, Abort) {
 }
 
 #[test]
+fn a_guarded_override_receives_its_method_evidence() {
+    assert_source_returns_42(include_str!("source-runs/guarded-method.prvb"));
+}
+
+#[test]
 fn a_generic_member_calls_what_its_bounds_supertrait_gives() {
     assert_source_returns_42(include_str!(
         "source-runs/generic-member-of-bounded-trait.prvb"
