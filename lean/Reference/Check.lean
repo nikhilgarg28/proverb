@@ -6839,11 +6839,17 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
         openKnown := open_ ++ openKnown
         continue
     closedArguments n callee actual
+    let mut classFailure := false
     if callee.traitOwner.isSome || callee.traitContext.isSome then
       for (t,c) in methodClasses w callee do
         if t matches .assoc .. then continue
         let subject ← resolvedType (t.subst actual)
-        if !(Conditional.satisfies w (← scope) (← bounds) subject c) then report "P0225" n
+        if !(Conditional.satisfies w (← scope) (← bounds) subject c) then classFailure := true
+    -- A strengthened parameter also participates in the ordinary query.
+    -- Report a failed class obligation only once at this call.
+    if classFailure then
+      report "P0225" n
+      continue
     if let some hasEvidence ← relationEvidence w tb s callee actual then
       unless hasEvidence do
         report (if f.isToken n || f.kind n == "BinExpr" then "P0206" else "P0225") n
