@@ -1,0 +1,7 @@
+//~ question: May a snapshot be indexed at its exact length?
+//~ spec: logic.snapshot.sequence
+//~ rfc: 0176
+logic fn at(s: Snap<[u8]>, i: Nat, h: @(i < s.len())) -> Snap<u8> {
+    s[s.len()] //~ error[P0312]: cannot prove the index is below the length
+}
+//~ if-run: no runtime effect, the proof would read past the last position

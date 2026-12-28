@@ -1,0 +1,10 @@
+//~ question: May a run in a different list supply the second premise?
+//~ spec: std.logical.ranges
+//~ rfc: 0176
+use std::logical::{List, Run, compose_ranges};
+
+logic fn chain(a: List<Nat>, b: List<Nat>, c: List<Nat>, d: List<Nat>, n: Nat,
+               ab: @Run(a,0,b,0,n), bc: @Run(d,0,c,0,n)) -> @Run(a,0,c,0,n) {
+    compose_ranges(a,0,b,0,c,0,n,ab,bc) //~ error[P0200]: the second run must start in b
+}
+//~ if-run: no runtime effect, a mismatched proof would be admitted
