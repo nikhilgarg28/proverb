@@ -705,6 +705,35 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Ordering generic logical evidence
+
+Which proof does a call through a helper need? Start with the written
+evidence, follow requirements, supertraits and associated bounds, and
+substitute the caller's arguments into the helper's environment. A proof
+job is identified by **both** a declaration and its inputs. Combining two
+uses of a helper at different inputs can invent a cycle. Default bodies
+and overrides can also have different dependencies. See
+[WitnessRoute](WitnessRoute.lean), [LawTarget](LawTarget.lean) and
+[ProjectedCases](ProjectedCases.lean).
+
+[LawTrace](LawTrace.lean) accounts for every reference in a prepared
+finite plan. A helper may share its caller's rank. A dependency on
+previously established evidence must strictly decrease it.
+[LawOrder](LawOrder.lean) relates freedom from strict cycles to existence
+of such ranks. [LawClosure](LawClosure.lean) justifies discharge from
+earlier results. [LawRecursion](LawRecursion.lean) retains ordinary
+termination obligations even for an unused template.
+[LawReport](LawReport.lean) identifies a single representative per cyclic
+component and relates the report to witness chains.
+
+[LawReview](LawReview.lean) distinguishes an incomplete plan, a rejected
+plan and admission. The rules operate on resolved inputs. Constructing a
+finite symbolic plan for arbitrary expressions, including growing
+wrappers, remains open. Ordinary kernel and termination checks are inputs.
+[CycleCases](CycleCases.lean) keeps the two readings of unused function
+references separate pending an owner decision. A tool's P0300 limitation
+does not settle those examples.
+
 ### Diagnosing an opening
 
 RFC 0046 retains `logic.unfold.diagnostic` and extends access diagnostics

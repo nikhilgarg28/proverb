@@ -140,6 +140,20 @@
     }
   },
   "Core checking": {
+    "LawReview": {
+      "Reference.Validity.LawReview.review": ["failure", "incomplete", "success"],
+      "evidence": ["untouched"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.LawReview.review": ["reviewed"]
+    },
+    "LawAdmission": {
+      "Reference.Validity.LawAdmission.admit": ["denied", "no_assumption", "no_exemption"],
+      "Reference.Validity.LawAdmission.passed": ["passes"],
+      "Reference.Validity.LawAdmission.ready": ["checked", "order"],
+      "evidence": ["all"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.LawAdmission.admit": ["accepted"]
+    },
     "Access": {
       "Proverb.CoreSpec.canRead": ["read"],
       "Proverb.CoreSpec.canWrite": ["read_only", "write"],
@@ -536,6 +550,57 @@
     }
   },
   "Proof obligations": {
+    "CycleCases": {
+      "Reference.Validity.CycleCases.diagnose": ["alias_call", "original", "twice", "two_traits"],
+      "Reference.Validity.LawReview.review": ["repeated_template", "stored_helper", "stored_pair"]
+    },
+    "LawReport": {
+      "Reference.Validity.LawReport.reports": ["exact_reports", "once", "reported"],
+      "evidence": ["explain", "path"]
+    },
+    "LawComponent": {
+      "Reference.Validity.LawComponent.first": ["selected"],
+      "Reference.Validity.LawComponent.member": ["included"],
+      "evidence": ["exists_first", "shared", "together", "trans", "unique"]
+    },
+    "ProjectedCases": {
+      "Reference.Validity.LawReview.review": ["associated", "circular", "option_law", "parent", "projected", "separate_uses"],
+      "Reference.Validity.WitnessBinding.instantiate": ["slots"]
+    },
+    "LawCases": {
+      "Reference.Validity.LawReview.review": ["again", "declarations", "dependent", "distinct", "helper", "inherited", "required", "unused", "wrapper"]
+    },
+    "LawRecursion": {
+      "Reference.Validity.LawReview.review": ["finite", "unchanged"],
+      "evidence": ["terminating"],
+      "stage": ["stage"]
+    },
+    "LawClosure": {
+      "Reference.Validity.EvidencePrior.complete": ["withheld"],
+      "evidence": ["before", "discharge", "founded", "project", "requires"]
+    },
+    "LawOrder": {
+      "Reference.Validity.EvidenceOrder.circular": ["feasible", "reorder", "returns"],
+      "Reference.Validity.LawOrder.encode": ["coded"],
+      "evidence": ["earlier", "equivalent"]
+    },
+    "LawTrace": {
+      "Reference.Validity.LawGraph.build": ["missing"],
+      "Reference.Validity.LawGraph.link": ["included"],
+      "evidence": ["accounted", "generated"]
+    },
+    "LawGraph": {
+      "Reference.Validity.LawGraph.index": ["recovered", "separate"],
+      "Reference.Validity.LawGraph.sites": ["present"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.LawGraph.build": ["built"],
+      "verdict Reference.Validity.LawGraph.emit": ["emitted"]
+    },
+    "LawReference": {
+      "Reference.Validity.LawReference.use": ["via"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.LawReference.use": ["used"]
+    },
     "ReportCases": {
       "Reference.Validity.OpaqueProof.attempt": ["opaque_call"],
       "Reference.Validity.OpeningAdvice.hints": ["recommendations"],
@@ -1998,6 +2063,23 @@
     }
   },
   "Trait evidence": {
+    "LawTarget": {
+      "Reference.Validity.LawTarget.dispatch": ["dispatched", "through_helper"],
+      "Reference.Validity.LawTarget.select": ["required", "supplied"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.LawTarget.select": ["selected"]
+    },
+    "WitnessBinding": {
+      "Reference.Validity.WitnessBinding.instantiate": ["instantiated"],
+      "Reference.Validity.WitnessBinding.substitute": ["substitution"],
+      "evidence": ["distinct", "position"],
+      "stage": ["stage"]
+    },
+    "WitnessRoute": {
+      "Reference.Validity.WitnessRoute.follow": ["composed", "followed"],
+      "Reference.Validity.WitnessRoute.resolve": ["extension", "resolved"],
+      "stage": ["stage"]
+    },
     "DeriveDecisionCases": {
       "Reference.Validity.DecidableDerive.same": ["direct_child", "not_leaf", "rectangle"],
       "Reference.Validity.DecidableMember.Entry.same": ["omitted"],

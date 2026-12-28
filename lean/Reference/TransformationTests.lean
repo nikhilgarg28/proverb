@@ -1223,6 +1223,30 @@ example :
 
 end
 
+section
+open Validity.LawCases (ordinary relay arg job)
+open Validity.ProjectedCases (table helper)
+
+example : RuleTask.apply (some (Transforms.WitnessRoute.stage table [0]
+    ⟨.argument 0,[.associated 1 0,.parent 0]⟩))
+    .pending = .advance (.filled 2) := rfl
+example : RuleTask.apply (some (Transforms.WitnessBinding.stage table [0] [arg,arg]))
+    .pending = .advance (.filled [0,0]) := rfl
+example : RuleTask.apply (some (Transforms.LawTarget.stage
+    (.implementation (some (job 3 0)) (some (job 1 0)))))
+    .pending = .advance (.filled (some (job 3 0))) := rfl
+example : RuleTask.apply (some (Transforms.LawGraph.stage (relay arg 0)))
+    .pending = .advance (.filled [⟨0,1,.call⟩,⟨1,0,.opening⟩]) := rfl
+example : RuleTask.apply (some (Transforms.LawReview.stage ordinary (helper 6 [])))
+    .pending = .advance (.filled true) := rfl
+example : RuleTask.apply (some (Transforms.LawReview.stage ordinary
+    (helper 0 [.associated 1 0,.parent 0])))
+    .pending = .advance (.filled false) := rfl
+example : RuleTask.apply (some (Transforms.LawReview.stage ordinary (helper 0 [.parent 7])))
+    .pending = .reject () := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -1343,7 +1367,15 @@ run_cmd do
         `Reference.Validity.EvidenceCases, `Reference.Validity.CheckedEquation,
         `Reference.Validity.OpeningFault, `Reference.Validity.OpeningAdvice,
         `Reference.Validity.OpeningReport, `Reference.Validity.ReportedUse,
-        `Reference.Validity.OpaqueProof, `Reference.Validity.ReportCases].any
+        `Reference.Validity.OpaqueProof, `Reference.Validity.ReportCases,
+        `Reference.Validity.WitnessRoute, `Reference.Validity.WitnessBinding,
+        `Reference.Validity.LawTarget, `Reference.Validity.LawReference,
+        `Reference.Validity.LawGraph, `Reference.Validity.LawTrace,
+        `Reference.Validity.LawAdmission, `Reference.Validity.LawOrder,
+        `Reference.Validity.LawClosure, `Reference.Validity.LawReview,
+        `Reference.Validity.LawRecursion, `Reference.Validity.LawCases,
+        `Reference.Validity.ProjectedCases, `Reference.Validity.LawComponent,
+        `Reference.Validity.LawReport, `Reference.Validity.CycleCases].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

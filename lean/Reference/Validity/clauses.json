@@ -462,12 +462,55 @@
       }
     ]
   },
-  "core.check.generic-logic": {
-    "open": "Derive the graph from default, override, helper, supertrait and witness resolution. Cover ordinary kernel checking, groups, finite runtime instantiation and the complete fixture set.",
+  "core.check.evidence": {
+    "open": "Validate the full implementation and bound evidence syntax, scoped bindings, equalities, application obligations and all substitution sites. The route table assumes well-formed written evidence.",
     "parts": [
       {
+        "quote": "A substitution for type parameters gives each its type and the evidence of its bounds, `a := (T, e..)`. Substituted into `bound a I .. via p` it gives the evidence for `a` followed along `p`, through the supertrait evidence the implementation it names carries",
+        "scope": "Follow requirement slots and supertrait paths through a well-formed symbolic evidence table. Calling a helper under the actual dictionaries or substituting the selected path first gives the same result.",
+        "proofs": [
+          "WitnessRoute.followed",
+          "WitnessRoute.composed",
+          "WitnessRoute.resolved",
+          "WitnessRoute.extension",
+          "WitnessBinding.instantiated",
+          "WitnessBinding.position",
+          "WitnessBinding.substitution",
+          "WitnessBinding.distinct",
+          "LawTarget.through_helper",
+          "ProjectedCases.parent",
+          "ProjectedCases.associated",
+          "ProjectedCases.slots"
+        ]
+      }
+    ]
+  },
+  "core.check.generic-logic": {
+    "open": "Resolve discarded member references in issues/logical-member-values.md on the design branch. The four P0300 fixtures identify an implementation limit. The two unused references have conditional witnesses only. Construct a closed symbolic plan from source in general, including changing receiver arguments, and connect the source chain diagnostic. The projections use existing evidence without deciding RFC 0099 Q5.",
+    "parts": [
+      {
+        "quote": "Logical trait members, laws, defaults and generic logical helpers obey the ordinary kernel and logical-totality rules.",
+        "scope": "Admission over every declaration in a prepared symbolic plan requires the ordinary kernel and totality judgments. The graph assessment has a separate outcome for incomplete proof inputs.",
+        "exhaustive": "For every prepared plan and both ordinary stages, success requires both judgments at every member, default and helper. The successful plan is identical. Failure is exactly nonexistence of a valid admission.",
+        "proofs": [
+          "LawAdmission.passes",
+          "LawAdmission.checked",
+          "LawAdmission.accepted",
+          "LawAdmission.denied",
+          "LawAdmission.all",
+          "LawAdmission.no_assumption",
+          "LawAdmission.no_exemption",
+          "LawAdmission.order",
+          "LawReview.reviewed",
+          "LawReview.incomplete",
+          "LawReview.success",
+          "LawReview.failure",
+          "LawReview.untouched"
+        ]
+      },
+      {
         "quote": "An implementation's law cannot be assumed already proved to justify a non-well-founded cycle through dispatch, a default or a helper.",
-        "scope": "A strict edge cannot return through any resolved path, including helper and dispatch chains.",
+        "scope": "A strict edge cannot return through any resolved path, including helper and dispatch chains. Resolve selected default and override edges in each symbolic evidence environment. All known calls through aliases are included. One report per cyclic component carries the original declaration and a return chain. The unused-reference examples have both conditional outcomes until the owner decides.",
         "proofs": [
           "EvidenceOrder.reached",
           "EvidenceOrder.earlier",
@@ -478,21 +521,66 @@
           "EvidenceOrder.marked",
           "EvidenceOrder.detected",
           "EvidenceGraph.through_helper",
-          "EvidenceGraph.calls"
+          "EvidenceGraph.calls",
+          "LawTarget.selected",
+          "LawTarget.supplied",
+          "LawTarget.required",
+          "LawTarget.dispatched",
+          "LawTarget.through_helper",
+          "LawReference.used",
+          "LawReference.via",
+          "LawOrder.coded",
+          "LawOrder.equivalent",
+          "LawOrder.feasible",
+          "LawOrder.earlier",
+          "LawOrder.returns",
+          "LawOrder.reorder",
+          "LawComponent.trans",
+          "LawComponent.together",
+          "LawComponent.included",
+          "LawComponent.shared",
+          "LawComponent.selected",
+          "LawComponent.exists_first",
+          "LawComponent.unique",
+          "LawReport.reported",
+          "LawReport.once",
+          "LawReport.exact_reports",
+          "LawReport.path",
+          "LawReport.explain",
+          "CycleCases.twice",
+          "CycleCases.original",
+          "CycleCases.alias_call",
+          "CycleCases.two_traits",
+          "CycleCases.stored_pair",
+          "CycleCases.stored_helper",
+          "CycleCases.repeated_template",
+          "LawCases.wrapper",
+          "LawCases.distinct",
+          "LawCases.required",
+          "LawCases.unused",
+          "LawCases.inherited",
+          "LawCases.helper",
+          "ProjectedCases.circular",
+          "ProjectedCases.projected",
+          "ProjectedCases.option_law",
+          "ProjectedCases.separate_uses"
         ]
       },
       {
         "quote": "Checked structural/measure recursion retains `logic.fn.total`.",
-        "scope": "Preserve the structural or declared termination check for a self-recursive logical definition.",
+        "scope": "Preserve the structural or declared termination check for a self-recursive logical definition. At the same declaration key, checking a recursive logical default preserves the structural or declared measure obligations. An unchanged argument without a measure fails.",
         "proofs": [
           "CheckedRecursion.verified",
           "CheckedRecursion.required",
-          "CheckedRecursion.terminating"
-        ]
+          "CheckedRecursion.terminating",
+          "LawRecursion.terminating",
+          "LawRecursion.unchanged"
+        ],
+        "exhaustive": "Every admitted body has the full original totality judgment. Instantiation with the self-recursion stage retains all calls and gives well-foundedness under its projection hypothesis."
       },
       {
         "quote": "Proof checking follows these dependencies rather than treating a witness still being checked as an already proved assumption.",
-        "scope": "Resolved evidence needs earlier valid results and cannot include the current obligation.",
+        "scope": "Resolved evidence needs earlier valid results and cannot include the current obligation. Resolve each actual argument and bound path, including projected and inherited requirements. A complete graph has precisely the resolved dependencies. Induction on prior evidence discharges the assumptions without appealing to the current witness.",
         "proofs": [
           "EvidencePrior.membership",
           "EvidencePrior.precedes",
@@ -502,10 +590,76 @@
           "EvidencePrior.closed",
           "CheckedBody.checks",
           "CheckedBody.prior",
-          "CheckedBody.blocked"
+          "CheckedBody.blocked",
+          "WitnessRoute.followed",
+          "WitnessRoute.composed",
+          "WitnessRoute.resolved",
+          "WitnessRoute.extension",
+          "WitnessBinding.instantiated",
+          "WitnessBinding.position",
+          "WitnessBinding.substitution",
+          "WitnessBinding.distinct",
+          "LawGraph.recovered",
+          "LawGraph.separate",
+          "LawGraph.present",
+          "LawGraph.emitted",
+          "LawGraph.built",
+          "LawTrace.accounted",
+          "LawTrace.included",
+          "LawTrace.generated",
+          "LawTrace.missing",
+          "LawClosure.before",
+          "LawClosure.founded",
+          "LawClosure.discharge",
+          "LawClosure.project",
+          "LawClosure.requires",
+          "LawClosure.withheld",
+          "ProjectedCases.parent",
+          "ProjectedCases.associated",
+          "ProjectedCases.slots",
+          "LawCases.declarations",
+          "LawCases.again",
+          "LawCases.dependent"
+        ]
+      },
+      {
+        "quote": "Finite runtime instantiation alone does not establish logical totality.",
+        "scope": "A failing unused declaration prevents approval even if the entire list of required runtime instances is empty.",
+        "exhaustive": "Runtime instances are absent from the admission premises. Rejection for failed totality holds for any selected declaration and the empty runtime list gives a counterexample to sufficiency.",
+        "proofs": [
+          "LawRecursion.finite",
+          "LawAdmission.no_exemption"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus-packages/generic-core/law-circular-helper.reject.json": "ProjectedCases.circular",
+      "litmus-packages/generic-core/law-default.accept.json": "LawCases.again",
+      "litmus-packages/projected-bounds/law-through-helper.reject.json": "ProjectedCases.parent",
+      "litmus/gen-exact-equiv/option-law-cycle.reject.prvb": "ProjectedCases.option_law",
+      "litmus/gen-impl/impl-proves-itself-through-helper.reject.prvb": "ProjectedCases.circular",
+      "litmus/gen-impl/law-through-associated-type-bound.reject.prvb": "ProjectedCases.associated",
+      "litmus/gen-impl/law-through-associated-type-supertrait.reject.prvb": "ProjectedCases.associated",
+      "litmus/gen-impl/law-through-projected-supertrait.reject.prvb": "ProjectedCases.projected",
+      "litmus/gen-impl/law-through-supertrait.reject.prvb": "ProjectedCases.parent",
+      "litmus/gen-trait/constructed-receiver-not-cycle.accept.prvb": "LawCases.wrapper",
+      "litmus/gen-trait/default-cannot-assume-itself.reject.prvb": "LawCases.inherited",
+      "litmus/gen-trait/default-dependency-resolved-self-variant-2.accept.prvb": "LawCases.distinct",
+      "litmus/gen-trait/default-dependency-resolved-self.accept.prvb": "LawCases.distinct",
+      "litmus/gen-trait/inherited-cycle-original-file.reject.prvb": "CycleCases.original",
+      "litmus/gen-trait/mutual-defaults-rejected-variant-2.reject.prvb": "CycleCases.stored_pair",
+      "litmus/gen-trait/mutual-defaults-rejected-variant-3.reject.prvb": "CycleCases.alias_call",
+      "litmus/gen-trait/mutual-defaults-rejected-variant-4.reject.prvb": "LawCases.required",
+      "litmus/gen-trait/mutual-defaults-rejected.reject.prvb": "LawCases.unused",
+      "litmus/gen-trait/mutual-defaults-report-once.reject.prvb": "CycleCases.twice",
+      "litmus/gen-trait/required-member-breaks-cycle-variant-2.accept.prvb": "LawCases.required",
+      "litmus/gen-trait/required-member-breaks-cycle.accept.prvb": "LawCases.required",
+      "litmus/logic-fn/declarations-dependency-order.accept.prvb": "LawCases.declarations",
+      "litmus/logic-fn/dependent-signatures-order.accept.prvb": "LawCases.dependent",
+      "litmus/logic-fn/helper-cycles-across-files.reject.prvb": "LawCases.helper",
+      "litmus/logic-fn/higher-order-calls-not-cycles-variant-2.reject.prvb": "CycleCases.stored_helper",
+      "litmus/logic-fn/higher-order-calls-not-cycles.reject.prvb": "CycleCases.alias_call"
+    }
   },
   "core.check.hold": {
     "open": "Verify hold construction, name binding, mode selection, index freezing, changes through aliases and release. Show how open establishes the recorded access.",
@@ -3187,6 +3341,34 @@
       }
     ]
   },
+  "gen.trait.default": {
+    "open": "Connect the full abstract template check, contract and substituted inherited body. Review the complete default method fixtures.",
+    "parts": [
+      {
+        "quote": "An implementation may leave such a method out, and then has the body with `Self` as its type.",
+        "scope": "At the logical dependency boundary, an inherited definition uses the selected job with its actual Self environment. A required member supplies no abstract body.",
+        "proofs": [
+          "LawTarget.selected",
+          "LawTarget.supplied",
+          "LawTarget.required",
+          "LawCases.required"
+        ]
+      }
+    ]
+  },
+  "gen.trait.default.override": {
+    "open": "Check the implementation against the complete declared contract for runtime and logical members, including the default and override fixtures.",
+    "parts": [
+      {
+        "quote": "An implementation may define a method that has a default.",
+        "scope": "A supplied body takes precedence over an inherited body for dependency tracking.",
+        "proofs": [
+          "LawTarget.selected",
+          "LawTarget.supplied"
+        ]
+      }
+    ]
+  },
   "gen.trait.laws": {
     "open": "Generalize this law-member judgment to all trait signatures and dependent proof contexts. Connect the full set of example laws, supertraits and generic calls to the same declaration environment.",
     "parts": [
@@ -4686,7 +4868,7 @@
     "parts": [
       {
         "quote": "Every recursive call of a logic fn is on a structurally smaller part of a parameter, exposed by a `match`, or it decreases a measure declared with `#[decreases(e)]`, where `e` is a `Nat` or an `Int`.",
-        "scope": "For a single function the measure and structural judgments share the same invocation relation. Given the actual projections, a well-founded interpretation exists and its equations have a unique solution. Applications introduced by a decision in a body and in a proof have separately decreasing invocation relations. Using a recursive definition in an opening preserves every call obligation and its well-foundedness argument.",
+        "scope": "For a single function the measure and structural judgments share the same invocation relation. Given the actual projections, a well-founded interpretation exists and its equations have a unique solution. Applications introduced by a decision in a body and in a proof have separately decreasing invocation relations. Using a recursive definition in an opening preserves every call obligation and its well-foundedness argument. The declaration-level check still applies to unused logical defaults, including self calls.",
         "proofs": [
           "CallTree.terminating",
           "CallTree.equation",
@@ -4703,7 +4885,9 @@
           "SelfCases.by_measure",
           "CheckedRecursion.verified",
           "CheckedRecursion.required",
-          "CheckedRecursion.terminating"
+          "CheckedRecursion.terminating",
+          "LawRecursion.terminating",
+          "LawRecursion.unchanged"
         ]
       },
       {
@@ -6934,7 +7118,7 @@
       },
       {
         "quote": "Definition typing, existing logical totality and all evidence dependencies are checked before its equation is available; neither a law nor a witness may assume itself through an opening, helper or dependency cycle.",
-        "scope": "Both ordinary checks must succeed. Strict evidence dependencies, including those reached through helpers, need earlier checks. An order exists exactly when no cycle contains a strict edge.",
+        "scope": "Both ordinary checks must succeed. Strict evidence dependencies, including those reached through helpers, need earlier checks. An order exists exactly when no cycle contains a strict edge. A missing witness reached through a chain of helper calls prevents the checked body from being made available.",
         "exhaustive": "For every finite graph the number of reachable sources gives a rank when feasible. The result covers paths of arbitrary length, including direct and mixed cycles. Every reachable evidence prerequisite is checked and cannot depend back on the item.",
         "proofs": [
           "CheckedBody.checks",
@@ -6965,7 +7149,10 @@
           "EvidenceCases.evidence",
           "EvidenceCases.signature",
           "EvidenceCases.strategy",
-          "EvidenceCases.pending"
+          "EvidenceCases.pending",
+          "LawClosure.project",
+          "LawClosure.requires",
+          "LawClosure.withheld"
         ]
       },
       {

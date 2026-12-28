@@ -4077,5 +4077,67 @@
         "scope": "A signature opening receives a diagnostic exactly when access fails at its declaration."
       }
     ]
+  },
+  "Generic logical dependency closure": {
+    "rules": [
+      "core.check.evidence",
+      "core.check.generic-logic",
+      "gen.trait.default",
+      "gen.trait.default.override",
+      "logic.fn.total",
+      "logic.unfold.checked"
+    ],
+    "open": "Supply symbolic proof environments for arbitrary source programs and resolve the dependency status of discarded logical members. The ordinary body, well-formed evidence and group judgments remain independent inputs.",
+    "evidence": [
+      {
+        "proof": "LawTarget.selected",
+        "rules": [
+          "core.check.generic-logic",
+          "gen.trait.default",
+          "gen.trait.default.override"
+        ],
+        "scope": "The dispatch decision distinguishes defaults, overridden jobs, required abstract members and missing concrete bodies."
+      },
+      {
+        "proof": "WitnessBinding.substitution",
+        "rules": [
+          "core.check.generic-logic",
+          "core.check.evidence"
+        ],
+        "scope": "Substituting arguments before following evidence paths agrees with lookup in the instantiated environment."
+      },
+      {
+        "proof": "LawTarget.through_helper",
+        "rules": [
+          "core.check.generic-logic",
+          "core.check.evidence"
+        ],
+        "scope": "Following a member call across a generic helper preserves the selected declaration and its evidence environment."
+      },
+      {
+        "proof": "LawClosure.withheld",
+        "rules": [
+          "core.check.generic-logic",
+          "logic.unfold.checked"
+        ],
+        "scope": "An unavailable law reached through any helper path fails the earlier evidence test."
+      },
+      {
+        "proof": "LawRecursion.terminating",
+        "rules": [
+          "core.check.generic-logic",
+          "logic.fn.total"
+        ],
+        "scope": "Admission retains the self-recursion obligations of the original declaration."
+      },
+      {
+        "proof": "LawCases.required",
+        "rules": [
+          "core.check.generic-logic",
+          "gen.trait.default"
+        ],
+        "scope": "A required member breaks the template cycle. Overriding both bodies does not discharge the declaration check."
+      }
+    ]
   }
 }
