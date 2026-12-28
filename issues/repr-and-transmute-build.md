@@ -2006,3 +2006,22 @@ opened. It does not print the hidden field's type. The package still
 fails on the marked call and now identifies `n`. The driver tests for
 both directions and the existing nested mismatch passed, as did
 workspace Clippy.
+
+### Running the ten specified outcomes in Lean
+
+The interpreter and specialized erasure returned success on all four
+programs. Sharing and the threshold policy first stopped while linking
+std::vec::pack_run. The call to the erased heap claim contains a type
+parameter. Like the compiler, the model must skip both the shared ABI
+and the write of the erased result, even for a dynamic destination.
+
+After the fix all four modes returned success for the ten checks in
+the four programs. Each entry point returns the index of the first
+failed check, or zero. The same checks passed on all six native
+backend and profile pairs. The new focused test returned 42 directly,
+specialized and shared, including a call returning unit and one with a
+generic destination. The kernel test executable rebuilt. The instance
+comparison passed on 891 Core programs and 260 source programs.
+
+CI on f2fc96e1 reported 18 differences in type checking at each
+pointer width. Rechecking those in the reference is still in progress.

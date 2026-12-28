@@ -3198,9 +3198,10 @@ def callShared (f : Target KTm KTy) (as : List (Arg KTm KTy)) (dest : Option IOp
     pure (some (← sharedResult P msig.ret ret dest out (.callPtr entry)))
   | .fn g => do
     if !types.any mentionsParam then return none
+    -- An erased call has no shared ABI even at an open type argument.
+    -- Leave it to targetEv, as for a call at a concrete type (fn.erase).
+    let some sig := sharedSig P g | return none
     if fx.shared.isNone then throwE (unsupported "a trait value")
-    let some sig := sharedSig P g
-      | throwE (unsupported "a call of a function the program does not declare")
     -- `drop<T>(move p)` (`core.ctx.drop`): the drop entry of `T`'s record
     -- on `p`.
     if sig.intrinsic matches some .drop then
@@ -3450,6 +3451,10 @@ def assignDyn (l : Nat) (t : Kernel.Ty) : RVal KTm KTy → LM Unit
     for ((et, i), o) in (ts.zipIdx.filter fun e => !e.1.isLogical).zip elems do
       if let some off := ly.fields[i]! then writePart P l off et o
   | .call f as _ _ _ => do
+    -- An erased result has no bytes even when the destination type
+    -- mentions a parameter (fn.erase, erase.phantom).
+    if let .fn g := f.callee then
+      if (runtimeSig P g).isNone then return ()
     let some v ← callShared P f as (some (.read ⟨l, []⟩))
       | throwE (unsupported "a call with a generic result at a concrete type")
     let unit ← liftM (temp (.tuple []))

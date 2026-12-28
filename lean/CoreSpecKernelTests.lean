@@ -174,6 +174,29 @@ private def offsetRun (base : Program) (i : Int) : Program :=
     fns := ("cast", MemRunLitmus.memSig .ptrCast) :: ("advance", advance) :: ("offset", MemRunLitmus.memSig .offset) :: P.fns
     bodies := ("advance", step) :: P.bodies }
 
+-- Erased calls do not acquire a shared ABI when one argument is
+-- generic. Both a statically sized result and a dynamic destination
+-- must disappear, as for a proof step in std::vec::pack_run.
+open MemRunLitmus (let_) in
+private def erasedCalls (base : Program) : Program :=
+  let t := GenericRunLitmus.T
+  let u := GenericRunLitmus.u32
+  let call := GenericRunLitmus.call
+  let proofStep : Sig := { typeParams := [{ name := "T" }], ret := .owned t, erased := true }
+  let unitStep : Sig := { proofStep with ret := .owned (.tuple []) }
+  let relay : Sig := { typeParams := [{ name := "T" }], ret := .owned u }
+  let body : S :=
+    let_ "unit" (.tuple []) (call "unit_step" [t] []) <|
+    let_ "gone" t (call "proof_step" [t] []) <|
+    .ret (GenericRunLitmus.int 42 32 false) []
+  let start : S :=
+    let_ "result" u (call "relay" [.tuple []] []) <|
+    .ret (.move (loc "result")) []
+  { base with
+    fns := [("main", { ret := .owned u }), ("relay", relay),
+            ("proof_step", proofStep), ("unit_step", unitStep)] ++ base.fns
+    bodies := [("main", start), ("relay", body)] }
+
 -- The tag is the value stored through the recovered pointer and then
 -- read through the original pointer. Neither address nor allocation
 -- number is compared across the two machines.
@@ -511,6 +534,15 @@ def main : IO UInt32 := do
       (syntheticRange base 2 {fuel := 100} matches .error (.stuck "free of a pointer the allocator did not give")) &&
       (syntheticRange base 1 {fuel := 100} matches .error (.stuck "a memory operation outside its block")) do
     IO.println "FAIL synthetic zero-byte region"
+    bad := bad + 1
+  let erased := erasedCalls base
+  let returns42 : Run.Outcome → Bool
+    | .returned [.int 42] => true
+    | _ => false
+  unless returns42 (Run.run erased "main") &&
+      (match Erase.link erased with | .ok ir => returns42 (IRRun.run ir) | .error _ => false) &&
+      (match Erase.link erased .alwaysShare with | .ok ir => returns42 (IRRun.run ir) | .error _ => false) do
+    IO.println "FAIL erased call in a generic function"
     bad := bad + 1
   for (mask, digit) in [(7, 5), (2^63, 2^63), (5, 4)] do
     let marked := taggedRun base mask digit
