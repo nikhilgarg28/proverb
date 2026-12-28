@@ -1041,6 +1041,39 @@
     }
   },
   "Execution": {
+    "RootHistory": {
+      "evidence": ["present", "provenance", "sequence", "single", "trusted"]
+    },
+    "RootFrame": {
+      "Reference.Validity.RootFrame.sharesFirst": ["overlap"],
+      "Reference.Validity.Stage.check": ["order"],
+      "evidence": ["stays"],
+      "stage": ["left", "right"],
+      "verdict Reference.Validity.RootFrame.rootsFirst": ["second"],
+      "verdict Reference.Validity.RootFrame.sharesFirst": ["first"]
+    },
+    "RootPlace": {
+      "Reference.Validity.Stage.check": ["affine", "stored"],
+      "evidence": ["from_source", "returns"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.RootPlace.check": ["checked"]
+    },
+    "RootGrant": {
+      "Reference.Validity.Stage.check": ["empty", "extra"],
+      "evidence": ["once", "origin"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.RootGrant.issue": ["issued"]
+    },
+    "RootLaunch": {
+      "Reference.Validity.Stage.check": ["fork", "missing"],
+      "evidence": ["authorized", "retains"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.RootLaunch.check": ["checked"]
+    },
+    "RootEffects": {
+      "Reference.Validity.RootEffects.borrowed": ["lent"],
+      "evidence": ["authority", "conserves", "extend", "histories", "repeatable"]
+    },
     "StakeHistory": {
       "evidence": ["both", "empty", "inspect", "operations"]
     },
@@ -1312,6 +1345,13 @@
     }
   },
   "Name resolution": {
+    "RootKind": {
+      "Reference.Validity.RootKind.identity": ["exact_name"],
+      "Reference.Validity.Stage.check": ["ordinary", "outside", "replaced"],
+      "evidence": ["barrier", "fungible"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.RootKind.resolve": ["resolved"]
+    },
     "SealDefault": {
       "Reference.Validity.SealDefault.check": ["physical"],
       "Reference.Validity.Stage.check": ["ancestor", "child", "defaulted", "foreign", "outside", "same_module", "sibling", "siblings"],
@@ -2884,6 +2924,17 @@
     }
   },
   "Source checking": {
+    "RootGive": {
+      "Reference.Validity.RootGive.outputs": ["listed"],
+      "Reference.Validity.RootGive.permitted": ["permitted_iff"],
+      "Reference.Validity.RootGive.roots": ["reaches"],
+      "Reference.Validity.Stage.check": ["exception", "forbidden", "impersonation", "implements", "ordinary"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.RootGive.check": ["checked"]
+    },
+    "RootOrder": {
+      "evidence": ["acyclic", "criterion", "no_cycle", "reverse", "strict", "transitive"]
+    },
     "ScopeTupleCharter": {
       "Reference.Validity.Stage.check": ["fabricate"],
       "evidence": ["eight", "forward", "indices", "other"]
@@ -4186,6 +4237,32 @@
     }
   },
   "Source typing": {
+    "RootCases": {
+      "Reference.Validity.RootFrame.sharesFirst": ["two_successes"],
+      "Reference.Validity.Stage.check": ["borrowed", "concealed", "grant", "guard", "invented", "job", "parallel", "pass", "quiet", "shared", "try_guard", "two_faults", "wrapped"]
+    },
+    "RootGrant": {
+      "stage": ["declaration"],
+      "verdict Reference.Validity.RootGrant.describe": ["described"]
+    },
+    "RootWait": {
+      "Reference.Validity.Stage.check": ["exposed", "hands", "order", "strict"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.RootWait.check": ["checked"]
+    },
+    "RootDuplicate": {
+      "Reference.Validity.Stage.check": ["accepts", "denied", "excluded", "local_only", "memory"],
+      "evidence": ["second"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.RootDuplicate.check": ["checked"]
+    },
+    "RootPower": {
+      "Reference.Validity.RootPower.check": ["give_back", "host"],
+      "Reference.Validity.RootPower.test": ["enough"],
+      "Reference.Validity.Stage.check": ["deadlock", "ending", "exactly", "missing", "spawn"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.RootPower.check": ["checked"]
+    },
     "SealCases": {
       "Reference.Validity.SealField.selectField": ["public_read"],
       "Reference.Validity.SealLayout.check": ["improper", "issue", "legacy"],

@@ -733,6 +733,35 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Root grants, duplication and waits
+
+`RootKind` and `RootGrant` apply the table from chapters 18 and 134 and the
+sealed representation of RFC 0080. The external entry policy supplies the
+list of authorized kinds. Additional resolved roots are abstract. The grant
+requires private construction and produces exactly the supplied list.
+`RootPlace` tracks individual moves, field paths, borrows and discard.
+`RootGive` checks ordinary trusted contracts at their signatures, given
+the projection of roots held by their result types. The exception for
+`duplicate` requires the recognized method and its exact signature.
+
+`RootDuplicate` allocates a fresh occurrence and keeps the receiver.
+`RootEffects` shows that arbitrarily many duplications preserve the original
+set of root kinds and the entire ordered list of local and memory rights.
+`RootHistory` proves provenance through arbitrary finite interleavings
+with share calls, movement and discard. `RootFrame` checks both orders of
+an independent share action and a duplication on the same state. All
+successful results agree exactly. When both actions fail, the first error
+can differ. `RootCases` includes witnesses for both outcomes.
+
+`RootPower` checks the selected root loans. `RootLaunch` preserves the
+whole job on either outcome of a request to start a thread. `RootWait`
+distinguishes a guard that may survive another wait from a block that
+requires proof of lock order. `RootOrder` rules out cycles of the modeled
+mutex waits without `Deadlock`, given the resolved type links and the
+order certificates. Message waits and scheduler liveness are outside
+that theorem. A separate question on #951 concerns which foreign entries
+receive grants and what the caller must hold.
+
 ### Sealed permissions and private fields
 
 `SealLayout` checks the library discipline in `perm.struct` on a resolved

@@ -8156,5 +8156,81 @@
         "scope": "A reachable public field is readable from an outside site with container visibility, but the sealed owner still bars a field move."
       }
     ]
+  },
+  "Root authority in a shared permission state": {
+    "rules": [
+      "perm.fungible.builtin",
+      "perm.root",
+      "perm.root.deadlock",
+      "perm.root.duplicate",
+      "perm.root.spawn",
+      "perm.rules",
+      "perm.struct",
+      "trust.import.roots.give"
+    ],
+    "open": "Extend the state to the surrounding ABI and scheduling obligations. The accepted foreign-entry change and old negative example are tracked separately on #951.",
+    "evidence": [
+      {
+        "proof": "RootKind.fungible",
+        "rules": [
+          "perm.root",
+          "perm.fungible.builtin"
+        ],
+        "scope": "A declared root carries its own built-in Fungible evidence independently of the nominal evidence table."
+      },
+      {
+        "proof": "RootKind.outside",
+        "rules": [
+          "perm.root",
+          "perm.struct"
+        ],
+        "scope": "An external literal fails the source check and the independent Core private-field check for the same root."
+      },
+      {
+        "proof": "RootLaunch.fork",
+        "rules": [
+          "perm.root.spawn",
+          "perm.root.duplicate"
+        ],
+        "scope": "A mutable root loan lets a job own a second instance. Launch failure returns that job. No new kind appears."
+      },
+      {
+        "proof": "RootEffects.authority",
+        "rules": [
+          "perm.root",
+          "perm.root.duplicate",
+          "perm.root.spawn",
+          "perm.root.deadlock"
+        ],
+        "scope": "Every sequence of duplications preserves availability of all the root table powers, including starting threads and retaining guards."
+      },
+      {
+        "proof": "RootHistory.present",
+        "rules": [
+          "trust.import.roots.give",
+          "perm.root.duplicate",
+          "perm.root"
+        ],
+        "scope": "The exception for the trusted duplicate method cannot return a root kind absent from the original inventory."
+      },
+      {
+        "proof": "RootFrame.order",
+        "rules": [
+          "perm.root",
+          "perm.root.duplicate",
+          "perm.rules"
+        ],
+        "scope": "Both checking orders on independent operands yield exactly the same state and values, or both reject. Error codes need not agree."
+      },
+      {
+        "proof": "RootHistory.provenance",
+        "rules": [
+          "perm.root",
+          "perm.root.duplicate",
+          "perm.rules"
+        ],
+        "scope": "Every live root after a mixed sequence of share calls, movements, discards and duplications traces to a grant of the same kind."
+      }
+    ]
   }
 }

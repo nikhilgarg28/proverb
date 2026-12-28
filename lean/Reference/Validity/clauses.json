@@ -18711,7 +18711,9 @@
           "ScopeTupleSame.unit",
           "ScopeTupleSame.by_value",
           "ScopeTupleCoexists.tuple",
-          "ScopeTupleEntries.projection"
+          "ScopeTupleEntries.projection",
+          "RootKind.exact_name",
+          "RootKind.fungible"
         ]
       },
       {
@@ -19316,6 +19318,269 @@
       "litmus-packages/permission-modes/needs-mut-by-value.reject.json": "MergedExamples.abstract_value"
     }
   },
+  "perm.root": {
+    "complete": "The general root table is amended by RFCs 0080 and 0134. Roots are sealed, nullary Phantom structs, created by std from an authorized grant list. No user data fields remain. Boundary policies determine which list is supplied, including at foreign calls, a separate question under fn.entry.roots and trust.abi.definition. Root-only obligations are checked after resolution and ordinary loan and ownership checks.",
+    "parts": [
+      {
+        "quote": "`Abort`, `Heap` and `Globals` are permission types declared by the specification, beside `Share`. They take no parameters and have no fields.",
+        "scope": "The specified roots plus Spawn and Deadlock have distinct identities. Other separately declared roots are parameters. Each is an ordinary private unit-sealed Phantom with no logical state, parameters or user payload. The authorized std entry supplies its listed kinds in order.",
+        "exhaustive": "Resolve all names in the projected table and check all supplied argument lists. The instance passes ordinary sealing and the Core check at the owner's site. Every position corresponds to the same grant and no extra grant is admissible.",
+        "authority": {
+          "revision": "roots are `Phantom` structs that `std`'s entry builds",
+          "rfc": "0080"
+        },
+        "proofs": [
+          "RootKind.resolved",
+          "RootKind.replaced",
+          "RootKind.exact_name",
+          "RootKind.fungible",
+          "RootKind.barrier",
+          "RootKind.ordinary",
+          "RootKind.outside",
+          "RootGrant.described",
+          "RootGrant.empty",
+          "RootGrant.issued",
+          "RootGrant.once",
+          "RootGrant.origin",
+          "RootGrant.extra"
+        ]
+      },
+      {
+        "quote": "No share rule yields one, no literal builds one, and no function returns one that it was not given.",
+        "scope": "Ordinary calls cannot generate authority. Client literals are forbidden. Share rules never supply a root. Duplicate returns a new instance by mutable loan of an existing one.",
+        "exhaustive": "Every finite history of share actions, movement, discard and duplication preserves the charter invariant and only retains or removes granted root kinds. A separate check of trusted results accounts for the method exception. Neither the root grant policy nor the private field gate alone justifies trust in a library body.",
+        "authority": {
+          "chapter": "spec/134-proposed-threads.md",
+          "passage": "| `perm.root`, `trust.import.roots.give` | the table gains `Spawn` and `Deadlock`; `duplicate` returns a root that it was not given |",
+          "rfc": "0134"
+        },
+        "proofs": [
+          "RootDuplicate.checked",
+          "RootDuplicate.accepts",
+          "RootDuplicate.second",
+          "RootEffects.conserves",
+          "RootEffects.histories",
+          "RootGive.ordinary",
+          "RootGive.forbidden",
+          "RootFrame.first",
+          "RootFrame.second",
+          "RootFrame.order",
+          "RootFrame.overlap",
+          "RootFrame.stays",
+          "RootHistory.single",
+          "RootHistory.sequence",
+          "RootHistory.provenance",
+          "RootHistory.trusted",
+          "RootHistory.present",
+          "RootCases.invented",
+          "RootCases.two_faults",
+          "RootCases.two_successes",
+          "RootKind.outside",
+          "RootPlace.returns",
+          "RootGrant.origin"
+        ]
+      },
+      {
+        "quote": "In every other way a root permission is an ordinary permission: it is never `Copy`, it is `Discard`, it is borrowed by `&`, and it may be a field ([perm.fields](08-permissions.md)).",
+        "scope": "At resolved places apply ordinary root moves, shared lending and discard. Refuse Copy. Moving into a field preserves the right at its new position.",
+        "exhaustive": "The path transition covers all sources, methods and destinations. After a field move the old source no longer supplies the root and the new path can lend it.",
+        "proofs": [
+          "RootPlace.checked",
+          "RootPlace.from_source",
+          "RootPlace.returns",
+          "RootPlace.stored",
+          "RootPlace.affine",
+          "RootDuplicate.denied",
+          "RootCases.borrowed",
+          "RootCases.wrapped"
+        ]
+      },
+      {
+        "quote": "| Root | Holding it authorizes | |---|---| | `Abort` | Ending the process in any way other than returning from the entry: `abort`, a C `exit` or `_exit`, or raising a signal that ends it | | `Heap` | Obtaining a block from the system allocator | | `Globals` | Acquiring a `static mut` |",
+        "scope": "Require the specified borrowed root to end the process other than by returning from entry, get a block, acquire a mutable static, start a thread or perform the specified waits.",
+        "exhaustive": "For every resolved operation and selected list of loans, acceptance is equivalent to the stated authority condition. Every process-ending route other than return has the Abort check.",
+        "proofs": [
+          "RootPower.enough",
+          "RootPower.checked",
+          "RootPower.exactly",
+          "RootPower.missing",
+          "RootPower.host",
+          "RootPower.give_back",
+          "RootPower.ending",
+          "RootPower.spawn",
+          "RootPower.deadlock",
+          "RootEffects.authority"
+        ]
+      },
+      {
+        "quote": "What an operation does inside the host is part of the operation and needs no second root. Returning a block needs the block's share ([mem.alloc.block](09-memory.md)) and no root.",
+        "scope": "Internal host work does not add a root to the operation's own requirement. Giving a block back requires the block share alone.",
+        "exhaustive": "Changing the entire internal host trace preserves the verdict. Returning a block with the share needs no root, and no combination of roots can substitute for a missing share.",
+        "proofs": [
+          "RootPower.host",
+          "RootPower.give_back"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/perm-root/borrowed-down.accept.json": "RootCases.borrowed",
+      "litmus-packages/perm-root/held-in-a-field.accept.json": "RootCases.wrapped",
+      "litmus-packages/perm-root/made-from-nothing.reject.json": "RootCases.invented"
+    }
+  },
+  "perm.root.deadlock": {
+    "complete": "This is the root component of permission to wait. The inputs identify trusted wrapper kinds, the order evidence already established for lock_in and the selected root loans. A retained guard may outlive a wait even when obtained immediately. Mutable Suspend, object identity and scheduling remain separate obligations.",
+    "parts": [
+      {
+        "quote": "`Deadlock` is a root permission.",
+        "scope": "Include Deadlock in the root table and preserve its availability through root duplication.",
+        "exhaustive": "The root check establishes the equivalence for arbitrary selected loan lists, independently of the number of live instances.",
+        "proofs": [
+          "RootPower.enough",
+          "RootPower.checked",
+          "RootPower.exactly",
+          "RootPower.missing",
+          "RootPower.deadlock",
+          "RootEffects.authority"
+        ]
+      },
+      {
+        "quote": "Holding it authorizes waiting for something that may in turn wait for the holder: taking a lock while another is held in an order that is not proved (`std.lock.order`), and the wait below all others (`suspend.primitive`, chapter 150).",
+        "scope": "Check both kinds of long-lived guard, a wait without ordering evidence and both primitive waits. Trusted wrappers for events or established ordering need no exposed Deadlock loan. A lock_in still needs the independent order proof.",
+        "exhaustive": "For any link relation the strict order follows from reachability without a return path. Without Deadlock every modeled mutex wait edge advances that order, ruling out cycles. With it an unconstrained pair of held guards admits the reverse edges. This is a permission judgment and makes no scheduler liveness claim.",
+        "proofs": [
+          "RootWait.checked",
+          "RootWait.strict",
+          "RootWait.order",
+          "RootWait.exposed",
+          "RootWait.hands",
+          "RootOrder.transitive",
+          "RootOrder.strict",
+          "RootOrder.criterion",
+          "RootOrder.acyclic",
+          "RootOrder.no_cycle",
+          "RootOrder.reverse",
+          "RootCases.guard",
+          "RootCases.try_guard"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/threads/guard-without-deadlock.reject.json": "RootCases.try_guard",
+      "litmus-packages/threads/guard.accept.json": "RootCases.guard"
+    }
+  },
+  "perm.root.duplicate": {
+    "complete": "The trusted receiver operation starts after ordinary loan resolution. Each live occurrence has its own slot, even when two have equal types. The model separates local ownership and memory rights from root kinds.",
+    "parts": [
+      {
+        "quote": "Every root permission has the trusted method `duplicate(&mut self) -> Self`, which gives a second one.",
+        "scope": "Allow a resolved mutable receiver of any root, preserve the original and return a new occurrence of precisely its kind. A shared loan never suffices.",
+        "exhaustive": "Check the full signature of the recognized method. For every successful call, the old receiver index is strictly below the fresh index. Both continue to designate that root. A job can take the new occurrence on either outcome of spawn.",
+        "proofs": [
+          "RootDuplicate.checked",
+          "RootDuplicate.accepts",
+          "RootDuplicate.second",
+          "RootLaunch.fork",
+          "RootGrant.origin",
+          "RootCases.job",
+          "RootCases.shared",
+          "RootGive.permitted_iff",
+          "RootGive.checked",
+          "RootGive.exception",
+          "RootGive.impersonation",
+          "RootGive.implements"
+        ]
+      },
+      {
+        "quote": "No root is `Copy`.",
+        "scope": "Disallow an ordinary copy even when discarding this value is permitted.",
+        "exhaustive": "The copy rejection covers every storage position and every resolved root path.",
+        "proofs": [
+          "RootDuplicate.denied",
+          "RootPlace.affine"
+        ]
+      },
+      {
+        "quote": "`Current<t>`, `Suspend` and `Schedule` belong to one thread or fiber. They are no roots, and have no `duplicate`.",
+        "scope": "Current, Suspend and Schedule carry a thread or fiber owner. They have no root duplication operation.",
+        "exhaustive": "For every local permission, owner and method, a selected occurrence fails the root operation. This also applies to positions outside the store.",
+        "proofs": [
+          "RootDuplicate.excluded",
+          "RootDuplicate.local_only"
+        ]
+      },
+      {
+        "quote": "A contract cannot rely on there being only one: the memory rights that a root helps to obtain are separate values, and none of them can be duplicated.",
+        "scope": "A root can have arbitrarily many instances. The separate local and memory rights retain their exact sequence and multiplicity.",
+        "exhaustive": "Induct on any number of duplicates and any finite history. The projection of all other rights stays equal. Duplication cannot be invoked on a memory occurrence. Arbitrary interleavings with share operations preserve the charter invariant and cannot add new kinds of authority.",
+        "proofs": [
+          "RootDuplicate.memory",
+          "RootEffects.lent",
+          "RootEffects.conserves",
+          "RootEffects.histories",
+          "RootEffects.authority",
+          "RootEffects.extend",
+          "RootEffects.repeatable",
+          "RootFrame.first",
+          "RootFrame.second",
+          "RootFrame.order",
+          "RootFrame.overlap",
+          "RootFrame.stays",
+          "RootHistory.single",
+          "RootHistory.sequence",
+          "RootHistory.provenance",
+          "RootHistory.trusted",
+          "RootHistory.present",
+          "RootCases.two_faults",
+          "RootCases.two_successes"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/threads/duplicate-of-a-shared-loan.reject.json": "RootCases.shared",
+      "litmus-packages/threads/job-owns-a-duplicate.accept.json": "RootCases.job"
+    }
+  },
+  "perm.root.spawn": {
+    "complete": "The input to the root test is a resolved borrowing environment and a well-typed job. Send, Closed, scheduler behavior and the type of the handle are independent requirements of thread.start.",
+    "parts": [
+      {
+        "quote": "`Spawn` is a root permission (`perm.root`). Holding it authorizes starting threads.",
+        "scope": "Use a distinct root for starting threads. The launch check requires its loan on both possible outcomes.",
+        "exhaustive": "The root test covers every list of borrowed roots and every job. Failure returns the entire job and success delivers that same job to the new handle. Duplicating a root cannot introduce this authority where it was absent.",
+        "proofs": [
+          "RootPower.enough",
+          "RootPower.checked",
+          "RootPower.exactly",
+          "RootPower.missing",
+          "RootPower.spawn",
+          "RootEffects.authority",
+          "RootLaunch.checked",
+          "RootLaunch.authorized",
+          "RootLaunch.missing",
+          "RootLaunch.retains",
+          "RootLaunch.fork",
+          "RootCases.parallel",
+          "RootCases.quiet",
+          "RootCases.job"
+        ]
+      },
+      {
+        "quote": "It replaces the name `Threads` that RFC 0019 reserves.",
+        "scope": "The former reserved name Threads does not resolve to Spawn.",
+        "exhaustive": "The resolution judgment distinguishes every actual root declaration from the old reserved slot and from unrelated declarations.",
+        "proofs": [
+          "RootKind.resolved",
+          "RootKind.replaced"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/threads/spawn-and-join.accept.json": "RootCases.parallel",
+      "litmus-packages/threads/spawn-without-the-right.reject.json": "RootCases.quiet"
+    }
+  },
   "perm.rules": {
     "complete": "The interface starts with live occurrences selected by ownership checking, resolved carriers and normalized proof indices. It covers the six calls, including One-or-two, in arbitrary surrounding pools. RFC 0080 makes the split equality and join result explicit and permits ordinary affine discard. Proof reports describe actual evidence. The model does not decide arbitrary predicates or perform proof search. All 26 direct examples have projections.",
     "parts": [
@@ -19360,7 +19625,17 @@
           "StakeTrace.ran",
           "StakeTrace.invariant",
           "StakeTrace.exact_program",
-          "StakeTrace.initial_run"
+          "StakeTrace.initial_run",
+          "RootFrame.first",
+          "RootFrame.second",
+          "RootFrame.order",
+          "RootFrame.overlap",
+          "RootFrame.stays",
+          "RootHistory.single",
+          "RootHistory.sequence",
+          "RootHistory.provenance",
+          "RootCases.two_faults",
+          "RootCases.two_successes"
         ]
       },
       {
@@ -19640,7 +19915,10 @@
           "SealLayout.private_iff",
           "SealCases.sealed_ticket",
           "SealCases.sealed_mixed",
-          "SealCases.improper"
+          "SealCases.improper",
+          "RootKind.barrier",
+          "RootKind.ordinary",
+          "RootGrant.empty"
         ]
       },
       {
@@ -19660,7 +19938,10 @@
           "SealOrigin.traced",
           "SealOrigin.built_inside",
           "SealOrigin.crossed",
-          "SealCases.issue"
+          "SealCases.issue",
+          "RootKind.outside",
+          "RootGrant.issued",
+          "RootCases.invented"
         ]
       },
       {
@@ -20681,6 +20962,53 @@
       "litmus/conservative-extern/nested-logical.reject.prvb": "ForeignCases.logical",
       "litmus/conservative-extern/plain-public.accept.prvb": "ForeignCases.identity",
       "litmus/conservative-extern/plain-struct.accept.prvb": "ForeignCases.pair"
+    }
+  },
+  "trust.import.roots.give": {
+    "complete": "At a trusted declaration, inspect the resolved needs, results and gives. The input supplies a finite ownership projection of each result type, accounting for all roots it can hold. Root duplication is recognized by the trusted declaration identity. The statement checks root kinds, not quantities, because the owner can already duplicate a root.",
+    "parts": [
+      {
+        "quote": "A trusted declaration may not give a root permission, or a value of a type that holds one, in its result or its `gives` block, unless its `needs` block takes that root by value.",
+        "scope": "A root in the result or any gives entry requires that root by value, including roots held inside another type. The sole method exception at this gate is duplicate on the same mutable root.",
+        "exhaustive": "The type projection proof is structural over arbitrary finite groups and all gives lists. Ordinary declarations must cover every held root. A shared or mutable need cannot discharge ownership. Copying the signature without the builtin identity does not pass.",
+        "authority": [
+          {
+            "chapter": "spec/134-proposed-threads.md",
+            "passage": "| `perm.root`, `trust.import.roots.give` | the table gains `Spawn` and `Deadlock`; `duplicate` returns a root that it was not given |",
+            "rfc": "0134"
+          }
+        ],
+        "proofs": [
+          "RootGive.reaches",
+          "RootGive.listed",
+          "RootGive.permitted_iff",
+          "RootGive.checked",
+          "RootGive.ordinary",
+          "RootGive.forbidden",
+          "RootGive.exception",
+          "RootGive.impersonation",
+          "RootGive.implements",
+          "RootCases.pass",
+          "RootCases.concealed",
+          "RootCases.grant"
+        ]
+      },
+      {
+        "quote": "This is checked on the declaration, so no trusted contract can bring a root into existence ([fn.entry.roots](#root-permissions)).",
+        "scope": "Check on the declaration itself. The ordinary contract cannot introduce an authority the caller lacks. The trusted exception requires a live receiver.",
+        "exhaustive": "On any inventory supplying a checked signature's owned inputs, every kind it can return was present before the call. This holds also for the recognized method on every accepted receiver.",
+        "proofs": [
+          "RootHistory.trusted",
+          "RootHistory.present",
+          "RootGive.checked",
+          "RootGive.implements"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/trust-roots/import-mints-root-in-field.reject.json": "RootCases.concealed",
+      "litmus-packages/trust-roots/import-mints-root.reject.json": "RootCases.grant",
+      "litmus-packages/trust-roots/import-returns-root-taken.accept.json": "RootCases.pass"
     }
   },
   "trust.layout": {

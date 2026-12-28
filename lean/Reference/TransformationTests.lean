@@ -2960,6 +2960,70 @@ example :
 
 end
 
+section
+open Validity.RootCases (launch owner)
+open Validity.RootKind (schema)
+open Validity.RootDuplicate (Store)
+open Validity.ScopeTupleExclusive (quota)
+
+example :
+    RuleTask.apply (some (Transforms.RootKind.stage .threads)) .pending = .reject () := rfl
+
+example :
+    RuleTask.apply (some (Transforms.RootPower.stage ⟨.obtain,[.heap],[.start]⟩))
+      .pending = .advance (.filled .obtain) := rfl
+
+example :
+    RuleTask.apply (some (Transforms.RootGrant.declaration owner (.root .spawn [])))
+      .pending = .advance (.filled ⟨.spawn,schema owner,true,false⟩) := rfl
+
+example :
+    RuleTask.apply (some (Transforms.RootGrant.stage owner [.abort] launch))
+      .pending = .advance (.filled [.root .abort]) := rfl
+
+example :
+    RuleTask.apply (some (Transforms.RootPlace.stage ⟨some (.heap,.localPlace 2),
+      .localPlace 2,.move (.member (.localPlace 1) 0)⟩)) .pending =
+      .advance (.filled ⟨some (.heap,.member (.localPlace 1) 0),none⟩) := rfl
+
+example :
+    RuleTask.apply (some (Transforms.RootGive.stage
+      ⟨none,⟨[.shared .globals],.group .absent (.own .globals),[]⟩⟩))
+      .pending = .reject () := rfl
+
+example :
+    RuleTask.apply (some (Transforms.RootDuplicate.stage
+      ⟨[.root .heap],0,.duplicateMut⟩))
+      .pending = .advance (.filled ⟨[.root .heap,.root .heap],1,.heap⟩) := rfl
+
+example :
+    RuleTask.apply (some (Transforms.RootDuplicate.stage
+      ⟨[.localRight (.current 2)],0,.duplicateMut⟩)) .pending = .reject () := rfl
+
+example :
+    RuleTask.apply (some (Transforms.RootLaunch.stage Store
+      ⟨[.root .heap],[.spawn],none⟩))
+      .pending = .advance (.filled (.failed [.root .heap])) := rfl
+
+example :
+    RuleTask.apply (some (Transforms.RootWait.stage ⟨.acquire true,[]⟩))
+      .pending = .reject () := rfl
+
+example :
+    RuleTask.apply (some (Transforms.RootWait.stage ⟨.lockIn false,[.deadlock]⟩))
+      .pending = .reject () := rfl
+
+example :
+    letI := quota 1
+    let s : RootFrame.Context Nat := ⟨StakeStore.initial,[]⟩
+    let q : RootFrame.Pair Nat := ⟨.validate ⟨0,0⟩,0,.duplicateMut⟩
+    RuleTask.apply (some (Transforms.RootFrame.left s (fun _ => none) q))
+      .pending = .reject () ∧
+    RuleTask.apply (some (Transforms.RootFrame.right s (fun _ => none) q))
+      .pending = .reject () := ⟨rfl,rfl⟩
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -3375,7 +3439,14 @@ run_cmd do
         `Reference.Validity.SealLayout, `Reference.Validity.SealBoundary,
         `Reference.Validity.SealAgreement, `Reference.Validity.SealField,
         `Reference.Validity.SealValue, `Reference.Validity.SealOrigin,
-        `Reference.Validity.SealDestruct, `Reference.Validity.SealCases].any
+        `Reference.Validity.SealDestruct, `Reference.Validity.SealCases,
+        `Reference.Validity.RootKind, `Reference.Validity.RootPower,
+        `Reference.Validity.RootDuplicate, `Reference.Validity.RootEffects,
+        `Reference.Validity.RootWait, `Reference.Validity.RootOrder,
+        `Reference.Validity.RootLaunch, `Reference.Validity.RootGive,
+        `Reference.Validity.RootGrant, `Reference.Validity.RootPlace,
+        `Reference.Validity.RootFrame, `Reference.Validity.RootHistory,
+        `Reference.Validity.RootCases].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do
