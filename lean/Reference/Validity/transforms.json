@@ -536,6 +536,36 @@
     }
   },
   "Proof obligations": {
+    "ReportCases": {
+      "Reference.Validity.OpaqueProof.attempt": ["opaque_call"],
+      "Reference.Validity.OpeningAdvice.hints": ["recommendations"],
+      "Reference.Validity.OpeningReport.check": ["inherent", "other", "parent", "sources"]
+    },
+    "OpaqueProof": {
+      "Reference.Validity.OpaqueProof.attempt": ["opacity", "rejected"],
+      "Reference.Validity.OpaqueProof.explain": ["advice"],
+      "Reference.Validity.OpaqueProof.query": ["occurrence"],
+      "evidence": ["identifies"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.OpaqueProof.attempt": ["accepted"]
+    },
+    "ReportedUse": {
+      "Reference.Validity.OpeningReport.check": ["body", "signature", "strategy", "supplied"]
+    },
+    "OpeningReport": {
+      "Reference.Validity.OpeningReport.check": ["hidden", "independent", "refusal", "reported"],
+      "evidence": ["exact_site"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.OpeningReport.check": ["accepted"]
+    },
+    "OpeningAdvice": {
+      "Reference.Validity.OpeningAdvice.first": ["selected", "silent"],
+      "Reference.Validity.OpeningAdvice.hints": ["suggested"]
+    },
+    "OpeningFault": {
+      "Reference.Validity.OpeningFault.fails": ["failed"],
+      "evidence": ["clear"]
+    },
     "CheckedEquation": {
       "Reference.Validity.CheckedReplay.replay": ["named"],
       "evidence": ["conversion"],

@@ -705,6 +705,31 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Diagnosing an opening
+
+RFC 0046 retains `logic.unfold.diagnostic` and extends access diagnostics
+to written signatures. `OpeningFault` defines each failed condition
+on the same resolved caller, owner and checked declaration used for
+access. `OpeningAdvice` gives ordinary visibility priority. Any order
+of the remaining reasons yields identical successes. `OpeningReport`
+proves that the selected condition actually failed and preserves the
+location, opening form, callee and both contexts in the diagnostic.
+A typed list limits advice to the available remedies. A suggested
+destination must itself have authority to open the definition.
+
+`ReportedUse` connects this decision to ordinary lookup, strategy
+names and signature applications after independent call obligations
+are met. `OpaqueProof` passes only the unexpanded goal and declared
+facts to ordinary proof checking. Changing a body cannot change the
+successful result. Failure identifies the exact application in the
+goal and suggests opening it only in an authorized context.
+
+The inputs include the highlighted occurrence and the ordinary
+resolver's available declared lemmas, legal explicit implementations
+and reachable relocation sites. `ReportCases` exercises the three
+package judgments, including their required message fragments.
+The rule leaves presentation and numeric diagnostic codes open.
+
 ### Requiring checked logical definitions
 
 `logic.unfold.checked` starts at a resolved source declaration. Its

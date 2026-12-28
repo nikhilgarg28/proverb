@@ -1206,6 +1206,23 @@ example : RuleTask.apply (some (Transforms.CheckedEquation.stage rules
 
 end
 
+section
+open Validity.ReportCases (standard member)
+open Validity.CheckedCases (rules gate)
+open Validity.NameCases (root child)
+
+example : RuleTask.apply (some (Transforms.OpeningReport.stage rules standard (member root)))
+    .pending = .advance (.filled (member root)) := rfl
+example : RuleTask.apply (some (Transforms.OpeningReport.stage rules standard (member child)))
+    .pending = .reject (Validity.OpeningReport.message rules standard (member child) .ancestry) := rfl
+example :
+    let q : Validity.OpaqueProof.Obligation :=
+      ⟨member root,1,fun _ => Validity.EquationCases.x,.slot 0,.here,[]⟩
+    RuleTask.apply (some (Transforms.OpaqueProof.stage rules (gate fun _ => false) q))
+      .pending = .reject (Validity.OpaqueProof.explain rules q) := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -1323,7 +1340,10 @@ run_cmd do
         `Reference.Validity.EvidencePrior, `Reference.Validity.CheckedBody,
         `Reference.Validity.CheckedReplay, `Reference.Validity.CheckedUse,
         `Reference.Validity.CheckedRecursion, `Reference.Validity.CheckedCases,
-        `Reference.Validity.EvidenceCases, `Reference.Validity.CheckedEquation].any
+        `Reference.Validity.EvidenceCases, `Reference.Validity.CheckedEquation,
+        `Reference.Validity.OpeningFault, `Reference.Validity.OpeningAdvice,
+        `Reference.Validity.OpeningReport, `Reference.Validity.ReportedUse,
+        `Reference.Validity.OpaqueProof, `Reference.Validity.ReportCases].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

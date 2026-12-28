@@ -6048,7 +6048,7 @@
       },
       {
         "quote": "- a **definition** otherwise. It may be named only where `unfold!` may open a call of it: the access rules are those of chapter 22 (`logic.unfold.lookup`, `logic.unfold.helpers`, `logic.unfold.defaults`, `logic.unfold.generic` and `logic.unfold.checked`), and so is what is recorded (`logic.unfold.dependencies`).",
-        "scope": "Admit a callable definition with a supplied checked body only within the authorized module subtree and receiver context. Retain its exact version and instantiate it on use. The body list also agrees with the proof dependency record. Each equation received for a definition is a valid explicit opening at that instance. Granting a path requires both ordinary permissions and name eligibility. Learning any sequence of facts preserves this decision. Equation generation for a named checked definition admits independent reconstruction.",
+        "scope": "Admit a callable definition with a supplied checked body only within the authorized module subtree and receiver context. Retain its exact version and instantiate it on use. The body list also agrees with the proof dependency record. Each equation received for a definition is a valid explicit opening at that instance. Granting a path requires both ordinary permissions and name eligibility. Learning any sequence of facts preserves this decision. Equation generation for a named checked definition admits independent reconstruction. An authorized checked body admits the corresponding strategy name and conversely.",
         "exhaustive": "Ancestry is equality of unit and prefix of resolved module path. Matching receivers, free functions and all excluded origins are covered. Body membership and successful instantiation are equivalences for arbitrary checked templates.",
         "proofs": [
           "OpeningAccess.prefix_iff",
@@ -6071,7 +6071,8 @@
           "ProofInputs.named",
           "OpeningScope.grant_iff",
           "OpeningScope.no_grants",
-          "CheckedEquation.named"
+          "CheckedEquation.named",
+          "ReportedUse.strategy"
         ]
       },
       {
@@ -7305,6 +7306,73 @@
       "litmus-packages/unfold-term/signature-caller-sees-body.accept.json": "DependencyCases.imported"
     }
   },
+  "logic.unfold.diagnostic": {
+    "complete": "Accepted RFC 0046 retains RFC 0008 access diagnostics and extends them to signature sites. The input is one named opening or an ordinary opaque proof obligation with a highlighted call. Resolution supplies identities, visibility and available remediation opportunities. Presentation order, rendering and numeric codes are separate.",
+    "parts": [
+      {
+        "quote": "An unauthorized opening is diagnosed at `unfold!`, with the named callee, the opening's context, the definition's owner/asset and the failed requirement: ordinary visibility, mismatched receiver or module ancestry, abstract dispatch, inherited default, non-pure/non-logical body or unavailable checked definition.",
+        "scope": "Access reports retain the location, opening form, callee, context and body owner. The failed test distinguishes visibility, receiver, ancestry, abstract dispatch, inherited default, purity and missing checked supply.",
+        "exhaustive": "For every policy and candidate, failure is equivalent to lack of authorization. Visibility has priority. Every selected reason is true, and the access decision agrees with the ordinary application, strategy and signature decisions at their shared inputs.",
+        "proofs": [
+          "OpeningFault.failed",
+          "OpeningFault.clear",
+          "ReportedUse.supplied",
+          "ReportedUse.body",
+          "ReportedUse.strategy",
+          "ReportedUse.signature",
+          "OpeningAdvice.silent",
+          "OpeningAdvice.selected",
+          "OpeningReport.accepted",
+          "OpeningReport.reported",
+          "OpeningReport.independent",
+          "OpeningReport.hidden",
+          "OpeningReport.refusal",
+          "OpeningReport.exact_site",
+          "ReportCases.inherent",
+          "ReportCases.parent",
+          "ReportCases.other",
+          "ReportCases.sources"
+        ]
+      },
+      {
+        "quote": "Where appropriate the diagnostic suggests using a declared lemma, supplying an explicit implementation, or moving the proof to the authorized context.",
+        "scope": "Offer an available lemma, legal implementation or destination with authority. Only the independently available remedies are candidates.",
+        "exhaustive": "For any opportunity set, membership in the advice list is equivalent to the corresponding appropriateness condition. A relocation must pass destination access.",
+        "proofs": [
+          "OpeningAdvice.suggested",
+          "ReportCases.recommendations"
+        ]
+      },
+      {
+        "quote": "It never suggests bypassing field privacy or treats an access error as a failed arithmetic proof.",
+        "scope": "No hint can bypass field privacy. The access error type contains only the seven access reasons and cannot carry an arithmetic failure.",
+        "exhaustive": "For every rejection, the site and all advice are recovered from the structured report. There is no constructor for altered visibility, a field grant or arithmetic proof failure.",
+        "proofs": [
+          "OpeningReport.exact_site",
+          "OpeningAdvice.suggested"
+        ]
+      },
+      {
+        "quote": "An ordinary proof without an explicit unfolding equation uses the opaque signature; if that is insufficient, its diagnostic identifies the opaque call.",
+        "scope": "An ordinary proof sees declared facts and an opaque application. On failure report the exact call and suggest opening it if authorized.",
+        "exhaustive": "For every ordinary proof judgment, changing the body or the opening rules preserves successful results. The diagnostic recovers the call from the goal and identifies its arguments and location.",
+        "proofs": [
+          "OpaqueProof.occurrence",
+          "OpaqueProof.advice",
+          "OpaqueProof.accepted",
+          "OpaqueProof.rejected",
+          "OpaqueProof.opacity",
+          "OpaqueProof.identifies",
+          "ReportCases.opaque_call"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/logical-unfolding/another-module.reject.json": "ReportCases.parent",
+      "litmus-packages/logical-unfolding/another-type.reject.json": "ReportCases.other",
+      "litmus-packages/logical-unfolding/inherent-to-trait.accept.json": "ReportCases.inherent"
+    }
+  },
   "logic.unfold.generic": {
     "complete": "At an ordinary resolved generic application, the environment contains the head at rigid declaration parameters and the declared evidence. Ordinary checking supplies the full assignments, residual parameter hypotheses after entailment and applicable candidate slots. Opening verifies the resulting abstract instance and cannot use later specialization to change it.",
     "parts": [
@@ -7462,7 +7530,7 @@
     "parts": [
       {
         "quote": "To open an implementation member's logical body, the current definition must itself be an implementation member with the same canonical receiver constructor, and its module must be the callee definition's module or a descendant in the same resolved module tree. The callee must also be visible and resolve to one explicitly supplied member of a unique applicable implementation.",
-        "scope": "A visible, uniquely selected, explicitly supplied implementation member requires a caller with the same canonical receiver in the same or a descendant module. The same criterion governs checked bodies requested by name and in signatures. A supplied override uses its implementation home and actual receiver.",
+        "scope": "A visible, uniquely selected, explicitly supplied implementation member requires a caller with the same canonical receiver in the same or a descendant module. The same criterion governs checked bodies requested by name and in signatures. A supplied override uses its implementation home and actual receiver. For a supplied, ordinarily applicable candidate, the diagnostic stage and lookup agree exactly on access.",
         "exhaustive": "On every candidate list the lookup stage either returns precisely the checked receipt or proves no valid receipt exists. Inherited, indirect and abstract targets have no permission.",
         "proofs": [
           "BodyDirection.member",
@@ -7479,7 +7547,8 @@
           "HelperCases.outside",
           "HelperCases.nested",
           "DefaultAccess.override_at",
-          "GenericAccess.accepted"
+          "GenericAccess.accepted",
+          "ReportedUse.body"
         ]
       },
       {
@@ -8097,7 +8166,7 @@
       },
       {
         "quote": "It is checked with the access rules in the declaration's own context, with the declaration's earlier parameters and `needs` in scope for the opened call's obligations, and expanded once there.",
-        "scope": "Use only the declaration context and the earlier expanded parameters and requirements to discharge ordinary obligations. Check nested operands before substitution. For each signature position, conversion sees precisely its checked prefix and reconstructs the same type and opening records. For fully instantiated sites the declaration lookup decision agrees exactly with signature opening, including failure.",
+        "scope": "Use only the declaration context and the earlier expanded parameters and requirements to discharge ordinary obligations. Check nested operands before substitution. For each signature position, conversion sees precisely its checked prefix and reconstructs the same type and opening records. For fully instantiated sites the declaration lookup decision agrees exactly with signature opening, including failure. The signature diagnostic has exactly the ordinary signature-site access condition.",
         "exhaustive": "Every cut of a successful signature has exactly the checked prefix in scope. Positions introducing no binding cannot supply an assumption. All written sites are checked once, even inside discarded arguments. Exports check the expanded references.",
         "proofs": [
           "SignatureCall.issued",
@@ -8117,7 +8186,8 @@
           "SignatureExamples.nested",
           "WrittenCheck.prior_only",
           "BodySite.signature",
-          "HelperCases.outside"
+          "HelperCases.outside",
+          "ReportedUse.signature"
         ]
       },
       {

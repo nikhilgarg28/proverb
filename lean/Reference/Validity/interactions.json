@@ -4042,5 +4042,40 @@
         "scope": "Opening a self-recursive definition preserves the ordinary termination judgment."
       }
     ]
+  },
+  "Opening diagnostics and authorization": {
+    "rules": [
+      "logic.strategy.names",
+      "logic.unfold.diagnostic",
+      "logic.unfold.lookup",
+      "logic.unfold.signature"
+    ],
+    "open": "Connect source locations, selection of relevant declared lemmas and legal improvements, and ordinary proof obligations to the complete resolver.",
+    "evidence": [
+      {
+        "proof": "ReportedUse.body",
+        "rules": [
+          "logic.unfold.diagnostic",
+          "logic.unfold.lookup"
+        ],
+        "scope": "A resolved call with satisfied obligations is diagnosed exactly when ordinary opening access fails."
+      },
+      {
+        "proof": "ReportedUse.strategy",
+        "rules": [
+          "logic.unfold.diagnostic",
+          "logic.strategy.names"
+        ],
+        "scope": "Strategy names and opening diagnostics use the same caller and supply."
+      },
+      {
+        "proof": "ReportedUse.signature",
+        "rules": [
+          "logic.unfold.diagnostic",
+          "logic.unfold.signature"
+        ],
+        "scope": "A signature opening receives a diagnostic exactly when access fails at its declaration."
+      }
+    ]
   }
 }

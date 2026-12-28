@@ -218,6 +218,12 @@ import Reference.Validity.CheckedRecursion
 import Reference.Validity.CheckedCases
 import Reference.Validity.EvidenceCases
 import Reference.Validity.CheckedEquation
+import Reference.Validity.OpeningFault
+import Reference.Validity.OpeningAdvice
+import Reference.Validity.OpeningReport
+import Reference.Validity.ReportedUse
+import Reference.Validity.OpaqueProof
+import Reference.Validity.ReportCases
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases
