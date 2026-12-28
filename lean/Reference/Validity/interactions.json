@@ -7647,5 +7647,146 @@
         "scope": "Every projected hold on every ordinary returning branch completes its exact legal trace."
       }
     ]
+  },
+  "Checking a tuple of scopes": {
+    "rules": [
+      "core.check.enter.pinned",
+      "core.check.enter.tuple",
+      "gen.scope.tuple",
+      "ops.using.head",
+      "ops.using.needs",
+      "perm.tuple"
+    ],
+    "open": "Reconcile the pre-period examples. Derive the contexts at each call from the complete permission search, place environment and control flow.",
+    "evidence": [
+      {
+        "proof": "ScopeTupleProgram.generic",
+        "rules": [
+          "gen.scope.tuple",
+          "core.check.enter.tuple"
+        ],
+        "scope": "The checked built-in calls yield exactly the same tuple implementation as generic bound resolution."
+      },
+      {
+        "proof": "ScopeTupleDispatch.unique",
+        "rules": [
+          "gen.scope.tuple",
+          "core.check.enter.tuple"
+        ],
+        "scope": "Both legal presentations produce the same Core calls, bindings and residual permissions."
+      },
+      {
+        "proof": "ScopeTupleCall.trace",
+        "rules": [
+          "gen.scope.tuple",
+          "core.check.enter.tuple",
+          "core.check.enter.pinned"
+        ],
+        "scope": "Each expanded pair gives a valid trace for the actual component hold and pinned key."
+      },
+      {
+        "proof": "ScopeTupleLoans.projected",
+        "rules": [
+          "gen.scope.tuple",
+          "core.check.enter.tuple",
+          "ops.using.needs"
+        ],
+        "scope": "The selected permission positions are available with the same places and modes on both sides of the component call."
+      },
+      {
+        "proof": "ScopeTupleOwned.consumes",
+        "rules": [
+          "gen.scope.tuple",
+          "core.check.enter.tuple",
+          "perm.tuple"
+        ],
+        "scope": "Every leaf has a present operand of its Held type at exit. A move spends the binding and only a Copy value can be copied."
+      },
+      {
+        "proof": "ScopeTupleMode.mixed",
+        "rules": [
+          "gen.scope.tuple",
+          "core.check.enter.tuple",
+          "ops.using.head"
+        ],
+        "scope": "A mutable component forces direct emission with one hold per component before the entries."
+      },
+      {
+        "proof": "ScopeTupleConflict.lends",
+        "rules": [
+          "gen.scope.tuple",
+          "core.check.enter.tuple",
+          "perm.tuple"
+        ],
+        "scope": "The tuple of lends has one period in direct use and cannot discharge a generic Scope obligation."
+      }
+    ]
+  },
+  "Agreement of coexisting permissions": {
+    "rules": [
+      "core.check.enter.pinned",
+      "fn.contract.fungible",
+      "perm.fungible",
+      "perm.fungible.builtin",
+      "perm.fungible.held",
+      "perm.rules.validate-two",
+      "perm.rules.validate-two.borrowed"
+    ],
+    "open": "Resolve the admission rule for diverging implementations. Link evidence production to the full environment of checked bodies and generic implementations.",
+    "evidence": [
+      {
+        "proof": "ScopeTupleEntries.usable",
+        "rules": [
+          "fn.contract.fungible",
+          "perm.fungible.builtin",
+          "perm.fungible"
+        ],
+        "scope": "A needs entry admits exactly the evidence used by the ordinary member at that type."
+      },
+      {
+        "proof": "ScopeTupleCoexists.pinned",
+        "rules": [
+          "perm.fungible",
+          "perm.fungible.held",
+          "core.check.enter.pinned"
+        ],
+        "scope": "The semantic agreement law transports observations between coexisting alternatives for the exit payment."
+      },
+      {
+        "proof": "ScopeTupleCoexists.tuple",
+        "rules": [
+          "perm.fungible.builtin",
+          "perm.fungible",
+          "perm.fungible.held"
+        ],
+        "scope": "Pointwise agreement lifts to the entire nested tree of coexisting permissions."
+      },
+      {
+        "proof": "ScopeTupleJoined.distinct",
+        "rules": [
+          "perm.rules.validate-two",
+          "perm.rules.validate-two.borrowed"
+        ],
+        "scope": "Distinct borrowed stakes can be located as two owned occurrences. Merging and validating those occurrences proves the same proposition."
+      },
+      {
+        "proof": "ScopeTupleShares.agreement",
+        "rules": [
+          "perm.rules.validate-two.borrowed",
+          "perm.fungible.held",
+          "perm.fungible"
+        ],
+        "scope": "The two alternatives suffice for any enclosing agreement proof handling both."
+      },
+      {
+        "proof": "ScopeTupleAgreement.arena",
+        "rules": [
+          "perm.rules.validate-two.borrowed",
+          "perm.fungible.held",
+          "perm.fungible"
+        ],
+        "scope": "A backing law plus an exclusive state stake yield agreement of the composite snapshot without relating successive states."
+      }
+    ]
   }
 }

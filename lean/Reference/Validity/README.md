@@ -733,6 +733,71 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### One tuple place or several calls
+
+The [bound judgment](ScopeTupleDerive.lean) checks a tuple at every
+depth. Every node needs at least two children. Every leaf needs
+`Scope`. There is no tuple `ScopeMut` implementation.
+[Substitution](ScopeTupleSubstitute.lean) proves that replacing an
+abstract component with another tuple yields the same evidence as
+deriving the bound directly on the expanded type.
+
+[Expansion](ScopeTupleExpand.lean) checks a component on its actual field
+path. Each call receives [its own arguments](ScopeTupleLoans.lean).
+The order of the calls is flat, but the [results](ScopeTupleResults.lean)
+preserve tuple boundaries. For `(a, (b, c))` the calls enter `a, b, c`
+and exit `c, b, a`. The result still has type `(A, (B, C))` for
+component result types `A`, `B` and `C`. The [two routes](ScopeTupleDispatch.lean)
+agree on the calls, tuple bindings and remaining permissions.
+
+Two components can have identical `Held` types. Each exit still needs
+a live [payment](ScopeTupleOwned.lean). After a move that binding cannot
+pay again. A helper can give back another value. The snapshot equality
+law compares alternatives available at the same time, as required by
+RFC 0090. It gives no equality across successive states of a resource.
+
+Three rules remain open in the ledger pending reconciliation of older
+examples. [The lending witnesses](ScopeTupleConflict.lean) distinguish
+the accepted RFC 0145 cases. A tuple of lends works directly with one
+lifetime. The same tuple fails an ordinary generic `Scope` bound, and
+the two-name binder fails before payment. See `issues/using-key-examples.md`
+on the companion design branch. The [diagnostic audit](../../../issues/retire-pre-chapter13.md)
+also explains why some older shared tuple markers name the wrong call.
+
+### Two permissions held at once
+
+[Amended rules](../../../design/rfcs/0080-permissions-as-structs.md#interactions)
+assign implementations to the standard library. A [client](ScopeTupleLaw.lean)
+can use evidence for a root, Share, proof or tuple without writing its own.
+An abstract associated permission still needs evidence from its interface.
+[Entry checking](ScopeTupleEntries.lean) and a [call to the law](ScopeTupleSame.lean)
+use the same requirement. The argument check retains both shared places in
+order, even when they coincide.
+
+A [borrowed pair](ScopeTupleShares.lean) may use one share twice.
+[One unit of an exclusive asset](ScopeTupleExclusive.lean) refutes the
+claim that two borrows always show that their stakes can be joined. The
+proof from ledger membership moves the first occurrence to the front.
+The other occurrence either is that one or appears in the tail. This
+proves the disjunction without requiring decidable equality on stakes.
+Two [owned occurrences](ScopeTupleJoined.lean) always give a valid join,
+including at equal stakes.
+
+The [return guarantee](ScopeTupleCoexists.lean) of an ordinary function
+alone cannot establish agreement on every coexisting pair. A function
+that never returns satisfies that guarantee even for counts of zero and
+one. The [dependency theorem](ScopeTupleAgreement.lean) gives a sufficient
+condition. If each implementation establishes totality and its return
+guarantee assuming only lower-ranked dependencies, induction establishes
+agreement throughout the family. Each implementation can have a different
+snapshot type. The arena example combines share evidence for its state
+and an independent law for its backing allocator. Neither proof equates
+different states over time.
+
+The question of which implementation bodies to admit remains open in
+`issues/fungible-nonreturn.md` on the design branch. The ledger separates
+this question from the use of an already established law at scope exit.
+
 ### What a hold remembers
 
 Consider a scope with `Key = Nat` and `Held<k> = ()` for every key. Two

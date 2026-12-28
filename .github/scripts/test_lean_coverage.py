@@ -377,6 +377,15 @@ throw (CoreSpec.err rule "detail")
                  '| Rule | What changed | Decision |\n|---|---|---|\n| `a.b` | Maybe. | Open. |')
         self.assertEqual(list(audit.revision_rows()), [])
 
+    def test_replacement_table_tracks_every_predecessor_and_preserves_target(self):
+        row = '| `a.b`, `a.c` | `x.y` and library implementations |'
+        path = self.put('design/rfcs/0080-replace.md', '- **Status:** accepted\n'
+                        '| Current rule | Becomes |\n|---|---|\n' + row)
+        anchor = dict(rfc='0080', revision='`x.y` and library implementations')
+        self.assertEqual(list(audit.revision_rows()), [(path + ':4', row, ['a.b', 'a.c'], anchor)])
+        self.put(path, '- **Status:** proposed\n| Current rule | Becomes |\n|---|---|\n' + row)
+        self.assertEqual(list(audit.revision_rows()), [])
+
     def test_new_amendment_invalidates_whole_review_with_unchanged_text(self):
         part = dict(quote='Old.', scope='Old.', exhaustive='Only clause.', proofs=['Demo.go'])
         records = {'a.b': dict(parts=[part], complete='Whole rule.')}

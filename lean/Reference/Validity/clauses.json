@@ -1592,7 +1592,7 @@
     "parts": [
       {
         "quote": "An entry records in the hold `x` the function the same implementation names for `exit`, at the key that `enter` returned.",
-        "scope": "Record the same implementation's exit and instantiated key. The additional exclusive reservation survives the exit itself.",
+        "scope": "Record the same implementation's exit and instantiated key. The additional exclusive reservation survives the exit itself. Component expansion gives a legal projected trace of the ordinary pinned calls.",
         "exhaustive": "Exact entry and exit calls agree on the hold name, receiver type, mode, implementation, key and selected extra arguments. The ordinary case obtains the key from the logical results. During takes it as an input.",
         "authority": [
           {
@@ -1631,7 +1631,8 @@
           "EntryCases.conflict",
           "EntryPeriod.shared",
           "EntryPeriod.old",
-          "EntryPeriod.in_use"
+          "EntryPeriod.in_use",
+          "ScopeTupleCall.trace"
         ]
       },
       {
@@ -1715,6 +1716,12 @@
           "EntryPeriod.helper",
           "EntryPeriod.hidden",
           "EntryPeriod.missing"
+        ],
+        "authority": [
+          {
+            "rfc": "0080",
+            "revision": "restated over a local"
+          }
         ]
       },
       {
@@ -1729,10 +1736,11 @@
       },
       {
         "quote": "`Held` is `Fungible` for every scope ([ops.using](06-operations.md)), so no contract can tell two permissions of its type apart.",
-        "scope": "Use equality of all snapshots of a Fungible permission to transport every contract observation.",
-        "exhaustive": "Any predicate of the snapshot has exactly the same truth value for the issued and accepted token.",
+        "scope": "Transport a snapshot observation between the selected operand and any other coexisting permission of its type, as perm.fungible requires. The theorem takes agreement as the semantic premise. The admission question for diverging implementations is open under perm.fungible.held.",
+        "exhaustive": "All predicates of the snapshot agree on every pair available together. No equality across time with an earlier consumed token is required.",
         "proofs": [
-          "EntryValue.contract"
+          "EntryValue.contract",
+          "ScopeTupleCoexists.pinned"
         ]
       },
       {
@@ -1768,6 +1776,151 @@
       "litmus/ops-using/deed-hidden-in-struct.reject.prvb": "EntryPeriod.hidden",
       "litmus/ops-using/deed-in-struct-and-back.accept.prvb": "EntryPeriod.stash",
       "litmus/ops-using/deed-through-helper.accept.prvb": "EntryPeriod.helper"
+    }
+  },
+  "core.check.enter.tuple": {
+    "parts": [
+      {
+        "quote": "The implementation of [gen.scope.tuple](07-generics.md) is built in: its `enter` and `exit` have no core body.",
+        "scope": "Route the two bodyless built-in members to the tuple judgment and reject bodies supplied for either member.",
+        "exhaustive": "Both body fields must be absent and both member identities must be correct. Direct emission requires known components.",
+        "proofs": [
+          "ScopeTupleDispatch.routed",
+          "ScopeTupleDispatch.checked",
+          "ScopeTupleDispatch.bodyless"
+        ]
+      },
+      {
+        "quote": "`enter v := f(&x) -> (ys)` with `f` its `enter` is checked as the `enter` of each component of `x`, in order, on the component places of the hold `x`;",
+        "scope": "Resolve nested field paths on the parent hold. Check the shared Scope implementation, name, argument positions and selected auxiliary permissions for each component.",
+        "exhaustive": "The enumerated positions are exactly the paths through the original tree. Distinct paths select distinct places. Every entry carries its own checked extra operands and the name of the corresponding held field.",
+        "authority": {
+          "chapter": "spec/150-proposed-waiting-and-fibers.md",
+          "rfc": "0150",
+          "passage": "| `gen.scope.tuple`, `core.check.enter.tuple` | the built-in implementation passes each component its own |"
+        },
+        "proofs": [
+          "ScopeTupleTree.projected",
+          "ScopeTupleTree.compose",
+          "ScopeTupleTree.position",
+          "ScopeTupleTree.unique",
+          "ScopeTupleTree.allowed",
+          "ScopeTupleTree.member",
+          "ScopeTupleCall.opened",
+          "ScopeTupleCall.closed",
+          "ScopeTupleCall.emits",
+          "ScopeTupleCall.paid",
+          "ScopeTupleCall.trace",
+          "ScopeTupleExpand.canonical",
+          "ScopeTupleExpand.expand",
+          "ScopeTupleExpand.all_calls",
+          "ScopeTupleExpand.equivalent",
+          "ScopeTupleExpand.order",
+          "ScopeTupleProgram.compiled",
+          "ScopeTupleProgram.leaf",
+          "ScopeTupleProgram.supplied",
+          "ScopeTupleProgram.derives",
+          "ScopeTupleProgram.generic",
+          "ScopeTupleProgram.contract",
+          "ScopeTupleProgram.exit",
+          "ScopeTupleLoans.attached",
+          "ScopeTupleLoans.projected",
+          "ScopeTupleLoans.disjoint",
+          "ScopeTupleLocate.located",
+          "ScopeTupleLocate.order",
+          "ScopeTupleLocate.same_slot",
+          "ScopeTupleLocate.different",
+          "ScopeTupleCases.positive",
+          "ScopeTupleCases.clear",
+          "ScopeTupleCases.distinct",
+          "ScopeTupleCases.two",
+          "ScopeTupleCases.nested",
+          "ScopeTupleCases.arity",
+          "ScopeTupleCases.reversed",
+          "ScopeTupleCases.lost",
+          "ScopeTupleWitness.abstractPair",
+          "ScopeTupleWitness.no_lending_pair",
+          "ScopeTupleWitness.not_scopes",
+          "ScopeTupleConflict.lends"
+        ]
+      },
+      {
+        "quote": "`v` is the tuple of their results and `ys` the tuple of their keys, the tuple of what they hold, and the facts each component's `enter` gives, in order, which together are the tuple's `entered` ([gen.scope.tuple](07-generics.md)).",
+        "scope": "Keep nested results, keys and permissions. Form the tuple fact from the ordered facts of those exact calls.",
+        "exhaustive": "Results preserve each path. Every component contributes one fact, and a tuple establishes the conjunction exactly when every child does.",
+        "proofs": [
+          "ScopeTupleResults.bound",
+          "ScopeTupleResults.at_slot",
+          "ScopeTupleResults.all_entered",
+          "ScopeTupleResults.ordered",
+          "ScopeTupleCall.emits",
+          "ScopeTupleProgram.contract"
+        ]
+      },
+      {
+        "quote": "Its `exit` is checked as each component's `exit`, in reverse order, each with the component of the permission it is passed.",
+        "scope": "Leave in reverse component order using the permission for that component. Check against the live sources remaining after each call.",
+        "exhaustive": "The full reverse operand list is determined by the checked program. Moved bindings are absent afterwards and cannot provide another argument. Copies require the ordinary Copy guarantee.",
+        "authority": {
+          "chapter": "spec/150-proposed-waiting-and-fibers.md",
+          "rfc": "0150",
+          "passage": "| `gen.scope.tuple`, `core.check.enter.tuple` | the built-in implementation passes each component its own |"
+        },
+        "proofs": [
+          "ScopeTupleDebit.charged",
+          "ScopeTupleDebit.paid",
+          "ScopeTupleDebit.unchanged",
+          "ScopeTupleDebit.exhausted",
+          "ScopeTupleDebit.once",
+          "ScopeTupleDebit.no_reuse",
+          "ScopeTupleOwned.checked",
+          "ScopeTupleOwned.ordered",
+          "ScopeTupleOwned.present",
+          "ScopeTupleOwned.consumes",
+          "ScopeTupleOwned.missing",
+          "ScopeTupleExpand.order",
+          "ScopeTupleProgram.exit",
+          "ScopeTupleCall.paid",
+          "ScopeTupleLoans.attached",
+          "ScopeTupleWitness.recovered",
+          "ScopeTupleWitness.consumed",
+          "ScopeTupleConflict.lost",
+          "ScopeTupleConflict.relay"
+        ]
+      },
+      {
+        "quote": "When types are known, elaboration may emit the components' enters and exits directly, which this rule makes equivalent.",
+        "scope": "Check the equivalence of direct elaboration with the built-in call.",
+        "exhaustive": "The direct list checker accepts exactly the recursive expansion relation. Either route determines the identical result tree, Core program and remaining ownership state.",
+        "proofs": [
+          "ScopeTupleExpand.canonical",
+          "ScopeTupleExpand.expand",
+          "ScopeTupleExpand.equivalent",
+          "ScopeTupleDispatch.equivalent",
+          "ScopeTupleDispatch.unique"
+        ]
+      },
+      {
+        "quote": "A `using` head that mixes `Scope` and `ScopeMut` is no tuple scope, and is always emitted that way: one hold for each component, then one entry through each hold.",
+        "scope": "A mixed list has a separate hold and entry for each component. Period methods remain distinct from an ordinary scope implementation.",
+        "exhaustive": "A non-Scope leaf excludes the tuple mode. In a valid plan the complete hold prefix precedes the ordered entries, with any period begins in between.",
+        "proofs": [
+          "ScopeTupleMode.scheduled",
+          "ScopeTupleMode.force",
+          "ScopeTupleMode.mixed",
+          "ScopeTupleMode.linear",
+          "ScopeTupleMode.mixed_head",
+          "ScopeTupleWitness.direct",
+          "ScopeTupleConflict.binders"
+        ]
+      }
+    ],
+    "open": "The built-in implementation has an exact expansion on typed Core components. The earlier generic-scope-tuple and two-name lending examples disagree with RFC 0145. The component-token-ended case fails at its binder before it can witness a missing second payment. Keep the discrepancy visible pending the fixture decisions in issues/using-key-examples.md.",
+    "witnesses": {
+      "litmus-packages/ops-using/component-token-ended.reject.json": "ScopeTupleConflict.lost",
+      "litmus-packages/ops-using/generic-scope-tuple.accept.json": "ScopeTupleWitness.no_lending_pair",
+      "litmus/ops-using/deed-of-one-component.accept.prvb": "ScopeTupleConflict.relay",
+      "litmus/ops-using/tuple-entered.accept.prvb": "ScopeTupleWitness.direct"
     }
   },
   "core.check.evidence": {
@@ -6611,6 +6764,65 @@
       "litmus/fn-contract/logical-context-runtime-candidates.accept.prvb": "PermissionPlanCases.no_requests"
     }
   },
+  "fn.contract.fungible": {
+    "complete": "Check the entry obligation on resolved signatures using the evidence at the declaration. A legal evidence environment is an input to this rule. How to certify a potentially diverging implementation belongs to the law itself.",
+    "parts": [
+      {
+        "quote": "The type of every entry of a `needs` or `gives` block is `Fungible`.",
+        "scope": "Require evidence on every needs and gives entry, including borrowed and label entries. RFC 0090 restricts the resulting law to two values held at once.",
+        "exhaustive": "The decision ranges over arbitrary lists and both entry channels. A missing witness anywhere rejects the list. A shared pair at the very same type can invoke same exactly when this evidence is available.",
+        "authority": [
+          {
+            "rfc": "0080",
+            "revision": "`fn.contract.entries`; `std` writes the `Fungible` implementations"
+          },
+          {
+            "revision": "\"Any two values of the type are equal\" reads \"any two values of the type held at once are equal\".",
+            "rfc": "0090"
+          }
+        ],
+        "proofs": [
+          "ScopeTupleEntries.admitted",
+          "ScopeTupleEntries.checked",
+          "ScopeTupleEntries.lone",
+          "ScopeTupleEntries.denied",
+          "ScopeTupleEntries.state",
+          "ScopeTupleEntries.label",
+          "ScopeTupleEntries.usable",
+          "ScopeTupleRecords.absent"
+        ]
+      },
+      {
+        "quote": "An entry whose type is an associated type is allowed only where the interface bounds that type, as in `type Needs: Fungible`.",
+        "scope": "Use the declaring interface's bound for an unreduced associated permission. Check any requirements of an applicable nominal implementation at that generic declaration.",
+        "exhaustive": "The abstract case is equivalent to the bound at that identity. An unconstrained projection cannot use facts about a later instantiation. A Copy-constrained implementation cannot serve a weaker generic declaration.",
+        "proofs": [
+          "ScopeTupleEntries.projection",
+          "ScopeTupleEntries.unbounded",
+          "ScopeTupleRecords.copy_bound"
+        ]
+      },
+      {
+        "quote": "A permission of any other type is passed and returned as an ordinary parameter or result.",
+        "scope": "Leave ordinary parameters and results outside the obligation. Separate proof entries may still mention the value.",
+        "exhaustive": "Every resolved type may occupy either ordinary slot in this projection, with arbitrary accompanying proof indices.",
+        "proofs": [
+          "ScopeTupleEntries.ordinary",
+          "ScopeTupleEntries.admitted",
+          "ScopeTupleEntries.checked"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/fn-fungible/associated-bounded.accept.json": "ScopeTupleEntries.projection",
+      "litmus-packages/fn-fungible/associated-unbounded.reject.json": "ScopeTupleEntries.unbounded",
+      "litmus-packages/fn-fungible/state-as-parameter.accept.json": "ScopeTupleEntries.ordinary",
+      "litmus-packages/fn-fungible/state-as-result.accept.json": "ScopeTupleEntries.ordinary",
+      "litmus-packages/fn-fungible/state-in-gives.reject.json": "ScopeTupleEntries.state",
+      "litmus-packages/fn-fungible/state-in-needs.reject.json": "ScopeTupleEntries.state",
+      "litmus-packages/loop-labels/needs-run-time-type.reject.json": "ScopeTupleEntries.label"
+    }
+  },
   "fn.contract.modes": {
     "open": "Extend to arbitrary permission types, transfer and restoration of caller rights after the call, and the amendment for place results.",
     "parts": [
@@ -7883,6 +8095,197 @@
         "exhaustive": "All declaration positions, finite resolved ordinary receiver and argument patterns and finite ordinary instances are quantified. Both orders of the Wrap<T> and Wrap<u32> overlap in overlapping.reject.prvb fail with arbitrary surrounding declarations. Distinct constructors such as Sq and Rect in two-types.accept.prvb succeed. Use-site uniqueness includes the complete substitution and counts duplicate occurrences even if their answers would agree."
       }
     ]
+  },
+  "gen.scope.tuple": {
+    "parts": [
+      {
+        "quote": "A tuple `(A1, .., An)`, `n` two or more, each of whose components implements `Scope`, implements `Scope`; the compiler provides the implementation, at any depth of nesting.",
+        "scope": "Derive the unique built-in Scope witness recursively from the shared implementation or abstract bound of each type. A During pair admits the direct head but fails the ordinary bound.",
+        "exhaustive": "Every node needs two or more children and every leaf needs the ordinary Scope implementation on its exact type. A single missing leaf rules out the entire derivation.",
+        "authority": {
+          "chapter": "spec/145-proposed-block-lifetimes.md",
+          "rfc": "0145",
+          "passage": "| `gen.scope.tuple` (chapter 7) | A tuple of lent places no longer implements `Scope`, since its components don't. |"
+        },
+        "proofs": [
+          "ScopeTupleTree.projected",
+          "ScopeTupleTree.compose",
+          "ScopeTupleTree.position",
+          "ScopeTupleTree.unique",
+          "ScopeTupleTree.allowed",
+          "ScopeTupleTree.member",
+          "ScopeTupleDerive.found",
+          "ScopeTupleDerive.supplied",
+          "ScopeTupleDerive.inferred",
+          "ScopeTupleDerive.component",
+          "ScopeTupleDerive.tuple",
+          "ScopeTupleDerive.absent",
+          "ScopeTupleCases.arity",
+          "ScopeTupleWitness.not_scopes",
+          "ScopeTupleWitness.no_lending_pair",
+          "ScopeTupleConflict.lends"
+        ]
+      },
+      {
+        "quote": "Its `Key` is `(A1::Key, .., An::Key)`; its `Inside<k>` is `(A1::Inside<k.0>, .., An::Inside<k.(n-1)>)`;",
+        "scope": "Project keys, Inside types and values by the path of each leaf, preserving all tuple boundaries.",
+        "exhaustive": "Each path selects at most one leaf. All fields use the same path and the actual key at that path. Flattening the results agrees with the ordered list of calls.",
+        "proofs": [
+          "ScopeTupleResults.bound",
+          "ScopeTupleResults.at_slot",
+          "ScopeTupleResults.all_entered",
+          "ScopeTupleResults.ordered",
+          "ScopeTupleProgram.contract",
+          "ScopeTupleCall.emits"
+        ]
+      },
+      {
+        "quote": "its `Held<k>` is the tuple of what the components hold at those keys, a tuple of permissions under [perm.tuple](08-permissions.md), which is `Fungible` as its components are;",
+        "scope": "Group the independently owned permission results and lift Fungible equality to the entire tree of snapshots.",
+        "exhaustive": "For any two coexisting tuples, the component laws give equality of the snapshots at every occurrence. These equalities imply equality of the full nested product.",
+        "proofs": [
+          "ScopeTupleResults.fungible",
+          "ScopeTupleResults.at_slot",
+          "ScopeTupleOwned.consumes",
+          "ScopeTupleWitness.consumed"
+        ]
+      },
+      {
+        "quote": "its `entered(s, x)` holds when each component's `entered` holds at the matching parts of `s` and `x`.",
+        "scope": "Interpret entered by conjunction of all component facts at their own receivers and results.",
+        "exhaustive": "At every tuple node the predicate is equivalent to its children's predicates. No equality of repeated types, keys or result values merges the facts.",
+        "proofs": [
+          "ScopeTupleResults.all_entered",
+          "ScopeTupleResults.at_slot",
+          "ScopeTupleCall.emits",
+          "ScopeTupleCases.nested"
+        ]
+      },
+      {
+        "quote": "Its `enter` enters each component in order and gives what each holds and states; its `exit` exits each in reverse order with what it holds.",
+        "scope": "Enter every component in place. Assemble values, facts and separate permissions. Leave in reverse with the selected auxiliary arguments and the owned payments.",
+        "exhaustive": "The judgment takes resolved field types, ordinary name and argument contexts and the store after the body. Expansion fixes the exact calls, checks the selected extra operands and consumes each moved binding only once.",
+        "authority": {
+          "chapter": "spec/150-proposed-waiting-and-fibers.md",
+          "rfc": "0150",
+          "passage": "| `gen.scope.tuple`, `core.check.enter.tuple` | the built-in implementation passes each component its own |"
+        },
+        "proofs": [
+          "ScopeTupleCall.opened",
+          "ScopeTupleCall.closed",
+          "ScopeTupleCall.emits",
+          "ScopeTupleCall.paid",
+          "ScopeTupleCall.trace",
+          "ScopeTupleExpand.canonical",
+          "ScopeTupleExpand.expand",
+          "ScopeTupleExpand.all_calls",
+          "ScopeTupleExpand.equivalent",
+          "ScopeTupleExpand.order",
+          "ScopeTupleProgram.compiled",
+          "ScopeTupleProgram.leaf",
+          "ScopeTupleProgram.supplied",
+          "ScopeTupleProgram.derives",
+          "ScopeTupleProgram.generic",
+          "ScopeTupleProgram.contract",
+          "ScopeTupleProgram.exit",
+          "ScopeTupleLoans.attached",
+          "ScopeTupleLoans.projected",
+          "ScopeTupleLoans.disjoint",
+          "ScopeTupleDebit.charged",
+          "ScopeTupleDebit.paid",
+          "ScopeTupleDebit.unchanged",
+          "ScopeTupleDebit.exhausted",
+          "ScopeTupleDebit.once",
+          "ScopeTupleDebit.no_reuse",
+          "ScopeTupleOwned.checked",
+          "ScopeTupleOwned.ordered",
+          "ScopeTupleOwned.present",
+          "ScopeTupleOwned.consumes",
+          "ScopeTupleOwned.missing",
+          "ScopeTupleLocate.located",
+          "ScopeTupleLocate.order",
+          "ScopeTupleLocate.same_slot",
+          "ScopeTupleLocate.different",
+          "ScopeTupleCases.positive",
+          "ScopeTupleCases.clear",
+          "ScopeTupleCases.distinct",
+          "ScopeTupleCases.two",
+          "ScopeTupleCases.nested",
+          "ScopeTupleCases.arity",
+          "ScopeTupleCases.reversed",
+          "ScopeTupleCases.lost",
+          "ScopeTupleWitness.consumed",
+          "ScopeTupleWitness.recovered",
+          "ScopeTupleConflict.relay",
+          "ScopeTupleConflict.lost"
+        ]
+      },
+      {
+        "quote": "A program does not declare this implementation and cannot declare another.",
+        "scope": "Reject a user implementation of the tuple trait even where the components fail to implement Scope.",
+        "exhaustive": "Neither mode permits a declared implementation. Generated members have no Core body.",
+        "proofs": [
+          "ScopeTupleDerive.solved",
+          "ScopeTupleDerive.reserved",
+          "ScopeTupleDispatch.bodyless"
+        ]
+      },
+      {
+        "quote": "It may be used wherever a `Scope` bound is required, including by a generic function whose body enters a scope of its type parameter.",
+        "scope": "Use the same witness for a generic bound and a concrete tuple. Substitute nested tuples for abstract leaf types.",
+        "exhaustive": "For every satisfying substitution the resulting witness is the unique direct derivation, and every checked tuple call supplies that derivation. A generic pair of ordinary scopes and a pair of lends exhibit opposite bound outcomes.",
+        "authority": {
+          "chapter": "spec/145-proposed-block-lifetimes.md",
+          "rfc": "0145",
+          "passage": "| `gen.scope.tuple` (chapter 7) | A tuple of lent places no longer implements `Scope`, since its components don't. |"
+        },
+        "proofs": [
+          "ScopeTupleDerive.found",
+          "ScopeTupleDerive.supplied",
+          "ScopeTupleDerive.inferred",
+          "ScopeTupleDerive.component",
+          "ScopeTupleDerive.tuple",
+          "ScopeTupleDerive.solved",
+          "ScopeTupleDerive.reserved",
+          "ScopeTupleDerive.absent",
+          "ScopeTupleSubstitute.closed",
+          "ScopeTupleSubstitute.project_graft",
+          "ScopeTupleSubstitute.generic",
+          "ScopeTupleSubstitute.same",
+          "ScopeTupleProgram.generic",
+          "ScopeTupleWitness.abstractPair",
+          "ScopeTupleConflict.binders",
+          "ScopeTupleConflict.lends"
+        ]
+      },
+      {
+        "quote": "No tuple implements `ScopeMut`; a `using` head of several places enters each by its own trait ([ops.using.head](06-operations.md)).",
+        "scope": "Disallow the mutable tuple implementation. A mixed list of places uses a hold and an entry per component, each at its selected mode.",
+        "exhaustive": "The direct plan exists for any resolved list of at least two places. A non-Scope selection forces direct emission. The actual calls on ordinary tuple fields agree under either route.",
+        "proofs": [
+          "ScopeTupleMode.scheduled",
+          "ScopeTupleMode.force",
+          "ScopeTupleMode.mixed",
+          "ScopeTupleMode.linear",
+          "ScopeTupleMode.mixed_head",
+          "ScopeTupleDispatch.routed",
+          "ScopeTupleDispatch.checked",
+          "ScopeTupleDispatch.equivalent",
+          "ScopeTupleDispatch.unique",
+          "ScopeTupleDispatch.bodyless",
+          "ScopeTupleDerive.reserved",
+          "ScopeTupleWitness.direct"
+        ]
+      }
+    ],
+    "open": "RFC 0145 excludes a pair of lends from a generic Scope bound. The generic-scope-tuple acceptance expects that instantiation. The direct tuple-variable case still works through During. Reconcile the older witness with the owner before closing this rule. See issues/using-key-examples.md in the design review.",
+    "witnesses": {
+      "litmus-packages/ops-using/generic-scope-tuple.accept.json": "ScopeTupleWitness.no_lending_pair",
+      "litmus-packages/ops-using/tuple-variable.accept.json": "ScopeTupleConflict.lends",
+      "litmus-packages/ops-using/unit-head.reject.json": "ScopeTupleCases.arity",
+      "litmus/ops-using/tuple-entered.accept.prvb": "ScopeTupleWitness.direct",
+      "litmus/ops-using/tuple-of-values-is-no-scope.reject.prvb": "ScopeTupleWitness.not_scopes"
+    }
   },
   "gen.std": {
     "open": "Cover the other runtime contracts and prove model law reuse across ordinary method calls and trait lookup.",
@@ -16769,7 +17172,7 @@
     "parts": [
       {
         "quote": "A parenthesized list of two or more expressions as the head of a `using` block is a tuple of places (`core.check.place-tuple`): each component is evaluated, left to right, to its place, two components must be apart unless both are held shared, and each is held as [ops.using](#scopes) says for its own type, never moved. Each component's type implements `Scope` or `ScopeMut`, so one head may enter some places shared and others exclusively.",
-        "scope": "For each evaluated component check its selected trait and receiver authority. Check against preceding holds. Any overlapping accepted pair must be shared. The tuple layout used for one place preserves component order.",
+        "scope": "For each evaluated component check its selected trait and receiver authority. Check against preceding holds. Any overlapping accepted pair must be shared. The tuple layout used for one place preserves component order. A mixed head forces separate calls. One held pair of During values uses the direct head route with a shared period.",
         "authority": {
           "chapter": "spec/145-proposed-block-lifetimes.md",
           "rfc": "0145",
@@ -16789,7 +17192,13 @@
           "PeriodTuple.layout",
           "PeriodTuple.expanded",
           "PeriodTuple.regroup",
-          "PeriodTuple.pair"
+          "PeriodTuple.pair",
+          "ScopeTupleMode.scheduled",
+          "ScopeTupleMode.force",
+          "ScopeTupleMode.mixed",
+          "ScopeTupleMode.linear",
+          "ScopeTupleMode.mixed_head",
+          "ScopeTupleWitness.direct"
         ]
       },
       {
@@ -16868,7 +17277,7 @@
     "parts": [
       {
         "quote": "`Scope`, `ScopeMut`, `During` and `DuringMut` have three more associated types. Each is a permission or a tuple of them, and `()` where a scope needs nothing: | Type | Lent to `enter` and `exit` | In between | |---|---|---| | `Needs` | with `&` | the body may use it too | | `NeedsMut` | with `&mut` | the body may use it too | | `Holds` | with `&mut` | the block holds it, so the body cannot use it |",
-        "scope": "Check three declared type identities, including explicit unit, and recursive permission eligibility. Borrow shared, exclusive and exclusive at the calls. At ordinary body uses keep access to Needs and NeedsMut subject to ordinary authority. Reserve the places of Holds against all uses.",
+        "scope": "Check three declared type identities, including explicit unit, and recursive permission eligibility. Borrow shared, exclusive and exclusive at the calls. At ordinary body uses keep access to Needs and NeedsMut subject to ordinary authority. Reserve the places of Holds against all uses. In a built-in expansion every leaf carries the selected auxiliary arguments at both calls.",
         "exhaustive": "Every component is covered. The eligibility equivalence traverses arbitrary tuple and Merged types. The first two entries permit reborrowing. Every use of any selected Holds place is forbidden, including sharing it or passing it away.",
         "proofs": [
           "AuxSignature.by_value",
@@ -16881,7 +17290,10 @@
           "AuxRights.available_between",
           "AuxCases.quiet_ok",
           "AuxCases.quietly",
-          "EntryPair.extra"
+          "EntryPair.extra",
+          "ScopeTupleLoans.attached",
+          "ScopeTupleLoans.projected",
+          "ScopeTupleLoans.disjoint"
         ]
       },
       {
@@ -17435,6 +17847,234 @@
       }
     ]
   },
+  "perm.fungible": {
+    "parts": [
+      {
+        "quote": "`Fungible` is the interface of logical types of which any two values that exist at the same time have the same snapshot.",
+        "scope": "Require agreement within each live world, including independent witnesses for equal and unequal snapshots. RFC 0080 drops Logical. RFC 0090 replaces unrestricted snapshot comparison.",
+        "exhaustive": "All live pairs are quantified at the same state. Singleton, fixed-field, independent-state and evolving-resource witnesses separate sufficient evidence from a vacuous guarantee.",
+        "authority": [
+          {
+            "rfc": "0080",
+            "revision": "`fn.contract.entries`; `std` writes the `Fungible` implementations"
+          },
+          {
+            "revision": "`Fungible` has one member, `fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b))`: any two values held at once have the same snapshot. The two arguments may be one value. Replaces the law over every two snapshots (RFC 0080, D22).",
+            "rfc": "0090"
+          }
+        ],
+        "proofs": [
+          "ScopeTupleCoexists.successive",
+          "ScopeTupleCoexists.different",
+          "ScopeTupleCoexists.tuple",
+          "ScopeTupleCoexists.pinned",
+          "ScopeTupleRecords.fixed",
+          "ScopeTupleRecords.captured",
+          "ScopeTupleRecords.independent",
+          "ScopeTupleRecords.marker",
+          "ScopeTupleRecords.two_cases",
+          "ScopeTupleRecords.count",
+          "ScopeTupleRecords.phantom",
+          "ScopeTupleAgreement.wrapper"
+        ]
+      },
+      {
+        "quote": "Its one member is a law, so an implementation is a proof of it. ``` trait Fungible: Logical { logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)); } ```",
+        "scope": "Check the sole resolved member and its ordinary signature. A proof returned at a call establishes snapshot equality for those operands. Separate the stronger agreement property and test a sufficient condition using an acyclic dependency order.",
+        "authority": {
+          "revision": "`Fungible` has one member, `fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b))`: any two values held at once have the same snapshot. The two arguments may be one value. Replaces the law over every two snapshots (RFC 0080, D22).",
+          "rfc": "0090"
+        },
+        "proofs": [
+          "ScopeTupleSame.declared",
+          "ScopeTupleSame.wrong_member",
+          "ScopeTupleCoexists.all_pairs",
+          "ScopeTupleCoexists.returned",
+          "ScopeTupleCoexists.no_return",
+          "ScopeTupleRecords.wrong_result",
+          "ScopeTupleAgreement.dependencies",
+          "ScopeTupleAgreement.cycle",
+          "ScopeTupleAgreement.circular",
+          "ScopeTupleAgreement.loop"
+        ]
+      },
+      {
+        "quote": "The two arguments of `same` may be one value, as any two `&` arguments may be ([perm.rules.validate-two.borrowed](08-permissions.md)).",
+        "scope": "The law may borrow a value twice. A live resource wrapper can reason from the two borrowed stakes and the separately established law of a backing component.",
+        "exhaustive": "The call has no disjointness check. Both equality of stakes and a valid join must suffice to justify equality of the enclosing snapshots.",
+        "proofs": [
+          "ScopeTupleSame.same_place",
+          "ScopeTupleSame.unit",
+          "ScopeTupleCoexists.singleton",
+          "ScopeTupleShares.agreement",
+          "ScopeTupleAgreement.arena"
+        ]
+      },
+      {
+        "quote": "The receiver kind determines how the call is checked ([logic.fn.kinds](05-logic.md)).",
+        "scope": "Use ordinary calls for every receiver under RFC 0090. Apply the same signature to a declared implementation, an imported name and a type parameter. Other obligations at the call include key inference, type agreement, law bounds and availability of moved operands.",
+        "exhaustive": "The two shared place identities survive in order. An owned operand, a detached snapshot, a logic caller and an erased caller all fail. The adjacent witnesses isolate independent failures of the indexed record examples.",
+        "authority": {
+          "revision": "`Fungible` has one member, `fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b))`: any two values held at once have the same snapshot. The two arguments may be one value. Replaces the law over every two snapshots (RFC 0080, D22).",
+          "rfc": "0090"
+        },
+        "proofs": [
+          "ScopeTupleSame.called",
+          "ScopeTupleSame.unavailable",
+          "ScopeTupleSame.by_value",
+          "ScopeTupleSame.by_snapshot",
+          "ScopeTupleEntries.usable",
+          "ScopeTupleRecords.copy_bound",
+          "ScopeTupleRecords.absent",
+          "ScopeTupleRecords.explicit_key",
+          "ScopeTupleRecords.fresh_key",
+          "ScopeTupleRecords.undetermined",
+          "ScopeTupleRecords.relay"
+        ]
+      }
+    ],
+    "open": "The law and its call shape are formalized. The admission criterion for a body that may diverge remains open in issues/fungible-nonreturn.md on the design branch. Checking only return sites does not establish unconditional agreement. A well-founded family of total proofs would suffice.",
+    "witnesses": {
+      "litmus-packages/perm-fungible/independent-state.reject.json": "ScopeTupleRecords.independent",
+      "litmus/perm-fungible/charter-fungible.accept.prvb": "ScopeTupleRecords.captured",
+      "litmus/perm-fungible/concrete-fungible-law-records-variant-2.reject.prvb": "ScopeTupleRecords.wrong_result",
+      "litmus/perm-fungible/concrete-fungible-law-records.reject.prvb": "ScopeTupleRecords.fresh_key",
+      "litmus/perm-fungible/opaque-permission-contract-variant-2.reject.prvb": "ScopeTupleRecords.absent",
+      "litmus/perm-fungible/opaque-permission-contract-variant-3.accept.prvb": "ScopeTupleRecords.relay",
+      "litmus/perm-fungible/opaque-permission-contract-variant-4.reject.prvb": "ScopeTupleRecords.relay",
+      "litmus/perm-fungible/opaque-permission-contract-variant-5.reject.prvb": "ScopeTupleRecords.undetermined",
+      "litmus/perm-fungible/opaque-permission-contract.accept.prvb": "ScopeTupleRecords.relay",
+      "litmus/perm-fungible/pure-fungible-snapshot-equality-variant-2.reject.prvb": "ScopeTupleRecords.two_cases",
+      "litmus/perm-fungible/pure-fungible-snapshot-equality-variant-3.reject.prvb": "ScopeTupleSame.wrong_member",
+      "litmus/perm-fungible/pure-fungible-snapshot-equality-variant-4.reject.prvb": "ScopeTupleSame.by_snapshot",
+      "litmus/perm-fungible/pure-fungible-snapshot-equality-variant-5.accept.prvb": "ScopeTupleRecords.marker",
+      "litmus/perm-fungible/pure-fungible-snapshot-equality.accept.prvb": "ScopeTupleRecords.marker",
+      "litmus/perm-fungible/record-requirement-fungible-variant-2.accept.prvb": "ScopeTupleRecords.explicit_key",
+      "litmus/perm-fungible/record-requirement-fungible-variant-3.reject.prvb": "ScopeTupleRecords.absent",
+      "litmus/perm-fungible/record-requirement-fungible-variant-4.reject.prvb": "ScopeTupleRecords.fresh_key",
+      "litmus/perm-fungible/record-requirement-fungible-variant-5.reject.prvb": "ScopeTupleRecords.undetermined",
+      "litmus/perm-fungible/record-requirement-fungible.accept.prvb": "ScopeTupleRecords.explicit_key",
+      "litmus/perm-fungible/record-requirement-law-bounds-variant-2.reject.prvb": "ScopeTupleRecords.copy_bound",
+      "litmus/perm-fungible/record-requirement-law-bounds.accept.prvb": "ScopeTupleRecords.copy_bound"
+    }
+  },
+  "perm.fungible.builtin": {
+    "complete": "RFC 0080 assigns implementations to the standard library. The no-writing guarantee applies to its clients. The proof operates on resolved types in a conforming library, independently of the representation of standard evidence in Core. The declaration environment includes both manual proofs and checked derives.",
+    "parts": [
+      {
+        "quote": "Every proof type `@P`, `Share<C>(asset, stake)`, every root permission ([perm.root](#root-permissions)) and every tuple of `Fungible` types is `Fungible`, and no implementation is written for any of them.",
+        "scope": "Proofs, shares, roots and componentwise tuples have evidence without client declarations. Resolve the components recursively and respect abstract bounds.",
+        "exhaustive": "Induction on the entire type includes unit, nested products, Merged sides and bound parameters. The witness for agreement of coexisting products preserves every field position. Direct and generic unit calls still need shared arguments.",
+        "authority": {
+          "rfc": "0080",
+          "revision": "`fn.contract.entries`; `std` writes the `Fungible` implementations"
+        },
+        "proofs": [
+          "ScopeTupleLaw.inferred",
+          "ScopeTupleLaw.checked",
+          "ScopeTupleLaw.supplied",
+          "ScopeTupleLaw.components",
+          "ScopeTupleLaw.unit",
+          "ScopeTupleLaw.proof_and_shares",
+          "ScopeTupleSame.same_place",
+          "ScopeTupleSame.unit",
+          "ScopeTupleSame.by_value",
+          "ScopeTupleCoexists.tuple",
+          "ScopeTupleEntries.projection"
+        ]
+      },
+      {
+        "quote": "A logical struct or enum is `Fungible` only through an implementation.",
+        "scope": "A resolved nominal struct or enum needs checked implementation evidence. The representation alone supplies none.",
+        "exhaustive": "Both nominal cases are equivalent to declaration lookup at that exact instantiation. An empty undeclared struct fails. Entry availability agrees with the ability to call the law on two live shared operands.",
+        "authority": {
+          "rfc": "0080",
+          "revision": "`fn.contract.entries`; `std` writes the `Fungible` implementations"
+        },
+        "proofs": [
+          "ScopeTupleLaw.nominal",
+          "ScopeTupleLaw.only_declared",
+          "ScopeTupleLaw.undeclared",
+          "ScopeTupleCoexists.singleton",
+          "ScopeTupleEntries.state",
+          "ScopeTupleEntries.usable"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/perm-fungible/deed-proof-tuple.accept.json": "ScopeTupleLaw.proof_and_shares",
+      "litmus-packages/perm-fungible/struct-not-declared.reject.json": "ScopeTupleLaw.undeclared",
+      "litmus/perm-fungible/unit-fungible-witness-variant-2.reject.prvb": "ScopeTupleSame.by_value",
+      "litmus/perm-fungible/unit-fungible-witness.accept.prvb": "ScopeTupleSame.unit"
+    }
+  },
+  "perm.fungible.held": {
+    "parts": [
+      {
+        "quote": "When built, this replaces the law of `Fungible` in `fn.contract.fungible` (chapter 80). `Fungible` has one member, `fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b))`: any two values of the type held at once have the same snapshot.",
+        "scope": "Use the two shared Self arguments and equality of their snapshots in the only member. The implementation has to justify agreement over all live pairs. Distinguish this from a guarantee conditional on return.",
+        "proofs": [
+          "ScopeTupleSame.declared",
+          "ScopeTupleSame.wrong_member",
+          "ScopeTupleCoexists.all_pairs",
+          "ScopeTupleCoexists.returned",
+          "ScopeTupleCoexists.different",
+          "ScopeTupleCoexists.no_return",
+          "ScopeTupleCoexists.successive",
+          "ScopeTupleCoexists.singleton",
+          "ScopeTupleCoexists.pinned",
+          "ScopeTupleCoexists.tuple",
+          "ScopeTupleRecords.marker",
+          "ScopeTupleRecords.two_cases",
+          "ScopeTupleRecords.count",
+          "ScopeTupleRecords.phantom",
+          "ScopeTupleAgreement.dependencies",
+          "ScopeTupleAgreement.cycle",
+          "ScopeTupleAgreement.circular",
+          "ScopeTupleAgreement.loop",
+          "ScopeTupleAgreement.wrapper"
+        ]
+      },
+      {
+        "quote": "It is an ordinary function, neither a logic fn nor erased.",
+        "scope": "Only an ordinary call may yield this proof. Retain both original shared arguments in the call.",
+        "exhaustive": "The exact decision fixes the call mode even for logical and phantom Self. A receiver kind cannot authorize a logic or erased context.",
+        "proofs": [
+          "ScopeTupleSame.called",
+          "ScopeTupleSame.unit",
+          "ScopeTupleSame.unavailable",
+          "ScopeTupleSame.by_value",
+          "ScopeTupleSame.by_snapshot"
+        ]
+      },
+      {
+        "quote": "The two arguments may be one value, so an implementation that holds a Share learns that the two stakes are equal or have a valid join (`perm.rules.validate-two.borrowed`), and has to show the snapshots equal in both cases.",
+        "scope": "Account for repeated operands and both branches of RFC 0152 one-or-two.",
+        "exhaustive": "Every pair of shares in a valid ledger gives equality of stakes or validity of their join. Neither alternative can be omitted. Excluding a join fixes the state of an arena, and agreement of the backing allocator fixes the remaining component.",
+        "proofs": [
+          "ScopeTupleSame.same_place",
+          "ScopeTupleShares.alternatives",
+          "ScopeTupleShares.apart",
+          "ScopeTupleShares.agreement",
+          "ScopeTupleExclusive.necessary",
+          "ScopeTupleExclusive.necessary_join",
+          "ScopeTupleAgreement.arena"
+        ]
+      }
+    ],
+    "open": "The law and its call shape are formalized. The admission criterion for a body that may diverge remains open in issues/fungible-nonreturn.md on the design branch. Checking only return sites does not establish unconditional agreement. A well-founded family of total proofs would suffice.",
+    "witnesses": {
+      "litmus-packages/perm-fungible/pure-concrete-law.accept.json": "ScopeTupleRecords.marker",
+      "litmus/perm-fungible/held-values-differ.reject.prvb": "ScopeTupleRecords.count",
+      "litmus/perm-fungible/held-values-from-logic.reject.prvb": "ScopeTupleSame.unavailable",
+      "litmus/perm-fungible/held-values-law.accept.prvb": "ScopeTupleRecords.phantom",
+      "litmus/perm-fungible/pure-fungible-snapshot-equality-variant-2.reject.prvb": "ScopeTupleRecords.two_cases",
+      "litmus/perm-fungible/pure-fungible-snapshot-equality-variant-3.reject.prvb": "ScopeTupleSame.wrong_member",
+      "litmus/perm-fungible/pure-fungible-snapshot-equality-variant-4.reject.prvb": "ScopeTupleSame.by_snapshot",
+      "litmus/perm-fungible/pure-fungible-snapshot-equality-variant-5.accept.prvb": "ScopeTupleRecords.marker",
+      "litmus/perm-fungible/pure-fungible-snapshot-equality.accept.prvb": "ScopeTupleSame.same_place"
+    }
+  },
   "perm.index-eq": {
     "open": "Cover the cast interface, the assignment example and all contexts that supply a known target permission type.",
     "parts": [
@@ -17856,12 +18496,110 @@
       "litmus-packages/permission-modes/needs-mut-by-value.reject.json": "MergedExamples.abstract_value"
     }
   },
+  "perm.rules.validate-two": {
+    "complete": "The judgment starts from two owned Share occurrences of a single asset. Their order and any other outstanding stakes are arbitrary. The examples use the derived borrowed operation and also test the exact proof supplied for subsequent calls.",
+    "parts": [
+      {
+        "quote": "From Join and Validate: holding `Share<C>(asset, a)` and `Share<C>(asset, b)` by value proves `valid(join(a, b))`.",
+        "scope": "Combine two occurrences into the joined stake and validate the resulting share. A borrowed pair with distinct stakes proves the same proposition without merging.",
+        "exhaustive": "For any Charter the actual merge is a ledger step and preserves the invariant. Validation proves the join valid even at equal stakes, given two occurrences. Any valid frame can also update the second share before a merge.",
+        "proofs": [
+          "ScopeTupleJoined.merged",
+          "ScopeTupleJoined.distinct",
+          "ScopeTupleJoined.reuse",
+          "ScopeTupleJoined.update",
+          "ScopeTupleExclusive.twice"
+        ]
+      },
+      {
+        "quote": "This is how two holders learn that their pieces agree, or that a situation is impossible.",
+        "scope": "Apply the Charter's consequences of validity, including inconsistency of impossible pairs. Ordinary proof arguments still have to match their precise claims.",
+        "exhaustive": "The elimination theorem accepts an arbitrary proposition following from validity. The negative witnesses distinguish failure at the frame, the distinctness proof and the final use of the result.",
+        "proofs": [
+          "ScopeTupleJoined.agreement",
+          "ScopeTupleJoined.impossible",
+          "ScopeTupleJoined.supplied",
+          "ScopeTupleJoined.wrong_frame",
+          "ScopeTupleJoined.wrong_distinct",
+          "ScopeTupleJoined.wrong_result"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/perm-charter/charter-update-validation-variant-2.reject.prvb": "ScopeTupleJoined.wrong_frame",
+      "litmus/perm-charter/charter-update-validation-variant-3.reject.prvb": "ScopeTupleJoined.wrong_distinct",
+      "litmus/perm-charter/charter-update-validation.accept.prvb": "ScopeTupleJoined.update",
+      "litmus/perm-charter/combined-validation-proof-variant-2.reject.prvb": "ScopeTupleJoined.wrong_result",
+      "litmus/perm-charter/combined-validation-proof.accept.prvb": "ScopeTupleJoined.reuse"
+    }
+  },
+  "perm.rules.validate-two.borrowed": {
+    "complete": "At one Charter, operands are already checked borrows. The projection checks the shared asset and produces the ordered proof type. Its meaning follows from membership in a common valid ledger without an assumption of different places or decidable equality on the Charter.",
+    "parts": [
+      {
+        "quote": "A sixth trusted step says what two borrowed shares show. | Rule | Takes | Gives | Condition | |---|---|---|---| | One-or-two | `&Share<C>(asset, a)` and `&Share<C>(asset, b)` | `@(a === b \\|\\| valid(join(a, b)))` | none |",
+        "scope": "Project one-or-two to the ordered pair of stakes. A checked proof for an asset leaves both borrows and the ledger intact.",
+        "exhaustive": "The successful judgment is exact for every pair of keys and all stakes. It has no inequality premise. Distinct assets cannot be combined.",
+        "proofs": [
+          "ScopeTupleShares.proposed",
+          "ScopeTupleShares.sound",
+          "ScopeTupleShares.mismatch",
+          "ScopeTupleShares.alternatives"
+        ]
+      },
+      {
+        "quote": "Two `&` arguments may be the same share, and one share says nothing about its join with itself.",
+        "scope": "Allow two uses of a single share. One outstanding exclusive unit does not validate a second unit.",
+        "exhaustive": "A valid single-unit ledger refutes the stronger conclusion. A proof for the join branch alone can hold vacuously while the desired equality fails.",
+        "proofs": [
+          "ScopeTupleExclusive.one",
+          "ScopeTupleExclusive.cannot_join",
+          "ScopeTupleExclusive.necessary"
+        ]
+      },
+      {
+        "quote": "A share has one stake, so if the two are one share, `a` is `b`. If they are different shares, they are parts of the whole that `perm.invariant` keeps valid.",
+        "scope": "Separate the same occurrence from two occurrences using membership and permutation. Transfer equality to the enclosing state if both alternatives entail it.",
+        "exhaustive": "The first occurrence can be moved to the front. Membership of the second there gives equality, and membership in the remainder gives validity. Both outcomes occur in valid ledgers. If a join is impossible, agreement on the stake follows.",
+        "proofs": [
+          "ScopeTupleShares.count",
+          "ScopeTupleShares.alternatives",
+          "ScopeTupleShares.agreement",
+          "ScopeTupleShares.apart",
+          "ScopeTupleExclusive.necessary_join",
+          "ScopeTupleAgreement.arena"
+        ]
+      },
+      {
+        "quote": "Validate-two for borrowed shares follows: with a proof of `a !== b` it gives `@(valid(join(a, b)))`.",
+        "scope": "Derive the old borrowed rule from one-or-two and inequality.",
+        "exhaustive": "Unequal stakes exclude the first alternative and force two occurrences. The same result follows by merging and validating those two occurrences.",
+        "proofs": [
+          "ScopeTupleShares.validate",
+          "ScopeTupleJoined.distinct"
+        ]
+      },
+      {
+        "quote": "Two shares with equal stakes are validated together by value.",
+        "scope": "Two separate owned occurrences suffice even for equal stakes.",
+        "exhaustive": "The permutation premise counts occurrences with multiplicity. A ledger of capacity two realizes two equal units.",
+        "proofs": [
+          "ScopeTupleShares.by_value",
+          "ScopeTupleExclusive.twice"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/allocator/borrowed-shares-may-be-one.reject.prvb": "ScopeTupleExclusive.cannot_join",
+      "litmus/allocator/borrowed-shares-one-or-two.accept.prvb": "ScopeTupleShares.apart"
+    }
+  },
   "perm.tuple": {
-    "open": "Prove the owned tuple scope entry and component exit rules, including ordinary ownership of the component bindings.",
     "parts": [
       {
         "quote": "Permission types form tuples. `&(A, B)` is satisfied by `&A` and `&B`, and a borrowed `&(A, B)` may be used as `&A` and as `&B`. `()` is the empty tuple and is always satisfied. One shared permission may satisfy several positions of a tuple.",
-        "scope": "One shared permission may serve several positions. Shared Merged requests have the same ordered decomposition as shared tuples. RFC 0049 removed the old restriction on mutable tuples and replaced the intervening whole-only rule with perm.tuple.parts. Two shared requests can reuse one eligible place at any paths.",
+        "scope": "Use shared components in order and expose a borrowed tuple through its parts. A single eligible permission can serve repeated read positions. Empty needs supply a checked argument and consume no permission. Other proof and index obligations are unchanged.",
+        "exhaustive": "Decomposition agrees with every ordered normalized part. The call judgment checks availability and the unit rule constructs the local argument for either borrow mode. Separate witnesses check that carrying a dependent result preserves the indices and cannot synthesize a permission from a proof hole.",
         "authority": [
           {
             "chapter": "spec/18-proposed-fungible-contracts.md",
@@ -17879,10 +18617,80 @@
           "BorrowSearch.allowed",
           "BorrowCases.read_both",
           "BorrowCases.readers",
-          "ModeAdapter.shared_twice"
+          "ModeAdapter.shared_twice",
+          "ScopeTupleShared.components",
+          "ScopeTupleShared.unit",
+          "ScopeTupleShared.split",
+          "ScopeTupleShared.twice",
+          "ScopeTupleShared.missing",
+          "ScopeTupleShared.invalid_field",
+          "ScopeTupleShared.more",
+          "ScopeTupleShared.independent",
+          "ScopeTupleShared.proof_due",
+          "ScopeTupleCharter.indices",
+          "ScopeTupleCharter.forward",
+          "ScopeTupleCharter.fabricate",
+          "ScopeTupleCharter.eight",
+          "ScopeTupleCharter.other"
+        ]
+      },
+      {
+        "quote": "A tuple of permissions that a tuple scope's `enter` gives is owned: each component is a permission of its own, which the component's `exit` consumes ([ops.using.deed](06-operations.md), [core.check.enter.tuple](13-core.md)).",
+        "scope": "Give each component its own owned permission result. The reverse exit list must supply a by-value operand of each required type from a live source.",
+        "exhaustive": "The ordered payment judgment checks the entire state after the body. No move can pay twice. A returned value of the required type can replace the original. The ordinary permission stage separately checks Copy.",
+        "proofs": [
+          "ScopeTupleDebit.charged",
+          "ScopeTupleDebit.paid",
+          "ScopeTupleDebit.unchanged",
+          "ScopeTupleDebit.exhausted",
+          "ScopeTupleDebit.once",
+          "ScopeTupleDebit.no_reuse",
+          "ScopeTupleOwned.checked",
+          "ScopeTupleOwned.ordered",
+          "ScopeTupleOwned.present",
+          "ScopeTupleOwned.consumes",
+          "ScopeTupleOwned.missing",
+          "ScopeTupleResults.fungible",
+          "ScopeTupleCall.paid",
+          "ScopeTupleProgram.exit",
+          "ScopeTupleCases.lost",
+          "ScopeTupleWitness.consumed",
+          "ScopeTupleWitness.recovered",
+          "ScopeTupleConflict.binders",
+          "ScopeTupleConflict.relay",
+          "ScopeTupleConflict.lost",
+          "ScopeTupleConflict.lends"
+        ]
+      },
+      {
+        "quote": "Any other tuple of permissions is needed shared only.",
+        "scope": "RFC 0049 removes this restriction. Mutable entries now decompose under perm.tuple.parts.",
+        "exhaustive": "The removed sentence imposes no remaining ban on tuple modes. An empty tuple is discharged in either mode. The mutable decomposition and grouping proofs belong to perm.tuple.parts.",
+        "authority": {
+          "chapter": "spec/49-proposed-drop-contracts.md",
+          "passage": "| `perm.tuple` | \"Any other tuple of permissions is needed shared only\" is removed |",
+          "rfc": "0049"
+        },
+        "proofs": [
+          "ScopeTupleShared.components",
+          "ScopeTupleShared.unit"
         ]
       }
-    ]
+    ],
+    "open": "The permission judgments cover the shared and owned cases, including RFC 0049. The older deed-of-one-component example expects two names for a single period. The diagnostic audit of 2026-12-19 in issues/retire-pre-chapter13.md already accounts for the separate annotation discrepancies on shared-permission-tuples. The repeated-key gather succeeds with a single shared permission. The original is missing the other lifetime, variant 3 has an ineligible u32 field and variant 4 lacks the proof at identity(41).",
+    "witnesses": {
+      "litmus/ops-using/deed-of-one-component.accept.prvb": "ScopeTupleConflict.relay",
+      "litmus/ops-using/tuple-entered.accept.prvb": "ScopeTupleConflict.lends",
+      "litmus/perm-charter/charter-result-tuples-variant-2.reject.prvb": "ScopeTupleCharter.fabricate",
+      "litmus/perm-charter/charter-result-tuples-variant-3.reject.prvb": "ScopeTupleCharter.eight",
+      "litmus/perm-charter/charter-result-tuples-variant-4.reject.prvb": "ScopeTupleCharter.other",
+      "litmus/perm-charter/charter-result-tuples.accept.prvb": "ScopeTupleCharter.forward",
+      "litmus/perm-record/shared-permission-tuples-erase.accept.prvb": "ScopeTupleShared.twice",
+      "litmus/perm-record/shared-permission-tuples-variant-2.reject.prvb": "ScopeTupleShared.missing",
+      "litmus/perm-record/shared-permission-tuples-variant-3.reject.prvb": "ScopeTupleShared.invalid_field",
+      "litmus/perm-record/shared-permission-tuples-variant-4.reject.prvb": "ScopeTupleShared.proof_due",
+      "litmus/perm-record/shared-permission-tuples.reject.prvb": "ScopeTupleShared.missing"
+    }
   },
   "perm.tuple.parts": {
     "complete": "RFC 0049 replaces the whole-place-only rule for mutable permission tuples. Work at specialized entry types with ordinary place judgments and complete, ordered scopes of eligible permissions. Nested Merged components keep their own borrow judgment. Identity of resolved slots, mode availability and validity of the supplied operands are ordinary place premises. The decisions here establish decomposition, ordered choice, sharing, grouping, position and body exposure. All nine linked examples have witnesses at these boundaries.",

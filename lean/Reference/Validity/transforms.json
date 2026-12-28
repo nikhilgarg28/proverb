@@ -140,6 +140,69 @@
     }
   },
   "Core checking": {
+    "ScopeTupleConflict": {
+      "Reference.Validity.Stage.check": ["binders", "lends", "lost", "relay"]
+    },
+    "ScopeTupleDispatch": {
+      "Reference.Validity.ScopeTupleDispatch.route": ["routed"],
+      "Reference.Validity.Stage.check": ["bodyless", "equivalent"],
+      "evidence": ["unique"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ScopeTupleDispatch.check": ["checked"]
+    },
+    "ScopeTupleWitness": {
+      "Reference.Validity.ScopeTupleWitness.result": ["consumed"],
+      "Reference.Validity.Stage.check": ["abstractPair", "direct", "no_lending_pair", "not_scopes", "recovered"]
+    },
+    "ScopeTupleCases": {
+      "Reference.Validity.ScopeTupleCases.summary": ["arity", "lost", "nested", "reversed", "two"],
+      "evidence": ["clear", "distinct", "positive"]
+    },
+    "ScopeTupleOwned": {
+      "Reference.Validity.Stage.check": ["missing"],
+      "evidence": ["consumes", "ordered", "present"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ScopeTupleOwned.check": ["checked"]
+    },
+    "ScopeTupleDebit": {
+      "evidence": ["exhausted", "no_reuse", "once", "unchanged"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ScopeTupleDebit.charge": ["charged"],
+      "verdict Reference.Validity.ScopeTupleDebit.pay": ["paid"]
+    },
+    "ScopeTupleLoans": {
+      "evidence": ["attached", "disjoint", "projected"]
+    },
+    "ScopeTupleProgram": {
+      "Reference.Validity.Stage.check": ["generic"],
+      "evidence": ["contract", "derives", "exit", "leaf", "supplied"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ScopeTupleProgram.compile": ["compiled"]
+    },
+    "ScopeTupleExpand": {
+      "evidence": ["canonical", "expand", "order"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ScopeTupleExpand.calls": ["all_calls"],
+      "verdict Reference.Validity.ScopeTupleExpand.direct": ["equivalent"]
+    },
+    "ScopeTupleCall": {
+      "evidence": ["emits", "paid", "trace"],
+      "stage": ["closing", "opening"],
+      "verdict Reference.Validity.ScopeTupleCall.beginCall": ["opened"],
+      "verdict Reference.Validity.ScopeTupleCall.endCall": ["closed"]
+    },
+    "ScopeTupleResults": {
+      "Reference.Validity.ScopeTupleResults.bind": ["bound"],
+      "evidence": ["all_entered", "at_slot", "fungible", "ordered"],
+      "stage": ["stage"]
+    },
+    "ScopeTupleLocate": {
+      "evidence": ["different", "located", "order", "same_slot"]
+    },
+    "ScopeTupleTree": {
+      "Reference.Validity.ScopeTupleTree.permits": ["allowed"],
+      "evidence": ["compose", "member", "position", "projected", "unique"]
+    },
     "EntryRecord": {
       "Reference.Validity.Stage.check": ["absent"],
       "evidence": ["entered", "left", "must_hold", "release"],
@@ -1406,6 +1469,35 @@
     }
   },
   "Proof obligations": {
+    "ScopeTupleAgreement": {
+      "evidence": ["arena", "circular", "cycle", "dependencies", "loop", "wrapper"]
+    },
+    "ScopeTupleRecords": {
+      "Reference.Validity.EntryValue.take": ["relay"],
+      "Reference.Validity.PermissionInput.collect": ["explicit_key", "fresh_key", "undetermined"],
+      "Reference.Validity.Stage.check": ["absent", "captured", "copy_bound", "phantom", "wrong_result"],
+      "evidence": ["count", "fixed", "independent", "marker", "two_cases"]
+    },
+    "ScopeTupleJoined": {
+      "Reference.Validity.Stage.check": ["wrong_distinct", "wrong_frame", "wrong_result"],
+      "evidence": ["agreement", "distinct", "impossible", "merged", "reuse", "update"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ScopeTupleJoined.supply": ["supplied"]
+    },
+    "ScopeTupleExclusive": {
+      "Reference.Validity.Stage.check": ["one"],
+      "evidence": ["cannot_join", "necessary", "necessary_join", "twice"]
+    },
+    "ScopeTupleShares": {
+      "Reference.Validity.Stage.check": ["mismatch"],
+      "evidence": ["agreement", "alternatives", "apart", "by_value", "count", "sound", "validate"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ScopeTupleShares.propose": ["proposed"]
+    },
+    "ScopeTupleCoexists": {
+      "Reference.Validity.Stage.check": ["singleton"],
+      "evidence": ["all_pairs", "different", "no_return", "pinned", "returned", "successive", "tuple"]
+    },
     "RestDependent": {
       "Reference.Validity.FieldClose.report": ["permissions"],
       "evidence": ["forbid", "reclose", "stale"]
@@ -2649,6 +2741,14 @@
     }
   },
   "Source checking": {
+    "ScopeTupleCharter": {
+      "Reference.Validity.Stage.check": ["fabricate"],
+      "evidence": ["eight", "forward", "indices", "other"]
+    },
+    "ScopeTupleShared": {
+      "Reference.Validity.BorrowCases.run": ["missing", "more", "twice"],
+      "evidence": ["components", "independent", "invalid_field", "proof_due", "split", "unit"]
+    },
     "AuxProjectionCases": {
       "Reference.Validity.Stage.check": ["delayed", "duplicate_sides", "known_types", "nesting", "one_mutable", "shared_only", "still_abstract"],
       "evidence": ["distinct"]
@@ -3943,6 +4043,44 @@
     }
   },
   "Source typing": {
+    "ScopeTupleEntries": {
+      "Reference.Validity.ScopeTupleEntries.passes": ["admitted"],
+      "Reference.Validity.Stage.check": ["denied", "label", "lone", "ordinary", "projection", "state", "unbounded", "usable"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ScopeTupleEntries.check": ["checked"]
+    },
+    "ScopeTupleSame": {
+      "Reference.Validity.Stage.check": ["by_snapshot", "by_value", "same_place", "unavailable", "unit", "wrong_member"],
+      "stage": ["declaration", "stage"],
+      "verdict Reference.Validity.ScopeTupleSame.call": ["called"],
+      "verdict Reference.Validity.ScopeTupleSame.declare": ["declared"]
+    },
+    "ScopeTupleLaw": {
+      "Reference.Validity.ScopeTupleLaw.inferLaw": ["inferred"],
+      "Reference.Validity.ScopeTupleLaw.needsDeclaration": ["nominal"],
+      "Reference.Validity.Stage.check": ["components", "proof_and_shares", "supplied", "undeclared", "unit"],
+      "evidence": ["only_declared"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ScopeTupleLaw.check": ["checked"]
+    },
+    "ScopeTupleMode": {
+      "Reference.Validity.Stage.check": ["force", "mixed_head"],
+      "evidence": ["linear", "mixed"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ScopeTupleMode.schedule": ["scheduled"]
+    },
+    "ScopeTupleSubstitute": {
+      "Reference.Validity.Stage.check": ["generic"],
+      "evidence": ["closed", "project_graft", "same"]
+    },
+    "ScopeTupleDerive": {
+      "Reference.Validity.ScopeTupleDerive.available": ["found"],
+      "Reference.Validity.Stage.check": ["absent", "reserved"],
+      "evidence": ["component", "supplied", "tuple"],
+      "stage": ["builtin", "stage"],
+      "verdict Reference.Validity.ScopeTupleDerive.inferScope": ["inferred"],
+      "verdict Reference.Validity.ScopeTupleDerive.solve": ["solved"]
+    },
     "AuxAbstract": {
       "Reference.Validity.AuxAbstract.reduce": ["reduced"],
       "Reference.Validity.AuxAbstract.specialize": ["late"],

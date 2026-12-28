@@ -326,7 +326,7 @@ def revision_sources():
     # attribution at its start, never a reference in a later paragraph.
     for path in sorted((ROOT / 'spec').glob('*.md')):
         text = path.read_text()
-        if not re.search(r'^\|\s*(?:Existing rule|Rule)\s*\|', text, re.M):
+        if not re.search(r'^\|\s*(?:Existing rule|Current rule|Rule)\s*\|', text, re.M):
             continue
         title = re.match(r'^# [^\n]*\(RFC (\d{4})\)\s*$', text, re.M)
         intro = re.sub(r'^# [^\n]*\n', '', text).lstrip()
@@ -366,7 +366,8 @@ def revision_rows():
                 if cells[0] == 'Rule':
                     column = next((i for i, label in enumerate(cells)
                                    if label in ('Revision', 'Change')), None)
-                elif cells[:2] == ['Existing rule', 'Change on acceptance']:
+                elif cells[:2] in (['Existing rule', 'Change on acceptance'],
+                                   ['Current rule', 'Becomes']):
                     column = 1
                 continue
             if column is None or divider.fullmatch(row):

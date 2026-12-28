@@ -70,10 +70,12 @@ theorem ordinary (h : Pass required copyable o out) :
 
 -- spec: core.check.enter.pinned
 theorem contract {V : Type} (snap : Nat → V)
-    (fungible : ∀ i j, snap i = snap j) (observes : V → Prop)
-    (issued : Nat) (h : Pass required copyable o out) :
-    ∃ paid, o.value = some ⟨required,paid⟩ ∧ (observes (snap issued) ↔ observes (snap paid)) := by
+    (together : Nat → Nat → Prop)
+    (fungible : ∀ i j, together i j → snap i = snap j) (observes : V → Prop)
+    (h : Pass required copyable o out) :
+    ∃ paid, o.value = some ⟨required,paid⟩ ∧
+      ∀ other, together other paid → (observes (snap other) ↔ observes (snap paid)) := by
   obtain ⟨nonce,eq,_⟩ := ordinary h
-  exact ⟨nonce,eq,by rw [fungible issued nonce]⟩
+  exact ⟨nonce,eq,fun other live => by rw [fungible other nonce live]⟩
 
 end Reference.Validity.EntryValue

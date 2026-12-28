@@ -2671,6 +2671,57 @@ example : RuleTask.apply (some (Transforms.EntryPaths.returning env Validity.Yie
     [hist x [.release]])) .pending = .advance (.filled []) := rfl
 end
 
+section
+open Validity.ScopeTupleCases (table context pair)
+open Validity.ScopeTupleWitness (stock)
+open Validity.PeriodSchedule (forward plan)
+
+example : RuleTask.apply (some (Transforms.ScopeTupleDerive.builtin table [.leaf 4,.leaf 4]
+    (.bound .exclusive))) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.ScopeTupleDerive.builtin table [.leaf 4,.leaf 4]
+    (.user .shared))) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.ScopeTupleDispatch.stage context stock false
+    (.expanded,pair))) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.ScopeTupleDispatch.stage context stock true
+    (.builtin .tupleEnter .tupleExit none (some 3),pair))) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.ScopeTupleMode.stage ⟨forward,forward⟩
+    [.scope,.scopeMut] .builtin)) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.ScopeTupleMode.stage ⟨forward,forward⟩
+    [.scope,.scopeMut] .direct)) .pending =
+    .advance (.filled (plan ⟨forward,forward⟩ [.scope,.scopeMut])) := rfl
+
+example : RuleTask.apply (some (Transforms.ScopeTupleDebit.stage stock
+    [⟨some ⟨42,1⟩,.move⟩,⟨some ⟨42,1⟩,.move⟩])) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.ScopeTupleExpand.stage context [])) .pending =
+    .advance (.filled ⟨[],[]⟩) := rfl
+end
+
+section
+open Validity.ScopeTupleLaw (Env)
+private def lawEnv : Env := ⟨fun _ => false,fun n => n == 7⟩
+
+example : RuleTask.apply (some (Transforms.ScopeTupleSame.declaration
+    [⟨true,.logic,[.sharedSelf,.sharedSelf],true⟩])) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.ScopeTupleSame.stage lawEnv (.atom (.parameter 7))
+    ⟨.logic,[.shared 0,.shared 1]⟩)) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.ScopeTupleShares.stage Nat (⟨3,1⟩,⟨3,1⟩))) .pending =
+    .advance (.filled (.alternative 1 1)) := rfl
+
+example : RuleTask.apply (some (Transforms.ScopeTupleShares.stage Nat (⟨3,1⟩,⟨4,1⟩))) .pending =
+    .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.ScopeTupleJoined.stage (.distinctStakes 0 1)
+    (.equality 0 0))) .pending = .reject () := rfl
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -3045,7 +3096,21 @@ run_cmd do
         `Reference.Validity.EntryPair, `Reference.Validity.EntryStore,
         `Reference.Validity.EntryPaths, `Reference.Validity.EntryCases,
         `Reference.Validity.EntryPeriod, `Reference.Validity.EntryControl,
-        `Reference.Validity.EntryRecord].any
+        `Reference.Validity.EntryRecord,
+        `Reference.Validity.ScopeTupleTree, `Reference.Validity.ScopeTupleDerive,
+        `Reference.Validity.ScopeTupleSubstitute, `Reference.Validity.ScopeTupleLocate,
+        `Reference.Validity.ScopeTupleResults, `Reference.Validity.ScopeTupleCall,
+        `Reference.Validity.ScopeTupleExpand, `Reference.Validity.ScopeTupleProgram,
+        `Reference.Validity.ScopeTupleLoans, `Reference.Validity.ScopeTupleMode,
+        `Reference.Validity.ScopeTupleDebit, `Reference.Validity.ScopeTupleOwned,
+        `Reference.Validity.ScopeTupleCases, `Reference.Validity.ScopeTupleWitness,
+        `Reference.Validity.ScopeTupleShared, `Reference.Validity.ScopeTupleCharter,
+        `Reference.Validity.ScopeTupleDispatch, `Reference.Validity.ScopeTupleConflict,
+        `Reference.Validity.ScopeTupleLaw, `Reference.Validity.ScopeTupleSame,
+        `Reference.Validity.ScopeTupleCoexists, `Reference.Validity.ScopeTupleShares,
+        `Reference.Validity.ScopeTupleExclusive, `Reference.Validity.ScopeTupleJoined,
+        `Reference.Validity.ScopeTupleEntries, `Reference.Validity.ScopeTupleRecords,
+        `Reference.Validity.ScopeTupleAgreement].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do
