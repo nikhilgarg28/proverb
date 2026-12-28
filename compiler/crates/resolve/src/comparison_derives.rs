@@ -251,18 +251,19 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
             }
             let logical = std_name("LogicalModule");
             let mem = std_name("MemModule");
-            let goal = std_name("Goal");
+            let proof = std_name("ProofModule");
+            let goal = quote!([proof]"::Goal");
             if matches!(key, "bytes.into" | "bytes.zero") {
                 imports.insert("logical", quote!("use foundation::logical as "[logical]";"));
                 imports.insert("mem", quote!("use foundation::mem as "[mem]";"));
                 if key == "bytes.into" {
-                    imports.insert("goal", quote!("use foundation::proof::Goal as "[goal]";"));
+                    imports.insert("proof", quote!("use foundation::proof as "[proof]";"));
                 }
             }
             let item = if key == "bytes.zero" {
                 let (item, proofs) = input.zero_impl(&prefix, &receiver, &logical, &mem, &goal);
                 if !proofs.is_empty() {
-                    imports.insert("goal", quote!("use foundation::proof::Goal as "[goal]";"));
+                    imports.insert("proof", quote!("use foundation::proof as "[proof]";"));
                 }
                 for (body, site, field) in proofs {
                     generate(
@@ -278,7 +279,7 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
             } else {
                 imports.insert("logical", quote!("use foundation::logical as "[logical]";"));
                 imports.insert("mem", quote!("use foundation::mem as "[mem]";"));
-                imports.insert("goal", quote!("use foundation::proof::Goal as "[goal]";"));
+                imports.insert("proof", quote!("use foundation::proof as "[proof]";"));
                 // The law is available exactly where the declaration and
                 // all its fields (including proofs) can be named.
                 let public = std::iter::once(decl)
@@ -299,6 +300,7 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
                     logical: &logical,
                     mem: &mem,
                     goal: &goal,
+                    check: &quote!([proof]"::check"),
                 };
                 if decl.kind() == K::EnumItem {
                     input.tag_reader(&ctx, &receiver).unwrap_or_else(|| {

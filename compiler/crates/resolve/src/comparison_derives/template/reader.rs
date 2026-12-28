@@ -12,6 +12,7 @@ pub(crate) struct Reader<'a> {
     pub public: &'a Tokens,
     pub prefix: &'a str,
     pub goal: &'a Tokens,
+    pub check: &'a Tokens,
 }
 
 struct Field {
@@ -263,7 +264,7 @@ impl Declaration<'_> {
                 ty, offset, width, ..
             } = f;
             let bound = Tokens::ident(format!("_bound{i}"));
-            quote!("let "[bound]": @("[m]"::layout_fits<"[ty]">() && "[offset]"+"[width]" <= "[m]"::layout_size<"[receiver]">()) = prove!(_) by foundation::proof::check;")
+            quote!("let "[bound]": @("[m]"::layout_fits<"[ty]">() && "[offset]"+"[width]" <= "[m]"::layout_size<"[receiver]">()) = prove!(_) by "[cx.check]";")
         };
         if from {
             let mut facts = Tokens::default();

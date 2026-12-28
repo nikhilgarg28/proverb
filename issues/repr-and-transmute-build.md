@@ -1676,3 +1676,16 @@ P0312 at the intended call. The new client test uses FromBytes through
 its supertrait and checks a generic slice in both directions. Removing
 the positive-stride premise gives P0312. The generic reader test and
 the four typed inventories passed, as did workspace Clippy.
+
+### Resolving the proof helpers in an isolated package
+
+The command line checked all 19 accepted programs deriving a byte
+reader, while the isolated litmus harness could not resolve the
+qualified name of check in a generated proof. It reported P0100
+before reaching the proof. Import the proof module once under a
+fresh name, then refer to both Goal and check through it.
+
+The isolated front end checked all 19 programs. Lean accepted 4,833
+definitions and 348 inductive types in the library with the round-trip
+proofs. It checked 12,488 judgements, left the same 13 declarations
+unfinished and refused both deliberately wrong definitions.
