@@ -4177,7 +4177,7 @@ impl<'p> Impls<'p, '_> {
     /// the types `sigma` and the indices `iota` (`under` in
     /// `Kernel.checkEvidence` and `Kernel.boundsMetBy`): the logical
     /// variables of the parameters are instantiated with them.
-    fn ty_at(
+    pub(super) fn ty_at(
         &self,
         st: &mut Store,
         params: &[TyParam],

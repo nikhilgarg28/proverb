@@ -337,7 +337,8 @@ impl Known<'_, '_> {
 /// interface `name`.
 fn literal(st: &Store, dict: Tm, name: &str) -> Option<(TmIds, TmIds)> {
     let count = match name {
-        bytes::TRY | bytes::INTO => 2,
+        bytes::TRY => 3,
+        bytes::INTO => 2,
         bytes::FROM => 1,
         _ => members(name)?.1,
     };

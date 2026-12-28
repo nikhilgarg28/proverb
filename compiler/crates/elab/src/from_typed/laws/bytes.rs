@@ -26,7 +26,7 @@ pub(super) fn record(st: &Store, out: &mut Relations, interface: &str, w: Tm) {
         return;
     }
     let (op, law, member) = match (interface, &params[..], &fs[..]) {
-        (INTO, _, [bytes, count]) => (*bytes, *count, "bytes_count"),
+        (INTO, _, [bytes, count, ..]) => (*bytes, *count, "bytes_count"),
         (FROM, [.., reader], [any]) => {
             let Some((_, fields)) = literal(st, *reader, TRY) else {
                 return;
@@ -59,14 +59,15 @@ impl Operation {
         if name.strip_suffix(".rec") == Some(interface) {
             let (&dict, prefix) = rest.split_last()?;
             let (params, projection) = prefix.split_at(prefix.len().checked_sub(2)?);
-            // valid and bytes are both the first of two fields.
-            let View::Lam { body, .. } = st.tm_view(projection[1]) else {
-                return None;
-            };
-            let View::Lam { body, .. } = st.tm_view(body) else {
-                return None;
-            };
-            if !matches!(st.tm_view(body), View::Bound { i: 1 }) {
+            // valid and bytes are the first fields. Count the binders
+            // in the minor premise, including the implementation's laws.
+            let mut body = projection[1];
+            let mut count = 0;
+            while let View::Lam { body: inner, .. } = st.tm_view(body) {
+                body = inner;
+                count += 1;
+            }
+            if !matches!(st.tm_view(body), View::Bound { i } if count > 0 && i == count - 1) {
                 return None;
             }
             let actual = known.k.whnf(st, known.l, &dict).unwrap_or(dict);
@@ -95,7 +96,7 @@ impl Operation {
         match self {
             Self::Projected(params, dict) if member == "bytes_count" => {
                 let fs = fields(known.k, st, known.l, INTO, params)?;
-                (fs.len() == 2).then(|| project(st, INTO, params, &fs, 1, *dict))
+                (fs.len() >= 2).then(|| project(st, INTO, params, &fs, 1, *dict))
             }
             Self::Projected(_, dict) if member == "any" => {
                 // A logic binder is in the local context. A runtime

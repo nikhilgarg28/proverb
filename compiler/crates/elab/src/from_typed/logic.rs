@@ -11319,6 +11319,8 @@ impl Types<'_> {
                         | "bytes.same_f64"
                         | "bytes.same_char"
                         | "bytes.same_array"
+                        | "bytes.same_slice"
+                        | "bytes.same_text"
                 ) =>
             {
                 let Some(("PSigma", [1, 0], args)) = domains.first().and_then(super::trees::spine)
@@ -13074,7 +13076,7 @@ impl Types<'_> {
     }
 
     /// The type `a` as its layout reads it: with no indices, every logical
-    /// type as one, a pointer's or slice's target left out, and an open
+    /// type as one, a pointer target left out, and an open
     /// associated type as the variable it has in Core's scope
     /// (`Kernel.scopeContext`). One at indices (`gen.assoc`) is a name of
     /// its own, which `indexed` gives the layout of.
@@ -13142,7 +13144,9 @@ impl Types<'_> {
                 len: core_len(len),
             },
             t::Ty::Const(n) => c::Ty::Const { arg: core_len(n) },
-            t::Ty::Slice(_) => c::Ty::Slice { elem: target() },
+            t::Ty::Slice(elem) => c::Ty::Slice {
+                elem: Box::new(one(*elem)?),
+            },
             // a function's address is as large as any other
             t::Ty::Ptr(_) | t::Ty::FnPtr { .. } => c::Ty::Ptr { target: target() },
             t::Ty::Adt { path, .. }

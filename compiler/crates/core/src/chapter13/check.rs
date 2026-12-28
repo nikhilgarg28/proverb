@@ -5829,7 +5829,9 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
             let lead = super::kernel::lead(st, t);
             let evs = [("Self".to_string(), vec![super::kernel::self_ev(st, i)])];
             let at = |st: &mut Store, u: &Ty| {
-                under.impls().subst_ty_ev(st, &sigma, &terms, &evs, &lead, u)
+                // Substitute a supertrait's associated bindings with the
+                // same layout terms used to instantiate its implementation.
+                under.impls().ty_at(st, &lead, &sigma, &iota, &evs, u)
             };
             for (s, e) in t.supers.iter().zip(&i.supers) {
                 let s = super::Bound {

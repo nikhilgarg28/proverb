@@ -22,8 +22,6 @@ bytes-class/padding-into.reject.prvb: P0297
 bytes-class/payload-proof.reject.prvb: P0297
 bytes-class/pointer-field.reject.prvb: P0297
 bytes-class/proof-field.reject.prvb: P0297
-bytes-class/round-trip-over-limit.reject.prvb: P0225
-bytes-class/round-trip.accept.prvb: P0225
 bytes-class/without-derive.reject.prvb: P0225
 bytes-class/without-repr.reject.prvb: P0297
 bytes-class/written-by-hand.reject.prvb: P0225 P0223

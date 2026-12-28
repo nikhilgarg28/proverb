@@ -30,25 +30,24 @@ impl Declaration<'_> {
         let xs = quote!("xs");
         let tags = self.explicit_tags();
         let value = |v: i128, runtime: bool| {
-            let bits = (v as u128) & ((1u128 << bits) - 1);
-            let wide = Tokens::integer(bits);
-            if suffix != "_word" || bits <= u32::MAX as u128 {
-                return wide;
+            // For a negative isize count down from the target's largest
+            // word. Keep the number visible to the tag-disjointness proof.
+            if suffix == "_word" && v < 0 {
+                let distance = Tokens::integer(v.unsigned_abs() - 1);
+                let encoded = quote!("("[m]"::USIZE_MAX - "[distance]")");
+                if runtime {
+                    return quote!("("[encoded]" as u64)");
+                }
+                return encoded;
             }
-            // A negative isize has different representations on the
-            // two pointer widths. Decide this in the target program.
-            let short = Tokens::integer(bits & u32::MAX as u128);
-            if runtime {
-                quote!([m]"::select_word("[short]","[wide]")")
-            } else {
-                quote!([m]"::word_tag("[short]","[wide]")")
-            }
+            Tokens::integer((v as u128) & ((1u128 << bits) - 1))
         };
         let predicate =
             |data: &Tokens, v: i128| quote!([m]"::"[code]"("[data]") === "[value(v,false)]);
         let bytes = quote!("<[u8] as "[m]"::IntoBytes>::bytes(snap!(b))");
         let mut alternatives = Vec::new();
         let subst = quote!("prove!(_) by |g:"[g]"| g.substitute().check()");
+        let mut equal = Tokens::default();
         let mut arms = Tokens::default();
         let mut steps = Tokens::default();
         let mut found: Option<(Tokens, Tokens, Tokens)> = None;
@@ -74,6 +73,8 @@ impl Declaration<'_> {
             // Carry the tag test into the field conjunction, including
             // fields whose width is zero.
             let mut pattern = vec![];
+            let mut second = vec![];
+            let mut proofs = Tokens::default();
             let head = quote!([m]"::layout_size<"[tag_ty]">()");
             let head_size = quote!([m]"::size_of<"[tag_ty]">()");
             let mut end = None;
@@ -148,6 +149,12 @@ impl Declaration<'_> {
                 test = quote!("("[test]" && "[accepts(&xs,&offset)]")");
                 valid = quote!("("[valid]" && "[accepts(&b,&offset)]")");
                 reads = quote!("("[reads]" && <"[ty]" as "[read]">::reads("[part(&b,&offset)]","[x]"))");
+                let y = id("other");
+                let same = id("same");
+                proofs.splice(&quote!(
+                    "let "[same]" = "[m]"::reads_one<"[ty]">("[part(&b,&offset)]","[x]","[y]",_,_,_);"
+                ));
+                second.push(y);
                 pattern.push(x);
                 steps.splice(&quote!(
                     "let "[yes]" = "[m]"::check_field<"[ty]">(&b,"[at]");"
@@ -166,6 +173,50 @@ impl Declaration<'_> {
                 quote!("("[join(pattern.into_iter(),quote!(","))]")")
             };
             arms.splice(&quote!([name]"::"[case][bindings]"=>"[reads]","));
+            // The tag rules out every different variant. In the
+            // matching branch each field reads the same part.
+            let other = if tags.len() == 1 {
+                Tokens::default()
+            } else if suffix == "_word" && tags.iter().any(|(_, v)| *v < 0) {
+                // Unlike literal tags, these depend on the target. Name
+                // both equations so linear arithmetic can compare them.
+                let mut others = Tokens::default();
+                for (v, n) in tags.iter().filter(|(_, n)| n != tag) {
+                    let id = Tokens::capture(v.child(K::Ident)?, self.text);
+                    let ignore = v.child(K::TupleType).map_or_else(Tokens::default, |t| {
+                        let fields = t
+                            .children()
+                            .filter(|n| n.kind().is_type_node())
+                            .map(|_| quote!("_"));
+                        quote!("("[join(fields,quote!(","))]")")
+                    });
+                    others.splice(&quote!(
+                        [name]"::"[id][ignore]"=> |_r, _s| {
+                            let _one: @("[predicate(&b,*tag)]") = _;
+                            let _two: @("[predicate(&b,*n)]") = _;
+                            let _bad: @(0 === 1) = prove!(_) by |g:"[g]"| g.linear();
+                            _
+                        },"
+                    ));
+                }
+                others
+            } else {
+                quote!("_ => prove!(_) by |g:"[g]"| g.check(),")
+            };
+            let same = if second.is_empty() {
+                quote!("prove!(_) by |g:"[g]"| g.check()")
+            } else {
+                quote!("|_r,_s| {"[proofs]" prove!(_) by |g:"[g]"| g.search(names!())}")
+            };
+            let two = if second.is_empty() {
+                Tokens::default()
+            } else {
+                quote!("("[join(second.into_iter(),quote!(","))]")")
+            };
+            equal.splice(&quote!(
+                [name]"::"[case][bindings]"=> match y {"
+                [name]"::"[case][two]"=>"[same]","[other]"},"
+            ));
             alternatives.push(valid);
             found = Some(if let Some((before, p, seen)) = found {
                 let any = Tokens::ident(format!("_any{i}"));
@@ -202,6 +253,18 @@ impl Declaration<'_> {
                 logic fn valid(b:"[list]") -> Prop {"[fits]" && ("[choices]")}
                 logic fn reads(b:"[list]", x:"[l]"::Snap<Self>) -> Prop {
                     "[fits]" && (match x {"[arms]"})
+                }
+                logic fn one(b:"[list]",x:"[l]"::Snap<Self>,y:"[l]"::Snap<Self>,
+                    p:@(<Self as "[read]">::reads(b,x)), q:@(<Self as "[read]">::reads(b,y)),
+                    _fits:@("[m]"::layout_fits<Self>())) -> @(x === y) {
+                    let _left = prove!(" [reader]"::reads(b,x) ==> unfold!(" [reader]"::reads(b,x)))
+                        by |g:"[g]"| g.open(names!(" [reader]"::reads)).check();
+                    let _right = prove!(" [reader]"::reads(b,y) ==> unfold!(" [reader]"::reads(b,y)))
+                        by |g:"[g]"| g.open(names!(" [reader]"::reads)).check();
+                    let _h = _left(p); let _k = _right(q);
+                    let both: @(unfold!(" [reader]"::reads(b,x)) ==> unfold!(" [reader]"::reads(b,y)) ==> x === y) =
+                        match x {"[equal]"};
+                    both(_h, _k)
                 }
                 fn check(b:&[u8]) -> (ok:bool)
                     gives(@("[m]"::layout_fits<Self>() ==> (ok <==> <Self as "[read]">::valid("[bytes]"))))

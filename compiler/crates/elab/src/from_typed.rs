@@ -4880,9 +4880,16 @@ fn iface_supers(
     // the associated types their interfaces take, before any dictionary
     for s in &chosen {
         let si = &env.interfaces[s];
-        if !si.families.is_empty() {
+        // A receiver layout is a value shared by a trait and all
+        // of its supertraits. It has no logical indices of its own.
+        if si
+            .families
+            .keys()
+            .any(|p| *p != c::kernel::layout_name("Self"))
+        {
             return Err(INDEXED);
         }
+        iface.families.extend(si.families.clone());
         if si.params.len() != 1 + si.assocs.len() + si.supers.len() {
             return Err(ARGUMENTS);
         }
@@ -4890,10 +4897,11 @@ fn iface_supers(
             if assoc_snapshot(n).is_some() {
                 return Err(SNAPSHOT);
             }
-            let hidden = match n == RECEIVER_SNAPSHOT || super_assoc(n).is_some() {
-                true => n.clone(),
-                false => super_assoc_name(s, n),
-            };
+            let hidden =
+                match n == RECEIVER_SNAPSHOT || n == RECEIVER_LAYOUT || super_assoc(n).is_some() {
+                    true => n.clone(),
+                    false => super_assoc_name(s, n),
+                };
             iface.hide(tr, hidden, p.clone());
         }
     }

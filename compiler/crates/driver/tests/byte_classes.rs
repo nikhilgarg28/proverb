@@ -76,6 +76,26 @@ fn implicit_try_from_bytes_is_available_to_generic_code() {
 }
 
 #[test]
+fn reader_uniqueness_follows_the_elements_layout_through_a_supertrait() {
+    let program = r#"use foundation::logical::{List, Snap};
+use foundation::mem::{FromBytes, TryFromBytes, layout_fits, reads_one};
+
+logic fn same<T: FromBytes>(
+    b: List<Snap<u8>>, x: Snap<[T]>, y: Snap<[T]>,
+    p: @(<[T] as TryFromBytes>::reads(b, x)), q: @(<[T] as TryFromBytes>::reads(b, y)),
+    f: @(layout_fits<[T]>())
+) -> @(x === y) {
+    reads_one<[T]>(b, x, y, p, q, f)
+}
+fn main() {}"#;
+    accepted(program);
+    let missing = program
+        .replace(",\n    f: @(layout_fits<[T]>())", "")
+        .replace("q, f)", "q, _)");
+    refused(&missing, "P0312", "proves");
+}
+
+#[test]
 fn fits_uses_the_count_limit_and_stride_of_the_original_type() {
     accepted(
         "use foundation::logical::{Nat, Snap};

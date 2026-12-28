@@ -6238,7 +6238,9 @@ def Program.implsOk (P : Program) : Chk Unit := do
         let ι : List (String × KTm) := (t.indices.map Prod.fst).zip i.traitIndices
         -- `Self` meets the trait by this implementation, so an associated
         -- type of a trait above it is the one this evidence leads to
-        let at' := under.substTyEv types σ [("Self", [i.selfEv])] t.lead
+        let evs := [("Self", [i.selfEv])]
+        let at' (U : Ty) := under.substTyEv types
+          (bindingTerms under types ι t.lead evs [U]) evs t.lead U
         let S : Bound := { S with
           args := S.args.map at'
           indices := S.indices.map (KTm.subst ι ∘ KTm.subst σ)

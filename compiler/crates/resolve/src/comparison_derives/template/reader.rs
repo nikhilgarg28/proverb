@@ -168,14 +168,61 @@ impl Declaration<'_> {
             }");
         }
 
-        let reads = conjunction(
-            parts
-                .iter()
-                .map(|f| {
-                    let Field { ty, name, .. } = f;
-                    quote!("<"[ty]" as "[read]">::reads("[input(&b,f)]",x."[name]")")
-                })
-                .collect(),
+        let read_fields = |x: &Tokens| {
+            conjunction(
+                parts
+                    .iter()
+                    .map(|f| {
+                        let Field { ty, name, .. } = f;
+                        quote!("<"[ty]" as "[read]">::reads("[input(&b,f)]","[x]"."[name]")")
+                    })
+                    .collect(),
+            )
+        };
+        let reads = read_fields(&quote!("x"));
+        // A read determines each stored field. Open both hypotheses
+        // at the layout bound, then eliminate the two records so that
+        // equality of their components determines the snapshots. Proof
+        // fields are irrelevant and never read from the byte stream.
+        let mut equal = Tokens::default();
+        if !parts.is_empty() {
+            for (subject, proof) in [("x", "_p"), ("y", "_q")] {
+                let var = |name: &str| Tokens::ident(format!("_{name}_{subject}"));
+                let x = Tokens::ident(subject);
+                let h = Tokens::ident(proof);
+                let (expand, facts) = (var("expand"), var("facts"));
+                let p = quote!([reader]"::reads(b,"[x]")");
+                equal.splice(&quote!(
+                    "let "[expand]" = prove!(" [p]" ==> unfold!(" [p]")) by |g:"[g]"| g.open(names!(" [reader]"::reads)).check();"
+                    "let "[facts]" = "[expand]"("[h]");"
+                ));
+                if !unsized_tail {
+                    let (at, fields) = (var("at"), var("fields"));
+                    equal.splice(&quote!(
+                        "let "[at]": @("[repr]" ==> ("[read_fields(&x)]")) = _;"
+                        "let "[fields]" = "[at]"(_fits);"
+                    ));
+                }
+            }
+            for (i, f) in parts.iter().enumerate() {
+                let Field { ty, name, .. } = f;
+                let eq = Tokens::ident(format!("_eq{i}"));
+                if self.generic() {
+                    equal.splice(&bounds(i, f));
+                }
+                equal.splice(&quote!(
+                    "let "[eq]" = "[m]"::reads_one<"[ty]">("[input(&b,f)]",x."[name]",y."[name]",_,_,_);"
+                ));
+            }
+        }
+        let record = Tokens::capture(self.decl.child(K::Ident).unwrap(), self.text);
+        let pattern = quote!([record]"{..}");
+        let one = quote!(
+            "logic fn one(b:"[list]",x:"[l]"::Snap<Self>,y:"[l]"::Snap<Self>,
+              _p:@(<Self as "[read]">::reads(b,x)),_q:@(<Self as "[read]">::reads(b,y)),_fits:@("[m]"::layout_fits<Self>())) -> @(x === y) {"
+              [equal]
+              "match x {"[pattern]" => match y {"[pattern]" => prove!(_) by |g:"[g]"| g.substitute().check()}}
+            }"
         );
         let bytes = quote!("<[u8] as "[m]"::IntoBytes>::bytes(snap!(b))");
         let xs = quote!("xs");
@@ -290,8 +337,9 @@ impl Declaration<'_> {
         quote!(
             "impl"[generics][read]" for "[receiver][constraints]"{
                 logic fn valid(b:"[list]") -> Prop {"[body(&values)]"}
-                logic fn reads(b:"[list]", x: "[l]"::Snap<Self>) -> Prop {"[body(&reads)]"}
-                fn check(b: &[u8]) -> (ok: bool)
+                logic fn reads(b:"[list]", x: "[l]"::Snap<Self>) -> Prop {"[body(&reads)]"}"
+                [one]
+                "fn check(b: &[u8]) -> (ok: bool)
                     gives(@("[m]"::layout_fits<Self>() ==> (ok <==> <Self as "[read]">::valid("[bytes]"))))
                 {
                     let xs: "[list]" = "[bytes]";"

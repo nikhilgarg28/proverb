@@ -1618,3 +1618,25 @@ driver tests and workspace Clippy passed. Of 261 marks in the affected
 directories, only the float example changed from the preceding check.
 The remaining RFC 0111 diagnostic gap is the generic round trip over
 the size limit.
+
+### One value per successful read
+
+TryFromBytes now carries the uniqueness proof. The public reads_one
+lemma projects it, including for an abstract element type. Array and
+slice proofs compare the snapshots pointwise. Derived records compare
+the fields and derived enums use the tag to rule out different
+variants. The supertrait dictionary has to keep the layout of a type
+argument through projection, including the element layout of a slice.
+Both Core checkers now use the binding in scope for that comparison.
+
+All 19 accepted derive examples checked. Of the 48 byte-class driver
+tests, 47 passed together and the remaining signed tag test passed on
+rerun after exposing the word-width arithmetic to the proof. The signed
+case ran on all six backend/profile pairs and checked for i686 too.
+Removing the layout premise from the new generic test gives P0312.
+The Lean kernel built and all four typed inventories were checked.
+The over-limit example now stops at the missing reads_bytes import.
+
+A development helper rechecking a client with an unsealed library and
+an empty std exhausted its stack on a negative isize tag at 64 bits.
+The same input checks with the ordinary driver and an 8 MiB stack.
