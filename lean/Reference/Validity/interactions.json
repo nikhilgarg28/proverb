@@ -1588,5 +1588,76 @@
         "scope": "The payload-only method satisfies Eq while hiding capacity precludes the stronger snapshot law."
       }
     ]
+  },
+  "Aggregate equality and shared operand modes": {
+    "rules": [
+      "gen.derive.checked",
+      "gen.std",
+      "gen.std.equality",
+      "gen.std.logical.laws",
+      "gen.std.logical.refl",
+      "gen.std.tuple-impl",
+      "values.modes.operators"
+    ],
+    "open": "Connect expression evaluation and the borrow checks needed to establish readability to the two shared arguments. Prove that the resolved type identities and implementation table come from a common program.",
+    "evidence": [
+      {
+        "proof": "Equality.method",
+        "rules": [
+          "gen.std.equality",
+          "gen.std"
+        ],
+        "scope": "PartialEq and Eq share one runtime method contract."
+      },
+      {
+        "proof": "Equality.outcome_partial",
+        "rules": [
+          "gen.std.equality",
+          "gen.std.logical.laws"
+        ],
+        "scope": "Related Result payloads give symmetry and transitivity without requiring reflexivity."
+      },
+      {
+        "proof": "Equality.optional_needs",
+        "rules": [
+          "gen.std.equality",
+          "gen.std.logical.refl"
+        ],
+        "scope": "Reflexivity for the Option relation requires only the extra law on its component."
+      },
+      {
+        "proof": "EqualityEntry.selected",
+        "rules": [
+          "gen.std.equality",
+          "gen.std.tuple-impl"
+        ],
+        "scope": "Tuple equality uses the same arity boundary at both grades."
+      },
+      {
+        "proof": "EqualityEntry.ordinary",
+        "rules": [
+          "gen.std.equality",
+          "gen.derive.checked"
+        ],
+        "scope": "Selection for an explicit or generated user method agrees with ordinary PartialEq checking."
+      },
+      {
+        "proof": "EqualityCall.run",
+        "rules": [
+          "gen.std.equality",
+          "gen.std",
+          "values.modes.operators"
+        ],
+        "scope": "The resolved equality call requires identical type identities, uses the selected method and leaves both operands available."
+      },
+      {
+        "proof": "EqualityCases.capacities",
+        "rules": [
+          "gen.std.equality",
+          "gen.derive.checked"
+        ],
+        "scope": "The checked payload-only comparison accepts distinct snapshots. Omitting the method prevents the same call."
+      }
+    ]
   }
 }

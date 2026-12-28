@@ -99,8 +99,12 @@ The scope job checks the proposed tree even on design-only changes.
 * A reviewed rule can carry a `witnesses` map from decided files in
   `litmus/` and `litmus-packages/` to its cited semantic theorems. The
   audit requires an entry for every accept or reject file directly tagged
-  with that rule, including packages awaiting parser support. Review
-  the translation when a program changes. Executing a program against
+  with that rule, including packages awaiting parser support. Record a
+  source rejection that stops in name resolution before reaching the rule
+  under `resolutionRejections` with its exact expected error. The audit
+  checks that this is the only diagnostic and that the file is absent
+  from the semantic witness map. Review the translation when a program
+  changes. Executing a program against
   the checker is tracked separately.
 * The model job adds the output of `cargo xtask rfcs --rules-json` via
   `--provenance`. The spec ID sets must agree. A proposal alone does

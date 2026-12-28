@@ -331,12 +331,26 @@ def attach_clauses(index, audit, records, changed):
             continue
         record = records[key]
         review = 'complete' if 'complete' in record else 'open'
-        require(record.keys() - {'witnesses'} == {'parts', review} and record[review].strip() and record['parts'],
+        require(record.keys() - {'witnesses', 'resolutionRejections'} == {'parts', review}
+                and record[review].strip() and record['parts'],
                 f'{key}: describe the claim and remaining obligations')
+        early = record.get('resolutionRejections', {})
+        require(isinstance(early, dict) and ('resolutionRejections' not in record or (early and key in witnesses)),
+                f'{key}: resolution rejections require a semantic witness map')
         if key in witnesses:
             mapped = record['witnesses']
-            require(isinstance(mapped, dict) and mapped and set(mapped) == witnesses[key],
+            require(isinstance(mapped, dict) and mapped and set(mapped).isdisjoint(early)
+                    and set(mapped) | set(early) == witnesses[key],
                     f'{key}: semantic witnesses differ from attributed litmus cases')
+            # Files with only an earlier resolution error cannot witness
+            # typing or execution. Pin the exact expected error to the file.
+            for path, diagnostic in early.items():
+                require(path.endswith('.reject.prvb') and isinstance(diagnostic, str)
+                        and re.fullmatch(r'error\[P01\d\d\]: .+', diagnostic)
+                        and re.findall(r'//~ (error[^\n]*)', (ROOT / path).read_text()) == [diagnostic],
+                        f'{key}: review earlier resolution rejection in {path}')
+            if early:
+                row['resolutionRejections'] = early
             cited = {proof for part in record['parts'] for proof in part['proofs']}
             require(all(proof in cited for proof in mapped.values()), f'{key}: uncited witness theorem')
             row['witnesses'] = mapped

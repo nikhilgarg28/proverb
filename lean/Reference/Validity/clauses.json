@@ -1694,13 +1694,15 @@
     "parts": [
       {
         "quote": "A derived implementation is checked like a written one.",
-        "scope": "Origin preserves the ordinary verdict, accepted outputs and justified rejections. In particular the Structural derive supplies the ordinary member and superclass.",
+        "scope": "Origin preserves the ordinary verdict, accepted outputs and justified rejections. In particular the Structural derive supplies the ordinary member and superclass. Both user origins use the ordinary decision for PartialEq.",
         "exhaustive": "The wrapper is parametric over any implementation contract, input, output and error. No validity premise can be skipped by choosing the generated origin.",
         "proofs": [
           "CheckedDerive.uniform",
           "CheckedDerive.members",
           "StructuralDerive.generated",
-          "StructuralRequest.specializes"
+          "StructuralRequest.specializes",
+          "EqualityEntry.user_iff",
+          "EqualityEntry.ordinary"
         ]
       },
       {
@@ -1730,11 +1732,12 @@
       },
       {
         "quote": "With a hand-written model it may not, and the derive is then rejected: a derived `==` on a vector's fields would compare capacity, which its model does not have.",
-        "scope": "Comparing capacity contradicts a model that forgets it. Comparing just the payload satisfies Eq but still leaves distinct snapshots with equal models.",
+        "scope": "Comparing capacity contradicts a model that forgets it. Comparing just the payload satisfies Eq but still leaves distinct snapshots with equal models. The checked method can compare two concrete vectors as equal despite differing capacities.",
         "exhaustive": "No body can justify the fieldwise comparison on this vector. The replacement contract holds on all payloads and capacities.",
         "proofs": [
           "CheckedDerive.capacity",
-          "CheckedDerive.payload"
+          "CheckedDerive.payload",
+          "EqualityCases.capacities"
         ]
       }
     ]
@@ -2133,31 +2136,134 @@
     "parts": [
       {
         "quote": "| `PartialEq` | `Model`, with `ModelOf<Self>: PartialEquiv` | `eq(&self, other)` returns whether the models are equivalent: `r <==> self == other` | | `Eq` | `PartialEq`, with `ModelOf<Self>: Equiv` | Nothing more to run |",
-        "scope": "PartialEq requires model partial equivalence and a comparison agreeing with it. Eq supplies reflexivity. With the Structural law the common result is snapshot identity.",
+        "scope": "PartialEq requires model partial equivalence and a comparison agreeing with it. Eq supplies reflexivity. With the Structural law the common result is snapshot identity. Both grades supply the same comparison contract.",
         "proofs": [
           "Structural.comparison",
           "CheckedDerive.submitted",
           "CheckedDerive.possible",
-          "CheckedDerive.failed"
+          "CheckedDerive.failed",
+          "Equality.method",
+          "Equality.inherited"
+        ]
+      },
+      {
+        "quote": "`a == b` in runtime code calls `PartialEq::eq`.",
+        "scope": "The selected PartialEq method determines the boolean and leaves the store unchanged. The answer depends only on model values.",
+        "proofs": [
+          "EqualityCall.evaluated",
+          "EqualityCall.extensional",
+          "EqualityCall.run"
         ]
       }
     ]
   },
   "gen.std.equality": {
-    "open": "Cover variant discriminants, all nominal component bounds, user implementations, and borrowing at comparison calls.",
+    "complete": "A resolved comparison has two nominal type identities, readable operands at the common type, and a selection stage for its method. The comparison uses the selected method with no access to the store apart from the operand projections. Establishing readability and discovering the component implementations are upstream obligations.",
     "parts": [
       {
-        "quote": "Equality compares corresponding components and, for slices, length;",
-        "scope": "Array and slice comparison requires equal length and pointwise agreement. Product comparison checks each position using its own relation.",
+        "quote": "Tuples of up to 12 components ([gen.std.tuple-impl](#gen.std.tuple-impl)), arrays, slices, `Option` and `Result` implement `PartialEq` when every component type does, and `Eq` when every component does.",
+        "scope": "The standard instances lift PartialEq and Eq separately. Products of arity zero through twelve, sequences, Option and Result require evidence at the requested level for every component.",
+        "exhaustive": "Both grades are covered for arbitrary component methods and model relations, heterogeneous products of any arity and sequences of any length. The selection verdict and each successful implementation carry the required laws.",
+        "proofs": [
+          "Equality.method",
+          "Equality.inherited",
+          "Equality.elements_partial",
+          "Equality.sequence_needs",
+          "Equality.optional_partial",
+          "Equality.outcome_partial",
+          "Equality.optional_needs",
+          "Equality.outcome_needs",
+          "Equality.tuple_needs",
+          "EqualityEntry.optional_iff",
+          "EqualityEntry.sequence_iff",
+          "EqualityEntry.outcome_iff",
+          "EqualityEntry.selected",
+          "EqualityEntry.unavailable",
+          "EqualityCases.singleton",
+          "EqualityCases.thirteen",
+          "EqualityCases.unit_result",
+          "EqualityCases.optional_bound"
+        ]
+      },
+      {
+        "quote": "The bounds apply even to empty aggregates and payload-free variants.",
+        "scope": "Selection is independent of the values being compared. Even a pair of empty arrays or two absent payloads cannot supply missing evidence. Both Result branches require their own implementation.",
+        "exhaustive": "The unary selectors test for an entry independently of the length or variant. The binary selector fails exactly when at least one component lacks an entry. The rejection judgment for the composed call holds for all operands.",
+        "proofs": [
+          "EqualityEntry.sequence_iff",
+          "EqualityEntry.optional_iff",
+          "EqualityEntry.missing",
+          "EqualityCases.empty_array",
+          "EqualityCases.both_none",
+          "EqualityCall.rejected"
+        ]
+      },
+      {
+        "quote": "Equality compares corresponding components and, for slices, length; enum variants must match before their payloads are compared.",
+        "scope": "The product and sequence methods compare corresponding values and check lengths. Sum methods inspect both tags and compare payloads only within the same variant.",
+        "exhaustive": "The recursive proof treats matching and mismatched list ends separately, products quantify over every position, and both sum tables cover every constructor pair. The array and slice witnesses use the same pointwise rule.",
         "proofs": [
           "StructuralLibrary.components",
           "StructuralLibrary.length",
           "StructuralLibrary.sequence_parent",
           "StructuralLibrary.fieldwise",
-          "StructuralLibrary.product_parent"
+          "StructuralLibrary.product_parent",
+          "Equality.variants",
+          "Equality.optional_partial",
+          "Equality.outcome_partial",
+          "EqualityCases.sequences",
+          "EqualityCases.aggregate"
+        ]
+      },
+      {
+        "quote": "It compares models through their relations, not padding, storage identity or raw bytes.",
+        "scope": "A successful comparison reports model equivalence. Changing the representation without changing either model leaves the answer unchanged. A vector can ignore capacity.",
+        "exhaustive": "Arbitrary stores and value projections model the unobserved representation. The proof assumes only the method contract and no representation equality or reflexivity.",
+        "proofs": [
+          "EqualityCall.evaluated",
+          "EqualityCall.extensional",
+          "EqualityCall.run",
+          "EqualityCases.capacities"
+        ]
+      },
+      {
+        "quote": "Comparisons are same-type and borrow both operands.",
+        "scope": "Elaboration requires identical resolved type identities and produces two shared arguments. Method execution returns the original store, including when both reads refer to the same place.",
+        "exhaustive": "The preparation judgment determines both modes and the common type. The composite stage characterizes both outcomes for every pair of identities, selection input, state and readable operand projection.",
+        "proofs": [
+          "EqualityCall.prepared",
+          "EqualityCall.evaluated",
+          "EqualityCall.run",
+          "EqualityCall.rejected"
+        ]
+      },
+      {
+        "quote": "User types need an explicit or checked derived implementation.",
+        "scope": "A written or generated implementation with a checked body is required. Failure to supply an implementation prevents execution even when a lawful method exists.",
+        "exhaustive": "User admission covers absence, both source kinds and every proof status at both grades. The PartialEq decision agrees with the ordinary implementation check for all bodies.",
+        "proofs": [
+          "EqualityEntry.user_iff",
+          "EqualityEntry.ordinary",
+          "EqualityCases.capacities"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus/type-numeric/aggregate-equality.accept.prvb": "EqualityCases.aggregate",
+      "litmus/type-numeric/aggregate-equality.reject.prvb": "EqualityCases.empty_array",
+      "litmus/type-numeric/optional-bound.accept.prvb": "EqualityCases.optional_bound",
+      "litmus/type-numeric/optional-bound.reject.prvb": "EqualityCases.both_none",
+      "litmus-packages/type-numeric/tuple-one.accept.json": "EqualityCases.singleton",
+      "litmus-packages/type-numeric/tuple-past-twelve.reject.json": "EqualityCases.thirteen",
+      "litmus-packages/type-numeric/tuple-unit.accept.json": "EqualityCases.unit_result"
+    },
+    "resolutionRejections": {
+      "litmus/gen-trait/bound-equality-contract.reject.prvb": "error[P0112]: the trait declares no member `equivalent`",
+      "litmus/gen-trait/bound-equality-contract-variant-2.reject.prvb": "error[P0112]: the trait declares no member `equivalent`",
+      "litmus/gen-trait/bound-equality-contract-variant-3.reject.prvb": "error[P0112]: the trait declares no member `equivalent`",
+      "litmus/gen-trait/bounded-equality-dispatch.reject.prvb": "error[P0112]: the trait declares no member `equivalent`",
+      "litmus/gen-impl/concrete-equality-conditional-impls.reject.prvb": "error[P0103]: the module `std` has no module `records` inside it"
+    }
   },
   "gen.std.exact-equiv": {
     "complete": "Pass 1 covers the member, supertrait, both directions of coincidence, and all named primitive and conditional standard instances. Lookup of resolved type identities and checking source bodies belong to the checker pass.",
@@ -2328,7 +2434,7 @@
     "complete": "Pass 1 covers the whole law declaration over an arbitrary resolved logical carrier and predicate. Written, generated and library members all require proofs of the same propositions.",
     "parts": [
       {
-        "scope": "The named trait owns equiv, symm and trans. Admission requires the submitted relation and both proofs with the argument directions in their signatures.",
+        "scope": "The named trait owns equiv, symm and trans. Admission requires the submitted relation and both proofs with the argument directions in their signatures. Sequence and sum relations preserve symmetry and transitivity without assuming reflexivity.",
         "exhaustive": "The admission equivalence quantifies over every declaration, including an absent relation or member, and characterizes all and only the admitted evidence.",
         "proofs": [
           "Equivalence.partial_admission",
@@ -2338,7 +2444,10 @@
           "EquivalenceCases.missing_symm",
           "EquivalenceSource.named_iff",
           "EquivalenceSource.source_members",
-          "EquivalenceSource.missing_name"
+          "EquivalenceSource.missing_name",
+          "Equality.elements_partial",
+          "Equality.optional_partial",
+          "Equality.outcome_partial"
         ],
         "quote": "`PartialEquiv` has, beside `equiv`, the members `logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a)` and `logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c)`, which every implementation defines, with no default."
       },
@@ -2394,7 +2503,7 @@
     "complete": "Pass 1 covers every submitted Equiv member and each builtin carrier class named by the rule. The inputs are resolved relations and member proof evidence.",
     "parts": [
       {
-        "scope": "Equiv inherits PartialEquiv and requires one new proof, reflexivity for every value. An equality between two values suffices to relate them. Reflexivity discharges the reverse implication of the Structural law.",
+        "scope": "Equiv inherits PartialEquiv and requires one new proof, reflexivity for every value. An equality between two values suffices to relate them. Reflexivity discharges the reverse implication of the Structural law. For each sum type the extra Eq law follows by reflexivity on the active payload.",
         "exhaustive": "Admission is an equivalence on arbitrary inherited declarations and submitted bodies. Reflexivity is checked for the entire logical carrier.",
         "proofs": [
           "Equivalence.named_laws",
@@ -2417,7 +2526,9 @@
           "EquivalenceModel.partial_without_refl",
           "EquivalenceModel.joint_model",
           "EquivalenceModel.universal_promotion_inconsistent",
-          "Structural.models"
+          "Structural.models",
+          "Equality.optional_needs",
+          "Equality.outcome_needs"
         ],
         "quote": "`Equiv` has one member, `logic fn refl(a: Self) -> @(a == a)`, which every implementation defines. It names the reflexivity that `gen.std.logical` states for `Equiv`; its body is a proof the kernel checks."
       },
@@ -2456,17 +2567,23 @@
     }
   },
   "gen.std.tuple-impl": {
-    "open": "Prove library availability separately at each comparison level, including order and its lexicographic behavior, wide tuple exclusions and ordinary library installation.",
+    "open": "Cover ordering and the corresponding logical trait installations, the absence of order on wide tuples and the full ordinary library checking model.",
     "parts": [
       {
         "quote": "The standard library implements `PartialEq`, `Eq`, `PartialOrd` and `Ord` for `()` and for tuples of 1 to 12 components, each under the same bound on every component: equality component-wise, order lexicographic.",
-        "scope": "At the equality component of the tuple contract, compare each position, lift parent evidence and limit Structural lookup to unit or products of at most twelve components.",
+        "scope": "At the equality component of the tuple contract, compare each position, lift parent evidence and limit Structural lookup to unit or products of at most twelve components. The equality selectors accept exactly arities up to twelve with all corresponding component entries, separately for PartialEq and Eq.",
         "proofs": [
           "StructuralLibrary.fieldwise",
           "StructuralLibrary.product_parent",
           "StructuralLibrary.tuple_law",
           "StructuralLibrary.tuple_iff",
-          "StructuralLibrary.too_wide"
+          "StructuralLibrary.too_wide",
+          "Equality.tuple_needs",
+          "EqualityEntry.selected",
+          "EqualityEntry.unavailable",
+          "EqualityCases.singleton",
+          "EqualityCases.thirteen",
+          "EqualityCases.unit_result"
         ]
       }
     ]
@@ -4499,6 +4616,20 @@
         ],
         "quote": "An argument is marked with the mode of its parameter",
         "scope": "For a qualified receiver the supplied marker must match the declared mode. Omission succeeds exactly for value mode."
+      }
+    ]
+  },
+  "values.modes.operators": {
+    "open": "Extend the comparison argument proof to ordering, the arithmetic copy and move cases and the restrictions on explicit cloning and borrowing.",
+    "parts": [
+      {
+        "quote": "The comparison operators take both operands by `&`.",
+        "scope": "The resolved equality operator requests shared mode for both operands. Evaluating it leaves the store unchanged.",
+        "proofs": [
+          "EqualityCall.prepared",
+          "EqualityCall.evaluated",
+          "EqualityCall.run"
+        ]
       }
     ]
   },

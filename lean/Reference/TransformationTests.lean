@@ -215,6 +215,33 @@ example : RuleTask.apply (some (Transforms.StructuralLibrary.unaryStage
 example : RuleTask.apply (some (Transforms.CheckedDerive.checkStage
     (Validity.CheckedDerive.vector true) (.generated,.invalid))) .pending = .reject () := rfl
 
+-- Equality uses both shared inputs and checks all bounds before reading
+-- values. The state returned by the generated site retains both operands.
+example : RuleTask.apply (some (Transforms.EqualityCall.prepareStage (5,5))) .pending =
+    .advance (.filled ⟨5,.shared,.shared⟩) := rfl
+example : RuleTask.apply (some (Transforms.EqualityCall.prepareStage (5,6))) .pending =
+    .reject () := rfl
+
+open Validity.EqualityCases in
+example : RuleTask.apply (some (Transforms.EqualityCall.run _
+    (Validity.EqualityEntry.optionalStage u32 .partialEq) (args (some 2) (some 3))
+    (7,7) wordEntry)) .pending = .advance (.filled (false,some 2,some 3)) := rfl
+
+open Validity.EqualityCases in
+example : RuleTask.apply (some (Transforms.EqualityCases.both_none u32)) .pending =
+    .reject (.inr (.inl ())) := rfl
+open Validity.EqualityCases in
+example : RuleTask.apply (some (Transforms.EqualityCases.empty_array u32)) .pending =
+    .reject (.inr (.inl ())) := rfl
+
+open Validity.EqualityCases in
+example : RuleTask.apply (some (Transforms.EqualityEntry.outcomeStage u32 u32 .eq
+    (some ⟨(Validity.StructuralLibrary.primitive 32).1.toParent⟩,none))) .pending =
+    .reject () := rfl
+
+example : RuleTask.apply (some Transforms.EqualityCases.thirteen) .pending =
+    .reject (.inr (.inl ())) := rfl
+
 open Lean in
 run_cmd do
   let env ← getEnv

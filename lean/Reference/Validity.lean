@@ -36,6 +36,10 @@ import Reference.Validity.CopyPlain
 import Reference.Validity.CountEval
 import Reference.Validity.CountSource
 import Reference.Validity.DerivedRelation
+import Reference.Validity.Equality
+import Reference.Validity.EqualityCall
+import Reference.Validity.EqualityCases
+import Reference.Validity.EqualityEntry
 import Reference.Validity.Equivalence
 import Reference.Validity.EquivalenceCases
 import Reference.Validity.EquivalenceLibrary

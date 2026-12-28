@@ -509,6 +509,32 @@ the resolved trait declaration, even when ordinary type arguments occur
 on either side. The type stage preserves formation errors such as P0294
 when a length computes with a generic.
 
+### Standard library equality
+
+[Equality](Equality.lean) lifts the ordinary comparison contract over
+products, sequences, Option and Result. PartialEq needs symmetry and
+transitivity of the model relation. Only Eq needs reflexivity. An
+[implementation lookup](EqualityEntry.lean) uses the requested level
+for every component before a method sees the values. In particular
+`None == None` at `Option<T>` still needs `T: PartialEq`, as does a
+comparison of empty arrays of T. Tuple lookup includes unit and stops
+after arity twelve.
+
+[EqualityCall](EqualityCall.lean) starts with resolved type identities
+and projections of readable operands. It requires the same type, uses
+two shared arguments and preserves the entire store. Equal models give
+the same result even when unrelated representation data differs. The
+proof leaves the evaluation of operand expressions and establishment
+of readable places to the rules for those inputs.
+
+[EqualityCases](EqualityCases.lean) covers the equality obligations of
+seven fixtures, including the equality half of the singleton comparison.
+Five other files tagged `gen.std.equality` have earlier resolution errors.
+One imports a missing module and four refer to a missing trait member.
+The ledger records their expected diagnostics under `resolutionRejections`
+and excludes them from semantic witnesses. The coverage audit checks
+that each such case still expects exactly the recorded resolution error.
+
 ### Structural equality and checked derives
 
 [Structural](Structural.lean) separates runtime values, snapshots and

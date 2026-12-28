@@ -301,6 +301,31 @@ throw (CoreSpec.err rule "detail")
         with self.assertRaisesRegex(ValueError, 'differ from attributed litmus'):
             audit.attach_clauses(index, rows, {'a.b': rec}, {})
 
+    def test_resolution_rejections_never_count_as_semantic_witnesses(self):
+        yes = self.put('litmus/demo/yes.accept.prvb', '//~ spec: a.b')
+        error = 'error[P0112]: unknown member'
+        src = '//~ spec: a.b\nfn f() {} //~ ' + error + '\n'
+        no = self.put('litmus/demo/no.reject.prvb', src)
+        rows = {audit.VALIDITY + 'Demo.lean': [dict(kind='theorem', name='go', rules=['a.b'])]}
+        part = dict(quote='A.', scope='A.', proofs=['Demo.go'])
+        rec = dict(parts=[part], open='Further clauses.', witnesses={yes: 'Demo.go'},
+                   resolutionRejections={no: error})
+        index = {'a.b': dict(english='A.')}
+        audit.attach_clauses(index, rows, {'a.b': rec}, {})
+        self.assertEqual(index['a.b']['witnesses'], {yes: 'Demo.go'})
+        self.assertEqual(index['a.b']['resolutionRejections'], {no: error})
+        for invalid in [dict(rec, witnesses={yes: 'Demo.go', no: 'Demo.go'}),
+                        dict(rec, witnesses={no: 'Demo.go'}, resolutionRejections={yes: error}),
+                        {k: v for k, v in rec.items() if k != 'witnesses'}]:
+            with self.assertRaises(ValueError):
+                audit.attach_clauses(index, rows, {'a.b': invalid}, {})
+        for fixture, expected in [(src.replace('member', 'method'), error),
+                                  (src + '//~ error[P0206]: missing bound', error),
+                                  (src.replace('P0112', 'P0206'), error.replace('P0112', 'P0206'))]:
+            self.put(no, fixture)
+            with self.assertRaisesRegex(ValueError, 'review earlier resolution rejection'):
+                audit.attach_clauses(index, rows, {'a.b': dict(rec, resolutionRejections={no: expected})}, {})
+
     def test_package_witnesses_include_decided_examples_even_before_parser_support(self):
         cases = {'a.b': {'witnesses': {}}}
         yes = self.put('litmus-packages/demo/one.accept.json', '{"spec": ["x.other", "a.b"]}')

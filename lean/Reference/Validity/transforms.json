@@ -356,6 +356,16 @@
     }
   },
   "Execution": {
+    "EqualityCases": {
+      "Reference.Validity.Stage.check": ["aggregate", "capacities"],
+      "decide Reference.Validity.Stage.check": ["both_none", "empty_array", "optional_bound", "sequences", "singleton", "thirteen", "unit_result"]
+    },
+    "EqualityCall": {
+      "Reference.Validity.EqualityCall.evaluate": ["evaluated", "extensional"],
+      "evidence": ["rejected"],
+      "stage": ["execution", "pipeline"],
+      "verdict Reference.Validity.Stage.check": ["run"]
+    },
     "ArrayLayout": {
       "Proverb.CoreSpec.Run.lengthOf": ["observed_length"]
     },
@@ -528,6 +538,10 @@
     }
   },
   "Source typing": {
+    "EqualityCall": {
+      "stage": ["prepareStage"],
+      "verdict Reference.Validity.EqualityCall.prepare": ["prepared"]
+    },
     "LiteralClass": {
       "Reference.Validity.LiteralClass.check": ["exclusions", "proof_field"],
       "Reference.Validity.LiteralClass.derive": ["invalid", "permitted"],
@@ -630,6 +644,19 @@
     },
     "DerivedRelation": {
       "evidence": ["derive_inputs", "equiv_members", "exact_members", "faithful", "generated_members", "generates_iff", "model_evidence", "no_structural_relation", "partial_members", "reflexive", "symmetric", "transitive"]
+    },
+    "Equality": {
+      "evidence": ["elements_partial", "inherited", "method", "optional_needs", "optional_partial", "outcome_needs", "outcome_partial", "sequence_needs", "tuple_needs", "variants"]
+    },
+    "EqualityEntry": {
+      "Reference.Validity.EqualityEntry.outcomeEntry": ["missing"],
+      "Reference.Validity.EqualityEntry.select": ["unavailable"],
+      "Reference.Validity.EqualityEntry.user": ["ordinary"],
+      "Reference.Validity.Stage.check": ["optional_iff", "sequence_iff"],
+      "stage": ["optionalStage", "outcomeStage", "sequenceStage", "tupleStage", "userStage"],
+      "verdict Reference.Validity.EqualityEntry.outcomeEntry": ["outcome_iff"],
+      "verdict Reference.Validity.EqualityEntry.select": ["selected"],
+      "verdict Reference.Validity.EqualityEntry.user": ["user_iff"]
     },
     "Equivalence": {
       "Reference.Validity.Equivalence.Body.diagnostic": ["body_verdict"],
