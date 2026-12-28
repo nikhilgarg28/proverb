@@ -351,11 +351,19 @@
     }
   },
   "Erasure": {
+    "TransportPlan": {
+      "evidence": ["erased"]
+    },
     "LogicalField": {
       "Proverb.CoreSpec.Erase.rty": ["field_erasure=field", "logical_erasure=logical", "repeated_erasure=repeated", "same_argument_erasure=same_argument"]
     }
   },
   "Execution": {
+    "TransportPlan": {
+      "Reference.Validity.TransportPlan.move": ["consumed"],
+      "stage": ["moveStage"],
+      "verdict Reference.Validity.TransportPlan.move": ["moved"]
+    },
     "IeeeOrder": {
       "Reference.Validity.IeeeOrder.decode": ["bits", "nan", "signed_zeros"],
       "Reference.Validity.IeeeOrder.rank": ["signed"]
@@ -604,6 +612,32 @@
     }
   },
   "Source typing": {
+    "TransportPlan": {
+      "Reference.Validity.TransportPlan.run": ["unwritten"],
+      "evidence": ["equivalent", "family"],
+      "stage": ["stage", "targetStage"],
+      "verdict Reference.Validity.TransportPlan.requireType": ["required"],
+      "verdict Reference.Validity.TransportPlan.run": ["executed"]
+    },
+    "TransportOrder": {
+      "Reference.Validity.TransportPlan.run": ["independent"],
+      "evidence": ["commute", "first", "later", "reorder"]
+    },
+    "TransportCases": {
+      "Reference.Validity.TransportPlan.requireType": ["index"],
+      "Reference.Validity.TransportPlan.run": ["two"],
+      "Reference.Validity.TransportStep.applyAt": ["alternatives"],
+      "decide Reference.Validity.TransportPlan.move": ["token"],
+      "decide Reference.Validity.TransportPlan.requireType": ["plain", "turn"],
+      "decide Reference.Validity.TransportStep.applyAt": ["inequality", "key_only", "nested"],
+      "evidence": ["no_address_cast"]
+    },
+    "TransportStep": {
+      "evidence": ["preserves", "sound"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.TransportStep.applyAt": ["applied"],
+      "verdict Reference.Validity.TransportStep.change": ["changed"]
+    },
     "LogicalComparison": {
       "Reference.Validity.LogicalComparison.resolve": ["fixed", "identity", "rejects", "selected"],
       "stage": ["stage"],

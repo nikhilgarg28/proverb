@@ -1948,5 +1948,56 @@
         "scope": "The range is provable on every non-NaN and on NaN precisely for the handled branch."
       }
     ]
+  },
+  "Changing indices by logical identity": {
+    "rules": [
+      "logic.eq.equiv",
+      "logic.eq.replace",
+      "logic.transport",
+      "mem.cell.identity"
+    ],
+    "open": "Resolve argument positions in the source proof list including repetitions. Connect address equality to the construction and lifetime of logical storage identities.",
+    "evidence": [
+      {
+        "proof": "TransportStep.applied",
+        "rules": [
+          "logic.transport",
+          "logic.eq.replace"
+        ],
+        "scope": "Each resolved step requires a checked equation and changes exactly its selected argument."
+      },
+      {
+        "proof": "TransportPlan.equivalent",
+        "rules": [
+          "logic.transport",
+          "logic.eq.replace"
+        ],
+        "scope": "Every derivation preserves the vector of denotations even where term keys differ."
+      },
+      {
+        "proof": "TransportCases.token",
+        "rules": [
+          "logic.transport",
+          "logic.eq.equiv"
+        ],
+        "scope": "The builtin Nat predicate proves the identity needed for transport."
+      },
+      {
+        "proof": "TransportCases.key_only",
+        "rules": [
+          "logic.transport",
+          "logic.eq.equiv"
+        ],
+        "scope": "A relation between records sharing a key does not license rewriting the record."
+      },
+      {
+        "proof": "TransportCases.no_address_cast",
+        "rules": [
+          "logic.transport",
+          "mem.cell.identity"
+        ],
+        "scope": "Equal addresses still cannot license a change to a different cell identity."
+      }
+    ]
   }
 }

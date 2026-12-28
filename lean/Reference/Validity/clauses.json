@@ -3035,7 +3035,7 @@
       },
       {
         "quote": "It permits no substitution.",
-        "scope": "A relation application cannot serve as an equation. Given Equiv, unrestricted semantic transport across that relation is possible exactly when it also satisfies ExactEquiv. A caller must obtain an identity to perform the substitution.",
+        "scope": "A relation application cannot serve as an equation. Given Equiv, unrestricted semantic transport across that relation is possible exactly when it also satisfies ExactEquiv. A caller must obtain an identity to perform the substitution. A key-only relation cannot change an argument by transport.",
         "exhaustive": "The composed decision covers every operator and pair of endpoints. The converse transport theorem quantifies over all predicates and obtains identity by choosing the predicate of being the original value.",
         "proofs": [
           "LogicalComparison.identity",
@@ -3043,12 +3043,13 @@
           "LogicalComparison.equations",
           "LogicalComparison.replacement",
           "LogicalComparison.transport",
-          "LogicalComparison.boundary"
+          "LogicalComparison.boundary",
+          "TransportCases.key_only"
         ]
       },
       {
         "quote": "On `Int`, `Nat`, `Bool` and the bounded integers `==` is `===`.",
-        "scope": "The carrier table includes all signed and unsigned widths. Every one of the named carriers uses identity for equivalence and the usual total order.",
+        "scope": "The carrier table includes all signed and unsigned widths. Every one of the named carriers uses identity for equivalence and the usual total order. A proof of the builtin Nat relation checks at the required identity proposition. The transport uses that identity.",
         "exhaustive": "Both identity and its negation are proved for every pair in each family. The converse misuse of a positive equality proof as a disequality has a diagonal counterexample on each inhabited carrier.",
         "proofs": [
           "LogicalScalar.natural",
@@ -3057,7 +3058,8 @@
           "LogicalScalar.same",
           "LogicalScalar.wrong",
           "BooleanOrder.ordered",
-          "BooleanOrder.agreement"
+          "BooleanOrder.agreement",
+          "TransportCases.token"
         ]
       },
       {
@@ -3134,6 +3136,18 @@
     "open": "Prove the individual strategy, hole, call and transport steps, their locality and the block examples.",
     "parts": [
       {
+        "quote": "- **In the type of a value**, by `t by h` (`logic.transport`).",
+        "scope": "At selected positions, each step uses one proof of identity and preserves the denotations of all arguments. A proof of a directed inequality cannot serve as a replacement.",
+        "proofs": [
+          "TransportStep.applied",
+          "TransportStep.sound",
+          "TransportPlan.equivalent",
+          "TransportPlan.executed",
+          "TransportCases.turn",
+          "TransportCases.inequality"
+        ]
+      },
+      {
         "quote": "Only `===` is replaced along. A fact `p <==> q` is used by its two halves, `p ==> q` and `q ==> p`.",
         "scope": "A replacement requires an actual identity. Elimination transports arbitrary facts and dependent values. The two implications are available for an iff, which is never a substitution equation.",
         "proofs": [
@@ -3145,6 +3159,77 @@
         ]
       }
     ]
+  },
+  "logic.transport": {
+    "open": "The proofs start at resolved positions and terms. Close the repeated-position question on #951, issues/transport-repeated-arguments.md. Relate position selection, argument matching and equality proof elaboration to these steps. Review the combined move and erasure behavior for surrounding contexts.",
+    "parts": [
+      {
+        "quote": "`o by h`, where `o` has a type whose logical arguments include `a` and `h` proves `a == b`, is `o` at the type with `b` in place of `a`.",
+        "scope": "RFC 0120 requires proof of logical identity. When the selected position contains the left argument, a checked equality changes that single argument to the right one. The enclosing head and nested types cannot be rewritten from this step.",
+        "authority": {
+          "rfc": "0120",
+          "chapter": "spec/120-proposed-without-rewrite.md",
+          "passage": "`logic.transport`: \"`h` proves `a == b`\" becomes \"`h` proves `a === b`\". At a type whose `==` is not sameness, the compiler refuses such a proof already."
+        },
+        "proofs": [
+          "TransportStep.changed",
+          "TransportStep.preserves",
+          "TransportStep.applied",
+          "TransportStep.sound",
+          "TransportCases.turn",
+          "TransportCases.token",
+          "TransportCases.inequality",
+          "TransportCases.key_only",
+          "TransportCases.nested"
+        ]
+      },
+      {
+        "quote": "Several equalities may be given, `o by (h1, h2)`, each replacing one argument.",
+        "scope": "A sequence acts on the whole list of term identities. Distinct selected positions may be processed in any order with the same output or rejection. Without a choice of position, replacing either copy of a repeated term can yield distinct type arguments.",
+        "proofs": [
+          "TransportPlan.equivalent",
+          "TransportPlan.executed",
+          "TransportOrder.first",
+          "TransportOrder.later",
+          "TransportOrder.commute",
+          "TransportOrder.reorder",
+          "TransportOrder.independent",
+          "TransportCases.alternatives",
+          "TransportCases.two"
+        ]
+      },
+      {
+        "quote": "It applies to any type, not only to permissions.",
+        "scope": "The proof covers arbitrary dependent families over the interpreted argument list, and every payload and outer type with those direct indices.",
+        "proofs": [
+          "TransportPlan.family",
+          "TransportPlan.moved"
+        ]
+      },
+      {
+        "quote": "It moves `o`, costs nothing at run time, and is the only way a value changes its type's logical arguments: equality of logical terms, never of addresses or runtime values.",
+        "scope": "The move consumes the input and returns just its payload after erasure. With no explicit change an expected argument list must already agree as terms, even if both have equal denotations. Equal byte addresses cannot change an index with a distinct cell identity. The two RFC 0097 paper examples witness only this index distinction. The loop proposal is outside this claim.",
+        "proofs": [
+          "TransportPlan.moved",
+          "TransportPlan.consumed",
+          "TransportPlan.erased",
+          "TransportPlan.required",
+          "TransportPlan.unwritten",
+          "TransportCases.plain",
+          "TransportCases.index",
+          "TransportCases.no_address_cast"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/perm-struct/transport-by-equality.accept.prvb": "TransportCases.token",
+      "litmus/perm-struct/transport-not-equality.reject.prvb": "TransportCases.inequality",
+      "litmus-packages/without-rewrite/in-a-type.accept.json": "TransportCases.turn",
+      "litmus-packages/without-rewrite/in-a-type-not-sameness.reject.json": "TransportCases.key_only",
+      "litmus-packages/without-rewrite/in-a-type-unwritten.reject.json": "TransportCases.plain",
+      "litmus-packages/loop-labels/needs-permission.accept.json": "TransportCases.index",
+      "litmus-packages/loop-labels/needs-permission-index.reject.json": "TransportCases.index"
+    }
   },
   "mach.value.size": {
     "open": "Derive the supplied element layout and buildability from all machine types, including target primitives, records, variants and nullable pointers. Extend the limit check through those constructors and across whole programs.",
@@ -3184,6 +3269,18 @@
         "exhaustive": "The equivalence holds for every length, including two, every target bound and every reported element size.",
         "proofs": [
           "ArrayLayout.product_iff"
+        ]
+      }
+    ]
+  },
+  "mem.cell.identity": {
+    "open": "Prove the creation and preservation of origins and paths, their relation to authority and the erasure of the logical description.",
+    "parts": [
+      {
+        "quote": "Distinct cells, including adjacent zero-sized cells, have distinct identities even when their byte addresses are equal.",
+        "scope": "For any logical description carrying a cell identity, transport cannot identify indices of different cells even at the same address.",
+        "proofs": [
+          "TransportCases.no_address_cast"
         ]
       }
     ]

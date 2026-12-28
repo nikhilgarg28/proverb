@@ -571,6 +571,31 @@ members and different lengths, and the selected predicate for Flag that
 relates both variants. The ledger maps all 19 fixtures tagged
 `logic.eq.equiv` to their resolved comparison obligations.
 
+### Transport of logical arguments
+
+[TransportStep](TransportStep.lean) starts with a chosen position among
+the direct logical arguments of a value's type. The keys of two arguments
+can differ even when their logical values coincide. A checked identity
+allows one position to change. An unrelated relation, inequality or
+missing proof fails. The older Token example uses Nat equivalence,
+which proves identity by the scalar definition.
+
+[TransportPlan](TransportPlan.lean) composes resolved steps. A successful
+plan preserves the vector of logical values, so it can transport a value
+of any dependent family. The move empties the source. Erasing its type
+indices leaves precisely the input payload in the result.
+[TransportOrder](TransportOrder.lean) proves that any permutation of a
+plan on distinct positions has the same outcome, including rejection.
+
+[TransportCases](TransportCases.lean) also exhibits a boundary for
+source inference. One identity can apply at either position in a type
+with a repeated argument. The two outputs preserve every denotation but
+have different argument keys. The
+[open question on #951](https://github.com/nikhilgarg28/proverb/blob/grounding-design/issues/transport-repeated-arguments.md)
+keeps the choice separate from execution of a resolved step.
+The two loop label examples illustrate just the index distinction.
+RFC 0097 is proposed and supplies no additional rule here.
+
 ### Comparing floats
 
 [IeeeOrder](IeeeOrder.lean) separates the sign and magnitude of the

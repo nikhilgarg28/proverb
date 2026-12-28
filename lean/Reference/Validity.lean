@@ -112,6 +112,10 @@ import Reference.Validity.Symbolic
 import Reference.Validity.Testing
 import Reference.Validity.Transform
 import Reference.Validity.Traversal
+import Reference.Validity.TransportCases
+import Reference.Validity.TransportOrder
+import Reference.Validity.TransportPlan
+import Reference.Validity.TransportStep
 import Reference.Validity.TupleComparison
 import Reference.Validity.TupleOrder
 import Reference.Validity.VariantOrder

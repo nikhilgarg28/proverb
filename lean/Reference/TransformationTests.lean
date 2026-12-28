@@ -347,6 +347,38 @@ example : RuleTask.apply (some (Transforms.IeeeClamp.handled 0x7f800000)) .pendi
 
 end
 
+-- Distinct resolved names can denote the same logical value. Every
+-- example supplies positions explicitly, independently of inference.
+section
+open Validity.TransportCases
+
+-- spec: logic.transport
+private def sameIndexValue (_ : Nat) : Nat := 7
+
+example : RuleTask.apply (some (Transforms.TransportStep.stage sameIndexValue
+    (proof sameIndexValue 0 0 1 rfl) [0,0])) .pending = .advance (.filled [1,0]) := rfl
+example : RuleTask.apply (some (Transforms.TransportStep.stage sameIndexValue
+    (proof sameIndexValue 1 0 1 rfl) [0,0])) .pending = .advance (.filled [0,1]) := rfl
+example : RuleTask.apply (some (Transforms.TransportStep.stage sameIndexValue
+    (proof sameIndexValue 1 0 1 rfl) [0])) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.TransportStep.stage sameIndexValue
+    ⟨0,.identity 0 1,.invalid⟩ [0])) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.TransportStep.stage sameIndexValue
+    ⟨0,.related (fun _ _ => True) 0 1,.proved (by intro x y eq; cases eq)⟩ [0])) .pending =
+    .reject () := rfl
+example : RuleTask.apply (some (Transforms.TransportPlan.targetStage sameIndexValue [] [1] [0])) .pending =
+    .reject () := rfl
+example : RuleTask.apply (some (Transforms.TransportPlan.executed sameIndexValue
+    [proof sameIndexValue 1 0 1 rfl,proof sameIndexValue 0 0 2 rfl] [0,0])) .pending =
+    .advance (.filled [2,1]) := rfl
+example : RuleTask.apply (some (Transforms.TransportPlan.moveStage sameIndexValue String Nat
+    [proof sameIndexValue 0 0 1 rfl] (some ⟨"Turn",[0],91⟩))) .pending =
+    .advance (.filled (none,⟨"Turn",[1],91⟩)) := rfl
+example : RuleTask.apply (some (Transforms.TransportPlan.moveStage sameIndexValue String Nat
+    [proof sameIndexValue 0 0 1 rfl] none)) .pending = .reject () := rfl
+
+end
+
 -- A general excluded-middle axiom would hide a missing component law.
 open Lean in
 run_cmd do
