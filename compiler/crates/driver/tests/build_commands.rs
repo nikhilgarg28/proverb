@@ -104,7 +104,7 @@ fn a_pending_std_body_can_be_checked_but_cannot_be_linked() {
     let w = Workspace::new();
     w.write(
         "main.prvb",
-        "fn main() { let _result = 1u32.checked_add(2u32); }",
+        "fn main() { let _result = 2u32.checked_sub(1u32); }",
     );
     success(w.run(&["check", "main.prvb"]));
     w.write("app", "previous");
@@ -114,7 +114,7 @@ fn a_pending_std_body_can_be_checked_but_cannot_be_linked() {
     assert_eq!(d["code"], "P0300", "{d}");
     let message = d["message"].as_str().unwrap();
     assert!(
-        message.contains("checked_add") && !message.contains("impl#"),
+        message.contains("checked_sub") && !message.contains("impl#"),
         "{d}"
     );
     assert_eq!(d["file"], "std/prim.prvb", "{d}");
@@ -132,7 +132,7 @@ fn chapter13_live_pending_binding_is_diagnosed_only_when_reached() {
     for reach in [false, true, false] {
         let body = if reach { "pending();" } else { "" };
         w.write("src/lib.prvb", format!(
-            "fn pending() {{ let _result = 1u32.checked_add(2u32); }}\n#[test] fn report() {{ {body} }}"
+            "fn pending() {{ let _result = 2u32.checked_sub(1u32); }}\n#[test] fn report() {{ {body} }}"
         ));
         let (events, done) = request();
         assert_eq!(done["success"], !reach, "{events:?}");
@@ -140,7 +140,7 @@ fn chapter13_live_pending_binding_is_diagnosed_only_when_reached() {
             let d = events.iter().find(|d| d["code"] == "P0300").unwrap();
             assert_eq!(d["file"], "std/prim.prvb");
             assert_eq!(d["primary"]["column"], 12);
-            assert!(d["message"].as_str().unwrap().contains("checked_add"));
+            assert!(d["message"].as_str().unwrap().contains("checked_sub"));
             assert!(!events.iter().any(|e| e["event"] == "finished"));
         }
     }
