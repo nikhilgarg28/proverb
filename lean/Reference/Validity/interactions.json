@@ -5163,5 +5163,150 @@
         "scope": "A writable memory loan may supply its first value, never omit the last one."
       }
     ]
+  },
+  "Declaring and invoking Drop": {
+    "rules": [
+      "core.check.case",
+      "core.check.return",
+      "core.ctx.drop",
+      "types.class.discard.param",
+      "values.drop.call",
+      "values.drop.discard",
+      "values.drop.discharges",
+      "values.drop.fields",
+      "values.drop.fields-out",
+      "values.drop.param",
+      "values.open.owned"
+    ],
+    "open": "Derive the selected method evidence and call environment from generic bounds, permission search and the complete type context. The encoding of the final destructor return remains open.",
+    "evidence": [
+      {
+        "proof": "DropDeclaration.forbidden",
+        "rules": [
+          "values.drop.fields",
+          "values.drop.discharges"
+        ],
+        "scope": "Explicit linearity excludes a written or derived destructor even in a record whose fields are all freely droppable."
+      },
+      {
+        "proof": "DropDeclaration.applies",
+        "rules": [
+          "values.drop.fields",
+          "types.class.discard.param"
+        ],
+        "scope": "Only a resolved non-Discard field creates the declaration obligation."
+      },
+      {
+        "proof": "DropPayload.self_only",
+        "rules": [
+          "values.drop.fields",
+          "core.check.case"
+        ],
+        "scope": "Among consuming cases with written destructors, only the receiver root is eligible."
+      },
+      {
+        "proof": "DropPayload.still_owed",
+        "rules": [
+          "values.drop.discharges",
+          "values.drop.fields",
+          "core.check.case",
+          "core.check.return"
+        ],
+        "scope": "A transferred linear payload cannot be left behind as a local."
+      },
+      {
+        "proof": "DropPayload.empty_after",
+        "rules": [
+          "values.drop.fields",
+          "values.drop.fields-out",
+          "core.check.case"
+        ],
+        "scope": "A consuming case separates the payload from subsequent receiver cleanup."
+      },
+      {
+        "proof": "DropStatus.iff_free",
+        "rules": [
+          "values.drop.discharges",
+          "values.drop.discard"
+        ],
+        "scope": "The replacement for the old blanket Discard claim is exactly an empty requirement on both channels and unit Gives."
+      },
+      {
+        "proof": "DropStatus.emptied",
+        "rules": [
+          "values.drop.discard",
+          "values.open.owned"
+        ],
+        "scope": "An inapplicable written destructor retains a linear parent even if all fields move, whereas an inapplicable derive has only the field obligations."
+      },
+      {
+        "proof": "DropDischarge.paid",
+        "rules": [
+          "values.drop.fields",
+          "values.drop.discharges",
+          "values.drop.fields-out"
+        ],
+        "scope": "Every successful return plan excludes exposed outstanding linear obligations at all depths."
+      },
+      {
+        "proof": "DropDischarge.whole_or_open",
+        "rules": [
+          "values.drop.fields",
+          "values.drop.discharges"
+        ],
+        "scope": "The remaining obligations of every whole receiver agree with opening the same fields."
+      },
+      {
+        "proof": "CoreDrop.required",
+        "rules": [
+          "core.ctx.drop",
+          "values.drop.param"
+        ],
+        "scope": "The actual dictionary call is necessary and sufficient at a marked bound."
+      },
+      {
+        "proof": "DropTransfer.only_move",
+        "rules": [
+          "core.ctx.drop",
+          "values.drop.discharges"
+        ],
+        "scope": "A linear value cannot disappear through end or implicit drop."
+      },
+      {
+        "proof": "DropAgreement.checked",
+        "rules": [
+          "core.ctx.drop",
+          "values.drop.call",
+          "values.drop.fields",
+          "values.drop.fields-out"
+        ],
+        "scope": "Ordered field plans are exactly the successful sequences of resolved Core calls."
+      },
+      {
+        "proof": "DropAgreement.deterministic",
+        "rules": [
+          "core.ctx.drop",
+          "values.drop.call",
+          "values.drop.fields"
+        ],
+        "scope": "The final environment is independent of the derivation of the same call list."
+      },
+      {
+        "proof": "DropExamples.covered",
+        "rules": [
+          "values.drop.call",
+          "values.drop.fields"
+        ],
+        "scope": "All required permissions are retained across the field call."
+      },
+      {
+        "proof": "DropExamples.uncovered",
+        "rules": [
+          "values.drop.call",
+          "values.drop.fields"
+        ],
+        "scope": "Without Globals the same written body cannot finish."
+      }
+    ]
   }
 }

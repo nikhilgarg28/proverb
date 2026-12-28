@@ -140,6 +140,23 @@
     }
   },
   "Core checking": {
+    "DropTransfer": {
+      "evidence": ["all_held", "only_move", "without"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.DropTransfer.deliver": ["delivered"]
+    },
+    "DropAgreement": {
+      "evidence": ["deterministic", "dispatched", "same"],
+      "verdict Reference.Validity.DropFields.finish": ["checked"]
+    },
+    "CoreDrop": {
+      "Reference.Validity.CoreDrop.execute": ["absent", "once"],
+      "Reference.Validity.CoreDrop.select": ["default_needs", "selected"],
+      "evidence": ["required"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.CoreDrop.applyCall": ["called"],
+      "verdict Reference.Validity.CoreDrop.execute": ["executed"]
+    },
     "CleanupEnd": {
       "Reference.Validity.CleanupEnd.residue": ["cleared"],
       "Reference.Validity.ScopeEnd.finish": ["after_calls"],
@@ -1904,6 +1921,37 @@
     }
   },
   "Source checking": {
+    "DropDischarge": {
+      "Reference.Validity.DropFields.finish": ["whole_or_open"],
+      "evidence": ["cannot_plan", "paid"]
+    },
+    "DropExamples": {
+      "Reference.Validity.DropDeclaration.check": ["conflict", "undeclared"],
+      "Reference.Validity.DropFields.finish": ["covered", "recursive", "seat", "ticket"],
+      "Reference.Validity.DropStatus.classify": ["guard"],
+      "evidence": ["uncovered"],
+      "stage": ["call", "invoke"],
+      "verdict Reference.Validity.DropExamples.borrow": ["borrowed"]
+    },
+    "DropStatus": {
+      "Reference.Validity.DropStatus.classify": ["classified", "iff_free", "still_drop"],
+      "Reference.Validity.FieldCleanup.plan": ["call", "no_implicit"],
+      "evidence": ["emptied"],
+      "stage": ["stage"]
+    },
+    "DropPayload": {
+      "evidence": ["empty_after", "self_only", "still_owed"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.DropPayload.transfer": ["transferred"]
+    },
+    "DropDeclaration": {
+      "Reference.Validity.DropDeclaration.check": ["forbidden", "obligatory"],
+      "Reference.Validity.DropDeclaration.compatible": ["exclusive"],
+      "Reference.Validity.DropDeclaration.count": ["one"],
+      "evidence": ["applies", "deferred"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.DropDeclaration.check": ["checked"]
+    },
     "ExitExamples": {
       "Reference.Validity.DropFields.finish": ["handoff", "nested", "repeated"],
       "Reference.Validity.FieldCleanup.plan": ["lost_field"],

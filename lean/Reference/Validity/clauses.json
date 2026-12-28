@@ -485,6 +485,22 @@
         ],
         "quote": "`p@Vi` stays usable in an arm until the arm writes a place that `p` may be part of.",
         "scope": "A local with exactly one field step lies outside every recorded variant payload, so its direct write requires no preliminary update through an arm."
+      },
+      {
+        "quote": "By value, the scrutinee operand is moved only in arms that bind a payload field by value.",
+        "scope": "For an arm already classified as taking a payload, check the RFC 0049 restriction on a written destructor. The receiver must be exactly self. The transfer empties the receiver and retains the payload in binding order.",
+        "authority": {
+          "chapter": "spec/49-proposed-drop-contracts.md",
+          "rfc": "0049",
+          "passage": "| `core.check.case` | A `case` that takes the value apart needs a type without a `drop` of its own ([the issue](../issues/core-case-on-enum-with-drop.md)), but for `self` in that `drop`. An enum may then have one |"
+        },
+        "proofs": [
+          "DropPayload.transferred",
+          "DropPayload.empty_after",
+          "DropPayload.still_owed",
+          "DropPayload.self_only",
+          "DropExamples.seat"
+        ]
       }
     ]
   },
@@ -1287,7 +1303,7 @@
     "parts": [
       {
         "quote": "requires every `&mut` parameter place to be whole, every local, including each parameter taken by value, to be in a state that `end` accepts ([core.check.end](#checking-statements)), every linear variable in `L` to be used, and no hold to be in force.",
-        "scope": "After extracting transferred obligations, ordinary owned locals include by-value parameters. All must satisfy the same test as end, each mutable parameter is whole, and neither unused linear variables nor holds remain.",
+        "scope": "After extracting transferred obligations, ordinary owned locals include by-value parameters. All must satisfy the same test as end, each mutable parameter is whole, and neither unused linear variables nor holds remain. A payload transferred into a linear local is included in the check.",
         "exhaustive": "For every list of locals the return guard is equivalent to availability of the individual end judgments plus the global conditions. It is invariant under arbitrary reordering of the list.",
         "proofs": [
           "ScopeEnd.recognized",
@@ -1300,7 +1316,8 @@
           "LoanRestore.whole",
           "ExitExamples.put_back",
           "ExitExamples.lost_field",
-          "ExitExamples.inside_box"
+          "ExitExamples.inside_box",
+          "DropPayload.still_owed"
         ]
       }
     ]
@@ -1483,6 +1500,60 @@
         ],
         "quote": "`G` | Locals and held names to a type and a *content*",
         "scope": "Direct writes require a local entry and use its type and content. A missing root gives core.ctx. Store lookup, update and forgetting are shared with the judgment. The real place checker resolves an existing local to its type and content exactly, without a generator change, or reports core.ctx. Updating a root replaces only that local's content in the lookup map."
+      }
+    ]
+  },
+  "core.ctx.drop": {
+    "complete": "The primitive works at resolved types with ordinary access checked. Concrete includes all nonplain supplied implementations. A nonplain parameter supplies its resolved class dictionary. A parameter known plain by Copy uses the plain case. Invocation is parameterized by the selected checked call stage. Explicit transfers use already authorized destinations.",
+    "parts": [
+      {
+        "quote": "`drop<T>(move p)` is a primitive that ends a whole value.",
+        "scope": "A selected primitive accepts only a whole operand of the corresponding class, passes its exact value to the checked call and leaves the original place moved out.",
+        "exhaustive": "The decision is equivalent to selection, a matching whole value, successful invocation in the incoming state, and precisely that output state. A second use of the residual always fails.",
+        "proofs": [
+          "CoreDrop.called",
+          "CoreDrop.executed",
+          "CoreDrop.once"
+        ]
+      },
+      {
+        "quote": "It exists for a type `T` that is `Discard` and not plain: for a type that implements `Drop` it is the call elaboration describes ([elab.table](14-elaboration.md)), and for a type parameter not marked `?Discard` it is a call of the drop that the parameter's class provides, resolved when the program is compiled as any trait member is ([elab.dict](14-elaboration.md)).",
+        "scope": "A nonplain Discard value or any applicable contract uses its written or supplied call. Unmarked parameters use the class dictionary with no parts and unit Gives. A marked Drop bound uses the dictionary with its actual contract.",
+        "exhaustive": "Every route preserves the dictionary identity or concrete contract. For every ordered field list the source call chain is equivalent to the primitive sequence, with the same unique resulting environment.",
+        "authority": {
+          "chapter": "spec/49-proposed-drop-contracts.md",
+          "rfc": "0049",
+          "passage": "| `core.ctx.drop` | `drop` exists also for a type that implements `Drop` and is not `Discard`, a tuple, an array or a closure included, and for a parameter marked `?Discard` and bounded by `Drop`. In each it is the call with its needs passed |"
+        },
+        "proofs": [
+          "CoreDrop.selected",
+          "CoreDrop.default_needs",
+          "CoreDrop.required",
+          "DropAgreement.dispatched",
+          "DropAgreement.same",
+          "DropAgreement.checked",
+          "DropAgreement.deterministic"
+        ]
+      },
+      {
+        "quote": "No `drop` exists for a type declared `!Discard`, for a type that is linear at this instantiation ([types.class.discard.param](02-types.md)), or for a parameter marked `?Discard`.",
+        "scope": "Exclude explicit linear types, linear instances and unbounded marked parameters. RFC 0049 makes the marked case depend on whether the Drop bound is present.",
+        "exhaustive": "On every nonplain resolved source, absence of a route is equivalent to these exclusions. An absent route fails at every operand state.",
+        "proofs": [
+          "DropTransfer.without",
+          "CoreDrop.absent",
+          "DropStatus.no_implicit"
+        ]
+      },
+      {
+        "quote": "A value of such a type leaves a function only by being moved: into a call, into a result, or apart by a pattern.",
+        "scope": "The only whole-value exits for a linear source are moves to an authorized argument, result or pattern. The next decomposition step belongs to the pattern rules.",
+        "exhaustive": "Each permitted transfer delivers the same complete bundle exactly once. Ignoring or implicitly dropping cannot yield an output. The original home is empty and forbids another move.",
+        "proofs": [
+          "DropTransfer.delivered",
+          "DropTransfer.only_move",
+          "DropTransfer.all_held"
+        ]
       }
     ]
   },
@@ -12193,6 +12264,19 @@
       }
     ]
   },
+  "types.class.discard.param": {
+    "open": "Determine classes at actual instantiations, including compound fields and the Option and Result derives under RFC 0049.",
+    "parts": [
+      {
+        "quote": "A field whose type is a parameter marked `?Discard` ([types.param.discard](#type-parameters)) does not count as linear for `types.class.discard.fields`.",
+        "scope": "For the declaration test a direct marked type parameter cannot itself trigger the field obligation. The replacement for types.class.discard.fields is values.drop.fields.",
+        "proofs": [
+          "DropDeclaration.applies",
+          "DropDeclaration.deferred"
+        ]
+      }
+    ]
+  },
   "types.class.literal": {
     "complete": "Literal membership and derivation apply at resolved type shapes. The structural image theorem assumes typed field selection, the declared instantiation and lossless primitive and bound encodings. Target bytes, handle validity and memory placement belong to the machine and trust rules. RFC 0128 admits unions and RFC 0138 admits proofs.",
     "parts": [
@@ -13059,7 +13143,7 @@
     "parts": [
       {
         "quote": "Wherever a value whose type implements `Drop` is dropped ([values.drop](03-values-and-places.md)), the call of its `drop` is checked as a call written at that point: its `needs` entries are discharged from what is in scope there, and what it gives enters scope there, unnamed.",
-        "scope": "Given the ordinary call stages, visit the ordered sites in the environment left by the preceding call. Any required call rejected there defeats the sequence.",
+        "scope": "Given the ordinary call stages, visit the ordered sites in the environment left by the preceding call. Any required call rejected there defeats the sequence. The ordered derivation is equivalent to the Core primitive sequence on the same dictionaries. An explicit example distinguishes an available permission from a missing one.",
         "proofs": [
           "CleanupRun.stepped",
           "CleanupRun.split_order",
@@ -13068,7 +13152,17 @@
           "CleanupRun.missing_need",
           "CleanupEnd.unchanged",
           "CleanupEnd.after_calls",
-          "ExitExamples.handoff"
+          "ExitExamples.handoff",
+          "CoreDrop.called",
+          "CoreDrop.executed",
+          "DropAgreement.dispatched",
+          "DropAgreement.same",
+          "DropAgreement.checked",
+          "DropAgreement.deterministic",
+          "DropExamples.borrowed",
+          "DropExamples.covered",
+          "DropExamples.uncovered",
+          "DropExamples.recursive"
         ]
       },
       {
@@ -13082,46 +13176,187 @@
       }
     ]
   },
-  "values.drop.fields": {
-    "open": "Check the declaration alternatives, applicability and exclusivity of by-value enum payload extraction. Relate caller requirements to the checked body.",
+  "values.drop.discard": {
+    "open": "Classify structural products, captures, trait values, unions, ordinary records, instantiations and static admission. Derive unconditional dictionary evidence from every Discard classification.",
     "parts": [
       {
+        "quote": "- a struct or enum with a `drop` of its own or a derived one is `Discard` when its `Needs` and `NeedsMut` have no parts and its `Gives` is `()`. An instance that its own `drop` does not apply to (`values.drop.param`) is linear, as if it were declared `!Discard`, whatever its fields are. One that a derived `drop` does not apply to is linear because of a field, and moving that field out ends it;",
+        "scope": "Resolve written and derived cases by applicability and the exact contract at the arguments. The enclosing linear obligation differs when a written or a derived implementation is inapplicable.",
+        "proofs": [
+          "DropStatus.classified",
+          "DropStatus.iff_free",
+          "DropStatus.no_implicit",
+          "DropStatus.emptied",
+          "DropExamples.undeclared"
+        ]
+      },
+      {
+        "quote": "A type that implements `Drop` and is not `Discard` is not linear either: a value of it is dropped only where `values.drop.call` accepts the call.",
+        "scope": "An applicable method whose contract has obligations still admits the corresponding call site.",
+        "proofs": [
+          "DropStatus.still_drop",
+          "DropStatus.call"
+        ]
+      },
+      {
+        "quote": "So generic code drops a value of an unmarked type parameter without listing anything.",
+        "scope": "An unmarked dictionary has no permission parts and returns unit.",
+        "proofs": [
+          "CoreDrop.default_needs"
+        ]
+      }
+    ]
+  },
+  "values.drop.discharges": {
+    "complete": "The classification sentence is read under the accepted replacement in RFC 0049. This rule constrains declarations and which duties the written body must discharge before it can finish. The separate choice of final Core encoding in issues/drop-final-state.md remains open.",
+    "parts": [
+      {
+        "quote": "A type that implements `Drop` is `Discard`, whatever its fields are.",
+        "scope": "At a written or derived implementation, Discard requires no shared or mutable parts and exact unit Gives. An applicable nonempty contract still admits a checked drop. An absent implementation at these arguments gives no such permission.",
+        "exhaustive": "The classification is exact for all resolved contracts and both origins. Field contents do not change this test. A freely droppable guard still runs its own method.",
+        "authority": {
+          "chapter": "spec/49-proposed-drop-contracts.md",
+          "rfc": "0049",
+          "passage": "| `values.drop.discharges` | \"A type that implements `Drop` is `Discard`\" is replaced by `values.drop.discard`. The rest stands: its `drop` consumes every linear field, and a type declared `!Discard` cannot implement `Drop` |"
+        },
+        "proofs": [
+          "DropStatus.classified",
+          "DropStatus.iff_free",
+          "DropStatus.still_drop",
+          "DropStatus.call",
+          "DropStatus.no_implicit",
+          "DropExamples.guard"
+        ]
+      },
+      {
+        "quote": "Its `drop` must consume every linear field.",
+        "scope": "A live linear field, including an exposed descendant or a retained enclosing duty, cannot survive the body. Matching an enum transfers the payload and therefore retains that obligation in the new locals.",
+        "exhaustive": "The no-live-field theorem is uniform over receiver states and ordinary call stages. Whole and opened presentations of the same initialized fields give identical decisions. Transfer cannot turn a live linear entry into an endable local.",
+        "proofs": [
+          "DropPayload.still_owed",
+          "DropDischarge.cannot_plan",
+          "DropDischarge.paid",
+          "DropDischarge.whole_or_open",
+          "DropExamples.ticket",
+          "DropExamples.seat"
+        ]
+      },
+      {
+        "quote": "A type declared `!Discard` cannot implement `Drop`: its values never go out of scope implicitly, so the method would never run.",
+        "scope": "Reject a written or derived Drop on an explicitly linear type even if every field is Discard. No implicit operation consumes the whole value.",
+        "exhaustive": "The incompatibility covers every field list and both implementation forms. Only transfers into a call, result or pattern carry the entire value to another home.",
+        "proofs": [
+          "DropDeclaration.exclusive",
+          "DropDeclaration.checked",
+          "DropDeclaration.forbidden",
+          "DropTransfer.only_move",
+          "DropTransfer.all_held",
+          "DropExamples.conflict"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/ops-try/payload-kinds.accept.prvb": "DropExamples.guard",
+      "litmus/values-drop/drop-wraps-linear.accept.prvb": "DropExamples.ticket",
+      "litmus/values-drop/not-discard-with-drop.reject.prvb": "DropExamples.conflict"
+    }
+  },
+  "values.drop.fields": {
+    "complete": "Check struct fields and enum payloads after field-type resolution. A direct marked parameter is distinguished from a composite field. Access and the choice of variant are supplied by the arm judgment. The call stage is the ordinary checked call at the current point in the body.",
+    "parts": [
+      {
+        "quote": "A struct or enum with a field whose type is not `Discard` must do exactly one of three things: declare itself `!Discard`; implement `Drop`; or derive `Drop` (`values.drop.derive`). Doing none is an error at the declaration.",
+        "scope": "For any field requiring a declaration, select exactly one of explicit linearity, a written method or a derive. Separate rules govern validity of the method and derive themselves.",
+        "exhaustive": "The decision enumerates every combination of the three flags. Under the field trigger, success is equivalent to one of the three choices. A missing choice or any pair fails.",
+        "proofs": [
+          "DropDeclaration.one",
+          "DropDeclaration.exclusive",
+          "DropDeclaration.checked",
+          "DropDeclaration.obligatory",
+          "DropDeclaration.forbidden",
+          "DropExamples.undeclared"
+        ]
+      },
+      {
+        "quote": "A field whose type is a parameter marked `?Discard` does not count ([types.class.discard.param](02-types.md)).",
+        "scope": "Defer a direct marked parameter. An ordinary resolved type lacking Discard triggers the declaration obligation even when it has a conditional drop.",
+        "exhaustive": "For every list the trigger holds exactly when a resolved non-Discard entry occurs. Adding a marked parameter cannot change it.",
+        "proofs": [
+          "DropDeclaration.applies",
+          "DropDeclaration.deferred",
+          "DropExamples.undeclared"
+        ]
+      },
+      {
         "quote": "The fields that [values.drop](03-values-and-places.md) drops after a written `drop` are those still initialized at the end of its body. They are dropped there, once, in declaration order, each by `values.drop.call` from what the body has in scope. So the implementation's needs cover what its fields' drops need, and a linear field is consumed in the body as today.",
-        "scope": "Once the body has run, the remaining fields admit precisely the ordered checked calls. A live linear field is impossible.",
+        "scope": "Once the body has run, the remaining fields admit precisely the ordered checked calls. A live linear field is impossible. Each ordered sequence agrees with its resolved Core calls on the resulting environment.",
+        "exhaustive": "Every exposed linear obligation prevents success at any depth. On any source state, success is equivalent to the exact ordered plan and a Core call derivation in the successive environments. The final state is unique. The examples include both sides of a missing permission and a recursive container.",
         "proofs": [
           "DropFields.ordered",
           "DropFields.finished",
           "DropFields.residual",
           "DropFields.live_linear",
-          "ExitExamples.nested"
+          "ExitExamples.nested",
+          "DropAgreement.same",
+          "DropAgreement.checked",
+          "DropAgreement.deterministic",
+          "DropDischarge.cannot_plan",
+          "DropDischarge.paid",
+          "DropDischarge.whole_or_open",
+          "DropExamples.borrowed",
+          "DropExamples.covered",
+          "DropExamples.uncovered",
+          "DropExamples.recursive",
+          "DropExamples.ticket"
+        ]
+      },
+      {
+        "quote": "A payload of an enum is taken out by a `match` on `self` by value, which only the type's own `drop` may do to it.",
+        "scope": "A by-value transfer of a payload under a written destructor is restricted to the actual receiver root in that body. Transfer preserves the precise sequence of bindings.",
+        "exhaustive": "The permission test on resolved roots is necessary and sufficient independent of the payload and rejects both another local and any subplace. Any transferred linear entry remains owed at return.",
+        "proofs": [
+          "DropPayload.transferred",
+          "DropPayload.self_only",
+          "DropPayload.still_owed",
+          "DropExamples.seat"
         ]
       },
       {
         "quote": "After that nothing of `self` is left to drop.",
         "scope": "A by-value payload match leaves the empty plan and the identical call environment.",
+        "exhaustive": "For every consuming transfer the residual plan is empty and the call environment unchanged, with a separate local per payload occurrence.",
         "proofs": [
-          "DropFields.matched"
+          "DropFields.matched",
+          "DropPayload.empty_after"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus-packages/drop-contracts/enum-own-drop.accept.json": "DropExamples.seat",
+      "litmus-packages/drop-contracts/field-not-declared.reject.json": "DropExamples.undeclared",
+      "litmus-packages/drop-contracts/recursive-written-drop.accept.json": "DropExamples.recursive",
+      "litmus-packages/drop-contracts/written-drop-covers-field.accept.json": "DropExamples.covered",
+      "litmus-packages/drop-contracts/written-drop-misses-field.reject.json": "DropExamples.uncovered"
+    }
   },
   "values.drop.fields-out": {
     "complete": "This is a source destructor-body requirement. RFC 0049 specifies the calls within the written drop. The inputs are the current fields of the receiver in declaration order, from a whole struct, an active variant, a partially moved struct or an already consumed enum payload. The separate final Core encoding decision in issues/drop-final-state.md is outside this source rule.",
     "parts": [
       {
         "quote": "Inside `drop`, `self` need not be whole at the end.",
-        "scope": "The body may finish with self open. Peel exactly the outer written destructor at that point. Overwriting self earlier still requires its whole old value.",
+        "scope": "The body may finish with self open. Peel exactly the outer written destructor at that point. Overwriting self earlier still requires its whole old value. After a consuming case, payload locals and the empty receiver have separate responsibilities.",
         "exhaustive": "The post-body relation covers intact and open receivers and a payload taken by value. The same open receiver accepted there cannot bypass an ordinary whole use.",
         "proofs": [
           "DropFields.ordered",
           "DropFields.overwrite",
           "DropFields.matched",
-          "ExitExamples.nested"
+          "ExitExamples.nested",
+          "DropPayload.empty_after"
         ]
       },
       {
         "quote": "Fields still initialized are dropped in declaration order; fields moved out are not.",
-        "scope": "Run each remaining drop from the then-current environment, once in declaration order. Skip moved entries, reject outstanding linear fields and record plain field erasure without calling a runtime destructor.",
+        "scope": "Run each remaining drop from the then-current environment, once in declaration order. Skip moved entries, reject outstanding linear fields and record plain field erasure without calling a runtime destructor. Every site agrees with the corresponding Core operation and no exposed linear obligation can remain.",
         "exhaustive": "All positions have witnesses and concatenate in order even for equal values. Splitting any trace threads the intermediate environment. Every successful call sequence leaves all field residuals clean. A live linear field in a whole receiver also blocks success.",
         "authority": {
           "chapter": "spec/49-proposed-drop-contracts.md",
@@ -13145,7 +13380,9 @@
           "DropFields.live_linear",
           "ExitExamples.repeated",
           "ExitExamples.whole_ticket",
-          "ExitExamples.handoff"
+          "ExitExamples.handoff",
+          "DropAgreement.checked",
+          "DropDischarge.paid"
         ]
       }
     ],
@@ -13153,6 +13390,21 @@
       "litmus/values-drop/drop-of-nested-fields.accept.prvb": "ExitExamples.nested",
       "litmus/values-drop/drop-self-overwritten-open.reject.prvb": "DropFields.overwrite"
     }
+  },
+  "values.drop.param": {
+    "open": "Prove instantiation and additional implementation bound restrictions, generic applicability and permission checks at uses.",
+    "parts": [
+      {
+        "quote": "Code that it scopes over may let a value of it go where its needs are in scope, by `values.drop.call`, and otherwise treats the value as linear ([types.param.discard](02-types.md)).",
+        "scope": "A marked parameter with a resolved bound selects the supplied dictionary and uses its call decision. An unbounded marked parameter has no such route.",
+        "proofs": [
+          "CoreDrop.selected",
+          "CoreDrop.required",
+          "CoreDrop.absent",
+          "DropTransfer.without"
+        ]
+      }
+    ]
   },
   "values.modes.call-site": {
     "open": "Prove surface argument and dot-call treatment, parameter modes and the implicit value marker convention at all calls.",
@@ -13299,7 +13551,7 @@
       },
       {
         "quote": "If its type implements `Drop`, going out of scope is a use of the whole, and the place must be whole.",
-        "scope": "A written destructor requires one whole use even when surrendering the old value of an assignment during drop. The receiver exception is restricted to its own return.",
+        "scope": "A written destructor requires one whole use even when surrendering the old value of an assignment during drop. The receiver exception is restricted to its own return. An inapplicable written destructor leaves an enclosing obligation. Inapplicable derived cleanup can finish when its fields have all moved.",
         "exhaustive": "Closing a written destructor at a free parent is possible exactly in the absence of any missing field. In that case its reconstructed value is the sole call. The nested restriction still holds at Core end.",
         "authority": {
           "chapter": "spec/49-proposed-drop-contracts.md",
@@ -13314,7 +13566,9 @@
           "DropFields.overwrite",
           "ExitExamples.copied",
           "ExitExamples.put_back",
-          "ExitExamples.lost_field"
+          "ExitExamples.lost_field",
+          "DropStatus.call",
+          "DropStatus.emptied"
         ]
       },
       {

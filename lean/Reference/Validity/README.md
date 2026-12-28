@@ -733,6 +733,47 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Declaring and invoking Drop
+
+[Chapter 49](../../../spec/49-proposed-drop-contracts.md) changes how
+`Drop` interacts with `Discard`. The declaration, the applicable
+implementation at the current types and the availability of a permission
+at a particular call are three separate decisions.
+
+* [DropDeclaration](DropDeclaration.lean) checks the declaration part of
+  `values.drop.fields` on all resolved fields. A direct `?Discard`
+  parameter is deferred. A non-Discard field requires exactly one
+  choice among explicit linearity, writing a destructor and deriving one.
+  Explicit linearity forbids either implementation even on an empty type.
+* [DropStatus](DropStatus.lean) checks the revised classification in
+  `values.drop.discharges`. No shared or mutable parts and exact unit
+  `Gives` make an applicable destructor unconditional. An applicable
+  destructor with requirements still has a call. An inapplicable
+  written destructor leaves its enclosing linear obligation. An
+  inapplicable derive leaves the obligations of its fields.
+* [DropPayload](DropPayload.lean) compares resolved roots and paths for
+  a consuming enum arm. Only the receiver itself can use the exception
+  in its written destructor. This moves the individual obligations to
+  the new locals. [DropDischarge](DropDischarge.lean) excludes exposed
+  linear fields at every depth. Whole and opened presentations of the
+  same fields agree on all successful call lists and final states.
+* [CoreDrop](CoreDrop.lean) checks `core.ctx.drop` for a whole operand.
+  Its route includes the concrete contract or the resolved dictionary
+  and its contract. [DropTransfer](DropTransfer.lean) accounts for
+  every holding on a move into a call, result or authorized pattern.
+  [DropAgreement](DropAgreement.lean) proves the ordered source
+  judgment equivalent to sequences of these Core primitives, for any
+  checked call stage at each resolved site.
+* [DropExamples](DropExamples.lean) exercises the two Session cases,
+  the recursive Tree, the Seat payload, an ordinary guard and a
+  linear ticket. Permission numbers label distinct entries in these
+  examples. The general proof leaves the lookup of permissions and
+  the construction of implementation evidence to their own rules.
+
+This covers the source duties and Core primitive. It leaves the
+[final Core destructor return](../../../issues/drop-final-state.md)
+question open. The examples instantiate the formal judgments directly.
+
 ### Closing a place and ending its scope
 
 Five rules connect a source use, the drop calls it requires and the

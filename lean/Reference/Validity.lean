@@ -349,6 +349,14 @@ import Reference.Validity.CleanupEnd
 import Reference.Validity.DropFields
 import Reference.Validity.OpenedHome
 import Reference.Validity.ExitExamples
+import Reference.Validity.DropDeclaration
+import Reference.Validity.DropPayload
+import Reference.Validity.DropStatus
+import Reference.Validity.CoreDrop
+import Reference.Validity.DropAgreement
+import Reference.Validity.DropTransfer
+import Reference.Validity.DropExamples
+import Reference.Validity.DropDischarge
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases

@@ -1627,6 +1627,37 @@ example : RuleTask.apply (some (Transforms.DropFields.stage trace []
 
 end
 
+section
+open Validity.DropExamples
+
+example : RuleTask.apply (some (Transforms.DropDeclaration.stage
+    ⟨[.resolved false],automatic⟩)) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.DropDeclaration.stage
+    ⟨[.markedParameter 7],automatic⟩)) .pending = .advance (.filled automatic) := rfl
+
+example : RuleTask.apply (some (Transforms.DropPayload.stage Nat
+    ⟨.own,some 2,2,[],[(.linear,4)]⟩)) .pending =
+    .advance (.filled ⟨.matched,[.whole .linear 4]⟩) := rfl
+
+example : RuleTask.apply (some (Transforms.DropPayload.stage Nat
+    ⟨.own,some 2,2,[1],[(.linear,4)]⟩)) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.DropStatus.stage (some file)))
+    .pending = .advance (.filled .conditional) := rfl
+
+example : RuleTask.apply (some (Transforms.CoreDrop.stage invoke [0,1]
+    (.marked 7 (some file)) (.whole .supplied 4))) .pending =
+    .advance (.filled ⟨.dictionary 7 file,4,.moved,[0,1]⟩) := rfl
+
+example : RuleTask.apply (some (Transforms.CoreDrop.stage invoke [1]
+    (.marked 7 (some file)) (.whole .supplied 4))) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.CoreDrop.stage invoke [0,1]
+    (.marked 7 none) (.whole .linear 4))) .pending = .reject () := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -1814,7 +1845,11 @@ run_cmd do
         `Reference.Validity.LoanRestore, `Reference.Validity.FieldCleanup,
         `Reference.Validity.CleanupRun, `Reference.Validity.CleanupEnd,
         `Reference.Validity.DropFields, `Reference.Validity.OpenedHome,
-        `Reference.Validity.ExitExamples].any
+        `Reference.Validity.ExitExamples,
+        `Reference.Validity.DropDeclaration, `Reference.Validity.DropPayload,
+        `Reference.Validity.DropStatus, `Reference.Validity.CoreDrop,
+        `Reference.Validity.DropAgreement, `Reference.Validity.DropTransfer,
+        `Reference.Validity.DropExamples, `Reference.Validity.DropDischarge].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do
