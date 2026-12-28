@@ -69,6 +69,23 @@ fn run_one(path: &Path, scratch: &Path) -> Option<Vec<String>> {
 }
 
 #[test]
+fn checked_add_returns_exact_sums_and_rejects_overflow() {
+    let scratch = &Workspace::new().0;
+    let source = r#"fn main() -> u32 {
+    if 3usize.checked_add(4) != Some(7usize) { return 1; }
+    if 254u8.checked_add(1) != Some(255u8) { return 2; }
+    if 255u8.checked_add(1) != None { return 3; }
+    if 127i8.checked_add(1) != None { return 4; }
+    if (-128i8).checked_add(-1) != None { return 5; }
+    if (-128i8).checked_add(1) != Some(-127i8) { return 6; }
+    42
+}
+"#;
+    let failures = run_source("checked-add", source, 42, scratch);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+#[test]
 fn diverging_initializers_preserve_the_runtime_returns() {
     let scratch = &Workspace::new().0;
     let source = include_str!("../../elab/tests/generic-diverging-initializers.prvb");
