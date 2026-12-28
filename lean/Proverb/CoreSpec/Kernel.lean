@@ -1424,7 +1424,7 @@ structure TraitDecl where
   /-- Explicit ownership bounds on Self and the trait parameters.
   Each entry names its subject and its Copy and Discard requirements. -/
   paramClasses : List (String × Bool × Bool) := []
-  /-- Enclosing parameters refined by a required member. -/
+  /-- Enclosing parameters refined by a required member or an explicit class bound on a default. -/
   memberBounds : List (String × List TyParam) := []
   /-- The trait's logical indices, with their types, which may mention
   `Self` and `params` (`gen.trait.logical`). A member's signature, the
@@ -5587,7 +5587,7 @@ def Program.implsOk (P : Program) : Chk Unit := do
         t.paramClasses.all (fun (n,c,d) => (n == "Self" || t.params.contains n) && (!c || d)) do
       throw (err "core.check.trait" s!"invalid parameter class requirement in {t.name}")
     for ((m,ps),j) in t.memberBounds.zipIdx do
-      unless (t.members.lookup m).isSome && (t.defaults.lookup m).isNone &&
+      unless (t.members.lookup m).isSome &&
           ((t.memberBounds.take j).lookup m).isNone && ps.length == t.lead.length &&
           (ps.zip t.lead).all (fun (q,p) => refinesParam q p &&
               q.bounds.take p.bounds.length == p.bounds) do
@@ -5600,10 +5600,10 @@ def Program.implsOk (P : Program) : Chk Unit := do
           | throw (err "core.check.trait" s!"{t.name} has a default for {m}, which is not a member")
         let some fs := P.sigs.lookup f
           | throw (err "core.check.trait" s!"no function {f}")
-        let lead := t.lead
+        let lead := (t.memberBounds.lookup m).getD t.lead
         let key (q : TyParam) := (q.name, q.const, q.bounds, q.maybeLinear, q.copy, q.phantom)
         let base (q : TyParam) (r : TyParam) :=
-          refinesParam q r &&
+          key { q with bounds := r.bounds } == key r &&
           -- the trait's own bounds first: a call's evidence gives them first
           (q.bounds.take r.bounds.length).map ({ · with bindings := [] }) == r.bounds
         unless (fs.typeParams.zip lead).all (fun (q,r) => base q r)
