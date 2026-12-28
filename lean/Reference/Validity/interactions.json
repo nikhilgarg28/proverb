@@ -4196,5 +4196,59 @@
         "scope": "An inherited first member and a supplied second member pass both body selection and the proof dependency test."
       }
     ]
+  },
+  "Checking a default once for all receivers": {
+    "rules": [
+      "core.check.generic-logic",
+      "gen.trait.default",
+      "gen.trait.default.override",
+      "logic.fn.total",
+      "logic.unfold.defaults"
+    ],
+    "open": "Generate the complete resolved library and symbolic dependency plan from source. Determine the treatment of an unused logical reference and establish the ordinary body judgment for all language constructs.",
+    "evidence": [
+      {
+        "proof": "MethodDefault.formed",
+        "rules": [
+          "gen.trait.default",
+          "logic.unfold.defaults"
+        ],
+        "scope": "The abstract goal and environment specialize every exposed contract and law at the trait site."
+      },
+      {
+        "proof": "MethodSchedule.every_trace",
+        "rules": [
+          "gen.trait.default",
+          "logic.unfold.defaults"
+        ],
+        "scope": "Every completed trace contains just the required runtime and logical jobs, once each."
+      },
+      {
+        "proof": "MethodInstance.reused",
+        "rules": [
+          "gen.trait.default",
+          "gen.trait.default.override",
+          "logic.unfold.defaults"
+        ],
+        "scope": "One declaration check supports every specialization selected by omission and supplies no unfolding authority."
+      },
+      {
+        "proof": "MethodReuse.preserves",
+        "rules": [
+          "gen.trait.default",
+          "core.check.generic-logic"
+        ],
+        "scope": "Using the original result at all specialized proof jobs preserves the entire review outcome."
+      },
+      {
+        "proof": "MethodDependencies.descent",
+        "rules": [
+          "gen.trait.default",
+          "core.check.generic-logic",
+          "logic.fn.total"
+        ],
+        "scope": "A saved check leaves the ordinary recursive call requirements in force."
+      }
+    ]
   }
 }

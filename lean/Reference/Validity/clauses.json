@@ -490,7 +490,7 @@
     "parts": [
       {
         "quote": "Logical trait members, laws, defaults and generic logical helpers obey the ordinary kernel and logical-totality rules.",
-        "scope": "Admission over every declaration in a prepared symbolic plan requires the ordinary kernel and totality judgments. The graph assessment has a separate outcome for incomplete proof inputs. Generic dispatch uses exactly the key retained by a checked explicit definition. The two required-member examples also pass member selection and contract checking.",
+        "scope": "Admission over every declaration in a prepared symbolic plan requires the ordinary kernel and totality judgments. The graph assessment has a separate outcome for incomplete proof inputs. Generic dispatch uses exactly the key retained by a checked explicit definition. The two required-member examples also pass member selection and contract checking. A saved body check can replace each repeated kernel check with exactly the same verdict. Both a missing entry and an empty cell stop the review.",
         "exhaustive": "For every prepared plan and both ordinary stages, success requires both judgments at every member, default and helper. The successful plan is identical. Failure is exactly nonexistence of a valid admission.",
         "proofs": [
           "LawAdmission.passes",
@@ -507,12 +507,16 @@
           "LawReview.failure",
           "LawReview.untouched",
           "OverrideMember.consistent",
-          "OverrideCases.required"
+          "OverrideCases.required",
+          "MethodReuse.equivalent",
+          "MethodReuse.incomplete",
+          "MethodReuse.preserves",
+          "MethodCases.wrapper"
         ]
       },
       {
         "quote": "An implementation's law cannot be assumed already proved to justify a non-well-founded cycle through dispatch, a default or a helper.",
-        "scope": "A strict edge cannot return through any resolved path, including helper and dispatch chains. Resolve selected default and override edges in each symbolic evidence environment. All known calls through aliases are included. One report per cyclic component carries the original declaration and a return chain. The unused-reference examples have both conditional outcomes until the owner decides.",
+        "scope": "A strict edge cannot return through any resolved path, including helper and dispatch chains. Resolve selected default and override edges in each symbolic evidence environment. All known calls through aliases are included. One report per cyclic component carries the original declaration and a return chain. The unused-reference examples have both conditional outcomes until the owner decides. In a supplied default table the origin of a cycle and its component survive specialization. Stored unused references retain both possible policies.",
         "proofs": [
           "EvidenceOrder.reached",
           "EvidenceOrder.earlier",
@@ -565,18 +569,24 @@
           "ProjectedCases.circular",
           "ProjectedCases.projected",
           "ProjectedCases.option_law",
-          "ProjectedCases.separate_uses"
+          "ProjectedCases.separate_uses",
+          "MethodDependencies.mutual_calls",
+          "MethodDependencies.unused_reference",
+          "MethodDependencies.distinct",
+          "MethodDependencies.components",
+          "MethodDependencies.inherited"
         ]
       },
       {
         "quote": "Checked structural/measure recursion retains `logic.fn.total`.",
-        "scope": "Preserve the structural or declared termination check for a self-recursive logical definition. At the same declaration key, checking a recursive logical default preserves the structural or declared measure obligations. An unchanged argument without a measure fails.",
+        "scope": "Preserve the structural or declared termination check for a self-recursive logical definition. At the same declaration key, checking a recursive logical default preserves the structural or declared measure obligations. An unchanged argument without a measure fails. Reusing the abstract result cannot bypass structural or measured descent.",
         "proofs": [
           "CheckedRecursion.verified",
           "CheckedRecursion.required",
           "CheckedRecursion.terminating",
           "LawRecursion.terminating",
-          "LawRecursion.unchanged"
+          "LawRecursion.unchanged",
+          "MethodDependencies.descent"
         ],
         "exhaustive": "Every admitted body has the full original totality judgment. Instantiation with the self-recursion stage retains all calls and gives well-foundedness under its projection hypothesis."
       },
@@ -3370,12 +3380,32 @@
     ]
   },
   "gen.trait.default": {
-    "open": "Connect the full abstract template check, contract and substituted inherited body. Review the complete default method fixtures.",
+    "complete": "At the resolved declaration boundary the rule is uniform in the ordinary body judgment. The source slot may have no default or a runtime or logical definition. The once-only schedule, exact specialization and original checking environment are proved for arbitrary receiver populations, including an empty population. Both treatments of unused function values preserve these results. Choosing the dependency policy remains a separate question for core.check.generic-logic. The three free-function type-parameter fixtures project to zero methods and provide no positive evidence about defaults.",
     "parts": [
       {
-        "quote": "An implementation may leave such a method out, and then has the body with `Self` as its type.",
-        "scope": "At the logical dependency boundary, an inherited definition uses the selected job with its actual Self environment. A required member supplies no abstract body. Omitting a body inherits the prepared specialized key. A missing required method instead fails. Explicit bodies are checked independently of that key.",
+        "quote": "A trait method may have a body.",
+        "scope": "A definition may be absent. The abstract job retains the method kind and its goal. An absent default cannot supply a required member.",
+        "exhaustive": "The exhaustive option cases preserve absence and characterize acceptance or the original ordinary rejection for every present body. Exactly the slots with a body generate work.",
         "proofs": [
+          "MethodDefault.accepted",
+          "MethodDefault.rejected",
+          "MethodSchedule.original",
+          "MethodSchedule.requested",
+          "MethodCases.required",
+          "MethodCases.no_methods"
+        ]
+      },
+      {
+        "quote": "An implementation may leave such a method out, and then has the body with `Self` as its type.",
+        "scope": "An omitted definition selects the previously checked default. Every Self slot in its interface and body is replaced by the receiver. Rigid terms stay fixed. A written override takes precedence.",
+        "exhaustive": "Every successful completed table supplies a single original certificate for all receiver types and evidence lists. Recursive substitution is exact in both directions, omission agrees with implementation dispatch and the inherited body stays opaque to callers.",
+        "proofs": [
+          "MethodInstance.replaces",
+          "MethodInstance.inherited",
+          "MethodInstance.reused",
+          "MethodCases.receivers",
+          "MethodCases.repeated",
+          "MethodCases.wrapper",
           "LawTarget.selected",
           "LawTarget.supplied",
           "LawTarget.required",
@@ -3386,22 +3416,81 @@
           "OverrideCases.required",
           "OverrideCases.replace"
         ]
+      },
+      {
+        "quote": "The body is checked once, with `Self` abstract, against the method's declared contract, using the trait's methods, contracts and laws.",
+        "scope": "Check the declaration against its own contract in the abstract trait environment with the methods, bounds and laws available by their declared interfaces. The resolved library identifies the declaration independently of any clients.",
+        "exhaustive": "For every ordered dependency schedule, progress and exact final agreement hold. Every successful trace visits each default once, even under duplicate imports. Every error is an ordinary rejection at the original abstract job. Reuse leaves proof dependency review unchanged for complete tables, including failures and incomplete plans.",
+        "proofs": [
+          "MethodDefault.formed",
+          "MethodDefault.isolated",
+          "MethodSchedule.every_trace",
+          "MethodSchedule.exactly_once",
+          "MethodSchedule.saved",
+          "MethodSchedule.fault",
+          "MethodSchedule.progress",
+          "MethodSchedule.unique",
+          "MethodReuse.equivalent",
+          "MethodReuse.incomplete",
+          "MethodReuse.preserves",
+          "MethodCases.schedule",
+          "MethodCases.goal",
+          "MethodDependencies.mutual_calls",
+          "MethodDependencies.unused_reference",
+          "MethodDependencies.distinct",
+          "MethodDependencies.components",
+          "MethodDependencies.inherited",
+          "MethodDependencies.descent"
+        ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus/gen-impl/impl-defaults-witness-variant-2.accept.prvb": "MethodCases.wrapper",
+      "litmus/gen-impl/impl-defaults-witness.accept.prvb": "MethodCases.wrapper",
+      "litmus/gen-trait/changed-default-argument-not-decreasing-variant-2.reject.prvb": "MethodDependencies.descent",
+      "litmus/gen-trait/changed-default-argument-not-decreasing-variant-3.reject.prvb": "MethodDependencies.descent",
+      "litmus/gen-trait/changed-default-argument-not-decreasing.reject.prvb": "MethodDependencies.descent",
+      "litmus/gen-trait/constructed-receiver-not-cycle.accept.prvb": "MethodDependencies.distinct",
+      "litmus/gen-trait/default-cannot-assume-itself.reject.prvb": "MethodDependencies.inherited",
+      "litmus/gen-trait/default-dependency-resolved-self-variant-2.accept.prvb": "MethodDependencies.distinct",
+      "litmus/gen-trait/default-dependency-resolved-self.accept.prvb": "MethodDependencies.distinct",
+      "litmus/gen-trait/defaults-require-descent-variant-2.reject.prvb": "MethodDependencies.descent",
+      "litmus/gen-trait/defaults-require-descent-variant-3.reject.prvb": "MethodDependencies.descent",
+      "litmus/gen-trait/defaults-require-descent-variant-4.reject.prvb": "MethodDependencies.descent",
+      "litmus/gen-trait/defaults-require-descent-variant-5.reject.prvb": "MethodDependencies.descent",
+      "litmus/gen-trait/defaults-require-descent-variant-6.reject.prvb": "MethodDependencies.descent",
+      "litmus/gen-trait/defaults-require-descent.reject.prvb": "MethodDependencies.descent",
+      "litmus/gen-trait/defaults-reuse-proof-across-files.accept.prvb": "MethodCases.receivers",
+      "litmus/gen-trait/inherited-cycle-original-file.reject.prvb": "MethodDependencies.inherited",
+      "litmus/gen-trait/logical-defaults-call-members-variant-2.accept.prvb": "MethodCases.goal",
+      "litmus/gen-trait/logical-defaults-call-members.accept.prvb": "MethodCases.goal",
+      "litmus/gen-trait/mutual-defaults-rejected-variant-2.reject.prvb": "MethodDependencies.unused_reference",
+      "litmus/gen-trait/mutual-defaults-rejected-variant-3.reject.prvb": "MethodDependencies.mutual_calls",
+      "litmus/gen-trait/mutual-defaults-rejected-variant-4.reject.prvb": "MethodDependencies.mutual_calls",
+      "litmus/gen-trait/mutual-defaults-rejected.reject.prvb": "MethodDependencies.mutual_calls",
+      "litmus/gen-trait/mutual-defaults-report-once.reject.prvb": "MethodDependencies.components",
+      "litmus/gen-trait/required-member-no-default.reject.prvb": "MethodCases.required",
+      "litmus/gen-trait/trait-models-helpers.accept.prvb": "MethodCases.receivers",
+      "litmus/types-param/logical-generic-modifiers-variant-2.reject.prvb": "MethodCases.no_methods",
+      "litmus/types-param/logical-generic-modifiers-variant-3.reject.prvb": "MethodCases.no_methods",
+      "litmus/types-param/logical-generic-modifiers.accept.prvb": "MethodCases.no_methods",
+      "litmus/unfold-term/default-bodies-opaque.reject.prvb": "MethodCases.receivers"
+    }
   },
   "gen.trait.default.override": {
     "complete": "The rule adds an optional implementation and requires the ordinary member check. Quantify over every ordinary body judgment and both kinds of function after signature alignment. The missing and inherited cases are distinguished. The two positive fixtures supply a required second member, so separate controls cover actual runtime and logical replacements.",
     "parts": [
       {
         "quote": "An implementation may define a method that has a default.",
-        "scope": "An explicit implementation wins over a previously checked inherited key, even when the new submission will fail.",
+        "scope": "An explicit implementation wins over a previously checked inherited key, even when the new submission will fail. Every completed template yields the inherited key used by the same dispatch judgment when no override is present.",
         "exhaustive": "For every member key, written body and prior default, the decision on that submission is identical to the decision on a required member. Success retains the replacing identity and output.",
         "proofs": [
           "LawTarget.selected",
           "LawTarget.supplied",
           "OverrideMember.same",
           "OverrideCases.required",
-          "OverrideCases.replace"
+          "OverrideCases.replace",
+          "MethodInstance.reused"
         ]
       },
       {
@@ -4930,7 +5019,7 @@
     "parts": [
       {
         "quote": "Every recursive call of a logic fn is on a structurally smaller part of a parameter, exposed by a `match`, or it decreases a measure declared with `#[decreases(e)]`, where `e` is a `Nat` or an `Int`.",
-        "scope": "For a single function the measure and structural judgments share the same invocation relation. Given the actual projections, a well-founded interpretation exists and its equations have a unique solution. Applications introduced by a decision in a body and in a proof have separately decreasing invocation relations. Using a recursive definition in an opening preserves every call obligation and its well-foundedness argument. The declaration-level check still applies to unused logical defaults, including self calls.",
+        "scope": "For a single function the measure and structural judgments share the same invocation relation. Given the actual projections, a well-founded interpretation exists and its equations have a unique solution. Applications introduced by a decision in a body and in a proof have separately decreasing invocation relations. Using a recursive definition in an opening preserves every call obligation and its well-foundedness argument. The declaration-level check still applies to unused logical defaults, including self calls. An unchanged or computed argument, missing measure proof and empty parameter list fail the recursion test at a default.",
         "proofs": [
           "CallTree.terminating",
           "CallTree.equation",
@@ -4949,7 +5038,8 @@
           "CheckedRecursion.required",
           "CheckedRecursion.terminating",
           "LawRecursion.terminating",
-          "LawRecursion.unchanged"
+          "LawRecursion.unchanged",
+          "MethodDependencies.descent"
         ]
       },
       {
@@ -7339,7 +7429,7 @@
     "parts": [
       {
         "quote": "A trait default is checked once with Self abstract and has no implementation context.",
-        "scope": "Each default job takes the original body and bounds at a fresh Self identity and has no implementation receiver. The scheduler selects a declaration key once, independently of how often it occurs.",
+        "scope": "Each default job takes the original body and bounds at a fresh Self identity and has no implementation receiver. The scheduler selects a declaration key once, independently of how often it occurs. The one check at the trait carries the declared goal and is indexed by kind and identity.",
         "exhaustive": "Every derivation has a trace without repeated sites. Every successful final table contains a valid result for each requested declaration and the trace visits each exactly once. Finite acyclic schedules finish and agree, and any rejection is a rejection of the abstract job.",
         "proofs": [
           "DefaultBody.prepared",
@@ -7351,12 +7441,16 @@
           "DefaultSchedule.failed_job",
           "DefaultSchedule.finishes",
           "DefaultSchedule.agree",
-          "DefaultCases.repeated"
+          "DefaultCases.repeated",
+          "MethodDefault.formed",
+          "MethodSchedule.every_trace",
+          "MethodSchedule.exactly_once",
+          "MethodSchedule.saved"
         ]
       },
       {
         "quote": "Calls to trait members there use their declared contracts and laws, not default bodies.",
-        "scope": "Every member contributes exactly its declared contract and laws instantiated at the abstract Self. Another implementation body cannot change this job or supply permission to the trait.",
+        "scope": "Every member contributes exactly its declared contract and laws instantiated at the abstract Self. Another implementation body cannot change this job or supply permission to the trait. Changing the implementations of other members leaves the entire job unchanged.",
         "exhaustive": "The proof covers every list of signatures and any reassignment of bodies. No member-only request in that context can return a receipt, even when an override is visible.",
         "proofs": [
           "DefaultBody.visible",
@@ -7366,12 +7460,13 @@
           "GenericAccess.abstract_self",
           "DefaultCases.contract",
           "DefaultCases.abstract_default",
-          "DefaultCases.trait_signature"
+          "DefaultCases.trait_signature",
+          "MethodDefault.isolated"
         ]
       },
       {
         "quote": "An inherited default retains this status in each implementation, even if no override is present or the trait is in an otherwise authorized module.",
-        "scope": "An inherited member has only its interface. No caller, attached code, current implementation or specialization can expose its body. A candidate lacking an available body still counts for ambiguity.",
+        "scope": "An inherited member has only its interface. No caller, attached code, current implementation or specialization can expose its body. A candidate lacking an available body still counts for ambiguity. All specializations share one original check and have no opening target.",
         "exhaustive": "For all candidate lists, the presence of a slot for inherited or evidence-only dispatch precludes a successful opening. This includes singletons and mixed selections.",
         "proofs": [
           "DefaultAccess.supplied",
@@ -7386,7 +7481,9 @@
           "GenericAccess.no_default",
           "GenericAccess.ambiguity",
           "DefaultCases.inheritance",
-          "GenericCases.bound_only"
+          "GenericCases.bound_only",
+          "MethodInstance.reused",
+          "MethodCases.receivers"
         ]
       },
       {

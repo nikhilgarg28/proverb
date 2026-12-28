@@ -550,6 +550,15 @@
     }
   },
   "Proof obligations": {
+    "MethodDependencies": {
+      "Reference.Validity.LawReview.review": ["components", "inherited"],
+      "Reference.Validity.MethodDependencies.recursion": ["descent"],
+      "Reference.Validity.MethodReuse.review": ["distinct", "mutual_calls", "unused_reference"]
+    },
+    "MethodReuse": {
+      "Reference.Validity.LawReview.review": ["equivalent"],
+      "Reference.Validity.MethodReuse.review": ["incomplete", "preserves"]
+    },
     "CycleCases": {
       "Reference.Validity.CycleCases.diagnose": ["alias_call", "original", "twice", "two_traits"],
       "Reference.Validity.LawReview.review": ["repeated_template", "stored_helper", "stored_pair"]
@@ -1673,6 +1682,31 @@
     }
   },
   "Source checking": {
+    "MethodCases": {
+      "Reference.Validity.DefaultBody.instantiate": ["repeated"],
+      "Reference.Validity.MethodDefault.check": ["goal", "no_methods", "required"],
+      "Reference.Validity.MethodInstance.inheritAt": ["receivers"],
+      "Reference.Validity.MethodReuse.review": ["wrapper"],
+      "Reference.Validity.SignatureSchedule.fire": ["schedule"],
+      "stage": ["body"]
+    },
+    "MethodInstance": {
+      "Reference.Validity.DefaultBody.instantiate": ["replaces"],
+      "evidence": ["reused"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.MethodInstance.inheritAt": ["inherited"]
+    },
+    "MethodSchedule": {
+      "Reference.Validity.MethodSchedule.lookup": ["original"],
+      "Reference.Validity.MethodSchedule.start": ["progress", "requested", "unique"],
+      "evidence": ["every_trace", "exactly_once", "fault", "saved"]
+    },
+    "MethodDefault": {
+      "Reference.Validity.MethodDefault.abstractJob": ["formed", "isolated"],
+      "Reference.Validity.MethodDefault.check": ["rejected"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.MethodDefault.check": ["accepted"]
+    },
     "SignatureExamples": {
       "Reference.Validity.SignatureFields.scan": ["nested", "one_layer", "through_callee"],
       "Reference.Validity.SignatureView.restate": ["countdown", "equation", "wrong"]

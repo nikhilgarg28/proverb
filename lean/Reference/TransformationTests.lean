@@ -1270,6 +1270,22 @@ example : RuleTask.apply (some (Transforms.OverrideMember.stage (ordinaryBody lo
 
 end
 
+section
+open Validity.MethodCases (template body initial completed atType)
+
+example : RuleTask.apply (some (Transforms.MethodDefault.stage body (some template)))
+    .pending = .advance (.filled (some ())) := rfl
+example : RuleTask.apply (some (Transforms.MethodDefault.stage body none))
+    .pending = .advance (.filled none) := rfl
+example : RuleTask.apply (some (Transforms.MethodDefault.stage body
+    (some {template with declared.contract := []}))) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.MethodInstance.stage completed.saved 0 [9]
+    (.leaf (.typeName 9)) template)) .pending = .advance (.filled (atType 9)) := rfl
+example : RuleTask.apply (some (Transforms.MethodInstance.stage initial.saved 0 [9]
+    (.leaf (.typeName 9)) template)) .pending = .reject () := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -1400,7 +1416,10 @@ run_cmd do
         `Reference.Validity.ProjectedCases, `Reference.Validity.LawComponent,
         `Reference.Validity.LawReport, `Reference.Validity.CycleCases,
         `Reference.Validity.OverrideContract, `Reference.Validity.OverrideMember,
-        `Reference.Validity.OverrideCases].any
+        `Reference.Validity.OverrideCases,
+        `Reference.Validity.MethodDefault, `Reference.Validity.MethodSchedule,
+        `Reference.Validity.MethodInstance, `Reference.Validity.MethodReuse,
+        `Reference.Validity.MethodCases, `Reference.Validity.MethodDependencies].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

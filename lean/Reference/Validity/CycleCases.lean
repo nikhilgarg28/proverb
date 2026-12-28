@@ -53,9 +53,15 @@ def stored (count : Bool) (p : Plan) (owner : Nat) : Plan :=
   {p with refs := fun d => if d = owner && !count then [] else p.refs d}
 
 -- spec: core.check.generic-logic
+def unusedPair (count : Bool) :=
+  let q := {LawCases.pair false false with keys := [job 0 0,job 1 0]}
+  stored count (stored count q 0) 1
+
+-- spec: core.check.generic-logic
 theorem stored_pair (count : Bool) :
-    review ordinary (stored count (LawCases.pair false false) 0) = .ok (!count) := by
-  cases count <;> rfl
+    review ordinary (unusedPair count) = .ok (!count) ∧
+    build (unusedPair count) = .ok (if count then [⟨0,1,.opening⟩,⟨1,0,.opening⟩] else []) := by
+  cases count <;> exact ⟨rfl,rfl⟩
 
 -- spec: core.check.generic-logic
 theorem stored_helper (count : Bool) :

@@ -705,6 +705,33 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Checking and inheriting a default
+
+[MethodDefault](MethodDefault.lean) builds a check at the declaration
+site, with a rigid Self, a declared goal and the interfaces of the
+other methods. Changing their bodies leaves the check unchanged.
+[MethodSchedule](MethodSchedule.lean) starts from the trait declarations
+in scope. Every successful trace checks each runtime and logical default
+once. A failing trace identifies a real rejection at that original site.
+Imports can repeat a key. Receivers and overrides cannot remove a job.
+
+[MethodInstance](MethodInstance.lean) proves that the same saved result
+serves every inherited call. It replaces Self throughout the body and
+interface and agrees with the omission branch of override selection.
+[MethodReuse](MethodReuse.lean) proves that consulting a complete result
+table preserves the dependency verdict, even when the graph has a cycle.
+An incomplete table stops the review. The library and ordinary body
+judgment are inputs to this rule.
+
+The thirty attributed examples include three free functions in
+`types-param/logical-generic-modifiers*`. Their projection to this stage
+is empty. [MethodCases.no_methods](MethodCases.lean) records that fact
+only. These fixtures cannot establish a syntax verdict here. The cycle
+through unused values in `mutual-defaults-rejected-variant-2` still has
+two readings under `core.check.generic-logic`.
+[MethodDependencies](MethodDependencies.lean) checks both. The guarantee
+of one check per declaration holds under either policy.
+
 ### Replacing a default method
 
 [OverrideContract](OverrideContract.lean) compares aligned runtime or

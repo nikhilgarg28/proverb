@@ -243,6 +243,12 @@ import Reference.Validity.CycleCases
 import Reference.Validity.OverrideContract
 import Reference.Validity.OverrideMember
 import Reference.Validity.OverrideCases
+import Reference.Validity.MethodDefault
+import Reference.Validity.MethodSchedule
+import Reference.Validity.MethodInstance
+import Reference.Validity.MethodReuse
+import Reference.Validity.MethodCases
+import Reference.Validity.MethodDependencies
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases
