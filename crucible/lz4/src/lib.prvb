@@ -1,3 +1,6 @@
+use std::logical::{Model, modified_at, snapshots, read_at, kept, congr, trans, sym};
+use std::proof::Goal;
+
 // A nibble of 15 always has at least one extension byte, even for length 15.
 fn length(input: &[u8], pos: &mut usize, nibble: u8) -> Option<usize>
     needs(@(pos <= input.len()))
@@ -30,17 +33,105 @@ fn length(input: &[u8], pos: &mut usize, nibble: u8) -> Option<usize>
 // history for this very match.
 fn expand(output: &mut [u8], start: usize, distance: usize, count: usize)
     needs(@(0 < distance), @(distance <= start), @(start + count <= output.len()))
-    gives(@(final!(output).len() === output.len()))
+    gives(
+        @(final!(output).len() === output.len()),
+        @(forall |j: Nat| j < start ==> final!(output)[j] === output[j]),
+        @(
+            forall |dst: Nat|
+                start <= dst
+                    ==> dst < start + count
+                        ==> forall |src: Nat|
+                            src + distance === dst ==> final!(output)[dst] === final!(output)[src]
+        ),
+    )
 {
     let capacity = output.len();
     let mut i = 0usize;
     let mut same: @(capacity === output.len()) = _;
+    let orig = snapshots<u8>(snap!(output));
+    let _whole: @(std::logical::length(orig) === capacity) = _;
+    // Preserve the original history. This anchors the recurrence below.
+    let mut prefix: @(
+        forall |j: Nat|
+            j < start
+                ==> j < output.len()
+                    ==> forall |b: @(j < std::logical::length(orig))|
+                        output[j] === u8::model(read_at(orig, j, b))
+    ) =
+        |_j, _h, _a, _b| _;
+    // Each byte already produced equals the one a distance behind it.
+    let mut done: @(
+        forall |dst: Nat|
+            start <= dst
+                ==> dst < start + i
+                    ==> dst < output.len()
+                        ==> forall |src: Nat|
+                            src + distance === dst
+                                ==> src < output.len() ==> output[dst] === output[src]
+    ) =
+        |_dst, _lo, _hi, _d, _src, _eq, _s| unreachable(_);
     while i < count {
-        let byte = output[start + i - distance];
-        output[start + i] = byte;
+        let old = snapshots<u8>(snap!(output));
+        let _size: @(std::logical::length(old) === output.len()) = _;
+        let at = start + i;
+        let k = model!(at);
+        let byte = output[at - distance];
+        let x = snap!(byte);
+        let prev = done;
+        let history = prefix;
+        output[at] = byte;
         same = _;
+        prefix = |j, h, a, b| {
+            let before: @(j < std::logical::length(old)) = _;
+            let unchanged: @(
+                read_at(snapshots<u8>(snap!(output)), j, a) === read_at(old, j, before)
+            ) =
+                kept(old, k, |_v: Snap<u8>| x, j)(_, before, a);
+            trans(congr(unchanged, |v: Snap<u8>| u8::model(v)), history(j, h, before, b))
+        };
         i += 1;
+        done = |dst, lo, _hi, d, src, eq, s| {
+            let _dst = modified_at(old, k, snap!(byte), dst, d, _);
+            let _src = modified_at(old, k, snap!(byte), src, s, _);
+            let _prior: @(src < k) = _;
+            // A previous pair survives this write. Only the new destination
+            // needs the value just read from the source.
+            if decide!(dst < k) {
+                let db: @(dst < std::logical::length(old)) = _;
+                let sb: @(src < std::logical::length(old)) = _;
+                let previous: @(
+                    u8::model(read_at(old, dst, db)) === u8::model(read_at(old, src, sb))
+                ) =
+                    prev(dst, lo, _, db, src, eq, sb);
+                let left: @(
+                    read_at(snapshots<u8>(snap!(output)), dst, d) === read_at(old, dst, db)
+                ) =
+                    kept(old, k, |_v: Snap<u8>| x, dst)(_, db, d);
+                let right: @(
+                    read_at(snapshots<u8>(snap!(output)), src, s) === read_at(old, src, sb)
+                ) =
+                    kept(old, k, |_v: Snap<u8>| x, src)(_, sb, s);
+                trans(
+                    congr(left, |v: Snap<u8>| u8::model(v)),
+                    trans(previous, sym(congr(right, |v: Snap<u8>| u8::model(v)))),
+                )
+            } else {
+                let _here: @(dst === k) = _;
+                let _at: @(src === k - distance) = _;
+                prove!(_) by |g: Goal| g.search(names!())
+            }
+        };
     }
+    let _all: @(
+        forall |dst: Nat|
+            start <= dst
+                ==> dst < start + count
+                    ==> forall |src: Nat| src + distance === dst ==> output[dst] === output[src]
+    ) =
+        |dst, a, _b, src, e| done(dst, a, _, _, src, e, _);
+    let _history: @(forall |j: Nat| j < start ==> output[j] === u8::model(read_at(orig, j, _))) =
+        |j, h| prefix(j, h, _, _);
+    () # (_, _history, _all)
 }
 
 // Decode one independent raw LZ4 block. On success the first n bytes of
