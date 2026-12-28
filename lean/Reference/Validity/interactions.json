@@ -2490,7 +2490,7 @@
       "logic.decide.forms",
       "logic.facts.flow"
     ],
-    "open": "Relate the selected program to a proof of the full decision function for each resolved proposition. Extend local fact derivation to the surrounding program.",
+    "open": "Extend derivation of local evidence to the surrounding program and connect strategy opening to resolved forms.",
     "evidence": [
       {
         "proof": "DecisionScan.all_parts",
@@ -2540,6 +2540,105 @@
           "gen.std.decidable-eq"
         ],
         "scope": "A comparison requires precisely the relevant identity and exactness evidence."
+      }
+    ]
+  },
+  "A selected method and its logical call": {
+    "rules": [
+      "gen.derive.decidable-eq",
+      "gen.std.decidable-eq",
+      "logic.decide",
+      "logic.decide.decider",
+      "logic.decide.facts",
+      "logic.decide.fn",
+      "logic.decide.forms",
+      "logic.decide.range",
+      "logic.facts.flow",
+      "logic.if"
+    ],
+    "open": "Relate the operand interpretation to the ordinary source semantics and the opening policy for logic functions.",
+    "evidence": [
+      {
+        "proof": "DecisionFunction.available",
+        "rules": [
+          "logic.decide.decider",
+          "logic.decide.forms"
+        ],
+        "scope": "Exactly the resolved forms with all the required decisions yield functions."
+      },
+      {
+        "proof": "DecisionFunction.generated",
+        "rules": [
+          "logic.decide.decider",
+          "logic.decide"
+        ],
+        "scope": "The method agrees on all arguments and preserves the exact source tree and selections."
+      },
+      {
+        "proof": "DecisionFunction.result",
+        "rules": [
+          "logic.decide.decider",
+          "logic.decide",
+          "logic.decide.facts"
+        ],
+        "scope": "Calling the function supplies the signed fact."
+      },
+      {
+        "proof": "DecisionUse.condition",
+        "rules": [
+          "logic.decide",
+          "logic.if",
+          "logic.decide.facts"
+        ],
+        "scope": "A lowered guard supplies the two ordinary branch contexts and their signed facts."
+      },
+      {
+        "proof": "DecisionRun.identity_call",
+        "rules": [
+          "logic.decide.decider",
+          "gen.std.decidable-eq"
+        ],
+        "scope": "At an abstract type the generated test uses the installed entry."
+      },
+      {
+        "proof": "DecisionRun.method",
+        "rules": [
+          "logic.decide.decider",
+          "logic.decide.fn"
+        ],
+        "scope": "The selected predicate code is invoked without opening its definition."
+      },
+      {
+        "proof": "FunctionCases.varying",
+        "rules": [
+          "logic.decide.decider",
+          "logic.decide.range"
+        ],
+        "scope": "One selected program handles every outer limit and uses the current outer index as its inner limit."
+      },
+      {
+        "proof": "FunctionCases.bounded",
+        "rules": [
+          "logic.decide.decider",
+          "logic.decide.range"
+        ],
+        "scope": "The chosen bound suffices for every indexed read. The resulting function agrees with List.all."
+      },
+      {
+        "proof": "FunctionCases.cost_of",
+        "rules": [
+          "logic.decide.decider",
+          "gen.derive.decidable-eq"
+        ],
+        "scope": "Deriving the method and applying the plan yield the stated cost for every color."
+      },
+      {
+        "proof": "UseCases.guarded",
+        "rules": [
+          "logic.decide",
+          "logic.facts.flow"
+        ],
+        "scope": "The outer and inner bounds suffice for both reads. Their composition agrees with optional indexing."
       }
     ]
   }

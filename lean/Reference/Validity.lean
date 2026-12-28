@@ -51,6 +51,13 @@ import Reference.Validity.DecisionForm
 import Reference.Validity.DecisionScan
 import Reference.Validity.DecisionPrimitive
 import Reference.Validity.FormCases
+import Reference.Validity.DecisionInput
+import Reference.Validity.DecisionRun
+import Reference.Validity.DecisionFunction
+import Reference.Validity.FunctionCases
+import Reference.Validity.UseCases
+import Reference.Validity.DecisionPrelude
+import Reference.Validity.DecisionUse
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases

@@ -687,10 +687,47 @@ that proof to index a list and proves the result agrees with optional
 indexing for all inputs. Disjunction needs the opposite polarity.
 Equivalence supplies neither fact.
 
-This settles the **selection** table. Deriving the boolean function
-and proof for an entire selected program is a separate obligation of
-`logic.decide.decider`. The local resolver also leaves the derivation
-of ordinary evidence to the surrounding rules.
+The local resolver leaves the derivation of ordinary evidence to the
+surrounding rules. Generation consumes the resolved form as described
+below.
+
+### From a decision plan to a boolean function
+
+[DecisionInput](DecisionInput.lean) gives the operands and the proposition
+they express at an invocation. The active arm carries its values. An
+abstract comparison supplies the interpretation of the visible entry,
+and an application supplies the law of the resolved method. There is no
+input decision for the entire formula. [DecisionRun](DecisionRun.lean)
+builds that decision by structural recursion, passing proofs to guarded
+operands and visiting the bounded indices of a universal.
+
+A range plan fixes the occurrence of the first eligible comparison.
+Evaluating the operands can change the upper limit. The list of eligible
+positions must stay the same. [FunctionCases](FunctionCases.lean) uses
+one plan for all `n` and `k` to decide whether every `j < i < n` differs
+from `k`. At `k = 1` it returns true for `n = 2` and false for `n = 3`.
+The same module checks the Color and Plain fixtures and a universal
+whose body indexes a boolean list with the proof of the bound.
+
+[DecisionFunction](DecisionFunction.lean) proves both directions of
+the function contract. Successful generation retains the exact tree
+and selections and returns a function true exactly on the specified
+proposition for every argument. Any function satisfying that law is
+extensionally equal to the generated function. This is equality of the
+denotation. The plan itself has structural equality. A generation error
+retains the particular failing site.
+
+[DecisionUse](DecisionUse.lean) admits the call in a logical position
+and gives the resulting guard to the existing conditional judgment.
+[UseCases](UseCases.lean) checks that deciding equality with zero gives
+a boolean condition. It also proves that two guarded list reads agree
+with chaining two optional lookups. [DecisionPrelude](DecisionPrelude.lean)
+keeps the original chapter 5 fragment visible alongside the accepted
+amendment in RFC 0113. On that fragment only primitive tests are selected.
+
+These are judgments on interpreted operands. Connecting ordinary source
+evaluation to those operands, implementing strategy opening, and proving
+the executable checker conforms are independent tasks.
 
 ### Dependencies of a recursive decision
 

@@ -1762,7 +1762,7 @@
       },
       {
         "quote": "`same` is `true` for two values of one variant whose compared fields are the same.",
-        "scope": "The computed bit is true exactly for equal variants and componentwise identity. It agrees with every fieldwise exact relation on that schema.",
+        "scope": "The computed bit is true exactly for equal variants and componentwise identity. It agrees with every fieldwise exact relation on that schema. The generated decision of equality to Red agrees with the derived method and gives the specified cost on every constructor.",
         "exhaustive": "Structural induction on finite values includes direct self recursion, repeated and omitted occurrences, products and all variant pairs.",
         "proofs": [
           "DecidableDerive.fields",
@@ -1771,7 +1771,9 @@
           "DeriveDecisionCases.rectangle",
           "DeriveDecisionCases.not_leaf",
           "DeriveDecisionCases.direct_child",
-          "DeriveDecisionCases.cost_cases"
+          "DeriveDecisionCases.cost_cases",
+          "FunctionCases.color_fn",
+          "FunctionCases.cost_of"
         ]
       },
       {
@@ -2311,7 +2313,7 @@
     "parts": [
       {
         "quote": "`std::logical::DecidableEq: Logical` (lang item `logic.decidable_eq`) has two members, `logic fn same(a: Self, b: Self) -> bool` and `logic fn decides(a: Self, b: Self) -> @(Self::same(a, b) === true <==> a === b)`. An implementation defines both, and one whose `decides` does not prove its type is rejected.",
-        "scope": "Installation at the logical lang item requires a Logical parent, a typed same function and a checked decides proof for that exact function. Missing and invalid bodies fail. The additional computation check agrees with the signature bans. Generated comparisons supply those same members and use the same declaration and signature checks. A well-founded boolean body and proof with their local correctness step supply the required same law. The identity forms select the supplied entry, while comparison by the relation also requires the exactness law.",
+        "scope": "Installation at the logical lang item requires a Logical parent, a typed same function and a checked decides proof for that exact function. Missing and invalid bodies fail. The additional computation check agrees with the signature bans. Generated comparisons supply those same members and use the same declaration and signature checks. A well-founded boolean body and proof with their local correctness step supply the required same law. The identity forms select the supplied entry, while comparison by the relation also requires the exactness law. An interpreted identity test applies the visible same member to the actual operands.",
         "exhaustive": "Quantified over every carrier, function, proof status and parent verdict. Every admitted entry has the same denotation on a given carrier. A comparison that omits one component of a pair cannot meet the signature.",
         "proofs": [
           "DecidableMember.installed",
@@ -2330,7 +2332,8 @@
           "DecisionPrimitive.opaque_law",
           "FormCases.generic",
           "FormCases.relation",
-          "FormCases.identity"
+          "FormCases.identity",
+          "DecisionRun.identity_call"
         ]
       },
       {
@@ -3209,11 +3212,17 @@
     }
   },
   "logic.decide": {
-    "open": "RFC 0113 replaces the old list by logic.decide.forms, permits user decisions and revises lowering. Cover logical placement and the complete lowering to the selected decider.",
+    "complete": "The original fragment of chapter 5 is checked separately. Accepted RFC 0113 replaces its list by logic.decide.forms, changes the target to the selected method and drops the restriction on user definitions. The input records the resolved code mode and the interpretation of typed operands.",
     "parts": [
       {
-        "quote": "`decide!(P)` is the `bool` that is `true` exactly when `P` holds, for a proposition `P` that has a decider",
-        "scope": "The boolean law for numeric and boolean comparisons and logical connectives includes a guarded list access whose precondition needs the left truth.",
+        "quote": "`decide!(P)` is the `bool` that is `true` exactly when `P` holds, for a proposition `P` that has a decider: an order or equality comparison of numbers (`Nat`, `Int` and the integer models), `===` or `==` of `bool`s, and `&&`, `||`, `!`, `==>` and `<==>` of propositions that have deciders.",
+        "scope": "Deciding returns a boolean equivalent to the proposition. The prelude fragment contains number comparisons, the two positive boolean equalities and their logical combinations.",
+        "exhaustive": "The original fragment has exactly the primitive methods once ordinary premises are discharged. The generated truth law applies to every formula admitted by the expanded table. Nested indexing agrees with two optional reads for all lists and indices.",
+        "authority": {
+          "rfc": "0113",
+          "chapter": "spec/113-proposed-deciding-propositions.md",
+          "passage": "`logic.decide`: the list of propositions, \"an order or equality comparison .. that\nhave deciders\", becomes \"(`logic.decide.forms`)\". \"lowers to the prelude's deciders\n(`Nat.ble`, `Nat.beq` and the others), so it adds no trust\" becomes \"lowers to that\ndecider, so it adds no trust\". \"A user-defined decider is not provided\" goes."
+        },
         "proofs": [
           "DecisionLogic.negated",
           "DecisionLogic.equivalent",
@@ -3224,10 +3233,63 @@
           "DecisionPrimitive.booleans",
           "FormCases.right_side",
           "FormCases.reversed",
-          "FormCases.wrong_sign"
+          "FormCases.wrong_sign",
+          "DecisionFunction.generated",
+          "DecisionFunction.result",
+          "UseCases.one",
+          "UseCases.guarded",
+          "DecisionPrelude.permitted",
+          "DecisionPrelude.primitive",
+          "DecisionPrelude.unchanged"
+        ]
+      },
+      {
+        "quote": "It is written only in logical code, and lowers to the prelude's deciders (`Nat.ble`, `Nat.beq` and the others), so it adds no trust.",
+        "scope": "Only a logical position may call the chosen method. Calls in the old fragment still lower exclusively to primitive operations.",
+        "exhaustive": "Both modes are covered and every successful lowering has a unique guard and plan. The resulting boolean can be used as a condition and carries the fact of the correct polarity.",
+        "authority": {
+          "rfc": "0113",
+          "chapter": "spec/113-proposed-deciding-propositions.md",
+          "passage": "`logic.decide`: the list of propositions, \"an order or equality comparison .. that\nhave deciders\", becomes \"(`logic.decide.forms`)\". \"lowers to the prelude's deciders\n(`Nat.ble`, `Nat.beq` and the others), so it adds no trust\" becomes \"lowers to that\ndecider, so it adds no trust\". \"A user-defined decider is not provided\" goes."
+        },
+        "proofs": [
+          "DecisionUse.lowered",
+          "DecisionUse.same",
+          "DecisionUse.condition",
+          "DecisionUse.rejected",
+          "DecisionPrelude.methods",
+          "UseCases.runtime"
+        ]
+      },
+      {
+        "quote": "A proposition with no decider is rejected. A user-defined decider is not provided.",
+        "scope": "The method failure propagates to the occurrence. RFC 0113 removes the last sentence about user definitions.",
+        "exhaustive": "Generation rejects exactly the missing premises or missing methods in the resolved tree. A missing comparison method is preserved at its site through logical placement.",
+        "authority": {
+          "rfc": "0113",
+          "chapter": "spec/113-proposed-deciding-propositions.md",
+          "passage": "`logic.decide`: the list of propositions, \"an order or equality comparison .. that\nhave deciders\", becomes \"(`logic.decide.forms`)\". \"lowers to the prelude's deciders\n(`Nat.ble`, `Nat.beq` and the others), so it adds no trust\" becomes \"lowers to that\ndecider, so it adds no trust\". \"A user-defined decider is not provided\" goes."
+        },
+        "proofs": [
+          "DecisionFunction.failure",
+          "UseCases.undecided"
+        ]
+      },
+      {
+        "quote": "```proverb logic fn is_zero(n: Nat) -> bool { if decide!(n === 0) { true } else { false } } // accept logic fn is_zero(n: Nat) -> bool { if n === 0 { true } else { false } } // reject: logic.if ```",
+        "scope": "Deciding equality with zero gives a legal condition. The bare proposition is illegal.",
+        "exhaustive": "For every natural number the branch returns true exactly at zero. The same split rejects an undecided proposition.",
+        "proofs": [
+          "UseCases.condition"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus/logic-decide/decided-condition.accept.prvb": "UseCases.condition",
+      "litmus/logic-decide/right-side-under-left.accept.prvb": "UseCases.guarded",
+      "litmus/logic-decide/left-side-under-right.reject.prvb": "FormCases.reversed",
+      "litmus/logic-decide/right-side-of-or.reject.prvb": "FormCases.wrong_sign"
+    }
   },
   "logic.decide.computes": {
     "complete": "For a finite graph of resolved logic functions with every syntactic call and direct use recorded, decision admission via the signature is equivalent to the absence of either forbidden use along any finite path.",
@@ -3291,11 +3353,12 @@
     }
   },
   "logic.decide.decider": {
-    "open": "Prove the translation from the entire selected plan to a logic function with a kernel proof for all inputs, including nested guarded operands and bounded quantification.",
+    "complete": "At the resolved form boundary the operands, active alternatives and meanings of certified callees are inputs. The interpretation constructs the decision and its proof together. Placement, method eligibility, declaration checking, expansion and recursion checks are separate judgments.",
     "parts": [
       {
         "quote": "A **decider** of a proposition `P(xs)` is a logic fn `d(xs) -> bool` with a proof of `d(xs) === true <==> P(xs)`. `decide!(P)` is a call of `P`'s decider.",
-        "scope": "A derived identity call succeeds exactly with an applicable entry and the bit that decides the proposition. The three color alternatives exercise the selected call. For bounded universal propositions the constructed iteration supplies the proof of the exact result. A stated decision checks the proof and both sets of bounds, then selects the function named by the equivalence. Induction on the invocations of a recursive decision proof certifies the result of the separately defined boolean function. Selected identity methods and connective decisions have the required law.",
+        "scope": "For a family of resolved propositions indexed by an environment and argument tuple, generation returns the exact plan and a boolean function. Calling the function recovers the signed proposition.",
+        "exhaustive": "The stage admits exactly the specified plan and every function satisfying the pointwise law. Extensionality fixes the whole function. The call returns a guard with a unique decision at the actual argument.",
         "proofs": [
           "DecidableInstance.evaluated",
           "DeriveDecisionCases.cost_cases",
@@ -3305,34 +3368,75 @@
           "DecisionEquation.law",
           "SelfCases.all_even",
           "DecisionLogic.binary",
-          "DecisionPrimitive.installed"
+          "DecisionPrimitive.installed",
+          "DecisionFunction.generated",
+          "DecisionFunction.result",
+          "DecisionUse.lowered",
+          "DecisionUse.same"
         ]
       },
       {
         "quote": "Which decider that is depends only on the form of `P` (`logic.decide.forms`).",
-        "scope": "A successful resolved plan preserves the proposition and fixes every selected method.",
+        "scope": "The selected operations are determined by syntax and the resolved local entries. The argument tuple can vary under one plan.",
+        "exhaustive": "Every selected operation agrees site by site with lookup. A plan exists exactly when all the premises hold. The interpreter applies the selected entry, code or first eligible bound.",
         "proofs": [
-          "DecisionScan.compiled"
+          "DecisionScan.compiled",
+          "DecisionInput.checked",
+          "DecisionInput.choices",
+          "DecisionInput.position",
+          "DecisionFunction.available",
+          "DecisionRun.identity_call",
+          "DecisionRun.method",
+          "DecisionRun.first",
+          "DecisionPrelude.methods"
+        ]
+      },
+      {
+        "quote": "It is an ordinary logic fn whose proof the kernel checked, and `decide!` adds no trust.",
+        "scope": "A term gives the denotation of its operands and its source proposition. The interpreter builds the law by structural recursion on this evidence. Two interpretations of equivalent propositions agree on the bit.",
+        "exhaustive": "Every term constructor supplies an ordinary constructive decision or eliminates a failure incompatible with admission. Dependent subterms receive the required evidence, including the actual finite index. The axiom audit excludes choice.",
+        "proofs": [
+          "DecisionRun.agree",
+          "DecisionFunction.generated",
+          "FunctionCases.bounded",
+          "FunctionCases.varying"
         ]
       },
       {
         "quote": "A proposition with no decider is rejected, and the error names the part that has none.",
-        "scope": "Missing methods give P0325 at the offending part. Missing ordinary evidence on a read or call gives P0312.",
+        "scope": "Both generation and use report the site of a missing method. A failure of an ordinary proof remains distinct.",
+        "exhaustive": "The error relation is exact for every rejected site after a valid prefix, and the call preserves the diagnostic.",
         "proofs": [
           "DecisionScan.fault",
           "DecisionScan.rejected",
           "DecisionScan.diagnostic",
-          "FormCases.plain"
+          "FormCases.plain",
+          "DecisionFunction.failure",
+          "UseCases.undecided"
+        ]
+      },
+      {
+        "quote": "```proverb #[derive(Logical, Copy, DecidableEq)] enum Color { Red, Green, Blue } logic fn cost(c: Color) -> Nat { if decide!(c === Color::Red) { 1 } else { 2 } } // accept #[derive(Logical, Copy)] enum Plain { A, B } logic fn is_a(p: Plain) -> bool { decide!(p === Plain::A) } // reject: P0325 ```",
+        "scope": "The derived Color test computes cost. Plain has no visible equality entry.",
+        "exhaustive": "The generated function uses the derived method on every constructor. Missing evidence gives P0325 at the comparison.",
+        "proofs": [
+          "FunctionCases.color_fn",
+          "FunctionCases.cost_of",
+          "FunctionCases.absent"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus/logic-decide/enum-equality.accept.prvb": "FunctionCases.color_fn",
+      "litmus/logic-decide/enum-without-the-derive.reject.prvb": "FunctionCases.absent"
+    }
   },
   "logic.decide.facts": {
     "complete": "At the boundary of a resolved decision and a known boolean equation, covers extraction, aliasing, both branch bindings and the distinction between an annotated guard and a bare call.",
     "parts": [
       {
         "quote": "Where `decide!(P)` is `true`, `P` is known, and where it is `false`, `!P` is: in the branches of an `if`, and wherever a fact equates it with `true` or `false`. This holds for every decider, by its proof.",
-        "scope": "Any proved decision gives exactly the polarity of a known bit. Either orientation of a direct or aliased equation suffices. An alias with unknown bit licenses neither inference by this rule. An equality decision gives exactly identity and nonidentity in its two branches. A checked signature yields either signed fact at a resolved application without opening any body.",
+        "scope": "Any proved decision gives exactly the polarity of a known bit. Either orientation of a direct or aliased equation suffices. An alias with unknown bit licenses neither inference by this rule. An equality decision gives exactly identity and nonidentity in its two branches. A checked signature yields either signed fact at a resolved application without opening any body. A generated method supplies both polarities of the fact at the argument tuple given to the call.",
         "exhaustive": "Quantifies over every proposition and decider satisfying its proof, every alias, and absent, positive and negative observations. Covers ordinary facts and the two branch equations.",
         "proofs": [
           "DecisionFact.both",
@@ -3358,7 +3462,9 @@
           "DecisionCases.generic",
           "DecidableMember.branch",
           "DecisionCall.facts",
-          "NamedDecision.reading"
+          "NamedDecision.reading",
+          "DecisionFunction.result",
+          "DecisionUse.condition"
         ]
       },
       {
@@ -3434,13 +3540,14 @@
       },
       {
         "quote": "The attribute is part of the fn's signature: another module may decide `f(args)` without seeing the body of `f`, and learns nothing about it.",
-        "scope": "From an already resolved application, method selection sees signature requirements and caller evidence alone. The delivered fact is about the predicate.",
+        "scope": "From an already resolved application, method selection sees signature requirements and caller evidence alone. The delivered fact is about the predicate. Execution invokes the published code under the signature requirements alone.",
         "proofs": [
           "DecisionCall.selected",
           "DecisionCall.unavailable",
           "DecisionCall.stated_call",
           "DecisionCall.facts",
-          "NamedDecision.sealed"
+          "NamedDecision.sealed",
+          "DecisionRun.method"
         ]
       },
       {
@@ -3520,11 +3627,11 @@
     }
   },
   "logic.decide.forms": {
-    "complete": "The domain is a typed, resolved proposition with pattern and block scopes, unfolded bodies and decomposed quantifiers. The local environment supplies evidence under the specified assumptions. This rule determines existence and exact selection of a method. Proving the generated definition implements the plan is a separate obligation under logic.decide.decider.",
+    "complete": "The domain is a typed, resolved proposition with pattern and block scopes, unfolded bodies and decomposed quantifiers. The local environment supplies evidence under the specified assumptions. This rule determines existence and exact selection of a method. The definition constructed under logic.decide.decider implements these selections on interpreted inputs.",
     "parts": [
       {
         "quote": "These propositions have a decider, and no others: | Proposition | When | |---|---|",
-        "scope": "A plan preserves the entire resolved proposition and assigns exactly one applicable method per required site, in order. An unavailable part causes rejection.",
+        "scope": "A plan preserves the entire resolved proposition and assigns exactly one applicable method per required site, in order. An unavailable part causes rejection. Generation preserves the exact list of methods for every admitted family, including the original primitive fragment. Equivalent inputs yield the same bit.",
         "exhaustive": "For every input, existence of the plan is equivalent to the recursive premises. The two directions for success fix the complete program. The error theorem identifies a failing site after a successful prefix.",
         "proofs": [
           "DecisionAtom.selected",
@@ -3534,7 +3641,14 @@
           "DecisionScan.complete",
           "DecisionScan.compiled",
           "DecisionScan.diagnostic",
-          "DecisionScan.all_parts"
+          "DecisionScan.all_parts",
+          "DecisionInput.checked",
+          "DecisionInput.choices",
+          "DecisionRun.agree",
+          "DecisionFunction.available",
+          "FunctionCases.absent",
+          "DecisionPrelude.primitive",
+          "DecisionPrelude.unchanged"
         ]
       },
       {
@@ -3830,7 +3944,7 @@
       },
       {
         "quote": "The bound used is the first, from the left, whose `e` does not mention `i` or a later variable and needs no other part of `P` to be well-formed.",
-        "scope": "The selected occurrence has a usable endpoint and all earlier parts fail that test. An expression mentioning the binder, a later binder or needing other facts is skipped.",
+        "scope": "The selected occurrence has a usable endpoint and all earlier parts fail that test. An expression mentioning the binder, a later binder or needing other facts is skipped. The interpreter uses the same first cut as static selection.",
         "exhaustive": "The two directions characterize every split of any finite ordered conjunction. Includes multiple usable bounds and no usable bound.",
         "proofs": [
           "RangeBound.skipped",
@@ -3843,7 +3957,8 @@
           "RangePlan.chosen",
           "RangeCases.independent",
           "RangeCases.earliest",
-          "RangeCases.below_first"
+          "RangeCases.below_first",
+          "DecisionRun.first"
         ]
       },
       {
@@ -3859,7 +3974,7 @@
       },
       {
         "quote": "The decider tries each such `i`.",
-        "scope": "For every in-range index the run visits it once, records the bit justified by its body and returns true exactly when the original universal proposition holds.",
+        "scope": "For every in-range index the run visits it once, records the bit justified by its body and returns true exactly when the original universal proposition holds. The generated decision of a universal reading a boolean list agrees with List.all at every length.",
         "exhaustive": "Every finite limit including zero. The trace uses ascending order as a representation of the visits. This judgment assumes the supplied decisions complete. Resource limits belong to the evaluation strategy.",
         "proofs": [
           "RangeRun.indices",
@@ -3867,17 +3982,20 @@
           "RangeRun.computes",
           "RangeRun.correct",
           "RangeRun.executed",
-          "RangeCases.application"
+          "RangeCases.application",
+          "FunctionCases.bounded"
         ]
       },
       {
         "quote": "`forall |i: Nat, j: Nat| P ==> Q` is a `forall` over `i` of one over `j`, so `P` bounds `i` without `j`.",
-        "scope": "A later binder is unavailable for selecting the outer limit. Once that limit is fixed, each inner selection may depend on the earlier value. Nested decisions agree with the two-binder proposition.",
+        "scope": "A later binder is unavailable for selecting the outer limit. Once that limit is fixed, each inner selection may depend on the earlier value. Nested decisions agree with the two-binder proposition. The first eligible position is invariant when endpoints are instantiated. One plan evaluates an inner bound that varies with the outer index.",
         "exhaustive": "Arbitrary residual predicates depending on both variables, arbitrary inner limits and decisions. The theorem composes again with an inner decision for more variables.",
         "proofs": [
           "RangeCases.independent",
           "RangeCases.nested",
-          "RangeCases.telescope"
+          "RangeCases.telescope",
+          "DecisionInput.position",
+          "FunctionCases.varying"
         ]
       },
       {
@@ -4100,7 +4218,7 @@
     "parts": [
       {
         "quote": "A condition gives its fact to the branch it guards. The right operand of `&&` is checked knowing the left is true; the right operand of `||`, knowing it is false.",
-        "scope": "In decision forms, the guard and the signed fact on the right determine the checking context. Dependent branches use the truth on the selected path.",
+        "scope": "In decision forms, the guard and the signed fact on the right determine the checking context. Dependent branches use the truth on the selected path. The inner comparison and final read in nested list indexing use the preceding positive facts.",
         "proofs": [
           "DecisionLogic.taken",
           "DecisionLogic.skipped",
@@ -4117,7 +4235,8 @@
           "FormCases.reversed",
           "FormCases.wrong_sign",
           "FormCases.no_fact",
-          "FormCases.accessed"
+          "FormCases.accessed",
+          "UseCases.guarded"
         ]
       }
     ]
@@ -4310,7 +4429,7 @@
     "parts": [
       {
         "quote": "The condition of an `if` in logical code is a `bool`, as in runtime code. A proposition is not a condition: `if n === 0 { .. }` is rejected, and the fix is to decide it with `decide!` ([logic.decide](#propositions-and-proofs)).",
-        "scope": "Logical if accepts a boolean and rejects a raw proposition or any other type. A proven decision supplies a boolean, as does a classical query in logical mode.",
+        "scope": "Logical if accepts a boolean and rejects a raw proposition or any other type. A proven decision supplies a boolean, as does a classical query in logical mode. The result of lowering a logical decision supplies a valid boolean condition with both signed branch facts.",
         "exhaustive": "The input partition separates all booleans from propositions and the complement. The choice of a decider for a proposition precedes this judgment.",
         "authority": {
           "rfc": "0113",
@@ -4322,7 +4441,9 @@
           "LogicalIf.rejects",
           "DecisionCases.proposition",
           "DecisionCases.zero",
-          "ClassicalGuard.formed"
+          "ClassicalGuard.formed",
+          "DecisionUse.condition",
+          "UseCases.condition"
         ]
       },
       {

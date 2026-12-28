@@ -741,6 +741,39 @@ example : RuleTask.apply (some Transforms.FormCases.identity) .pending =
 
 end
 
+section
+open Validity.FunctionCases Validity.UseCases
+
+example : (Validity.DecisionFunction.generate triangle ()).toOption.map
+    (fun output => (output.2 (2,1),output.2 (3,1))) = some (true,false) := rfl
+example : RuleTask.apply (some (Transforms.DecisionFunction.stage noEntry ())) .pending =
+    .reject (.P0325 5) := rfl
+example : RuleTask.apply (some (Transforms.DecisionFunction.stage allTrue [true,false])) .pending =
+    .advance (.filled
+      (⟨allTrue.form [true,false],[.bounded ⟨[],.upper .lt (.outer 2),[],2⟩,.primitive]⟩,
+       fun _ => false)) := rfl
+example : RuleTask.apply (some (Transforms.DecisionFunction.stage allTrue [])) .pending =
+    .advance (.filled
+      (⟨allTrue.form [],[.bounded ⟨[],.upper .lt (.outer 0),[],0⟩,.primitive]⟩,
+       fun _ => true)) := rfl
+example : RuleTask.apply (some (Transforms.DecisionUse.stage noEntry (.logical,(),.a))) .pending =
+    .reject (.part (.P0325 5)) := rfl
+example : RuleTask.apply (some (Transforms.DecisionUse.stage zero (.runtime,(),0))) .pending =
+    .reject .placement := rfl
+example : RuleTask.apply (some (Transforms.DecisionUse.stage zero (.logical,(),0))) .pending =
+    .advance (.filled (⟨zero.form (),[.primitive]⟩,.decision (0 = (0 : Nat)) ⟨true,by simp⟩)) := rfl
+example : RuleTask.apply (some (Transforms.DecisionUse.stage nested (.logical,[1,0],0))) .pending =
+    .advance (.filled (⟨points,[.primitive,.primitive,.primitive]⟩,
+      .decision (read [1,0] 0) ⟨true,by simp [Validity.UseCases.read]⟩)) := rfl
+example : RuleTask.apply (some (Transforms.DecisionUse.stage nested (.logical,[3],0))) .pending =
+    .advance (.filled (⟨points,[.primitive,.primitive,.primitive]⟩,
+      .decision (read [3] 0) ⟨false,by simp [Validity.UseCases.read]⟩)) := rfl
+example : RuleTask.apply (some (Transforms.DecisionUse.stage nested (.logical,[],0))) .pending =
+    .advance (.filled (⟨points,[.primitive,.primitive,.primitive]⟩,
+      .decision (read [] 0) ⟨false,by simp [Validity.UseCases.read]⟩)) := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -770,7 +803,11 @@ run_cmd do
         `Reference.Validity.DecisionEquation, `Reference.Validity.SelfCases,
         `Reference.Validity.DecisionLogic, `Reference.Validity.DecisionAtom,
         `Reference.Validity.DecisionForm, `Reference.Validity.DecisionScan,
-        `Reference.Validity.DecisionPrimitive, `Reference.Validity.FormCases].any
+        `Reference.Validity.DecisionPrimitive, `Reference.Validity.FormCases,
+        `Reference.Validity.DecisionInput, `Reference.Validity.DecisionRun,
+        `Reference.Validity.DecisionFunction, `Reference.Validity.FunctionCases,
+        `Reference.Validity.DecisionUse, `Reference.Validity.UseCases,
+        `Reference.Validity.DecisionPrelude].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

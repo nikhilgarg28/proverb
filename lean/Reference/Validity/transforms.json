@@ -524,6 +524,40 @@
     }
   },
   "Proof obligations": {
+    "DecisionPrelude": {
+      "Reference.Validity.DecisionAtom.select": ["primitive"],
+      "Reference.Validity.DecisionPrelude.permits": ["permitted"],
+      "evidence": ["methods", "unchanged"]
+    },
+    "UseCases": {
+      "decide Reference.Validity.DecisionUse.lower": ["runtime", "undecided"],
+      "evidence": ["condition", "guarded", "one"]
+    },
+    "DecisionUse": {
+      "Reference.Validity.DecisionUse.lower": ["rejected"],
+      "evidence": ["condition", "same"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.DecisionUse.lower": ["lowered"]
+    },
+    "FunctionCases": {
+      "decide Reference.Validity.DecisionFunction.generate": ["absent", "bounded", "color_fn"],
+      "evidence": ["cost_of", "varying"]
+    },
+    "DecisionFunction": {
+      "Reference.Validity.DecisionFunction.generate": ["failure"],
+      "evidence": ["available", "result"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.DecisionFunction.generate": ["generated"]
+    },
+    "DecisionRun": {
+      "Reference.Validity.DecisionRun.compare": ["identity_call"],
+      "Reference.Validity.DecisionRun.invoke": ["method"],
+      "Reference.Validity.DecisionRun.limit": ["first"],
+      "Reference.Validity.DecisionRun.run": ["agree"]
+    },
+    "DecisionInput": {
+      "evidence": ["checked", "choices", "position"]
+    },
     "FormCases": {
       "Reference.Validity.DecisionScan.compile": ["matching", "needs", "right_side"],
       "decide Reference.Validity.DecisionScan.compile": ["bad_guard", "every_arm", "generic", "identity", "no_bound", "no_fact", "parameter", "plain", "relation", "reversed", "unmarked", "wrong_sign"],
