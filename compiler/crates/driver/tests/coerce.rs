@@ -620,3 +620,79 @@ fn an_empty_vector_can_be_recast_then_grow_on_both_sides_of_another_recast() {
         "../../../../litmus/transmute/recast-grow.accept.prvb"
     ));
 }
+
+#[test]
+fn nested_wrappers_keep_every_part_across_a_join_or_cut() {
+    use std::fmt::Write;
+
+    fn wrap(mut inner: String, depth: usize, value: bool) -> String {
+        for _ in 0..depth {
+            inner = if value {
+                format!("W {{ value: {inner} }}")
+            } else {
+                format!("W<{inner}>")
+            };
+        }
+        inner
+    }
+
+    let mut source = String::from(
+        "use foundation::mem::Coerce;
+         #[repr(transparent)]
+         #[derive(Copy)]
+         struct W<T: Copy> { value: T }
+         fn main() -> u32 {\n",
+    );
+    let mut seed = 111u64;
+    let mut next = |limit| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        (seed >> 32) as usize % limit
+    };
+    for case in 0..12 {
+        let rows = 1 + next(3);
+        let cols = 1 + next(4);
+        let count = rows * cols;
+        let (src, dst, outer, inner) = (next(4), next(4), next(3), next(3));
+        let leaf = wrap(String::from("u32"), dst, false);
+        let ty = if case % 2 == 0 {
+            format!("[{leaf}; {count}]")
+        } else {
+            format!("[[{leaf}; {cols}]; {rows}]")
+        };
+        let ty = wrap(ty, outer, false);
+        // Assign a separate sentinel to every position and inspect
+        // each destination directly. Two inverse mistakes cannot cancel.
+        let parts: Vec<_> = (0..count).map(|i| case * 100 + i + 1).collect();
+        let values: Vec<_> = parts
+            .iter()
+            .map(|n| wrap(format!("{n}u32"), src, true))
+            .collect();
+        let elements = if case % 2 == 0 {
+            values
+                .chunks(cols)
+                .map(|row| format!("[{}]", row.join(", ")))
+                .collect::<Vec<_>>()
+                .join(", ")
+        } else {
+            values.join(", ")
+        };
+        let input = wrap(format!("[{elements}]"), inner, true);
+        writeln!(source, "let x{case}: {ty} = {input}.coerce();").unwrap();
+        for (i, n) in parts.iter().enumerate() {
+            let indices = if case % 2 == 0 {
+                format!("[{i}]")
+            } else {
+                format!("[{}][{}]", i / cols, i % cols)
+            };
+            let start = ".value".repeat(outer);
+            let end = ".value".repeat(dst);
+            writeln!(
+                source,
+                "if x{case}{start}{indices}{end} != {n} {{ return {case}; }}"
+            )
+            .unwrap();
+        }
+    }
+    source.push_str("42\n}\n");
+    runs::runs(&source);
+}

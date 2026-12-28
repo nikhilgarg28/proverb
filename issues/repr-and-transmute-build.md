@@ -1714,3 +1714,21 @@ executable completed. Its exported prelude matches the checked-in
 file byte for byte. The isolated harness returned the expected 261
 diagnostic entries. All three generic reader, writer and slice tests
 that had failed during development passed together on rerun.
+
+### Comparing the generic readers and the order of parts
+
+On the intermediate compiler the full byte-class driver test had 44
+passes and five failures. With the round-trip and import fixes all
+five reruns passed, including the check that field bounds are available
+only in the generated proof. The isolated harness gave the expected
+results for 178 accepted sources. There were 17 recorded gaps in other
+directories. The result files for positive cases, packages and 261
+diagnostic entries were unchanged. Workspace Clippy passed.
+
+Added a runtime comparison to complement the 10,000 type pairs checked
+against a list of parts. Twelve examples with a fixed seed vary the
+array dimensions and the wrappers around both arrays and elements.
+After a join or cut they check each destination element against its
+original position. The driver test returned 42 on C, Cranelift and LLVM
+in dev and release. Changing only the first expected element in a
+temporary copy made the C dev run return 0.
