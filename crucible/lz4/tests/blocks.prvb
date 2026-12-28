@@ -1,21 +1,34 @@
-use lz4::decode;
+use lz4::{decode, Plain};
+use std::logical::{Model, read_at, length, snapshots};
 
 fn check(block: &[u8], expected: &[u8]) needs(&Abort) {
     let mut bytes = [0xa5u8; 64];
-    let result = decode(&block, &mut bytes[..]);
+    let mut out = &mut bytes[..];
+    let result = decode(&block, &mut out);
     let size = match result {
         Some(n) => n,
         None => return assert(false),
     };
+    let input = snapshots<u8>(snap!(block));
+    let output = snapshots<u8>(snap!(out));
+    let _input: @(length(input) === block.len()) = _;
+    let _output: @(length(output) === out.len()) = _;
+    let decoded: @lz4::Decoded(input, output, size) = _;
+    if size > 0 && block.len() > 0 {
+        let same = lz4::last_literal(input, output, model!(size), decoded, _);
+        let i = block.len() - 1;
+        let j = size - 1;
+        let _last: @(out[j] === block[i]) = same(model!(i), model!(j), _, _, _, _);
+    }
     assert(size == expected.len());
     let mut i = 0usize;
     while i < expected.len() {
         assert(i < 64);
-        assert(bytes[i] == expected[i]);
+        assert(out[i] == expected[i]);
         i += 1;
     }
     if size < 64 {
-        assert(bytes[size] == 0xa5);
+        assert(out[size] == 0xa5);
     }
 }
 
@@ -101,4 +114,66 @@ fn terminal_restrictions() needs(Abort) {
     reject(&missing[..]);
     reject(&short[..]);
     reject(&late[..]);
+}
+
+// Sufficient space and a single short token rule out failure. Neither
+// an abort capability nor a comparison loop is needed by this client.
+fn unpack(input: &[u8], out: &mut [u8]) -> (size: usize)
+    needs(
+        @(0 < input.len()),
+        @(input[0] >> 4 < 15),
+        @((input[0] >> 4) + 1 === input.len()),
+        @(input.len() <= out.len() + 1),
+    )
+    gives(
+        @(size + 1 === input.len()),
+        @(size <= final!(out).len()),
+        @(forall |j: Nat| j < size ==> final!(out)[j] === input[1 + j]),
+    )
+{
+    let bytes = snapshots<u8>(snap!(input));
+    let _size: @(length(bytes) === input.len()) = _;
+    let b: @(0 < length(bytes)) = _;
+    let n = input[0] >> 4;
+    let head: @(n === u8::model(read_at(bytes, 0, b)) >> 4) = _;
+    let small: @(n < 15) = _;
+    let size: @(n + 1 === length(bytes)) = _;
+    let fits: @(n <= out.len()) = _;
+    let cap = out.len();
+    let room: @Plain(bytes, cap) = Plain::Fits(b, model!(n)) @ (head, small, size, fits);
+    match decode(&input, &mut out) {
+        None => {
+            let no: @(!Plain(bytes, cap)) = _;
+            std::ops::unreachable(no(room))
+        },
+        Some(size) => {
+            let read: @(
+                Plain(bytes, cap)
+                    ==> (
+                        size + 1 === input.len()
+                            && forall |i: Nat|
+                                i < size
+                                    ==> i < out.len()
+                                        ==> 1 + i < input.len() ==> out[i] === input[1 + i]
+                    )
+            ) = _;
+            let _all = read(room);
+            let _size: @(size + 1 === input.len()) = _;
+            let copy: @(
+                forall |j: Nat|
+                    j < size ==> j < out.len() ==> 1 + j < input.len() ==> out[j] === input[1 + j]
+            ) = _;
+            let _bytes: @(forall |j: Nat| j < size ==> out[j] === input[1 + j]) =
+                |j, h| copy(j, h, _, _);
+            return size # (_size, _, _bytes);
+        },
+    }
+}
+
+#[test]
+fn literal_client() needs(Abort) {
+    let block = [0x30u8, 4, 5, 6];
+    let mut out = [0u8; 3];
+    assert(unpack(&block[..], &mut out[..]) == 3);
+    assert(out[0] == 4 && out[1] == 5 && out[2] == 6);
 }
