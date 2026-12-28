@@ -11976,6 +11976,42 @@ fn main() {}
     }
 }
 
+#[test]
+fn strategy_errors_name_current_values_read_in_the_goal() {
+    let w = Workspace::new();
+    for (source, want) in [
+        (
+            r#"fn get(n: usize) -> Option<usize> { Some(n) }
+fn f(x: usize, y: usize) {
+    if let Some(a) = get(x) {
+        if let Some(b) = get(y) {
+            prove!(a + x <= b || b + y <= a) by search;
+        }
+    }
+}"#,
+            "a + x <= b || b + y <= a",
+        ),
+        (
+            r#"fn write(_out: &mut [u8]) {}
+fn f(out: &mut [u8]) {
+    write(&mut out);
+    prove!(forall |i: Nat| i < out.len() ==> out[i] === 0) by search;
+}"#,
+            "List::length(out) ==> out[",
+        ),
+    ] {
+        w.write("main.prvb", source);
+        let out = w.run(&["check", "main.prvb"]);
+        let errors = text(&out);
+        assert!(!out.status.success(), "{errors}");
+        assert!(
+            errors.contains("P0312") && errors.contains(want),
+            "{errors}"
+        );
+        assert!(!errors.contains(['$', '%']), "{errors}");
+    }
+}
+
 /// In run-time code, what a strategy was left with is said in the words of
 /// the program: the compiler's own names of values are not shown.
 #[test]

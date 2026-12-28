@@ -6119,7 +6119,7 @@ impl Types<'_> {
             return Ok(c::TmTree::Var { x: need(slot) });
         }
         let id = self.fresh_hole(node, callee, s)?;
-        let hole = self.hole_at(id, node, s)?;
+        let hole = self.strategy_hole(id, node, s, Some(&goal))?;
         Ok(super::holes::written(goal, hole))
     }
 
@@ -6155,6 +6155,16 @@ impl Types<'_> {
     /// The hole `id`, left at `node`, with what the strategy written there
     /// reads (`logic.prove.strategy`).
     pub(super) fn hole_at(&self, id: u32, node: t::NodeId, s: &mut Scope) -> R<c::TmTree> {
+        self.strategy_hole(id, node, s, None)
+    }
+
+    pub(super) fn strategy_hole(
+        &self,
+        id: u32,
+        node: t::NodeId,
+        s: &mut Scope,
+        written: Option<&c::TmTree>,
+    ) -> R<c::TmTree> {
         use super::strategy::{COMPUTE, LINEAR, crate_of, request};
         let within = crate_of(self.d.path_of(self.d.path));
         let strategy = match self.d.strategy(node) {
@@ -6169,22 +6179,47 @@ impl Types<'_> {
                 let given = std::mem::replace(&mut s.given, outer);
                 s.goal = goal;
                 s.strategies.push((id, node));
-                return Ok(request(id, strategy?, within, self.named_binders(s), given));
+                return Ok(request(
+                    id,
+                    strategy?,
+                    within,
+                    self.named_binders(s, written),
+                    given,
+                ));
             }
         };
         s.strategies.push((id, node));
-        Ok(request(id, strategy, within, self.named_binders(s), vec![]))
+        Ok(request(
+            id,
+            strategy,
+            within,
+            self.named_binders(s, written),
+            vec![],
+        ))
     }
 
     /// The binders in scope and what the program calls them.
-    fn named_binders(&self, s: &Scope) -> Vec<(String, c::TmTree)> {
+    fn named_binders(&self, s: &Scope, written: Option<&c::TmTree>) -> Vec<(String, c::TmTree)> {
         let binders = s.binders.iter().rev().enumerate();
-        binders
+        let mut names: Vec<_> = binders
             .filter_map(|(i, x)| {
                 let name = s.names.get((*x)?.0 as usize)?;
                 Some((name.clone(), c::TmTree::Bound { i: i as u32 }))
             })
-            .collect()
+            .collect();
+        // The checker replaces each read by the place's value at this point.
+        // Keep that exact association for diagnostics. Only include reads
+        // already in the goal, never an unrelated or moved local.
+        if let Some(goal) = written {
+            let mut reads = Vec::new();
+            super::collect_now(goal, &mut reads);
+            for (id, x) in reads {
+                if !x.contains(['$', '%']) && !names.iter().any(|(name, _)| *name == x) {
+                    names.push((x.clone(), c::TmTree::Now { id, x }));
+                }
+            }
+        }
+        names
     }
 
     /// `names!(f, ..)` (`logic.strategy.names`): the numbers of what the
