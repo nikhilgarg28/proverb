@@ -15567,3 +15567,55 @@ fn a_proof_match_uses_the_equation_of_the_current_read() {
     }
     success(check(source));
 }
+
+#[test]
+fn explain_a_kept_proof_immediately_after_a_branch() {
+    let w = Workspace::new();
+    let source = r#"fn descend(p: bool, n: usize) -> (i: usize)
+    needs(@(0 < n), @(n <= 16))
+    gives(@(i < n))
+{
+    let mut lo = 0usize;
+    let mut hi = n;
+    let mut bounds: @(lo < hi && hi <= n) = _;
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2;
+        let _inside: @(lo < mid && mid < hi) = _;
+        if p {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+        bounds = _;
+    }
+    lo
+}
+"#;
+    let check = |program: &str| {
+        w.write("main.prvb", program);
+        w.run(&["check", "main.prvb", "--verify-incremental", "--json"])
+    };
+    let diagnostic = |program: &str| {
+        let out = check(program);
+        let errors = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(out.status.code(), Some(1), "{errors}");
+        let error: Value = serde_json::from_str(&errors).unwrap();
+        assert_eq!(error["code"], "P0312", "{errors}");
+        error
+    };
+    for (prefix, offset) in [("", 0), ("\n\n", 2)] {
+        let d = diagnostic(&format!("{prefix}{source}"));
+        assert_eq!(d["primary"]["line"], 16 + offset, "{d}");
+        assert_eq!(d["secondary"][0]["line"], 11 + offset, "{d}");
+        assert!(d.to_string().contains("same form on every path"), "{d}");
+        assert!(d.to_string().contains("moving `bounds = _`"), "{d}");
+    }
+    let carried = source
+        .replace("        bounds = _;\n", "")
+        .replace(" = mid;", " = mid;\n            bounds = _;");
+    success(check(&carried));
+    let bad_arm = diagnostic(&carried.replace("lo = mid;", "lo = hi;"));
+    assert_eq!(bad_arm["primary"]["line"], 13, "{bad_arm}");
+    assert!(!bad_arm.to_string().contains("each arm"), "{bad_arm}");
+    success(check(&carried));
+}

@@ -324,7 +324,59 @@ pub fn rejection<'a>(
             "Match the proof of `False` itself, or give an arm for each way the proposition is proved.",
         );
     }
+    if failure.code == crate::codes::PROOF_NOT_FOUND.0
+        && let Some((branch, assignment)) = after_branch(at)
+    {
+        failure.notes.push("A proof declared inside an arm goes out of scope there. A new fact about the current values must have the same form on every path to carry past the branch.".into());
+        failure.help = format!(
+            "Try moving `{}` to the end of each arm that continues, after its last write.",
+            assignment.text(text).trim_end_matches(';'),
+        );
+        let site = branch
+            .child(Kind::If)
+            .or_else(|| branch.child(Kind::Match))
+            .unwrap_or(branch);
+        return Ok((
+            f.file,
+            failure
+                .at(at, text)
+                .also(site.span(), "these paths rejoin before the proof"),
+        ));
+    }
     Ok((f.file, failure.at(at, text)))
+}
+
+/// Only offer the placement hint for an explicit proof assignment
+/// immediately after a choice. Inspect one block on the error path.
+/// In particular a failed call or a failure inside an arm gets no hint.
+fn after_branch(at: Node<'_>) -> Option<(Node<'_>, Node<'_>)> {
+    let statement = match at.kind() {
+        Kind::ExprStmt => at,
+        Kind::AssignExpr => at.parent()?,
+        Kind::Hole => at.parent()?.parent()?,
+        _ => return None,
+    };
+    let assignment = statement.child(Kind::AssignExpr)?;
+    assignment.child(Kind::Hole)?;
+    let block = statement.parent()?;
+    if block.kind() != Kind::Block {
+        return None;
+    }
+    let prev = block
+        .children()
+        .take_while(|n| n.index() != statement.index())
+        .filter(|n| !n.is_token())
+        .last()?;
+    let choice = if prev.kind() == Kind::ExprStmt {
+        prev.children().find(|n| !n.is_token())?
+    } else {
+        prev
+    };
+    match choice.kind() {
+        Kind::IfExpr if choice.child(Kind::Else).is_some() => Some((choice, assignment)),
+        Kind::MatchExpr => Some((choice, assignment)),
+        _ => None,
+    }
 }
 
 /// Source diagnostics for failed premises of the checked program. A
