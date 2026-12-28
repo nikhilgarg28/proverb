@@ -4,6 +4,13 @@ import Reference.Validity.Apart
 import Reference.Validity.Arithmetic
 import Reference.Validity.ArmParts
 import Reference.Validity.ArmCases
+import Reference.Validity.Smaller
+import Reference.Validity.StructuralCalls
+import Reference.Validity.CallTree
+import Reference.Validity.CallMeasure
+import Reference.Validity.RecursiveCall
+import Reference.Validity.InductionCases
+import Reference.Validity.NestedCases
 import Reference.Validity.PartUse
 import Reference.Validity.PartEvidence
 import Reference.Validity.PropOccurrence

@@ -3800,18 +3800,181 @@
       }
     ]
   },
-  "logic.fn.total.prop": {
-    "open": "Prove structural descent along names and applications at one fixed parameter for all calls, and the alternative of an explicit measure.",
+  "logic.fn.total": {
+    "open": "Account for mutual groups under the accepted amendment in chapter 127 and the remaining declaration and trait cycle cases. The conflicting flag-refinement example remains open. The chapter 14 fuel translation is a separate obligation.",
     "parts": [
       {
-        "quote": "for an arm with one part, `@ h` names that part",
-        "scope": "A lone pattern name identifies a single part exactly when the arm has one part.",
+        "quote": "Every recursive call of a logic fn is on a structurally smaller part of a parameter, exposed by a `match`, or it decreases a measure declared with `#[decreases(e)]`, where `e` is a `Nat` or an `Int`.",
+        "scope": "For a single function the measure and structural judgments share the same invocation relation. Given the actual projections, a well-founded interpretation exists and its equations have a unique solution.",
         "proofs": [
-          "PartUse.singleton",
-          "PartUse.combined"
+          "CallTree.terminating",
+          "CallTree.equation",
+          "CallTree.unique",
+          "RecursiveCall.decided",
+          "RecursiveCall.refused",
+          "RecursiveCall.founded",
+          "RecursiveCall.order",
+          "NestedCases.length"
+        ]
+      },
+      {
+        "quote": "At each recursive call the measure must be smaller, and for an `Int` non-negative; both are proof obligations.",
+        "scope": "At each resolved call, both checks concern the actual callee. The integer case checks its lower bound in addition to strict decrease. The natural case needs only decrease.",
+        "proofs": [
+          "CallMeasure.present_iff",
+          "CallMeasure.checked",
+          "CallMeasure.lower",
+          "CallMeasure.founded",
+          "InductionCases.measured",
+          "InductionCases.no_floor"
+        ]
+      },
+      {
+        "quote": "Recursion on a proof of a declared proposition is [logic.fn.total.prop](70-proposed-inductive-propositions.md).",
+        "scope": "For a proof parameter, the matched part supplies an induction hypothesis. Search on a whole condition does not.",
+        "proofs": [
+          "InductionCases.from_whole",
+          "InductionCases.trans_call"
         ]
       }
     ]
+  },
+  "logic.fn.total.nested": {
+    "open": "The decided example nested-match-changes-refined.reject.prvb conflicts with RFC 0031 when the outer flag changes but the list shrinks. See the companion design issue recursion-changing-another-argument. The structural criterion is separate from this disputed final verdict.",
+    "parts": [
+      {
+        "quote": "In [logic.fn.total](05-logic.md), a recursive call is structural when its argument, at one parameter that is the same for every recursive call, is a variable bound by a `match` on that parameter, at any depth of nested patterns, at a field of a constructor of the parameter's type whose declared type, before instantiation, is that type itself.",
+        "scope": "Check direct nominal self fields before substitution through every match in the origin. A single position must work at all calls. Both eligible parameters of dot identify the same well-founded invocation relation. Folding over both actual tails gives 6, rules out 14 and reads the new head at each call.",
+        "proofs": [
+          "Smaller.direct_iff",
+          "Smaller.smaller",
+          "StructuralCalls.eligible_iff",
+          "StructuralCalls.kept",
+          "StructuralCalls.common",
+          "StructuralCalls.no_common",
+          "StructuralCalls.reorder",
+          "StructuralCalls.accepted",
+          "StructuralCalls.rejected",
+          "StructuralCalls.fixed",
+          "CallTree.founded",
+          "CallTree.below",
+          "CallTree.descends",
+          "CallTree.terminating",
+          "CallTree.equation",
+          "CallTree.unique",
+          "NestedCases.length",
+          "NestedCases.deep",
+          "NestedCases.part_of_body",
+          "NestedCases.inner",
+          "NestedCases.tails",
+          "NestedCases.projects",
+          "NestedCases.wf",
+          "NestedCases.folded",
+          "NestedCases.empty",
+          "NestedCases.dot",
+          "NestedCases.own_head"
+        ]
+      },
+      {
+        "quote": "A variable reached through a nested container or a tuple is not.",
+        "scope": "No container, tuple or parameter field becoming recursive only after substitution counts as a direct field.",
+        "proofs": [
+          "NestedCases.nested",
+          "NestedCases.tuple",
+          "NestedCases.instantiated"
+        ]
+      },
+      {
+        "quote": "Every other recursive call needs `#[decreases(e)]`. A recursive call that is neither is P0312.",
+        "scope": "At a recursive call set, structural failure without a declared measure is P0312. The alternative checks a measure over data parameters.",
+        "proofs": [
+          "RecursiveCall.decided",
+          "RecursiveCall.refused",
+          "RecursiveCall.founded",
+          "RecursiveCall.order"
+        ]
+      }
+    ]
+  },
+  "logic.fn.total.prop": {
+    "complete": "At the resolved calls of one proof-returning function. Argument origin includes the full chain of pattern bindings, with typed applications recorded in binder order. Evidence at a measure obligation ranges over every invocation of that site.",
+    "parts": [
+      {
+        "quote": "In [logic.fn.total](05-logic.md), a recursive call of a logic fn that returns a proof is structural when its argument at one proof parameter, the same for every recursive call, is a *smaller name*: a name bound by a proof pattern to a part that is a self-reference (`logic.prop.match.parts`; for an arm with one part, `@ h` names that part), where the pattern matches that parameter or another smaller name; or such a name applied to arguments, when the part is under `forall` or `==>`.",
+        "scope": "Each proof path starts at the same parameter position on every call, follows a nonempty chain of matched self-reference parts and supplies every argument of any quantifiers and implications. A proof argument cannot drive a value result.",
+        "exhaustive": "All candidates are retained in declaration order under every permutation of the sites. The well-founded tree argument handles arbitrary depth and branching, assuming the resolved projections follow the corresponding derivation branches.",
+        "proofs": [
+          "PartUse.singleton",
+          "PartUse.combined",
+          "Smaller.premise_iff",
+          "Smaller.direct_iff",
+          "Smaller.smaller",
+          "Smaller.applied",
+          "StructuralCalls.eligible_iff",
+          "StructuralCalls.kept",
+          "StructuralCalls.common",
+          "StructuralCalls.no_common",
+          "StructuralCalls.reorder",
+          "StructuralCalls.accepted",
+          "StructuralCalls.rejected",
+          "StructuralCalls.fixed",
+          "CallTree.founded",
+          "CallTree.below",
+          "CallTree.descends",
+          "CallTree.terminating",
+          "CallTree.equation",
+          "CallTree.unique",
+          "InductionCases.le_call",
+          "InductionCases.le",
+          "InductionCases.depth_two",
+          "InductionCases.different",
+          "InductionCases.applied",
+          "InductionCases.unsaturated",
+          "InductionCases.value_result"
+        ]
+      },
+      {
+        "quote": "A name bound to a whole condition of several parts is not a smaller name, nor is a proof computed from one.",
+        "scope": "Calling on a multiple-part condition, a computed proof, or a proof found by search cannot substitute for descent on a smaller name.",
+        "exhaustive": "Origin is syntactic. Neither denotational equality of proofs nor a fact found in the arm changes it.",
+        "proofs": [
+          "Smaller.whole",
+          "InductionCases.derived",
+          "InductionCases.from_whole",
+          "InductionCases.condition_name"
+        ]
+      },
+      {
+        "quote": "A recursive call that is neither structural nor measured by `#[decreases(e)]` over non-proof parameters is P0312. ``` logic fn trans(a: State, b: State, c: State, ab: @Reachable(a, b), bc: @Reachable(b, c)) -> @Reachable(a, c) { match ab { Reachable::Same @ eq => { rewrite a => b by eq; bc } Reachable::Via(m) @ (step, rest) => Reachable::Via(m) @ (step, trans(m, b, c, rest, bc)), // structural: rest is a smaller name } } ```",
+        "scope": "Without a common structural position the proof needs an explicit measure over non-proof parameters. A declared measure needs a strict decrease at each call and a nonnegative callee for integers. Failure is P0312. The recursive trans argument is the first proof, with other arguments free to change.",
+        "exhaustive": "Both methods have exact success and rejection judgments on nonempty call lists. Each establishes well-foundedness for the same call relation. The induction hypothesis composes two paths at arbitrary endpoints.",
+        "proofs": [
+          "CallMeasure.independent",
+          "CallMeasure.ignores_proofs",
+          "CallMeasure.present_iff",
+          "CallMeasure.checked",
+          "CallMeasure.lower",
+          "CallMeasure.founded",
+          "RecursiveCall.decided",
+          "RecursiveCall.refused",
+          "RecursiveCall.founded",
+          "RecursiveCall.order",
+          "InductionCases.trans_call",
+          "InductionCases.trans",
+          "InductionCases.measured",
+          "InductionCases.proof_in_measure",
+          "InductionCases.no_floor"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/inductive-propositions/induction-applied.accept.json": "InductionCases.applied",
+      "litmus-packages/inductive-propositions/induction-depth-two.accept.json": "InductionCases.depth_two",
+      "litmus-packages/inductive-propositions/reachable-le.accept.json": "InductionCases.le_call",
+      "litmus-packages/inductive-propositions/reachable-trans.accept.json": "InductionCases.trans_call",
+      "litmus-packages/inductive-propositions/induction-on-derived.reject.json": "InductionCases.derived",
+      "litmus-packages/inductive-propositions/induction-on-whole.reject.json": "InductionCases.from_whole"
+    }
   },
   "logic.if": {
     "complete": "At a logical conditional with resolved operand types, the partition of the condition, the branch contexts and the selected result are exact. Includes RFC 0113 on both kinds of proof-carrying condition.",
@@ -3972,7 +4135,7 @@
     "parts": [
       {
         "quote": "A declared proposition `R` may refer to itself only in a part of an arm's condition, written in the final expression of the arm's block. Each such *self-reference* is the whole part, or the whole part under a prefix of `forall |x: T, ..|` binders and right sides of `==>` whose left sides do not mention `R`: `forall |x: Nat| x < n ==> R(x, m)`.",
-        "scope": "The only recursive site is the root of a part, possibly under an arbitrary sequence of quantifiers and right sides of implications. Record the arguments in order.",
+        "scope": "The only recursive site is the root of a part, possibly under an arbitrary sequence of quantifiers and right sides of implications. Record the arguments in order. An exposed premise supplies exactly the route checked for induction through an applied proof name.",
         "exhaustive": "Induction on the shape is exhaustive. The route exists exactly for a legal occurrence of this declaration. Empty and mixed prefixes are included.",
         "proofs": [
           "PropOccurrence.exposed",
@@ -3980,7 +4143,11 @@
           "PropOccurrence.inspected",
           "ArmCases.reachable",
           "ArmCases.accessible",
-          "ArmCases.parity"
+          "ArmCases.parity",
+          "Smaller.premise_iff",
+          "Smaller.direct_iff",
+          "Smaller.applied",
+          "InductionCases.applied"
         ]
       },
       {
@@ -4085,11 +4252,16 @@
       },
       {
         "quote": "`@ h` binds the whole condition, as `logic.prop.match` says; for an arm with one part that is the part.",
-        "scope": "The single name denotes precisely the whole condition. That names the individual part only for singleton arms.",
+        "scope": "The single name denotes precisely the whole condition. That names the individual part only for singleton arms. Following a proof name as a recursive argument requires one exposed premise, including the singleton whole pattern. Applied binders must agree with its route.",
         "exhaustive": "No multiple-part whole name is mistaken for a separate recursive premise.",
         "proofs": [
           "PartUse.singleton",
-          "PartUse.combined"
+          "PartUse.combined",
+          "Smaller.premise_iff",
+          "Smaller.direct_iff",
+          "Smaller.applied",
+          "InductionCases.le_call",
+          "InductionCases.condition_name"
         ]
       },
       {

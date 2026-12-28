@@ -524,6 +524,28 @@
     }
   },
   "Proof obligations": {
+    "NestedCases": {
+      "Reference.Validity.NestedCases.fold": ["dot", "empty", "folded", "own_head"],
+      "Reference.Validity.NestedCases.total": ["part_of_body"],
+      "decide Reference.Validity.StructuralCalls.structural": ["inner", "instantiated", "length", "nested", "tails", "tuple"],
+      "evidence": ["deep", "projects", "wf"]
+    },
+    "InductionCases": {
+      "Reference.Validity.RecursiveCall.decideCalls": ["no_floor"],
+      "Reference.Validity.StructuralCalls.structural": ["different"],
+      "decide Reference.Validity.RecursiveCall.decideCalls": ["measured", "proof_in_measure"],
+      "decide Reference.Validity.StructuralCalls.structural": ["applied", "condition_name", "depth_two", "derived", "from_whole", "le_call", "trans_call", "unsaturated", "value_result"],
+      "evidence": ["le", "trans"]
+    },
+    "CallMeasure": {
+      "Reference.Validity.CallMeasure.check": ["checked"],
+      "Reference.Validity.CallMeasure.present": ["present_iff"],
+      "Reference.Validity.CallMeasure.value": ["ignores_proofs", "lower"],
+      "evidence": ["founded", "independent"]
+    },
+    "CallTree": {
+      "evidence": ["below", "descends", "equation", "founded", "terminating", "unique"]
+    },
     "ArmCases": {
       "Reference.Validity.ArmParts.declare": ["dependent"],
       "Reference.Validity.ArmParts.flatten": ["reachable"],
@@ -667,6 +689,25 @@
     }
   },
   "Source checking": {
+    "RecursiveCall": {
+      "Reference.Validity.RecursiveCall.decideCalls": ["order", "refused"],
+      "evidence": ["founded"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.RecursiveCall.decideCalls": ["decided"]
+    },
+    "StructuralCalls": {
+      "Reference.Validity.StructuralCalls.candidates": ["common", "no_common", "reorder"],
+      "Reference.Validity.StructuralCalls.eligible": ["eligible_iff"],
+      "Reference.Validity.StructuralCalls.structural": ["rejected"],
+      "evidence": ["fixed", "kept"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.StructuralCalls.structural": ["accepted"]
+    },
+    "Smaller": {
+      "Reference.Validity.Smaller.direct": ["applied", "direct_iff", "whole"],
+      "Reference.Validity.Smaller.premise": ["premise_iff"],
+      "Reference.Validity.Smaller.test": ["smaller"]
+    },
     "PropOccurrence": {
       "Reference.Validity.PropOccurrence.expose": ["located"],
       "Reference.Validity.PropOccurrence.inspect": ["reported"],

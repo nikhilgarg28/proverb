@@ -661,6 +661,42 @@ including the recursive tree, a number with a proof of its bound, and
 the distinction between a proposition field and a proof field. The
 axiom audit excludes classical choice throughout these four modules.
 
+### Recursion through matched parts
+
+[Smaller](Smaller.lean) follows an argument back through the actual
+sequence of resolved pattern bindings. A proof step must name one
+self-reference and apply the arguments of its positive route in order.
+A matched whole condition with several parts, a computed proof or a
+proof found by search cannot be the smaller name. A proof can drive
+recursion only for a proof result. A data step uses the declared field
+head and its original parameters before substitution.
+
+[StructuralCalls](StructuralCalls.lean) finds every position that
+decreases at every call, in declaration order. A recursive definition
+needs at least one. [RecursiveCall](RecursiveCall.lean) combines this
+judgment with [CallMeasure](CallMeasure.lean) for a single function.
+An explicit measure over data parameters needs a checked decrease at
+every call and, for an integer, a nonnegative callee. The order of call
+sites cannot affect the decision or change the successful result.
+
+[CallTree](CallTree.lean) proves well-foundedness for each of these
+methods on the same invocation relation. A direct projection must follow
+one branch of the interpreted data or proof derivation. This is a local
+premise on the interpretation of resolved bindings. Arbitrary branching
+allows universally quantified proof premises. The resulting equations
+have a unique solution for the same body and actual invocations.
+This semantic argument does not prescribe a Core implementation.
+
+[InductionCases](InductionCases.lean) covers all six induction fixtures
+and the failure of independently choosing a different position at each
+call. [NestedCases](NestedCases.lean) supplies the projection argument
+for recursion on two lists. Both positions qualify. The actual recursive
+call takes both tails, giving 6 for the dot product of [2] and [3, 4].
+The nested-data rule remains partial pending the
+[flag decision](https://github.com/nikhilgarg28/proverb/blob/3a313bcc2b3d71878235c8c516cd7e8cb7c295fd/issues/recursion-changing-another-argument.md).
+The accepted group amendment in chapter 127 governs mutual cycles.
+Chapter 14's fuel translation is separate from these source judgments.
+
 ### Constructing and eliminating propositions
 
 [ArmParts](ArmParts.lean) splits the final, ungrouped conjunction of an

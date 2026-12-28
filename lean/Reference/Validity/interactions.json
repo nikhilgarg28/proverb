@@ -2352,5 +2352,70 @@
         "scope": "A name for a multiple-part condition cannot be a separately bound induction hypothesis."
       }
     ]
+  },
+  "Termination by a common structural position or an explicit measure": {
+    "rules": [
+      "logic.fn.total",
+      "logic.fn.total.nested",
+      "logic.fn.total.prop",
+      "logic.prop.decl.recursive",
+      "logic.prop.match.parts"
+    ],
+    "open": "Lift the fixed-position proof to the compilation of recursive equations, mutual groups and generic methods. Resolve the disputed outer-flag fixture.",
+    "evidence": [
+      {
+        "proof": "Smaller.direct_iff",
+        "rules": [
+          "logic.fn.total.prop",
+          "logic.fn.total.nested",
+          "logic.prop.match.parts",
+          "logic.prop.decl.recursive"
+        ],
+        "scope": "A direct step follows the declared field or uses the exact pattern binding and fully applied positive route supplied by the proposition rules."
+      },
+      {
+        "proof": "StructuralCalls.fixed",
+        "rules": [
+          "logic.fn.total.prop",
+          "logic.fn.total.nested"
+        ],
+        "scope": "A successful recursive definition has a position that decreases on every call."
+      },
+      {
+        "proof": "RecursiveCall.order",
+        "rules": [
+          "logic.fn.total.prop",
+          "logic.fn.total.nested",
+          "logic.fn.total"
+        ],
+        "scope": "Permuting the calls preserves the entire output, including all eligible positions or the failure."
+      },
+      {
+        "proof": "RecursiveCall.founded",
+        "rules": [
+          "logic.fn.total.prop",
+          "logic.fn.total.nested",
+          "logic.fn.total"
+        ],
+        "scope": "Successful decisions use one and the same invocation relation for both termination arguments."
+      },
+      {
+        "proof": "CallTree.unique",
+        "rules": [
+          "logic.fn.total.prop",
+          "logic.fn.total.nested",
+          "logic.fn.total"
+        ],
+        "scope": "At a well-founded relation every solution of the same recursive equations agrees, including all actual arguments."
+      },
+      {
+        "proof": "CallMeasure.lower",
+        "rules": [
+          "logic.fn.total.prop",
+          "logic.fn.total"
+        ],
+        "scope": "A checked measure decreases at the actual callee and its value there is nonnegative."
+      }
+    ]
   }
 }

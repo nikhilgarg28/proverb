@@ -644,6 +644,49 @@ example : RuleTask.apply (some (Transforms.ProofExit.stage ⟨.empty,.runtimeVal
 
 end
 
+section
+open Validity.InductionCases
+
+example : RuleTask.apply (some (Transforms.StructuralCalls.stage (Validity.NestedCases.lists 0)
+    [])) .pending = .advance (.filled []) := rfl
+example : RuleTask.apply (some (Transforms.StructuralCalls.stage (Validity.NestedCases.lists 0)
+    [⟨1,fun _ => .computed⟩])) .pending = .reject .P0312 := rfl
+example : RuleTask.apply (some (Transforms.StructuralCalls.stage transHeader
+    [atSlot 3,atSlot 4])) .pending = .reject .P0312 := rfl
+example : RuleTask.apply (some (Transforms.StructuralCalls.stage transHeader
+    [atSlot 4,atSlot 3])) .pending = .reject .P0312 := rfl
+example : RuleTask.apply (some (Transforms.StructuralCalls.stage transHeader
+    [atSlot 4,atSlot 4])) .pending = .advance (.filled [4]) := rfl
+example : RuleTask.apply (some (Transforms.StructuralCalls.stage acc
+    [applyPart [.proof,.value]])) .pending = .reject .P0312 := rfl
+example : RuleTask.apply (some Transforms.InductionCases.applied)
+    .pending = .advance (.filled [1]) := rfl
+example : RuleTask.apply (some Transforms.InductionCases.depth_two)
+    .pending = .advance (.filled [2]) := rfl
+example : RuleTask.apply (some Transforms.InductionCases.from_whole)
+    .pending = .reject .P0312 := rfl
+example : RuleTask.apply (some Transforms.InductionCases.proof_in_measure)
+    .pending = .reject .P0312 := rfl
+example : RuleTask.apply (some (Transforms.RecursiveCall.stage args edge lemma3
+    (recurse .computed) [] (.declared (natural 0) (count 0)))) .pending =
+    .advance (.filled .measure) := rfl
+example : RuleTask.apply (some (Transforms.RecursiveCall.stage args edge lemma3
+    (recurse (.matched 2 [viaPart])) [] (.declared shifted negative))) .pending =
+    .reject .P0312 := rfl
+example : RuleTask.apply (some (Transforms.RecursiveCall.stage args edge lemma3
+    (recurse (.matched 2 [viaPart])) [] .inferred)) .pending =
+    .advance (.filled (.positions [2])) := rfl
+example : RuleTask.apply (some (Transforms.RecursiveCall.stage args edge lemma3
+    (recurse (.matched 1 [viaPart])) [] .inferred)) .pending = .reject .P0312 := rfl
+example : RuleTask.apply (some Transforms.NestedCases.tails)
+    .pending = .advance (.filled [0,1]) := rfl
+example : RuleTask.apply (some Transforms.NestedCases.nested)
+    .pending = .reject .P0312 := rfl
+example : RuleTask.apply (some Transforms.NestedCases.instantiated)
+    .pending = .reject .P0312 := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -664,11 +707,15 @@ run_cmd do
         `Reference.Validity.NamedDecision, `Reference.Validity.NamedCases,
         `Reference.Validity.ArmParts, `Reference.Validity.PropOccurrence,
         `Reference.Validity.PartUse, `Reference.Validity.PartEvidence,
-        `Reference.Validity.ProofExit, `Reference.Validity.ArmCases].any
+        `Reference.Validity.ProofExit, `Reference.Validity.ArmCases,
+        `Reference.Validity.Smaller, `Reference.Validity.StructuralCalls,
+        `Reference.Validity.CallTree, `Reference.Validity.CallMeasure,
+        `Reference.Validity.RecursiveCall, `Reference.Validity.InductionCases,
+        `Reference.Validity.NestedCases].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do
-          throwError "{name} unexpectedly uses {ax} in a decision or proposition judgment"
+          throwError "{name} unexpectedly uses {ax} in a decision, proposition or recursion judgment"
 
 open Lean in
 run_cmd do
