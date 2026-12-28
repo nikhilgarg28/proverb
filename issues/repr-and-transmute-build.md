@@ -1877,3 +1877,22 @@ into a nested array of signed bytes passed. Changing only the middle
 runtime test to compare with one instead of zero was rejected with
 P0297. The focused run before this extension produced the same list
 of 17 outstanding positives in other features across 178 programs.
+
+### Summing by value
+
+Added a third function to the vectorized sum test. Its slice contains
+four-byte arrays aligned to one. The loop converts each element to
+u32 with transmute before adding it. The driver test checked the
+sequence of optimized LLVM instructions and the vector reduction for
+all three versions.
+
+On x86-64 at 54a4b36f, the by-value version compiled to the same
+328 bytes as the original word sum above. The same C harness checked
+all 4,098 lengths against wrapping multiplication and a Rust sum using
+u32::from_ne_bytes. Callgrind counted 13,314,359 instructions for
+Proverb and 13,325,614 for Rust, including buffer initialization.
+
+The library comparison for 094cad07 included reads_valid and 21
+declarations of sound. Lean accepted 4,872 definitions, 348 inductive
+types and 12,488 judgements. Both wrong definitions were refused. The
+13 arithmetic declarations in lean-unfinished-judgements.md remain.

@@ -364,9 +364,9 @@ fn a_union_reads_the_active_variant_at_a_nonzero_offset() {
 
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 #[test]
-fn a_view_keeps_the_vectorized_word_loop() {
-    // A plain u8 slice promises only byte alignment. Give both entry
-    // points the same input, storage alignment and variable trip count.
+fn views_and_conversions_keep_the_vectorized_word_loop() {
+    // Only the view needs a word-aligned source. A conversion of a
+    // four-byte array must also vectorize with byte alignment.
     let w = Workspace::new();
     w.write(
         "main.prvb",
@@ -406,6 +406,21 @@ pub extern fn viewed(seed: u32, count: u32) -> u32 {
     let data = [Bytes { data: seed.transmute<[u8; 4]>() }; 4096];
     via_view(&data[..n])
 }
+
+fn by_value(xs: &[[u8; 4]]) -> u32 {
+    let mut s = 0u32;
+    for i in 0..xs.len() {
+        s = s.wrapping_add(xs[i].transmute<u32>());
+    }
+    s
+}
+
+pub extern fn converted(seed: u32, count: u32) -> u32 {
+    let n = count as usize;
+    if n > 4096 { return 0; }
+    let data = [seed.transmute<[u8; 4]>(); 4096];
+    by_value(&data[..n])
+}
 "#,
     );
     let out = w.run(&[
@@ -440,4 +455,5 @@ pub extern fn viewed(seed: u32, count: u32) -> u32 {
             .collect::<Vec<_>>()
     };
     assert_eq!(instructions("ordinary"), instructions("viewed"));
+    assert_eq!(instructions("ordinary"), instructions("converted"));
 }
