@@ -4419,6 +4419,13 @@ def layoutCases : List TraitCase :=
     let bound := apps (c "Layout.uniform_bound") [max, two, A, .nat 2, .nat n, .bound 0, done,
       apps (c "Nat.ble.sound") [.nat 2, .nat n, good]]
     KTm.lam (valid (repeated n)) (apps (c "Layout.field_bound") [max, one, A, repeated n, bound])
+  let offTwo := bytes (apps (c "Layout.offset") [max, two, A, repeated 3])
+  let third (fits : KTm) :=
+    let start := apps (c "Layout.uniform_start") [size]
+    let step (p : KTm) (i : Nat) (prev : KTm) :=
+      apps (c "Layout.uniform_next") [max, p, A, .nat i, .nat 3, fits, prev]
+    apps (c "Layout.uniform_offset") [max, two, A, .nat 2, .nat 3, fits,
+      step one 1 (step zero 0 start), apps (c "Nat.ble.sound") [.nat 2, .nat 3, good]]
   let same (n : Nat) :=
     apps (c "Layout.same_array") [max, A, byte, .nat n]
   let sizeOfBytes (n : Nat) := bytes (apps (c "Layout.array") [max, byte, .nat n])
@@ -4432,6 +4439,11 @@ def layoutCases : List TraitCase :=
    case "array size, different counts" (sameExtent 3 2) (same 3) "core.check.join",
    case "field bounds, second repeated field" (second 2) (twice 2) "ok",
    case "field bounds, repeated field beyond end" (second 1) (twice 1) "core.check.join",
+   case "uniform field offset, two strides"
+     (.pi (valid (repeated 3)) (eqN offTwo (product 2)))
+     (.lam (valid (repeated 3)) (third (.bound 0))) "ok",
+   case "uniform field offset, requires the whole range"
+     (eqN offTwo (product 2)) (third good) "core.check.join",
    case "field bounds, generic middle field"
      (.pi (valid whole) (contains size)) (.lam (valid whole) (field (.bound 0))) "ok",
    case "field bounds, larger width"

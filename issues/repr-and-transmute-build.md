@@ -1788,3 +1788,18 @@ length preserves it on that range.
 Lean checked Machine/Common.lean. Changing the index in the target
 address by one in a temporary copy left observe_pointer with an
 unsolved goal. Connecting the variant equation to unfold! remains.
+
+### Offsets in records with repeated generic fields
+
+The round trip through a record of identical fields uses a stride.
+The validity law names the offset of the field instead. The model
+now proves the offset after a prefix of equal fields from the range
+of the whole record. The generated proof reconstructs the prefix,
+and Core checks the equality at the requested type.
+
+The exported case at two strides passed. Removing the premise for the
+whole range made Core reject its companion. The prelude check passed.
+The first printer and round-trip runs failed because the two new cases
+brought the corpus to 1,504 programs. With the count updated, all three
+checks passed. The repeated generic fields test and the unchanged
+c-one-type-generic example passed on the compiler using this lemma.

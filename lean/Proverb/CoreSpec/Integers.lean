@@ -1068,6 +1068,39 @@ def layoutUniform (finish : Bool) : ProofKernel.Definition :=
           [partsBytes p, logOf m l, countOf m l, i, partsInRange p, inRangeOf m l, .v "prev",
            ap (.c "And.left") [isTrue (inRangeOf m l), eqT nat (size arr) (nmul n (size l)), sizes]]
 
+/-- The byte offset of field i in a record of n equal fields. Use the
+    same prefix and size limit as a general record. -/
+def layoutUniformOffset : ProofKernel.Definition :=
+  let (m, p, l, i, n) : N × N × N × N × N := (.v "max", .v "p", .v "l", .v "i", .v "n")
+  let size := fun x => ap (.c "Layout.size") [m, x]
+  let arr := ap (.c "Layout.array") [m, l, n]
+  let valid := isTrue (inRangeOf m arr)
+  let prev := uniformPrefix m p l i
+  let offset := ap (.c "Layout.offset") [m, p, l, arr]
+  let k := logOf m l
+  let start := nmul (units (partsBytes p) k) (npow k)
+  let atByte := casesNat nat (partsBytes p) (.nat 0) "_" (ifBytes nat m arr (.nat 0) start)
+  let haveOffset := ap (.c "Layout.made_offset")
+    [layoutTy m, .app (.c "Layout.size") m, m, atByte, .app (.c "Layout.overflow") m,
+     layoutPass m (.nat 0) atByte,
+     .lam "_" (isTrue (nble (nmul atByte (.nat 1)) m))
+       (.lam "_" (isTrue (nble (.nat 1) (succ m))) (reflT nat (nmul atByte (.nat 1))))]
+  let bound := ap (.c "Layout.uniform_bound") [m, p, l, i, n, .v "h", .v "prev", .v "le"]
+  let ok := isTrue (partsInRange p)
+  let atIndex := eqT nat (partsBytes p) (nmul i (size l))
+  let top := nle (ap (.c "Layout.align") [m, arr]) (succ m)
+  defn "Layout.uniform_offset"
+    (.pi "max" nat <| .pi "p" partsTy <| .pi "l" (layoutTy m) <| .pi "i" nat <| .pi "n" nat <|
+      .pi "_" valid <| .pi "_" prev <| .pi "_" (nle i n) (eqT nat (size offset) (nmul i (size l)))) <|
+    .lam "max" nat <| .lam "p" partsTy <| .lam "l" (layoutTy m) <| .lam "i" nat <| .lam "n" nat <|
+      .lam "h" valid <| .lam "prev" prev <| .lam "le" (nle i n) <|
+        ap (.c "Layout.uniform_offset_eq") [partsBytes p, k, countOf m l, i, countOf m arr,
+          ap (.c "Layout.align") [m, arr], m, size offset,
+          ap (.c "And.right") [ok, atIndex, .v "prev"],
+          ap (.c "And.right") [ok, nle (partsBytes p) (size arr), bound],
+          ap (.c "And.left") [nle (size arr) m, top, ap (.c "Layout.fits") [m, arr]],
+          haveOffset]
+
 def layoutWholeBound : ProofKernel.Definition :=
   let (m, p) : N × N := (.v "max", .v "p")
   let r := ap (.c "Layout.whole") [m, p]
@@ -1244,7 +1277,7 @@ def definitions : List ProofKernel.Definition :=
     (Exported.merge NatLemmas.definitions LinLemmas.definitions)) LayoutLemmas.definitions ++
   [octet, sameSnapshot, layoutMadeSize false, layoutMadeSize true, layoutArraySize,
    layoutMadeSize false true, layoutNonemptyArray, layoutSameArray,
-   layoutUniform false, layoutUniform true, layoutWholeBound, layoutFieldBound false, layoutFieldBound true]
+   layoutUniform false, layoutUniform true, layoutUniformOffset, layoutWholeBound, layoutFieldBound false, layoutFieldBound true]
 
 /-- A program with integer order and arithmetic. -/
 def withIntegers (P : Program) : Program :=

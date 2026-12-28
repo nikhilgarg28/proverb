@@ -3399,11 +3399,21 @@ pub(super) fn derive(
 /// The layout of a repeated field is an array, but the field offset
 /// still carries an ordinary record prefix. Rebuild that many equal
 /// placements and prove the resulting prefix fits in the array.
-fn repeated_field(st: &mut Store, at: Tm, record: Tm, premise: Tm) -> Option<Tm> {
+#[derive(Clone, Copy)]
+enum FieldQuery {
+    Extent(Tm, Tm),
+    Offset(Tm),
+}
+
+fn repeated_field(st: &mut Store, query: FieldQuery, record: Tm, premise: Tm) -> Option<Tm> {
     let [m, elem, n] = args_of(st, record, "Layout.array")?;
     let mut index = 0usize;
-    if let Some([offset, _]) = args_of(st, at, "Nat.add")
-        && let Some([_, placement]) = args_of(st, offset, "Layout.size")
+    let offset = match query {
+        // The first offset may have folded away with the addition.
+        FieldQuery::Extent(at, _) => args_of(st, at, "Nat.add").map_or(at, |[offset, _]| offset),
+        FieldQuery::Offset(offset) => offset,
+    };
+    if let Some([_, placement]) = args_of(st, offset, "Layout.size")
         && let Some([_, mut previous, _, _]) = args_of(st, placement, "Layout.offset")
     {
         while let Some([_, before, _]) = args_of(st, previous, "Layout.field") {
@@ -3415,15 +3425,21 @@ fn repeated_field(st: &mut Store, at: Tm, record: Tm, premise: Tm) -> Option<Tm>
     let mut parts = tm!(st, ["Layout.placed" zero zero ["Bool.false"]]);
     let mut step = tm!(st, ["Layout.uniform_start" ["Layout.size" m elem]]);
     let mut previous = parts;
-    for j in 0..=index {
+    // Bounds use the prefix ending with this field. An offset
+    // uses the prefix immediately before it.
+    let fields = index + usize::from(matches!(query, FieldQuery::Extent(..)));
+    for j in 0..fields {
         let i = mk::nat(st, j);
         previous = parts;
         step = tm!(st, ["Layout.uniform_next" m parts elem i n premise step]);
         parts = tm!(st, ["Layout.field" m parts elem]);
     }
-    let count = mk::nat(st, index + 1);
+    let count = mk::nat(st, fields);
     let yes = decided_as(st, true);
     let le = tm!(st, ["Nat.ble.sound" count n yes]);
+    if matches!(query, FieldQuery::Offset(_)) {
+        return Some(tm!(st, ["Layout.uniform_offset" m parts elem count n premise step le]));
+    }
     let bound = tm!(st, ["Layout.uniform_bound" m parts elem count n premise step le]);
     Some(tm!(st, ["Layout.field_bound" m previous elem record bound]))
 }
@@ -3439,17 +3455,17 @@ pub(super) fn field_bound(
     l: &[(String, c::LogicalTy)],
     goal: Tm,
 ) -> Option<Tm> {
-    let ("And", _, args) = spine(st, goal)? else {
-        return None;
+    let query = if let Some([_, offset, _]) = args_of(st, goal, "Eq") {
+        FieldQuery::Offset(offset)
+    } else {
+        let [fits, end] = args_of(st, goal, "And")?;
+        let fits = beta_head(st, fits);
+        if !layout_range(st, fits) {
+            return None;
+        }
+        let [at, total] = args_of(st, end, "Nat.le")?;
+        FieldQuery::Extent(at, total)
     };
-    let &[fits, end] = &args[..] else { return None };
-    // Calls to a layout query have a type abstraction at the head
-    // until the search reaches the individual conjunct.
-    let fits = beta_head(st, fits);
-    if !layout_range(st, fits) {
-        return None;
-    }
-    let [at, total] = args_of(st, end, "Nat.le")?;
     for (x, a) in l.iter().rev() {
         let Some(p) = prop_of(a)
             .map(|p| beta_head(st, p))
@@ -3460,12 +3476,15 @@ pub(super) fn field_bound(
         let (_, _, args) = spine(st, p)?;
         let premise = mk::var(st, x);
         for &term in &args {
-            if let Some(proof) = repeated_field(st, at, term, premise)
+            if let Some(proof) = repeated_field(st, query, term, premise)
                 && has_type(k, st, l, proof, &prop(goal))
             {
                 return Some(proof);
             }
         }
+        let FieldQuery::Extent(at, total) = query else {
+            continue;
+        };
         let Some((r, m, mut parts)) = args.iter().find_map(|&term| {
             let ("Layout.whole", _, args) = spine(st, term)? else {
                 return None;
@@ -3501,6 +3520,7 @@ pub(super) fn field_bound(
             }
         }
         if let Some([n, _, _]) = args_of(st, parts, "Layout.placed") {
+            let [fits, end] = args_of(st, goal, "And")?;
             let yes = decided_as(st, true);
             let ok = tm!(st, ["Eq" @[1] ["Bool"] ["Bool.true"] ["Bool.true"]]);
             let prefix = tm!(st, ["And.right" ok ["Nat.le" n total] bound]);

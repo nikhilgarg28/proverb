@@ -257,7 +257,57 @@ theorem uniformEnd (used width i n total : Nat) (ok fit : Bool)
   And.intro prev.left (NatLemmas.le_trans _ _ _ (le_of_eq' _ _ prev.right)
     (NatLemmas.le_trans _ _ _ (scale _ _ width le) (le_of_eq' _ _ arr.right.symm)))
 
+theorem bleOfLe (a b : Nat) (h : Nat.le a b) : Nat.ble a b = true := by
+  cases e : Nat.ble a b with
+  | false => exact False.elim (not_succ_le_self' b
+      (NatLemmas.le_trans _ _ _ (ble_false_lt a b e) h))
+  | true => rfl
+
+theorem selectedYes (α : Type) (p : α → Prop) (b : Bool) (fail : α) (pass : b = true → α)
+    (ok : b = true) (good : ∀ h, p (pass h)) : p (select α b fail pass) := by
+  cases b
+  · exact contradiction _ ok
+  · exact good rfl
+
+/-- The extent of a byte offset which is known to fit. -/
+theorem madeOffset (α : Type) (size : α → Nat) (max n : Nat) (fail : α)
+    (pass : Nat.ble (Nat.mul n 1) max = true → Nat.ble 1 (Nat.succ max) = true → α)
+    (good : ∀ x y, size (pass x y) = Nat.mul n 1) (le : Nat.le n max) :
+    size (select α (Nat.ble (Nat.mul n 1) max) fail fun x =>
+      select α (Nat.ble 1 (Nat.succ max)) fail (pass x)) = n :=
+  let p := fun t => size t = n
+  have one : Nat.mul n 1 = n := zero_add' n
+  selectedYes α p _ fail _ (bleOfLe _ _ (NatLemmas.le_trans _ _ _ (le_of_eq' _ _ one) le))
+    fun x => selectedYes α p _ fail (pass x) rfl fun y => (good x y).trans one
+
+theorem exactCursor (used count start align : Nat) (alignedAt : start = used)
+    (bound : Nat.le used (Nat.mul count align)) :
+    Nat.rec (motive := fun _ => Nat) 0
+      (fun _ _ => Nat.rec (motive := fun _ => Nat) 0 (fun _ _ => start) count) used = used := by
+  cases used with
+  | zero => rfl
+  | succ j =>
+    cases count with
+    | zero => exact False.elim (not_succ_le_zero' j
+        (NatLemmas.le_trans _ _ _ bound (le_of_eq' _ _ (zero_mul' align))))
+    | succ _ => exact alignedAt
+
+theorem uniformOffset (used k m i count align max offset : Nat)
+    (atIndex : used = Nat.mul i (Nat.mul m (pow2' k)))
+    (bound : Nat.le used (Nat.mul count align))
+    (fits : Nat.le (Nat.mul count align) max)
+    (atByte : (fun pos : Nat => Nat.le pos max → offset = pos) (Nat.rec (motive := fun _ => Nat) 0
+      (fun _ _ => Nat.rec (motive := fun _ => Nat) 0 (fun _ _ =>
+        Nat.mul (natDiv (Nat.sub (Nat.add used (pow2' k)) 1) (pow2' k)) (pow2' k)) count) used)) :
+    offset = Nat.mul i (Nat.mul m (pow2' k)) :=
+  let boundary := aligned used k (Nat.mul i m) (atIndex.trans (mul_assoc' _ _ _).symm)
+  let cursorEq := exactCursor used count _ align boundary bound
+  let le := NatLemmas.le_trans _ _ _ (le_of_eq' _ _ cursorEq)
+    (NatLemmas.le_trans _ _ _ bound fits)
+  (atByte le).trans (cursorEq.trans atIndex)
+
 #export_definitions exported [
+  "Layout.made_offset", madeOffset; "Layout.uniform_offset_eq", uniformOffset;
   "Layout.made_clipped", madeClipped; "Layout.clipped_array", clippedArray;
   "Layout.same_size", sameSize;
   "Layout.nonempty_made", nonemptyMade; "Layout.nonempty_repeat", nonemptyArray;
