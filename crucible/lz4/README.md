@@ -11,11 +11,21 @@ a distance of two and a length of seven, the next seven bytes are `abababa`.
 The decoder must read the bytes it just wrote. The contract of `expand`
 requires a positive distance into the available history and enough space
 for the whole match. The proof also preserves the history and relates
-every newly written byte to the one at the given distance. `decode`
-guarantees that the output slice keeps its length and that a successful
-count fits. The tests check literal copying, whole-block content and the
-LZ4 format rules. See the [diary](DIARY.md) for the stronger match proof,
-deliberate mistakes and updated timings.
+every newly written byte to the one at the given distance.
+
+## Checked guarantees
+
+On success [decode](src/lib.prvb#L192) returns a count within the original
+capacity and a [derivation](src/block.prvb) relating the whole input to
+the output prefix. It covers tokens, extension bytes, literals, offsets,
+overlapping matches and terminal restrictions. A [client](tests/blocks.prvb)
+uses the proof to identify the last byte of a nonempty result.
+
+For a single short literal run with enough room, the client also proves
+success and equality of every output byte to its corresponding literal.
+General acceptance of compressed blocks remains a test obligation.
+The [diary](DIARY.md) includes failed proofs, deliberate mistakes and
+the effect of a small helper on the optimized copy loop.
 
 ## Checks
 
@@ -37,8 +47,10 @@ length and byte. The benchmark has no liblz4 dependency.
 Try these changes separately in a scratch copy to see what each check catches.
 
 - Remove the `distance == 0` guard. The call to `expand` fails with P0312.
-- Set `min_tail` to five after every match. This compiles, but the
-  `terminal_restrictions` test detects the late match.
+- Return five for short matches in `tail_required`. The twelve-byte
+  condition fails with P0312.
+- Reject the input as soon as it needs a back-reference. This still
+  checks. Two tests catch the refusal.
 
 ## Work per call
 

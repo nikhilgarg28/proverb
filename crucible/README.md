@@ -18,18 +18,31 @@ that fails tells us something different about proof search.
 
 | Diary | What the proof establishes | A bug that still checked |
 |---|---|---|
-| [01 · LZ4](lz4/DIARY.md) | Each match preserves the history and repeats bytes at the given distance | Zeroing the literals |
-| [02 · JSON](json/DIARY.md) | Successful compaction preserves every byte except whitespace outside strings | Selecting the wrong field |
+| [01 · LZ4](lz4/DIARY.md) | Successful decoding accounts for the entire block and each output byte. Short literal-only blocks with room must succeed | Rejecting every block that needs a match |
+| [02 · JSON](json/DIARY.md) | Successful projection compacts the last top-level value whose decoded name matches the query | Rejecting every nonempty query |
 | [03 · Hash map](hashmap/DIARY.md) | An immediate lookup after successful insertion returns the written value. Failure requires a full table without the key | Deleting to an empty slot hides a colliding key |
 
-The JSON and map clients consume their proofs across a package boundary.
-The LZ4 byte proof is internal to match expansion. None of these proofs
-covers the entire format or data structure. The diaries include the
+All three programs use the proofs in client packages. The diaries include
 counterexamples, equivalent rewrites and reduced compiler cases.
+
+## Follow-up checks
+
+I compared each stronger contract with the previous version using ten
+pairs of fresh checks per program, alternating which version went first.
+The last column is the median of the individual differences. These changes
+include refactoring executable code. Each diary also compares release
+runtime and describes the limits of the new proof.
+
+| Program | Earlier check | Stronger check | Paired increase |
+|---|---:|---:|---:|
+| [LZ4 block](lz4/DIARY.md#runtime-and-checking-cost) | 244.21 ms | 600.96 ms | 363.23 ms |
+| [JSON projection](json/DIARY.md#cost-of-the-projection-proof) | 320.47 ms | 1,967.03 ms | 1,638.51 ms |
+| [Hash map lookup](hashmap/DIARY.md#what-it-cost-to-check-and-run) | 260.67 ms | 511.25 ms | 275.10 ms |
 
 ## Measurements
 
-These are medians from ten samples per program at `86134d5af`, using
+These original measurements predate the stronger proofs above. They are
+medians from ten samples per program at `86134d5af`, using
 `python3 crucible/bench.py PACKAGE --samples 10 --json`. The release
 driver was built from `7121e1c56` with Rust 1.101.0 on Linux x86-64,
 Intel Xeon Platinum 8573C. The standard library was warm. Development
@@ -42,11 +55,7 @@ and 30 timed batches succeeded. Each row times a different workload.
 | [JSON](json/) | 324.16 ms | 442.31 ms | 367.10 ms | 554.17 ms | 276 ns |
 | [Hash map](hashmap/) | 211.59 ms | 236.99 ms | 224.31 ms | 330.11 ms | 5.53 µs |
 
-The hash map row predates the [read-after-write proof](hashmap/DIARY.md#what-it-cost-to-check-and-run).
-A later paired run measured fresh checks at 261 ms for membership alone
-and 511 ms with the round trip and failure guarantees.
-
-### What did the proofs cost?
+### What did the first proofs cost?
 
 In a separate experiment I alternated the order of ten pairs of fresh
 checks per program. Each pair used the same executable statements.

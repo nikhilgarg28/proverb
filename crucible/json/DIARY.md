@@ -1,6 +1,143 @@
 # 02 · JSON diary
 
-## From cursor bounds to an output model
+## Can a caller rely on the last matching field?
+
+I wanted the proof to distinguish these three answers for the query `a`
+on `{"a":1,"a":2,"b":{"a":3}}`. The first match is 1, the last top-level
+match is 2, and the last occurrence anywhere is 3. Only **2** is right.
+
+The [client](tests/documents.prvb#L172-L219) now derives two facts from a
+successful `project`. The selected name matches the requested sequence of
+Unicode scalars, and **every later top-level field has a different name**.
+The output is the compaction of precisely the selected value's source span.
+The checked client works on arbitrary byte slices. A separate test runs the
+example above and checks the byte and the offsets.
+
+### Two ways of saying “last”
+
+The parser walks forwards and stores one candidate. I proved
+[Selection](src/document.prvb#L84-L101) at each update. A matching
+top-level field replaces the old candidate. Every other entry keeps it.
+But reading the loop invariant as a client meant mentally replaying the
+whole parser. I wanted a way to ask what comes *after* the chosen field.
+
+[Last](src/document.prvb#L425-L540) starts at a matching name, its colon
+and a complete value. It can extend past a comma and a field only with
+evidence that the next name doesn't match. It ends at the closing delimiter.
+The separate `last_match` lemma works backwards through a completed parse.
+A replacement gives the starting witness. A keep step uses the induction
+hypothesis and proves that this name differs. An empty object, array with
+no match or primitive can't supply a nonempty selection. The only bytes the
+caller permits after the root are whitespace.
+
+My favorite experiment was weakening the *model*. I let a keep step ignore
+a matching name, without touching the parser. The proof failed at
+`prove!(found === false)`. That told me exactly which part of the policy
+the client relied on.
+
+### What ties that theorem to the input?
+
+An abstract sequence of hits would be easy to invent. I wanted evidence
+for the field names, the boundaries of values and the bytes written.
+
+- [Strings](src/strings.prvb) tracks a cursor in the name and another in
+  the key. Scalar steps consume UTF-8 bytes or a JSON escape, including
+  four hex digits per code unit and the surrogate-pair calculation. A failed
+  key read needs a reason such as exhaustion or an invalid continuation.
+  After a mismatch the parser still validates the rest of the name. At the
+  closing quote the key must also be exhausted for a match.
+- [Tokens](src/tokens.prvb) accounts for the exact keywords, the four
+  whitespace bytes and the separate parts of numbers. I could leave number
+  conversion entirely out of the proof. Spelling is what the writer preserves.
+- [Parsed](src/document.prvb#L105) links each child to its parent using byte
+  offsets and depth. A container records whether an entry or separator is
+  due. This rules out a trailing comma. Closing the root and consuming the
+  trailing whitespace yields `Document`. Both `valid` returning true and
+  `compact` succeeding now carry evidence of acceptance by this grammar.
+- [Projection](src/lib.prvb#L348-L429) feeds the selected slice to the
+  existing `Compact` relation. The slice model reduced directly to
+  `drop_list(lo, take_list(hi, xs))`. That was a pleasant surprise after
+  the work needed to transport cursor equalities elsewhere.
+
+### Ruling out failure after selection
+
+I split the public operation into [locate](src/lib.prvb#L92-L129) and
+[write_field](src/lib.prvb#L357-L403). The existing `project` uses both.
+The second call requires evidence relating this span to this input and
+query. In [emit](tests/documents.prvb#L225-L246), a buffer at least as
+large as the uncompressed span rules out `None`. The key model and proof
+arguments disappear at runtime. A shorter buffer can suffice when there
+is whitespace to remove.
+
+The remaining gap is at the front door. I haven't proved that the parser
+accepts every document admitted by the model or that a failed `project`
+means there was no matching field. The evidence is about successful parses,
+and the grammar itself is hand-written. This is why I still ran all 283
+required JSONTestSuite cases and 16 independent Python projections. They
+passed, as did all eight package tests in both profiles.
+
+| Edit in a scratch copy | Result |
+|---|---|
+| Ignore the name, take only the first hit, or let a nested hit replace the candidate | P0312 at the selection proof. |
+| Accept a key prefix or add one to every decoded surrogate pair | P0312 in the string reader. |
+| Ignore trailing garbage or write the wrong span | P0312 at end-of-input or span-width evidence. |
+| Overwrite byte zero after producing the result | P0312 at the public return. |
+| Refuse to write a located field even when there's space | P0312 at the new early return. |
+| Reject every nonempty query in `project` | Checked. Four client tests failed. |
+| Swap `depth == 0 && found` to `found && depth == 0` | Checked and all eight tests passed. |
+
+### What was hard to express?
+
+The [client's logic helper](tests/documents.prvb#L185-L196) is short. I
+first tried unpacking the existential witnesses in the runtime function.
+That got P0232 because a match on a proof must produce a proof. Separating
+the small reasoning step made it clear that the output size comes only
+from the executable call. I'd like the diagnostic to suggest that extraction.
+
+The big cost was stating the grammar, carrying byte positions through
+each call and converting equalities at cursor joins. For example, even
+when a failed delimiter check leaves the cursor in place, I needed to
+transfer `Byte` evidence between the two names with `subst`. I also needed
+`congr` to carry a wrapping multiplication result into the bitwise OR in
+UTF-8 decoding. A library of cursor and slice lemmas would be a useful
+first experiment before adding more automation.
+
+I had an especially slow edit cycle when the dispatch, opening delimiter
+and member loop lived in one function. One library check took 9.7 seconds.
+Extracting `entries` with a checked prefix as its starting condition brought
+the next check down to about 1.1 seconds. Those are individual observations.
+A per-function breakdown of proof search would help distinguish an expensive
+obligation from an oversized context.
+
+### Cost of the projection proof
+
+From `4f1d21699` to `a5e1ade90` the formatted library grew from 609 to
+1,867 lines including comments. That includes refactoring the parser.
+Ten fresh single-threaded check pairs, alternating which revision ran
+first, gave medians of **320.47 and 1,967.03 ms**. All ten pairs were
+slower. The median within-pair increase was 1,638.51 ms. Almost all the
+change in stage medians was in `chapter13-check` (140 to 1,676 ms).
+
+For ten alternating pairs of 65,536 calls on the same workload I measured
+256 and 283 ns per call. The median within-pair difference was 13 ns.
+I changed executable code too, including the parser helpers and how
+keywords are read. The linked harness's `.text` grew from 4,700 to 4,876
+bytes. These numbers compare two implementations and don't isolate the
+cost of erasure.
+
+The separate ten-sample `bench.py` run at `a5e1ade90` gave 2,237 ms to
+check, 1,976 ms to build in development, 1,985 ms to rebuild, 2,311 ms
+for release and 277 ns per call. All 40 compiler samples and ten batches
+succeeded. Even with all 36 typed bodies reused, an unchanged rebuild
+spent a median 1,633 ms in the core checker. That's the part of the edit
+cycle I'd work on first.
+
+## First pass at `86134d5af`
+
+The following notes cover the earlier version with a verified compactor
+and a projection contract limited to bounds.
+
+### From cursor bounds to an output model
 
 The first useful proof was cheap. I could pass a mutable cursor down
 through the parser, promise that it never goes backwards or past the end,
@@ -25,7 +162,7 @@ P0312 pointed at the entire constructor. With names, it pointed at the
 specific missing fact. I also needed an explicit `subst` to turn the
 final cursor into the input length.
 
-## Where it stops
+### Where that proof stopped
 
 In scratch copies, writing zero, stripping spaces inside strings, and
 toggling quote state on byte 35 each got P0312. Swapping the operands
@@ -33,14 +170,13 @@ of `quoted || !blank` checked. Ignoring the field name and always picking
 the last top-level value also checked. The missing-key assertion in
 `last_equal_key_wins` failed.
 
-This distinction matters for clients. The proof specifies how existing
-bytes are compacted. It does not define JSON grammar, establish that
-`valid` recognizes it, or relate the selected span to the requested key.
-`project` calls the verified writer, but its public contract only exposes
-the length facts. I would want a decoded object model before promising
-last-key-wins behavior to another package.
+That proof specified how existing bytes were compacted. It didn't define
+JSON grammar, establish that `valid` recognized it, or relate the selected
+span to the requested key. At this point `project` called the verified
+writer and its public contract exposed only the length facts. I wanted a
+decoded object model before promising last-key-wins behavior to a client.
 
-## Writing and testing
+### Writing and testing
 
 Rust habits made the fixtures harder than the parser. A byte character
 works. A byte string in the same position failed during checking. I used

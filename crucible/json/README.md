@@ -15,11 +15,26 @@ unpaired surrogates and trailing data. It allocates no heap storage.
 
 The writers return `Some(n)` for the first `n` bytes or `None` for invalid
 input, a failed selection or insufficient space. Discard partial output on
-failure. Both prove that the count fits both slices and the output keeps
-its length. On success `compact` also gives the caller a proof of
-`Compact`, the byte relation in the [diary](DIARY.md). The grammar and
-choice of field are tested. This writer reserializes existing tokens and
-does not construct arbitrary new values.
+failure. The writer preserves token spellings and consumes existing values.
+
+## Checked guarantees
+
+A successful parse covers the whole input under the example's grammar.
+The [projection client](tests/documents.prvb#L172-L219) uses the
+[parse proof](src/document.prvb#L425-L540) to show the selected field
+matches the requested name and every later top-level field differs.
+`Compact` relates the returned bytes to precisely this field's source span.
+
+To separate validation from writing, `locate(input, key)` returns
+`None` on rejection, an empty span when there is no match, or the selected
+half-open span. [write_field](src/lib.prvb#L357-L403) takes a nonempty span,
+the logical key and evidence that the span came from this input and query.
+The [second client](tests/documents.prvb#L225-L246) proves writing that
+span into a buffer at least as large as the span must succeed.
+
+These are guarantees about accepted inputs. The [diary](DIARY.md) covers
+which failures are still possible, mutations that the proofs reject and
+the cost of the stronger contracts.
 
 ## Checks
 

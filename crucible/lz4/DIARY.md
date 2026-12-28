@@ -1,9 +1,142 @@
 # 01 · LZ4 diary
 
+## What can a caller prove about the whole block?
+
+The most satisfying proof here is about a byte the decoder never
+checks separately. **If a successful decode writes anything, the last output byte
+comes from the last input byte.** It's a consequence of the block format.
+I proved [`last_literal`](src/block.prvb#L245-L282) separately, using
+only the new `Decoded` guarantee. A [client](tests/blocks.prvb#L4-L23)
+applies it to actual slice indices, before comparing against the test
+oracle.
+
+That one byte is a way to check how well the model composes. The public
+[decode](src/lib.prvb#L192) contract covers **every** successful block.
+
+- [RunLength](src/block.prvb#L7-L29) ties the two nibbles to the lengths.
+  A run of 255s needs a terminating byte, including zero when the length
+  is exactly 15. A match adds four.
+- [Literals and Backref](src/block.prvb#L30-L126) account for the input
+  consumed and output produced. Each literal step writes the corresponding
+  input byte. Each match uses the two actual offset bytes in little-endian
+  order. This is where the earlier history and overlap proofs finally pay off.
+- [Sequences and Decoded](src/block.prvb#L127-L162) chain those steps from
+  input and output position zero to the end of the input and the returned
+  size. After a match the decoder owes at least five final literals and a
+  combined last match and tail of at least twelve bytes.
+
+To prove the last-byte law I took apart the final run. If it follows a
+match, the five-byte minimum rules out an empty run. Otherwise all the
+output is literal, so a nonempty result rules it out too. I then needed
+one reusable lemma, `literal_at`. It walks the copy proof backwards to the
+write that produced an arbitrary byte, using `kept` to step over newer
+writes. Proverb checked that recursion decreases. I didn't need another
+loop at runtime.
+
+### When must decoding succeed?
+
+A successful-result theorem alone would let a decoder reject everything.
+I chose a family of blocks I could describe independently in a caller.
+If the high nibble is below 15, exactly that many bytes follow the token
+and there's room, [unpack](tests/blocks.prvb#L121-L169) has this result.
+
+```proverb
+gives(
+    @(size + 1 === input.len()),
+    @(size <= final!(out).len()),
+    @(forall |j: Nat| j < size ==> final!(out)[j] === input[1 + j]),
+)
+```
+
+No runtime equality check or abort permission. This includes a zero-byte
+payload. The surprisingly useful invariant was that if the original block
+is `Plain`, we're still at the first token. Once the first run ends before
+the input does, I can rule out `Plain` for every later error path.
+
+I tested the boundary in scratch copies.
+
+| Change | Result |
+|---|---|
+| Write zero for every literal | P0312 at the copy step. This passed the earlier proof. |
+| Swap the offset bytes or mask the match nibble with 7 | P0312. The mask diagnostic pointed to the whole decoder. |
+| Allow a five-byte tail after a four-byte match | P0312 at `tail_required`. |
+| Reject every nonempty input | P0312 at the early return. |
+| Reject all blocks that need a match | Checked. `extended_match` and `overlapping_match_and_exact_fit` failed. |
+| Read from `start - distance + i` | Checked and all eight tests passed. |
+
+I have a proof of what success means, plus a sufficient condition for
+success. Completeness for compressed blocks, termination of the executable
+decoder, and the contents of unused output space remain outside the proof.
+The relation is my transcription of the format. I still want the 21
+independent liblz4 cases, which all passed.
+
+### Where the language helped and got in the way
+
+The standard library's `written` and `kept` lemmas let me prove a fact
+about the returned buffer even though I built the model one write at a
+time. I had to repeat the quantified type almost verbatim
+in `unpack` to use its proof. Saving the initial output length in a name
+mattered. Applying the implication with the current length got P0200 even
+though the two lengths were provably equal. Help instantiating a returned
+proof and rewriting its arguments would make the client considerably smaller.
+
+I also tried to use a guarantee bound by `#` after matching on the returned
+option. P0300 said a proof of a fact returned by the call wasn't supported
+there. Giving the fact a typed local name before the match worked. One
+unsuccessful check took over a minute and only identified the declaration
+of `decode`. Factoring out match length and the terminal rule gave the
+checker much smaller contexts and made the tail error local.
+
+A different P0300 only appeared when building. This reduced program passes
+`proverb check` and fails `proverb build`. The declaration in `std/prim.prvb`
+has a contract and a pending body.
+
+```proverb
+fn main() -> u32 {
+    match 3usize.checked_add(4) {
+        Some(n) => n as u32,
+        None => 0,
+    }
+}
+```
+
+I used `overflowing_add` in `decode` and proved the exact sum on success.
+An early warning for reachable pending bodies would have saved a false start.
+
+
+### Runtime and checking cost
+
+A small refactor to help the checker made a big difference to generated
+code. At `a5e1ade90` I had a helper returning an `Option` for the match
+length. The first paired run went from 1.39 to 2.14 µs per page. In the
+disassembly the scalar copy loop advanced by one byte per iteration
+where LLVM had previously unrolled it to four. I tried returning a
+`(count, overflow)` pair and keeping the addition inline. Both restored
+the original machine code. I kept the inline version with the same proof.
+
+From `4f1d21699` to `4c33d2e17` the formatted library grew from 214 to
+767 lines including comments. I ran ten pairs of fresh single-threaded
+checks on the same host, alternating which revision ran first. Medians
+were **244.21 and 600.96 ms**. All ten pairs were slower, with a median
+within-pair increase of 363.23 ms. The largest change in stage medians was
+in `chapter13-check` (97 to 331 ms).
+
+Ten alternating pairs of release batches of 32,768 pages gave medians of
+1.50 and 1.48 µs per page. The linked harnesses had identical 1,894-byte
+`.text` sections. I'd treat the small timing difference as noise.
+
+The separate ten-sample `bench.py` run at `4c33d2e17` gave 483 ms to check,
+709 ms to build in development, 517 ms to rebuild, 624 ms for release
+and 1.45 µs per page. All 40 compiler samples and ten batches succeeded.
+Unchanged rebuilds reused all nine typed bodies and still spent a median
+268 ms in the core checker.
+
+## First pass at `86134d5af`
+
 I revisited the decoder at `7121e1c56`. I wanted to know whether a
 successful check would notice if it produced the wrong page.
 
-## The experiment that changed the contract
+### The experiment that changed the contract
 
 I changed the match loop to write zero instead of the history byte.
 It checked. Both `extended_match` and `overlapping_match_and_exact_fit`
@@ -24,7 +157,7 @@ regardless of distance. The proof survived replacing `at - distance`
 with `start - distance + i` and rewriting the guard as
 `!(distance > 0 && distance <= written)`.
 
-## What it cost to write
+### What it cost to write
 
 The interesting part of the executable loop is still one read and one
 write. The hard part was carrying a fact about **two** older positions
@@ -40,16 +173,16 @@ Coming from Rust, I tried `*pos += 1`. P0206 explained exactly why
 Deleting the loop's length invariant also cost me a bounds proof on the
 first read, despite the slice having no resizing operation.
 
-## What still needs tests
+### What still needed tests
 
-The public `decode` contract still promises length and bounds. It says
+The public `decode` contract then promised length and bounds. It said
 nothing about which blocks succeed or whether each literal came from
-the right position. Zeroing the **literal** copy still checks and fails
-three tests. Requiring only five tail bytes for a short match gets past
+the right position. Zeroing the **literal** copy checked and failed
+three tests. Requiring only five tail bytes for a short match got past
 the checker too. The named `terminal_restrictions` test caught it.
 The failure output was just an explicit abort, so keeping malformed
 cases small helped. All seven client tests and all 21 liblz4-generated
-byte comparisons passed on the final code.
+byte comparisons passed at that point.
 
 ## Timings
 
