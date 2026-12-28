@@ -241,6 +241,18 @@ pub fn example() {
 }
 ```
 
+With [#967](https://github.com/nikhilgarg28/proverb/pull/967) the
+second example checks. I proved the direct snapshot equal to the one
+through a named loan. After a write, reusing the old snapshot failed
+with P0312. Reading through a conflicting exclusive loan failed with
+P0307. This covers the full `[..]` range. The byte string still needs
+separate work.
+
+In a deliberately failing client, the strategy diagnostic with
+[#964](https://github.com/nikhilgarg28/proverb/pull/964) now names
+`LastValue(input, key, out, n)`. That makes it possible to tell which
+buffer the evidence concerns.
+
 ## Timings
 
 The [shared run](../PROGRAMS.md#measurements) gave medians of 324.16 ms

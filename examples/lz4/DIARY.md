@@ -142,6 +142,13 @@ fn main() -> u32 {
 I used `overflowing_add` in `decode` and proved the exact sum on success.
 An early warning for reachable pending bodies would have saved a false start.
 
+I retested signed and unsigned boundaries with the implementation in
+[#963](https://github.com/nikhilgarg28/proverb/pull/963). These now run
+on C, Cranelift and LLVM. A separate experiment with
+[#964](https://github.com/nikhilgarg28/proverb/pull/964) made the failed
+round-trip proof show `out[x20] === input[x20]`. I can tell the two
+buffers apart now. I still have to work out what `x20` stands for.
+
 
 ### Runtime and checking cost
 

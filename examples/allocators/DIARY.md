@@ -78,6 +78,11 @@ fn first() {
 }
 ```
 
+Trying `by search` exposed the remaining goal. The checker knew the
+length of `List::replicate(8, 0)`. It still needed the value of an
+arbitrary in-bounds element. The initial contents were visible through
+the slice loan.
+
 That made the explicit `reset` useful. It supplies a checked construction
 of an arena with room for every supported width, even from arbitrary
 prior contents. I also ran into P0300 with this proof shape.
@@ -98,6 +103,11 @@ failure arm made the last step of `reclaim` a bare `prove!(base === 0)`.
 I added the explicit returned bound `p + width <= tags.len()` to `take`.
 It already followed from the span evidence. Stating it directly also
 let the benchmark narrow the offset to `u32` without unpacking that proof.
+
+I removed the explicit proof steps from a client of `disjoint`.
+With [#964](https://github.com/nikhilgarg28/proverb/pull/964), the failed
+search prints `a + x <= b || b + y <= a`. Being able to see which block
+each width belongs to makes it much easier to pick the next lemma.
 
 Unlike using a Rust allocator through a pointer, the tests could compare
 every tag with an independent byte bitmap. The two deterministic traces

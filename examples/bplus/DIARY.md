@@ -25,6 +25,14 @@ used during rebalancing. It doesn't say the root chose the right two pages.
 For that I'd want a tree model relating each separator to all the keys in
 its subtree, plus a guarantee about the ordered set after each edit.
 
+I used the suffix case to design the proposed
+[slice lemmas](https://github.com/nikhilgarg28/proverb/pull/962).
+The two copy guarantees share an intermediate page and offset.
+Those are the arguments I would give `compose_ranges`. The caller
+then needs just one `range_at` for the requested rank. The prefix still
+needs its own preservation guarantee. The checked example here uses the
+existing list primitives.
+
 ## How much can two scans tell us?
 
 I wanted a property of the public tree itself. [Partition](src/spec.prvb#L74)

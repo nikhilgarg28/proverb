@@ -288,6 +288,20 @@ fn main() -> u32 {
 I constrained `new` to positive capacities. The empty-slice test still
 runs against an explicitly typed `[]`.
 
+### Retesting the reductions
+
+Even `Some(0usize)?` failed with an unrelated `K: Eq` in scope. The
+compiler got stuck resolving `Try` before it could use the index fact.
+With [#966](https://github.com/nikhilgarg28/proverb/pull/966) the program
+above checks. I also tried an index method that returns `Some(i)` when
+`i < N`. Both the hit and miss ran. Removing the guarantee brought back
+a bounds error at `self.xs[i]`, exactly where I wanted it.
+
+With [#965](https://github.com/nikhilgarg28/proverb/pull/965) I tested
+lengths zero and two in one program. Making the initializer increment
+a counter caught a subtle requirement. It must run once even at length
+zero. C, Cranelift and LLVM all gave the expected counts.
+
 ## Timings
 
 In the [shared run](../PROGRAMS.md#measurements) the median check was
