@@ -11545,6 +11545,8 @@ fn infer_logic_arguments_from_either_spelling_of_a_declared_proposition() {
     let source = r#"prop Run(a: Nat, b: Nat) {
     Same => { a === b }
 }
+logic fn evidence<p: Prop>(h: @(p)) -> @(p) { h }
+logic fn whole(x: Nat, y: Nat, h: @Run(x, y)) -> @(Run(x, y)) { evidence(h) }
 logic fn join<a: Nat, b: Nat, c: Nat>(
     ab: @Run(a, b), bc: @(Run(b, c)),
 ) -> @Run(a, c) {

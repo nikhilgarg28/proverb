@@ -11415,7 +11415,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let reader = &self.cx.reader;
         let (due, stated) = (unparen(due), unparen(stated));
         if due.kind() == K::PathExpr
-            && stated.kind() != K::PathType
             && let [seg] = segments(due)[..]
             && let Some(Def::Local(l)) = reader.def(f.file, seg.index())
         {
