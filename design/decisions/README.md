@@ -319,6 +319,7 @@ when it is out of date.
 | [Decision 7: reject unreachable statements everywhere (P0255, `ops.reachable`)](reject-unreachable-statements.md) | 2026-12-15 19:05Z | ch06 | D87 |
 | [A `Relaxed` load never sees a write that comes later, at the price of a branch after it on ARM](relaxed-loads-see-no-later-write.md) | 2026-12-26 09:58Z | `mach.thread`, `asm.instr.atomic` | — |
 | [The compiler has no optimization layer of its own between checked Core and the backends; lowering gives LLVM the proved facts, and complexity is added later](release-pipeline-has-no-shared-rewrite-layer.md) | 2026-12-23 06:56Z | compiler pipeline, release optimization | — |
+| [Resume the full macro language, including user-defined derives, with clean builds and single edits in scope](resume-full-macros.md) | 2026-12-28 | macros, derive, compile time | — |
 | [PROVISIONAL (agent): Keep a linear allocation receipt separate from the interval of bytes](return-receipt.md) | 2026-12-21 | `heap.bytes`, `corp.adopt`, `mem.alloc.trait`, `heap.grants` | — |
 | [Once the statement is gone, `rewrite` is a reserved word, and using it is P0017 with what to write instead; it can become a name later](rewrite-becomes-a-reserved-word.md) | 2026-12-24 07:38Z | `syntax.lex.rewrite`, `syntax.lex.names` (RFC 0120, W3) | — |
 | [`rewrite` goes at once: the repository is converted first and one build removes the statement, with no period in which both ways work](rewrite-goes-without-a-transition.md) | 2026-12-24 07:38Z | `logic.rewrite`, `syntax.stmt` (RFC 0120, W4) | — |

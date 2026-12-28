@@ -136,3 +136,9 @@ The owner confirmed these decisions and requested implementation during M1.
 Keep frozen inputs intact and report migrated examples separately. Add a
 regression test for every uncovered bug. Jitter and incremental work remain
 paused through legacy retirement.
+
+### 2026-12-28, macro work resumes
+
+The [new direction](../design/decisions/resume-full-macros.md) lifts the
+deferral in decision 12. The generator transition and source diagnostics
+still apply. See [the refresh questions](macro-refresh.md).

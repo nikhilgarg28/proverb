@@ -3,6 +3,16 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-28
+
+### Macros (RFC 0016, draft)
+
+- Resume the proposal for typed expression and declaration macros, derives
+  and wrappers. Apply RFC 0138 to constant arguments and distinguish them
+  from the checked helpers a macro runs. Record which new decisions the
+  earlier proposal needs. The accepted grammar and derive rules remain
+  in force during the transition.
+
 ## 2026-12-27
 
 ### Four more steps for claims (RFC 0174, accepted)
