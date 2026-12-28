@@ -6213,10 +6213,24 @@ impl Types<'_> {
         if let Some(goal) = written {
             let mut reads = Vec::new();
             super::collect_now(goal, &mut reads);
-            for (id, x) in reads {
-                if !x.contains(['$', '%']) && !names.iter().any(|(name, _)| *name == x) {
-                    names.push((x.clone(), c::TmTree::Now { id, x }));
+            // Deduplicate by source name, preferring the in-scope binder.
+            // Looking through the growing output for every read is quadratic.
+            if !reads.is_empty() {
+                let mut seen: std::collections::HashSet<&str> =
+                    names.iter().map(|(name, _)| name.as_str()).collect();
+                let mut extra = Vec::new();
+                for (id, x) in &reads {
+                    if !x.contains(['$', '%']) && seen.insert(x) {
+                        extra.push((
+                            x.clone(),
+                            c::TmTree::Now {
+                                id: *id,
+                                x: x.clone(),
+                            },
+                        ));
+                    }
                 }
+                names.extend(extra);
             }
         }
         names
