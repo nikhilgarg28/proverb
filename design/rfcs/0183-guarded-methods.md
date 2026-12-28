@@ -75,6 +75,7 @@ timeout or from an unfinished proof.
 
 | Rule | Examples |
 |---|---|
+| `gen.trait.contract` | `litmus-packages/guarded-methods/repeat.accept.json`, `litmus-packages/guarded-methods/missing-condition.reject.json`, `litmus-packages/guarded-methods/stronger.reject.json` |
 | `gen.trait.condition` | `litmus-packages/guarded-methods/relaxed.accept.json`, `litmus-packages/guarded-methods/law-call.accept.json`, `litmus-packages/guarded-methods/default.accept.json`, `litmus-packages/guarded-methods/law-call.reject.json`, `litmus-packages/guarded-methods/default.reject.json` |
 | `gen.trait.laws` | `litmus-packages/guarded-methods/law-call.accept.json`, `litmus-packages/guarded-methods/law-omit.accept.json`, `litmus-packages/guarded-methods/law-call.reject.json`, `litmus-packages/guarded-methods/law-omit.reject.json` |
 | `gen.trait.omission` | `litmus-packages/guarded-methods/open-argument.reject.json`, `litmus-packages/guarded-methods/law-omit.accept.json`, `litmus-packages/guarded-methods/copy.accept.json`, `litmus-packages/guarded-methods/generic.accept.json`, `litmus-packages/guarded-methods/law-omit.reject.json`, `litmus-packages/guarded-methods/copy.reject.json`, `litmus-packages/guarded-methods/generic.reject.json` |
@@ -116,7 +117,8 @@ an impossible case.
 
 ## Unresolved questions
 
-See [the implementation spelling decision](../../issues/guarded-methods.md).
+The [implementation spelling decision](../../issues/guarded-methods.md)
+requires every supplied method to repeat all conditions. No open choices.
 Check the source model first, then compare both sides of each example
 in the compiler and exercise concrete and generic calls through Core.
 The package examples specify verdicts. The build reports executions.
