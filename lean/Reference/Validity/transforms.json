@@ -790,6 +790,34 @@
     }
   },
   "Trait evidence": {
+    "DeriveDecisionCases": {
+      "Reference.Validity.DecidableDerive.same": ["direct_child", "not_leaf", "rectangle"],
+      "Reference.Validity.DecidableMember.Entry.same": ["omitted"],
+      "Reference.Validity.DeriveDecisionCases.cost": ["cost_cases"],
+      "decide Reference.Validity.DecidableInstance.evaluate": ["tagged_model", "wrong_site"],
+      "decide Reference.Validity.DecidableRequest.derive": ["claim", "dependent", "nested", "targets"]
+    },
+    "DecidableInstance": {
+      "Reference.Validity.DecidableInstance.specialize": ["missing"],
+      "stage": ["comparisonStage", "stage"],
+      "verdict Reference.Validity.DecidableInstance.evaluate": ["evaluated"],
+      "verdict Reference.Validity.DecidableInstance.specialize": ["specializes"]
+    },
+    "DecidableRequest": {
+      "Reference.Validity.DecidableRequest.derive": ["rejected"],
+      "Reference.Validity.DecidableRequest.recursive": ["direct"],
+      "Reference.Validity.DecidableRequest.requirements": ["bounds", "required"],
+      "Reference.Validity.DecidableRequest.usable": ["usable_iff"],
+      "evidence": ["failed_field"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.DecidableRequest.derive": ["derived"]
+    },
+    "DecidableDerive": {
+      "Reference.Validity.DecidableDerive.same": ["compatible", "fields", "identity", "independent"],
+      "Reference.Validity.Stage.check": ["admitted"],
+      "decide Reference.Validity.Stage.check": ["installed"],
+      "evidence": ["proof_fields"]
+    },
     "DecidableCases": {
       "Reference.Validity.DecidableCases.count": ["counts", "of_lists"],
       "Reference.Validity.DecidableCases.pick": ["at_nat", "pick_is"],

@@ -2116,5 +2116,63 @@
         "scope": "The product method reads the deciders of every component and characterizes pointwise identity."
       }
     ]
+  },
+  "Derived identity and the ordinary evidence judgments": {
+    "rules": [
+      "gen.derive.checked",
+      "gen.derive.decidable-eq",
+      "gen.derive.exact-equiv",
+      "gen.std.decidable-eq",
+      "gen.std.exact-equiv",
+      "logic.decide.decider",
+      "logic.decide.known",
+      "logic.prop.match.proof"
+    ],
+    "open": "Relate resolved field visibility to general trait lookup and strategy opening. Account for proof elimination in arbitrary expressions and prove totality at the source declaration boundary.",
+    "evidence": [
+      {
+        "proof": "DecidableDerive.compatible",
+        "rules": [
+          "gen.derive.decidable-eq",
+          "gen.derive.exact-equiv",
+          "gen.std.exact-equiv"
+        ],
+        "scope": "At every pair of finite values of the common schema, the bit agrees with the fieldwise exact relation."
+      },
+      {
+        "proof": "DecidableDerive.independent",
+        "rules": [
+          "gen.derive.decidable-eq",
+          "logic.prop.match.proof"
+        ],
+        "scope": "For any proposition depending on the compared data, the comparison that ignores its proof still decides full identity."
+      },
+      {
+        "proof": "DecidableDerive.admitted",
+        "rules": [
+          "gen.derive.decidable-eq",
+          "gen.std.decidable-eq",
+          "gen.derive.checked"
+        ],
+        "scope": "The checked generated and written members are subject to exactly the same graph restriction."
+      },
+      {
+        "proof": "DecidableInstance.evaluated",
+        "rules": [
+          "gen.derive.decidable-eq",
+          "gen.std.decidable-eq",
+          "logic.decide.decider"
+        ],
+        "scope": "The derived instance checks its obligations and returns exactly the bit deciding identity."
+      },
+      {
+        "proof": "DecidableDerive.fields",
+        "rules": [
+          "gen.derive.decidable-eq",
+          "logic.decide.known"
+        ],
+        "scope": "Computation on constructed values agrees exactly with matching the variant and all compared fields."
+      }
+    ]
   }
 }

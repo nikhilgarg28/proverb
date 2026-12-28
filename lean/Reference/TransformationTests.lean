@@ -487,6 +487,39 @@ example : RuleTask.apply (some (Transforms.DecidableLibrary.resultStage Nat Bool
     (some natural,some boolean))) .pending = .advance (.filled (result natural boolean)) := rfl
 end
 
+section
+open Validity.DeriveDecisionCases
+
+example : RuleTask.apply (some (Transforms.DecidableRequest.stage two
+    (taggedHeader .logicalType))) .pending = .advance (.filled ⟨.logicalType,[0]⟩) := rfl
+example : RuleTask.apply (some (Transforms.DecidableRequest.stage two
+    (taggedHeader .structuralModel))) .pending = .advance (.filled ⟨.structuralModel,[0]⟩) := rfl
+example : RuleTask.apply (some (Transforms.DecidableRequest.stage two
+    ⟨.logicalType,fun _ => ⟨[2,2],false,false,true⟩,[9]⟩)) .pending =
+    .advance (.filled ⟨.logicalType,[2]⟩) := rfl
+example : RuleTask.apply (some (Transforms.DecidableRequest.stage tree
+    ⟨.logicalType,fun _ => ⟨[],false,false,true⟩,[9]⟩)) .pending =
+    .advance (.filled ⟨.logicalType,[9]⟩) := rfl
+example : RuleTask.apply (some Transforms.DeriveDecisionCases.claim) .pending = .reject () := rfl
+example : RuleTask.apply (some Transforms.DeriveDecisionCases.dependent) .pending = .reject () := rfl
+example : RuleTask.apply (some Transforms.DeriveDecisionCases.nested) .pending = .reject () := rfl
+example : RuleTask.apply (some Transforms.DeriveDecisionCases.cost_cases) .pending =
+    .advance (.filled 1) := rfl
+example (h k : 3 < 10) : RuleTask.apply (some (Transforms.DeriveDecisionCases.omitted 3 3 h k))
+    .pending = .advance (.filled true) := rfl
+example : RuleTask.apply (some (Transforms.DeriveDecisionCases.direct_child (.left .unit)
+    (node (.left .unit) (rect 1 2) (.left .unit)) (rect 1 2))) .pending =
+    .advance (.filled false) := rfl
+example : RuleTask.apply (some (Transforms.DecidableInstance.comparisonStage two (fun _ => True)
+    (payload 1 2) (payload 1 2) (tagged true))) .pending = .advance (.filled true) := rfl
+example : RuleTask.apply (some (Transforms.DecidableInstance.comparisonStage two (fun _ => True)
+    (payload 1 2) (payload 1 3) (tagged true))) .pending = .advance (.filled false) := rfl
+example : RuleTask.apply (some (Transforms.DecidableInstance.comparisonStage two (fun _ => True)
+    (payload 1 2) (payload 1 2) (tagged false))) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.DecidableInstance.stage (A := fun _ => Nat) two (fun _ => True)
+    {tagged true with entries := fun _ => none})) .pending = .reject () := rfl
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -498,7 +531,9 @@ run_cmd do
         `Reference.Validity.ClassicalGuard, `Reference.Validity.DeciderReach,
         `Reference.Validity.DeciderSignature, `Reference.Validity.DecisionCases,
         `Reference.Validity.DecidableMember, `Reference.Validity.DecidableLibrary,
-        `Reference.Validity.DecidableTuple, `Reference.Validity.DecidableCases].any
+        `Reference.Validity.DecidableTuple, `Reference.Validity.DecidableCases,
+        `Reference.Validity.DecidableDerive, `Reference.Validity.DecidableRequest,
+        `Reference.Validity.DecidableInstance, `Reference.Validity.DeriveDecisionCases].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

@@ -633,6 +633,34 @@ tuple computation and a comparison that ignores the second field.
 The choice audit also covers these four modules. The clause ledger
 keeps the form table, opening of functions and derive rules separate.
 
+### Deriving a decision of identity
+
+[DecidableRequest](DecidableRequest.lean) reads a resolved struct or
+enum. It rejects a missing field decider, dependence of a data field's
+type on earlier fields, and an occurrence of Self inside a field type.
+A direct recursive child is allowed. Each parameter mentioned by
+compared fields needs a bound on the logical type, or on its model for
+a structural model derive. The plan lists the first occurrences from
+ordinary fields followed by any further parameters of direct Self.
+This order is a deterministic representation of the required set.
+
+[DecidableDerive](DecidableDerive.lean) computes recursively on the
+same finite sums and products used for ExactEquiv. Its truth theorem
+characterizes the variant and every field. On exact field relations it
+also proves agreement with the generated relation. A predicate over
+the whole data tree represents the joint obligations of all proof
+fields. This permits dependencies on earlier data without inspecting a
+proof. The proof rule for eliminating witnesses remains separate.
+
+[DecidableInstance](DecidableInstance.lean) checks the bounds at the
+chosen site, reads all field entries and passes the generated pair of
+members through ordinary installation. Signature safety is a separate
+premise for written and generated members alike.
+[DeriveDecisionCases](DeriveDecisionCases.lean) covers the four fixtures,
+including the recursive tree, a number with a proof of its bound, and
+the distinction between a proposition field and a proof field. The
+axiom audit excludes classical choice throughout these four modules.
+
 ### Transport of logical arguments
 
 [TransportStep](TransportStep.lean) starts with a chosen position among

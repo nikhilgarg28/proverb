@@ -1694,7 +1694,7 @@
     "parts": [
       {
         "quote": "A derived implementation is checked like a written one.",
-        "scope": "Origin preserves the ordinary verdict, accepted outputs and justified rejections. In particular the Structural derive supplies the ordinary member and superclass. Both user origins use the ordinary decision for PartialEq.",
+        "scope": "Origin preserves the ordinary verdict, accepted outputs and justified rejections. In particular the Structural derive supplies the ordinary member and superclass. Both user origins use the ordinary decision for PartialEq. The source flag cannot bypass member checking or a signature ban in a generated DecidableEq implementation.",
         "exhaustive": "The wrapper is parametric over any implementation contract, input, output and error. No validity premise can be skipped by choosing the generated origin.",
         "proofs": [
           "CheckedDerive.uniform",
@@ -1702,7 +1702,10 @@
           "StructuralDerive.generated",
           "StructuralRequest.specializes",
           "EqualityEntry.user_iff",
-          "EqualityEntry.ordinary"
+          "EqualityEntry.ordinary",
+          "DecidableDerive.installed",
+          "DecidableDerive.admitted",
+          "DecidableInstance.specializes"
         ]
       },
       {
@@ -1741,6 +1744,88 @@
         ]
       }
     ]
+  },
+  "gen.derive.decidable-eq": {
+    "complete": "On resolved struct and enum schemas this covers the derive at both targets, its exact bounds, comparison and proof, specialization with visible entries, and declaration rejections. Proof positions are represented by a predicate over the complete compared data.",
+    "parts": [
+      {
+        "quote": "`#[derive(DecidableEq)]` on a logical struct or enum implements it, and `#[derive(Model(derive(DecidableEq)))]` implements it for a type's structural model.",
+        "scope": "A requested logical or structural model implementation supplies the ordinary pair of checked members. Its computation signature undergoes the same check as for written members.",
+        "exhaustive": "Both sites and arbitrary sums of products, including empty, singleton and recursive shapes. Assumes field and type resolution at the requested site.",
+        "proofs": [
+          "DecidableDerive.installed",
+          "DecidableDerive.admitted",
+          "DecidableRequest.derived",
+          "DeriveDecisionCases.targets",
+          "DeriveDecisionCases.tagged_model"
+        ]
+      },
+      {
+        "quote": "`same` is `true` for two values of one variant whose compared fields are the same.",
+        "scope": "The computed bit is true exactly for equal variants and componentwise identity. It agrees with every fieldwise exact relation on that schema.",
+        "exhaustive": "Structural induction on finite values includes direct self recursion, repeated and omitted occurrences, products and all variant pairs.",
+        "proofs": [
+          "DecidableDerive.fields",
+          "DecidableDerive.identity",
+          "DecidableDerive.compatible",
+          "DeriveDecisionCases.rectangle",
+          "DeriveDecisionCases.not_leaf",
+          "DeriveDecisionCases.direct_child",
+          "DeriveDecisionCases.cost_cases"
+        ]
+      },
+      {
+        "quote": "A field that is a proof is not compared: once the compared fields are the same, the two proofs prove one proposition, and are then the same (`logic.prop.match.proof`).",
+        "scope": "The comparison ignores all proof terms, including proofs about earlier fields. Once the values coincide, the evidence inhabits the same proposition and equality of the full values follows.",
+        "exhaustive": "Arbitrary joint predicates over all the compared fields allow any proof requirements, including dependent ones. The only permitted observations are of the data.",
+        "proofs": [
+          "DecidableDerive.proof_fields",
+          "DecidableDerive.independent",
+          "DeriveDecisionCases.omitted"
+        ]
+      },
+      {
+        "quote": "Every compared field's type must be `DecidableEq`, or the type itself.",
+        "scope": "Every ordinary compared field needs a decider, including fields of unselected variants. A direct recursive position calls the generated comparison on smaller data.",
+        "exhaustive": "The schema accounts for every compared field index. For every specialization the member exists exactly with an eligible declaration, every required bound and all field entries.",
+        "proofs": [
+          "DecidableRequest.usable_iff",
+          "DecidableRequest.direct",
+          "DecidableInstance.specializes",
+          "DecidableInstance.missing",
+          "DecidableInstance.evaluated"
+        ]
+      },
+      {
+        "quote": "The implementation of a generic type has that bound on each type parameter that a compared field mentions: `T: DecidableEq` for a logical type, and `ModelOf<T>: DecidableEq` for the model of a run-time type.",
+        "scope": "A parameter is required exactly when a compared field mentions it, including any parameters in a direct Self. The bound targets T on a logical type and ModelOf<T> at the structural model.",
+        "exhaustive": "All parameter indices and both target sites. Repeated occurrences share a bound. Proof-only positions add none.",
+        "proofs": [
+          "DecidableRequest.bounds",
+          "DecidableRequest.required",
+          "DeriveDecisionCases.targets",
+          "DeriveDecisionCases.wrong_site"
+        ]
+      },
+      {
+        "quote": "The derive is rejected on a type with a compared field that has no decider, such as a `Prop` or a function; with a compared field whose type mentions an earlier field; and on a type that occurs inside another type in one of its own fields, such as `List<Self>`.",
+        "scope": "A declaration fails exactly with a field lacking a decision, mentioning an earlier field, or containing the type under another constructor.",
+        "exhaustive": "The three independent tests cover every combination, including multiple failures. A field whose value is a proposition differs from a proof field. Resolution supplies availability under the candidate bounds.",
+        "proofs": [
+          "DecidableRequest.failed_field",
+          "DecidableRequest.rejected",
+          "DeriveDecisionCases.claim",
+          "DeriveDecisionCases.dependent",
+          "DeriveDecisionCases.nested"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/logic-decide/derived-on-a-model.accept.prvb": "DeriveDecisionCases.tagged_model",
+      "litmus/logic-decide/derived-with-fields.accept.prvb": "DeriveDecisionCases.omitted",
+      "litmus/logic-decide/enum-equality.accept.prvb": "DeriveDecisionCases.cost_cases",
+      "litmus/logic-decide/derived-over-a-field-without-it.reject.prvb": "DeriveDecisionCases.claim"
+    }
   },
   "gen.derive.exact-equiv": {
     "complete": "Pass 1 covers both derive sites, all three requested relation levels, every compared component and structural self recursion. Resolved inputs distinguish mutual recursion and custom relations from structural generation.",
@@ -1789,7 +1874,7 @@
         "quote": "The derive writes each implementation with its `symm`, `trans`, `refl` and `exact` proofs, which are checked like written ones."
       },
       {
-        "scope": "Every compared leaf needs visible exact evidence for this derive. Structural derivation uses exactness of the field relations pulled back to snapshots.",
+        "scope": "Every compared leaf needs visible exact evidence for this derive. Structural derivation uses exactness of the field relations pulled back to snapshots. Where fieldwise decisions also exist, their generated comparison agrees with that exact relation.",
         "exhaustive": "The schema accounts for all compared field indices. A single missing component witnesses failure even if other bounds hold.",
         "proofs": [
           "DerivedRelation.generates_iff",
@@ -1803,7 +1888,8 @@
           "EquivalenceOrder.initial_spec",
           "EquivalenceOrder.initial_fork",
           "EquivalenceOrder.premature_rejection_inconsistent",
-          "StructuralDerive.identical"
+          "StructuralDerive.identical",
+          "DecidableDerive.compatible"
         ],
         "quote": "`ExactEquiv` requires it of every compared component's type."
       },
@@ -2225,7 +2311,7 @@
     "parts": [
       {
         "quote": "`std::logical::DecidableEq: Logical` (lang item `logic.decidable_eq`) has two members, `logic fn same(a: Self, b: Self) -> bool` and `logic fn decides(a: Self, b: Self) -> @(Self::same(a, b) === true <==> a === b)`. An implementation defines both, and one whose `decides` does not prove its type is rejected.",
-        "scope": "Installation at the logical lang item requires a Logical parent, a typed same function and a checked decides proof for that exact function. Missing and invalid bodies fail. The additional computation check agrees with the signature bans.",
+        "scope": "Installation at the logical lang item requires a Logical parent, a typed same function and a checked decides proof for that exact function. Missing and invalid bodies fail. The additional computation check agrees with the signature bans. Generated comparisons supply those same members and use the same declaration and signature checks.",
         "exhaustive": "Quantified over every carrier, function, proof status and parent verdict. Every admitted entry has the same denotation on a given carrier. A comparison that omits one component of a pair cannot meet the signature.",
         "proofs": [
           "DecidableMember.installed",
@@ -2235,7 +2321,10 @@
           "DecidableMember.branch",
           "DecidableMember.negative",
           "DecidableMember.relation",
-          "DecidableCases.wrong"
+          "DecidableCases.wrong",
+          "DecidableDerive.installed",
+          "DecidableDerive.admitted",
+          "DecidableInstance.evaluated"
         ]
       },
       {
@@ -2438,7 +2527,7 @@
         "quote": "`std::logical::ExactEquiv: Equiv` (lang item `logic.exact_equiv`) has one member, `logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b)`. Its body is a proof the kernel checks like any logic fn body; an implementation whose body does not prove it is rejected."
       },
       {
-        "scope": "Exactness converts a fact to equality. Reflexivity and substitution recover the relation from equality. Exactness on snapshots is compatible with non-exactness outside the model image. For an exact model the additional condition is injectivity. For an Equiv relation, preserving every predicate from the left operand to the right is equivalent to exactness. A separate DecidableEq entry decides both polarities of the chosen exact relation.",
+        "scope": "Exactness converts a fact to equality. Reflexivity and substitution recover the relation from equality. Exactness on snapshots is compatible with non-exactness outside the model image. For an exact model the additional condition is injectivity. For an Equiv relation, preserving every predicate from the left operand to the right is equivalent to exactness. A separate DecidableEq entry decides both polarities of the chosen exact relation. On the shared schema the decision and the exact derived relation agree at every value.",
         "exhaustive": "The biconditional holds for every relation with these laws, independently of the shape or origin of its implementation.",
         "proofs": [
           "Equivalence.coincides",
@@ -2452,7 +2541,8 @@
           "Structural.faithful",
           "StructuralCases.outside",
           "LogicalComparison.boundary",
-          "DecidableMember.relation"
+          "DecidableMember.relation",
+          "DecidableDerive.compatible"
         ],
         "quote": "With `refl`, it makes `==` and `===` one relation on the type."
       },
@@ -3168,6 +3258,19 @@
       "litmus/logic-decide/classical-two-calls-away.reject.prvb": "DeciderSignature.two_calls"
     }
   },
+  "logic.decide.decider": {
+    "open": "Complete the selection algorithm across proposition forms, a proof for every generated decision, and the diagnostic identifying an undecidable part.",
+    "parts": [
+      {
+        "quote": "A **decider** of a proposition `P(xs)` is a logic fn `d(xs) -> bool` with a proof of `d(xs) === true <==> P(xs)`. `decide!(P)` is a call of `P`'s decider.",
+        "scope": "A derived identity call succeeds exactly with an applicable entry and the bit that decides the proposition. The three color alternatives exercise the selected call.",
+        "proofs": [
+          "DecidableInstance.evaluated",
+          "DeriveDecisionCases.cost_cases"
+        ]
+      }
+    ]
+  },
   "logic.decide.facts": {
     "complete": "At the boundary of a resolved decision and a known boolean equation, covers extraction, aliasing, both branch bindings and the distinction between an annotated guard and a bare call.",
     "parts": [
@@ -3266,7 +3369,7 @@
     "parts": [
       {
         "quote": "Evaluation gives `decide!(a === b)` a value where both sides are numerals, `bool`s or built from constructors: `false` when the constructors differ, and otherwise that of the equations of the fields, together.",
-        "scope": "Primitive decisions reduce on all inputs. On lists, tuples, Option and Result models the standard operations compute by constructor and component on supplied field decisions.",
+        "scope": "Primitive decisions reduce on all inputs. On lists, tuples, Option and Result models the standard operations compute by constructor and component on supplied field decisions. A derived method computes by constructor and component on an arbitrary finite value, recursively traversing direct occurrences of the type.",
         "proofs": [
           "DecidableLibrary.prelude",
           "DecidableLibrary.list_law",
@@ -3274,7 +3377,12 @@
           "DecidableLibrary.result_law",
           "DecidableTuple.components",
           "DecidableCases.nested",
-          "DecidableCases.other"
+          "DecidableCases.other",
+          "DecidableDerive.fields",
+          "DecidableDerive.identity",
+          "DeriveDecisionCases.rectangle",
+          "DeriveDecisionCases.not_leaf",
+          "DeriveDecisionCases.cost_cases"
         ]
       }
     ]
@@ -3537,6 +3645,20 @@
       "litmus/logic-unreachable/if-lemma-after-rewrite.accept.prvb": "DecisionCases.pick",
       "litmus/logic-decide/proposition-condition.reject.prvb": "DecisionCases.proposition"
     }
+  },
+  "logic.prop.match.proof": {
+    "open": "Formalize proof elimination and witness scope, including impossible alternatives. Connect the equality of proofs to the impossibility of extracting which witness was used.",
+    "parts": [
+      {
+        "quote": "Any two proofs of one proposition are the same proof, so a proof does not record which witness it was built with.",
+        "scope": "For any dependent proof component, equality of the data gives equality of both proof-bearing values. The derived bit is independent of the proof.",
+        "proofs": [
+          "DecidableDerive.proof_fields",
+          "DecidableDerive.independent",
+          "DeriveDecisionCases.omitted"
+        ]
+      }
+    ]
   },
   "logic.transport": {
     "open": "The proofs start at resolved positions and terms. Close the repeated-position question on #951, issues/transport-repeated-arguments.md. Relate position selection, argument matching and equality proof elaboration to these steps. Review the combined move and erasure behavior for surrounding contexts.",

@@ -17,13 +17,17 @@ import Reference.Validity.Constant
 import Reference.Validity.Conversion
 import Reference.Validity.CoreOverlap
 import Reference.Validity.DecidableCases
+import Reference.Validity.DecidableDerive
+import Reference.Validity.DecidableInstance
 import Reference.Validity.DecidableLibrary
 import Reference.Validity.DecidableMember
+import Reference.Validity.DecidableRequest
 import Reference.Validity.DecidableTuple
 import Reference.Validity.DeciderReach
 import Reference.Validity.DeciderSignature
 import Reference.Validity.DecisionCases
 import Reference.Validity.DecisionFact
+import Reference.Validity.DeriveDecisionCases
 import Reference.Validity.ConstAlias
 import Reference.Validity.ConstApplication
 import Reference.Validity.ConstDispatch
