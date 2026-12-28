@@ -473,7 +473,7 @@ fn fixed_macro_binding_follows_edits_and_recovers() {
         assert_eq!(resolved.errors(), 0, "{}", resolved.render());
         let revision = resolved.body_revision().unwrap();
         let bodies = revision.changes_since(&before).unwrap();
-        assert_eq!(shown(&resolved, &bodies), [name]);
+        assert_eq!(shown(&resolved, bodies), [name]);
     }
     for (old, new) in [("$e", "$missing"), ("id!(x)", "id!(missing)")] {
         let bad = source.replace(old, new);
