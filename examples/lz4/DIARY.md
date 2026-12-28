@@ -225,7 +225,7 @@ byte comparisons passed at that point.
 
 ## Timings
 
-In the [shared run](../README.md#measurements), ten fresh checks had a
+In the [shared run](../PROGRAMS.md#measurements), ten fresh checks had a
 median of 248.66 ms. A development build took 300.00 ms, its unchanged
 rebuild 282.43 ms and a release build 334.67 ms. All five typed bodies
 were reused every time. The rebuild still spent 95.67 ms in

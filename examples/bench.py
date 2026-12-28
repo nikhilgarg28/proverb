@@ -1,4 +1,4 @@
-"""Check one Crucible package and measure fresh compilations and native execution."""
+"""Check one example package and measure fresh compilations and native execution."""
 
 import argparse
 import hashlib

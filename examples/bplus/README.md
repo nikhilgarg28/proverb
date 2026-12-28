@@ -39,11 +39,11 @@ The [diary](DIARY.md) shows a boundary mistake that passed the proofs.
 
 ## Checks
 
-After [building the driver](../README.md#run-a-benchmark), run from the repository root.
+After [building the driver](../PROGRAMS.md#run-a-benchmark), run from the repository root.
 
 ```sh
-compiler/target/release/proverb test --manifest-path crucible/bplus/Proverb.toml
-python3 crucible/bench.py bplus --samples 5
+compiler/target/release/proverb test --manifest-path examples/bplus/Proverb.toml
+python3 examples/bench.py bplus --samples 5
 ```
 
 The independent client proves pointwise recovery at an arbitrary rank.

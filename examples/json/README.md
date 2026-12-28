@@ -46,13 +46,13 @@ the cost of the stronger contracts.
 
 ## Checks
 
-After [building the driver](../README.md#run-a-benchmark), run from the root
+After [building the driver](../PROGRAMS.md#run-a-benchmark), run from the root
 
 ```sh
-compiler/target/release/proverb test --manifest-path crucible/json/Proverb.toml
-python3 crucible/json/compare.py
-python3 crucible/json/compare.py /path/to/JSONTestSuite
-python3 crucible/bench.py json --samples 10
+compiler/target/release/proverb test --manifest-path examples/json/Proverb.toml
+python3 examples/json/compare.py
+python3 examples/json/compare.py /path/to/JSONTestSuite
+python3 examples/bench.py json --samples 10
 ```
 
 The [client tests](tests/documents.prvb) include exact and short buffers,

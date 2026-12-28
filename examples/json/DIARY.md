@@ -243,7 +243,7 @@ pub fn example() {
 
 ## Timings
 
-The [shared run](../README.md#measurements) gave medians of 324.16 ms
+The [shared run](../PROGRAMS.md#measurements) gave medians of 324.16 ms
 to check, 442.31 ms to build in development, 367.10 ms to rebuild, and
 554.17 ms to build in release. All 20 typed bodies were reused on every
 rebuild, yet `chapter13-check` alone took 136.81 ms. Rebuilds ranged

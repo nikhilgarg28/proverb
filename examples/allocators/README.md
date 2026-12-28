@@ -42,11 +42,11 @@ current live span and ownership.
 
 ## Checks
 
-After [building the driver](../README.md#run-a-benchmark), run from the repository root.
+After [building the driver](../PROGRAMS.md#run-a-benchmark), run from the repository root.
 
 ```sh
-compiler/target/release/proverb test --manifest-path crucible/allocators/Proverb.toml
-python3 crucible/bench.py allocators --samples 5
+compiler/target/release/proverb test --manifest-path examples/allocators/Proverb.toml
+python3 examples/bench.py allocators --samples 5
 ```
 
 The independent oracle keeps a boolean bitmap and a table of live

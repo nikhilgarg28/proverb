@@ -106,8 +106,8 @@ alignment requirement much easier to understand than a long failing trace.
 
 ## Measurements
 
-Five samples of `python3 crucible/bench.py allocators --samples 5 --json`
-on the [shared setup](../README.md#measurements-for-04-and-05) gave a
+Five samples of `python3 examples/bench.py allocators --samples 5 --json`
+on the [shared setup](../PROGRAMS.md#measurements-for-04-and-05) gave a
 median fresh check of 482 ms (458–618 ms), development build of 567 ms,
 unchanged rebuild of 645 ms and release build of 618 ms. Every rebuild
 reused all 26 typed bodies. As with the tree, the unchanged builds varied

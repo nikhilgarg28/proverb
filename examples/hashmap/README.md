@@ -45,11 +45,11 @@ unproved.
 
 ## Checks
 
-After [building the driver](../README.md#run-a-benchmark), run from the root
+After [building the driver](../PROGRAMS.md#run-a-benchmark), run from the root
 
 ```sh
-compiler/target/release/proverb test --manifest-path crucible/hashmap/Proverb.toml
-python3 crucible/bench.py hashmap --samples 10
+compiler/target/release/proverb test --manifest-path examples/hashmap/Proverb.toml
+python3 examples/bench.py hashmap --samples 10
 ```
 
 The [client tests](tests/map.prvb) compare 512 deterministic operations

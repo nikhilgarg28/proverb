@@ -80,8 +80,8 @@ merge or capacity failure.
 
 ## Measurements
 
-Five samples of `python3 crucible/bench.py bplus --samples 5 --json` on
-the [shared setup](../README.md#measurements-for-04-and-05) gave a median
+Five samples of `python3 examples/bench.py bplus --samples 5 --json` on
+the [shared setup](../PROGRAMS.md#measurements-for-04-and-05) gave a median
 fresh check of 448 ms (352–728 ms). Development builds took 473 ms,
 unchanged rebuilds 507 ms and release builds 802 ms. All five rebuilds
 reused all 24 typed bodies. That didn't translate into a reliable wall

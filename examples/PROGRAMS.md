@@ -1,6 +1,6 @@
-# Crucible
+# Verified programs and benchmarks
 
-Crucible is a collection of working programs for testing Proverb. Each program
+These [examples](README.md) exercise Proverb in working programs. Each program
 poses a question about the language, has an independent way to tell whether
 it works, and supplies the same source for compile-time and runtime measurements.
 
@@ -55,7 +55,7 @@ counterexamples, equivalent rewrites and reduced compiler cases.
 
 ## Measurements for 04 and 05
 
-Five samples per program with `python3 crucible/bench.py PACKAGE --samples 5 --json`.
+Five samples per program with `python3 examples/bench.py PACKAGE --samples 5 --json`.
 The release driver used Rust 1.101.0 on Linux x86-64, Intel Xeon Platinum
 8573C, Cranelift for development and LLVM 23 for release. All 40 timed
 compiler invocations and 10 checked runtime batches succeeded. The medians
@@ -84,7 +84,7 @@ runtime and describes the limits of the new proof.
 
 These original measurements predate the stronger proofs above. They are
 medians from ten samples per program at `86134d5af`, using
-`python3 crucible/bench.py PACKAGE --samples 10 --json`. The release
+`python3 examples/bench.py PACKAGE --samples 10 --json`. The release
 driver was built from `7121e1c56` with Rust 1.101.0 on Linux x86-64,
 Intel Xeon Platinum 8573C. The standard library was warm. Development
 used Cranelift and release used LLVM 23. All 120 compiler invocations
@@ -127,12 +127,12 @@ the pinned Rust toolchain installed, run
 ```sh
 (cd compiler && cargo build --locked --release -p proverb-driver)
 export "$(bash .github/scripts/llvm23.sh)"
-python3 crucible/bench.py lz4
-python3 crucible/bench.py json
-python3 crucible/bench.py hashmap
-python3 crucible/bench.py bplus
-python3 crucible/bench.py allocators
-python3 crucible/bench.py lz4 --samples 10 --json > lz4-results.json
+python3 examples/bench.py lz4
+python3 examples/bench.py json
+python3 examples/bench.py hashmap
+python3 examples/bench.py bplus
+python3 examples/bench.py allocators
+python3 examples/bench.py lz4 --samples 10 --json > lz4-results.json
 ```
 
 The runner tests the package first. It measures `check`, development and

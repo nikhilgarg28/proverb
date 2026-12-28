@@ -177,7 +177,7 @@ within-pair increase of 275.10 ms. The largest changes in stage medians
 were `chapter13-check` (63.7 to 250.6 ms) and `chapter13-frontend`
 (29.5 to 110.7 ms).
 
-In a separate `python3 crucible/bench.py hashmap --samples 10 --json`
+In a separate `python3 examples/bench.py hashmap --samples 10 --json`
 run at `38e6d8a37`, the medians were 490.88 ms to check, 541.38 ms to
 build in development, 499.77 ms to rebuild and 621.95 ms for release.
 Every rebuild reused all 31 typed bodies and still spent a median
@@ -290,7 +290,7 @@ runs against an explicitly typed `[]`.
 
 ## Timings
 
-In the [shared run](../README.md#measurements) the median check was
+In the [shared run](../PROGRAMS.md#measurements) the median check was
 211.59 ms, development build 236.99 ms, unchanged rebuild 224.31 ms,
 and release build 330.11 ms. All 13 typed bodies were reused on every
 rebuild. The colliding workload took 5.53 µs per call over batches of

@@ -38,12 +38,12 @@ the effect of a small helper on the optimized copy loop.
 
 ## Checks
 
-Run these commands from the repository root after [building the driver](../README.md#run-a-benchmark).
+Run these commands from the repository root after [building the driver](../PROGRAMS.md#run-a-benchmark).
 
 ```sh
-compiler/target/release/proverb test --manifest-path crucible/lz4/Proverb.toml
-python3 crucible/lz4/compare.py
-python3 crucible/bench.py lz4
+compiler/target/release/proverb test --manifest-path examples/lz4/Proverb.toml
+python3 examples/lz4/compare.py
+python3 examples/bench.py lz4
 ```
 
 The [package tests](tests/blocks.prvb) cover overlap, extension bytes, exact
@@ -74,7 +74,7 @@ initialization, decoding and summing all bytes. The four answers in
 
 The first ten samples used the release driver built from `6537054` on
 Linux x86-64 (AMD EPYC 9V74, Rust 1.101.0). The standard library was warm.
-The measurement command was `python3 crucible/bench.py lz4 --samples 10 --json`.
+The measurement command was `python3 examples/bench.py lz4 --samples 10 --json`.
 
 | Operation | Median |
 |---|---:|
