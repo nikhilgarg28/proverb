@@ -44,6 +44,7 @@ trait TotalOrder: Equiv {                        // implemented by logical types
     logic fn le_trans(a: Self, b: Self, c: Self, ab: @(le(a, b)), bc: @(le(b, c))) -> @(le(a, c));
     logic fn le_total(a: Self, b: Self) -> @(le(a, b) || le(b, a));
     logic fn le_antisym(a: Self, b: Self, ab: @(le(a, b)), ba: @(le(b, a))) -> @(a == b);
+    logic fn le_of_equiv(a: Self, b: Self, eq: @(a == b)) -> @(le(a, b) && le(b, a));
 }
 
 trait Ord: Eq where ModelOf<Self>: TotalOrder {  // implemented by runtime types
