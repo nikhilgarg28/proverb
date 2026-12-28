@@ -979,7 +979,12 @@ impl<'a> Emit<'a> {
     /// Select the byte writers of a fixed union in the scope of its
     /// declaration. A missing implementation is ordinary here. A payload
     /// can have just a few readable fields or a pointer word.
-    fn byte_writers(&mut self, at: Node<'_>, payloads: &[Ty]) -> R<Vec<t::Callee>> {
+    fn byte_writers(
+        &mut self,
+        at: Node<'_>,
+        payloads: &[Ty],
+        fields: &mut Vec<(t::TyId, Vec<t::FieldDecl>)>,
+    ) -> R<Vec<t::Callee>> {
         let Some(item) = self.resolved.world.lang_item("bytes.into") else {
             return Ok(vec![]);
         };
@@ -998,7 +1003,14 @@ impl<'a> Emit<'a> {
         };
         let mut store = crate::ty::Types::resume(&self.sigs.interner, self.view.local.clone());
         let mut writers = vec![];
-        for &ty in payloads {
+        use crate::ty::Store;
+        let mut records = vec![];
+        let mut seen = HashSet::new();
+        let mut pending = payloads.to_vec();
+        while let Some(ty) = pending.pop() {
+            if !seen.insert(ty) {
+                continue;
+            }
             if let Some(evidence) = crate::founded::projection_evidence(
                 self.sigs,
                 &mut store,
@@ -1008,9 +1020,67 @@ impl<'a> Emit<'a> {
                 &[ty],
             ) {
                 writers.push((ty, evidence));
+                continue;
+            }
+            match store.kind(ty) {
+                Kind::Array(elem, _) => pending.push(elem),
+                Kind::Adt(item, args) => {
+                    let Some(adt) = self.sigs.adts.get(&item) else {
+                        continue;
+                    };
+                    if adt.fixed_repr.is_none() {
+                        continue;
+                    }
+                    let args = store.list(args).to_vec();
+                    let mut data = Vec::new();
+                    match adt.kind {
+                        crate::items::AdtKind::Enum => continue,
+                        crate::items::AdtKind::Union => {
+                            for variant in &adt.variants {
+                                let [field] = variant.payload.as_slice() else {
+                                    continue;
+                                };
+                                let member = store.subst(*field, &args);
+                                pending.push(member);
+                                data.push((&variant.name, member, true));
+                            }
+                        }
+                        crate::items::AdtKind::Struct => {
+                            if !adt.fields.iter().all(|f| {
+                                self.resolved
+                                    .world
+                                    .visibility_permits(f.vis, adt.file, self.file)
+                            }) {
+                                continue;
+                            }
+                            for field in adt.fields.iter().filter(|f| !f.logical) {
+                                let member = store.subst(field.ty, &args);
+                                pending.push(member);
+                                data.push((
+                                    &field.name,
+                                    member,
+                                    matches!(field.vis, proverb_resolve::Vis::Public),
+                                ));
+                            }
+                        }
+                    }
+                    records.push((ty, data));
+                }
+                _ => {}
             }
         }
         self.read_more(at, store.into_local())?;
+        for (ty, data) in records {
+            let mut members = Vec::new();
+            for (name, member, public) in data {
+                members.push(t::FieldDecl {
+                    name: name.clone(),
+                    ty: self.ty(at, member)?,
+                    public,
+                });
+            }
+            fields.push((self.ty(at, ty)?, members));
+        }
         let mut out = vec![];
         for (ty, evidence) in writers {
             out.push(t::Callee {
@@ -8371,6 +8441,7 @@ pub fn emit_adt(
                 }
                 variants.push((v.name.clone(), fields));
             }
+            let mut byte_fields = vec![];
             let byte_writers =
                 if adt.kind == crate::items::AdtKind::Union && adt.fixed_repr.is_some() {
                     let mut payloads = Vec::new();
@@ -8379,13 +8450,14 @@ pub fn emit_adt(
                             payloads.push(*ty);
                         }
                     }
-                    e.byte_writers(decl, &payloads)?
+                    e.byte_writers(decl, &payloads, &mut byte_fields)?
                 } else {
                     vec![]
                 };
             e.type_impls(decl)?;
             t::DeclKind::Enum(t::EnumDecl {
                 byte_writers,
+                byte_fields,
                 fixed_layout: adt.fixed_repr.is_some() || adt.foreign,
                 type_params,
                 variants,

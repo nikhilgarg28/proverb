@@ -13083,8 +13083,13 @@ impl Types<'_> {
         Ok(terms)
     }
 
-    fn payload_bytes(&self, decl: &t::EnumDecl, field: &t::FieldDecl) -> Option<c::TmTree> {
-        let pointer = match self.d.ty(field.ty) {
+    fn payload_bytes(
+        &self,
+        decl: &t::EnumDecl,
+        ty: t::TyId,
+        value: c::TmTree,
+    ) -> Option<c::TmTree> {
+        let pointer = match self.d.ty(ty) {
             t::Ty::Ptr(u) => Some((self.env.ptr_addr.as_ref()?, *u)),
             t::Ty::Adt { path, args, .. }
                 if self.d.path_of(*path) == "foundation::option::Option"
@@ -13101,18 +13106,125 @@ impl Types<'_> {
             let method = t_::apps(t_::c(addr, &[]), args);
             // A logical method receives the model. In particular a
             // snapshot of Option is a distinct inductive type.
-            let receiver = self.model_of(self.d.node, field.ty, t_::bound(1)).ok()?;
+            let receiver = self.model_of(self.d.node, ty, value).ok()?;
             let address = t_::app(method, receiver);
             let width = t_::app(
                 t_::c("foundation::mem::layout_size", &[]),
-                self.layout(self.d.node, field.ty).ok()?,
+                self.layout(self.d.node, ty).ok()?,
             );
             t_::apps(t_::c("foundation::mem::digits", &[]), [address, width])
-        } else {
-            let writer = decl.byte_writers.iter().find(|f| f.types == [field.ty])?;
+        } else if let Some(writer) = decl.byte_writers.iter().find(|f| f.types == [ty]) {
             let to_bytes = self.member_fn(self.d.node, writer, None).ok()?;
-            t_::app(to_bytes, t_::bound(1))
+            t_::app(to_bytes, value)
+        } else if let t::Ty::Array { elem, len } = self.d.ty(ty) {
+            // A list recursor keeps the term independent of the count.
+            let e = self.snapshot_type(self.d.node, *elem).ok()?;
+            let bytes = t_::list_ty(t_::int_ty(8, false));
+            let input = t_::list_ty(e.clone());
+            let xs = t_::array_list(e.clone(), len_tm(len), value);
+            let motive = t_::lam(input.clone(), bytes.clone());
+            let empty = t_::app(t_::c("List.Nil", &[]), t_::int_ty(8, false));
+            let head = self.payload_bytes(decl, *elem, t_::bound(2))?;
+            let concat = t_::apps(
+                t_::c("foundation::mem::common_join", &[]),
+                [head, t_::bound(0)],
+            );
+            let step = t_::lam(e.clone(), t_::lam(input, t_::lam(bytes, concat)));
+            t_::apps(t_::c("List.rec", &[1]), [e, motive, empty, step, xs])
+        } else {
+            if let t::Ty::Adt { path, .. } = self.d.ty(ty)
+                && let Some(e) = declared(&self.env.adts.1, self.d.path_of(*path))
+                && (e.tag.is_some() || (e.union && e.fixed_layout))
+            {
+                return self.nested_bytes(decl, ty, value, e);
+            }
+            let (_, fields) = decl.byte_fields.iter().find(|(t, _)| *t == ty)?;
+            let nil = || t_::app(t_::c("List.Nil", &[]), t_::int_ty(8, false));
+            let place = |xs, off, item| {
+                t_::apps(t_::c("foundation::mem::common_place", &[]), [xs, off, item])
+            };
+            let mut prefix = nil();
+            for field in fields {
+                let at = self
+                    .with_layout_type(self.d.node, ty, |t, open| {
+                        c::layout::offset_of(
+                            &mut self.env.layout_declarations(open),
+                            t,
+                            &field.name,
+                        )
+                    })
+                    .ok()?;
+                if at.exceeded {
+                    return None;
+                }
+                let off = at.bytes.map(t_::nat).unwrap_or_else(|| {
+                    t_::apps(
+                        t_::c("Layout.size", &[]),
+                        [
+                            t_::nat(c::layout::max_size(self.env.pointer_width)),
+                            at.layout,
+                        ],
+                    )
+                });
+                let member = c::TmTree::Field {
+                    t: Arc::new(value.clone()),
+                    f: field.name.clone(),
+                };
+                let item = self.payload_bytes(decl, field.ty, member)?;
+                prefix = place(prefix, off, item);
+            }
+            let len = t_::app(
+                t_::c("foundation::mem::layout_size", &[]),
+                self.layout(self.d.node, ty).ok()?,
+            );
+            place(prefix, len, nil())
         })
+    }
+
+    /// Within an enum only its tag is shared. Within another union
+    /// use its own active variant, even when this variant's tag is
+    /// stored only in logic. Padding rounds each element to its stride.
+    fn nested_bytes(
+        &self,
+        decl: &t::EnumDecl,
+        ty: t::TyId,
+        value: c::TmTree,
+        e: &c::EnumDecl,
+    ) -> Option<c::TmTree> {
+        let shape = self.snapshot_shape(self.d.node, ty).ok()?;
+        let mut arms = Vec::new();
+        for (i, (variant, fields)) in self.env.variants_of(&shape)?.iter().enumerate() {
+            let body = if let Some(c::Ty::Int { width, .. }) = e.tag {
+                let bits = if e.tag_values.is_empty() {
+                    i as u64
+                } else {
+                    *e.tag_values.get(i)?
+                };
+                t_::apps(
+                    t_::c("foundation::mem::digits", &[]),
+                    [t_::nat(bits.into()), t_::nat((width / 8).into())],
+                )
+            } else {
+                if !e.union || fields.len() != 1 {
+                    return None;
+                }
+                let (_, data) = decl.byte_fields.iter().find(|(t, _)| *t == ty)?;
+                let payload = data.iter().find(|f| &f.name == variant)?;
+                self.payload_bytes(decl, payload.ty, t_::bound(1))?
+            };
+            arms.push(snapshot_arm(&shape, &value, variant, fields, body));
+        }
+        let elem = t_::int_ty(8, false);
+        let prefix = snapshot_cases(shape, value, t_::list_ty(elem.clone()), 1, arms);
+        let len = t_::app(
+            t_::c("foundation::mem::layout_size", &[]),
+            self.layout(self.d.node, ty).ok()?,
+        );
+        let nil = t_::app(t_::c("List.Nil", &[]), elem);
+        Some(t_::apps(
+            t_::c("foundation::mem::common_place", &[]),
+            [prefix, len, nil],
+        ))
     }
 
     /// A match on the snapshot, in the same form as an explicit
@@ -13138,7 +13250,7 @@ impl Types<'_> {
             // all of its payloads followed by the arm equation.
             let body = if let [field] = source.as_slice()
                 && fields.len() == 1
-                && let Some(value) = self.payload_bytes(decl, field)
+                && let Some(value) = self.payload_bytes(decl, field.ty, t_::bound(1))
             {
                 known = true;
                 t_::apps(

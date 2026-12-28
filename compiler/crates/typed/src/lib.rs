@@ -437,6 +437,10 @@ pub struct EnumDecl {
     /// the same trait selection as an explicit call in this scope.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub byte_writers: Vec<Callee>,
+    /// The visible, instantiated data fields of a fixed payload with
+    /// no writer of its own. Arrays refer to the element type once.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub byte_fields: Vec<(TyId, Vec<FieldDecl>)>,
     /// Its representation is fixed by the source (layout.repr.common).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fixed_layout: bool,

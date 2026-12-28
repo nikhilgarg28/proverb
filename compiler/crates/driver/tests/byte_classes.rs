@@ -1620,15 +1620,14 @@ fn main() {}"#,
 #[test]
 fn a_missing_union_equation_never_means_all_zeros() {
     // Two distinct A variants can have different first bytes, even
-    // though their padded payloads have no IntoBytes implementation.
+    // though the payload has neither a fixed layout nor a writer.
     refused(
         r#"use foundation::mem::common_bytes;
 use foundation::logical::Snap;
-#[repr(C)]
 #[derive(Copy)]
-struct Padded { a: u8, b: u32 }
+struct Opaque { a: u8, b: u32 }
 #[repr(C)]
-union Choice { A(Padded), B(u8) }
+union Choice { A(Opaque), B(u8) }
 logic fn forget(a: Snap<Choice>, b: Snap<Choice>) -> @(
     common_bytes<Choice>(a, 0, 1) === common_bytes<Choice>(b, 0, 1)
 ) {
@@ -1692,5 +1691,114 @@ fn read(p: Ptr<u32>, q: Option<Ptr<u8>>) {
 fn main() {}"#;
     accepted(program);
     let wrong = program.replacen("digits(p.addr()", "digits(q.addr()", 1);
+    refused(&wrong, "P0312", "cannot prove");
+}
+
+#[test]
+fn common_bytes_place_padded_fields_at_their_declared_offsets() {
+    let program = r#"use foundation::mem::{IntoBytes, common_bytes, common_place, part, layout_size};
+use foundation::logical::{Snap, List, append, repeat};
+
+#[repr(C)]
+#[derive(Copy)]
+struct Padded { a: u8, b: u32 }
+#[repr(C)]
+union Choice { A(Padded), B([u8; 8]) }
+
+logic fn active(u: Snap<Choice>, o: Nat, n: Nat) -> @(
+    common_bytes<Choice>(u, o, n) === part(append(match u {
+        Choice::A(x) => part(common_place(common_place(
+            common_place(List::Nil, 0, <u8 as IntoBytes>::bytes(x.a)),
+            4, <u32 as IntoBytes>::bytes(x.b)),
+            layout_size<Padded>(), List::Nil), o, n),
+        Choice::B(b) => part(<[u8; 8] as IntoBytes>::bytes(b), o, n),
+    }, repeat(n, snap!(0u8))), 0, n)
+) {
+    let _opened = prove!(common_bytes<Choice>(u, o, n) === unfold!(common_bytes<Choice>(u, o, n)));
+    _
+}
+fn main() {}"#;
+    accepted(program);
+    let wrong = program.replace("4, <u32", "3, <u32");
+    refused(&wrong, "P0312", "proves");
+
+    let cell = r#"use foundation::mem::{IntoBytes, common_bytes, common_place, part, layout_size};
+use foundation::logical::{List, append, repeat};
+#[repr(C)]
+#[derive(Copy)]
+struct Padded { a: u8, b: u32 }
+#[repr(C)]
+union U { A([Padded; 1]), Other(u8) }
+fn inspect(a: u8, b: u32) {
+    let u = U::A([Padded { a: a, b: b }]);
+    let _see = prove!(common_bytes<U>(snap!(u), 0, 1) === unfold!(common_bytes<U>(snap!(u), 0, 1)));
+    prove!(common_bytes<U>(snap!(u), 0, 1) === part(append(
+        part(append(common_place(common_place(
+            common_place(List::Nil, 0, <u8 as IntoBytes>::bytes(snap!(a))),
+            4, <u32 as IntoBytes>::bytes(snap!(b))),
+            layout_size<Padded>(), List::Nil), List::Nil), 0, 1),
+        repeat(1, snap!(0u8))), 0, 1));
+}
+fn main() {}"#;
+    accepted(cell);
+    let wrong = cell.replace("4, <u32", "3, <u32");
+    refused(&wrong, "P0312", "cannot prove");
+
+    // Even for a large array, there is a single equation for a cell.
+    accepted(
+        r#"use foundation::mem::common_bytes;
+use foundation::logical::Snap;
+#[repr(C)]
+#[derive(Copy)]
+struct Padded { a: u8, b: u32 }
+#[repr(C)]
+union Frame { A([Padded; 4097]), B([u8; 32776]) }
+logic fn opened(u: Snap<Frame>, o: Nat, n: Nat) -> @(
+    common_bytes<Frame>(u, o, n) === unfold!(common_bytes<Frame>(u, o, n))
+) {
+    _
+}
+fn main() {}"#,
+    );
+}
+
+#[test]
+fn a_common_byte_uses_the_stored_tag_or_the_inner_unions_active_member() {
+    let tag = r#"use foundation::mem::{common_bytes, common_place, part, digits, layout_size};
+use foundation::logical::{List, append, repeat};
+#[repr(C, u8)]
+#[derive(Copy)]
+enum E { A = 17, B(u32) = 91 }
+#[repr(C)]
+union U { Tag(E), Other(u8) }
+fn inspect(x: u32) {
+    let u = U::Tag(E::B(x));
+    let _see = prove!(common_bytes<U>(snap!(u),0,1) === unfold!(common_bytes<U>(snap!(u),0,1)));
+    prove!(common_bytes<U>(snap!(u),0,1) === part(append(
+        part(common_place(digits(91,1),layout_size<E>(),List::Nil),0,1),
+        repeat(1,snap!(0u8))),0,1));
+}
+fn main() {}"#;
+    accepted(tag);
+    let ordinal = tag.replace("digits(91,", "digits(1,");
+    refused(&ordinal, "P0312", "cannot prove");
+
+    let inner = r#"use foundation::mem::{IntoBytes, common_bytes, common_place, part, layout_size};
+use foundation::logical::{List, append, repeat};
+#[repr(C)]
+#[derive(Copy)]
+union Inner { X(u8), Y(u32) }
+#[repr(C)]
+union U { Word(Inner), Other(u8) }
+fn inspect(x: u32) {
+    let u = U::Word(Inner::Y(x));
+    let _see = prove!(common_bytes<U>(snap!(u),0,1) === unfold!(common_bytes<U>(snap!(u),0,1)));
+    prove!(common_bytes<U>(snap!(u),0,1) === part(append(
+        part(common_place(<u32 as IntoBytes>::bytes(snap!(x)),layout_size<Inner>(),List::Nil),0,1),
+        repeat(1,snap!(0u8))),0,1));
+}
+fn main() {}"#;
+    accepted(inner);
+    let wrong = inner.replace("bytes(snap!(x))", "bytes(snap!(0u32))");
     refused(&wrong, "P0312", "cannot prove");
 }

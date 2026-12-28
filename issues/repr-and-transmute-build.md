@@ -1952,3 +1952,26 @@ rejection marks in litmus_marks.txt are reported, the passing status
 that litmus/README.md specifies and cargo xtask coverage counts. Keep
 those passing entries. Removing them would fail the stage comparisons
 and leave the marks out of coverage.
+
+### Common fields inside a payload
+
+A fixed record may have no writer because it has padding. For each of
+its visible data fields the observation uses the writer or descends
+into the field. Place each result at the field's offset, then round the
+record to its stride. No fact about common_at changes. A range through
+padding is still refused. A list recursor visits the elements of an
+array with one copy of the equation. For a nested fixed union, select
+its own active payload. For a nested enum with a stored tag, use that
+tag's digits in the target byte order.
+
+All seven focused driver tests passed, as did the four typed inventories
+and the marked errors. The tests include an array of 4,097 padded
+records, a tag of 91 rather than its ordinal, and an inner union with
+a four-byte payload. Shifting a field one byte into padding, using the
+ordinal, or using another payload each gave P0312. With padded fields
+now readable, the test for a wholly opaque arm uses an ordinary record
+without a fixed layout or writer.
+
+All five core corpus tests passed, including checking, printing,
+round-tripping the exports and comparing parallel checking with serial
+checking. The sysroot test for optional binary fields passed as well.

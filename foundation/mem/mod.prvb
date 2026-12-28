@@ -7109,6 +7109,21 @@ impl<T: ?Discard, const MASK: usize> Tagged<T, MASK> {
 #[attr(Lang { item: "parts.common_at" })]
 pub logic fn common_at<U: ?Discard, B: ?Discard>(o: Nat) -> Prop;
 
+// A record without a writer can still have readable fields. Fill gaps
+// only to place the next field. No common range includes those gaps.
+pub logic fn common_place(prefix: List<Snap<u8>>, offset: Nat, field: List<Snap<u8>>) -> List<
+    Snap<u8>,
+> {
+    logical::append(
+        part(logical::append(prefix, logical::repeat(offset, snap!(0u8))), 0, offset),
+        field,
+    )
+}
+
+logic fn common_join(first: List<Snap<u8>>, rest: List<Snap<u8>>) -> List<Snap<u8>> {
+    logical::append(first, rest)
+}
+
 // Without an equation the representation stays opaque, including
 // where the fields are known only through a bound.
 #[attr(Lang { item: "parts.common_storage" })]
