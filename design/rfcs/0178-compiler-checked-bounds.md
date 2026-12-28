@@ -1,6 +1,7 @@
 # RFC 0178: Compiler-checked bounds in trait requirements
 
-- **Status:** accepted
+- **Status:** superseded
+- **Superseded by:** RFC 0183
 - **Issue:** issues/whenever-class-guards.md
 - **Supersedes:** none
 

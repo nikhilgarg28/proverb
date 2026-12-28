@@ -92,7 +92,7 @@ predate numbered RFCs without changing their status.
 | [134-proposed-threads](134-proposed-threads.md) | Threads, atomics, locks, shared statics, `Send`, and types that can't own themselves (RFC 0134, accepted, not built) |
 | [150-proposed-waiting-and-fibers](150-proposed-waiting-and-fibers.md) | Waiting, fibers, groups, cancelling and `select` (RFC 0150, accepted, not built) |
 | [151-proposed-runtimes-and-io](151-proposed-runtimes-and-io.md) | Runtimes of one's own, std's I/O, and simulation (RFC 0151, accepted, not built) |
-| [173-proposed-whenever-traits](173-proposed-whenever-traits.md) | Conditional traits, anchor ownership, generic coverage and explicit use (RFC 0173, accepted) |
+| [183-guarded-methods](183-guarded-methods.md) | Method conditions and checking omissions (RFC 0183) |
 | [175-proposed-memory-of-a-waiting-fiber](175-proposed-memory-of-a-waiting-fiber.md) | How a function that may wait is compiled, and what a waiting fiber keeps (RFC 0175, accepted, not built) |
 | [136-proposed-places-with-proofs](136-proposed-places-with-proofs.md) | Tuples of places that carry proofs (RFC 0136, accepted, not built) |
 | [138-proposed-constants](138-proposed-constants.md) | Constants in modules, functions, implementations and traits, and as text (RFC 0138, accepted, being built) |

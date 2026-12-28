@@ -37,7 +37,9 @@ type: `trait PartialEq: Model where ModelOf<Self>: PartialEquiv`.
 
 r[gen.trait.laws]
 A trait may declare laws. A law is a member that is a logic fn
-returning a proof. An implementation must define it, which means proving it.
+returning a proof. An implementation must prove it for every instance
+covered by the
+member's conditions, subject to `gen.trait.default` and `gen.trait.omission`.
 Generic code uses a law by calling it: `T::trans(a, b, c, ab, bc)`.
 
 ```

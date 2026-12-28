@@ -5,6 +5,13 @@ only the current rules; the history lives here.
 
 ## 2026-12-28
 
+### Conditions on methods (RFC 0183)
+
+The ordinary method `where` clause replaces separate `whenever` traits.
+A required method may be absent only if its conditions are impossible
+at that implementation. Both ordinary and logical methods use this
+rule. RFC 0178's ordinary compiler-checked supertraits remain available.
+
 ### Compiler-checked bounds in traits (RFC 0178, accepted)
 
 A `whenever` guard or ordinary supertrait can require `Copy` and the
