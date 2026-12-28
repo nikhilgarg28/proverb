@@ -27,11 +27,11 @@ private def typed (src : SFile) (r : Resolve.FileResult) : TFile :=
     { pkg := r.pkg, path := src.path, standard := false, src
       names := Std.HashMap.ofList (r.uses.toList.map fun (tok, defn) => (tok, RDef.parse defn)) }
 
-private def check (body args : String) (expected : List String) : IO Unit := do
+private def check (body args : String) (expected : List String) (useBang := true) : IO Unit := do
   let lib ← standardLibrary
   let std := lib.src
   let src := "use std::macros::Expr;\nmacro fn id(x: Expr<u32>) -> Expr<u32> { `" ++ body ++ "` }\n" ++
-             "fn f() -> u32 { id!(" ++ args ++ ") }"
+             "fn f() -> u32 { id" ++ (if useBang then "!" else "") ++ "(" ++ args ++ ") }"
   let f ← parseSource "case.prvb" src
   let some entry := f.child 0 "MacroItem" | throw <| IO.userError "missing macro"
   let packages : Array SPackage := #[⟨"std", true, #[std]⟩, ⟨"app", false, #[f]⟩]
@@ -92,5 +92,11 @@ private def crossPackage (exported : Bool) : IO Unit := do
   check "$x" "" ["P0201"]
   check "$x" "1u32, 2u32" ["P0201"]
   check "true" "1u32" ["P0200"]
+  check "x" "1u32" ["P0271"]
+  check "return $x" "1u32" ["P0273"]
+  check "break" "1u32" ["P0273"]
+  check "continue" "1u32" ["P0273"]
+  check "$x" "1u32" ["P0274"] false
+  check "{ let x = $x; x }" "1u32" []
 
 end Reference.MacroTypeTests
