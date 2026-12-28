@@ -33,7 +33,8 @@ unrelated bound, full-slice captures, source names in failed strategies
 and proof spelling. It also addresses bare `@p` alongside `@P(x)` and reuses the types of
 checked field selections in named proof arguments. The byte string fix
 uses immutable arrays for shared byte slices, including embedded zeroes
-and bytes above 127.
+and bytes above 127. The [hash map witness](hashmap/DIARY.md#packaging-the-probe-witness)
+now checks with the same private helpers as the existential version.
 Keep successful, rejected and runtime controls together. Before merging,
 reconcile the unsigned implementation with [#893][numeric], retaining
 signed overflow coverage and the pending-body tests.
@@ -97,9 +98,9 @@ to a private body. Keep implementation changes in the paired build PR.
 |---|---|
 | Bounds at branch joins | Compare incoming facts and versions at the existing join. Preserve a common fact where supported. Otherwise show the working per-arm placement. One bad arm must still fail. Retest the JSON cursor and tree descent. |
 | Option match in an explicit proof | Use the [RFC 0076](../design/rfcs/0076-proof-by-cases-on-values.md) decision for new case analysis. Check the allocator proof with and without its equality premise. Keep case splits explicit. |
-| Generic proposition with a logical trait member | Reuse the existing dictionary and generic bound checks for `Seen<K>`. Exercise the logical member across a package boundary and reject missing evidence. Reuse [#902][hash] for equal-key hash laws. |
+| Generic proposition with a logical trait member | [Four driver tests in #973][polish] cover a downstream caller, missing and mismatched bounds, a growing cycle and a live slot. All nine map tests passed with the [private witness](hashmap/visible.patch). Reuse [#902][hash] for equal-key hash laws. |
 | Array contents and comparisons | Prove a general in-bounds read lemma for `replicate`. Distinguish it from zero-length runtime behavior. Check fixed-array equality through the comparison interface, including unequal elements and lengths. Reuse [#941][borrow] for views and test whether it closes the const-capacity gap. |
-| Proof failures | The two [proof failure examples][polish] now keep their source locations, including after edits. Extend the same precision to ambiguous closures, quantified binders and facts outside the goal. Show a matching `forall` and its missing argument. Suggest extracting a proof helper for P0232. Check text and JSON after shifting the source. |
+| Proof failures | The two [proof failure examples][polish] now keep their source locations, including after edits. Extend the same precision to ambiguous closures, quantified binders and facts outside the goal. Show a matching `forall` and its missing argument. [P0232][polish] now suggests extracting a proof helper. Check text and JSON after shifting the source. |
 | Tests and linking | Preserve the executed assertion's file, line and predicate without double evaluation. Warn on reachable pending bodies using the existing dependency graph. Keep unreachable bodies and specification-only checking usable. |
 | Proof transport | Try reusable congruence and cursor lemmas with `subst` and `congr`. Reduce frame and copy proofs to the range operations. Keep a separate fill-value fact. Check an overlapping LZ4 match and a cursor that actually moved. |
 | Performance and conventions | Report expensive functions and obligations on demand. Measure unchanged core work separately from typed-body reuse. Compare equivalent generated loops after refactoring. Document `&mut` places, explicit discards and the benchmark's `Heap` constraint. |

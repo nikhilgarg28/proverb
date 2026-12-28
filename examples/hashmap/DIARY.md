@@ -168,6 +168,62 @@ pub prop Seen<K: Copy + Key>(key: ModelOf<K>) {
 }
 ```
 
+### Packaging the probe witness
+
+I retried the reduced case with [#973](https://github.com/nikhilgarg28/proverb/pull/973)
+and then changed the **full map** in a [separate patch](visible.patch).
+The public predicate `visible` keeps the same signature and stays opaque.
+Its body names a private proposition. Making that proposition public would
+expose the private `prefix` and `rank` helpers.
+
+```proverb
+prop Visible<K: Copy + Key, V: Copy>(
+    xs: List<Snap<Slot<K, V>>>,
+    key: ModelOf<K>,
+    value: ModelOf<V>,
+) {
+    At(i: Nat) => {
+        (b: i < length(xs))
+            && prefix<K, V>(xs, key, true, rank<K>(key, length(xs), i))
+            && Slot<K, V>::model(read_at(xs, i, b)) === Slot::Live(key, value)
+    }
+}
+```
+
+The useful change in `resolve` is this one line after unfolding `visible`.
+
+```proverb
+let Visible::At(j) @ (b, prev, placed) = witness;
+```
+
+I now have the index, its bound, the earlier probes and the exact pair.
+Previously I had to restate a quantified claim, apply it to the bound and
+ask for the two components separately. The new proof saves 13 lines net
+over the three files. It still needs an explicit conversion across the
+opaque predicate. Naming the witness in its own type annotation also
+avoided an unused-import warning I saw when only the arm used the import.
+
+The [driver tests](https://github.com/nikhilgarg28/proverb/blob/826be1e06edf8b11b299d0942f00ab83dbb2e1b4/compiler/crates/driver/tests/build_commands.rs#L15122) check construction and elimination across
+packages, including edits to the constructor condition. Replacing a live
+slot premise with an empty slot fails with P0312. The helper call matters.
+`Key` inherits `Eq` and `PartialEq`, and `rank` needs that evidence too.
+
+All nine runtime tests passed with the patch. So did the client proof
+for repeated updates. In `show_visible`, changing `Visible::At(i)` to
+`Visible::At(i + 1)` while keeping the old evidence failed with P0312.
+This checks the connection to the chosen slot. It leaves the existing
+limitations on deletion and growth unchanged.
+
+To reproduce, use a clean copy of #952 with the driver from
+[`826be1e06`](https://github.com/nikhilgarg28/proverb/commit/826be1e06edf8b11b299d0942f00ab83dbb2e1b4) on the path.
+
+```sh
+git apply examples/hashmap/visible.patch
+cd examples/hashmap
+proverb check --lib --verify-incremental
+proverb test --json
+```
+
 ### What it cost to check and run
 
 I alternated the order of ten pairs of fresh single-threaded binary
