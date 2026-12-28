@@ -11909,6 +11909,7 @@ pub(super) fn logic_lang_item(item: &str) -> Option<&'static str> {
         "nat.pred" => "Nat.pred",
         "list.length" => "List.length",
         "list.read" => "List.get",
+        "list.replicate" => "List.replicate",
         "list.modify" => "List.modify",
         "list.take" => "List.take",
         "list.drop" => "List.drop",

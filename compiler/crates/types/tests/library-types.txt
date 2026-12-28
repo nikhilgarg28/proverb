@@ -1689,6 +1689,32 @@ foundation/logical/mod.prvb:
   2515:13 dec: @(..)
   2516:13 before: @(..)
   2517:13 next: @(..)
+  2529:38 xs: List<T>
+  2529:51 x: T
+  2529:57 i: Nat
+  2529:65 h: @(..)
+  2530:13 b: @(..)
+  2533:23 _b: _
+  2534:17 zero: @(..)
+  2537:20 y: T
+  2537:23 rest: List<T>
+  2538:17 parts: @(..)
+  2540:18 j: Nat
+  2540:34 b: @(..)
+  2543:18 _b: _
+  2544:18 j: Nat
+  2544:21 _b: _
+  2545:25 size: @(..)
+  2546:25 low: @(..)
+  2547:25 tail: @(..)
+  2557:45 n: Nat
+  2557:53 x: T
+  2557:59 i: Nat
+  2558:13 b: @(..)
+  2560:9 same: @(..)
+  2561:10 m: Nat
+  2564:10 m: Nat
+  2564:13 tail: @(..)
   781:19 a: List<T>
   781:19 b: List<T>
   781:19 a0: T
@@ -4898,66 +4924,66 @@ foundation/logical/tuple.prvb:
   5269:13 decided: @(..)
   5304:13 decided: @(..)
 std/logical.prvb:
-  106:17 a: Nat
-  106:25 b: Nat
-  110:27 a: Nat
-  110:35 b: Nat
-  114:27 g: Goal
+  108:17 a: Nat
+  108:25 b: Nat
+  112:27 a: Nat
+  112:35 b: Nat
   116:27 g: Goal
-  120:22 a: Nat
-  121:23 g: Goal
-  124:23 a: Nat
-  124:31 b: Nat
-  128:27 g: Goal
+  118:27 g: Goal
+  122:22 a: Nat
+  123:23 g: Goal
+  126:23 a: Nat
+  126:31 b: Nat
   130:27 g: Goal
-  135:9 a: Nat
-  136:9 b: Nat
-  137:9 c: Nat
-  138:9 ab: @(..)
-  139:9 bc: @(..)
-  141:23 g: Goal
-  145:9 a: Nat
-  146:9 b: Nat
-  147:9 ab: @(..)
-  148:9 ba: @(..)
-  150:23 g: Goal
-  153:26 a: Nat
-  153:34 b: Nat
-  153:42 eq: @(..)
-  156:23 g: Goal
-  161:17 a: Int
-  161:25 b: Int
-  165:27 a: Int
-  165:35 b: Int
-  169:27 g: Goal
+  132:27 g: Goal
+  137:9 a: Nat
+  138:9 b: Nat
+  139:9 c: Nat
+  140:9 ab: @(..)
+  141:9 bc: @(..)
+  143:23 g: Goal
+  147:9 a: Nat
+  148:9 b: Nat
+  149:9 ab: @(..)
+  150:9 ba: @(..)
+  152:23 g: Goal
+  155:26 a: Nat
+  155:34 b: Nat
+  155:42 eq: @(..)
+  158:23 g: Goal
+  163:17 a: Int
+  163:25 b: Int
+  167:27 a: Int
+  167:35 b: Int
   171:27 g: Goal
-  175:22 a: Int
-  176:23 g: Goal
-  179:23 a: Int
-  179:31 b: Int
-  183:27 g: Goal
+  173:27 g: Goal
+  177:22 a: Int
+  178:23 g: Goal
+  181:23 a: Int
+  181:31 b: Int
   185:27 g: Goal
-  190:9 a: Int
-  191:9 b: Int
-  192:9 c: Int
-  193:9 ab: @(..)
-  194:9 bc: @(..)
-  196:23 g: Goal
-  200:9 a: Int
-  201:9 b: Int
-  202:9 ab: @(..)
-  203:9 ba: @(..)
-  205:23 g: Goal
-  208:26 a: Int
-  208:34 b: Int
-  208:42 eq: @(..)
-  211:23 g: Goal
-  218:27 a: Nat
-  218:35 b: Nat
-  219:23 g: Goal
-  224:27 a: Int
-  224:35 b: Int
-  225:23 g: Goal
+  187:27 g: Goal
+  192:9 a: Int
+  193:9 b: Int
+  194:9 c: Int
+  195:9 ab: @(..)
+  196:9 bc: @(..)
+  198:23 g: Goal
+  202:9 a: Int
+  203:9 b: Int
+  204:9 ab: @(..)
+  205:9 ba: @(..)
+  207:23 g: Goal
+  210:26 a: Int
+  210:34 b: Int
+  210:42 eq: @(..)
+  213:23 g: Goal
+  220:27 a: Nat
+  220:35 b: Nat
+  221:23 g: Goal
+  226:27 a: Int
+  226:35 b: Int
+  227:23 g: Goal
 std/prim.prvb:
   76:24 self: i128
   76:30 b: i128

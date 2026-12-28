@@ -15320,6 +15320,96 @@ prop Bad<K: Copy + Loop<u32>>(n: Nat) {
 }
 
 #[test]
+fn repeated_elements_are_available_through_full_and_interior_slice_loans() {
+    let w = Workspace::new();
+    let source = r#"use std::logical::{Model, length, read_at, repeated_at, snapshots, take_index, drop_index, take_list, take_length, congr, trans};
+
+fn first(v: u8) {
+    let a = [v; 8];
+    let s = &a[..];
+    let xs = snapshots(snap!(s));
+    let x = snap!(v);
+    let _len: @(length(xs) === 8) = _;
+    let _all: @(forall |j: Nat| j < 8 ==> s[j] === v) = |j, b| {
+        let same: @(read_at(xs, j, _) === x) = repeated_at(8, x, j)(b);
+        congr(same, |byte: Snap<u8>| u8::model(byte))
+    };
+}
+
+fn empty(v: u8) {
+    let a = [v; 0];
+    let s = &a[..];
+    let _len: @(length(snapshots(snap!(s))) === 0) = _;
+}
+
+fn inside(v: u8) {
+    let a = [v; 8];
+    let s = &a[..];
+    let xs = snapshots(snap!(s));
+    let mid = &s[2..6];
+    let ys = snapshots(snap!(mid));
+    let x = snap!(v);
+    let _len: @(length(xs) === 8) = _;
+    let _middle: @(length(ys) === 4) = _;
+    let _first: @(length(take_list(6, xs)) === 6) = take_length(xs, 6)(_);
+    let _all: @(forall |j: Nat| j < 4 ==> mid[j] === v) = |j: Nat, _b| {
+        let t: @(j + 2 < length(take_list(6, xs))) = _;
+        let b: @(j + 2 < length(xs)) = _;
+        let start: @(read_at(ys, j, _) === read_at(take_list(6, xs), j + 2, _)) =
+            drop_index(take_list(6, xs), 2)(j, _b, t);
+        let old = take_index(xs, 6)(j + 2, t, b);
+        let same: @(read_at(xs, j + 2, _) === x) = repeated_at(8, x, j + 2)(b);
+        congr(trans(start, trans(old, same)), |byte: Snap<u8>| u8::model(byte))
+    };
+}
+
+fn changed(v: u8) {
+    let mut a = [v; 8];
+    let s = &mut a[..];
+    let before = snapshots(snap!(s));
+    let _len: @(length(before) === 8) = _;
+    let b: @(3 < length(before)) = _;
+    let x = snap!(v);
+    let was: @(read_at(before, 3, b) === x) = repeated_at(8, x, 3)(b);
+    let current = snapshots(snap!(s));
+    let _len_after: @(length(current) === 8) = _;
+    let _now: @(read_at(current, 3, _) === x) = was;
+}
+"#;
+    let check = |program: &str| {
+        w.write("main.prvb", program);
+        w.run(&["check", "main.prvb", "--verify-incremental"])
+    };
+    success(check(source));
+    for (wrong, code) in [
+        (source.replace("j < 8", "j < 9"), "P0312"),
+        (source.replace("mid[j] === v", "mid[j] === 0"), "P0200"),
+        (
+            source.replace("let current =", "s[3] = 1; let current ="),
+            "P0200",
+        ),
+        (
+            r#"use std::logical::{read_at, repeated_at, snapshots};
+fn empty(v: u8) {
+    let a = [v; 0];
+    let s = &a[..];
+    let xs = snapshots(snap!(s));
+    let _bad: @(read_at(xs, 0, _) === snap!(v)) = repeated_at(0, snap!(v), 0)(_);
+}
+"#
+            .to_owned(),
+            "P0312",
+        ),
+    ] {
+        let out = check(&wrong);
+        let errors = text(&out);
+        assert_eq!(out.status.code(), Some(1), "{errors}");
+        assert!(errors.contains(code), "{errors}");
+    }
+    success(check(source));
+}
+
+#[test]
 fn proposition_qualifiers_use_the_import_in_builds_and_patterns() {
     let w = Workspace::new();
     let header = r#"mod evidence {

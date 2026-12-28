@@ -1,7 +1,8 @@
 # Carry the element of a repeated array through a slice loan
 
 - **Kind:** task
-- **Status:** open
+- **Status:** closed
+- **Closed by:** PR #973
 - **Blocks:** using initialized allocator tags without another reset loop
 - **Rules:** `types.array`, `logic.index.list`, `logic.hole.fact`
 
@@ -31,3 +32,19 @@ extending default proof search.
 ### 2026-12-28, PR #952
 
 Found while writing the [five examples](https://github.com/nikhilgarg28/proverb/pull/952) with the driver from `6537054ed`.
+
+### 2026-12-28, PR #973
+
+`std::logical::replicate` names the same checked list operation as the
+array snapshot. The library proves `repeated_at(n, x, i)(bound)` once
+by induction. Given a bound against the list length, the result says
+that the element snapshot at `i` equals `x`. Project that equality with
+`congr` to obtain the byte value. The original bare `prove!` still needs
+that explicit step. No rule expands the array or searches for this lemma.
+
+The driver test
+`repeated_elements_are_available_through_full_and_interior_slice_loans`
+checks the full slice for arbitrary bytes and indices, the empty length,
+a subrange using `take_index` and `drop_index`, and an unchanged read.
+It rejects a bound one past the end, a wrong byte, reuse after a write
+and a read of an empty repeat. The same cache checks the original again.

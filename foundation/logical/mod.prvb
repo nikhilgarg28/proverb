@@ -2518,3 +2518,50 @@ pub logic fn induction(
         subst(dec, p, next)
     }
 }
+
+// The list in the snapshot of an array repeat (Kernel.repeated).
+#[attr(Lang { item: "list.replicate" })]
+pub logic fn replicate<T: Logical + Copy>(n: Nat, x: T) -> List<T> {
+    ..
+}
+
+// Read from a list whose elements all equal x. The index may be symbolic.
+logic fn every_at<T: Logical + Copy>(xs: List<T>, x: T, i: Nat, h: @(every_is(xs, x))) -> @(
+    forall |b: @(i < length(xs))| read_at(xs, i, b) === x
+) {
+    match xs {
+        List::Nil => |_b| {
+            let zero: @(length(xs) === 0) = _;
+            unreachable(_)
+        },
+        List::Cons(y, rest) => {
+            let parts: @(y === x && every_is(rest, x)) = every_cons(y, rest, x, h);
+            index_cases(
+                |j: Nat| forall |b: @(j < length(List::Cons(y, rest)))|
+                    read_at(List::Cons(y, rest), j, b) === x,
+                i,
+                |_b| _,
+                |j, _b| {
+                    let size: @(length(List::Cons(y, rest)) === length(rest) + 1) = _;
+                    let low: @(j < length(rest)) = _;
+                    let tail = every_at(rest, x, j, _);
+                    tail(low)
+                },
+            )
+        },
+    }
+}
+
+// A read of [x; n], at any in-bounds index. The induction is checked
+// here once. Its clients do not need to unfold a list of n elements.
+pub logic fn repeated_at<T: Logical + Copy>(n: Nat, x: T, i: Nat) -> @(
+    forall |b: @(i < length(replicate(n, x)))| read_at(replicate(n, x), i, b) === x
+) {
+    let same: @(every_is(replicate(n, x), x)) = induction(
+        |m: Nat| every_is(replicate(m, x), x),
+        n,
+        every_nil(x),
+        |m, tail| every_prepend(x, replicate(m, x), tail),
+    );
+    every_at(replicate(n, x), x, i, same)
+}

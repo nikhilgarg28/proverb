@@ -53,6 +53,8 @@ pub use foundation::logical::{
     renumber,
     length,
     read_at,
+    replicate,
+    repeated_at,
     modify,
     snapshots,
     index_cases,
