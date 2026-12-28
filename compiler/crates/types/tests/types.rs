@@ -2341,6 +2341,45 @@ fn a_generic_model_definition_applies_at_its_declared_head() {
 }
 
 #[test]
+fn a_method_on_the_model_needs_only_the_types_own_bounds() {
+    for (extra, passes) in [("", true), (" + Stronger", false)] {
+        let text = format!(
+            r#"
+            use std::logical::Model;
+            trait Parent {{}}
+            trait Source: Parent {{}}
+            trait Stronger {{}}
+            struct Value<T: Source> {{ inner: T }}
+            #[derive(Logical, Copy)]
+            pub struct Reading {{ ok: bool }}
+            impl Reading {{
+                pub logic fn ready(self) -> bool {{ self.ok }}
+            }}
+            impl<T: Source{extra}> Model for Value<T> {{
+                type M = Reading;
+                logic fn model(s: Snap<Self>) -> Reading {{ Reading {{ ok: true }} }}
+            }}
+            impl<T: Source> Value<T> {{
+                fn ready(&self) -> bool {{ false }}
+            }}
+            fn use_it<T: Source>(x: &Value<T>) needs(@(x.ready())) {{}}
+            "#
+        );
+        let r = resolve(PackageSource::from_example(&text));
+        assert_eq!(r.errors(), 0, "{}", r.render());
+        let checked = check_with_locals(&r, 1);
+        assert_eq!(checked.errors() == 0, passes, "{}", checked.render(&r));
+        if !passes {
+            assert!(
+                checked.render(&r).contains("P0230"),
+                "{}",
+                checked.render(&r)
+            );
+        }
+    }
+}
+
+#[test]
 fn replay_keeps_logical_definitions_separate_from_erased_functions() {
     let (std, types) = prefix();
     let cache = Memory::default();

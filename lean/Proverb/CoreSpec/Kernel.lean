@@ -2298,6 +2298,17 @@ program declares, or the built-in one for tuples of scopes. -/
 def Program.implNamed (P : Program) (m : String) : Option Impl :=
   P.tupleScopeImpl m <|> P.impls.find? (·.name == m)
 
+/-- A snapshot can depend on a dictionary, for instance the allocator
+whose receipt a vector owns. Pass exactly those bound witnesses selected
+by the snapshot declaration, in its parameter order. -/
+def modelDicts (P : Program) (d : StructDecl) (s : Shape) : List KTm :=
+  match s, P.snaps.find? (·.name == d.name) with
+  | .named _ args, some decl =>
+    let ds := d.typeParams.flatMap fun q => (boundSlots P q).map fun (slot, _) => dictName q.name slot
+    (decl.params.zip args.toList).filterMap fun ((x, _), t) =>
+      if ds.contains x then some t else none
+  | _, _ => []
+
 mutual
 /-- Instantiate an associated type's declared bounds at a particular receiver. -/
 partial def assocRequirements (P : Program) (t : TraitDecl) (N : String) (recv : Ty)
@@ -3254,10 +3265,10 @@ partial def modelFnWith (P : Program) (shape : Ty → Option Shape) (model : Ty 
         if let .const n := U then (constVarTerms P "" n).map (·.2) else
         [imageWith P shape U, modelWith P shape model U, modelFnWith P shape model inside k U, layoutTerm P U] ++
           (exactTerms P "" U).map (·.2 ())
-      let dom := match shape T' with
-        | some s => .shapeTy s
-        | none => imageWith P shape T'
-      .lam dom (apps (c o.fn) (args ++ [.bound 0]))
+      let (dom, dicts) := match shape T' with
+        | some s => (KTm.shapeTy s, modelDicts P d s)
+        | none => (imageWith P shape T', [])
+      .lam dom (apps (c o.fn) (args ++ dicts ++ [.bound 0]))
     | k + 1, _ =>
       if P.within inside T' then structural T' else
       (composedModel P shape model (modelFnWith P shape model (T' :: inside) k) T').getD (structural T')
@@ -6569,7 +6580,7 @@ def Program.check (P : Program) : Chk Unit := do
         if a.const then [KTm.var a.name, .var (fitsVar a.name)] else
         [KTm.var a.name, .var (modelName a.name), .var (modelFnName a.name), .var (layoutName a.name)] ++
           (exactNames a.name).map .var
-      unless accepted (Kernel.check P' [("s", .snap s)] (apps (c o.fn) (args ++ [.var "s"])) (.ty o.ty)) do
+      unless accepted (Kernel.check P' [("s", .snap s)] (apps (c o.fn) (args ++ modelDicts P' d s ++ [.var "s"])) (.ty o.ty)) do
         fail "the model definition does not read the struct's snapshot into its model type"
   for (name, sig) in P.fns ++ (P.erasedFns.map fun e => (e.1, e.2.1)) do
     checkTupleSignature P name sig

@@ -4313,8 +4313,8 @@ pub(crate) fn inherit_bounds(sigs: &mut Sigs, resolved: &Resolved) {
 /// `bounds` with, after each bound on a type parameter or an associated
 /// type, the supertraits of its trait at that type and the bound's
 /// arguments, transitively, each once.
-fn explicit_supers(
-    interner: &mut crate::ty::Interner,
+pub(crate) fn explicit_supers(
+    interner: &mut impl Store,
     traits: &crate::record::ItemTable<TraitSig>,
     model: Option<ItemId>,
     bounds: &mut Vec<TraitApplication>,
@@ -4325,7 +4325,7 @@ fn explicit_supers(
         i += 1;
         let receiver = b.receiver;
         if !matches!(
-            interner.global_kind(receiver),
+            interner.kind(receiver),
             Kind::Param(_) | Kind::Associated(..)
         ) {
             continue;
@@ -4338,7 +4338,7 @@ fn explicit_supers(
             .chain(b.arguments.iter().copied())
             .collect();
         for parent in &tr.bounds {
-            if !matches!(interner.global_kind(parent.receiver), Kind::Param(0))
+            if !matches!(interner.kind(parent.receiver), Kind::Param(0))
                 || Some(parent.interface) == model
             {
                 continue;

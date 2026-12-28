@@ -341,7 +341,6 @@ fn declared_model(
         .filter(|imp| matches!(store.kind(imp.self_ty), Kind::Adt(head, _) if head == id));
     let imp = candidates.next()?;
     if candidates.next().is_some()
-        || !imp.bounds.is_empty()
         || !imp.equalities.is_empty()
         || imp.interface_args.as_deref() != Some(&[])
         || !imp.interface_indices.is_empty()
@@ -349,6 +348,15 @@ fn declared_model(
         || imp.generics.len() != store.len(args)
     {
         return None;
+    }
+    // Logic members carry their inherited bounds explicitly. Compare
+    // against the same closure of the type's declared requirements.
+    if !crate::same_set(&imp.bounds, &adt.bounds) {
+        let mut declared = adt.bounds.clone();
+        crate::items::explicit_supers(store, &sigs.traits, sigs.model_trait, &mut declared);
+        if !crate::same_set(&imp.bounds, &declared) {
+            return None;
+        }
     }
     let Kind::Adt(_, head) = store.kind(imp.self_ty) else {
         return None;

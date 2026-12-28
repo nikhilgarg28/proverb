@@ -27,8 +27,6 @@ bytes-class/round-trip.accept.prvb: P0225
 bytes-class/without-derive.reject.prvb: P0225
 bytes-class/without-repr.reject.prvb: P0297
 bytes-class/written-by-hand.reject.prvb: P0225 P0223
-coerce/empty-vec-size.reject.prvb: P0230 P0203
-coerce/inner.accept.prvb: P0203
 coerce/same-type-lifetime.reject.prvb: P0225
 coerce/text-by-value.reject.prvb: P0263
 conservative-extern/alias-target.reject.prvb: P0222
@@ -47,8 +45,8 @@ conservative-extern/ordinary-type.reject.prvb: P0221
 core-case-consume/linear-payload-not-dropped.reject.prvb: P0225
 core-semantics/incomplete-whole.reject.prvb: P0205
 core-semantics/integer-out-of-range.reject.prvb: P0207
-fn-accessor/accessor-no-yield-fact.reject.prvb: P0230 P0203 P0200
-fn-accessor/accessor-write-updates-model.accept.prvb: P0230 P0203 P0225 P0200
+fn-accessor/accessor-no-yield-fact.reject.prvb: P0203 P0200
+fn-accessor/accessor-write-updates-model.accept.prvb: P0203 P0225 P0200
 fn-accessor/shared-accessors-generic-records-variant-2.reject.prvb: P0210 P0210
 fn-closure/for-filter-captures-ref.accept.prvb: P0203
 fn-contract/contract-lookup-order-variant-2.accept.prvb: P0201 P0201 P0201 P0201
@@ -489,17 +487,15 @@ unfold-term/opening-permission-directional-variant-2.reject.prvb: P0250
 unfold-term/opening-permission-directional-variant-5.reject.prvb: P0250
 unfold-term/opening-permission-directional-variant-6.reject.prvb: P0250
 unfold-term/opening-permission-directional-variant-7.reject.prvb: P0250
-values-alias/alias-read-keeps-root-readable.accept.prvb: P0230 P0225 P0225 P0225
-values-alias/alias-returned-final.accept.prvb: P0230 P0203 P0225 P0200 P0230 P0203
-values-alias/alias-root-read-in-proof.reject.prvb: P0230 P0225 P0200
-values-alias/alias-root-used.reject.prvb: P0230
-values-alias/alias-slice.accept.prvb: P0230
+values-alias/alias-read-keeps-root-readable.accept.prvb: P0225 P0225 P0225
+values-alias/alias-returned-final.accept.prvb: P0203 P0225 P0200 P0203
+values-alias/alias-root-read-in-proof.reject.prvb: P0225 P0200
 values-drop/drop-concrete-argument.reject.prvb: P0259
 values-drop/drop-extra-bound.reject.prvb: P0259
 values-drop/drop-missing-bound.reject.prvb: P0259
 values-drop/drop-swapped-parameters.reject.prvb: P0259
 values-drop/not-discard-with-drop.reject.prvb: P0216
-values-exclusive/two-mut-vec-elements.reject.prvb: P0230 P0230 P0225 P0225
+values-exclusive/two-mut-vec-elements.reject.prvb: P0225 P0225
 values-fresh-field/assigned.reject.prvb: P0220
 values-fresh-field/lent-mut.reject.prvb: P0220
 values-fresh-field/lent.reject.prvb: P0220

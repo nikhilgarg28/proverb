@@ -44,6 +44,19 @@ pub const USIZE_MAX: usize = 4294967295usize;
 #[cfg(target_pointer_width = "64")]
 pub const USIZE_MAX: usize = 18446744073709551615usize;
 
+// A bounded logical list describes the contents of a slice. Constructing
+// the snapshot gives no permission to access a place in memory.
+#[attr(Lang { item: "slice.of_snapshots" })]
+pub logic fn slice_of<T: ?Discard>(xs: List<Snap<T>>, bound: @(length(xs) <= USIZE_MAX)) -> Snap<
+    [T],
+>;
+
+pub logic fn slice_of_list<T: ?Discard>(xs: List<Snap<T>>, bound: @(length(xs) <= USIZE_MAX)) -> @(
+    snapshots<T>(slice_of<T>(xs, bound)) === xs
+) {
+    _
+}
+
 // A type's layout as proofs see it (RFC 0082 `mach.value`): the size and
 // alignment of `T` itself, not of its snapshot type: `Snap<u32>` has
 // `u32`'s snapshot type and takes no bytes. Those of a type without type

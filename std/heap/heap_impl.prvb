@@ -14189,3 +14189,195 @@ fn coerce_cell<T: ?Discard, U: ?Discard, a: Loc>(p: Ptr<T>, c: Grant<T, a, FULL>
     let related = match_value(w)(wrote);
     (q, w, d)
 }
+
+logic fn slot_takes_empty<T: ?Discard, U: ?Discard>() -> @(slot_takes<T, U>(Slot::Uninit)) {
+    let step: @(slot_takes<T, U>(Slot::Uninit) === unfold!(slot_takes<T, U>(Slot::Uninit))) = _;
+    let now: @(unfold!(slot_takes<T, U>(Slot::Uninit))) = _;
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn slot_same_empty<T: ?Discard, U: ?Discard>(
+    r: Snap<Slot<U>>,
+    h: @(slot_same<T, U>(Slot::Uninit, r)),
+) -> @(r === Slot::Uninit) {
+    let known: @(unfold!(slot_same<T, U>(Slot::Uninit, r))) = h;
+    match r {
+        Slot::Init(_) => unreachable(_),
+        Slot::Uninit => _,
+    }
+}
+
+logic fn values_step<T: ?Discard>(
+    s: Snap<Slot<T>>,
+    rest: List<Snap<Slot<T>>>,
+    h: @(matches!(s, Slot::Init(_))),
+) -> @(len(live_values(List::Cons(s, rest))) === len(live_values(rest)) + 1) {
+    match s {
+        Slot::Uninit => unreachable(_),
+        Slot::Init(x) => {
+            let slot: Snap<Slot<T>> = Slot::Init(x);
+            let step: @(
+                live_values(List::Cons(slot, rest)) === List::Cons(x, live_values(rest))
+            ) = _;
+            let size = len_cons(x, live_values(rest));
+            _
+        },
+    }
+}
+
+// Filtering out empty slots cannot shorten an initialized prefix.
+logic fn values_len<T: ?Discard>(l: List<Snap<Slot<T>>>, h: @(all_init(l))) -> @(
+    len(live_values(l)) === len(l)
+) {
+    match l {
+        List::Nil => {
+            let a = len_nil<Snap<T>>();
+            let b = len_nil<Snap<Slot<T>>>();
+            _
+        }
+        List::Cons(s, rest) => {
+            let ok = init_cons(s, rest, h);
+            let ih = values_len(rest, _);
+            let size = len_cons(s, rest);
+            let step = values_step(s, rest, _);
+            _
+        },
+    }
+}
+
+// The complete run, including its unused suffix, is accounted for.
+logic fn filled_prefix<T: ?Discard>(xs: List<Snap<Slot<T>>>, k: Nat) -> Prop {
+    k <= len(xs) && k <= USIZE_MAX && all_init(logical::take(xs, k))
+        && every_is(skip(xs, k), snap!(Slot::Uninit))
+}
+
+logic fn prefix_facts<T: ?Discard>(
+    xs: List<Snap<Slot<T>>>,
+    k: Nat,
+    h: @(filled_prefix(xs, k)),
+) -> @(
+    k <= len(xs) && k <= USIZE_MAX && all_init(logical::take(xs, k))
+        && every_is(skip(xs, k), snap!(Slot::Uninit))
+) {
+    let facts: @(unfold!(filled_prefix(xs, k))) = h;
+    facts
+}
+
+logic fn prefix_filled<T: ?Discard>(
+    xs: List<Snap<Slot<T>>>,
+    k: Nat,
+    cap: @(k <= len(xs)),
+    bound: @(k <= USIZE_MAX),
+    live: @(all_init(logical::take(xs, k))),
+    spare: @(every_is(skip(xs, k), snap!(Slot::Uninit))),
+) -> @(filled_prefix(xs, k)) {
+    let e: @(filled_prefix(xs, k) === unfold!(filled_prefix(xs, k))) = _;
+    let h: @(unfold!(filled_prefix(xs, k))) = _;
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn prefix_bound<T: ?Discard>(
+    xs: List<Snap<Slot<T>>>,
+    k: Nat,
+    h: @(filled_prefix(xs, k)),
+) -> @(logical::length(live_values(logical::take(xs, k))) <= USIZE_MAX) {
+    let facts = prefix_facts(xs, k, h);
+    let a = len_take(xs, k, _);
+    let b = values_len(logical::take(xs, k), _);
+    let c = logical::length_is_len(live_values(logical::take(xs, k)));
+    _
+}
+
+logic fn values<T: ?Discard>(xs: List<Snap<Slot<T>>>, k: Nat, h: @(filled_prefix(xs, k))) -> Snap<
+    [T],
+> {
+    slice_of<T>(live_values(logical::take(xs, k)), prefix_bound(xs, k, h))
+}
+
+logic fn values_are<T: ?Discard>(xs: List<Snap<Slot<T>>>, k: Nat, h: @(filled_prefix(xs, k))) -> @(
+    snapshots<T>(values<T>(xs, k, h)) === live_values(logical::take(xs, k))
+) {
+    let eq = slice_of_list<T>(live_values(logical::take(xs, k)), prefix_bound(xs, k, h));
+    prove!(_) by |g: Goal| g.open(names!(values)).check()
+}
+
+fn recast<A: IntoBytes, B: TryFromBytes, a: Loc, z: Nat, n: Nat>(
+    p: Ptr<A>,
+    g: Grants<A, a, n, FULL>,
+    rest: Spent<a, z>,
+    k: Nat,
+    m: Nat,
+    j: Nat,
+) -> (q: Ptr<B>, h: Grants<B, a, m, FULL>, next: Spent<a, z>)
+    needs(
+        @(p.loc() === a),
+        @(rest.size() === layout_size<A>() && rest.count() === n),
+        @(0 < layout_size<A>() && 0 < layout_size<B>()),
+        @(n * layout_size<A>() === m * layout_size<B>()),
+        @(k * layout_size<A>() === j * layout_size<B>()),
+        @(layout_align<B>() <= rest.align()),
+        full: @(filled_prefix(g.slots(), k)),
+        @(<[B] as TryFromBytes>::valid(<[A] as IntoBytes>::bytes(values<A>(g.slots(), k, full)))),
+    )
+    gives(
+        @(q.loc() === a),
+        live: @(filled_prefix(h.slots(), j)),
+        @(
+            <[B] as TryFromBytes>::reads(
+                <[A] as IntoBytes>::bytes(values<A>(g.slots(), k, full)),
+                values<B>(h.slots(), j, live),
+            )
+        ),
+        @(next.size() === layout_size<B>() && next.count() === m),
+        @(next.align() === rest.align() && next.block_align() === rest.block_align()),
+    )
+{
+    let q: Ptr<B> = p.cast();
+    let (h, next) = change_carve<A, B, a, z, n>(g, rest, k, m, j);
+    (q, h, next)
+}
+
+// Machine.OwnedCast.recast_run accounts for the live prefix, spare
+// cells, and the storage that the unchanged receipt will release.
+#[attr(Erase)]
+#[attr(Lang { item: "mem.recast" })]
+fn change_carve<A: IntoBytes, B: TryFromBytes, a: Loc, z: Nat, n: Nat>(
+    g: Grants<A, a, n, FULL>,
+    rest: Spent<a, z>,
+    k: Nat,
+    m: Nat,
+    j: Nat,
+) -> (h: Grants<B, a, m, FULL>, next: Spent<a, z>)
+    needs(
+        @(rest.size() === layout_size<A>() && rest.count() === n),
+        @(0 < layout_size<A>() && 0 < layout_size<B>()),
+        @(n * layout_size<A>() === m * layout_size<B>()),
+        @(k * layout_size<A>() === j * layout_size<B>()),
+        @(layout_align<B>() <= rest.align()),
+        full: @(filled_prefix(g.slots(), k)),
+        @(<[B] as TryFromBytes>::valid(<[A] as IntoBytes>::bytes(values<A>(g.slots(), k, full)))),
+    )
+    gives(
+        live: @(filled_prefix(h.slots(), j)),
+        @(
+            <[B] as TryFromBytes>::reads(
+                <[A] as IntoBytes>::bytes(values<A>(g.slots(), k, full)),
+                values<B>(h.slots(), j, live),
+            )
+        ),
+        @(next.size() === layout_size<B>() && next.count() === m),
+        @(next.align() === rest.align() && next.block_align() === rest.block_align()),
+    );
+
+logic fn values_cons<T: ?Discard>(
+    s: Snap<Slot<T>>,
+    x: Snap<T>,
+    rest: List<Snap<Slot<T>>>,
+    e: @(s === Slot::Init(x)),
+) -> @(live_values<T>(List::Cons(s, rest)) === List::Cons(x, live_values(rest))) {
+    _
+}
+
+logic fn values_nil<T: ?Discard>() -> @(live_values<T>(List::Nil) === List::Nil) {
+    _
+}

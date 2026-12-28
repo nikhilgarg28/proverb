@@ -6806,6 +6806,28 @@ impl<'p> Kernel<'p> {
         self.once(st, |k| &mut k.model_fns, stands, t, find)
     }
 
+    /// The bound witnesses in the snapshot, in declaration order
+    /// (`Kernel.modelDicts`). Other bounds add no model arguments.
+    pub(super) fn model_dicts(&self, st: &mut Store, d: &StructDecl, s: Shape) -> Vec<Tm> {
+        let ShapeView::Named { name, args } = st.shape_view(s) else {
+            return vec![];
+        };
+        let Some(decl) = self.program.types().snap(st.name(name)) else {
+            return vec![];
+        };
+        let mut wanted = Vec::new();
+        for q in &d.type_params {
+            for (slot, _) in self.impls().bound_slots(st, q) {
+                wanted.push(dict_name(&q.name, &slot));
+            }
+        }
+        decl.params
+            .iter()
+            .zip(st.tms_items(args))
+            .filter_map(|((x, _), t)| wanted.contains(x).then_some(t))
+            .collect()
+    }
+
     fn find_model_fn(&self, st: &mut Store, walk: &Within<'_>, at: &Within<'_>, t: &Ty) -> Tm {
         // an array's or a slice's: its list, each element mapped to its
         // model, or the list itself where an element is its own model
@@ -6898,13 +6920,16 @@ impl<'p> Kernel<'p> {
                         xs.push(self.layout(st, u));
                         xs.extend(self.exact_terms(st, u));
                     }
+                    let domain = match self.shape_within(st, at, t) {
+                        Some(s) => {
+                            xs.extend(self.model_dicts(st, d, s));
+                            mk::shape_ty(st, s)
+                        }
+                        None => self.image_within(st, at, t),
+                    };
                     xs.push(mk::bound(st, 0));
                     let f = c(st, &o.r#fn, &[]);
                     let body = apps(st, f, xs);
-                    let domain = match self.shape_within(st, at, t) {
-                        Some(s) => mk::shape_ty(st, s),
-                        None => self.image_within(st, at, t),
-                    };
                     return mk::lam(st, domain, body);
                 }
                 // the model of a type met in its own fields is not composed

@@ -12634,6 +12634,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 _ => {}
             }
         }
+        // In a proof a runtime place denotes its model (logic.capture).
+        // Look up methods on a declared model as for explicit `model!(p)`.
+        // Keep the place's runtime type for captures and for diagnostics
+        // when the model has no such method.
+        let rty = if self.logic
+            && self.model_pending(rty)
+            && crate::projection::replaced_model(self.cx.sigs, &self.tys, rty)
+            && self.is_place(recv)
+            && let Some(model) = self.model_projection(rty)
+            && let Kind::Adt(id, _) = self.kind(model)
+            && self.find_method_quiet(id, &name)
+        {
+            model
+        } else {
+            rty
+        };
         // a method of a derived trait, which every type has, where the
         // type has none of its own by that name (`gen.impl.no-blanket`)
         if let Some(fid) = self.cx.sigs.derived_method(&name)

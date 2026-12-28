@@ -1423,3 +1423,40 @@ Use them directly, keeping the same unshifted identity for local rows.
 The typed-image test checks every location against the full index,
 including the appended row and a missing row, and records zero decodes.
 It passed. The eight-header limit stays in place.
+
+### Vec, model methods and recutting a run
+
+Vec::coerce_inner opens a LiveRun, transfers the full grants through
+coerce_cells, and proves by induction that each live element corresponds
+and each spare slot is empty. It reuses the pointer, receipt, capacity
+and spare count. The new normal and zero-size programs exercise pop,
+push, conversion back and release, including a generic transparent type.
+
+The empty-vector example in the RFC stays as written. Chapter 5 makes
+a place in a proof denote its model. Vec now declares the sequence of
+its element models, and the two forms of the call, v.len() and
+model!(v).len(), both select Seq's logic method. Vec::model_len connects
+it to the list of snapshots. Both construction and runtime length give
+the matching facts. The model omits capacity. Calling capacity in a
+proof still reports P0230. An implementation may repeat the type's
+bounds, including inherited ones. Lean and Rust both apply a model to
+the bound witnesses its snapshot uses, in snapshot parameter order.
+This matters for the issuer of the receipt. Method selection uses no
+collection name. See also issues/heap-library-litmus.md. The accessor
+and alias clients now reach their separate update, indexing or range
+gaps. The decided programs and their expected outcomes did not change.
+
+A bounded list of snapshots can now form a slice snapshot. The length
+proof is an argument to the pair constructor in Core. Heap and Vec
+share one definition of the values in live slots. The checked recast
+wrapper keeps the address and changes the full grants and Spent at
+once. Its private erased operation corresponds to recast_run. The next
+step is to use that wrapper in the two owners.
+
+Checked the standard library, both model bound tests, all 17 driver
+tests for coercion and models, four typed inventories, 258 marks and
+169 positive programs in the ten affected groups. The original
+empty-vec-size now reaches P0312 at the call. Clippy passed on all
+targets and the Lean tools built. The 4096-function method edit
+from the incremental job passed check_timeline on all six AOT and
+Jitter samples, with four headers decoded each time (limit eight).

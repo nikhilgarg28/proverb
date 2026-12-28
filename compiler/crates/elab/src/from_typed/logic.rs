@@ -7398,6 +7398,29 @@ impl Types<'_> {
             .collect()
     }
 
+    /// Positions of the dictionaries in the snapshot declaration.
+    /// Their order is also the model's argument order (Kernel.modelDicts).
+    fn model_dicts(&self, name: &str) -> Vec<(usize, String)> {
+        let Some((params, _)) = self.env.core_params(name) else {
+            return vec![];
+        };
+        let Some(snap) = self.env.snap_shapes.get(name) else {
+            return vec![];
+        };
+        let mut wanted = vec![];
+        for q in params {
+            for (slot, _, _) in self.env.slots(q) {
+                wanted.push(k::dict_name(&q.name, &slot));
+            }
+        }
+        snap.params
+            .iter()
+            .enumerate()
+            .filter(|(_, x)| wanted.contains(x))
+            .map(|(i, x)| (i, x.clone()))
+            .collect()
+    }
+
     /// The function that reads a snapshot of a field's Core type `u`, a
     /// struct with its own model, into that model.
     fn own_reader(
@@ -7419,13 +7442,28 @@ impl Types<'_> {
             .ok()?;
         let given = self.field_arguments(node, owner, (name, args), &shapes, sub, terms);
         let mut xs = vec![];
+        let dicts = self.model_dicts(name);
+        let mut extra = vec![];
+        if !dicts.is_empty() {
+            let (params, _) = self.env.core_params(name)?;
+            let terms = self.parameter_terms(params, &shapes, &given);
+            for (_, key) in dicts {
+                extra.push(terms.iter().find(|(x, _)| *x == key)?.1.clone());
+            }
+        }
         for (shape, of) in shapes.into_iter().zip(given) {
             xs.push(shape_type(shape));
             match of {
-                ArgTerms::Type(of) => xs.extend([of.model?, of.reader?, of.layout?]),
+                ArgTerms::Type(of) => {
+                    xs.extend([of.model?, of.reader?, of.layout?]);
+                    for exact in of.exact {
+                        xs.push(exact?);
+                    }
+                }
                 ArgTerms::Const { fits } => xs.push(fits?),
             }
         }
+        xs.extend(extra);
         Some(t_::apps(t_::c(&own.r#fn, &[]), xs))
     }
 
@@ -7672,6 +7710,13 @@ impl Types<'_> {
                 let mut xs = vec![];
                 for a in args {
                     xs.extend(self.arg_terms(node, *a, Used::All)?);
+                }
+                let dicts = self.model_dicts(self.d.path_of(*path));
+                if !dicts.is_empty() {
+                    let c::ShapeTree::Named { args, .. } = self.snapshot_shape(node, ty)? else {
+                        return unsupported(node, "a model without its snapshot");
+                    };
+                    xs.extend(dicts.into_iter().map(|(i, _)| args[i].clone()));
                 }
                 xs.push(at);
                 t_::apps(t_::c(&own.r#fn, &[]), xs)
@@ -9859,30 +9904,22 @@ impl Types<'_> {
         node: t::NodeId,
         params: &[t::TyParam],
     ) -> R<Vec<(String, c::TmTree)>> {
-        // a struct's own model function: each parameter's variables
-        // (`types.logical.model.replace`)
-        if self.env.own_model_fns.contains(self.d.path_of(self.d.path)) {
-            if params.iter().any(|q| !q.bounds.is_empty()) {
-                return unsupported(node, "a `Model` implementation with bounds");
-            }
-            return Ok(params
-                .iter()
-                .flat_map(|q| match q.r#const {
-                    true => const_var_binders(self.env.pointer_width, &q.name).to_vec(),
-                    false => type_var_binders(self.env.pointer_width, &q.name).to_vec(),
-                })
-                .collect());
-        }
+        // A model takes all the type variables and just the bound
+        // witnesses on which its snapshot depends.
+        let path = self.d.path_of(self.d.path);
+        let own = self.env.own_model_fns.contains(path);
         // an implementation's run-time parameters: each one's
         // variables (`Env::runtime_params`)
         let runtime = self.env.runtime_params.get(self.d.path_of(self.d.path));
         let used = self.env.used_params.get(self.d.path_of(self.d.path));
-        let is_runtime = |q: &t::TyParam| runtime.is_some_and(|r| r.contains(&q.name));
+        let is_runtime = |q: &t::TyParam| own || runtime.is_some_and(|r| r.contains(&q.name));
         let var = |x: String| c::TmTree::Var { x };
         let mut out: Vec<(String, c::TmTree)> = vec![];
         for q in params {
             if q.r#const {
                 out.extend(const_var_binders(self.env.pointer_width, &q.name));
+            } else if own {
+                out.extend(type_var_binders(self.env.pointer_width, &q.name));
             } else if is_runtime(q) {
                 let vars = type_var_binders(self.env.pointer_width, &q.name);
                 out.extend(super::used_params::of_param(used, &q.name).taken(vars));
@@ -9890,6 +9927,7 @@ impl Types<'_> {
                 out.push((q.name.clone(), c::TmTree::Sort { u: 1 }));
             }
         }
+        let base = out.len();
         for q in params {
             let trs: Vec<&str> = q.bounds.iter().map(|b| self.d.path_of(b.r#trait)).collect();
             for j in self.dict_order(&trs) {
@@ -10029,7 +10067,20 @@ impl Types<'_> {
                 ));
             }
         }
-        out.extend(self.where_binders(node)?);
+        if own {
+            let Some((name, _)) = self.env.own_models.iter().find(|(_, m)| m.r#fn == path) else {
+                return bug(node, "a model without its type");
+            };
+            let bounds = out.split_off(base);
+            for (_, x) in self.model_dicts(name) {
+                let Some(binder) = bounds.iter().find(|(key, _)| *key == x) else {
+                    return unsupported(node, "a model missing a snapshot bound");
+                };
+                out.push(binder.clone());
+            }
+        } else {
+            out.extend(self.where_binders(node)?);
+        }
         Ok(out)
     }
 
@@ -11291,6 +11342,25 @@ impl Types<'_> {
                         t_::array_length(ty, n, t_::bound(0))
                     },
                 )
+            }
+            // A slice snapshot is its list paired with the usize bound.
+            // Build the pair with the caller's proof, checked by the
+            // kernel against exactly the range that snapshots projects.
+            (None, Some(item)) if item == "slice.of_snapshots" => {
+                let ([(x, _), ..], [xs, bounded]) = (binders.as_slice(), domains.as_slice()) else {
+                    return unsupported(node, "a slice snapshot without a list and its bound");
+                };
+                let e = t_::var(x);
+                let contents = t_::apps(
+                    t_::c("PSigma.mk", &[1, 0]),
+                    [
+                        t_::list_ty(e.clone()),
+                        t_::slice_range(self.env.pointer_width, e),
+                        t_::bound(1),
+                        t_::bound(0),
+                    ],
+                );
+                t_::lam(xs.clone(), t_::lam(bounded.clone(), contents))
             }
             (None, Some(item)) if item == "slice.snapshots" => {
                 // the element type's snapshot type, before its model

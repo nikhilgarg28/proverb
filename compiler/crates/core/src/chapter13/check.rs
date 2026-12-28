@@ -8920,6 +8920,7 @@ fn own_model_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()
         xs.push(mk::var(st, &super::kernel::layout_name(&a.name)));
         xs.extend(super::kernel::ExactAs::ALL.map(|x| mk::var(st, &x.name(&a.name))));
     }
+    xs.extend(under.model_dicts(st, d, shape));
     xs.push(mk::var(st, "s"));
     let f = super::kernel::c(st, &o.r#fn, &[]);
     let read = super::kernel::apps(st, f, xs);

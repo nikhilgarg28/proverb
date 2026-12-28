@@ -359,3 +359,164 @@ fn main() {}
         "cannot prove the condition",
     );
 }
+
+#[test]
+fn a_box_retains_its_allocation() {
+    runs::runs(include_str!("../../../../litmus/coerce/box.accept.prvb"));
+}
+
+#[test]
+fn a_vector_retains_its_capacity_and_live_values() {
+    runs::runs(
+        r#"
+use std::alloc::Malloc;
+use std::perm::{Heap, Abort};
+use std::vec::Vec;
+
+#[repr(transparent)]
+struct Count {
+    n: u32,
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut a: Vec<u32, Malloc> = Vec::new();
+    a.push(11).or_abort();
+    a.push(16).or_abort();
+    a.push(35).or_abort();
+    let cap = a.capacity();
+    let mut b: Vec<Count, Malloc> = a.coerce_inner();
+    let kept = b.capacity() == cap && b.len() == 3;
+    let last = match b.pop() { Some(v) => v, None => Count { n: 20 } };
+    b.push(Count { n: last.n.wrapping_sub(20) }).or_abort();
+    let mut c: Vec<u32, Malloc> = b.coerce_inner();
+    let mut total: u32 = 0;
+    while let Some(n) = c.pop() {
+        total = total.wrapping_add(n);
+    }
+    c.clear();
+    c.deinit();
+    if kept { total } else { 1 }
+}
+"#,
+    );
+}
+
+#[test]
+fn zero_sized_owners_remain_usable_after_coercion() {
+    runs::runs(
+        r#"
+use std::alloc::Malloc;
+use std::boxed::Box;
+use std::perm::{Heap, Abort};
+use std::vec::Vec;
+
+#[repr(transparent)]
+struct Tick<T> {
+    x: T,
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut a: Vec<(), Malloc> = Vec::new();
+    a.push(()).or_abort();
+    a.push(()).or_abort();
+    let mut b: Vec<Tick<()>, Malloc> = a.coerce_inner();
+    let mut total: u32 = 40;
+    while let Some(_t) = b.pop() {
+        total = total.wrapping_add(1);
+    }
+    b.clear();
+    b.deinit();
+    let empty: Box<(), Malloc> = Box::new(()).or_abort();
+    let slot: Box<Tick<()>, Malloc> = empty.coerce_inner();
+    let _x = slot.into_inner();
+    total
+}
+"#,
+    );
+}
+
+#[test]
+fn a_runtime_place_uses_its_declared_model_in_a_proof() {
+    runs::runs(
+        r#"
+use std::logical::{Model, Snap, Nat};
+
+struct Counter {
+    count: u32,
+}
+
+#[derive(Logical, Copy)]
+pub struct Reading {
+    n: Nat,
+}
+
+impl Reading {
+    pub logic fn measure(self) -> Nat {
+        self.n
+    }
+}
+
+impl Model for Counter {
+    type M = Reading;
+
+    logic fn model(s: Snap<Self>) -> Reading {
+        Reading { n: s.count.as_nat() }
+    }
+}
+
+impl Counter {
+    fn measure(&self) -> u32 {
+        42
+    }
+}
+
+fn compare(c: &Counter) -> u32 {
+    prove!(c.measure() === model!(c).measure());
+    c.measure()
+}
+
+fn main() -> u32 {
+    let c = Counter { count: 7 };
+    compare(&c)
+}
+"#,
+    );
+}
+
+#[test]
+fn the_logical_length_agrees_with_the_live_vector() {
+    runs::runs(
+        r#"
+use std::alloc::Malloc;
+use std::vec::Vec;
+use std::perm::{Heap, Abort};
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut v: Vec<u32, Malloc> = Vec::new();
+    prove!(v.len() === 0);
+    v.push(42).or_abort();
+    let length = v.len();
+    prove!(v.len() === length);
+    let n = match v.pop() { Some(n) => n, None => 1 };
+    v.clear();
+    v.deinit();
+    n
+}
+"#,
+    );
+}
+
+#[test]
+fn a_runtime_method_is_unavailable_when_the_model_lacks_it() {
+    runs::refused(
+        r#"
+use std::alloc::Malloc;
+use std::vec::Vec;
+
+fn example(v: &Vec<u32, Malloc>) needs(@(v.capacity() === 0)) {}
+fn main() {}
+"#,
+        "P0230",
+        "logical code cannot call a runtime function",
+    );
+}

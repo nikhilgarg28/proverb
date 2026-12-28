@@ -9,6 +9,7 @@
 use foundation::logical;
 use foundation::logical::{
     List,
+    snapshots,
     Nat,
     Snap,
     append,
@@ -32,6 +33,11 @@ use foundation::logical::{
     take_skip,
 };
 use foundation::mem::{
+    slice_of,
+    slice_of_list,
+    USIZE_MAX,
+    IntoBytes,
+    TryFromBytes,
     coerces,
     same_parts,
     takes as takes_parts,
@@ -1130,3 +1136,99 @@ pub fn coerce_cell<T: ?Discard, U: ?Discard, a: Loc>(
         accepts: @(takes_parts<T, U>(v)),
     )
     gives(@(q.loc() === a), @(d.slot() === Slot::Init(w)), @(same_parts<T, U>(v, w)));
+
+pub logic fn slot_takes_empty<T: ?Discard, U: ?Discard>() -> @(slot_takes<T, U>(Slot::Uninit));
+
+pub logic fn slot_same_empty<T: ?Discard, U: ?Discard>(
+    r: Snap<Slot<U>>,
+    h: @(slot_same<T, U>(Slot::Uninit, r)),
+) -> @(r === Slot::Uninit);
+
+// The values the cells hold, in order.
+pub logic fn live_values<T: ?Discard>(l: List<Snap<Slot<T>>>) -> List<Snap<T>> {
+    match l {
+        List::Nil => List::Nil,
+        List::Cons(s, more) => match s {
+            Slot::Init(v) => List::Cons(v, live_values(more)),
+            Slot::Uninit => live_values(more),
+        },
+    }
+}
+
+pub logic fn values_len<T: ?Discard>(l: List<Snap<Slot<T>>>, h: @(all_init(l))) -> @(
+    len(live_values(l)) === len(l)
+);
+
+// The complete run, including its unused suffix, is accounted for.
+pub logic fn filled_prefix<T: ?Discard>(xs: List<Snap<Slot<T>>>, k: Nat) -> Prop;
+
+pub logic fn prefix_facts<T: ?Discard>(
+    xs: List<Snap<Slot<T>>>,
+    k: Nat,
+    h: @(filled_prefix(xs, k)),
+) -> @(
+    k <= len(xs) && k <= USIZE_MAX && all_init(logical::take(xs, k))
+        && every_is(skip(xs, k), snap!(Slot::Uninit))
+);
+
+pub logic fn prefix_filled<T: ?Discard>(
+    xs: List<Snap<Slot<T>>>,
+    k: Nat,
+    cap: @(k <= len(xs)),
+    bound: @(k <= USIZE_MAX),
+    live: @(all_init(logical::take(xs, k))),
+    spare: @(every_is(skip(xs, k), snap!(Slot::Uninit))),
+) -> @(filled_prefix(xs, k));
+
+pub logic fn values<T: ?Discard>(
+    xs: List<Snap<Slot<T>>>,
+    k: Nat,
+    h: @(filled_prefix(xs, k)),
+) -> Snap<[T]>;
+
+pub logic fn values_are<T: ?Discard>(
+    xs: List<Snap<Slot<T>>>,
+    k: Nat,
+    h: @(filled_prefix(xs, k)),
+) -> @(snapshots<T>(values<T>(xs, k, h)) === live_values(logical::take(xs, k)));
+
+// Change the carve of a whole allocation without moving its bytes.
+pub fn recast<A: IntoBytes, B: TryFromBytes, a: Loc, z: Nat, n: Nat>(
+    p: Ptr<A>,
+    g: Grants<A, a, n, FULL>,
+    rest: Spent<a, z>,
+    k: Nat,
+    m: Nat,
+    j: Nat,
+) -> (q: Ptr<B>, h: Grants<B, a, m, FULL>, next: Spent<a, z>)
+    needs(
+        @(p.loc() === a),
+        @(rest.size() === layout_size<A>() && rest.count() === n),
+        @(0 < layout_size<A>() && 0 < layout_size<B>()),
+        @(n * layout_size<A>() === m * layout_size<B>()),
+        @(k * layout_size<A>() === j * layout_size<B>()),
+        @(layout_align<B>() <= rest.align()),
+        full: @(filled_prefix(g.slots(), k)),
+        @(<[B] as TryFromBytes>::valid(<[A] as IntoBytes>::bytes(values<A>(g.slots(), k, full)))),
+    )
+    gives(
+        @(q.loc() === a),
+        live: @(filled_prefix(h.slots(), j)),
+        @(
+            <[B] as TryFromBytes>::reads(
+                <[A] as IntoBytes>::bytes(values<A>(g.slots(), k, full)),
+                values<B>(h.slots(), j, live),
+            )
+        ),
+        @(next.size() === layout_size<B>() && next.count() === m),
+        @(next.align() === rest.align() && next.block_align() === rest.block_align()),
+    );
+
+pub logic fn values_cons<T: ?Discard>(
+    s: Snap<Slot<T>>,
+    x: Snap<T>,
+    rest: List<Snap<Slot<T>>>,
+    e: @(s === Slot::Init(x)),
+) -> @(live_values<T>(List::Cons(s, rest)) === List::Cons(x, live_values(rest)));
+
+pub logic fn values_nil<T: ?Discard>() -> @(live_values<T>(List::Nil) === List::Nil);
