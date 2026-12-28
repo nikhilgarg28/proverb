@@ -2966,6 +2966,195 @@
       }
     ]
   },
+  "logic.classical": {
+    "complete": "Separates denotation under the one stated assumption from logic-only formation, facts, failed evaluation on demand and static exclusion from decider bodies. The semantic model has a witness in classical Lean.",
+    "parts": [
+      {
+        "quote": "`classical!(P)` is the `bool` that is `true` exactly when `P` holds, for any proposition `P`. It is written only in logical code.",
+        "scope": "An interpretation answers any proposition with a boolean true exactly when it holds. Formation checks logical mode.",
+        "exhaustive": "Quantified over all propositions and interpretations. The mode partition exhausts logical and runtime use.",
+        "proofs": [
+          "DecisionFact.both",
+          "DecisionFact.reading",
+          "ClassicalGuard.formed"
+        ]
+      },
+      {
+        "quote": "It makes the same facts known as `decide!` (`logic.decide.facts`).",
+        "scope": "A classical query and a proven decision agree in meaning and learned facts, including binding a proof on either side.",
+        "exhaustive": "Both observations and an unknown bit are covered even for compound propositions. Classical branch proofs require no decider.",
+        "proofs": [
+          "DecisionFact.agreement",
+          "DecisionFact.unsplit",
+          "LogicalIf.binding",
+          "LogicalIf.proofs",
+          "LogicalIf.result",
+          "ClassicalGuard.classical_if",
+          "ClassicalGuard.cases_of"
+        ]
+      },
+      {
+        "quote": "It has no body: evaluation never gives its value, a strategy whose run depends on it fails, and no decider uses it (`logic.decide.computes`).",
+        "scope": "A strategy fails this check exactly on demand for an opaque answer. A successful run agrees with the semantic result. No admitted decider body reaches a classical use.",
+        "exhaustive": "All finite demand trees with ordinary inputs supplied and all finite resolved call graphs, including cycles. Static reachability includes untaken paths. The independent proof can use classical reasoning.",
+        "proofs": [
+          "ClassicalGuard.returns",
+          "ClassicalGuard.stuck",
+          "ClassicalGuard.agreement",
+          "ClassicalGuard.no_body",
+          "ClassicalGuard.one",
+          "DeciderSignature.safe",
+          "DeciderSignature.reported",
+          "DeciderSignature.recorded",
+          "DeciderSignature.cannot_demand",
+          "DeciderSignature.direct",
+          "DeciderSignature.two_calls",
+          "DeciderSignature.in_proof"
+        ]
+      },
+      {
+        "quote": "That it is `true` exactly when `P` holds is assumed (`assumed.classical`), and is the only thing assumed of it. ```proverb logic fn split<T: Logical + Copy>(a: T, b: T) -> @(a === b || !(a === b)) { if classical!(a === b) { _ } else { _ } // accept } logic fn one() -> @(classical!(1 === 1) === true) { prove!(classical!(1 === 1) === true) by compute } // reject ```",
+        "scope": "The sole semantic contract is the equivalence in assumed.classical. Any two interpretations agree at every proposition. Classical logic supplies a model only for the relative consistency proof.",
+        "exhaustive": "The interpretation contains just an answer function and the pointwise equivalence. No evaluation or decision procedure obtains this witness.",
+        "proofs": [
+          "ClassicalGuard.satisfiable",
+          "ClassicalGuard.determined"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/logic-decide/classical-does-not-compute.reject.prvb": "ClassicalGuard.one",
+      "litmus/logic-decide/classical-split.accept.prvb": "ClassicalGuard.cases_of"
+    }
+  },
+  "logic.decide.computes": {
+    "complete": "For a finite graph of resolved logic functions with every syntactic call and direct use recorded, decision admission via the signature is equivalent to the absence of either forbidden use along any finite path.",
+    "parts": [
+      {
+        "quote": "A decider computes: its body, and the logic fns it calls, use neither `classical!` (`logic.classical`) nor `choose` (`logic.choice`).",
+        "scope": "Admission excludes both forbidden forms, directly and through calls. Every callee inherits the restriction. An admitted body cannot demand a classical answer along any recorded computation.",
+        "exhaustive": "Both forbidden forms and arbitrary finite paths including recursion are covered. This restriction is syntactic even if no execution reaches the occurrence.",
+        "proofs": [
+          "DeciderSignature.safe",
+          "DeciderSignature.inherited",
+          "DeciderSignature.recorded",
+          "DeciderSignature.cannot_demand"
+        ]
+      },
+      {
+        "quote": "One that does is rejected where it is declared a decider, and the error names the calls that lead there.",
+        "scope": "The declaration check fails exactly on a reachable use and reports an actual chain of resolved function identities ending at that use.",
+        "exhaustive": "Every rejection supplies such a path. Any one offending chain suffices if several exist.",
+        "proofs": [
+          "DeciderSignature.errors",
+          "DeciderSignature.reported",
+          "DeciderSignature.failure",
+          "DeciderSignature.direct",
+          "DeciderSignature.two_calls"
+        ]
+      },
+      {
+        "quote": "Its proof may use either.",
+        "scope": "Varying the proof signature never affects this check, even when it contains either forbidden use.",
+        "exhaustive": "Any two proof summaries are interchangeable for this check alone. Proof validity remains a separate obligation.",
+        "proofs": [
+          "DeciderSignature.independent",
+          "DeciderSignature.in_proof"
+        ]
+      },
+      {
+        "quote": "Whether a logic fn uses one of them, itself or through a call, is part of its signature, so the check reads no other body.",
+        "scope": "The signature stores an optional call path per forbidden form. Path search is exact and admission consumes the signature alone.",
+        "exhaustive": "Cycle elimination bounds the search by the number of vertices without assuming an acyclic call graph. Every returned path is real and no reachable use is missed.",
+        "proofs": [
+          "DeciderReach.retain",
+          "DeciderReach.shorter",
+          "DeciderReach.unrestricted",
+          "DeciderReach.remove",
+          "DeciderReach.found",
+          "DeciderReach.missed",
+          "DeciderReach.complete",
+          "DeciderReach.exact_report",
+          "DeciderSignature.admitted"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/logic-decide/classical-in-a-decider.reject.prvb": "DeciderSignature.direct",
+      "litmus/logic-decide/classical-in-the-proof.accept.prvb": "DeciderSignature.in_proof",
+      "litmus/logic-decide/classical-two-calls-away.reject.prvb": "DeciderSignature.two_calls"
+    }
+  },
+  "logic.decide.facts": {
+    "complete": "At the boundary of a resolved decision and a known boolean equation, covers extraction, aliasing, both branch bindings and the distinction between an annotated guard and a bare call.",
+    "parts": [
+      {
+        "quote": "Where `decide!(P)` is `true`, `P` is known, and where it is `false`, `!P` is: in the branches of an `if`, and wherever a fact equates it with `true` or `false`. This holds for every decider, by its proof.",
+        "scope": "Any proved decision gives exactly the polarity of a known bit. Either orientation of a direct or aliased equation suffices. An alias with unknown bit licenses neither inference by this rule.",
+        "exhaustive": "Quantifies over every proposition and decider satisfying its proof, every alias, and absent, positive and negative observations. Covers ordinary facts and the two branch equations.",
+        "proofs": [
+          "DecisionFact.both",
+          "DecisionFact.reading",
+          "DecisionFact.learned",
+          "DecisionFact.silent",
+          "DecisionFact.sound",
+          "DecisionFact.alias",
+          "DecisionFact.unknown",
+          "DecisionFact.agreement",
+          "LogicalIf.formed",
+          "LogicalIf.branches",
+          "LogicalIf.correct",
+          "LogicalIf.eliminate",
+          "DecisionCases.linked",
+          "DecisionCases.unlinked",
+          "DecisionCases.else_zero",
+          "DecisionCases.down",
+          "DecisionCases.wrong",
+          "DecisionCases.search",
+          "DecisionCases.goal",
+          "DecisionCases.parts",
+          "DecisionCases.generic"
+        ]
+      },
+      {
+        "quote": "In `if h: decide!(P)`, `h` is a proof of `P` in the `then` branch and of `!P` in the `else` branch.",
+        "scope": "The branch proof binds the given name to the proposition or its negation.",
+        "exhaustive": "Any resolved binder and both polarities are covered.",
+        "proofs": [
+          "LogicalIf.binding",
+          "LogicalIf.proofs",
+          "DecisionCases.named"
+        ]
+      },
+      {
+        "quote": "A fact read this way is not split (`logic.hole.fact`).",
+        "scope": "Extraction returns a single fact about the original proposition as a whole. It introduces no split or branches of its own.",
+        "exhaustive": "No shape restriction on the proposition. Subsequent reasoning from that whole fact is a separate judgment.",
+        "proofs": [
+          "DecisionFact.unsplit"
+        ]
+      },
+      {
+        "quote": "A call of the fn `d` that `#[decidable(p)]` uses is not `decide!`. From `d(xs) === true`, `f(xs)` follows by calling `p(xs)`. ```proverb logic fn f(n: Nat) -> Nat { if h: decide!(even(n)) { half(n)#(h) } else { 0 } } // accept: h is @(even(n)) logic fn g(n: Nat, h: @(is_even(n) === true)) -> @(even(n)) { _ } // reject: P0312 logic fn g(n: Nat, h: @(is_even(n) === true)) -> @(even(n)) { let e = is_even_ok(n); _ } // accept ```",
+        "scope": "An unmarked result gives no automatic fact. Applying the correctness proof explicitly transports the result equation to the proposition.",
+        "exhaustive": "For every underlying function result with its proof, both marked and bare uses and the explicit proof path are covered.",
+        "proofs": [
+          "DecisionFact.explicit",
+          "DecisionCases.bare"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/logic-decide/a-named-decision.accept.prvb": "DecisionCases.linked",
+      "litmus/logic-decide/a-named-decision.reject.prvb": "DecisionCases.unlinked",
+      "litmus/logic-decide/bare-decider-is-not-read.reject.prvb": "DecisionCases.bare",
+      "litmus/logic-decide/branch-reads-its-proof.accept.prvb": "DecisionCases.down",
+      "litmus/logic-decide/branch-reads-its-proof.reject.prvb": "DecisionCases.wrong",
+      "litmus/logic-decide/else-knows-the-negation.reject.prvb": "DecisionCases.else_zero",
+      "litmus/logic-decide/named-condition.accept.prvb": "DecisionCases.named",
+      "litmus/logic-decide/search-reads-a-decision.accept.prvb": "DecisionCases.search"
+    }
+  },
   "logic.eq": {
     "complete": "The equality judgment starts at a pair of values of the same logical type. The governing text of RFC 0120 retains only identity as the basis for substitution. The mechanisms that request individual substitutions have separate rules.",
     "parts": [
@@ -3159,6 +3348,68 @@
         ]
       }
     ]
+  },
+  "logic.if": {
+    "complete": "At a logical conditional with resolved operand types, the partition of the condition, the branch contexts and the selected result are exact. Includes RFC 0113 on both kinds of proof-carrying condition.",
+    "parts": [
+      {
+        "quote": "The condition of an `if` in logical code is a `bool`, as in runtime code. A proposition is not a condition: `if n === 0 { .. }` is rejected, and the fix is to decide it with `decide!` ([logic.decide](#propositions-and-proofs)).",
+        "scope": "Logical if accepts a boolean and rejects a raw proposition or any other type. A proven decision supplies a boolean, as does a classical query in logical mode.",
+        "exhaustive": "The input partition separates all booleans from propositions and the complement. The choice of a decider for a proposition precedes this judgment.",
+        "authority": {
+          "rfc": "0113",
+          "chapter": "spec/113-proposed-deciding-propositions.md",
+          "passage": "`logic.if`: \"the fix is to decide it with `decide!`\" gains \", or with `classical!` where it has no decider\". The last sentence gains \"; where `c` is `decide!(P)` or `classical!(P)`, that is `P` and `!P` (`logic.decide.facts`)\"."
+        },
+        "proofs": [
+          "LogicalIf.branches",
+          "LogicalIf.rejects",
+          "DecisionCases.proposition",
+          "DecisionCases.zero",
+          "ClassicalGuard.formed"
+        ]
+      },
+      {
+        "quote": "Choosing on a `bool` and deciding a proposition are separate steps.",
+        "scope": "Branch selection observes the boolean only. Every interpretation validates exactly one branch and determines the selected result at any result type.",
+        "exhaustive": "The result relation covers both sides including equal outputs and inconsistent branch premises.",
+        "proofs": [
+          "LogicalIf.unique",
+          "LogicalIf.result",
+          "LogicalIf.eliminate",
+          "DecisionCases.closure",
+          "DecisionCases.pick",
+          "DecisionCases.smaller"
+        ]
+      },
+      {
+        "quote": "The branch taken knows its condition: the then branch has the fact `c === true`, the else branch `c === false`.",
+        "scope": "Each branch assumes the equation to its own bit. The extra named or unnamed fact for a decision or classical guard is precisely the proposition on true and its negation on false.",
+        "exhaustive": "Both polarities and all three forms of guard are quantified. The additional facts preserve the exact truth conditions of the branch equation.",
+        "authority": {
+          "rfc": "0113",
+          "chapter": "spec/113-proposed-deciding-propositions.md",
+          "passage": "`logic.if`: \"the fix is to decide it with `decide!`\" gains \", or with `classical!` where it has no decider\". The last sentence gains \"; where `c` is `decide!(P)` or `classical!(P)`, that is `P` and `!P` (`logic.decide.facts`)\"."
+        },
+        "proofs": [
+          "DecisionFact.sound",
+          "LogicalIf.formed",
+          "LogicalIf.correct",
+          "LogicalIf.binding",
+          "LogicalIf.proofs",
+          "ClassicalGuard.classical_if",
+          "ClassicalGuard.cases_of",
+          "DecisionCases.named"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/logic-decide/decided-condition.accept.prvb": "DecisionCases.zero",
+      "litmus/life-final/smaller-mut.accept.prvb": "DecisionCases.smaller",
+      "litmus/logic-fn/closure-in-struct-argument.accept.prvb": "DecisionCases.closure",
+      "litmus/logic-unreachable/if-lemma-after-rewrite.accept.prvb": "DecisionCases.pick",
+      "litmus/logic-decide/proposition-condition.reject.prvb": "DecisionCases.proposition"
+    }
   },
   "logic.transport": {
     "open": "The proofs start at resolved positions and terms. Close the repeated-position question on #951, issues/transport-repeated-arguments.md. Relate position selection, argument matching and equality proof elaboration to these steps. Review the combined move and erasure behavior for surrounding contexts.",

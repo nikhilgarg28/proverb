@@ -524,6 +524,28 @@
     }
   },
   "Proof obligations": {
+    "DecisionCases": {
+      "Reference.Validity.DecisionFact.learn": ["bare"],
+      "Reference.Validity.LogicalIf.named": ["named"],
+      "Reference.Validity.LogicalIf.select": ["down", "generic", "parts", "pick", "search", "wrong"],
+      "Reference.Validity.LogicalIf.splitIf": ["zero"],
+      "decide Reference.Validity.LogicalIf.splitIf": ["proposition"],
+      "evidence": ["closure", "else_zero", "goal", "linked", "smaller", "unlinked"]
+    },
+    "ClassicalGuard": {
+      "Reference.Validity.ClassicalGuard.run": ["stuck"],
+      "decide Reference.Validity.ClassicalGuard.run": ["no_body", "one"],
+      "evidence": ["agreement", "cases_of", "classical_if", "determined", "satisfiable"],
+      "stage": ["computation", "stage"],
+      "verdict Reference.Validity.ClassicalGuard.form": ["formed"],
+      "verdict Reference.Validity.ClassicalGuard.run": ["returns"]
+    },
+    "DecisionFact": {
+      "Reference.Validity.DecisionFact.learn": ["explicit", "learned", "silent", "unsplit"],
+      "Reference.Validity.DecisionFact.value": ["agreement"],
+      "evidence": ["alias", "both", "reading", "sound", "unknown"],
+      "stage": ["stage"]
+    },
     "LogicalComparison": {
       "Reference.Validity.LogicalComparison.asEquation": ["biconditional"],
       "evidence": ["boundary", "meaning", "transport", "transport_type"],
@@ -587,6 +609,19 @@
     }
   },
   "Source checking": {
+    "DeciderSignature": {
+      "Reference.Validity.DeciderSignature.admit": ["errors", "safe"],
+      "Reference.Validity.DeciderSignature.register": ["independent"],
+      "decide Reference.Validity.DeciderSignature.admit": ["direct", "two_calls"],
+      "decide Reference.Validity.DeciderSignature.register": ["in_proof"],
+      "evidence": ["cannot_demand", "failure", "inherited", "recorded", "reported"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.DeciderSignature.admit": ["admitted"]
+    },
+    "DeciderReach": {
+      "Reference.Validity.DeciderReach.report": ["exact_report"],
+      "evidence": ["complete", "found", "missed", "remove", "retain", "shorter", "unrestricted"]
+    },
     "AssociatedBounds": {
       "Reference.Types.Queries.associatedClass": ["compatible", "loop", "query"],
       "Reference.Types.associatedClassConflict": ["conflict"],
@@ -612,6 +647,15 @@
     }
   },
   "Source typing": {
+    "LogicalIf": {
+      "Reference.Validity.LogicalIf.context": ["formed"],
+      "Reference.Validity.LogicalIf.named": ["binding"],
+      "Reference.Validity.LogicalIf.select": ["result"],
+      "Reference.Validity.LogicalIf.splitIf": ["rejects"],
+      "evidence": ["correct", "eliminate", "proofs", "unique"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.LogicalIf.splitIf": ["branches"]
+    },
     "TransportPlan": {
       "Reference.Validity.TransportPlan.run": ["unwritten"],
       "evidence": ["equivalent", "family"],

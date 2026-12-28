@@ -1999,5 +1999,58 @@
         "scope": "Equal addresses still cannot license a change to a different cell identity."
       }
     ]
+  },
+  "Logical conditions and computable decisions": {
+    "rules": [
+      "logic.classical",
+      "logic.decide.computes",
+      "logic.decide.facts",
+      "logic.if"
+    ],
+    "open": "Connect the production of proved decisions to the form rules, and link the resolved graph and demand trees to the full program judgments for logic and strategies.",
+    "evidence": [
+      {
+        "proof": "DecisionFact.agreement",
+        "rules": [
+          "logic.decide.facts",
+          "logic.classical"
+        ],
+        "scope": "Each available proved decision and the classical interpretation agree on both value and extraction for every observation."
+      },
+      {
+        "proof": "LogicalIf.binding",
+        "rules": [
+          "logic.if",
+          "logic.decide.facts",
+          "logic.classical"
+        ],
+        "scope": "The same branch context validates the boolean equation, the signed proposition and the proof binding."
+      },
+      {
+        "proof": "LogicalIf.proofs",
+        "rules": [
+          "logic.if",
+          "logic.decide.facts",
+          "logic.classical"
+        ],
+        "scope": "The two signed facts have complementary truth conditions for every recognized guard."
+      },
+      {
+        "proof": "DeciderSignature.safe",
+        "rules": [
+          "logic.decide.computes",
+          "logic.classical"
+        ],
+        "scope": "Summarized admission agrees with both bans on direct and transitive uses."
+      },
+      {
+        "proof": "DeciderSignature.cannot_demand",
+        "rules": [
+          "logic.decide.computes",
+          "logic.classical"
+        ],
+        "scope": "A computation located in an admitted body is free of opaque classical demands."
+      }
+    ]
   }
 }

@@ -571,6 +571,44 @@ members and different lengths, and the selected predicate for Flag that
 relates both variants. The ledger maps all 19 fixtures tagged
 `logic.eq.equiv` to their resolved comparison obligations.
 
+### Logical conditions and deciders
+
+[DecisionFact](DecisionFact.lean) takes a proposition, a boolean and
+evidence that the boolean is true exactly when the proposition holds.
+[LogicalIf](LogicalIf.lean) forms two contexts, each with its own boolean
+equation. Exactly one holds under any interpretation. A recognized
+decision also gives the corresponding proposition or its negation, named
+if requested. An alias can expose the same fact in either orientation
+once its bit is known. Extraction preserves the whole proposition. An
+ordinary call of the underlying function needs its correctness proof to
+obtain that fact. [DecisionCases](DecisionCases.lean) and the clause
+index cover the conditional and decision obligations in 13 fixtures.
+They leave subsequent search, checking of borrows and closure typing to
+the rules for those operations.
+
+[ClassicalGuard](ClassicalGuard.lean) reads the single assumption in
+[the trust model](../../../design/TRUST.md) as a parameter. Its answer
+agrees with every proved decision. Only the separate proof that such
+an interpretation exists uses Lean's classical choice. The transformation
+tests audit this boundary across all six modules. A finite demand tree
+represents a strategy with ordinary inputs already evaluated. Its run
+fails this check exactly when it asks for a classical value. A classical
+query on an untaken path therefore has no effect on that run.
+
+[DeciderReach](DeciderReach.lean) considers every syntactic call,
+including untaken paths, in a finite graph of resolved function names.
+Removing repeated visits bounds the search without excluding recursive
+definitions. [DeciderSignature](DeciderSignature.lean) checks just the
+resulting signature. For each forbidden use the summary records one
+actual path if any exists. The model reports the first such path in
+call order and prefers a classical use when both bans apply. Those
+choices select a diagnostic without imposing an order on Proverb.
+The proof function's signature is independent. A computation located
+in an admitted body never needs a classical answer. The ledger maps
+the other five fixtures to these judgments. Constructing the graph,
+selecting deciders and the full semantics of strategies are separate
+obligations.
+
 ### Transport of logical arguments
 
 [TransportStep](TransportStep.lean) starts with a chosen position among

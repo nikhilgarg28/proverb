@@ -380,6 +380,79 @@ example : RuleTask.apply (some (Transforms.TransportPlan.moveStage sameIndexValu
 end
 
 -- A general excluded-middle axiom would hide a missing component law.
+section
+open Validity.DecisionFact Validity.LogicalIf Validity.DeciderSignature
+
+example (p : Prop) (d : Decision p) :
+    RuleTask.apply (some (Transforms.DecisionFact.stage (.decision p d) none)) .pending =
+      .advance (.filled none) := rfl
+example (p : Prop) (d : Decision p) :
+    RuleTask.apply (some (Transforms.DecisionFact.stage (.plain d.result) (some true))) .pending =
+      .advance (.filled none) := rfl
+example (p : Prop) (d : Decision p) :
+    RuleTask.apply (some (Transforms.LogicalIf.binding (.decision p d) p rfl 4 false)) .pending =
+      .advance (.filled (some (4,⟨p,false⟩))) := rfl
+example (p : Prop) :
+    RuleTask.apply (some (Transforms.LogicalIf.stage (.proposition p))) .pending = .reject () := rfl
+example (b : Bool) :
+    RuleTask.apply (some (Transforms.LogicalIf.stage (.boolean (.plain b)))) .pending =
+      .advance (.filled (⟨.plain b,true,none⟩,⟨.plain b,false,none⟩)) := rfl
+example (p : Prop) :
+    RuleTask.apply (some (Transforms.LogicalIf.stage (.boolean (.classical p)))) .pending =
+      .advance (.filled (⟨.classical p,true,some ⟨p,true⟩⟩,
+        ⟨.classical p,false,some ⟨p,false⟩⟩)) := rfl
+example (p : Prop) :
+    RuleTask.apply (some (Transforms.ClassicalGuard.stage p .runtime)) .pending = .reject () := rfl
+example (p : Prop) :
+    RuleTask.apply (some (Transforms.ClassicalGuard.stage p .logic)) .pending =
+      .advance (.filled (.classical p)) := rfl
+
+-- spec: logic.classical
+private def conditionalQuery (p : Prop) (demand : Bool) : Validity.ClassicalGuard.Program Bool :=
+  .ask (.plain demand) fun b =>
+    if b then .ask (.classical p) Validity.ClassicalGuard.Program.done else .done false
+
+example (p : Prop) : RuleTask.apply (some (Transforms.ClassicalGuard.computation Bool
+    (conditionalQuery p false))) .pending = .advance (.filled false) := rfl
+example : RuleTask.apply (some (Transforms.ClassicalGuard.computation Bool
+    (conditionalQuery True true))) .pending = .reject () := rfl
+
+-- The back edge at 1 must not hide the second call. Vertex 3 is a
+-- separate recursive component without a reachable forbidden use.
+-- spec: logic.decide.computes
+private def recursiveGraph : Validity.DeciderReach.Graph 4 := fun i =>
+  match i.val with
+  | 0 => ⟨[],[1]⟩
+  | 1 => ⟨[],[0,2]⟩
+  | 2 => ⟨[.choose],[]⟩
+  | _ => ⟨[],[3]⟩
+
+example : RuleTask.apply (some (Transforms.DeciderSignature.stage 4
+    (summarize recursiveGraph 0))) .pending = .reject ⟨.choose,[0,1,2]⟩ := rfl
+example : RuleTask.apply (some (Transforms.DeciderSignature.stage 4
+    (summarize recursiveGraph 3))) .pending = .advance (.filled ()) := rfl
+example : RuleTask.apply (some (Transforms.DeciderSignature.stage 4
+    (summarize exampleGraph 2))) .pending = .reject ⟨.classical,[2,1,0]⟩ := rfl
+example : RuleTask.apply (some (Transforms.DeciderSignature.independent
+    (summarize recursiveGraph 3) (summarize recursiveGraph 0)))
+    .pending = .advance (.filled (.ok ())) := rfl
+end
+
+-- The existence of a semantic interpretation uses classical logic.
+-- No other decision judgment may obtain it by choice.
+open Lean in
+run_cmd do
+  let env ← getEnv
+  for (name, _) in env.constants do
+    let user := privateToUserName name
+    if [`Reference.Validity.DecisionFact, `Reference.Validity.LogicalIf,
+        `Reference.Validity.ClassicalGuard, `Reference.Validity.DeciderReach,
+        `Reference.Validity.DeciderSignature, `Reference.Validity.DecisionCases].any
+        (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
+      for ax in ← collectAxioms name do
+        unless #[``propext, ``Quot.sound].contains ax do
+          throwError "{name} unexpectedly uses {ax} in a decision judgment"
+
 open Lean in
 run_cmd do
   for proof in [``Validity.ModelOrder.directions, ``Validity.OrderMember.call,
