@@ -293,6 +293,15 @@ import Reference.Validity.LogicalUse
 import Reference.Validity.LogicalMembers
 import Reference.Validity.LogicalExamples
 import Reference.Validity.LogicalFields
+import Reference.Validity.TupleCatalog
+import Reference.Validity.LibraryBuild
+import Reference.Validity.LibraryUse
+import Reference.Validity.LibraryCode
+import Reference.Validity.LibraryLink
+import Reference.Validity.TupleLinks
+import Reference.Validity.LibraryProgram
+import Reference.Validity.TupleCode
+import Reference.Validity.LibraryCases
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases

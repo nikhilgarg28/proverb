@@ -713,6 +713,49 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Compiling tuple comparisons
+
+[TupleCatalog](TupleCatalog.lean) describes the comparison declarations of
+`gen.std.tuple-impl`. The catalog has one entry per head. It includes the
+four runtime and four model classes at arities zero through twelve, with
+`PartialOrder` from chapter 60. It also includes the four runtime classes
+on arrays, slices, options and results. A separate judgment supplies the
+model relations for their carriers.
+
+[LibraryBuild](LibraryBuild.lean) sends each supplied declaration through
+the ordinary declaration stage. A missing or invalid entry prevents the
+build even if no client uses it. [LibraryUse](LibraryUse.lean) looks up
+an entry and checks the requested class at every component. This starts
+after ordinary resolution, so a request for a parent class uses the
+already resolved parent dictionary. [TupleLinks](TupleLinks.lean)
+proves agreement on admission with typed equality, typed order and
+visible logical evidence. Even an empty value needs the full set of
+component dictionaries.
+
+[LibraryProgram.possible](LibraryProgram.lean) characterizes successful
+builds and uses together. Each listed declaration must check and each
+request must have a listed key and all its evidence. Repeating a use
+or adding clients cannot change the checked library or a common result.
+The [client tests](../TransformationTests.lean) instantiate this with
+prechecked templates, a check on imported keys, repeated tuple calls
+and a missing unused slice declaration.
+
+[LibraryLink](LibraryLink.lean) erases model operations. For a runtime
+instance, [LibraryCode](LibraryCode.lean) either keeps a table of
+component methods or replaces each slot with its target. For every
+finite call tree and interpretation of those methods both choices
+preserve the result, failures and state. The declaration, signature,
+ABI and proof dependencies are unchanged. [TupleCode](TupleCode.lean)
+instantiates this language of calls with fieldwise equality and
+lexicographic order. The latter returns exactly the direction and number
+of fields inspected by the typed scan, including an unordered result.
+[LibraryCases](LibraryCases.lean) checks the calls in order.
+
+This covers a fixed instance at a supplied concrete interface. The rest
+of `gen.compile` still needs the general instance selection, layout,
+adapter and proof visibility rules. Checking actual source declarations
+and emitted code belongs to the later correspondence passes.
+
 ### Lifting logical relations
 
 The [logical hierarchy](LogicalLift.lean) interprets `gen.std.logical`

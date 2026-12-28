@@ -1385,6 +1385,56 @@ example : RuleTask.apply (some (Transforms.LogicalUse.stage (byKey .equiv) (7,tr
 
 end
 
+section
+open Validity.LibraryCases
+
+example : RuleTask.apply (some (Transforms.LibraryUse.stage entry wrong)) .pending =
+    .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.LibraryUse.stage entry
+    (Validity.LibraryCases.compare 2 .partialOrd))) .pending =
+    .advance (.filled ⟨(.tuple 2 .partialOrd,body),Validity.LibraryCases.compare 2 .partialOrd⟩) := rfl
+
+example : RuleTask.apply (some (Transforms.LibraryLink.stage .specialized
+    (Validity.LibraryCases.compare 13 .partialOrd) entry)) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.LibraryProgram.stage .dictionary
+    [Validity.LibraryCases.compare 2 .partialOrd,missing] entry)) .pending = .reject () := rfl
+
+-- The input here is a family of already checked templates. This test
+-- checks the key of each imported body, then links a whole program.
+open Validity.TupleCatalog Validity.LibraryCode
+
+-- spec: gen.std.tuple-impl
+private def importBody {I X Y R : Type} (t : Key → Template I X Y R) :
+    Validity.Stage (Key × Key) (Template I X Y R) Unit :=
+  Validity.Stage.ofDecision
+    (fun p => if p.1 = p.2 then .ok (t p.2) else .error ())
+    (fun p c => p.1 = p.2 ∧ c = t p.2)
+    (by intro p c; split <;> simp_all [eq_comm])
+
+example (mode : Mode) (t : Key → Template Unit Nat (Option Ordering) (Option Ordering)) :
+    ∃ os, (Validity.LibraryProgram.program mode (importBody t)
+      [Validity.LibraryCases.compare 2 .partialOrd,Validity.LibraryCases.compare 0 .eq,
+       Validity.LibraryCases.compare 2 .partialOrd]).check some = .ok os := by
+  apply (Validity.LibraryProgram.possible ..).mpr
+  refine ⟨fun k _ => ⟨k,t k,rfl,rfl,rfl⟩,?_⟩
+  intro q h
+  simp only [List.mem_cons,List.not_mem_nil,or_false] at h
+  rcases h with rfl | rfl | rfl <;>
+    exact ⟨by simp [Listed, Validity.LibraryCases.compare],fun i => ⟨_,rfl⟩⟩
+
+example (mode : Mode) :
+    let absent := Key.aggregate .slice .eq
+    (Validity.LibraryProgram.program mode (importBody (fun _ => body)) []).check
+      (fun k => if k = absent then none else some k) = .error (.inl ()) := by
+  intro absent
+  have h := Validity.LibraryBuild.unused (importBody (fun _ => body))
+    (fun k => if k = absent then none else some k) absent trivial (by simp)
+  simp only [Validity.LibraryProgram.program,Validity.Stage.thenDo,h]
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -1542,7 +1592,12 @@ run_cmd do
         `Reference.Validity.LogicalLift, `Reference.Validity.LogicalPlan,
         `Reference.Validity.LogicalEntry, `Reference.Validity.LogicalUse,
         `Reference.Validity.LogicalMembers, `Reference.Validity.LogicalExamples,
-        `Reference.Validity.LogicalFields].any
+        `Reference.Validity.LogicalFields,
+        `Reference.Validity.TupleCatalog, `Reference.Validity.LibraryBuild,
+        `Reference.Validity.LibraryUse, `Reference.Validity.LibraryCode,
+        `Reference.Validity.LibraryLink, `Reference.Validity.TupleLinks,
+        `Reference.Validity.LibraryProgram, `Reference.Validity.TupleCode,
+        `Reference.Validity.LibraryCases].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

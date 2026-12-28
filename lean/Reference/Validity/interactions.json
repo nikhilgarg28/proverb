@@ -4539,5 +4539,91 @@
         "scope": "Selection of a derived equality preserves the exact recursive relation from the derive judgment."
       }
     ]
+  },
+  "Checked comparison declarations and compilation": {
+    "rules": [
+      "gen.compile",
+      "gen.std.equality",
+      "gen.std.logical",
+      "gen.std.ordering",
+      "gen.std.tuple-impl"
+    ],
+    "open": "Connect component selection to general coherence and both strategies to the concrete layout, witness-table and generic reachability judgments.",
+    "evidence": [
+      {
+        "proof": "LibraryLink.origin",
+        "rules": [
+          "gen.std.tuple-impl",
+          "gen.compile"
+        ],
+        "scope": "A linked instance comes from that exact key and a checked source body and preserves its complete library."
+      },
+      {
+        "proof": "LibraryProgram.possible",
+        "rules": [
+          "gen.std.tuple-impl",
+          "gen.compile"
+        ],
+        "scope": "At every fixed compilation strategy, valid bodies for all listed declarations and evidence for every use are necessary and sufficient for program admission."
+      },
+      {
+        "proof": "LibraryProgram.independent",
+        "rules": [
+          "gen.std.tuple-impl",
+          "gen.compile"
+        ],
+        "scope": "Changing the list of program uses cannot add library declarations or alter a common instance."
+      },
+      {
+        "proof": "LibraryProgram.strategies",
+        "rules": [
+          "gen.std.tuple-impl",
+          "gen.compile"
+        ],
+        "scope": "Both modes agree on refusal or on the same declaration, interface and behavior under every interpretation of calls."
+      },
+      {
+        "proof": "TupleLinks.equality_agrees",
+        "rules": [
+          "gen.std.tuple-impl",
+          "gen.std.equality"
+        ],
+        "scope": "Runtime equality lookup agrees at all arities and both classes."
+      },
+      {
+        "proof": "TupleLinks.order_agrees",
+        "rules": [
+          "gen.std.tuple-impl",
+          "gen.std.ordering"
+        ],
+        "scope": "Runtime order lookup agrees at all arities and both classes."
+      },
+      {
+        "proof": "TupleLinks.logical_agrees",
+        "rules": [
+          "gen.std.tuple-impl",
+          "gen.std.logical"
+        ],
+        "scope": "The tuple model lookup agrees with the visible logical evidence tree."
+      },
+      {
+        "proof": "TupleCode.equality_result",
+        "rules": [
+          "gen.std.tuple-impl",
+          "gen.std.equality",
+          "gen.compile"
+        ],
+        "scope": "The two implementations compute the fieldwise comparison."
+      },
+      {
+        "proof": "TupleCode.order_result",
+        "rules": [
+          "gen.std.tuple-impl",
+          "gen.std.ordering",
+          "gen.compile"
+        ],
+        "scope": "Both implementations preserve the lexicographic result and exact number of component calls."
+      }
+    ]
   }
 }

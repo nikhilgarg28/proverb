@@ -102,7 +102,8 @@ theorem selected (entries : ∀ i, Entry (parts i) l) (out : PLift (Needs (produ
   simp only [select, Option.isSome_iff_ne_none]
   split
   · rename_i yes; exact iff_of_true (by cases out; rfl) yes
-  · simp_all
+  · rename_i no
+    exact iff_of_false (fun h => nomatch h) no
 
 -- spec: gen.std.equality gen.std.tuple-impl
 theorem unavailable (entries : ∀ i, Entry (parts i) l) :

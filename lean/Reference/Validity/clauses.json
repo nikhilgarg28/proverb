@@ -1878,6 +1878,42 @@
       }
     ]
   },
+  "gen.compile": {
+    "open": "Extend from the comparison interface with a fixed instance to arbitrary generic declarations and layouts. Include instance reachability, const and hidden-type specialization under RFC 0138, explicit proof-body dependencies and visibility, and the concrete ABI and adapter obligations.",
+    "parts": [
+      {
+        "quote": "A generic function has one meaning under two strategies. A development build passes trait dictionaries; a release build specializes. The ABI is the same.",
+        "scope": "At a fixed aggregate comparison instance the same checked declaration and signature are used under both strategies. Dictionary lookup and specialization of the component calls preserve the observations, errors and effects, and the interface supplied to the instance. This assumes the concrete ABI has already been fixed.",
+        "proofs": [
+          "LibraryUse.ordinary_origin",
+          "LibraryCode.dispatch",
+          "LibraryCode.populated",
+          "LibraryCode.exact_table",
+          "LibraryCode.same",
+          "LibraryCode.retained",
+          "LibraryLink.emitted",
+          "LibraryLink.linked",
+          "LibraryLink.available",
+          "LibraryLink.conditional",
+          "LibraryLink.origin",
+          "TupleLinks.applies",
+          "TupleLinks.aggregate",
+          "LibraryProgram.linked_all",
+          "LibraryProgram.unchanged",
+          "LibraryProgram.accepted",
+          "LibraryProgram.independent",
+          "LibraryProgram.strategies",
+          "LibraryProgram.possible",
+          "TupleCode.all_fields",
+          "TupleCode.scanned",
+          "TupleCode.equality_result",
+          "TupleCode.order_result",
+          "LibraryCases.early",
+          "LibraryCases.erased"
+        ]
+      }
+    ]
+  },
   "gen.const.once": {
     "complete": "At the proof-obligation boundary a declaration supplies obligations from ordinary typing and control flow. An environment ranges over all well-typed substitutions including const arguments. The stage emits obligations. Their discharge is logical validity. Evidence synthesis and the correspondence of source checking are separate.",
     "parts": [
@@ -2696,7 +2732,7 @@
     "parts": [
       {
         "quote": "Tuples of up to 12 components ([gen.std.tuple-impl](#gen.std.tuple-impl)), arrays, slices, `Option` and `Result` implement `PartialEq` when every component type does, and `Eq` when every component does.",
-        "scope": "The standard instances lift PartialEq and Eq separately. Products of arity zero through twelve, sequences, Option and Result require evidence at the requested level for every component. The arity-twelve example succeeds and a singleton missing PartialEq fails.",
+        "scope": "The standard instances lift PartialEq and Eq separately. Products of arity zero through twelve, sequences, Option and Result require evidence at the requested level for every component. The arity-twelve example succeeds and a singleton missing PartialEq fails. At each equality grade the declaration catalog admits exactly the successful typed selections.",
         "exhaustive": "Both grades are covered for arbitrary component methods and model relations, heterogeneous products of any arity and sequences of any length. The selection verdict and each successful implementation carry the required laws.",
         "proofs": [
           "Equality.method",
@@ -2718,7 +2754,8 @@
           "EqualityCases.unit_result",
           "EqualityCases.optional_bound",
           "OrderCases.dozen",
-          "OrderCases.missing"
+          "OrderCases.missing",
+          "TupleLinks.equality_agrees"
         ]
       },
       {
@@ -2736,7 +2773,7 @@
       },
       {
         "quote": "Equality compares corresponding components and, for slices, length; enum variants must match before their payloads are compared.",
-        "scope": "The product and sequence methods compare corresponding values and check lengths. Sum methods inspect both tags and compare payloads only within the same variant. The sequence, tuple and option relations also characterize equality when comparing for order.",
+        "scope": "The product and sequence methods compare corresponding values and check lengths. Sum methods inspect both tags and compare payloads only within the same variant. The sequence, tuple and option relations also characterize equality when comparing for order. Both ways of dispatching component calls compute the same conjunction as the typed tuple method.",
         "exhaustive": "The recursive proof treats matching and mismatched list ends separately, products quantify over every position, and both sum tables cover every constructor pair. The array and slice witnesses use the same pointwise rule.",
         "proofs": [
           "StructuralLibrary.components",
@@ -2751,7 +2788,9 @@
           "EqualityCases.aggregate",
           "SequenceOrder.tie",
           "TupleComparison.tied",
-          "VariantOrder.option_rel"
+          "VariantOrder.option_rel",
+          "TupleCode.all_fields",
+          "TupleCode.equality_result"
         ]
       },
       {
@@ -3107,7 +3146,7 @@
       },
       {
         "quote": "A compound logical type lifts its components' relations where it implements them: two `Seq`s are equivalent when they have one length and equivalent elements.",
-        "scope": "Seq equivalence holds exactly when lengths agree and the element relation holds at each position. Arbitrary nesting composes checked evidence at the requested level. Sums, options, products, sequences and projections preserve the laws, including partial relations. Recursive derives use the compared fields at their own level. A set uses its extensional membership relation. At each declared head, a visible key and all required children are necessary. The exact source tree survives successful lookup. An empty payload never licenses bypassing a missing component.",
+        "scope": "Seq equivalence holds exactly when lengths agree and the element relation holds at each position. Arbitrary nesting composes checked evidence at the requested level. Sums, options, products, sequences and projections preserve the laws, including partial relations. Recursive derives use the compared fields at their own level. A set uses its extensional membership relation. At each declared head, a visible key and all required children are necessary. The exact source tree survives successful lookup. An empty payload never licenses bypassing a missing component. The fixed library and evidence-tree judgments agree on the existence of each component-wise tuple model instance, including the arity bound.",
         "proofs": [
           "LogicalCarrier.pointwise",
           "LogicalLift.sequence_partial",
@@ -3142,7 +3181,8 @@
           "LogicalFields.relation",
           "LogicalFields.reflexivity",
           "LogicalFields.no_order",
-          "LogicalFields.membership"
+          "LogicalFields.membership",
+          "TupleLinks.logical_agrees"
         ],
         "exhaustive": "For any finite resolved tree the two verdicts are equivalent to full visibility or an absent declaration anywhere. Every successful tree proves the laws on all its values. The sequence theorem characterizes equality of arbitrary lengths and component relations at all valid positions. Structural lifting also covers recursive values and heterogeneous products, without postulating a blanket implementation."
       }
@@ -3317,7 +3357,7 @@
     "parts": [
       {
         "quote": "Those same aggregates, tuples again only up to 12 components, conditionally implement `PartialOrd` and `Ord` under their components' respective bounds.",
-        "scope": "Lookup requires a method at the requested level for each component, even if the value has no payload or the method will stop before reaching it. Tuple arity must also be at most twelve. The resulting order respects the equality contract. An unordered answer is a successful result at the partial level.",
+        "scope": "Lookup requires a method at the requested level for each component, even if the value has no payload or the method will stop before reaching it. Tuple arity must also be at most twelve. The resulting order respects the equality contract. An unordered answer is a successful result at the partial level. The ordinary comparison catalog links exactly the successful typed tuple calls at either order grade.",
         "exhaustive": "The judgments quantify over both grades, every visible or missing component entry and every arity. They construct the selected method itself. Sequence bounds admit any fixed array length or target slice bound. The call rejects exactly incompatible operand types or unavailable evidence.",
         "proofs": [
           "OrderEntry.lookup_iff",
@@ -3339,12 +3379,13 @@
           "OrderCases.lawful",
           "OrderCases.singleton",
           "OrderCases.sequence",
-          "OrderCases.observed"
+          "OrderCases.observed",
+          "TupleLinks.order_agrees"
         ]
       },
       {
         "quote": "Tuple/sequence comparisons inspect components left to right and stop at the first less, greater or unordered result.",
-        "scope": "The scan visits components in index order. It returns the first decisive answer and its exact visit count, or equality after every comparison ties. Flat tuple scans and sequence scans agree with the logical orders.",
+        "scope": "The scan visits components in index order. It returns the first decisive answer and its exact visit count, or equality after every comparison ties. Flat tuple scans and sequence scans agree with the logical orders. Dictionary and specialized code agree with the scan on the exact result and number of observed positions, including early unordered outcomes.",
         "exhaustive": "The trace judgment has separate empty, stop and advance cases. Prefix induction covers every heterogeneous tuple, including unit. Sequence induction covers both tails independently for every component method. The proof of totality uses the component proof by cases.",
         "proofs": [
           "OrderScan.scanned",
@@ -3371,7 +3412,10 @@
           "SequenceOrder.step",
           "SequenceOrder.agreement",
           "OrderCases.lexicographic",
-          "OrderCases.contract"
+          "OrderCases.contract",
+          "TupleCode.scanned",
+          "TupleCode.order_result",
+          "LibraryCases.early"
         ]
       },
       {
@@ -3427,11 +3471,10 @@
     ]
   },
   "gen.std.tuple-impl": {
-    "open": "Relate selection to the checked standard library declarations and prove the compilation and no-generation clauses for all aggregate heads.",
     "parts": [
       {
         "quote": "The standard library implements `PartialEq`, `Eq`, `PartialOrd` and `Ord` for `()` and for tuples of 1 to 12 components, each under the same bound on every component: equality component-wise, order lexicographic.",
-        "scope": "At the equality component of the tuple contract, compare each position, lift parent evidence and limit Structural lookup to unit or products of at most twelve components. The equality selectors accept exactly arities up to twelve with all corresponding component entries, separately for PartialEq and Eq. Order uses the same grade at each position, the same arity limit and a left-to-right scan. The twelve-component example compares equal. The singleton with a missing equality entry fails before reading any field.",
+        "scope": "At the equality component of the tuple contract, compare each position, lift parent evidence and limit Structural lookup to unit or products of at most twelve components. The equality selectors accept exactly arities up to twelve with all corresponding component entries, separately for PartialEq and Eq. Order uses the same grade at each position, the same arity limit and a left-to-right scan. The twelve-component example compares equal. The singleton with a missing equality entry fails before reading any field. For every arity and grade the actual selection judgment succeeds exactly when the fixed library links with the supplied field dictionaries. The code for equality and lexicographic comparison agrees in both modes, including the scan length.",
         "proofs": [
           "StructuralLibrary.fieldwise",
           "StructuralLibrary.product_parent",
@@ -3453,12 +3496,22 @@
           "OrderEntry.denied",
           "OrderCases.singleton",
           "OrderCases.dozen",
-          "OrderCases.missing"
-        ]
+          "OrderCases.missing",
+          "TupleLinks.complete",
+          "TupleLinks.equality_agrees",
+          "TupleLinks.order_agrees",
+          "LibraryCases.conditions",
+          "LibraryCases.one",
+          "TupleCode.all_fields",
+          "TupleCode.scanned",
+          "TupleCode.equality_result",
+          "TupleCode.order_result"
+        ],
+        "exhaustive": "The arity test includes zero and twelve. Both grades for each operation quantify over all resolved component methods and failures. Conditional code visits exactly the same fields as the comparison judgment."
       },
       {
         "quote": "It also implements `PartialEquiv`, `Equiv` and `TotalOrder` for the models of those tuples, component-wise, which the comparison traits require of the model.",
-        "scope": "The logical order uses the prefix and last element. Its ties are exactly pointwise equivalence. Each implementation supplies a proof by cases. The available tuple entries require all component TotalOrder implementations and at most twelve positions. The product order has a tie exactly at pointwise equivalence, including for the partial grade. Products lift all four logical levels independently of arity. Lookup keeps the nominal limit and all field requirements. Beyond twelve, an actual equivalence use fails while identity still elaborates.",
+        "scope": "The logical order uses the prefix and last element. Its ties are exactly pointwise equivalence. Each implementation supplies a proof by cases. The available tuple entries require all component TotalOrder implementations and at most twelve positions. The product order has a tie exactly at pointwise equivalence, including for the partial grade. Products lift all four logical levels independently of arity. Lookup keeps the nominal limit and all field requirements. Beyond twelve, an actual equivalence use fails while identity still elaborates. The model selection judgment agrees with the library on every requested level, including PartialOrder under chapter 60. A selected logical comparison produces no runtime method.",
         "proofs": [
           "TupleOrder.compare_cases",
           "TupleOrder.comparable",
@@ -3473,17 +3526,91 @@
           "LogicalEntry.tuple_ready",
           "LogicalEntry.tuple_selected",
           "LogicalEntry.wide",
+          "LogicalUse.wide",
+          "TupleLinks.logical_agrees",
+          "LibraryCases.erased"
+        ],
+        "exhaustive": "The lift covers arbitrary heterogeneous components and all required parent levels. The library link and model evidence tree have equivalent existence conditions at every arity."
+      },
+      {
+        "quote": "They are ordinary library implementations, checked with the rest of the library; nothing is generated when a program is built.",
+        "scope": "The fixed library projection contains a declaration for each comparison head. The ordinary checker visits all of them before a client can select one. Any number of uses returns the same catalog.",
+        "exhaustive": "Coverage of the catalog and absence of duplicates are proved. A program succeeds exactly when every required source declaration checks and every use has an available key and component evidence. This rejects missing or invalid bodies even when unused. In any two successful compilations against the same source, the list of declarations is identical.",
+        "proofs": [
+          "TupleCatalog.arity",
+          "TupleCatalog.listed",
+          "TupleCatalog.distinct",
+          "LibraryBuild.checked",
+          "LibraryBuild.compiled",
+          "LibraryBuild.keys",
+          "LibraryBuild.every",
+          "LibraryBuild.inventory",
+          "LibraryBuild.unused",
+          "LibraryProgram.accepted",
+          "LibraryProgram.independent",
+          "LibraryProgram.unchanged",
+          "LibraryProgram.linked_all",
+          "LibraryProgram.possible"
+        ]
+      },
+      {
+        "quote": "A tuple of more than 12 components has none of these: comparing two of them is an error, as for any type without the implementation, a `T: PartialEq` bound is not met at it, and logical `==` is not defined on its model (`===` still is).",
+        "scope": "No tuple above twelve satisfies a comparison bound. Logical equivalence fails there, while exact identity still works. Wrong or absent component classes also block lookup.",
+        "exhaustive": "The refusal holds for every runtime grade and all arities greater than twelve, regardless of components. The independent logical judgment covers identity and equivalence on arbitrary products.",
+        "proofs": [
+          "LibraryCases.past_twelve",
+          "LibraryCases.denied",
+          "LibraryUse.admissible",
+          "LibraryUse.enough",
           "LogicalUse.wide"
+        ]
+      },
+      {
+        "quote": "There is no trusted comparison shortcut or general blanket implementation.",
+        "scope": "Every use retains its original declaration and all requested evidence. Its actual body passed the ordinary checker at that head.",
+        "exhaustive": "No source of successful results exists beyond a checked declaration for the exact key with witnesses for every required position.",
+        "proofs": [
+          "LibraryUse.ordinary_origin",
+          "LibraryUse.selected",
+          "LibraryLink.linked",
+          "LibraryLink.available",
+          "LibraryLink.origin"
+        ]
+      },
+      {
+        "quote": "Arrays, slices, `Option` and `Result` use ordinary conditional library implementations.",
+        "scope": "The ordinary catalog also contains the runtime comparison heads for all four container families. Require the corresponding component dictionaries before inspecting any payload.",
+        "exhaustive": "All four classes, both single-component families of sequences, options and two-component results are covered. The selection test includes empty values.",
+        "proofs": [
+          "TupleLinks.aggregate",
+          "TupleLinks.applies",
+          "LibraryLink.conditional"
+        ]
+      },
+      {
+        "quote": "All use [gen.compile](#compilation-of-generics).",
+        "scope": "For each already determined generic instance, compare the dictionary implementation and specialization through their common interface. Logical entries erase. No additional proof dependency becomes available.",
+        "exhaustive": "Specialization commutes with all finite sequences of calls on arbitrarily chosen component operations, including early returns and failures. The interface, checked declaration and evidence are unchanged. The proof applies to every checked comparison template.",
+        "proofs": [
+          "LibraryCode.dispatch",
+          "LibraryCode.populated",
+          "LibraryCode.exact_table",
+          "LibraryCode.same",
+          "LibraryCode.retained",
+          "LibraryLink.emitted",
+          "LibraryProgram.strategies",
+          "LibraryCases.early"
         ]
       }
     ],
     "witnesses": {
-      "litmus/type-numeric/tuple-arity.accept.prvb": "OrderCases.dozen",
-      "litmus/type-numeric/tuple-arity.reject.prvb": "OrderCases.missing",
-      "litmus-packages/type-numeric/tuple-one.accept.json": "OrderCases.singleton",
+      "litmus-packages/type-numeric/tuple-one.accept.json": "LibraryCases.one",
+      "litmus-packages/type-numeric/tuple-past-twelve.reject.json": "EqualityCases.thirteen",
       "litmus-packages/type-numeric/tuple-unit.accept.json": "EqualityCases.unit_result",
-      "litmus-packages/type-numeric/tuple-past-twelve.reject.json": "EqualityCases.thirteen"
-    }
+      "litmus/type-numeric/tuple-arity.accept.prvb": "OrderCases.dozen",
+      "litmus/type-numeric/tuple-arity.reject.prvb": "OrderCases.missing"
+    },
+    "complete": "RFC 0064 fixes the comparison heads in std. Check that projection of the library once using the ordinary declaration judgment, then link any program against it. The ordinary checker, resolution of individual component entries, layout of a concrete interface and general compilation policy are parameters with their own obligations."
   },
   "gen.trait.contract": {
     "complete": "RFC 0041 changes the first sentence and qualifies the second. The input consists of two ordinarily resolved signatures at one substitution, with scoped binder identities, selected evidence, well-formed frames and a body judgment. The comparison handles arbitrary such inputs. Name resolution, formation of each type, selection of evidence and typing each kind of body have their own judgments.",
