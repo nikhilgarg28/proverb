@@ -361,3 +361,83 @@ fn a_union_reads_the_active_variant_at_a_nonzero_offset() {
         "../../../../litmus/layout-repr/union-array-offset.accept.prvb"
     ));
 }
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn a_view_keeps_the_vectorized_word_loop() {
+    // A plain u8 slice promises only byte alignment. Give both entry
+    // points the same input, storage alignment and variable trip count.
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        r#"use foundation::mem::IntoBytes;
+
+#[repr(C, align(4))]
+#[derive(Copy, IntoBytes)]
+struct Bytes { data: [u8; 4] }
+
+fn direct(xs: &[u32]) -> u32 {
+    let mut s = 0u32;
+    for i in 0..xs.len() {
+        s = s.wrapping_add(xs[i]);
+    }
+    s
+}
+
+fn via_view(bytes: &[Bytes]) -> u32 {
+    let xs = &bytes.view<[u32]>();
+    let mut s = 0u32;
+    for i in 0..xs.len() {
+        s = s.wrapping_add(xs[i]);
+    }
+    s
+}
+
+pub extern fn ordinary(seed: u32, count: u32) -> u32 {
+    let n = count as usize;
+    if n > 4096 { return 0; }
+    let data = [seed; 4096];
+    direct(&data[..n])
+}
+
+pub extern fn viewed(seed: u32, count: u32) -> u32 {
+    let n = count as usize;
+    if n > 4096 { return 0; }
+    let data = [Bytes { data: seed.transmute<[u8; 4]>() }; 4096];
+    via_view(&data[..n])
+}
+"#,
+    );
+    let out = w.run(&[
+        "build",
+        "main.prvb",
+        "--backend=llvm",
+        "--emit=llvm-ir",
+        "--profile=release",
+        "-o",
+        "loops.ll",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let ir = std::fs::read_to_string(w.0.join("loops.ll")).unwrap();
+    // Compare the instructions, ignoring temporary names and labels.
+    // Initialization also vectorizes, so require a vector sum specifically.
+    let instructions = |name: &str| {
+        let (_, rest) = ir.split_once(&format!("@{name}(")).unwrap();
+        let (body, _) = rest.split_once("\n}").unwrap();
+        assert!(body.contains("@llvm.vector.reduce.add."), "{body}");
+        body.lines()
+            .filter(|line| line.starts_with("  "))
+            .filter_map(|line| {
+                line.split_once(" = ")
+                    .map_or(line, |(_, op)| op)
+                    .split_whitespace()
+                    .next()
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(instructions("ordinary"), instructions("viewed"));
+}

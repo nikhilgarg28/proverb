@@ -1803,3 +1803,24 @@ The first printer and round-trip runs failed because the two new cases
 brought the corpus to 1,504 programs. With the count updated, all three
 checks passed. The repeated generic fields test and the unchanged
 c-one-type-generic example passed on the compiler using this lemma.
+
+### A vector sum through a view
+
+Compare two functions taking a seed and an element count. Both fill
+4,096 words with the seed and sum the requested prefix, returning
+zero for longer inputs. The second stores each word as four bytes.
+Use an aligned record for the bytes since an arbitrary u8 slice does
+not promise the alignment of u32. The count is a parameter so LLVM
+cannot choose the number of iterations at compile time.
+
+At e2076e21 with the reader changes in progress, the two x86-64
+release LLVM functions had identical machine code, 328 bytes each.
+Both summed four lanes at a time with llvm.vector.reduce.add.v4i32.
+The new driver test for vectorized reads and the instruction sequence
+passed. A C caller checked every length from 0 to 4,097 against
+wrapping multiplication, using seed 0x9e3779b9 times (length + 1).
+The same caller checked a Rust slice sum (rustc 1.101.0, -Copt-level=3,
+-Cpanic=abort, -Ctarget-cpu=x86-64). Callgrind counted 13,314,359
+instructions in each Proverb function and 13,325,614 in Rust. These
+counts include filling the buffer. The two Proverb functions agree
+also on the instructions of the sum itself.
