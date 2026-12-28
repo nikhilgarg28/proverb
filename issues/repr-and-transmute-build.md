@@ -2159,3 +2159,25 @@ instructions for the whole file. With x.coerce() the file took
 1,574,046,938 instructions, 9.65% more. Five checks per file took
 median CPU times of 0.626 and 0.662 seconds respectively. Both
 Callgrind runs reported a brk segment warning and completed.
+
+### 2026-12-28, source type comparison
+
+Carry the origin of each expansion and the scope of method imports
+to the reference checker. An implementation rejected at a derive
+does not supply a second diagnostic for each of its generated
+members. A separate field check still has its own origin. Resolve a
+method of a captured place on its declared model and keep snapshot
+indexing logical inside a runtime function. A generic parameter has
+its implicit Model evidence at a qualified call too.
+
+For Zeroable, check just the variant selected by zero. Account for
+an implicit tag after a negative number, and for the pointer options
+that permit zero. A string or unsized slice cannot be zeroed by
+value.
+
+The focused 64-bit comparison covered 56 programs, including the
+previous disagreements outside the library and a reduced generic
+read from the library. Rust and Lean agreed on 6,140 types and 18
+errors. Functions that the reference does not yet represent, such
+as those requiring unsupported trait evidence, were reported
+separately.
