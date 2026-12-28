@@ -1382,8 +1382,8 @@ pub(crate) fn requirement_in(
     })
 }
 
-/// Logical relations can have structural models as receivers. Resolve
-/// those by the same rules as the trait's model requirements.
+/// Discharge a condition on a constructed receiver without assuming
+/// that same condition, even indirectly through a supertrait.
 pub(crate) fn constructed_evidence(
     sigs: &Sigs,
     store: &mut crate::ty::Types<'_>,
@@ -1402,6 +1402,8 @@ pub(crate) fn constructed_evidence(
         .filter(|m| !matches!(m, crate::check::CallImpl::Bound(_)))
 }
 
+/// Logical relations can have structural models as receivers. Resolve
+/// those by the same rules as the trait's model requirements.
 pub(crate) fn relation_evidence(
     sigs: &Sigs,
     store: &mut crate::ty::Types<'_>,
