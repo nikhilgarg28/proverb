@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** acceptance of RFC 0182
-- **Rules:** `logic.proof.method`, `logic.proof.lookup`, `logic.proof.apply`, `fn.method`, `mod.impl.package`, `logic.call.infer`
+- **Rules:** `logic.proof.method`, `logic.proof.member`, `logic.proof.lookup`, `logic.proof.result`, `logic.proof.apply`, `fn.method`, `mod.impl.package`, `logic.call.infer`
 
 ## Question
 

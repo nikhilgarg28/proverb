@@ -1,7 +1,7 @@
 {
   "question": "Can different proposition families declare the same method name?",
   "spec": [
-    "logic.proof.method"
+    "logic.proof.member"
   ],
   "rfc": "0182",
   "entry": "app",

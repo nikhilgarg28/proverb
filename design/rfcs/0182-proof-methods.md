@@ -1,6 +1,6 @@
 # RFC 0182: Methods on proofs of declared propositions
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/proof-methods.md
 - **Supersedes:** none
 - **Depends on:** the proof argument rules of [RFC 0088](0088-proof-argument-inference.md), still proposed
@@ -75,8 +75,7 @@ right page, `joined` relates that page to the merged suffix, and
 the client could write
 
 ```proverb-loose
-let restored = moved.compose(joined);
-let page = kept.join(restored);
+let page = kept.join(moved.compose(joined));
 let cell = page.at(inside);
 ```
 
@@ -139,7 +138,8 @@ under RFC 0051. A caller needs access only to the public signature.
    defining crate owns the method table. An unrelated proposition with
    exactly the same condition cannot inherit these methods.
 3. Fix the impl parameters from the receiver and check the call under
-   RFC 0088. For `ab.compose(cd)`, if the receiver fixes the intermediate
+   RFC 0088. The usual scope and type restrictions still apply. Some
+   arguments legal on a proposition are illegal at a logic call. For `ab.compose(cd)`, if the receiver fixes the intermediate
    index to `b` and the second proof supplies `c`, require evidence
    that `c === b`. A failed obligation points at the second argument.
 4. Keep the instantiated result for the next dot or a simple immutable
@@ -168,7 +168,9 @@ captured arguments and the equality still required.
 
 | Rule | Examples |
 |---|---|
-| `logic.proof.method` | `litmus-packages/proof-methods/uniform.accept.json`, `litmus-packages/proof-methods/uniform.reject.json`, `litmus-packages/proof-methods/duplicate.accept.json`, `litmus-packages/proof-methods/duplicate.reject.json`, `litmus-packages/proof-methods/owner.accept.json`, `litmus-packages/proof-methods/owner.reject.json` |
+| `logic.proof.method` | `litmus-packages/proof-methods/uniform.accept.json`, `litmus-packages/proof-methods/uniform.reject.json`, `litmus-packages/proof-methods/owner.accept.json`, `litmus-packages/proof-methods/owner.reject.json` |
+| `logic.proof.member` | `litmus-packages/proof-methods/result.accept.json`, `litmus-packages/proof-methods/result.reject.json`, `litmus-packages/proof-methods/duplicate.accept.json`, `litmus-packages/proof-methods/duplicate.reject.json` |
+| `logic.proof.result` | `litmus/proof-methods/saved.accept.prvb`, `litmus/proof-methods/saved.reject.prvb` |
 | `logic.proof.lookup` | `litmus/proof-methods/head.accept.prvb`, `litmus/proof-methods/head.reject.prvb`, `litmus/proof-methods/fact.accept.prvb`, `litmus/proof-methods/fact.reject.prvb`, `litmus-packages/proof-methods/visibility.accept.json`, `litmus-packages/proof-methods/visibility.reject.json` |
 | `logic.proof.apply` | `litmus/proof-methods/agreement.accept.prvb`, `litmus/proof-methods/agreement.reject.prvb`, `litmus/proof-methods/sorted.accept.prvb`, `litmus/proof-methods/sorted.reject.prvb` |
 
@@ -182,7 +184,7 @@ captured arguments and the equality still required.
 | Erasure and runtime behavior | A logical use in a runtime function erases like the equivalent free lemma. |
 | Modules, compilation and caching | Preserve RFC 0006 ownership and RFC 0073 duplicate checks. Use resolved identities even across aliases. |
 | C interoperability | No ABI change. |
-| Diagnostics | P0203 for a missing member, P0219 for duplicates and the ordinary proof diagnostic for an unsatisfied obligation. |
+| Diagnostics | P0203 for a missing member, P0204 for a private one, P0219 for duplicates and the ordinary proof diagnostic for an unsatisfied obligation. |
 | Trust model and Lean model | Lower to existing checked applications. No new kernel rule, axiom or trusted library body. |
 
 ## Alternatives
@@ -220,7 +222,9 @@ The current parser accepts the method syntax. The compiler does not
 yet check the receiver. Free-function versions of the sorted certificate,
 the endpoint example and the returned fact checked on `6537054ed`.
 Changing the strict comparison to a non-strict one or dropping the
-endpoint equality failed with P0312. The package fixtures are proposals.
+endpoint equality failed with P0312. A saved proof checked against the
+old value and failed against the replacement with P0200. The package
+fixtures are proposals.
 
 A build should start with declaration indexing, then check calls and
 captured results, then expose signatures to completion. Compare the

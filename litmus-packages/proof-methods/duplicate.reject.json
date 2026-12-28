@@ -1,7 +1,7 @@
 {
   "question": "Do renamed binders let one family declare the same method twice?",
   "spec": [
-    "logic.proof.method"
+    "logic.proof.member"
   ],
   "rfc": "0182",
   "entry": "app",
@@ -11,6 +11,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "keep"
+    "contains": "already has a method named"
   }
 }

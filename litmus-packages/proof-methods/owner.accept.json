@@ -9,6 +9,6 @@
     "lib/Proverb.toml": "[package]\nname = \"facts\"\n",
     "lib/src/lib.prvb": "pub prop Mark(i: Nat) { Here => { true } }\nimpl<i: Nat> @(Mark(i)) { pub logic fn keep(self) -> @(Mark(i)) { self } }\n",
     "app/Proverb.toml": "[package]\nname = \"app\"\n\n[dependencies]\nfacts = { path = \"../lib\", public = false }\n",
-    "app/src/lib.prvb": "use facts::Mark;\nlogic fn client<i: Nat>(h: @(Mark(i))) -> @(Mark(i)) { h.keep() }\n"
+    "app/src/lib.prvb": "logic fn client<i: Nat>(h: @(facts::Mark(i))) -> @(facts::Mark(i)) { h.keep() }\n"
   }
 }

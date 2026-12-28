@@ -1,0 +1,23 @@
+//~ question: Can a saved proof about an earlier value be used for its replacement?
+//~ spec: logic.proof.result
+//~ rfc: 0182
+
+prop Equal(a: Nat, b: Nat) { Same => { a === b } }
+
+impl<a: Nat, b: Nat> @(Equal(a, b)) {
+    logic fn flip(self) -> @(Equal(b, a)) {
+        let Equal::Same @ e = self;
+        Equal::Same @ (std::logical::sym(e))
+    }
+    logic fn equal(self) -> @(a === b) {
+        let Equal::Same @ e = self;
+        e
+    }
+}
+fn example(mut x: u32, y: u32) needs(h: @(Equal(x, y))) {
+    let saved = h.flip();
+    x = 1;
+    let _nowEqual: @(y === x) = saved.equal(); //~ error[P0200]: expected logical type
+    let _now: @(x === 1) = _;
+}
+//~ if-run: no runtime effect, the proof would transfer an equality across a write
