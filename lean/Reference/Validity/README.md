@@ -705,6 +705,28 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Replacing a default method
+
+[OverrideContract](OverrideContract.lean) compares aligned runtime or
+logical declarations after substitution and consistent renaming.
+Permitted one-layer restatements enter via the same expanded bindings
+used for signatures. Modes and generic binders and bounds must also
+match. The alignment and choice of permitted openings are separate
+obligations under `gen.trait.contract` and `gen.trait.contract.restate`.
+
+[OverrideMember](OverrideMember.lean) takes an arbitrary ordinary body
+judgment. A supplied method has exactly the same outcome with and without
+a default. On success the body has the declared goal, the proof
+dependency points at that implementation, and clients see the view
+required by RFC 0041. A mismatch or a failed body remains an error even
+if a valid default exists. An omitted method needs a specialized key
+for an already checked default.
+
+Both positive fixtures for `gen.trait.default.override` omit the first
+method and define a required second method. [OverrideCases](OverrideCases.lean)
+adds direct successful replacements in both modes and negative controls
+for the signature, missing method and body.
+
 ### Ordering generic logical evidence
 
 Which proof does a call through a helper need? Start with the written

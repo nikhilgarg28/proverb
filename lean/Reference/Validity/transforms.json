@@ -1901,6 +1901,23 @@
     }
   },
   "Source typing": {
+    "OverrideCases": {
+      "Reference.Validity.OverrideContract.agree": ["exact_fields"],
+      "Reference.Validity.OverrideMember.check": ["change_to_logic", "change_to_runtime", "invalid", "replace", "required"],
+      "stage": ["ordinaryBody"]
+    },
+    "OverrideMember": {
+      "Reference.Validity.LawTarget.select": ["consistent"],
+      "Reference.Validity.OverrideMember.check": ["rejected", "same", "supplied"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.OverrideMember.check": ["accepted"]
+    },
+    "OverrideContract": {
+      "Reference.Validity.OverrideContract.agree": ["mismatch", "wrong_kind"],
+      "Reference.Validity.SignatureView.select": ["clients"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.OverrideContract.agree": ["matched"]
+    },
     "ProofExit": {
       "Reference.Validity.ProofExit.bind": ["facts"],
       "Reference.Validity.ProofExit.minor": ["blocked"],

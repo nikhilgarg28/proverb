@@ -240,6 +240,9 @@ import Reference.Validity.ProjectedCases
 import Reference.Validity.LawComponent
 import Reference.Validity.LawReport
 import Reference.Validity.CycleCases
+import Reference.Validity.OverrideContract
+import Reference.Validity.OverrideMember
+import Reference.Validity.OverrideCases
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases

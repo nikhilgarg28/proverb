@@ -1247,6 +1247,29 @@ example : RuleTask.apply (some (Transforms.LawReview.stage ordinary (helper 0 [.
 
 end
 
+section
+open Validity.OverrideCases (runtime logical ordinaryBody candidate)
+open Validity.LawCases (job)
+
+example : RuleTask.apply (some (Transforms.OverrideContract.stage runtime runtime))
+    .pending = .advance (.filled (Validity.SignatureView.view runtime.fields)) := rfl
+example : RuleTask.apply (some (Transforms.OverrideContract.stage logical runtime))
+    .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.OverrideMember.stage (ordinaryBody runtime 8)
+    runtime (some (job 1 1)) (candidate runtime 8)))
+    .pending = .advance (.filled (.defined (job 3 1) ())) := rfl
+example : RuleTask.apply (some (Transforms.OverrideMember.stage (ordinaryBody runtime 8)
+    runtime (some (job 1 1)) (candidate runtime 7)))
+    .pending = .reject (.body ()) := rfl
+example : RuleTask.apply (some (Transforms.OverrideMember.stage (ordinaryBody logical 8)
+    logical none (candidate runtime 8)))
+    .pending = .reject .mismatch := rfl
+example : RuleTask.apply (some (Transforms.OverrideMember.stage (ordinaryBody logical 8)
+    logical (some (job 1 1)) none))
+    .pending = .advance (.filled (.inherited (job 1 1))) := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -1375,7 +1398,9 @@ run_cmd do
         `Reference.Validity.LawClosure, `Reference.Validity.LawReview,
         `Reference.Validity.LawRecursion, `Reference.Validity.LawCases,
         `Reference.Validity.ProjectedCases, `Reference.Validity.LawComponent,
-        `Reference.Validity.LawReport, `Reference.Validity.CycleCases].any
+        `Reference.Validity.LawReport, `Reference.Validity.CycleCases,
+        `Reference.Validity.OverrideContract, `Reference.Validity.OverrideMember,
+        `Reference.Validity.OverrideCases].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

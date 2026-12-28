@@ -490,7 +490,7 @@
     "parts": [
       {
         "quote": "Logical trait members, laws, defaults and generic logical helpers obey the ordinary kernel and logical-totality rules.",
-        "scope": "Admission over every declaration in a prepared symbolic plan requires the ordinary kernel and totality judgments. The graph assessment has a separate outcome for incomplete proof inputs.",
+        "scope": "Admission over every declaration in a prepared symbolic plan requires the ordinary kernel and totality judgments. The graph assessment has a separate outcome for incomplete proof inputs. Generic dispatch uses exactly the key retained by a checked explicit definition. The two required-member examples also pass member selection and contract checking.",
         "exhaustive": "For every prepared plan and both ordinary stages, success requires both judgments at every member, default and helper. The successful plan is identical. Failure is exactly nonexistence of a valid admission.",
         "proofs": [
           "LawAdmission.passes",
@@ -505,7 +505,9 @@
           "LawReview.incomplete",
           "LawReview.success",
           "LawReview.failure",
-          "LawReview.untouched"
+          "LawReview.untouched",
+          "OverrideMember.consistent",
+          "OverrideCases.required"
         ]
       },
       {
@@ -3316,15 +3318,41 @@
       "litmus-packages/type-numeric/tuple-past-twelve.reject.json": "EqualityCases.thirteen"
     }
   },
+  "gen.trait.contract": {
+    "open": "Reconcile client spelling with the accepted RFC 0041 revision to the first two sentences. Construct aligned and specialized signatures including renaming and the authorized one-layer openings from source. Check the full fixture set.",
+    "parts": [
+      {
+        "quote": "An implementation matches its parameter/result types, modes, generic bounds, `needs` and `gives` exactly after Self/associated substitution and consistent parameter renaming, and its body is checked against that contract.",
+        "scope": "With the RFC 0041 restatement exception, compare every header and positioned field in aligned order and check the actual body against that goal.",
+        "proofs": [
+          "OverrideContract.matched",
+          "OverrideContract.mismatch",
+          "OverrideContract.wrong_kind",
+          "OverrideContract.clients",
+          "OverrideMember.supplied",
+          "OverrideMember.accepted",
+          "OverrideMember.rejected",
+          "OverrideMember.consistent",
+          "OverrideCases.invalid",
+          "OverrideCases.exact_fields"
+        ]
+      }
+    ]
+  },
   "gen.trait.contract.restate": {
     "open": "Derive the aligned expected side from the resolved trait, member selection and ordinary substitution. Cover handwritten bodies, visibility and the remaining restatement cases across all member kinds.",
     "parts": [
       {
         "quote": "A call that selects the implementation at concrete types sees the signature as the implementation wrote it; a call through a bound sees the trait's (`logic.unfold.generic`).",
-        "scope": "Given the checked concrete and abstract signatures, return exactly the selected view.",
+        "scope": "Given the checked concrete and abstract signatures, return exactly the selected view. After aligned expansion an accepted implementation retains its concrete view while a bound retains the original. Changing from runtime to logical or back fails before a body can be accepted.",
         "proofs": [
           "SignatureView.clients",
-          "SignatureExamples.countdown"
+          "SignatureExamples.countdown",
+          "OverrideContract.matched",
+          "OverrideContract.clients",
+          "OverrideMember.consistent",
+          "OverrideCases.change_to_logic",
+          "OverrideCases.change_to_runtime"
         ]
       },
       {
@@ -3346,28 +3374,62 @@
     "parts": [
       {
         "quote": "An implementation may leave such a method out, and then has the body with `Self` as its type.",
-        "scope": "At the logical dependency boundary, an inherited definition uses the selected job with its actual Self environment. A required member supplies no abstract body.",
+        "scope": "At the logical dependency boundary, an inherited definition uses the selected job with its actual Self environment. A required member supplies no abstract body. Omitting a body inherits the prepared specialized key. A missing required method instead fails. Explicit bodies are checked independently of that key.",
         "proofs": [
           "LawTarget.selected",
           "LawTarget.supplied",
           "LawTarget.required",
-          "LawCases.required"
+          "LawCases.required",
+          "OverrideMember.same",
+          "OverrideMember.accepted",
+          "OverrideMember.rejected",
+          "OverrideCases.required",
+          "OverrideCases.replace"
         ]
       }
     ]
   },
   "gen.trait.default.override": {
-    "open": "Check the implementation against the complete declared contract for runtime and logical members, including the default and override fixtures.",
+    "complete": "The rule adds an optional implementation and requires the ordinary member check. Quantify over every ordinary body judgment and both kinds of function after signature alignment. The missing and inherited cases are distinguished. The two positive fixtures supply a required second member, so separate controls cover actual runtime and logical replacements.",
     "parts": [
       {
         "quote": "An implementation may define a method that has a default.",
-        "scope": "A supplied body takes precedence over an inherited body for dependency tracking.",
+        "scope": "An explicit implementation wins over a previously checked inherited key, even when the new submission will fail.",
+        "exhaustive": "For every member key, written body and prior default, the decision on that submission is identical to the decision on a required member. Success retains the replacing identity and output.",
         "proofs": [
           "LawTarget.selected",
-          "LawTarget.supplied"
+          "LawTarget.supplied",
+          "OverrideMember.same",
+          "OverrideCases.required",
+          "OverrideCases.replace"
+        ]
+      },
+      {
+        "quote": "Its definition is checked against the declared contract, as for any method.",
+        "scope": "Compare the aligned header, types, proofs, requirements and guarantees under the applicable restatement. Check the written body against the resulting declared contract.",
+        "exhaustive": "For every ordinary judgment and declaration the exact acceptance and rejection relations are proved in both directions. Mismatches cannot be adapted. Body errors are preserved and a failed definition never takes the inherited path.",
+        "proofs": [
+          "OverrideContract.matched",
+          "OverrideContract.mismatch",
+          "OverrideContract.wrong_kind",
+          "OverrideContract.clients",
+          "OverrideMember.supplied",
+          "OverrideMember.accepted",
+          "OverrideMember.rejected",
+          "OverrideMember.consistent",
+          "OverrideCases.change_to_logic",
+          "OverrideCases.change_to_runtime",
+          "OverrideCases.invalid",
+          "OverrideCases.exact_fields"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus/gen-impl/overrides-agree-variant-2.reject.prvb": "OverrideCases.change_to_logic",
+      "litmus/gen-impl/overrides-agree.reject.prvb": "OverrideCases.change_to_runtime",
+      "litmus/gen-trait/required-member-breaks-cycle-variant-2.accept.prvb": "OverrideCases.required",
+      "litmus/gen-trait/required-member-breaks-cycle.accept.prvb": "OverrideCases.required"
+    }
   },
   "gen.trait.laws": {
     "open": "Generalize this law-member judgment to all trait signatures and dependent proof contexts. Connect the full set of example laws, supertraits and generic calls to the same declaration environment.",

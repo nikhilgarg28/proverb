@@ -4139,5 +4139,62 @@
         "scope": "A required member breaks the template cycle. Overriding both bodies does not discharge the declaration check."
       }
     ]
+  },
+  "Replacing a default under the declared contract": {
+    "rules": [
+      "core.check.generic-logic",
+      "gen.trait.contract",
+      "gen.trait.contract.restate",
+      "gen.trait.default",
+      "gen.trait.default.override"
+    ],
+    "open": "Produce the aligned fields from source, check the original template with abstract Self and connect evidence dispatch to the specialized body in arbitrary programs.",
+    "evidence": [
+      {
+        "proof": "OverrideMember.same",
+        "rules": [
+          "gen.trait.default.override",
+          "gen.trait.default"
+        ],
+        "scope": "The prior default cannot change a supplied definition’s result or its diagnostic."
+      },
+      {
+        "proof": "OverrideMember.accepted",
+        "rules": [
+          "gen.trait.default.override",
+          "gen.trait.contract",
+          "gen.trait.default"
+        ],
+        "scope": "A valid explicit implementation must have the declared shape and satisfy the ordinary body judgment. Omission requires an inherited key."
+      },
+      {
+        "proof": "OverrideMember.rejected",
+        "rules": [
+          "gen.trait.default.override",
+          "gen.trait.contract",
+          "gen.trait.default"
+        ],
+        "scope": "The three disjoint failure modes are absence, contract mismatch and ordinary body rejection."
+      },
+      {
+        "proof": "OverrideMember.consistent",
+        "rules": [
+          "gen.trait.default.override",
+          "gen.trait.contract",
+          "gen.trait.contract.restate",
+          "core.check.generic-logic"
+        ],
+        "scope": "Every successful replacement agrees with the dependency target and concrete signature, and preserves the original bound view."
+      },
+      {
+        "proof": "OverrideCases.required",
+        "rules": [
+          "gen.trait.default.override",
+          "gen.trait.default",
+          "core.check.generic-logic"
+        ],
+        "scope": "An inherited first member and a supplied second member pass both body selection and the proof dependency test."
+      }
+    ]
   }
 }
