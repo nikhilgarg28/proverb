@@ -4871,6 +4871,21 @@ foundation/mem/mod.prvb:
   7686:5 n: Nat
   7687:5 parts: @(..)
   7690:13 _parts: @(..)
+  7700:5 left: Prop
+  7701:5 right: Prop
+  7702:5 a: bool
+  7703:5 b: bool
+  7704:5 yes: bool
+  7705:5 _p: @(..)
+  7706:5 _q: @(..)
+  7707:5 _pair: @(..)
+  7716:5 length_ok: Prop
+  7717:5 representable: Prop
+  7718:5 fields: Prop
+  7719:5 yes: bool
+  7720:5 _size: @(..)
+  7721:5 _range: @(..)
+  7722:5 _checked: @(..)
 foundation/ops/mod.prvb:
   9:20 p: @(..)
 foundation/typed/typed.prvb:

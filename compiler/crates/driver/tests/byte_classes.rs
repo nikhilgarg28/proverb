@@ -508,6 +508,35 @@ fn record_readers_ignore_padding_but_test_empty_fields() {
 }
 
 #[test]
+fn each_field_can_reject_an_eight_byte_record() {
+    use std::fmt::Write;
+    let mut source = String::from(
+        "use foundation::mem::TryFromBytes;
+         #[repr(C)]
+         #[derive(TryFromBytes)]
+         struct Flags {
+             a: bool, b: bool, c: bool, d: bool, e: bool, f: bool, g: bool, h: bool,
+         }
+         fn main() -> u32 {
+             let all = [1u8, 0, 1, 0, 1, 0, 1, 0];
+             if !Flags::check(&all[..]) { return 1; }
+         ",
+    );
+    for i in 0..8 {
+        let mut bytes = [1u8; 8];
+        bytes[i] = 2;
+        writeln!(
+            source,
+            "let v{i}: [u8; 8] = {bytes:?}; if Flags::check(&v{i}[..]) {{ return {}; }}",
+            i + 2
+        )
+        .unwrap();
+    }
+    source.push_str("42\n}");
+    runs::runs(&source);
+}
+
+#[test]
 fn a_transparent_reader_takes_all_the_bytes_of_its_tail() {
     runs::runs(
         "use foundation::mem::{TryFromBytes, FromBytes};

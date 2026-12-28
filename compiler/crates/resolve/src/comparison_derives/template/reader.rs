@@ -375,6 +375,13 @@ impl Declaration<'_> {
         let mut checks = Tokens::default();
         let mut params = Tokens::default();
         let mut result = Tokens::default();
+        // A plain record's test and its logical condition have the same
+        // left-associated shape. Name each prefix once and compose its
+        // proof with that of the next field. This keeps the generated
+        // text linear and avoids searching for each prefix again.
+        let combine = parts.len() > 1 && !guarded.present() && !unsized_tail;
+        let mut prefix = Tokens::default();
+        let mut checked = Tokens::default();
         for (i, f) in parts.iter().enumerate() {
             let Field { ty, offset, .. } = f;
             let proof = Tokens::ident(format!("_part{i}"));
@@ -406,11 +413,28 @@ impl Declaration<'_> {
                     [bounds(i,f)]"let "[known]" = "[m]"::checked_part<"[ty]">(xs,b.len(),"[offset]","[yes]",_,_);"
                 ));
             }
-            result = if result.is_empty() {
-                yes
+            if i == 0 {
+                result = yes;
+                if combine {
+                    prefix = valid(&xs, f);
+                    checked = known;
+                }
+            } else if combine {
+                let clause = valid(&xs, f);
+                let fields = Tokens::ident(format!("_fields{i}"));
+                let both = Tokens::ident(format!("_both{i}"));
+                let proof = Tokens::ident(format!("_joined{i}"));
+                checks.splice(&quote!("let "[both]" = "[m]"::both("[result]","[yes]");"));
+                proof_steps.splice(&quote!(
+                    "let "[fields]": Prop = "[prefix]" && "[clause]";"
+                    "let "[proof]" = "[m]"::conjoin("[prefix]","[clause]","[result]","[yes]","[both]","[checked]","[known]",_);"
+                ));
+                prefix = fields;
+                checked = proof;
+                result = both;
             } else {
-                quote!([m]"::both("[result]","[yes]")")
-            };
+                result = quote!([m]"::both("[result]","[yes]")");
+            }
         }
         for (i, p) in guards.iter().enumerate() {
             let ident = Tokens::ident(format!("{}Check{i}", cx.prefix));
@@ -528,11 +552,6 @@ impl Declaration<'_> {
                     }"
             )
         };
-        let length_proof = if unsized_tail {
-            Tokens::default()
-        } else {
-            quote!("let _len = prove!(" [known(&xs)]");")
-        };
         let finish = if guarded.present() {
             let data = conjunction(parts.iter().map(|f| valid(&xs, f)).collect());
             guarded.check(
@@ -544,13 +563,24 @@ impl Declaration<'_> {
                 &open,
             )
         } else {
+            let proof = if combine {
+                quote!(
+                    "let _len = prove!(" [known(&xs)]");"
+                    [m]"::checked_record("[known(&xs)]","[repr]","[prefix]",yes,_len,_range,"[checked]")"
+                )
+            } else {
+                let length_proof = if unsized_tail {
+                    Tokens::default()
+                } else {
+                    quote!("let _len = prove!(" [known(&xs)]");")
+                };
+                quote!([length_proof]"let _values = prove!(yes <==> ("[runtime]")); _")
+            };
             quote!(
                     "let yes = "[result]";
                     let _opened: @("[repr]" ==> (yes <==> unfold!(" [reader]"::valid(xs)))) = |_range| {"
-                        [proof_steps][length_proof]
-                        "let _values = prove!(yes <==> ("[runtime]"));
-                        _
-                    };
+                        [proof_steps][proof]
+                    "};
                     let _tested: @("[repr]" ==> (yes <==> "[reader]"::valid(xs))) = "[open]";
                     yes
                     "

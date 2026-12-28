@@ -2207,3 +2207,47 @@ in the 56 focused programs at 7837d3b5, with the unsupported functions
 reported separately. Checking that commit against the combined trees
 of 603, 605 and main at 6537054e gave 508 changed files, no errors
 and the same 13 expectation changes with the allowance enabled.
+
+### 2026-12-28, running the chapter 13 corpus locally
+
+The model and backends agreed on 480 programs in 3,522 runs.
+Of the programs, 100 also ran with shared generic bodies. A further
+28 for other targets were compared only with the model's erasure.
+There were 30 policy refusals and no blocked erasures. The 67 skips
+were 60 calls without an executable body, one program out of fuel,
+one absurd statement and five invalid memory operations.
+
+The first local run had overflowed the stack with the interpreter
+compiled without optimization. For this run the generated C of
+CoreSpec.Run and CoreSpec.IRRun was rebuilt at -O2. A separate
+control program still ran out of fuel in each of the four modes.
+The run started before the final changes to the record derive.
+
+### 2026-12-28, joining checked fields
+
+The two slowest holes in a trace of two eight-field records proved
+that all field tests together meant validity of each field and then
+proved that again under the size and layout conditions. They took
+26.26 of the 40.17 seconds spent in holes in that trace. These are
+elapsed times from an instrumented dev build.
+
+For ordinary sized records with several fields, name each prefix of
+the test once. Conjoin its proof with the next field's and reuse the
+result under the layout condition. Both helpers are ordinary logic
+functions with checked bodies. Omitting any of the three premises
+of either helper made its proof fail with P0312 in isolation.
+
+Two single-threaded dev checks of eight records with eight u32 fields
+took 39.42 and 38.48 CPU seconds before the change. Reusing just the
+last proof took 25.81 and 33.93 seconds. With the prefix proofs the
+times were 21.94 and 21.31 seconds before relocating the helpers to
+the end of the module. These checks have warm standard libraries.
+The larger release workload above is separate.
+
+The new eight-boolean example accepts a valid record and rejects a
+2 at each position. Replacing a bool by a u8 at position 0, 3 or 7
+in separate copies made the test return 2, 5 or 9 instead of 42.
+All five reader programs passed in dev and release on C, Cranelift
+and LLVM. The library gained two typed trees and fifteen parameter
+entries. All four inventory checks passed after updating the count
+from 7,477 to 7,479. Workspace formatting and Clippy passed too.

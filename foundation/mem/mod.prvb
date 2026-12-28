@@ -7693,3 +7693,33 @@ pub logic fn record_one<p: Prop>(
         _
     }
 }
+
+// Compose two field checks using just the proofs for the two
+// operands and the result of both. The prefix may itself be a join.
+pub logic fn conjoin(
+    left: Prop,
+    right: Prop,
+    a: bool,
+    b: bool,
+    yes: bool,
+    _p: @(a <==> left),
+    _q: @(b <==> right),
+    _pair: @(yes <==> (a && b)),
+) -> @(yes <==> (left && right)) {
+    _
+}
+
+// A record reader has already checked each field and the total size.
+// Reuse the field proof under the layout condition in the definition
+// of valid. Rebuilding both implications there repeats every check.
+pub logic fn checked_record(
+    length_ok: Prop,
+    representable: Prop,
+    fields: Prop,
+    yes: bool,
+    _size: @(length_ok),
+    _range: @(representable),
+    _checked: @(yes <==> fields),
+) -> @(yes <==> (length_ok && (representable ==> fields))) {
+    _
+}
