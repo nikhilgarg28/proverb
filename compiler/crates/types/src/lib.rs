@@ -37,6 +37,7 @@ pub mod replay;
 mod revise;
 mod select;
 mod specs;
+mod templates;
 pub use specs::closure_restatement;
 pub mod ty;
 pub mod typed_out;
@@ -854,6 +855,11 @@ fn run(
                   used: Option<&replay::BodyKeys>,
                   calls: &[(u32, FnId)]| {
         if let (Some(stream), Some(Ok(tree))) = (stream, tree) {
+            if !sigs.macro_fns.is_empty()
+                && matches!(jobs[index], Job::Function(i) if sigs.is_template(i))
+            {
+                return;
+            }
             (stream.ready)(
                 ExportSlot {
                     calls,
@@ -907,10 +913,17 @@ fn run(
     let previous = prior.filter(|p| namespace.is_some() && p.namespace == namespace);
     // Only a fully validated live export avoids the worker. Portable
     // decoding, storage and differential checks stay off the dispatcher.
-    let live_export =
-        |i: usize| previous?.live_export(resolved, i, &sigs.fns[i], current.as_ref()?);
+    let live_export = |i: usize| {
+        let old = previous?.live_export(resolved, i, &sigs.fns[i], current.as_ref()?)?;
+        // Re-emit placed bodies when declaration inputs may have changed.
+        // The type-check result still follows its ordinary replay keys.
+        if saved.is_none() && !sigs.macro_fns.is_empty() && old.calls_template(&sigs) {
+            return None;
+        }
+        Some(old)
+    };
     let unchecked = parent.and_then(|_| prior?.unchecked.as_ref());
-    let replay_export = |index: usize| {
+    let replay_body = |index: usize| {
         let Job::Function(i) = jobs[index] else {
             return None;
         };
@@ -959,7 +972,10 @@ fn run(
         let keys = current.keys(&deps, file, decl);
         Some(keys.unwrap_or_else(|| vec![keys::Key::Whole]))
     };
-    let compute = |index: usize, publish: bool, mut batch: Option<replay::Prefetched>| {
+    let compute = |index: usize,
+                   publish: bool,
+                   mut batch: Option<replay::Prefetched>,
+                   templates: &templates::Templates| {
         let i = match jobs[index] {
             Job::Header(header) => {
                 let mut result = check::FnResult::default();
@@ -1223,6 +1239,10 @@ fn run(
                     FnId(i as u32),
                     result.body.as_ref().or(result.logical.as_ref()),
                 )
+                .and_then(|(mut tree, end)| {
+                    templates.place(&mut tree)?;
+                    Ok((tree, end))
+                })
             };
             let exported = match current.as_ref().filter(|_| scope.is_some()) {
                 None => export(),
@@ -1318,10 +1338,18 @@ fn run(
             base.positions.get(&at).copied()
         };
         let edits: Vec<usize> = left.map(index).collect::<Option<_>>()?;
+        if !sigs.macro_fns.is_empty()
+            && (unchecked.declared
+                || edits
+                    .iter()
+                    .any(|&k| matches!(jobs[k], Job::Function(i) if sigs.is_template(i))))
+        {
+            return None;
+        }
         // The jobs find what they do on their own, so that an edit of what
         // many functions use has every core.
         let found = proverb_resolve::in_parallel(edits.len(), threads, |k| {
-            Some(compute(edits[k], false, None))
+            Some(compute(edits[k], false, None, &base.templates))
         });
         let mut found: Vec<Found> = found.into_iter().collect::<Option<_>>()?;
         let mut next = base.clone();
@@ -1563,7 +1591,42 @@ fn run(
             .collect::<Vec<_>>();
         Some((cache, revisions, current.as_ref()?, groups))
     });
+    // Keep the job slots and the single reduction for diagnostics and
+    // replay accounting. Definitions are typed once before callers and
+    // never passed to an elaboration subscriber.
+    let mut prepared = FastMap::default();
+    let mut templates = templates::Templates::default();
+    if emit && !sigs.macro_fns.is_empty() {
+        let indices: Vec<_> = sigs
+            .macro_fns
+            .iter()
+            .filter_map(|&i| jobs.binary_search(&Job::Function(i)).ok().map(|k| (k, i)))
+            .collect();
+        let found = proverb_resolve::in_parallel(indices.len(), threads, |k| {
+            let (index, _) = indices[k];
+            replay_body(index).unwrap_or_else(|| compute(index, false, None, &templates))
+        });
+        for ((index, i), result) in indices.into_iter().zip(found) {
+            templates.insert(resolved, &sigs, i, result.tree.as_ref());
+            prepared.insert(index, std::sync::Mutex::new(Some(result)));
+        }
+    }
+    let replay_export = |index| {
+        if !prepared.is_empty() && prepared.contains_key(&index) {
+            return None;
+        }
+        replay_body(index)
+    };
     let work = |index: usize| {
+        if !prepared.is_empty()
+            && let Some(entry) = prepared.get(&index)
+        {
+            return entry
+                .lock()
+                .unwrap()
+                .take()
+                .expect("each definition reduced once");
+        }
         let row = batches
             .as_ref()
             .and_then(|(cache, revisions, current, groups)| {
@@ -1609,7 +1672,7 @@ fn run(
                     Some((a, s, content(i)))
                 })
             });
-        compute(index, true, row)
+        compute(index, true, row, &templates)
     };
     let count = sigs.fns.len();
     let slots = if export { 0 } else { count };
@@ -1910,6 +1973,7 @@ fn run(
                 reports,
                 exposures: Arc::new(exposures),
                 trees: trees.clone(),
+                templates,
                 calls: calls.clone(),
                 revisions: checked.revisions.clone(),
                 incremental: inputs.clone(),

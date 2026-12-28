@@ -208,6 +208,12 @@ impl Export {
         checked.chain(self.reads.iter().map(|key| (key, false)))
     }
 
+    pub(crate) fn calls_template(&self, sigs: &crate::Sigs) -> bool {
+        self.callees
+            .iter()
+            .any(|(_, id)| sigs.is_template(id.0 as usize))
+    }
+
     pub fn summary(&self) -> FnResult {
         FnResult {
             locals: self.locals.clone(),
@@ -676,6 +682,8 @@ fn project(
         }
     } else {
         for child in node.children() {
+            // Keep macro templates in the revision. Even a body-only edit
+            // can change the code placed at every invocation.
             if node.kind() == Kind::FnItem && child.kind() == Kind::Block {
                 skipped.push((child.index(), child.end_index(), node.index()));
                 continue;

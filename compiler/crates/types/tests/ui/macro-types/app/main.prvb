@@ -1,0 +1,12 @@
+use std::macros::Expr;
+
+macro fn keep(x: Expr<u32>) -> Expr<u32> { `$x` }
+macro fn bare(x: Expr<u32>) -> Expr<u32> { `x` }
+macro fn leaves(x: Expr<u32>) -> Expr<u32> { `return $x` }
+macro fn computed(x: Expr<u32>) -> Expr<u32> { `$(x + 1u32)` }
+
+fn plain(n: u32) -> u32 { n }
+fn ordinary() -> u32 { keep(1u32) }
+fn wrong_bang() -> u32 { plain!(1u32) }
+fn wrong_type() -> u32 { keep!(true) }
+fn wrong_count() -> u32 { keep!() }

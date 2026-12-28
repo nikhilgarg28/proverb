@@ -48,6 +48,7 @@ impl P<'_> {
             || (self.at(Hash) && self.nth(1) == LBracket)
             || (self.at_word(0, "derive") && self.nth(1) == Impl)
             || (self.at_word(0, "perm") && self.nth(1) == Ident)
+            || self.at_macro_item()
             || self.at_spec_mod()
             || self.word_from_rust().is_some()
     }
@@ -285,6 +286,7 @@ impl P<'_> {
                 self.implementation()
             }
             Ident if self.at_word(0, "perm") && self.nth(1) == Ident => self.proposition(),
+            Ident if self.at_macro_item() => self.macro_item(),
             Ident if self.explicit_modules && self.at_word(0, "mod") => {
                 self.bump();
                 self.module_rest();
@@ -639,7 +641,16 @@ impl P<'_> {
         ItemList
     }
 
-    fn function(&mut self) -> Kind {
+    pub(crate) fn function(&mut self) -> Kind {
+        // a template is read by the result this function writes; a
+        // function inside it starts over
+        let outer = self.macro_result.take();
+        let kind = self.function_parts();
+        self.macro_result = outer;
+        kind
+    }
+
+    fn function_parts(&mut self) -> Kind {
         if self.at(Trusted) {
             let m = self.open();
             self.bump();
@@ -663,6 +674,10 @@ impl P<'_> {
             self.expected("`(` and the function's parameters");
         }
         if self.eat(Arrow) {
+            // a written result of a code type gives the templates in the
+            // body their category, in a `macro fn` or in a function that
+            // builds code (`macro.fn`)
+            self.macro_result = self.written_result();
             self.ret();
         }
         loop {

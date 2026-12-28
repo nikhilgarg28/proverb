@@ -56,6 +56,9 @@ impl Rest {
             traits: _,
             fn_of_item: _,
             local_fns: _,
+            // Rebuilt from the client function index. Shipped templates
+            // need their own typed bodies before they can enter a prefix.
+            macro_fns: _,
             impls: _,
             values: _,
             props: _,
@@ -98,6 +101,9 @@ impl TypesPrefix {
     /// method indices are cheap to derive from the stored impls.
     pub fn encode_library(&self) -> Result<Vec<u8>, postcard::Error> {
         let sigs = self.merged.signatures();
+        if !sigs.macro_fns.is_empty() {
+            return Err(postcard::Error::SerdeSerCustom);
+        }
         let rest = Rest::of(sigs);
         let mut header = sigs.clone();
         let functions = std::mem::take(&mut header.fns);

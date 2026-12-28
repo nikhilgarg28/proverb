@@ -33,6 +33,8 @@ pub(crate) struct Snapshot {
     pub reports: Reports,
     pub exposures: Arc<exposure::Index>,
     pub trees: Pages<SharedExport>,
+    /// Reuse the template lookup directly on a body edit.
+    pub templates: crate::templates::Templates,
     pub calls: Pages<Vec<(u32, FnId)>>,
     pub revisions: Pages<Option<replay::Revision>>,
     pub incremental: Incremental,

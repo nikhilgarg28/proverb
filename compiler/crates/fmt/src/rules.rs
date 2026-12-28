@@ -112,7 +112,14 @@ impl<'a> Formatter<'a> {
 
     fn node(&mut self, n: Node<'a>, depth: usize, level: usize) -> Result<(), FormatError> {
         let k = n.kind();
-        if n.is_token() || matches!(k, FormatLit | AssertExpr | AssertEqExpr | Attr | CfgExpr) {
+        // A macro can read the exact source between the first and last tokens
+        // of each argument. Even changing spaces in an inner expression is observable.
+        if n.is_token()
+            || matches!(
+                k,
+                FormatLit | AssertExpr | AssertEqExpr | BangExpr | Attr | CfgExpr
+            )
+        {
             self.doc.text(n.text(self.source));
             self.pos = n.span().end as usize;
             return Ok(());
@@ -238,6 +245,11 @@ fn closes(k: Kind, t: Kind) -> bool {
 }
 
 fn spacing(k: Kind, p: Kind, c: Kind, inside: bool) -> Gap {
+    if (k == TemplateExpr && (p == TemplateOpen || c == TemplateClose))
+        || (k == Splice && p == Dollar)
+    {
+        return Tight;
+    }
     if k == File {
         return if p == Shebang || (p == UseItem && c == UseItem) {
             Line

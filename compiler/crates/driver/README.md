@@ -648,8 +648,14 @@ unopened. The `checked-components` timing reports `available_modules`,
 loaded `modules` and decoded `module_records`. Ordinary disk requests
 still check all files and module declarations. Public functions
 can be omitted only because these consumers produce no public library
-artifact. Logic, trait implementations, nested functions, imports, derives,
-conditional compilation and foreign declarations use the complete path.
+artifact. The driver retains simple private imports of a single name
+from `std`, such as `use std::macros::Expr;`. A call to a local fixed
+template brings in the definition and its dependencies transitively,
+including other templates and private helpers. An edit to the template
+itself requires all source inputs because it can change every use without
+changing the signature. Other imports, logic, trait implementations, nested
+functions, derives, conditional compilation and foreign declarations use
+the complete path.
 A complete build, Core export, type dump, trust report or independent
 verification requires all source inputs.
 

@@ -702,6 +702,10 @@ type PrimitiveMethods = std::sync::Arc<FastMap<String, Vec<SelectedMethod>>>;
 
 #[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Sigs {
+    /// Fixed templates in function order. Rebuild while assigning the
+    /// merged function numbers, including on a file-shard hit.
+    #[serde(skip)]
+    pub(crate) macro_fns: Vec<usize>,
     #[serde(skip)]
     pub(crate) solver: crate::queries::Catalog,
     /// Which parameters each run-time struct and enum holds inline
@@ -1889,6 +1893,35 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             list,
             own,
         ))
+    }
+
+    /// A fixed macro has the signature of the code it places. Resolve the
+    /// outer type by language item, then lower the index as an ordinary type.
+    /// This path is shared by full and incremental signature collection.
+    fn expression_index(&mut self, node: Node<'r>) -> Ty {
+        if let Some(name) = last_segment(node) {
+            match self.reader.def(self.file, name.index()) {
+                Some(Def::Unresolved) | None => return self.mk(Kind::Error),
+                Some(Def::Item(id)) if self.reader.std().lang_item("macros.expr") == Some(id) => {
+                    if let Some(args) = last_args(node) {
+                        let mut indices = args.children().filter(|c| !c.is_token());
+                        if let Some(index) = indices.next()
+                            && is_type_node(index.kind())
+                            && indices.next().is_none()
+                        {
+                            return self.ty(index);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.error(Diagnostic::new(
+            codes::MACRO_UNSUPPORTED,
+            "a fixed expression macro needs `Expr<T>` here",
+            node.span(),
+            "expected code for one expression",
+        ).help("import `std::macros::Expr` and write the type of the expression inside `Expr<...>`"))
     }
 
     fn args(&mut self, path: Node<'r>) -> Vec<Ty> {
@@ -3101,12 +3134,27 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 let item = self.reader.item(id);
                 match item.kind {
                     ItemKind::Struct | ItemKind::Enum | ItemKind::Union => {
+                        if item.name == "Expr"
+                            && self.reader.std().lang_item("macros.expr") == Some(id)
+                        {
+                            self.diags.push((
+                                self.file,
+                                Diagnostic::new(
+                                    codes::MACRO_STAGE,
+                                    "`Expr` describes code for an expression",
+                                    n.span(),
+                                    "this position requires an ordinary type",
+                                )
+                                .help("write the type of the expression here, such as `u32`"),
+                            ));
+                            return self.unknown();
+                        }
                         self.applied_data(id, last_args(n), last.span())
                     }
                     ItemKind::Type => self.alias(id, n),
                     // permissions and propositions are logical
                     ItemKind::Perm | ItemKind::Prop | ItemKind::Interface => self.unknown(),
-                    ItemKind::Fn | ItemKind::Const | ItemKind::Static => {
+                    ItemKind::Fn | ItemKind::Macro | ItemKind::Const | ItemKind::Static => {
                         let d = Diagnostic::new(
                             codes::NOT_A_VALUE,
                             format!(
@@ -3950,6 +3998,9 @@ pub(crate) fn collect_with_cache(
     for (i, f) in sigs.fns.indexed_from(first) {
         if let Some(item) = sigs.identities.item_at(f.file, f.node) {
             sigs.fn_of_item.insert(item, FnId(i as u32));
+            if resolved.world.item(item).kind == ItemKind::Macro {
+                sigs.macro_fns.push(i);
+            }
         }
     }
     (finish(sigs, resolved), reuse, differs)
@@ -4625,7 +4676,7 @@ fn collect_file(
     let root = reader.tree(file_id).root();
     for top in root.children() {
         let decls: Vec<Node<'_>> = match top.kind() {
-            K::FnItem => vec![top],
+            K::FnItem | K::MacroItem => vec![top],
             K::ForeignBlock => top
                 .child(K::ItemList)
                 .map(|l| l.children().filter(|c| c.kind() == K::FnItem).collect())
@@ -5605,7 +5656,7 @@ pub(crate) fn collect_declaration(
     decl: Node<'_>,
 ) {
     match (decl.kind(), item) {
-        (K::FnItem, _) => {
+        (K::FnItem | K::MacroItem, _) => {
             function(reader, sigs, aliases, file, decl, &[], None, None, None);
         }
         (K::ImplItem, _) => implementation(reader, sigs, aliases, file, decl),
@@ -6068,6 +6119,7 @@ fn function(
                     };
                     let (mode, inner) = mode_of(tnode);
                     let ty = match inner {
+                        _ if n.kind() == K::MacroItem => lower.expression_index(tnode),
                         Some(t) => lower.ty(t),
                         None => lower.interner.mk(Kind::Unknown),
                     };
@@ -6143,7 +6195,8 @@ fn function(
             None => match r.children().find(|c| is_type_node(c.kind())) {
                 // `-> (&mut A, &mut B)`: a tuple of places (`fn.accessor.one`)
                 Some(tnode)
-                    if tnode.kind() == K::TupleType
+                    if n.kind() != K::MacroItem
+                        && tnode.kind() == K::TupleType
                         && tnode.children().filter(|c| !c.is_token()).count() > 1
                         && tnode
                             .children()
@@ -6170,6 +6223,7 @@ fn function(
                 Some(tnode) => {
                     let (mode, inner) = mode_of(tnode);
                     let ty = match inner {
+                        _ if n.kind() == K::MacroItem => lower.expression_index(tnode),
                         Some(t) => lower.ty(t),
                         None => lower.interner.mk(Kind::Unknown),
                     };

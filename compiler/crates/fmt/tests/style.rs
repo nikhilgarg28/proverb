@@ -8,6 +8,35 @@ fn golden(input: &str, expected: &str) {
 }
 
 #[test]
+fn templates_and_splices_preserve_argument_spelling() {
+    golden(
+        "macro fn twice(x:Expr<u32>)->Expr<u32>{`$x+$(x)`}\nfn call(){twice!(1u32+  2u32);}",
+        "macro fn twice(x: Expr<u32>) -> Expr<u32> {
+    `$x + $(x)`
+}
+
+fn call() {
+    twice!(1u32+  2u32);
+}
+",
+    );
+    golden(
+        "fn helper(x:Expr<u32>)->Expr<u32>{`$(helper(`$x`))`}
+fn caller(){twice!(a + // retain
+  b);}",
+        "fn helper(x: Expr<u32>) -> Expr<u32> {
+    `$(helper(`$x`))`
+}
+
+fn caller() {
+    twice!(a + // retain
+  b);
+}
+",
+    );
+}
+
+#[test]
 fn headers_and_loop_contracts() {
     golden(
         "#[cfg(test)] fn first(v:&Vec<u32>)->(r:u32)\n needs(h:@(v.len()>0))\n gives(@(r===v[0]))\n{v[0]}",
