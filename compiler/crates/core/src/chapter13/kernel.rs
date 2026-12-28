@@ -5795,7 +5795,10 @@ impl<'p> Kernel<'p> {
         Some(super::tree::id(st, &value))
     }
 
-    fn layout_declarations<'k>(&'k self, st: &mut Store) -> impl super::layout::Declarations<'k> {
+    pub(super) fn layout_declarations<'k>(
+        &'k self,
+        st: &mut Store,
+    ) -> impl super::layout::Declarations<'k> {
         struct Declarations<'k, 'p, 's> {
             kernel: &'k Kernel<'p>,
             st: &'s mut Store,

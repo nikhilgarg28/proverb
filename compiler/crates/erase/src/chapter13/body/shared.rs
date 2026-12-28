@@ -1218,7 +1218,7 @@ impl Fx<'_, '_> {
         let slice;
         let source = match (types, args) {
             ([_], []) => None,
-            ([a, _], [src]) => Some((a, src)),
+            ([a, _], [src] | [src, _]) => Some((a, src)),
             ([_], [src @ CArg::Shr { .. }]) => {
                 slice = Ty::Slice {
                     elem: Box::new(Ty::Int {
@@ -1232,6 +1232,7 @@ impl Fx<'_, '_> {
             _ => return Err(unsupported("invalid transmute")),
         };
         let (bytes, _) = self.witness(b)?;
+        let direct = dest.is_none();
         let (dst, result) = if let Some(d) = dest {
             (d, Value::Use(Operand::Unit))
         } else {
@@ -1275,6 +1276,69 @@ impl Fx<'_, '_> {
             }
             _ => return Err(unsupported("invalid transmute source")),
         };
+        if let [_, CArg::Val { o }] = args {
+            let base = match self.place(p)? {
+                PlaceL::Dyn(l, _) => Operand::Read(Place::local(l)),
+                PlaceL::Whole(path, _) => {
+                    let t = self.rty(a)?;
+                    self.word_storage(path, t)
+                }
+                PlaceL::Erased(_) => return Ok(result),
+                _ => return Err(unsupported("a split union")),
+            };
+            let i = self
+                .operand(o)?
+                .ok_or_else(|| unsupported("missing union offset"))?;
+            let from = self.temp(byte_ptr());
+            let address = Stmt::Assign(Place::local(from), Value::Offset(base, i));
+            let src = Operand::Read(Place::local(from));
+            if matches!(
+                b,
+                Ty::Int {
+                    size: true,
+                    signed: false,
+                    ..
+                }
+            ) {
+                // Copy a possibly unaligned address into pointer storage
+                // before extracting the number. Never rebuild a pointer.
+                let tmp = self.temp(byte_ptr());
+                self.emit(address);
+                let slot = self.word_storage(Place::local(tmp), byte_ptr());
+                self.emit(Stmt::CopyBytes(slot, src, bytes.clone()));
+                let address = Value::PointerAddress(Operand::Read(Place::local(tmp)));
+                if direct {
+                    return Ok(address);
+                }
+                let rt = self.cx.usize_rty();
+                let n = self.temp(rt);
+                self.emit(Stmt::Assign(Place::local(n), address));
+                let value = self.word_storage(Place::local(n), rt);
+                self.emit(Stmt::CopyBytes(dst, value, bytes));
+            } else {
+                // For a zero-width result even forming the address could
+                // go outside the allocation. Guard the offset as well.
+                let empty = self.temp(RTy::bool());
+                self.emit(Stmt::Assign(
+                    Place::local(empty),
+                    Value::Prim(
+                        Op::Eq,
+                        Overflow::Checked,
+                        bytes.clone(),
+                        self.cx.usize_const(0),
+                    ),
+                ));
+                let start = self.emit(address);
+                let copy = self.emit(Stmt::CopyBytes(dst, src, bytes));
+                self.branch_arms.extend([start.0, copy.0]);
+                self.branch(
+                    Operand::Read(Place::local(empty)),
+                    Stmt::Block(vec![]),
+                    Stmt::Block(vec![start, copy]),
+                );
+            }
+            return Ok(result);
+        }
         match self.place(p)? {
             PlaceL::Dyn(l, _) => {
                 self.emit(Stmt::CopyBytes(dst, Operand::Read(Place::local(l)), bytes));
@@ -1421,7 +1485,7 @@ impl Fx<'_, '_> {
         }
         if matches!(
             op,
-            c::MemOp::Transmute | c::MemOp::Coerce | c::MemOp::Zeroed
+            c::MemOp::Common | c::MemOp::Transmute | c::MemOp::Coerce | c::MemOp::Zeroed
         ) {
             return self.representation(types, args, dest);
         }

@@ -314,6 +314,7 @@ mod tests {
         let mut p = Program::default();
         for name in ["Local", "Outer", "Public"] {
             p.structs.push(StructDecl {
+                fixed_layout: false,
                 name: name.into(),
                 c_abi: false,
                 coerce_field: Some(1),

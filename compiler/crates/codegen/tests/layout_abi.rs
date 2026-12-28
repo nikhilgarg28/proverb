@@ -297,6 +297,7 @@ fn random_aggregate_layouts() {
                         }
                         types.push(nominal);
                         structs.push(StructDecl {
+                            fixed_layout: false,
                             coerce_field: None,
                             name: n.clone(),
                             c_abi: false,
@@ -376,6 +377,7 @@ fn random_aggregate_layouts() {
                         }
                         types.push(nominal);
                         enums.push(EnumDecl {
+                            fixed_layout: false,
                             name: n.clone(),
                             union,
                             tag: tag.map(|width| Ty::Int {

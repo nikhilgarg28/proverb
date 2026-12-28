@@ -226,6 +226,7 @@ impl Stmt {
 impl StructDecl {
     pub fn ids(&mut self, m: &mut dyn Ids) {
         let StructDecl {
+            fixed_layout: _,
             coerce_field: _,
             c_abi: _,
             name: _,
@@ -278,6 +279,7 @@ impl EnumDecl {
             model,
             union: _,
             tag: _,
+            fixed_layout: _,
             tag_values: _,
             phantom: _,
         } = self;

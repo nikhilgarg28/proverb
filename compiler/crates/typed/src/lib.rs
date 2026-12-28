@@ -380,6 +380,9 @@ pub struct FieldDecl {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StructDecl {
+    /// Its representation is fixed by the source (layout.repr.common).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fixed_layout: bool,
     /// The field of a transparent declaration that can be projected
     /// by coerce.match, before checking visibility at the call site.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -429,6 +432,9 @@ pub struct StructDecl {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EnumDecl {
+    /// Its representation is fixed by the source (layout.repr.common).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fixed_layout: bool,
     pub type_params: Vec<TyParam>,
     pub variants: Vec<(String, Vec<FieldDecl>)>,
     /// The type of a declared tag (`layout.repr.tag`).

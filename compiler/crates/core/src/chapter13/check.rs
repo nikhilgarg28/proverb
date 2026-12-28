@@ -6378,6 +6378,11 @@ fn mem_op_ok(
         (M::SliceBound, [t], [(Mode::Shr, a)]) => unit && is_param(a, t),
         (M::View | M::CoerceRef, [t, u], [(Mode::Shr, p)]) => is_param(p, t) && place(false, u),
         (M::ViewMut | M::CoerceMut, [t, u], [(Mode::Mut, p)]) => is_param(p, t) && place(true, u),
+        (M::Common, [t, u], [(Mode::Shr, p), (Mode::Val, i)]) => {
+            is_param(p, t)
+                && usize(i)
+                && matches!(&sig.ret, FnResult::Owned { ty } if is_param(ty, u))
+        }
         (M::Transmute, [u], [(Mode::Shr, Ty::Slice { elem })]) => {
             matches!(
                 **elem,

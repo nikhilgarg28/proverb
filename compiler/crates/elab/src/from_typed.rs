@@ -3701,6 +3701,7 @@ fn elaborate_with_reads(
                 None => None,
             };
             let s = c::StructDecl {
+                fixed_layout: s.fixed_layout,
                 coerce_field: s.coerce_field,
                 c_abi: s.c_abi,
                 model,
@@ -3750,6 +3751,7 @@ fn elaborate_with_reads(
                 .collect::<R<Vec<_>>>()?;
             let model = (env.models.get(&name)).map(|m| c::tree::id(st, &m.whole()));
             Ok(Elaborated::Enum(c::EnumDecl {
+                fixed_layout: e.fixed_layout,
                 model,
                 name,
                 type_params: tys.ty_params(st, d.node, &e.type_params)?,
@@ -9424,6 +9426,7 @@ fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
         "mem.recast" => c::MemOp::Recast,
         "mem.ptr_cast" => c::MemOp::PtrCast,
         "mem.coerce" => c::MemOp::Coerce,
+        "mem.common" => c::MemOp::Common,
         "mem.transmute" | "mem.read_representation" => c::MemOp::Transmute,
         "mem.offset" => c::MemOp::Offset,
         "mem.fresh_empty" => c::MemOp::FreshEmpty,

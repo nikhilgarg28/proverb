@@ -580,7 +580,11 @@ partial def value (P : IProgram) (fr : Frame) (dest : IType) : IValue → M Imag
     pure (scalar P (.ptr l.block (l.off + n)) (ptrBytes P))
   -- Memory is untyped bytes: a cast keeps the address.
   | .pointerAddress o => do
-    let p ← asLoc (← cell P fr o)
+    -- Observing a whole union word also accepts the numeric variant.
+    -- The image is already the result. Do not construct a pointer.
+    let (img, ty) ← operand P fr o
+    if img.size == ptrBytes P && img.all (· matches .start (.int _) 1) then return img
+    let p ← asLoc (← scalarAs P ty img)
     let n := if (← get).nullBlock == some p.block then p.off else Run.virtualAddress P.word p
     pure (scalar P (.int n) (ptrBytes P))
   | .pointerCast o _ => do pure (← operand P fr o).1

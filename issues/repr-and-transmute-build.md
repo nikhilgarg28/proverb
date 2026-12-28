@@ -1565,3 +1565,30 @@ location updated. The litmus resolver no longer reports 22 missing
 imports under coerce. On this branch three pointer-tag programs also
 find their imports. Replayed resolution for all 25 and for seven new
 programs before removing those entries.
+
+### Reading common bytes in fixed unions
+
+The Lean machine's common read requires coverage in each variant and
+a separate validity proof for the destination. The Core checkers
+intersect the visible data ranges of the variants and track whole
+pointer words separately. The relation carries both exact types.
+Equal layouts alone would let u64 stand for usize on a 64-bit target.
+A zero-byte read needs no address calculation. The source interpreter
+follows the active payload. Both erasers copy the selected storage,
+using a pointer temporary to observe a word as an address.
+
+The four decided union examples pass. Added two runtime examples and
+two refusals for padding and bool validity. The programs cover a number,
+a pointer, Some and None, and a field in a nested array. All twelve
+C, LLVM and Cranelift dev and release runs returned 42. So did the four
+C runs with GCC AddressSanitizer and UndefinedBehaviorSanitizer, with
+both libraries verified in every executable. Both driver tests and
+both Rust range tests passed. The Lean union test passed in the source
+interpreter and after both erasure policies. Workspace Clippy passed.
+
+The reader proves common_len. Opening common_bytes to the equations
+for each variant is still outstanding. A sparse array requiring over
+1,024 separate ranges currently leaves the coverage question open.
+The preceding full kernel run through pointer tags passed 1,218
+programs and 1,090 JSON round trips. All four corpus tests that failed
+in CI on 83d23aa2 passed locally, including the parallel comparison.

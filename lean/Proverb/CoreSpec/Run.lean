@@ -176,14 +176,6 @@ def constValue (fr : Frame) (n : Len) : M Nat :=
   | .lit n => pure n
   | .param a => stuck s!"no value of the const parameter {a}"
 
-/-- The variants of an enum type with their payloads. -/
-def variantsOf (P : Kernel.Program) : Kernel.Ty → Option (List (String × List Kernel.Ty))
-  | .never => some []
-  | .named n ts _ es => do
-    let d ← P.enums.find? (·.name == n)
-    d.variantsAt P (image P) (modelImage P) (modelFn P) ts es
-  | _ => none
-
 /-- The number of cells of a value P of a sized type. -/
 partial def size (P : Kernel.Program) : Kernel.Ty → Except Stop Nat
   | .int .. | .bool | .char | .float _ | .ptr _ | .fnPtr .. | .externFn .. => pure 1
@@ -249,72 +241,16 @@ The byte size and alignment of a type, by the backends' rule
 (`CoreSpec.Layout`) at the program's target, for the memory operations'
 bounds and alignment. -/
 
-def alignUp (n a : Nat) : Nat := (n + a - 1) / a * a
+def bytesOf (P : Kernel.Program) (t : Kernel.Ty) : Except Stop (Nat × Nat) :=
+  Storage.bytesOf P t |>.mapError Stop.stuck
 
-mutual
+def bytesTuple (P : Kernel.Program) (ts : List Kernel.Ty) : Except Stop (Nat × Nat) :=
+  Storage.bytesTuple P ts |>.mapError Stop.stuck
 
-/-- Fields in order, each at the next multiple of its alignment. -/
-partial def bytesTuple (P : Kernel.Program) (Ts : List Kernel.Ty) : Except Stop (Nat × Nat) := do
-  let mut size := 0
-  let mut align := 1
-  for T in Ts do
-    let (s, a) ← bytesOf P T
-    size := alignUp size a + s
-    align := max align a
-  pure (alignUp size align, align)
+def isPointer (P : Kernel.Program) (ts : List Kernel.Ty) : Except Stop Bool :=
+  Storage.isPointer P ts |>.mapError Stop.stuck
 
-/-- The byte size and alignment of a value of a sized type. -/
-partial def bytesOf (P : Kernel.Program) : Kernel.Ty → Except Stop (Nat × Nat)
-  | .int w _ size => pure (w / 8, if size then w / 8 else P.scalarAlign.int w)
-  | .bool => pure (1, 1)
-  | .char => pure (4, 4)
-  | .float w => pure (w / 8, P.scalarAlign.float w)
-  | .ptr _ | .fnPtr .. | .externFn .. => pure (P.usize / 8, P.usize / 8)
-  | .array T (Len.lit n) => do
-    let (s, a) ← bytesOf P T
-    pure (n * s, if n * s == 0 then 1 else a)
-  | .tuple Ts .. => bytesTuple P Ts
-  | .never | .logical .. => pure (0, 1)
-  | T@(.named n _ _ _) => do
-    if let some vs := variantsOf P T then
-      let ls ← vs.mapM fun v => bytesTuple P v.2
-      let declared := (P.enums.find? (·.name == n)).bind (·.tag)
-      -- one pointer or nothing: the pointer, null for nothing
-      if let ([a, b], [x, y]) := (vs, ls) then
-        if declared.isNone && !(P.enums.any fun d => d.name == n && d.union) then
-          if (y.1 == 0 && (← isPointer P a.2)) || (x.1 == 0 && (← isPointer P b.2)) then
-            return (P.usize / 8, P.usize / 8)
-      let size := ls.foldl (fun k l => max k l.1) 0
-      let align := ls.foldl (fun k l => max k l.2) 1
-      if P.enums.any (fun d => d.name == n && d.union) then
-        return (alignUp size align, align)
-      -- an enum with a declared tag names the type of its tag (`layout.repr.tag`)
-      let (tag, tagAlign) ← declared.elim (pure (4, 4)) (bytesOf P)
-      if size == 0 then return (tag, tagAlign)
-      let start := alignUp tag align
-      let al := max tagAlign align
-      return (alignUp (start + size) al, al)
-    match fieldsOf P T with
-    | some fs =>
-      let (size, align) ← bytesTuple P (fs.map (·.2))
-      let align := if size == 0 then align else max align ((P.declaredAlign T).getD 1)
-      return (alignUp size align, align)
-    | none => throw (.stuck s!"no layout for {n}")
-  | _ => throw (.stuck "no byte layout for an unsized, abstract or parameter type")
-
-/-- Whether one of the types is a pointer, alone or in structs that are
-aligned to no more, and the others have no bytes. -/
-partial def isPointer (P : Kernel.Program) (Ts : List Kernel.Ty) : Except Stop Bool := do
-  let sized ← Ts.filterM fun T => return (← bytesOf P T).1 != 0
-  match sized with
-  | [.ptr _] => pure true
-  | [.tuple Ts ..] => isPointer P Ts
-  | [T] => match fieldsOf P T with
-    | some fs => return (P.declaredAlign T).all (· ≤ P.usize / 8) && (← isPointer P (fs.map (·.2)))
-    | none => pure false
-  | _ => pure false
-
-end
+abbrev alignUp := Storage.alignUp
 
 def bytesM (P : Kernel.Program) (T : Kernel.Ty) : M (Nat × Nat) := liftM (bytesOf P T)
 
@@ -453,6 +389,53 @@ def transmute (P : Kernel.Program) (A B : Kernel.Ty) (cs : List Cell) : Except S
   let (bs, extra) ← writeDigits P A cs
   if !extra.isEmpty || bs.length != n then throw (.stuck "incomplete source representation")
   readDigits P B bs.toArray 0
+
+/-- Read only one byte that the common-range check selected. The
+    source has a logical variant index, so follow the active payload
+    and its declared offsets. Never interpret a padding cell. A word
+    observation may name a pointer only at its exact starting offset. -/
+partial def commonDigit (P : Kernel.Program) (t : Kernel.Ty) (cs : List Cell)
+    (off : Nat) (word : Option Nat) : Except Stop Int := do
+  let missing := Stop.stuck "not a common byte"
+  let number (w : Nat) (v : Int) : Except Stop Int :=
+    ((nativeDigits P (Prim.toLeBytes w v))[off]?).elim (.error missing) .ok
+  let fields (ts : List Kernel.Ty) (cells : List Cell) : Except Stop Int := do
+    let mut start := 0
+    let mut rest := cells
+    for ty in ts do
+      let (n, a) ← bytesOf P ty
+      start := alignUp start a
+      if start ≤ off && off < start + n then
+        return ← commonDigit P ty rest (off - start) word
+      rest := rest.drop (← size P ty)
+      start := start + n
+    throw missing
+  match t with
+  | .array e (.lit _) =>
+    let (n, _) ← bytesOf P e
+    if n == 0 then throw missing
+    commonDigit P e (cs.drop (off / n * (← size P e))) (off % n) word
+  | .ptr _ =>
+    let .ptr b i :: _ := cs | throw missing
+    if word != some off then throw missing
+    number P.usize (virtualAddress P.usize ⟨b, i⟩)
+  | .named name .. =>
+    if let some fs := fieldsOf P t then return ← fields (fs.map (·.2)) cs
+    let some d := P.enums.find? (·.name == name) | throw missing
+    let .tag i :: tail := cs | throw missing
+    let some vs := variantsOf P t | throw missing
+    let some (_, payload) := vs[i]? | throw missing
+    if d.union then return ← fields payload tail
+    if let some (.int w ..) := d.tag then
+      let some v := d.tagValues[i]? | throw missing
+      return ← number w v
+    if name == "foundation::option::Option" && word == some off then
+      if payload.isEmpty then return 0
+      return ← fields payload tail
+    throw missing
+  | _ =>
+    let (bs, _) ← writeDigits P t cs
+    bs[off]?.elim (.error missing) .ok
 
 /-- The integer whose every byte is `b`, of `w` bits. -/
 def repeatByte (b w : Nat) (signed : Bool) : Int :=
@@ -1031,6 +1014,17 @@ partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (ar
     let [_, U] := types | stuck "coerce without a target"
     let [src] := args | stuck "coerce without a source"
     return .retPlaces [← borrowParts P src U]
+  if op == .common then
+    let [T, U] := types | stuck "common needs the union and the result type"
+    let [src, index] := args | stuck "common needs a place and an offset"
+    let o ← asNat (← read P index)
+    let (n, _) ← liftM (bytesOf P U)
+    if n > 0 && o + n > (← liftM (bytesOf P T)).1 then stuck "common read outside a union"
+    let cs ← read P src
+    let word := U matches .int _ false true
+    let bs ← (List.range n).mapM fun i =>
+      liftM (commonDigit P T cs (o + i) (if word then some i else none))
+    return .ret (← liftM (readDigits P U bs.toArray 0))
   if op == .transmute then
     let (T, U) ← match types with
       | [U] => pure ((.slice (.int 8 false false) : Kernel.Ty), U)

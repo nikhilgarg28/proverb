@@ -8287,6 +8287,7 @@ pub fn emit_adt(
                 field
             })();
             t::DeclKind::Struct(t::StructDecl {
+                fixed_layout: adt.fixed_repr.is_some() || adt.foreign,
                 coerce_field,
                 ambient: adt.ambient,
                 align,
@@ -8323,6 +8324,7 @@ pub fn emit_adt(
             }
             e.type_impls(decl)?;
             t::DeclKind::Enum(t::EnumDecl {
+                fixed_layout: adt.fixed_repr.is_some() || adt.foreign,
                 type_params,
                 variants,
                 tag: adt.tag.map(int_ty),

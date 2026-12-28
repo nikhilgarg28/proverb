@@ -347,3 +347,17 @@ fn a_high_bit_tag_survives_a_read_and_write_through_the_recovered_pointer() {
     let clear: @(p.addr() % 18446744073709551616 < 9223372036854775808) = _;"#,
     ));
 }
+
+#[test]
+fn a_union_word_exposes_a_number_or_the_address_of_a_pointer() {
+    runs(include_str!(
+        "../../../../litmus/layout-repr/union-pointer-bits.accept.prvb"
+    ));
+}
+
+#[test]
+fn a_union_reads_the_active_variant_at_a_nonzero_offset() {
+    runs(include_str!(
+        "../../../../litmus/layout-repr/union-array-offset.accept.prvb"
+    ));
+}

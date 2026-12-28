@@ -405,8 +405,10 @@ layout-repr/on-extern-struct.reject.prvb:5 P0296: reported
 layout-repr/packed.reject.prvb:5 P0296: reported
 layout-repr/transparent-two-fields.reject.prvb:5 P0296: reported
 layout-repr/transparent-two-parameters.reject.prvb:5 P0296: reported
-layout-repr/union-common-enum.reject.prvb:18 P0312: wrong: reports P0203
-layout-repr/union-common-pointer.reject.prvb:20 P0312: wrong: reports P0203
+layout-repr/union-common-enum.reject.prvb:18 P0312: reported
+layout-repr/union-common-padding.reject.prvb:18 P0312: reported
+layout-repr/union-common-pointer.reject.prvb:20 P0312: reported
+layout-repr/union-common-validity.reject.prvb:11 P0312: reported
 life-alive/alive-through-fields-variant-2.reject.prvb:19 P0310: stopped: P0311 on line 17
 life-alive/alive-through-fields-variant-3.reject.prvb:11 P0224: stopped: P0311 on line 24
 life-alive/alive-through-parameters-variant-2.reject.prvb:12 P0224: wrong: reports P0310

@@ -815,7 +815,7 @@ impl Fx<'_, '_> {
         if matches!(
             sig.intrinsic,
             Some(c::Intrinsic::Mem {
-                op: c::MemOp::Transmute | c::MemOp::Coerce | c::MemOp::Zeroed,
+                op: c::MemOp::Common | c::MemOp::Transmute | c::MemOp::Coerce | c::MemOp::Zeroed,
             })
         ) {
             return self.representation(&types, args, None).map(Some);

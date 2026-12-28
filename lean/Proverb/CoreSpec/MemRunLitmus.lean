@@ -66,6 +66,9 @@ def memSig (op : MemOp) : Sg :=
       params := ("g", .val, permission) :: (if carve then [("rest", .val, permission)] else [])
       ret := .owned (if carve then .tuple [permission, permission] else permission)
       intrinsic := some (.mem op) }
+  | .common =>
+    { typeParams := [{name := "T"}, {name := "U"}], params := [("x", .shr, T), ("o", .val, usize)]
+      ret := .owned (.param "U"), intrinsic := some (.mem .common) }
   | .coerce | .transmute =>
     { typeParams := [{ name := "T" }, { name := "U" }]
       params := [("x", if op == .coerce then .val else .shr, T)], ret := .owned (.param "U")
@@ -93,6 +96,8 @@ def memSig (op : MemOp) : Sg :=
   | .sliceBound => one [("s", .shr, .slice T)] (.owned unit)
   | .sizeOf | .alignOf | .viewStride => one [] (.owned usize)
 
+example : memOpOk .common (memSig .common) (fun _ => false) = true := by decide
+example : memOpOk .common (memSig .transmute) (fun _ => false) = false := by decide
 example : memOpOk .tagSet (memSig .tagSet) (fun _ => false) = true := by decide
 example : memOpOk .tagClear (memSig .tagClear) (fun _ => false) = true := by decide
 example : memOpOk .tagBits (memSig .tagBits) (fun _ => false) = true := by decide

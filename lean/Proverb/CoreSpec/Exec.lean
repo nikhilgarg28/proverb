@@ -459,6 +459,8 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
   | .coerceMut, [T, U], [(.mut, p)]
   | .viewMut, [T, U], [(.mut, p)] =>
     isParam T p && (match sig.ret with | .places [(true, r)] => isParam U r | _ => false)
+  | .common, [T, U], [(.shr, p), (.val, i)] =>
+    isParam T p && usize i && (match sig.ret with | .owned r => isParam U r | _ => false)
   | .transmute, [U], [(.shr, .slice (.int 8 false false))] =>
     match sig.ret with | .owned r => isParam U r | _ => false
   | .coerce, [T, U], [(.val, p)]

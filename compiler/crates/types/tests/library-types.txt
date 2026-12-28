@@ -3734,7 +3734,7 @@ foundation/mem/mod.prvb:
   5274:9 all: @(..)
   5275:17 i: Nat
   5279:10 i: Nat
-  5279:14 less: _
+  5279:14 _less: _
   5280:17 at: @(..)
   5281:17 zero: @(..)
   5282:17 mul: @(..)
@@ -3788,6 +3788,20 @@ foundation/mem/mod.prvb:
   5420:45 tag: usize
   5423:13 p: Option<Ptr<T>>
   5424:13 n: usize
+  5439:40 u: Snap<U>
+  5439:52 o: Nat
+  5439:60 n: Nat
+  5443:36 u: Snap<U>
+  5443:48 o: Nat
+  5443:56 n: Nat
+  5446:9 _copies: @(..)
+  5447:9 _count: @(..)
+  5448:9 _total: @(..)
+  5449:9 _size: @(..)
+  5455:19 g: Goal
+  5459:5 u: Snap<U>
+  5460:5 o: Nat
+  5461:5 _h: @(..)
 foundation/ops/mod.prvb:
   9:20 p: @(..)
 foundation/typed/typed.prvb:

@@ -209,6 +209,30 @@ private def taggedRun (base : Program) (mask digit : Nat) : Program :=
     fns := [("mark", MemRunLitmus.memSig .tagSet), ("bits", MemRunLitmus.memSig .tagBits),
       ("clear", MemRunLitmus.memSig .tagClear)] ++ P.fns }
 
+-- One word, once stored as a number and once as a pointer. Compare
+-- addresses inside each run, whose allocation bases need not agree.
+open MemRunLitmus (alloc let_ p_ un freeP) in
+private def commonRun (base : Program) (pointer : Bool) : Program :=
+  let E := MemRunLitmus.usize
+  let W : EnumDecl := {
+    name := "Word", union := true, plain := true, fixedLayout := true, typeParams := [],
+    variants := [("Num", [E]), ("Obj", [.ptr E])] }
+  let word : Ty := .named W.name [] [] []
+  let source := if pointer then "Obj" else "Num"
+  let field := if pointer then "p" else "n"
+  let body : S :=
+    alloc "p" E 8 8 <|
+    let_ "n" E (GenericRunLitmus.call "address" [E] [p_ "p"]) <|
+    let_ "w" word (.variant word source [.copy (loc field)] []) <|
+    let_ "r" E (GenericRunLitmus.call "readWord" [word, E] [.shr (loc "w"), .val (un 0)]) <|
+    let_ "delta" E (GenericRunLitmus.call "subSize" [] [p_ "r", p_ "n"]) <|
+    freeP "p" <| .ret (.copy (loc "delta")) []
+  let P := MemRunLitmus.program base E E body
+  { P with
+    enums := W :: P.enums
+    fns := [("readWord", MemRunLitmus.memSig .common), ("address", MemRunLitmus.memSig .ptrAddress),
+      ("subSize", MemRunLitmus.sizeOp .sub)] ++ P.fns }
+
 -- Distinct synthetic regions can erase to the same pointer. The shared
 -- address permits empty transfers but never a single byte of storage.
 private def emptyTransfer (word bytes : Nat) : IRRun.M Unit := do
@@ -423,6 +447,19 @@ def main : IO UInt32 := do
         (match Erase.link marked with | .ok ir => reads (IRRun.run ir) | .error _ => false) &&
         (match Erase.link marked .alwaysShare with | .ok ir => reads (IRRun.run ir) | .error _ => false) do
       IO.println s!"FAIL tagged memory access with mask {mask}"
+      bad := bad + 1
+  for pointer in [true, false] do
+    let word := commonRun base pointer
+    let isZero : Run.Outcome → Bool
+      | .returned [.int 0] => true
+      | _ => false
+    let t : Ty := .named "Word" [] [] []
+    unless (Common.atRange word none t MemRunLitmus.usize (.nat 0)).isSome &&
+        (Common.atRange word none t (.int 8 false false) (.nat 0)).isNone &&
+        isZero (Run.run word "main") &&
+        (match Erase.link word with | .ok ir => isZero (IRRun.run ir) | .error _ => false) &&
+        (match Erase.link word .alwaysShare with | .ok ir => isZero (IRRun.run ir) | .error _ => false) do
+      IO.println s!"FAIL common word of a union (pointer = {pointer})"
       bad := bad + 1
   let displaced := offsetRun base 1
   let first : Run.Outcome → Bool

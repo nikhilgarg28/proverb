@@ -1314,6 +1314,7 @@ def tupleElement (elems : List Ty) (i : Nat) (name : Nat → String := fun k => 
 /-- An enum: each variant with its payload types, which may mention the
 type parameters by name. -/
 structure EnumDecl where
+  fixedLayout : Bool := false
   name : String
   typeParams : List TyParam := []
   variants : List (String × List Ty)
@@ -1362,6 +1363,7 @@ structure OwnModel where
 /-- A struct. A field's type may mention the type parameters and the
 indices by name. -/
 structure StructDecl where
+  fixedLayout : Bool := false
   cAbi : Bool := false
   name : String
   typeParams : List TyParam := []
@@ -4898,6 +4900,198 @@ def isSealedFrom (P : Program) (t : Ty) (m : Option String) : Bool :=
       | none => false
   | _ => false
 
+/-- Whether a struct can be aligned to `n` (`layout.repr.align`). -/
+def isAlignment (n : Nat) : Bool := n == 2 ^ Nat.log2 n && n ≤ 2 ^ 28
+
+/-- The number that a struct type is declared aligned to, where it is known. -/
+def Program.alignNumber (P : Program) (T : Ty) : Option Nat := do
+  let .named n args _ es := T | none
+  let d ← P.structs.find? (·.name == n)
+  let .const (.lit a) := P.partTyAt d.typeParams args es (.const (← d.align))
+    | none
+  return a
+
+/-- The alignment in bytes that a struct type is declared with: that number
+if it is an alignment. No value has the type if it is not
+(`Erase.rty`). -/
+def Program.declaredAlign (P : Program) (T : Ty) : Option Nat :=
+  (P.alignNumber T).filter isAlignment
+
+/-- The variants of an enum type with their payloads. -/
+def variantsOf (P : Program) : Ty → Option (List (String × List Ty))
+  | .never => some []
+  | .named n ts _ es => do
+    let d ← P.enums.find? (·.name == n)
+    d.variantsAt P (image P) (modelImage P) (modelFn P) ts es
+  | _ => none
+
+/-! Byte offsets must be the same in the source interpreter and in
+the check for a common range of a union. -/
+namespace Storage
+
+def alignUp (n a : Nat) : Nat := (n + a - 1) / a * a
+
+mutual
+
+/-- Fields in order, each at the next multiple of its alignment. -/
+partial def bytesTuple (P : Program) (Ts : List Ty) : Except String (Nat × Nat) := do
+  let mut size := 0
+  let mut align := 1
+  for T in Ts do
+    let (s, a) ← bytesOf P T
+    size := alignUp size a + s
+    align := max align a
+  pure (alignUp size align, align)
+
+/-- The byte size and alignment of a value of a sized type. -/
+partial def bytesOf (P : Program) : Ty → Except String (Nat × Nat)
+  | .int w _ size => pure (w / 8, if size then w / 8 else P.scalarAlign.int w)
+  | .bool => pure (1, 1)
+  | .char => pure (4, 4)
+  | .float w => pure (w / 8, P.scalarAlign.float w)
+  | .ptr _ | .fnPtr .. | .externFn .. => pure (P.usize / 8, P.usize / 8)
+  | .array T (Len.lit n) => do
+    let (s, a) ← bytesOf P T
+    pure (n * s, if n * s == 0 then 1 else a)
+  | .tuple Ts .. => bytesTuple P Ts
+  | .never | .logical .. => pure (0, 1)
+  | T@(.named n _ _ _) => do
+    if let some vs := variantsOf P T then
+      let ls ← vs.mapM fun v => bytesTuple P v.2
+      let declared := (P.enums.find? (·.name == n)).bind (·.tag)
+      -- one pointer or nothing: the pointer, null for nothing
+      if let ([a, b], [x, y]) := (vs, ls) then
+        if declared.isNone && !(P.enums.any fun d => d.name == n && d.union) then
+          if (y.1 == 0 && (← isPointer P a.2)) || (x.1 == 0 && (← isPointer P b.2)) then
+            return (P.usize / 8, P.usize / 8)
+      let size := ls.foldl (fun k l => max k l.1) 0
+      let align := ls.foldl (fun k l => max k l.2) 1
+      if P.enums.any (fun d => d.name == n && d.union) then
+        return (alignUp size align, align)
+      -- an enum with a declared tag names the type of its tag (`layout.repr.tag`)
+      let (tag, tagAlign) ← declared.elim (pure (4, 4)) (bytesOf P)
+      if size == 0 then return (tag, tagAlign)
+      let start := alignUp tag align
+      let al := max tagAlign align
+      return (alignUp (start + size) al, al)
+    match fieldsOf P T with
+    | some fs =>
+      let (size, align) ← bytesTuple P (fs.map (·.2))
+      let align := if size == 0 then align else max align ((P.declaredAlign T).getD 1)
+      return (alignUp size align, align)
+    | none => throw (s!"no layout for {n}")
+  | _ => throw ("no byte layout for an unsized, abstract or parameter type")
+
+/-- Whether one of the types is a pointer, alone or in structs that are
+aligned to no more, and the others have no bytes. -/
+partial def isPointer (P : Program) (Ts : List Ty) : Except String Bool := do
+  let sized ← Ts.filterM fun T => return (← bytesOf P T).1 != 0
+  match sized with
+  | [.ptr _] => pure true
+  | [.tuple Ts ..] => isPointer P Ts
+  | [T] => match fieldsOf P T with
+    | some fs => return (P.declaredAlign T).all (· ≤ P.usize / 8) && (← isPointer P (fs.map (·.2)))
+    | none => pure false
+  | _ => pure false
+
+end
+
+end Storage
+
+namespace Common
+
+/-- Half-open ranges of ordinary data, plus starting offsets at
+    which only an entire pointer-sized word can be read. -/
+structure Ranges where
+  data : List (Nat × Nat) := []
+  words : List Nat := []
+  deriving Inhabited
+
+def Ranges.full (n : Nat) : Ranges := {data := if n == 0 then [] else [(0, n)]}
+
+def Ranges.add (a b : Ranges) (off : Nat) : Ranges := Id.run do
+  let mut result := a.data
+  for (l, r) in b.data do
+    let start := off + l
+    if let some (_, end_) := result.getLast? then
+      if end_ == start then
+        result := result.modify (result.length - 1) (fun (x, _) => (x, off + r))
+        continue
+    result := result ++ [(start, off + r)]
+  return ⟨result, a.words ++ b.words.map (off + ·)⟩
+
+def Ranges.covers (a : Ranges) (o n : Nat) :=
+  a.words.contains o || a.data.any (fun (l, r) => l ≤ o && o + n ≤ r)
+
+def Ranges.meet (a b : Ranges) (word : Nat) : Ranges :=
+  let data := a.data.flatMap fun (l, r) => b.data.filterMap fun (i, j) =>
+    if max l i < min r j then some (max l i, min r j) else none
+  let words := (a.words ++ b.words).eraseDups.filter fun o => a.covers o word && b.covers o word
+  ⟨data, words⟩
+
+def sizeAlign (P : Program) (t : Ty) : Option (Nat × Nat) := do
+  let (n, a) ← (Storage.bytesOf P t).toOption
+  guard (n ≤ P.maxSize)
+  return (n, a)
+
+/-- Follow only visible, fixed-layout fields. A nested tagged enum
+    contributes its discriminant alone, a union the intersection. -/
+partial def ranges (P : Program) (m : Option String) (t : Ty) : Option Ranges := do
+  let t := normTy P t
+  let (bytes, _) ← sizeAlign P t
+  if bytes == 0 then return {}
+  let fields (ts : List Ty) : Option Ranges := do
+    let mut result := ({} : Ranges)
+    let mut start := 0
+    for ty in ts do
+      let (n, a) ← sizeAlign P ty
+      start := Storage.alignUp start a
+      result := result.add (← ranges P m ty) start
+      start := start + n
+    return result
+  match t with
+  | .int .. | .float .. | .bool | .char => return .full bytes
+  | .ptr .. | .named "foundation::option::Option" [.ptr _] .. => return { words := [0] }
+  | .array ty (.lit n) =>
+    let (stride, _) ← sizeAlign P ty
+    let child ← ranges P m ty
+    if child.data == [(0, stride)] then return .full bytes
+    if child.data.isEmpty && child.words.isEmpty then return {}
+    -- Leave a large sparse array opaque instead of expanding the proof
+    -- goal in proportion to the size of its storage.
+    guard (n * (child.data.length + child.words.length) ≤ 1024)
+    return (List.range n).foldl (fun acc i => acc.add child (i * stride)) {}
+  | .named name .. =>
+    if let some d := P.structs.find? (·.name == name) then
+      if !d.fixedLayout || isSealedFrom P t m then return {}
+      return ← fields ((← fieldsOf P t).map (·.2))
+    let d ← P.enums.find? (·.name == name)
+    if let some tag := d.tag then return .full (← sizeAlign P tag).1
+    if !d.union || !d.fixedLayout then return {}
+    let (_, first) :: rest ← variantsOf P t | none
+    let mut result ← fields first
+    for (_, ts) in rest do result := result.meet (← fields ts) (P.usize / 8)
+    return result
+  | _ => return {}
+
+def atRange (P : Program) (m : Option String) (u b : Ty) (o : KTm) : Option KTm := do
+  let .named name .. := u | none
+  guard (P.enums.any fun d => d.name == name && d.union && d.fixedLayout)
+  let (n, _) ← sizeAlign P b
+  if n == 0 then return c "True"
+  let s ← ranges P m u
+  let mut choices := s.data.filterMap fun (l, r) =>
+    if l + n > r then none else
+    if l + n == r then some (eq (c "Nat") o (.nat l))
+    else if l == 0 then some (natLe o (.nat (r - n)))
+    else some (andProp (natLe (.nat l) o) (natLe o (.nat (r - n))))
+  if b matches .int _ false true then
+    choices := choices ++ s.words.map (fun start => eq (c "Nat") o (.nat start))
+  let q :: qs := choices | none
+  return qs.foldl (fun a b => apps (c "Or") [a, b]) q
+
+end Common
+
 /-! ## The table of coerce.match
 
 The comparison determines a derivation before considering any of the
@@ -5157,7 +5351,7 @@ partial def entry (K : Logic KTm KTy) (P : Program) (result loan : Bool)
     let .ty q ← entry K P result false m L σ (.ty body) | none
     return .ty (.pi dom q)
   let (kind, args) ← call p []
-  guard (if result then kind == sameParts else [coerces, takes, returns].contains kind)
+  guard (if result then kind == sameParts else [coerces, takes, returns, "foundation::mem::common_at"].contains kind)
   let find (t : KTm) := σ.types.find? fun (_, T) => exactTerm P T == t
   let (_, A) ← find (← args[4]?)
   let (_, B) ← find (← args[12]?)
@@ -5166,8 +5360,10 @@ partial def entry (K : Logic KTm KTy) (P : Program) (result loan : Bool)
       if let .ty e := ty then
         if let some (name, xs) := call e [] then
           if name == kind && xs.length == args.length && args[4]? == xs[4]? && args[12]? == xs[12]? then
-            if kind != takes then return ty
+            if kind != takes && kind != "foundation::mem::common_at" then return ty
             if accepted (sameIn P L (← args[16]?) (← xs[16]?)) then return ty
+  if kind == "foundation::mem::common_at" then
+    return .ty (← Common.atRange P m A B (← args[16]?))
   let step ← compare P m L A B
   if result then
     if step matches .given then return a
@@ -6283,23 +6479,6 @@ def Program.prepareTypes (P : Program) : Chk Program := do
   let keys := keys.filter fun k => !P.definitions.any fun d =>
     d.name == k.name && d.type == k.type && d.value == k.value && d.opaqueBody == k.opaqueBody
   return { P with definitions := P.definitions ++ defs ++ keys }.withSnapshots
-
-/-- Whether a struct can be aligned to `n` (`layout.repr.align`). -/
-def isAlignment (n : Nat) : Bool := n == 2 ^ Nat.log2 n && n ≤ 2 ^ 28
-
-/-- The number that a struct type is declared aligned to, where it is known. -/
-def Program.alignNumber (P : Program) (T : Ty) : Option Nat := do
-  let .named n args _ es := T | none
-  let d ← P.structs.find? (·.name == n)
-  let .const (.lit a) := P.partTyAt d.typeParams args es (.const (← d.align))
-    | none
-  return a
-
-/-- The alignment in bytes that a struct type is declared with: that number
-if it is an alignment. No value has the type if it is not
-(`Erase.rty`). -/
-def Program.declaredAlign (P : Program) (T : Ty) : Option Nat :=
-  (P.alignNumber T).filter isAlignment
 
 /-- A const argument, and an array's length, is a number that fits `usize`
 or a const parameter of the declaration (`core.check.const`). -/

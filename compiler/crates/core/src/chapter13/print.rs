@@ -1083,6 +1083,7 @@ fn intrinsic(i: Intrinsic) -> String {
             MemOp::View => "view",
             MemOp::ViewMut => "view_mut",
             MemOp::Zeroed => "zeroed",
+            MemOp::Common => "common",
             MemOp::Transmute => "transmute",
             MemOp::Coerce => "coerce",
             MemOp::CoerceRef => "coerce_ref",

@@ -475,6 +475,7 @@ pub(in crate::chapter13) fn entry(
         TAKES => TAKES,
         RETURNS => RETURNS,
         SAME => SAME,
+        super::super::common::AT => super::super::common::AT,
         _ => return None,
     };
     if (call.position == Position::Result) != (kind == SAME) {
@@ -511,11 +512,16 @@ pub(in crate::chapter13) fn entry(
             if given.len() == args.len()
                 && args[4] == given[4]
                 && args[12] == given[12]
-                && (kind != TAKES || k.same(st, scope, args.get(16)?, given.get(16)?))
+                && (!matches!(kind, TAKES | super::super::common::AT)
+                    || k.same(st, scope, args.get(16)?, given.get(16)?))
             {
                 return Some(close(st, fact));
             }
         }
+    }
+    if kind == super::super::common::AT {
+        let condition = super::super::common::at(k, st, module, a, b, *args.get(16)?)?;
+        return Some(close(st, condition));
     }
     let mut ctx = At {
         kernel: k,

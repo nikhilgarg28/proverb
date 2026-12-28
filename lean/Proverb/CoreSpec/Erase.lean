@@ -2847,7 +2847,7 @@ def transmute (types : List Kernel.Ty) (as : List (Arg KTm KTy)) (dest : Option 
   let (a, b, src) ← match types, as with
     | [b], [] => pure ((.tuple [] [] : Kernel.Ty), b, none)
     | [b], [src] => pure ((.slice (.int 8 false false) : Kernel.Ty), b, some src)
-    | [a, b], [src] => pure (a, b, some src)
+    | [a, b], [src] | [a, b], [src, _] => pure (a, b, some src)
     | _, _ => throwE (unsupported "invalid representation operation")
   let (bytes, _) ← liftM (witness P b)
   let (dst, result) ← match dest with
@@ -2873,6 +2873,32 @@ def transmute (types : List Kernel.Ty) (as : List (Arg KTm KTy)) (dest : Option 
         emit (.copyBytes dst (← byteAddress P addr) bytes)
       return result
     | _ => throwE (unsupported "invalid transmute source")
+  if let [_, off] := as then
+    let base ← match ← place P p with
+      | .dyn l _ => pure (IOperand.read ⟨l, []⟩)
+      | .whole path _ => wordStorage P path.ir (← liftE (rty P a))
+      | .erased _ => return result
+      | _ => throwE (unsupported "a split union")
+    let i ← oneArg P (.int P.usize false true) off
+    let from_ ← liftM (temp bytePtr)
+    let address := IStmt.assign ⟨from_, []⟩ (.offset base i)
+    if b matches .int _ false true then
+      emit address
+      -- Copy from a possibly unaligned field before observing its address.
+      let slot ← liftM (temp bytePtr)
+      emit (.copyBytes (← wordStorage P ⟨slot, []⟩ bytePtr) (.read ⟨from_, []⟩) bytes)
+      let v := IValue.pointerAddress (.read ⟨slot, []⟩)
+      if dest.isNone then return v
+      let n ← liftM (temp (← liftM wordR))
+      emit (.assign ⟨n, []⟩ v)
+      emit (.copyBytes dst (← wordStorage P ⟨n, []⟩ (← liftM wordR)) bytes)
+    else
+      -- For zero bytes even an out-of-bounds offset is vacuous.
+      let empty ← liftM (temp .bool)
+      emit (.assign ⟨empty, []⟩ (.prim .eq .checked bytes (← liftM (wordC 0))))
+      emit (.ite (.read ⟨empty, []⟩) (.block []) (.block [
+        address, .copyBytes dst (.read ⟨from_, []⟩) bytes]))
+    return result
   match ← place P p with
   | .dyn l _ => emit (.copyBytes dst (.read ⟨l, []⟩) bytes)
   | .erased _ => pure ()
@@ -3182,7 +3208,7 @@ def callShared (f : Target KTm KTy) (as : List (Arg KTm KTy)) (dest : Option IOp
       let l ← dynSource P o
       return some (← dropDyn P l t)
     if let some (.mem op) := sig.intrinsic then
-      if op == .transmute || op == .coerce || op == .zeroed then return some (← transmute P types as dest)
+      if op == .common || op == .transmute || op == .coerce || op == .zeroed then return some (← transmute P types as dest)
       -- The pointer selects the layout, independently of the extra
       -- type arguments for the Corp and its stake.
       if op matches .load | .take | .store then
@@ -3212,7 +3238,7 @@ def call (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM (Option IValue) := 
   -- `size_of<T>()`, `align_of<T>()` (`mach.value`): constants of `T`'s
   -- layout; a type with no runtime part has size 0 and alignment 1.
   if let some (.mem op) := i then
-    if op == .transmute || op == .coerce || op == .zeroed then return some (← transmute P types as none)
+    if op == .common || op == .transmute || op == .coerce || op == .zeroed then return some (← transmute P types as none)
     if op == .sameType then
       let [a, b] := types | throwE (unsupported "a type comparison needs two types")
       let some x := TypeKey.genc ktmKeys a | throwE (unsupported "the first type has no key")

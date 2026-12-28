@@ -21,6 +21,7 @@ import Proverb.Machine.ByteSequences
 import Proverb.Machine.ByteAggregates
 import Proverb.Machine.ByteScalars
 import Proverb.Machine.Tagged
+import Proverb.Machine.Common
 import Proverb.Machine.Heap
 import Proverb.Machine.Adoption
 import Proverb.Machine.Direct

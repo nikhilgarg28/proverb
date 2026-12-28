@@ -5425,3 +5425,59 @@ impl<T: ?Discard, const MASK: usize> Tagged<T, MASK> {
         (p, n)
     }
 }
+
+// A fixed union has no runtime tag. The caller must establish coverage
+// in every variant and validity for the target as separate obligations.
+#[attr(Lang { item: "parts.common_at" })]
+pub logic fn common_at<U: ?Discard, B: ?Discard>(o: Nat) -> Prop;
+
+// Only the common range of a variant is observable. Its storage has no
+// public equation. Totalize the length outside that range as well.
+#[attr(Lang { item: "parts.common_storage" })]
+logic fn common_storage<U: ?Discard>(u: Snap<U>, o: Nat, n: Nat) -> List<Snap<u8>>;
+
+pub logic fn common_bytes<U: ?Discard>(u: Snap<U>, o: Nat, n: Nat) -> List<Snap<u8>> {
+    part(logical::append(common_storage<U>(u, o, n), logical::repeat(n, snap!(0u8))), 0, n)
+}
+
+logic fn common_count<U: ?Discard>(u: Snap<U>, o: Nat, n: Nat) -> @(
+    len(common_bytes<U>(u, o, n)) === n
+) {
+    let _copies = logical::repeat_spec(n, snap!(0u8));
+    let _count: @(len(logical::repeat(n, snap!(0u8))) === n) = _;
+    let _total = logical::len_append(common_storage<U>(u, o, n), logical::repeat(n, snap!(0u8)));
+    let _size = part_size(
+        logical::append(common_storage<U>(u, o, n), logical::repeat(n, snap!(0u8))),
+        0,
+        n,
+        _,
+    );
+    prove!(_) by |g: Goal| g.open(names!(common_bytes)).check()
+}
+
+pub logic fn common_len<U: ?Discard, B: ?Discard>(
+    u: Snap<U>,
+    o: Nat,
+    _h: @(common_at<U, B>(o)),
+) -> @(len(common_bytes<U>(u, o, layout_size<B>())) === layout_size<B>()) {
+    common_count<U>(u, o, layout_size<B>())
+}
+
+pub trait Common {
+    fn common<B: TryFromBytes>(&self, o: usize) -> (b: B)
+        needs(
+            @(common_at<Self, B>(o)),
+            @(B::valid(common_bytes<Self>(snap!(self), o, layout_size<B>()))),
+        )
+        gives(@(B::reads(common_bytes<Self>(snap!(self), o, layout_size<B>()), snap!(b))));
+}
+
+derive impl<U: ?Discard> Common for U {
+    #[attr(Lang { item: "mem.common" })]
+    fn common<B: TryFromBytes>(&self, o: usize) -> (b: B)
+        needs(
+            @(common_at<U, B>(o)),
+            @(B::valid(common_bytes<U>(snap!(self), o, layout_size<B>()))),
+        )
+        gives(@(B::reads(common_bytes<U>(snap!(self), o, layout_size<B>()), snap!(b))));
+}

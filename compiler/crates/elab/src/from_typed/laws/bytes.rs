@@ -239,6 +239,17 @@ pub(crate) fn validity(
         _ => None,
     });
     let source = part.map_or(input, |(b, _, _)| b);
+    // A common range has a length even when the union has no writer
+    // (its padding and possible pointers preclude one). Use the checked
+    // length lemma only for an unrestricted reader of that exact width.
+    if let Some(("foundation::mem::common_bytes", _, args)) = spine(st, input) {
+        let any = target.law(&known, st, "any")?;
+        let count = konst(st, "foundation::mem::common_count");
+        let length = mk::apps(st, count, args);
+        let proof = mk::apps(st, any, [input, length]);
+        let (ty, _) = k.type_of(st, l, &proof)?;
+        return k.same(st, l, &ty, &goal).then_some(proof);
+    }
     let (writer, x) = Operation::read(&known, st, source, INTO)?;
     let prove = |st: &mut Store, p| super::super::search::derive_t(k, st, l, p);
     let Some(any) = target.law(&known, st, "any") else {

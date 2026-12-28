@@ -568,7 +568,7 @@ inductive MemOp where
   /-- Copy the source representation into fresh storage of the target
   type. The source can be a byte slice and need not be aligned for the
   target. Validity and equal byte lengths are foundation's premises. -/
-  | transmute
+  | transmute | common
   /-- Rename parts without decoding bytes. Slice lengths count elements,
   including when each part occupies no storage. -/
   | coerce | coerceRef | coerceMut

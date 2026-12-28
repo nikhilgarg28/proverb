@@ -85,6 +85,7 @@ fn fields_left_out_of_json_read_back() {
         round_trip(
             st,
             &c::StructDecl {
+                fixed_layout: false,
                 coerce_field: None,
                 c_abi,
                 name: "Wire".into(),

@@ -679,6 +679,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            fixed_layout: false,
             coerce_field: None,
             ambient: false,
             c_abi: false,
@@ -714,6 +715,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
+            fixed_layout: false,
             tag: None,
             tag_values: vec![],
             type_params: vec![],
@@ -1205,6 +1207,7 @@ fn generic_opt() -> t::TypedDecl {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
+            fixed_layout: false,
             tag: None,
             tag_values: vec![],
             type_params: vec![t::TyParam {
@@ -1314,6 +1317,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            fixed_layout: false,
             coerce_field: None,
             ambient: false,
             c_abi: false,
@@ -1532,6 +1536,7 @@ fn moving_a_struct_field_out_drops_the_others() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            fixed_layout: false,
             coerce_field: None,
             ambient: false,
             c_abi: false,
@@ -1606,6 +1611,7 @@ fn generic_choice() -> t::TypedDecl {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
+            fixed_layout: false,
             tag: None,
             tag_values: vec![],
             type_params: vec![t::TyParam {
@@ -3113,6 +3119,7 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
         (
             path,
             t::DeclKind::Enum(t::EnumDecl {
+                fixed_layout: false,
                 tag: None,
                 tag_values: vec![],
                 type_params: vec![t::TyParam {
@@ -3150,6 +3157,7 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
         (
             path,
             t::DeclKind::Struct(t::StructDecl {
+                fixed_layout: false,
                 coerce_field: None,
                 ambient: false,
                 c_abi: false,
@@ -3457,6 +3465,7 @@ fn a_logic_match_on_a_recursive_type_skips_the_hypothesis() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
+            fixed_layout: false,
             tag: None,
             tag_values: vec![],
             type_params: vec![],
@@ -3549,6 +3558,7 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            fixed_layout: false,
             coerce_field: None,
             ambient: false,
             c_abi: false,
@@ -3634,6 +3644,7 @@ fn nats_decl() -> t::TypedDecl {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
+            fixed_layout: false,
             tag: None,
             tag_values: vec![],
             type_params: vec![],
@@ -4018,6 +4029,7 @@ fn semantic_holding_keeps_issuer_binding_seal_and_erasure() {
         c::tree::id(st, &c::tree::apps(c::tree::c(name, &[]), params))
     };
     let source = c::StructDecl {
+        fixed_layout: false,
         coerce_field: None,
         name: "lib::Holding".into(),
         c_abi: false,

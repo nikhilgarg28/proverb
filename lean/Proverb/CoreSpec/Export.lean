@@ -352,6 +352,7 @@ JSON is the same as before proof fields. -/
 instance (priority := high) : ToJson StructDecl where
   toJson s := match instToJsonStructDecl.toJson s with
     | .obj kvs =>
+      let kvs := if s.fixedLayout then kvs else kvs.erase "fixedLayout"
       let kvs := if s.cAbi then kvs else kvs.erase "cAbi"
       let kvs := if s.proofs.isEmpty then kvs.erase "proofs" else kvs
       let kvs := if s.proofIndices.isEmpty then kvs.erase "proofIndices" else kvs
@@ -364,6 +365,7 @@ instance (priority := high) : ToJson StructDecl where
 instance (priority := high) : FromJson StructDecl where
   fromJson? j := match j with
     | .obj kvs =>
+      let kvs := if kvs.contains "fixedLayout" then kvs else kvs.insert "fixedLayout" (.bool false)
       let kvs := if kvs.contains "cAbi" then kvs else kvs.insert "cAbi" (.bool false)
       let kvs := if kvs.contains "proofs" then kvs else kvs.insert "proofs" (.arr #[])
       let kvs := if kvs.contains "proofIndices" then kvs else kvs.insert "proofIndices" (.arr #[])
@@ -381,6 +383,7 @@ instance : ToJson EnumDecl where
     ("variants", toJson d.variants), ("plain", toJson d.plain), ("copy", toJson d.copy),
     ("drop", toJson d.drop), ("model", toJson d.model)] ++
     (if d.linear then [("linear", toJson true)] else []) ++
+    (if d.fixedLayout then [("fixedLayout", toJson true)] else []) ++
     (if d.union then [("union", toJson true)] else []) ++
     (d.tag.elim [] fun t => [("tag", toJson t), ("tagValues", toJson d.tagValues)]) ++
     (if d.phantom then [("phantom", toJson true)] else []))
@@ -399,6 +402,7 @@ instance : FromJson EnumDecl where
              drop := ← opt "drop" none
              model := ← opt "model" none
              linear := ← opt "linear" false
+             fixedLayout := ← opt "fixedLayout" false
              union := ← opt "union" false
              tag := ← opt "tag" none
              tagValues := ← opt "tagValues" []

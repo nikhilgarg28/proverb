@@ -1555,6 +1555,8 @@ pub enum MemOp {
     /// Copy a shared source's representation into fresh target storage.
     /// The source can be an unaligned byte slice.
     Transmute,
+    /// Copy a common range out of a fixed-layout union.
+    Common,
     /// Rename parts without interpreting their bytes (RFC 0111).
     Coerce,
     CoerceRef,
@@ -1690,6 +1692,9 @@ impl Intrinsic {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EnumDecl {
+    /// Its representation is fixed by the source (layout.repr.common).
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub fixed_layout: bool,
     /// Declared `!Discard` independently of the payloads.
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub linear: bool,
@@ -1738,6 +1743,9 @@ pub struct EnumDecl {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StructDecl {
+    /// Its representation is fixed by the source (layout.repr.common).
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub fixed_layout: bool,
     /// The unique field with bytes of a transparent newtype (coerce.match).
     /// Classified before substitution, even for a zero-size instantiation.
     #[serde(default, skip_serializing_if = "terms::omit_none")]
@@ -2521,6 +2529,7 @@ impl<'de> Deserialize<'de> for Integer {
 pub mod any;
 pub mod check;
 pub mod coerce;
+mod common;
 mod consts;
 pub mod context;
 pub mod erase;

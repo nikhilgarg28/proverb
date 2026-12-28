@@ -142,10 +142,6 @@ layout-repr/offset-without-repr.reject.prvb: P0329
 layout-repr/on-extern-struct.reject.prvb: P0296
 layout-repr/transparent-two-fields.reject.prvb: P0296
 layout-repr/transparent-two-parameters.reject.prvb: P0296
-layout-repr/union-common-enum.reject.prvb: P0203
-layout-repr/union-common-pointer.reject.prvb: P0203
-layout-repr/union-common.accept.prvb: P0203
-layout-repr/union-word.accept.prvb: P0203
 life-alive/lifetime-arguments-binders-variant-3.reject.prvb: P0200
 life-alive/lifetime-arguments-binders-variant-4.reject.prvb: P0200
 life-alive/lifetime-opaque-type-variant-2.reject.prvb: P0200
