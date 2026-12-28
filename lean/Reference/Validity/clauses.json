@@ -6318,6 +6318,17 @@
     "open": "Derive parameter classification and readable occurrences from ordinary and passed argument types. Discharge the agreement holes, specialize the signature and review all examples.",
     "parts": [
       {
+        "quote": "The type of every entry of a `needs` or `gives` block is determined by what a call writes, and by nothing in scope. A generic parameter, logical or type, that occurs in an entry's type is one of two kinds. - It is *determined* if it also occurs in the type of an ordinary parameter, outside any associated type and any operator. The argument's type then says what it is.",
+        "scope": "A Reader call supplies one written borrow of Share. Its full carrier and indices are fixed before looking for the requirement on the stake. A second creation leaves the first share valid. A conflicting explicit stake also fails. Naming that second asset on the original borrow fails.",
+        "proofs": [
+          "CharterReader.inspected",
+          "CharterReader.inferred",
+          "CharterReader.mismatch",
+          "CharterReader.changed_stake",
+          "CharterReader.spare"
+        ]
+      },
+      {
         "quote": "- Otherwise it is *explicit*. A call fixes it in one of two ways: by writing it as a generic argument, or by passing with `#` an entry in whose type it occurs, outside any associated type and any operator, as an ordinary argument's type would determine it. Where a call does both, or passes two such entries, that they agree is an obligation at the call, discharged as a hole, as for the indices of a passed permission ([perm.index-eq](08-permissions.md)). Where it does neither and the declaration gives a default, the parameter is the default. It is never taken from what the call does not write: not from a permission found in scope, and not from an expected type. A call that fixes no value for an explicit parameter that has no default is rejected.",
         "scope": "At the explicit inputs read from the call, retain all contributions for agreement. Use a default only if none were supplied. Reject a missing input before looking in scope. For fixed specialization, prove scope independence of the requests.",
         "proofs": [
@@ -10042,7 +10053,15 @@
           "LawUses.ledger",
           "LawUses.right",
           "LawUses.no_copy",
-          "StakeDeclaration.laws"
+          "StakeDeclaration.laws",
+          "CharterInstall.stored",
+          "CharterInstall.possible",
+          "CharterInstall.omission",
+          "CharterMeaning.exact_signature",
+          "CharterMeaning.agrees",
+          "CharterMeaning.complete",
+          "CharterAdmission.possible",
+          "CharterLaws.agreement"
         ]
       },
       {
@@ -10081,7 +10100,11 @@
           "LawUses.no_call",
           "LawUses.maximum",
           "LawUses.best",
-          "LawUses.weaken"
+          "LawUses.weaken",
+          "CharterLaws.all_calls",
+          "CharterLaws.part",
+          "CharterLaws.needs_proof",
+          "CharterLaws.empty"
         ]
       },
       {
@@ -17857,7 +17880,9 @@
           "StakeRename.distinct",
           "StakeRename.cannot_swap",
           "StakeProof.wrong_witness",
-          "StakeBoundary.carrier"
+          "StakeBoundary.carrier",
+          "CharterReader.preserved",
+          "CharterReader.spare"
         ]
       },
       {
@@ -17888,19 +17913,56 @@
     }
   },
   "perm.charter": {
-    "open": "Connect formation of the remaining members and carrier to the law interface and project the full charter example family.",
+    "open": "Review the remaining charter examples, including callers involving local scope, contract outputs and moves. The Reader example on this base has the stale negative program. The owner chose both cases on #951. The two judgments below cover the corrected pair.",
     "parts": [
       {
-        "quote": "A charter is a type that says how permissions over one kind of thing combine. ``` trait Charter: Logical { logic fn join(a: Self, b: Self) -> Self; logic fn valid(a: Self) -> Prop; logic fn empty() -> Self; logic fn comm(a: Self, b: Self) -> @(join(a, b) === join(b, a)); logic fn assoc(a: Self, b: Self, c: Self) -> @(join(join(a, b), c) === join(a, join(b, c))); logic fn unit(a: Self) -> @(join(a, empty()) === a); logic fn valid_part(a: Self, b: Self, v: @(valid(join(a, b)))) -> @(valid(a)); logic fn valid_empty() -> @(valid(empty())); } ```",
-        "scope": "Given a logical carrier, its three operations and the first four laws, completion to a charter is equivalent to the five-law predicate and supplies the ledger dictionary.",
+        "quote": "A charter is a type that says how permissions over one kind of thing combine. ``` trait Charter: Logical { logic fn join(a: Self, b: Self) -> Self; logic fn valid(a: Self) -> Prop; logic fn empty() -> Self;",
+        "scope": "Check the logical bound and the exact eight specialized member headers. The three data operations have types R × R → R, R → Prop and R. A client may infer the original asset from a written borrow after another share is created. Naming the second asset explicitly disagrees with that borrow.",
+        "proofs": [
+          "CharterSurface.listed",
+          "CharterSurface.checked",
+          "CharterSurface.reject",
+          "CharterSurface.carrier",
+          "CharterSurface.present",
+          "CharterReader.inspected",
+          "CharterReader.inferred",
+          "CharterReader.mismatch",
+          "CharterReader.changed_stake",
+          "CharterReader.other",
+          "CharterReader.preserved",
+          "CharterReader.spare",
+          "StakeAsset.formed"
+        ]
+      },
+      {
+        "quote": "logic fn comm(a: Self, b: Self) -> @(join(a, b) === join(b, a)); logic fn assoc(a: Self, b: Self, c: Self) -> @(join(join(a, b), c) === join(a, join(b, c))); logic fn unit(a: Self) -> @(join(a, empty()) === a); logic fn valid_part(a: Self, b: Self, v: @(valid(join(a, b)))) -> @(valid(a)); logic fn valid_empty() -> @(valid(empty())); } ```",
+        "scope": "Read earlier parameters at their exact positions. Interpret all five dependent results through the generic law judgment and prove equivalence to the semantic charter laws. For every supplied report, either a header or proof is missing or wrong, or installation gives the unique dictionary and a safe share history.",
         "proofs": [
           "StakeEmpty.extends_iff",
           "StakeEmpty.unique",
-          "StakeAsset.formed",
           "StakeDeclaration.dictionary",
           "StakeDeclaration.possible",
           "StakeDeclaration.laws",
-          "StakeDeclaration.history"
+          "StakeDeclaration.history",
+          "CharterLaws.agreement",
+          "CharterLaws.all_calls",
+          "CharterLaws.part",
+          "CharterLaws.needs_proof",
+          "CharterLaws.empty",
+          "CharterInstall.stored",
+          "CharterInstall.recover",
+          "CharterInstall.ready",
+          "CharterInstall.installed",
+          "CharterInstall.possible",
+          "CharterInstall.omission",
+          "CharterInstall.history",
+          "CharterMeaning.exact_signature",
+          "CharterMeaning.agrees",
+          "CharterMeaning.complete",
+          "CharterAdmission.admitted",
+          "CharterAdmission.possible",
+          "CharterAdmission.unique",
+          "CharterAdmission.safe"
         ]
       }
     ]
@@ -17925,7 +17987,9 @@
           "StakeEmpty.unique",
           "StakeEmpty.inhabited",
           "StakeEmpty.trivial_charter",
-          "StakeEmpty.impossible"
+          "StakeEmpty.impossible",
+          "CharterLaws.empty",
+          "CharterInstall.history"
         ]
       },
       {
@@ -18342,7 +18406,9 @@
           "StakeStore.no_owner",
           "StakeStore.last",
           "StakeHistory.empty",
-          "StakeGhost.uninitialized"
+          "StakeGhost.uninitialized",
+          "CharterInstall.history",
+          "CharterAdmission.safe"
         ]
       }
     ],
@@ -18869,14 +18935,16 @@
       },
       {
         "quote": "| Validate | `&Share<C>(asset, a)` | `@(valid(a))` | none |",
-        "scope": "Read a live occurrence without consuming it and obtain validity at its own stake.",
+        "scope": "Read a live occurrence without consuming it and obtain validity at its own stake. A new creation preserves validation of every earlier share in its original pool.",
         "exhaustive": "Any position in a safe pool suffices. A missing occurrence rejects. A proof cannot be silently reindexed to another stake or result.",
         "proofs": [
           "StakeHistory.inspect",
           "StakePreserve.receives",
           "StakeBoundary.absent",
           "StakeProof.wrong_result",
-          "StakeProof.wrong_update"
+          "StakeProof.wrong_update",
+          "CharterReader.preserved",
+          "CharterReader.spare"
         ]
       },
       {

@@ -733,6 +733,37 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Charter declarations and explicit asset arguments
+
+[CharterSurface](CharterSurface.lean) checks the logical bound and all
+eight resolved headers. [CharterMeaning](CharterMeaning.lean) reads
+argument positions in the five proof members. For instance, the third
+argument of `valid_part` has to prove validity of the join of the two
+earlier arguments. Its result proves validity of the first one.
+[CharterLaws](CharterLaws.lean) interprets these signatures with the same
+dependent argument judgment as generic trait laws.
+[CharterAdmission](CharterAdmission.lean) proves that evidence exists
+exactly when the headers match and all the laws hold. Different proofs
+give the same ledger dictionary.
+
+[CharterReader](CharterReader.lean) proves a client consequence. A
+borrow of the original share still supplies its key and stake after a
+second creation. Validation of every earlier live share is preserved.
+The reader examples exercise four cases.
+
+| Arguments on the second call | Result |
+| --- | --- |
+| Infer from `&held` | Keep the first key and stake |
+| Write the first key and stake | Same result |
+| Write the spare key and the first stake | Reject the key mismatch |
+| Write the first key and a distinct normalized stake | Reject the stake mismatch |
+
+The [companion decision](https://github.com/nikhilgarg28/proverb/blob/grounding-design/design/decisions/charter-spare-examples.md)
+keeps the original call as an acceptance and makes the negative example
+request the other asset explicitly. The theorem uses indices after
+normalization and proof transport. It does not resolve arbitrary source
+arguments. Review of the other charter client examples remains open.
+
 ### Shares through a complete history
 
 A quota of one allows a stake of zero or one. Can a holder replace zero

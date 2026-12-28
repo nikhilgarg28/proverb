@@ -750,6 +750,12 @@ import Reference.Validity.StakeProof
 import Reference.Validity.StakeHistory
 import Reference.Validity.StakeBoundary
 import Reference.Validity.StakeDeclaration
+import Reference.Validity.CharterLaws
+import Reference.Validity.CharterInstall
+import Reference.Validity.CharterSurface
+import Reference.Validity.CharterMeaning
+import Reference.Validity.CharterAdmission
+import Reference.Validity.CharterReader
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases

@@ -7903,5 +7903,71 @@
         "scope": "Discard of the last share restores the empty pool without releasing the key for reuse."
       }
     ]
+  },
+  "Charter installation and calls": {
+    "rules": [
+      "fn.contract.determined",
+      "gen.trait.laws",
+      "perm.asset",
+      "perm.charter",
+      "perm.charter.empty",
+      "perm.invariant",
+      "perm.rules"
+    ],
+    "open": "Project the remaining charter clients and derive argument agreement for general dependent signatures.",
+    "evidence": [
+      {
+        "proof": "CharterMeaning.exact_signature",
+        "rules": [
+          "perm.charter",
+          "gen.trait.laws"
+        ],
+        "scope": "Every accepted proof header translates to its ordinary law telescope, including the premise of valid_part."
+      },
+      {
+        "proof": "CharterAdmission.possible",
+        "rules": [
+          "perm.charter",
+          "gen.trait.laws"
+        ],
+        "scope": "All eight headers match and the five laws hold exactly when a successful installation exists."
+      },
+      {
+        "proof": "CharterLaws.empty",
+        "rules": [
+          "perm.charter",
+          "gen.trait.laws",
+          "perm.charter.empty"
+        ],
+        "scope": "The nullary proof member supplies validity of the identity."
+      },
+      {
+        "proof": "CharterInstall.history",
+        "rules": [
+          "perm.charter",
+          "perm.invariant",
+          "perm.charter.empty"
+        ],
+        "scope": "The installed dictionary gives the empty ledger and every subsequent safe prefix."
+      },
+      {
+        "proof": "CharterAdmission.safe",
+        "rules": [
+          "perm.charter",
+          "perm.invariant"
+        ],
+        "scope": "The composed admission stage supplies semantic safety without assuming a prior instance."
+      },
+      {
+        "proof": "CharterReader.spare",
+        "rules": [
+          "perm.charter",
+          "fn.contract.determined",
+          "perm.asset",
+          "perm.rules"
+        ],
+        "scope": "After a second creation the original borrow still validates at its inferred key. Explicitly requesting the new key on that borrow fails."
+      }
+    ]
   }
 }

@@ -1496,6 +1496,24 @@
     }
   },
   "Proof obligations": {
+    "CharterAdmission": {
+      "evidence": ["possible", "safe", "unique"],
+      "stage": ["decision"],
+      "verdict Reference.Validity.CharterAdmission.admit": ["admitted"]
+    },
+    "CharterMeaning": {
+      "evidence": ["agrees", "complete", "exact_signature"]
+    },
+    "CharterInstall": {
+      "Reference.Validity.CharterInstall.Ready": ["ready"],
+      "Reference.Validity.Stage.check": ["omission"],
+      "evidence": ["history", "possible", "recover", "stored"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.CharterInstall.install": ["installed"]
+    },
+    "CharterLaws": {
+      "evidence": ["agreement", "all_calls", "empty", "needs_proof", "part"]
+    },
     "StakeDeclaration": {
       "Reference.Validity.Stage.check": ["missing", "none_valid"],
       "evidence": ["dictionary", "history", "laws", "possible", "trivial_valid"],
@@ -4106,6 +4124,18 @@
     }
   },
   "Source typing": {
+    "CharterReader": {
+      "Reference.Validity.Stage.check": ["changed_stake", "inferred", "mismatch", "other"],
+      "evidence": ["preserved", "spare"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.CharterReader.inspect": ["inspected"]
+    },
+    "CharterSurface": {
+      "Reference.Validity.Stage.check": ["carrier", "present", "reject"],
+      "evidence": ["listed"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.CharterSurface.check": ["checked"]
+    },
     "StakeRename": {
       "Reference.Validity.Stage.check": ["distinct", "missing", "runtime", "wrap"],
       "Reference.Validity.StakeAsset.check": ["opaque_key"],

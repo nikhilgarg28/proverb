@@ -2768,6 +2768,53 @@ example :
       .pending = .advance (.filled [⟨t,none⟩,⟨issue t 1,some (.created 1 1)⟩]) := rfl
 end
 
+section
+open Validity.CharterSurface (expected)
+open Validity.CharterLaws (Ops)
+open Validity.CharterReader (Argument)
+
+-- The spare asset is 1. Keep borrowing the original share at 0.
+example :
+    let held : Argument := ⟨2,0,7⟩
+    RuleTask.apply (some (Transforms.CharterReader.stage ⟨2,none,held⟩))
+      .pending = .advance (.filled held) := rfl
+
+example :
+    let held : Argument := ⟨2,0,7⟩
+    RuleTask.apply (some (Transforms.CharterReader.stage ⟨2,some (0,7),held⟩))
+      .pending = .advance (.filled held) := rfl
+
+example :
+    let held : Argument := ⟨2,0,7⟩
+    RuleTask.apply (some (Transforms.CharterReader.stage ⟨2,some (1,7),held⟩))
+      .pending = .reject () := rfl
+
+example :
+    let held : Argument := ⟨2,0,7⟩
+    RuleTask.apply (some (Transforms.CharterReader.stage ⟨2,some (0,8),held⟩))
+      .pending = .reject () := rfl
+
+example :
+    let surface : Validity.CharterSurface.Surface := ⟨true,fun
+      | .law .validPart => some ⟨true,[.self,.self],.valid (.arg 0)⟩
+      | k => some (expected k)⟩
+    RuleTask.apply (some (Transforms.CharterSurface.stage surface))
+      .pending = .reject () := rfl
+
+example :
+    let o : Ops Unit := ⟨fun x _ => x,fun _ => True,()⟩
+    RuleTask.apply (some (Transforms.CharterAdmission.decision o
+      ⟨true,fun k => some (expected k)⟩ (fun _ => none)))
+      .pending = .reject () := rfl
+
+example :
+    let o : Ops Unit := ⟨fun x _ => x,fun _ => (0 : Nat) = 0,()⟩
+    let laws := (Validity.CharterLaws.agreement o).mpr Validity.LawUses.piece
+    RuleTask.apply (some (Transforms.CharterAdmission.decision o
+      ⟨true,fun k => some (expected k)⟩ (fun l => some ⟨laws l⟩)))
+      .pending = .advance (.filled (Validity.CharterInstall.encode o laws)) := rfl
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -3164,7 +3211,10 @@ run_cmd do
         `Reference.Validity.StakeCertificate, `Reference.Validity.StakeGhost,
         `Reference.Validity.StakeAsset, `Reference.Validity.StakeRename,
         `Reference.Validity.StakeProof, `Reference.Validity.StakeHistory,
-        `Reference.Validity.StakeBoundary, `Reference.Validity.StakeDeclaration].any
+        `Reference.Validity.StakeBoundary, `Reference.Validity.StakeDeclaration,
+        `Reference.Validity.CharterLaws, `Reference.Validity.CharterInstall,
+        `Reference.Validity.CharterSurface, `Reference.Validity.CharterMeaning,
+        `Reference.Validity.CharterAdmission, `Reference.Validity.CharterReader].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do
