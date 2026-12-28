@@ -7550,5 +7550,102 @@
         "scope": "The concrete two-component plan has one shared period and one reserved Suspend. Omitting the exit argument or skipping release fails."
       }
     ]
+  },
+  "Core scope calls and hold records": {
+    "rules": [
+      "core.check.enter",
+      "core.check.enter.exclusive",
+      "core.check.enter.key",
+      "core.check.enter.pinned",
+      "core.check.hold.exit",
+      "core.check.release",
+      "core.ctx.content",
+      "ops.using.needs"
+    ],
+    "open": "Compose these projections with general Core name resolution, argument typing, substitution, restoration and the full control graph. Instantiate the built-in tuple route with its component judgment.",
+    "evidence": [
+      {
+        "proof": "EntryPair.modes",
+        "rules": [
+          "core.check.enter",
+          "core.check.enter.key",
+          "core.check.enter.pinned",
+          "core.check.enter.exclusive"
+        ],
+        "scope": "Both resolved calls have the same name and mode as the held receiver. Release uses the exit's final variable."
+      },
+      {
+        "proof": "EntryPair.extra",
+        "rules": [
+          "core.check.enter",
+          "core.check.enter.key",
+          "core.check.enter.pinned",
+          "ops.using.needs"
+        ],
+        "scope": "The exit reuses exactly the entry arguments. Active and exited phases pin exactly the selected Holds subset."
+      },
+      {
+        "proof": "EntryPair.trace",
+        "rules": [
+          "core.check.enter",
+          "core.check.enter.key",
+          "core.check.enter.pinned",
+          "core.check.hold.exit",
+          "core.check.release"
+        ],
+        "scope": "Every successful call pair and receiver derivation constructs a legal path through release on the same record."
+      },
+      {
+        "proof": "EntryRecord.entered",
+        "rules": [
+          "core.check.enter",
+          "core.check.enter.key",
+          "core.check.enter.pinned",
+          "core.ctx.content"
+        ],
+        "scope": "The update starts from an unentered record, preserves the frozen backing and installs the actual instance and key."
+      },
+      {
+        "proof": "EntryRecord.left",
+        "rules": [
+          "core.check.enter.key",
+          "core.check.enter.pinned",
+          "core.ctx.content",
+          "core.check.release"
+        ],
+        "scope": "The only possible exit retains the same pin, changes the called bit and pays what the implementation needs at that key."
+      },
+      {
+        "proof": "EntryPeriod.shared",
+        "rules": [
+          "core.check.enter",
+          "core.check.enter.key",
+          "core.check.enter.pinned"
+        ],
+        "scope": "Two distinct Body payments enable both receiver calls with the same period proof. The exclusive branch publishes a fresh final value."
+      },
+      {
+        "proof": "EntryTrace.complete",
+        "rules": [
+          "core.check.enter",
+          "core.check.enter.key",
+          "core.check.enter.pinned",
+          "core.check.hold.exit",
+          "core.check.release"
+        ],
+        "scope": "An alias can end directly. Any history that enters and releases must have one matching exit in between."
+      },
+      {
+        "proof": "EntryPaths.all_paths",
+        "rules": [
+          "core.check.enter",
+          "core.check.enter.key",
+          "core.check.enter.pinned",
+          "core.check.hold.exit",
+          "core.check.release"
+        ],
+        "scope": "Every projected hold on every ordinary returning branch completes its exact legal trace."
+      }
+    ]
   }
 }

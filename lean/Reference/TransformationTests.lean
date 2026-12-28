@@ -2630,6 +2630,47 @@ example : RuleTask.apply (some (Transforms.AuxAbstract.constraint unresolved [[1
     .pending = .reject () := rfl
 end
 
+section
+open Validity.EntryCases (env own start stop ctx)
+open Validity.EntryControl (x active hist)
+
+example : RuleTask.apply (some (Transforms.EntryValue.stage 5 false ⟨some ⟨5,1⟩,.copy⟩))
+    .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.EntryValue.stage 5 false ⟨some ⟨5,1⟩,.move⟩))
+    .pending = .advance (.filled none) := rfl
+
+example : RuleTask.apply (some (Transforms.EntryMethod.stage (.beginPeriod 8)))
+    .pending = .advance (.filled .ordinary) := rfl
+
+example : RuleTask.apply (some (Transforms.EntryMethod.stage .tupleEnter))
+    .pending = .advance (.filled .tupleEnter) := rfl
+
+example : RuleTask.apply (some (Transforms.EntryRecord.stage env 9 none (.enter ctx start)))
+    .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.EntryClose.stage env own {stop with key := ⟨5,1⟩}))
+    .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.EntryTrace.stage env own.self .fresh
+    [.enter ctx start,.leave stop,.release])) .pending = .advance (.filled .released) := rfl
+
+example : RuleTask.apply (some (Transforms.EntryTrace.stage env own.self .fresh
+    [.enter ctx start,.release])) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.EntryMerge.stage [active] [(.jump,[]),(.jump,[])]))
+    .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.EntryMerge.stage [active] [(.continueLoop,[active])]))
+    .pending = .advance (.filled [active]) := rfl
+
+example : RuleTask.apply (some (Transforms.EntryPaths.returning env Validity.YieldColumns.empty
+    [hist x []])) .pending = .reject (.inr ()) := rfl
+
+example : RuleTask.apply (some (Transforms.EntryPaths.returning env Validity.YieldColumns.empty
+    [hist x [.release]])) .pending = .advance (.filled []) := rfl
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -2996,7 +3037,15 @@ run_cmd do
         `Reference.Validity.AuxTuple, `Reference.Validity.AuxMixed,
         `Reference.Validity.AuxNormalize, `Reference.Validity.AuxSides,
         `Reference.Validity.AuxRender, `Reference.Validity.AuxAbstract,
-        `Reference.Validity.AuxProjectionCases].any
+        `Reference.Validity.AuxProjectionCases,
+        `Reference.Validity.EntryValue, `Reference.Validity.EntryMethod,
+        `Reference.Validity.EntryOpen, `Reference.Validity.EntryClose,
+        `Reference.Validity.EntryStep, `Reference.Validity.EntryTrace,
+        `Reference.Validity.EntryMerge, `Reference.Validity.EntryReturn,
+        `Reference.Validity.EntryPair, `Reference.Validity.EntryStore,
+        `Reference.Validity.EntryPaths, `Reference.Validity.EntryCases,
+        `Reference.Validity.EntryPeriod, `Reference.Validity.EntryControl,
+        `Reference.Validity.EntryRecord].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

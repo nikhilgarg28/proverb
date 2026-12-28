@@ -140,6 +140,90 @@
     }
   },
   "Core checking": {
+    "EntryRecord": {
+      "Reference.Validity.Stage.check": ["absent"],
+      "evidence": ["entered", "left", "must_hold", "release"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.EntryRecord.change": ["changed"]
+    },
+    "EntryControl": {
+      "Reference.Validity.Stage.check": ["branches", "gate", "loop", "parts", "released", "transitive"]
+    },
+    "EntryPeriod": {
+      "Reference.Validity.EntryPeriod.closeBoth": ["borrowed", "helper", "hidden", "missing", "shared", "stash"],
+      "Reference.Validity.Stage.check": ["evidence", "in_use"],
+      "evidence": ["old"]
+    },
+    "EntryCases": {
+      "Reference.Validity.EntryCases.finish": ["conflict", "constant", "fresh_names", "payment", "wrong_entry", "wrong_key"],
+      "Reference.Validity.Stage.check": ["order"]
+    },
+    "EntryPaths": {
+      "Reference.Validity.Stage.check": ["accepted"],
+      "evidence": ["accounted", "all_paths", "faithful"],
+      "stage": ["returning", "stage"],
+      "verdict Reference.Validity.EntryPaths.collect": ["collected"]
+    },
+    "EntryStore": {
+      "Reference.Validity.Stage.check": ["available", "unrelated"],
+      "stage": ["joinAt", "path", "stage"],
+      "verdict Reference.Validity.EntryStore.applyOp": ["moved"],
+      "verdict Reference.Validity.EntryStore.merge": ["merged"],
+      "verdict Reference.Validity.EntryStore.run": ["traveled"]
+    },
+    "EntryPair": {
+      "evidence": ["extra", "modes", "pinned", "trace"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.EntryPair.run": ["checked"]
+    },
+    "EntryReturn": {
+      "Reference.Validity.EntryReturn.visit": ["visited"],
+      "Reference.Validity.Stage.check": ["ordinary", "through"],
+      "evidence": ["complete", "justified"],
+      "stage": ["accessor", "stage"],
+      "verdict Reference.Validity.EntryReturn.handoff": ["handed"]
+    },
+    "EntryMerge": {
+      "Reference.Validity.EntryMerge.agrees": ["same"],
+      "Reference.Validity.Stage.check": ["fewer"],
+      "evidence": ["across", "invariant", "pin_fixed"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.EntryMerge.merge": ["merged"]
+    },
+    "EntryTrace": {
+      "evidence": ["acyclic", "complete", "last", "nothing_after", "paid", "split"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.EntryTrace.run": ["checked"]
+    },
+    "EntryStep": {
+      "evidence": ["ended", "only_exit", "release_iff", "unique_entry"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.EntryStep.run": ["checked"]
+    },
+    "EntryClose": {
+      "Reference.Validity.Stage.check": ["wrong"],
+      "evidence": ["both", "replaceable"],
+      "stage": ["ending", "stage"],
+      "verdict Reference.Validity.EntryClose.check": ["checked"],
+      "verdict Reference.Validity.EntryClose.finish": ["finished"]
+    },
+    "EntryOpen": {
+      "Reference.Validity.EntryOpen.occurs": ["occurs_iff"],
+      "Reference.Validity.EntryOpen.unused": ["unused_iff"],
+      "evidence": ["all_bound"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.EntryOpen.check": ["checked"]
+    },
+    "EntryMethod": {
+      "Reference.Validity.Stage.check": ["period"],
+      "evidence": ["forms", "reserved_iff", "routed"],
+      "stage": ["stage"]
+    },
+    "EntryValue": {
+      "evidence": ["contract", "ordinary", "substitute"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.EntryValue.take": ["taken"]
+    },
     "AuxPins": {
       "Reference.Validity.AuxPins.build": ["built"],
       "Reference.Validity.Stage.check": ["roundtrip"],

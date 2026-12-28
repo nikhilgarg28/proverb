@@ -1228,16 +1228,24 @@
     }
   },
   "core.check.enter": {
-    "open": "Derive the callee and receiver from the typed hold, check call evidence and outputs, freshness, and the separate tuple implementation.",
+    "complete": "At a resolved Core call the environment supplies instantiated declarations, canonical term and type identities, the receiver typing and ordinary checked argument evidence. The entry rule decides the callee, hold, key convention, availability and ordered bindings. The tuple clause selects a distinct built-in judgment whose component semantics belong to core.check.enter.tuple.",
     "parts": [
       {
-        "quote": "`enter v := f(&x) -> (ys)` calls `f`, which must be the function an implementation of the trait `Scope` ([ops.using](06-operations.md)) names for `enter`, for the type of `x`; for the trait `ScopeMut` it is written `f(&mut x)` ([core.check.enter.exclusive](#checking-statements)). `x` must be a name bound by a hold of mode `&`, or `&mut` for `ScopeMut`, and the hold must not have been entered before.",
-        "scope": "Attach the resolved permission arguments of enter to the component's hold and pin exactly the Holds arguments.",
-        "authority": {
-          "chapter": "spec/150-proposed-waiting-and-fibers.md",
-          "rfc": "0150",
-          "passage": "| `core.check.enter`, `core.check.enter.key`, `core.check.enter.pinned` | the calls of `enter` and `exit` take these permissions as arguments, and the entry holds the place of `Holds` exclusively until the `release` |"
-        },
+        "quote": "`enter v := f(&x) -> (ys)` calls `f`, which must be the function an implementation of the trait `Scope` ([ops.using](06-operations.md)) names for `enter`, for the type of `x`; for the trait `ScopeMut` it is written `f(&mut x)` ([core.check.enter.exclusive](#checking-statements)).",
+        "scope": "Resolve the instance, require its named entry and receiver type and mode, and check its additional arguments. The receiver judgment connects the selected component and backing place to both calls.",
+        "exhaustive": "All four kinds of scope are covered, including During calls with Body and the extra borrowed arguments in RFC 0150. The call and declaration use the same instance identity.",
+        "authority": [
+          {
+            "chapter": "spec/145-proposed-block-lifetimes.md",
+            "rfc": "0145",
+            "passage": "| `core.check.enter`, `core.check.enter.exclusive`, `core.check.enter.pinned` (chapter 13) | Extended by `core.check.enter.key`. |"
+          },
+          {
+            "chapter": "spec/150-proposed-waiting-and-fibers.md",
+            "rfc": "0150",
+            "passage": "| `core.check.enter`, `core.check.enter.key`, `core.check.enter.pinned` | the calls of `enter` and `exit` take these permissions as arguments, and the entry holds the place of `Holds` exclusively until the `release` |"
+          }
+        ],
         "proofs": [
           "AuxPins.built",
           "AuxPins.verified",
@@ -1246,7 +1254,117 @@
           "AuxPins.attached",
           "AuxPins.exact_pins",
           "AuxBlock.consistent",
-          "AuxBody.core"
+          "AuxBody.core",
+          "EntryMethod.forms",
+          "EntryMethod.reserved_iff",
+          "EntryOpen.checked",
+          "EntryPair.checked",
+          "EntryPair.pinned",
+          "EntryPair.extra",
+          "EntryPair.modes",
+          "EntryCases.wrong_entry"
+        ]
+      },
+      {
+        "quote": "`x` must be a name bound by a hold of mode `&`, or `&mut` for `ScopeMut`, and the hold must not have been entered before.",
+        "scope": "Require a live record of the correct name in its initial phase. Entry replaces that phase exactly once. A prior exit leaves the record entered.",
+        "exhaustive": "The focused transition has no case for a missing name, a second entry or an entry after release. The path theorem characterizes all successful finite histories through release.",
+        "proofs": [
+          "EntryStep.checked",
+          "EntryStep.unique_entry",
+          "EntryStep.only_exit",
+          "EntryStep.release_iff",
+          "EntryStep.ended",
+          "EntryTrace.checked",
+          "EntryTrace.split",
+          "EntryTrace.nothing_after",
+          "EntryTrace.last",
+          "EntryTrace.paid",
+          "EntryTrace.complete",
+          "EntryTrace.acyclic",
+          "EntryRecord.changed",
+          "EntryRecord.must_hold",
+          "EntryRecord.entered",
+          "EntryRecord.left",
+          "EntryRecord.release",
+          "EntryRecord.absent",
+          "EntryPair.trace",
+          "EntryCases.order",
+          "EntryControl.released",
+          "EntryPaths.all_paths"
+        ]
+      },
+      {
+        "quote": "`x` is used as an argument of that mode is: no hold in force may conflict with it ([core.check.hold](#checking-statements)), so a hold of `x`, or of a place that overlaps it, taken before the entry must have been released.",
+        "scope": "Use the held name at the selected mode against every other live reservation. Check the backing path at acquisition and protect it and the internal name through the body.",
+        "exhaustive": "The separation judgment ranges over the whole prior environment and requires evidence for every pair. Shared reads can coexist, including two reads of one place.",
+        "proofs": [
+          "EntryOpen.checked",
+          "EntryCases.conflict",
+          "EntryPair.checked",
+          "EntryPair.modes",
+          "EntryPeriod.in_use"
+        ]
+      },
+      {
+        "quote": "`v` is bound to the runtime result, and `ys` to the key and the share, as for a call.",
+        "scope": "Check freshness, distinct result names and exact arity. Bind the typed runtime value separately. Bind an ordinary key first, then the permission and the instantiated entered fact. During uses a supplied key and returns Body.",
+        "exhaustive": "Both projections of the zipped bindings are proved exact. They preserve names, all outputs and their positions in either convention.",
+        "authority": [
+          {
+            "chapter": "spec/145-proposed-block-lifetimes.md",
+            "rfc": "0145",
+            "passage": "| `core.check.enter`, `core.check.enter.exclusive`, `core.check.enter.pinned` (chapter 13) | Extended by `core.check.enter.key`. |"
+          },
+          {
+            "chapter": "spec/150-proposed-waiting-and-fibers.md",
+            "rfc": "0150",
+            "passage": "| `core.check.enter`, `core.check.enter.key`, `core.check.enter.pinned` | the calls of `enter` and `exit` take these permissions as arguments, and the entry holds the place of `Holds` exclusively until the `release` |"
+          }
+        ],
+        "proofs": [
+          "EntryOpen.occurs_iff",
+          "EntryOpen.unused_iff",
+          "EntryOpen.all_bound",
+          "EntryCases.fresh_names",
+          "EntryPeriod.shared",
+          "EntryPeriod.old",
+          "EntryPeriod.in_use",
+          "EntryPeriod.evidence",
+          "EntryPeriod.borrowed",
+          "EntryPeriod.stash",
+          "EntryPeriod.helper",
+          "EntryPeriod.hidden",
+          "EntryPeriod.missing"
+        ]
+      },
+      {
+        "quote": "A function that implements `enter` of either trait is called only by `enter`.",
+        "scope": "Route scope entries only through the entry judgment.",
+        "exhaustive": "The route relation is exhaustive on resolved functions, including period methods and tuple built-ins.",
+        "proofs": [
+          "EntryMethod.routed",
+          "EntryCases.wrong_entry"
+        ]
+      },
+      {
+        "quote": "That the key is new on every entry is a promise of the implementation's contract ([life.rules](10-lifetimes.md) for lending), not of the names `ys`.",
+        "scope": "Fresh variable names impose no disequality on the key values. An implementation may return a constant.",
+        "exhaustive": "The checker compares the key sort and checks the signature with the actual term. Two disjoint valid binder lists can denote the same term, even though exit must use that term.",
+        "proofs": [
+          "EntryCases.constant",
+          "EntryCases.fresh_names",
+          "EntryCases.wrong_key",
+          "EntryOpen.checked"
+        ]
+      },
+      {
+        "quote": "The built-in implementation for tuples ([gen.scope.tuple](07-generics.md)) is checked by `core.check.enter.tuple`.",
+        "scope": "Dispatch tuple entry and exit to the component judgment.",
+        "exhaustive": "Both built-in members have unique routes. The scalar resolution cannot accept a tuple entry as the implementation of a scalar call.",
+        "proofs": [
+          "EntryMethod.routed",
+          "EntryCases.wrong_entry"
         ]
       }
     ]
@@ -1271,7 +1389,8 @@
           "PeriodCalls.authorized",
           "PeriodVersions.updated",
           "PeriodVersions.fresh",
-          "PeriodVersions.no_reuse"
+          "PeriodVersions.no_reuse",
+          "EntryPair.modes"
         ]
       },
       {
@@ -1319,17 +1438,19 @@
     }
   },
   "core.check.enter.key": {
-    "open": "Check the key argument, period evidence, receiver, result bindings and the recorded function through the full life of the hold.",
+    "complete": "During and DuringMut use the same checked receiver, key and hold history as the ordinary scope rules. Inputs at this boundary are typed argument positions and canonical evidence for their propositions. The source ordering of a block is a separate judgment.",
     "parts": [
       {
-        "quote": "A function that implements `enter` of `During` or `DuringMut` is called only by `enter v := f<k>(&x, args) -> (ys)`, or with `&mut x`. This is checked as [core.check.enter](13-core.md) and [core.check.enter.exclusive](13-core.md) say, except that `k` is an argument and `f` may take more than the place.",
-        "scope": "Check the additional entry and exit operands of During and DuringMut with the key already in scope.",
+        "quote": "A function that implements `enter` of `During` or `DuringMut` is called only by `enter v := f<k>(&x, args) -> (ys)`, or with `&mut x`.",
+        "scope": "Require the entry form at the mode of the selected During or DuringMut implementation. The implementation supplies the period type.",
+        "exhaustive": "The resolved member must be the instance's own enter. Member dispatch distinguishes ordinary calls and the two built-in tuple methods.",
         "authority": {
           "chapter": "spec/150-proposed-waiting-and-fibers.md",
           "rfc": "0150",
           "passage": "| `core.check.enter`, `core.check.enter.key`, `core.check.enter.pinned` | the calls of `enter` and `exit` take these permissions as arguments, and the entry holds the place of `Holds` exclusively until the `release` |"
         },
         "proofs": [
+          "EntryMethod.routed",
           "AuxPins.built",
           "AuxPins.verified",
           "AuxPins.roundtrip",
@@ -1337,22 +1458,154 @@
           "AuxPins.attached",
           "AuxPins.exact_pins",
           "AuxBlock.consistent",
-          "AuxBody.core"
+          "AuxBody.core",
+          "EntryMethod.forms",
+          "EntryMethod.reserved_iff",
+          "EntryOpen.checked",
+          "EntryPair.checked",
+          "EntryPair.pinned",
+          "EntryPair.extra",
+          "EntryPair.modes",
+          "EntryCases.wrong_entry"
+        ]
+      },
+      {
+        "quote": "This is checked as [core.check.enter](13-core.md) and [core.check.enter.exclusive](13-core.md) say, except that `k` is an argument and `f` may take more than the place.",
+        "scope": "Take a key of the selected period as input. Require a shared operand of its Held type, the extra loans and fresh runtime, Body and fact bindings.",
+        "exhaustive": "The direction of the key, every argument position, the result arity and the mode are fixed. For the exclusive case the old snapshot differs from the released variable.",
+        "authority": {
+          "chapter": "spec/150-proposed-waiting-and-fibers.md",
+          "rfc": "0150",
+          "passage": "| `core.check.enter`, `core.check.enter.key`, `core.check.enter.pinned` | the calls of `enter` and `exit` take these permissions as arguments, and the entry holds the place of `Holds` exclusively until the `release` |"
+        },
+        "proofs": [
+          "EntryOpen.occurs_iff",
+          "EntryOpen.unused_iff",
+          "EntryOpen.all_bound",
+          "EntryCases.fresh_names",
+          "EntryCases.conflict",
+          "EntryCases.constant",
+          "EntryPeriod.shared",
+          "EntryPeriod.old",
+          "EntryPeriod.in_use",
+          "EntryPeriod.evidence"
+        ]
+      },
+      {
+        "quote": "The entry records in the hold the implementation's `exit`, at `k`.",
+        "scope": "Record the instance, resolved exit, supplied key and extra arguments through the lifetime of the hold.",
+        "exhaustive": "The focus and path projections agree on the recorded identity. A permission family constant in its key cannot hide a mismatched key.",
+        "authority": {
+          "chapter": "spec/150-proposed-waiting-and-fibers.md",
+          "rfc": "0150",
+          "passage": "| `core.check.enter`, `core.check.enter.key`, `core.check.enter.pinned` | the calls of `enter` and `exit` take these permissions as arguments, and the entry holds the place of `Holds` exclusively until the `release` |"
+        },
+        "proofs": [
+          "EntryRecord.changed",
+          "EntryRecord.entered",
+          "EntryRecord.left",
+          "EntryPair.pinned",
+          "EntryPair.extra",
+          "EntryCases.wrong_key"
+        ]
+      },
+      {
+        "quote": "That function is called as [core.check.enter.pinned](13-core.md) says, with what its own `needs` asks for in place of a permission `Held`.",
+        "scope": "Require Body by value, the over proof at the recorded key and the same extra arguments. Check the period permission independently when calling end.",
+        "exhaustive": "For every successful end the proof is at its argument. If that proof supplies this exit then its key coincides with the entry key, and the by-value operand is Body at that key.",
+        "authority": {
+          "chapter": "spec/150-proposed-waiting-and-fibers.md",
+          "rfc": "0150",
+          "passage": "| `core.check.enter`, `core.check.enter.key`, `core.check.enter.pinned` | the calls of `enter` and `exit` take these permissions as arguments, and the entry holds the place of `Holds` exclusively until the `release` |"
+        },
+        "proofs": [
+          "EntryStore.moved",
+          "EntryStore.traveled",
+          "EntryStore.available",
+          "EntryStore.merged",
+          "EntryStore.unrelated",
+          "EntryValue.taken",
+          "EntryValue.substitute",
+          "EntryValue.ordinary",
+          "EntryCases.payment",
+          "EntryClose.checked",
+          "EntryClose.wrong",
+          "EntryClose.replaceable",
+          "EntryCases.wrong_key",
+          "EntryClose.finished",
+          "EntryClose.both",
+          "EntryPeriod.borrowed",
+          "EntryPeriod.stash",
+          "EntryPeriod.helper",
+          "EntryPeriod.hidden",
+          "EntryPeriod.missing"
+        ]
+      },
+      {
+        "quote": "`release x` requires the exit, as it does for every entry.",
+        "scope": "Require the matching exit on all completed paths and keep the reservation until release.",
+        "exhaustive": "A successful path from a fresh record to release is exactly a bare release or one matched entry, exit and release. Starting from an active hold excludes bare release.",
+        "proofs": [
+          "EntryStep.checked",
+          "EntryStep.unique_entry",
+          "EntryStep.only_exit",
+          "EntryStep.release_iff",
+          "EntryStep.ended",
+          "EntryTrace.checked",
+          "EntryTrace.split",
+          "EntryTrace.nothing_after",
+          "EntryTrace.last",
+          "EntryTrace.paid",
+          "EntryTrace.complete",
+          "EntryTrace.acyclic",
+          "EntryRecord.changed",
+          "EntryRecord.must_hold",
+          "EntryRecord.entered",
+          "EntryRecord.left",
+          "EntryRecord.release",
+          "EntryRecord.absent",
+          "EntryPair.trace",
+          "EntryCases.order",
+          "EntryControl.released",
+          "EntryPaths.all_paths"
+        ]
+      },
+      {
+        "quote": "`begin` and `end` of `Period` are ordinary calls.",
+        "scope": "Route both period functions as ordinary Core calls.",
+        "exhaustive": "The two ordinary routes hold for every period identity, independently of the source restriction on explicit uses.",
+        "proofs": [
+          "EntryMethod.period",
+          "EntryMethod.routed"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus-packages/using-period/lends-share-a-lifetime.accept.json": "EntryPeriod.shared",
+      "litmus-packages/using-period/old-value-after-the-block.reject.json": "EntryPeriod.old",
+      "litmus-packages/using-period/permission-not-back.reject.json": "EntryPeriod.missing",
+      "litmus-packages/using-period/read-while-lent.reject.json": "EntryPeriod.in_use"
+    }
   },
   "core.check.enter.pinned": {
-    "open": "Derive the exact callee, active hold, key, Held move or copy and the transition of the phase. Check storage and repacking of Held.",
+    "complete": "This judgment tracks the recorded member and logical argument separately from the owned operand. The permission family is instantiated by ordinary typing. Movement and storage operate on an arbitrary permission of that type. The lending examples use the accepted period protocol in which end consumes Alive and the component supplies Body and over.",
     "parts": [
       {
-        "quote": "A function implementing `exit` of `Scope` or `ScopeMut` is called only as `exit(&x, o)`, or `exit(&mut x, o)` where the entry was exclusive, for a hold `x` that was entered and has not been exited, and only when it is the function that `x` recorded, at the same key.",
-        "scope": "Check the extra permission positions on the recorded exit. Check that each Holds loan selected at entry remains pinned until release.",
-        "authority": {
-          "chapter": "spec/150-proposed-waiting-and-fibers.md",
-          "rfc": "0150",
-          "passage": "| `core.check.enter`, `core.check.enter.key`, `core.check.enter.pinned` | the calls of `enter` and `exit` take these permissions as arguments, and the entry holds the place of `Holds` exclusively until the `release` |"
-        },
+        "quote": "An entry records in the hold `x` the function the same implementation names for `exit`, at the key that `enter` returned.",
+        "scope": "Record the same implementation's exit and instantiated key. The additional exclusive reservation survives the exit itself.",
+        "exhaustive": "Exact entry and exit calls agree on the hold name, receiver type, mode, implementation, key and selected extra arguments. The ordinary case obtains the key from the logical results. During takes it as an input.",
+        "authority": [
+          {
+            "chapter": "spec/145-proposed-block-lifetimes.md",
+            "rfc": "0145",
+            "passage": "| `core.check.enter`, `core.check.enter.exclusive`, `core.check.enter.pinned` (chapter 13) | Extended by `core.check.enter.key`. |"
+          },
+          {
+            "chapter": "spec/150-proposed-waiting-and-fibers.md",
+            "rfc": "0150",
+            "passage": "| `core.check.enter`, `core.check.enter.key`, `core.check.enter.pinned` | the calls of `enter` and `exit` take these permissions as arguments, and the entry holds the place of `Holds` exclusively until the `release` |"
+          }
+        ],
         "proofs": [
           "AuxPins.built",
           "AuxPins.verified",
@@ -1361,10 +1614,161 @@
           "AuxPins.attached",
           "AuxPins.exact_pins",
           "AuxBlock.consistent",
-          "AuxBody.core"
+          "AuxBody.core",
+          "EntryMethod.forms",
+          "EntryMethod.reserved_iff",
+          "EntryOpen.checked",
+          "EntryPair.checked",
+          "EntryPair.pinned",
+          "EntryPair.extra",
+          "EntryPair.modes",
+          "EntryCases.wrong_entry",
+          "EntryOpen.occurs_iff",
+          "EntryOpen.unused_iff",
+          "EntryOpen.all_bound",
+          "EntryCases.fresh_names",
+          "EntryCases.constant",
+          "EntryCases.conflict",
+          "EntryPeriod.shared",
+          "EntryPeriod.old",
+          "EntryPeriod.in_use"
+        ]
+      },
+      {
+        "quote": "A function implementing `exit` of `Scope` or `ScopeMut` is called only as `exit(&x, o)`, or `exit(&mut x, o)` where the entry was exclusive, for a hold `x` that was entered and has not been exited, and only when it is the function that `x` recorded, at the same key.",
+        "scope": "Require an active hold and exactly the recorded exit, key, receiver, mode and extra arguments. During also requires the proof of over.",
+        "exhaustive": "A wrong instance, function, key or receiver cannot match. The phase excludes calls before entry and after an earlier exit.",
+        "authority": [
+          {
+            "chapter": "spec/145-proposed-block-lifetimes.md",
+            "rfc": "0145",
+            "passage": "| `core.check.enter`, `core.check.enter.exclusive`, `core.check.enter.pinned` (chapter 13) | Extended by `core.check.enter.key`. |"
+          },
+          {
+            "chapter": "spec/150-proposed-waiting-and-fibers.md",
+            "rfc": "0150",
+            "passage": "| `core.check.enter`, `core.check.enter.key`, `core.check.enter.pinned` | the calls of `enter` and `exit` take these permissions as arguments, and the entry holds the place of `Holds` exclusively until the `release` |"
+          }
+        ],
+        "proofs": [
+          "EntryMethod.routed",
+          "EntryClose.checked",
+          "EntryClose.wrong",
+          "EntryClose.replaceable",
+          "EntryCases.wrong_key",
+          "EntryPeriod.evidence",
+          "EntryStep.only_exit"
+        ]
+      },
+      {
+        "quote": "`o` is passed by value, moved or, where its type is `Copy`, copied, so its type is the permission `Held` at that key ([core.check.call](#checking-statements)).",
+        "scope": "A by-value permission moves out or is copied with Copy evidence. Either way its type must agree under the proofs in scope.",
+        "exhaustive": "The result is empty for a move and the original value for a copy. Borrow, absence, wrong type and a copy of a linear value cannot satisfy the relation.",
+        "proofs": [
+          "EntryValue.taken",
+          "EntryValue.ordinary",
+          "EntryCases.payment",
+          "EntryPeriod.evidence"
+        ]
+      },
+      {
+        "quote": "The call marks `x` as exited, and `release x` requires that.",
+        "scope": "Keep the complete record with its exited bit set. Release discharges the record and ends the reservation.",
+        "exhaustive": "The transition and complete path judgments characterize all legal phase changes. No subsequent action is possible after release.",
+        "proofs": [
+          "EntryStep.checked",
+          "EntryStep.unique_entry",
+          "EntryStep.only_exit",
+          "EntryStep.release_iff",
+          "EntryStep.ended",
+          "EntryTrace.checked",
+          "EntryTrace.split",
+          "EntryTrace.nothing_after",
+          "EntryTrace.last",
+          "EntryTrace.paid",
+          "EntryTrace.complete",
+          "EntryTrace.acyclic",
+          "EntryRecord.changed",
+          "EntryRecord.must_hold",
+          "EntryRecord.entered",
+          "EntryRecord.left",
+          "EntryRecord.release",
+          "EntryRecord.absent",
+          "EntryPair.trace",
+          "EntryCases.order",
+          "EntryControl.released",
+          "EntryPaths.all_paths"
+        ]
+      },
+      {
+        "quote": "The permission that `enter` gives is otherwise an ordinary value: it may be moved, stored, joined and passed to calls.",
+        "scope": "Allow ordinary storage, transfer to a helper and return, borrowing and joining. Losing the only available permission prevents payment.",
+        "exhaustive": "The ownership projection tracks nested fields and distinguishes the same shape with different tokens from different availability at a merge. The direct by-value operand exists exactly for a present, unpacked value of the required type.",
+        "proofs": [
+          "EntryStore.moved",
+          "EntryStore.traveled",
+          "EntryStore.available",
+          "EntryStore.merged",
+          "EntryStore.unrelated",
+          "EntryPeriod.borrowed",
+          "EntryPeriod.stash",
+          "EntryPeriod.helper",
+          "EntryPeriod.hidden",
+          "EntryPeriod.missing"
+        ]
+      },
+      {
+        "quote": "The core does not require that `exit` is passed the very permission that `enter` gave.",
+        "scope": "Substitute any value of the required type for the original, preserving whether it is moved or copied.",
+        "exhaustive": "The substitution theorem quantifies over every new token identity, including when a copy remains available.",
+        "proofs": [
+          "EntryValue.substitute",
+          "EntryClose.replaceable",
+          "EntryCases.payment"
+        ]
+      },
+      {
+        "quote": "`Held` is `Fungible` for every scope ([ops.using](06-operations.md)), so no contract can tell two permissions of its type apart.",
+        "scope": "Use equality of all snapshots of a Fungible permission to transport every contract observation.",
+        "exhaustive": "Any predicate of the snapshot has exactly the same truth value for the issued and accepted token.",
+        "proofs": [
+          "EntryValue.contract"
+        ]
+      },
+      {
+        "quote": "The core does not know what the permission is; for a lending scope it is `Alive(k)` ([ops.using.deed](06-operations.md)).",
+        "scope": "Select the payment type by the associated family. For lending, Alive pays end once and the component exits use their own Body and the shared proof.",
+        "exhaustive": "The generic rule never branches on a permission name. The lending instances exercise the revised ownership split between the period and each component.",
+        "authority": [
+          {
+            "chapter": "spec/145-proposed-block-lifetimes.md",
+            "rfc": "0145",
+            "passage": "| `core.check.enter`, `core.check.enter.exclusive`, `core.check.enter.pinned` (chapter 13) | Extended by `core.check.enter.key`. |"
+          },
+          {
+            "chapter": "spec/150-proposed-waiting-and-fibers.md",
+            "rfc": "0150",
+            "passage": "| `core.check.enter`, `core.check.enter.key`, `core.check.enter.pinned` | the calls of `enter` and `exit` take these permissions as arguments, and the entry holds the place of `Holds` exclusively until the `release` |"
+          }
+        ],
+        "proofs": [
+          "EntryMethod.forms",
+          "EntryPeriod.shared",
+          "EntryPeriod.borrowed",
+          "EntryPeriod.stash",
+          "EntryPeriod.helper",
+          "EntryPeriod.hidden",
+          "EntryPeriod.missing"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus/fn-result/scope-own-key.accept.prvb": "EntryCases.constant",
+      "litmus/ops-using/deed-borrowed-by-helper.accept.prvb": "EntryPeriod.borrowed",
+      "litmus/ops-using/deed-hidden-in-struct.reject.prvb": "EntryPeriod.hidden",
+      "litmus/ops-using/deed-in-struct-and-back.accept.prvb": "EntryPeriod.stash",
+      "litmus/ops-using/deed-through-helper.accept.prvb": "EntryPeriod.helper"
+    }
   },
   "core.check.evidence": {
     "open": "Validate the full implementation and bound evidence syntax, scoped bindings, equalities, application obligations and all substitution sites. The route table assumes well-formed written evidence.",
@@ -1740,6 +2144,82 @@
         ]
       }
     ]
+  },
+  "core.check.hold.exit": {
+    "complete": "Project each control edge to its in-force holds and check all jumps and continues against the declaration, as decided in reading 15 of issues/core-relations-readings.md. The path input lists all acquired groups, youngest first. Ordinary operand checking and origin checking supply the resolved names in each returned view. The transfer projection includes complete parents and their dependencies.",
+    "parts": [
+      {
+        "quote": "At a `return`, no hold is in force, except as [core.check.accessor.pass](#checking-statements) allows.",
+        "scope": "Walk the live holds from younger results back to the older places and accessor arguments they require. Reject any unrelated hold. Carry the whole group, including its remainder.",
+        "exhaustive": "Empty result roots force an empty table. Each transferred record has a witness in the returned roots or a younger necessary group. The accepted accessor projection composes with the return judgment for the declared modes, origins and simultaneous access.",
+        "proofs": [
+          "EntryReturn.visited",
+          "EntryReturn.handed",
+          "EntryReturn.through",
+          "EntryReturn.ordinary",
+          "EntryReturn.justified",
+          "EntryReturn.complete",
+          "EntryControl.branches",
+          "EntryControl.parts",
+          "EntryControl.transitive",
+          "EntryPaths.faithful",
+          "EntryPaths.collected",
+          "EntryPaths.accepted",
+          "EntryPaths.accounted"
+        ]
+      },
+      {
+        "quote": "The holds in force, with everything `G` records of each, are part of the state that must agree across the jumps to one join point and the `continue`s of one loop ([core.check.join](#checking-statements)):",
+        "scope": "Require equality of the entire hold table at the declaration and at each jump and continue, independently of linear operand availability.",
+        "exhaustive": "Bidirectional membership compares the complete records, including frozen places, all component modes, restored parent identities, recorded function, key and exit status. Equality against the anchor implies pairwise agreement. Even identical predecessors fail if they both lose an inherited hold.",
+        "proofs": [
+          "EntryMerge.same",
+          "EntryMerge.merged",
+          "EntryMerge.across",
+          "EntryMerge.invariant",
+          "EntryMerge.fewer",
+          "EntryMerge.pin_fixed",
+          "EntryControl.gate",
+          "EntryControl.loop"
+        ]
+      },
+      {
+        "quote": "a hold may span a merge or an iteration, and is released on every path.",
+        "scope": "Preserve the recorded phase across iteration and require a release on every ordinary return path. Only necessary transfers can remain live.",
+        "exhaustive": "Every finite history reaching release has the exact legal call shape. Every ordinary return has only such histories. A cycle in one unchanged hold's phase projection contains no action on that hold, allowing arbitrary work on other names.",
+        "proofs": [
+          "EntryStep.checked",
+          "EntryStep.unique_entry",
+          "EntryStep.only_exit",
+          "EntryStep.release_iff",
+          "EntryStep.ended",
+          "EntryTrace.checked",
+          "EntryTrace.split",
+          "EntryTrace.nothing_after",
+          "EntryTrace.last",
+          "EntryTrace.paid",
+          "EntryTrace.complete",
+          "EntryTrace.acyclic",
+          "EntryRecord.changed",
+          "EntryRecord.must_hold",
+          "EntryRecord.entered",
+          "EntryRecord.left",
+          "EntryRecord.release",
+          "EntryRecord.absent",
+          "EntryPair.trace",
+          "EntryCases.order",
+          "EntryControl.released",
+          "EntryPaths.all_paths",
+          "EntryMerge.invariant",
+          "EntryPaths.accepted",
+          "EntryPaths.accounted"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/fn-accessor/alias-ends-at-an-unrelated-result.accept.prvb": "EntryControl.parts",
+      "litmus/ops-using/deed-gone-on-one-path.reject.prvb": "EntryControl.gate"
+    }
   },
   "core.check.impl.founded": {
     "open": "Ground source-world formation, the remaining implementation bound rules and Core admission. Reconcile the older marked text with the accepted revisions before whole-rule review. The source head gate and overall translation of trait values are separate stages.",
@@ -2335,7 +2815,7 @@
     ]
   },
   "core.check.release": {
-    "open": "Account for the names after release, path updates, fresh argument variables, full substitution at mixed positions and the entered or pinned checks.",
+    "open": "Connect path updates, fresh argument variables and full substitution at mixed positions to the parent restoration and post-release name scope.",
     "parts": [
       {
         "quote": "Each shared result keeps its yielded content; each mutable result supplies its final content. Only then are the `gives` entries mentioning `final` bound to `zs`, with those component contents and argument variables substituted.",
@@ -2435,6 +2915,34 @@
           "RestTransfer.facts",
           "RestTransfer.blocked",
           "RestRelease.partial_group"
+        ]
+      },
+      {
+        "quote": "A hold that was entered has been exited ([core.check.enter.pinned](#checking-statements)).",
+        "scope": "Release of an entered hold requires exactly one matching exit. Ending the group removes the record and the reserved Holds operands.",
+        "proofs": [
+          "EntryStep.checked",
+          "EntryStep.unique_entry",
+          "EntryStep.only_exit",
+          "EntryStep.release_iff",
+          "EntryStep.ended",
+          "EntryTrace.checked",
+          "EntryTrace.split",
+          "EntryTrace.nothing_after",
+          "EntryTrace.last",
+          "EntryTrace.paid",
+          "EntryTrace.complete",
+          "EntryTrace.acyclic",
+          "EntryPair.trace",
+          "EntryPaths.all_paths",
+          "EntryCases.order",
+          "EntryControl.released",
+          "EntryRecord.changed",
+          "EntryRecord.must_hold",
+          "EntryRecord.entered",
+          "EntryRecord.left",
+          "EntryRecord.release",
+          "EntryRecord.absent"
         ]
       }
     ]
@@ -2657,6 +3165,23 @@
         ],
         "quote": "`G` | Locals and held names to a type and a *content*",
         "scope": "Direct writes require a local entry and use its type and content. A missing root gives core.ctx. Store lookup, update and forgetting are shared with the judgment. The real place checker resolves an existing local to its type and content exactly, without a generator change, or reports core.ctx. Updating a root replaces only that local's content in the lookup map."
+      }
+    ]
+  },
+  "core.ctx.content": {
+    "open": "Account for the recursive content grammar, initialized and moved-out parts, parameter loans and the whole-place test.",
+    "parts": [
+      {
+        "quote": "`G` also records each hold in force: its name, the place or the accessor arguments it holds, and the mode ([core.check.hold](#checking-statements)). For a hold a scope was entered through it records the `exit` function and its key, and whether that function has been called ([core.check.enter.pinned](#checking-statements)).",
+        "scope": "Record the name, mode and frozen backing or accessor group. Entry adds the precise exit and key. Exit changes only the status bit. The entire record disappears at release.",
+        "proofs": [
+          "EntryRecord.changed",
+          "EntryRecord.must_hold",
+          "EntryRecord.entered",
+          "EntryRecord.left",
+          "EntryRecord.release",
+          "EntryRecord.absent"
+        ]
       }
     ]
   },
@@ -16355,7 +16880,8 @@
           "AuxRights.withheld",
           "AuxRights.available_between",
           "AuxCases.quiet_ok",
-          "AuxCases.quietly"
+          "AuxCases.quietly",
+          "EntryPair.extra"
         ]
       },
       {

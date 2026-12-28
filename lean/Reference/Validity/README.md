@@ -733,6 +733,40 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### What a hold remembers
+
+Consider a scope with `Key = Nat` and `Held<k> = ()` for every key. Two
+fresh binders can both stand for zero. A different unit value can pay for
+exit, but calling the right function at one instead of zero fails even
+though both permission types are unit. [Counter](EntryCases.lean) checks
+all three cases.
+
+* [Entry](EntryOpen.lean) checks the resolved member, held receiver,
+  other live reservations, direction of the key and result list.
+  [The record](EntryRecord.lean) keeps the instantiated exit and its key.
+  [The paired judgment](EntryPair.lean) connects both calls to their
+  receiver, backing place, content variables and extra operands.
+* [Exit](EntryClose.lean) checks the record and [payment](EntryValue.lean)
+  separately. For `During`, the component supplies `Body` and the proof
+  of `over(k)`. [Two receivers](EntryPeriod.lean) use the proof from
+  ending one period. The token can pass through a helper or a struct.
+* [Complete paths](EntryTrace.lean) through one hold are either a bare
+  release or exactly one entry, matching exit and release. This projection
+  omits work on other names. A loop preserving a hold cannot change its
+  phase and then change it back.
+* [Jumps and continues](EntryMerge.lean) preserve the declaration's
+  entire table. Two jumps that both drop an inherited hold still fail.
+  A [linear permission](EntryStore.lean) missing on one path also fails,
+  even if the hold records agree.
+* [Returns](EntryPaths.lean) account for every acquired group. An accessor
+  can [transfer](EntryReturn.lean) the groups its results need, recursively
+  including parent holds. An unrelated group must already have ended.
+
+The inputs use resolved identities and ordinary checked call arguments.
+The tuple route delegates to `core.check.enter.tuple`. This work covers
+the call and control rules on those inputs. General Core name resolution,
+substitution and correspondence to the existing checker remain separate.
+
 ### Permissions borrowed by a using block
 
 Suppose `A` reads a journal and `B` changes it. A caller has one mutable
