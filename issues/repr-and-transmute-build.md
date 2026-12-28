@@ -2330,3 +2330,44 @@ The expanded comparison at 1ffc2448 agreed on 8,853 types and
 additional inputs exercise a boolean check at every field, paired
 records and the two generic tags. The reference listed unsupported
 functions separately on both targets.
+
+### 2026-12-28, CI on 7837d3b5 and the release client run
+
+The [repository job](https://github.com/nikhilgarg28/proverb/actions/runs/52255367993/job/161596208532)
+passed all 1,996 workspace tests it ran and skipped six. The library
+unit tests, source and serialized proof replays and repository checks
+passed. The last step saw the design and build together against main.
+Against the combined prerequisites at 681b6265, the local guard gave
+zero errors and the same 13 expectation changes.
+
+The local kernel run started at 5e91e9d8 finished with 1,222 of
+1,222 programs behaving as specified and 1,094 of 1,094 surviving
+the JSON round trip.
+
+Reran the clients with the release compiler after the field changes.
+All 66 accepted programs passed on C, Cranelift and LLVM in dev and
+release, 396 checks. Calling the specified functions in four of those
+programs separately checked all 60 runtime results. All 84 rejection
+files had the expected codes and the mark test checked the lines.
+All 53 package checks passed, including the eleven rejections.
+
+The independent decoder and Lean agreed on 8,167 inputs over 528
+types, accepting 1,114 and rejecting 7,053. The native sample checked
+518 reads, including twelve records, five arrays and four enums.
+The s390x driver test passed with both the native and portable 128-bit
+representations under QEMU.
+
+The [model job](https://github.com/nikhilgarg28/proverb/actions/runs/52255367993/job/161596441138)
+passed. Lean and Rust agreed on 9,373 parse trees, 21,380 parser
+rejections, 1,024 configuration predicates and 420,561 names. Both
+type comparisons covered 3,319 programs and 288,375 types, with
+1,887 errors at 32 bits and 1,885 at 64 bits. There were no
+disagreements among the cases covered by the reference.
+
+The library proofs, dependency visibility and target comparisons
+passed too. The execution step reported 3,522 runs on 480 programs,
+with 67 skips, 28 other-target comparisons limited to erasure and
+30 policy refusals. All 200 planted mistakes were caught. The 200
+generated programs gave another 1,200 backend runs. Both GCC and
+Clang sanitizer runs over the 64 view programs passed, 384 backend
+runs each.
