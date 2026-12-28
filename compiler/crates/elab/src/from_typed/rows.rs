@@ -232,16 +232,15 @@ pub(super) fn join(
     for (name, path) in &tr.members {
         let path = d.path_of(*path);
         if let Some(Declared { sig, default, lead }) = member(path) {
-            if !default
-                && lead
-                    .iter()
-                    .zip(c::kernel::lead_at(row, vec![]))
-                    .any(|(p, q)| {
-                        p.copy != q.copy
-                            || p.maybe_linear != q.maybe_linear
-                            || p.phantom != q.phantom
-                            || p.bounds.len() > q.bounds.len()
-                    })
+            if lead
+                .iter()
+                .zip(c::kernel::lead_at(row, vec![]))
+                .any(|(p, q)| {
+                    p.copy != q.copy
+                        || p.maybe_linear != q.maybe_linear
+                        || p.phantom != q.phantom
+                        || (!default && p.bounds.len() > q.bounds.len())
+                })
             {
                 row.member_bounds.push((name.clone(), lead));
             }
