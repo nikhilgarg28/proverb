@@ -1,0 +1,366 @@
+use std::logical::{List, length, snapshots};
+use super::{Byte, eat, whitespace};
+
+pub prop Spaces(xs: List<Snap<u8>>, start: Nat, end: Nat) {
+    Empty => {
+        start === end
+    }
+    More(i: Nat, c: Nat) => {
+        Spaces(xs, start, i) && Byte(xs, i, c) && (c === 32 || c === 10 || c === 13 || c === 9)
+            && end === i + 1
+    }
+}
+
+pub(crate) fn space(input: &[u8], pos: &mut usize)
+    needs(@(pos <= input.len()))
+    gives(
+        @(pos <= final!(pos)),
+        @(final!(pos) <= input.len()),
+        @Spaces(snapshots<u8>(snap!(input)), pos, final!(pos)),
+    )
+{
+    let xs = snapshots<u8>(snap!(input));
+    let _size: @(length(xs) === input.len()) = _;
+    let start = model!(pos);
+    let mut bounds: @(start <= pos && pos <= input.len()) = _;
+    let mut padding: @Spaces(xs, start, pos) = Spaces::Empty @ _;
+    while pos < input.len() {
+        let c = input[pos];
+        if !whitespace(c) {
+            return;
+        }
+        let i = model!(pos);
+        let b: @(i < length(xs)) = _;
+        let at: @Byte(xs, i, c) = Byte::At(b) @ _;
+        let prev = padding;
+        pos += 1;
+        bounds = _;
+        padding = Spaces::More(i, model!(c)) @ (prev, at, _, _);
+    }
+}
+
+pub prop Digits(xs: List<Snap<u8>>, start: Nat, end: Nat) {
+    Empty => {
+        start === end
+    }
+    More(i: Nat, c: Nat) => {
+        Digits(xs, start, i) && Byte(xs, i, c) && 48 <= c && c <= 57 && end === i + 1
+    }
+}
+
+fn digits(input: &[u8], pos: &mut usize) -> (ok: bool)
+    needs(@(pos <= input.len()))
+    gives(
+        @(pos <= final!(pos)),
+        @(final!(pos) <= input.len()),
+        @Digits(snapshots<u8>(snap!(input)), pos, final!(pos)),
+        @(ok ==> pos < final!(pos)),
+    )
+{
+    let xs = snapshots<u8>(snap!(input));
+    let _size: @(length(xs) === input.len()) = _;
+    let start = pos;
+    let mut bounds: @(start <= pos && pos <= input.len()) = _;
+    let mut ds: @Digits(xs, start, pos) = Digits::Empty @ _;
+    while pos < input.len() {
+        let c = input[pos];
+        if !c.is_ascii_digit() {
+            return pos != start;
+        }
+        let i = model!(pos);
+        let b: @(i < length(xs)) = _;
+        let at: @Byte(xs, i, c) = Byte::At(b) @ _;
+        let prev = ds;
+        pos += 1;
+        bounds = _;
+        ds = Digits::More(i, model!(c)) @ (prev, at, _, _, _);
+    }
+    pos != start
+}
+
+pub prop Sign(xs: List<Snap<u8>>, start: Nat, end: Nat, plus: bool) {
+    Empty => {
+        end === start
+    }
+    One(c: Nat) => {
+        Byte(xs, start, c) && (c === 45 || (plus && c === 43)) && end === start + 1
+    }
+}
+
+fn sign(input: &[u8], pos: &mut usize, plus: bool)
+    needs(@(pos <= input.len()))
+    gives(
+        @(pos <= final!(pos)),
+        @(final!(pos) <= input.len()),
+        @Sign(snapshots<u8>(snap!(input)), pos, final!(pos), plus),
+    )
+{
+    let start = model!(pos);
+    let xs = snapshots<u8>(snap!(input));
+    if pos < input.len() {
+        let c = input[pos];
+        if c == 45 || (plus && c == 43) {
+            let _len: @(length(xs) === input.len()) = _;
+            let b: @(start < length(xs)) = _;
+            let at: @Byte(xs, start, c) = Byte::At(b) @ _;
+            pos += 1;
+            let _s: @Sign(xs, start, pos, plus) = Sign::One(model!(c)) @ (at, _, _);
+            return;
+        }
+    }
+    let _s: @Sign(xs, start, pos, plus) = Sign::Empty @ _;
+}
+
+pub prop Integer(xs: List<Snap<u8>>, start: Nat, end: Nat) {
+    Zero => {
+        Byte(xs, start, 48) && end === start + 1
+    }
+    Nonzero(c: Nat, j: Nat) => {
+        Byte(xs, start, c) && 49 <= c && c <= 57 && j === start + 1 && Digits(xs, j, end)
+    }
+}
+
+fn integer(input: &[u8], pos: &mut usize) -> (ok: bool)
+    needs(@(pos <= input.len()))
+    gives(
+        @(pos <= final!(pos)),
+        @(final!(pos) <= input.len()),
+        @(ok ==> pos < final!(pos)),
+        @(ok ==> Integer(snapshots<u8>(snap!(input)), pos, final!(pos))),
+    )
+{
+    let start = model!(pos);
+    let xs = snapshots<u8>(snap!(input));
+    let c = match super::take(&input, &mut pos) {
+        Some(c) => c,
+        None => return false,
+    };
+    let at: @Byte(xs, start, c) = _;
+    if c == 48 {
+        let zero = std::logical::subst(prove!(c === 48), |d: Nat| Byte(xs, start, d), at);
+        let _part: @Integer(xs, start, pos) = Integer::Zero @ (zero, _);
+        return true;
+    }
+    if c < 49 || c > 57 {
+        return false;
+    }
+    let j = model!(pos);
+    let _ = digits(&input, &mut pos);
+    let _part: @Integer(xs, start, pos) = Integer::Nonzero(model!(c), j) @ (at, _, _, _, _);
+    true
+}
+
+pub prop Fraction(xs: List<Snap<u8>>, start: Nat, end: Nat) {
+    Whole => {
+        start === end
+    }
+    Point(j: Nat) => {
+        Byte(xs, start, 46) && j === start + 1 && Digits(xs, j, end) && j < end
+    }
+}
+
+fn fraction(input: &[u8], pos: &mut usize) -> (ok: bool)
+    needs(@(pos <= input.len()))
+    gives(
+        @(pos <= final!(pos)),
+        @(final!(pos) <= input.len()),
+        @(ok ==> Fraction(snapshots<u8>(snap!(input)), pos, final!(pos))),
+    )
+{
+    let start = model!(pos);
+    let xs = snapshots<u8>(snap!(input));
+    if eat(&input, &mut pos, 46) {
+        let j = model!(pos);
+        if !digits(&input, &mut pos) {
+            return false;
+        }
+        let _part: @Fraction(xs, start, pos) = Fraction::Point(j) @ _;
+        return true;
+    }
+    let _whole: @Fraction(xs, start, pos) = Fraction::Whole @ _;
+    true
+}
+
+pub prop Exponent(xs: List<Snap<u8>>, start: Nat, end: Nat) {
+    Empty => {
+        start === end
+    }
+    Power(c: Nat, j: Nat, k: Nat) => {
+        Byte(xs, start, c) && (c === 69 || c === 101) && j === start + 1 && Sign(xs, j, k, true)
+            && Digits(xs, k, end)
+            && k < end
+    }
+}
+
+fn exponent(input: &[u8], pos: &mut usize) -> (ok: bool)
+    needs(@(pos <= input.len()))
+    gives(
+        @(pos <= final!(pos)),
+        @(final!(pos) <= input.len()),
+        @(ok ==> Exponent(snapshots<u8>(snap!(input)), pos, final!(pos))),
+    )
+{
+    let start = model!(pos);
+    let xs = snapshots<u8>(snap!(input));
+    if pos < input.len() {
+        let c = input[pos];
+        if c == 69 || c == 101 {
+            let _len: @(length(xs) === input.len()) = _;
+            let b: @(start < length(xs)) = _;
+            let at: @Byte(xs, start, c) = Byte::At(b) @ _;
+            pos += 1;
+            let j = model!(pos);
+            sign(&input, &mut pos, true);
+            let k = model!(pos);
+            if !digits(&input, &mut pos) {
+                return false;
+            }
+            let _part: @Exponent(xs, start, pos) = Exponent::Power(model!(c), j, k) @ (
+                at,
+                _,
+                _,
+                _,
+                _,
+                _,
+            );
+            return true;
+        }
+    }
+    let _empty: @Exponent(xs, start, pos) = Exponent::Empty @ _;
+    true
+}
+
+pub prop Number(xs: List<Snap<u8>>, start: Nat, end: Nat) {
+    Token(i: Nat, j: Nat, k: Nat) => {
+        Sign(xs, start, i, false) && Integer(xs, i, j) && Fraction(xs, j, k) && Exponent(xs, k, end)
+    }
+}
+
+pub(crate) fn number(input: &[u8], pos: &mut usize) -> (ok: bool)
+    needs(@(pos <= input.len()))
+    gives(
+        @(pos <= final!(pos)),
+        @(final!(pos) <= input.len()),
+        @(ok ==> pos < final!(pos)),
+        @(ok ==> Number(snapshots<u8>(snap!(input)), pos, final!(pos))),
+    )
+{
+    let start = model!(pos);
+    sign(&input, &mut pos, false);
+    let i = model!(pos);
+    if !integer(&input, &mut pos) {
+        return false;
+    }
+    let j = model!(pos);
+    if !fraction(&input, &mut pos) {
+        return false;
+    }
+    let k = model!(pos);
+    if !exponent(&input, &mut pos) {
+        return false;
+    }
+    let _number: @Number(snapshots<u8>(snap!(input)), start, pos) = Number::Token(i, j, k) @ _;
+    true
+}
+
+// The word is part of the model, not an arbitrary slice passed to a matcher.
+pub prop Word(xs: List<Snap<u8>>, start: Nat, end: Nat) {
+    True(i: Nat, j: Nat, k: Nat) => {
+        Byte(xs, start, 116) && Byte(xs, i, 114) && Byte(xs, j, 117) && Byte(xs, k, 101)
+            && i === start + 1
+            && j === start + 2
+            && k === start + 3
+            && end === start + 4
+    }
+    False(i: Nat, j: Nat, k: Nat, l: Nat) => {
+        Byte(xs, start, 102) && Byte(xs, i, 97) && Byte(xs, j, 108) && Byte(xs, k, 115)
+            && Byte(xs, l, 101)
+            && i === start + 1
+            && j === start + 2
+            && k === start + 3
+            && l === start + 4
+            && end === start + 5
+    }
+    Null(i: Nat, j: Nat, k: Nat) => {
+        Byte(xs, start, 110) && Byte(xs, i, 117) && Byte(xs, j, 108) && Byte(xs, k, 108)
+            && i === start + 1
+            && j === start + 2
+            && k === start + 3
+            && end === start + 4
+    }
+}
+
+pub(crate) fn keyword(input: &[u8], pos: &mut usize, c: u8) -> (ok: bool)
+    needs(@(pos <= input.len()))
+    gives(
+        @(pos <= final!(pos)),
+        @(final!(pos) <= input.len()),
+        @(ok ==> pos < final!(pos)),
+        @(ok ==> Word(snapshots<u8>(snap!(input)), pos, final!(pos))),
+    )
+{
+    let start = model!(pos);
+    let xs = snapshots<u8>(snap!(input));
+    if c == b't' {
+        if !eat(&input, &mut pos, b't') {
+            return false;
+        }
+        let i = model!(pos);
+        if !eat(&input, &mut pos, b'r') {
+            return false;
+        }
+        let j = model!(pos);
+        if !eat(&input, &mut pos, b'u') {
+            return false;
+        }
+        let k = model!(pos);
+        if !eat(&input, &mut pos, b'e') {
+            return false;
+        }
+        let _word: @Word(xs, start, pos) = Word::True(i, j, k) @ _;
+        return true;
+    }
+    if c == b'f' {
+        if !eat(&input, &mut pos, b'f') {
+            return false;
+        }
+        let i = model!(pos);
+        if !eat(&input, &mut pos, b'a') {
+            return false;
+        }
+        let j = model!(pos);
+        if !eat(&input, &mut pos, b'l') {
+            return false;
+        }
+        let k = model!(pos);
+        if !eat(&input, &mut pos, b's') {
+            return false;
+        }
+        let l = model!(pos);
+        if !eat(&input, &mut pos, b'e') {
+            return false;
+        }
+        let _word: @Word(xs, start, pos) = Word::False(i, j, k, l) @ _;
+        return true;
+    }
+    if c == b'n' {
+        if !eat(&input, &mut pos, b'n') {
+            return false;
+        }
+        let i = model!(pos);
+        if !eat(&input, &mut pos, b'u') {
+            return false;
+        }
+        let j = model!(pos);
+        if !eat(&input, &mut pos, b'l') {
+            return false;
+        }
+        let k = model!(pos);
+        if !eat(&input, &mut pos, b'l') {
+            return false;
+        }
+        let _word: @Word(xs, start, pos) = Word::Null(i, j, k) @ _;
+        return true;
+    }
+    false
+}

@@ -1,14 +1,35 @@
-use std::logical::{List, Model, length, snapshots, read_at, modify};
+use std::logical::{List, Model, length, snapshots, read_at, modify, drop_list, take_list};
+
+pub mod strings;
+
+pub prop Byte(xs: List<Snap<u8>>, i: Nat, v: Nat) {
+    At(b: @(i < length(xs))) => {
+        u8::model(read_at(xs, i, b)) === v
+    }
+}
 
 // All cursors point at the next unread byte, including on failure.
-fn take(input: &[u8], pos: &mut usize) -> Option<u8>
+fn take(input: &[u8], pos: &mut usize) -> (result: Option<u8>)
     needs(@(pos <= input.len()))
-    gives(@(pos <= final!(pos)), @(final!(pos) <= input.len()))
+    gives(
+        @(pos <= final!(pos)),
+        @(final!(pos) <= input.len()),
+        @(
+            match result {
+                Some(v) => Byte(snapshots<u8>(snap!(input)), pos, v) && final!(pos) === pos + 1,
+                None => pos === length(snapshots<u8>(snap!(input))),
+            }
+        ),
+    )
 {
     if pos == input.len() {
         return None;
     }
     let c = input[pos];
+    let xs = snapshots<u8>(snap!(input));
+    let _size: @(length(xs) === input.len()) = _;
+    let b: @(pos < length(xs)) = _;
+    let _hit: @Byte(xs, pos, c) = Byte::At(b) @ _;
     pos += 1;
     Some(c)
 }
@@ -19,11 +40,16 @@ fn eat(input: &[u8], pos: &mut usize, c: u8) -> (matched: bool)
         @(pos <= final!(pos)),
         @(final!(pos) <= input.len()),
         @(matched <==> (pos < input.len() && input[pos] === c)),
+        @(matched ==> Byte(snapshots<u8>(snap!(input)), pos, c)),
         @(matched ==> final!(pos) === pos + 1),
         @(!matched ==> final!(pos) === pos),
     )
 {
     if pos < input.len() && input[pos] == c {
+        let xs = snapshots<u8>(snap!(input));
+        let _size: @(length(xs) === input.len()) = _;
+        let b: @(pos < length(xs)) = _;
+        let _hit: @Byte(xs, pos, c) = Byte::At(b) @ _;
         pos += 1;
         return true;
     }
@@ -46,331 +72,34 @@ fn whitespace(c: u8) -> (r: bool) gives(@(r <==> (c === 32 || c === 10 || c === 
     false
 }
 
-fn space(input: &[u8], pos: &mut usize)
-    needs(@(pos <= input.len()))
-    gives(@(pos <= final!(pos)), @(final!(pos) <= input.len()))
-{
-    let start = pos;
-    let mut bounds: @(start <= pos && pos <= input.len()) = _;
-    while pos < input.len() && whitespace(input[pos]) {
-        pos += 1;
-        bounds = _;
+pub mod tokens;
+
+pub mod document;
+
+use self::tokens::{Spaces, space};
+pub use self::document::Span;
+use self::document::{value, Parsed};
+
+// The entire document consists of a single value with surrounding whitespace.
+// An empty span means no matching field was encountered at depth zero.
+pub prop Document(xs: List<Snap<u8>>, key: List<Snap<u8>>, lo: Nat, hi: Nat) {
+    Whole(i: Nat, j: Nat) => {
+        Spaces(xs, 0, i) && Parsed(xs, key, 0, i, j, 0, false, lo, hi) && Spaces(xs, j, length(xs))
     }
 }
 
-fn digits(input: &[u8], pos: &mut usize) -> bool
-    needs(@(pos <= input.len()))
-    gives(@(pos <= final!(pos)), @(final!(pos) <= input.len()))
-{
-    let start = pos;
-    let mut bounds: @(start <= pos && pos <= input.len()) = _;
-    while pos < input.len() && input[pos].is_ascii_digit() {
-        pos += 1;
-        bounds = _;
-    }
-    pos != start
-}
-
-// Keep the spelling, including negative zero and arbitrarily large exponents.
-fn number(input: &[u8], pos: &mut usize) -> bool
-    needs(@(pos <= input.len()))
-    gives(@(pos <= final!(pos)), @(final!(pos) <= input.len()))
-{
-    let start = pos;
-    let _ = eat(&input, &mut pos, b'-');
-    let zero = eat(&input, &mut pos, b'0');
-    let mut bounds: @(start <= pos && pos <= input.len()) = _;
-    if !zero {
-        if !digits(&input, &mut pos) {
-            return false;
-        }
-        bounds = _;
-    }
-    let point = eat(&input, &mut pos, b'.');
-    bounds = _;
-    if point {
-        if !digits(&input, &mut pos) {
-            return false;
-        }
-        bounds = _;
-    }
-    let mut exponent = eat(&input, &mut pos, b'e');
-    bounds = _;
-    if !exponent {
-        exponent = eat(&input, &mut pos, b'E');
-        bounds = _;
-    }
-    if exponent {
-        let plus = eat(&input, &mut pos, b'+');
-        bounds = _;
-        if !plus {
-            let _ = eat(&input, &mut pos, b'-');
-            bounds = _;
-        }
-        return digits(&input, &mut pos);
-    }
-    true
-}
-
-// Read one Unicode scalar, rejecting overlong encodings and surrogate values.
-fn utf8(input: &[u8], pos: &mut usize) -> Option<u32>
-    needs(@(pos <= input.len()))
-    gives(@(pos <= final!(pos)), @(final!(pos) <= input.len()))
-{
-    let lead = take(&input, &mut pos)?;
-    if lead < 0x80 {
-        return Some(lead as u32);
-    }
-    if lead < 0xc2 || lead > 0xf4 {
-        return None;
-    }
-    let (mut code, mut count, minimum) = if lead < 0xe0 {
-        ((lead & 31) as u32, 1u8, 0x80u32)
-    } else if lead < 0xf0 {
-        ((lead & 15) as u32, 2u8, 0x800u32)
-    } else {
-        ((lead & 7) as u32, 3u8, 0x10000u32)
-    };
-    let start = pos;
-    let mut bounds: @(start <= pos && pos <= input.len()) = _;
-    while count > 0 {
-        let byte = take(&input, &mut pos)?;
-        bounds = _;
-        if byte < 0x80 || byte > 0xbf {
-            return None;
-        }
-        code = code.wrapping_mul(64) | ((byte & 63) as u32);
-        count -= 1;
-    }
-    if code < minimum || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) {
-        return None;
-    }
-    Some(code)
-}
-
-fn quad(input: &[u8], pos: &mut usize) -> Option<u32>
-    needs(@(pos <= input.len()))
-    gives(@(pos <= final!(pos)), @(final!(pos) <= input.len()))
-{
-    let mut code = 0u32;
-    let start = pos;
-    let mut bounds: @(start <= pos && pos <= input.len()) = _;
-    let mut i = 0usize;
-    while i < 4 {
-        let c = take(&input, &mut pos)?;
-        bounds = _;
-        let digit = if b'0' <= c && c <= b'9' {
-            c - b'0'
-        } else if b'a' <= c && c <= b'f' {
-            c - b'a' + 10
-        } else if b'A' <= c && c <= b'F' {
-            c - b'A' + 10
-        } else {
-            return None;
-        };
-        code = code.wrapping_mul(16) | (digit as u32);
-        i += 1;
-    }
-    Some(code)
-}
-
-fn escape(input: &[u8], pos: &mut usize) -> Option<u32>
-    needs(@(pos <= input.len()))
-    gives(@(pos <= final!(pos)), @(final!(pos) <= input.len()))
-{
-    let c = take(&input, &mut pos)?;
-    if c == b'"' || c == b'\\' || c == b'/' {
-        return Some(c as u32);
-    }
-    if c != b'u' {
-        return match c {
-            b'b' => Some(8),
-            b'f' => Some(12),
-            b'n' => Some(10),
-            b'r' => Some(13),
-            b't' => Some(9),
-            _ => None,
-        };
-    }
-    let high = quad(&input, &mut pos)?;
-    if high < 0xd800 || high > 0xdfff {
-        return Some(high);
-    }
-    if high > 0xdbff {
-        return None;
-    }
-    if !eat(&input, &mut pos, b'\\') {
-        return None;
-    }
-    if !eat(&input, &mut pos, b'u') {
-        return None;
-    }
-    let low = quad(&input, &mut pos)?;
-    if low < 0xdc00 || low > 0xdfff {
-        return None;
-    }
-    Some(0x10000 + ((high - 0xd800) * 1024) + (low - 0xdc00))
-}
-
-// Compare decoded scalars so "a" and "\u0061" find the same field.
-// A mismatch stops comparison but never stops validation.
-fn string(input: &[u8], pos: &mut usize, key: &[u8]) -> Option<bool>
-    needs(@(pos <= input.len()))
-    gives(@(pos <= final!(pos)), @(final!(pos) <= input.len()))
-{
-    if !eat(&input, &mut pos, b'"') {
-        return None;
-    }
-    let mut k = 0usize;
-    let mut equal = true;
-    let start = pos;
-    let mut bounds: @(start <= pos && pos <= input.len()) = _;
-    let mut inside: @(k <= key.len()) = _;
-    loop {
-        if pos >= input.len() || input[pos] < 32 {
-            return None;
-        }
-        if eat(&input, &mut pos, b'"') {
-            return Some(equal && k == key.len());
-        }
-        let scalar = if eat(&input, &mut pos, b'\\') {
-            escape(&input, &mut pos)?
-        } else {
-            utf8(&input, &mut pos)?
-        };
-        bounds = _;
-        if equal {
-            equal = match utf8(&key, &mut k) {
-                Some(wanted) => scalar == wanted,
-                None => false,
-            };
-            inside = _;
-        }
-    }
-}
-
-fn literal(input: &[u8], pos: &mut usize, word: &[u8]) -> Option<()>
-    needs(@(pos <= input.len()))
-    gives(@(pos <= final!(pos)), @(final!(pos) <= input.len()))
-{
-    let start = pos;
-    let mut bounds: @(start <= pos && pos <= input.len()) = _;
-    let mut i = 0usize;
-    while i < word.len() {
-        if !eat(&input, &mut pos, word[i]) {
-            return None;
-        }
-        bounds = _;
-        i += 1;
-    }
-    Some(())
-}
-
-// Only a top-level object records a match. The empty range means no match.
-#[derive(Copy)]
-struct Span {
-    start: usize,
-    end: usize,
-}
-
-fn value(input: &[u8], pos: &mut usize, depth: usize, key: &[u8]) -> (hit: Option<Span>)
-    needs(@(pos <= input.len()))
-    gives(
-        @(pos <= final!(pos)),
-        @(final!(pos) <= input.len()),
-        @(
-            match hit {
-                Some(s) => s.start <= s.end && s.end <= input.len(),
-                None => true,
-            }
-        ),
-    )
-{
-    if pos >= input.len() {
-        return None;
-    }
-    let c = input[pos];
-    let mut selected = Span { start: 0, end: 0 };
-    if c != b'{' && c != b'[' {
-        match c {
-            b'"' => {
-                let _ = string(&input, &mut pos, &key)?;
-                return Some(selected);
-            },
-            b't' => {
-                let word = [b't', b'r', b'u', b'e'];
-                literal(&input, &mut pos, &word[..])?;
-                return Some(selected);
-            },
-            b'f' => {
-                let word = [b'f', b'a', b'l', b's', b'e'];
-                literal(&input, &mut pos, &word[..])?;
-                return Some(selected);
-            },
-            b'n' => {
-                let word = [b'n', b'u', b'l', b'l'];
-                literal(&input, &mut pos, &word[..])?;
-                return Some(selected);
-            },
-            _ => {
-                if !number(&input, &mut pos) {
-                    return None;
-                }
-                return Some(selected);
-            },
-        }
-    }
-    if depth >= 64 {
-        return None;
-    }
-    let object = c == b'{';
-    let close = if object {
-        b'}'
-    } else {
-        b']'
-    };
-    pos += 1;
-    space(&input, &mut pos);
-    if eat(&input, &mut pos, close) {
-        return Some(selected);
-    }
-    let first = pos;
-    let mut bounds: @(first <= pos && pos <= input.len()) = _;
-    let mut fits: @(selected.start <= selected.end && selected.end <= input.len()) = _;
-    loop {
-        let mut found = false;
-        if object {
-            found = string(&input, &mut pos, &key)?;
-            space(&input, &mut pos);
-            if !eat(&input, &mut pos, b':') {
-                return None;
-            }
-            space(&input, &mut pos);
-            bounds = _;
-        }
-        let start = pos;
-        let _ = value(&input, &mut pos, depth + 1, &key)?;
-        if depth == 0 && found {
-            selected = Span { start: start, end: pos };
-            fits = _;
-        }
-        space(&input, &mut pos);
-        if eat(&input, &mut pos, close) {
-            return Some(selected);
-        }
-        if !eat(&input, &mut pos, b',') {
-            return None;
-        }
-        space(&input, &mut pos);
-        bounds = _;
-    }
-}
-
-fn read(input: &[u8], key: &[u8]) -> (hit: Option<Span>)
+// None means rejected. An empty span means accepted with no matching field.
+pub fn locate(input: &[u8], key: &[u8]) -> (hit: Option<Span>)
     gives(
         @(
             match hit {
-                Some(s) => s.start <= s.end && s.end <= input.len(),
+                Some(s) => s.start <= s.end && s.end <= input.len()
+                    && Document(
+                        snapshots<u8>(snap!(input)),
+                        snapshots<u8>(snap!(key)),
+                        s.start,
+                        s.end,
+                    ),
                 None => true,
             }
         ),
@@ -378,16 +107,44 @@ fn read(input: &[u8], key: &[u8]) -> (hit: Option<Span>)
 {
     let mut pos = 0usize;
     space(&input, &mut pos);
+    let i = model!(pos);
     let selected = value(&input, &mut pos, 0, &key)?;
+    let j = model!(pos);
     space(&input, &mut pos);
     if pos != input.len() {
         return None;
     }
+    let xs = snapshots<u8>(snap!(input));
+    let target = snapshots<u8>(snap!(key));
+    let trailing: @Spaces(xs, j, pos) = _;
+    let _size: @(length(xs) === input.len()) = _;
+    let end = std::logical::subst(prove!(pos === length(xs)), |n: Nat| Spaces(xs, j, n), trailing);
+    let _document: @Document(xs, target, selected.start, selected.end) = Document::Whole(i, j) @ (
+        _,
+        _,
+        end,
+    );
     Some(selected)
 }
 
-pub fn valid(input: &[u8]) -> bool {
-    read(&input, &input[..0]).is_some()
+pub prop Accepted(xs: List<Snap<u8>>) {
+    Parsed(key: List<Snap<u8>>, lo: Nat, hi: Nat) => {
+        Document(xs, key, lo, hi)
+    }
+}
+
+pub fn valid(input: &[u8]) -> (ok: bool) gives(@(ok ==> Accepted(snapshots<u8>(snap!(input))))) {
+    let key = &input[..0];
+    let s = match locate(&input, &key) {
+        Some(s) => s,
+        None => return false,
+    };
+    let _ok: @Accepted(snapshots<u8>(snap!(input))) = Accepted::Parsed(
+        snapshots<u8>(snap!(key)),
+        model!(s.start),
+        model!(s.end),
+    ) @ _;
+    true
 }
 
 // A derivation from the empty prefix. Each step consumes one input byte.
@@ -474,7 +231,7 @@ fn write(input: &[u8], out: &mut [u8]) -> (size: Option<usize>)
             match size {
                 Some(n) => n <= out.len() && n <= input.len()
                     && Compact(snapshots<u8>(snap!(input)), snapshots<u8>(snap!(final!(out))), n),
-                None => true,
+                None => out.len() < input.len(),
             }
         ),
     )
@@ -574,6 +331,7 @@ pub fn compact(input: &[u8], out: &mut [u8]) -> (size: Option<usize>)
         @(
             match size {
                 Some(n) => n <= out.len() && n <= input.len()
+                    && Accepted(snapshots<u8>(snap!(input)))
                     && Compact(snapshots<u8>(snap!(input)), snapshots<u8>(snap!(final!(out))), n),
                 None => true,
             }
@@ -583,7 +341,65 @@ pub fn compact(input: &[u8], out: &mut [u8]) -> (size: Option<usize>)
     if !valid(&input) {
         return None;
     }
-    write(&input, &mut out)
+    let n = write(&input, &mut out)?;
+    Some(n)
+}
+
+pub prop Projection(xs: List<Snap<u8>>, key: List<Snap<u8>>, out: List<Snap<u8>>, n: Nat) {
+    Field(lo: Nat, hi: Nat) => {
+        Document(xs, key, lo, hi) && lo < hi && hi <= length(xs)
+            && Compact(drop_list(lo, take_list(hi, xs)), out, n)
+    }
+}
+
+// Reuse a checked span. The query and the evidence that ties the span
+// to this document are erased. A buffer as large as the span always fits.
+pub fn write_field(input: &[u8], s: Span, out: &mut [u8], target: List<Snap<u8>>) -> (
+    size: Option<usize>,
+)
+    needs(
+        @(s.start < s.end),
+        @(s.end <= input.len()),
+        @Document(snapshots<u8>(snap!(input)), target, s.start, s.end),
+    )
+    gives(
+        @(final!(out).len() === out.len()),
+        @(
+            match size {
+                Some(n) => n <= out.len() && n <= input.len() && s.start + n <= s.end
+                    && Compact(
+                        drop_list(s.start, take_list(s.end, snapshots<u8>(snap!(input)))),
+                        snapshots<u8>(snap!(final!(out))),
+                        n,
+                    )
+                    && Projection(
+                        snapshots<u8>(snap!(input)),
+                        target,
+                        snapshots<u8>(snap!(final!(out))),
+                        n,
+                    ),
+                None => s.start + out.len() < s.end,
+            }
+        ),
+    )
+{
+    let xs = snapshots<u8>(snap!(input));
+    let _size: @(length(xs) === input.len()) = _;
+    let lo = model!(s.start);
+    let hi = model!(s.end);
+    let doc: @Document(xs, target, lo, hi) = _;
+    let part = &input[s.start..s.end];
+    let _width: @(lo + part.len() === hi) = _;
+    let n = write(&part, &mut out)?;
+    let result = snapshots<u8>(snap!(out));
+    let compacted: @Compact(drop_list(lo, take_list(hi, xs)), result, n) = _;
+    let _field: @Projection(xs, target, result, n) = Projection::Field(lo, hi) @ (
+        doc,
+        _,
+        _,
+        compacted,
+    );
+    Some(n)
 }
 
 // Validate the whole document before writing the last field with this name.
@@ -592,18 +408,22 @@ pub fn project(input: &[u8], key: &[u8], out: &mut [u8]) -> (size: Option<usize>
         @(final!(out).len() === out.len()),
         @(
             match size {
-                Some(n) => n <= out.len() && n <= input.len(),
+                Some(n) => n <= out.len() && n <= input.len()
+                    && Projection(
+                        snapshots<u8>(snap!(input)),
+                        snapshots<u8>(snap!(key)),
+                        snapshots<u8>(snap!(final!(out))),
+                        n,
+                    ),
                 None => true,
             }
         ),
     )
 {
-    let s = read(&input, &key)?;
+    let s = locate(&input, &key)?;
     if s.start == s.end {
         return None;
     }
-    let part = &input[s.start..s.end];
-    let _shorter: @(part.len() <= input.len()) = _;
-    let n = write(&part, &mut out)?;
+    let n = write_field(&input, s, &mut out, snapshots<u8>(snap!(key)))?;
     Some(n)
 }
