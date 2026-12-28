@@ -1366,6 +1366,25 @@ example : RuleTask.apply (some (Transforms.LawApply.stage check (trans 4) (args.
     .reject .tooFew := rfl
 end
 
+section
+open Validity.LogicalExamples
+
+example : RuleTask.apply (some (Transforms.LogicalUse.stage nested [] []
+    (scope,.equiv))) .pending =
+    .advance (.filled (.related (Validity.LogicalLift.sequence
+      (Validity.LogicalLift.optional key)).rel [] [])) := rfl
+example : RuleTask.apply (some (Transforms.LogicalUse.stage nested [] []
+    ((fun k => decide (k ≠ 1)),.equiv))) .pending = .reject .partialEquiv := rfl
+example : RuleTask.apply (some (Transforms.LogicalUse.stage nested [] []
+    ((fun k => decide (k ≠ 1)),.same))) .pending = .advance (.filled (.identity [] [])) := rfl
+example : RuleTask.apply (some (Transforms.LogicalPlan.stage
+    (Validity.LogicalEntry.tuple (fun _ : Fin 13 => key)
+      (fun _ => byKey .totalOrder) 5) scope)) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.LogicalUse.stage (byKey .equiv) (7,true) (7,false)
+    (scope,.le))) .pending = .reject .partialOrder := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -1519,7 +1538,11 @@ run_cmd do
         `Reference.Validity.LawInstall, `Reference.Validity.LawDictionary,
         `Reference.Validity.LawProgram, `Reference.Validity.LawTotalOrder,
         `Reference.Validity.LawApplications, `Reference.Validity.LawExamples,
-        `Reference.Validity.LawUses].any
+        `Reference.Validity.LawUses,
+        `Reference.Validity.LogicalLift, `Reference.Validity.LogicalPlan,
+        `Reference.Validity.LogicalEntry, `Reference.Validity.LogicalUse,
+        `Reference.Validity.LogicalMembers, `Reference.Validity.LogicalExamples,
+        `Reference.Validity.LogicalFields].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

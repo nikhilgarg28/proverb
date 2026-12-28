@@ -286,6 +286,13 @@ import Reference.Validity.LawTotalOrder
 import Reference.Validity.LawApplications
 import Reference.Validity.LawExamples
 import Reference.Validity.LawUses
+import Reference.Validity.LogicalLift
+import Reference.Validity.LogicalPlan
+import Reference.Validity.LogicalEntry
+import Reference.Validity.LogicalUse
+import Reference.Validity.LogicalMembers
+import Reference.Validity.LogicalExamples
+import Reference.Validity.LogicalFields
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases

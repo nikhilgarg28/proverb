@@ -2212,6 +2212,40 @@
     }
   },
   "Trait evidence": {
+    "LogicalFields": {
+      "Reference.Validity.Stage.check": ["no_order"],
+      "evidence": ["membership", "reflexivity"],
+      "verdict Reference.Validity.Stage.check": ["relation"]
+    },
+    "LogicalExamples": {
+      "Reference.Validity.LogicalPlan.lookup": ["tuple_boundary"],
+      "Reference.Validity.Stage.check": ["hidden", "right_required"],
+      "evidence": ["apart_laws", "distinct", "installed", "partial_sequence"]
+    },
+    "LogicalMembers": {
+      "evidence": ["admitted", "characterized", "compare_cases", "equiv_iff", "order_iff", "partial_iff", "possible"]
+    },
+    "LogicalUse": {
+      "Reference.Validity.Stage.check": ["absent", "identity", "wide"],
+      "evidence": ["coherent", "exact_term", "seq"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.Stage.check": ["before", "equality"]
+    },
+    "LogicalEntry": {
+      "Reference.Validity.LogicalPlan.lookup": ["wide"],
+      "evidence": ["children", "result_ready", "tuple_ready", "unary_ready"],
+      "verdict Reference.Validity.LogicalPlan.lookup": ["tuple_selected"]
+    },
+    "LogicalPlan": {
+      "Reference.Validity.LogicalPlan.lookup": ["denied", "stable"],
+      "Reference.Validity.LogicalPlan.visible": ["available", "blocked"],
+      "evidence": ["monotone"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.LogicalPlan.lookup": ["found"]
+    },
+    "LogicalLift": {
+      "evidence": ["base", "from_total", "option_laws", "parents", "primitive", "product_laws", "sequence_laws", "sequence_partial", "sequence_weak", "sum_laws", "sum_partial", "via"]
+    },
     "LawUses": {
       "evidence": ["best", "forward", "identity", "invalid_empty", "ledger", "maximum", "no_call", "no_copy", "own_order", "piece", "related", "right", "shifted_call", "shifted_target", "use_at", "weaken", "wrap"]
     },

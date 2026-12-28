@@ -2093,7 +2093,7 @@
         "quote": "Extends `gen.derive.model.relations`: `#[model(derive(PartialEquiv, Equiv, ExactEquiv))]` asks for those implementations on the structural model, and `PartialEquiv`, `Equiv` and `ExactEquiv` in the `derive` of a logical type ask for them on the type."
       },
       {
-        "scope": "Generated proofs cover field payloads, product fields, each sum variant, unit, empty types and smaller recursive values. They instantiate the ordinary declaration judgment.",
+        "scope": "Generated proofs cover field payloads, product fields, each sum variant, unit, empty types and smaller recursive values. They instantiate the ordinary declaration judgment. At a resolved derive, lookup checks every compared field and obtains exactly the recursive relation. Deriving Equiv alone cannot supply ordering.",
         "exhaustive": "The induction covers every finite value or derivation of the schema, including repeated fields. Each law is proved at its own level. A mutually recursive declaration needs written members.",
         "proofs": [
           "DerivedRelation.symmetric",
@@ -2117,7 +2117,10 @@
           "EquivalenceOrder.check_preserves",
           "EquivalenceOrder.joins",
           "EquivalenceOrder.outcomes_iff",
-          "EquivalenceOrder.agrees_with_pipeline"
+          "EquivalenceOrder.agrees_with_pipeline",
+          "LogicalFields.relation",
+          "LogicalFields.reflexivity",
+          "LogicalFields.no_order"
         ],
         "quote": "The derive writes each implementation with its `symm`, `trans`, `refl` and `exact` proofs, which are checked like written ones."
       },
@@ -2978,23 +2981,29 @@
     ]
   },
   "gen.std.logical": {
-    "open": "Complete the audit of compound logical carriers and their visible declarations. Integrate the additional English clause from RFC 0179 on #951 in the reviewed partition when that text is present.",
     "parts": [
       {
         "quote": "Relations on logical types are traits whose members are logic fns. | Trait | Members and laws | |---|---| | `PartialEquiv` | `equiv(a, b) -> Prop`; symmetric and transitive. It is what `==` means on the type | | `Equiv: PartialEquiv` | Reflexive as well |",
-        "scope": "PartialEquiv supplies a logical predicate with symmetry and transitivity. Equiv adds reflexivity. An ordered entry supplies that same parent predicate to logical equality. A runtime PartialEq bound projects the entry for its model.",
+        "scope": "PartialEquiv supplies a logical predicate with symmetry and transitivity. Equiv adds reflexivity. An ordered entry supplies that same parent predicate to logical equality. A runtime PartialEq bound projects the entry for its model. The signatures of symm, trans and refl characterize these classes. A missing declaration blocks equivalence but leaves identity available.",
         "proofs": [
           "LogicalCarrier.parents",
           "LogicalComparison.resolves",
           "LogicalComparison.rejects",
           "LogicalComparison.meaning",
           "LogicalComparison.selected",
-          "LogicalCases.from_parent"
-        ]
+          "LogicalCases.from_parent",
+          "LogicalLift.base",
+          "LogicalMembers.partial_iff",
+          "LogicalMembers.equiv_iff",
+          "LogicalUse.equality",
+          "LogicalUse.absent",
+          "LogicalUse.identity"
+        ],
+        "exhaustive": "The equivalences quantify over every relation and every value. Each parent and both comparison outcomes are characterized with no assumption of reflexivity at the partial level."
       },
       {
         "quote": "| `TotalOrder: Equiv` | `le(a, b) -> Prop`; a total order whose two-way case is `equiv` |",
-        "scope": "The two-way case is equivalence and order respects equivalent representatives in both arguments. Directions are unique. Given totality, existence of a direction for every pair is equivalent to a case proof for each directed comparison. Under the owner decision recorded in RFC 0179 on #951, every TotalOrder entry supplies le_decidable. Installation checks this particular member separately from the other laws. A generic call yields the directed disjunction and leaves the surrounding runtime state unchanged. Key forwards the proof to Nat. All tuple arities obtain case proofs from their components, subject to library lookup. RFC 0060 adds PartialOrder over PartialEquiv and makes TotalOrder inherit it. Transitivity and the tie law hold on the whole model carrier. The proofs lift both levels to products, sequences and the two sums. They also exhibit a non-reflexive relation that cannot support a total order. Each order level requires the applicable parent entries and proof bodies. IEEE comparison satisfies the partial laws but fails reflexivity and totality. Logical and runtime comparisons share those laws on the clamp example. Given Equiv, the full set of logical proof signatures is equivalent to the order judgment. Both runtime comparison guarantees follow from that same model and the comparison contract.",
+        "scope": "The two-way case is equivalence and order respects equivalent representatives in both arguments. Directions are unique. Given totality, existence of a direction for every pair is equivalent to a case proof for each directed comparison. Under the owner decision recorded in RFC 0179 on #951, every TotalOrder entry supplies le_decidable. Installation checks this particular member separately from the other laws. A generic call yields the directed disjunction and leaves the surrounding runtime state unchanged. Key forwards the proof to Nat. All tuple arities obtain case proofs from their components, subject to library lookup. RFC 0060 adds PartialOrder over PartialEquiv and makes TotalOrder inherit it. Transitivity and the tie law hold on the whole model carrier. The proofs lift both levels to products, sequences and the two sums. They also exhibit a non-reflexive relation that cannot support a total order. Each order level requires the applicable parent entries and proof bodies. IEEE comparison satisfies the partial laws but fails reflexivity and totality. Logical and runtime comparisons share those laws on the clamp example. Given Equiv, the full set of logical proof signatures is equivalent to the order judgment. Both runtime comparison guarantees follow from that same model and the comparison contract. A selected implementation satisfies precisely the logical member requirements for its level. All successful paths through the hierarchy produce the same comparison term. The aggregate of the required member proofs is equivalent to the existence of a complete declaration.",
         "proofs": [
           "ModelOrder.unique",
           "ModelOrder.directions",
@@ -3061,17 +3070,28 @@
           "LawTotalOrder.full_order",
           "LawTotalOrder.runtime",
           "LawTotalOrder.cases_required",
-          "LawTotalOrder.word"
+          "LawTotalOrder.word",
+          "LogicalLift.parents",
+          "LogicalLift.from_total",
+          "LogicalMembers.order_iff",
+          "LogicalMembers.characterized",
+          "LogicalMembers.admitted",
+          "LogicalMembers.compare_cases",
+          "LogicalMembers.possible",
+          "LogicalUse.exact_term",
+          "LogicalUse.coherent",
+          "LogicalUse.before"
         ],
         "authority": {
           "rfc": "0060",
           "chapter": "spec/60-proposed-floats.md",
           "passage": "`gen.std.logical`, revised: the table gains a trait between `PartialEquiv` and `TotalOrder`. | Trait | Members and laws | |---|---| | `PartialOrder: PartialEquiv` | `le(a, b) -> Prop`; transitive; `le(a, b) && le(b, a)` exactly when `equiv(a, b)`. `a < b` is `le(a, b) && !equiv(a, b)` | | `TotalOrder: Equiv + PartialOrder` | `le` is total |"
-        }
+        },
+        "exhaustive": "The four logical levels have separate signatures and proof judgments. The tie, transitivity, strict comparison and totality laws and the required comparison cases cover all operands. The partial level includes incomparable pairs. The amendment also applies to IEEE carriers outside runtime images."
       },
       {
         "quote": "The laws hold of every value of the logical type, not only of models that some runtime value has. `Int`, `Nat`, `Bool` and the bounded integers implement them with `equiv` as `===`.",
-        "scope": "All the named carriers provide total orders including the proof by cases and have exact equivalence. Declarations quantify over the whole logical carrier with no premise about representability.",
+        "scope": "All the named carriers provide total orders including the proof by cases and have exact equivalence. Declarations quantify over the whole logical carrier with no premise about representability. All four levels follow for every primitive carrier and its specified operations.",
         "proofs": [
           "LogicalScalar.natural",
           "LogicalScalar.integer",
@@ -3080,23 +3100,76 @@
           "LogicalScalar.nat_order",
           "LogicalScalar.int_order",
           "LogicalCarrier.partial_possible",
-          "LogicalCarrier.total_possible"
-        ]
+          "LogicalCarrier.total_possible",
+          "LogicalLift.primitive"
+        ],
+        "exhaustive": "The scalar family includes Nat, Int, Bool and both signedness choices at every bounded width. Each has a total order over the full carrier with identity as equivalence."
       },
       {
         "quote": "A compound logical type lifts its components' relations where it implements them: two `Seq`s are equivalent when they have one length and equivalent elements.",
-        "scope": "Seq equivalence holds exactly when lengths agree and the element relation holds at each position.",
+        "scope": "Seq equivalence holds exactly when lengths agree and the element relation holds at each position. Arbitrary nesting composes checked evidence at the requested level. Sums, options, products, sequences and projections preserve the laws, including partial relations. Recursive derives use the compared fields at their own level. A set uses its extensional membership relation. At each declared head, a visible key and all required children are necessary. The exact source tree survives successful lookup. An empty payload never licenses bypassing a missing component.",
         "proofs": [
-          "LogicalCarrier.pointwise"
-        ]
+          "LogicalCarrier.pointwise",
+          "LogicalLift.sequence_partial",
+          "LogicalLift.sequence_weak",
+          "LogicalLift.sequence_laws",
+          "LogicalLift.sum_partial",
+          "LogicalLift.sum_laws",
+          "LogicalLift.via",
+          "LogicalLift.option_laws",
+          "LogicalLift.product_laws",
+          "LogicalPlan.available",
+          "LogicalPlan.blocked",
+          "LogicalPlan.monotone",
+          "LogicalPlan.found",
+          "LogicalPlan.denied",
+          "LogicalPlan.stable",
+          "LogicalEntry.children",
+          "LogicalEntry.unary_ready",
+          "LogicalEntry.result_ready",
+          "LogicalEntry.tuple_ready",
+          "LogicalEntry.tuple_selected",
+          "LogicalEntry.wide",
+          "LogicalUse.seq",
+          "LogicalUse.wide",
+          "LogicalExamples.installed",
+          "LogicalExamples.distinct",
+          "LogicalExamples.hidden",
+          "LogicalExamples.apart_laws",
+          "LogicalExamples.partial_sequence",
+          "LogicalExamples.right_required",
+          "LogicalExamples.tuple_boundary",
+          "LogicalFields.relation",
+          "LogicalFields.reflexivity",
+          "LogicalFields.no_order",
+          "LogicalFields.membership"
+        ],
+        "exhaustive": "For any finite resolved tree the two verdicts are equivalent to full visibility or an absent declaration anywhere. Every successful tree proves the laws on all its values. The sequence theorem characterizes equality of arbitrary lengths and component relations at all valid positions. Structural lifting also covers recursive values and heterogeneous products, without postulating a blanket implementation."
       }
-    ]
+    ],
+    "complete": "The rule describes operations on resolved logical carriers and the laws and evidence needed to use them. RFC 0060 adds partial orders and RFC 0179 on the companion branch explicitly requires the proof by cases. The compound clause is conditional on an applicable declaration. The rules for particular heads govern which ones exist. Resolution of source names, derive requests and proof construction belong to their own judgments.",
+    "witnesses": {
+      "litmus-packages/floats/clamp-nan-handled.accept.json": "IeeeClamp.handled"
+    },
+    "resolutionRejections": {
+      "litmus/logic-prop/std-propositions.reject.prvb": "error[P0103]: the module `std` has no module `boards` inside it"
+    },
+    "companion": {
+      "rfc": "0179",
+      "part": 1,
+      "quote": "| `TotalOrder: Equiv` | `le(a, b) -> Prop`; a total order whose two-way case is `equiv` | Every `TotalOrder` implementation defines the logic member `le_decidable(a: Self, b: Self) -> @(Self::le(a, b) || !Self::le(a, b))`. It must supply a checked proof for all pairs. A `T: TotalOrder` bound suffices to call `T::le_decidable(a, b)`. In particular, a lexicographic order can distinguish a tie from a strict comparison using the existing component bounds. This proof is erased and gives no decision procedure for arbitrary propositions.",
+      "witnesses": {
+        "litmus-packages/logical-order/cases.accept.json": "LogicalMembers.compare_cases",
+        "litmus-packages/logical-order/member.accept.json": "OrderMember.forwarded",
+        "litmus-packages/logical-order/member.reject.json": "OrderMember.absent"
+      }
+    }
   },
   "gen.std.logical.laws": {
     "complete": "Pass 1 covers the whole law declaration over an arbitrary resolved logical carrier and predicate. Written, generated and library members all require proofs of the same propositions.",
     "parts": [
       {
-        "scope": "The named trait owns equiv, symm and trans. Admission requires the submitted relation and both proofs with the argument directions in their signatures. Sequence and sum relations preserve symmetry and transitivity without assuming reflexivity. Law admission agrees with the parent of a partial order. A constant predicate and key-only record projection provide symmetric, transitive examples.",
+        "scope": "The named trait owns equiv, symm and trans. Admission requires the submitted relation and both proofs with the argument directions in their signatures. Sequence and sum relations preserve symmetry and transitivity without assuming reflexivity. Law admission agrees with the parent of a partial order. A constant predicate and key-only record projection provide symmetric, transitive examples. Interpreting the two proof members gives exactly the partial equivalence laws. The sequence instance preserves those laws without requiring a runtime operation.",
         "exhaustive": "The admission equivalence quantifies over every declaration, including an absent relation or member, and characterizes all and only the admitted evidence.",
         "proofs": [
           "Equivalence.partial_admission",
@@ -3113,7 +3186,9 @@
           "LogicalCarrier.parents",
           "LogicalCases.flagLaws",
           "LogicalCases.key_laws",
-          "LogicalCases.record"
+          "LogicalCases.record",
+          "LogicalLift.sequence_partial",
+          "LogicalMembers.partial_iff"
         ],
         "quote": "`PartialEquiv` has, beside `equiv`, the members `logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a)` and `logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c)`, which every implementation defines, with no default."
       },
@@ -3169,7 +3244,7 @@
     "complete": "Pass 1 covers every submitted Equiv member and each builtin carrier class named by the rule. The inputs are resolved relations and member proof evidence.",
     "parts": [
       {
-        "scope": "Equiv inherits PartialEquiv and requires one new proof, reflexivity for every value. An equality between two values suffices to relate them. Reflexivity discharges the reverse implication of the Structural law. For each sum type the extra Eq law follows by reflexivity on the active payload. Total order admission checks the Equiv parent even though totality also forces reflexivity.",
+        "scope": "Equiv inherits PartialEquiv and requires one new proof, reflexivity for every value. An equality between two values suffices to relate them. Reflexivity discharges the reverse implication of the Structural law. For each sum type the extra Eq law follows by reflexivity on the active payload. Total order admission checks the Equiv parent even though totality also forces reflexivity. Interpreting the additional member agrees with the declaration judgment.",
         "exhaustive": "Admission is an equivalence on arbitrary inherited declarations and submitted bodies. Reflexivity is checked for the entire logical carrier.",
         "proofs": [
           "Equivalence.named_laws",
@@ -3196,19 +3271,21 @@
           "Equality.optional_needs",
           "Equality.outcome_needs",
           "LogicalCarrier.parents",
-          "LogicalCarrier.total_possible"
+          "LogicalCarrier.total_possible",
+          "LogicalMembers.equiv_iff"
         ],
         "quote": "`Equiv` has one member, `logic fn refl(a: Self) -> @(a == a)`, which every implementation defines. It names the reflexivity that `gen.std.logical` states for `Equiv`; its body is a proof the kernel checks."
       },
       {
-        "scope": "The builtin declaration supplies checked members for pointwise sequences, extensional sets and signed or unsigned bounded integers at the resolved width. The Seq relation characterizes length and every corresponding position.",
+        "scope": "The builtin declaration supplies checked members for pointwise sequences, extensional sets and signed or unsigned bounded integers at the resolved width. The Seq relation characterizes length and every corresponding position. The builtin set relation supplies the same reflexivity member using extensional membership.",
         "exhaustive": "The builtin cases construct declarations. The sequence case uses element reflexivity and list induction. The set argument ranges over membership observations, and the integer proof uses sameness.",
         "proofs": [
           "EquivalenceLibrary.builtin_member",
           "EquivalenceLibrary.elements_refl",
           "EquivalenceLibrary.elements_equiv",
           "EquivalenceLibrary.library_members",
-          "LogicalCarrier.pointwise"
+          "LogicalCarrier.pointwise",
+          "LogicalFields.membership"
         ],
         "quote": "Builtin carriers without source (`Seq`, `Set`, the bounded integers) get `refl` from their builtin declaration."
       },
@@ -3350,7 +3427,7 @@
     ]
   },
   "gen.std.tuple-impl": {
-    "open": "Relate lookup to the ordinary predeclared and checked implementations, including logical equality and its absence above the limit. Prove the compilation and no-generation clauses.",
+    "open": "Relate selection to the checked standard library declarations and prove the compilation and no-generation clauses for all aggregate heads.",
     "parts": [
       {
         "quote": "The standard library implements `PartialEq`, `Eq`, `PartialOrd` and `Ord` for `()` and for tuples of 1 to 12 components, each under the same bound on every component: equality component-wise, order lexicographic.",
@@ -3381,7 +3458,7 @@
       },
       {
         "quote": "It also implements `PartialEquiv`, `Equiv` and `TotalOrder` for the models of those tuples, component-wise, which the comparison traits require of the model.",
-        "scope": "The logical order uses the prefix and last element. Its ties are exactly pointwise equivalence. Each implementation supplies a proof by cases. The available tuple entries require all component TotalOrder implementations and at most twelve positions. The product order has a tie exactly at pointwise equivalence, including for the partial grade.",
+        "scope": "The logical order uses the prefix and last element. Its ties are exactly pointwise equivalence. Each implementation supplies a proof by cases. The available tuple entries require all component TotalOrder implementations and at most twelve positions. The product order has a tie exactly at pointwise equivalence, including for the partial grade. Products lift all four logical levels independently of arity. Lookup keeps the nominal limit and all field requirements. Beyond twelve, an actual equivalence use fails while identity still elaborates.",
         "proofs": [
           "TupleOrder.compare_cases",
           "TupleOrder.comparable",
@@ -3391,7 +3468,12 @@
           "TupleOrder.selected",
           "TupleOrder.missing",
           "OrderRelation.product_weak",
-          "TupleComparison.models"
+          "TupleComparison.models",
+          "LogicalLift.product_laws",
+          "LogicalEntry.tuple_ready",
+          "LogicalEntry.tuple_selected",
+          "LogicalEntry.wide",
+          "LogicalUse.wide"
         ]
       }
     ],
@@ -3973,7 +4055,7 @@
       },
       {
         "quote": "``` trait TotalOrder: Equiv { // implemented by logical types logic fn le(a: Self, b: Self) -> Prop; logic fn le_refl(a: Self) -> @(le(a, a)); logic fn le_trans(a: Self, b: Self, c: Self, ab: @(le(a, b)), bc: @(le(b, c))) -> @(le(a, c)); logic fn le_total(a: Self, b: Self) -> @(le(a, b) || le(b, a)); logic fn le_antisym(a: Self, b: Self, ab: @(le(a, b)), ba: @(le(b, a))) -> @(a == b); } trait Ord: Eq where ModelOf<Self>: TotalOrder { // implemented by runtime types fn cmp(&self, other: &Self) -> (o: Ordering) gives(@(o !== Greater <==> self <= other), @(o === Equal <==> self == other)); } impl Ord for u32 { fn cmp(&self, other: &u32) -> Ordering { .. } // no law to prove here: the laws are Nat's } ```",
-        "scope": "Interpret the example with the two-way equivalence condition from gen.std.logical. With the parent fixed, the six member signatures including comparison cases and the reverse direction from equivalence characterize Total. Both runtime comparison guarantees follow for arbitrary ordered models and hold on all u32 pairs.",
+        "scope": "Interpret the example with the two-way equivalence condition from gen.std.logical. With the parent fixed, the six member signatures including comparison cases and the reverse direction from equivalence characterize Total. Both runtime comparison guarantees follow for arbitrary ordered models and hold on all u32 pairs. At every level of the logical hierarchy, the specialized proof signatures characterize the required laws, including the parent obligations inherited from partial order.",
         "exhaustive": "Quantification includes every value of the logical carrier and both dependent proofs of transitivity. The reverse implication reconstructs the shared order structure. Omitting the proof by cases fails even on a carrier where one exists. No extra runtime law is required.",
         "proofs": [
           "LawTotalOrder.all_values",
@@ -3993,7 +4075,13 @@
           "OrderMember.key_cases",
           "OrderMember.forwarded",
           "OrderMember.absent",
-          "LogicalCarrier.installed"
+          "LogicalCarrier.installed",
+          "LogicalMembers.partial_iff",
+          "LogicalMembers.equiv_iff",
+          "LogicalMembers.order_iff",
+          "LogicalMembers.characterized",
+          "LogicalMembers.admitted",
+          "LogicalMembers.possible"
         ]
       }
     ],
@@ -5213,7 +5301,7 @@
     "parts": [
       {
         "quote": "`a == b` in logical code is the type's own equivalence, the relation of `PartialEquiv` ([gen.std.logical](07-generics.md)).",
-        "scope": "A resolved PartialEquiv entry supplies the predicate. A PartialOrder entry includes the same predicate. Without either, equality and its negation fail to resolve even when the values themselves can be compared for identity.",
+        "scope": "A resolved PartialEquiv entry supplies the predicate. A PartialOrder entry includes the same predicate. Without either, equality and its negation fail to resolve even when the values themselves can be compared for identity. Only selected evidence gives equivalence. Any successful paths through the same resolved operations give the identical term. An unavailable tuple relation still allows identity.",
         "exhaustive": "Both success and rejection are proved for every operator, pair of values and availability level. The selected predicate is a parameter and may identify different representations. A runtime PartialEq bound suffices for the corresponding model.",
         "proofs": [
           "LogicalComparison.resolves",
@@ -5227,16 +5315,24 @@
           "LogicalCases.flagLaws",
           "LogicalCases.flag",
           "LogicalCases.key_laws",
-          "LogicalCases.record"
+          "LogicalCases.record",
+          "LogicalUse.exact_term",
+          "LogicalUse.coherent",
+          "LogicalUse.equality",
+          "LogicalUse.absent",
+          "LogicalUse.identity",
+          "LogicalUse.seq",
+          "LogicalUse.wide"
         ]
       },
       {
         "quote": "It need not be sameness: two sets kept as sorted lists may be equivalent without being the same value.",
-        "scope": "Membership equivalence identifies two nondecreasing lists representing the same set with different multiplicities. A second example uses the constant relation on two flags.",
+        "scope": "Membership equivalence identifies two nondecreasing lists representing the same set with different multiplicities. A second example uses the constant relation on two flags. A sequence of optional records can compare equivalent at different concrete values when the declared relation compares only the key.",
         "exhaustive": "The set relation satisfies all equivalence laws. The two lists are distinct and are distinguished by a predicate on their lengths. The flag counterexample refutes general conversion to identity.",
         "proofs": [
           "LogicalCases.sets",
-          "LogicalCases.distinct"
+          "LogicalCases.distinct",
+          "LogicalExamples.distinct"
         ]
       },
       {
@@ -5283,7 +5379,7 @@
       },
       {
         "quote": "The comparisons `<`, `<=`, `>`, `>=` on a logical type are its order, from `TotalOrder`; on `Int` and `Nat` they are built in.",
-        "scope": "RFC 0060 replaces the TotalOrder premise with PartialOrder. Reverse the operands for greater and greater-or-equal. Strict order excludes equivalence, and unordered operands satisfy neither direction. Nat and Int have built-in comparisons. The two clamp examples compare against zero and one and differ on the NaN branch.",
+        "scope": "RFC 0060 replaces the TotalOrder premise with PartialOrder. Reverse the operands for greater and greater-or-equal. Strict order excludes equivalence, and unordered operands satisfy neither direction. Nat and Int have built-in comparisons. The two clamp examples compare against zero and one and differ on the NaN branch. Order resolution requires either order level with an available evidence tree.",
         "exhaustive": "The operand and evidence quantifiers include incomparable pairs. All four order operators agree with the primitive interpretations on arbitrary integers and naturals. The result contract holds on every binary32 input exactly when its NaN case is handled or the input is ordered.",
         "authority": {
           "rfc": "0060",
@@ -5312,7 +5408,8 @@
           "IeeeClamp.checked",
           "IeeeClamp.fails",
           "IeeeClamp.handled",
-          "IeeeClamp.forgotten"
+          "IeeeClamp.forgotten",
+          "LogicalUse.before"
         ]
       }
     ],

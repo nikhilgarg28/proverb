@@ -713,6 +713,42 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Lifting logical relations
+
+The [logical hierarchy](LogicalLift.lean) interprets `gen.std.logical`
+with the accepted partial order amendment in chapter 60. The same
+logical carrier and predicates are used at all levels. For every carrier,
+[LogicalMembers.characterized](LogicalMembers.lean) proves both directions
+between the laws and the proof signatures of the requested level. The
+`TotalOrder` case includes both parents and the proof by cases from
+RFC 0179. It uses the same law judgment as [trait calls](LawTotalOrder.lean).
+
+[LogicalPlan](LogicalPlan.lean) checks a tree of resolved declarations.
+The output preserves each key and the position of each component.
+A missing declaration or a hidden key at any depth blocks selection.
+The proof builds a finite witness to the failure. A successful lookup
+continues to return the same tree when more of its environment becomes
+visible. The inputs already identify the heads and their required
+children. Finding those candidates in source is a separate obligation.
+
+[LogicalEntry](LogicalEntry.lean) composes the checked entries for sums,
+options, sequences and products. [LogicalFields](LogicalFields.lean)
+connects these judgments to recursive equality derives and set membership.
+The rules for individual types determine which of these implementations
+exist. For example, `product_laws` proves closure at every arity, while
+tuple lookup stops at twelve. [LogicalUse](LogicalUse.lean) checks that
+any two successful paths yield exactly the same logical term. In the
+sequence case a true equivalence comparison is characterized by visible
+evidence, equal lengths and related elements at every position.
+
+[Examples](LogicalExamples.lean) include sequences of options whose keys
+ignore one field, a partial relation that fails on a singleton sequence,
+and a hidden declaration reached through an empty payload. The float
+fixture uses [the IEEE clamp proof](IeeeClamp.lean). The rejection of
+`std::boards` occurs during name resolution and provides no evidence
+about logical traits. The combined review with #951 checks the additional
+generic order call and both member examples.
+
 ### Declaring and calling laws
 
 For `gen.trait.laws`, start at [LawProgram](LawProgram.lean). Its input

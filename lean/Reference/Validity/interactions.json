@@ -4466,5 +4466,78 @@
         "scope": "The ordered model establishes all proof signatures and the two advertised runtime guarantees at once."
       }
     ]
+  },
+  "Compound logical relations": {
+    "rules": [
+      "gen.derive.exact-equiv",
+      "gen.std.logical",
+      "gen.std.logical.laws",
+      "gen.std.logical.refl",
+      "gen.std.tuple-impl",
+      "gen.trait.laws",
+      "logic.eq.equiv"
+    ],
+    "open": "Connect these resolved trees to general source selection, ordinary implementation compilation and the special conditions on each runtime head.",
+    "evidence": [
+      {
+        "proof": "LogicalMembers.characterized",
+        "rules": [
+          "gen.std.logical",
+          "gen.trait.laws"
+        ],
+        "scope": "Each level of the amended hierarchy agrees with its set of dependent proof signatures."
+      },
+      {
+        "proof": "LogicalMembers.partial_iff",
+        "rules": [
+          "gen.std.logical",
+          "gen.trait.laws",
+          "gen.std.logical.laws"
+        ],
+        "scope": "The two logical proof types exactly express symmetry and transitivity."
+      },
+      {
+        "proof": "LogicalMembers.equiv_iff",
+        "rules": [
+          "gen.std.logical",
+          "gen.trait.laws",
+          "gen.std.logical.refl"
+        ],
+        "scope": "The added proof of reflexivity characterizes the stronger parent."
+      },
+      {
+        "proof": "LogicalUse.coherent",
+        "rules": [
+          "gen.std.logical",
+          "logic.eq.equiv"
+        ],
+        "scope": "Every successful path through the same predicates produces the identical comparison term."
+      },
+      {
+        "proof": "LogicalUse.seq",
+        "rules": [
+          "gen.std.logical",
+          "logic.eq.equiv"
+        ],
+        "scope": "Truth of a sequence equality application requires available evidence, equal lengths and the element relation at every position, and these suffice."
+      },
+      {
+        "proof": "LogicalUse.wide",
+        "rules": [
+          "gen.std.logical",
+          "logic.eq.equiv",
+          "gen.std.tuple-impl"
+        ],
+        "scope": "All tuple levels respect the arity cutoff. Identity is independent of that cutoff."
+      },
+      {
+        "proof": "LogicalFields.relation",
+        "rules": [
+          "gen.std.logical",
+          "gen.derive.exact-equiv"
+        ],
+        "scope": "Selection of a derived equality preserves the exact recursive relation from the derive judgment."
+      }
+    ]
   }
 }
