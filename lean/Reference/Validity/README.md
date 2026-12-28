@@ -733,6 +733,50 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Borrowed traits, closure loans and allocators
+
+Start with the [declarations](ModePair.lean) for the two borrowed
+permissions of RFC 0049. [Methods](ModeMethod.lean) keep both positions,
+even for unit. They substitute either name at every restatement and
+align the resulting types and modes beside the common requirements.
+[Library interfaces](ModeLibrary.lean) use those same checks. Whether
+every user trait must declare this pair remains open on
+[#951](https://github.com/nikhilgarg28/proverb/pull/951) because RFC 0133
+also has an accepted example with a single mutable projection.
+
+[Calls](ModeInvocation.lean) and [adapters](ModeAdapter.lean) share
+the simultaneous lookup judgment. A sequential adapter can take one
+mutable journal for two components, each on its own side of a Merged.
+The [examples](ModeCases.lean) also exercise the failing tuple and
+the conflict between a shared entry and a mutable one.
+
+For `fn.closure.needs.lent`, [conversion](ClosureParameter.lean) keeps
+the ordinal of every borrowed entry, including one with no parts.
+The input has already passed ordinary callable and capture checks.
+[Selection and diagnostics](ClosureBlame.lean) use the caller's frame
+after explicit reservations. We read the closure as an ordinary argument,
+so its loans precede the receiving function's omitted entries under
+`fn.contract.sugar` and `fn.contract.find.choice`. In
+[the order witness](ClosureCases.lean), only the newest journal is
+writable. Taking that one for the closure's read leaves no writer.
+The opposite order would succeed. Failure diagnostics inspect prefixes
+only after rejection of the complete call. If the receiving call alone
+could succeed, the reported argument and entry are present in the source.
+[The activation](ClosureLifetime.lean) retains the same bindings across
+any number of callback invocations and releases them on return.
+
+For `mem.alloc.needs`, the [interface](AllocatorSurface.lean) checks
+the fixed signature fields, with explicit holes in the English for
+receipt and proof details. [Projection](AllocatorNeeds.lean) checks the
+declared needs against the implementation's external dependencies.
+Arenas own their backing allocator and forward its needs. [Clients](AllocatorUse.lean)
+always have the same three allocator entries. With empty projections,
+lookup reduces to the mutable allocator alone. The [container examples](AllocatorCases.lean)
+start after element drop eligibility. Reverse element order and
+storage release are separate obligations of `mem.containers.drop`.
+These are witnesses at the permission checks of the linked programs.
+End-to-end executable correspondence remains a separate pass.
+
 ### Merged declarations and runtime arguments
 
 The [rule index](TRANSFORMATIONS.md#r-perm-merged) follows a borrowed

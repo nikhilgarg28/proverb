@@ -2593,6 +2593,94 @@
       }
     ]
   },
+  "fn.closure.needs.lent": {
+    "complete": "For resolved, otherwise callable values and known permission types, the conversion, omitted lookup, duration and invocation judgments cover every target and entry mode. The input supplies explicit reservations, invocation targets and each ordinary eligibility decision. The anonymous closure parameter is distinct from a stored callback implementing a trait. The trailing filter example uses the two library slots of accepted RFC 0049. The three litmus witnesses concern these call obligations, independently of boolean results.",
+    "parts": [
+      {
+        "quote": "A closure type `|A| -> R` has no `needs`. An argument for a parameter of a closure type may still be a closure with entries.",
+        "scope": "The closure parameter has no contract. It accepts a possibly nonempty list of borrowed entries from an otherwise compatible argument. Keep the argument number and the original index even for an empty permission.",
+        "exhaustive": "Every parameter is an unannotated closure type or a pointer. For closures the extraction relation enumerates all three entry modes. The collect stage yields one sequence in ordinary argument and entry order or a justified rejection.",
+        "proofs": [
+          "ClosureParameter.checked",
+          "ClosureParameter.no_contract",
+          "ClosureParameter.extracted",
+          "ClosureParameter.origin",
+          "ClosureParameter.collected",
+          "ClosureParameter.locate",
+          "ClosureCases.indexed",
+          "ClosureCases.negative"
+        ]
+      },
+      {
+        "quote": "The call that passes it finds each entry, as a call of the closure would there, and borrows it until it returns, as an argument in that mode is borrowed.",
+        "scope": "Take the ordinary argument loans before the receiving call’s omitted needs. Resolve them together in the caller frame with exactly the modes and types a direct invocation would use. Retain the bindings for the complete receiving call.",
+        "exhaustive": "For any frame the shared lookup admits exactly the selected bindings or rejects the joint request. A failed extension of an otherwise admissible call identifies a real loan at a failing prefix. Across every legal schedule the activation is constant until return and exclusive places never overlap the callee’s entries.",
+        "proofs": [
+          "ModeInvocation.called",
+          "ModeInvocation.impossible",
+          "ModeInvocation.order",
+          "ModeInvocation.separate",
+          "ModeInvocation.appended",
+          "ModeInvocation.before",
+          "ModeInvocation.split_at",
+          "ClosureBlame.first",
+          "ClosureBlame.boundary",
+          "ClosureBlame.reasoned",
+          "ClosureBlame.accepts",
+          "ClosureBlame.rejects",
+          "ClosureBlame.applied",
+          "ClosureBlame.named",
+          "ClosureLifetime.retained",
+          "ClosureLifetime.through_return",
+          "ClosureLifetime.ends",
+          "ClosureCases.lent",
+          "ClosureCases.for_each",
+          "ClosureCases.priority",
+          "ClosureCases.indexed"
+        ]
+      },
+      {
+        "quote": "The function that receives the closure calls it without them.",
+        "scope": "Invoke as often as desired, passing no additional entries at the invocation. Release at return.",
+        "exhaustive": "The transition relation accepts precisely internal events, resolved invocations without new operands and the final return. Every prefix preserves the activation. There are no steps from the returned state.",
+        "proofs": [
+          "ClosureLifetime.stepped",
+          "ClosureLifetime.executed",
+          "ClosureLifetime.repeated",
+          "ClosureLifetime.retained",
+          "ClosureLifetime.ends",
+          "ClosureCases.both",
+          "ClosureCases.negative"
+        ]
+      },
+      {
+        "quote": "An entry taken by value is refused there. A closure with entries does not become a function pointer.",
+        "scope": "Reject a by-value entry anywhere in an argument and any nonempty list on conversion to a function pointer.",
+        "exhaustive": "A take at any index prevents extraction. The sole pointer derivation has no entries, even if an entry would have no parts.",
+        "proofs": [
+          "ClosureParameter.refuses",
+          "ClosureParameter.pointer",
+          "ClosureParameter.checked",
+          "ClosureCases.negative"
+        ]
+      },
+      {
+        "quote": "``` trait Mapper<A> { type Needs: Fungible; type Output; fn apply(&mut self, x: A) -> Output needs(&Needs); } using<k> limit.lend() as r { // Needs = Alive<k> n = (0u32..9).filter([r] |x| needs(&Alive<k>) { x < r.get() }).count(); } ```",
+        "scope": "The original snippet illustrates a shared Alive loan in filter. Apply the amended pair declaration to the library callback. Its read is the single permission and its write has no parts.",
+        "exhaustive": "The same normalized shared request is supplied for a receiving call, including two invocations, and separately through a stored predicate combined with an empty iterator. The latter uses one place for both the read projection and the whole adapter demand.",
+        "proofs": [
+          "ClosureCases.filter",
+          "ClosureCases.both",
+          "ModeCases.exact_places"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/closure-needs/lent-while-used.reject.json": "ClosureCases.lent",
+      "litmus-packages/closure-needs/one-closure-two-ways.accept.json": "ClosureCases.filter",
+      "litmus-packages/closure-needs/to-a-closure-type.accept.json": "ClosureCases.both"
+    }
+  },
   "fn.contract.determined": {
     "open": "Derive parameter classification and readable occurrences from ordinary and passed argument types. Discharge the agreement holes, specialize the signature and review all examples.",
     "parts": [
@@ -2940,7 +3028,7 @@
       },
       {
         "quote": "At a call, the places used by explicitly written arguments are reserved before choosing omitted permissions in declaration order.",
-        "scope": "Reserve every written argument before processing any omissions. Fill the remaining positions in order and keep the written uses in place. The scalar instance reserves both supplied entries and previously checked caller places. It validates the two sets together before filling any omission. Every explicit position reserves places against all omitted requests including indirect projections.",
+        "scope": "Reserve every written argument before processing any omissions. Fill the remaining positions in order and keep the written uses in place. The scalar instance reserves both supplied entries and previously checked caller places. It validates the two sets together before filling any omission. Every explicit position reserves places against all omitted requests including indirect projections. After explicit reservations, find loans for ordinary closure arguments before the receiving function’s omitted entries. A witness with two places and only one writer exposes the effect of reversing that order.",
         "exhaustive": "The initial reservations contain exactly the explicit uses in addition to prior restrictions. The independent derivation preserves arity and extends the reservations with each implicit choice. The position proof includes two shared reads of the same place. Earlier call errors propagate unchanged.",
         "proofs": [
           "PermissionPlan.reserved_iff",
@@ -2959,7 +3047,9 @@
           "SparseCases.tick_call",
           "BorrowReserve.prior",
           "BorrowReserve.protected_call",
-          "BorrowBlock.exclusive"
+          "BorrowBlock.exclusive",
+          "ClosureLifetime.through_return",
+          "ClosureCases.priority"
         ]
       },
       {
@@ -3012,7 +3102,7 @@
     "parts": [
       {
         "quote": "The language treats an entry of `needs` as it treats a parameter that comes after the last one, and an entry of `gives` as it treats a result that comes after the last one, with the entry's name, mode and type. A rule about parameters or results holds for entries.",
-        "scope": "Parameter and entry channels agree on legality of a borrowed Merged type. At an omitted entry discharge the side requests using RFC 0049. Preserve the original positions of the explicit arguments.",
+        "scope": "Parameter and entry channels agree on legality of a borrowed Merged type. At an omitted entry discharge the side requests using RFC 0049. Preserve the original positions of the explicit arguments. Ordinary closure arguments contribute their loans before omitted entries of the receiving call.",
         "authority": [
           {
             "chapter": "spec/49-proposed-drop-contracts.md",
@@ -3022,7 +3112,8 @@
         ],
         "proofs": [
           "MergedUse.channels",
-          "MergedFrame.complete"
+          "MergedFrame.complete",
+          "ClosureLifetime.through_return"
         ]
       }
     ]
@@ -4531,6 +4622,34 @@
       }
     ]
   },
+  "gen.std.iter": {
+    "open": "Ground Item, the receiver and return types and laws of next, the other three trait declarations, their amended forms and implementation obligations.",
+    "parts": [
+      {
+        "quote": "trait Iterator { type Item; type Needs; fn next(&mut self) -> Option<Item> needs(&Needs); }",
+        "scope": "For next, use the pair with both Fungible bounds and the adapter projection from RFC 0049.",
+        "authority": [
+          {
+            "chapter": "spec/18-proposed-fungible-contracts.md",
+            "passage": "| `gen.trait.perm`, `gen.std.iter`, `fn.closure.move.needs`, and `Scope` | The associated permission types `Needs` and `Held<k>` are declared `: Fungible` |",
+            "rfc": "0003"
+          },
+          {
+            "chapter": "spec/49-proposed-drop-contracts.md",
+            "passage": "| `gen.std.iter` | `Iterator` is declared as in `gen.trait.perm.modes`. The `Needs` of an adapter is the tuple of its parts', its `NeedsMut` the `Merged` of theirs |",
+            "rfc": "0049"
+          }
+        ],
+        "proofs": [
+          "ModeLibrary.checked",
+          "ModeLibrary.iterator",
+          "ModeAdapter.combined",
+          "ModeAdapter.iterator",
+          "ModeCases.iterator"
+        ]
+      }
+    ]
+  },
   "gen.std.logical": {
     "parts": [
       {
@@ -5233,7 +5352,7 @@
       },
       {
         "quote": "An implementation matches its parameter/result types, modes, generic bounds, `needs` and `gives` exactly after Self/associated substitution and consistent parameter renaming, and its body is checked against that contract.",
-        "scope": "Align Self, projected applications and independently renamed parameters throughout both signatures. Check the header and every positioned field in order, allowing the restatements of chapter 41. RFC 0049 retains the exact comparison for the shared Needs and mutable NeedsMut entries after substitution. Both positions must be present even for unit. Submit precisely this goal to the ordinary body judgment. Resolved Drop signatures use the same agreement test, including every substituted need and result.",
+        "scope": "Align Self, projected applications and independently renamed parameters throughout both signatures. Check the header and every positioned field in order, allowing the restatements of chapter 41. RFC 0049 retains the exact comparison for the shared Needs and mutable NeedsMut entries after substitution. Both positions must be present even for unit. Submit precisely this goal to the ordinary body judgment. Resolved Drop signatures use the same agreement test, including every substituted need and result. Every paired method agrees with the full signature and instantiates each borrowed permission position. The empty shared entry cannot be dropped.",
         "exhaustive": "Induction covers every term, substitution and binding position. Injective renamings preserve the entire result, including all errors. The success equivalence requires agreement and a valid body and reconstructs the exact output from these two premises.",
         "proofs": [
           "OverrideContract.matched",
@@ -5291,7 +5410,12 @@
           "DropSignature.restated",
           "DropSignature.accepted",
           "DropMethodCases.omitted_gives",
-          "PermissionCases.expanded_signature"
+          "PermissionCases.expanded_signature",
+          "ModeMethod.resolved",
+          "ModeMethod.checked",
+          "ModeMethod.no_omission",
+          "ModeMethod.surrounding",
+          "ModeCases.omitted"
         ],
         "authority": [
           {
@@ -5961,12 +6085,39 @@
       "litmus/types-logical/model-observers-fixed.reject.prvb": "IndexViews.observers"
     }
   },
+  "gen.trait.perm": {
+    "open": "Settle which user declarations require the standard pair and cover the remaining generic caller examples under that decision.",
+    "parts": [
+      {
+        "quote": "An associated type may be a permission type, and a method may need it. An implementation says which permissions its method borrows. ``` trait Iterator { type Item; type Needs; fn next(&mut self) -> Option<Item> needs(&Needs); } ``` A function generic in such a trait states the need: `fn total<I: Iterator<Item = u32>>(it: I) -> u32 needs(&I::Needs)`.",
+        "scope": "For the Iterator example, RFC 0003 adds the Fungible requirement and RFC 0049 replaces the single entry by two. Check both definitions and require both projections of the generic caller.",
+        "authority": [
+          {
+            "chapter": "spec/18-proposed-fungible-contracts.md",
+            "passage": "| `gen.trait.perm`, `gen.std.iter`, `fn.closure.move.needs`, and `Scope` | The associated permission types `Needs` and `Held<k>` are declared `: Fungible` |",
+            "rfc": "0003"
+          },
+          {
+            "chapter": "spec/49-proposed-drop-contracts.md",
+            "passage": "| `gen.trait.perm` | Its example and text follow `gen.trait.perm.modes`: `type Needs` and `type NeedsMut`, and `fn total<I: Iterator<Item = u32>>(it: I) -> u32 needs(&I::Needs, &mut I::NeedsMut)` |",
+            "rfc": "0049"
+          }
+        ],
+        "proofs": [
+          "ModePair.checked",
+          "ModeLibrary.iterator",
+          "ModeInvocation.caller",
+          "ModeCases.generic_missing"
+        ]
+      }
+    ]
+  },
   "gen.trait.perm.modes": {
-    "open": "Extend the resolved Drop case to other methods, common entries, body permissions, Iterator and the other required library traits and compositions.",
+    "open": "Determine whether the two names are mandatory for arbitrary user traits. The accepted Task example of RFC 0133 has just one type. See issues/trait-permission-pair.md on #951. The checks below apply to traits that use the pair.",
     "parts": [
       {
         "quote": "A trait whose method borrows permissions that each implementation chooses declares two associated types, `Needs` and `NeedsMut`, and the method has `needs(&Needs, &mut NeedsMut)`, beside what it asks of every implementation. So does each such method if there are more. An implementation defines both, writing `()` for one that it does not use. Its method restates the entries as [gen.trait.contract](07-generics.md) requires, by those names or with its own definitions in their place, and leaves none out.",
-        "scope": "For Drop, compare the two borrowed types in their specified modes after projection and require every restated entry.",
+        "scope": "For Drop, compare the two borrowed types in their specified modes after projection and require every restated entry. For the paired form, require both slots. An unused definition is unit. Check the same definitions in every affected method, alongside common entries. Substitute and align the full borrowed list without omitting unit. Generic callers must provide both projections.",
         "proofs": [
           "DropSignature.checked",
           "DropSignature.required",
@@ -5978,7 +6129,30 @@
           "DropMethodCases.all_entries",
           "DropMethodCases.omitted_gives",
           "DropMethodCases.exact_unit",
-          "PermissionCases.expanded_signature"
+          "PermissionCases.expanded_signature",
+          "ModePair.unused",
+          "ModePair.checked",
+          "ModePair.missing",
+          "ModePair.same",
+          "ModePair.implemented",
+          "ModePair.drop",
+          "ModeMethod.resolved",
+          "ModeMethod.checked",
+          "ModeMethod.no_omission",
+          "ModeMethod.surrounding",
+          "ModeMethod.all_methods",
+          "ModeMethod.at_method",
+          "ModeInvocation.caller",
+          "ModeCases.omitted",
+          "ModeCases.generic_missing"
+        ]
+      },
+      {
+        "quote": "In its body the parts of each are separate permissions (`perm.tuple.parts`).",
+        "scope": "Project each entry to the permissions in scope for the body.",
+        "exhaustive": "Every accepted member has declared and restated origins for every entry and exposes precisely its component keys with the recursive loan scope.",
+        "proofs": [
+          "ModeMethod.body"
         ]
       },
       {
@@ -5995,8 +6169,93 @@
           "MergedExamples.inferred",
           "MergedExamples.abstract_value"
         ]
+      },
+      {
+        "quote": "`Iterator`, `Drop`, `Allocator` (`mem.alloc.needs`), and the traits that the library declares for closures to implement ([fn.closure.needs.type](133-proposed-closure-needs.md)) are declared so. ``` trait Iterator { type Item; type Needs: ?Discard + Fungible; type NeedsMut: ?Discard + Fungible; fn next(&mut self) -> Option<Item> needs(&Needs, &mut NeedsMut); } ```",
+        "scope": "Fix the shared and mutable declarations of the library traits, including both Allocator methods. Check method restatements with either names or concrete types. Iterator contributes the pair to next.",
+        "exhaustive": "The borrowed interface decision covers every named family and arbitrary other library callbacks. Either slot must admit unsized Fungible permissions without a Discard bound. Exactly the two roles in order are required beside the common entries. The logical and ordinary signature fields belong to their respective trait rules.",
+        "proofs": [
+          "ModeLibrary.compared",
+          "ModeLibrary.checked",
+          "ModeLibrary.iterator",
+          "ModeLibrary.allocator",
+          "ModeLibrary.names_or_types",
+          "AllocatorNeeds.projected",
+          "AllocatorNeeds.methods",
+          "AllocatorUse.invoked",
+          "ModePair.drop",
+          "ModeCases.closure",
+          "ModeCases.iterator",
+          "ClosureCases.filter"
+        ]
+      },
+      {
+        "quote": "A type that holds two parts and uses one after the other combines what they need so: ``` type Needs = (I::Needs, F::Needs); type NeedsMut = Merged<I::NeedsMut, F::NeedsMut>; ``` A tuple is enough for `Needs`, because one permission borrowed with `&` may serve several of its positions ([perm.tuple](08-permissions.md)). If one part borrows a permission with `&` and the other borrows the same one with `&mut`, no caller can lend both. Such a type puts that permission in its `NeedsMut` only, and so has to know its parts. A closure that only reads a permission may have a `&mut` entry for it, and then goes with a part that changes it.",
+        "scope": "Combine sequential components by tuple and Merged. Check all shared and exclusive requests together. Distinguish consecutive calls, a single mutable entry with two sides, and a shared and exclusive entry competing for one place.",
+        "exhaustive": "All occurrences survive in the two modes. Shared requests can reuse a place, as can mutable requests on opposite sides of one Merged. Across modes no place can be granted twice. A known writer and reader can reborrow one exclusive loan in either mode, subject to ordinary availability.",
+        "proofs": [
+          "ModeAdapter.combined",
+          "ModeAdapter.well_formed",
+          "ModeAdapter.iterator",
+          "ModeAdapter.projections",
+          "ModeAdapter.all_occurrences",
+          "ModeAdapter.shared_twice",
+          "ModeAdapter.opposing",
+          "ModeAdapter.cross_mode",
+          "ModeAdapter.reborrow",
+          "ModeAdapter.one_loan",
+          "ModeInvocation.called",
+          "ModeInvocation.impossible",
+          "ModeInvocation.order",
+          "ModeInvocation.groups",
+          "ModeInvocation.keys",
+          "ModeInvocation.separate",
+          "ModeCases.exact_places",
+          "ModeCases.adapter",
+          "ModeCases.read_mut",
+          "ModeCases.loop",
+          "ModeCases.tuple_conflict",
+          "ModeCases.mixed"
+        ]
+      },
+      {
+        "quote": "A closure passed for a closure type such as `|A| -> R` has its permissions borrowed by the call that passes it, until that call returns ([fn.closure.needs.lent](133-proposed-closure-needs.md)), since the function may call it at any time. So that call lends none of them to a `NeedsMut` as well. It is rejected as one that needs two permissions, and the error names the closure and its entry.",
+        "scope": "Reserve each closure loan across the receiving call. Diagnose conflict with its own mutable entry by closure argument and source entry.",
+        "exhaustive": "Every accepted call separates every closure loan from every mutably requested place of the receiver until return. If the receiver’s requests alone succeed and the combined call fails, a failing extension identifies an actual closure and entry, with mode and type.",
+        "proofs": [
+          "ClosureParameter.origin",
+          "ClosureParameter.locate",
+          "ClosureBlame.first",
+          "ClosureBlame.boundary",
+          "ClosureBlame.reasoned",
+          "ClosureBlame.accepts",
+          "ClosureBlame.rejects",
+          "ClosureBlame.applied",
+          "ClosureBlame.named",
+          "ClosureLifetime.retained",
+          "ClosureLifetime.through_return",
+          "ModeInvocation.appended",
+          "ModeInvocation.before",
+          "ModeInvocation.split_at",
+          "ClosureCases.for_each",
+          "ClosureCases.indexed"
+        ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus-packages/permission-modes/adapter-parts-collide.reject.json": "ModeCases.tuple_conflict",
+      "litmus-packages/permission-modes/adapter-parts-share.accept.json": "ModeCases.adapter",
+      "litmus-packages/permission-modes/closure-borrows-mut.accept.json": "ModeCases.closure",
+      "litmus-packages/permission-modes/closure-reads-what-the-iterator-changes.accept.json": "ModeCases.read_mut",
+      "litmus-packages/permission-modes/closure-shares-what-the-iterator-changes.reject.json": "ModeCases.mixed",
+      "litmus-packages/permission-modes/for-each-and-iterator-one-permission.reject.json": "ClosureCases.for_each",
+      "litmus-packages/permission-modes/generic-omits-mut.reject.json": "ModeCases.generic_missing",
+      "litmus-packages/permission-modes/impl-omits-entry.reject.json": "ModeCases.omitted",
+      "litmus-packages/permission-modes/iterator-mutates.accept.json": "ModeCases.iterator",
+      "litmus-packages/permission-modes/loop-and-iterator-one-permission.accept.json": "ModeCases.loop",
+      "litmus-packages/permission-modes/needs-mut-as-type-argument.reject.json": "MergedExamples.inferred",
+      "litmus-packages/permission-modes/needs-mut-by-value.reject.json": "MergedExamples.abstract_value"
+    }
   },
   "heap.grants": {
     "open": "Derive the stakes and permissions of a range, slots, splitting, joining, byte alignment, carving and conversion. This part concerns the locations of cells only.",
@@ -11282,6 +11541,121 @@
       "litmus-packages/asm-code/usize-from-memory.accept.json": "AddressWitness.first"
     }
   },
+  "mem.alloc.heap": {
+    "open": "Reconcile System and Malloc, allocator construction and the remaining claims about containers and allocations.",
+    "parts": [
+      {
+        "quote": "`Allocator` has an associated permission, `type Needs: ?Discard + Fungible`, which its `alloc` borrows. `System` is the system allocator. It has no size and anyone may make one; its `Needs` is `Heap`, and memory is obtained from the system allocator in no other way. `free` needs the block's share and no `Needs`.",
+        "scope": "Under RFC 0049, Malloc has two empty associated permissions and alloc itself asks for Heap. Free borrows both associated permissions.",
+        "authority": [
+          {
+            "chapter": "spec/49-proposed-drop-contracts.md",
+            "passage": "| `mem.alloc.trait`, `mem.alloc.heap` | `Allocator` is declared as `mem.alloc.needs` says. `free` borrows the two types as `alloc` does. `Heap` is an entry of `alloc` itself and not the `Needs` of `Malloc` |",
+            "rfc": "0049"
+          }
+        ],
+        "proofs": [
+          "AllocatorSurface.heap_position",
+          "AllocatorSurface.system",
+          "AllocatorCases.operations"
+        ]
+      }
+    ]
+  },
+  "mem.alloc.needs": {
+    "complete": "At the resolved Allocator interface, check the fixed signature fields shown, both method contracts at their borrowed entries and the two definitions selected by each implementation. Inputs are the external dependencies from the body and ordinary trait and permission facts. The ellipses leave receipt and proof contracts to the allocation and memory rules. The six litmus obligations cover the allocator projection, including its contribution to a container drop.",
+    "parts": [
+      {
+        "quote": "`Allocator` has the two types of `gen.trait.perm.modes`, and both of its methods borrow them, `alloc` beside `&Heap`: ``` pub trait Allocator: Fungible { type Needs: ?Discard + Fungible; type NeedsMut: ?Discard + Fungible; logic fn id() -> Issuer; fn alloc(&mut self, size: usize, align: usize) -> Option<..> needs(&Heap, &Needs, &mut NeedsMut, ..); fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>) needs(&Needs, &mut NeedsMut, ..); } ```",
+        "scope": "Check Fungible, logical id and Issuer, generic and runtime parameters, passing modes, result forms and both mandatory permission declarations. Allocate with Heap first. Free has just the pair in this projection.",
+        "exhaustive": "A valid declaration has precisely the given fixed fields. Every selected implementation supplies two permitted types and aligns both borrowed method lists with that same pair. Neither Heap nor the common proof arguments are part of the two definitions.",
+        "proofs": [
+          "ModeLibrary.compared",
+          "ModeLibrary.checked",
+          "ModeLibrary.allocator",
+          "AllocatorSurface.shape",
+          "AllocatorSurface.checked",
+          "AllocatorSurface.heap_position",
+          "AllocatorSurface.system",
+          "AllocatorNeeds.methods",
+          "AllocatorNeeds.permitted"
+        ]
+      },
+      {
+        "quote": "An allocator names in them what its methods use beside itself and `Heap`: an allocator that it gets memory from and does not own, or what it takes to wait for a lock. Both are `()` for `Malloc` and `NoPages`. `Arena<k, B>` owns `B` and has the two types of `B`. Its `reset`, `finish` and `finish_in`, which return pages to `B`, borrow them too.",
+        "scope": "Compare both definitions with the external uses of custom allocators. The two built-ins need nothing. Every arena owns its backing allocator and projects its dependencies unchanged for allocation, freeing, reset and both finish methods.",
+        "exhaustive": "The provider induction includes arbitrarily many owned layers and rejects malformed or mismatched external definitions. Every operation has a unique borrowed projection. Only allocation includes Heap.",
+        "proofs": [
+          "AllocatorNeeds.projected",
+          "AllocatorNeeds.owned",
+          "AllocatorNeeds.borrowed",
+          "AllocatorNeeds.through_arena",
+          "AllocatorNeeds.malloc",
+          "AllocatorCases.operations",
+          "AllocatorCases.shared",
+          "AllocatorCases.generic_empty"
+        ]
+      },
+      {
+        "quote": "A function that asks an allocator `A` for memory, or gives some back, and does not know which type `A` is, needs `&A::Needs` and `&mut A::NeedsMut` beside `&mut A`. So do the functions of `Vec` and `Box` that need `&mut A`. These are three entries whatever stands behind `A`, because each allocator names in its own two types what the one behind it needs. Where `A` is known and needs nothing of its own, the two have no parts and ask for nothing.",
+        "scope": "At each operation requiring the allocator, request its exclusive borrow, its shared requirement and its exclusive requirement. Specialize after forming the three entries. Container drop puts the allocator with its mutable requirements on one side and the element requirements on the other.",
+        "exhaustive": "The same decision applies to all four client classes for every provider depth. The successful bindings contain precisely the requests of all three entries. An unmet requirement rejects the client, and empty projections give exactly the same lookup as the allocator alone. The container projection preserves each occurrence in its own declared order.",
+        "proofs": [
+          "AllocatorNeeds.three",
+          "AllocatorNeeds.no_parts",
+          "AllocatorNeeds.malloc",
+          "ModeInvocation.keys",
+          "AllocatorUse.uniform",
+          "AllocatorUse.invoked",
+          "AllocatorUse.forwarded",
+          "AllocatorUse.missing",
+          "AllocatorUse.projection",
+          "AllocatorUse.all_slots",
+          "ModeCases.exact_places",
+          "AllocatorCases.nested",
+          "AllocatorCases.shared",
+          "AllocatorCases.generic_empty",
+          "AllocatorCases.generic",
+          "AllocatorCases.missing_backing",
+          "AllocatorCases.missing_generic"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/drop-contracts/allocator-and-its-source-in-one-vector.accept.json": "AllocatorCases.nested",
+      "litmus-packages/drop-contracts/allocator-shares-an-arena.accept.json": "AllocatorCases.shared",
+      "litmus-packages/drop-contracts/allocator-without-what-it-needs.reject.json": "AllocatorCases.missing_backing",
+      "litmus-packages/drop-contracts/generic-allocator-needs-left-out.reject.json": "AllocatorCases.missing_generic",
+      "litmus-packages/drop-contracts/generic-allocator-without-needs.accept.json": "AllocatorCases.generic_empty",
+      "litmus-packages/drop-contracts/generic-allocator.accept.json": "AllocatorCases.generic"
+    }
+  },
+  "mem.alloc.trait": {
+    "open": "Cover the proof and receipt contracts of RFC 0090 and the complete Issuer transition in RFC 0152. Reconcile the remaining original system allocator listing.",
+    "parts": [
+      {
+        "quote": "An allocator is a value of a type that implements `Allocator`. The trait is ordinary library code. ``` trait Allocator<by: AllocId> { fn alloc(&mut self, size: usize, align: usize) -> (r: Option<Raw<by>>) needs(@(size > 0 && is_pow2(align))) gives(@(match r { Some(m) => m.size === size && m.align === align, None => true })); fn free(&mut self, p: Ptr<u8>, size: usize) needs(Block(by, p.addr, size), UninitRange<u8>(p.addr, 0, size), @(size > 0)); }",
+        "scope": "Fungible and the method shapes with the logical Issuer result. RFC 0049 keeps the shared Heap entry on alloc and requires both permission types for alloc and free.",
+        "authority": [
+          {
+            "chapter": "spec/18-proposed-fungible-contracts.md",
+            "passage": "| `mem.alloc.trait` | `Allocator` gains `type Needs: ?Discard + Fungible`, borrowed by `alloc` ([mem.alloc.heap](#allocation-global-state-and-imports)) |",
+            "rfc": "0003"
+          },
+          {
+            "chapter": "spec/49-proposed-drop-contracts.md",
+            "passage": "| `mem.alloc.trait`, `mem.alloc.heap` | `Allocator` is declared as `mem.alloc.needs` says. `free` borrows the two types as `alloc` does. `Heap` is an entry of `alloc` itself and not the `Needs` of `Malloc` |",
+            "rfc": "0049"
+          }
+        ],
+        "proofs": [
+          "AllocatorSurface.shape",
+          "AllocatorSurface.checked",
+          "AllocatorSurface.heap_position"
+        ]
+      }
+    ]
+  },
   "mem.cell.identity": {
     "complete": "Model a cell by its issued origin and path using Proverb.CellId. The right set is the projection of already checked access permissions for one type and operation. Creation, fraction accounting, memory safety and target layout have separate rules.",
     "parts": [
@@ -11341,6 +11715,26 @@
         "proofs": [
           "PointerIdentity.erased",
           "PointerIdentity.runtime"
+        ]
+      }
+    ]
+  },
+  "mem.containers.drop": {
+    "open": "Ground eligibility, the empty result, element cleanup in reverse order, release of storage, deinit and the remaining linked cases.",
+    "parts": [
+      {
+        "quote": "type Needs = (A::Needs, T::Needs); type NeedsMut = Merged<(A, A::NeedsMut), T::NeedsMut>;",
+        "scope": "For an eligible Vec or Box the shared requirements form a tuple. Merge the allocator and its mutable dependencies with the element dependencies. Preserve all occurrences through the simultaneous lookup.",
+        "exhaustive": "Both formulas are exact for every normalized allocator and element pair. The binding order includes every occurrence even when the same arena is on both sides.",
+        "proofs": [
+          "AllocatorUse.projection",
+          "AllocatorUse.all_slots",
+          "AllocatorCases.nested",
+          "AllocatorCases.shared",
+          "AllocatorCases.generic_empty",
+          "AllocatorCases.generic",
+          "AllocatorCases.missing_backing",
+          "AllocatorCases.missing_generic"
         ]
       }
     ]
@@ -12492,7 +12886,7 @@
       },
       {
         "quote": "- *At a call*, an entry `&mut Merged<A, B>` is discharged once for each side, each time as if the other sides were not there. So one permission may serve a part of several sides. It serves at most one part of each, and no other entry of the call. A side without parts asks for nothing.",
-        "scope": "At the resolved argument boundary, each exclusive side can reuse a place on another side. Neither may conflict with an outside argument. The source choice relation exempts only opposite sides in one entry. The final frame theorem covers explicit reservations, omitted ordinary arguments and indirect projections. Install fresh scopes under all explicit reservations. Carry the proof of eligibility for every returned loan through every level of the owner tree.",
+        "scope": "At the resolved argument boundary, each exclusive side can reuse a place on another side. Neither may conflict with an outside argument. The source choice relation exempts only opposite sides in one entry. The final frame theorem covers explicit reservations, omitted ordinary arguments and indirect projections. Install fresh scopes under all explicit reservations. Carry the proof of eligibility for every returned loan through every level of the owner tree. Sequential adapters and nested containers admit repeated positions across opposite sides while preserving both occurrences.",
         "proofs": [
           "MergedLoan.across",
           "MergedLoan.pair",
@@ -12562,7 +12956,11 @@
           "MergedExamples.recursive",
           "MergedExamples.closure",
           "MergedExamples.competing",
-          "MergedExamples.reserved"
+          "MergedExamples.reserved",
+          "ModeAdapter.opposing",
+          "AllocatorUse.all_slots",
+          "ModeCases.adapter",
+          "AllocatorCases.nested"
         ],
         "exhaustive": "Any complete declaration block has a unique verdict. Every returned occurrence has the required position, and the source path of each implicit loan is available against every written operand. Different calls may reuse a permission. Within a call its exclusive reuse requires an opposing side of the same entry."
       },
@@ -12804,7 +13202,7 @@
     "parts": [
       {
         "quote": "Permission types form tuples. `&(A, B)` is satisfied by `&A` and `&B`, and a borrowed `&(A, B)` may be used as `&A` and as `&B`. `()` is the empty tuple and is always satisfied. One shared permission may satisfy several positions of a tuple.",
-        "scope": "One shared permission may serve several positions. Shared Merged requests have the same ordered decomposition as shared tuples. RFC 0049 removed the old restriction on mutable tuples and replaced the intervening whole-only rule with perm.tuple.parts.",
+        "scope": "One shared permission may serve several positions. Shared Merged requests have the same ordered decomposition as shared tuples. RFC 0049 removed the old restriction on mutable tuples and replaced the intervening whole-only rule with perm.tuple.parts. Two shared requests can reuse one eligible place at any paths.",
         "authority": [
           {
             "chapter": "spec/18-proposed-fungible-contracts.md",
@@ -12821,7 +13219,8 @@
           "BorrowParts.shared_pair",
           "BorrowSearch.allowed",
           "BorrowCases.read_both",
-          "BorrowCases.readers"
+          "BorrowCases.readers",
+          "ModeAdapter.shared_twice"
         ]
       }
     ]
@@ -12922,7 +13321,7 @@
       },
       {
         "quote": "Over all the entries of one call, shared ones included, a permission that discharges a `&mut` part discharges nothing else. The one exception is the sides of a `Merged`; a part of that type is discharged as `perm.merged` says.",
-        "scope": "Check disjointness among written components, against explicit reservations, and between implicit selections. Only a side difference in the same entry allows reuse involving exclusive access. The nested call decision enforces every written root against every selected ordinary or nested projection. The two-journal example needs two slots when the requests are in one tuple.",
+        "scope": "Check disjointness among written components, against explicit reservations, and between implicit selections. Only a side difference in the same entry allows reuse involving exclusive access. The nested call decision enforces every written root against every selected ordinary or nested projection. The two-journal example needs two slots when the requests are in one tuple. An adapter keeps every part in order, and each shared request is disjoint from every mutable request.",
         "exhaustive": "For every admitted block, the three exclusion theorems cover all pairs of explicit and implicit operands, including two projections of an owner and both directions of mixed-mode collision. The composed stage rejects unmatched entries, including partially satisfiable groups.",
         "proofs": [
           "BorrowSearch.different",
@@ -12955,7 +13354,10 @@
           "BorrowExamples.held_side",
           "MergedOrigin.protected_call",
           "MergedFrame.complete",
-          "MergedExamples.two_journals"
+          "MergedExamples.two_journals",
+          "ModeInvocation.groups",
+          "ModeAdapter.projections",
+          "ModeAdapter.all_occurrences"
         ]
       },
       {
@@ -15026,7 +15428,7 @@
     "parts": [
       {
         "quote": "`Drop` has three associated types: what its method borrows shared, what it borrows mutably, and what it gives. ``` trait Drop { type Needs: ?Discard + Fungible; type NeedsMut: ?Discard + Fungible; type Gives: ?Discard + Fungible; fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives); } ```",
-        "scope": "Check the shared, mutable and output slots as ?Discard + Fungible. Only the output must be available by value. A mutable Suspend is legal and its absence at a use can prevent release.",
+        "scope": "Check the shared, mutable and output slots as ?Discard + Fungible. Only the output must be available by value. A mutable Suspend is legal and its absence at a use can prevent release. When checking the two associated needs for Drop, the existing signature decision agrees exactly with the pair check plus the conditions on Gives.",
         "exhaustive": "All combinations of missing members and class tests are decided. The associated declaration admits any Drop status. Empty demands and literal unit output characterize the obligation-free signature.",
         "authority": {
           "chapter": "spec/150-proposed-waiting-and-fibers.md",
@@ -15037,7 +15439,8 @@
           "PermissionParts.no_obligations",
           "DropSignature.relaxed",
           "DropSignature.checked",
-          "DropMethodCases.suspend"
+          "DropMethodCases.suspend",
+          "ModePair.drop"
         ]
       },
       {

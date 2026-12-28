@@ -1909,6 +1909,46 @@ example : RuleTask.apply (some (Transforms.MergedFrame.stage env
 
 end
 
+section
+open Validity.ModeCases Validity.BorrowCases
+open Validity.ModePair (headers unit)
+open Validity.ModeLibrary (bounds entries)
+open Validity.AllocatorCases (external provider)
+open Validity.MergedExamples (facts arena small)
+
+example : RuleTask.apply (some (Transforms.ModeLibrary.stage counter .iterator
+    ⟨some bounds,some bounds,[entries]⟩)) .pending =
+    .advance (.filled [headers counter]) := by
+  rw [RuleTask.advance_iff]
+  change (Validity.ModeLibrary.stage _ _).check _ = _
+  rw [Stage.accepts]
+  exact (Validity.ModeLibrary.checked ..).mp (Validity.ModeLibrary.iterator _)
+
+example : RuleTask.apply (some (Transforms.ModeMethod.stage counter
+    ⟨entries,[(.exclusive,.needsMut)]⟩)) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.ClosureParameter.arguments
+    [⟨3,.closure [],[⟨unit,.read⟩,⟨journal,.write⟩]⟩])) .pending =
+    .advance (.filled [⟨3,0,.shared,unit⟩,⟨3,1,.exclusive,journal⟩]) := rfl
+
+example : RuleTask.apply (some (Transforms.ClosureBlame.stage one (headers counter)
+    [⟨1,0,.exclusive,journal⟩])) .pending = .reject (.entry ⟨1,0,.exclusive,journal⟩) := by
+  rw [RuleTask.reject_iff]
+  exact Validity.ClosureCases.for_each
+
+example : RuleTask.apply (some (Transforms.ClosureLifetime.schedule
+    (.live Validity.ClosureCases.received) [.invoke 0 [],.invoke 0 [],.finish])) .pending =
+    .advance (.filled .returned) := rfl
+
+example : RuleTask.apply (some (Transforms.AllocatorNeeds.pipeline facts .finishIn
+    (.arena 8 provider))) .pending = .advance (.filled [(.shared,unit),(.exclusive,arena)]) := by
+  rw [RuleTask.advance_iff]
+  change (Validity.AllocatorNeeds.pipeline _ _).check _ = _
+  rw [Validity.AllocatorNeeds.through_arena]
+  exact ⟨external,(Validity.AllocatorNeeds.projected ..).mp Validity.AllocatorCases.shared.1,.finishIn⟩
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -2137,7 +2177,14 @@ run_cmd do
         `Reference.Validity.MergedLookup, `Reference.Validity.MergedScope,
         `Reference.Validity.MergedShape, `Reference.Validity.MergedOrigin,
         `Reference.Validity.MergedFrame, `Reference.Validity.MergedPassing,
-        `Reference.Validity.MergedExamples].any
+        `Reference.Validity.MergedExamples,
+        `Reference.Validity.ModePair, `Reference.Validity.ModeMethod,
+        `Reference.Validity.ModeLibrary, `Reference.Validity.ModeInvocation,
+        `Reference.Validity.ModeAdapter, `Reference.Validity.ClosureParameter,
+        `Reference.Validity.ClosureBlame, `Reference.Validity.ClosureLifetime,
+        `Reference.Validity.AllocatorNeeds, `Reference.Validity.AllocatorSurface,
+        `Reference.Validity.AllocatorUse, `Reference.Validity.ModeCases,
+        `Reference.Validity.ClosureCases, `Reference.Validity.AllocatorCases].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

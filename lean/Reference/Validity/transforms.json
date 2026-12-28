@@ -1985,6 +1985,71 @@
     }
   },
   "Source checking": {
+    "AllocatorCases": {
+      "Reference.Validity.AllocatorNeeds.project": ["operations"],
+      "Reference.Validity.ModeCases.places": ["generic", "generic_empty", "missing_backing", "missing_generic", "nested", "shared"]
+    },
+    "ClosureCases": {
+      "Reference.Validity.ClosureBlame.run": ["for_each", "indexed", "lent", "priority"],
+      "Reference.Validity.ClosureParameter.check": ["negative"],
+      "Reference.Validity.Stage.check": ["both", "filter"]
+    },
+    "ModeCases": {
+      "Reference.Validity.ModeCases.places": ["adapter", "closure", "generic_missing", "iterator", "loop", "mixed", "read_mut", "tuple_conflict"],
+      "Reference.Validity.ModeMethod.check": ["omitted"],
+      "verdict Reference.Validity.ModeCases.places": ["exact_places"]
+    },
+    "AllocatorUse": {
+      "Reference.Validity.AllocatorNeeds.client": ["uniform"],
+      "Reference.Validity.Stage.check": ["missing"],
+      "evidence": ["all_slots", "projection"],
+      "stage": ["pipeline", "stage"],
+      "verdict Reference.Validity.AllocatorUse.invoke": ["invoked"],
+      "verdict Reference.Validity.Stage.check": ["forwarded"]
+    },
+    "AllocatorNeeds": {
+      "Reference.Validity.AllocatorNeeds.borrow": ["borrowed"],
+      "Reference.Validity.AllocatorNeeds.client": ["three"],
+      "Reference.Validity.AllocatorNeeds.project": ["malloc", "owned"],
+      "Reference.Validity.ModeInvocation.call": ["no_parts"],
+      "Reference.Validity.ModeLibrary.check": ["methods"],
+      "evidence": ["permitted"],
+      "stage": ["method", "pipeline", "stage"],
+      "verdict Reference.Validity.AllocatorNeeds.project": ["projected"],
+      "verdict Reference.Validity.Stage.check": ["through_arena"]
+    },
+    "ClosureLifetime": {
+      "Reference.Validity.ClosureLifetime.run": ["ends", "repeated"],
+      "evidence": ["retained", "through_return"],
+      "stage": ["schedule", "stage"],
+      "verdict Reference.Validity.ClosureLifetime.run": ["executed"],
+      "verdict Reference.Validity.ClosureLifetime.step": ["stepped"]
+    },
+    "ClosureBlame": {
+      "Reference.Validity.ClosureBlame.reason": ["reasoned"],
+      "Reference.Validity.ClosureBlame.run": ["rejects"],
+      "Reference.Validity.ClosureBlame.seek": ["first"],
+      "evidence": ["boundary", "named"],
+      "stage": ["pipeline", "stage"],
+      "verdict Reference.Validity.ClosureBlame.run": ["accepts"],
+      "verdict Reference.Validity.Stage.check": ["applied"]
+    },
+    "ModeAdapter": {
+      "Reference.Validity.BorrowSearch.allow": ["opposing", "shared_twice"],
+      "Reference.Validity.MergedScope.available": ["reborrow"],
+      "Reference.Validity.ModeAdapter.combine": ["combined", "projections"],
+      "Reference.Validity.ModeAdapter.grants": ["one_loan"],
+      "Reference.Validity.ModeLibrary.check": ["iterator"],
+      "evidence": ["all_occurrences", "cross_mode", "well_formed"],
+      "stage": ["stage"]
+    },
+    "ModeInvocation": {
+      "Reference.Validity.BorrowPaths.block": ["appended"],
+      "Reference.Validity.ModeInvocation.call": ["impossible"],
+      "evidence": ["before", "caller", "groups", "keys", "order", "separate", "split_at"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ModeInvocation.call": ["called"]
+    },
     "MergedExamples": {
       "Reference.Validity.BorrowCases.run": ["allocator", "closure", "competing", "derived", "partial_overlap", "recursive", "two_journals", "vectors"],
       "Reference.Validity.MergedExamples.trial": ["nested_conflict", "nested_fallback", "nested_relend", "read_together", "reserved", "shared_blocked"],
@@ -2633,6 +2698,43 @@
     }
   },
   "Source typing": {
+    "AllocatorSurface": {
+      "Reference.Validity.AllocatorSurface.accepts": ["shape"],
+      "evidence": ["heap_position", "system"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.AllocatorSurface.check": ["checked"]
+    },
+    "ClosureParameter": {
+      "Reference.Validity.ClosureParameter.check": ["no_contract", "pointer"],
+      "Reference.Validity.ClosureParameter.extract": ["refuses"],
+      "evidence": ["locate", "origin"],
+      "stage": ["arguments", "stage"],
+      "verdict Reference.Validity.ClosureParameter.check": ["checked"],
+      "verdict Reference.Validity.ClosureParameter.collect": ["collected"],
+      "verdict Reference.Validity.ClosureParameter.extract": ["extracted"]
+    },
+    "ModeLibrary": {
+      "Reference.Validity.ModeLibrary.check": ["allocator", "iterator", "names_or_types"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ModeLibrary.check": ["checked"],
+      "verdict Reference.Validity.ModeLibrary.compare": ["compared"]
+    },
+    "ModeMethod": {
+      "Reference.Validity.ModeMethod.check": ["surrounding"],
+      "evidence": ["at_method", "body", "no_omission", "resolved"],
+      "stage": ["interface", "stage"],
+      "verdict Reference.Validity.ModeMethod.check": ["checked"],
+      "verdict Reference.Validity.ModeMethod.methods": ["all_methods"]
+    },
+    "ModePair": {
+      "Reference.Validity.DropSignature.check": ["drop"],
+      "Reference.Validity.ModePair.check": ["missing"],
+      "Reference.Validity.ModePair.required": ["unused"],
+      "evidence": ["same"],
+      "stage": ["definition", "stage"],
+      "verdict Reference.Validity.ModePair.check": ["checked"],
+      "verdict Reference.Validity.ModePair.implement": ["implemented"]
+    },
     "MergedUse": {
       "Reference.Validity.MergedUse.check": ["channels", "errors", "no_value", "only_borrowed", "p0263", "unknown_need"],
       "Reference.Validity.MergedUse.needsSize": ["restriction"],

@@ -5969,5 +5969,120 @@
         "scope": "A written place, two implicit occurrences of the same journal, an erased reference and another implicit argument share one lowering witness."
       }
     ]
+  },
+  "Borrowed trait permissions and closure arguments": {
+    "rules": [
+      "fn.closure.needs.lent",
+      "fn.contract.find.choice",
+      "fn.contract.sugar",
+      "gen.std.iter",
+      "gen.trait.contract",
+      "gen.trait.perm",
+      "gen.trait.perm.modes",
+      "mem.alloc.heap",
+      "mem.alloc.needs",
+      "mem.alloc.trait",
+      "mem.containers.drop",
+      "perm.merged",
+      "perm.tuple",
+      "perm.tuple.parts",
+      "values.drop.contract"
+    ],
+    "open": "Settle the domain of user declarations on #951. Compose with inference of callback implementations and the remaining ordinary argument, capture and ownership judgments. Relate allocator permissions to receipt contracts and the full container cleanup trace.",
+    "evidence": [
+      {
+        "proof": "ModePair.drop",
+        "rules": [
+          "values.drop.contract",
+          "gen.trait.perm.modes"
+        ],
+        "scope": "The two mandatory borrowed definitions and the additional Drop result factor exactly."
+      },
+      {
+        "proof": "ModeMethod.surrounding",
+        "rules": [
+          "gen.trait.perm.modes",
+          "gen.trait.contract"
+        ],
+        "scope": "One method uses the ordinary header and restatement relation together with the aligned borrowed entries."
+      },
+      {
+        "proof": "ModeLibrary.iterator",
+        "rules": [
+          "gen.trait.perm.modes",
+          "gen.trait.perm",
+          "gen.std.iter"
+        ],
+        "scope": "Both revisions use precisely the two substituted projections on next."
+      },
+      {
+        "proof": "ModeAdapter.all_occurrences",
+        "rules": [
+          "gen.trait.perm.modes",
+          "perm.tuple.parts"
+        ],
+        "scope": "The combined call preserves every occurrence across its two groups in order."
+      },
+      {
+        "proof": "ModeAdapter.shared_twice",
+        "rules": [
+          "gen.trait.perm.modes",
+          "perm.tuple"
+        ],
+        "scope": "Two shared positions are compatible at the same place."
+      },
+      {
+        "proof": "ModeCases.adapter",
+        "rules": [
+          "gen.trait.perm.modes",
+          "perm.merged"
+        ],
+        "scope": "A mutable journal can supply both sides of one sequential adapter."
+      },
+      {
+        "proof": "ClosureLifetime.through_return",
+        "rules": [
+          "gen.trait.perm.modes",
+          "fn.closure.needs.lent",
+          "fn.contract.sugar",
+          "fn.contract.find.choice"
+        ],
+        "scope": "The receiving call reserves all the ordinary closure loans before its omitted needs. The partition and exclusive separation still hold at every live prefix."
+      },
+      {
+        "proof": "ClosureBlame.named",
+        "rules": [
+          "gen.trait.perm.modes",
+          "fn.closure.needs.lent"
+        ],
+        "scope": "A newly impossible receiving call names a source argument and a borrowed entry of that argument."
+      },
+      {
+        "proof": "AllocatorSurface.heap_position",
+        "rules": [
+          "mem.alloc.needs",
+          "mem.alloc.trait",
+          "mem.alloc.heap"
+        ],
+        "scope": "One declaration fixes the two borrowed projections and places Heap on alloc alone."
+      },
+      {
+        "proof": "AllocatorUse.invoked",
+        "rules": [
+          "mem.alloc.needs",
+          "gen.trait.perm.modes"
+        ],
+        "scope": "Generic clients request the same pair after the mutable allocator."
+      },
+      {
+        "proof": "AllocatorUse.all_slots",
+        "rules": [
+          "mem.alloc.needs",
+          "mem.containers.drop",
+          "perm.merged"
+        ],
+        "scope": "The nested container permission stream contains every allocator and element part, even where one place supplies opposing sides."
+      }
+    ]
   }
 }
