@@ -613,6 +613,8 @@ pub enum Lit {
     Char(u32),
     Str(String),
     Unit,
+    /// A byte string may contain invalid UTF-8.
+    Bytes(Vec<u8>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

@@ -69,6 +69,26 @@ fn run_one(path: &Path, scratch: &Path) -> Option<Vec<String>> {
 }
 
 #[test]
+fn byte_string_places_keep_length_zeroes_and_non_utf8_bytes() {
+    let scratch = &Workspace::new().0;
+    let source = r#"fn count(b: &[u8]) -> usize { b.len() }
+fn same(b: &[u8]) -> bool {
+    b.len() == 6 && b[0] == b'a' && b[1] == 0 && b[2] == 255 &&
+        b[3] == 128 && b[4] == b'\n' && b[5] == b'"'
+}
+fn main() -> u32 {
+    if count(b"") != 0 || count(b"abc") != 3 { return 1; }
+    if !same(b"a\0\xFF\x80\n\"") { return 2; }
+    if count(b"a") != 1 || "a".len() != 1 { return 3; }
+    if "é".len() != 2 { return 4; }
+    42
+}
+"#;
+    let failures = run_source("byte-string", source, 42, scratch);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+#[test]
 fn checked_add_returns_exact_sums_and_rejects_overflow() {
     let scratch = &Workspace::new().0;
     let source = r#"fn main() -> u32 {

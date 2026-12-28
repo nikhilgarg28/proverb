@@ -5248,6 +5248,11 @@ impl<'a> Emit<'a> {
                     t::Lit::Char(c as u32)
                 }
             }
+            K::Str if text.starts_with("b\"") => match proverb_syntax::lex::byte_string_value(text)
+            {
+                Some(bytes) => t::Lit::Bytes(bytes),
+                None => return unsupported(at, "a byte string the compiler cannot read"),
+            },
             K::Str => match proverb_syntax::lex::string_value(text) {
                 Some(s) => t::Lit::Str(s),
                 None => return unsupported(at, "a string literal the compiler cannot read"),

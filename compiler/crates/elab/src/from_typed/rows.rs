@@ -134,8 +134,7 @@ impl Rows {
                     unwritten: _,
                 } = *f;
                 rows.prims = prims;
-                let texts = strings.iter().map(|(name, value)| text_place(name, value));
-                rows.statics.extend(texts);
+                rows.statics.extend(strings.into_values());
                 if let Some(pair) = adapter {
                     let restate::Adapter { sig, body, origins } = *pair;
                     rows.fns.push((origins.name.clone(), sig));

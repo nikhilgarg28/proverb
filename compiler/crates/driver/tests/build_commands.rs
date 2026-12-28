@@ -11540,6 +11540,42 @@ fn logical_reads_observe_exclusive_reborrows() {
 }
 
 #[test]
+fn byte_string_escapes_are_checked_and_storage_is_immutable() {
+    let w = Workspace::new();
+    for (source, code, snippet) in [
+        (
+            r#"fn count(b: &[u8]) -> usize { b.len() }
+fn bad() -> usize { count(b"abc\xZ2") }
+"#,
+            "P0003",
+            r"\xZ2",
+        ),
+        (
+            r#"fn touch(b: &mut [u8]) {
+    if b.len() > 0 {
+        b[0] = 4;
+    }
+}
+fn bad() { touch(&mut b"abc"); }
+"#,
+            "P0220",
+            r#"b"abc""#,
+        ),
+    ] {
+        w.write("main.prvb", source);
+        let out = w.run(&["check", "main.prvb", "--json"]);
+        let errors = String::from_utf8_lossy(&out.stdout);
+        assert!(!out.status.success(), "{errors}");
+        let diagnostic: Value = serde_json::from_str(errors.lines().next().unwrap()).unwrap();
+        assert_eq!(diagnostic["code"], code, "{errors}");
+        let span = &diagnostic["primary"];
+        let at = source.find(snippet).unwrap();
+        assert_eq!(span["start"], at);
+        assert_eq!(span["end"], at + snippet.len());
+    }
+}
+
+#[test]
 fn infer_logic_arguments_from_both_fields_of_a_stated_equality() {
     let w = Workspace::new();
     let args = ["check", "main.prvb"];
