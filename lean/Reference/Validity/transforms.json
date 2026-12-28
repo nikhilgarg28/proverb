@@ -356,6 +356,9 @@
     }
   },
   "Execution": {
+    "ConstOnce": {
+      "Proverb.CoreSpec.Run.elementAt": ["read_zero"]
+    },
     "Arithmetic": {
       "Proverb.CoreSpec.Prim.arith": ["addAbort", "divRem", "elide", "flag", "remainder"],
       "Proverb.CoreSpec.Prim.byMode": ["wrapping"],
@@ -427,6 +430,11 @@
     "Character": {
       "Proverb.CoreSpec.Kernel.primBound": ["from_bound"],
       "Proverb.CoreSpec.Kernel.scalarProp": ["scalar"]
+    },
+    "ConstOnce": {
+      "Reference.Validity.ConstOnce.plan": ["accepted", "first", "fixtures", "head", "more", "once", "schedule"],
+      "evidence": ["calls", "conditional", "dead_arm", "order", "reuse", "universal"],
+      "stage": ["stage"]
     },
     "Formula": {
       "Proverb.CoreSpec.Kernel.intLit": ["integer"],

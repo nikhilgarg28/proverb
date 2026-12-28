@@ -361,10 +361,14 @@
           "Subscript.parent",
           "Subscript.bound",
           "Subscript.goals",
-          "Subscript.element"
+          "Subscript.element",
+          "ConstOnce.read_zero",
+          "ConstOnce.first",
+          "ConstOnce.head",
+          "ConstOnce.fixtures"
         ],
         "quote": "An element place `p[o; t]` needs `p` of type `[T; n]` or `[T]` and `t : @(o < len)`, where `len` is `n` for an array and the length of `p`'s content for a slice.",
-        "scope": "On array and slice bindings of known element size, the interpreter uses the declared or supplied length and returns an element address exactly for indices below that length. For a resolved whole collection and an unsigned nonmoving operand with a derivation in Read.Domain, the actual Core checker checks the supplied hole-free evidence at the kernel strict bound. Success preserves the generator and returns the indexed content. Failing this test yields the element rule label."
+        "scope": "On array and slice bindings of known element size, the interpreter uses the declared or supplied length and returns an element address exactly for indices below that length. For a resolved whole collection and an unsigned nonmoving operand with a derivation in Read.Domain, the actual Core checker checks the supplied hole-free evidence at the kernel strict bound. Success preserves the generator and returns the indexed content. Failing this test yields the element rule label. For a checked generic array read at zero, an arbitrary use satisfying the interface reaches the original address, given successful element layout."
       },
       {
         "proofs": [
@@ -1130,10 +1134,11 @@
           "Index.element",
           "Index.range",
           "Index.projection_iff",
-          "Index.bounds_model"
+          "Index.bounds_model",
+          "ConstOnce.read_zero"
         ],
         "quote": "`p[o; t]`, `p[o1..o2; t]` | The address of `p` plus `o` (or `o1`) times the size of the element; a range also has the length `o2 - o1`",
-        "scope": "For array and slice bindings with resolved layout the half-open projection succeeds exactly for the given bounds, with the same heap and the specified element stride. Addresses retain the base block. Include the failure branch when bounds fail. A common interpretation predicts success and failure at every pair of natural endpoints with the given layout."
+        "scope": "For array and slice bindings with resolved layout the half-open projection succeeds exactly for the given bounds, with the same heap and the specified element stride. Addresses retain the base block. Include the failure branch when bounds fail. A common interpretation predicts success and failure at every pair of natural endpoints with the given layout. For a checked generic array read at zero, an arbitrary use satisfying the interface reaches the original address, given successful element layout."
       },
       {
         "proofs": [
@@ -1557,6 +1562,59 @@
         ]
       }
     ]
+  },
+  "gen.const.once": {
+    "complete": "At the proof-obligation boundary a declaration supplies obligations from ordinary typing and control flow. An environment ranges over all well-typed substitutions including const arguments. The stage emits obligations. Their discharge is logical validity. Evidence synthesis and the correspondence of source checking are separate.",
+    "parts": [
+      {
+        "quote": "A declaration with a const parameter is checked once, with the parameter standing for any value of its type.",
+        "scope": "The schedule has a single declaration task. Symbolic checking is equivalent to unconditional formation plus safety for all environments satisfying bounds and needs. Every task order gives the same acceptance condition.",
+        "exhaustive": "Quantifies over arbitrary environment types, predicates, bodies and lists of uses, including no uses, repeated calls and uses that cover only a proper subset of the available const values.",
+        "proofs": [
+          "ConstOnce.universal",
+          "ConstOnce.once",
+          "ConstOnce.schedule",
+          "ConstOnce.accepted",
+          "ConstOnce.order"
+        ]
+      },
+      {
+        "quote": "A use checks the `needs` and the bounds with the argument in the parameter's place, and no body again.",
+        "scope": "The caller gets only the signature and the actual substitution. Each use generates exactly the substituted bounds and needs. A previously established declaration suffices to justify the body for a new use.",
+        "exhaustive": "Every suffix of new uses adds exactly the corresponding use tasks. The proof of safe reuse accepts any new environment, including one absent from the original schedule.",
+        "proofs": [
+          "ConstOnce.calls",
+          "ConstOnce.more",
+          "ConstOnce.reuse",
+          "ConstOnce.accepted"
+        ]
+      },
+      {
+        "quote": "A branch on a const parameter is an ordinary branch.",
+        "scope": "Both arms require static formation and each arm owes its proof obligations under the path condition. An invalid form in a dead arm fails. A guarded positive-length obligation can be proved without any precondition.",
+        "exhaustive": "The inductive equivalence applies to arbitrary Boolean guards, nested branches and conjunctions of obligations. It makes no distinction between a test on a const and a test on an ordinary value.",
+        "proofs": [
+          "ConstOnce.universal",
+          "ConstOnce.dead_arm",
+          "ConstOnce.conditional"
+        ]
+      },
+      {
+        "quote": "``` fn first<const N: usize>(a: &[u32; N]) -> u32 { a[0] } // reject: gen.const.once fn head<const N: usize>(a: &[u32; N]) -> u32 needs(@(N > 0)) { a[0] } // accept ```",
+        "scope": "Zero refutes the first declaration even if all observed arrays have length three. The second declaration works for every positive length. With successful element layout the interpreter computes the original base address for index zero.",
+        "exhaustive": "Both judgments hold for arbitrary lists of uses. A zero witness is enough for rejection even on a bounded machine domain. The two package cases instantiate the calls at length three.",
+        "proofs": [
+          "ConstOnce.first",
+          "ConstOnce.head",
+          "ConstOnce.fixtures",
+          "ConstOnce.read_zero"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/constants/checked-once-needs.accept.json": "ConstOnce.fixtures",
+      "litmus-packages/constants/checked-once-unstated.reject.json": "ConstOnce.fixtures"
+    }
   },
   "gen.derive.exact-equiv": {
     "complete": "Pass 1 covers both derive sites, all three requested relation levels, every compared component and structural self recursion. Resolved inputs distinguish mutual recursion and custom relations from structural generation.",
@@ -2570,10 +2628,11 @@
       {
         "proofs": [
           "Index.element",
-          "Subscript.goals"
+          "Subscript.goals",
+          "ConstOnce.read_zero"
         ],
         "quote": "| `v[i]` | `i < v.len()` |",
-        "scope": "On array and slice bindings of known element size, the interpreter uses the declared or supplied length and returns an element address exactly for indices below that length."
+        "scope": "On array and slice bindings of known element size, the interpreter uses the declared or supplied length and returns an element address exactly for indices below that length. For a checked generic array read at zero, an arbitrary use satisfying the interface reaches the original address, given successful element layout."
       },
       {
         "proofs": [

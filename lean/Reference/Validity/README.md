@@ -509,6 +509,24 @@ the resolved trait declaration, even when ordinary type arguments occur
 on either side. The type stage preserves formation errors such as P0294
 when a length computes with a generic.
 
+### Checking a const-generic body once
+
+[ConstOnce](ConstOnce.lean) formalizes `gen.const.once` at the boundary
+where ordinary typing has supplied the obligations in a body. It emits
+one declaration task and one task per use. A declaration must be valid
+even when there are no callers. Each caller gets just the interface,
+substitutes its arguments into the bounds and `needs`, and leaves the
+declaration task unchanged. Both arms of a branch must be well formed.
+Proof obligations in each arm can use the guard. The equivalence with
+safety under all permitted substitutions holds in every task order.
+
+Both decided packages call the function with three elements. The
+unguarded version fails at the possible length zero. The version with
+`needs(@(N > 0))` works at every positive length. The `read_zero` theorem
+connects that proof to the interpreter's actual address calculation,
+assuming the element layout succeeds. The stage constructs the logical
+obligations and leaves proof search to the separate checker pass.
+
 ### Const identity and implementation heads
 
 [ConstIdentity](ConstIdentity.lean) covers every clause of

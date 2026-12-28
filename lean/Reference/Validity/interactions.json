@@ -1130,5 +1130,34 @@
         "scope": "An inconsistent substitution for the unique accessible inherent method fails after method selection even with applicable trait alternatives."
       }
     ]
+  },
+  "Using a checked const-generic array access": {
+    "rules": [
+      "gen.const.once",
+      "core.check.element",
+      "core.dyn.steps",
+      "ops.by.prop"
+    ],
+    "open": "Connect the source syntax, evidence elaboration and the full place judgment to the abstract declaration obligations and supplied layout.",
+    "evidence": [
+      {
+        "proof": "ConstOnce.fixtures",
+        "rules": [
+          "gen.const.once",
+          "core.check.element"
+        ],
+        "scope": "With the same use at length three the two element-zero declarations differ precisely in the positive-length obligation available to the body."
+      },
+      {
+        "proof": "ConstOnce.read_zero",
+        "rules": [
+          "gen.const.once",
+          "core.check.element",
+          "core.dyn.steps",
+          "ops.by.prop"
+        ],
+        "scope": "A discharged universal declaration obligation and the substituted use obligations suffice for the actual array address computation at index zero, including at previously unseen lengths."
+      }
+    ]
   }
 }

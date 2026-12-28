@@ -16,6 +16,7 @@ import Reference.Validity.ConstAlias
 import Reference.Validity.ConstApplication
 import Reference.Validity.ConstDispatch
 import Reference.Validity.ConstIdentity
+import Reference.Validity.ConstOnce
 import Reference.Validity.ConstPattern
 import Reference.Validity.ConstUses
 import Reference.Validity.ConstHead
