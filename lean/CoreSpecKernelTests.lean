@@ -434,6 +434,12 @@ private def partsChecks (base : Program) : Bool := Id.run do
   let x : KTm := .var "x"
   let σ : Inst KTm KTy := {types := [("A", .slice (.array word (.lit 3))), ("B", flat)]}
   let p := MatchParts.relation P MatchParts.takes (.slice (.array word (.lit 3))) flat [x]
+  -- The two exact types and the snapshot must occupy the same slots
+  -- as in a written call, even when the source is a slice.
+  let some (_, args) := MatchParts.call p [] | return false
+  unless args.length == 17 && args[16]? == some x &&
+      args[4]? == some (exactTerm P (.slice (.array word (.lit 3)))) &&
+      args[12]? == some (exactTerm P flat) do return false
   let check := fun loan => K.partsEntry false loan none [] σ (.ty p)
   unless check true == .ty (c "True") && check false != .ty (c "True") && check false != .ty p do return false
   let q := MatchParts.relation P MatchParts.takes word W [.bound 0]

@@ -2112,3 +2112,23 @@ P0223, and a public function exposing a private type still fails.
 
 The alias test now reports P0105 alone. The command-line regression
 test for the handwritten byte class also passed.
+
+### Arguments of a relation on elements
+
+The slice conversion in a generic function with an element proof
+failed at coerce_ref. A trace of the two terms showed two extra
+arguments in the obligation, the union observations of T and U.
+They belong in a substitution that also handles common_bytes. A
+call of takes has the ordinary eight binders per type, then the
+snapshot. Construct that application directly in Lean and Rust.
+Check both exact types and the snapshot in the model test.
+
+The negative test also used to get P0312 in the generic helper.
+It now requires the error at the call that lacks the element proof
+and rejects an error inside the helper.
+
+The focused Lean test returned true. Calling the old relation
+builder in a temporary copy of that test returned false. The
+generic program ran in dev and release on all three backends.
+The negative test passed at pass(&a) and the test of a snapshot
+without a real loan passed too.

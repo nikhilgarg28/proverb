@@ -1609,6 +1609,8 @@ impl Walk<'_> {
 #[derive(Clone, Copy)]
 enum Wanted<'a> {
     All,
+    /// The ordinary binders in a logical function's signature.
+    TypeVars,
     /// None of a model.
     Snapshots,
     /// The parameters of a snapshot type.
@@ -1619,7 +1621,7 @@ enum Wanted<'a> {
 impl Wanted<'_> {
     fn has(self, x: &str) -> bool {
         match self {
-            Wanted::All => true,
+            Wanted::All | Wanted::TypeVars => true,
             Wanted::Snapshots => !x.ends_with("::model") && !x.ends_with("::model_of"),
             Wanted::Only(xs) => xs.iter().any(|(y, _)| y == x),
             Wanted::Named(xs) => xs.contains(x),
@@ -5971,6 +5973,17 @@ impl<'p> Kernel<'p> {
         };
         let key = self.bound_key(st, a, r#trait, args);
         Some(assoc_name(a, &key, name))
+    }
+
+    /// The ordinary type arguments of a relation (Kernel.typeVarTerms).
+    /// A substitution additionally binds the observation of a union.
+    /// That is only an argument to a function that uses the observation.
+    pub(super) fn type_var_terms(
+        &self,
+        st: &mut Store,
+        types: &[(String, Ty)],
+    ) -> Vec<(String, Tm)> {
+        self.type_terms(st, Walk::TOP, types, &[], Wanted::TypeVars, &[])
     }
 
     /// Type arguments as terms for every logical variable of the type

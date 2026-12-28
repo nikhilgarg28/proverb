@@ -184,11 +184,9 @@ impl Rules<'_, '_> {
 
     /// Construct the same opaque relation at the element or field types.
     fn relation(&mut self, name: &str, a: &Ty, b: &Ty, values: &[Tm]) -> Tm {
-        let args = self.k.type_model_terms(
-            self.st,
-            &[("A".into(), a.clone()), ("B".into(), b.clone())],
-            &[],
-        );
+        let args = self
+            .k
+            .type_var_terms(self.st, &[("A".into(), a.clone()), ("B".into(), b.clone())]);
         let head = mk::c(self.st, name, &[]);
         mk::apps(
             self.st,

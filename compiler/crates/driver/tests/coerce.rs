@@ -344,7 +344,9 @@ fn main() -> u32 {
 
 #[test]
 fn a_quantified_requirement_keeps_the_target_guard() {
-    runs::refused(
+    let w = workspace::Workspace::new();
+    w.write(
+        "main.prvb",
         r#"
 use foundation::mem::{coerces, takes, Coerce};
 
@@ -366,8 +368,17 @@ fn missing(a: &[u32]) -> &[NonZero] {
 
 fn main() {}
 "#,
-        "P0312",
-        "cannot prove the condition",
+    );
+    let out = w.run(&["check", "main.prvb"]);
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{error}");
+    // The generic pass has all the evidence it needs. Only its caller
+    // lacks a proof that each element satisfies the target guard.
+    assert!(
+        error.contains("error[P0312]: cannot prove the condition")
+            && error.contains("pass(&a)")
+            && !error.contains("xs.coerce_ref()"),
+        "{error}"
     );
 }
 

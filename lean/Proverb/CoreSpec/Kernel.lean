@@ -5324,7 +5324,10 @@ def construct (K : Logic KTm KTy) (P : Program) (T : Ty) (d : StructDecl)
 /-- The expression of a relation at smaller types, with the same
 implicit arguments the elaborator supplies. -/
 def relation (P : Program) (name : String) (A B : Ty) (values : List KTm) : KTm :=
-  let args := typeModelTerms P (image P) [("A", A), ("B", B)] []
+  -- These declarations bind the ordinary type variables. Substitution
+  -- also supplies observations for unions, which are not arguments here.
+  let vars := typeVarTerms P (image P)
+  let args := vars "A" A ++ vars "B" B
   apps (c name) (args.map Prod.snd ++ values)
 
 def all : List KTm → KTm
