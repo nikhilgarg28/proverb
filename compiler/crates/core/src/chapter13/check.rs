@@ -5717,14 +5717,23 @@ fn member_impossible(k: &Kernel<'_>, i: &super::Impl, ps: &[TyParam]) -> bool {
         .zip(std::iter::once(&i.ty).chain(&i.args))
         .enumerate()
         .any(|(j, (q, u))| {
-            let Ty::Named { name, .. } = u else {
-                return false;
-            };
-            if q.copy
-                && (declared(&p.structs, name).is_some_and(|d| !d.copy)
-                    || declared(&p.enums, name).is_some_and(|d| !d.copy))
-            {
-                return true;
+            match u {
+                Ty::Named { name, .. } => {
+                    if q.copy
+                        && (declared(&p.structs, name).is_some_and(|d| !d.copy)
+                            || declared(&p.enums, name).is_some_and(|d| !d.copy))
+                    {
+                        return true;
+                    }
+                }
+                Ty::Bool
+                | Ty::Int { .. }
+                | Ty::Char
+                | Ty::Float { .. }
+                | Ty::Str
+                | Ty::Slice { .. }
+                | Ty::Array { .. } => {}
+                _ => return false,
             }
             q.bounds.iter().skip(usize::from(j == 0)).any(|b| {
                 if !b.args.is_empty()

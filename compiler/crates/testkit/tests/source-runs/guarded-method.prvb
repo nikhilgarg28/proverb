@@ -14,6 +14,15 @@ trait Base<Q> {
     fn code(&self, arg: &Q) -> u32 where Q: Mark;
 }
 
+// The same declaration applies to a closed positive and negative case.
+impl Base<bool> for bool {}
+
+impl Base<u32> for bool {
+    fn code(&self, arg: &u32) -> u32 where u32: Mark {
+        arg.number()
+    }
+}
+
 struct W<T> {
     x: T,
 }
