@@ -1159,5 +1159,120 @@
         "scope": "A discharged universal declaration obligation and the substituted use obligations suffice for the actual array address computation at index zero, including at previously unseen lengths."
       }
     ]
+  },
+  "Inferring and checking omitted constants": {
+    "rules": [
+      "gen.const.once",
+      "types.arg.const",
+      "types.arg.const.infer",
+      "types.arg.const.same"
+    ],
+    "open": "Connect ordinary argument matching and expected type propagation to the complete forest of aligned positions. Relate every inferred binding to general call obligations.",
+    "evidence": [
+      {
+        "proof": "ConstInference.accepts",
+        "rules": [
+          "types.arg.const.infer",
+          "types.arg.const.same"
+        ],
+        "scope": "Exactly the nonempty, agreeing sets of contributions yield the common const identity."
+      },
+      {
+        "proof": "ConstInference.errors",
+        "rules": [
+          "types.arg.const.infer",
+          "types.arg.const.same"
+        ],
+        "scope": "Absence of a contribution and disagreement of two identities characterize the two inference failures."
+      },
+      {
+        "proof": "ConstInference.obligation",
+        "rules": [
+          "types.arg.const.infer",
+          "types.arg.const",
+          "gen.const.once"
+        ],
+        "scope": "The expected result fixes K independently of the equation, which the caller must still discharge."
+      },
+      {
+        "proof": "InferredArray.consistent",
+        "rules": [
+          "types.arg.const.infer",
+          "types.arg.const.same"
+        ],
+        "scope": "Any concrete substitution gives the same length to equal inferred arguments."
+      }
+    ]
+  },
+  "Array formation, value and target size": {
+    "rules": [
+      "core.check.len",
+      "core.ctx.own.cell",
+      "mach.value.size",
+      "trust.abi.values",
+      "types.arg.const",
+      "types.arg.const.infer",
+      "types.array"
+    ],
+    "open": "Connect the source expression, its evaluated value and the Core array in a single elaboration. Extend runtime reachability and ABI decisions to the surrounding type graph.",
+    "evidence": [
+      {
+        "proof": "ConstForm.length",
+        "rules": [
+          "types.arg.const",
+          "types.arg.const.infer",
+          "types.array"
+        ],
+        "scope": "The amended array rule and argument rule share exactly one decision on resolved length expressions."
+      },
+      {
+        "proof": "CopyDepth.array_copy",
+        "rules": [
+          "types.array",
+          "core.ctx.own.cell"
+        ],
+        "scope": "An array inherits the Copy classification of the element for every length."
+      },
+      {
+        "proof": "ArrayLayout.observed_length",
+        "rules": [
+          "types.array",
+          "core.check.len"
+        ],
+        "scope": "Core reads the fixed bound without touching memory."
+      },
+      {
+        "proof": "ArrayLayout.request_iff",
+        "rules": [
+          "types.array",
+          "mach.value.size"
+        ],
+        "scope": "A single layout computation supplies the proof result and checks each part for runtime uses."
+      },
+      {
+        "proof": "ArrayLayout.extern_rejected",
+        "rules": [
+          "types.array",
+          "trust.abi.values"
+        ],
+        "scope": "No array can be a value in a defined extern signature."
+      },
+      {
+        "proof": "InferredArray.composed",
+        "rules": [
+          "types.arg.const.infer",
+          "mach.value.size"
+        ],
+        "scope": "The successful composition uses exactly the inferred length and returns the mathematical layout of a fitting array."
+      },
+      {
+        "proof": "InferredArray.failure",
+        "rules": [
+          "types.arg.const.infer",
+          "mach.value.size"
+        ],
+        "scope": "A size failure requires a valid inferred identity whose instantiated array fails the recursive bound."
+      }
+    ]
   }
 }

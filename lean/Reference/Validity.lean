@@ -2,6 +2,7 @@ import Lean.Util.CollectAxioms
 import Reference.Validity.Access
 import Reference.Validity.Apart
 import Reference.Validity.Arithmetic
+import Reference.Validity.ArrayLayout
 import Reference.Validity.AssociatedAdmission
 import Reference.Validity.AssociatedBounds
 import Reference.Validity.AssociatedClassStage
@@ -16,9 +17,11 @@ import Reference.Validity.ConstAlias
 import Reference.Validity.ConstApplication
 import Reference.Validity.ConstDispatch
 import Reference.Validity.ConstIdentity
+import Reference.Validity.ConstInference
 import Reference.Validity.ConstOnce
 import Reference.Validity.ConstPattern
 import Reference.Validity.ConstUses
+import Reference.Validity.ConstForm
 import Reference.Validity.ConstHead
 import Reference.Validity.Copy
 import Reference.Validity.CopyBound
@@ -44,6 +47,7 @@ import Reference.Validity.HeadAdmission
 import Reference.Validity.HeadInstance
 import Reference.Validity.HeadUnification
 import Reference.Validity.Index
+import Reference.Validity.InferredArray
 import Reference.Validity.Integer
 import Reference.Validity.Literal
 import Reference.Validity.LogicalField

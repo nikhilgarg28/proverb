@@ -479,10 +479,11 @@
       },
       {
         "proofs": [
-          "Index.length"
+          "Index.length",
+          "ArrayLayout.observed_length"
         ],
         "quote": "The length of an array is its type's `n`.",
-        "scope": "Array length comes directly from a literal type bound."
+        "scope": "Array length comes directly from a literal type bound. The observation returns the declared bound for any array location without changing the heap."
       }
     ]
   },
@@ -1580,13 +1581,15 @@
       },
       {
         "quote": "A use checks the `needs` and the bounds with the argument in the parameter's place, and no body again.",
-        "scope": "The caller gets only the signature and the actual substitution. Each use generates exactly the substituted bounds and needs. A previously established declaration suffices to justify the body for a new use.",
+        "scope": "The caller gets only the signature and the actual substitution. Each use generates exactly the substituted bounds and needs. A previously established declaration suffices to justify the body for a new use. The concat precondition checks the inferred lengths after substitution, even when the expected length conflicts with their sum.",
         "exhaustive": "Every suffix of new uses adds exactly the corresponding use tasks. The proof of safe reuse accepts any new environment, including one absent from the original schedule.",
         "proofs": [
           "ConstOnce.calls",
           "ConstOnce.more",
           "ConstOnce.reuse",
-          "ConstOnce.accepted"
+          "ConstOnce.accepted",
+          "ConstInference.obligation",
+          "ConstInference.fixtures"
         ]
       },
       {
@@ -2232,6 +2235,48 @@
       "litmus/gen-exact-equiv/refl-missing.reject.prvb": "EquivalenceCases.missing_refl",
       "litmus/gen-exact-equiv/refl-written.accept.prvb": "EquivalenceCases.key_members"
     }
+  },
+  "mach.value.size": {
+    "open": "Derive the supplied element layout and buildability from all machine types, including target primitives, records, variants and nullable pointers. Extend the limit check through those constructors and across whole programs.",
+    "parts": [
+      {
+        "quote": "An array of `n` elements takes `n` times the element's size and has its alignment, or 1 where the size is 0.",
+        "scope": "The reported element size determines the product. A zero product has alignment one. The build decision separately checks whether all parts fit.",
+        "exhaustive": "Every array length and supplied element layout is covered, including nested overflows and zero dimensions.",
+        "proofs": [
+          "ArrayLayout.array",
+          "ArrayLayout.zero",
+          "ArrayLayout.calculated",
+          "ArrayLayout.request_iff"
+        ]
+      },
+      {
+        "quote": "Where a size computed this way is over the target's largest `isize`, the layout is instead that of a type without bytes. This holds for each struct, tuple, array and union, and for each variant of an enum, as a part of a larger type too, so the larger type's layout is computed from it as from any other part. A program is not built when a run-time type in it is over that limit or has a part that is, also where the program has only a borrow of the type or a pointer to it.",
+        "scope": "Compute the fallback layout at each overflowing dimension. Retain the build failure through outer dimensions and through borrow and pointer uses. Inference can succeed before the runtime size test fails.",
+        "proofs": [
+          "ArrayLayout.bounded",
+          "ArrayLayout.request_iff",
+          "ArrayLayout.sound",
+          "ArrayLayout.builds",
+          "ArrayLayout.admitted",
+          "ArrayLayout.over",
+          "ArrayLayout.nested",
+          "ArrayLayout.boundary",
+          "InferredArray.composed",
+          "InferredArray.failure",
+          "InferredArray.undetermined",
+          "InferredArray.concat_limit"
+        ]
+      },
+      {
+        "quote": "A fact about a type parameter's size therefore holds of a type made of it only as far as the sizes stay within that limit: `layout_size<[T; 2]>()` is `2 * layout_size<T>()` where that product is at most the largest `isize`.",
+        "scope": "The generic array size law holds exactly when the product of length and reported element size fits.",
+        "exhaustive": "The equivalence holds for every length, including two, every target bound and every reported element size.",
+        "proofs": [
+          "ArrayLayout.product_iff"
+        ]
+      }
+    ]
   },
   "mod.coherence.orphan": {
     "open": "Establish normalized heads, projection and model treatment, ownership metadata and complete caller coverage.",
@@ -3070,13 +3115,38 @@
       }
     ]
   },
-  "types.arg.const": {
-    "open": "Prove that resolution constructs each enclosing scope correctly, the grammar admits exactly the listed written forms, and all associated and non-usize const arguments have the specified type. Cover cfg in signatures and expression forms beyond the current unsigned evaluator.",
+  "trust.abi.values": {
+    "open": "Cover other excluded types and prove structural admission for the remaining parameters, fields and results of defined extern signatures.",
     "parts": [
       {
-        "quote": "a const parameter in scope, alone;",
-        "scope": "The source wrapper normalizes exactly along single-child paths. A path resolving to a generic token selects the first matching slot. Successful usize parameter formation returns precisely that identity. A parameter read as an arithmetic operand gives P0294. Direct const positions correspond to the same numbered declared usize parameter and written trait argument.",
+        "quote": "Empty structs, unit parameters or fields, enums, unions, arrays, pointers, function pointers, borrows, and types with logical parameters are not admitted by this first rule.",
+        "scope": "An array is excluded as a defined extern value for every layout and length.",
         "proofs": [
+          "ArrayLayout.extern_rejected"
+        ]
+      }
+    ]
+  },
+  "types.arg.const": {
+    "complete": "At the boundary of resolved and typed constant expressions, the argument rule decides type agreement, dependency shape, spelling and signature placement. Name lookup, expression typing and evaluation have their own rules. The earlier source proofs cover a subset of that upstream work.",
+    "parts": [
+      {
+        "quote": "The argument for a const parameter is one of these, of the parameter's type:",
+        "scope": "A generic argument must have the declared type. Lengths and counts require usize. A mismatched literal fails even if it has an admissible spelling.",
+        "exhaustive": "Any resolved type identity is represented by usize or an identity distinct from usize. Success returns exactly the supplied expression and requires all four formation conditions.",
+        "proofs": [
+          "ConstForm.formation",
+          "ConstForm.wrong_type",
+          "ConstForm.tag"
+        ]
+      },
+      {
+        "quote": "- a const parameter in scope, alone;",
+        "scope": "A direct parameter needs membership in the enclosing scope. The source wrapper normalizes exactly along single-child paths. A path resolving to a generic token selects the first matching slot. Successful usize parameter formation returns precisely that identity. A parameter read as an arithmetic operand gives P0294. Direct const positions correspond to the same numbered declared usize parameter and written trait argument.",
+        "exhaustive": "The direct case checks every binder against an arbitrary scope. A parameter cannot qualify through the closed case.",
+        "proofs": [
+          "ConstForm.eligible_iff",
+          "ConstForm.relation",
           "CountSource.wrapper",
           "CountSource.unwrap",
           "CountSource.name",
@@ -3087,9 +3157,21 @@
         ]
       },
       {
-        "quote": "a constant expression that names no generic parameter.",
-        "scope": "On the supported unsigned forms, finite evaluations characterize each value and diagnostic of the production reader. Closed literals and references to declared usize constants use source tokens, the resolver and the initializer in its declaring file. Nested operator evaluation preserves order and range. A closed usize expression in a direct trait const position likewise rejects at the trait head.",
+        "quote": "- a constant that names a generic parameter, alone: `C::BLOCK`, `Self::HALF`;",
+        "scope": "A standalone resolved path may depend on generic arguments. A compound containing that path then depends on those arguments too.",
+        "exhaustive": "The path rule admits any resolved declaration and any argument tree. An occurrence of Self or a type parameter is represented by its resolved generic dependency.",
         "proofs": [
+          "ConstForm.eligible_iff",
+          "ConstForm.associated"
+        ]
+      },
+      {
+        "quote": "- a constant expression that names no generic parameter.",
+        "scope": "Closed expressions have no written generic dependency. On the supported unsigned forms, finite evaluations characterize each value and diagnostic of the production reader. Closed literals and references to declared usize constants use source tokens, the resolver and the initializer in its declaring file. Nested operator evaluation preserves order and range. A closed usize expression in a direct trait const position likewise rejects at the trait head.",
+        "exhaustive": "Induction covers all leaves, path arguments and both children of every composition. The dependency decision is exact for trees of any depth and independent of the evaluated value.",
+        "proofs": [
+          "ConstForm.contains_iff",
+          "ConstForm.eligible_iff",
           "CountSource.number",
           "CountSource.numeral",
           "CountSource.binary",
@@ -3104,9 +3186,43 @@
         ]
       },
       {
-        "quote": "An array length and a count are const arguments of type `usize`, and may be any expression without braces.",
-        "scope": "A successfully read const is a parameter or a numeral. An array uses the count at its actual second child. A closed evaluated length reaches the impl-head rejection at the written receiver or trait-argument position. For an ill-formed written array length, the type stage retains the position and the evaluator’s source diagnostic.",
+        "quote": "So no expression in a type computes with a generic parameter. A relation between sizes is stated in a `needs`.",
+        "scope": "A compound with a generic occurrence fails. The concat relation is tested as a precondition on the inferred arguments.",
+        "exhaustive": "The exclusion applies at every site and to either operand at any depth. The use judgment retains the entire size equation for arbitrary lengths.",
         "proofs": [
+          "ConstForm.computed",
+          "ConstForm.relation",
+          "ConstInference.obligation"
+        ]
+      },
+      {
+        "quote": "In a signature none of them has a `cfg!` in it ([cfg.placement](19-configuration-and-tests.md)), also not inside an `if`. A signature may name a constant whose value depends on the configuration.",
+        "scope": "The written signature cannot contain a configuration test. A resolved name can refer to any initializer. Its declaration is outside the signature tree.",
+        "exhaustive": "The check quantifies over every occurrence in the signature before branch selection, including occurrences under paths and nested branches.",
+        "proofs": [
+          "ConstForm.in_signature",
+          "ConstForm.configuration"
+        ]
+      },
+      {
+        "quote": "In a list of generic arguments, a constant expression is a literal, a negated number, the path of a constant or an expression in braces.",
+        "scope": "Unbraced arguments admit a parameter, a literal, a negated number or a path. Braces allow any otherwise eligible argument.",
+        "exhaustive": "Both brace choices are checked for every argument form, independently of eligibility and type agreement.",
+        "proofs": [
+          "ConstForm.spelling_iff",
+          "ConstForm.arguments"
+        ]
+      },
+      {
+        "quote": "An array length and a count are const arguments of type `usize`, and may be any expression without braces.",
+        "scope": "Lengths and counts use the same usize judgment without a generic delimiter restriction. A successfully read const is a parameter or a numeral. An array uses the count at its actual second child. A closed evaluated length reaches the impl-head rejection at the written receiver or trait-argument position. For an ill-formed written array length, the type stage retains the position and the evaluator’s source diagnostic.",
+        "exhaustive": "The two decisions agree for every expression, scope, signature flag and resolved type. The success law characterizes the expression returned.",
+        "proofs": [
+          "ConstForm.length",
+          "ConstForm.count",
+          "ArrayLayout.constant_length",
+          "ArrayLayout.wrong_length",
+          "ArrayLayout.page",
           "CountSource.formed",
           "CountSource.array_type",
           "CountSource.array_literal",
@@ -3115,8 +3231,104 @@
           "CountSource.problems",
           "CountSource.invalid_length"
         ]
+      },
+      {
+        "quote": "``` const LIMIT: usize = 8; fn id<const N: usize>(a: [u8; N]) -> [u8; N] { a } fn uses<const N: usize>(a: [u8; N], b: [u8; LIMIT * 2], r: Ring<LIMIT>) { let p = id<N>(a); // accept let q = id<{ LIMIT * 2 }>(b); // accept } fn grow<const N: usize>(a: [u8; N]) -> [u8; N + 1] {} // reject: types.arg.const ```",
+        "scope": "Passing N, using LIMIT directly and computing a closed product are allowed. Growing an array by N plus one in a type fails.",
+        "exhaustive": "The examples cover both accepted calls and the rejected signature, with arbitrary identities for the names.",
+        "proofs": [
+          "ConstForm.arguments",
+          "ConstForm.relation"
+        ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus-packages/constants/argument-arithmetic.reject.json": "ConstForm.relation",
+      "litmus-packages/constants/argument-type.reject.json": "ConstForm.tag",
+      "litmus-packages/constants/arguments.accept.json": "ConstForm.arguments",
+      "litmus-packages/constants/cfg-in-length.reject.json": "ConstForm.configuration",
+      "litmus-packages/constants/numbers-that-end.accept.json": "ConstForm.associated",
+      "litmus-packages/constants/trait-constant-length.accept.json": "ConstForm.associated"
+    }
+  },
+  "types.arg.const.infer": {
+    "complete": "Inference consumes aligned type positions after ordinary type matching. At each declared const domain it returns the unique common identity or a justified failure. Size checking follows concrete instantiation at the machine layout boundary.",
+    "parts": [
+      {
+        "quote": "A const argument that a use leaves out is found as a type argument is: from the types of the arguments and from the type expected of the result.",
+        "scope": "Direct binder positions in argument types and the expected result contribute equally, including expected types learned later. All sources must agree under const identity.",
+        "exhaustive": "Induction covers every aligned position. The laws quantify over any binder, any value domain and any list of omitted binders in that domain. Reordering or duplicating contributions cannot change the result.",
+        "proofs": [
+          "ConstInference.visit",
+          "ConstInference.finds",
+          "ConstInference.accepts",
+          "ConstInference.errors",
+          "ConstInference.invariant",
+          "ConstInference.solved",
+          "InferredArray.consistent",
+          "InferredArray.conflict"
+        ]
+      },
+      {
+        "quote": "A proposition finds none.",
+        "scope": "A proposition contributes no value, including when it states the missing equation. The use still owes the instantiated precondition.",
+        "exhaustive": "Arbitrary facts and ambient entries do not change inference. Collection never enters a proposition, including one nested under other positions.",
+        "proofs": [
+          "ConstInference.irrelevant",
+          "ConstInference.no_result",
+          "ConstInference.obligation"
+        ]
+      },
+      {
+        "quote": "If nothing does, it is an error.",
+        "scope": "A missing source is a distinct failure from inconsistent contributions.",
+        "exhaustive": "Both directions hold for all calls, even in a singleton domain or with an expected type that mentions other binders.",
+        "proofs": [
+          "ConstInference.absent",
+          "ConstInference.errors"
+        ]
+      },
+      {
+        "quote": "``` fn concat<const N: usize, const M: usize, const K: usize>(a: &[u8; N], b: &[u8; M]) -> [u8; K] needs(@(K == N + M)) { .. } let c: [u8; 7] = concat(&a, &b); // accept: K is 7 let d = concat(&a, &b); // reject: types.arg.const.infer ```",
+        "scope": "The two argument lengths determine N and M. Only the result supplies K. At 3, 4 and 7 the precondition also holds.",
+        "exhaustive": "The proofs handle arbitrary lengths with and without a result. The fixture instantiates both calls and independently discharges the positive precondition.",
+        "proofs": [
+          "ConstInference.from_result",
+          "ConstInference.no_result",
+          "ConstInference.fixtures",
+          "ConstInference.obligation"
+        ]
+      },
+      {
+        "quote": "`types.array`, revised in one sentence: in `[T; N]`, `N` is a const argument of type `usize` (`types.arg.const`).",
+        "scope": "An array length must be an admissible const argument whose type is usize.",
+        "exhaustive": "This is the shared length judgment for every site context, expression and supplied type.",
+        "proofs": [
+          "ConstForm.length"
+        ]
+      },
+      {
+        "quote": "A type that is too large for the target is refused by [mach.value.size](82-proposed-machine-model.md).",
+        "scope": "After substitution, buildability requires the target bound at every dimension and a buildable element. A missing length fails earlier. A failed size check cannot select another length.",
+        "exhaustive": "The composition covers all inferred identities, concrete substitutions, target limits and nested arrays. The base layout and whether its parts fit are inputs from the element type.",
+        "proofs": [
+          "ArrayLayout.sound",
+          "ArrayLayout.builds",
+          "ArrayLayout.admitted",
+          "ArrayLayout.over",
+          "ArrayLayout.nested",
+          "ArrayLayout.boundary",
+          "InferredArray.composed",
+          "InferredArray.failure",
+          "InferredArray.undetermined",
+          "InferredArray.concat_limit"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/constants/infer-from-result.accept.json": "ConstInference.fixtures",
+      "litmus-packages/constants/infer-nothing.reject.json": "ConstInference.fixtures"
+    }
   },
   "types.arg.const.same": {
     "complete": "The input is a pair of well-typed arguments at a common declared type. Evaluation supplies structural values, including byte sequences for text. Resolved binder and application identities include their scope and actual argument identities. Evaluation, substitution and the typing of surrounding functions are separate judgments. Every argument pair has a unique shared key or a justified rejection.",
@@ -3154,7 +3366,7 @@
       },
       {
         "quote": "What a proof knows makes no two arguments the same.",
-        "scope": "Changing the proof context changes neither the verdict nor the returned key. Repeated positions in a selected implementation check the same mathematical identity. For any sequence of typed occurrences, including interleaved repeats, checking against the first binding succeeds exactly when every pair at the same binder shares an identity.",
+        "scope": "Changing the proof context changes neither the verdict nor the returned key. Repeated positions in a selected implementation check the same mathematical identity. For any sequence of typed occurrences, including interleaved repeats, checking against the first binding succeeds exactly when every pair at the same binder shares an identity. Omitted arguments require agreement under the same identity. Equal arguments instantiate to equal array lengths.",
         "exhaustive": "Both contexts are arbitrary lists of propositions. Both arguments range over all forms.",
         "proofs": [
           "ConstIdentity.proof_irrelevant",
@@ -3163,7 +3375,12 @@
           "ConstUses.substitution",
           "ConstUses.pairwise",
           "ConstUses.success",
-          "ConstUses.mismatch"
+          "ConstUses.mismatch",
+          "ConstInference.accepts",
+          "ConstInference.errors",
+          "ConstInference.invariant",
+          "InferredArray.consistent",
+          "InferredArray.conflict"
         ]
       },
       {
@@ -3183,6 +3400,67 @@
       "litmus-packages/constants/argument-proved-equal.reject.json": "ConstIdentity.proof_cannot_fix",
       "litmus-packages/constants/trait-constant-length.accept.json": "ConstIdentity.block_fixture",
       "litmus-packages/constants/trait-constant-length-fixed.reject.json": "ConstIdentity.block_fixture"
+    }
+  },
+  "types.array": {
+    "complete": "The value has a fixed finite index set. RFC 0138 replaces the length restriction and RFC 0112 specifies the target layout. Defined extern value signatures currently exclude arrays.",
+    "parts": [
+      {
+        "quote": "`[T; N]` is a fixed-size array.",
+        "scope": "The array is a function from the n positions to element values. Materialization gives exactly the lists of that length. Core observes the same bound.",
+        "exhaustive": "Both directions hold for any natural length and element type, including the empty array. Length observation uses any heap and location.",
+        "proofs": [
+          "ArrayLayout.fixed",
+          "ArrayLayout.observed_length"
+        ]
+      },
+      {
+        "quote": "`N` is an integer const parameter or a literal.",
+        "scope": "The original literal or parameter restriction is superseded. Every length uses the const argument judgment at usize.",
+        "exhaustive": "All resolved expressions are checked, including computed constants and lengths of a different type.",
+        "authority": {
+          "chapter": "spec/138-proposed-constants.md",
+          "rfc": "0138",
+          "passage": "`types.array`, revised in one sentence: in `[T; N]`, `N` is a const argument of type `usize` (`types.arg.const`)."
+        },
+        "proofs": [
+          "ConstForm.length",
+          "ArrayLayout.constant_length",
+          "ArrayLayout.wrong_length",
+          "ArrayLayout.page"
+        ]
+      },
+      {
+        "quote": "It is a value type, and is `Copy` when `T` is.",
+        "scope": "An array is a value of its elements. Its Copy classification follows the element even at length zero.",
+        "exhaustive": "The representation is by value for any element domain. The Copy equality holds over every Core program, length and element type.",
+        "proofs": [
+          "ArrayLayout.fixed",
+          "CopyDepth.array_copy"
+        ]
+      },
+      {
+        "quote": "Its layout is implementation-defined unless a supported extern representation is specified.",
+        "scope": "The accepted machine layout uses the element alignment and product of sizes, with alignment one at zero size and a bounded proof layout. The current defined extern ABI excludes arrays.",
+        "exhaustive": "All dimensions and element layouts are covered for proof observations, ordinary uses, referents of borrows and pointers, and defined extern values.",
+        "authority": {
+          "chapter": "spec/82-proposed-machine-model.md",
+          "rfc": "0112",
+          "passage": "An array of `n` elements takes `n` times the element's size and has its alignment, or 1 where the size is 0."
+        },
+        "proofs": [
+          "ArrayLayout.array",
+          "ArrayLayout.zero",
+          "ArrayLayout.calculated",
+          "ArrayLayout.request_iff",
+          "ArrayLayout.extern_rejected"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/constants/length-constant.accept.json": "ArrayLayout.constant_length",
+      "litmus-packages/constants/length-not-usize.reject.json": "ArrayLayout.wrong_length",
+      "litmus-packages/constants/sized-by-own-constants.accept.json": "ArrayLayout.page"
     }
   },
   "types.class.copy": {

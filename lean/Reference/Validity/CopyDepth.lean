@@ -69,7 +69,7 @@ theorem discard (P : Program) (t : Ty) (k : Nat) :
     isDiscardF P (k+1) t = true ↔ ∀ u ∈ leaves t, isDiscardF P (k+1) u = true := by
   exact components _ t
 
--- spec: core.ctx.own.cell
+-- spec: core.ctx.own.cell types.array
 theorem array_copy (P : Program) (t : Ty) (n : Len) :
     isCopy P (.array t n) = isCopy P t := by
   apply Bool.eq_iff_iff.mpr

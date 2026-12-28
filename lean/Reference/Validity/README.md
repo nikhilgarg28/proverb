@@ -509,6 +509,34 @@ the resolved trait declaration, even when ordinary type arguments occur
 on either side. The type stage preserves formation errors such as P0294
 when a length computes with a generic.
 
+### From const arguments to array layout
+
+[ConstForm](ConstForm.lean) decides which typed constant expressions
+can appear as arguments, lengths and counts. Its input records resolved
+names and the written expression shape. A signature is checked before
+configuration selection. A reference to a constant does not pull its
+initializer into the signature. The expression typing and name resolution
+rules must supply the type and the resolved dependencies.
+
+[ConstInference](ConstInference.lean) starts where ordinary matching has
+aligned formal and actual types. For each omitted binder, every matching
+position in an argument or expected result must give the same const
+identity. A proposition never supplies an argument. In the two
+[concat cases](../../../litmus-packages/constants/infer-from-result.accept.json)
+the result supplies K or inference fails. Even an expected length of eight
+for arguments of lengths three and four gives K = 8. The call then fails
+the separate precondition from [ConstOnce](ConstOnce.lean).
+
+[InferredArray](InferredArray.lean) composes inference and concrete
+instantiation with [ArrayLayout](ArrayLayout.lean). Its success theorem
+relates the returned layout to the exact inferred identity. Failure
+distinguishes missing or conflicting type information from an oversized
+instantiation. A proof sees the specified zero-byte layout on overflow.
+Building a program still requires every nested dimension to fit, even for
+a zero-length outer array or a pointer to the array. The element's layout
+and the status of its parts are inputs. The machine layout of other types
+and reachability from a whole program remain separate obligations.
+
 ### Checking a const-generic body once
 
 [ConstOnce](ConstOnce.lean) formalizes `gen.const.once` at the boundary

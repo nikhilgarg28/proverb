@@ -356,6 +356,9 @@
     }
   },
   "Execution": {
+    "ArrayLayout": {
+      "Proverb.CoreSpec.Run.lengthOf": ["observed_length"]
+    },
     "ConstOnce": {
       "Proverb.CoreSpec.Run.elementAt": ["read_zero"]
     },
@@ -404,6 +407,23 @@
       "Proverb.CoreSpec.Run.readCells": ["read_storage"],
       "Proverb.CoreSpec.Run.writeCells": ["invalid_write", "read_after_write", "store", "write_iff"],
       "evidence": ["overwrite", "span"]
+    }
+  },
+  "Layout": {
+    "ArrayLayout": {
+      "Reference.Validity.ArrayLayout.build": ["boundary"],
+      "Reference.Validity.ArrayLayout.compute": ["array", "bounded", "builds", "calculated", "product_iff", "sound", "zero"],
+      "decide Reference.Validity.ArrayLayout.build": ["nested", "over"],
+      "decide Reference.Validity.ArrayLayout.request": ["extern_rejected"],
+      "stage": ["arrayStage", "stage"],
+      "verdict Reference.Validity.ArrayLayout.build": ["admitted"],
+      "verdict Reference.Validity.ArrayLayout.request": ["request_iff"]
+    },
+    "InferredArray": {
+      "Reference.Validity.InferredArray.value": ["consistent"],
+      "Reference.Validity.Stage.check": ["concat_limit", "conflict", "failure", "undetermined"],
+      "stage": ["specialize", "stage"],
+      "verdict Reference.Validity.Stage.check": ["composed"]
     }
   },
   "Name resolution": {
@@ -481,6 +501,30 @@
     }
   },
   "Source typing": {
+    "ArrayLayout": {
+      "Reference.Validity.ConstForm.check": ["constant_length", "page"],
+      "decide Reference.Validity.ConstForm.check": ["wrong_length"],
+      "evidence": ["fixed"]
+    },
+    "ConstForm": {
+      "Reference.Validity.ConstForm.check": ["arguments", "associated", "configuration", "count", "length", "relation"],
+      "Reference.Validity.ConstForm.eligible": ["eligible_iff"],
+      "Reference.Validity.ConstForm.has": ["contains_iff"],
+      "Reference.Validity.ConstForm.spelling": ["spelling_iff"],
+      "decide Reference.Validity.ConstForm.check": ["computed", "in_signature", "tag", "wrong_type"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ConstForm.check": ["formation"]
+    },
+    "ConstInference": {
+      "Reference.Validity.ConstInference.collect": ["visit"],
+      "Reference.Validity.ConstInference.infer": ["absent", "errors", "invariant", "irrelevant"],
+      "Reference.Validity.ConstInference.solve": ["fixtures", "obligation"],
+      "Reference.Validity.ConstInference.sources": ["finds"],
+      "decide Reference.Validity.ConstInference.solve": ["from_result", "no_result"],
+      "stage": ["callStage", "stage"],
+      "verdict Reference.Validity.ConstInference.infer": ["accepts"],
+      "verdict Reference.Validity.ConstInference.solve": ["solved"]
+    },
     "ConstIdentity": {
       "Reference.Validity.ConstApplication.agrees": ["joint"],
       "Reference.Validity.ConstIdentity.compareArgs": ["proof_irrelevant"],

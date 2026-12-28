@@ -39,6 +39,46 @@ example : (Transforms.ConstIdentity.stage (V := Nat) (A := Nat) (fun _ _ => none
 example : (Transforms.ConstIdentity.stage (V := Nat) (A := Nat) (fun _ _ => some 16)
     [] (.application 1 [2], .closed 3 16)).run () = .ok (.value 16) := rfl
 
+-- Inference observes typed positions, including the result. Neither a
+-- visible proposition nor an ambient binder can fill a missing position.
+example : RuleTask.apply (some (Transforms.ConstInference.stage (fun _ _ => none)
+    (Validity.ConstInference.concat 3 4 none) 2)) .pending = .reject .missing := rfl
+example : (Transforms.ConstInference.callStage (fun _ _ => none) [0,1,2]
+    (Validity.ConstInference.concat 3 4 (some 8))).run () =
+      .ok [.value 3, .value 4, .value 8] := rfl
+example : (Transforms.ConstInference.stage (A := Nat) (fun _ _ => none)
+    ⟨.slot 0 (.closed 1 7), .slot 0 (.closed 2 8), .empty⟩ 0).run () =
+      .error .conflict := rfl
+example : (Transforms.ConstInference.stage (A := Nat) (fun _ _ => none)
+    ⟨.slot 0 (.closed 1 7), .slot 0 (.closed 2 7), .empty⟩ 0).run () =
+      .ok (.value 7) := rfl
+example : (Transforms.ConstInference.stage (A := Nat) (fun _ _ => none)
+    ⟨.empty, .empty, .slot 0 (.closed 1 7)⟩ 0).run () = .error .missing := rfl
+
+example : (Transforms.ConstForm.stage
+    ⟨.length, true, [], .usize, .compound .literal (.compound .literal .cfg)⟩).run () =
+      .error () := rfl
+example : (Transforms.ConstForm.stage
+    ⟨.generic (.other 8) false, true, [], .other 8, .negativeNumber⟩).run () =
+      .ok .negativeNumber := rfl
+
+-- The same inferred length reaches layout. An oversized child invalidates
+-- even an empty array reached only through a pointer.
+example : (Transforms.InferredArray.stage (fun _ _ => none) ⟨id, fun _ _ => 0⟩ 7
+    (.base ⟨1,1⟩ true) (Validity.ConstInference.concat 3 4 (some 7)) 2).run () =
+      .ok ⟨7,1⟩ := rfl
+example : (Transforms.InferredArray.stage (fun _ _ => none) ⟨id, fun _ _ => 0⟩ 6
+    (.base ⟨1,1⟩ true) (Validity.ConstInference.concat 3 4 (some 7)) 2).run () =
+      .error (.inr ()) := rfl
+example : (Transforms.InferredArray.stage (A := Nat) (fun _ _ => none)
+    ⟨fun _ => 3, fun _ _ => 0⟩ 7 (.base ⟨1,1⟩ true)
+    ⟨.slot 0 (.parameter 1), .slot 0 (.parameter 2), .empty⟩ 0).run () =
+      .error (.inl .conflict) := rfl
+example : (Transforms.ArrayLayout.arrayStage 7 .pointer 0
+    (.array 2 (.base ⟨4,4⟩ true))).run () = .error () := rfl
+example : (Transforms.ArrayLayout.arrayStage 7 .proof 0
+    (.array 2 (.base ⟨4,4⟩ true))).run () = .ok ⟨0,1⟩ := rfl
+
 -- Using a proved law produces evidence with the original indices.
 example (r : α → α → Prop) (law : Validity.Equivalence.ExactLaws r) (eqv : r x y) : x = y := by
   have valid := (Transforms.Equivalence.helper_equality law eqv).certified
