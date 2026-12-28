@@ -5344,9 +5344,12 @@ private def refinesParam (q r : TyParam) : Bool :=
 
 private def memberImpossible (P : Program) (i : Impl) (ps : List TyParam) : Bool :=
   (ps.zipIdx.zip (i.ty :: i.args)).any fun ((q,j),u) => Id.run do
-    let .named n .. := u | return false
-    if q.copy && (P.structs.any (fun d => d.name == n && !d.copy) ||
-                  P.enums.any (fun d => d.name == n && !d.copy)) then return true
+    match u with
+    | .named n .. =>
+      if q.copy && (P.structs.any (fun d => d.name == n && !d.copy) ||
+                    P.enums.any (fun d => d.name == n && !d.copy)) then return true
+    | .bool | .int .. | .char | .float .. | .str | .slice .. | .array .. => pure ()
+    | _ => return false
     return (q.bounds.drop (if j == 0 then 1 else 0)).any fun b =>
       b.args.isEmpty && b.indices.isEmpty && b.bindings.isEmpty &&
       P.traits.any (·.name == b.trait) &&

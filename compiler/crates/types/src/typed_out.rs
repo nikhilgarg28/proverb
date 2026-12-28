@@ -1900,15 +1900,27 @@ impl<'a> Emit<'a> {
             generic.push((local, None));
         }
         let (mut type_params, mut wheres) = self.type_params(decl, &f.generics, &f.bounds, true)?;
-        // An implementation proof over an already constructed subject
-        // uses selected dictionaries in the term itself. Only parameter
-        // bounds become extra abstract dictionary arguments.
-        if f.logic
-            && f.owner.is_some()
+        // On a constructed subject use the selected evidence in the
+        // term itself. A runtime override may discharge a repeated
+        // non-parameter condition only if it follows independently
+        // from the implementation and the bounds on its parameters.
+        if let Some(owner) = f.owner
+            && self.sigs.impls[owner.0 as usize].interface.is_some()
             && let Some(c) = &f.conditions
         {
             for b in &c.bounds {
                 if !matches!(self.view.kind(b.receiver), Kind::Param(_)) {
+                    if !f.logic {
+                        let mut store =
+                            crate::ty::Types::resume(&self.sigs.interner, self.view.local.clone());
+                        if crate::founded::constructed_evidence(
+                            self.sigs, &mut store, f.owner, &f.bounds, b,
+                        )
+                        .is_none()
+                        {
+                            continue;
+                        }
+                    }
                     let u = self.ty(decl, b.receiver)?;
                     let t = self.trait_ref(decl, b)?;
                     if let Some(j) = wheres.iter().rposition(|w| w.ty == u && w.bound == t) {
