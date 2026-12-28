@@ -353,6 +353,26 @@ or removed amendment invalidates the previous whole-rule review and
 any joint proof relying on it. This check covers the recognized revision
 tables. Prose amendments still require separate review.
 
+The audit reads amendment tables in both accepted RFCs and their
+spec chapters. In a chapter the opening attribution has to link
+the corresponding accepted RFC. Chapter 18, for example, attributes
+its contract rules to RFC 0003. The chapter number alone cannot
+establish authority. A chapter citation pins the complete row, including
+the rule column. Neither a fenced example nor an incidental cross-reference
+can supply it. Review leads without an exact marker stay in the
+surrounding text inventory.
+
+[Retirements](retirements.json) preserves old markers when an accepted
+amendment explicitly replaces or removes a whole rule. Chapter 49
+replaces the old Drop trait, field-declaration and mutable tuple rules
+with `values.drop.contract`, `values.drop.fields` and `perm.tuple.parts`.
+Chapter 145 removes `life.scope` and `life.lend.several`. The earlier
+closure rule `fn.closure.move.needs` has amendments from several chapters.
+The removal in chapter 123 stands. Chapters 133 and 49 describe the new
+permission entries. The audit pins all those rows so a new change to
+the old marker reopens review. The successor rules still need their
+own proofs.
+
 The [interaction register](interactions.json) lists decisions shared by
 rules. Each entry identifies which rules a theorem relates, the scope of
 that proof and the remaining obligation. In the per-rule report,

@@ -195,17 +195,24 @@ def validity_proofs(audit):
 def attach_retirements(index, retirements):
     """Retain old markers whose whole rule an accepted amendment removed."""
     for entry in retirements:
-        require(entry.keys() == {'rules', 'authority'} and entry['rules'],
+        require(entry.keys() in ({'rules', 'authority'}, {'rules', 'authority', 'otherRevisions'})
+                and entry['rules'],
                 'expected a retirement with affected rules and authority')
         anchor = entry['authority']
+        other = entry.get('otherRevisions', {})
+        require(isinstance(other, dict) and other.keys() <= entry['rules'].keys(),
+                'unexpected retirement revision')
         for key, accepted in entry['rules'].items():
             require(key in index and 'retirement' not in index[key],
                     f'{key}: unknown or duplicate retirement')
             row = index[key]
             revisions = row.get('revisions', [])
+            # A removed marker can also have earlier or consequential
+            # amendments. Pin those rows so a new one forces review.
+            extra = [r for r in revisions if r != anchor]
             require(current_authority(anchor, revisions)
                     and (f'`{key}`' in anchor.get('passage', '') or 'revision' in anchor)
-                    and revisions == ([anchor] if 'revision' in anchor else []),
+                    and revisions.count(anchor) <= 1 and extra == other.get(key, []),
                     f'{key}: review changed retirement authority')
             require(not row.get('parts') and not row.get('stale'),
                     f'{key}: cannot retire a current or stale claim')
@@ -304,17 +311,49 @@ def accepted_design(number, key):
     return ' '.join(bodies.get('Design', '').split())
 
 
-def revision_rows():
-    """Preserve accepted amendment tables, including rows with no rule marker."""
+def revision_sources():
+    """Locate both inline amendments and the chapters governed by accepted RFCs."""
+    accepted = {}
     for path in sorted((ROOT / 'design/rfcs').glob('[0-9][0-9][0-9][0-9]-*.md')):
         text = path.read_text()
         if not re.search(r'^- \*\*Status:\*\* accepted\s*$', text, re.M):
             continue
+        number = path.name[:4]
+        accepted[number] = path.name
+        yield path, text, number, False
+
+    # The chapter number need not be the RFC number. Look at the
+    # attribution at its start, never a reference in a later paragraph.
+    for path in sorted((ROOT / 'spec').glob('*.md')):
+        text = path.read_text()
+        if not re.search(r'^\|\s*(?:Existing rule|Rule)\s*\|', text, re.M):
+            continue
+        title = re.match(r'^# [^\n]*\(RFC (\d{4})\)\s*$', text, re.M)
+        intro = re.sub(r'^# [^\n]*\n', '', text).lstrip()
+        lead = re.match(r'(?:These rules are from )?\[RFC (\d{4})\]', intro)
+        if not (title or lead):
+            continue
+        number = (title or lead)[1]
+        if number in accepted and f'[RFC {number}](../design/rfcs/{accepted[number]})' in intro.split('\n\n')[0]:
+            yield path, text, number, True
+
+
+def revision_rows():
+    """Preserve accepted amendment tables, including rows with no rule marker."""
+    for path, text, number, chapter in revision_sources():
         divider = re.compile(r'\|(?:\s*:?-+:?\s*\|)+')
-        column = None
+        column = fence = None
         lines = text.splitlines()
         for line, raw in enumerate(lines, 1):
             row = raw.strip()
+            if fence:
+                if row.startswith(fence) and not row[len(fence):].strip():
+                    fence = None
+                continue
+            if marker := re.match(r'^(?:```+|~~~+)', row):
+                fence = marker[0]
+                column = None
+                continue
             if not (row.startswith('|') and row.endswith('|')):
                 column = None
                 continue
@@ -327,22 +366,27 @@ def revision_rows():
                 if cells[0] == 'Rule':
                     column = next((i for i, label in enumerate(cells)
                                    if label in ('Revision', 'Change')), None)
+                elif cells[:2] == ['Existing rule', 'Change on acceptance']:
+                    column = 1
                 continue
             if column is None or divider.fullmatch(row):
                 continue
             require(column < len(cells) and cells[column], f'{path}:{line}: missing amendment')
             ids = re.findall(r'`([a-z0-9-]+(?:\.[a-z0-9-]+)+)`', cells[0])
-            anchor = dict(rfc=path.name[:4], revision=' '.join(cells[column].split()))
+            if chapter:
+                anchor = dict(rfc=number, chapter=str(path.relative_to(ROOT)), passage=' '.join(row.split()))
+            else:
+                anchor = dict(rfc=number, revision=' '.join(cells[column].split()))
             yield f'{path.relative_to(ROOT)}:{line}', raw, ids, anchor
 
 
-def current_authority(anchor, revisions=()):
+def current_authority(anchor, revisions=None):
     """Check a governing chapter passage or the exact revision of this rule."""
     if isinstance(anchor, dict) and anchor.keys() == {'rfc', 'revision'}:
         require(re.fullmatch(r'[0-9]{4}', anchor['rfc']) and anchor['revision'].strip(),
                 'invalid governing revision')
         expected = dict(anchor, revision=' '.join(anchor['revision'].split()))
-        return revisions.count(expected) == 1
+        return revisions is not None and revisions.count(expected) == 1
     require(isinstance(anchor, dict) and anchor.keys() == {'rfc', 'chapter', 'passage'}
             and re.fullmatch(r'[0-9]{4}', anchor['rfc'])
             and re.fullmatch(r'spec/[a-zA-Z0-9-]+\.md', anchor['chapter'])
@@ -355,6 +399,13 @@ def current_authority(anchor, revisions=()):
     source = ' '.join(chapter.read_text().split())
     link = f"[RFC {anchor['rfc']}](../design/rfcs/{rfc.name})"
     passage = ' '.join(anchor['passage'].split())
+    # The literal row could still be present inside an example or a
+    # different table. Require the same amendment under this rule.
+    if passage.startswith('|') and passage.endswith('|'):
+        if revisions is None:
+            revisions = [a for _, _, _, a in revision_rows()]
+        if revisions.count(dict(anchor, passage=passage)) != 1:
+            return False
     return (link in source and source.count(passage) == 1
             and bool(re.search(r'^- \*\*Status:\*\* accepted\s*$', rfc.read_text(), re.M)))
 
@@ -490,9 +541,10 @@ def attach_clauses(index, audit, records, changed):
             for anchor in anchors:
                 if not current_authority(anchor, revisions):
                     current = False
-                elif 'revision' in anchor:
-                    cited = dict(anchor, revision=' '.join(anchor['revision'].split()))
-                    if cited in row['unreviewedRevisions']:
+                else:
+                    field = 'revision' if 'revision' in anchor else 'passage'
+                    cited = {**anchor, field: ' '.join(anchor[field].split())}
+                    if cited in row.get('unreviewedRevisions', []):
                         row['unreviewedRevisions'].remove(cited)
             if not current or start < 0 or english.find(quote, start + 1) >= 0:
                 # Design-only edits may invalidate a citation before a build

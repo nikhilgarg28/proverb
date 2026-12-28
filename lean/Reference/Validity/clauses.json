@@ -4195,7 +4195,7 @@
       },
       {
         "quote": "An implementation matches its parameter/result types, modes, generic bounds, `needs` and `gives` exactly after Self/associated substitution and consistent parameter renaming, and its body is checked against that contract.",
-        "scope": "Align Self, projected applications and independently renamed parameters throughout both signatures. Check the header and every positioned field in order, allowing the restatements of chapter 41. Submit precisely this goal to the ordinary body judgment.",
+        "scope": "Align Self, projected applications and independently renamed parameters throughout both signatures. Check the header and every positioned field in order, allowing the restatements of chapter 41. RFC 0049 retains the exact comparison for the shared Needs and mutable NeedsMut entries after substitution. Both positions must be present even for unit. Submit precisely this goal to the ordinary body judgment.",
         "exhaustive": "Induction covers every term, substitution and binding position. Injective renamings preserve the entire result, including all errors. The success equivalence requires agreement and a valid body and reconstructs the exact output from these two premises.",
         "proofs": [
           "OverrideContract.matched",
@@ -4248,10 +4248,17 @@
           "ContractExamples.models",
           "ContractExamples.predicate"
         ],
-        "authority": {
-          "rfc": "0041",
-          "revision": "Its first sentence reads \"A trait member's signature is the signature every call through a bound sees; a call that selects an implementation sees the implementation's, which may restate it (`gen.trait.contract.restate`).\" Its second sentence adds \"or as `gen.trait.contract.restate` allows\"."
-        }
+        "authority": [
+          {
+            "rfc": "0041",
+            "revision": "Its first sentence reads \"A trait member's signature is the signature every call through a bound sees; a call that selects an implementation sees the implementation's, which may restate it (`gen.trait.contract.restate`).\" Its second sentence adds \"or as `gen.trait.contract.restate` allows\"."
+          },
+          {
+            "rfc": "0049",
+            "chapter": "spec/49-proposed-drop-contracts.md",
+            "passage": "| `gen.trait.contract` | Unchanged, and relied on: an implementation restates `needs(&Needs, &mut NeedsMut)` exactly |"
+          }
+        ]
       },
       {
         "quote": "A stronger public guarantee or weaker public requirement belongs to a separate ordinary method.",
@@ -12257,13 +12264,18 @@
       },
       {
         "quote": "A struct or enum may declare it only if the type of every field has it or is a type parameter of the declaration, the type is not `!Discard`, and the type has no implementation of `Drop`.",
-        "scope": "Derivation permits each direct type parameter or field known to be Literal at the declaration. The !Discard mark and a destructor each prevent it.",
+        "scope": "Derivation permits each direct type parameter or field known to be Literal at the declaration. An explicit !Discard or a written destructor prevents derivation. Under RFC 0049 the destructor flag denotes the type’s own implementation. A supplied drop does not set it.",
         "exhaustive": "The equivalence covers every field sequence, kind and flag combination, including empty types.",
         "proofs": [
           "LiteralClass.derives",
           "LiteralClass.permitted",
           "LiteralClass.invalid"
-        ]
+        ],
+        "authority": {
+          "rfc": "0049",
+          "chapter": "spec/49-proposed-drop-contracts.md",
+          "passage": "| `values.open.owned`, `values.place.fresh.rest`, `core.check.end`, `core.check.drop-def`, `core.ctx.own.cell`, `types.class.literal`, `fn.erase` | \"Implements `Drop`\", \"has an implementation of `Drop`\" and \"has no `Drop`\" speak of a `drop` of the type's own (`values.drop.contract`). A value with a supplied one may be open at the end of a scope, and what is left in it is dropped |"
+        }
       },
       {
         "quote": "A generic type that declares it has it for exactly the instantiations in which the type of every field does, as `Discard` is decided ([types.class.discard.param](02-types.md)); no bound is written on the parameter.",

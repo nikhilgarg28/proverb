@@ -395,6 +395,77 @@ throw (CoreSpec.err rule "detail")
         self.assertNotIn('stale', index['a.b'])
         self.assertEqual(index['a.b']['unreviewedRevisions'], index['a.b']['revisions'])
 
+    def test_chapter_revision_uses_its_attributed_rfc_and_rule_column(self):
+        path = self.put('design/rfcs/0003-update.md', '- **Status:** accepted\n')
+        self.put('design/rfcs/0018-other.md', '- **Status:** proposed\n')
+        body = '| `a.b`, `a.c` | Use `x.y` and `forall |i| p`. |'
+        chapter = self.put('spec/18-update.md', f'# 18. Title (RFC 0003)\n\n'
+                           f'**Every rule comes from\n[RFC 0003](../{path}).**\n\n'
+                           '| Rule | Revision |\n|---|---|\n' + body + '\n| A declaration | Other. |')
+        result = list(audit.revision_rows())
+        self.assertEqual(len(result), 2)
+        self.assertEqual(result[0], (chapter + ':8', body, ['a.b', 'a.c'],
+                                    dict(rfc='0003', chapter=chapter, passage=body)))
+        self.assertEqual(result[1][2], [])
+        self.assertTrue(audit.current_authority(result[0][3]))
+        self.put(path, '- **Status:** proposed\n')
+        self.assertEqual(list(audit.revision_rows()), [])
+
+    def test_chapter_change_on_acceptance_invalidates_existing_review(self):
+        path = self.put('design/rfcs/0012-update.md', '- **Status:** accepted\n')
+        row = '| `a.b` (chapter 3) | A  change. |'
+        text = f'[RFC 0012](../{path}) gives these rules.\n\n' \
+            '| Existing rule | Change on acceptance |\n|---|---|\n' + row
+        chapter = self.put('spec/12-update.md', text)
+        anchor = dict(rfc='0012', chapter=chapter, passage=row)
+        part = dict(quote='Old.', scope='Current.', exhaustive='Every case.', proofs=['Demo.go'])
+        records = {'a.b': dict(parts=[part], complete='Whole rule.')}
+        rows = {audit.VALIDITY + 'Demo.lean': [dict(kind='theorem', name='go', rules=['a.b'])]}
+
+        def read():
+            index = {'a.b': dict(english='Old.')}
+            audit.attach_clauses(index, rows, records, {})
+            return index['a.b']
+
+        self.assertTrue(read().get('stale'))
+        part['authority'] = anchor
+        self.assertFalse(read().get('stale'))
+        self.assertEqual(read()['unreviewedRevisions'], [])
+        self.put(chapter, text + '\n| `a.b` | A second change. |')
+        self.assertTrue(read().get('stale'))
+        self.put(chapter, text.replace('A  change.', 'Another change.'))
+        self.assertTrue(read().get('stale'))
+        self.put(chapter, text.replace('Change on acceptance', 'Example'))
+        self.assertTrue(read().get('stale'))
+
+    def test_incidental_rfc_links_and_fenced_tables_do_not_amend(self):
+        table = '| Rule | Revision |\n|---|---|\n| `a.b` | Change. |\n'
+        path = self.put('design/rfcs/0012-live.md', '- **Status:** accepted\n~~~\n' + table + '~~~\n')
+        link = f'[RFC 0012](../{path})'
+        self.put('spec/comment.md', f'# Other\n\nDetails.\n\nSee {link}.\n' + table)
+        self.put('spec/wrong.md', f'# Title (RFC 0007)\n\n{link}\n' + table)
+        self.put('spec/different.md', '[RFC 0012](../design/rfcs/0012-other.md)\n' + table)
+        self.put('spec/sample.md', 'These rules are from ' + link + '.\n```\n' + table + '```\n')
+        self.assertEqual(list(audit.revision_rows()), [])
+        self.put('spec/multi.md', 'These rules are from ' + link + '.\n' + table)
+        self.assertEqual([r[2] for r in audit.revision_rows()], [['a.b']])
+
+    def test_removed_marker_requires_review_of_other_revisions(self):
+        path = self.put('design/rfcs/0008-end.md', '- **Status:** accepted\n')
+        row = '| `a.b` | Removed. |'
+        chapter = self.put('spec/8-end.md', f'[RFC 0008](../{path})\n'
+                           '| Rule | Revision |\n|---|---|\n' + row)
+        anchor = dict(rfc='0008', chapter=chapter, passage=row)
+        other = dict(rfc='0003', revision='Earlier.')
+        entry = dict(rules={'a.b': []}, authority=anchor, otherRevisions={'a.b': [other]})
+        index = {'a.b': dict(revisions=[other, anchor])}
+        audit.attach_retirements(index, [entry])
+        self.assertEqual(index['a.b']['unreviewedRevisions'], [])
+        for revisions in [[anchor], [other], [other, anchor, other], [other, anchor, anchor],
+                          [other, anchor, dict(rfc='0009', revision='Reintroduced.')]]:
+            with self.assertRaisesRegex(ValueError, 'changed retirement'):
+                audit.attach_retirements({'a.b': dict(revisions=revisions)}, [entry])
+
     def test_chapter_and_multiple_amendments_are_all_checked(self):
         text = '- **Status:** accepted\n| Rule | Change |\n|---|---|\n| `a.b` | Revision. |'
         path = self.put('design/rfcs/0008-first.md', text)
