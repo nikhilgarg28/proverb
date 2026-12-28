@@ -1,8 +1,8 @@
 # Which logical order bound supplies comparison cases?
 
 - **Kind:** decision
-- **Status:** open
-- **Blocks:** final public proof obligations for lexicographic order
+- **Status:** closed
+- **Closed by:** [owner decision](../design/decisions/total-order-supplies-comparison-cases.md) recorded in RFC 0179
 - **Rules:** `gen.std.logical`, `gen.std.tuple-impl`
 
 ## Question
@@ -25,3 +25,11 @@ propositions is needed.
 The draft proves the cases for natural numbers, integers, booleans and
 tuples of zero through twelve elements. It keeps both directions of
 the equivalence law and adds no trusted functions.
+
+### 2026-12-28, owner decision in the Lean grounding thread for PR #933
+
+The owner chose to keep `le_decidable` on `TotalOrder`. Every implementation
+supplies the proof and every caller with that bound can use it. A tuple
+needs no additional bound to distinguish ties. The proof is erased.
+[Decision](../design/decisions/total-order-supplies-comparison-cases.md)
+and [RFC 0179](../design/rfcs/0179-comparison-cases-on-total-order.md).

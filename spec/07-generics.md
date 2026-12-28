@@ -39,6 +39,7 @@ Generic code uses a law by calling it: `T::trans(a, b, c, ab, bc)`.
 ```
 trait TotalOrder: Equiv {                        // implemented by logical types
     logic fn le(a: Self, b: Self) -> Prop;
+    logic fn le_decidable(a: Self, b: Self) -> @(le(a, b) || !le(a, b));
     logic fn le_refl(a: Self) -> @(le(a, a));
     logic fn le_trans(a: Self, b: Self, c: Self, ab: @(le(a, b)), bc: @(le(b, c))) -> @(le(a, c));
     logic fn le_total(a: Self, b: Self) -> @(le(a, b) || le(b, a));
@@ -191,6 +192,14 @@ Relations on logical types are traits whose members are logic fns.
 | `PartialEquiv` | `equiv(a, b) -> Prop`; symmetric and transitive. It is what `==` means on the type |
 | `Equiv: PartialEquiv` | Reflexive as well |
 | `TotalOrder: Equiv` | `le(a, b) -> Prop`; a total order whose two-way case is `equiv` |
+
+Every `TotalOrder` implementation defines the logic member
+`le_decidable(a: Self, b: Self) -> @(Self::le(a, b) || !Self::le(a, b))`.
+It must supply a checked proof for all pairs. A `T: TotalOrder` bound
+suffices to call `T::le_decidable(a, b)`. In particular, a lexicographic
+order can distinguish a tie from a strict comparison using the existing
+component bounds. This proof is erased and gives no decision procedure
+for arbitrary propositions.
 
 The laws hold of every value of the logical type, not only of models that
 some runtime value has. `Int`, `Nat`, `Bool` and the bounded integers

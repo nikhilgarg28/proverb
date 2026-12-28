@@ -3,6 +3,14 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-28
+
+### Proof by cases on logical orders (RFC 0179, accepted)
+
+Every `TotalOrder` implementation supplies `le_decidable` (`gen.std.logical`).
+The existing bound therefore suffices to distinguish a tie from strict
+order in a lexicographic comparison. The proof has no runtime cost.
+
 ## 2026-12-27
 
 ### Four more steps for claims (RFC 0174, accepted)
