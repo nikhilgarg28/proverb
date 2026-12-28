@@ -4032,15 +4032,34 @@ fn run_advance(s: u8, b: u8) -> (r: u8) gives(@(r === advance(s, b))) {
     out
 }
 
+// The kernel stores the result of this same recurrence with each
+// text snapshot. The runtime loop proves each transition below.
+#[attr(Lang { item: "bytes.remaining" })]
 logic fn remaining(xs: List<Snap<u8>>, state: Nat) -> Prop {
-    match xs {
-        List::Nil => state === 0,
-        List::Cons(b, rest) => remaining(rest, advance(state, b.as_nat())),
-    }
+    ..
+}
+
+#[attr(Lang { item: "bytes.text_valid" })]
+logic fn text_valid(x: Snap<str>) -> @(remaining(text_bytes(x), 0)) {
+    ..
 }
 
 logic fn utf8(xs: List<Snap<u8>>) -> Prop {
     remaining(xs, 0)
+}
+
+// Both equations reduce in the kernel. In particular the step
+// checks that advance agrees with the snapshot's UTF-8 validator.
+#[attr(Lang { item: "bytes.text_cons" })]
+logic fn text_cons(b: Snap<u8>, rest: List<Snap<u8>>, state: Nat) -> @(
+    remaining(List::Cons(b, rest), state) <==> remaining(rest, advance(state, b.as_nat()))
+) {
+    ..
+}
+
+#[attr(Lang { item: "bytes.text_nil" })]
+logic fn text_nil(state: Nat) -> @(remaining(List::Nil, state) <==> state === 0) {
+    ..
 }
 
 logic fn next_byte(xs: List<Snap<u8>>, i: Nat, h: @(i < len(xs)), state: Nat) -> @(
@@ -4051,7 +4070,8 @@ logic fn next_byte(xs: List<Snap<u8>>, i: Nat, h: @(i < len(xs)), state: Nat) ->
     let _head: @(
         remaining(List::Cons(get(xs, i) # (h), skip(xs, i + 1)), state)
             <==> remaining(skip(xs, i + 1), advance(state, (get(xs, i) # (h)).as_nat()))
-    ) = prove!(_) by |g: Goal| g.open(names!(remaining)).check();
+    ) =
+        text_cons(get(xs, i) # (h), skip(xs, i + 1), state);
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
@@ -4090,8 +4110,7 @@ fn check_utf8(b: &[u8]) -> (ok: bool) gives(@(ok <==> utf8(snapshots(snap!(b))))
     let _last: @(len(skip(xs, i)) + i === len(xs)) = len_skip(xs, i, _);
     let z = prove!(len(skip(xs, i)) === 0);
     let _nil: @(skip(xs, i) === List::Nil) = len_zero(skip(xs, i), z);
-    let _empty: @(remaining(List::Nil, state) <==> state === 0) = prove!(_)
-        by |g: Goal| g.open(names!(remaining)).check();
+    let _empty: @(remaining(List::Nil, state) <==> state === 0) = text_nil(state);
     let _suffix: @(utf8(xs) <==> remaining(List::Nil, state)) =
         subst(_nil, |q: List<Snap<u8>>| utf8(xs) <==> remaining(q, state), suffix);
     let _done: @(utf8(xs) <==> state === 0) = _;
@@ -7185,4 +7204,27 @@ pub logic fn record_one<p: Prop>(
     } else {
         _
     }
+}
+
+// The range of a text snapshot provides both halves of valid.
+// Transfer them to the input bytes using the reader's equation.
+logic fn read_text_valid(
+    b: List<Snap<u8>>,
+    x: Snap<str>,
+    r: @(<str as TryFromBytes>::reads(b, x)),
+) -> @(<str as TryFromBytes>::valid(b)) {
+    let _eq = bytes_read<str>(b, x, r);
+    let _meaning = <str as TryFromBytes>::meaning(b, x);
+    let _image = <str as IntoBytes>::encoded(b, x, _);
+    let _bytes = prove!(<str as IntoBytes>::bytes(x) === text_bytes(x))
+        by |g: Goal| g.open(names!(<str as IntoBytes>::bytes)).check();
+    let _valid: @(remaining(b, 0)) =
+        subst(
+            logical::trans(logical::sym(_bytes), _eq),
+            |ys: List<Snap<u8>>| remaining(ys, 0),
+            text_valid(x),
+        );
+    let _utf8 = prove!(utf8(b)) by |g: Goal| g.open(names!(utf8)).check();
+    let _opened: @(unfold!(<str as TryFromBytes>::valid(b))) = _;
+    prove!(_) by |g: Goal| g.open(names!(<str as TryFromBytes>::valid)).check()
 }

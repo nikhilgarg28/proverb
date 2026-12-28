@@ -5700,7 +5700,11 @@ impl Types<'_> {
                         };
                         Ok(t_::list_len(
                             e_ty.clone(),
-                            t_::slice_list(self.env.pointer_width, e_ty, at),
+                            if matches!(ty, t::Ty::Str) {
+                                t_::text_list(self.env.pointer_width, at)
+                            } else {
+                                t_::slice_list(self.env.pointer_width, e_ty, at)
+                            },
                         ))
                     }
                     _ => unsupported(e.node, "the length of a non-sequence in logic"),
@@ -6563,7 +6567,7 @@ impl Types<'_> {
                 let family = t_::var(&k::assoc_name(a, &slot, name));
                 Ok(t_::apps(family, self.index_tms(node, indices)?))
             }
-            t::Ty::Str => Ok(t_::slice_ty(self.env.pointer_width, t_::int_ty(8, false))),
+            t::Ty::Str => Ok(t_::text_ty(self.env.pointer_width)),
             t::Ty::Slice(elem) => Ok(t_::slice_ty(
                 self.env.pointer_width,
                 self.snapshot_type(node, *elem)?,
@@ -7189,7 +7193,7 @@ impl Types<'_> {
             },
             c::Ty::Const { arg } => Ok(number_shape(number(arg))),
             c::Ty::Char => scalar(t_::char_ty()),
-            c::Ty::Str => scalar(t_::slice_ty(self.env.pointer_width, t_::int_ty(8, false))),
+            c::Ty::Str => scalar(t_::text_ty(self.env.pointer_width)),
             c::Ty::Slice { elem } => {
                 let elem = shape_type(self.core_shape(node, owner, elem, sub, terms)?);
                 scalar(t_::slice_ty(self.env.pointer_width, elem))
@@ -7774,7 +7778,7 @@ impl Types<'_> {
             // element is not its own model (`Kernel.modelFn`)
             t::Ty::Str => {
                 let e = t_::int_ty(8, false);
-                let xs = t_::slice_list(self.env.pointer_width, e.clone(), at);
+                let xs = t_::text_list(self.env.pointer_width, at);
                 let model = c::TmTree::Lam {
                     domain: Arc::new(e.clone()),
                     body: Arc::new(t_::int_model_of(8, false, c::TmTree::Bound { i: 0 })),
@@ -9270,7 +9274,7 @@ impl Types<'_> {
         Ok(match self.d.ty(ty) {
             t::Ty::Str if own_size => tr::c("True", &[]),
             t::Ty::Str if fits => tr::nat_le(input, limit),
-            t::Ty::Str => length(tr::int_ty(8, false)),
+            t::Ty::Str => tr::list_len(tr::int_ty(8, false), tr::text_list(width, input.clone())),
             t::Ty::Slice(elem) if fits => {
                 let stride = size(*elem)?;
                 let positive = tr::nat_lt(tr::nat(0), stride.clone());
@@ -11324,12 +11328,48 @@ impl Types<'_> {
                 ),
             ),
             (None, Some(item)) if item == "bytes.text" => {
-                let byte = t_::int_ty(8, false);
                 let width = self.env.pointer_width;
-                t_::lam(
-                    t_::slice_ty(width, byte.clone()),
-                    t_::slice_list(width, byte, t_::bound(0)),
-                )
+                t_::lam(t_::text_ty(width), t_::text_list(width, t_::bound(0)))
+            }
+            (None, Some(item)) if item == "bytes.remaining" => t_::c("Bytes.remaining", &[]),
+            // The two equations of the prelude's validator. Both
+            // implications are the identity. Type checking them requires
+            // the library's transition to agree with the one in Core.
+            (None, Some(item)) if matches!(item.as_str(), "bytes.text_cons" | "bytes.text_nil") => {
+                let byte = t_::int_ty(8, false);
+                let xs = if item == "bytes.text_cons" {
+                    t_::apps(t_::c("List.Cons", &[]), [byte, t_::bound(2), t_::bound(1)])
+                } else {
+                    t_::app(t_::c("List.Nil", &[]), byte)
+                };
+                let p = t_::apps(t_::c("Bytes.remaining", &[]), [xs, t_::bound(0)]);
+                let implies = pi(p.clone(), super::holes::shift(&p, 1));
+                let id = t_::lam(p, t_::bound(0));
+                let proof = t_::apps(
+                    t_::c("And.intro", &[]),
+                    [implies.clone(), implies, id.clone(), id],
+                );
+                domains
+                    .iter()
+                    .rev()
+                    .fold(proof, |body, ty| t_::lam(ty.clone(), body))
+            }
+            (None, Some(item)) if item == "bytes.text_valid" => {
+                let width = self.env.pointer_width;
+                let xs = t_::text_list(width, t_::bound(0));
+                let facts = t_::apps(
+                    t_::c("PSigma.snd", &[1, 0]),
+                    [
+                        t_::list_ty(t_::int_ty(8, false)),
+                        t_::text_range(width),
+                        t_::bound(0),
+                    ],
+                );
+                let valid = t_::apps(
+                    t_::c("And.right", &[]),
+                    [t_::text_fits(width, xs.clone()), t_::text_valid(xs), facts],
+                );
+                t_::lam(t_::text_ty(width), valid)
             }
             // A range proof carries no information beyond the stored
             // value. The prelude proves this once for all such pairs.

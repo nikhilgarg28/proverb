@@ -447,6 +447,38 @@ pub fn slice_range(width: u32, e: Tm) -> Tm {
     lam(list_ty(e.clone()), app(fits, list_len(e, bound(0))))
 }
 
+/// Text retains the validator's result in addition to the bound on
+/// its length. A plain byte slice does not owe this second proof.
+pub fn text_valid(xs: Tm) -> Tm {
+    apps(c("Bytes.remaining", &[]), [xs, nat(0)])
+}
+
+pub fn text_fits(width: u32, xs: Tm) -> Tm {
+    let fits = c(&super::kernel::fits_name(width, false), &[]);
+    app(fits, list_len(int_ty(8, false), xs))
+}
+
+pub fn text_range(width: u32) -> Tm {
+    lam(
+        list_ty(int_ty(8, false)),
+        and_prop(text_fits(width, bound(0)), text_valid(bound(0))),
+    )
+}
+
+pub fn text_ty(width: u32) -> Tm {
+    apps(
+        c("PSigma", &[1, 0]),
+        [list_ty(int_ty(8, false)), text_range(width)],
+    )
+}
+
+pub fn text_list(width: u32, x: Tm) -> Tm {
+    apps(
+        c("PSigma.fst", &[1, 0]),
+        [list_ty(int_ty(8, false)), text_range(width), x],
+    )
+}
+
 /// The snapshot type of a slice of elements of snapshot type `E`.
 pub fn slice_ty(width: u32, e: Tm) -> Tm {
     apps(

@@ -1689,3 +1689,28 @@ The isolated front end checked all 19 programs. Lean accepted 4,833
 definitions and 348 inductive types in the library with the round-trip
 proofs. It checked 12,488 judgements, left the same 13 declarations
 unfinished and refused both deliberately wrong definitions.
+
+### UTF-8 evidence in a text snapshot
+
+A text snapshot now pairs its list of bytes with both the bound on
+their length and a proof of UTF-8 validity. The validator in the
+prelude folds the byte list with the same states as the runtime loop.
+The proofs for the empty list and a single step are identities. The
+kernel checks that the transition in foundation agrees with the Core
+definition even at an unknown byte. No axiom or extra search rule
+is needed. A literal supplies a proof by reduction. The length rule
+and linear arithmetic project the bound from the pair.
+
+The first inline version exceeded the JSON depth limit. Factoring out
+the byte comparison kept the depth at 112, unchanged from before this
+change. All three Rust checks for the prelude, printer and exported
+corpus passed. The library and the checked slice example built. The
+kernel tests exercise raw byte lists as well as literals, including
+overlong encodings, surrogate code points, a truncated character and
+the two sides of the upper Unicode limit.
+
+The full Lean build of the export, runtime, eraser and kernel test
+executable completed. Its exported prelude matches the checked-in
+file byte for byte. The isolated harness returned the expected 261
+diagnostic entries. All three generic reader, writer and slice tests
+that had failed during development passed together on rerun.

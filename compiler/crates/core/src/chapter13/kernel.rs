@@ -730,6 +730,17 @@ pub fn slice_range(st: &mut Store, width: u32, e: Tm) -> Tm {
     mk::lam(st, domain, body)
 }
 
+/// The proof for text includes the result of reading the UTF-8 sequence.
+pub fn text_range(st: &mut Store, width: u32) -> Tm {
+    super::tree::id(st, &super::tree::text_range(width))
+}
+
+fn text_valid(st: &mut Store, xs: Tm) -> Tm {
+    let zero = mk::nat(st, 0);
+    let f = c(st, "Bytes.remaining", &[]);
+    apps(st, f, [xs, zero])
+}
+
 /// An index model as written: of a constant's, `PSigma.fst (PSigma.mk n _)`,
 /// the numeral `n` (`indexNumeral`).
 fn index_numeral(st: &Store, t: Tm) -> Tm {
@@ -5570,7 +5581,10 @@ impl<'p> Kernel<'p> {
         let limit = tr::nat((1u128 << w) - 1);
         let nat = tr::c("Nat", &[]);
         let (measure, fits) = match t {
-            Ty::Str => (count(tr::int_ty(8, false)), tr::nat_le(n, limit)),
+            Ty::Str => (
+                tr::list_len(tr::int_ty(8, false), tr::text_list(w, n.clone())),
+                tr::nat_le(n, limit),
+            ),
             Ty::Slice { elem } => {
                 let e = self.image(st, elem);
                 let step = size(st, elem);
@@ -6389,7 +6403,8 @@ impl<'p> Kernel<'p> {
             // array's that list with the proof of its length
             Ty::Str if at.fuel > 0 => {
                 let byte = int_ty(st, 8, false);
-                let text = slice_ty(st, self.usize(), byte);
+                let r = text_range(st, self.usize());
+                let text = seq_ty(st, byte, r);
                 scalar(st, text)
             }
             Ty::Slice { elem } if at.fuel > 0 => {
@@ -6879,7 +6894,7 @@ impl<'p> Kernel<'p> {
                     size: false,
                 };
                 let e = int_ty(st, 8, false);
-                let r = slice_range(st, self.usize(), e);
+                let r = text_range(st, self.usize());
                 let b0 = mk::bound(st, 0);
                 let xs = seq_list(st, e, r, b0);
                 return seq(st, &byte, xs);
@@ -7907,7 +7922,7 @@ impl<'p> Kernel<'p> {
                 // The snapshot is indexed by byte length, independent of
                 // how many Unicode scalar values the spelling contains.
                 let e = int_ty(st, 8, false);
-                let range = slice_range(st, self.usize(), e);
+                let range = text_range(st, self.usize());
                 let nil = c(st, "List.Nil", &[]);
                 let mut xs = app(st, nil, e);
                 let cons = c(st, "List.Cons", &[]);
@@ -7921,7 +7936,16 @@ impl<'p> Kernel<'p> {
                     xs = apps(st, cons, [e, x, xs]);
                 }
                 let fits = embed(st, &numeral_le(value.len() as u128, self.usize_max()));
-                seq_mk(st, e, range, xs, fits)
+                let length = list_len(st, e, xs);
+                let width = c(st, &fits_name(self.usize(), false), &[]);
+                let sized = app(st, width, length);
+                let valid = text_valid(st, xs);
+                let nat = c(st, "Nat", &[]);
+                let zero = mk::nat(st, 0);
+                let accept = refl(st, nat, zero);
+                let both = c(st, "And.intro", &[]);
+                let facts = apps(st, both, [sized, valid, fits, accept]);
+                seq_mk(st, e, range, xs, facts)
             }
         }
     }
@@ -8000,7 +8024,11 @@ impl<'p> Kernel<'p> {
                 } else {
                     int_ty(st, 8, false)
                 };
-                let r = slice_range(st, self.usize(), e);
+                let r = if *t == Ty::Str {
+                    text_range(st, self.usize())
+                } else {
+                    slice_range(st, self.usize(), e)
+                };
                 let l = c(st, &fits_name(self.usize(), false), &[]);
                 Some((e, r, l, None))
             }
@@ -8181,6 +8209,15 @@ impl<'p> Kernel<'p> {
                         let xs = seq_list(st, e, r, *t);
                         let n = list_len(st, e, xs);
                         let h = seq_proof(st, e, r, *t);
+                        let h = if *ty == Ty::Str {
+                            let fit = c(st, &fits_name(self.usize(), false), &[]);
+                            let bound = app(st, fit, n);
+                            let valid = text_valid(st, xs);
+                            let left = c(st, "And.left", &[]);
+                            apps(st, left, [bound, valid, h])
+                        } else {
+                            h
+                        };
                         let f = c(st, "PSigma.mk", &[1, 0]);
                         let (d, rg) = (embed(st, &domain), embed(st, &range));
                         apps(st, f, [d, rg, n, h])

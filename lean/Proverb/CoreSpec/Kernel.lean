@@ -2083,6 +2083,16 @@ def sliceRange (width : Nat) (E : KTm) : KTm :=
 /-- The snapshot type of a slice of elements of snapshot type `E`. -/
 def sliceTy (width : Nat) (E : KTm) : KTm := seqTy E (sliceRange width E)
 
+/-- A text snapshot retains a proof of UTF-8 validity in addition to
+the bound on its byte length. Both facts erase with the proof. -/
+def textValid (xs : KTm) : KTm := apps (c "Bytes.remaining") [xs, .nat 0]
+
+def textFits (width : Nat) (xs : KTm) : KTm :=
+  .app (c (fitsName width false)) (listLen (intTy 8 false) xs)
+
+def textRange (width : Nat) : KTm :=
+  .lam (listTy (intTy 8 false)) (andProp (textFits width (.bound 0)) (textValid (.bound 0)))
+
 /-- `f` applied to each element of `l : List E`, a `List M`, by the list's
 recursor. `E`, `M` and `f` are closed under the binders it adds. -/
 def listMap (E M f l : KTm) : KTm :=
@@ -3270,7 +3280,7 @@ partial def modelFnWith (P : Program) (shape : Ty → Option Shape) (model : Ty 
   | .array U n => seq U (arrayList (imageWith P shape U) (lenTm n) (.bound 0))
   | .str =>
     let E := intTy 8 false
-    seq (.int 8 false false) (seqList E (sliceRange P.usize E) (.bound 0))
+    seq (.int 8 false false) (seqList E (textRange P.usize) (.bound 0))
   | .slice U => seq U (seqList (imageWith P shape U) (sliceRange P.usize (imageWith P shape U)) (.bound 0))
   | T'@(.named n ts _ _) =>
     match k, P.structs.find? (·.name == n) with
@@ -3351,7 +3361,7 @@ partial def shapeWithin (P : Program) : Nat → Ty → Option Shape
   -- proof of its length
   -- Text has the same byte snapshot as a shared [u8]. Its type
   -- stays distinct so this cannot confer mutable slice operations.
-  | _ + 1, .str => some (.scalar (sliceTy P.usize (intTy 8 false)))
+  | _ + 1, .str => some (.scalar (seqTy (intTy 8 false) (textRange P.usize)))
   | fuel + 1, .slice T => do
     let s ← shapeWithin P fuel T
     some (.scalar (sliceTy P.usize s.asType))
@@ -3509,7 +3519,9 @@ def extentTerms (P : Program) (image : Ty → KTm) (types : List (String × Ty))
       | .param x => if P.scope.any (fun p => p.name == x && p.byteExtent) then
           (KTm.var (x ++ "::value_size"), KTm.var (x ++ "::fits_bytes"))
         else bind (size t) (eq (c "Nat") n (size t))
-      | .str => bind (count (intTy 8 false)) (natLe n (.nat P.usizeMax))
+      | .str =>
+        let byte := intTy 8 false
+        bind (listLen byte (seqList byte (textRange P.usize) n)) (natLe n (.nat P.usizeMax))
       | .slice e =>
         let step := size e
         let op (k : String) := apps (c k) [n, step]
@@ -4516,7 +4528,7 @@ def seqParts (P : Program) : Ty → Option (KTm × KTm × KTm × Option KTm)
     some (E, arrayRange E (lenTm n), .lam (c "Nat") (eq (c "Nat") (.bound 0) (lenTm n)), some (lenTm n))
   | .str =>
     let E := intTy 8 false
-    some (E, sliceRange P.usize E, c (fitsName P.usize false), none)
+    some (E, textRange P.usize, c (fitsName P.usize false), none)
   | .slice U =>
     let E := image P U
     some (E, sliceRange P.usize E, c (fitsName P.usize false), none)
@@ -4606,7 +4618,10 @@ def baseLogic (P : Program) : Logic KTm KTy where
       let bytes := s.toUTF8.data.toList
       let xs := bytes.foldr (fun b r => apps (c "List.Cons") [E, intConst b.toNat 8 false, r])
         (.app (c "List.Nil") E)
-      seqMk E (sliceRange P.usize E) xs (embed (numeralLe bytes.length P.usizeMax))
+      let length := embed (numeralLe bytes.length P.usizeMax)
+      let valid := refl (c "Nat") (.nat 0)
+      seqMk E (textRange P.usize) xs
+        (apps (c "And.intro") [textFits P.usize xs, textValid xs, length, valid])
   fnAddr _ := .unrepresented "a function pointer"
   part := partOf P.types
   withPart
@@ -4660,7 +4675,11 @@ def baseLogic (P : Program) : Logic KTm KTy where
       match seqParts P T with
       | some (E, R, _, _) =>
         let (domain, range) := intParts P.usize false
-        apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, listLen E (seqList E R t), seqProof E R t]
+        let xs := seqList E R t
+        let length := if T == .str then
+            apps (c "And.left") [textFits P.usize xs, textValid xs, seqProof E R t]
+          else seqProof E R t
+        apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, listLen E xs, length]
       | none => .unrepresented "the length of text"
     | _, _ => .unrepresented "the length of text"
   count T t :=

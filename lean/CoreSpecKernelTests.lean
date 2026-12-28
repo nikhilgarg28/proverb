@@ -433,6 +433,18 @@ private def floatChecks (P : Program) (width inf : Nat) : Bool := Id.run do
     !agrees (model inf) (model nan) && agrees (model inf) (snap inf) &&
     agrees (model (inf + sign)) (snap (inf + sign))
 
+-- Testing only String literals cannot exercise failure of the invariant.
+-- Type-check the proof carried by a text snapshot on raw byte lists.
+private def textChecks (base : Program) : Bool :=
+  let byte := intTy 8 false
+  let accepts := fun (bytes : List Nat) =>
+    let xs := bytes.foldr (fun b rest =>
+      apps (c "List.Cons") [byte, intConst (Int.ofNat b) 8 false, rest]) (KTm.app (c "List.Nil") byte)
+    (check base [] (refl (c "Nat") (.nat 0)) (.ty (textValid xs))).isOk
+  let good := [[], [65], [0xc2, 0x80], [0xe0, 0xa0, 0x80], [0xf4, 0x8f, 0xbf, 0xbf]]
+  let bad := [[0xc0, 0x80], [0xed, 0xa0, 0x80], [0xf4, 0x90, 0x80, 0x80], [0xe0, 0xaf], [0x80]]
+  good.all accepts && !bad.any accepts
+
 def main : IO UInt32 := do
   let env ← Proverb.ProofKernel.initial
   let base := Exact.withExactTypes (Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters (Shares.withTypeIds { env }))))))
@@ -442,6 +454,9 @@ def main : IO UInt32 := do
   let mut bad := 0
   unless floatChecks base 32 0x7f800000 && floatChecks base 64 0x7ff0000000000000 do
     IO.println "FAIL floating snapshot or logical model"
+    bad := bad + 1
+  unless textChecks base do
+    IO.println "FAIL UTF-8 validity of a text snapshot"
     bad := bad + 1
   unless partsChecks base do
     IO.println "FAIL parts comparison or slice bound"

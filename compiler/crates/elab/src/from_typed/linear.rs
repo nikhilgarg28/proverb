@@ -1257,13 +1257,25 @@ fn sequence_length_facts(st: &mut Store, a: Tm, out: &mut Vec<Fact>) {
         matches!(spine(st, t), Some(("List.length", xs))
             if matches!(xs[..], [_, l] if is_bound_0(st, l)))
     };
-    match st.tm_view(body) {
+    // In a text snapshot the bound is paired with a UTF-8 proof.
+    let (length_fact, paired) = match spine(st, body) {
+        Some(("And", args)) if let [fits, valid] = args[..] => (fits, Some(valid)),
+        _ => (body, None),
+    };
+    match st.tm_view(length_fact) {
         View::App { f: fits, args }
             if let [len] = st.args_items(args)[..]
                 && of_bound(st, len) =>
         {
             if let Some(bound) = unsigned_range_bound(st, fits) {
                 let snd = second(st, s, [ty, fam, r]);
+                let snd = if let Some(valid) = paired {
+                    let p = c::terms::instantiate(st, length_fact, s);
+                    let q = c::terms::instantiate(st, valid, s);
+                    tm!(st, ["And.left" p q snd])
+                } else {
+                    snd
+                };
                 out.push(Fact::Le(a, bound, snd));
             }
         }
