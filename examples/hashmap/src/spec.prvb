@@ -1,0 +1,56 @@
+use super::{Slot, Key, full_for};
+use std::logical::{List, ModelOf, snapshots};
+
+pub type Table<K: Copy + Key, V: Copy> = List<Snap<Slot<K, V>>>;
+
+// Facts about one key in a particular table state.
+pub logic fn placed<K: Copy + Key, V: Copy>(xs: Table<K, V>, k: ModelOf<K>, v: ModelOf<V>) -> Prop;
+
+pub logic fn observed<K: Copy + Key, V: Copy>(
+    xs: Table<K, V>,
+    k: ModelOf<K>,
+    r: ModelOf<Option<V>>,
+) -> Prop;
+
+pub fn put<K: Copy + Key, V: Copy>(m: &mut [Slot<K, V>], k: K, v: V)
+    needs(@(!full_for(snapshots(snap!(m)), k)))
+    gives(@(placed(snapshots(snap!(final!(m))), k, v)));
+
+pub fn get<K: Copy + Key, V: Copy>(m: &[Slot<K, V>], k: K) -> (r: Option<V>)
+    gives(@(observed(snapshots(snap!(m)), k, r)));
+
+// Both proofs must refer to exactly the same table state and key.
+pub logic fn read_after_write<K: Copy + Key, V: Copy>(
+    xs: Table<K, V>,
+    k: ModelOf<K>,
+    v: ModelOf<V>,
+    r: ModelOf<Option<V>>,
+    wrote: @(placed(xs, k, v)),
+    read: @(observed(xs, k, r)),
+) -> @(r === Some(v));
+
+// Replacing a key works even when the first write filled the last slot.
+pub logic fn can_update<K: Copy + Key, V: Copy>(
+    xs: Table<K, V>,
+    key: ModelOf<K>,
+    v: ModelOf<V>,
+    wrote: @(placed(xs, key, v)),
+) -> @(!full_for(xs, key));
+
+// Scenario template. Proverb checks the completed copy in impl.prvb.
+#[cfg(false)]
+fn overwrite<K: Copy + Key, V: Copy>(m: &mut [Slot<K, V>], k: K, first: V, second: V)
+    needs(@(!full_for(snapshots(snap!(m)), k)))
+{
+    put(&mut m, k, first);
+    prove!(!full_for(snapshots(snap!(m)), k))
+        by {
+            todo
+        };
+    put(&mut m, k, second);
+    let r = get(&m, k);
+    prove!(r === Some(second))
+        by {
+            todo
+        };
+}

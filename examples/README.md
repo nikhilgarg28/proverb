@@ -1,5 +1,35 @@
 # Examples
 
+## Working programs
+
+Start with the [map spec](hashmap/src/spec.prvb) to see how a caller uses
+a contract. Read the [implementation](hashmap/src/impl.prvb) for its
+proofs, then the [client](hashmap/tests/updates.prvb) to see which facts a
+different package can rely on. Run it from the repository root with
+`proverb test --manifest-path examples/hashmap/Proverb.toml`.
+
+| For an example of | Program | What the proof leaves to tests |
+|---|---|---|
+| A generic API with opaque facts and public theorems | [Hash map](hashmap/) | Other keys surviving deletion |
+| Byte copies and overlapping matches | [LZ4](lz4/) | Acceptance of general compressed blocks |
+| A custom grammar and a proof about a selected field | [JSON](json/) | Which valid inputs the parser accepts |
+| Composing range and prefix proofs | [B+ tree](bplus/) | Whether scans skip eligible keys |
+| Failure conditions and preserving unrelated state | [Allocators](allocators/) | Which fitting block is chosen |
+
+Each directory has a `DIARY.md` with counterexamples. The
+[program guide](PROGRAMS.md) links to the proofs, measurements and
+remaining program ideas. See the [papercut inventory](PAPERCUTS.md)
+for open compiler and library issues and [the plan](PLAN.md) for the
+paired RFC and build PRs, workarounds and compile-time checks.
+
+In these examples, a `#[cfg(false)]` function with `todo` is a design
+sketch. Use the checked function in `impl.prvb` as the working example.
+Run `python3 examples/check_scenarios.py` from the repository root to
+compare the copies. Add `--mutations` to [repeat the proof and client
+experiments](PROGRAMS.md#checking-the-scenarios).
+
+## Iterators and modules
+
 [Iterator integration tests](iterators/tests/std_chain.prvb) use the bundled
 standard library directly. This example returns 42.
 
@@ -39,6 +69,8 @@ unit tests. Filter or list them with
 on failure. For a returned failure, import `std::test::{TestResult, expect}`
 and return `expect(condition)` from the test. Use `-- --format json` for
 machine-readable test events with separate stdout and stderr captures.
+
+## Single-file design studies
 
 The single-file studies below are illustrative. Where a proof is long,
 its shape is given in a comment and the term is left as `..`.

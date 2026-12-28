@@ -1,0 +1,55 @@
+use hashmap::{Key, Slot, full_for};
+use hashmap::api::{get, put, can_update, placed, read_after_write};
+use std::logical::snapshots;
+
+// Any nonempty sequence of values for a single key. The first write
+// requires a free slot or a live copy of the key. Each later write
+// follows from the preceding one, even if the table has filled up.
+fn last_write<K: Copy + Key, V: Copy>(slots: &mut [Slot<K, V>], key: K, writes: &[V]) -> (
+    answer: Option<V>,
+)
+    needs(@(0 < writes.len()), @(!full_for(snapshots(snap!(slots)), key)))
+    gives(@(answer === Some(writes[writes.len() - 1])))
+{
+    put(&mut slots, key, writes[0]);
+    let mut i = 0usize;
+    let mut valid: @(i < writes.len()) = _;
+    // After processing the prefix ending at i, a lookup sees writes[i].
+    let mut seen: @(placed(snapshots(snap!(slots)), key, writes[i])) = _;
+    let last = writes.len() - 1;
+    let mut bounded: @(i <= last) = _;
+    while i < last {
+        let xs = snapshots(snap!(slots));
+        let _room = can_update(xs, model!(key), model!(writes[i]), seen);
+        i += 1;
+        bounded = _;
+        valid = _;
+        put(&mut slots, key, writes[i]);
+        seen = _;
+    }
+    let answer # (reads) = get(&slots, key);
+    let _exact: @(answer === Some(writes[i])) =
+        read_after_write(
+            snapshots(snap!(slots)),
+            model!(key),
+            model!(writes[i]),
+            model!(answer),
+            seen,
+            reads,
+        );
+    let _at: @(i === last) = _;
+    let _last: @(i === writes.len() - 1) = _;
+    let _out: @(answer === Some(writes[writes.len() - 1])) = prove!(_)
+        by |g: std::proof::Goal| g.search(names!());
+    answer
+}
+
+#[test]
+fn run_updates() needs(Abort) {
+    let mut table = [Slot<u32, u32>::Deleted; 1];
+    let writes = [1u32, 2, 5, 4];
+    let mut slots = &mut table[..];
+    let _room =
+        hashmap::tombstone_has_room<u32, u32>(snapshots<Slot<u32, u32>>(snap!(slots)), 7, 0, _, _);
+    assert(last_write(&mut slots, 7u32, &writes[..]) == Some(4));
+}

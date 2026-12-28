@@ -1,0 +1,117 @@
+# 04 · B+ tree diary
+
+## Two different meanings of "the keys survived"
+
+I started with the [page scenario](src/spec.prvb#L59). Split a full page
+at any interior position, then put the two parts back together. A caller
+should be able to choose any rank and recover the original key there.
+This even makes sense for a page full of duplicate keys, so I didn't ask
+the proof to assume sortedness or uniqueness.
+
+The shortest useful model I found was `Run`. It says two slices contain
+the same sequence at specified offsets. The [split](src/impl.prvb#L100)
+leaves the prefix in place. The merge needs two promises. It preserves
+that prefix and copies the right sibling after it. With only the copy
+promise, a merge that overwrote the first key could still pass.
+
+The [public theorem](src/impl.prvb#L155) handles the two sides of the cut.
+For a rank in the right half, subtract the cut, follow the two copies
+and translate back to the original rank. I liked being able to hand that
+proof to [a separate caller](tests/index.prvb#L1-L39). It gets the actual
+key equality without opening a loop or trusting the index's search code.
+
+That last distinction matters. The theorem covers the page operations
+used during rebalancing. It doesn't say the root chose the right two pages.
+For that I'd want a tree model relating each separator to all the keys in
+its subtree, plus a guarantee about the ordered set after each edit.
+
+I used the suffix case to design the proposed
+[slice lemmas](https://github.com/nikhilgarg28/proverb/pull/962).
+The two copy guarantees share an intermediate page and offset.
+With `restored = compose(moved, joined)`, the caller can recover one
+suffix key with `at(restored, inside)`. To recover the whole page,
+`join(kept, restored)` needs the separate prefix guarantee. The
+[proof methods proposal](https://github.com/nikhilgarg28/proverb/pull/970)
+would let this read `kept.join(moved.compose(joined))`. The checked
+example here uses the existing list primitives.
+
+## How much can two scans tell us?
+
+I wanted a property of the public tree itself. [Partition](src/spec.prvb#L74)
+scans `[0, pivot)` and `[pivot, high)` into unrelated buffers. Every key
+in the first result is strictly smaller than every key in the second,
+even if a buffer fills halfway through a leaf.
+
+Writing the scenario took two calls and one quantified comparison.
+Proving the scanner contract took more work. After each write I had to
+keep the interval proof for every earlier element. [extend](src/impl.prvb#L184)
+handles the logical update and `push` connects it to the physical one.
+In the first attempt P0200 pointed at the outer closure. I got a useful
+error location by extracting a logic function with explicit index bounds.
+Even forwarding `prior(j, p, q)` directly in `push` failed. Binding its
+result and using `g.search(names!())` worked. I'd like to see the goal
+and the inferred proposition side by side at the inner expression.
+
+I repeated that change with the [diagnostic test](https://github.com/nikhilgarg28/proverb/pull/973/commits/96fa42c2a2d49c8ac52656a46a7ce8353a0322d3) in #973.
+P0200 moved from `let prev` at 252:9 to `prior(j, p, q)` at 259:13.
+It now shows the two quantified propositions. The first refers to the
+runtime slice, the second to a saved list and its read proof. Both text
+and JSON followed the call to 260:13 when I added a line. For a closure
+with several statements, locating the first bad one is still open.
+
+### Changes in scratch copies
+
+| Change | Outcome |
+|---|---|
+| Copy the first source key on every iteration | P0200 at the copied-prefix invariant |
+| Accept a key equal to the exclusive upper bound | P0312 in the scanner |
+| Omit a key equal to the inclusive lower bound | Verified. The redistribution test and the vector oracle both failed |
+| Rewrite `low <= key` as `key >= low` | Verified and all four tests passed |
+| Remove either scenario's proof block | P0312 at that goal |
+
+**Returning a subset preserves the partition law.** An empty scan could
+satisfy it too. The page theorem has a stronger conclusion because it fixes
+the number of keys as well as their values. For the whole tree I would
+next specify the returned prefix of a filtered, ordered sequence.
+
+## Editing and tests
+
+The branch where I updated the lower end of the binary search and the
+branch where I updated the upper end needed separate assignments to
+`bounds`. Moving the identical `bounds = _;` immediately after the join
+gave P0312. Pulling the sibling choice into `pair_start` with a result
+bound was an effective way to carry a fact out of another branch.
+
+A Rust habit that didn't transfer was comparing a whole array in a test.
+This reduced example gives P0300 at the comparison.
+
+```proverb
+fn same(a: [u32; 2]) -> bool { a == [1u32, 2] }
+```
+
+I switched to an element loop. Writing the sorted-vector oracle was
+otherwise straightforward. It compares both complete and clipped ranges
+after each of 1,200 operations. The small hand-built cases were worth
+keeping. They make it clear which update causes a split, redistribution,
+merge or capacity failure.
+
+## Measurements
+
+Five samples of `python3 examples/bench.py bplus --samples 5 --json` on
+the [shared setup](../PROGRAMS.md#measurements-for-04-and-05) gave a median
+fresh check of 448 ms (352–728 ms). Development builds took 473 ms,
+unchanged rebuilds 507 ms and release builds 802 ms. All five rebuilds
+reused all 24 typed bodies. That didn't translate into a reliable wall
+time improvement on this host.
+
+The median release [workload](README.md#work-per-call) took 2.22 µs per
+call, ranging from 1.35 to 2.60 µs. All four tests passed in both profiles,
+incremental verification passed and the C executable ran successfully.
+
+## Repeating the experiment
+
+Run `python3 examples/check_scenarios.py --mutations --package bplus`
+from the repository root. On `6537054ed` the original passed and each
+omitted proof failed at its goal. The [mutated program](../check_scenarios.py)
+verified and `vector_oracle` failed.
+Changing the inclusive lower bound to a strict one skips eligible keys while every emitted key remains in range.
