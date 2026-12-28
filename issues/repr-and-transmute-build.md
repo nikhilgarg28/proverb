@@ -2095,3 +2095,20 @@ dev and release. Widening the first, middle or last signed interval
 by one, or the unsigned interval ending at 255 by one, made the
 corresponding conversion fail with P0312. The five focused reader
 tests, the four stage snapshots and the marks test passed.
+
+### Two failures in the Rust suite on 5e91e9d8
+
+The [repository job](https://github.com/nikhilgarg28/proverb/actions/runs/52243693257/job/161558774770)
+ran 1,992 tests. Two failed and six more were skipped. Both failures
+reproduced locally.
+
+A private dependency in the result of a public function gave P0105
+and then a type error about a different package instance in the
+function body. Checking the body after a failed resolution was a
+regression. Stop as before. A method exposing a private type can
+still have an illegal impl header. Check just that header with the
+ordinary class rule. The private File example reports both P0105 and
+P0223, and a public function exposing a private type still fails.
+
+The alias test now reports P0105 alone. The command-line regression
+test for the handwritten byte class also passed.

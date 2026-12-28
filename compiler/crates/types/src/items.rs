@@ -5763,6 +5763,99 @@ pub(crate) fn collect_declaration(
     class_arguments(sigs, reader, file, decl);
 }
 
+/// When a method exposes a private name, its impl header is still
+/// enough to reject a handwritten class. Do not check any bodies in a
+/// program that failed resolution, or report errors in unrelated items.
+pub fn exposed_class_impls(resolved: &Resolved) -> Vec<(FileId, Diagnostic)> {
+    let reader = Reader::new(resolved);
+    let mut errors = Vec::new();
+    for (i, names) in resolved.files.iter().enumerate() {
+        let exposed = || {
+            names
+                .diags
+                .iter()
+                .filter(|d| d.code == proverb_resolve::codes::SIGNATURE_EXPOSES)
+        };
+        if exposed().next().is_none() {
+            continue;
+        }
+        let file = FileId(i as u32);
+        for n in resolved.world.file(file).parsed.tree.root().children() {
+            if n.kind() == K::ImplItem
+                && n.child(K::For).is_some()
+                && exposed().any(|d| (n.span().start..n.span().end).contains(&d.primary.span.start))
+                && let Some(site) = n.children().find(|c| is_type_node(c.kind()))
+                && let Some(last) = last_segment(site)
+                && let Some(def) = reader.def(file, last.index())
+                && let Some(error) = class_impl_error(&reader, file, site, def)
+            {
+                errors.push((file, error));
+            }
+        }
+    }
+    errors
+}
+
+fn class_impl_error(
+    reader: &Reader<'_>,
+    file: FileId,
+    site: Node<'_>,
+    def: Def,
+) -> Option<Diagnostic> {
+    // The byte classes have ordinary trait heads for resolution and
+    // dispatch. Their implementations come only from the library or a
+    // compiler-generated derive, even inside the declaring type's module.
+    if let Def::Item(id) = def
+        && let Some(class) = crate::bytes::Class::of(reader, id)
+        && !reader.unrecorded().world.in_std(reader.module(file))
+        && !reader
+            .unrecorded()
+            .world
+            .file(file)
+            .expansion
+            .as_ref()
+            .is_some_and(|e| e.origin(site.span().start).is_some())
+    {
+        let name = class.name();
+        return Some(
+            Diagnostic::new(
+                codes::CLASS_IMPLEMENTED,
+                format!("`{name}` is derived, not implemented"),
+                site.span(),
+                "a byte class",
+            )
+            .help(format!(
+                "write `#[derive({name})]` on the type's declaration"
+            )),
+        );
+    }
+    // A class is derived by the compiler, never implemented
+    // (`types.class.derive.compiler`).
+    if let Some((class, _, _)) = std_name(Some(def)).filter(|(name, _, _)| {
+        matches!(
+            *name,
+            "Copy" | "Discard" | "Logical" | "Ambient" | "Literal"
+        )
+    }) {
+        let help = if class == "Discard" {
+            "every type is `Discard` unless it is declared `#[derive(!Discard)]`".to_string()
+        } else {
+            format!("write `#[derive({class})]` on the type's declaration")
+        };
+        return Some(
+            Diagnostic::new(
+                codes::CLASS_IMPLEMENTED,
+                format!("`{class}` is derived, not implemented"),
+                site.span(),
+                "a class",
+            )
+            .help(help)
+            .note("the compiler derives `Copy`, `Logical` and `!Discard`, and checks what each requires of the fields"),
+        );
+    }
+    None
+}
+
 fn implementation(
     reader: &Reader<'_>,
     sigs: &mut Sigs,
@@ -5878,63 +5971,10 @@ fn implementation(
             })
         })
         .collect();
-    // The byte classes have ordinary trait heads for resolution and
-    // dispatch. Their implementations come only from the library or a
-    // compiler-generated derive, even inside the declaring type's module.
-    if let (Some(site), Some((Def::Item(id), _))) = (iface, &interface)
-        && let Some(class) = crate::bytes::Class::of(reader, *id)
-        && !reader.unrecorded().world.in_std(reader.module(file))
-        && !reader
-            .unrecorded()
-            .world
-            .file(file)
-            .expansion
-            .as_ref()
-            .is_some_and(|e| e.origin(site.span().start).is_some())
+    if let (Some(site), Some((def, _))) = (iface, &interface)
+        && let Some(error) = class_impl_error(reader, file, site, *def)
     {
-        let name = class.name();
-        sigs.diags.push((
-            file,
-            Diagnostic::new(
-                codes::CLASS_IMPLEMENTED,
-                format!("`{name}` is derived, not implemented"),
-                site.span(),
-                "a byte class",
-            )
-            .help(format!(
-                "write `#[derive({name})]` on the type's declaration"
-            )),
-        ));
-    }
-    // A class is derived by the compiler, never implemented
-    // (`types.class.derive.compiler`).
-    if let Some(i) = iface
-        && let Some((class, _, _)) = interface
-            .as_ref()
-            .and_then(|(d, _)| std_name(Some(*d)))
-            .filter(|(name, _, _)| {
-                matches!(
-                    *name,
-                    "Copy" | "Discard" | "Logical" | "Ambient" | "Literal"
-                )
-            })
-    {
-        let help = if class == "Discard" {
-            "every type is `Discard` unless it is declared `#[derive(!Discard)]`".to_string()
-        } else {
-            format!("write `#[derive({class})]` on the type's declaration")
-        };
-        sigs.diags.push((
-            file,
-            Diagnostic::new(
-                codes::CLASS_IMPLEMENTED,
-                format!("`{class}` is derived, not implemented"),
-                i.span(),
-                "a class",
-            )
-            .help(help)
-            .note("the compiler derives `Copy`, `Logical` and `!Discard`, and checks what each requires of the fields"),
-        ));
+        sigs.diags.push((file, error));
     }
     let id = ImplId(sigs.impls.unrecorded().len() as u32);
     sigs.impls.push(ImplSig {
