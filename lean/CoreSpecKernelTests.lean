@@ -445,6 +445,44 @@ private def textChecks (base : Program) : Bool :=
   let bad := [[0xc0, 0x80], [0xed, 0xa0, 0x80], [0xf4, 0x90, 0x80, 0x80], [0xe0, 0xaf], [0x80]]
   good.all accepts && !bad.any accepts
 
+-- Evaluate the comparisons in a concrete common_at goal directly.
+-- The oracle below checks each byte independently. It never needs a
+-- billion-element test value.
+private def offsetValue : KTm → Nat
+  | .nat n => n
+  | .app (.app (.const "Nat.mod" _) a) b => offsetValue a % offsetValue b
+  | .app (.app (.const "Nat.sub" _) a) b => offsetValue a - offsetValue b
+  | _ => 0
+
+private def rangeHolds : KTm → Bool
+  | .app (.app (.app (.const "Eq" _) _) a) b => offsetValue a == offsetValue b
+  | .app (.app (.const "Nat.le" _) a) b => offsetValue a <= offsetValue b
+  | .app (.app (.const "And" _) a) b => rangeHolds a && rangeHolds b
+  | .app (.app (.const "Or" _) a) b => rangeHolds a || rangeHolds b
+  | _ => false
+
+private def commonSparse : Bool := Id.run do
+  let count := 1_000_000_000
+  let size := count * 8
+  let slot : Common.Ranges := { data := [(0,1), (4,8)] }
+  let repeated := slot.repeatSparse 8 size
+  let withEnds := ((Common.Ranges.full 2).add repeated 2).add (.full 2) (size+2)
+  let joined := withEnds.meet (.full (size+4)) 8
+  for n in [1:12] do
+    for base in [0, 1234567, size - 32] do
+      for i in [0:40] do
+        let o := i + base
+        let expected := (List.range n).all fun j =>
+          let k := o+j
+          k < 2 || (if k >= size+2 then k < size+4 else (k-2)%8 == 0 || (k-2)%8 >= 4)
+        if ((joined.readable n false (.nat o)).any rangeHolds) != expected then return false
+  let word : Common.Ranges := { words := [0] }
+  let addresses := (word.repeatSparse 8 size).meet (.full size) 8
+  for o in [0, 1, 7, 8, size-9, size-8, size-7, size] do
+    if (addresses.readable 8 false (.nat o)).any rangeHolds then return false
+    if (addresses.readable 8 true (.nat o)).any rangeHolds != (o % 8 == 0 && o < size) then return false
+  return true
+
 def main : IO UInt32 := do
   let env ← Proverb.ProofKernel.initial
   let base := Exact.withExactTypes (Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters (Shares.withTypeIds { env }))))))
@@ -454,6 +492,9 @@ def main : IO UInt32 := do
   let mut bad := 0
   unless floatChecks base 32 0x7f800000 && floatChecks base 64 0x7ff0000000000000 do
     IO.println "FAIL floating snapshot or logical model"
+    bad := bad + 1
+  unless commonSparse do
+    IO.println "FAIL common bytes of a sparse array"
     bad := bad + 1
   unless textChecks base do
     IO.println "FAIL UTF-8 validity of a text snapshot"

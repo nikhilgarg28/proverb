@@ -1732,3 +1732,25 @@ After a join or cut they check each destination element against its
 original position. The driver test returned 42 on C, Cranelift and LLVM
 in dev and release. Changing only the first expected element in a
 temporary copy made the C dev run return 0.
+
+### Sparse arrays in a common range
+
+A padded element can contribute a long suffix and a short prefix.
+A read can cross the boundary between two elements exactly when it
+stays inside those runs. Compute the position within a cell by the
+remainder and check the full extent separately. Keep the two outer
+ends of the array so a neighbouring field can join them. A pointer
+word still requires one complete, aligned field of its own.
+
+The old 1,024-range cutoff left both 4,097-element examples at P0312.
+With this change both driver tests passed, including four refusals
+for padding, an out-of-bounds read, a partial pointer and an offset
+inside a pointer. The four accepted and four rejected union examples
+gave their expected results. The Lean check compared 1,320 ranges in
+a billion-element array to a separate byte-by-byte test, plus 16
+pointer queries. The focused float, text and sparse checks reported
+zero failures. The variant equation for common_bytes is still open.
+
+The library comparison at bb3717f4 accepted 4,840 definitions and
+348 inductive types, checked 12,488 judgements, and rejected the two
+incorrect definitions. The same 13 declarations remained unfinished.

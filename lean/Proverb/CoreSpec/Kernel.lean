@@ -5038,6 +5038,10 @@ namespace Common
 structure Ranges where
   data : List (Nat × Nat) := []
   words : List Nat := []
+  -- A sparse repetition contributes a test at its own offset. The
+  -- test receives the read width, whether it can read a pointer, and
+  -- the offset relative to this field.
+  tests : List (Nat × (Nat → Bool → KTm → Option KTm)) := []
   deriving Inhabited
 
 def Ranges.full (n : Nat) : Ranges := {data := if n == 0 then [] else [(0, n)]}
@@ -5051,16 +5055,60 @@ def Ranges.add (a b : Ranges) (off : Nat) : Ranges := Id.run do
         result := result.modify (result.length - 1) (fun (x, _) => (x, off + r))
         continue
     result := result ++ [(start, off + r)]
-  return ⟨result, a.words ++ b.words.map (off + ·)⟩
+  return ⟨result, a.words ++ b.words.map (off + ·),
+    a.tests ++ b.tests.map (fun (o, test) => (off + o, test))⟩
 
 def Ranges.covers (a : Ranges) (o n : Nat) :=
   a.words.contains o || a.data.any (fun (l, r) => l ≤ o && o + n ≤ r)
+
+def Ranges.readable (s : Ranges) (n : Nat) (word : Bool) (o : KTm) : Option KTm := do
+  let mut choices := s.data.filterMap fun (l, r) =>
+    if l + n > r then none else
+    if l + n == r then some (eq (c "Nat") o (.nat l))
+    else if l == 0 then some (natLe o (.nat (r - n)))
+    else some (andProp (natLe (.nat l) o) (natLe o (.nat (r - n))))
+  if word then
+    choices := choices ++ s.words.map (fun start => eq (c "Nat") o (.nat start))
+  for (off, test) in s.tests do
+    let relative := if off == 0 then o else apps (c "Nat.sub") [o, .nat off]
+    if let some p := test n word relative then
+      choices := choices ++ [if off == 0 then p else andProp (natLe (.nat off) o) p]
+  let q :: qs := choices | none
+  return qs.foldl (fun a b => apps (c "Or") [a, b]) q
+
+/-- A sparse cell has a gap. A read either stays in one cell or
+    crosses one seam between its suffix and the next cell's prefix.
+    Keep the outside ends so adjacent fields can join them. -/
+def Ranges.repeatSparse (s : Ranges) (stride bytes : Nat) : Ranges := Id.run do
+  let front := match s.data.head? with
+    | some (0, stop) => stop
+    | _ => 0
+  let back := match s.data.getLast? with
+    | some (start, stop) => if stop == stride then stride - start else 0
+    | _ => 0
+  let edges := (if front == 0 then [] else [(0, front)]) ++
+    (if back == 0 then [] else [(bytes - back, bytes)])
+  let test (n : Nat) (word : Bool) (o : KTm) : Option KTm := do
+    guard (n ≤ bytes)
+    let localOff := apps (c "Nat.mod") [o, .nat stride]
+    let within := s.readable n word localOff
+    let seam := if front != 0 && back != 0 && n ≤ front + back then
+        some (andProp (natLe (.nat (stride - back)) localOff) (natLe localOff (.nat (stride + front - n))))
+      else none
+    let choice ← match within, seam with
+      | some p, some q => some (apps (c "Or") [p, q])
+      | some p, none | none, some p => some p
+      | none, none => none
+    return andProp (natLe o (.nat (bytes - n))) choice
+  return { data := edges, tests := [(0, test)] }
 
 def Ranges.meet (a b : Ranges) (word : Nat) : Ranges :=
   let data := a.data.flatMap fun (l, r) => b.data.filterMap fun (i, j) =>
     if max l i < min r j then some (max l i, min r j) else none
   let words := (a.words ++ b.words).eraseDups.filter fun o => a.covers o word && b.covers o word
-  ⟨data, words⟩
+  let both (n : Nat) (ptr : Bool) (o : KTm) : Option KTm := do
+    return andProp (← a.readable n ptr o) (← b.readable n ptr o)
+  ⟨data, words, if a.tests.isEmpty && b.tests.isEmpty then [] else [(0, both)]⟩
 
 def sizeAlign (P : Program) (t : Ty) : Option (Nat × Nat) := do
   let (n, a) ← (Storage.bytesOf P t).toOption
@@ -5089,10 +5137,10 @@ partial def ranges (P : Program) (m : Option String) (t : Ty) : Option Ranges :=
     let (stride, _) ← sizeAlign P ty
     let child ← ranges P m ty
     if child.data == [(0, stride)] then return .full bytes
+    if n == 1 then return child
+    if !child.tests.isEmpty || n * (child.data.length + child.words.length) > 1024 then
+      return child.repeatSparse stride bytes
     if child.data.isEmpty && child.words.isEmpty then return {}
-    -- Leave a large sparse array opaque instead of expanding the proof
-    -- goal in proportion to the size of its storage.
-    guard (n * (child.data.length + child.words.length) ≤ 1024)
     return (List.range n).foldl (fun acc i => acc.add child (i * stride)) {}
   | .named name .. =>
     if let some d := P.structs.find? (·.name == name) then
@@ -5113,15 +5161,7 @@ def atRange (P : Program) (m : Option String) (u b : Ty) (o : KTm) : Option KTm 
   let (n, _) ← sizeAlign P b
   if n == 0 then return c "True"
   let s ← ranges P m u
-  let mut choices := s.data.filterMap fun (l, r) =>
-    if l + n > r then none else
-    if l + n == r then some (eq (c "Nat") o (.nat l))
-    else if l == 0 then some (natLe o (.nat (r - n)))
-    else some (andProp (natLe (.nat l) o) (natLe o (.nat (r - n))))
-  if b matches .int _ false true then
-    choices := choices ++ s.words.map (fun start => eq (c "Nat") o (.nat start))
-  let q :: qs := choices | none
-  return qs.foldl (fun a b => apps (c "Or") [a, b]) q
+  s.readable n (b matches .int _ false true) o
 
 end Common
 

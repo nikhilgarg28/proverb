@@ -12,17 +12,75 @@ use proverb_store::terms::Store;
 
 pub(super) const AT: &str = "foundation::mem::common_at";
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Ranges {
     data: Vec<(u128, u128)>,
     words: Vec<u128>,
+    tests: Vec<(u128, Test)>,
+}
+
+// Evaluate a repeated cell just once at the offset modulo its stride.
+// A union containing a sparse cell needs both variants' conditions.
+#[derive(Clone)]
+enum Test {
+    Repeat {
+        stride: u128,
+        bytes: u128,
+        front: u128,
+        back: u128,
+        cell: Box<Ranges>,
+    },
+    Both(Box<Ranges>, Box<Ranges>),
+}
+
+impl Test {
+    fn at(&self, st: &mut Store, n: u128, word: bool, o: Tm) -> Option<Tm> {
+        match self {
+            Self::Both(a, b) => {
+                let p = a.readable(st, n, word, o)?;
+                let q = b.readable(st, n, word, o)?;
+                Some(k::and_prop(st, p, q))
+            }
+            Self::Repeat {
+                stride,
+                bytes,
+                front,
+                back,
+                cell,
+            } => {
+                let end = bytes.checked_sub(n)?;
+                let modulo = mk::c(st, "Nat.mod", &[]);
+                let width = mk::nat(st, *stride);
+                let pos = mk::apps(st, modulo, [o, width]);
+                let within = cell.readable(st, n, word, pos);
+                // A sparse cell has a gap. A read spanning two cells
+                // can only use the suffix and the following prefix.
+                let choice = if *front != 0 && *back != 0 && n <= front + back {
+                    let start = mk::nat(st, stride - back);
+                    let stop = mk::nat(st, stride + front - n);
+                    let l = k::nat_le(st, start, pos);
+                    let r = k::nat_le(st, pos, stop);
+                    let seam = k::and_prop(st, l, r);
+                    match within {
+                        Some(p) => k::or_prop(st, p, seam),
+                        None => seam,
+                    }
+                } else {
+                    within?
+                };
+                let end = mk::nat(st, end);
+                let bound = k::nat_le(st, o, end);
+                Some(k::and_prop(st, bound, choice))
+            }
+        }
+    }
 }
 
 impl Ranges {
     fn full(n: u128) -> Self {
         Self {
             data: vec![(0, n)],
-            words: vec![],
+            ..Self::default()
         }
     }
 
@@ -37,6 +95,8 @@ impl Ranges {
             }
         }
         self.words.extend(child.words.iter().map(|p| off + p));
+        self.tests
+            .extend(child.tests.iter().map(|(p, t)| (off + p, t.clone())));
     }
 
     fn covers(&self, off: u128, word: u128) -> bool {
@@ -62,6 +122,42 @@ impl Ranges {
                 result.words.push(pos);
             }
         }
+        if !self.tests.is_empty() || !other.tests.is_empty() {
+            result.tests.push((
+                0,
+                Test::Both(Box::new(self.clone()), Box::new(other.clone())),
+            ));
+        }
+        result
+    }
+
+    fn repeat_sparse(self, stride: u128, bytes: u128) -> Self {
+        let front = match self.data.first() {
+            Some((0, end)) => *end,
+            _ => 0,
+        };
+        let back = match self.data.last() {
+            Some((start, end)) if *end == stride => stride - start,
+            _ => 0,
+        };
+        // Adjacent fields can join the two outer ends of an array.
+        let mut result = Self::default();
+        if front > 0 {
+            result.data.push((0, front));
+        }
+        if back > 0 {
+            result.data.push((bytes - back, bytes));
+        }
+        result.tests.push((
+            0,
+            Test::Repeat {
+                stride,
+                bytes,
+                front,
+                back,
+                cell: Box::new(self),
+            },
+        ));
         result
     }
 }
@@ -98,7 +194,7 @@ impl Context<'_, '_> {
             Ty::Int { .. } | Ty::Float { .. } | Ty::Bool | Ty::Char => Some(Ranges::full(bytes)),
             Ty::Ptr { .. } => Some(Ranges {
                 words: vec![0],
-                data: vec![],
+                ..Ranges::default()
             }),
             Ty::Named { name, args, .. }
                 if name == "foundation::option::Option"
@@ -106,7 +202,7 @@ impl Context<'_, '_> {
             {
                 Some(Ranges {
                     words: vec![0],
-                    data: vec![],
+                    ..Ranges::default()
                 })
             }
             Ty::Array {
@@ -120,11 +216,14 @@ impl Context<'_, '_> {
                 }
                 let mut result = Ranges::default();
                 let spans = child.data.len() + child.words.len();
+                if *n == 1 {
+                    return Some(child);
+                }
+                if !child.tests.is_empty() || u128::from(*n) * spans as u128 > 1024 {
+                    return Some(child.repeat_sparse(stride, bytes));
+                }
                 if spans == 0 {
                     return Some(result);
-                }
-                if u128::from(*n) * spans as u128 > 1024 {
-                    return None;
                 }
                 for i in 0..*n {
                     result.add(&child, u128::from(i) * stride);
@@ -179,40 +278,60 @@ pub(super) fn at(
         return Some(mk::c(st, "True", &[]));
     }
     let s = ctx.ranges(u)?;
-    let nat = mk::c(st, "Nat", &[]);
-    let mut choices = vec![];
-    for (l, r) in s.data {
-        if l + n > r {
-            continue;
-        }
-        let a = mk::nat(st, l);
-        if l + n == r {
-            choices.push(k::eq(st, nat, o, a));
-            continue;
-        }
-        let end = mk::nat(st, r - n);
-        let limit = k::nat_le(st, o, end);
-        choices.push(if l == 0 {
-            limit
-        } else {
-            let start = k::nat_le(st, a, o);
-            k::and_prop(st, start, limit)
-        });
-    }
-    if matches!(
+    let word = matches!(
         b,
         Ty::Int {
             size: true,
             signed: false,
             ..
         }
-    ) {
-        for off in s.words {
-            let p = mk::nat(st, off);
-            choices.push(k::eq(st, nat, o, p));
+    );
+    s.readable(st, n, word, o)
+}
+
+impl Ranges {
+    fn readable(&self, st: &mut Store, n: u128, word: bool, o: Tm) -> Option<Tm> {
+        let nat = mk::c(st, "Nat", &[]);
+        let mut choices = vec![];
+        for &(l, r) in &self.data {
+            if l + n > r {
+                continue;
+            }
+            let a = mk::nat(st, l);
+            if l + n == r {
+                choices.push(k::eq(st, nat, o, a));
+                continue;
+            }
+            let end = mk::nat(st, r - n);
+            let limit = k::nat_le(st, o, end);
+            choices.push(if l == 0 {
+                limit
+            } else {
+                let start = k::nat_le(st, a, o);
+                k::and_prop(st, start, limit)
+            });
         }
+        if word {
+            for &off in &self.words {
+                let p = mk::nat(st, off);
+                choices.push(k::eq(st, nat, o, p));
+            }
+        }
+        for (off, test) in &self.tests {
+            if *off == 0 {
+                choices.extend(test.at(st, n, word, o));
+            } else {
+                let sub = mk::c(st, "Nat.sub", &[]);
+                let a = mk::nat(st, *off);
+                let relative = mk::apps(st, sub, [o, a]);
+                if let Some(p) = test.at(st, n, word, relative) {
+                    let valid = k::nat_le(st, a, o);
+                    choices.push(k::and_prop(st, valid, p));
+                }
+            }
+        }
+        choices.into_iter().reduce(|a, b| k::or_prop(st, a, b))
     }
-    choices.into_iter().reduce(|a, b| k::or_prop(st, a, b))
 }
 
 #[cfg(test)]

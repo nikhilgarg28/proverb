@@ -1418,3 +1418,45 @@ fn main() -> u32 {
 "#,
     );
 }
+
+#[test]
+fn a_common_read_across_sparse_cells_stops_at_padding() {
+    let src = r#"#[repr(C)]
+#[derive(Copy)]
+struct Slot { head: u8, body: u32 }
+
+#[repr(C)]
+union Frame { Raw([u8; 32776]), Cells([Slot; 4097]) }
+
+fn read(frame: &Frame) -> [u8; 5] {
+    frame.common(32764)
+}
+
+fn last(frame: &Frame) -> u32 {
+    frame.common(32772)
+}
+
+fn main() {}"#;
+    // The last four bytes of one slot and the first byte of the
+    // next are adjacent. One byte further reaches the next gap.
+    accepted(src);
+    refused(&src.replace("32764", "32765"), "P0312", "prove");
+    refused(&src.replace("32772", "32776"), "P0312", "prove");
+}
+
+#[test]
+fn a_common_pointer_read_needs_an_entire_word_even_in_a_large_array() {
+    let src = r#"use foundation::mem::size_of;
+
+#[repr(C)]
+union Words { Addresses([Ptr<u8>; 4097]), Integers([usize; 4097]) }
+
+fn last(frame: &Words) -> usize {
+    frame.common(4096 * size_of<usize>())
+}
+
+fn main() {}"#;
+    accepted(src);
+    refused(&src.replace("-> usize", "-> u8"), "P0312", "prove");
+    refused(&src.replace("4096 *", "1 + 4095 *"), "P0312", "prove");
+}
