@@ -1,0 +1,52 @@
+//! RFC 0088. Keep the explicit calls as a reference for inferred forms.
+#[path = "common/workspace.rs"]
+mod workspace;
+use workspace::Workspace;
+
+#[test]
+fn proof_arguments_preserve_order_scope_and_versions() {
+    let w = Workspace::new();
+    let source = include_str!("proof_arguments.prvb");
+    w.write("proof.prvb", source);
+    let good = w.run(&["check", "--deny-warnings", "proof.prvb"]);
+    assert!(
+        good.status.success(),
+        "{}",
+        String::from_utf8_lossy(&good.stderr)
+    );
+
+    for (before, after, expected) in [
+        ("-> @(b === a)", "-> @(a === b)", "P0312"),
+        ("_h: @(a == b)", "_h: @(a == a)", "P0312"),
+        (
+            "let copy # (h) = same(original);",
+            "let mut copy # (h) = same(original);\n    copy = 0u32;",
+            "P0200",
+        ),
+        ("left == right {", "left != right {", "P0200"),
+        ("prove!(0 === 0) by sym", "prove!(0 === 1) by sym", "P0200"),
+        ("exact<Nat, a, b>({ h })", "exact(_)", "P0281"),
+    ] {
+        assert_eq!(source.matches(before).count(), 1, "{before}");
+        w.write("proof.prvb", source.replace(before, after));
+        let out = w.run(&["check", "proof.prvb"]);
+        let diagnostic = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && diagnostic.contains(&format!("error[{expected}]")),
+            "{after}: {diagnostic}"
+        );
+    }
+    // Return to the original file in the same cache after rejected edits.
+    w.write("proof.prvb", source);
+    let restored = w.run(&[
+        "check",
+        "--deny-warnings",
+        "--verify-incremental",
+        "proof.prvb",
+    ]);
+    assert!(
+        restored.status.success(),
+        "{}",
+        String::from_utf8_lossy(&restored.stderr)
+    );
+}

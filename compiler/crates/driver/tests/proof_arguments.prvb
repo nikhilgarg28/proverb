@@ -1,0 +1,56 @@
+// Reference calls for RFC 0088. The explicit arguments are the ones
+// the checker should eventually recover from the written evidence.
+use std::logical::{exact, sym};
+
+logic fn give<T: Copy + std::logical::ExactEquiv>(first: T, last: T, h: @(first == last))
+    -> @(first == last)
+{
+    h
+}
+
+pub logic fn nested(a: Nat, b: Nat, h: @(b == a)) -> @(b === a) {
+    exact<Nat, b, a>(give(b, a, h))
+}
+
+pub logic fn scoped(a: Nat, b: Nat, h: @(a == b)) -> @(a === b) {
+    exact<Nat, a, b>({ h })
+}
+
+pub logic fn written(a: Nat, b: Nat, h: @(a == b)) -> @(a === b) {
+    exact<Nat, a, b>(prove!(a == b) by h)
+}
+
+pub logic fn claim(a: Nat, b: Nat, _h: @(a == b)) -> @(a === b) {
+    exact<Nat, a, b>(prove!(a == b))
+}
+
+fn same(x: u32) -> (r: u32) gives(@(x == r)) { x }
+
+pub fn returned(original: u32) {
+    let copy # (h) = same(original);
+    let _eq: @(original === copy) = exact<Nat>(h);
+}
+
+pub fn branch(left: u32, right: u32) {
+    if h: left == right {
+        let _eq: @(left === right) = exact<Nat>(h);
+    }
+}
+
+fn all() gives(@(forall |i: Nat| i === i)) {}
+
+pub fn applied() {
+    let () # (h) = all();
+    let at_zero: @(0 === 0) = h(0);
+    prove!(0 === 0) by sym(at_zero);
+}
+
+// The proof may use a block-local term. Only arguments in scope at
+// the outer call can appear in that call's substitution.
+pub logic fn local(a: Nat, b: Nat, h: @(a == b)) -> @(a === b) {
+    exact<Nat, a, b>({
+        let t = b;
+        let q: @(a == t) = h;
+        q
+    })
+}
