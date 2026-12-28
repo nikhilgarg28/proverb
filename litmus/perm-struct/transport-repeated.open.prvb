@@ -1,0 +1,15 @@
+//~ question: Which occurrence does one equality proof change in a repeated logical argument?
+//~ spec: logic.transport
+//~ issue: transport-repeated-arguments
+
+#[derive(Phantom, !Discard)]
+struct Pair<i: Nat, j: Nat> { _seal: () }
+
+fn spend<i: Nat, j: Nat>(t: Pair<i, j>) {
+    let Pair { _seal } = t;
+}
+
+fn example<n: Nat, m: Nat>(t: Pair<n, n>, h: @(n === m)) {
+    let u = t by h;
+    spend(u);
+}
