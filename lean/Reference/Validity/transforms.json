@@ -140,6 +140,25 @@
     }
   },
   "Core checking": {
+    "CleanupEnd": {
+      "Reference.Validity.CleanupEnd.residue": ["cleared"],
+      "Reference.Validity.ScopeEnd.finish": ["after_calls"],
+      "evidence": ["enough", "no_calls", "unchanged"]
+    },
+    "ScopeReturn": {
+      "Reference.Validity.ScopeReturn.whole": ["intact"],
+      "evidence": ["every_end", "reorder"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ScopeReturn.check": ["checked"]
+    },
+    "ScopeEnd": {
+      "Reference.Validity.ScopeEnd.clean": ["recognized"],
+      "Reference.Validity.ScopeEnd.finish": ["held_part"],
+      "Reference.Validity.ScopeEnd.free": ["no_ticket"],
+      "evidence": ["descendant", "independent", "nested_drop", "nested_ticket", "opening"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ScopeEnd.finish": ["finished"]
+    },
     "Reassembly": {
       "Reference.Validity.Reassembly.build": ["complete"],
       "evidence": ["bound", "fresh"]
@@ -1885,6 +1904,53 @@
     }
   },
   "Source checking": {
+    "ExitExamples": {
+      "Reference.Validity.DropFields.finish": ["handoff", "nested", "repeated"],
+      "Reference.Validity.FieldCleanup.plan": ["lost_field"],
+      "Reference.Validity.ImplicitPack.close": ["copied", "put_back"],
+      "Reference.Validity.LoanRestore.release": ["push"],
+      "Reference.Validity.Stage.check": ["old_value"],
+      "evidence": ["inside_box", "whole_ticket"],
+      "stage": ["permission", "record"]
+    },
+    "OpenedHome": {
+      "evidence": ["changed", "emptied", "possible", "retained", "untouched"]
+    },
+    "DropFields": {
+      "Reference.Validity.DropFields.finish": ["matched", "overwrite"],
+      "evidence": ["live_linear", "ordered", "residual"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.DropFields.finish": ["finished"]
+    },
+    "CleanupRun": {
+      "evidence": ["missing_need", "split_order"],
+      "stage": ["pipeline", "stage"],
+      "verdict Reference.Validity.CleanupRun.emit": ["emitted"],
+      "verdict Reference.Validity.CleanupRun.run": ["stepped"],
+      "verdict Reference.Validity.Stage.check": ["elaborated"]
+    },
+    "FieldCleanup": {
+      "Reference.Validity.FieldCleanup.plan": ["planned"],
+      "evidence": ["needs_whole", "restored_drop"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.FieldCleanup.prepare": ["prepared"]
+    },
+    "LoanRestore": {
+      "Reference.Validity.LoanRestore.mayLend": ["eligible"],
+      "Reference.Validity.LoanRestore.release": ["first_store", "stolen"],
+      "evidence": ["ordinary_iff", "whole"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.LoanRestore.release": ["ordinary", "released"]
+    },
+    "ImplicitPack": {
+      "Reference.Validity.ImplicitPack.pack": ["built"],
+      "evidence": ["initialized", "required", "restored"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ImplicitPack.close": ["closed"]
+    },
+    "FieldVisits": {
+      "Reference.Validity.FieldVisits.gather": ["mapped", "paired", "total"]
+    },
     "MethodCases": {
       "Reference.Validity.DefaultBody.instantiate": ["repeated"],
       "Reference.Validity.MethodDefault.check": ["goal", "no_methods", "required"],

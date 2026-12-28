@@ -26,6 +26,19 @@
       }
     ]
   },
+  "asm.operand.memory": {
+    "open": "Ground operand formation, readable inputs, write-right derivation, the byte and pointer correspondence and instruction form selection.",
+    "parts": [
+      {
+        "quote": "These may be lent without a value: - a frame place, and an element or a range of stack data; - the whole cell of a `Grant` at fraction 1 whose slot is `Uninit`, as `a.mem(&mut g)`. After the call `final!(d)` is `Set` (`asm.instr`).",
+        "scope": "At the writable operand boundary an uninitialized frame place, stack element or range, or whole full-fraction uninitialized grant may start empty. A final Set is mandatory. Decoding and rights are supplied separately.",
+        "proofs": [
+          "LoanRestore.eligible",
+          "LoanRestore.first_store"
+        ]
+      }
+    ]
+  },
   "cfg.helpers": {
     "open": "Check placement of all supplied attributes, including disabled attributes. Prove source boundaries, normal checks of both branches and downstream use.",
     "parts": [
@@ -526,14 +539,16 @@
       },
       {
         "quote": "It opens the fields as",
-        "scope": "Transfer the identical field list into the opened place with the enclosing obligation consumed. Field holdings are unchanged, even for an empty representation.",
+        "scope": "Transfer the identical field list into the opened place with the enclosing obligation consumed. Field holdings are unchanged, even for an empty representation. With a resolved field projection, the retained parent prevents cleanup. After explicit destruction exactly the individual field tests remain.",
         "exhaustive": "The output preserves the complete fields including their metadata and obligations. In the inventory only the parent transfers to the consumed history.",
         "proofs": [
           "LinearHome.retains",
           "HomeHistory.consumed",
           "EmptyTicket.redeem",
           "EmptyTicket.envelope",
-          "EmptyTicket.permission"
+          "EmptyTicket.permission",
+          "OpenedHome.untouched",
+          "OpenedHome.retained"
         ]
       },
       {
@@ -563,6 +578,35 @@
     "witnesses": {
       "litmus/core-semantics/empty-linear-consume.accept.prvb": "EmptyTicket.redeem"
     }
+  },
+  "core.check.drop-def": {
+    "open": "Check the declaration binders and special bounds. Resolve issues/drop-final-state.md before fixing the final Core receiver test, including whole enum payloads and the distinction between emitted calls and work left to return.",
+    "parts": [
+      {
+        "quote": "At each return the place `self` is open or whole; elaboration then drops every field that is still whole, in declaration order, and a field of a linear type must already be moved-out. The return rule for `&mut` parameters does not apply to `self` here.",
+        "scope": "At the elaboration boundary only, check the remaining fields of self, with no outer destructor call or ordinary mutable restoration test. A linear field must already have moved even in a whole receiver.",
+        "authority": [
+          {
+            "chapter": "spec/49-proposed-drop-contracts.md",
+            "rfc": "0049",
+            "passage": "| `values.open.owned`, `values.place.fresh.rest`, `core.check.end`, `core.check.drop-def`, `core.ctx.own.cell`, `types.class.literal`, `fn.erase` | \"Implements `Drop`\", \"has an implementation of `Drop`\" and \"has no `Drop`\" speak of a `drop` of the type's own (`values.drop.contract`). A value with a supplied one may be open at the end of a scope, and what is left in it is dropped |"
+          },
+          {
+            "chapter": "spec/49-proposed-drop-contracts.md",
+            "rfc": "0049",
+            "passage": "| `core.check.drop-def` | Each field that is dropped at a return is a checked call, and the type parameters of a `drop` may have the bound that `values.drop.param` allows beside those that the type declares |"
+          }
+        ],
+        "proofs": [
+          "DropFields.finished",
+          "DropFields.residual",
+          "DropFields.live_linear",
+          "DropFields.overwrite",
+          "ExitExamples.nested",
+          "ExitExamples.whole_ticket"
+        ]
+      }
+    ]
   },
   "core.check.element": {
     "open": "Connect kernel typing of bounds evidence to its truth, elaborate indices from source and handle proof holes, arbitrary index operands, subsequences, syntactic coverage and place restrictions. Establish reflexivity of Core type comparison for range bounds. The executable range checker tests the endpoint width against usize. PlaceOk.range omits this premise. The checker theorem records the width guard explicitly.",
@@ -606,19 +650,75 @@
     ]
   },
   "core.check.end": {
-    "open": "Derive the rest of the end premises including holds, plainness, all remaining fields, and the restriction on open Drop types at every depth.",
+    "complete": "At a resolved Core local and its classified place tree, the only inputs are the current ownership state and the roots of active holds. The whole-value classes are provided by the type context. RFC 0114 covers every descendant. RFC 0049 restricts the prohibition on opening to applicable written destructors.",
     "parts": [
       {
+        "quote": "`end x` requires `G(x)` to be moved-out, or `x` to be plain, and no hold in force on `x` or a part of it.",
+        "scope": "Look up the exact local and remove only it when clean and free of holds on the root and any part. At return apply the same test to all the owned locals.",
+        "exhaustive": "Success and rejection are complementary over every frame, including a missing local and unrelated holds. Distinct successful removals commute. With no holds the return test quantifies over precisely the same individual end checks.",
+        "proofs": [
+          "ScopeEnd.recognized",
+          "ScopeEnd.finished",
+          "ScopeEnd.held_part",
+          "ScopeEnd.independent",
+          "ScopeReturn.checked",
+          "ScopeReturn.every_end",
+          "ScopeReturn.reorder",
+          "CleanupEnd.after_calls"
+        ]
+      },
+      {
+        "quote": "It also accepts an open place whose enclosing obligation was explicitly consumed and whose remaining fields are plain or moved-out.",
+        "scope": "An open ordinary place has no remaining enclosing linear duty and each field passes the same test. A nonplain whole field cannot silently disappear.",
+        "exhaustive": "For every clean tree there exists a cleanup plan with only plain sites. For every plan this condition is equivalent to cleanliness. All completed plans leave clean residual trees.",
+        "proofs": [
+          "CleanupEnd.cleared",
+          "CleanupEnd.no_calls",
+          "CleanupEnd.enough",
+          "CleanupEnd.unchanged",
+          "OpenedHome.possible",
+          "OpenedHome.untouched",
+          "ScopeEnd.descendant"
+        ]
+      },
+      {
         "quote": "An outstanding enclosing linear obligation always rejects.",
-        "scope": "The enclosing guard rejects exactly the presence of a linear parent. Success merely discharges this one premise.",
-        "exhaustive": "Whole and open places with a linear parent both fail, regardless of their fields. Moved-out places have none.",
+        "scope": "Opening for mutation or emptying a field list leaves the explicit duty intact. Destruction is distinct.",
+        "exhaustive": "The guard agrees with the ownership account at unpack. Every path to an open node with an unconsumed linear duty precludes success. Even zero fields, plain writes and arbitrary child lists are covered.",
         "proofs": [
           "EmptyTicket.finished",
           "EmptyTicket.linear",
-          "EmptyTicket.lost"
+          "EmptyTicket.lost",
+          "ScopeEnd.no_ticket",
+          "ScopeEnd.opening",
+          "ScopeEnd.nested_ticket",
+          "OpenedHome.retained",
+          "OpenedHome.changed"
+        ]
+      },
+      {
+        "quote": "So does an open place, `x` or one inside it, whose type implements `Drop`: its `drop` takes the whole value (`values.open.owned`), so the place must be made whole and then dropped or moved out.",
+        "scope": "Reject a written destructor left open at any depth, even before initialization. Whole use must be followed by consumption or transfer.",
+        "exhaustive": "The path argument is independent of depth, contents, opening history and initializability. The direct Core examples contrast a written destructor with a plain remainder and an enclosing ordinary record.",
+        "authority": {
+          "chapter": "spec/49-proposed-drop-contracts.md",
+          "rfc": "0049",
+          "passage": "| `values.open.owned`, `values.place.fresh.rest`, `core.check.end`, `core.check.drop-def`, `core.ctx.own.cell`, `types.class.literal`, `fn.erase` | \"Implements `Drop`\", \"has an implementation of `Drop`\" and \"has no `Drop`\" speak of a `drop` of the type's own (`values.drop.contract`). A value with a supplied one may be open at the end of a scope, and what is left in it is dropped |"
+        },
+        "proofs": [
+          "ScopeEnd.nested_drop",
+          "ExitExamples.put_back",
+          "ExitExamples.lost_field",
+          "ExitExamples.inside_box"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus/core-semantics/empty-linear-discard.reject.prvb": "EmptyTicket.lost",
+      "litmus/core-semantics/linear-field-write-discard.reject.prvb": "OpenedHome.changed",
+      "litmus/values-fresh-field/drop-type.reject.prvb": "ExitExamples.lost_field",
+      "litmus/values-open/drop-type-made-whole.accept.prvb": "ExitExamples.put_back"
+    }
   },
   "core.check.evidence": {
     "open": "Validate the full implementation and bound evidence syntax, scoped bindings, equalities, application obligations and all substitution sites. The route table assumes well-formed written evidence.",
@@ -1179,6 +1279,29 @@
         ],
         "quote": "A place whose type is a permission type is never the operand of `move`",
         "scope": "The move branch rejects all logical places, including logical trait values, after the wholeness, class and size checks. Its exact failure label then is core.check.put."
+      }
+    ]
+  },
+  "core.check.return": {
+    "open": "Check result typing, logical entries, final substitution and accessor transfers, including the function gives sequence and the distinguished destructor receiver.",
+    "parts": [
+      {
+        "quote": "requires every `&mut` parameter place to be whole, every local, including each parameter taken by value, to be in a state that `end` accepts ([core.check.end](#checking-statements)), every linear variable in `L` to be used, and no hold to be in force.",
+        "scope": "After extracting transferred obligations, ordinary owned locals include by-value parameters. All must satisfy the same test as end, each mutable parameter is whole, and neither unused linear variables nor holds remain.",
+        "exhaustive": "For every list of locals the return guard is equivalent to availability of the individual end judgments plus the global conditions. It is invariant under arbitrary reordering of the list.",
+        "proofs": [
+          "ScopeEnd.recognized",
+          "ScopeEnd.descendant",
+          "ScopeEnd.nested_drop",
+          "ScopeReturn.intact",
+          "ScopeReturn.checked",
+          "ScopeReturn.every_end",
+          "ScopeReturn.reorder",
+          "LoanRestore.whole",
+          "ExitExamples.put_back",
+          "ExitExamples.lost_field",
+          "ExitExamples.inside_box"
+        ]
       }
     ]
   },
@@ -12919,6 +13042,106 @@
       "litmus/core-semantics/zero-sized-layout.accept.prvb": "CellLayout.outer"
     }
   },
+  "values.drop.call": {
+    "open": "Derive the actual call relation, permission search, diagnostics and later use of gives, and account for all insertion sites.",
+    "parts": [
+      {
+        "quote": "Wherever a value whose type implements `Drop` is dropped ([values.drop](03-values-and-places.md)), the call of its `drop` is checked as a call written at that point: its `needs` entries are discharged from what is in scope there, and what it gives enters scope there, unnamed.",
+        "scope": "Given the ordinary call stages, visit the ordered sites in the environment left by the preceding call. Any required call rejected there defeats the sequence.",
+        "proofs": [
+          "CleanupRun.stepped",
+          "CleanupRun.split_order",
+          "CleanupRun.emitted",
+          "CleanupRun.elaborated",
+          "CleanupRun.missing_need",
+          "CleanupEnd.unchanged",
+          "CleanupEnd.after_calls",
+          "ExitExamples.handoff"
+        ]
+      },
+      {
+        "quote": "A whole value with a supplied `drop` is checked as one call too, and not as one for each field.",
+        "scope": "A whole supplied value generates a single checked site. Its opened remainder instead exposes its fields individually.",
+        "proofs": [
+          "FieldCleanup.planned",
+          "ExitExamples.old_value",
+          "ExitExamples.repeated"
+        ]
+      }
+    ]
+  },
+  "values.drop.fields": {
+    "open": "Check the declaration alternatives, applicability and exclusivity of by-value enum payload extraction. Relate caller requirements to the checked body.",
+    "parts": [
+      {
+        "quote": "The fields that [values.drop](03-values-and-places.md) drops after a written `drop` are those still initialized at the end of its body. They are dropped there, once, in declaration order, each by `values.drop.call` from what the body has in scope. So the implementation's needs cover what its fields' drops need, and a linear field is consumed in the body as today.",
+        "scope": "Once the body has run, the remaining fields admit precisely the ordered checked calls. A live linear field is impossible.",
+        "proofs": [
+          "DropFields.ordered",
+          "DropFields.finished",
+          "DropFields.residual",
+          "DropFields.live_linear",
+          "ExitExamples.nested"
+        ]
+      },
+      {
+        "quote": "After that nothing of `self` is left to drop.",
+        "scope": "A by-value payload match leaves the empty plan and the identical call environment.",
+        "proofs": [
+          "DropFields.matched"
+        ]
+      }
+    ]
+  },
+  "values.drop.fields-out": {
+    "complete": "This is a source destructor-body requirement. RFC 0049 specifies the calls within the written drop. The inputs are the current fields of the receiver in declaration order, from a whole struct, an active variant, a partially moved struct or an already consumed enum payload. The separate final Core encoding decision in issues/drop-final-state.md is outside this source rule.",
+    "parts": [
+      {
+        "quote": "Inside `drop`, `self` need not be whole at the end.",
+        "scope": "The body may finish with self open. Peel exactly the outer written destructor at that point. Overwriting self earlier still requires its whole old value.",
+        "exhaustive": "The post-body relation covers intact and open receivers and a payload taken by value. The same open receiver accepted there cannot bypass an ordinary whole use.",
+        "proofs": [
+          "DropFields.ordered",
+          "DropFields.overwrite",
+          "DropFields.matched",
+          "ExitExamples.nested"
+        ]
+      },
+      {
+        "quote": "Fields still initialized are dropped in declaration order; fields moved out are not.",
+        "scope": "Run each remaining drop from the then-current environment, once in declaration order. Skip moved entries, reject outstanding linear fields and record plain field erasure without calling a runtime destructor.",
+        "exhaustive": "All positions have witnesses and concatenate in order even for equal values. Splitting any trace threads the intermediate environment. Every successful call sequence leaves all field residuals clean. A live linear field in a whole receiver also blocks success.",
+        "authority": {
+          "chapter": "spec/49-proposed-drop-contracts.md",
+          "rfc": "0049",
+          "passage": "| `values.drop.fields-out` | Unchanged in what is dropped. Each field dropped at the end of a written `drop` is a checked call (`values.drop.fields`) |"
+        },
+        "proofs": [
+          "FieldVisits.paired",
+          "FieldVisits.total",
+          "FieldVisits.mapped",
+          "FieldCleanup.planned",
+          "FieldCleanup.prepared",
+          "CleanupRun.stepped",
+          "CleanupRun.split_order",
+          "CleanupRun.emitted",
+          "CleanupRun.elaborated",
+          "CleanupRun.missing_need",
+          "CleanupEnd.cleared",
+          "DropFields.finished",
+          "DropFields.residual",
+          "DropFields.live_linear",
+          "ExitExamples.repeated",
+          "ExitExamples.whole_ticket",
+          "ExitExamples.handoff"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/values-drop/drop-of-nested-fields.accept.prvb": "ExitExamples.nested",
+      "litmus/values-drop/drop-self-overwritten-open.reject.prvb": "DropFields.overwrite"
+    }
+  },
   "values.modes.call-site": {
     "open": "Prove surface argument and dot-call treatment, parameter modes and the implicit value marker convention at all calls.",
     "parts": [
@@ -12947,6 +13170,80 @@
       }
     ]
   },
+  "values.open.borrowed": {
+    "complete": "The state tested is the place at release. For ordinary loans the adjacent implicit close supplies the final tree. The memory operand projection is over already decoded Copy values with the separate write-right premise from asm.mem.right.",
+    "parts": [
+      {
+        "quote": "A place held by `&mut` must be whole when the borrow ends.",
+        "scope": "Require the whole value at mutable release. RFC 0121 permits a frame place without an initial value for a writable Mem operand, still requiring a final Set. A missing ordinary field cannot use this exception.",
+        "exhaustive": "Every accepted release is whole in the precise Core sense. Ordinary release is equivalent to absence of a missing field at any depth. The memory cases exhaust backing categories, permission outcomes and final presence.",
+        "authority": {
+          "chapter": "spec/121-proposed-asm-code.md",
+          "rfc": "0121",
+          "passage": "- `values.local`, `values.open.borrowed` and `core.check.element`: a frame place without a value may be lent to a `&mut Mem<T>` (`asm.operand.memory`). `heap.grant`: so may the cell of an `Uninit` slot, which is then `Init`."
+        },
+        "proofs": [
+          "ScopeReturn.intact",
+          "ImplicitPack.built",
+          "ImplicitPack.initialized",
+          "ImplicitPack.closed",
+          "ImplicitPack.restored",
+          "ImplicitPack.required",
+          "LoanRestore.eligible",
+          "LoanRestore.ordinary",
+          "LoanRestore.released",
+          "LoanRestore.whole",
+          "LoanRestore.ordinary_iff",
+          "LoanRestore.first_store",
+          "LoanRestore.stolen",
+          "ExitExamples.push"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/asm-code/local-without-a-value.accept.json": "LoanRestore.first_store",
+      "litmus/values-open/open-at-end-of-borrow.reject.prvb": "LoanRestore.stolen"
+    }
+  },
+  "values.open.close": {
+    "complete": "Whole use of a resolved accessible value, with dependent field obligations checked separately by values.open.dependent. The reconstruction function takes the current field terms in declaration order. The output retains the exact operation and rebuilt term.",
+    "parts": [
+      {
+        "quote": "Using a place as a whole closes it: passing it, borrowing it, calling a method on it, returning it, or dropping it.",
+        "scope": "Apply the same implicit close for passing, borrowing, method invocation, returning and dropping. A whole value is unchanged.",
+        "exhaustive": "Every successful operation yields the original use with a whole value at its original classification. The complete field list determines the rebuilt value.",
+        "proofs": [
+          "ImplicitPack.built",
+          "ImplicitPack.closed",
+          "ImplicitPack.restored",
+          "LoanRestore.ordinary",
+          "FieldCleanup.needs_whole",
+          "ExitExamples.copied",
+          "ExitExamples.put_back",
+          "ExitExamples.push"
+        ]
+      },
+      {
+        "quote": "Closing is implicit and requires every field to be initialized.",
+        "scope": "A whole-use request succeeds precisely when no path ends at a moved field.",
+        "exhaustive": "The proof is bidirectional for any depth and arity, including empty records, equal field values and arbitrarily nested missing fields.",
+        "proofs": [
+          "ImplicitPack.initialized",
+          "ImplicitPack.required",
+          "FieldVisits.paired",
+          "FieldVisits.total",
+          "FieldVisits.mapped",
+          "LoanRestore.ordinary_iff",
+          "FieldCleanup.restored_drop"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/values-open/drop-type-made-whole.accept.prvb": "ExitExamples.put_back",
+      "litmus/values-open/drop-type-pattern-copies.accept.prvb": "ExitExamples.copied",
+      "litmus/values-open/open-and-restore.accept.prvb": "ExitExamples.push"
+    }
+  },
   "values.open.move": {
     "open": "Verify that lowering opens the parent first when required, including implicit moves, and prove the runtime byte-copy and representation guarantees.",
     "parts": [
@@ -12963,11 +13260,55 @@
     ]
   },
   "values.open.owned": {
-    "open": "Check field cleanup, whole Drop requirements and the complete scope exit sequence.",
+    "complete": "Scope exit, including the old value relinquished by an overwrite. Inputs are resolved places with applicable destructor classes, field terms, parent obligations and a checked ordinary-call stage for each destructor. The source result is a sequence of sites and the final call environment. Whether a pattern may open a given type is an earlier access premise.",
     "parts": [
       {
+        "quote": "An owned place may go out of scope open. Its initialized fields are dropped one by one.",
+        "scope": "Visit initialized fields of an open ordinary place separately. Skip moved fields and erase plain ones. Thread the actual call environment through all remaining sites. A closed supplied destructor instead has one site.",
+        "exhaustive": "For every arity, a plan exists exactly when the parent is free and all fields admit plans. The composed stage returns the exact ordered program and resulting state iff those calls succeed. Any residual place is then clean.",
+        "proofs": [
+          "FieldVisits.paired",
+          "FieldVisits.total",
+          "FieldVisits.mapped",
+          "CleanupRun.stepped",
+          "CleanupRun.emitted",
+          "CleanupRun.elaborated",
+          "CleanupRun.missing_need",
+          "CleanupEnd.cleared",
+          "CleanupEnd.no_calls",
+          "CleanupEnd.enough",
+          "CleanupEnd.unchanged",
+          "CleanupEnd.after_calls",
+          "FieldCleanup.planned",
+          "FieldCleanup.prepared",
+          "OpenedHome.possible",
+          "ExitExamples.old_value"
+        ]
+      },
+      {
+        "quote": "If its type implements `Drop`, going out of scope is a use of the whole, and the place must be whole.",
+        "scope": "A written destructor requires one whole use even when surrendering the old value of an assignment during drop. The receiver exception is restricted to its own return.",
+        "exhaustive": "Closing a written destructor at a free parent is possible exactly in the absence of any missing field. In that case its reconstructed value is the sole call. The nested restriction still holds at Core end.",
+        "authority": {
+          "chapter": "spec/49-proposed-drop-contracts.md",
+          "rfc": "0049",
+          "passage": "| `values.open.owned`, `values.place.fresh.rest`, `core.check.end`, `core.check.drop-def`, `core.ctx.own.cell`, `types.class.literal`, `fn.erase` | \"Implements `Drop`\", \"has an implementation of `Drop`\" and \"has no `Drop`\" speak of a `drop` of the type's own (`values.drop.contract`). A value with a supplied one may be open at the end of a scope, and what is left in it is dropped |"
+        },
+        "proofs": [
+          "ImplicitPack.built",
+          "FieldCleanup.needs_whole",
+          "FieldCleanup.restored_drop",
+          "ScopeEnd.nested_drop",
+          "DropFields.overwrite",
+          "ExitExamples.copied",
+          "ExitExamples.put_back",
+          "ExitExamples.lost_field"
+        ]
+      },
+      {
         "quote": "A place declared `!Discard` still has its enclosing obligation: opening it does not consume it, even when all fields are plain, moved out or absent. Explicit by-value destructuring where its fields are visible consumes that obligation; each field retains its own obligations. Moving or returning the whole transfers the obligation.",
-        "scope": "Explicit opening for destruction consumes the enclosing duty. Unpack retains it. Whole moves and returns transfer it to the result home.",
+        "scope": "Unpack retains the parent in addition to the independent field obligations. Only a permitted destruction consumes the parent on its own. A whole transfer carries the complete bundle.",
+        "exhaustive": "For any field list and access decision, successful destruction preserves all field holdings and makes exactly their individual cleanup checks decisive. A retained linear parent precludes both source cleanup and Core end for every such projection. Whole moves transfer all holdings without leaving another owner.",
         "proofs": [
           "LinearHome.destroyed",
           "LinearHome.retains",
@@ -12975,10 +13316,32 @@
           "EmptyTicket.finished",
           "EmptyTicket.linear",
           "EmptyTicket.redeem",
-          "EmptyTicket.lost"
+          "EmptyTicket.lost",
+          "ScopeEnd.no_ticket",
+          "ScopeEnd.opening",
+          "ScopeEnd.nested_ticket",
+          "OpenedHome.untouched",
+          "OpenedHome.retained",
+          "OpenedHome.changed",
+          "OpenedHome.emptied"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus/core-semantics/empty-linear-consume.accept.prvb": "EmptyTicket.redeem",
+      "litmus/core-semantics/empty-linear-discard.reject.prvb": "EmptyTicket.lost",
+      "litmus/core-semantics/linear-field-write-discard.reject.prvb": "OpenedHome.changed",
+      "litmus/values-drop/drop-self-overwritten-open.reject.prvb": "DropFields.overwrite",
+      "litmus/values-fresh-field/drop-type.accept.prvb": "ExitExamples.copied",
+      "litmus/values-fresh-field/drop-type.reject.prvb": "ExitExamples.lost_field",
+      "litmus/values-open/assign-over-open.accept.prvb": "ExitExamples.old_value",
+      "litmus/values-open/declared-linear-emptied.reject.prvb": "OpenedHome.emptied",
+      "litmus/values-open/drop-type-field-moved.reject.prvb": "ExitExamples.lost_field",
+      "litmus/values-open/drop-type-made-whole.accept.prvb": "ExitExamples.put_back",
+      "litmus/values-open/drop-type-overwritten-open.reject.prvb": "ExitExamples.lost_field",
+      "litmus/values-open/drop-type-pattern-copies.accept.prvb": "ExitExamples.copied",
+      "litmus/values-open/drop-type-taken-by-pattern.reject.prvb": "ExitExamples.lost_field"
+    }
   },
   "values.open.use": {
     "open": "Prove source lookup, access and elaboration for all usable fields, including implicit close and the handling of drops.",

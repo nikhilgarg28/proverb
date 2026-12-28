@@ -1594,6 +1594,39 @@ example : RuleTask.apply (some (Transforms.PayloadEffects.stage
 
 end
 
+section
+open Validity.ExitExamples
+
+example : RuleTask.apply (some (Transforms.LoanRestore.stage Nat
+    (.memory .frame true (some 5)))) .pending = .advance (.filled (.whole .plain 5)) := rfl
+
+example : RuleTask.apply (some (Transforms.LoanRestore.stage Nat
+    (.memory .frame true none))) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.ScopeEnd.stage Nat 3
+    ⟨fun _ => some .moved,[⟨3,[1,0]⟩]⟩)) .pending = .reject () := by
+  rw [RuleTask.reject_iff]
+  change (Validity.ScopeEnd.stage Nat 3).check _ = _
+  simp [Validity.ScopeEnd.stage,Stage.ofDecision,Except.mapError,
+    Validity.ScopeEnd.finish,Validity.ScopeEnd.clean]
+
+example : RuleTask.apply (some (Transforms.FieldCleanup.stage Nat (guard .own)))
+    .pending = .reject () := by
+  rw [RuleTask.reject_iff]
+  change (Validity.FieldCleanup.stage Nat).check _ = _
+  simp [Validity.FieldCleanup.stage,Stage.ofDecision,Except.mapError,
+    Validity.FieldCleanup.prepare,lost_field.1]
+
+example : RuleTask.apply (some (Transforms.DropFields.stage trace []
+    (.intact 7 [(.own,7),(.own,7)]))) .pending =
+    .advance (.filled ([.own 7,.own 7],[7,7])) := by
+  rw [RuleTask.advance_iff]
+  change (Validity.DropFields.stage trace []).check _ = _
+  simp [Validity.DropFields.stage,Stage.ofDecision,Except.mapError,
+    repeated]
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -1775,7 +1808,13 @@ run_cmd do
         `Reference.Validity.ForeignCases, `Reference.Validity.CellLayout,
         `Reference.Validity.LinearHome, `Reference.Validity.HomeHistory,
         `Reference.Validity.PayloadEffects, `Reference.Validity.EmptyTicket,
-        `Reference.Validity.EmptyProgram, `Reference.Validity.Reassembly].any
+        `Reference.Validity.EmptyProgram, `Reference.Validity.Reassembly,
+        `Reference.Validity.ScopeEnd, `Reference.Validity.ScopeReturn,
+        `Reference.Validity.FieldVisits, `Reference.Validity.ImplicitPack,
+        `Reference.Validity.LoanRestore, `Reference.Validity.FieldCleanup,
+        `Reference.Validity.CleanupRun, `Reference.Validity.CleanupEnd,
+        `Reference.Validity.DropFields, `Reference.Validity.OpenedHome,
+        `Reference.Validity.ExitExamples].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

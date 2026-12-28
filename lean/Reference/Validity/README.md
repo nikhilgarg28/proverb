@@ -713,6 +713,51 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Closing a place and ending its scope
+
+Five rules connect a source use, the drop calls it requires and the
+Core state left behind. The input is a resolved tree of places with
+current terms, whole-value classifications and any enclosing duty.
+RFC 0114 applies the Core check recursively. Under RFC 0049 only an
+applicable **written** destructor demands the whole value on exit.
+
+* [ImplicitPack](ImplicitPack.lean) proves `values.open.close` by
+  rebuilding every field in declaration order for each whole use.
+  A missing descendant is necessary and sufficient for failure of
+  this initialization test. Dependent index equalities are a separate
+  check. [LoanRestore](LoanRestore.lean) proves `values.open.borrowed`.
+  Ordinary release uses the same reconstruction. RFC 0121 allows
+  a writable memory operand to start with an empty frame place and
+  still requires a final value.
+* [FieldCleanup](FieldCleanup.lean) and [OpenedHome](OpenedHome.lean)
+  give `values.open.owned` its two paths. An open ordinary value can
+  leave its remaining fields to be dropped separately. An explicit
+  linear duty survives ordinary opening even with no remaining fields.
+  A whole supplied destructor has one call. A written destructor needs
+  the complete value, including when overwriting it.
+* [DropFields](DropFields.lean) handles `values.drop.fields-out` after
+  the written method body. Only the outer receiver loses its own call.
+  The remaining fields obey the ordinary rules. [FieldVisits](FieldVisits.lean)
+  preserves every field position, including equal values.
+  [CleanupRun](CleanupRun.lean) takes a certified ordinary call stage
+  per destructor. It checks each site in the permission environment
+  left by the preceding one. Full permission search and the final
+  Core encoding at a destructor return remain separate obligations.
+  See [the open decision](../../../issues/drop-final-state.md).
+* [ScopeEnd](ScopeEnd.lean) proves `core.check.end`. Removal changes
+  only the selected local. A hold anywhere on it prevents removal.
+  Any open written destructor or outstanding linear duty blocks
+  success at every depth. [ScopeReturn](ScopeReturn.lean) equates
+  the owned-local return test with individual ends and checks the
+  mutable, linear and hold premises. The rest of return is open.
+* [CleanupEnd](CleanupEnd.lean) proves that the residual tree of every
+  successful plan passes the content check. A tree that already passes
+  it admits a plan with no runtime calls and no permission changes.
+  [ExitExamples](ExitExamples.lean) covers the direct Core examples,
+  nested partial moves, a permission needed by a later drop and other
+  litmus projections. These are judgments on the relevant inputs.
+  Checker correspondence and differential execution are later passes.
+
 ### Zero-sized values and foreign layouts
 
 One useful test is an empty `Ticket` declared `!Discard`. Its size is
@@ -755,8 +800,8 @@ a C `void` result. Those decisions use different information.
   the active and retired ones. The inventory constrains a checked
   operation. Permission to perform it comes from the place rules.
 * [EmptyTicket](EmptyTicket.lean) checks moves, destruction and the
-  enclosing obligation premise of scope exit. Full exit still needs
-  holds, field cleanup and open `Drop` checks. [PayloadEffects](PayloadEffects.lean)
+  enclosing obligation premise of scope exit. The [scope exit proofs](#closing-a-place-and-ending-its-scope)
+  connect it to holds, field cleanup and open `Drop` checks. [PayloadEffects](PayloadEffects.lean)
   removes empty writes from a checked sequence while preserving the
   result or error for any state, byte writer and effect handler.
   Constructor, destructor and call effects stay in order.

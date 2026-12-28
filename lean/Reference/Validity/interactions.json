@@ -4874,7 +4874,7 @@
       "types.zero-size",
       "values.open.owned"
     ],
-    "open": "Connect the selected representation to header checking, publication, general machine layout and complete instruction lowering. Extend the enclosing guard to the full end judgment.",
+    "open": "Connect the selected representation to header checking, publication, general machine layout and complete instruction lowering.",
     "evidence": [
       {
         "proof": "ForeignDeclaration.fields",
@@ -5016,6 +5016,151 @@
           "core.ghost.linear"
         ],
         "scope": "Reassembly after explicit destruction introduces a distinct fresh duty while all previous duties remain accounted for."
+      }
+    ]
+  },
+  "Whole use, field cleanup and Core end": {
+    "rules": [
+      "asm.operand.memory",
+      "core.check.destruct",
+      "core.check.drop-def",
+      "core.check.end",
+      "core.check.return",
+      "values.drop.call",
+      "values.drop.fields",
+      "values.drop.fields-out",
+      "values.open.borrowed",
+      "values.open.close",
+      "values.open.owned"
+    ],
+    "open": "Ground the underlying call, type-class and dependent-index checks. Complete the remaining return obligations and resolve the final destructor receiver question separately.",
+    "evidence": [
+      {
+        "proof": "ScopeReturn.every_end",
+        "rules": [
+          "core.check.end",
+          "core.check.return"
+        ],
+        "scope": "Every owned local including each by-value parameter satisfies exactly the separate end check, with the same hold and linear side conditions."
+      },
+      {
+        "proof": "ExitExamples.inside_box",
+        "rules": [
+          "core.check.end",
+          "core.check.return"
+        ],
+        "scope": "The direct Core nested destructor rejection contrasts with the permitted ordinary remainder."
+      },
+      {
+        "proof": "OpenedHome.untouched",
+        "rules": [
+          "core.check.end",
+          "core.check.destruct",
+          "values.open.owned"
+        ],
+        "scope": "After permitted destruction the original field list alone determines the remaining obligations at both boundaries."
+      },
+      {
+        "proof": "OpenedHome.retained",
+        "rules": [
+          "core.check.end",
+          "core.check.destruct",
+          "values.open.owned"
+        ],
+        "scope": "Unpack cannot turn a linear ticket into an endable ordinary value."
+      },
+      {
+        "proof": "FieldCleanup.restored_drop",
+        "rules": [
+          "values.open.close",
+          "values.open.owned"
+        ],
+        "scope": "The same absence of missing fields governs whole use and planning a written destructor."
+      },
+      {
+        "proof": "CleanupRun.elaborated",
+        "rules": [
+          "values.open.owned",
+          "values.drop.fields-out",
+          "values.drop.call"
+        ],
+        "scope": "Planning plus checked calls yields exactly the ordered sequence and final environment."
+      },
+      {
+        "proof": "CleanupEnd.no_calls",
+        "rules": [
+          "core.check.end",
+          "values.open.owned"
+        ],
+        "scope": "Core cleanliness is equivalent to every site in an existing plan being plain."
+      },
+      {
+        "proof": "CleanupEnd.unchanged",
+        "rules": [
+          "core.check.end",
+          "values.open.owned",
+          "values.drop.call"
+        ],
+        "scope": "Every clean place admits a plan with no change to the call environment."
+      },
+      {
+        "proof": "CleanupEnd.after_calls",
+        "rules": [
+          "core.check.end",
+          "values.open.owned",
+          "values.drop.call"
+        ],
+        "scope": "Every successful plan leaves a residual that passes end in a frame free of holds on this local."
+      },
+      {
+        "proof": "DropFields.overwrite",
+        "rules": [
+          "values.open.owned",
+          "values.drop.fields-out",
+          "core.check.drop-def"
+        ],
+        "scope": "The receiver exception does not permit overwriting a partially moved value."
+      },
+      {
+        "proof": "DropFields.live_linear",
+        "rules": [
+          "values.drop.fields-out",
+          "values.drop.fields",
+          "core.check.drop-def"
+        ],
+        "scope": "Checking the remaining fields blocks a live linear field even under a whole receiver."
+      },
+      {
+        "proof": "ExitExamples.handoff",
+        "rules": [
+          "values.drop.call",
+          "values.drop.fields-out"
+        ],
+        "scope": "The state supplied by an earlier drop can enable a later one and the reverse order fails."
+      },
+      {
+        "proof": "LoanRestore.ordinary_iff",
+        "rules": [
+          "values.open.borrowed",
+          "values.open.close"
+        ],
+        "scope": "Mutable restoration uses precisely the implicit whole-use initialization test."
+      },
+      {
+        "proof": "LoanRestore.whole",
+        "rules": [
+          "values.open.borrowed",
+          "core.check.return"
+        ],
+        "scope": "Every released mutable loan meets the Core whole-place requirement."
+      },
+      {
+        "proof": "LoanRestore.first_store",
+        "rules": [
+          "values.open.borrowed",
+          "asm.operand.memory"
+        ],
+        "scope": "A writable memory loan may supply its first value, never omit the last one."
       }
     ]
   }

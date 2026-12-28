@@ -338,6 +338,17 @@ import Reference.Validity.PayloadEffects
 import Reference.Validity.EmptyTicket
 import Reference.Validity.EmptyProgram
 import Reference.Validity.Reassembly
+import Reference.Validity.ScopeEnd
+import Reference.Validity.ScopeReturn
+import Reference.Validity.FieldVisits
+import Reference.Validity.ImplicitPack
+import Reference.Validity.LoanRestore
+import Reference.Validity.FieldCleanup
+import Reference.Validity.CleanupRun
+import Reference.Validity.CleanupEnd
+import Reference.Validity.DropFields
+import Reference.Validity.OpenedHome
+import Reference.Validity.ExitExamples
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases
