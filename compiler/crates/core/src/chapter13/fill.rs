@@ -88,6 +88,10 @@ impl Place {
                 index.map(m);
                 *proof = m.tm(*proof);
             }
+            Place::Fixed { p, proof, .. } => {
+                p.map(m);
+                *proof = m.tm(*proof);
+            }
             Place::Range { p, lo, hi, proof } => {
                 p.map(m);
                 lo.map(m);
@@ -103,6 +107,7 @@ impl Operand {
         match self {
             Operand::Copy { p } | Operand::Move { p } => p.map(m),
             Operand::Const { .. } | Operand::Param { .. } => {}
+            Operand::OffsetOf { record, .. } => m.ty(record),
             Operand::FnAddr {
                 g: _,
                 types: ts,

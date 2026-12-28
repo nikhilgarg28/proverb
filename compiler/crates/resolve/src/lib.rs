@@ -58,6 +58,9 @@ pub struct FileNames {
     /// Function declaration nodes inside blocks, in source order. Resolution
     /// already visits them; signature collection need not walk bodies again.
     pub local_functions: Vec<u32>,
+    /// Top-level `derive impl` blocks. Only these can make a trait
+    /// universal. Keep node indices so a reader still records each use.
+    pub derive_impls: Vec<u32>,
     pub owned_assumptions: Vec<AssumptionSite>,
     /// Trusted C declarations that still need a supported runtime binding.
     pub trusted_c_imports: Vec<u32>,
@@ -121,22 +124,31 @@ impl Resolved {
 /// process, and copied after that.
 pub fn parse_all(sources: &[PackageSource], threads: usize) -> Vec<Parsed> {
     let cached = |p: &PackageSource| match &p.layout {
-        package::Layout::Embedded(input) if input.source.files == p.files => Some(&input.parsed),
+        package::Layout::Embedded(input, _) if input.source.files == p.files => Some(&input.parsed),
         _ => None,
     };
     let texts: Vec<_> = sources
         .iter()
         .filter(|p| cached(p).is_none())
         .flat_map(|p| {
-            p.files
-                .iter()
-                .map(move |(_, text)| (text, matches!(p.layout, package::Layout::Embedded(_))))
+            let target = match &p.layout {
+                package::Layout::Embedded(_, target) => Some(*target),
+                _ => None,
+            };
+            p.files.iter().map(move |(_, text)| (text, target))
         })
         .collect();
     let mut parsed = in_parallel(texts.len(), threads, |i| {
-        let (text, explicit) = texts[i];
-        if explicit {
-            proverb_syntax::parse_direct_captures(text)
+        let (text, target) = texts[i];
+        if let Some(target) = target {
+            // Reparse an edited embedded library with its original
+            // configuration. Otherwise every target variant is visible.
+            let cfg = organization::library_configuration(false, target);
+            proverb_syntax::configuration::select(
+                proverb_syntax::parse_direct_captures(text),
+                text,
+                &cfg,
+            )
         } else {
             proverb_syntax::parse(text)
         }
@@ -177,7 +189,7 @@ impl StdPrefix {
     }
 
     pub fn organized(target: proverb_target::Target, threads: usize) -> StdPrefix {
-        let foundation = organized_foundation();
+        let foundation = organized_foundation_for(target);
         let standard = organized_standard(target);
         let resolved = resolve_organized(
             vec![foundation.source, standard.source],
@@ -428,12 +440,20 @@ fn parse_embedded(files: &[(String, String)]) -> Vec<Parsed> {
 }
 
 pub fn organized_foundation() -> organization::OrganizedCrate {
-    embedded_foundation().clone()
+    organized_foundation_for(proverb_target::Target::host())
 }
 
-fn embedded_foundation() -> &'static organization::OrganizedCrate {
-    static CRATE: std::sync::OnceLock<organization::OrganizedCrate> = std::sync::OnceLock::new();
-    CRATE.get_or_init(|| {
+pub fn organized_foundation_for(target: proverb_target::Target) -> organization::OrganizedCrate {
+    embedded_foundation(target).clone()
+}
+
+fn embedded_foundation(target: proverb_target::Target) -> &'static organization::OrganizedCrate {
+    // The order of digits and the extent of a word both follow the target.
+    static VARIANTS: [std::sync::OnceLock<organization::OrganizedCrate>; 4] =
+        [const { std::sync::OnceLock::new() }; 4];
+    let index = usize::from(target.pointer_width == proverb_target::PointerWidth::W64)
+        + 2 * usize::from(target.endian == proverb_target::Endian::Big);
+    VARIANTS[index].get_or_init(|| {
         let files: Vec<_> = proverb_std::FOUNDATION_FILES
             .iter()
             .map(|(path, text)| (path.to_string(), text.to_string()))
@@ -444,7 +464,7 @@ fn embedded_foundation() -> &'static organization::OrganizedCrate {
             "foundation".into(),
             files,
             parsed,
-            &Default::default(),
+            &organization::library_configuration(false, target),
         )
         .expect("the compiler embeds a complete foundation module tree")
     })
@@ -474,7 +494,7 @@ fn embedded_standard(target: proverb_target::Target) -> &'static organization::O
             "std".into(),
             files,
             parsed,
-            &organization::standard_configuration(false),
+            &organization::library_configuration(false, target),
         )
         .expect("the compiler embeds a complete standard module tree")
     })
@@ -500,7 +520,7 @@ pub fn configured_standard_at(
         &directory,
         std::path::Path::new("lib.prvb"),
         "std",
-        &organization::standard_configuration(test),
+        &organization::library_configuration(test, target),
     )?;
     library.source.standard = true;
     // Specialize only the exact shipped declarations selected by this root.
@@ -523,18 +543,23 @@ pub fn configured_standard_at(
     Ok(library)
 }
 
-fn embedded_source(input: &'static organization::OrganizedCrate) -> PackageSource {
+fn embedded_source(
+    input: &'static organization::OrganizedCrate,
+    target: proverb_target::Target,
+) -> PackageSource {
     let mut source = input.source.clone();
-    source.layout = package::Layout::Embedded(input);
+    source.layout = package::Layout::Embedded(input, target);
     source
 }
 
 pub fn standard() -> PackageSource {
-    embedded_source(embedded_standard(proverb_target::Target::host()))
+    let target = proverb_target::Target::host();
+    embedded_source(embedded_standard(target), target)
 }
 
 pub fn foundation() -> PackageSource {
-    embedded_source(embedded_foundation())
+    let target = proverb_target::Target::host();
+    embedded_source(embedded_foundation(target), target)
 }
 
 /// Packages, with the standard library after them unless one of them is
@@ -543,7 +568,7 @@ pub fn with_std(sources: Vec<PackageSource>) -> Vec<PackageSource> {
     // A caller may already have selected another target's standard sources.
     // Resolution supplies a missing library; it must not retarget one.
     if sources.iter().any(|s| s.standard) {
-        with_foundation(sources)
+        with_foundation(sources, proverb_target::Target::host())
     } else {
         with_std_for_target(sources, proverb_target::Target::host())
     }
@@ -551,9 +576,12 @@ pub fn with_std(sources: Vec<PackageSource>) -> Vec<PackageSource> {
 
 /// Packages with `foundation`, the crate below `std` (RFC 0082), added
 /// when missing and ordered first: `foundation`, then `std`, then the rest.
-fn with_foundation(mut sources: Vec<PackageSource>) -> Vec<PackageSource> {
+fn with_foundation(
+    mut sources: Vec<PackageSource>,
+    target: proverb_target::Target,
+) -> Vec<PackageSource> {
     if !sources.iter().any(|s| s.standard && s.name == "foundation") {
-        sources.insert(0, foundation());
+        sources.insert(0, embedded_source(embedded_foundation(target), target));
     }
     sources.sort_by_key(|s| (!s.standard, s.name != "foundation"));
     sources
@@ -567,9 +595,9 @@ pub fn with_std_for_target(
     // then have the same ids in every program, whatever is loaded beside
     // it, so what is found of it can be reused.
     if !sources.iter().any(|s| s.standard && s.name != "foundation") {
-        sources.insert(0, embedded_source(embedded_standard(target)));
+        sources.insert(0, embedded_source(embedded_standard(target), target));
     }
-    with_foundation(sources)
+    with_foundation(sources, target)
 }
 
 /// Parse and resolve packages, with the standard library, on every thread
@@ -654,8 +682,7 @@ impl Resolved {
     pub fn trait_in_scope(&self, file: FileId, at: Span, trait_id: ItemId) -> bool {
         let world = &self.world;
         let module = world.file(file).module;
-        !world.organized_modules.contains_key(&module)
-            || world.item(trait_id).module == module
+        world.item(trait_id).module == module
             || world
                 .prelude
                 .values()

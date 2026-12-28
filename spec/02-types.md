@@ -28,7 +28,8 @@ arithmetic or comparison.
 
 r[types.struct]
 A struct has named fields. An admitted `extern struct` has C layout; an
-ordinary struct has implementation-defined layout ([trust.layout](11-trust-and-c.md)).
+ordinary struct has implementation-defined layout unless it has a
+`repr` (`layout.repr`) ([trust.layout](11-trust-and-c.md)).
 Logical fields occupy no space.
 A field is visible only in the file that declares the struct unless it is
 marked wider ([mod.vis](16-modules.md)).
@@ -110,20 +111,24 @@ rules still apply.
 
 r[types.array]
 `[T; N]` is a fixed-size array. `N` is an integer const parameter or a
-literal. It is a value type, and is `Copy` when `T` is. Its layout is
-implementation-defined unless a supported extern representation is specified.
+literal. It is a value type, and is `Copy` when `T` is. Element `i` is at `i`
+times the size of an element. Nothing else about its layout is promised.
 
 r[types.slice]
 `[T]` is a slice: a run of `T` of a length known at run time. It exists only
 behind a borrow, as `&[T]` or `&mut [T]`, and is never a value. A slice's
 length is the same in every version of it, and fits `usize`: a slice has at
 most `usize::MAX` elements, and its snapshot says so.
+A `#[repr(transparent)]` struct whose last field has type `[T]` can be
+used where the slice it holds may be (`layout.repr.transparent`).
 
 r[types.ptr]
 `Ptr<T>` is a non-null pointer to a `T`. It is `Copy` and grants nothing: all
 access through it needs a permission (chapter 9). `Option<Ptr<T>>` has the
 layout of a nullable C pointer. There are no casts between pointers and
 integers.
+`Ptr::address` gives a pointer's address as a number, and `Tagged` keeps
+a number beside a pointer (`ptr.tag`). Nothing makes a pointer from a number.
 
 r[types.never]
 `!` is the empty type. A function returning `!` does not return.
@@ -196,7 +201,7 @@ For target pointer width `W`, the snapshot of `usize` has mathematical
 range `0 <= n < 2^W`, and that of `isize` has range
 `-2^(W-1) <= n < 2^(W-1)`. Their models are unbounded `Nat` and `Int`.
 Literal checks, constants, logical contracts and proofs use that same
-selected width. A build checks obligations for its selected target;
+selected width and the target's byte order (`bytes.order`). A build checks obligations for its selected target;
 a build for several targets validates each. A proof or cached artifact
 is reused only when its target assumptions remain valid. Input ranges
 alone do not establish that an arithmetic result fits.
@@ -339,9 +344,10 @@ struct Point { x: i32, y: i32 }
 ```
 
 r[types.class.derive.compiler]
-`Copy`, `Logical` and `!Discard` are derived by the compiler, which checks
+`Copy`, `Logical`, `!Discard`, `IntoBytes`, `TryFromBytes`, `FromBytes` and
+`Zeroable` are derived by the compiler, which checks
 what each class requires of the type's fields (`types.class.copy`,
-`types.class.logical`, `types.class.discard`). No implementation of a
+`types.class.logical`, `types.class.discard`, `bytes.class.derive`). No implementation of a
 class is written, and no `derive impl` gives one.
 
 r[types.class.perms]
@@ -391,3 +397,209 @@ struct NodeId<g: GraphId> { v: u32, ok: @(v < g.n) }
 r[types.param.perm]
 A permission type takes value indices in parentheses: `Alive(k)`,
 `Share<C>(asset, stake)`, `Range<T>(a, lo, hi, frac)`.
+
+## Fixed layouts
+
+r[layout.repr]
+`#[repr(..)]` stands before a struct, an enum or a union, at most once, and fixes
+its layout:
+
+| Form | On | Layout |
+|---|---|---|
+| `C` | a struct, a union | `layout.repr.c` |
+| `transparent` | a struct | `layout.repr.transparent` |
+| an integer type | an enum whose variants have no payload with bytes | `layout.repr.tag` |
+| `C`, then an integer type | an enum | `layout.repr.tag` |
+| `align(N)`, alone or after `C` | a struct | `layout.repr.align` |
+
+Any other form, and one that does not fit the declaration, is an error (P0296).
+So is an integer type on an enum with no variant. So are `#[repr(C)]` on an enum
+with no integer type, whose size C leaves to its compiler, and an integer type
+alone on an enum with a payload, which Rust lays out in another way than `C`
+with the integer type. `#[repr(..)]` on a logical type is an error, and so is
+one on an `extern struct`, which has C's layout already. An `extern enum` takes
+the same forms as an enum. A struct declared in a `spec mod` has its `repr` there, as
+it has its derives, and not on the struct of the implementation (`mod.spec.fields`).
+
+A type has a **fixed layout** if it has a `repr` other than `align(N)` alone, or is
+an `extern struct`. The order and the offsets of its fields are known to the
+program and to proofs. A type without one keeps the promise of
+`mach.value.size` and no other. A tuple has no fixed layout. Element `i` of an
+array is at `i` times the element's size, whatever the element is.
+
+A field with no bytes counts for nothing here: a logical field, a proof, a
+permission, `Phantom`, and a type of size 0. Any other field
+whose type mentions a type parameter or a const parameter counts as one with
+bytes, whatever the arguments are.
+
+r[layout.repr.c]
+`#[repr(C)]` on a struct places the fields in the order of their declaration.
+The first is at 0 and each other at the next multiple of its alignment after the
+one before it. The struct's alignment is the largest of its fields', and its
+size is rounded up to a multiple of that. `#[repr(C)]` on a union places every
+variant at 0, each as such a struct. Sizes and alignments are those of
+`mach.value.size`, so they are the target's: `struct { a: u8, b: u64 }` has 12
+bytes on i686 Linux and 16 on x86-64.
+
+A field may have a type without a fixed layout. Its size and alignment are
+known, so the fields after it have known offsets.
+
+Where the `n` fields with bytes all have one and the same type `T`, and there is no
+`align`, the struct has the layout of `[T; n]` by definition. So `layout_size<Rgb<T>>()`
+is `layout_size<[T; 3]>()` for a type parameter `T` too, for
+`#[repr(C)] struct Rgb<T> { r: T, g: T, b: T }`.
+
+`#[repr(C)]` does not say that values may cross to C. An `extern struct` has this
+layout and says that too (`trust.abi.type`).
+
+r[layout.repr.transparent]
+A `#[repr(transparent)]` struct has at most one field with bytes. It has the
+size, the alignment and the calling convention of that field, for every type the
+field may have, so `layout_size<W<T>>()` is `layout_size<T>()` for a type
+parameter `T` too. With no such field it has no bytes. A struct with two fields
+whose types mention a parameter is refused, since both may have bytes.
+
+Its last field may have the type `str` or `[U]`. The struct is then itself unsized, and is
+used behind a borrow only.
+
+```
+#[repr(transparent)]
+struct Even { n: u32, h: @(n % 2 === 0) }      // stored and passed as a u32
+```
+
+r[layout.repr.tag]
+The integer type in an enum's `repr` is the type of its tag: one of at most 64
+bits, or `usize` or `isize`. In such an enum a variant may be followed by `= n`,
+for an integer literal `n` with or without a `-`, which is its tag. A variant
+without one has the tag of the variant before it plus 1, and the first has 0.
+Two variants with one tag, and a tag that is not a value of the integer type,
+are errors (P0298), as is `= n` in a union, or in an enum whose `repr` names no
+integer type.
+
+With an integer type alone, the enum has the size, the alignment and the bytes
+of its tag as that integer. With `C` and an integer type it is laid out as a
+`#[repr(C)]` struct of the tag and a `#[repr(C)]` union of the payloads. The tag is
+always stored: an enum of nothing and a pointer with a `repr` is not a nullable
+pointer.
+
+```
+#[repr(u8)]
+enum Kind { Data = 1, Ack = 4, Reset }         // tags 1, 4 and 5
+
+#[repr(C, u8)]
+enum Shape { Dot, Line(u32), Box(u16, u16) }   // tag at 0, payloads at 4, 8 bytes
+
+#[repr(u8)]
+enum Bad { Dot, Line(u32) }                    // reject: P0296, write `repr(C, u8)`
+```
+
+r[layout.repr.align]
+`align(N)` makes a struct's alignment `N` where it would be less, and rounds the
+size up to a multiple of the alignment. It never lowers one. `N` is written as
+an argument for a const parameter of type `usize` is (`types.param.const`): a
+literal, a constant, a const parameter of the struct, or an operator expression
+over these. It is a power of two of at most 2^28, the largest alignment that GCC
+accepts. An `N` without a const parameter that is not one is an error (P0296),
+and so is an `N` that depends on the size, the alignment or an offset of the
+struct itself.
+
+A const parameter may be given any number. Where `N` then is no such power of
+two, a proof sees the layout that the struct would have without the `align`, and
+a program is not built when a run-time type in it has such an `N`, also where
+it has only a borrow of the type or a pointer to it. While the number is not known,
+the size and the alignment of the struct are not known, nor whether an enum of
+nothing and a pointer in the struct has a tag.
+
+`align` is an error on a struct none of whose fields has bytes (P0296). Where the
+arguments of a generic struct leave it with size 0, the alignment is 1, as for
+every such type (`types.zero-size`). There is no `packed`: every field of every
+struct can be borrowed, since each is aligned.
+
+```
+#[repr(align(64))]
+struct Slot { head: u64 }                                   // 64 bytes, aligned to 64
+
+#[repr(align(ALIGN))]
+struct Block<const N: usize, const ALIGN: usize> { bytes: [u8; N] }
+
+fn small(b: &Block<4096, 16>) {}                            // aligned to 16
+fn odd(b: &Block<4096, 100>) {}                             // reject: not built
+```
+
+r[layout.offset]
+`offset_of!(S, f)` is the offset in bytes of the field `f` of the struct `S`, a
+`usize`, which evaluates to its number in a proof. It is an error (P0329) unless
+`S` has a fixed layout and `f` is a visible field with bytes. Where it depends
+on the layout of a type parameter, it is computed from that layout, as the size
+is. For an `S` whose size is over the limit of `mach.value.size` it is 0 in a
+proof, and a program that asks for it is not built. So it is always a value of
+`usize`.
+
+r[layout.repr.common]
+What every variant of a `#[repr(C)]` union has at one place can be read without
+knowing the variant. The compiler gives each such union `U` a method `common`, which copies it
+out. An inherent method of the same name comes first (`mod.method.clash`):
+
+```
+fn common<B: TryFromBytes>(&self, o: usize) -> (b: B)
+    needs(@(common_at<U, B>(o)), @(B::valid(common_bytes<U>(snap!(self), o, layout_size<B>()))))
+    gives(@(B::reads(common_bytes<U>(snap!(self), o, layout_size<B>()), snap!(b))));
+logic fn common_at<U, B>(o: Nat) -> Prop;                                    // of `foundation::mem`
+logic fn common_bytes<U>(u: Snap<U>, o: Nat, n: Nat) -> List<Snap<u8>>;
+logic fn common_len<U, B>(u: Snap<U>, o: Nat, h: @(common_at<U, B>(o)))
+    -> @(len(common_bytes<U>(u, o, layout_size<B>())) === layout_size<B>());
+```
+
+`common_at<U, B>(o)` holds where, in each of its
+variants, each of the `layout_size<B>()` bytes from `o` on lies in a field whose type
+is `IntoBytes`. The field may be the payload, a field of it, or lie further inwards in
+structs with a fixed layout and in arrays. Of an enum inside, only the stored tag counts,
+since its payload may be another variant's, and of a union inside only what is common to all
+its variants. It is computed, as a size is, where the fields are visible and the
+types known, and in no other case is anything known of it. A variant with no bytes at
+one of them makes it false. `common_bytes(u, o, n)` is those bytes of the variant that
+`u` is. `unfold!` opens it to a `match` on `u` with `part` of the bytes of each field.
+
+Where `B` is `usize`, a variant may also have at `o` one field of type `Ptr<T>` or
+`Option<Ptr<T>>`. Its bytes are then those of the `usize` that is its address, 0 for `None`.
+The word is read as a pointer and its address taken (`ptr.tag`), whatever the variant is. No
+other `B` reads a pointer's bytes. The pointer itself is had by a `match` on the union, with a
+proof of the variant.
+
+So a type can store its own tag inside its largest variant, or be a number or a pointer in one
+word, and state in a proof field what these bytes say:
+
+```
+#[repr(C)] #[derive(Copy)] struct Far { p: Ptr<u8>, len: usize, rest: [u8; 8] }
+#[repr(C)] union Text { Near([u8; 24]), Far(Far) }                   // 64-bit target
+fn last(t: &Text) -> u8 { t.common(23) }                             // accept
+fn first(t: &Text) -> u8 { t.common(0) }                             // reject: in `Far` it is of a pointer
+
+#[repr(C)] union Word { Num(usize), Obj(Ptr<Object>) }
+fn bits(w: &Word) -> usize { w.common(0) }                           // accept: the number, or the address
+```
+
+## Type identity
+
+r[types.same]
+Generic code asks at run time whether two types are one, with a function of `foundation::marker`:
+
+```
+fn same_type<T: ?Discard + Typed, U: ?Discard + Typed>() -> (b: bool)
+    gives(@(b <==> typeid<T>() === typeid<U>()));
+```
+
+It is a constant once the types are known, so the branch not taken is not in the program. In the
+branch where it is so, step 2 of `coerce.match` has its fact. Two types have one `typeid`
+only if they are one type, const arguments and the lengths of arrays included: `[u8; 4]` and
+`[u8; 8]` have different ones. A type is `Typed` only if, as
+written, it has no logical argument, a lifetime included, and each type argument, element, component
+and type in a function's signature is `Typed` too. The fields of its declaration do not matter. So
+`Vec<u8, Malloc>` is `Typed`, and a lifetime is never changed this way, nor one inside
+`Vec<Ref<k, u8>, A>`.
+
+```
+fn sum<T: Typed + Copy>(xs: &[T]) -> f32 {
+    if same_type<T, f32>() { fast(&xs.coerce_ref<[f32]>()) } else { slow(&xs) }
+}
+```

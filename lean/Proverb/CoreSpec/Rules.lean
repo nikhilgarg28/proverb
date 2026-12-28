@@ -47,6 +47,7 @@ inductive OperandUses : State Tm LT → Operand Tm LT → List (RPlace Tm × Mod
   | move {S p rp T c} : PlaceOk K D S p rp T c → OperandUses S (.move p) [(rp, .val)]
   | const {S c} : OperandUses S (.const c) []
   | param {S n} : OperandUses S (.param n) []
+  | offsetOf {S record field} : OperandUses S (.offsetOf record field) []
   | fnAddr {S g Ts is es} : OperandUses S (.fnAddr g Ts is es) []
 
 /-- The parts of a tuple of places (`core.check.place-tuple`): each is a whole
@@ -193,16 +194,22 @@ inductive ArgsOk : State Tm LT → List (Arg Tm LT) → List (String × Mode × 
         (ls.mapIdx (fun i l => (l.place, lentPart K (K.var v) i)) ++ ws)
         (rps.map (·, .mut) ++ used) (rps.map (·, .mut) ++ held)
 
+/-- Only an actual borrowed source supplies a bound on the number of bytes. -/
+def partsLoan (fs : FnSig Tm LT) : Bool :=
+  match fs.intrinsic with
+  | some (.mem .coerceRef) | some (.mem .coerceMut) => true
+  | _ => false
+
 /-- The logical arguments of a call against its `needs` block
 (`core.check.call`): each a term checked by the kernel against the declared
 type with earlier parameters replaced. -/
-inductive LArgsOk : State Tm LT → Inst Tm LT → List (LArg Tm LT) →
+inductive LArgsOk (loan : Bool) : State Tm LT → Inst Tm LT → List (LArg Tm LT) →
     List (NeedsParam LT) → Inst Tm LT → Prop
-  | nil {S σ} : LArgsOk S σ [] [] σ
+  | nil {S σ} : LArgsOk loan S σ [] [] σ
   | term {S σ σ2 t q as qs} :
-      K.hasType S.logic t (K.subst σ q.ty) →
-      LArgsOk S (σ.bind q.name t) as qs σ2 →
-      LArgsOk S σ (.term t :: as) (q :: qs) σ2
+      K.hasType S.logic t (K.partsEntry false loan S.module S.logic σ (K.subst σ q.ty)) →
+      LArgsOk loan S (σ.bind q.name t) as qs σ2 →
+      LArgsOk loan S σ (.term t :: as) (q :: qs) σ2
 
 /-- The names `xs` are bound to the entries of a `gives` block, each fresh,
 with parameters replaced (`core.check.call`). A
@@ -214,7 +221,7 @@ inductive GivesOk : State Tm LT → Inst Tm LT → List String → List (String 
   | nil {S σ} : GivesOk S σ [] [] S σ
   | cons {S S' σ σ' x xs w A gs} :
       S.fresh x →
-      GivesOk (S.addLogic [(x, K.subst σ A)]) (σ.bind w (K.var x)) xs gs S' σ' →
+      GivesOk (S.addLogic [(x, K.partsEntry true false S.module S.logic σ (K.subst σ A))]) (σ.bind w (K.var x)) xs gs S' σ' →
       GivesOk S σ (x :: xs) ((w, A) :: gs) S' σ'
 
 /-- The arguments of a call of `f` against its signature
@@ -233,7 +240,7 @@ inductive Passes : State Tm LT → Target Tm LT → List (Arg Tm LT) → List (L
       (∀ e ∈ fs.needs.zip largs, e.1.name ∈ fs.closed → ∀ t, e.2 = .term t → TmClosed K S t) →
       (fs.intrinsic = some .drop → ∀ T ∈ f.types, D.droppable T) →
       ArgsOk K D S args fs.params σ0 S1 σ1 ws used held →
-      LArgsOk K S1 σ1 largs fs.needs σ2 →
+      LArgsOk K (partsLoan fs) S1 σ1 largs fs.needs σ2 →
       ApartAll K S.logic used us →
       Passes S f args largs us fs σ2 S1 ws held
 
@@ -558,7 +565,7 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   the old content is the value, and nothing is dropped. -/
   | replace {S S1 S2 p rp o T U t t0} :
       OperandOk K D S o U t S1 → PlaceOk K D S1 p rp T (.whole t0) →
-      T.unsized = false → T.isLogical = false → S1.canWrite K rp →
+      D.unsized T = false → T.isLogical = false → S1.canWrite K rp →
       K.convTy S1.logic [] U T → Writes K D S1 rp (.whole t) S2 →
       RValOk S (.replace p o) T t0 S2
   /-- `core.any.construct`, `core.any.witness`: the operand has the body's
@@ -657,13 +664,14 @@ def Place.noStatic : Place Tm LT → Bool
   | .stat _ => false
   | .field p _ => p.noStatic
   | .elem p o _ => p.noStatic && o.noStatic
+  | .fixed p _ _ => p.noStatic
   | .range p lo hi _ => p.noStatic && lo.noStatic && hi.noStatic
   | .payload p _ => p.noStatic
   | .anyPayload p => p.noStatic
 /-- The operand names no static and takes no function's address. -/
 def Operand.noStatic : Operand Tm LT → Bool
   | .copy p | .move p => p.noStatic
-  | .const _ | .param _ => true
+  | .const _ | .param _ | .offsetOf .. => true
   | .fnAddr .. => false
 end
 
@@ -922,7 +930,7 @@ statements"); `R` is the current function's signature. -/
 inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   /-- `var x: T; s`; never of an unsized type (`core.ctx.unsized`). -/
   | var {J S x T s} :
-      S.fresh x → T.unsized = false →
+      S.fresh x → D.unsized T = false →
       Checks J (S.addLocal x { ty := T, content := .moved }) s →
       Checks J S (.var x T s)
   /-- `core.check.assign`: the place is moved-out, and assignment never
@@ -1238,7 +1246,7 @@ parameters whole at their own names and its `needs` block in `L`
 parameters. An erased function's signature and body also meet
 `core.check.erase`. -/
 def FnChecks (body : Stmt Tm LT) : Prop :=
-  (sig.erased = true → ErasedSig D sig ∧ ErasedBody D body) ∧
+  (D.sizedSignature sig = true ∧ (sig.erased = true → ErasedSig D sig ∧ ErasedBody D body)) ∧
   Checks K D sig []
     { locals := sig.params.map fun q =>
         (q.1, { ty := q.2.2

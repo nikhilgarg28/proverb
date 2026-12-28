@@ -99,6 +99,22 @@ impl Tokens {
         result
     }
 
+    /// Quote a template into one allocation per nonempty buffer, even
+    /// when many substitutions separate short literal fragments.
+    #[doc(hidden)]
+    pub fn concatenate(parts: &[&Self]) -> Self {
+        let mut result = Self {
+            spellings: String::with_capacity(parts.iter().map(|p| p.spellings.len()).sum()),
+            tokens: Vec::with_capacity(parts.iter().map(|p| p.tokens.len()).sum()),
+            runs: Vec::with_capacity(parts.iter().map(|p| p.runs.len()).sum()),
+            names: Vec::with_capacity(parts.iter().map(|p| p.names.len()).sum()),
+        };
+        for part in parts {
+            result.splice(part);
+        }
+        result
+    }
+
     pub fn splice(&mut self, other: &Self) {
         let base = self.spellings.len() as u32;
         self.spellings.push_str(&other.spellings);
@@ -107,12 +123,16 @@ impl Tokens {
             start: t.start + base,
             end: t.end + base,
         }));
-        let runs = other.runs.iter();
-        self.runs
-            .extend(runs.map(|&(file, run)| (file, run.moved(base))));
-        let names = other.names.iter();
-        self.names
-            .extend(names.map(|&(file, name)| (file, name.moved(base))));
+        if !other.runs.is_empty() {
+            let runs = other.runs.iter();
+            self.runs
+                .extend(runs.map(|&(file, run)| (file, run.moved(base))));
+        }
+        if !other.names.is_empty() {
+            let names = other.names.iter();
+            self.names
+                .extend(names.map(|&(file, name)| (file, name.moved(base))));
+        }
     }
 
     /// Splice tokens in for the source at `from`. Those that do not come
@@ -195,6 +215,10 @@ impl Tokens {
     }
 
     pub fn index(index: usize) -> Self {
+        Self::integer(index as u128)
+    }
+
+    pub fn integer(index: u128) -> Self {
         let mut result = Self::default();
         result.push(Kind::Int, &index.to_string(), false);
         result
@@ -309,17 +333,15 @@ impl Tokens {
 /// fragments are tokenized once per template site.
 #[macro_export]
 macro_rules! quote {
-    (@part $out:ident $fragment:literal) => {{
+    (@part $fragment:literal) => {{
         static PART: std::sync::OnceLock<$crate::expansion::Tokens> = std::sync::OnceLock::new();
-        $out.splice(PART.get_or_init(|| $crate::expansion::Tokens::literal($fragment)));
+        PART.get_or_init(|| $crate::expansion::Tokens::literal($fragment))
     }};
-    (@part $out:ident [$value:expr]) => {
-        $out.splice(&$value);
+    (@part [$value:expr]) => {
+        &$value
     };
     ($($part:tt)+) => {{
-        let mut out = $crate::expansion::Tokens::default();
-        $($crate::quote!(@part out $part);)+
-        out
+        $crate::expansion::Tokens::concatenate(&[$($crate::quote!(@part $part)),+])
     }};
 }
 
@@ -821,11 +843,9 @@ mod tests {
             text: &source,
             file: 0,
         };
-        let mut expansion = Tokens::literal("struct");
-        expansion.splice(&Tokens::ident("Alias"));
         let generics = decl.child(Kind::Generics).unwrap();
-        expansion.splice(&Tokens::capture(generics, &input));
-        expansion.splice(&Tokens::literal("{}"));
+        let name = Tokens::ident("Alias");
+        let expansion = crate::quote!("struct" [name] [Tokens::capture(generics, &input)] "{}");
         expansion.append_items(&mut tree, &mut text).unwrap();
         assert_eq!(tree.node(original as u32).kind(), Kind::StructItem);
         assert_eq!(

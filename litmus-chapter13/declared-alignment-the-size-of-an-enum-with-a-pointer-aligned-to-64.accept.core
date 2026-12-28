@@ -63,18 +63,16 @@ fn pair_get(x: &Pair) -> (result: val bool) {
 #[intrinsic(size_of)]
 fn query<T: ?Discard>() -> (result: val usize);
 
-fn main() -> (result: val usize; pf: @837a7ede) {
+fn main() -> (result: val usize; pf: @23e80a73) {
     var n: usize;
     n := query<Tagged<At<Ptr<u8>, 64>>>();
     return (copy n; Eq.refl.{1} Nat 128)
 }
 
 @80fbd43b := Layout.whole 9223372036854775807 (Layout.placed 0 0 Bool.false)
-@12f3faed := Layout.field 9223372036854775807 (Layout.placed 0 0 Bool.false) (Layout.pointer 9223372036854775807 3)
-@0e8ffe7a := Layout.whole 9223372036854775807 @12f3faed
-@2fe7ed9d := Layout.aligned 9223372036854775807 64 @0e8ffe7a
-@8edbcaba := Layout.field 9223372036854775807 (Layout.placed 0 0 Bool.false) @2fe7ed9d
-@29885e1e := Layout.whole 9223372036854775807 @8edbcaba
-@b955617a := Layout.either 9223372036854775807 @80fbd43b @29885e1e
-@b08c4cd4 := Layout.size 9223372036854775807 @b955617a
-@837a7ede := Eq.{1} Nat @b08c4cd4 128
+@ccfa3830 := Layout.aligned 9223372036854775807 64 (Layout.pointer 9223372036854775807 3)
+@d8d73749 := Layout.field 9223372036854775807 (Layout.placed 0 0 Bool.false) @ccfa3830
+@c6b38e92 := Layout.whole 9223372036854775807 @d8d73749
+@4c81d6e5 := Layout.either 9223372036854775807 @80fbd43b @c6b38e92
+@f1aafa54 := Layout.size 9223372036854775807 @4c81d6e5
+@23e80a73 := Eq.{1} Nat @f1aafa54 128

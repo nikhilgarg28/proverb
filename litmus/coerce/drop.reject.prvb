@@ -1,0 +1,20 @@
+//~ question: May a newtype that has a destructor be taken off?
+//~ spec: coerce.match
+//~ rfc: 0111
+
+use foundation::mem::Coerce;
+
+#[repr(transparent)]
+struct Loud {
+    n: u32,
+}
+
+impl Drop for Loud {
+    fn drop(&mut self) {}
+}
+
+fn quiet(x: Loud) -> u32 {
+    x.coerce() //~ error[P0312]: cannot prove
+}
+
+fn main() {}

@@ -463,11 +463,20 @@ r[mod.std.trusted]
 A function of `std` may be a trusted declaration: it has no body, and its
 whole contract is assumed. Every such declaration is one of the trusted rules of
 the trust model ([design/TRUST.md](../design/TRUST.md)): the share rules,
-the memory primitives and the lifetime rules. Outside `std`, only an
+the memory primitives, the lifetime rules and the operations specified
+by [RFC 0111](../design/rfcs/0111-repr-and-transmute.md). Outside `std`, only an
 imported C function may assume its whole contract ([trust.import.contract](11-trust-and-c.md)).
 RFC 0011 also permits a source function in any package to mark its checked
 body with `trusted "reason"` and introduce explicit proof assumptions at
 the sites allowed by [trust.assume.local](11-trust-and-c.md).
+
+The trusted operations of RFC 0111
+are `transmute`, `view`, `view_mut`, `try_view`, `align_to` and `zeroed`,
+the bytes of the scalars and of `str` (`bytes.value`), and the fact that zeros
+are the value `zero()` (`transmute.zeroed`). They also include the laws of
+`coerce.match`, with `coerce`, `coerce_ref`, `coerce_mut`, `coerce_cells` and
+`same_type`, the method `common` of a union, `Tagged`, `Ptr::address` and
+`recast`. The other functions of that RFC are ordinary code over these.
 
 r[mod.std.trusted.checked]
 Three functions of `std::lifetime` are trusted and have a body:

@@ -192,6 +192,10 @@ fn typed_image_keeps_ids_and_reads_only_requested_functions() {
     assert_eq!(suffix.next().unwrap().0, n);
     assert!(suffix.next().is_none());
     drop(suffix);
+    for (id, at) in client.locations() {
+        assert_eq!(client.original_location(id.0 as usize), Some(at));
+    }
+    assert_eq!(client.original_location(n + 1), None);
     assert_eq!(decoded.function_image_work(), (n, 0));
     for i in [n, n - 1] {
         let (_, deps) = scoped(|| &client[i]);

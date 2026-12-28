@@ -300,6 +300,7 @@ pub fn tuple_scope_impl(
                 bounds: vec![Bound::new(i)],
                 maybe_linear: false,
                 copy: false,
+                byte_extent: false,
                 phantom: false,
             })
             .collect(),
@@ -371,6 +372,7 @@ pub fn lead_at(t: &super::TraitDecl, indices: Vec<Tm>) -> Vec<TyParam> {
         // body never drops a `Self` value.
         maybe_linear: true,
         copy: false,
+        byte_extent: false,
         phantom: false,
     })
     .chain(t.params.iter().map(|p| TyParam {
@@ -379,6 +381,7 @@ pub fn lead_at(t: &super::TraitDecl, indices: Vec<Tm>) -> Vec<TyParam> {
         bounds: vec![],
         maybe_linear: false,
         copy: false,
+        byte_extent: false,
         phantom: false,
     }))
     .collect()
@@ -725,6 +728,17 @@ pub fn slice_range(st: &mut Store, width: u32, e: Tm) -> Tm {
     let len = list_len(st, e, b0);
     let body = app(st, fits, len);
     mk::lam(st, domain, body)
+}
+
+/// The proof for text includes the result of reading the UTF-8 sequence.
+pub fn text_range(st: &mut Store, width: u32) -> Tm {
+    super::tree::id(st, &super::tree::text_range(width))
+}
+
+fn text_valid(st: &mut Store, xs: Tm) -> Tm {
+    let zero = mk::nat(st, 0);
+    let f = c(st, "Bytes.remaining", &[]);
+    apps(st, f, [xs, zero])
 }
 
 /// An index model as written: of a constant's, `PSigma.fst (PSigma.mk n _)`,
@@ -1595,6 +1609,8 @@ impl Walk<'_> {
 #[derive(Clone, Copy)]
 enum Wanted<'a> {
     All,
+    /// The ordinary binders in a logical function's signature.
+    TypeVars,
     /// None of a model.
     Snapshots,
     /// The parameters of a snapshot type.
@@ -1605,7 +1621,7 @@ enum Wanted<'a> {
 impl Wanted<'_> {
     fn has(self, x: &str) -> bool {
         match self {
-            Wanted::All => true,
+            Wanted::All | Wanted::TypeVars => true,
             Wanted::Snapshots => !x.ends_with("::model") && !x.ends_with("::model_of"),
             Wanted::Only(xs) => xs.iter().any(|(y, _)| y == x),
             Wanted::Named(xs) => xs.contains(x),
@@ -1661,6 +1677,23 @@ pub fn model_fn_name(a: &str) -> String {
 /// in size (`mach.value`).
 pub fn layout_name(a: &str) -> String {
     [a, "::layout"].concat()
+}
+
+/// The observation of the active variant has to be instantiated at
+/// the source type, even where two types share their shape or layout.
+pub fn storage_name(a: &str) -> String {
+    [a, "::common_storage"].concat()
+}
+
+/// `Kernel.storageType`, before interning.
+pub fn storage_type(snap: super::TmTree) -> super::TmTree {
+    use super::tree as tr;
+    let nat = tr::c("Nat", &[]);
+    let bytes = tr::list_ty(tr::int_ty(8, false));
+    tr::pi(
+        bytes.clone(),
+        tr::pi(snap, tr::pi(nat.clone(), tr::pi(nat, bytes))),
+    )
 }
 
 /// The logical variable for the exact type of the type variable `a`
@@ -1977,6 +2010,38 @@ fn admit_definition(
     env.admit_following().map_err(Unadmitted::inductive)
 }
 
+/// Called only inside the initializer. The shared prelude is published
+/// after this returns, so its own admission always checks every body.
+pub(super) fn check_prelude(st: &mut Store, program: &Program) -> Result<(), Unadmitted> {
+    admit(st, program).map(drop)
+}
+
+/// The exact layer checked when the prelude was read. A change to a
+/// definition (even just its opaque body) or an inductive detaches the
+/// layer. Never use this across reservations or with types withheld.
+fn checked_prelude(program: &Program, waiting: &BTreeSet<String>) -> usize {
+    let Some((base, _)) = super::PRELUDE.get() else {
+        return 0;
+    };
+    if waiting.is_empty()
+        && program.reserved == base.reserved
+        && program.inductives.shared_prefix_len(&base.inductives) == base.inductives.len()
+    {
+        program.definitions.shared_prefix_len(&base.definitions)
+    } else {
+        0
+    }
+}
+
+fn replay_definition(
+    env: &mut CheckedLogicEnv,
+    d: &std::sync::Arc<Definition>,
+) -> Result<(), Unadmitted> {
+    env.replay(d)
+        .map_err(|e| Unadmitted::definition(&d.name, e, None))?;
+    env.admit_following().map_err(Unadmitted::inductive)
+}
+
 /// The kernel environment of a program's inductive types and definitions,
 /// in order; an error names the first declaration not admitted.
 fn admit(st: &mut Store, program: &Program) -> Result<CheckedLogicEnv, Unadmitted> {
@@ -1989,10 +2054,15 @@ pub(super) fn admit_prefix(
     program: &Program,
     count: usize,
 ) -> Result<(), Unadmitted> {
+    let checked = checked_prelude(program, &BTreeSet::new());
     let mut env = declared_types(st, program, &BTreeSet::new())?;
     env.with_store(st, |env| {
-        for d in program.definitions.iter().take(count) {
-            admit_definition(env, d)?;
+        for (index, d) in program.definitions.0.iter().take(count).enumerate() {
+            if index < checked {
+                replay_definition(env, d)?;
+            } else {
+                admit_definition(env, d)?;
+            }
         }
         Ok(())
     })
@@ -2033,6 +2103,7 @@ fn admit_except(
     prefix_len: usize,
     waiting: &BTreeSet<String>,
 ) -> Result<CheckedLogicEnv, Unadmitted> {
+    let checked = checked_prelude(program, waiting);
     let mut env = declared_types(st, program, waiting)?;
     env.with_store(st, |env| {
         for (index, d) in program.definitions.0.iter().enumerate() {
@@ -2040,6 +2111,8 @@ fn admit_except(
                 env.admit_checked_shared(d.clone())
                     .map_err(|e| Unadmitted::definition(&d.name, e, None))?;
                 env.admit_following().map_err(Unadmitted::inductive)?;
+            } else if index < checked {
+                replay_definition(env, d)?;
             } else {
                 admit_definition(env, d)?;
             }
@@ -2893,7 +2966,7 @@ pub fn match_tys(vars: &[&str], s: &mut Vec<(String, Ty)>, ps: &[Ty], ts: &[Ty])
 impl Ty {
     /// The type mentions no type parameter, nor binds one, and so does the
     /// evidence it carries.
-    pub(super) fn is_closed(&self) -> bool {
+    pub fn is_closed(&self) -> bool {
         match self {
             Ty::Param { .. } | Ty::Any { .. } => false,
             Ty::Const { arg } | Ty::Array { len: arg, .. } if arg.param().is_some() => false,
@@ -3753,7 +3826,7 @@ impl<'p> Impls<'p, '_> {
                 (variable.clone(), |k, st, t| k.image(st, t)),
                 (model_name(variable), |k, st, t| k.model_image(st, t)),
                 (model_fn_name(variable), |k, st, t| k.model_fn(st, t)),
-                (layout_name(variable), |k, st, t| k.layout(st, t)),
+                (layout_name(variable), |k, st, t| k.binding_layout(st, t)),
                 (ExactAs::Itself.name(variable), |k, st, t| k.exact(st, t)),
                 (ExactAs::Snap.name(variable), |k, st, t| {
                     k.exact_as(st, ExactAs::Snap, t)
@@ -4134,7 +4207,7 @@ impl<'p> Impls<'p, '_> {
     /// the types `sigma` and the indices `iota` (`under` in
     /// `Kernel.checkEvidence` and `Kernel.boundsMetBy`): the logical
     /// variables of the parameters are instantiated with them.
-    fn ty_at(
+    pub(super) fn ty_at(
         &self,
         st: &mut Store,
         params: &[TyParam],
@@ -4935,6 +5008,7 @@ impl<'p> Kernel<'p> {
             bounds,
             maybe_linear: false,
             copy: false,
+            byte_extent: false,
             phantom: false,
         }])
         .find_scope_context(st)
@@ -5306,7 +5380,12 @@ impl<'p> Kernel<'p> {
         // function for `m` or the trait a default (`core.check.trait`)
         let mut types = vec![("Self".to_string(), recv.clone())];
         types.extend(t.params.iter().cloned().zip(args.iter().cloned()));
-        let lead = lead(st, t);
+        let mut lead = lead(st, t);
+        // The receiver borrows its contents for a view. Other default
+        // methods of the same trait (e.g. a consuming conversion) stay sized.
+        if sig.type_params.iter().any(|q| q.byte_extent) {
+            lead[0].byte_extent = true;
+        }
         let evs = vec![("Self".to_string(), this.into_iter().cloned().collect())];
         Some(self.subst_sig(st, &types, &lead, sig, &given, &evs))
     }
@@ -5492,6 +5571,79 @@ impl<'p> Kernel<'p> {
         }
     }
 
+    /// A byte view borrows the contents, never the descriptor. Preserve
+    /// all three queries when the actual type is itself a view parameter.
+    fn extent_terms(&self, st: &mut Store, a: &str, t: &Ty) -> [(String, Tm); 3] {
+        use super::tree as tr;
+        let s = format!("{a}::value_size");
+        let f = format!("{a}::fits_bytes");
+        let align = format!("{a}::place_align");
+        if let Ty::Param { name } = t
+            && self.scope.iter().any(|q| q.byte_extent && q.name == *name)
+        {
+            return [
+                (align, mk::var(st, &format!("{name}::place_align"))),
+                (s, mk::var(st, &format!("{name}::value_size"))),
+                (f, mk::var(st, &format!("{name}::fits_bytes"))),
+            ];
+        }
+        let w = self.usize();
+        let size = |st: &mut Store, u: &Ty| {
+            let l = self.binding_layout(st, u);
+            tr::apps(
+                tr::c("Layout.size", &[]),
+                [tr::nat(super::layout::max_size(w)), tr::tree(st, l)],
+            )
+        };
+        let n = tr::bound(0);
+        let count = |e: super::TmTree| tr::list_len(e.clone(), tr::slice_list(w, e, n.clone()));
+        let limit = tr::nat((1u128 << w) - 1);
+        let nat = tr::c("Nat", &[]);
+        let (measure, fits) = match t {
+            Ty::Str => (
+                tr::list_len(tr::int_ty(8, false), tr::text_list(w, n.clone())),
+                tr::nat_le(n, limit),
+            ),
+            Ty::Slice { elem } => {
+                let e = self.image(st, elem);
+                let step = size(st, elem);
+                let op = |name| tr::apps(tr::c(name, &[]), [n.clone(), step.clone()]);
+                (
+                    tr::apps(
+                        tr::c("Nat.mul", &[]),
+                        [count(tr::tree(st, e)), step.clone()],
+                    ),
+                    tr::and_prop(
+                        tr::nat_lt(tr::nat(0), step.clone()),
+                        tr::and_prop(
+                            tr::eq(nat.clone(), op("Nat.mod"), tr::nat(0)),
+                            tr::nat_le(op("Nat.div"), limit),
+                        ),
+                    ),
+                )
+            }
+            _ => {
+                let bytes = size(st, t);
+                (bytes.clone(), tr::eq(nat.clone(), n, bytes))
+            }
+        };
+        let place = if t == &Ty::Str {
+            tr::nat(1)
+        } else {
+            let l = self.binding_layout(st, if let Ty::Slice { elem } = t { elem } else { t });
+            tr::apps(
+                tr::c("Layout.align", &[]),
+                [tr::nat(super::layout::max_size(w)), tr::tree(st, l)],
+            )
+        };
+        let snap = self.image(st, t);
+        [
+            (align, tr::id(st, &place)),
+            (s, tr::id(st, &tr::lam(tr::tree(st, snap), measure))),
+            (f, tr::id(st, &tr::lam(nat, fits))),
+        ]
+    }
+
     /// Arguments as terms for the logical variables of the parameters
     /// `params` (`Kernel.typeTermsWith`): a const parameter's
     /// ([`const_var_terms`]); snapshot types, and with `models` model types
@@ -5526,7 +5678,23 @@ impl<'p> Kernel<'p> {
                 out.push((f, self.model_fn_within(st, read, at, t)));
             }
             if wanted.has(&l) {
-                out.push((l, self.layout(st, t)));
+                // A named snapshot can itself be an associated binding.
+                // Its layout arguments must match those obtained by
+                // substituting inside the implementation's snapshot.
+                let binding = matches!(wanted, Wanted::Only(_))
+                    || params
+                        .iter()
+                        .flat_map(|q| &q.bounds)
+                        .flat_map(|b| &b.bindings)
+                        .any(|(_, u)| {
+                            matches!(u, Ty::Logical { .. }) && u.any_name(st, &|x| x == l)
+                        });
+                let layout = if binding {
+                    self.binding_layout(st, t)
+                } else {
+                    self.layout(st, t)
+                };
+                out.push((l, layout));
             }
             for (x, name) in exact {
                 if wanted.has(&name) {
@@ -5541,6 +5709,12 @@ impl<'p> Kernel<'p> {
                 continue;
             }
             vars(st, &mut out, a.clone(), t);
+            if matches!(wanted, Wanted::All) {
+                out.push((storage_name(a), self.storage_term(st, t)));
+            }
+            if params.iter().any(|q| q.byte_extent && q.name == *a) {
+                out.extend(self.extent_terms(st, a, t));
+            }
             if !wanted.bounds(params) {
                 continue;
             }
@@ -5629,9 +5803,77 @@ impl<'p> Kernel<'p> {
             .is_ok()
     }
 
+    /// The logical observation of a fixed union (`Kernel.storageTerm`).
+    /// Instantiate its checked function at the actual type arguments,
+    /// using the same witnesses as the types of its fields.
+    fn storage_term(&self, st: &mut Store, t: &Ty) -> Tm {
+        if let Ty::Param { name } = t {
+            return mk::var(st, &storage_name(name));
+        }
+        if let Ty::Named {
+            name,
+            args,
+            evidence,
+            ..
+        } = t
+            && let Some(d) = declared(&self.program.enums, name)
+            && let Some(body) = d.storage
+        {
+            if args.is_empty() {
+                return body;
+            }
+            let types: Vec<_> = d
+                .type_params
+                .iter()
+                .zip(args)
+                .map(|(q, a)| (q.name.clone(), a.clone()))
+                .collect();
+            let es = evidence_for(&d.type_params, &evidence.0);
+            let vars = self.type_terms(st, Walk::TOP, &types, &d.type_params, Wanted::All, &es);
+            return body.subst(st, &vars);
+        }
+        // Keep the opaque bytes of a type with no equation.
+        use super::tree as tr;
+        let nat = tr::c("Nat", &[]);
+        let bytes = tr::id(st, &tr::list_ty(tr::int_ty(8, false)));
+        let tail = tr::id(st, &tr::lam(nat.clone(), tr::lam(nat, tr::bound(3))));
+        let snap = self.image(st, t);
+        let rest = mk::lam(st, snap, tail);
+        mk::lam(st, bytes, rest)
+    }
+
     /// The layout of a runtime type ([`super::layout`]). A type
     /// parameter's is its own variable, as is an associated type's of one.
     pub fn layout(&self, st: &mut Store, t: &Ty) -> Tm {
+        let layout = super::layout::layout_of(&mut self.layout_declarations(st), t);
+        match layout {
+            Some(l) => super::tree::id(st, &l),
+            None => {
+                let t = self.norm_ty(st, t);
+                super::any::unknown_of(st, "the layout", &t)
+            }
+        }
+    }
+
+    fn binding_layout(&self, st: &mut Store, t: &Ty) -> Tm {
+        let result = super::layout::binding_layout(&mut self.layout_declarations(st), t);
+        match result {
+            Some(l) => super::tree::id(st, &l),
+            None => self.layout(st, t),
+        }
+    }
+
+    /// Snapshot of an offset in a possibly open record (`Kernel.offsetTerm`).
+    pub fn offset_of(&self, st: &mut Store, t: &Ty, field: &str) -> Option<Tm> {
+        let off = super::layout::offset_of(&mut self.layout_declarations(st), t, field)?;
+        let value = super::layout::snapshot(self.usize(), off.layout, true);
+        Some(super::tree::id(st, &value))
+    }
+
+    pub(super) fn layout_declarations<'k>(
+        &'k self,
+        st: &mut Store,
+    ) -> impl super::layout::Declarations<'k> {
         struct Declarations<'k, 'p, 's> {
             kernel: &'k Kernel<'p>,
             st: &'s mut Store,
@@ -5677,13 +5919,7 @@ impl<'p> Kernel<'p> {
                 }
             }
         }
-        match super::layout::layout_of(&mut Declarations { kernel: self, st }, t) {
-            Some(l) => super::tree::id(st, &l),
-            None => {
-                let t = self.norm_ty(st, t);
-                super::any::unknown_of(st, "the layout", &t)
-            }
-        }
+        Declarations { kernel: self, st }
     }
 
     /// The exact type of a runtime type ([`super::exact`]). A type
@@ -5737,6 +5973,17 @@ impl<'p> Kernel<'p> {
         };
         let key = self.bound_key(st, a, r#trait, args);
         Some(assoc_name(a, &key, name))
+    }
+
+    /// The ordinary type arguments of a relation (Kernel.typeVarTerms).
+    /// A substitution additionally binds the observation of a union.
+    /// That is only an argument to a function that uses the observation.
+    pub(super) fn type_var_terms(
+        &self,
+        st: &mut Store,
+        types: &[(String, Ty)],
+    ) -> Vec<(String, Tm)> {
+        self.type_terms(st, Walk::TOP, types, &[], Wanted::TypeVars, &[])
     }
 
     /// Type arguments as terms for every logical variable of the type
@@ -6228,7 +6475,8 @@ impl<'p> Kernel<'p> {
             // array's that list with the proof of its length
             Ty::Str if at.fuel > 0 => {
                 let byte = int_ty(st, 8, false);
-                let text = slice_ty(st, self.usize(), byte);
+                let r = text_range(st, self.usize());
+                let text = seq_ty(st, byte, r);
                 scalar(st, text)
             }
             Ty::Slice { elem } if at.fuel > 0 => {
@@ -6648,6 +6896,28 @@ impl<'p> Kernel<'p> {
         self.once(st, |k| &mut k.model_fns, stands, t, find)
     }
 
+    /// The bound witnesses in the snapshot, in declaration order
+    /// (`Kernel.modelDicts`). Other bounds add no model arguments.
+    pub(super) fn model_dicts(&self, st: &mut Store, d: &StructDecl, s: Shape) -> Vec<Tm> {
+        let ShapeView::Named { name, args } = st.shape_view(s) else {
+            return vec![];
+        };
+        let Some(decl) = self.program.types().snap(st.name(name)) else {
+            return vec![];
+        };
+        let mut wanted = Vec::new();
+        for q in &d.type_params {
+            for (slot, _) in self.impls().bound_slots(st, q) {
+                wanted.push(dict_name(&q.name, &slot));
+            }
+        }
+        decl.params
+            .iter()
+            .zip(st.tms_items(args))
+            .filter_map(|((x, _), t)| wanted.contains(x).then_some(t))
+            .collect()
+    }
+
     fn find_model_fn(&self, st: &mut Store, walk: &Within<'_>, at: &Within<'_>, t: &Ty) -> Tm {
         // an array's or a slice's: its list, each element mapped to its
         // model, or the list itself where an element is its own model
@@ -6665,6 +6935,16 @@ impl<'p> Kernel<'p> {
             mk::lam(st, domain, body)
         };
         match self.norm_ty(st, t) {
+            Ty::Float { width } => {
+                use super::tree as tr;
+                return tr::id(
+                    st,
+                    &tr::lam(
+                        tr::int_ty(width, false),
+                        tr::float_model(width, super::TmTree::Bound { i: 0 }),
+                    ),
+                );
+            }
             Ty::Char => {
                 use super::tree as tr;
                 return tr::id(
@@ -6686,7 +6966,7 @@ impl<'p> Kernel<'p> {
                     size: false,
                 };
                 let e = int_ty(st, 8, false);
-                let r = slice_range(st, self.usize(), e);
+                let r = text_range(st, self.usize());
                 let b0 = mk::bound(st, 0);
                 let xs = seq_list(st, e, r, b0);
                 return seq(st, &byte, xs);
@@ -6740,13 +7020,16 @@ impl<'p> Kernel<'p> {
                         xs.push(self.layout(st, u));
                         xs.extend(self.exact_terms(st, u));
                     }
+                    let domain = match self.shape_within(st, at, t) {
+                        Some(s) => {
+                            xs.extend(self.model_dicts(st, d, s));
+                            mk::shape_ty(st, s)
+                        }
+                        None => self.image_within(st, at, t),
+                    };
                     xs.push(mk::bound(st, 0));
                     let f = c(st, &o.r#fn, &[]);
                     let body = apps(st, f, xs);
-                    let domain = match self.shape_within(st, at, t) {
-                        Some(s) => mk::shape_ty(st, s),
-                        None => self.image_within(st, at, t),
-                    };
                     return mk::lam(st, domain, body);
                 }
                 // the model of a type met in its own fields is not composed
@@ -6903,6 +7186,29 @@ impl<'p> Kernel<'p> {
         let mut dicts = vec![];
         for a in self.scope.iter().filter(|a| !a.r#const) {
             out.extend(type_var_context(st, self.usize(), &a.name));
+            let observer = storage_type(super::tree::var(&a.name));
+            out.push((
+                storage_name(&a.name),
+                LogicalTy::Ty {
+                    r#type: super::tree::id(st, &observer),
+                },
+            ));
+            if a.byte_extent {
+                use super::tree as tr;
+                let nat = tr::c("Nat", &[]);
+                for (key, ty) in [
+                    ("place_align", nat.clone()),
+                    ("value_size", tr::pi(tr::var(&a.name), nat.clone())),
+                    ("fits_bytes", tr::pi(nat, super::TmTree::Sort { u: 0 })),
+                ] {
+                    out.push((
+                        format!("{}::{key}", a.name),
+                        LogicalTy::Ty {
+                            r#type: tr::id(st, &ty),
+                        },
+                    ));
+                }
+            }
             let me = Ty::Param {
                 name: a.name.clone(),
             };
@@ -7695,7 +8001,7 @@ impl<'p> Kernel<'p> {
                 // The snapshot is indexed by byte length, independent of
                 // how many Unicode scalar values the spelling contains.
                 let e = int_ty(st, 8, false);
-                let range = slice_range(st, self.usize(), e);
+                let range = text_range(st, self.usize());
                 let nil = c(st, "List.Nil", &[]);
                 let mut xs = app(st, nil, e);
                 let cons = c(st, "List.Cons", &[]);
@@ -7709,7 +8015,16 @@ impl<'p> Kernel<'p> {
                     xs = apps(st, cons, [e, x, xs]);
                 }
                 let fits = embed(st, &numeral_le(value.len() as u128, self.usize_max()));
-                seq_mk(st, e, range, xs, fits)
+                let length = list_len(st, e, xs);
+                let width = c(st, &fits_name(self.usize(), false), &[]);
+                let sized = app(st, width, length);
+                let valid = text_valid(st, xs);
+                let nat = c(st, "Nat", &[]);
+                let zero = mk::nat(st, 0);
+                let accept = refl(st, nat, zero);
+                let both = c(st, "And.intro", &[]);
+                let facts = apps(st, both, [sized, valid, fits, accept]);
+                seq_mk(st, e, range, xs, facts)
             }
         }
     }
@@ -7740,7 +8055,7 @@ impl<'p> Kernel<'p> {
                 }
                 mk::field(st, *t, f)
             }
-            RProj::Elem(_) | RProj::Range(..) => {
+            RProj::Elem(_) | RProj::Range(..) | RProj::Fixed(..) => {
                 mk::unrepresented(st, "an element of a sequence, read by elem")
             }
             RProj::Payload(w) => {
@@ -7788,7 +8103,11 @@ impl<'p> Kernel<'p> {
                 } else {
                     int_ty(st, 8, false)
                 };
-                let r = slice_range(st, self.usize(), e);
+                let r = if *t == Ty::Str {
+                    text_range(st, self.usize())
+                } else {
+                    slice_range(st, self.usize(), e)
+                };
                 let l = c(st, &fits_name(self.usize(), false), &[]);
                 Some((e, r, l, None))
             }
@@ -7803,6 +8122,17 @@ impl<'p> Kernel<'p> {
     pub fn part_written(&self, st: &mut Store, ty: &Ty, t: &Tm, j: &RProj) -> Tm {
         match j {
             RProj::Elem(_) => mk::bound(st, 0),
+            RProj::Fixed(width, proof) => {
+                let Ty::Slice { elem } = ty else {
+                    return mk::unrepresented(st, "an array loan requires a slice");
+                };
+                let e = self.image(st, elem);
+                let sr = slice_range(st, self.usize(), e);
+                let xs = seq_list(st, e, sr, *t);
+                let n = len_term(st, width);
+                let ar = array_range(st, e, n);
+                seq_mk(st, e, ar, xs, *proof)
+            }
             RProj::Range(lo, hi) => {
                 let Some((e, r, _, _)) = self.seq_parts(st, ty) else {
                     return mk::unrepresented(st, "a range of a non-sequence");
@@ -7897,6 +8227,26 @@ impl<'p> Kernel<'p> {
                 let family = mk::lam(st, r, body);
                 mk::cases(st, s, *t, family, 1, &arms)
             }
+            RProj::Fixed(width, _) => {
+                let Ty::Slice { elem } = ty else {
+                    return mk::unrepresented(st, "an array loan requires a slice");
+                };
+                // Reconstruct the slice from the final array, including a
+                // wholesale assignment. A surrounding range splices it back.
+                let e = self.image(st, elem);
+                let sr = slice_range(st, self.usize(), e);
+                let n = len_term(st, width);
+                let ar = array_range(st, e, n);
+                let xs = seq_list(st, e, ar, inner);
+                let had = seq_proof(st, e, ar, inner);
+                let fits = match width {
+                    Len::Lit { n } => embed(st, &numeral_le(u128::from(*n), self.usize_max())),
+                    Len::Param { name } => mk::var(st, &fits_var(name)),
+                };
+                let max = mk::nat(st, self.usize_max());
+                let h = whole_fits(st, max, e, xs, n, had, fits);
+                seq_mk(st, e, sr, xs, h)
+            }
             RProj::Range(lo, hi) => match self.seq_parts(st, ty) {
                 Some((e, r, l, _)) => {
                     let parent = seq_list(st, e, r, *t);
@@ -7938,6 +8288,15 @@ impl<'p> Kernel<'p> {
                         let xs = seq_list(st, e, r, *t);
                         let n = list_len(st, e, xs);
                         let h = seq_proof(st, e, r, *t);
+                        let h = if *ty == Ty::Str {
+                            let fit = c(st, &fits_name(self.usize(), false), &[]);
+                            let bound = app(st, fit, n);
+                            let valid = text_valid(st, xs);
+                            let left = c(st, "And.left", &[]);
+                            apps(st, left, [bound, valid, h])
+                        } else {
+                            h
+                        };
                         let f = c(st, "PSigma.mk", &[1, 0]);
                         let (d, rg) = (embed(st, &domain), embed(st, &range));
                         apps(st, f, [d, rg, n, h])
@@ -8449,6 +8808,24 @@ impl<'p> Kernel<'p> {
         }
     }
 
+    /// The unsized places of `Decls.unsized`. Avoid instantiating the
+    /// record's fields unless its tail could be a type parameter.
+    pub fn unsized_place(&self, st: &mut Store, t: &Ty) -> bool {
+        let Ty::Named { name, .. } = t else {
+            return t.unsized_();
+        };
+        let Some((_, last)) = declared(&self.program.structs, name).and_then(|d| d.fields.last())
+        else {
+            return false;
+        };
+        if matches!(last, Ty::Param { .. } | Ty::Assoc { .. }) {
+            return self
+                .fields_of_named(st, t)
+                .is_some_and(|fs| fs.last().is_some_and(|(_, t)| t.unsized_()));
+        }
+        last.unsized_()
+    }
+
     /// The fields of a struct type, or the components of a tuple by position.
     pub fn fields_of(&self, st: &mut Store, t: &Ty) -> Option<Vec<(String, Ty)>> {
         match t {
@@ -8948,6 +9325,40 @@ fn fields_bound(st: &mut Store, d: &StructDecl) -> StructDecl {
 mod image_tests {
     use super::*;
     use crate::chapter13::{Ev, Evidence};
+    #[test]
+    fn only_the_unchanged_prelude_reuses_admission() {
+        let base = crate::chapter13::prelude();
+        let p = Program::default().after(base);
+        let empty = BTreeSet::new();
+        assert_eq!(checked_prelude(&p, &empty), base.definitions.len());
+        let mut st = crate::chapter13::new_store();
+        admit(&mut st, &p).unwrap();
+
+        let mut changed = p.clone();
+        let mut d = changed.definitions.get(0).unwrap().clone();
+        d.value = crate::proof_kernel::Term::Bound { index: 0 }.into();
+        changed.definitions.set(0, d);
+        assert_eq!(checked_prelude(&changed, &empty), 0);
+        assert!(admit(&mut st, &changed).is_err());
+        assert!(admit_prefix(&mut st, &changed, 1).is_err());
+
+        let mut altered = p.clone();
+        altered.inductives.make_mut().swap(0, 1);
+        assert_eq!(checked_prelude(&altered, &empty), 0);
+        let mut reserved = p.clone();
+        reserved.reserved.push(base.inductives[0].name.clone());
+        assert_eq!(checked_prelude(&reserved, &empty), 0);
+        let waiting = BTreeSet::from([base.inductives[0].name.clone()]);
+        assert_eq!(checked_prelude(&p, &waiting), 0);
+
+        let mut extra = p;
+        let mut d = extra.definitions.get(0).unwrap().clone();
+        d.name = "not_in_the_prelude".into();
+        d.value = crate::proof_kernel::Term::Bound { index: 0 }.into();
+        extra.definitions.push(d);
+        assert_eq!(checked_prelude(&extra, &empty), base.definitions.len());
+        assert!(admit(&mut st, &extra).is_err());
+    }
 
     fn named(name: &str, args: Vec<Ty>, evidence: Evidence) -> Ty {
         Ty::Named {

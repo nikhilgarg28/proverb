@@ -3378,7 +3378,14 @@ impl CheckedLogicEnv {
         {
             return Err("it was checked in another environment".into());
         }
-        let d = &certified.definition;
+        self.replay(&certified.definition)
+    }
+
+    /// Publish a definition after the caller has verified the identity
+    /// of its checked dependencies. Read both terms in this store and
+    /// preserve all checks on names, levels and reserved constructors.
+    pub(crate) fn replay(&mut self, d: &Arc<Definition>) -> Result<()> {
+        self.own();
         self.kernel.fresh(&d.name)?;
         let ty = self.kernel.input_shared(&d.r#type)?;
         let value = self.kernel.input_shared(&d.value)?;

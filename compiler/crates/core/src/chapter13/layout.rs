@@ -12,6 +12,7 @@
 use super::tree::{apps, c, nat, var};
 use super::typeid;
 use super::{EnumDecl, Len, StructDecl, TmTree as Tm, Ty};
+use std::cell::Cell;
 
 /// How deep a type's fields may nest by value (`Kernel.fuel`).
 const DEPTH: u32 = 64;
@@ -55,7 +56,7 @@ pub fn layout_type(w: u32) -> Tm {
 
 /// The layout of every logical type: none takes any bytes.
 pub fn logical(w: u32) -> Tm {
-    Rule(w).term(Layout::ZERO)
+    Rule(w, None, false).term(Layout::ZERO)
 }
 
 /// The layout of `t` as a term; none where a part's is not known.
@@ -63,12 +64,181 @@ pub fn logical(w: u32) -> Tm {
 /// A length that is a const parameter is a parameter where `t` stands: those
 /// of a declaration on the way are replaced by its arguments.
 pub fn layout_of<'d, D: Declarations<'d>>(d: &mut D, t: &Ty) -> Option<Tm> {
+    layout_term(d, t, false)
+}
+
+/// The term used in an associated binding. Evidence compares bindings
+/// structurally, before admitting the program's definitions. Instantiating a
+/// generic implementation and forming the receiver's binding directly must
+/// yield the same term, even when every layout has become known.
+pub fn binding_layout<'d, D: Declarations<'d>>(d: &mut D, t: &Ty) -> Option<Tm> {
+    layout_term(d, t, true)
+}
+
+fn layout_term<'d, D: Declarations<'d>>(d: &mut D, t: &Ty, binding: bool) -> Option<Tm> {
     let mut walk = Walk {
         d,
         found: Default::default(),
+        exceeded: None,
+        binding,
     };
     let layout = of(&mut walk, DEPTH, t.clone())?;
-    Some(Rule(walk.d.width()).term(layout))
+    Some(Rule(walk.d.width(), None, binding).term(layout))
+}
+
+/// Concrete dimensions, with the same overflow checks as a runtime
+/// layout query. A type parameter is not a zero-sized field.
+pub(super) fn dimensions<'d, D: Declarations<'d>>(d: &mut D, t: &Ty) -> Option<(u128, u128)> {
+    let exceeded = Cell::new(false);
+    let mut walk = Walk {
+        d,
+        found: Default::default(),
+        exceeded: Some(&exceeded),
+        binding: false,
+    };
+    let Layout::Known { log, count, .. } = of(&mut walk, DEPTH, t.clone())? else {
+        return None;
+    };
+    (!exceeded.get()).then_some((count << log, 1 << log))
+}
+
+/// An accessor cannot lend storage for a type whose parts do not fit.
+/// Inspect the actual calculation, even when proof layout maps an
+/// oversized array to zero. Unknown generic sizes stay open.
+pub fn exceeds_limit<'d, D: Declarations<'d>>(d: &mut D, t: &Ty) -> bool {
+    let exceeded = Cell::new(false);
+    let mut walk = Walk {
+        d,
+        found: Default::default(),
+        exceeded: Some(&exceeded),
+        binding: false,
+    };
+    let _ = of(&mut walk, DEPTH, t.clone());
+    exceeded.get()
+}
+
+/// The size or alignment of a layout fits `usize` by `Layout.fits`
+/// (`Kernel.primValue`). The offset of a field is the size of the
+/// prefix padded to that field's alignment, bounded by the same rule.
+pub fn snapshot(w: u32, layout: Tm, size_query: bool) -> Tm {
+    use super::tree::{app, usize_snap};
+    let max = max_size(w);
+    let at = |f: &str| apps(c(f, &[]), [nat(max), layout.clone()]);
+    let (size, align) = (at("Layout.size"), at("Layout.align"));
+    let size_fits = apps(c("Nat.le", &[]), [size.clone(), nat(max)]);
+    let align_fits = apps(
+        c("Nat.le", &[]),
+        [align.clone(), app(c("Nat.succ", &[]), nat(max))],
+    );
+    let (e, bound, part) = if size_query {
+        (size, max, "And.left")
+    } else {
+        (align, max + 1, "And.right")
+    };
+    let proof = apps(
+        c("Nat.le_trans", &[]),
+        [
+            e.clone(),
+            nat(bound),
+            nat(super::kernel::usize_max(w)),
+            apps(c(part, &[]), [size_fits, align_fits, at("Layout.fits")]),
+            apps(
+                c("Nat.ble.sound", &[]),
+                [
+                    nat(bound),
+                    nat(super::kernel::usize_max(w)),
+                    apps(c("Eq.refl", &[1]), [c("Bool", &[]), c("Bool.true", &[])]),
+                ],
+            ),
+        ],
+    );
+    usize_snap(w, e, proof)
+}
+
+/// A field offset (`layout.offset`). The caller has checked visibility and
+/// representation. An oversized record has the empty layout in a proof.
+pub struct FieldOffset {
+    /// Known in a closed instance, or for a leading field.
+    pub bytes: Option<u128>,
+    /// The layout of the padded prefix, with the enclosing size limit.
+    pub layout: Tm,
+    /// A part can exceed the limit even if the record's proof layout
+    /// fits after replacing that part by the empty layout.
+    pub exceeded: bool,
+}
+
+pub fn offset_of<'d, D: Declarations<'d>>(d: &mut D, t: &Ty, field: &str) -> Option<FieldOffset> {
+    let exceeded = Cell::new(false);
+    let mut walk = Walk {
+        d,
+        found: Default::default(),
+        exceeded: Some(&exceeded),
+        binding: false,
+    };
+    let t = walk.d.normal(t.clone());
+    let Ty::Named {
+        name,
+        args,
+        evidence,
+        ..
+    } = &t
+    else {
+        return None;
+    };
+    let decl = walk.d.r#struct(name)?;
+    let types: Vec<_> = decl
+        .type_params
+        .iter()
+        .map(|p| p.name.clone())
+        .zip(args.iter().cloned())
+        .collect();
+    // Check the entire record even for an offset known to be zero.
+    // A field after the requested one can make the record oversized.
+    let whole = of(&mut walk, DEPTH, t.clone());
+    let rule = Rule(walk.d.width(), walk.exceeded, false);
+    let offset = |n| {
+        Some(FieldOffset {
+            bytes: Some(n),
+            layout: rule.term(rule.make(0, n)),
+            exceeded: exceeded.get(),
+        })
+    };
+    let mut placed = Parts::NONE;
+    for (name, ty) in &decl.fields {
+        if matches!(ty, Ty::Logical { .. }) {
+            continue;
+        }
+        // Zero rounded to any alignment is still zero. This also
+        // holds when the enclosing record exceeds the size limit.
+        if name == field && matches!(placed, Parts::Known { bytes: 0, .. }) {
+            return offset(0);
+        }
+        let ty = walk.d.part(&decl.type_params, &types, &evidence.0, ty);
+        let next = of(&mut walk, DEPTH - 1, ty)?;
+        if name == field {
+            let whole = whole?;
+            if matches!(whole, Layout::Known { count: 0, .. }) {
+                return offset(0);
+            }
+            if let (Parts::Known { bytes, .. }, Layout::Known { log, .. }, Layout::Known { .. }) =
+                (&placed, &next, &whole)
+            {
+                return offset(units(*bytes, *log) << *log);
+            }
+            // The record may be oversized only at some instantiations.
+            // The prelude tests it before returning the padded prefix.
+            return Some(FieldOffset {
+                bytes: None,
+                layout: rule.call(
+                    "Layout.offset",
+                    [rule.parts(placed), rule.term(next), rule.term(whole)],
+                ),
+                exceeded: exceeded.get(),
+            });
+        }
+        placed = rule.field(placed, next);
+    }
+    None
 }
 
 /// A layout, `count * 2^log` bytes aligned to `2^log`, or a term for one.
@@ -131,9 +301,24 @@ fn units(bytes: u128, log: u32) -> u128 {
 
 /// The prelude's `Layout` definitions at a pointer width.
 #[derive(Clone, Copy)]
-struct Rule(u32);
+struct Rule<'a>(u32, Option<&'a Cell<bool>>, bool);
 
-impl Rule {
+impl Rule<'_> {
+    /// Proof terms use the empty layout on overflow (mach.value.size).
+    /// Keep the build decision separate from that reduction.
+    fn oversized(self) -> Layout {
+        if let Some(exceeded) = self.1 {
+            // Offsets keep this information out of band so they can
+            // still fold the empty extent and diagnose a runtime use.
+            exceeded.set(true);
+            Layout::ZERO
+        } else {
+            // This value has extent zero, but is not a valid zero-sized
+            // type. Keep that fact even inside an array of length zero.
+            Layout::Open(self.call("Layout.overflow", []))
+        }
+    }
+
     fn call(self, name: &str, args: impl IntoIterator<Item = Tm>) -> Tm {
         apps(
             c(name, &[]),
@@ -183,7 +368,7 @@ impl Rule {
                 count,
                 pointer: false,
             },
-            false => Layout::ZERO,
+            false => self.oversized(),
         }
     }
 
@@ -196,6 +381,13 @@ impl Rule {
     /// `Layout.aligned`: a struct of the layout `l` declared with the
     /// alignment `n` (`layout.repr.align`).
     fn aligned(self, n: Len, l: Layout) -> Layout {
+        if self.2 {
+            let n = match &n {
+                Len::Lit { n } => nat(u128::from(*n)),
+                Len::Param { name } => var(name),
+            };
+            return Layout::Open(self.call("Layout.aligned", [n, self.term(l)]));
+        }
         let n = match (&l, n) {
             (Layout::Known { count: 0, .. }, _) => return l,
             (Layout::Known { log, count, .. }, Len::Lit { n }) => {
@@ -217,11 +409,19 @@ impl Rule {
     }
 
     fn array(self, l: Layout, n: &Len) -> Layout {
+        if self.2 {
+            let n = match n {
+                Len::Lit { n } => nat(u128::from(*n)),
+                Len::Param { name } => var(name),
+            };
+            return Layout::Open(self.call("Layout.array", [self.term(l), n]));
+        }
         let n = match (&l, n) {
             (Layout::Known { count: 0, .. }, Len::Lit { .. }) => return Layout::ZERO,
             (Layout::Known { log, count, .. }, Len::Lit { n }) => {
                 return match count.checked_mul(u128::from(*n)) {
-                    Some(0) | None => Layout::ZERO,
+                    Some(0) => Layout::ZERO,
+                    None => self.oversized(),
                     Some(count) => self.make(*log, count),
                 };
             }
@@ -316,12 +516,36 @@ impl Rule {
         }
     }
 
+    /// Preserve an open field layout verbatim for a newtype. The pointer
+    /// marker belongs to the single field only. Multiple identical fields
+    /// use the array rule, including its check on the total size.
+    fn record(self, mut fields: Vec<Layout>) -> Layout {
+        if fields.iter().any(|l| matches!(l, Layout::Open(_))) {
+            fields.retain(|l| !matches!(l, Layout::Known { count: 0, .. }));
+            if let [Layout::Open(first), rest @ ..] = &fields[..]
+                && rest
+                    .iter()
+                    .all(|l| matches!(l, Layout::Open(t) if t == first))
+            {
+                let n = fields.len() as u64;
+                let field = fields.pop().unwrap();
+                return if n == 1 {
+                    field
+                } else {
+                    self.array(field, &Len::Lit { n })
+                };
+            }
+        }
+        self.r#struct(fields)
+    }
+
     fn r#struct(self, fields: impl IntoIterator<Item = Layout>) -> Layout {
-        self.whole(
-            fields
-                .into_iter()
-                .fold(Parts::NONE, |p, l| self.field(p, l)),
-        )
+        let start = if self.2 {
+            Parts::Open(self.parts(Parts::NONE))
+        } else {
+            Parts::NONE
+        };
+        self.whole(fields.into_iter().fold(start, |p, l| self.field(p, l)))
     }
 }
 
@@ -329,6 +553,8 @@ impl Rule {
 struct Walk<'w, D> {
     d: &'w mut D,
     found: Found,
+    exceeded: Option<&'w Cell<bool>>,
+    binding: bool,
 }
 
 /// Layouts by the type and the depth left, for types with arguments: one that
@@ -358,7 +584,7 @@ fn of<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> Option
 
 /// The layout of `t`, whose associated types are resolved.
 fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> Option<Layout> {
-    let rule = Rule(w.d.width());
+    let rule = Rule(w.d.width(), w.exceeded, w.binding);
     let align = w.d.scalar_align();
     // a declaration's parameters, and the types and evidence it is at
     type At<'t> = (&'t [super::TyParam], &'t [(String, Ty)], &'t [super::Ev]);
@@ -369,7 +595,7 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
         depth: u32,
         ts: impl IntoIterator<Item = &'a Ty>,
         at: Option<At<'_>>,
-    ) -> Option<Layout> {
+    ) -> Option<Vec<Layout>> {
         let ls = ts
             .into_iter()
             .filter(|t| !matches!(t, Ty::Logical { .. }))
@@ -381,7 +607,7 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
                 of(w, depth, t)
             })
             .collect::<Option<Vec<_>>>()?;
-        Some(Rule(w.d.width()).r#struct(ls))
+        Some(ls)
     }
     Some(match t {
         // a hidden type of a trait value around it has no layout here
@@ -394,14 +620,30 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
         Ty::Char => rule.scalar(32, 4),
         Ty::Ptr { .. } => rule.word().marked(true),
         Ty::FnPtr { .. } | Ty::ExternFn { .. } => rule.word(),
-        Ty::Slice { .. } | Ty::Str => rule.r#struct([rule.word(), rule.word()]),
+        Ty::Slice { elem } => {
+            let descriptor = rule.r#struct([rule.word(), rule.word()]);
+            // Descriptor placement never inspects the borrowed storage.
+            // In proofs a slice inherits its element's range condition
+            // even when substituted for a trait's abstract Self.
+            if w.binding {
+                let element = of(w, depth, *elem)?;
+                Layout::Open(rule.call("Layout.slice", [rule.term(element), rule.term(descriptor)]))
+            } else if w.exceeded.is_none()
+                && let Layout::Open(element) = of(w, depth, *elem)?
+            {
+                Layout::Open(rule.call("Layout.slice", [element, rule.term(descriptor)]))
+            } else {
+                descriptor
+            }
+        }
+        Ty::Str => rule.r#struct([rule.word(), rule.word()]),
         Ty::Never | Ty::Logical { .. } => Layout::ZERO,
         Ty::Const { .. } => return None,
         Ty::Array { elem, len } => {
             let l = of(w, depth, *elem)?;
             rule.array(l, &len)
         }
-        Ty::Tuple { elems, .. } => fields(w, depth, &elems, None)?,
+        Ty::Tuple { elems, .. } => rule.r#struct(fields(w, depth, &elems, None)?),
         t @ Ty::Named { .. } => {
             let phantom = w.d.phantom(&t);
             let Ty::Named {
@@ -419,7 +661,23 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
             if let Some(s) = w.d.r#struct(&name) {
                 let types = types(&s.type_params);
                 let at = (&s.type_params[..], &types[..], &evidence.0[..]);
-                let l = fields(w, depth, s.fields.iter().map(|f| &f.1), Some(at))?;
+                let field_types = s.fields.iter().map(|f| &f.1);
+                let ls = fields(w, depth, field_types.clone(), Some(at))?;
+                let l = if w.binding {
+                    // Decide whether the fields repeat on the declaration.
+                    // Substitution can make two distinct parameters equal.
+                    let mut ts = field_types.filter(|t| !matches!(t, Ty::Logical { .. }));
+                    match ts.next() {
+                        None => Layout::ZERO,
+                        Some(_) if ls.len() == 1 => ls[0].clone(),
+                        Some(t) if ts.all(|u| u == t) => {
+                            rule.array(ls[0].clone(), &Len::Lit { n: ls.len() as u64 })
+                        }
+                        _ => rule.r#struct(ls),
+                    }
+                } else {
+                    rule.record(ls)
+                };
                 return Some(match &s.align {
                     Some(n) => rule.aligned(n.subst(&types), l),
                     None => l,
@@ -435,16 +693,26 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
             let mut variants = e
                 .variants
                 .iter()
-                .map(|(_, ts)| fields(w, depth, ts, Some(at)))
+                .map(|(_, ts)| fields(w, depth, ts, Some(at)).map(|ls| rule.r#struct(ls)))
                 .collect::<Option<Vec<_>>>()?;
+            // a struct of C: the tag, then the union of the payloads
+            // (`layout.repr.tag`)
+            let start = if w.binding {
+                Parts::Open(rule.parts(Parts::NONE))
+            } else {
+                Parts::NONE
+            };
+            if let Some(tag) = &e.tag {
+                let tag = of(w, depth, tag.clone())?;
+                let payloads = variants.into_iter().fold(start, |p, l| rule.variant(p, l));
+                return Some(rule.r#struct([tag, rule.whole(payloads)]));
+            }
             if !e.union && variants.len() == 2 {
                 let b = variants.pop().expect("two variants");
                 let a = variants.pop().expect("two variants");
                 return Some(rule.either(a, b));
             }
-            let parts = variants
-                .into_iter()
-                .fold(Parts::NONE, |p, l| rule.variant(p, l));
+            let parts = variants.into_iter().fold(start, |p, l| rule.variant(p, l));
             match e.union {
                 true => rule.whole(parts),
                 false => rule.tagged(parts),

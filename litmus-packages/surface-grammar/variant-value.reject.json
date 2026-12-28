@@ -1,7 +1,8 @@
 {
-  "question": "Is a value written after a variant rejected?",
+  "question": "Is a variant tag rejected when the enum has no integer representation?",
   "spec": [
-    "syntax.data"
+    "syntax.data",
+    "layout.repr.tag"
   ],
   "rfc": "0028",
   "entry": "app",
@@ -11,7 +12,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "expected `,` or `}` in the variants, found `=`",
-    "stage": "syntax"
+    "contains": "error[P0298]: a tag needs an enum with an integer `repr`"
   }
 }

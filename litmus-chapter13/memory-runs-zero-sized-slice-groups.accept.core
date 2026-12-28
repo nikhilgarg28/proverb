@@ -1,0 +1,29 @@
+#[intrinsic(coerce_mut)]
+fn join<T, U>(x: &mut T) -> (result: &mut U);
+
+#[intrinsic(coerce_ref)]
+fn cut<T, U>(x: &T) -> (result: &U);
+
+fn main() -> (result: val usize) {
+    var u: ();
+    u := ();
+    var t: [(); 3];
+    t := [copy u; 3];
+    var xs: [[(); 3]; 2];
+    xs := [copy t; 2];
+    hold a = join<[[(); 3]], [()]>(&mut xs[0u64..2u64; @74316247]);
+    hold b = cut<[()], [[(); 2]]>(&a);
+    var n: usize;
+    n := len(&b);
+    release b;
+    release a;
+    return (copy n)
+}
+
+@95f59df2 := fun _: Nat.le 0 (Nat.add 0 #0) => Nat.le.step 0 (Nat.add 0 #1) #0
+@0f6ad77d := fun _: Nat => @95f59df2
+@08c630f8 := Nat.rec.{0} (fun _: Nat => Nat.le 0 (Nat.add 0 #0)) (Nat.le.refl 0) @0f6ad77d 2
+@60cf0b7e := fun _: Nat.le 2 (Nat.add 2 #0) => Nat.le.step 2 (Nat.add 2 #1) #0
+@4f22a492 := fun _: Nat => @60cf0b7e
+@d09cd3dd := Nat.rec.{0} (fun _: Nat => Nat.le 2 (Nat.add 2 #0)) (Nat.le.refl 2) @4f22a492 0
+@74316247 := And.intro (Nat.le 0 2) (Nat.le 2 2) @08c630f8 @d09cd3dd

@@ -35,6 +35,14 @@ structure SFile where
   /-- The block of a module with a spec that the file holds (`mod.spec`):
   `spec` or `impl`; none for a plain module's file. -/
   block : Option String := none
+  /-- Start of the suffix added by derive expansion. -/
+  generatedFrom : Option Nat := none
+  /-- Generated range and the start of the derive request that emitted
+  it. Code copied from a field test
+  has the test as its origin instead and has no extra visibility. -/
+  deriveItems : Array ((Nat × Nat) × Nat) := #[]
+  /-- Traits in lexical scope, as resolved before type checking. -/
+  methodScopes : Array ((Nat × Nat) × String) := #[]
   deriving Inhabited
 
 structure SPackage where
@@ -106,6 +114,16 @@ def isTypeBound (f : SFile) (bound : Nat) : Bool :=
 def text (f : SFile) (i : Nat) : String :=
   let e := f.elems[i]!
   String.fromUTF8! (f.bytes.extract e.start e.stop)
+
+/-- Name and source location of a fixed representation after selection. -/
+def fixedRepr (f : SFile) (decl : Nat) : Option (String × Nat) :=
+  ((f.nodes decl).filter (f.kind · == "Attr")).findSome? fun a => do
+    let names := (f.children a).filter (f.kind · == "Ident")
+    guard (names.size >= 2 && f.text names[0]! == "repr")
+    let name := f.text names[1]!
+    guard (name == "C" || name == "transparent")
+    return (name, a)
+
 
 /-- The line, from 1, of an element's start. -/
 def line (f : SFile) (i : Nat) : Nat := Id.run do
@@ -211,7 +229,10 @@ def fileOfJson (kinds : Array String) (tokens : Array Bool) (j : Json) : Except 
     i := i + 4
   let bytes := text.toUTF8
   let block := (j.getObjValAs? String "block").toOption
-  return { path, bytes, elems, block, lines := lineStarts bytes }
+  let generatedFrom := (j.getObjValAs? Nat "generatedFrom").toOption
+  let deriveItems := (j.getObjValAs? (Array ((Nat × Nat) × Nat)) "deriveItems").toOption.getD #[]
+  let methodScopes := (j.getObjValAs? (Array ((Nat × Nat) × String)) "methodScopes").toOption.getD #[]
+  return { path, bytes, elems, block, generatedFrom, deriveItems, methodScopes, lines := lineStarts bytes }
 
 def packageOfJson (kinds : Array String) (tokens : Array Bool) (j : Json) : Except String SPackage := do
   let name ← j.getObjValAs? String "name"

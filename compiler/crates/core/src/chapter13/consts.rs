@@ -23,6 +23,9 @@ pub(super) enum Written<'t> {
 type Visit<'f, 't> = &'f mut dyn FnMut(Written<'t>);
 
 fn operand<'t>(o: &'t Operand, f: Visit<'_, 't>) {
+    if let Operand::OffsetOf { record, .. } = o {
+        f(Written::Ty(record));
+    }
     if let Operand::FnAddr { types, .. } = o {
         types.iter().for_each(|t| f(Written::Ty(t)));
     }

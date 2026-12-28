@@ -171,6 +171,7 @@ their form. -/
 instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (TyParam Tm L) where
   toJson q := match instToJsonTyParam.toJson q with
     | .obj kvs =>
+      let kvs := if q.byteExtent then kvs else kvs.erase "byteExtent"
       let kvs := if q.phantom then kvs else kvs.erase "phantom"
       .obj (if q.const then kvs else kvs.erase "const")
     | j => j
@@ -180,7 +181,7 @@ instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson 
     | .obj kvs =>
       let default (kvs : Std.TreeMap.Raw String Json compare) (k : String) :=
         if kvs.contains k then kvs else kvs.insert k (.bool false)
-      instFromJsonTyParam.fromJson? (.obj (default (default kvs "phantom") "const"))
+      instFromJsonTyParam.fromJson? (.obj (default (default (default kvs "phantom") "const") "byteExtent"))
     | _ => instFromJsonTyParam.fromJson? j
 
 -- derived after the type parameter instances above, so a signature's
@@ -351,10 +352,12 @@ JSON is the same as before proof fields. -/
 instance (priority := high) : ToJson StructDecl where
   toJson s := match instToJsonStructDecl.toJson s with
     | .obj kvs =>
+      let kvs := if s.fixedLayout then kvs else kvs.erase "fixedLayout"
       let kvs := if s.cAbi then kvs else kvs.erase "cAbi"
       let kvs := if s.proofs.isEmpty then kvs.erase "proofs" else kvs
       let kvs := if s.proofIndices.isEmpty then kvs.erase "proofIndices" else kvs
       let kvs := if s.phantom then kvs else kvs.erase "phantom"
+      let kvs := if s.coerceField.isSome then kvs else kvs.erase "coerceField"
       let kvs := if s.align.isSome then kvs else kvs.erase "align"
       .obj (if s.sealed.isSome then kvs else kvs.erase "sealed")
     | j => j
@@ -362,11 +365,13 @@ instance (priority := high) : ToJson StructDecl where
 instance (priority := high) : FromJson StructDecl where
   fromJson? j := match j with
     | .obj kvs =>
+      let kvs := if kvs.contains "fixedLayout" then kvs else kvs.insert "fixedLayout" (.bool false)
       let kvs := if kvs.contains "cAbi" then kvs else kvs.insert "cAbi" (.bool false)
       let kvs := if kvs.contains "proofs" then kvs else kvs.insert "proofs" (.arr #[])
       let kvs := if kvs.contains "proofIndices" then kvs else kvs.insert "proofIndices" (.arr #[])
       let kvs := if kvs.contains "phantom" then kvs else kvs.insert "phantom" (.bool false)
       let kvs := if kvs.contains "align" then kvs else kvs.insert "align" .null
+      let kvs := if kvs.contains "coerceField" then kvs else kvs.insert "coerceField" .null
       instFromJsonStructDecl.fromJson?
         (.obj (if kvs.contains "sealed" then kvs else kvs.insert "sealed" .null))
     | _ => instFromJsonStructDecl.fromJson? j
@@ -378,7 +383,10 @@ instance : ToJson EnumDecl where
     ("variants", toJson d.variants), ("plain", toJson d.plain), ("copy", toJson d.copy),
     ("drop", toJson d.drop), ("model", toJson d.model)] ++
     (if d.linear then [("linear", toJson true)] else []) ++
+    (if d.fixedLayout then [("fixedLayout", toJson true)] else []) ++
     (if d.union then [("union", toJson true)] else []) ++
+    (d.storage.elim [] fun t => [("storage", toJson t)]) ++
+    (d.tag.elim [] fun t => [("tag", toJson t), ("tagValues", toJson d.tagValues)]) ++
     (if d.phantom then [("phantom", toJson true)] else []))
 
 instance : FromJson EnumDecl where
@@ -395,7 +403,11 @@ instance : FromJson EnumDecl where
              drop := ← opt "drop" none
              model := ← opt "model" none
              linear := ← opt "linear" false
+             fixedLayout := ← opt "fixedLayout" false
              union := ← opt "union" false
+             storage := ← opt "storage" none
+             tag := ← opt "tag" none
+             tagValues := ← opt "tagValues" []
              phantom := ← opt "phantom" false }
 deriving instance ToJson, FromJson for BoundDecl
 deriving instance ToJson, FromJson for ScalarAlign
@@ -405,6 +417,7 @@ structure Exported where
   pointerWidth? : Option Nat := none
   /-- Written where some scalar is not aligned to its size. -/
   scalarAlign? : Option ScalarAlign := none
+  bigEndian? : Option Bool := none
   inductives : List ProofKernel.Inductive := []
   definitions : List ProofKernel.Definition := []
   structs : List StructDecl := []
@@ -423,13 +436,14 @@ structure Exported where
 
 def Program.exported (P : Program) : Exported :=
   { pointerWidth? := P.pointerWidth?, scalarAlign? := if P.scalarAlign == {} then none else some P.scalarAlign
+    bigEndian? := if P.bigEndian then some true else none
     inductives := P.inductives, definitions := P.definitions, structs := P.structs, enums := P.enums, traits := P.traits, impls := P.impls
     fns := P.fns
     erasedFns := P.erasedFns, bodies := P.bodies, statics := P.statics, bound := P.bound, reserved := P.reserved,
     scopeTrait := P.scopeTrait, scopeTraitMut := P.scopeTraitMut }
 
 def Exported.program (env : Lean.Environment) (E : Exported) : Program :=
-  { env, pointerWidth? := E.pointerWidth?, scalarAlign := E.scalarAlign?.getD {}
+  { env, pointerWidth? := E.pointerWidth?, scalarAlign := E.scalarAlign?.getD {}, bigEndian := E.bigEndian?.getD false
     inductives := E.inductives, definitions := E.definitions, structs := E.structs, enums := E.enums, traits := E.traits, impls := E.impls
     fns := E.fns
     erasedFns := E.erasedFns, bodies := E.bodies, statics := E.statics, bound := E.bound, reserved := E.reserved,
@@ -446,7 +460,7 @@ def Exported.own (E prelude : Exported) : Except String Exported := do
     else throw s!"the program's {kind} do not begin with the prelude's"
   return {
     pointerWidth? := E.pointerWidth?
-    scalarAlign? := E.scalarAlign?
+    scalarAlign? := E.scalarAlign?, bigEndian? := E.bigEndian?
     inductives := ← rest "inductives" E.inductives prelude.inductives
     definitions := ← rest "definitions" E.definitions prelude.definitions
     structs := ← rest "structs" E.structs prelude.structs
@@ -464,7 +478,7 @@ def Exported.own (E prelude : Exported) : Except String Exported := do
 
 /-- A program's own declarations after the prelude's. -/
 def Exported.after (E prelude : Exported) : Exported :=
-  { pointerWidth? := E.pointerWidth?, scalarAlign? := E.scalarAlign?
+  { pointerWidth? := E.pointerWidth?, scalarAlign? := E.scalarAlign?, bigEndian? := E.bigEndian?
     inductives := prelude.inductives ++ E.inductives
     definitions := prelude.definitions ++ E.definitions
     structs := prelude.structs ++ E.structs

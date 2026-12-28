@@ -192,7 +192,7 @@ fn scalars(
         Type::Enum(e) => {
             // An enum stored as a pointer has no tag (`Program::nullable`).
             if !p.enums[e].untagged && null.is_none() {
-                part(at, 4, false);
+                part(at, p.tag_bits(e) / 8, false);
             }
             for (v, offsets) in p.enums[e].variants.iter().zip(variants) {
                 // LLVM clears the fields together where the tag is set apart.
@@ -248,7 +248,10 @@ pub(crate) trait LayoutCache {
 pub enum StaticPart<'s> {
     Scalar(TypeId, &'s Operand),
     /// The variant of an enum that stores one.
-    Tag(u32),
+    Tag {
+        value: u64,
+        bytes: usize,
+    },
 }
 
 /// Give `visit` each part of the first bytes of `s` and its offset, in
@@ -305,7 +308,13 @@ where
                 let v = *self.variants.next().ok_or(SHORT)?;
                 let layout = (self.layout)(t).ok_or(MISSING)?;
                 if !p.enums[id].untagged && layout.null.is_none() {
-                    (self.visit)(at, StaticPart::Tag(v as u32))?;
+                    (self.visit)(
+                        at,
+                        StaticPart::Tag {
+                            value: p.tag_value(id, v),
+                            bytes: (p.tag_bits(id) / 8) as usize,
+                        },
+                    )?;
                 }
                 for (field, offset) in p.enums[id].variants[v]
                     .fields
@@ -413,7 +422,9 @@ pub(crate) fn layout_for(t: TypeId, p: &Program, out: &mut impl LayoutCache) -> 
             l
         }
         Type::Enum(e) => {
-            let mut l = Layout::scalar(4);
+            let bits = p.tag_bits(e);
+            let tag = bits / 8;
+            let mut l = Layout::aligned(tag, p.scalar_align().int(bits));
             let mut union_size = 0;
             let mut union_align = 1;
             for v in &p.enums[e].variants {
@@ -433,7 +444,7 @@ pub(crate) fn layout_for(t: TypeId, p: &Program, out: &mut impl LayoutCache) -> 
                 l.align = union_align;
                 l.size = align(union_size, union_align)?;
             } else if union_size != 0 {
-                let payload = align(4, union_align)?;
+                let payload = align(tag, union_align)?;
                 l.align = l.align.max(union_align);
                 l.size = align(
                     payload
@@ -572,6 +583,8 @@ mod tests {
             name: "E".into(),
             linkage: Linkage::Internal,
             untagged,
+            tag: None,
+            tag_values: vec![],
             variants: variants
                 .iter()
                 .map(|fields| proverb_erase::Variant {
@@ -741,6 +754,8 @@ mod tests {
                         })
                         .collect(),
                     untagged,
+                    tag: None,
+                    tag_values: vec![],
                 }],
                 ..Program::default()
             };

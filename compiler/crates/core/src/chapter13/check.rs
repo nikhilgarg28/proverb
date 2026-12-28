@@ -1191,6 +1191,16 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 Some(u) => self.through(u, rest),
                 None => false,
             },
+            RProj::Fixed(width, _) => match t {
+                Ty::Slice { elem } => self.through(
+                    &Ty::Array {
+                        elem: elem.clone(),
+                        len: width.clone(),
+                    },
+                    rest,
+                ),
+                _ => false,
+            },
             RProj::Range(..) => match elem_ty(t) {
                 Some(u) => self.through(
                     &Ty::Slice {
@@ -1217,6 +1227,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 .fields_of(self.st, t)
                 .and_then(|fs| lookup(&fs, f.as_str()).cloned()),
             RProj::Elem(_) => elem_ty(t).cloned(),
+            RProj::Fixed(width, _) => match t {
+                Ty::Slice { elem } => Some(Ty::Array {
+                    elem: elem.clone(),
+                    len: width.clone(),
+                }),
+                _ => None,
+            },
             RProj::Range(..) => elem_ty(t).map(|u| Ty::Slice {
                 elem: Box::new(u.clone()),
             }),
@@ -1591,6 +1608,51 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Cow::Owned(Content::Whole(part)),
                 ))
             }
+            Place::Fixed { p, width, proof } => {
+                use super::kernel::{eq, len_term, usize_max};
+                let (rp, t, c) = self.place_in(s, p)?;
+                let (Ty::Slice { elem }, Content::Whole(w)) = (&*t, &*c) else {
+                    fail!(Rule::CheckArrayLoan, "an array loan needs a whole slice")
+                };
+                let sized = match width {
+                    super::Len::Lit { n } => u128::from(*n) <= usize_max(k.usize()),
+                    super::Len::Param { name } => {
+                        let v = k.const_param(self.st, name);
+                        let of = k.snap(
+                            self.st,
+                            &Ty::Int {
+                                width: k.usize(),
+                                signed: false,
+                                size: true,
+                            },
+                        );
+                        k.has_type(self.st, &s.logic, &v, &of)
+                    }
+                };
+                need!(sized, Rule::CheckArrayLoan, "the width does not fit usize");
+                let count = k.count(self.st, &t, w);
+                let n = len_term(self.st, width);
+                let nat = mk::c(self.st, "Nat", &[]);
+                let want = LogicalTy::Ty {
+                    r#type: eq(self.st, nat, count, n),
+                };
+                let proof = self.term_here(s, proof, &want)?;
+                need!(
+                    k.has_type(self.st, &s.logic, &proof, &want),
+                    Rule::CheckArrayLoan,
+                    "the length is not the array width"
+                );
+                let j = RProj::Fixed(width.clone(), proof);
+                let part = k.part_written(self.st, &t, w, &j);
+                Ok((
+                    rp.push(j),
+                    Cow::Owned(Ty::Array {
+                        elem: elem.clone(),
+                        len: width.clone(),
+                    }),
+                    Cow::Owned(Content::Whole(part)),
+                ))
+            }
             Place::Range { p, lo, hi, proof } => {
                 let (rp, t, c) = self.place_in(s, p)?;
                 let Content::Whole(w) = *c else {
@@ -1720,7 +1782,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 };
                 need!(k.copy(self.st, &t), Rule::CheckCopy, "the type is not Copy");
                 need!(
-                    !t.unsized_(),
+                    !k.unsized_place(self.st, &t),
                     Rule::CtxUnsized,
                     "an unsized place is not copied"
                 );
@@ -1738,7 +1800,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 };
                 need!(!k.copy(self.st, &t), Rule::CheckMove, "the type is Copy");
                 need!(
-                    !t.unsized_(),
+                    !k.unsized_place(self.st, &t),
                     Rule::CtxUnsized,
                     "an unsized place is not moved"
                 );
@@ -1767,7 +1829,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Operand::Const { c } => {
                 let t = const_ty(c)?;
                 need!(
-                    !t.unsized_(),
+                    !k.unsized_place(self.st, &t),
                     Rule::CtxUnsized,
                     "an unsized constant is not an operand"
                 );
@@ -1785,6 +1847,23 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     k.has_type(self.st, &s.logic, &v, &of),
                     Rule::CheckConst,
                     "{n} is not a const parameter in scope"
+                );
+                Ok((t, v, s))
+            }
+            Operand::OffsetOf { record, field } => {
+                let t = Ty::Int {
+                    width: k.usize(),
+                    signed: false,
+                    size: true,
+                };
+                let Some(v) = k.offset_of(self.st, record, field) else {
+                    fail!(Rule::CheckConst, "no such record field")
+                };
+                let of = k.snap(self.st, &t);
+                need!(
+                    k.has_type(self.st, &s.logic, &v, &of),
+                    Rule::CheckConst,
+                    "invalid field offset"
                 );
                 Ok((t, v, s))
             }
@@ -2207,7 +2286,37 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             match a {
                 LArg::Term { t } => {
                     let want = k.subst(self.st, &inst, &q.ty);
-                    let t = self.term_here(&s, t, &want).map_err(|err| {
+                    let mut mismatch = None;
+                    use super::coerce::rules::{Call, Position, entry};
+                    let position = if matches!(
+                        fs.intrinsic,
+                        Some(super::Intrinsic::Mem {
+                            op: super::MemOp::CoerceRef | super::MemOp::CoerceMut
+                        })
+                    ) {
+                        Position::Loan
+                    } else {
+                        Position::Need
+                    };
+                    let want = entry(
+                        k,
+                        self.st,
+                        self.module.as_deref(),
+                        &s.logic,
+                        Call {
+                            inst: &inst,
+                            position,
+                        },
+                        &want,
+                        &mut mismatch,
+                    )
+                    .unwrap_or(want);
+                    let t = self.term_here(&s, t, &want).map_err(|mut err| {
+                        if err.why.is_none()
+                            && let Some(note) = mismatch
+                        {
+                            err.why = Some(Box::new(Why::Note(note.into_boxed_str())));
+                        }
                         // A hole inside a supplied proof can ask for a different fact.
                         if err.rule == Rule::ElabHole && super::terms::hole(self.st, *t).is_some() {
                             proof_argument_error(fs, err)
@@ -2246,6 +2355,20 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         for (x, (w, a)) in xs.iter().zip(gs) {
             need!(!s.has_name(x), Rule::CheckCall, "the name {x} is not fresh");
             let a = k.subst(self.st, &inst, a);
+            use super::coerce::rules::{Call, Position, entry};
+            let a = entry(
+                k,
+                self.st,
+                self.module.as_deref(),
+                &s.logic,
+                Call {
+                    inst: &inst,
+                    position: Position::Result,
+                },
+                &a,
+                &mut None,
+            )
+            .unwrap_or(a);
             s.logic.push((x.clone(), a));
             inst = inst.bind(w, var(self.st, x));
         }
@@ -3476,7 +3599,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         &c,
                     ));
                 };
-                need!(!t.unsized_(), Rule::CheckReplace, "the place is unsized");
+                need!(
+                    !k.unsized_place(self.st, &t),
+                    Rule::CheckReplace,
+                    "the place is unsized"
+                );
                 need!(
                     !t.is_logical(),
                     Rule::CheckReplace,
@@ -3769,6 +3896,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 }
             }
             Place::Elem { p: q, .. }
+            | Place::Fixed { p: q, .. }
             | Place::Range { p: q, .. }
             | Place::Payload { p: q, .. }
             | Place::AnyPayload { p: q } => self.depended(s, q),
@@ -4114,7 +4242,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "the name {x} is not fresh"
                 );
                 need!(
-                    !ty.unsized_(),
+                    !k.unsized_place(self.st, ty),
                     Rule::CtxUnsized,
                     "a local of an unsized type"
                 );
@@ -5266,6 +5394,14 @@ fn check_pass<'k>(
     body: &Stmt,
     search: Option<&'k dyn Search>,
 ) -> Chk<BodyResult> {
+    need!(
+        sig.params
+            .iter()
+            .all(|(_, (mode, ty))| *mode != Mode::Val || !k.unsized_place(st, ty))
+            && !matches!(&sig.ret, FnResult::Owned { ty } if k.unsized_place(st, ty)),
+        Rule::CtxUnsized,
+        "an unsized argument or result by value"
+    );
     if sig.erased {
         erase::erased_sig(k, st, sig)?;
         erase::erased_body(k, st, body)?;
@@ -5477,8 +5613,15 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
                     .collect()
             };
             let ret = |st: &mut Store, s: &FnSig| match &s.ret {
-                FnResult::Owned { ty } => Some(k.norm_ty(st, ty)),
-                _ => None,
+                FnResult::Owned { ty } => FnResult::Owned {
+                    ty: k.norm_ty(st, ty),
+                },
+                FnResult::Places { components } => FnResult::Places {
+                    components: components
+                        .iter()
+                        .map(|(m, t)| (*m, k.norm_ty(st, t)))
+                        .collect(),
+                },
             };
             // and the trait's indices first among its logical parameters
             let n = t.indices.len();
@@ -5500,7 +5643,6 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
                 && fs.generic.len() == n + msig.generic.len()
                 && fs.generic[..n] == t.indices[..]
                 && params(st, &fs) == params(st, msig)
-                && ret(st, &fs).is_some()
                 && ret(st, &fs) == ret(st, msig)
                 && fs.erased == msig.erased;
             if !ok {
@@ -5687,7 +5829,9 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
             let lead = super::kernel::lead(st, t);
             let evs = [("Self".to_string(), vec![super::kernel::self_ev(st, i)])];
             let at = |st: &mut Store, u: &Ty| {
-                under.impls().subst_ty_ev(st, &sigma, &terms, &evs, &lead, u)
+                // Substitute a supertrait's associated bindings with the
+                // same layout terms used to instantiate its implementation.
+                under.impls().ty_at(st, &lead, &sigma, &iota, &evs, u)
             };
             for (s, e) in t.supers.iter().zip(&i.supers) {
                 let s = super::Bound {
@@ -6103,6 +6247,35 @@ fn mem_op_ok(
         matches!(&sig.ret, FnResult::Places { components }
             if matches!(components.as_slice(), [(m, r)] if *m == mutable && is_param(r, t)))
     };
+    if op == M::GrantsAligned {
+        return sig.erased
+            && !sig.c_abi
+            && tps.len() == 1
+            && unit
+            && matches!(ps.as_slice(), [(Mode::Shr, g)] if phantom(g));
+    }
+    // Owned casts change the records only. The recast also transfers the
+    // permission recording the carve. Neither may touch a runtime value.
+    if matches!(op, M::CoerceCells | M::Recast) {
+        return sig.erased
+            && !sig.c_abi
+            && tps.len() == 2
+            && by_val
+            && match (op, ps.as_slice(), &sig.ret) {
+                (M::CoerceCells, [(_, g)], FnResult::Owned { ty: h }) => phantom(g) && phantom(h),
+                (
+                    M::Recast,
+                    [(_, g), (_, s)],
+                    FnResult::Owned {
+                        ty: Ty::Tuple { elems, proofs },
+                    },
+                ) => {
+                    proofs.is_empty()
+                        && matches!(elems.as_slice(), [h, r] if phantom(g) && phantom(s) && phantom(h) && phantom(r))
+                }
+                _ => false,
+            };
+    }
     if sig.erased || sig.c_abi {
         return false;
     }
@@ -6202,6 +6375,69 @@ fn mem_op_ok(
         (M::FreshEmpty, [], []) => {
             matches!(&sig.ret, FnResult::Owned { ty } if block(ty, phantom))
         }
+        (M::Zeroed, [t], []) => matches!(&sig.ret, FnResult::Owned{ty} if is_param(ty,t)),
+        (M::SliceBound, [t], [(Mode::Shr, Ty::Slice { elem })]) => unit && is_param(elem, t),
+        (M::SliceBound, [t], [(Mode::Shr, a)]) => unit && is_param(a, t),
+        (M::View | M::CoerceRef, [t, u], [(Mode::Shr, p)]) => is_param(p, t) && place(false, u),
+        (M::ViewMut | M::CoerceMut, [t, u], [(Mode::Mut, p)]) => is_param(p, t) && place(true, u),
+        (M::Common, [t, u], [(Mode::Shr, p), (Mode::Val, i)]) => {
+            is_param(p, t)
+                && usize(i)
+                && matches!(&sig.ret, FnResult::Owned { ty } if is_param(ty, u))
+        }
+        (M::Transmute, [u], [(Mode::Shr, Ty::Slice { elem })]) => {
+            matches!(
+                **elem,
+                Ty::Int {
+                    width: 8,
+                    signed: false,
+                    size: false
+                }
+            ) && matches!(&sig.ret,FnResult::Owned{ty} if is_param(ty,u))
+        }
+        (M::Coerce, [t, u], [(Mode::Val, p)])
+        | (M::Transmute, [t, u], [(Mode::Val | Mode::Shr, p)]) => {
+            is_param(p, t) && matches!(&sig.ret,FnResult::Owned{ty} if is_param(ty,u))
+        }
+        (
+            M::TagSet | M::TagClear | M::TagBits,
+            [t, mask],
+            [(Mode::Val, src), (Mode::Val, word)],
+        ) => {
+            let FnResult::Owned { ty: result } = &sig.ret else {
+                return false;
+            };
+            let option = |ty: &Ty| {
+                matches!(ty, Ty::Named { name, args, .. }
+                if name == "foundation::option::Option" && matches!(args.as_slice(), [p] if ptr(p, t)))
+            };
+            let tagged = |ty: &Ty| {
+                matches!(ty, Ty::Named { name, args, .. }
+                if name == "foundation::mem::Tagged" && matches!(args.as_slice(),
+                    [u, Ty::Const { arg: super::Len::Param { name } }] if is_param(u, t) && name == *mask))
+            };
+            !sig.type_params[0].r#const
+                && sig.type_params[1].r#const
+                && usize(word)
+                && match op {
+                    M::TagSet => option(src) && tagged(result),
+                    M::TagClear => tagged(src) && option(result),
+                    _ => tagged(src) && usize(result),
+                }
+        }
+        (M::PtrAddress, [], [(Mode::Shr, Ty::Slice { elem })]) => {
+            matches!(
+                **elem,
+                Ty::Int {
+                    width: 8,
+                    signed: false,
+                    size: false
+                }
+            ) && matches!(&sig.ret,FnResult::Owned{ty} if usize(ty))
+        }
+        (M::PtrAddress, [t], [(Mode::Val, p)]) => {
+            ptr(p, t) && matches!(&sig.ret,FnResult::Owned{ty} if usize(ty))
+        }
         (M::PtrCast, [t, u], [(Mode::Val, p)]) => {
             ptr(p, t) && matches!(&sig.ret,FnResult::Owned{ty} if ptr(ty,u))
         }
@@ -6232,7 +6468,8 @@ fn mem_op_ok(
         (M::ViaMut, [t, ..], [(Mode::Val, q), (Mode::Mut, claim)]) => {
             ptr(q, t) && phantom(claim) && place(true, t)
         }
-        (M::SizeOf | M::AlignOf, [_], []) => {
+        (M::SameType, [_, _], []) => matches!(sig.ret, FnResult::Owned { ty: Ty::Bool }),
+        (M::SizeOf | M::AlignOf | M::ViewStride, [_], []) => {
             matches!(&sig.ret, FnResult::Owned { ty } if usize(ty))
         }
         _ => false,
@@ -6640,36 +6877,8 @@ fn prim_value_tree(
             },
         ) if w > 0 => {
             let [t] = types else { return None };
-            let max = signed_max(w);
-            let at = |f: &str| {
-                apps(
-                    c(f, &[]),
-                    [nat(max), super::tree::var(&super::kernel::layout_name(t))],
-                )
-            };
-            let (size, align) = (at("Layout.size"), at("Layout.align"));
-            let size_fits = apps(c("Nat.le", &[]), [size.clone(), nat(max)]);
-            let align_fits = apps(
-                c("Nat.le", &[]),
-                [align.clone(), app(c("Nat.succ", &[]), nat(max))],
-            );
-            let fits = at("Layout.fits");
-            let (e, bound, part) = if op == super::MemOp::SizeOf {
-                (size, max, "And.left")
-            } else {
-                (align, max + 1, "And.right")
-            };
-            let proof = apps(
-                c("Nat.le_trans", &[]),
-                [
-                    e.clone(),
-                    nat(bound),
-                    nat(cap(w, false)),
-                    apps(c(part, &[]), [size_fits, align_fits, fits]),
-                    decided(bound, cap(w, false)),
-                ],
-            );
-            return snap(w, false, e, proof);
+            let l = super::tree::var(&super::kernel::layout_name(t));
+            return Some(super::layout::snapshot(w, l, op == super::MemOp::SizeOf));
         }
         // Both directions preserve the complete bounded bit snapshot.
         (
@@ -7702,7 +7911,60 @@ fn proof_indices_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Ch
 /// `types.class.phantom`: an enum declared `Phantom` has at most one variant
 /// (two need a tag at run time), whose payloads are Phantom under its own
 /// type parameters.
-fn enum_phantom_ok(k: &Kernel<'_>, st: &mut Store, d: &super::EnumDecl) -> Chk<()> {
+fn enum_representation_ok(k: &Kernel<'_>, st: &mut Store, d: &super::EnumDecl) -> Chk<()> {
+    if let Some(observe) = d.storage {
+        let under = k.scoped(d.type_params.clone());
+        let me = Ty::Named {
+            name: d.name.clone(),
+            args: d.type_params.iter().map(TyParam::arg).collect(),
+            indices: vec![],
+            evidence: super::Evidence(
+                d.type_params
+                    .iter()
+                    .flat_map(super::kernel::bound_evs)
+                    .collect(),
+            ),
+        };
+        let snap = under.image(st, &me);
+        let want = super::kernel::storage_type(super::tree::tree(st, snap));
+        let ty = LogicalTy::Ty {
+            r#type: super::tree::id(st, &want),
+        };
+        if !d.fixed_layout || !d.union || under.check(st, &[], &observe, &ty).is_err() {
+            return Err(CoreError::new(
+                Rule::LayoutReprCommon,
+                "a fixed union's observation must give a byte list for a snapshot and a range",
+            )
+            .in_decl(&d.name));
+        }
+    }
+    let valid = match d.tag {
+        None => d.tag_values.is_empty(),
+        Some(Ty::Int { width, size, .. }) => {
+            matches!(width, 8 | 16 | 32 | 64)
+                && (!size || width == k.usize())
+                && !d.union
+                && !d.phantom
+                && !d.variants.is_empty()
+                && d.tag_values.len() == d.variants.len()
+                && d.tag_values
+                    .iter()
+                    .all(|&v| u128::from(v) < (1u128 << width))
+                && d.tag_values
+                    .iter()
+                    .collect::<std::collections::HashSet<_>>()
+                    .len()
+                    == d.variants.len()
+        }
+        _ => false,
+    };
+    if !valid {
+        return Err(CoreError::new(
+            Rule::LayoutReprTag,
+            "each variant needs a distinct bit pattern of the declared integer type",
+        )
+        .in_decl(&d.name));
+    }
     if !d.phantom {
         return Ok(());
     }
@@ -8414,6 +8676,7 @@ impl Snapshot {
         let environment = Program {
             pointer_width: p.pointer_width,
             scalar_align: p.scalar_align,
+            big_endian: p.big_endian,
             inductives: p.inductives.clone(),
             definitions: p.definitions.frozen_prefix(),
             snaps: p.snaps.clone(),
@@ -8478,6 +8741,7 @@ impl Snapshot {
             same_environment!(
                 pointer_width,
                 scalar_align,
+                big_endian,
                 snaps,
                 structs,
                 enums,
@@ -8660,7 +8924,9 @@ fn declaration_checks(
     p.structs
         .iter()
         .try_for_each(|d| proof_indices_ok(k, st, d))?;
-    p.enums.iter().try_for_each(|d| enum_phantom_ok(k, st, d))?;
+    p.enums
+        .iter()
+        .try_for_each(|d| enum_representation_ok(k, st, d))?;
     let mut proved = 0;
     for (index, row) in k.functions().admission() {
         let stands = library.is_some_and(|lib| index < lib.functions());
@@ -8720,6 +8986,7 @@ fn own_model_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()
         xs.push(mk::var(st, &super::kernel::layout_name(&a.name)));
         xs.extend(super::kernel::ExactAs::ALL.map(|x| mk::var(st, &x.name(&a.name))));
     }
+    xs.extend(under.model_dicts(st, d, shape));
     xs.push(mk::var(st, "s"));
     let f = super::kernel::c(st, &o.r#fn, &[]);
     let read = super::kernel::apps(st, f, xs);
@@ -8751,7 +9018,7 @@ fn enum_ok(k: &Kernel<'_>, st: &mut Store, d: &super::EnumDecl) -> Chk<()> {
     enum_cleanup_ok(d)?;
     drop_ok(k.functions(), dropped_enum(d))?;
     params_ok(&d.name, &d.type_params)?;
-    enum_phantom_ok(k, st, d)
+    enum_representation_ok(k, st, d)
 }
 
 /// A function's name, its signature and whether it has a body.

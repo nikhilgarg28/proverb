@@ -266,7 +266,7 @@ pub(crate) fn chapter13_rejection(
         );
     }
     let result = proverb_elab::diagnostics::rejection(e, &source.origins.to_vec(), |index| {
-        loaded.files.get(index as usize).map(|file| file.source())
+        loaded.files.get(index as usize).map(|file| &**file)
     });
     match result {
         Ok((file, diagnostic)) => {

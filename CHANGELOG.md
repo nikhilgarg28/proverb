@@ -3,6 +3,16 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-28
+
+### Fixed layouts and byte conversions (RFC 0111)
+
+[Chapter 2](spec/02-types.md#fixed-layouts) now defines fixed layouts,
+[chapter 6](spec/06-operations.md#transmute) defines conversions and views,
+and [chapter 9](spec/09-memory.md#values-and-bytes) defines byte classes and
+recasting. The compiler and library implement these rules in
+[PR 914](https://github.com/nikhilgarg28/proverb/pull/914).
+
 ## 2026-12-27
 
 ### Four more steps for claims (RFC 0174, accepted)
@@ -10,6 +20,17 @@ only the current rules; the history lives here.
 - A claim to nothing can be made and given up, an exchange may use a claim that is only lent, and a lent claim to a state
   lends its stake (`corp.trait`, `corp.claim`, `env.birth`). Authors of types such as `Arc` need these.
 - On x86-64, a fence for the compiler alone keeps a `Relaxed` read before later stores (`trusted.atomics`).
+
+### Fixed layouts, `transmute` and `coerce` (RFC 0111, accepted, only `align` built)
+
+- `#[repr(..)]` fixes where a type's bytes are (`layout.repr`). `IntoBytes`, `TryFromBytes` and `FromBytes` are derived,
+  and say which bytes are a type's values (`bytes.class`).
+- `transmute` and `view` read bytes as another type, by value or behind a borrow, and need a proof that they are one of
+  its values. A hole usually finds it, with two new steps (`transmute.proof`).
+- `coerce` gives a value another type and leaves it what it is: newtypes, regrouped arrays, and types found equal at run
+  time (`coerce.match`).
+- A type parameter named in a contract may be fixed by the expected type, and never by what the caller has in scope
+  (`fn.contract.determined`) ([chapter 111](spec/111-proposed-fixed-layouts.md)).
 
 ## 2026-12-26
 

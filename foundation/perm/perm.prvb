@@ -1,14 +1,26 @@
 // Permissions (chapter 8 of the specification): the resource algebra's
 // `Charter`, `Asset` and `Share`, and `Fungible` (RFC 0080), in
 // `foundation` (RFC 0085 `mod.foundation.basics`). `std::perm` re-exports
-// them beside the roots, which stay in `std`.
+// them. `Result::or_abort` needs the sealed Abort permission here.
 
 use foundation::marker::{Copy, Logical, Phantom};
 use foundation::logical::Nat;
 
+#[attr(Lang { item: "root.abort" })]
+#[derive(Phantom)]
+pub struct Abort {
+    _seal: (),
+}
+
 #[attr(Lang { item: "fungible" })]
 pub trait Fungible {
     fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b));
+}
+
+impl Fungible for Abort {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        _
+    }
 }
 
 impl Fungible for () {

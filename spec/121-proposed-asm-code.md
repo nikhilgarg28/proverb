@@ -3,7 +3,8 @@
 **Every rule in this chapter is from [RFC 0121](../design/rfcs/0121-asm-code.md) or, for labels,
 [RFC 0130](../design/rfcs/0130-asm-labels.md). The owner accepted both on 2026-12-25. None is
 implemented yet.** `asm.arch.has` is as [RFC 0171](../design/rfcs/0171-only-a-test-proves-a-cpu-feature.md)
-revised it, which the owner accepted on 2026-12-26. It uses the bytes of a value from chapter 111 (RFC 0111, not accepted yet) and
+revised it, which the owner accepted on 2026-12-26. It uses the bytes of a value from
+[chapter 9](09-memory.md#values-and-bytes) (RFC 0111) and
 the memory rights of [chapter 82](82-proposed-machine-model.md). The revisions at the end say what
 changes in other chapters when this is built. What may be added later is on
 [asm-code](../issues/asm-code.md).
@@ -984,10 +985,10 @@ Accepting the RFC changes these rules in their own chapters:
   number in every version of it (`types.slice`). Its limits stay.
 - `ops.no-reinterpret`: the reads of `asm.reg.read` and the loads and stores of `asm.mem.right`
   join what may.
-- `types.ptr`, `mem.model`, and `bytes.class` of chapter 111, on pointers and integers: "In asm code
+- `types.ptr`, `mem.model`, and `bytes.class` of chapter 9, on pointers and integers: "In asm code
   `q.addr()` is the address in a pointer, as a number. A number becomes a pointer only there, and
   only the pointer that the program names and proves it to be (`asm.reg.read`)."
-- `transmute.view` of chapter 111: its reason that no proof speaks of the address of a borrow
+- `transmute.view` of chapter 6: its reason that no proof speaks of the address of a borrow
   goes.
 - `mach.value`: "No proof sees the order or the offsets" gains "but that a field is aligned for its
   type and lies within the value (`asm.mem.address`)".

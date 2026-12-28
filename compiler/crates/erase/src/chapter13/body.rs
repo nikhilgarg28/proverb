@@ -398,6 +398,27 @@ impl Fx<'_, '_> {
                 let ix = self.index(index)?;
                 PlaceL::Whole(path.then(Proj::Element(ix)), elem)
             }
+            c::Place::Fixed { p, width, .. } => {
+                let PlaceL::Whole(path, Ty::Slice { elem }) = self.place(p)? else {
+                    return Err(unsupported("an array loan without a slice"));
+                };
+                let t = self.close(&Ty::Array {
+                    elem: elem.clone(),
+                    len: width.clone(),
+                });
+                if shared::mentions_param(&t) {
+                    PlaceL::Dyn(self.slice_storage(path, *elem)?.0, t)
+                } else {
+                    let rt = self.rty(&t)?;
+                    if rt.is_runtime() {
+                        let (addr, _) = self.slice_storage(path, *elem)?;
+                        let ptr = self.typed_pointer(addr, rt);
+                        PlaceL::Whole(Place::local(ptr).deref(), t)
+                    } else {
+                        PlaceL::Erased(t)
+                    }
+                }
+            }
             c::Place::Range { p, lo, hi, .. } => {
                 let PlaceL::Whole(path, t) = self.place(p)? else {
                     return Err(unsupported("a range of a place that is not whole"));
@@ -497,6 +518,14 @@ impl Fx<'_, '_> {
                     }
                 }
             }
+            c::Operand::OffsetOf { .. } => {
+                let value = self
+                    .operand(o)?
+                    .ok_or_else(|| unsupported("an offset without a value"))?;
+                let tmp = self.temp(self.cx.usize_rty());
+                self.emit(Stmt::Assign(Place::local(tmp), Value::Use(value)));
+                Ok(Index::Local(tmp))
+            }
             c::Operand::Param { n } => Ok(Index::Literal(self.const_value(n)?)),
             _ => Err(unsupported("an index that is not an integer")),
         }
@@ -573,6 +602,28 @@ impl Fx<'_, '_> {
             c::Operand::Param { n } => {
                 self.type_id(self.cx.usize_rty());
                 Some(self.cx.usize_const(self.const_value(n)?))
+            }
+            c::Operand::OffsetOf { record, field } => {
+                let t = self.close(record);
+                let fs = self.cx.struct_fields(&t)?;
+                let i = fs
+                    .iter()
+                    .position(|(name, _)| name == field)
+                    .ok_or_else(|| unsupported("no such record field"))?;
+                self.type_id(self.cx.usize_rty());
+                if self.is_dyn(&t) {
+                    Some(self.dynamic_offset(&t, i)?)
+                } else {
+                    let rts = fs
+                        .iter()
+                        .map(|(_, f)| self.rty(f))
+                        .collect::<Result<Vec<_>>>()?;
+                    if !rts[i].is_runtime() {
+                        return Err(unsupported("an erased field has no offset"));
+                    }
+                    let id = self.type_id(self.rty(&t)?);
+                    Some(Operand::OffsetOf(id, runtime_position(&rts, i)))
+                }
             }
             c::Operand::FnAddr {
                 g, types, evidence, ..
@@ -761,17 +812,53 @@ impl Fx<'_, '_> {
         if sig.intrinsic == Some(c::Intrinsic::Drop) {
             return self.drop_call(&types, args).map(Some);
         }
+        if matches!(
+            sig.intrinsic,
+            Some(c::Intrinsic::Mem {
+                op: c::MemOp::Common | c::MemOp::Transmute | c::MemOp::Coerce | c::MemOp::Zeroed,
+            })
+        ) {
+            return self.representation(&types, args, None).map(Some);
+        }
+        if sig.intrinsic
+            == Some(c::Intrinsic::Mem {
+                op: c::MemOp::SameType,
+            })
+        {
+            let [a, b] = types.as_slice() else {
+                return Err(unsupported("a type comparison needs two types"));
+            };
+            // Compare the very keys used by the logic. Comparing the
+            // IR types loses nominal identity, and comparing unmodified
+            // Core types would also compare implementation evidence.
+            let key = |ty: &Ty| {
+                if !c::typeid::typed_by(&|_| false, ty) {
+                    return Err(unsupported("a type without a closed key"));
+                }
+                c::typeid::type_id_of(&|x| c::tree::var(x), ty)
+                    .ok_or_else(|| unsupported("a type without a key"))
+            };
+            return Ok(Some(Value::Use(Operand::Bool(key(a)? == key(b)?))));
+        }
         // `size_of<T>()`, `align_of<T>()` (`mach.value`): constants of `T`'s
         // layout; a type with no runtime part has size 0 and alignment 1.
         if let Some(c::Intrinsic::Mem {
-            op: op @ (c::MemOp::SizeOf | c::MemOp::AlignOf),
+            op: op @ (c::MemOp::SizeOf | c::MemOp::AlignOf | c::MemOp::ViewStride),
         }) = sig.intrinsic
         {
             let [t] = types.as_slice() else {
                 return Err(unsupported("a layout query without its type"));
             };
-            let rt = self.rty(t)?;
-            let size = op == c::MemOp::SizeOf;
+            let elem = if op == c::MemOp::SizeOf {
+                None
+            } else {
+                shared::view_element(t)
+            };
+            if op == c::MemOp::ViewStride && elem.is_none() {
+                return Ok(Some(Value::Use(self.cx.usize_const(1))));
+            }
+            let size = op != c::MemOp::AlignOf;
+            let rt = self.rty(elem.as_ref().unwrap_or(t))?;
             if !rt.is_runtime() {
                 return Ok(Some(Value::Use(self.cx.usize_const(if size {
                     0
@@ -1209,7 +1296,7 @@ impl Fx<'_, '_> {
         args: Vec<Arg>,
     ) -> Result<Value> {
         if let c::Intrinsic::Mem {
-            op: c::MemOp::LeaveInline,
+            op: c::MemOp::LeaveInline | c::MemOp::SliceBound,
         } = i
         {
             return Ok(Value::Use(Operand::Unit));
@@ -1254,6 +1341,17 @@ impl Fx<'_, '_> {
                 return self.bare_block(ret, address);
             }
             return self.mark_static(op, part(usize::from(stored)), ret);
+        }
+        if matches!(
+            i,
+            c::Intrinsic::Mem {
+                op: c::MemOp::PtrAddress
+            }
+        ) && let [Arg::Shared(place)] = args.as_slice()
+        {
+            let ptr = Place::local(self.temp(shared::byte_ptr()));
+            self.emit(Stmt::Assign(ptr.clone(), Value::SliceData(place.clone())));
+            return Ok(Value::PointerAddress(Operand::Read(ptr)));
         }
         let operands = args
             .into_iter()
@@ -1330,6 +1428,18 @@ impl Fx<'_, '_> {
             }
             if op == c::MemOp::FreshEmpty {
                 return self.bare_block(ret, Value::EmptyPtr);
+            }
+            if matches!(
+                op,
+                c::MemOp::TagSet | c::MemOp::TagClear | c::MemOp::TagBits
+            ) {
+                return self.tag_static(op, ins, ret, &operands);
+            }
+            if op == c::MemOp::PtrAddress {
+                let [p] = operands.as_slice() else {
+                    return Err(unsupported("invalid pointer address"));
+                };
+                return Ok(Value::PointerAddress(p.clone()));
             }
             if op == c::MemOp::PtrCast {
                 let ([p], FnResult::Owned { ty }) = (operands.as_slice(), ret) else {
@@ -1592,6 +1702,11 @@ impl Fx<'_, '_> {
             }
             c::RVal::Array { elems, .. } => Some(Value::Array(self.operands(elems)?)),
             c::RVal::Repeated { o, .. } => match self.operand(o)? {
+                // The operand was evaluated before this assignment.
+                // Runtime repetition requires a first element to copy.
+                Some(_) if matches!(&*self.rty(t)?, RTyKind::Array(_, 0)) => {
+                    Some(Value::Array(vec![]))
+                }
                 Some(o) => Some(Value::ArrayRepeat(o)),
                 None => return Err(unsupported("an array of logical values")),
             },
@@ -2023,6 +2138,26 @@ impl Fx<'_, '_> {
         let Some((g, types, evs, sig)) = self.target(f)? else {
             return Err(unsupported("an erased accessor"));
         };
+        if matches!(
+            sig.intrinsic,
+            Some(c::Intrinsic::Mem {
+                op: c::MemOp::CoerceRef | c::MemOp::CoerceMut
+            })
+        ) {
+            self.hold_coerce(x, &types, args)?;
+            self.flush(start, out);
+            return Ok(());
+        }
+        if matches!(
+            sig.intrinsic,
+            Some(c::Intrinsic::Mem {
+                op: c::MemOp::View | c::MemOp::ViewMut
+            })
+        ) {
+            self.hold_view(x, &types, args)?;
+            self.flush(start, out);
+            return Ok(());
+        }
         let FnResult::Places { components } = &sig.ret else {
             return Err(unsupported("a hold of a call that yields no place"));
         };

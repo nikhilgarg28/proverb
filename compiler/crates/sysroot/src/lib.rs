@@ -845,6 +845,30 @@ mod tests {
                     after: after.map(str::to_owned),
                 });
             }
+            // An implicit tag has no bit patterns. Omitting the empty
+            // vector would consume the next field as a vector length.
+            for (name, declared) in [("Implicit", false), ("Explicit", true)] {
+                p.enums.push(c::EnumDecl {
+                    storage: None,
+                    fixed_layout: false,
+                    name: name.into(),
+                    type_params: vec![],
+                    variants: vec![("A".into(), vec![]), ("B".into(), vec![])],
+                    linear: false,
+                    plain: true,
+                    copy: true,
+                    drop: None,
+                    model: None,
+                    union: false,
+                    tag: declared.then_some(c::Ty::Int {
+                        width: 8,
+                        signed: false,
+                        size: false,
+                    }),
+                    tag_values: if declared { vec![1, 9] } else { vec![] },
+                    phantom: false,
+                });
+            }
             c::terms::with_ids(&mut st, || {
                 let bytes = postcard::to_allocvec(&p).unwrap();
                 assert_eq!(postcard::from_bytes::<c::Program>(&bytes).unwrap(), p);

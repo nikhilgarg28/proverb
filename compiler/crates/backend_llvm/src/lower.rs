@@ -221,10 +221,21 @@ impl Lower<'_> {
             t,
         )
     }
-    /// The variant of the enum of type `ty` at `ptr`, as an `i32`.
+    /// The type of the tag that the enum of type `ty` stores, and its
+    /// alignment.
+    fn tag(&self, ty: TypeId) -> (u32, u32) {
+        let Type::Enum(e) = self.p.types[ty.0] else {
+            unreachable!("verified enum")
+        };
+        let bits = self.p.tag_bits(e);
+        (bits, self.layouts[ty.0].align.min(bits / 8))
+    }
+    /// The variant of the enum of type `ty` at `ptr`, as wide as its tag, or
+    /// an `i32` if it has none.
     fn variant(&mut self, ptr: &str, ty: TypeId) -> String {
         let Some(null) = self.layouts[ty.0].null else {
-            return self.expr(format!("load i32, ptr {ptr}, align 4"));
+            let (bits, align) = self.tag(ty);
+            return self.expr(format!("load i{bits}, ptr {ptr}, align {align}"));
         };
         let pointer = self.expr(format!("load ptr, ptr {ptr}, align 1"));
         let is_null = self.expr(format!("icmp eq ptr {pointer}, null"));
@@ -319,6 +330,10 @@ impl Lower<'_> {
             Operand::SizeOf(t) => Val {
                 ty: self.type_id(self.p.usize_type()),
                 v: self.layouts[t.0].size.to_string(),
+            },
+            Operand::OffsetOf(t, i) => Val {
+                ty: self.type_id(self.p.usize_type()),
+                v: self.layouts[t.0].fields[i].to_string(),
             },
             Operand::AlignOf(t) => Val {
                 ty: self.type_id(self.p.usize_type()),
@@ -510,6 +525,13 @@ impl Lower<'_> {
                 ty: expected,
                 v: self.operand(o).v,
             },
+            Value::PointerAddress(o) => {
+                let ptr = self.operand(o).v;
+                Val {
+                    ty: expected,
+                    v: self.expr(format!("ptrtoint ptr {ptr} to i64")),
+                }
+            }
             Value::PointerCast(o, t) => Val {
                 ty: *t,
                 v: self.operand(o).v,
@@ -584,7 +606,20 @@ impl Lower<'_> {
                 ty: self.type_id(self.p.usize_type()),
                 v: self.expr("load i64, ptr @pv_slot_top, align 8"),
             },
-            Value::Offset(base, bytes) => {
+            Value::PointerClear(p, mask) => {
+                let p = self.operand(p).v;
+                let mask = self.operand(mask).v;
+                let keep = self.expr(format!("xor i64 {mask}, -1"));
+                Val {
+                    ty: expected,
+                    v: self.expr(format!(
+                        "call ptr @llvm.ptrmask.p0.i64(ptr {p}, i64 {keep})"
+                    )),
+                }
+            }
+            // The mask positions are zero. Adding the tag has no carries.
+            // A high tag may temporarily take this pointer outside the block.
+            Value::PointerTag(base, bytes) | Value::Offset(base, bytes) => {
                 let base = self.operand(base).v;
                 let bytes = self.operand(bytes).v;
                 Val {
@@ -887,11 +922,13 @@ impl Lower<'_> {
                 self.zero(&ptr, self.layouts[expected.0].size);
                 // a union stores no tag (`types.union`), and the zeroed
                 // pointer of a nullable enum is already null
-                if let Value::Enum(e, tag, _) = v
+                if let Value::Enum(e, variant, _) = v
                     && !self.p.enums[*e].untagged
                     && self.layouts[expected.0].null.is_none()
                 {
-                    self.ins(format!("store i32 {tag}, ptr {ptr}, align 4"));
+                    let (bits, align) = self.tag(expected);
+                    let tag = self.p.tag_value(*e, *variant);
+                    self.ins(format!("store i{bits} {tag}, ptr {ptr}, align {align}"));
                 }
                 for (i, o) in os.iter().enumerate() {
                     let x = self.operand(o);
@@ -936,6 +973,13 @@ impl Lower<'_> {
                 Val {
                     ty: expected,
                     v: ptr,
+                }
+            }
+            Value::SliceData(p) => {
+                let (address, _) = self.place(p);
+                Val {
+                    ty: expected,
+                    v: self.expr(format!("load ptr, ptr {address}, align 1")),
                 }
             }
             Value::Len(p, _) => {
@@ -1040,25 +1084,37 @@ impl Lower<'_> {
                 let join = self.id();
                 let invalid = self.id();
                 let blocks = arms.iter().map(|_| self.id()).collect::<Vec<_>>();
+                let (bits, _) = self.tag(ty);
+                let Type::Enum(e) = self.p.types[ty.0] else {
+                    unreachable!("verified enum")
+                };
                 let cases = arms
                     .iter()
                     .zip(&blocks)
-                    .map(|(a, b)| format!("i32 {}, label %{b}", a.variant))
+                    .map(|(a, b)| format!("i{bits} {}, label %{b}", self.p.tag_value(e, a.variant)))
                     .collect::<Vec<_>>()
                     .join(" ");
-                // The tag is checked apart from the choice of an arm, so an
-                // arm proved impossible leaves no test behind.
-                let (dispatch, never) = (self.id(), self.id());
-                let valid = self.expr(format!("icmp ult i32 {tag}, {}", arms.len()));
-                self.ins(format!(
-                    "br i1 {valid}, label %{dispatch}, label %{invalid}"
-                ));
-                self.label(&invalid);
-                self.abort(6);
-                self.label(&dispatch);
-                self.ins(format!("switch i32 {tag}, label %{never} [ {cases} ]"));
-                self.label(&never);
-                self.ins("unreachable");
+                if self.p.enums[e].tag.is_some() {
+                    // Declared tags can have gaps and negative bit patterns.
+                    self.ins(format!(
+                        "switch i{bits} {tag}, label %{invalid} [ {cases} ]"
+                    ));
+                    self.label(&invalid);
+                    self.abort(6);
+                } else {
+                    // A dense compiler-chosen tag needs only one bounds check.
+                    let (dispatch, never) = (self.id(), self.id());
+                    let valid = self.expr(format!("icmp ult i32 {tag}, {}", arms.len()));
+                    self.ins(format!(
+                        "br i1 {valid}, label %{dispatch}, label %{invalid}"
+                    ));
+                    self.label(&invalid);
+                    self.abort(6);
+                    self.label(&dispatch);
+                    self.ins(format!("switch i32 {tag}, label %{never} [ {cases} ]"));
+                    self.label(&never);
+                    self.ins("unreachable");
+                }
                 let mut falls = false;
                 for (a, b) in arms.iter().zip(&blocks) {
                     self.label(b);

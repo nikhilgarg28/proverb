@@ -193,6 +193,7 @@ pub struct Env {
     pub pointer_width: u32,
     /// How the target aligns scalars.
     pub scalar_align: proverb_target::ScalarAlign,
+    pub big_endian: bool,
     pub members: LayeredMap<String, Member>,
     pub structs: LayeredMap<String, StructFields>,
     /// Permission types, by path: values of these types are logical.
@@ -203,6 +204,9 @@ pub struct Env {
     /// The structs and enums as Core declares them, for deciding which
     /// values need a drop (`core.ctx.drop`).
     pub adts: (LayeredVec<c::StructDecl>, LayeredVec<c::EnumDecl>),
+    /// A checked logical function for each fixed union.
+    #[serde(default)]
+    observations: LayeredMap<String, c::TmTree>,
     /// The `drop` function of each `Drop` implementation, by path
     /// (`core.check.drop-def`).
     pub drop_fns: LayeredSet<String>,
@@ -210,6 +214,9 @@ pub struct Env {
     pub large_types: BTreeSet<String>,
     #[serde(default)]
     pub(super) semantic_access: BTreeSet<String>,
+    #[serde(default)]
+    byte_views: BTreeSet<String>,
+    slice_bound: Option<String>,
     /// The traits with an instance at a large carrier: `Charter`, the
     /// trait of a memory's owner, and each trait over a carrier.
     #[serde(default)]
@@ -266,12 +273,29 @@ pub struct Env {
     /// The logic fn that is the language item "logic.pow": the power Core
     /// states shifts with (`Lang.pow`).
     pub pow_fn: Option<String>,
+    /// Logical address projections for whole words in a shared union read.
+    #[serde(default)]
+    ptr_addr: Option<String>,
+    #[serde(default)]
+    option_addr: Option<String>,
     /// The trait `DecidableEq` (language item `logic.decidable_eq`).
     decidable_eq: Option<String>,
     /// Logical indexing of an array or slice model uses the same element
     /// snapshot as an indexed place.
     #[serde(default)]
     pub list_get: Option<String>,
+    /// Byte extents reduce according to the source type, before a
+    /// snapshot erases the difference between text and a byte slice.
+    #[serde(default)]
+    byte_fits: Option<String>,
+    #[serde(default)]
+    reads_bytes: Option<String>,
+    #[serde(default)]
+    slice_reads_bytes: Option<String>,
+    #[serde(default)]
+    value_size: Option<String>,
+    #[serde(default)]
+    layout_align: Option<String>,
     pub funext_fn: Option<String>,
     #[serde(default)]
     memory_bound: Option<(String, String, String)>,
@@ -679,6 +703,9 @@ impl Env {
     /// that only elaborating the library's own bodies needs, like the
     /// stored library.
     pub fn freeze(&mut self) {
+        // Requests to export equations belong to this elaboration only.
+        // The checked equations themselves are already part of Core.
+        self.source_logic.clear();
         // An image does not store these.
         let left: Vec<_> = (self.logic_fns.local_mut())
             .map(|def| {
@@ -704,6 +731,7 @@ impl Env {
     fn share(&mut self) {
         self.adts.0.freeze();
         self.adts.1.freeze();
+        self.observations.freeze();
         self.model_inductives.freeze();
         self.members.freeze();
         self.structs.freeze();
@@ -1098,6 +1126,7 @@ pub fn drop_sig() -> c::FnSig {
             bounds: vec![],
             maybe_linear: false,
             copy: false,
+            byte_extent: false,
             phantom: false,
         }],
         generic: vec![],
@@ -1366,6 +1395,9 @@ fn logic_generics(d: &t::TypedDecl, params: &[t::TyParam]) -> Vec<LogicGeneric> 
                 if q.logical {
                     fixed.push(RECEIVER_SNAPSHOT.into());
                 }
+                fixed.push(RECEIVER_LAYOUT.into());
+                fixed.push(RECEIVER_FITS.into());
+                fixed.push(RECEIVER_SIZE.into());
                 (d.path_of(b.r#trait).to_string(), fixed)
             });
             LogicGeneric {
@@ -1482,6 +1514,7 @@ impl Env {
     pub fn on(target: proverb_target::Target) -> Env {
         Env {
             scalar_align: target.scalar_align,
+            big_endian: target.endian == proverb_target::Endian::Big,
             ..Env::empty(target.pointer_width.bits())
         }
     }
@@ -1492,14 +1525,18 @@ impl Env {
         Env {
             pointer_width,
             scalar_align: proverb_target::ScalarAlign::NATURAL,
+            big_endian: false,
             members: LayeredMap::new(),
             structs: LayeredMap::new(),
             perms: LayeredSet::new(),
             enums: LayeredMap::new(),
             adts: (LayeredVec::new(), LayeredVec::new()),
+            observations: LayeredMap::new(),
             drop_fns: LayeredSet::new(),
             large_types: BTreeSet::new(),
             semantic_access: BTreeSet::new(),
+            byte_views: BTreeSet::new(),
+            slice_bound: None,
             semantic_traits: BTreeSet::new(),
             lifted_models: BTreeMap::new(),
             logical_adts: LayeredMap::new(),
@@ -1518,8 +1555,15 @@ impl Env {
             unreachable_fns: LayeredSet::new(),
             statics: LayeredMap::new(),
             pow_fn: None,
+            ptr_addr: None,
+            option_addr: None,
             decidable_eq: None,
             list_get: None,
+            byte_fits: None,
+            reads_bytes: None,
+            slice_reads_bytes: None,
+            value_size: None,
+            layout_align: None,
             funext_fn: None,
             memory_bound: None,
             fungible: None,
@@ -1683,6 +1727,15 @@ impl Env {
                     {
                         inputs.contracts.insert(path, (d, f));
                     }
+                    if matches!(
+                        f.attrs.lang.as_deref(),
+                        Some("bytes.view" | "bytes.view_mut")
+                    ) {
+                        env.byte_views.insert(path.to_owned());
+                    }
+                    if f.attrs.lang.as_deref() == Some("mem.slice_bound") {
+                        env.slice_bound = Some(path.to_owned());
+                    }
                     if matches!(f.attrs.lang.as_deref(), Some("mem.store" | "mem.take")) {
                         if let Some(dep) = Self::memory_dependency(d, f) {
                             env.lifted_models.insert(
@@ -1696,7 +1749,13 @@ impl Env {
                     if matches!(
                         f.attrs.lang.as_deref(),
                         Some(
-                            "mem.via"
+                            "mem.view"
+                                | "mem.coerce_ref"
+                                | "mem.coerce_mut"
+                                | "mem.view_mut"
+                                | "mem.checked_view"
+                                | "mem.checked_view_mut"
+                                | "mem.via"
                                 | "mem.via_mut"
                                 | "mem.offset"
                                 | "mem.range_slice"
@@ -1733,10 +1792,27 @@ impl Env {
                     {
                         env.prelude_fns.insert(path.clone(), name.to_string());
                     }
+                    if byte_logic(f.attrs.lang.as_deref()) {
+                        env.byte_views.insert(path.clone());
+                    }
                     if f.attrs.lang.as_deref() == Some(POW) {
                         env.pow_fn = Some(path.clone());
+                    } else if f.attrs.lang.as_deref() == Some("mem.ptr_addr") {
+                        env.ptr_addr = Some(path.clone());
+                    } else if f.attrs.lang.as_deref() == Some("mem.option_addr") {
+                        env.option_addr = Some(path.clone());
                     } else if f.attrs.lang.as_deref() == Some("list.get") {
                         env.list_get = Some(path.clone());
+                    } else if f.attrs.lang.as_deref() == Some("bytes.fits") {
+                        env.byte_fits = Some(path.clone());
+                    } else if f.attrs.lang.as_deref() == Some("bytes.reads_bytes") {
+                        env.reads_bytes = Some(path.clone());
+                    } else if f.attrs.lang.as_deref() == Some("bytes.slice_reads_bytes") {
+                        env.slice_reads_bytes = Some(path.clone());
+                    } else if f.attrs.lang.as_deref() == Some("bytes.value_size") {
+                        env.value_size = Some(path.clone());
+                    } else if f.attrs.lang.as_deref() == Some("layout.align") {
+                        env.layout_align = Some(path.clone());
                     } else if f.attrs.lang.as_deref() == Some("funext") {
                         env.funext_fn = Some(path.clone());
                     }
@@ -1903,8 +1979,18 @@ impl Env {
                 env.semantic_access.insert(path.to_owned());
             }
         }
+        // The standard library normally reduces its definitions directly.
+        // Byte and zero definitions obey source opacity even there. Export
+        // their equations for explicit openings in downstream modules.
+        let mut byte_traits = BTreeSet::new();
         for (d, tr) in &traits {
             let path = d.path_of(d.path);
+            if matches!(
+                d.lang.as_deref(),
+                Some("bytes.into" | "bytes.try" | "bytes.zero")
+            ) {
+                byte_traits.insert(path);
+            }
             if env.core_trait(path) == "Charter"
                 || env.memory_interface() == Some(path)
                 || tr.type_params.iter().any(|p| env.carrier(d, p))
@@ -1919,6 +2005,13 @@ impl Env {
         // A struct's own model, from its `Model` implementation, replaces
         // its structural one (`types.logical.model.replace`).
         for &(d, i, tr) in &implementations {
+            if byte_traits.contains(d.path_of(tr.r#trait)) {
+                for (member, path) in &i.members {
+                    if matches!(member.as_str(), "bytes" | "valid" | "reads" | "zero") {
+                        env.source_logic.insert(d.path_of(*path).to_owned(), true);
+                    }
+                }
+            }
             if d.path_of(tr.r#trait) != MODEL {
                 continue;
             }
@@ -2302,6 +2395,18 @@ impl Env {
         // Only unresolved witnesses can depend on the receiver's field
         // shapes. Retry them with the newly available aggregate layouts.
         collect_witnesses(&mut env);
+        // The writer calls in each observation need the implementations'
+        // logical members. Logical clients in this package need the
+        // observation by the time their signatures are lowered.
+        for &d in &aggregates {
+            if let t::DeclKind::Enum(e) = &d.kind
+                && e.union
+                && e.fixed_layout
+                && let Some(body) = Types::new(&env, d).union_observation(e)
+            {
+                env.observations.insert(d.path_of(d.path).to_string(), body);
+            }
+        }
         // A logic fn that does not lower keeps none, and its own
         // elaboration reports why. A logic fn is lowered after the logic
         // fns its declaration names, so a call meets the callee's
@@ -2532,6 +2637,17 @@ impl Env {
     /// The layout of the run-time type `t` (`mach.value`), that of each type
     /// parameter given by `open`; none where a part's is not known.
     fn layout(&self, t: &c::Ty, open: &dyn Fn(&str) -> Option<c::TmTree>) -> Option<c::TmTree> {
+        c::layout::layout_of(&mut self.layout_declarations(open), t)
+    }
+
+    fn offset(&self, t: &c::Ty, field: &str) -> Option<c::layout::FieldOffset> {
+        c::layout::offset_of(&mut self.layout_declarations(&|_| None), t, field)
+    }
+
+    fn layout_declarations<'a>(
+        &'a self,
+        open: &'a dyn Fn(&str) -> Option<c::TmTree>,
+    ) -> impl c::layout::Declarations<'a> {
         struct Declarations<'a> {
             env: &'a Env,
             open: &'a dyn Fn(&str) -> Option<c::TmTree>,
@@ -2572,7 +2688,7 @@ impl Env {
                 }
             }
         }
-        c::layout::layout_of(&mut Declarations { env: self, open }, t)
+        Declarations { env: self, open }
     }
 
     /// A value of the type exists only in checking.
@@ -3424,6 +3540,17 @@ fn elaborate_with_reads(
                         prims,
                     )
                 }
+                None if matches!(
+                    f.attrs.lang.as_deref(),
+                    Some("slice.as_array" | "slice.as_mut_array")
+                ) =>
+                {
+                    (
+                        Some(array_loan_body(st, d.node, &sig)?),
+                        Origins::default(),
+                        BTreeMap::new(),
+                    )
+                }
                 // A primitive whose `gives` states its result: a body that
                 // calls the primitive, whose `gives` the search proves from
                 // what the operation computes (`core.check.prim`), so it
@@ -3573,6 +3700,7 @@ fn elaborate_with_reads(
                     let i = id.0 as usize;
                     i < s.indices.len() || env.logical(d, s.locals[i].ty)
                 });
+            let mut earlier = Vec::new();
             let fields = s
                 .fields
                 .iter()
@@ -3588,8 +3716,11 @@ fn elaborate_with_reads(
                         return Ok((f.name.clone(), tys.ty(st, d.node, f.ty)?));
                     }
                     let mut scope = logic::Scope::new(&logical, &modeled, &names);
-                    let entry = tys.entry_type(d.node, f.ty, &mut scope)?;
-                    let entry = logic::entry_core(st, &entry);
+                    scope.field_proofs = std::mem::take(&mut earlier);
+                    let prop = tys.entry_type(d.node, f.ty, &mut scope)?;
+                    let entry = logic::entry_core(st, &prop);
+                    earlier = scope.field_proofs;
+                    earlier.push((f.name.clone(), prop));
                     Ok((f.name.clone(), c::Ty::logical(entry)))
                 })
                 .collect::<R<Vec<_>>>()?;
@@ -3608,6 +3739,8 @@ fn elaborate_with_reads(
                 None => None,
             };
             let s = c::StructDecl {
+                fixed_layout: s.fixed_layout,
+                coerce_field: s.coerce_field,
                 c_abi: s.c_abi,
                 model,
                 own,
@@ -3656,15 +3789,22 @@ fn elaborate_with_reads(
                 .collect::<R<Vec<_>>>()?;
             let model = (env.models.get(&name)).map(|m| c::tree::id(st, &m.whole()));
             Ok(Elaborated::Enum(c::EnumDecl {
+                fixed_layout: e.fixed_layout,
                 model,
                 name,
                 type_params: tys.ty_params(st, d.node, &e.type_params)?,
                 variants,
+                tag: e.tag.map(|i| tys.int_ty(i)),
+                tag_values: e.tag_values.clone(),
                 plain: !e.linear && !e.drops,
                 linear: e.linear,
                 copy: e.copy,
                 drop: e.drop.map(|f| d.path_of(f).to_string()),
                 union: e.union,
+                storage: env
+                    .observations
+                    .get(d.path_of(d.path))
+                    .map(|t| c::tree::id(st, t)),
                 phantom: e.phantom,
             }))
         }
@@ -4086,10 +4226,7 @@ fn elaborate_with_reads(
                 .iter()
                 .rev()
                 .fold(c::TmTree::Sort { u: 0 }, |r, a| c::tree::pi(a.clone(), r));
-            let value = domains
-                .iter()
-                .rev()
-                .fold(c::tree::c("True", &[]), |r, a| c::tree::lam(a.clone(), r));
+            let value = opaque_proposition(&domains);
             let lower = |st: &mut Store, t: &c::TmTree| {
                 c::tree::lower_closed_at(st, env.type_decls(), t).or_else(|_| {
                     unsupported(d.node, "a proposition the proof checker does not represent")
@@ -4107,7 +4244,62 @@ fn elaborate_with_reads(
     }
 }
 
+/// The hidden body of a primitive proposition (logic.prop.opaque).
+/// Its type is Prop, never a proof. No equation may be exported for it.
+fn opaque_proposition(domains: &[c::TmTree]) -> c::TmTree {
+    domains
+        .iter()
+        .rev()
+        .fold(c::tree::c("True", &[]), |r, a| c::tree::lam(a.clone(), r))
+}
+
 const RECEIVER_SNAPSHOT: &str = "$receiver_snapshot";
+
+/// A logical member can quantify over the receiver's layout even
+/// when its model and snapshot types determine no size.
+const RECEIVER_LAYOUT: &str = "$receiver_layout";
+
+/// A law mentioning fits<Self> depends on how the receiver interprets
+/// byte counts. Neither its model nor its snapshot determines that rule.
+const RECEIVER_FITS: &str = "$receiver_fits";
+
+/// For a byte writer the size of the receiver's value may also
+/// depend on its snapshot, for example the length of a slice.
+const RECEIVER_SIZE: &str = "$receiver_size";
+
+// These logic functions, like a view, quantify over unsized receivers.
+fn byte_logic(item: Option<&str>) -> bool {
+    matches!(
+        item,
+        Some(
+            "lifetime.reads_model"
+                | "bytes.len"
+                | "bytes.reads_bytes"
+                | "bytes.bytes_read"
+                | "bytes.there_and_back"
+        )
+    )
+}
+
+fn receiver_layout_size(width: u32, name: &str) -> c::TmTree {
+    use c::tree as tr;
+    tr::apps(
+        tr::c("Layout.size", &[]),
+        [
+            tr::nat(c::layout::max_size(width)),
+            tr::var(&c::kernel::layout_name(name)),
+        ],
+    )
+}
+
+fn sized_fits(width: u32, name: &str) -> c::TmTree {
+    use c::tree as tr;
+    let size = receiver_layout_size(width, name);
+    tr::lam(
+        tr::c("Nat", &[]),
+        tr::eq(tr::c("Nat", &[]), tr::bound(0), size),
+    )
+}
 
 /// Whether a type parameter of the implementation `i` of `tr` for `carrier`
 /// is in no type that Core selects it by.
@@ -4122,12 +4314,21 @@ fn hides_a_parameter(
     if i.type_params.is_empty() {
         return Ok(false);
     }
-    let mut shown = vec![];
-    c::kernel::ty_params_of(carrier, &mut shown);
+    // Match the two kinds of parameters distinguished by Core. An
+    // array shows its length just as it shows its element type.
+    let (mut types, mut lengths) = (vec![], vec![]);
+    let mut collect = |ty: &c::Ty| {
+        c::kernel::ty_params_of(ty, &mut types);
+        c::kernel::const_params_of(ty, &mut lengths);
+    };
+    collect(carrier);
     for a in &tr.args {
-        c::kernel::ty_params_of(&tys.ty(st, node, *a)?, &mut shown);
+        collect(&tys.ty(st, node, *a)?);
     }
-    Ok(i.type_params.iter().any(|q| !shown.contains(&q.name)))
+    Ok(i.type_params.iter().any(|q| {
+        let shown = if q.r#const { &lengths } else { &types };
+        !shown.contains(&q.name)
+    }))
 }
 
 /// The interface's hidden associated type for the snapshot type of the
@@ -4452,6 +4653,42 @@ fn build_interface(
                 iface.assocs.push(RECEIVER_SNAPSHOT.into());
                 iface.params.push("Self".into());
             }
+            let layout = c::kernel::layout_name("Self");
+            if iface
+                .members
+                .iter()
+                .any(|(_, ty)| ty.any_var(&|x| x == layout))
+            {
+                iface.assocs.push(RECEIVER_LAYOUT.into());
+                iface.params.push(layout.clone());
+                iface
+                    .families
+                    .insert(layout, c::layout::layout_type(env.pointer_width));
+            }
+            if iface
+                .members
+                .iter()
+                .any(|(_, ty)| ty.any_var(&|x| x == RECEIVER_FITS))
+            {
+                iface.assocs.push(RECEIVER_FITS.into());
+                iface.params.push(RECEIVER_FITS.into());
+                iface.families.insert(
+                    RECEIVER_FITS.into(),
+                    c::tree::pi(c::tree::c("Nat", &[]), c::TmTree::Sort { u: 0 }),
+                );
+            }
+            if iface
+                .members
+                .iter()
+                .any(|(_, ty)| ty.any_var(&|x| x == RECEIVER_SIZE))
+            {
+                iface.assocs.push(RECEIVER_SIZE.into());
+                iface.params.push(RECEIVER_SIZE.into());
+                iface.families.insert(
+                    RECEIVER_SIZE.into(),
+                    c::tree::pi(c::tree::var("Self"), c::tree::c("Nat", &[])),
+                );
+            }
             // likewise an associated type's snapshot, which the trait
             // names as `Self`'s associated type is in Core (`Kernel.shapeOfTy`)
             for n in &tr.assocs {
@@ -4699,9 +4936,16 @@ fn iface_supers(
     // the associated types their interfaces take, before any dictionary
     for s in &chosen {
         let si = &env.interfaces[s];
-        if !si.families.is_empty() {
+        // A receiver layout is a value shared by a trait and all
+        // of its supertraits. It has no logical indices of its own.
+        if si
+            .families
+            .keys()
+            .any(|p| *p != c::kernel::layout_name("Self"))
+        {
             return Err(INDEXED);
         }
+        iface.families.extend(si.families.clone());
         if si.params.len() != 1 + si.assocs.len() + si.supers.len() {
             return Err(ARGUMENTS);
         }
@@ -4709,10 +4953,11 @@ fn iface_supers(
             if assoc_snapshot(n).is_some() {
                 return Err(SNAPSHOT);
             }
-            let hidden = match n == RECEIVER_SNAPSHOT || super_assoc(n).is_some() {
-                true => n.clone(),
-                false => super_assoc_name(s, n),
-            };
+            let hidden =
+                match n == RECEIVER_SNAPSHOT || n == RECEIVER_LAYOUT || super_assoc(n).is_some() {
+                    true => n.clone(),
+                    false => super_assoc_name(s, n),
+                };
             iface.hide(tr, hidden, p.clone());
         }
     }
@@ -5257,6 +5502,7 @@ pub(crate) fn elaborate_program_over<'b>(
     let mut p = c::Program {
         pointer_width: Some(env.pointer_width),
         scalar_align: env.scalar_align,
+        big_endian: env.big_endian,
         scope_trait: env.scope_trait.clone(),
         scope_trait_mut: env.scope_trait_mut.clone(),
         ..Default::default()
@@ -5467,6 +5713,7 @@ fn semantic_memory(
         let context = c::Program {
             pointer_width: Some(env.pointer_width),
             scalar_align: env.scalar_align,
+            big_endian: env.big_endian,
             structs: p.structs.clone().after(&base.structs),
             enums: p.enums.clone().after(&base.enums),
             snaps: p.snaps.clone().after(&base.snaps),
@@ -5694,6 +5941,7 @@ fn declarations_of(p: &c::Program) -> c::Program {
     c::Program {
         pointer_width: p.pointer_width,
         scalar_align: p.scalar_align,
+        big_endian: p.big_endian,
         inductives: p.inductives.clone(),
         snaps: p.snaps.clone(),
         definitions: Default::default(),
@@ -7735,6 +7983,33 @@ impl Types<'_> {
 
     fn literal(&self, st: &mut Store, e: &t::Expr, lit: &t::Lit) -> R<c::Const> {
         Ok(match lit {
+            t::Lit::Offset { record, field } => {
+                let t = self.ty(st, e.node, *record)?;
+                let Some(offset) = self.env.offset(&t, field) else {
+                    return unsupported(e.node, "a field offset that depends on a type parameter");
+                };
+                if offset.exceeded {
+                    return Err(Unsupported {
+                        node: e.node,
+                        file: None,
+                        construct: "a field offset".into(),
+                        internal: false,
+                        diagnostic: Some(SourceError {
+                            file: self.d.file,
+                            code: crate::codes::NOT_BUILT.0,
+                            message: SourceMessage::Plain(
+                                "this field offset cannot be built because the record or a part of it exceeds the target's size limit",
+                            ),
+                            help: "Reduce the record or its fields to at most `isize::MAX` bytes."
+                                .into(),
+                        }),
+                    });
+                }
+                let Some(n) = offset.bytes else {
+                    return unsupported(e.node, "a field offset that depends on a type parameter");
+                };
+                return self.literal(st, e, &t::Lit::Int(n.to_string()));
+            }
             t::Lit::Int(digits) => {
                 let c::Ty::Int {
                     width,
@@ -8127,15 +8402,7 @@ impl Types<'_> {
         s: Option<&mut logic::Scope>,
     ) -> R<c::Ty> {
         Ok(match self.d.ty(id) {
-            t::Ty::Int(i) => {
-                let (width, signed) = self.int(*i);
-                let size = matches!(i, t::IntTy::Isize | t::IntTy::Usize);
-                c::Ty::Int {
-                    width,
-                    signed,
-                    size,
-                }
-            }
+            t::Ty::Int(i) => self.int_ty(*i),
             t::Ty::Bool => c::Ty::Bool,
             t::Ty::Char => c::Ty::Char,
             t::Ty::Float { width } => c::Ty::Float { width: *width },
@@ -8457,6 +8724,16 @@ impl Types<'_> {
         Ok(c::Ty::Tuple { elems, proofs })
     }
 
+    fn int_ty(&self, i: t::IntTy) -> c::Ty {
+        let (width, signed) = self.int(i);
+        let size = matches!(i, t::IntTy::Isize | t::IntTy::Usize);
+        c::Ty::Int {
+            width,
+            signed,
+            size,
+        }
+    }
+
     fn int(&self, i: t::IntTy) -> (u32, bool) {
         use t::IntTy::*;
         match i {
@@ -8530,7 +8807,18 @@ impl Types<'_> {
                     out.bindings.push((n.clone(), ty));
                     continue;
                 }
-                let snapshot = if n == RECEIVER_SNAPSHOT {
+                let snapshot = if let Some(extent) = self.extent_binding(recv, n) {
+                    extent
+                } else if n == RECEIVER_LAYOUT {
+                    c::tree::var(&c::kernel::layout_name(recv))
+                } else if n == RECEIVER_FITS {
+                    sized_fits(self.env.pointer_width, recv)
+                } else if n == RECEIVER_SIZE {
+                    c::tree::lam(
+                        c::tree::var(recv),
+                        receiver_layout_size(self.env.pointer_width, recv),
+                    )
+                } else if n == RECEIVER_SNAPSHOT {
                     c::TmTree::Var { x: recv.into() }
                 } else if argument_snapshot(n).is_some()
                     || assoc_snapshot(n).is_some_and(|m| {
@@ -8552,6 +8840,42 @@ impl Types<'_> {
         Ok(out)
     }
 
+    fn byte_view(&self) -> bool {
+        if let t::DeclKind::LogicFn(f) = &self.d.kind {
+            return byte_logic(f.attrs.lang.as_deref());
+        }
+        let t::DeclKind::Fn(f) = &self.d.kind else {
+            return false;
+        };
+        matches!(
+            f.attrs.lang.as_deref(),
+            Some(
+                "mem.slice_bound"
+                    | "mem.view"
+                    | "mem.view_mut"
+                    | "mem.checked_view"
+                    | "mem.checked_view_mut"
+                    | "lifetime.accepts"
+                    | "lifetime.view_shared"
+                    | "lifetime.view_exclusive"
+                    | "bytes.view"
+                    | "bytes.view_mut"
+            )
+        )
+    }
+
+    fn extent_binding(&self, a: &str, n: &str) -> Option<c::TmTree> {
+        if !self.byte_view() {
+            return None;
+        }
+        let name = match n {
+            RECEIVER_FITS => "fits_bytes",
+            RECEIVER_SIZE => "value_size",
+            _ => return None,
+        };
+        Some(c::tree::var(&format!("{a}::{name}")))
+    }
+
     fn ty_params(&self, st: &mut Store, node: t::NodeId, ps: &[t::TyParam]) -> R<Vec<c::TyParam>> {
         ps.iter()
             .map(|p| {
@@ -8567,6 +8891,7 @@ impl Types<'_> {
                     bounds,
                     maybe_linear: p.maybe_linear,
                     copy: p.copy,
+                    byte_extent: self.byte_view(),
                     phantom: false,
                 })
             })
@@ -8713,6 +9038,20 @@ impl Types<'_> {
             // std's `abort(&Abort) -> !` ends the run (RFC 0080 D7)
             Some(item) if item == ABORT && f.body.is_none() => Some(c::Intrinsic::Abort),
             Some(item) if item == UNREACHABLE => None,
+            Some(item)
+                if matches!(
+                    item.as_str(),
+                    "bytes.view" | "bytes.view_mut" | "lifetime.accepts"
+                ) && f.body.is_some() =>
+            {
+                None
+            }
+            Some(item)
+                if matches!(item.as_str(), "slice.as_array" | "slice.as_mut_array")
+                    && f.body.is_none() =>
+            {
+                None
+            }
             // an ordinary Core function, whose mark type checking read
             Some(item)
                 if t::PROJECTIONS.contains(&item.as_str())
@@ -8960,6 +9299,36 @@ impl Types<'_> {
     }
 }
 
+/// Slice accessors are ordinary checked Core definitions. The place
+/// checks the equality, and the caller gets only the postconditions the
+/// checker can establish for this yield and its eventual writeback.
+fn array_loan_body(st: &mut Store, node: t::NodeId, sig: &c::FnSig) -> R<c::Stmt> {
+    let ([(source, _)], [need], c::FnResult::Places { components }) =
+        (&sig.params[..], &sig.needs[..], &sig.ret)
+    else {
+        return unsupported(node, "an array loan without its slice and length");
+    };
+    let [(_, c::Ty::Array { len, .. })] = &components[..] else {
+        return unsupported(node, "an array loan without an array result");
+    };
+    let p = c::Place::Fixed {
+        p: Box::new(c::Place::Loc { x: source.clone() }),
+        width: len.clone(),
+        proof: c::tree::id(
+            st,
+            &c::TmTree::Var {
+                x: need.name.clone(),
+            },
+        ),
+    };
+    let gives = (0..sig.gives.len() as u32)
+        .map(|id| c::LArg::Term {
+            t: c::tree::id(st, &c::TmTree::Hole { id }),
+        })
+        .collect();
+    Ok(c::Stmt::RetPlaces { ps: vec![p], gives })
+}
+
 /// The body of a `std` function that is a primitive operation and states
 /// its result in `gives`: `r := $op(params; needs); return r`, each `gives`
 /// a hole. The function becomes an ordinary one; the primitive is named as
@@ -9106,7 +9475,23 @@ fn prim_call_body(
 /// its language item.
 fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
     Some(match item {
+        "mem.zeroed" => c::MemOp::Zeroed,
+        "mem.slice_bound" => c::MemOp::SliceBound,
+        "mem.coerce_ref" => c::MemOp::CoerceRef,
+        "mem.view" | "mem.checked_view" => c::MemOp::View,
+        "mem.coerce_mut" => c::MemOp::CoerceMut,
+        "mem.view_mut" | "mem.checked_view_mut" => c::MemOp::ViewMut,
+        "mem.tag_set" => c::MemOp::TagSet,
+        "mem.tag_clear" => c::MemOp::TagClear,
+        "mem.tag_bits" => c::MemOp::TagBits,
+        "mem.ptr_address" | "mem.slice_address" => c::MemOp::PtrAddress,
+        "mem.grants_aligned" => c::MemOp::GrantsAligned,
+        "mem.coerce_cells" => c::MemOp::CoerceCells,
+        "mem.recast" => c::MemOp::Recast,
         "mem.ptr_cast" => c::MemOp::PtrCast,
+        "mem.coerce" => c::MemOp::Coerce,
+        "mem.common" => c::MemOp::Common,
+        "mem.transmute" | "mem.read_representation" => c::MemOp::Transmute,
         "mem.offset" => c::MemOp::Offset,
         "mem.fresh_empty" => c::MemOp::FreshEmpty,
         "mem.reserve_system" => c::MemOp::ReserveSystem,
@@ -9124,6 +9509,8 @@ fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
         "mem.take" => c::MemOp::Take,
         "mem.store" => c::MemOp::Store,
         "mem.size_of" => c::MemOp::SizeOf,
+        "marker.same_type" => c::MemOp::SameType,
+        "mem.view_stride" => c::MemOp::ViewStride,
         "mem.align_of" => c::MemOp::AlignOf,
         _ => return None,
     })
@@ -10690,6 +11077,7 @@ fn root(p: &c::Place) -> Option<&str> {
         c::Place::Stat { .. } => None,
         c::Place::Field { p, .. }
         | c::Place::Elem { p, .. }
+        | c::Place::Fixed { p, .. }
         | c::Place::Range { p, .. }
         | c::Place::Payload { p, .. }
         | c::Place::AnyPayload { p } => root(p),
@@ -11731,6 +12119,43 @@ impl<'a> Body<'a> {
         self.exclusive.insert(x.clone(), kept.collect());
         self.held_from
             .insert(x.clone(), args.iter().flat_map(lent_roots).collect());
+        // A run of elements in memory cannot exceed the address
+        // space. Attach that fact to the original place, after argument
+        // evaluation and before the loan. In particular a logical list
+        // of the same element type does not acquire a size bound.
+        if self
+            .tys
+            .env
+            .byte_views
+            .contains(&self.tys.path(callee.item))
+            // The trait receiver is the source. Target::types on a
+            // member call contains only the member's own arguments.
+            && let Some(src) = callee.types.first()
+            && (matches!(self.tys.d.ty(*src), t::Ty::Slice(_)) || self.tys.byte_view())
+            && let Some(c::Arg::Shr { p } | c::Arg::Mut { p }) = args.first()
+            && let Some(g) = self.tys.env.slice_bound.clone()
+        {
+            let source = self.body_ty(e.node, *src)?;
+            let dst = self.temp(c::Ty::unit());
+            let proof = self.fresh("extent");
+            self.push(Frame::Assign {
+                value: self.at,
+                p: c::Place::Loc { x: dst.clone() },
+                r: c::RVal::Call {
+                    f: c::Target {
+                        callee: c::Callee::Fn { g },
+                        types: vec![source],
+                        indices: vec![],
+                        evidence: vec![],
+                    },
+                    args: vec![c::Arg::Shr { p: p.clone() }],
+                    largs: vec![],
+                    binds: vec![proof],
+                    apart: vec![],
+                },
+            });
+            self.end(&dst)?;
+        }
         self.push(Frame::HoldCall {
             x: x.clone(),
             f,
@@ -16341,6 +16766,20 @@ impl<'a> Body<'a> {
                 self.giving = Some(entries.clone());
                 self.operand_before(value, later)
             }
+            K::Lit(lit @ t::Lit::Offset { record, field }) => {
+                let t = self.tys.ty(self.st, e.node, *record)?;
+                // Even a leading field needs the record's layout at build
+                // time. An instantiation can exceed the target size limit.
+                if t.is_closed() && self.tys.env.offset(&t, field).is_some() {
+                    return Ok(c::Operand::Const {
+                        c: self.lit(e, lit)?,
+                    });
+                }
+                Ok(c::Operand::OffsetOf {
+                    record: Box::new(t),
+                    field: field.clone(),
+                })
+            }
             K::Lit(lit) => Ok(c::Operand::Const {
                 c: self.lit(e, lit)?,
             }),
@@ -17058,6 +17497,22 @@ impl<'a> Body<'a> {
             .map(|t| self.body_ty(node, *t))
             .collect::<R<Vec<_>>>()?;
         let env = self.tys.env;
+        if env.byte_views.contains(&path)
+            && types
+                .iter()
+                .any(|ty| c::layout::exceeds_limit(&mut env.layout_declarations(&|_| None), ty))
+        {
+            return Err(Unsupported {
+                node, file: None,
+                construct: "a byte view".into(), internal: false,
+                diagnostic: Some(SourceError {
+                    file: self.tys.d.file,
+                    code: crate::codes::NOT_BUILT.0,
+                    message: SourceMessage::Plain("this view is too large for the target"),
+                    help: "Reduce the size of the borrowed value or its parts to at most `isize::MAX` bytes.".into(),
+                }),
+            });
+        }
         let large = |st: &mut Store, u: &c::Ty| {
             matches!(u, c::Ty::Logical { ty, .. }
                 if trees::prop_of(st, ty).is_some_and(|s| env.large(&s)))
@@ -22284,6 +22739,7 @@ fn separation(p: &c::Place, q: &c::Place) -> Separation {
             c::Place::Loc { .. } | c::Place::Stat { .. } => return p,
             c::Place::Field { p: b, .. }
             | c::Place::Elem { p: b, .. }
+            | c::Place::Fixed { p: b, .. }
             | c::Place::Range { p: b, .. }
             | c::Place::Payload { p: b, .. }
             | c::Place::AnyPayload { p: b } => b,

@@ -153,11 +153,20 @@ impl Lower<'_, '_> {
             self.copy(ptr, value.value, self.shared.layouts[value.ty.0].size);
         }
     }
-    /// The variant of the enum of type `ty` at `ptr`, as an `i32`.
+    /// The type of the tag that the enum of type `ty` stores.
+    fn tag(&self, ty: TypeId) -> types::Type {
+        let Type::Enum(e) = self.shared.p.types[ty.0] else {
+            unreachable!("verified enum")
+        };
+        types::Type::int(self.shared.p.tag_bits(e) as u16).expect("verified tag")
+    }
+    /// The variant of the enum of type `ty` at `ptr`, as wide as its tag, or
+    /// an `i32` if it has none.
     fn variant(&mut self, ptr: ir::Value, ty: TypeId) -> ir::Value {
         let flags = MemFlagsData::new();
         let Some(null) = self.shared.layouts[ty.0].null else {
-            return self.b.ins().load(types::I32, flags, ptr, 0);
+            let tag = self.tag(ty);
+            return self.b.ins().load(tag, flags, ptr, 0);
         };
         let pointer = self.b.ins().load(types::I64, flags, ptr, 0);
         let is_null = self.b.ins().icmp_imm_u(IntCC::Equal, pointer, 0);
@@ -682,12 +691,12 @@ impl Lower<'_, '_> {
                 ty: self.type_id(Type::Unit),
                 value: self.b.ins().iconst(types::I64, 0),
             },
-            Operand::SizeOf(t) | Operand::AlignOf(t) => {
+            Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::OffsetOf(t, _) => {
                 let l = &self.shared.layouts[t.0];
-                let n = if matches!(o, Operand::SizeOf(_)) {
-                    l.size
-                } else {
-                    l.align
+                let n = match *o {
+                    Operand::SizeOf(_) => l.size,
+                    Operand::OffsetOf(_, i) => l.fields[i],
+                    _ => l.align,
                 };
                 let ty = self.shared.p.usize_type();
                 let word = if self.shared.p.pointer_bits() == 32 {
@@ -949,6 +958,13 @@ impl Lower<'_, '_> {
                     value: ptr,
                 }
             }
+            proverb_erase::Value::SliceData(p) => {
+                let (ptr, _) = self.place(p);
+                Value {
+                    ty: expected,
+                    value: self.b.ins().load(types::I64, MemFlagsData::new(), ptr, 0),
+                }
+            }
             proverb_erase::Value::Len(p, _) => {
                 let (ptr, ty) = self.place(p);
                 let value = match self.shared.p.types[ty.0] {
@@ -1185,7 +1201,11 @@ impl Lower<'_, '_> {
                 // a union stores no tag (`types.union`), and the zeroed
                 // pointer of a nullable enum is already null
                 if !self.shared.p.enums[*e].untagged && self.shared.layouts[ty.0].null.is_none() {
-                    let tag = self.b.ins().iconst(types::I32, *variant as i64);
+                    let bits = self.tag(ty);
+                    let tag = self
+                        .b
+                        .ins()
+                        .iconst(bits, self.shared.p.tag_value(*e, *variant) as i64);
                     self.b.ins().store(MemFlagsData::new(), tag, ptr, 0);
                 }
                 for (i, field) in fields.iter().enumerate() {
@@ -1209,6 +1229,10 @@ impl Lower<'_, '_> {
                 };
                 self.load(ptr.value, t)
             }
+            proverb_erase::Value::PointerAddress(o) => Value {
+                ty: expected,
+                value: self.operand(o).value,
+            },
             proverb_erase::Value::PointerCast(o, ty) => Value {
                 ty: *ty,
                 value: self.operand(o).value,
@@ -1295,7 +1319,17 @@ impl Lower<'_, '_> {
                     value: self.b.ins().load(types::I64, MemFlagsData::new(), top, 0),
                 }
             }
-            proverb_erase::Value::Offset(base, bytes) => {
+            proverb_erase::Value::PointerClear(p, mask) => {
+                let p = self.operand(p).value;
+                let mask = self.operand(mask).value;
+                let keep = self.b.ins().bnot(mask);
+                Value {
+                    ty: expected,
+                    value: self.b.ins().band(p, keep),
+                }
+            }
+            proverb_erase::Value::PointerTag(base, bytes)
+            | proverb_erase::Value::Offset(base, bytes) => {
                 let base = self.operand(base).value;
                 let bytes = self.operand(bytes).value;
                 Value {
@@ -1418,7 +1452,10 @@ impl Lower<'_, '_> {
                     .collect::<Vec<_>>();
                 let mut switch = Switch::new();
                 for (arm, block) in arms.iter().zip(&blocks) {
-                    switch.set_entry(arm.variant as u128, *block);
+                    let Type::Enum(e) = self.shared.p.types[ty.0] else {
+                        unreachable!("verified enum")
+                    };
+                    switch.set_entry(u128::from(self.shared.p.tag_value(e, arm.variant)), *block);
                 }
                 switch.emit(&mut self.b, tag, invalid);
                 self.b.switch_to_block(invalid);

@@ -5,7 +5,7 @@ conservative-extern/private-callback.accept.prvb P0300
 const-item/const-static-text.accept.prvb P0100
 core-semantics/charter-empty.accept.prvb P0312
 core-semantics/permission-struct.accept.prvb P0300
-fn-accessor/accessor-write-updates-model.accept.prvb P0230
+fn-accessor/accessor-write-updates-model.accept.prvb P0203
 fn-accessor/shared-accessors-generic-records.accept.prvb P0300
 fn-closure/closure-consumes-once.accept.prvb P0300
 fn-closure/for-filter-captures-ref.accept.prvb P0203
@@ -36,7 +36,7 @@ logic-decide/derived-with-fields.accept.prvb P0300
 logic-fn/recursion-inside-part-of-body.accept.prvb P0300
 logic-hole/constructor-facts.accept.prvb P0017
 logic-match-refine/arm-states-variable.accept.prvb P0225
-logic-prop/witness-used-in-proof.accept.prvb P0300
+logic-prop/witness-used-in-proof.accept.prvb P0312
 logic-rewrite/snapshot-rewrite-dependent-fields.accept.prvb P0312
 machine/assign-replace-then-drop.accept.prvb P0100
 machine/birth-corp-binding.accept.prvb P0100
@@ -165,8 +165,6 @@ types-logical/size-equation.accept.prvb P0300
 types-logical/snapshot-numeral-inferred.accept.prvb P0225
 types-param/linear-elements-consumed.accept.prvb P0300
 types-recursive/values-of-a-list.accept.prvb P0203
-types-slice/array-loan.accept.prvb P0100
-types-slice/empty-array-loan.accept.prvb P0100
 types-static/address-for-c.accept.prvb P0100
 types-static/empty-text-address.accept.prvb P0100
 types-static/form-literals.accept.prvb P0100
@@ -179,9 +177,9 @@ types-static/static-field.accept.prvb P0100
 types-static/text-address-for-c.accept.prvb P0100
 values-alias/alias-as-accessor-result.accept.prvb P0300
 values-alias/alias-per-iteration.accept.prvb P0100
-values-alias/alias-read-keeps-root-readable.accept.prvb P0230
-values-alias/alias-returned-final.accept.prvb P0230
-values-alias/alias-slice.accept.prvb P0230
+values-alias/alias-read-keeps-root-readable.accept.prvb P0225
+values-alias/alias-returned-final.accept.prvb P0203
+values-alias/alias-slice.accept.prvb P0300
 values-exclusive/access-ends-with-expression.accept.prvb P0224
 values-match/match-moves-per-arm.accept.prvb P0100
 values-modes/modes-at-call-site.accept.prvb P0300

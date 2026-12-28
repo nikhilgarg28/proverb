@@ -1,0 +1,739 @@
+//! Type identity, part comparison and execution of coerce.value.
+#[path = "common/runs.rs"]
+mod runs;
+#[path = "common/workspace.rs"]
+mod workspace;
+
+#[test]
+fn type_keys_include_names_arguments_and_array_lengths() {
+    runs::runs(
+        r#"
+use foundation::marker::{same_type, Typed};
+use std::alloc::Malloc;
+use std::vec::Vec;
+
+struct Left {
+    x: u32,
+}
+
+struct Right {
+    x: u32,
+}
+
+struct Buffer<const N: usize> {
+    data: [u8; N],
+}
+
+fn word<T: Typed>() -> bool {
+    same_type<T, u32>()
+}
+
+fn forward<T: Typed>() -> bool {
+    word<T>()
+}
+
+fn main() -> u32 {
+    if !forward<u32>() || forward<i32>() || forward<f32>() {
+        return 1;
+    }
+    if same_type<[u8; 4], [u8; 8]>() || same_type<Left, Right>() {
+        return 2;
+    }
+    if same_type<Vec<u8, Malloc>, Vec<u32, Malloc>>() {
+        return 3;
+    }
+    if !same_type<Vec<u8, Malloc>, Vec<u8, Malloc>>() {
+        return 4;
+    }
+    if same_type<Buffer<4>, Buffer<8>>() || !same_type<Buffer<4>, Buffer<4>>() {
+        return 5;
+    }
+    42
+}
+"#,
+    );
+}
+
+#[test]
+fn a_lifetime_in_a_type_argument_has_no_key() {
+    runs::refused(
+        include_str!("../../../../litmus/coerce/same-type-lifetime.reject.prvb"),
+        "P0225",
+        "Typed",
+    );
+}
+
+#[test]
+fn the_logic_distinguishes_array_lengths() {
+    runs::refused(
+        include_str!("../../../../litmus/coerce/same-type-lengths.reject.prvb"),
+        "P0312",
+        "prove",
+    );
+}
+
+#[test]
+fn wrappers_borrows_and_regrouping_preserve_parts() {
+    runs::runs(
+        r#"
+use foundation::mem::Coerce;
+use foundation::marker::{Typed, same_type};
+
+#[repr(transparent)]
+struct Word {
+    value: u32,
+}
+
+#[repr(transparent)]
+struct NonZero {
+    n: u32,
+    h: @(n !== 0),
+}
+
+fn checked(n: &u32) -> &NonZero needs(@(n !== 0)) {
+    n.coerce_ref()
+}
+
+fn flat<T: ?Discard>(xs: [[T; 3]; 2]) -> [T; 6] {
+    xs.coerce()
+}
+
+fn flatten(xs: &mut [[u32; 3]]) -> &mut [u32] {
+    xs.coerce_mut()
+}
+
+fn word<T: Copy + Typed>(x: T) -> u32 {
+    if same_type<T, u32>() {
+        x.coerce()
+    } else {
+        3
+    }
+}
+
+fn main() -> u32 {
+    if word(33i32) != 3 {
+        return 2;
+    }
+    let mut g = [[1u32, 2, 3], [4u32, 5, 6]];
+    {
+        let s = &mut flatten(&mut g[..]);
+        if s.len() != 6 {
+            return 1;
+        }
+        s[4] = 42;
+    }
+    let mut w: Word = 12u32.coerce();
+    {
+        let x = &mut w.coerce_mut<u32>();
+        let flattened = flat(g);
+        x = flattened[4];
+    }
+    let a: u32 = w.coerce();
+    if a == 0 {
+        return 7;
+    }
+    word(checked(&a).n)
+}
+"#,
+    );
+}
+
+#[test]
+fn a_mismatch_names_the_innermost_pair() {
+    runs::refused(
+        r#"
+use foundation::mem::Coerce;
+#[repr(transparent)]
+struct Word { value: u32 }
+fn wrong(a: [[Word; 2]; 2]) -> [f32; 4] { a.coerce() }
+fn main() {}
+"#,
+        "P0312",
+        "the inner types `u32` and `f32` do not match",
+    );
+}
+
+#[test]
+fn an_inaccessible_newtype_names_the_field_that_would_be_opened() {
+    let w = workspace::Workspace::new();
+    std::fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"app\"\n");
+    w.write(
+        "src/raw.prvb",
+        "#[repr(transparent)] pub struct Checked { value: u32 }",
+    );
+    for (source, target) in [("u32", "Checked"), ("Checked", "u32")] {
+        w.write(
+            "src/main.prvb",
+            format!(
+                "use crate::raw::Checked;
+                 use foundation::mem::Coerce;
+                 mod raw;
+                 fn convert(x: &{source}) -> &{target} {{ x.coerce_ref() }}
+                 fn main() {{}}"
+            ),
+        );
+        let out = w.run(&["check", "."]);
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{error}");
+        assert!(
+            error.contains("P0312") && error.contains("through `value`"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn no_hole_opens_the_opaque_relation() {
+    runs::refused(
+        r#"
+use foundation::mem::coerces;
+logic fn fake() -> @(coerces<bool, u8>()) {
+    prove!(coerces<bool, u8>())
+}
+fn main() {}
+"#,
+        "P0312",
+        "no fact",
+    );
+}
+
+#[test]
+fn zero_sized_slices_count_parts() {
+    runs::runs(
+        r#"
+use foundation::mem::Coerce;
+
+fn join(g: &[[(); 3]]) -> &[()] needs(@(g.len() * 3 <= usize::MAX)) {
+    g.coerce_ref()
+}
+
+fn cut(s: &[()]) -> &[[(); 2]] needs(@(s.len() % 2 === 0)) {
+    s.coerce_ref()
+}
+
+fn main() -> u32 {
+    let grid = [[(); 3]; 2];
+    let units = [(); 6];
+    let joined = &join(&grid[..]);
+    if joined.len() != 6 {
+        return 11;
+    }
+    let rows = &cut(&units[..]);
+    if rows.len() != 3 {
+        return 12;
+    }
+    42
+}
+"#,
+    );
+}
+
+#[test]
+fn transparent_text_keeps_its_descriptor() {
+    runs::runs(
+        r#"
+use foundation::mem::Coerce;
+
+#[repr(transparent)]
+struct Path {
+    text: str,
+}
+
+fn path(s: &str) -> &Path {
+    s.coerce_ref()
+}
+
+fn text(p: &Path) -> &str {
+    p.coerce_ref()
+}
+
+fn main() -> u32 {
+    let n = &path("hello");
+    if n.text.len() != 5 {
+        return 5;
+    }
+    let s = &text(&n);
+    if s.len() != 5 {
+        return 6;
+    }
+    42
+}
+"#,
+    );
+}
+
+#[test]
+fn a_call_passes_on_the_equations_for_fields_and_groups() {
+    runs::runs(
+        r#"
+use foundation::mem::{coerces, takes, same_parts, Coerce};
+
+#[repr(transparent)]
+struct Word {
+    n: u32,
+}
+
+#[repr(transparent)]
+struct NonZero {
+    n: u32,
+    h: @(n !== 0),
+}
+
+fn relay<T: ?Discard, U: ?Discard>(a: T) -> (b: U)
+    needs(@(coerces<T, U>()), @(takes<T, U>(snap!(a))))
+    gives(@(same_parts<T, U>(snap!(a), snap!(b))))
+{
+    a.coerce()
+}
+
+fn wrap(x: u32) -> (w: Word) gives(@(w.n === x)) {
+    relay(x)
+}
+
+fn pass<T, U>(xs: &[T]) -> (ys: &[U])
+    needs(@(coerces<T, U>()), @(forall |i: Nat| i < xs.len() ==> takes<T, U>(snap!(xs)[i])))
+    gives(@(xs.len() === ys.len()))
+{
+    xs.coerce_ref()
+}
+
+fn words(xs: &[u32]) -> &[Word] {
+    pass(&xs)
+}
+
+fn fields(a: &[u32]) -> (b: &[Word])
+    gives(
+        @(a.len() === b.len()),
+        @(forall |i: Nat| i < a.len() ==> i < b.len() ==> snap!(a)[i] === snap!(b)[i].n),
+    )
+{
+    a.coerce_ref()
+}
+
+fn checked(a: &[u32]) -> &[NonZero] needs(@(forall |i: Nat| i < a.len() ==> a[i] !== 0)) {
+    a.coerce_ref()
+}
+
+fn cut(xs: &[u32]) -> (ws: &[[u32; 3]])
+    needs(@(xs.len() % 3 === 0))
+    gives(@(xs.len() === ws.len() * 3))
+{
+    xs.coerce_ref()
+}
+
+fn main() -> u32 {
+    let xs = [3u32, 42, 6];
+    let ws = &words(&xs[..]);
+    let gs = &cut(&xs[..]);
+    let fs = &fields(&xs[..]);
+    if ws.len() != 3 {
+        return 1;
+    }
+    if gs.len() != 1 {
+        return 2;
+    }
+    if fs[1].n != gs[0][1] {
+        return 3;
+    }
+    wrap(ws[1].n).n
+}
+"#,
+    );
+}
+
+#[test]
+fn a_quantified_requirement_keeps_the_target_guard() {
+    let w = workspace::Workspace::new();
+    w.write(
+        "main.prvb",
+        r#"
+use foundation::mem::{coerces, takes, Coerce};
+
+#[repr(transparent)]
+struct NonZero {
+    n: u32,
+    h: @(n !== 0),
+}
+
+fn pass<T, U>(xs: &[T]) -> &[U]
+    needs(@(coerces<T, U>()), @(forall |i: Nat| i < xs.len() ==> takes<T, U>(snap!(xs)[i])))
+{
+    xs.coerce_ref()
+}
+
+fn missing(a: &[u32]) -> &[NonZero] {
+    pass(&a)
+}
+
+fn main() {}
+"#,
+    );
+    let out = w.run(&["check", "main.prvb"]);
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{error}");
+    // The generic pass has all the evidence it needs. Only its caller
+    // lacks a proof that each element satisfies the target guard.
+    assert!(
+        error.contains("error[P0312]: cannot prove the condition")
+            && error.contains("pass(&a)")
+            && !error.contains("xs.coerce_ref()"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_snapshot_does_not_have_the_byte_bound_of_a_loan() {
+    runs::refused(
+        r#"
+use foundation::mem::{coerces, takes};
+
+fn accepts<T: ?Discard, U: ?Discard>(x: &T) needs(@(coerces<T, U>()), @(takes<T, U>(snap!(x)))) {}
+
+fn too_many(x: &[[u32; 3]]) {
+    accepts<[[u32; 3]], [u32]>(&x)
+}
+
+fn main() {}
+"#,
+        "P0312",
+        "cannot prove the condition",
+    );
+}
+
+#[test]
+fn a_box_retains_its_allocation() {
+    runs::runs(include_str!("../../../../litmus/coerce/box.accept.prvb"));
+}
+
+#[test]
+fn a_vector_retains_its_capacity_and_live_values() {
+    runs::runs(
+        r#"
+use std::alloc::Malloc;
+use std::perm::{Heap, Abort};
+use std::vec::Vec;
+
+#[repr(transparent)]
+struct Count {
+    n: u32,
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut a: Vec<u32, Malloc> = Vec::new();
+    a.push(11).or_abort();
+    a.push(16).or_abort();
+    a.push(35).or_abort();
+    let cap = a.capacity();
+    let mut b: Vec<Count, Malloc> = a.coerce_inner();
+    let kept = b.capacity() == cap && b.len() == 3;
+    let last = match b.pop() { Some(v) => v, None => Count { n: 20 } };
+    b.push(Count { n: last.n.wrapping_sub(20) }).or_abort();
+    let mut c: Vec<u32, Malloc> = b.coerce_inner();
+    let mut total: u32 = 0;
+    while let Some(n) = c.pop() {
+        total = total.wrapping_add(n);
+    }
+    c.clear();
+    c.deinit();
+    if kept { total } else { 1 }
+}
+"#,
+    );
+}
+
+#[test]
+fn zero_sized_owners_remain_usable_after_coercion() {
+    runs::runs(
+        r#"
+use std::alloc::Malloc;
+use std::boxed::Box;
+use std::perm::{Heap, Abort};
+use std::vec::Vec;
+
+#[repr(transparent)]
+struct Tick<T> {
+    x: T,
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut a: Vec<(), Malloc> = Vec::new();
+    a.push(()).or_abort();
+    a.push(()).or_abort();
+    let mut b: Vec<Tick<()>, Malloc> = a.coerce_inner();
+    let mut total: u32 = 40;
+    while let Some(_t) = b.pop() {
+        total = total.wrapping_add(1);
+    }
+    b.clear();
+    b.deinit();
+    let empty: Box<(), Malloc> = Box::new(()).or_abort();
+    let slot: Box<Tick<()>, Malloc> = empty.coerce_inner();
+    let _x = slot.into_inner();
+    total
+}
+"#,
+    );
+}
+
+#[test]
+fn a_runtime_place_uses_its_declared_model_in_a_proof() {
+    runs::runs(
+        r#"
+use std::logical::{Model, Snap, Nat};
+
+struct Counter {
+    count: u32,
+}
+
+#[derive(Logical, Copy)]
+pub struct Reading {
+    n: Nat,
+}
+
+impl Reading {
+    pub logic fn measure(self) -> Nat {
+        self.n
+    }
+}
+
+impl Model for Counter {
+    type M = Reading;
+
+    logic fn model(s: Snap<Self>) -> Reading {
+        Reading { n: s.count.as_nat() }
+    }
+}
+
+impl Counter {
+    fn measure(&self) -> u32 {
+        42
+    }
+}
+
+fn compare(c: &Counter) -> u32 {
+    prove!(c.measure() === model!(c).measure());
+    c.measure()
+}
+
+fn main() -> u32 {
+    let c = Counter { count: 7 };
+    compare(&c)
+}
+"#,
+    );
+}
+
+#[test]
+fn the_logical_length_agrees_with_the_live_vector() {
+    runs::runs(
+        r#"
+use std::alloc::Malloc;
+use std::vec::Vec;
+use std::perm::{Heap, Abort};
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut v: Vec<u32, Malloc> = Vec::new();
+    prove!(v.len() === 0);
+    v.push(42).or_abort();
+    let length = v.len();
+    prove!(v.len() === length);
+    let n = match v.pop() { Some(n) => n, None => 1 };
+    v.clear();
+    v.deinit();
+    n
+}
+"#,
+    );
+}
+
+#[test]
+fn a_runtime_method_is_unavailable_when_the_model_lacks_it() {
+    runs::refused(
+        r#"
+use std::alloc::Malloc;
+use std::vec::Vec;
+
+fn example(v: &Vec<u32, Malloc>) needs(@(v.capacity() === 0)) {}
+fn main() {}
+"#,
+        "P0230",
+        "logical code cannot call a runtime function",
+    );
+}
+
+#[test]
+fn recasting_a_box_can_change_the_value_interpretation() {
+    runs::runs(include_str!(
+        "../../../../litmus/transmute/recast-box.accept.prvb"
+    ));
+}
+
+#[test]
+fn a_box_needs_a_nonempty_compatible_layout_and_a_valid_value() {
+    for (from, to) in [
+        ("()", "()"),
+        ("u32", "[u8; 4]"),
+        ("u8", "bool"),
+        ("u8", "[u8; 2]"),
+    ] {
+        runs::refused(
+            &format!(
+                r#"
+use std::alloc::Malloc;
+use std::boxed::Box;
+
+fn wrong(b: Box<{from}, Malloc>) -> Box<{to}, Malloc> {{
+    b.recast()
+}}
+fn main() {{}}
+"#
+            ),
+            "P0312",
+            "cannot prove the condition",
+        );
+    }
+}
+
+#[test]
+fn a_vector_recast_needs_alignment_validity_and_nonzero_strides() {
+    for (from, to) in [
+        ("u32", "[u8; 4]"),
+        ("[u8; 4]", "u32"),
+        ("u8", "bool"),
+        ("()", "u8"),
+        ("u8", "()"),
+        ("u8", "[u8; 3]"),
+    ] {
+        runs::refused(
+            &format!(
+                r#"
+use std::alloc::Malloc;
+use std::vec::Vec;
+
+fn wrong(v: Vec<{from}, Malloc>) -> Result<Vec<{to}, Malloc>, Vec<{from}, Malloc>> {{
+    v.recast()
+}}
+fn main() {{}}
+"#
+            ),
+            "P0312",
+            "cannot prove the condition",
+        );
+    }
+}
+
+#[test]
+fn any_does_not_remove_the_size_premise() {
+    runs::refused(
+        r#"
+use foundation::logical::{List, Snap};
+use foundation::mem::TryFromBytes;
+
+fn read(b: List<Snap<u8>>) needs(@(0 === 0 ==> <[u8] as TryFromBytes>::valid(b))) {}
+fn wrong(b: List<Snap<u8>>) {
+    read(b)
+}
+fn main() {}
+"#,
+        "P0312",
+        "cannot prove the condition",
+    );
+}
+
+#[test]
+fn a_vector_can_recut_the_live_elements_and_spare_capacity_together() {
+    runs::runs(include_str!(
+        "../../../../litmus/transmute/recast-live-bytes.accept.prvb"
+    ));
+}
+
+#[test]
+fn a_spare_byte_can_prevent_a_recast_and_leave_the_vector_usable() {
+    runs::runs(include_str!(
+        "../../../../litmus/transmute/recast-spare-byte.accept.prvb"
+    ));
+}
+
+#[test]
+fn an_empty_vector_can_be_recast_then_grow_on_both_sides_of_another_recast() {
+    runs::runs(include_str!(
+        "../../../../litmus/transmute/recast-grow.accept.prvb"
+    ));
+}
+
+#[test]
+fn nested_wrappers_keep_every_part_across_a_join_or_cut() {
+    use std::fmt::Write;
+
+    fn wrap(mut inner: String, depth: usize, value: bool) -> String {
+        for _ in 0..depth {
+            inner = if value {
+                format!("W {{ value: {inner} }}")
+            } else {
+                format!("W<{inner}>")
+            };
+        }
+        inner
+    }
+
+    let mut source = String::from(
+        "use foundation::mem::Coerce;
+         #[repr(transparent)]
+         #[derive(Copy)]
+         struct W<T: Copy> { value: T }
+         fn main() -> u32 {\n",
+    );
+    let mut seed = 111u64;
+    let mut next = |limit| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        (seed >> 32) as usize % limit
+    };
+    for case in 0..12 {
+        let rows = 1 + next(3);
+        let cols = 1 + next(4);
+        let count = rows * cols;
+        let (src, dst, outer, inner) = (next(4), next(4), next(3), next(3));
+        let leaf = wrap(String::from("u32"), dst, false);
+        let ty = if case % 2 == 0 {
+            format!("[{leaf}; {count}]")
+        } else {
+            format!("[[{leaf}; {cols}]; {rows}]")
+        };
+        let ty = wrap(ty, outer, false);
+        // Assign a separate sentinel to every position and inspect
+        // each destination directly. Two inverse mistakes cannot cancel.
+        let parts: Vec<_> = (0..count).map(|i| case * 100 + i + 1).collect();
+        let values: Vec<_> = parts
+            .iter()
+            .map(|n| wrap(format!("{n}u32"), src, true))
+            .collect();
+        let elements = if case % 2 == 0 {
+            values
+                .chunks(cols)
+                .map(|row| format!("[{}]", row.join(", ")))
+                .collect::<Vec<_>>()
+                .join(", ")
+        } else {
+            values.join(", ")
+        };
+        let input = wrap(format!("[{elements}]"), inner, true);
+        writeln!(source, "let x{case}: {ty} = {input}.coerce();").unwrap();
+        for (i, n) in parts.iter().enumerate() {
+            let indices = if case % 2 == 0 {
+                format!("[{i}]")
+            } else {
+                format!("[{}][{}]", i / cols, i % cols)
+            };
+            let start = ".value".repeat(outer);
+            let end = ".value".repeat(dst);
+            writeln!(
+                source,
+                "if x{case}{start}{indices}{end} != {n} {{ return {case}; }}"
+            )
+            .unwrap();
+        }
+    }
+    source.push_str("42\n}\n");
+    runs::runs(&source);
+}

@@ -935,6 +935,11 @@ fn by_laws(
     l: &[(String, c::LogicalTy)],
     goal: &c::LogicalTy,
 ) -> Option<Tm> {
+    if let Some(proof) = super::laws::validity(k, st, l, prop_of(goal)?)
+        && has_type(k, st, l, proof, goal)
+    {
+        return Some(proof);
+    }
     let mut laws = vec![];
     for (x, a) in l {
         laws.extend(super::laws::entries(k, st, x, a));
@@ -3391,6 +3396,151 @@ pub(super) fn derive(
     found
 }
 
+/// The layout of a repeated field is an array, but the field offset
+/// still carries an ordinary record prefix. Rebuild that many equal
+/// placements and prove the resulting prefix fits in the array.
+#[derive(Clone, Copy)]
+enum FieldQuery {
+    Extent(Tm, Tm),
+    Offset(Tm),
+}
+
+fn repeated_field(st: &mut Store, query: FieldQuery, record: Tm, premise: Tm) -> Option<Tm> {
+    let [m, elem, n] = args_of(st, record, "Layout.array")?;
+    let mut index = 0usize;
+    let offset = match query {
+        // The first offset may have folded away with the addition.
+        FieldQuery::Extent(at, _) => args_of(st, at, "Nat.add").map_or(at, |[offset, _]| offset),
+        FieldQuery::Offset(offset) => offset,
+    };
+    if let Some([_, placement]) = args_of(st, offset, "Layout.size")
+        && let Some([_, mut previous, _, _]) = args_of(st, placement, "Layout.offset")
+    {
+        while let Some([_, before, _]) = args_of(st, previous, "Layout.field") {
+            index += 1;
+            previous = before;
+        }
+    }
+    let zero = mk::nat(st, 0);
+    let mut parts = tm!(st, ["Layout.placed" zero zero ["Bool.false"]]);
+    let mut step = tm!(st, ["Layout.uniform_start" ["Layout.size" m elem]]);
+    let mut previous = parts;
+    // Bounds use the prefix ending with this field. An offset
+    // uses the prefix immediately before it.
+    let fields = index + usize::from(matches!(query, FieldQuery::Extent(..)));
+    for j in 0..fields {
+        let i = mk::nat(st, j);
+        previous = parts;
+        step = tm!(st, ["Layout.uniform_next" m parts elem i n premise step]);
+        parts = tm!(st, ["Layout.field" m parts elem]);
+    }
+    let count = mk::nat(st, fields);
+    let yes = decided_as(st, true);
+    let le = tm!(st, ["Nat.ble.sound" count n yes]);
+    if matches!(query, FieldQuery::Offset(_)) {
+        return Some(tm!(st, ["Layout.uniform_offset" m parts elem count n premise step le]));
+    }
+    let bound = tm!(st, ["Layout.uniform_bound" m parts elem count n premise step le]);
+    Some(tm!(st, ["Layout.field_bound" m previous elem record bound]))
+}
+
+/// A reader for a generic record works under the premise that the
+/// record fits. A field is within the prefix ending at that field.
+/// Recover that prefix by walking back from the whole record. Keep
+/// only a proof that the kernel checks at the exact requested type,
+/// including the offset, the field size and the enclosing record.
+pub(super) fn field_bound(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+) -> Option<Tm> {
+    let query = if let Some([_, offset, _]) = args_of(st, goal, "Eq") {
+        FieldQuery::Offset(offset)
+    } else {
+        let [fits, end] = args_of(st, goal, "And")?;
+        let fits = beta_head(st, fits);
+        if !layout_range(st, fits) {
+            return None;
+        }
+        let [at, total] = args_of(st, end, "Nat.le")?;
+        FieldQuery::Extent(at, total)
+    };
+    for (x, a) in l.iter().rev() {
+        let Some(p) = prop_of(a)
+            .map(|p| beta_head(st, p))
+            .filter(|p| layout_range(st, *p))
+        else {
+            continue;
+        };
+        let (_, _, args) = spine(st, p)?;
+        let premise = mk::var(st, x);
+        for &term in &args {
+            if let Some(proof) = repeated_field(st, query, term, premise)
+                && has_type(k, st, l, proof, &prop(goal))
+            {
+                return Some(proof);
+            }
+        }
+        let FieldQuery::Extent(at, total) = query else {
+            continue;
+        };
+        let Some((r, m, mut parts)) = args.iter().find_map(|&term| {
+            let ("Layout.whole", _, args) = spine(st, term)? else {
+                return None;
+            };
+            let &[m, parts] = &args[..] else { return None };
+            Some((term, m, parts))
+        }) else {
+            continue;
+        };
+        let mut bound = tm!(st,["Layout.whole_bound" m parts premise]);
+        while let Some(("Layout.field", _, args)) = spine(st, parts) {
+            let &[_, previous, field] = &args[..] else {
+                break;
+            };
+            let here = tm!(st,["Layout.field_bound" m previous field r bound]);
+            if has_type(k, st, l, here, &prop(goal)) {
+                return Some(here);
+            }
+            bound = tm!(st,["Layout.before" m previous field r bound]);
+            parts = previous;
+        }
+        // Consecutive closed fields are folded to a single placed
+        // prefix. For the last of them, recover the previous prefix
+        // from the offset. For the first, its offset is zero and the
+        // kernel can check its extent against the closed byte count.
+        if let Some([offset, _]) = args_of(st, at, "Nat.add")
+            && let Some([_, placement]) = args_of(st, offset, "Layout.size")
+            && let Some([_, previous, field, _]) = args_of(st, placement, "Layout.offset")
+        {
+            let here = tm!(st, ["Layout.field_bound" m previous field r bound]);
+            if has_type(k, st, l, here, &prop(goal)) {
+                return Some(here);
+            }
+        }
+        if let Some([n, _, _]) = args_of(st, parts, "Layout.placed") {
+            let [fits, end] = args_of(st, goal, "And")?;
+            let yes = decided_as(st, true);
+            let ok = tm!(st, ["Eq" @[1] ["Bool"] ["Bool.true"] ["Bool.true"]]);
+            let prefix = tm!(st, ["And.right" ok ["Nat.le" n total] bound]);
+            let le = tm!(st, ["Nat.le_trans" at n total ["Nat.ble.sound" at n yes] prefix]);
+            let proof = tm!(st, ["And.intro" fits end yes le]);
+            if has_type(k, st, l, proof, &prop(goal)) {
+                return Some(proof);
+            }
+        }
+    }
+    None
+}
+
+fn layout_range(st: &Store, t: Tm) -> bool {
+    matches!(
+        spine(st, t),
+        Some(("Layout.in_range" | "foundation::mem::layout_fits", _, _))
+    )
+}
+
 fn derive_reporting(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
@@ -3401,6 +3551,20 @@ fn derive_reporting(
     let Some(goal) = prop_of(a) else {
         return fact(k, st, l, a);
     };
+    // layout_fits is the prelude's range flag equal to true. Try the
+    // proof for the requested polarity. Kernel conversion must check
+    // the flag, so an open parameter never succeeds by this step.
+    let negative = negation(st, goal);
+    if layout_range(st, negative.unwrap_or(goal)) {
+        let proof = if negative.is_some() {
+            tm!(st, ["Bool.eq_false.ne" ["Bool.false"] ["Eq.refl" @[1] ["Bool"] ["Bool.false"]]])
+        } else {
+            tm!(st, ["Eq.refl" @[1] ["Bool"] ["Bool.true"]])
+        };
+        if has_type(k, st, l, proof, a) {
+            return Some(proof);
+        }
+    }
     // An `==` goal by one law step (`logic.hole.laws`).
     let laws = super::laws::Laws::of(st, l);
     if laws.concerns(st, goal) {
@@ -6148,6 +6312,15 @@ fn refuted(
 ) -> Option<Tm> {
     let compares = |st: &mut Store, t: Tm| closed(st, t) && deciders::of(st, t).is_some();
     for &(h, u) in known {
+        // A negation may have already introduced its premise. A false
+        // range flag then refutes that hypothesis directly.
+        if layout_range(st, u) {
+            let proof = tm!(st, ["Bool.decides.differ" ["False"] h]);
+            let no = konst(st, "False");
+            if has_type(k, st, l, proof, &prop(no)) {
+                return Some(proof);
+            }
+        }
         let (h, p) = if let Some((domain, q)) = implication(st, u) {
             if !compares(st, q) {
                 continue;

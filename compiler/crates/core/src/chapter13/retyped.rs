@@ -55,6 +55,7 @@ impl<'a> Retyped<'a> {
         if !same!(
             pointer_width,
             scalar_align,
+            big_endian,
             erased_fns,
             bound,
             reserved,

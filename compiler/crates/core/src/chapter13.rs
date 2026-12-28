@@ -615,6 +615,12 @@ pub enum Place {
     AnyPayload {
         p: Box<Place>,
     },
+    /// A slice of exactly the requested width, borrowed as an array.
+    Fixed {
+        p: Box<Place>,
+        width: Len,
+        proof: Tm,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -632,6 +638,11 @@ pub enum Operand {
     /// The value of a const parameter, a `usize` (`core.syntax.const`).
     Param {
         n: String,
+    },
+    /// An offset computed from the layout arguments (`layout.offset`).
+    OffsetOf {
+        record: Box<Ty>,
+        field: String,
     },
     FnAddr {
         g: String,
@@ -1366,6 +1377,11 @@ pub struct TyParam {
     /// runtime representation.
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub phantom: bool,
+    /// A byte view borrows the contents of a slice or text as well as
+    /// sized values. Its contract is generic in the extent of those
+    /// contents, independent of the size of the descriptor.
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub byte_extent: bool,
 }
 
 impl TyParam {
@@ -1536,6 +1552,38 @@ pub enum MemOp {
     StaticMark,
     StaticStorage,
     StaticUnmark,
+    /// Copy a shared source's representation into fresh target storage.
+    /// The source can be an unaligned byte slice.
+    Transmute,
+    /// Copy a common range out of a fixed-layout union.
+    Common,
+    /// Rename parts without interpreting their bytes (RFC 0111).
+    Coerce,
+    CoerceRef,
+    CoerceMut,
+    /// Erased changes of full cell permissions (RFC 0111).
+    CoerceCells,
+    Recast,
+    /// The first cell of a nonempty borrowed grant is aligned.
+    GrantsAligned,
+    /// Reborrow the same region, retaining its mode.
+    View,
+    ViewMut,
+    /// Initialize a value whose class admits the all-zero representation.
+    Zeroed,
+    /// Only memory, as witnessed by a real borrow, has this bound.
+    SliceBound,
+    /// Element stride of a slice. One for other sources, which do not
+    /// have the zero-stride ambiguity of a slice.
+    ViewStride,
+    /// Equality of the two structural type keys (types.same).
+    SameType,
+    /// Observe the address of a pointer, or of the first byte of a slice.
+    PtrAddress,
+    /// Encode and inspect a single word without discarding its provenance.
+    TagSet,
+    TagClear,
+    TagBits,
 }
 
 impl MemOp {
@@ -1644,6 +1692,9 @@ impl Intrinsic {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EnumDecl {
+    /// Its representation is fixed by the source (layout.repr.common).
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub fixed_layout: bool,
     /// Declared `!Discard` independently of the payloads.
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub linear: bool,
@@ -1673,6 +1724,17 @@ pub struct EnumDecl {
     /// (`core.check.select`) and holds no tag at run time.
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub union: bool,
+    /// A checked observation of the active variant (layout.repr.common).
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
+    pub storage: Option<Tm>,
+    /// The type of a declared tag, an integer (`layout.repr.tag`): a
+    /// value is a struct of C of the tag and a union of the payloads. Any other
+    /// enum has a tag of the compiler's choice, or none.
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
+    pub tag: Option<Ty>,
+    /// The tag bit patterns in variant order. Empty for a compiler-chosen tag.
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub tag_values: Vec<u64>,
     /// Declared `Phantom` (`types.class.phantom`): no runtime
     /// representation. It has at most one variant, and every payload is
     /// Phantom (`core.check.phantom`).
@@ -1684,6 +1746,13 @@ pub struct EnumDecl {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StructDecl {
+    /// Its representation is fixed by the source (layout.repr.common).
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub fixed_layout: bool,
+    /// The unique field with bytes of a transparent newtype (coerce.match).
+    /// Classified before substitution, even for a zero-size instantiation.
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
+    pub coerce_field: Option<usize>,
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub c_abi: bool,
     pub name: String,
@@ -1909,17 +1978,24 @@ pub fn prelude() -> &'static Program {
     &prelude_parts().0
 }
 
-/// The prelude with the store its terms are in, read once.
-fn prelude_parts() -> &'static (Program, std::sync::Arc<proverb_store::terms::Store>) {
-    static PRELUDE: std::sync::OnceLock<(Program, std::sync::Arc<proverb_store::terms::Store>)> =
-        std::sync::OnceLock::new();
+type Prelude = (Program, std::sync::Arc<proverb_store::terms::Store>);
+static PRELUDE: std::sync::OnceLock<Prelude> = std::sync::OnceLock::new();
+
+/// Read and check the embedded terms once. A private store for the
+/// admission keeps the term numbering of the exported program intact.
+fn prelude_parts() -> &'static Prelude {
     PRELUDE.get_or_init(|| {
         let mut st = proverb_store::terms::Store::new();
-        let program: Program = terms::with_store(&mut st, || {
+        let mut program: Program = terms::with_store(&mut st, || {
             serde_json::from_str(include_str!("../../../../litmus-chapter13/prelude.json"))
         })
         .expect("the exported prelude reads as a program");
-        (program, std::sync::Arc::new(st))
+        let store = std::sync::Arc::new(st);
+        let mut scratch = proverb_store::terms::Store::over_sealed(store.clone());
+        kernel::check_prelude(&mut scratch, &program).expect("the exported prelude checks");
+        program.inductives.freeze();
+        program.definitions.freeze();
+        (program, store)
     })
 }
 
@@ -1944,6 +2020,9 @@ pub struct Program {
     /// How the target aligns scalars (`Kernel.ScalarAlign`).
     #[serde(default, skip_serializing_if = "terms::omit_natural")]
     pub scalar_align: proverb_target::ScalarAlign,
+    /// Omitted on the original little-endian targets.
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub big_endian: bool,
     /// The logical inductive types (RFC 0031), admitted before the
     /// definitions.
     #[serde(default)]
@@ -2126,6 +2205,7 @@ impl Program {
         Some(Program {
             pointer_width: self.pointer_width,
             scalar_align: self.scalar_align,
+            big_endian: self.big_endian,
             inductives: self.inductives.into_suffix(base.inductives.len()).collect(),
             definitions: self.definitions.suffix(base.definitions.len()),
             snaps: self.snaps.into_suffix(base.snaps.len()).collect(),
@@ -2172,6 +2252,7 @@ impl Program {
         let Program {
             pointer_width: _,
             scalar_align: _,
+            big_endian: _,
             inductives,
             definitions,
             snaps,
@@ -2211,7 +2292,8 @@ impl Program {
             // a base that names no width, as the prelude, is for every target
             (base.pointer_width.is_none()
                 || (self.pointer_width == base.pointer_width
-                    && self.scalar_align == base.scalar_align))
+                    && self.scalar_align == base.scalar_align
+                    && self.big_endian == base.big_endian))
                 && keeps(&self.scope_trait, &base.scope_trait)
                 && keeps(&self.scope_trait_mut, &base.scope_trait_mut)
                 && self.inductives.starts_with(&base.inductives)
@@ -2249,6 +2331,7 @@ impl Program {
         Program {
             pointer_width: self.pointer_width.or(prelude.pointer_width),
             scalar_align: self.scalar_align,
+            big_endian: self.big_endian,
             inductives: self.inductives.after(&prelude.inductives),
             definitions: self.definitions.after(&prelude.definitions),
             snaps: self.snaps.after(&prelude.snaps),
@@ -2448,6 +2531,8 @@ impl<'de> Deserialize<'de> for Integer {
 
 pub mod any;
 pub mod check;
+pub mod coerce;
+mod common;
 mod consts;
 pub mod context;
 pub mod erase;

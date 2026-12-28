@@ -59,10 +59,19 @@ structure Loc where
   off : Nat
   deriving Inhabited, BEq
 
+/-- A byte offset within the representation of the original typed
+place. Its source type includes the full extent of any borrowed slice. -/
+structure BytePlace where
+  root : Loc
+  source : Kernel.Ty
+  off : Nat
+  deriving Inhabited
+
 /-- What a name is bound to: a location with its type, and the length of an
 unsized place; or, for a tuple of places, one binding per component. -/
 inductive Binding where
   | at (l : Loc) (ty : Kernel.Ty) (len : Option Nat)
+  | view (v : BytePlace) (ty : Kernel.Ty) (len : Option Nat)
   | parts (bs : List Binding) (ty : Kernel.Ty)
   deriving Inhabited
 
@@ -108,6 +117,14 @@ structure Heap where
   /-- Where each static is stored. -/
   statics : List (String × Binding) := []
   fuel : Nat
+
+/-- One possible placement for an interpreter run. A block starts on
+a multiple of every permitted alignment. Offsets into machine blocks
+are counted in bytes. The result has no operation back to a location. -/
+def virtualAddress (width : Nat) (l : Loc) : Nat :=
+  let stride := 2 ^ 28
+  let slots := 2 ^ width / stride - 1
+  ((l.block % slots + 1) * stride + l.off) % 2 ^ width
 
 abbrev M := StateT Heap (Except Stop)
 
@@ -158,14 +175,6 @@ def constValue (fr : Frame) (n : Len) : M Nat :=
   match n.subst fr.types with
   | .lit n => pure n
   | .param a => stuck s!"no value of the const parameter {a}"
-
-/-- The variants of an enum type with their payloads. -/
-def variantsOf (P : Kernel.Program) : Kernel.Ty → Option (List (String × List Kernel.Ty))
-  | .never => some []
-  | .named n ts _ es => do
-    let d ← P.enums.find? (·.name == n)
-    d.variantsAt P (image P) (modelImage P) (modelFn P) ts es
-  | _ => none
 
 /-- The number of cells of a value P of a sized type. -/
 partial def size (P : Kernel.Program) : Kernel.Ty → Except Stop Nat
@@ -232,69 +241,16 @@ The byte size and alignment of a type, by the backends' rule
 (`CoreSpec.Layout`) at the program's target, for the memory operations'
 bounds and alignment. -/
 
-def alignUp (n a : Nat) : Nat := (n + a - 1) / a * a
+def bytesOf (P : Kernel.Program) (t : Kernel.Ty) : Except Stop (Nat × Nat) :=
+  Storage.bytesOf P t |>.mapError Stop.stuck
 
-mutual
+def bytesTuple (P : Kernel.Program) (ts : List Kernel.Ty) : Except Stop (Nat × Nat) :=
+  Storage.bytesTuple P ts |>.mapError Stop.stuck
 
-/-- Fields in order, each at the next multiple of its alignment. -/
-partial def bytesTuple (P : Kernel.Program) (Ts : List Kernel.Ty) : Except Stop (Nat × Nat) := do
-  let mut size := 0
-  let mut align := 1
-  for T in Ts do
-    let (s, a) ← bytesOf P T
-    size := alignUp size a + s
-    align := max align a
-  pure (alignUp size align, align)
+def isPointer (P : Kernel.Program) (ts : List Kernel.Ty) : Except Stop Bool :=
+  Storage.isPointer P ts |>.mapError Stop.stuck
 
-/-- The byte size and alignment of a value of a sized type. -/
-partial def bytesOf (P : Kernel.Program) : Kernel.Ty → Except Stop (Nat × Nat)
-  | .int w _ size => pure (w / 8, if size then w / 8 else P.scalarAlign.int w)
-  | .bool => pure (1, 1)
-  | .char => pure (4, 4)
-  | .float w => pure (w / 8, P.scalarAlign.float w)
-  | .ptr _ | .fnPtr .. | .externFn .. => pure (P.usize / 8, P.usize / 8)
-  | .array T (Len.lit n) => do
-    let (s, a) ← bytesOf P T
-    pure (n * s, if n * s == 0 then 1 else a)
-  | .tuple Ts .. => bytesTuple P Ts
-  | .never | .logical .. => pure (0, 1)
-  | T@(.named n _ _ _) => do
-    if let some vs := variantsOf P T then
-      let ls ← vs.mapM fun v => bytesTuple P v.2
-      -- one pointer or nothing: the pointer, null for nothing
-      if let ([a, b], [x, y]) := (vs, ls) then
-        if !(P.enums.any fun d => d.name == n && d.union) then
-          if (y.1 == 0 && (← isPointer P a.2)) || (x.1 == 0 && (← isPointer P b.2)) then
-            return (P.usize / 8, P.usize / 8)
-      let size := ls.foldl (fun k l => max k l.1) 0
-      let align := ls.foldl (fun k l => max k l.2) 1
-      if P.enums.any (fun d => d.name == n && d.union) then
-        return (alignUp size align, align)
-      if size == 0 then return (4, 4)
-      let start := alignUp 4 align
-      let al := max 4 align
-      return (alignUp (start + size) al, al)
-    match fieldsOf P T with
-    | some fs =>
-      let (size, align) ← bytesTuple P (fs.map (·.2))
-      let align := if size == 0 then align else max align ((P.declaredAlign T).getD 1)
-      return (alignUp size align, align)
-    | none => throw (.stuck s!"no layout for {n}")
-  | _ => throw (.stuck "no byte layout for an unsized, abstract or parameter type")
-
-/-- Whether one of the types is a pointer, alone or in structs that are
-aligned to no more, and the others have no bytes. -/
-partial def isPointer (P : Kernel.Program) (Ts : List Kernel.Ty) : Except Stop Bool := do
-  let sized ← Ts.filterM fun T => return (← bytesOf P T).1 != 0
-  match sized with
-  | [.ptr _] => pure true
-  | [.tuple Ts ..] => isPointer P Ts
-  | [T] => match fieldsOf P T with
-    | some fs => return (P.declaredAlign T).all (· ≤ P.usize / 8) && (← isPointer P (fs.map (·.2)))
-    | none => pure false
-  | _ => pure false
-
-end
+abbrev alignUp := Storage.alignUp
 
 def bytesM (P : Kernel.Program) (T : Kernel.Ty) : M (Nat × Nat) := liftM (bytesOf P T)
 
@@ -346,6 +302,141 @@ partial def decodes (P : Kernel.Program) : Kernel.Ty → List Cell → Except St
     pure (true, rest)
   | _, _ => pure (false, [])
 
+/-- Translate between least-significant-first digits and target order.
+Floats are already held as their bit pattern, including the NaN payload. -/
+def nativeDigits (P : Kernel.Program) (bs : List Int) : List Int :=
+  if P.bigEndian then bs.reverse else bs
+
+/-- Consume exactly one value's cells. Writers never fill padding: only
+types without gaps have IntoBytes. The outer size check enforces this even
+for a one-field record with trailing alignment. -/
+partial def writeDigits (P : Kernel.Program) (T : Kernel.Ty) (cs : List Cell) :
+    Except Stop (List Int × List Cell) := do
+  let scalar (w : Nat) (v : Int) (rest : List Cell) :=
+    (nativeDigits P (Prim.toLeBytes w v), rest)
+  let fields (ts : List Kernel.Ty) : Except Stop (List Int × List Cell) := do
+    let mut rest := cs
+    let mut out := #[]
+    for t in ts do
+      let (bs, tail) ← writeDigits P t rest
+      out := out ++ bs.toArray
+      rest := tail
+    return (out.toList, rest)
+  match T, cs with
+  | .int w .., .int v :: rest | .float w, .int v :: rest => return scalar w v rest
+  | .bool, .bool v :: rest => return ([if v then 1 else 0], rest)
+  | .char, .char v :: rest => return scalar 32 v rest
+  | .logical .., _ => return ([], cs)
+  | .array t (.lit n), _ => fields (List.replicate n t)
+  | .tuple ts .., _ => fields ts
+  | .named name .., _ =>
+    if let some fs := fieldsOf P T then return ← fields (fs.map (·.2))
+    let some decl := P.enums.find? (·.name == name) | throw (.stuck "no byte writer for the type")
+    let some (.int w ..) := decl.tag | throw (.stuck "no declared tag")
+    let .tag i :: _ := cs | throw (.stuck "no variant")
+    let some v := decl.tagValues[i]? | throw (.stuck "no stored tag for the variant")
+    if decl.variants.any (fun v => !v.2.isEmpty) then throw (.stuck "enum writer with a payload")
+    return scalar w v (cs.drop (← size P T))
+  | _, _ => throw (.stuck "invalid source for transmute")
+
+/-- Read one target value out of the source bytes. Record and variant
+fields are aligned relative to their containing record. Unused portions
+of an enum occupy empty cells, independent of the input's padding. -/
+partial def readDigits (P : Kernel.Program) (T : Kernel.Ty) (bs : Array Int) (start : Nat) :
+    Except Stop (List Cell) := do
+  let number (width : Nat) (signed := false) : Int :=
+    Prim.fromLeBytes width signed (nativeDigits P (bs.extract start (start + width / 8)).toList)
+  let fields (ts : List Kernel.Ty) (base : Nat) : Except Stop (List Cell) := do
+    let mut pos := 0
+    let mut out := #[]
+    for t in ts do
+      let (width, align) ← bytesOf P t
+      pos := alignUp pos align
+      out := out ++ (← readDigits P t bs (base + pos)).toArray
+      pos := pos + width
+    return out.toList
+  match T with
+  | .int w s _ => return [.int (number w s)]
+  | .float w => return [.int (number w)]
+  | .bool =>
+    let v := number 8
+    if v > 1 then throw (.stuck "invalid boolean representation")
+    return [.bool (v == 1)]
+  | .char =>
+    let c := (number 32).toNat
+    unless c < 0xD800 ∨ (0xDFFF < c ∧ c < 0x110000) do
+      throw (.stuck "invalid character representation")
+    return [.char c]
+  | .logical .. => return []
+  | .array t (.lit n) => fields (List.replicate n t) start
+  | .tuple ts .. => fields ts start
+  | .named name .. =>
+    if let some fs := fieldsOf P T then return ← fields (fs.map (·.2)) start
+    let some decl := P.enums.find? (·.name == name) | throw (.stuck "no byte reader for the type")
+    let some (.int w ..) := decl.tag | throw (.stuck "no declared tag")
+    let i := decl.tagValues.idxOf (number w).toNat
+    let some vs := variantsOf P T | throw (.stuck "no variant layouts")
+    let some (_, ts) := vs[i]? | throw (.stuck "invalid tag representation")
+    let layouts ← vs.mapM fun v => bytesTuple P v.2
+    let align := layouts.foldl (fun a l => max a l.2) 1
+    let payload ← fields ts (start + alignUp (w / 8) align)
+    return .tag i :: (payload ++ List.replicate ((← size P T) - 1 - payload.length) .empty)
+  | _ => throw (.stuck "invalid target for transmute")
+
+def transmute (P : Kernel.Program) (A B : Kernel.Ty) (cs : List Cell) : Except Stop (List Cell) := do
+  let (n, _) ← bytesOf P A
+  if n != (← bytesOf P B).1 then throw (.stuck "transmute requires equal byte lengths")
+  let (bs, extra) ← writeDigits P A cs
+  if !extra.isEmpty || bs.length != n then throw (.stuck "incomplete source representation")
+  readDigits P B bs.toArray 0
+
+/-- Read only one byte that the common-range check selected. The
+    source has a logical variant index, so follow the active payload
+    and its declared offsets. Never interpret a padding cell. A word
+    observation may name a pointer only at its exact starting offset. -/
+partial def commonDigit (P : Kernel.Program) (t : Kernel.Ty) (cs : List Cell)
+    (off : Nat) (word : Option Nat) : Except Stop Int := do
+  let missing := Stop.stuck "not a common byte"
+  let number (w : Nat) (v : Int) : Except Stop Int :=
+    ((nativeDigits P (Prim.toLeBytes w v))[off]?).elim (.error missing) .ok
+  let fields (ts : List Kernel.Ty) (cells : List Cell) : Except Stop Int := do
+    let mut start := 0
+    let mut rest := cells
+    for ty in ts do
+      let (n, a) ← bytesOf P ty
+      start := alignUp start a
+      if start ≤ off && off < start + n then
+        return ← commonDigit P ty rest (off - start) word
+      rest := rest.drop (← size P ty)
+      start := start + n
+    throw missing
+  match t with
+  | .array e (.lit _) =>
+    let (n, _) ← bytesOf P e
+    if n == 0 then throw missing
+    commonDigit P e (cs.drop (off / n * (← size P e))) (off % n) word
+  | .ptr _ =>
+    let .ptr b i :: _ := cs | throw missing
+    if word != some off then throw missing
+    number P.usize (virtualAddress P.usize ⟨b, i⟩)
+  | .named name .. =>
+    if let some fs := fieldsOf P t then return ← fields (fs.map (·.2)) cs
+    let some d := P.enums.find? (·.name == name) | throw missing
+    let .tag i :: tail := cs | throw missing
+    let some vs := variantsOf P t | throw missing
+    let some (_, payload) := vs[i]? | throw missing
+    if d.union then return ← fields payload tail
+    if let some (.int w ..) := d.tag then
+      let some v := d.tagValues[i]? | throw missing
+      return ← number w v
+    if name == "foundation::option::Option" && word == some off then
+      if payload.isEmpty then return 0
+      return ← fields payload tail
+    throw missing
+  | _ =>
+    let (bs, _) ← writeDigits P t cs
+    bs[off]?.elim (.error missing) .ok
+
 /-- The integer whose every byte is `b`, of `w` bits. -/
 def repeatByte (b w : Nat) (signed : Bool) : Int :=
   let u := (List.range (w / 8)).foldl (fun v _ => v * 256 + b) 0
@@ -368,7 +459,18 @@ partial def filled (P : Kernel.Program) (b : Nat) : Kernel.Ty → Except Stop (L
   | T@(.tuple ..) | T@(.named ..) => do
     let n ← size P T
     if let some vs := variantsOf P T then
-      let t := (repeatByte b 32 false).toNat
+      let .named name .. := T | throw (.stuck "a tuple with variants")
+      let some d := P.enums.find? (·.name == name) | throw (.stuck "an enum without a declaration")
+      -- A declared tag is the stored integer, a cell holds its ordinal.
+      -- In a pointer option the empty variant is encoded by null.
+      let t ← match d.tag, vs with
+        | some (.int w ..), _ => pure (d.tagValues.idxOf (repeatByte b w false).toNat)
+        | none, [x, y] => do
+          if b == 0 && !d.union then
+            if (← isPointer P x.2) && (← bytesTuple P y.2).1 == 0 then pure 1
+            else pure 0
+          else pure (repeatByte b 32 false).toNat
+        | _, _ => pure (repeatByte b 32 false).toNat
       let some (_, us) := vs[t]? | return List.replicate n .empty
       let payload ← us.flatMapM (filled P b)
       return (.tag t :: payload ++ List.replicate (n - 1 - payload.length) .empty)
@@ -474,6 +576,124 @@ def dropFnOf (P : Kernel.Program) : Kernel.Ty → Option (String × List Kernel.
     | _, _ => none
   | _ => none
 
+/-- A slice's descriptor is not part of its byte representation. -/
+def extent (T : Kernel.Ty) (len : Option Nat) : Kernel.Ty :=
+  match T, len with
+  | .slice t, some n => .array t (.lit n)
+  | .str, some n => .array (.int 8 false false) (.lit n)
+  | _, _ => T
+
+def Binding.object : Binding → M (Kernel.Ty × Option Nat)
+  | .at _ t n | .view _ t n => pure (t, n)
+  | .parts .. => stuck "projection of a tuple of places"
+
+/-- Projecting an element uses a cell stride in ordinary memory and a
+byte stride through a view. Keep the enclosing source, even for a range
+that starts partway through one of its elements. -/
+def Binding.index (P : Kernel.Program) (obj : Binding) (i : Nat) (elem ty : Kernel.Ty)
+    (len : Option Nat) : M Binding := do
+  match obj with
+  | .at l .. => return .at ⟨l.block, l.off + i * (← sizeM P elem)⟩ ty len
+  | .view v .. => return .view {v with off := v.off + i * (← bytesM P elem).1} ty len
+  | .parts .. => stuck "an index in a tuple of places"
+
+/-- Nested views retain a single origin. Reading or writing a view
+never installs a new block, and changes of the source are visible at
+the next access. -/
+def borrowView (P : Kernel.Program) (src : Binding) (target : Kernel.Ty) : M Binding := do
+  let (T, len) ← src.object
+  let whole := extent T len
+  let (n, _) ← bytesM P whole
+  let origin ← match src with
+    | .at l .. => pure ({root := l, source := whole, off := 0} : BytePlace)
+    | .view v .. => pure v
+    | .parts .. => stuck "a view of a tuple of places"
+  let count ← match target with
+    | .slice t => do
+      let (stride, _) ← bytesM P t
+      if stride == 0 || n % stride != 0 then stuck "invalid slice extent for view"
+      pure (some (n / stride))
+    | .str => pure (some n)
+    | _ => do
+      if n != (← bytesM P target).1 then stuck "unequal byte extents for view"
+      pure none
+  return .view origin target count
+
+/-- A transparent record around a descriptor carries the length of its
+payload. Its proof and unit fields do not carry that length. -/
+def payload (P : Kernel.Program) (T : Kernel.Ty) : Option (String × Kernel.Ty) := do
+  let .named name .. := T | none
+  let d ← P.structs.find? (·.name == name)
+  (← fieldsOf P T)[← d.coerceField]?
+
+def payloadLen (P : Kernel.Program) (T : Kernel.Ty) (f : String) (n : Option Nat) : Option Nat :=
+  if n.isSome && (payload P T).any (·.1 == f) then n else none
+
+/-- Recompute only the outer count of a loan, after specialization.
+The checker has already enforced visibility at the call site. -/
+def regroup (P : Kernel.Program) (T U : Kernel.Ty) : Except String (Option (Bool × Nat)) := do
+  let openP := {P with structs := P.structs.map fun s => {s with sealed := none}}
+  let some row := MatchParts.compare openP none [] T U
+    | throw "incompatible concrete parts"
+  let rec count : MatchParts.Row → Except String (Option (Bool × Nat))
+    | .field _ next => count next
+    | .group join (.lit (n+1)) _ => pure (some (join, n+1))
+    | .group .. => throw "a group without a positive concrete length"
+    | _ => pure none
+  count row
+
+def borrowParts (P : Kernel.Program) (src : Binding) (U : Kernel.Ty) : M Binding := do
+  let (T, len) ← src.object
+  let mut n := len
+  if let some k := len then
+    let .ok ratio := regroup P T U | stuck "incompatible concrete parts"
+    if let some (join, stride) := ratio then
+      if !join && k % stride != 0 then stuck "an incomplete group"
+      let m := if join then k * stride else k / stride
+      if m ≥ 2 ^ P.usize then stuck "a slice length overflow"
+      n := some m
+  match src with
+  | .at l .. => return .at l U n
+  | .view v .. => return .view v U n
+  | .parts .. => stuck "a tuple of places in coerce"
+
+def viewField (P : Kernel.Program) (v : BytePlace) (T : Kernel.Ty) (f : String)
+    (len : Option Nat) : M Binding := do
+  if let some n := payloadLen P T f len then
+    let some (_, U) := payload P T | stuck "missing payload"
+    return .view v U (some n)
+  let some fs := fieldsOf P T | stuck "a field of a non-record view"
+  let mut pos := 0
+  for (name, U) in fs do
+    let (n, align) ← bytesM P U
+    pos := alignUp pos align
+    if name == f then return .view {v with off := v.off + pos} U none
+    pos := pos + n
+  stuck s!"no field {f}"
+
+/-- The evaluator stores one cell per scalar. Convert at access time so
+that live projections of the same place cannot keep stale copies. -/
+def BytePlace.digits (P : Kernel.Program) (v : BytePlace) : M (List Int) := do
+  let cells ← readCells v.root (← sizeM P v.source)
+  let (bs, rest) ← liftM (writeDigits P v.source cells)
+  unless rest.isEmpty && bs.length == (← bytesM P v.source).1 do
+    stuck "incomplete view source"
+  return bs
+
+def readView (P : Kernel.Program) (v : BytePlace) (U : Kernel.Ty) : M (List Cell) := do
+  let bs ← v.digits P
+  if v.off + (← bytesM P U).1 > bs.length then stuck "view read outside its source"
+  liftM (readDigits P U bs.toArray v.off)
+
+def writeView (P : Kernel.Program) (v : BytePlace) (U : Kernel.Ty) (cs : List Cell) : M Unit := do
+  let bs ← v.digits P
+  let (part, rest) ← liftM (writeDigits P U cs)
+  let stop := v.off + part.length
+  unless rest.isEmpty && part.length == (← bytesM P U).1 && stop ≤ bs.length do
+    stuck "invalid write through a view"
+  let changed := (bs.take v.off ++ part ++ bs.drop stop).toArray
+  writeCells v.root (← liftM (readDigits P v.source changed 0))
+
 mutual
 
 /-- The location a place P denotes, with its type (`core.dyn.steps`: an
@@ -488,15 +708,17 @@ partial def place (P : Kernel.Program) (fr : Frame) : Place KTm KTy → M Bindin
     | none => stuck s!"{x} is not a static"
   | .field p f => do
     match ← place P fr p with
-    | .at l T _ => do
+    | .at l T len => do
       let (off, U) ← component P T f
-      pure (.at ⟨l.block, l.off + off⟩ U none)
+      pure (.at ⟨l.block, l.off + off⟩ U (payloadLen P T f len))
+    | .view v T len => viewField P v T f len
     | .parts bs _ =>
       match f.toNat?.bind (bs[·]?) with
       | some b => pure b
       | none => stuck s!"no component P {f}"
   | .elem p o _ => do
-    let .at l T len ← place P fr p | stuck "an element of a tuple of places"
+    let base ← place P fr p
+    let (T, len) ← base.object
     let i ← asNat (← operand P fr o)
     let (U, n) ← match T, len with
       | .array U (.lit n), _ => pure (U, n)
@@ -504,10 +726,16 @@ partial def place (P : Kernel.Program) (fr : Frame) : Place KTm KTy → M Bindin
       | .str, some n => pure (.int 8 false false, n)
       | _, _ => stuck "an element of a value P that is not an array"
     if i ≥ n then stuck "an element out of bounds"
-    let s ← sizeM P U
-    pure (.at ⟨l.block, l.off + i * s⟩ U none)
+    base.index P i U U none
+  | .fixed p n _ => do
+    let base ← place P fr p
+    let (.slice U, some len) ← base.object | stuck "an array loan requires a slice"
+    let width ← constValue fr n
+    if len != width then stuck "the slice does not have the requested width"
+    base.index P 0 U (.array U (.lit width)) none
   | .range p lo hi _ => do
-    let .at l T len ← place P fr p | stuck "a range of a tuple of places"
+    let base ← place P fr p
+    let (T, len) ← base.object
     let a ← asNat (← operand P fr lo)
     let b ← asNat (← operand P fr hi)
     let (U, n, slice) ← match T, len with
@@ -516,13 +744,23 @@ partial def place (P : Kernel.Program) (fr : Frame) : Place KTm KTy → M Bindin
       | .str, some n => pure (.int 8 false false, n, CTy.str)
       | _, _ => stuck "a range of a value P that is not an array"
     if a > b || b > n then stuck "a range out of bounds"
-    let s ← sizeM P U
-    pure (.at ⟨l.block, l.off + a * s⟩ slice (some (b - a)))
+    base.index P a U slice (some (b - a))
   | .payload p v => do
-    let .at l T _ ← place P fr p | stuck "a payload of a tuple of places"
+    let base ← place P fr p
+    let (T, _) ← base.object
     let some vs := variantsOf P T | stuck "a payload of a value P that is not an enum"
     let some us := vs.lookup v | stuck s!"no variant {v}"
-    pure (.at ⟨l.block, l.off + 1⟩ (.tuple us) none)
+    match base with
+    | .at l .. => pure (.at ⟨l.block, l.off + 1⟩ (.tuple us) none)
+    | .view origin .. =>
+      let .named name .. := T | stuck "not an enum view"
+      let some decl := P.enums.find? (·.name == name) | stuck "no enum layout"
+      let some (.int w ..) := decl.tag | stuck "no tag type"
+      let layouts ← liftM (vs.mapM fun entry => bytesTuple P entry.2)
+      let align := layouts.foldl (fun a l => max a l.2) 1
+      let off := origin.off + alignUp (w / 8) align
+      pure (.view {origin with off} (.tuple us) none)
+    | .parts .. => stuck "a payload of a tuple of places"
   | .anyPayload p => do
     let .at l T _ ← place P fr p | stuck "the payload of a tuple of places"
     let .any _ _ body := T | stuck "the payload of a value that is not a trait value"
@@ -535,19 +773,33 @@ partial def operand (P : Kernel.Program) (fr : Frame) : Operand KTm KTy → M (L
   | .copy p | .move p => do read P (← place P fr p)
   | .const c => pure (constCells c)
   | .param n => return [.int (← constValue fr (.param n))]
+  | .offsetOf record field => do
+    let t := close P fr record
+    let some fs := fieldsOf P t | stuck "an offset outside a record"
+    let (size, _) ← bytesM P t
+    if size > P.maxSize then stuck "an offset in an oversized record"
+    let mut pos := 0
+    for (name, ty) in fs do
+      let (bytes, align) ← bytesM P ty
+      let start := alignUp pos align
+      if name == field then return [.int start]
+      pos := start + bytes
+    stuck "no such record field"
   | .fnAddr g ts _ es => pure [.fn g (ts.map (close P fr)) (es.map (closeEv P fr))]
 
 partial def read (P : Kernel.Program) : Binding → M (List Cell)
   | .at l T _ => do readCells l (← sizeM P T)
+  | .view v t n => readView P v (extent t n)
   | .parts bs _ => do return (← bs.mapM (read P)).flatten
 
 partial def write (P : Kernel.Program) : Binding → List Cell → M Unit
   | .at l _ _, cs => writeCells l cs
+  | .view v t n, cs => writeView P v (extent t n) cs
   | .parts bs _, cs => do
     let mut rest := cs
     for b in bs do
       let n ← match b with
-        | .at _ T _ => sizeM P T
+        | .at _ T _ | .view _ T _ => sizeM P T
         | .parts .. => stuck "a tuple of places inside one"
       write P b (rest.take n)
       rest := rest.drop n
@@ -686,6 +938,7 @@ partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (ar
     let l ← alloc (List.replicate n .empty)
     modify fun h => { h with machine := (l.block, a) :: h.machine }
     return .ret [.tag 0, .ptr l.block 0]
+  if op == .sliceBound then return .ret []
   if op matches .enterInline | .leaveInline then
     let .at l T _ :: _ := args | stuck "a mem block operation without its place"
     if op == .enterInline then
@@ -737,19 +990,102 @@ partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (ar
     let p :: _ := args | stuck "invalid System deallocation"
     let some _ ← environment "free" [← read P p] | stuck "invalid System pointer"
     return .ret []
+  if op == .ptrAddress && types.isEmpty then
+    let [p] := args | stuck "a slice address query with the wrong arguments"
+    let addr ← match p with
+      | .at l .. => pure (virtualAddress P.usize l)
+      | .view v .. => pure ((virtualAddress P.usize v.root + v.off) % 2 ^ P.usize)
+      | .parts .. => stuck "a tuple of places as a byte slice"
+    return .ret [.int addr]
   let T :: _ := types | stuck "a memory operation without its type"
   let ptrAt (b : Binding) : M Loc := do
     let [.ptr blk off] ← read P b | stuck "a memory operation on a value that is not a pointer"
     pure ⟨blk, off⟩
+  if op == .zeroed then
+    return .ret (← liftM (filled P 0 T))
+  if op == .view || op == .viewMut then
+    let [_, U] := types | stuck "a view without its target"
+    let [src] := args | stuck "a view without its source"
+    return .retPlaces [← borrowView P src U]
+  if op == .coerce then
+    let [src] := args | stuck "coerce without a source"
+    return .ret (← read P src)
+  if op == .coerceRef || op == .coerceMut then
+    let [_, U] := types | stuck "coerce without a target"
+    let [src] := args | stuck "coerce without a source"
+    return .retPlaces [← borrowParts P src U]
+  if op == .common then
+    let [T, U] := types | stuck "common needs the union and the result type"
+    let [src, index] := args | stuck "common needs a place and an offset"
+    let o ← asNat (← read P index)
+    let (n, _) ← liftM (bytesOf P U)
+    if n > 0 && o + n > (← liftM (bytesOf P T)).1 then stuck "common read outside a union"
+    let cs ← read P src
+    let word := U matches .int _ false true
+    let bs ← (List.range n).mapM fun i =>
+      liftM (commonDigit P T cs (o + i) (if word then some i else none))
+    return .ret (← liftM (readDigits P U bs.toArray 0))
+  if op == .transmute then
+    let (T, U) ← match types with
+      | [U] => pure ((.slice (.int 8 false false) : Kernel.Ty), U)
+      | [A, U] => pure (A, U)
+      | _ => stuck "transmute without a target type"
+    let [src] := args | stuck "transmute without a source"
+    -- A slice's cells are the elements themselves, not its descriptor.
+    if let .slice t := T then
+      let (_, some n) ← src.object | stuck "a slice without a length"
+      let cs ← match src with
+        | .at l .. => do readCells l (n * (← sizeM P t))
+        | _ => read P src
+      return .ret (← liftM (transmute P (.array t (.lit n)) U cs))
+    return .ret (← liftM (transmute P T U (← read P src)))
+  -- A nullable pointer has two cells in Core, but one word after
+  -- erasure. Keep the original block even when the tag sets high bits.
+  -- The None case never receives the provenance of an allocation.
+  if op matches .tagSet | .tagClear | .tagBits then
+    let [p, n] := args | stuck "a tag operation needs a pointer and a word"
+    let [.int word] ← read P n | stuck "invalid tag or mask"
+    let w := word.toNat
+    match ← read P p with
+    | [.tag 0, .ptr b off] =>
+      if op == .tagSet then return .ret [.tag 0, .ptr b (off + w)]
+      let t := virtualAddress P.usize ⟨b, off⟩ &&& w
+      if op == .tagBits then return .ret [.int t]
+      return .ret [.tag 0, .ptr b (off - t)]
+    | [.tag 1, .empty] =>
+      if op != .tagSet then stuck "missing tag"
+      return .ret [.tag 1, .int w]
+    | [.tag 1, .int t] =>
+      if op == .tagBits then return .ret [.int (t.toNat &&& w)]
+      if op == .tagClear then return .ret [.tag 1, .empty]
+      stuck "already tagged"
+    | _ => stuck "invalid tagged pointer"
+  if op == .ptrAddress then
+    let [p] := args | stuck "an address query with the wrong arguments"
+    return .ret [.int (virtualAddress P.usize (← ptrAt p))]
   if op == .ptrCast then
     let [p] := args | stuck "a pointer cast with the wrong arguments"
     let l ← ptrAt p
     return .ret [.ptr l.block l.off]
   -- The layout of `T` (`mach.value`): the machine's own, whatever the
   -- cells of a value are.
+  if op == .sameType then
+    let [a, b] := types | stuck "a type comparison needs two types"
+    let some x := TypeKey.genc ktmKeys a | stuck "the first type has no key"
+    let some y := TypeKey.genc ktmKeys b | stuck "the second type has no key"
+    return .ret [.bool (x == y)]
+  if op == .viewStride then
+    let .slice elem := T | return .ret [.int 1]
+    return .ret [.int (← bytesM P elem).1]
   if op matches .sizeOf | .alignOf then
     let [] := args | stuck "a layout query with arguments"
-    let (size, align) ← bytesM P T
+    -- The alignment of a slice is that of an element, even when
+    -- the range is empty. Its descriptor may be aligned differently.
+    let ofType := match op, T with
+      | .alignOf, .slice e => e
+      | .alignOf, .str => .int 8 false false
+      | _, _ => T
+    let (size, align) ← bytesM P ofType
     return .ret [.int (if op == .sizeOf then size else align)]
   let cells ← sizeM P T
   match op, args with
@@ -874,8 +1210,8 @@ partial def value (P : Kernel.Program) (fr : Frame) : RVal KTm KTy → M (List C
     pure ((List.replicate (← constValue fr n) cs).flatten)
   | .len p => do
     match ← place P fr p with
-    | .at _ (.array _ (.lit n)) _ => pure [.int n]
-    | .at _ _ (some n) => pure [.int n]
+    | .at _ (.array _ (.lit n)) _ | .view _ (.array _ (.lit n)) _ => pure [.int n]
+    | .at _ _ (some n) | .view _ _ (some n) => pure [.int n]
     | _ => stuck "the length of a value P that is not an array"
   | .replace p o => do
     let cs ← operand P fr o
@@ -945,7 +1281,7 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
       let some (_, _, s) := arms.find? (·.1 == toString b) | stuck "no arm for a bool"
       exec P fr s
     | .copy p, .tag i :: cs | .move p, .tag i :: cs => do
-      let .at _ T _ ← place P fr p | stuck "a case on a tuple of places"
+      let (T, _) ← (← place P fr p).object
       let some vs := variantsOf P T | stuck "a case on a value P that is not an enum"
       let some (v, us) := vs[i]? | stuck "a tag out of range"
       let some (_, xs, s) := arms.find? (·.1 == v) | stuck s!"no arm for {v}"
@@ -979,8 +1315,12 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
       exec P { fr with names := names } s
     | _, _ => stuck "a select of a value that is not a place"
   | .casePlace _ p _ arms => do
-    let .at l T _ ← place P fr p | stuck "a case on a tuple of places"
-    let name ← match T, ← readCells l 1 with
+    let base ← place P fr p
+    let (T, _) ← base.object
+    let tag ← match base with
+      | .at l .. => readCells l 1
+      | _ => do pure ((← read P base).take 1)
+    let name ← match T, tag with
       | .bool, [.bool b] => pure (toString b)
       | _, [.tag i] => do
         let some vs := variantsOf P T | stuck "a case on a value P that is not an enum"

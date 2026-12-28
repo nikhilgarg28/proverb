@@ -64,7 +64,8 @@ parameter and an associated type of one, which have one layout each, equal
 to that of a type the bounds fix them to; a hidden type of a trait value;
 and a trait value itself, whose layout is one for the same payload type
 under the same bounds. A type made of these has a layout computed from
-theirs. No proof sees the order or the offsets of a type's fields. The
+theirs. No proof sees the order or the offsets of a type's fields
+unless the type has a fixed layout (`layout.repr`). The
 compiler generates for every type an encoding of its runtime part into
 abstract bytes and a decoding back. A value's ghost part (the tags of its
 unions, its logical and proof fields, and its `Phantom` parts) has no
@@ -72,8 +73,7 @@ bytes; decoding takes it as a second argument, and decoding an encoded
 value with its own ghost part gives the value. A load takes the ghost part
 from memory's ghost record, never from the permission it is made through,
 so the permissions inside a stored value are held by the cell exactly
-once. No other fact
-about a type's bytes is available.
+once. The other facts about a type's bytes are those of `bytes.value`.
 
 r[mach.value.size]
 A type with no run-time representation, that is a logical type or a
@@ -85,7 +85,9 @@ its size: its size on most targets, but 4 for a `u64` on i686 and 8 for a
 `isize` have the target's pointer width, whatever `T` is. A reference to a
 slice or to a `str` is a pointer and a `usize`. An array of `n` elements
 takes `n` times the element's size and has its alignment, or 1 where the
-size is 0. A struct and a tuple place their run-time fields in turn, each
+size is 0. A struct, union or enum with a `repr` has the size and
+alignment that its form gives (`layout.repr.c`, `layout.repr.transparent`,
+`layout.repr.tag`, `layout.repr.align`). Otherwise, a struct and a tuple place their run-time fields in turn, each
 at the next multiple of its alignment. A union places its variants, each
 as a struct of its fields, in the same bytes. An enum is a `u32` tag, then
 its variants placed as a union's at the next multiple of their alignment;
@@ -95,7 +97,10 @@ to a multiple of that. One kind of enum has no tag: one without a `repr`
 and of exactly two variants, where one has no bytes and the other holds one `Ptr<T>` and
 nothing else with bytes, has the size and alignment of that pointer, and
 null stands for the variant without bytes. `Option<Ptr<T>>` is one. The
-pointer may be inside structs and tuples whose other fields have no bytes.
+pointer may be inside structs and tuples whose other fields have no bytes
+only if the structs and tuples have the pointer's size and alignment.
+Thus `Option<Line>` has a tag for
+`#[repr(align(64))] struct Line { p: Ptr<u32> }`.
 A function pointer does not count, nor does an enum that is stored this way
 itself, so `Option<Option<Ptr<T>>>` has a tag. Whether an enum such as
 `Option<T>` has a tag depends on the type parameter, so its size is not
@@ -109,6 +114,9 @@ only a borrow of the type or a pointer to it. A
 fact about a type parameter's size therefore holds of a type made of it
 only as far as the sizes stay within that limit: `layout_size<[T; 2]>()` is
 `2 * layout_size<T>()` where that product is at most the largest `isize`.
+Where arithmetic is proved, the size and the alignment of a type that
+are known count as their numbers, also as a factor. For instance,
+`n * layout_size<u16>()` is `n * 2`.
 
 r[corp.trait]
 A Corp is a type implementing `foundation::Corp`. It names the charter of

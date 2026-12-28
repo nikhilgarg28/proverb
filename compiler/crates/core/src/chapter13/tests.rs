@@ -16,7 +16,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 1456;
+const CORPUS_SIZE: usize = 1506;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -894,6 +894,7 @@ fn moving_a_signature_preserves_associated_bindings() {
         }],
         maybe_linear: false,
         copy: false,
+        byte_extent: false,
         phantom: false,
     });
     sig.needs.push(NeedsParam {
@@ -1873,6 +1874,7 @@ fn bound_dictionary_uses_fixed_models_in_declaration_order() {
         ),
     ] {
         let scoped = k.scoped(vec![TyParam {
+            byte_extent: false,
             phantom: false,
             name: "T".into(),
             maybe_linear: false,
@@ -1947,6 +1949,7 @@ fn a_dictionary_names_a_supertraits_associated_type() {
         ..decl(interface, "key", vec![at("Base", vec![])])
     });
     let k = Kernel::new(st, &program).scoped(vec![TyParam {
+        byte_extent: false,
         phantom: false,
         name: "T".into(),
         r#const: false,
@@ -2121,4 +2124,51 @@ fn a_mapped_tree_counts_binders_and_shares_the_rest() {
     };
     assert!(Arc::ptr_eq(f, &kept));
     assert_eq!(*a, var("z"));
+}
+
+#[test]
+fn changing_cell_records_is_erased_and_consumes_only_permissions() {
+    use super::{FnResult, FnSig, Intrinsic, MemOp, Mode, Ty};
+    use serde_json::json;
+
+    let mut st = super::new_store();
+    let token = json!({"tuple": {"elems": []}});
+    let mut sig: FnSig = from_json(
+        &mut st,
+        json!({
+            "typeParams": [{"name":"T", "bounds":[]}, {"name":"U", "bounds":[]}],
+            "generic": [], "params": [["g", ["val", token]]], "needs": [],
+            "ret": {"owned": {"ty": token}}, "result": "result", "gives": [],
+            "cAbi": false, "dropDef": false, "erased": true,
+        }),
+    );
+    let ok = |op, s: &FnSig| {
+        super::check::intrinsic_ok(Intrinsic::Mem { op }, s, &mut |t| t == &Ty::unit(), None)
+    };
+    assert!(ok(MemOp::CoerceCells, &sig));
+    assert!(!ok(MemOp::Recast, &sig));
+    sig.erased = false;
+    assert!(!ok(MemOp::CoerceCells, &sig));
+    sig.erased = true;
+    sig.params.push(("rest".into(), (Mode::Val, Ty::unit())));
+    sig.ret = FnResult::Owned {
+        ty: Ty::Tuple {
+            elems: vec![Ty::unit(), Ty::unit()],
+            proofs: vec![],
+        },
+    };
+    assert!(ok(MemOp::Recast, &sig));
+    assert!(!ok(MemOp::CoerceCells, &sig));
+    sig.params[0].1.0 = Mode::Shr;
+    assert!(!ok(MemOp::Recast, &sig));
+    sig.params[0].1 = (Mode::Val, Ty::Bool);
+    assert!(!ok(MemOp::Recast, &sig));
+    sig.params[0].1.1 = Ty::unit();
+    sig.ret = FnResult::Owned {
+        ty: Ty::Tuple {
+            elems: vec![Ty::unit(), Ty::Bool],
+            proofs: vec![],
+        },
+    };
+    assert!(!ok(MemOp::Recast, &sig));
 }
