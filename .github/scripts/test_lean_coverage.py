@@ -186,6 +186,56 @@ throw (CoreSpec.err rule "detail")
         self.assertNotIn('surrounding', index['next.id'])
         self.assertEqual(audit.rules((self.root / 'spec/test.md').read_text())['rule.id'], 'First.')
 
+    def referenced_example(self):
+        design = ('- **Status:** accepted\n## Design\n'
+                  'Keep the access rules of RFC 0008.\n## Rules\n| `a.b` | ok |')
+        path = self.put('design/rfcs/0046-term.md', design)
+        index = {'a.b': {}, 'a.c': {'english': 'Access.\nHere.'}, 'a.d': {}}
+        authority = dict(rfc='0046', via='a.b', passage='Keep the access rules of RFC 0008.')
+        entry = dict(source='0008', authority=authority, rules={'a.c': 'Access. Here.'})
+        data = {key: dict(legacy=False, rfcs={'0008': 'proposed'}) for key in index}
+        data['a.b']['rfcs'] = {'0046': 'accepted'}
+        return path, design, index, entry, data
+
+    def test_reference_counts_only_reviewed_rules(self):
+        _, _, rows, entry, records = self.referenced_example()
+        audit.attach_references(rows, [entry])
+        rows['a.c']['parts'] = [{}]
+        report = audit.attach_provenance(rows, records)
+        self.assertIn('Required by reference: 1', report)
+        self.assertEqual(audit.current_claim_counts(rows), (1, 2))
+        self.assertEqual(rows['a.c']['provenance']['rfcs'], {'0008': 'proposed'})
+        self.assertTrue(rows['a.c']['provenance']['pending'])
+        self.assertEqual(rows['a.d']['provenance']['group'], 'proposal only')
+
+    def test_reference_needs_accepted_governing_passage_and_direct_row(self):
+        path, design, rows, entry, _ = self.referenced_example()
+        for changed in [design.replace('accepted', 'draft'), design.replace('Keep', 'Remove'),
+                        design.replace('a.b', 'a.x'), design.replace('0008.', '0008.\nKeep the access rules of RFC 0008.')]:
+            self.put(path, changed)
+            with self.assertRaisesRegex(ValueError, 'reference authority'):
+                audit.attach_references(rows, [entry])
+
+    def test_reference_tracks_original_text_and_status(self):
+        _, _, rows, entry, records = self.referenced_example()
+        with self.assertRaisesRegex(ValueError, 'changed referenced rule'):
+            audit.attach_references(rows, [dict(entry, rules={'a.c': 'Access.'})])
+        audit.attach_references(rows, [entry])
+        for status in ['accepted', 'superseded', 'draft']:
+            records['a.c']['rfcs']['0008'] = status
+            with self.assertRaisesRegex(ValueError, 'reference basis'):
+                audit.attach_provenance(rows, records)
+
+    def test_reference_cannot_mask_a_retirement_or_count_twice(self):
+        _, _, rows, entry, _ = self.referenced_example()
+        for key in ['a.x', 'a.c']:
+            rows['a.c']['retirement'] = {}
+            with self.assertRaisesRegex(ValueError, 'retired reference'):
+                audit.attach_references(rows, [dict(entry, rules={key: 'Access. Here.'})])
+        del rows['a.c']['retirement']
+        with self.assertRaisesRegex(ValueError, 'duplicate'):
+            audit.attach_references(rows, [entry, entry])
+
     def test_accepted_and_legacy_origins_survive_pending_changes(self):
         records = {
             'a.b': {'legacy': False, 'rfcs': {'0001': 'accepted', '0002': 'draft'}},

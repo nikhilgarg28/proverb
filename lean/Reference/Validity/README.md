@@ -10,6 +10,17 @@ without assigning them the authority of accepted language. Check the
 status of the relevant RFC and the legacy decisions before interpreting
 a rule. A chapter filename can still say “proposed” after acceptance.
 
+The [reference register](references.json) records requirements that
+an accepted design explicitly retains from a proposal. For example,
+[RFC 0046](../../../design/rfcs/0046-unfold-term.md) keeps the access
+rules, checked-body restriction and diagnostics of RFC 0008. Seven
+of those IDs have only a proposed row in the RFC tables. The ledger
+counts them separately as required by reference, preserving the
+original status. It checks the exact passage in the accepted design,
+its governing rule, the source status and each retained rule's text.
+A general dependency on a proposal is insufficient. This mapping is
+a review judgment and must be revisited when either text changes.
+
 ## First five whole-rule formalizations
 
 The first batch takes five rules from [RFC 0084](../../../spec/84-proposed-exact-equivalence.md).

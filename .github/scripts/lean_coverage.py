@@ -14,6 +14,7 @@ MANIFEST = 'lean/source.json'
 MODEL = ('lean/Reference/', 'lean/Proverb/', 'lean/SourceRunMain.lean')
 VALIDITY = 'lean/Reference/Validity/'
 CLAUSES = VALIDITY + 'clauses.json'
+REFERENCES = VALIDITY + 'references.json'
 RETIREMENTS = VALIDITY + 'retirements.json'
 INTERACTIONS = VALIDITY + 'interactions.json'
 INFRASTRUCTURE = {VALIDITY + file for file in ('Stage.lean', 'Traversal.lean', 'Transform.lean')}
@@ -211,6 +212,30 @@ def attach_retirements(index, retirements):
             row['retirement'] = dict(authority=anchor, accepted=accepted)
 
 
+def attach_references(index, entries):
+    """Pin a reviewed incorporation by reference without accepting the cited proposal."""
+    for entry in entries:
+        require(entry.keys() == {'source', 'authority', 'rules'} and entry['rules']
+                and re.fullmatch(r'[0-9]{4}', entry['source']),
+                'expected a source RFC, authority and referenced rules')
+        anchor = entry['authority']
+        require(anchor.keys() == {'rfc', 'via', 'passage'} and anchor['via'] in index
+                and anchor['rfc'] != entry['source'], 'invalid reference authority')
+        design = accepted_design(anchor['rfc'], anchor['via'])
+        passage = ' '.join(anchor['passage'].split())
+        require(re.search(rf"\bRFC {entry['source']}\b", passage) and design.count(passage) == 1,
+                f"{anchor['via']}: review changed reference authority")
+        for key, text in entry['rules'].items():
+            require(key in index and 'reference' not in index[key] and 'retirement' not in index[key],
+                    f'{key}: unknown, duplicate or retired reference')
+            require(text and ' '.join(index[key]['english'].split()) == text,
+                    f'{key}: review changed referenced rule')
+            index[key]['reference'] = dict(source=entry['source'], authority=anchor)
+
+
+CURRENT_GROUPS = {'accepted RFC', 'legacy', 'by reference'}
+
+
 def attach_provenance(index, records):
     """Retain open changes alongside the previous basis for the same ID."""
     require(records.keys() == index.keys(),
@@ -223,6 +248,13 @@ def attach_provenance(index, records):
             require(basis == index[key]['retirement']['accepted'],
                     f'{key}: accepted RFCs changed since retirement review')
             group = 'historical'
+        elif 'reference' in index[key]:
+            ref = index[key]['reference']
+            via = records[ref['authority']['via']]
+            require(record['rfcs'] == {ref['source']: 'proposed'} and not record['legacy']
+                    and via['rfcs'].get(ref['authority']['rfc']) == 'accepted',
+                    f'{key}: review changed reference basis')
+            group = 'by reference'
         elif 'accepted' in statuses:
             group = 'accepted RFC'
         elif record['legacy']:
@@ -239,15 +271,16 @@ def attach_provenance(index, records):
         index[key]['provenance'] = dict(record, group=group, pending=pending)
     return (f"Rules with accepted RFC rows: {counts['accepted RFC']}. "
             f"Legacy without accepted rows: {counts['legacy']}. Historical: {counts['historical']}. "
+            f"Required by reference: {counts['by reference']}. "
             f"Proposal only: {counts['proposal only']}. "
             f"Another {counts['also pending']} IDs also have pending RFC rows. "
             "Prior authority and open decisions still need review.")
 
 
 def current_claim_counts(index):
-    """Count each accepted or legacy ID once, including IDs awaiting their first claim."""
+    """Count each current ID once, including IDs awaiting their first claim."""
     current = [row for row in index.values()
-               if row['provenance']['group'] in {'accepted RFC', 'legacy'}]
+               if row['provenance']['group'] in CURRENT_GROUPS]
     started = sum(bool(row.get('parts')) and not row.get('stale') for row in current)
     return started, len(current)
 
@@ -532,6 +565,7 @@ def inventory(changed):
             index[key]['litmus'].append(case)
     attach_clauses(index, audit, read(CLAUSES), changed)
     attach_retirements(index, read(RETIREMENTS))
+    attach_references(index, read(REFERENCES))
     attach_interactions(index, read(INTERACTIONS))
     return index, audit
 
@@ -693,9 +727,9 @@ def main():
     if args.provenance:
         lines.append(attach_provenance(index, read(args.provenance)))
         started, total = current_claim_counts(index)
-        lines.append(f"{started} of {total} accepted or legacy rule IDs have a current scoped claim. "
+        lines.append(f"{started} of {total} current rule IDs have a scoped claim. "
                      f"{total - started} await their first current claim.")
-        current = [row for row in index.values() if row['provenance']['group'] in {'accepted RFC', 'legacy'}]
+        current = [row for row in index.values() if row['provenance']['group'] in CURRENT_GROUPS]
         exhaustive = sum('exhaustive' in part for row in current if not row.get('stale')
                          for part in row.get('parts', []))
         completed = sum(row['clauseCoverage'] == 'complete' for row in current)
