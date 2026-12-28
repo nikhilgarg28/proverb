@@ -115,14 +115,13 @@ interpretation for their shared types, evidence and operations.
 
 ## Order independence for deterministic stages
 
-For a fixed input, every legal order of transformations should reach the
-same specified observation. This requires a terminating stage, progress
-from each unfinished state and a rule relating terminal states to the
-observable result. An observation can forget incidental differences such
-as proof terms or fresh binder names. Rejection belongs in the observation
-at the granularity required by the stage contract. For a source file with
-two independent errors, that might be rejection or an unordered set of
-diagnostics when the specification permits either reporting order.
+For a fixed input to a program-producing stage, every maximal sequence of
+legal steps must finish. All successful sequences must return the identical
+output program, including annotations and resolved identities. Two failing
+sequences can report different diagnostic codes. Each code needs its own
+witness on the input. A success and a failure on the same input are
+incompatible. The stage can express this observation as `Option Output`
+and keep the actual code on the failing terminal state.
 
 [Normalization](Stage.lean) quantifies over the entire step relation.
 For each permitted step, prove that it preserves the shared meaning and
@@ -143,12 +142,33 @@ obligation, so even a scheduler that always picks the last field finishes.
 state can continue to the same final state. `agrees_with_pipeline` ties
 that state to the existing typed pipeline for success and both failures.
 
-The rule for short-circuiting was added with `Normalization.extend`.
-Changing it to allow an immediate **helper** failure would let one order
-report a helper error while another reports a derive error on the same
-input. `premature_rejection_inconsistent` proves that the enlarged relation
-could have no such normalization certificate. This distinction matters
-because the existing stage contract exposes which stage failed.
+Early **helper** failure illustrates the distinction between verdict and
+diagnostic choice. For the same query it can give a helper error while the
+fixed pipeline gives a derive error. `verdictNormalization` proves that
+every order in the enlarged relation still has the same accept/reject
+verdict. `premature_rejection_inconsistent` proves that this relation
+cannot additionally guarantee the fixed pipeline's choice of error origin.
+
+[PartialTypingTests](../../PartialTypingTests.lean) exercises a stage whose
+success carries an actual program. Its inputs are boolean literals, explicit
+u8 literals, calls to a single function with a boolean parameter, and nested
+pairs. Every slot starts unknown. A tuple rule can run when its children are
+typed. Either child can advance first. Each refinement fills exactly one
+slot, and a failed check carries a witness. The contract proves progress
+and termination for every schedule. `accepts_iff_typed` ties successful
+runs to an independent typing judgment, `same_program` compares whole
+trees, and `reported_fault` justifies each returned code on the input.
+For `(300u8, wantsBool(1u8))` both P0207 and P0200 are reachable.
+
+The boundary theorem `seal_iff` characterizes exactly which partial tree
+seals to a given typed tree. Adding `some` to every slot recovers the
+complete partial tree, including all nested annotations. Sealing only
+changes representation. Reachability from the untyped input establishes
+validity. Full Proverb typing also needs resolved choices, shared inference
+variables and outstanding constraints in the working state. For example,
+an unsuffixed integer passed to a function taking u8 can acquire that type
+from the call. The i32 default applies only once the context can establish
+that no use fixes the type.
 
 Order independence concerns the registered transformations. The separate
 `joint_model` and validity proofs account for what the English clauses

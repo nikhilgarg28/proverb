@@ -194,11 +194,38 @@ theorem initial_fork (q : Query schema r) :
   intro eq
   cases eq
 
+/-- This query returns a verdict. Here both raw failure origins observe as
+false. A stage returning a program must retain that complete program. -/
+-- spec: gen.derive.exact-equiv gen.std.exact-equiv.helper
+def successful : Outcome → Bool
+  | .success => true
+  | .deriveError | .helperError => false
+
+-- spec: gen.derive.exact-equiv gen.std.exact-equiv.helper
+inductive EarlyHelper : State ι → State ι → Prop where
+  | failed (work : List (Obligation ι)) : EarlyHelper (.pending work .helperError) (.done .helperError)
+
+/-- Early helper failure preserves the acceptance verdict even when another
+schedule reports a derive failure. This certificate concerns verdicts alone.
+The fixed pipeline's error-origin contract is characterized separately below. -/
+-- spec: gen.derive.exact-equiv gen.std.exact-equiv.helper
+def verdictNormalization (q : Query schema r) :
+    Normalization (fun s t => Step q s t ∨ EarlyHelper s t)
+      (fun s verdict => ∃ o, s = .done o ∧ successful o = verdict) :=
+  ((normalization q).observe successful).extend EarlyHelper (by
+    intro s t h
+    cases h with
+    | failed work =>
+      change successful (merge .helperError (summary q work)) = false
+      cases summary q work <;> rfl)
+    (by intro s t h; cases h; change 0 < _ + 1; omega)
+    (by intro s o done t next; obtain ⟨_, rfl, _⟩ := done; cases next)
+
 /-- Counterexample for an extension: the derive is requested at Equiv
 with no visible parent. Inspecting the helper first really finds that its
 bound fails. Reporting that failure before settling the derive creates
-two incompatible terminal observations. This rules out *every* choice of
-invariant for the enlarged relation. -/
+two different raw error origins. They agree on rejection, as shown by
+verdictNormalization. They cannot both meet a contract requiring identical origins. -/
 -- spec: gen.derive.exact-equiv gen.std.exact-equiv.helper
 theorem premature_rejection_inconsistent (base : Query schema r) :
     let q : Query schema r := { base with

@@ -120,6 +120,21 @@ theorem unique_outcome (left : Steps step s t) (right : Steps step s u)
     (one : final t a) (two : final u b) : a = b :=
   ((p.preserves_steps left).trans (p.reads one)).symm.trans ((p.preserves_steps right).trans (p.reads two))
 
+/-- Compare final states through a chosen observation. For program stages
+the observation retains the complete successful tree and forgets diagnostic
+choice on rejection. Justification of each reported diagnostic is separate. -/
+-- plumbing: project a terminal observation without changing the legal transitions
+def observe (view : O → V) :
+    Normalization step (fun s v => ∃ o, final s o ∧ view o = v) where
+  meaning s := view (p.meaning s)
+  smaller := p.smaller
+  wellFounded := p.wellFounded
+  preserves h := congrArg view (p.preserves h)
+  decreases := p.decreases
+  reads := fun ⟨_, done, eq⟩ => (congrArg view (p.reads done)).trans eq
+  stops := fun ⟨_, done, _⟩ => p.stops done
+  progress s := (p.progress s).imp_left (fun ⟨o, done⟩ => ⟨view o, o, done, rfl⟩)
+
 /-- Add a transformation to a total stage on the same observable domain.
 Only this rule's obligations are new. The resulting certificate covers
 all schedules mixing it with any number of previously registered steps. -/

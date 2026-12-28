@@ -1060,7 +1060,7 @@
           "gen.derive.exact-equiv",
           "gen.std.exact-equiv.helper"
         ],
-        "scope": "Allowing a failed helper-bound check to report immediately would permit two distinct terminal verdicts for a requested Equiv derive with no visible parent. No order-independent interpretation retaining those observable errors can allow both paths."
+        "scope": "For a requested Equiv derive with no visible parent, early helper failure and derive failure agree on rejection. They have different error origins, so a contract requiring the fixed pipeline's choice of origin cannot admit both paths."
       }
     ]
   }
