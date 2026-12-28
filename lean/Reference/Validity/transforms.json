@@ -356,6 +356,37 @@
     }
   },
   "Execution": {
+    "SequenceOrder": {
+      "Reference.Validity.SequenceOrder.probes": ["common"],
+      "Reference.Validity.SequenceOrder.run": ["agreement", "by_length", "step"]
+    },
+    "VariantOrder": {
+      "Reference.Validity.VariantOrder.optionCmp": ["option_agrees"],
+      "Reference.Validity.VariantOrder.resultCmp": ["payload", "precedence", "result_agrees"]
+    },
+    "TupleComparison": {
+      "Reference.Validity.OrderScan.scan": ["agreement", "singleton"],
+      "Reference.Validity.TupleComparison.compare": ["tied", "two"]
+    },
+    "OrderCases": {
+      "Reference.Validity.OrderScan.scan": ["unreached"],
+      "Reference.Validity.Stage.check": ["contract", "observed", "variants"],
+      "decide Reference.Validity.Stage.check": ["dozen", "lexicographic", "missing", "sequence", "singleton"],
+      "evidence": ["lawful"],
+      "stage": ["examplePair"]
+    },
+    "OrderCall": {
+      "Reference.Validity.OrderCall.evaluate": ["evaluated"],
+      "Reference.Validity.Stage.check": ["equal", "unordered"],
+      "evidence": ["rejected"],
+      "stage": ["execution", "pipeline"],
+      "verdict Reference.Validity.Stage.check": ["run"]
+    },
+    "OrderScan": {
+      "Reference.Validity.OrderScan.finish": ["combines", "skipped"],
+      "Reference.Validity.OrderScan.scan": ["appended", "exhausted", "first", "scanned", "tied", "unchanged"],
+      "stage": ["stage"]
+    },
     "BooleanOrder": {
       "Reference.Validity.BooleanOrder.cmp": ["agreement"],
       "Reference.Validity.Stage.check": ["refuted"],
@@ -547,7 +578,7 @@
   },
   "Source typing": {
     "EqualityCall": {
-      "stage": ["prepareStage"],
+      "stage": ["arguments", "prepareStage"],
       "verdict Reference.Validity.EqualityCall.prepare": ["prepared"]
     },
     "LiteralClass": {
@@ -700,6 +731,17 @@
     "ModelOrder": {
       "evidence": ["comparison", "determined", "directions", "equal", "respects", "unique"]
     },
+    "OrderEntry": {
+      "Reference.Validity.OrderEntry.binary": ["binary_denied"],
+      "Reference.Validity.OrderEntry.select": ["denied"],
+      "Reference.Validity.Stage.check": ["unary"],
+      "decide Reference.Validity.Stage.check": ["no_default"],
+      "stage": ["optionStage", "resultStage", "sequenceStage", "single", "tupleStage", "userStage"],
+      "verdict Reference.Validity.OrderEntry.binary": ["binary_iff"],
+      "verdict Reference.Validity.OrderEntry.lookup": ["lookup_iff"],
+      "verdict Reference.Validity.OrderEntry.select": ["selected"],
+      "verdict Reference.Validity.Stage.check": ["explicit_only"]
+    },
     "OrderMember": {
       "Reference.Validity.OrderMember.install": ["errors"],
       "Reference.Validity.OrderMember.invoke": ["erased"],
@@ -707,6 +749,12 @@
       "evidence": ["call", "classified", "keyBase", "key_cases"],
       "stage": ["stage"],
       "verdict Reference.Validity.OrderMember.install": ["installs"]
+    },
+    "OrderRelation": {
+      "evidence": ["agrees_eq", "consistent", "directions", "extend", "inherited", "lex_weak", "never_unordered", "ordered", "product_weak", "pull_weak", "reindex", "unique", "weak"]
+    },
+    "SequenceOrder": {
+      "evidence": ["cases_le", "comparable", "laws", "tie", "transitive"]
     },
     "Structural": {
       "Reference.Validity.ConstParameter.admit": ["const_domain"],
@@ -747,11 +795,17 @@
       "verdict Reference.Validity.StructuralRequest.derive": ["derives"],
       "verdict Reference.Validity.StructuralRequest.specialize": ["specializes"]
     },
+    "TupleComparison": {
+      "evidence": ["models", "total"]
+    },
     "TupleOrder": {
       "Reference.Validity.TupleOrder.select": ["missing"],
       "evidence": ["all", "comparable", "compare_cases", "pair", "pull"],
       "stage": ["stage"],
       "verdict Reference.Validity.TupleOrder.select": ["selected"]
+    },
+    "VariantOrder": {
+      "evidence": ["option_laws", "option_rel", "sum_total", "sum_weak", "unitOrder"]
     }
   }
 }

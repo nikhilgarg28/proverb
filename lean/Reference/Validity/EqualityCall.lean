@@ -77,12 +77,9 @@ def execution (a : Operands R State) :
     (fun _ out => (out.1 = true ↔ Equivalent v a) ∧ out.2 = a.state)
     (fun h out => by rw [Except.ok.injEq]; exact evaluated v a h.down out)
 
-variable {I : Type} (entry : Stage I (PLift (Needs v .partialEq)) Unit)
-
--- spec: gen.std.equality gen.std values.modes.operators
-def pipeline (a : Operands R State) :
-    Stage ((Nat × Nat) × I) (Bool × State) (Sum Unit (Sum Unit Unit)) :=
-  let lookup : Stage ((Nat × Nat) × I) I Unit := Stage.ofDecision
+-- spec: gen.std.equality gen.std.ordering values.modes.operators
+def arguments (I : Type) : Stage ((Nat × Nat) × I) I Unit :=
+  Stage.ofDecision
     (fun input => match prepare input.1 with
       | .error _ => .error ()
       | .ok _ => .ok input.2)
@@ -93,7 +90,13 @@ def pipeline (a : Operands R State) :
       unfold prepareStage Stage.ofDecision
       simp only
       cases prepare input.1 <;> simp [Except.mapError,eq_comm])
-  lookup.thenDo (entry.thenDo (execution v a))
+
+variable {I : Type} (entry : Stage I (PLift (Needs v .partialEq)) Unit)
+
+-- spec: gen.std.equality gen.std values.modes.operators
+def pipeline (a : Operands R State) :
+    Stage ((Nat × Nat) × I) (Bool × State) (Sum Unit (Sum Unit Unit)) :=
+  (arguments I).thenDo (entry.thenDo (execution v a))
 
 -- spec: gen.std.equality gen.std values.modes.operators
 theorem run (a : Operands R State) (types : Nat × Nat) (i : I) (out : Bool × State) :

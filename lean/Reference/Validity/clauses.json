@@ -2148,14 +2148,27 @@
       },
       {
         "quote": "| `Ord` | `Eq`, with `ModelOf<Self>: TotalOrder` | `cmp` agrees with the model's order, and is `Equal` exactly when the models are equivalent | | `PartialOrd` | `PartialEq` | `partial_cmp` agrees with a partial order on the model |",
-        "scope": "A total comparator is determined by its model order, reports Equal exactly on equivalent models and agrees with the Eq method. The boolean partial comparator always returns the total direction.",
+        "scope": "A total comparator is determined by its model order, reports Equal exactly on equivalent models and agrees with the Eq method. The boolean partial comparator always returns the total direction. Both levels use the corresponding equality parent. Neither direction means unordered. Agreement determines the result uniquely even across grades with the same model order. A total comparison cannot be unordered.",
         "proofs": [
           "ModelOrder.equal",
           "ModelOrder.comparison",
           "ModelOrder.determined",
           "BooleanOrder.ordered",
           "BooleanOrder.agreement",
-          "BooleanOrder.implementations"
+          "BooleanOrder.implementations",
+          "OrderRelation.unique",
+          "OrderRelation.directions",
+          "OrderRelation.agrees_eq",
+          "OrderRelation.ordered",
+          "OrderRelation.never_unordered",
+          "OrderRelation.consistent",
+          "SequenceOrder.agreement",
+          "TupleComparison.total",
+          "VariantOrder.option_agrees",
+          "VariantOrder.result_agrees",
+          "OrderCall.evaluated",
+          "OrderCall.run",
+          "OrderCases.lawful"
         ]
       },
       {
@@ -2207,7 +2220,7 @@
     "parts": [
       {
         "quote": "Tuples of up to 12 components ([gen.std.tuple-impl](#gen.std.tuple-impl)), arrays, slices, `Option` and `Result` implement `PartialEq` when every component type does, and `Eq` when every component does.",
-        "scope": "The standard instances lift PartialEq and Eq separately. Products of arity zero through twelve, sequences, Option and Result require evidence at the requested level for every component.",
+        "scope": "The standard instances lift PartialEq and Eq separately. Products of arity zero through twelve, sequences, Option and Result require evidence at the requested level for every component. The arity-twelve example succeeds and a singleton missing PartialEq fails.",
         "exhaustive": "Both grades are covered for arbitrary component methods and model relations, heterogeneous products of any arity and sequences of any length. The selection verdict and each successful implementation carry the required laws.",
         "proofs": [
           "Equality.method",
@@ -2227,7 +2240,9 @@
           "EqualityCases.singleton",
           "EqualityCases.thirteen",
           "EqualityCases.unit_result",
-          "EqualityCases.optional_bound"
+          "EqualityCases.optional_bound",
+          "OrderCases.dozen",
+          "OrderCases.missing"
         ]
       },
       {
@@ -2245,7 +2260,7 @@
       },
       {
         "quote": "Equality compares corresponding components and, for slices, length; enum variants must match before their payloads are compared.",
-        "scope": "The product and sequence methods compare corresponding values and check lengths. Sum methods inspect both tags and compare payloads only within the same variant.",
+        "scope": "The product and sequence methods compare corresponding values and check lengths. Sum methods inspect both tags and compare payloads only within the same variant. The sequence, tuple and option relations also characterize equality when comparing for order.",
         "exhaustive": "The recursive proof treats matching and mismatched list ends separately, products quantify over every position, and both sum tables cover every constructor pair. The array and slice witnesses use the same pointwise rule.",
         "proofs": [
           "StructuralLibrary.components",
@@ -2257,18 +2272,23 @@
           "Equality.optional_partial",
           "Equality.outcome_partial",
           "EqualityCases.sequences",
-          "EqualityCases.aggregate"
+          "EqualityCases.aggregate",
+          "SequenceOrder.tie",
+          "TupleComparison.tied",
+          "VariantOrder.option_rel"
         ]
       },
       {
         "quote": "It compares models through their relations, not padding, storage identity or raw bytes.",
-        "scope": "A successful comparison reports model equivalence. Changing the representation without changing either model leaves the answer unchanged. A vector can ignore capacity.",
+        "scope": "A successful comparison reports model equivalence. Changing the representation without changing either model leaves the answer unchanged. A vector can ignore capacity. Given a selected order, an equal direction is equivalent to runtime equality of those same operands.",
         "exhaustive": "Arbitrary stores and value projections model the unobserved representation. The proof assumes only the method contract and no representation equality or reflexivity.",
         "proofs": [
           "EqualityCall.evaluated",
           "EqualityCall.extensional",
           "EqualityCall.run",
-          "EqualityCases.capacities"
+          "EqualityCases.capacities",
+          "OrderRelation.agrees_eq",
+          "OrderCall.equal"
         ]
       },
       {
@@ -2480,7 +2500,7 @@
     "parts": [
       {
         "quote": "| `TotalOrder: Equiv` | `le(a, b) -> Prop`; a total order whose two-way case is `equiv` |",
-        "scope": "The two-way case is equivalence and order respects equivalent representatives in both arguments. Directions are unique. Given totality, existence of a direction for every pair is equivalent to a case proof for each directed comparison. Under the owner decision recorded in RFC 0179 on #951, every TotalOrder entry supplies le_decidable. Installation checks this particular member separately from the other laws. A generic call yields the directed disjunction and leaves the surrounding runtime state unchanged. Key forwards the proof to Nat. All tuple arities obtain case proofs from their components, subject to library lookup.",
+        "scope": "The two-way case is equivalence and order respects equivalent representatives in both arguments. Directions are unique. Given totality, existence of a direction for every pair is equivalent to a case proof for each directed comparison. Under the owner decision recorded in RFC 0179 on #951, every TotalOrder entry supplies le_decidable. Installation checks this particular member separately from the other laws. A generic call yields the directed disjunction and leaves the surrounding runtime state unchanged. Key forwards the proof to Nat. All tuple arities obtain case proofs from their components, subject to library lookup. RFC 0060 adds PartialOrder over PartialEquiv and makes TotalOrder inherit it. Transitivity and the tie law hold on the whole model carrier. The proofs lift both levels to products, sequences and the two sums. They also exhibit a non-reflexive relation that cannot support a total order.",
         "proofs": [
           "ModelOrder.unique",
           "ModelOrder.directions",
@@ -2505,8 +2525,36 @@
           "TupleOrder.pull",
           "TupleOrder.all",
           "TupleOrder.selected",
-          "TupleOrder.missing"
-        ]
+          "TupleOrder.missing",
+          "OrderRelation.inherited",
+          "OrderRelation.extend",
+          "OrderRelation.lex_weak",
+          "OrderRelation.pull_weak",
+          "OrderRelation.product_weak",
+          "OrderRelation.unique",
+          "OrderRelation.directions",
+          "OrderRelation.weak",
+          "OrderRelation.consistent",
+          "OrderScan.combines",
+          "SequenceOrder.transitive",
+          "SequenceOrder.tie",
+          "SequenceOrder.comparable",
+          "SequenceOrder.cases_le",
+          "SequenceOrder.laws",
+          "TupleComparison.models",
+          "VariantOrder.sum_weak",
+          "VariantOrder.sum_total",
+          "VariantOrder.unitOrder",
+          "VariantOrder.option_rel",
+          "VariantOrder.option_laws",
+          "OrderCall.unordered",
+          "OrderCases.observed"
+        ],
+        "authority": {
+          "rfc": "0060",
+          "chapter": "spec/60-proposed-floats.md",
+          "passage": "`gen.std.logical`, revised: the table gains a trait between `PartialEquiv` and `TotalOrder`. | Trait | Members and laws | |---|---| | `PartialOrder: PartialEquiv` | `le(a, b) -> Prop`; transitive; `le(a, b) && le(b, a)` exactly when `equiv(a, b)`. `a < b` is `le(a, b) && !equiv(a, b)` | | `TotalOrder: Equiv + PartialOrder` | `le` is total |"
+        }
       }
     ]
   },
@@ -2646,12 +2694,125 @@
       "litmus/gen-exact-equiv/refl-written.accept.prvb": "EquivalenceCases.key_members"
     }
   },
+  "gen.std.ordering": {
+    "complete": "The inputs are the resolved component entries at the requested grade, readable operands and their type identities. Success produces the library method and its exact observation. The proof includes all partial outcomes and the order laws on all model values. Resolution of component implementations, construction of places and compilation of generic bodies belong to their own judgments.",
+    "parts": [
+      {
+        "quote": "Those same aggregates, tuples again only up to 12 components, conditionally implement `PartialOrd` and `Ord` under their components' respective bounds.",
+        "scope": "Lookup requires a method at the requested level for each component, even if the value has no payload or the method will stop before reaching it. Tuple arity must also be at most twelve. The resulting order respects the equality contract. An unordered answer is a successful result at the partial level.",
+        "exhaustive": "The judgments quantify over both grades, every visible or missing component entry and every arity. They construct the selected method itself. Sequence bounds admit any fixed array length or target slice bound. The call rejects exactly incompatible operand types or unavailable evidence.",
+        "proofs": [
+          "OrderEntry.lookup_iff",
+          "OrderEntry.unary",
+          "OrderEntry.binary_iff",
+          "OrderEntry.binary_denied",
+          "OrderEntry.selected",
+          "OrderEntry.denied",
+          "OrderRelation.weak",
+          "OrderRelation.agrees_eq",
+          "OrderRelation.ordered",
+          "OrderRelation.never_unordered",
+          "OrderRelation.consistent",
+          "OrderCall.evaluated",
+          "OrderCall.run",
+          "OrderCall.rejected",
+          "OrderCall.unordered",
+          "OrderCall.equal",
+          "OrderCases.lawful",
+          "OrderCases.singleton",
+          "OrderCases.sequence",
+          "OrderCases.observed"
+        ]
+      },
+      {
+        "quote": "Tuple/sequence comparisons inspect components left to right and stop at the first less, greater or unordered result.",
+        "scope": "The scan visits components in index order. It returns the first decisive answer and its exact visit count, or equality after every comparison ties. Flat tuple scans and sequence scans agree with the logical orders.",
+        "exhaustive": "The trace judgment has separate empty, stop and advance cases. Prefix induction covers every heterogeneous tuple, including unit. Sequence induction covers both tails independently for every component method. The proof of totality uses the component proof by cases.",
+        "proofs": [
+          "OrderScan.scanned",
+          "OrderScan.first",
+          "OrderScan.tied",
+          "OrderScan.exhausted",
+          "OrderScan.appended",
+          "OrderScan.combines",
+          "OrderRelation.lex_weak",
+          "OrderRelation.pull_weak",
+          "OrderRelation.product_weak",
+          "OrderRelation.reindex",
+          "TupleComparison.singleton",
+          "TupleComparison.agreement",
+          "TupleComparison.tied",
+          "TupleComparison.models",
+          "TupleComparison.total",
+          "SequenceOrder.transitive",
+          "SequenceOrder.tie",
+          "SequenceOrder.comparable",
+          "SequenceOrder.cases_le",
+          "SequenceOrder.laws",
+          "SequenceOrder.common",
+          "SequenceOrder.step",
+          "SequenceOrder.agreement",
+          "OrderCases.lexicographic",
+          "OrderCases.contract"
+        ]
+      },
+      {
+        "quote": "Only if the common prefix is equal does slice length decide, with the shorter first.",
+        "scope": "After a tied common prefix, length decides in the shorter-first direction. Any other answer prevents length from changing it.",
+        "exhaustive": "The common list has length equal to the minimum. The tied case fixes all three directions and the exact count. The other case ignores the final comparison even for unordered results.",
+        "proofs": [
+          "SequenceOrder.by_length",
+          "SequenceOrder.common",
+          "SequenceOrder.step",
+          "OrderScan.tied",
+          "OrderScan.skipped"
+        ]
+      },
+      {
+        "quote": "`None < Some(_)` and `Ok(_) < Err(_)` independently of variant declaration order; matching variants compare payloads.",
+        "scope": "The tag comparison puts None before Some and Ok before Err. Two empty options tie. Equal payload-bearing tags use their own component method.",
+        "exhaustive": "Both orientations and all same-tag combinations are proved without any ordinal input. The method and relation lift for every choice of payloads, including incomparable ones, with the required laws at both levels.",
+        "proofs": [
+          "VariantOrder.sum_weak",
+          "VariantOrder.sum_total",
+          "VariantOrder.unitOrder",
+          "VariantOrder.option_rel",
+          "VariantOrder.option_laws",
+          "VariantOrder.precedence",
+          "VariantOrder.payload",
+          "VariantOrder.option_agrees",
+          "VariantOrder.result_agrees",
+          "OrderCases.variants"
+        ]
+      },
+      {
+        "quote": "An unordered component not reached does not invalidate an earlier decisive result.",
+        "scope": "Appending an arbitrary suffix after a decisive prefix leaves both the result and number of inspections unchanged.",
+        "exhaustive": "A suffix can contain any number of unordered comparisons. The prefix may end in any of the three stopping outcomes. The two-field case admits an arbitrary second type and method.",
+        "proofs": [
+          "OrderScan.unchanged",
+          "OrderScan.first",
+          "TupleComparison.two",
+          "OrderCases.unreached"
+        ]
+      },
+      {
+        "quote": "This gives no implicit order to a user-declared enum.",
+        "scope": "A user enum can only use a separately provided order entry. Its constructors supply no fallback.",
+        "exhaustive": "Lookup is the identity on present methods and fails for missing methods, for every user representation and either grade.",
+        "proofs": [
+          "OrderEntry.explicit_only",
+          "OrderEntry.no_default"
+        ]
+      }
+    ]
+  },
   "gen.std.tuple-impl": {
-    "open": "Prove ordinary library installation for the remaining relation levels, runtime order and its correspondence with logical order, wide tuple exclusions and general compilation.",
+    "open": "Relate lookup to the ordinary predeclared and checked implementations, including logical equality and its absence above the limit. Prove the compilation and no-generation clauses.",
     "parts": [
       {
         "quote": "The standard library implements `PartialEq`, `Eq`, `PartialOrd` and `Ord` for `()` and for tuples of 1 to 12 components, each under the same bound on every component: equality component-wise, order lexicographic.",
-        "scope": "At the equality component of the tuple contract, compare each position, lift parent evidence and limit Structural lookup to unit or products of at most twelve components. The equality selectors accept exactly arities up to twelve with all corresponding component entries, separately for PartialEq and Eq.",
+        "scope": "At the equality component of the tuple contract, compare each position, lift parent evidence and limit Structural lookup to unit or products of at most twelve components. The equality selectors accept exactly arities up to twelve with all corresponding component entries, separately for PartialEq and Eq. Order uses the same grade at each position, the same arity limit and a left-to-right scan. The twelve-component example compares equal. The singleton with a missing equality entry fails before reading any field.",
         "proofs": [
           "StructuralLibrary.fieldwise",
           "StructuralLibrary.product_parent",
@@ -2663,12 +2824,22 @@
           "EqualityEntry.unavailable",
           "EqualityCases.singleton",
           "EqualityCases.thirteen",
-          "EqualityCases.unit_result"
+          "EqualityCases.unit_result",
+          "TupleComparison.singleton",
+          "TupleComparison.agreement",
+          "TupleComparison.tied",
+          "TupleComparison.total",
+          "TupleComparison.two",
+          "OrderEntry.selected",
+          "OrderEntry.denied",
+          "OrderCases.singleton",
+          "OrderCases.dozen",
+          "OrderCases.missing"
         ]
       },
       {
         "quote": "It also implements `PartialEquiv`, `Equiv` and `TotalOrder` for the models of those tuples, component-wise, which the comparison traits require of the model.",
-        "scope": "The logical order uses the prefix and last element. Its ties are exactly pointwise equivalence. Each implementation supplies a proof by cases. The available tuple entries require all component TotalOrder implementations and at most twelve positions.",
+        "scope": "The logical order uses the prefix and last element. Its ties are exactly pointwise equivalence. Each implementation supplies a proof by cases. The available tuple entries require all component TotalOrder implementations and at most twelve positions. The product order has a tie exactly at pointwise equivalence, including for the partial grade.",
         "proofs": [
           "TupleOrder.compare_cases",
           "TupleOrder.comparable",
@@ -2676,10 +2847,19 @@
           "TupleOrder.pull",
           "TupleOrder.all",
           "TupleOrder.selected",
-          "TupleOrder.missing"
+          "TupleOrder.missing",
+          "OrderRelation.product_weak",
+          "TupleComparison.models"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus/type-numeric/tuple-arity.accept.prvb": "OrderCases.dozen",
+      "litmus/type-numeric/tuple-arity.reject.prvb": "OrderCases.missing",
+      "litmus-packages/type-numeric/tuple-one.accept.json": "OrderCases.singleton",
+      "litmus-packages/type-numeric/tuple-unit.accept.json": "EqualityCases.unit_result",
+      "litmus-packages/type-numeric/tuple-past-twelve.reject.json": "EqualityCases.thirteen"
+    }
   },
   "gen.trait.laws": {
     "open": "Generalize this law-member judgment to all trait signatures and dependent proof contexts. Connect the full set of example laws, supertraits and generic calls to the same declaration environment.",
@@ -2723,12 +2903,18 @@
     "parts": [
       {
         "quote": "On `Int`, `Nat`, `Bool` and the bounded integers `==` is `===`. `!=` is its negation. The comparisons `<`, `<=`, `>`, `>=` on a logical type are its order, from `TotalOrder`; on `Int` and `Nat` they are built in.",
-        "scope": "Bool equivalence is logical identity. The strict comparison uses forward order and excludes reverse order.",
+        "scope": "Bool equivalence is logical identity. The strict comparison uses forward order and excludes reverse order. Under RFC 0060 a strict comparison is the forward direction without equivalence. The partial case also admits neither direction.",
         "proofs": [
           "BooleanOrder.ordered",
           "BooleanOrder.agreement",
-          "BooleanOrder.less_iff"
-        ]
+          "BooleanOrder.less_iff",
+          "OrderRelation.directions"
+        ],
+        "authority": {
+          "rfc": "0060",
+          "chapter": "spec/60-proposed-floats.md",
+          "passage": "`logic.eq.equiv`, revised: as before, except its last sentence: the comparisons `<`, `<=`, `>`, `>=` on a logical type are its order, from `PartialOrder` (`gen.std.logical`); on `Int` and `Nat` they are built in."
+        }
       }
     ]
   },
@@ -4750,11 +4936,13 @@
     "parts": [
       {
         "quote": "The comparison operators take both operands by `&`.",
-        "scope": "The resolved equality operator requests shared mode for both operands. Evaluating it leaves the store unchanged.",
+        "scope": "The resolved equality operator requests shared mode for both operands. Evaluating it leaves the store unchanged. Order uses the same shared argument judgment as equality. An unordered result also retains the entire input store.",
         "proofs": [
           "EqualityCall.prepared",
           "EqualityCall.evaluated",
-          "EqualityCall.run"
+          "EqualityCall.run",
+          "OrderCall.evaluated",
+          "OrderCall.run"
         ]
       }
     ]

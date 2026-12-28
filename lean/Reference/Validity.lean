@@ -69,7 +69,12 @@ import Reference.Validity.NominalCopy
 import Reference.Validity.NominalDepth
 import Reference.Validity.Obligation
 import Reference.Validity.Operands
+import Reference.Validity.OrderCall
+import Reference.Validity.OrderCases
+import Reference.Validity.OrderEntry
 import Reference.Validity.OrderMember
+import Reference.Validity.OrderRelation
+import Reference.Validity.OrderScan
 import Reference.Validity.Orphan
 import Reference.Validity.Override
 import Reference.Validity.Parameter
@@ -89,6 +94,7 @@ import Reference.Validity.Signature
 import Reference.Validity.SourceHead
 import Reference.Validity.Stage
 import Reference.Validity.Storage
+import Reference.Validity.SequenceOrder
 import Reference.Validity.Structural
 import Reference.Validity.StructuralCases
 import Reference.Validity.StructuralDerive
@@ -99,7 +105,9 @@ import Reference.Validity.Symbolic
 import Reference.Validity.Testing
 import Reference.Validity.Transform
 import Reference.Validity.Traversal
+import Reference.Validity.TupleComparison
 import Reference.Validity.TupleOrder
+import Reference.Validity.VariantOrder
 import Reference.Validity.Write
 
 /-!

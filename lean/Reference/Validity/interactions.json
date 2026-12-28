@@ -1769,5 +1769,88 @@
         "scope": "Only arities up to twelve with all required component entries install a library order."
       }
     ]
+  },
+  "Aggregate comparisons respect the model and the equality contract": {
+    "rules": [
+      "gen.std",
+      "gen.std.equality",
+      "gen.std.logical",
+      "gen.std.ordering",
+      "gen.std.tuple-impl",
+      "logic.eq.equiv",
+      "values.modes.operators"
+    ],
+    "open": "Connect resolved evidence to installed library declarations and expression evaluation. Check the remaining primitive carriers and their implementations in the same environment.",
+    "evidence": [
+      {
+        "proof": "OrderRelation.directions",
+        "rules": [
+          "gen.std",
+          "gen.std.logical",
+          "logic.eq.equiv"
+        ],
+        "scope": "Strictness, ties and unordered observations use exactly the two directions of the chosen partial order."
+      },
+      {
+        "proof": "OrderRelation.consistent",
+        "rules": [
+          "gen.std",
+          "gen.std.ordering",
+          "gen.std.logical"
+        ],
+        "scope": "Two methods for the same model order agree on every pair, including across grades."
+      },
+      {
+        "proof": "TupleComparison.models",
+        "rules": [
+          "gen.std.ordering",
+          "gen.std.tuple-impl",
+          "gen.std.logical"
+        ],
+        "scope": "The lexicographic relation over the whole product has precisely the required laws at either grade."
+      },
+      {
+        "proof": "TupleComparison.tied",
+        "rules": [
+          "gen.std.ordering",
+          "gen.std.tuple-impl",
+          "gen.std.equality"
+        ],
+        "scope": "The scan ties exactly when component-wise runtime equality succeeds."
+      },
+      {
+        "proof": "SequenceOrder.agreement",
+        "rules": [
+          "gen.std.ordering",
+          "gen.std"
+        ],
+        "scope": "The flat comparison of a common prefix followed by a delayed length comparison describes the recursive order on sequence models."
+      },
+      {
+        "proof": "VariantOrder.result_agrees",
+        "rules": [
+          "gen.std.ordering",
+          "gen.std"
+        ],
+        "scope": "Variant precedence and both payload methods produce exactly the result required by the sum relation."
+      },
+      {
+        "proof": "OrderCall.run",
+        "rules": [
+          "gen.std.ordering",
+          "gen.std",
+          "values.modes.operators"
+        ],
+        "scope": "Resolution and shared modes compose with observation while preserving the store, including on an unordered result."
+      },
+      {
+        "proof": "OrderCall.equal",
+        "rules": [
+          "gen.std.ordering",
+          "gen.std.equality"
+        ],
+        "scope": "After successful lookup the selected order ties exactly when equality returns true."
+      }
+    ]
   }
 }

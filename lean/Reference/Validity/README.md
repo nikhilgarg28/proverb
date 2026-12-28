@@ -548,6 +548,50 @@ with both runtime comparators and scalar equality. The strict comparison
 returns false for the reversed pair. Only the subsequent postcondition
 requiring true fails. Both directly attributed programs are linked.
 
+### Aggregate order
+
+[OrderRelation](OrderRelation.lean) uses the hierarchy in
+[chapter 60](../../../spec/60-proposed-floats.md). A partial order is
+transitive and its two-way case is the given partial equivalence.
+It can leave a value unordered with itself. A total order rules out
+that observation. Methods that describe the same model order agree on
+every result, even across the two grades.
+
+[OrderEntry](OrderEntry.lean) requires all the component methods before
+examining any operands. [OrderCall](OrderCall.lean) combines lookup with
+the same shared arguments as equality. For the same pair of operands, a
+missing method rejects the call and an unordered observation returns
+successfully. A tie agrees with runtime equality. Both operands remain
+available in the original store.
+
+[OrderScan](OrderScan.lean) records exactly how many comparisons ran.
+A delayed comparison can return less, greater, equal or unordered. Only
+equal continues. Appending anything after a decisive prefix preserves
+the entire report. [TupleComparison](TupleComparison.lean) relates that
+scan to a model that groups the prefix with the last component.
+[SequenceOrder](SequenceOrder.lean) relates it to a recursive list order.
+The last comparison of lengths runs only after a tied common prefix.
+[VariantOrder](VariantOrder.lean) orders the tags of Option and Result
+without using declaration positions. Matching payloads inherit the
+component answer, including unordered.
+
+[OrderCases](OrderCases.lean) checks the following resolved obligations.
+
+| Fixture | Checked result |
+|---|---|
+| `lexicographic.accept` and `.reject` | The same pair compares less. The result contract requiring greater fails. |
+| `unreached-unordered.accept` | The first field decides after one comparison for every possible later observation. |
+| `variant-order.accept` | Both generic calls use the payload methods and both concrete comparisons return less. |
+| `tuple-one.accept` | The ordering half of the singleton example complements the equality witness. |
+| `tuple-arity.accept` and `.reject` | Twelve equal words compare equal. A missing equality method prevents comparison even for a singleton. |
+
+Four more files tagged `gen.std.ordering` in
+[gen-trait](../../../litmus/gen-trait) use a private trait named
+`Order` on booleans. None compares aggregates. The four `generic-max*`
+proof obligations are outside this rule, so the ledger does not claim
+a full mapping of its fixture tags. These proofs concern resolved calls.
+They do not establish the source checker's diagnostics or search behavior.
+
 ### Standard library equality
 
 [Equality](Equality.lean) lifts the ordinary comparison contract over

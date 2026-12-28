@@ -269,11 +269,50 @@ example : RuleTask.apply (some (Transforms.TupleOrder.stage
     (fun _ : Fin 13 => view.rel) (fun _ => before) (fun _ => some ⟨total⟩))) .pending =
     .reject () := rfl
 
+-- Check the generated entry points, including the distinction between
+-- a missing method and an actual unordered return value.
+section
+open Validity.OrderCases Validity.EqualityCases Validity.OrderEntry
+
+example : RuleTask.apply (some Transforms.OrderCases.lexicographic) .pending =
+    .advance (.filled (some .lt,pair 1 100,pair 2 0)) := rfl
+example : RuleTask.apply (some (Transforms.OrderCases.examplePair
+    ((1,2),fun _ => some word))) .pending = .reject (.inl ()) := rfl
+example : RuleTask.apply (some (Transforms.OrderCases.examplePair
+    ((1,1),fun i => if i.val = 0 then some word else none))) .pending =
+    .reject (.inr (.inl ())) := rfl
+example : RuleTask.apply (some (Transforms.OrderEntry.tupleStage .ord (fun _ : Fin 13 => u32)
+    (fun _ => some (Validity.OrderRelation.ofOrd lawful)))) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.OrderEntry.no_default .partialOrd lone)) .pending =
+    .reject () := rfl
+example : RuleTask.apply (some (Transforms.OrderCall.run (args (some ()) (some ()))
+    (optionStage .partialOrd lone) (0,0) (some apart))) .pending =
+    .advance (.filled (none,some (),some ())) := rfl
+example : RuleTask.apply (some (Transforms.OrderCall.pipeline (args (some ()) (some ()))
+    (optionStage .partialOrd lone) ((0,0),none))) .pending = .reject (.inr (.inl ())) := rfl
+example : RuleTask.apply (some (Transforms.OrderScan.stage
+    [fun _ => some .eq,fun _ => none,fun _ => some .lt])) .pending =
+    .advance (.filled ⟨none,2⟩) := rfl
+example : RuleTask.apply (some (Transforms.OrderScan.stage
+    [fun _ => some .gt,fun _ => none])) .pending = .advance (.filled ⟨some .gt,1⟩) := rfl
+example : RuleTask.apply (some (Transforms.OrderCall.pipeline
+    (args (⟨[3],by decide⟩ : {xs : List Word // xs.length < 4}) ⟨[3,1],by decide⟩)
+    (sequenceStage .partialOrd u32 (· < 4)) ((0,0),some word))) .pending =
+    .advance (.filled (some .lt,⟨[3],by decide⟩,⟨[3,1],by decide⟩)) := rfl
+example : RuleTask.apply (some (Transforms.OrderCall.pipeline
+    (args (.inl 99 : Sum Word Word) (.inr 0))
+    (resultStage .partialOrd u32 u32) ((0,0),some word,some word))) .pending =
+    .advance (.filled (some .lt,.inl 99,.inr 0)) := rfl
+
+end
+
 -- A general excluded-middle axiom would hide a missing component law.
 open Lean in
 run_cmd do
   for proof in [``Validity.ModelOrder.directions, ``Validity.OrderMember.call,
-      ``Validity.OrderMember.key_cases, ``Validity.TupleOrder.all] do
+      ``Validity.OrderMember.key_cases, ``Validity.TupleOrder.all,
+      ``Validity.SequenceOrder.cases_le, ``Validity.SequenceOrder.comparable,
+      ``Validity.VariantOrder.sum_total] do
     for ax in ← collectAxioms proof do
       unless #[``propext, ``Quot.sound].contains ax do
         throwError "{proof} must obtain comparison cases from the order, found {ax}"
