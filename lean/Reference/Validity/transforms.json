@@ -351,6 +351,10 @@
     }
   },
   "Erasure": {
+    "OpeningErasure": {
+      "Reference.Validity.OpeningErasure.erase": ["certified", "erased", "invariant"],
+      "stage": ["stage"]
+    },
     "TransportPlan": {
       "evidence": ["erased"]
     },
@@ -524,6 +528,12 @@
     }
   },
   "Proof obligations": {
+    "OpeningRecord": {
+      "Reference.Validity.OpeningRecord.issue": ["external", "rejected"],
+      "evidence": ["captured", "named"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.OpeningRecord.issue": ["recorded"]
+    },
     "NameExamples": {
       "Reference.Validity.NameList.select": ["generic", "lemma", "premise"],
       "Reference.Validity.Stage.check": ["absent", "forwarded", "supplied"],
@@ -1262,6 +1272,43 @@
     }
   },
   "Source checking": {
+    "DeclarationInputs": {
+      "Reference.Validity.DeclarationInputs.assemble": ["present", "self"],
+      "Reference.Validity.DeclarationInputs.plan": ["exact_plan", "module_cycle"],
+      "Reference.Validity.DeclarationInputs.rows": ["independent"],
+      "Reference.Validity.ProofRecheck.affected": ["owned"],
+      "stage": ["stage"]
+    },
+    "DependencyCases": {
+      "Reference.Validity.OpeningRecord.issue": ["across_files", "changed", "checked", "descendant", "imported"],
+      "Reference.Validity.ProofUpdate.stale": ["same_interface"],
+      "Reference.Validity.RunCases.attempt": ["std_closed"],
+      "Reference.Validity.Stage.check": ["steps"]
+    },
+    "ProofUpdate": {
+      "Reference.Validity.ProofUpdate.expired": ["expired_iff"],
+      "Reference.Validity.ProofUpdate.recheck": ["no_run", "ran"],
+      "Reference.Validity.ProofUpdate.stale": ["clients", "stale_iff", "unchanged"],
+      "evidence": ["cause", "closed"]
+    },
+    "PublishedOpening": {
+      "Reference.Validity.ProofRecheck.affected": ["all_users", "propagate"],
+      "Reference.Validity.PublishedOpening.expand": ["expanded"],
+      "Reference.Validity.PublishedOpening.publish": ["fingerprint", "published"],
+      "stage": ["stage"]
+    },
+    "ProofRecheck": {
+      "Reference.Validity.ProofRecheck.affected": ["exact_change"],
+      "Reference.Validity.ProofRecheck.code": ["faithful"],
+      "Reference.Validity.ProofRecheck.graph": ["generated", "path"],
+      "Reference.Validity.ProofRecheck.plan": ["local_edit", "planned", "selected"],
+      "stage": ["stage"]
+    },
+    "ProofInputs": {
+      "Reference.Validity.ProofInputs.requires": ["needed"],
+      "Reference.Validity.ProofInputs.version": ["exact_body"],
+      "evidence": ["named", "runtime", "signature_only", "trans"]
+    },
     "DecisionRecursion": {
       "Reference.Validity.DecisionRecursion.header": ["parameters", "proof_position"],
       "Reference.Validity.DecisionRecursion.schedule": ["circular"],

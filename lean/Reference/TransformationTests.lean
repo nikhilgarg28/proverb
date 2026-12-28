@@ -1018,6 +1018,32 @@ example : RuleTask.apply (some (Transforms.NameEffect.stage Validity.NameExample
 
 end
 
+section
+open Validity.DependencyCases (application callerAt before law exported ordering comparison)
+open Validity.NameCases (root)
+open Validity.EquationCases (call)
+
+example : RuleTask.apply (some (Transforms.OpeningRecord.stage (callerAt root)
+    (application false))) .pending = .advance (.filled before) := rfl
+example : RuleTask.apply (some (Transforms.OpeningRecord.stage (callerAt ⟨1,[]⟩)
+    (application false))) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.ProofRecheck.stage law [.logical 3]
+    [.logical 5,.runtime 6,.logical 4])) .pending =
+    .advance (.filled [.logical 5,.logical 4]) := rfl
+example : RuleTask.apply (some (Transforms.PublishedOpening.stage exported)) .pending =
+    .advance (.filled (⟨call 1 ordering.equation.left comparison,
+      call 1 ordering.equation.left comparison⟩,[.opened ordering])) := rfl
+example : RuleTask.apply (some (Transforms.OpeningErasure.stage Nat
+    (.pair (.marked (.opening (application false)) (.atom 7))
+      (.marked (.certificate before) (.atom 9))))) .pending =
+    .advance (.filled (.pair (.atom 7) (.atom 9))) := rfl
+
+end
+
+example : RuleTask.apply (some (Transforms.DeclarationInputs.stage [.signature 1]
+    Validity.DeclarationInputs.mutualCalls)) .pending =
+    .advance (.filled [.signature 1,.runtime 1,.runtime 2]) := rfl
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -1096,7 +1122,12 @@ run_cmd do
         `Reference.Validity.OpeningAccess, `Reference.Validity.NameGrant,
         `Reference.Validity.NameList, `Reference.Validity.NameGraph,
         `Reference.Validity.NameSite, `Reference.Validity.NameEffect,
-        `Reference.Validity.NameCases, `Reference.Validity.NameExamples].any
+        `Reference.Validity.NameCases, `Reference.Validity.NameExamples,
+        `Reference.Validity.OpeningRecord, `Reference.Validity.ProofInputs,
+        `Reference.Validity.ProofRecheck, `Reference.Validity.PublishedOpening,
+        `Reference.Validity.ProofUpdate, `Reference.Validity.OpeningErasure,
+        `Reference.Validity.DependencyCases,
+        `Reference.Validity.DeclarationInputs].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

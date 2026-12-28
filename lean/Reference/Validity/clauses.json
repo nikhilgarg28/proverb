@@ -5366,7 +5366,7 @@
       },
       {
         "quote": "A body is read to be run: `unfold!` and `names!` may open no more than before (`logic.unfold.dependencies`), so the proof found depends on none of these bodies. They are no part of a signature (`mod.signature`).",
-        "scope": "Reading for execution preserves opening and call permissions. The same proof description produces the same declaration entry regardless of reads and permissions.",
+        "scope": "Reading for execution preserves opening and call permissions. The same proof description produces the same declaration entry regardless of reads and permissions. A completed report preserves all closed std permissions.",
         "exhaustive": "Single reads and arbitrary paths preserve permissions. Execution records stay outside the term and signature, including for a closed std body.",
         "proofs": [
           "StrategyBody.unchanged",
@@ -5374,12 +5374,14 @@
           "StrategyTrace.permissions",
           "StrategyReads.closed",
           "RunCases.std_closed",
-          "StrategyStore.separate"
+          "StrategyStore.separate",
+          "ProofUpdate.closed",
+          "DependencyCases.std_closed"
         ]
       },
       {
         "quote": "A declaration that runs a strategy records the bodies the run read, and is checked again when one of them changes. Only such a declaration waits for a body.",
-        "scope": "Record each reached body with its version. Wait for unready recorded bodies and invalidate when any recorded version changes or disappears.",
+        "scope": "Record each reached body with its version. Wait for unready recorded bodies and invalidate when any recorded version changes or disappears. At the running declaration combine changed read versions with independently stale proof dependencies.",
         "exhaustive": "Membership, waiting and invalidation are biconditionals over all keys and versions. With no reads there is no wait or invalidation. This also covers repeated calls and skipped branches.",
         "proofs": [
           "RunSchedule.waiting",
@@ -5394,7 +5396,10 @@
           "StrategyReads.stable",
           "StrategyBody.recorded",
           "RunAttempts.recheck",
-          "RunCases.skipped"
+          "RunCases.skipped",
+          "ProofUpdate.ran",
+          "ProofUpdate.no_run",
+          "DependencyCases.steps"
         ]
       }
     ],
@@ -5409,7 +5414,7 @@
     "parts": [
       {
         "quote": "A name gives equations. A definition `f` gives `f(xs) === body` for one opening of a call, as `unfold!` does.",
-        "scope": "Instantiate a definition at a resolved call by substituting in its body once. Retain nested calls and require the same owner and argument tuple. For an authorized name, the curried encoding of each resolved subterm has a unique inverse. Returned terms pass through this same representation when a strategy opens the name. Definition equations can simplify repeated occurrences in a fact while retaining the original. A checked grant records exactly the instance given by its template for this application, or contributes nothing.",
+        "scope": "Instantiate a definition at a resolved call by substituting in its body once. Retain nested calls and require the same owner and argument tuple. For an authorized name, the curried encoding of each resolved subterm has a unique inverse. Returned terms pass through this same representation when a strategy opens the name. Definition equations can simplify repeated occurrences in a fact while retaining the original. A checked grant records exactly the instance given by its template for this application, or contributes nothing. Every eligible definition equation agrees with explicit opening for the same supplied body and arguments.",
         "exhaustive": "Any arity including zero gives a full spine. Matching it recovers each actual argument uniquely. The successful equation has the queried term on the left and precisely the instantiated body on the right.",
         "proofs": [
           "DecisionOpening.permission",
@@ -5450,7 +5455,8 @@
           "NameEffect.sound",
           "NameEffect.offered",
           "NameExamples.generic",
-          "NameExamples.forwarded"
+          "NameExamples.forwarded",
+          "OpeningRecord.named"
         ]
       },
       {
@@ -5712,7 +5718,7 @@
       },
       {
         "quote": "- a **definition** otherwise. It may be named only where `unfold!` may open a call of it: the access rules are those of chapter 22 (`logic.unfold.lookup`, `logic.unfold.helpers`, `logic.unfold.defaults`, `logic.unfold.generic` and `logic.unfold.checked`), and so is what is recorded (`logic.unfold.dependencies`).",
-        "scope": "Admit a callable definition with a supplied checked body only within the authorized module subtree and receiver context. Retain its exact version and instantiate it on use.",
+        "scope": "Admit a callable definition with a supplied checked body only within the authorized module subtree and receiver context. Retain its exact version and instantiate it on use. The body list also agrees with the proof dependency record. Each equation received for a definition is a valid explicit opening at that instance.",
         "exhaustive": "Ancestry is equality of unit and prefix of resolved module path. Matching receivers, free functions and all excluded origins are covered. Body membership and successful instantiation are equivalences for arbitrary checked templates.",
         "proofs": [
           "OpeningAccess.prefix_iff",
@@ -5730,7 +5736,9 @@
           "NameEffect.opened",
           "NameEffect.sound",
           "NameCases.closed",
-          "NameExamples.generic"
+          "NameExamples.generic",
+          "OpeningRecord.named",
+          "ProofInputs.named"
         ]
       },
       {
@@ -6508,12 +6516,29 @@
       "litmus-packages/loop-labels/needs-permission-index.reject.json": "TransportCases.index"
     }
   },
+  "logic.unfold.application": {
+    "open": "Cover source forms, position, result and permission typing, ordinary selection, nested openings and cycle admission. Resolve the obsolete proof-slot example recorded on the companion design branch.",
+    "parts": [
+      {
+        "quote": "`unfold!(f(args))` is a built-in logical expression. Its type is `f`'s result type at `args`, and its value is one instantiated outer layer of the selected definition: the body with `args` substituted, in which calls stay calls.",
+        "scope": "For a resolved checked supply and ordinary application judgment, check access and retain the equation with exactly the captured arguments substituted once. Erasing the certificate keeps the remaining program.",
+        "proofs": [
+          "OpeningRecord.recorded",
+          "OpeningRecord.rejected",
+          "OpeningRecord.external",
+          "OpeningRecord.captured",
+          "OpeningErasure.certified"
+        ]
+      }
+    ]
+  },
   "logic.unfold.dependencies": {
-    "open": "Extend to explicit openings, changes through proof and expanded signature dependencies, cross-unit callers, strategy reads and erasure.",
+    "complete": "Cover each dependency at the boundary of resolved checked supplies and uses. Body versions are exact identities. The static graph relates signatures and bodies across units, the separate read record belongs to the strategy site, and erasure preserves the remaining runtime tree. Checking the declarations, admitting an opening in a particular source position and validating an export belong to adjacent rules.",
     "parts": [
       {
         "quote": "An explicit opening records a proof dependency on the exact supplied definition and its checked instantiated equation.",
-        "scope": "A named definition records the supplied identity and version even before matching. Each successful use carries the checked instantiated equation. A lemma contributes no body.",
+        "scope": "Record the supplied identity, version and instantiated equation. A named definition records the version even if no equation is demanded. Every successful match agrees with explicit instantiation.",
+        "exhaustive": "For any arity, acceptance fixes both sides of the equation, with unique captured arguments. A statement contributes no body version. For every ordered list of grants, static versions agree with the name judgment.",
         "authority": {
           "rfc": "0101",
           "chapter": "spec/101-proposed-proof-strategies.md",
@@ -6534,10 +6559,114 @@
           "NameCases.external",
           "NameExamples.generic",
           "NameExamples.lemma",
-          "NameExamples.supplied"
+          "NameExamples.supplied",
+          "OpeningRecord.recorded",
+          "OpeningRecord.rejected",
+          "OpeningRecord.external",
+          "OpeningRecord.captured",
+          "OpeningRecord.named",
+          "ProofInputs.named",
+          "ProofInputs.needed",
+          "ProofInputs.exact_body",
+          "DependencyCases.checked"
+        ]
+      },
+      {
+        "quote": "Changes to that body invalidate proofs which used it, including in descendant contexts, and any subsequent body-dependent proofs.",
+        "scope": "An edited or removed body invalidates each proof using it and all later body-dependent clients, including in descendant modules.",
+        "exhaustive": "Finite graph search is equivalent to unrestricted dependence through checked uses. The ordered plan is exact for arbitrary edits and candidates. Version comparison characterizes precisely the reachable stale records.",
+        "proofs": [
+          "ProofInputs.trans",
+          "ProofRecheck.faithful",
+          "ProofRecheck.generated",
+          "ProofRecheck.path",
+          "ProofRecheck.exact_change",
+          "ProofRecheck.selected",
+          "ProofRecheck.planned",
+          "ProofRecheck.local_edit",
+          "PublishedOpening.propagate",
+          "ProofUpdate.expired_iff",
+          "ProofUpdate.stale_iff",
+          "ProofUpdate.cause",
+          "ProofUpdate.clients",
+          "DependencyCases.across_files",
+          "DependencyCases.descendant",
+          "DependencyCases.changed"
+        ]
+      },
+      {
+        "quote": "Calls using only unchanged declared signatures and laws do not acquire body dependencies.",
+        "scope": "Ordinary calls and laws with stable signatures have no dependency on proof bodies through the call. Runtime-only edits are local.",
+        "exhaustive": "Direct use is classified exhaustively. For any item with only signature uses, stable signatures preclude stale proof inputs. No runtime body occurs as an input.",
+        "proofs": [
+          "ProofInputs.runtime",
+          "ProofInputs.signature_only",
+          "ProofInputs.needed",
+          "ProofInputs.exact_body",
+          "ProofUpdate.unchanged",
+          "ProofRecheck.local_edit"
+        ]
+      },
+      {
+        "quote": "A signature that writes `unfold!` (`logic.unfold.signature`) is its expansion: the declaration depends on each opened body, its interface and fingerprint are those of the expanded signature, and a change to an opened body is a change to that signature for every user, in other packages too.",
+        "scope": "Publish the expanded signature with its structural fingerprint and retain the opening inputs separately. An edit reaches all users, including clients unable to open a body themselves.",
+        "exhaustive": "Structural expansion of the checked fragments accounts for each opening and its argument records. Identical expansions give identical fingerprints even across edits. Each supplied body depends on its own signature. Every path to the published signature extends to each opened body independently of fingerprint equality.",
+        "proofs": [
+          "PublishedOpening.expanded",
+          "PublishedOpening.published",
+          "PublishedOpening.fingerprint",
+          "PublishedOpening.all_users",
+          "PublishedOpening.propagate",
+          "DeclarationInputs.present",
+          "DeclarationInputs.self",
+          "DeclarationInputs.owned",
+          "DeclarationInputs.independent",
+          "DeclarationInputs.exact_plan",
+          "DependencyCases.imported",
+          "DependencyCases.same_interface"
+        ]
+      },
+      {
+        "quote": "Ancestry exists only within one resolved module tree, never across crates/compilation units or packages; no opening authorizes importing an external compilation unit's bodies for checking.",
+        "scope": "Check unit identity before granting a definition. Static opening and dynamic std reads remain separate even if the same name is mentioned. A read can cause replay but grants no opening authority.",
+        "exhaustive": "The unit check excludes all foreign origins. For any successful strategy report the read snapshot triggers exactly on changed demanded bodies, preserving closed permissions. Ordinary clients receive no new read input.",
+        "authority": {
+          "rfc": "0101",
+          "chapter": "spec/101-proposed-proof-strategies.md",
+          "passage": "After \"no opening authorizes importing an external compilation unit's bodies for checking\", it says: \"Running a strategy reads bodies of std and opens none (`logic.strategy.crate`).\""
+        },
+        "proofs": [
+          "OpeningAccess.cross_unit",
+          "OpeningAccess.ancestry",
+          "OpeningAccess.descend",
+          "OpeningRecord.external",
+          "ProofUpdate.ran",
+          "ProofUpdate.no_run",
+          "ProofUpdate.closed",
+          "DependencyCases.steps",
+          "DependencyCases.std_closed"
+        ]
+      },
+      {
+        "quote": "Opening and its proof certificate erase, introducing no runtime storage, branch or dictionary slot.",
+        "scope": "Erase opening applications, certificates and granted names from any position, retaining every other runtime component in order.",
+        "exhaustive": "Induction in both directions characterizes the exact runtime tree under arbitrary nesting of checks and annotations. No layout, instruction, branch or slot can be added by erasing them.",
+        "proofs": [
+          "OpeningErasure.erased",
+          "OpeningErasure.invariant",
+          "OpeningErasure.certified"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus-packages/logical-unfolding/changed-opened-body.reject.json": "DependencyCases.changed",
+      "litmus-packages/logical-unfolding/checked-definition.accept.json": "DependencyCases.checked",
+      "litmus-packages/logical-unfolding/child-implementation.accept.json": "DependencyCases.descendant",
+      "litmus-packages/logical-unfolding/same-context-across-files.accept.json": "DependencyCases.across_files",
+      "litmus-packages/proof-strategies/opens-a-step.reject.json": "DependencyCases.std_closed",
+      "litmus-packages/proof-strategies/steps-in-order.accept.json": "DependencyCases.steps",
+      "litmus-packages/unfold-term/signature-caller-sees-body.accept.json": "DependencyCases.imported"
+    }
   },
   "logic.unfold.privacy": {
     "open": "Show definition-site identity preservation, visibility of written paths and exported signatures after expansion, and lack of new authority through retained facts.",
@@ -6548,6 +6677,23 @@
         "proofs": [
           "OpeningAccess.allowed",
           "NameCases.closed"
+        ]
+      }
+    ]
+  },
+  "logic.unfold.signature": {
+    "open": "Cover signature positions, scoped obligations, trait contexts and declaration ordering with cycle localization.",
+    "parts": [
+      {
+        "quote": "The expanded signature, with no `unfold!` left in it, is the declaration's signature for every other use: callers, the restate comparison, other modules and other packages. A caller thereby sees the opened body without access to open it itself. Calls inside an expanded body stay calls unless the signature opens them with a nested `unfold!`.",
+        "scope": "The checked expansion is the structural interface seen on every use. The separate record contains the opened bodies, including checked argument openings.",
+        "proofs": [
+          "PublishedOpening.expanded",
+          "PublishedOpening.published",
+          "PublishedOpening.fingerprint",
+          "PublishedOpening.all_users",
+          "DependencyCases.imported",
+          "DependencyCases.same_interface"
         ]
       }
     ]
@@ -6602,6 +6748,53 @@
         "scope": "For any logical description carrying a cell identity, transport cannot identify indices of different cells even at the same address.",
         "proofs": [
           "TransportCases.no_address_cast"
+        ]
+      }
+    ]
+  },
+  "mod.check": {
+    "open": "Show that individual checking against complete declarations requires only the recorded inputs, even in cyclic modules. Reconcile the earlier bare opening in the module opacity example.",
+    "parts": [
+      {
+        "quote": "Each item is checked against declarations, without checking other runtime bodies, even in a cyclic module graph. A runtime body-only edit rechecks that body, not all of its module or crate. An authorized explicit logical opening under chapter 22 records a proof-body dependency; changing it invalidates proofs depending on that opening. Ordinary calls to unchanged signatures remain signature-only.",
+        "scope": "Assemble signature and body dependencies separately for mutually referring declarations. For an inventory of checked calls, grants, explicit openings and successful runs, compute the exact effect of edits on each item, including replay after a changed demanded read.",
+        "authority": {
+          "rfc": "0101",
+          "chapter": "spec/101-proposed-proof-strategies.md",
+          "passage": "`mod.check`: \"Ordinary calls to unchanged signatures remain signature-only\" gains \"; a declaration that runs a strategy also depends on the bodies the run read (`logic.strategy.crate`)\"."
+        },
+        "proofs": [
+          "ProofInputs.needed",
+          "ProofInputs.exact_body",
+          "ProofInputs.trans",
+          "ProofInputs.runtime",
+          "ProofInputs.signature_only",
+          "ProofRecheck.faithful",
+          "ProofRecheck.generated",
+          "ProofRecheck.path",
+          "ProofRecheck.exact_change",
+          "ProofRecheck.selected",
+          "ProofRecheck.planned",
+          "ProofRecheck.local_edit",
+          "PublishedOpening.propagate",
+          "ProofUpdate.expired_iff",
+          "ProofUpdate.stale_iff",
+          "ProofUpdate.cause",
+          "ProofUpdate.clients",
+          "ProofUpdate.unchanged",
+          "ProofUpdate.ran",
+          "ProofUpdate.no_run",
+          "DependencyCases.checked",
+          "DependencyCases.across_files",
+          "DependencyCases.changed",
+          "DependencyCases.steps",
+          "DependencyCases.std_closed",
+          "DeclarationInputs.present",
+          "DeclarationInputs.self",
+          "DeclarationInputs.owned",
+          "DeclarationInputs.independent",
+          "DeclarationInputs.exact_plan",
+          "DeclarationInputs.module_cycle"
         ]
       }
     ]
@@ -6666,6 +6859,26 @@
         ],
         "quote": "Within the required namespace, unqualified lookup selects the innermost lexical binding, a declaration or import of the current module, a primitive type, then a prelude binding.",
         "scope": "Visible identities must match scope, name and namespace. With buckets in lexical order, only the first nonempty one contributes."
+      }
+    ]
+  },
+  "mod.signature": {
+    "open": "Cover the remaining declaration, export, ordering and artifact rules. Reconcile the earlier bare opening in the module opacity example.",
+    "parts": [
+      {
+        "quote": "Signatures are produced from declarations before runtime bodies are checked. A module can be checked and compiled using dependency signatures without checking their runtime bodies. Explicit logical openings retain their separately tracked proof-body inputs under chapter 22.",
+        "scope": "At the use inventory, publish the expanded signature separately from its opening record. Its row is independent of the body, even for mutually calling runtime declarations. Clients depend on these bodies through the signature.",
+        "proofs": [
+          "PublishedOpening.published",
+          "PublishedOpening.fingerprint",
+          "PublishedOpening.all_users",
+          "DependencyCases.imported",
+          "DeclarationInputs.present",
+          "DeclarationInputs.self",
+          "DeclarationInputs.owned",
+          "DeclarationInputs.independent",
+          "DeclarationInputs.module_cycle"
+        ]
       }
     ]
   },

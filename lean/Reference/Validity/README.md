@@ -691,6 +691,37 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Rechecking after an opening
+
+[OpeningRecord](OpeningRecord.lean) takes a checked supply, its
+resolved context and its captured arguments. The receipt identifies
+the definition, its exact version and the instantiated equation.
+Every successful equation from a named definition gives the same
+receipt at its instance. Ordinary resolution, typing, totality and
+the application obligations are inputs to this judgment.
+
+[PublishedOpening](PublishedOpening.lean) expands checked signature
+fragments, keeping the structural fingerprint separate from the
+opening receipts. The interface carries only the expansion. A version
+edit still reaches users if the expansion itself stays the same.
+[DeclarationInputs](DeclarationInputs.lean) gives each body a use of
+its own signature. A supplied runtime body never becomes an input to
+another body, including in a pair of mutually referring modules.
+
+[ProofInputs](ProofInputs.lean) distinguishes calls, explicit
+openings and grants. [ProofRecheck](ProofRecheck.lean) proves the
+finite traversal agrees with unrestricted paths for all edits.
+[ProofUpdate](ProofUpdate.lean) locates changed and removed versions
+in reachable records. A strategy also reruns on a changed dynamic
+read. Its read set belongs only to the declaration that ran it.
+[OpeningErasure](OpeningErasure.lean) proves that removing opening
+annotations preserves the entire residual runtime tree.
+
+[DependencyCases](DependencyCases.lean) covers the dependency
+judgments in all seven attributed examples. The scope is the inventory
+of checked uses. Deriving those uses from source and proving that each
+item can be checked from the recorded inputs remain separate work.
+
 ### Strategy names and body permissions
 
 [NameList](NameList.lean) checks one literal `names!` at a resolved

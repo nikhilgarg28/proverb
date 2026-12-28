@@ -3379,5 +3379,96 @@
         "scope": "A foreign lemma is usable without any foreign definition dependency."
       }
     ]
+  },
+  "Opening equations and dependent rechecks": {
+    "rules": [
+      "logic.strategy.crate",
+      "logic.strategy.equation",
+      "logic.strategy.names",
+      "logic.unfold.application",
+      "logic.unfold.dependencies",
+      "logic.unfold.signature",
+      "mod.check",
+      "mod.signature"
+    ],
+    "open": "Connect to scope checking, placement and ordering of openings, visibility after expansion and the complete module signature. The input inventory assumes valid resolved uses.",
+    "evidence": [
+      {
+        "proof": "OpeningRecord.recorded",
+        "rules": [
+          "logic.unfold.dependencies",
+          "logic.unfold.application"
+        ],
+        "scope": "Checking the opening produces the exact equation that becomes a proof input."
+      },
+      {
+        "proof": "OpeningRecord.named",
+        "rules": [
+          "logic.unfold.dependencies",
+          "logic.strategy.names",
+          "logic.strategy.equation"
+        ],
+        "scope": "Every successful definition match through a name has the same instance and version as an explicit opening."
+      },
+      {
+        "proof": "ProofRecheck.local_edit",
+        "rules": [
+          "logic.unfold.dependencies",
+          "mod.check"
+        ],
+        "scope": "The same traversal that propagates proof changes limits runtime body edits to the edited item."
+      },
+      {
+        "proof": "PublishedOpening.all_users",
+        "rules": [
+          "logic.unfold.dependencies",
+          "logic.unfold.signature",
+          "mod.signature"
+        ],
+        "scope": "Every dependent of a published signature also depends on each body opened by its expansion."
+      },
+      {
+        "proof": "ProofUpdate.unchanged",
+        "rules": [
+          "logic.unfold.dependencies",
+          "mod.check"
+        ],
+        "scope": "Ordinary clients of unchanged signatures are insulated from edits to proof bodies."
+      },
+      {
+        "proof": "ProofUpdate.ran",
+        "rules": [
+          "logic.unfold.dependencies",
+          "mod.check",
+          "logic.strategy.crate"
+        ],
+        "scope": "For a successful strategy, rechecking depends on independently stale proof inputs or changed versions read in the demanded trace."
+      },
+      {
+        "proof": "DeclarationInputs.owned",
+        "rules": [
+          "logic.unfold.dependencies",
+          "mod.signature",
+          "mod.check"
+        ],
+        "scope": "Opening a body in a signature also invalidates the declaration’s own supplied body on an edit."
+      },
+      {
+        "proof": "DeclarationInputs.module_cycle",
+        "rules": [
+          "mod.signature",
+          "mod.check"
+        ],
+        "scope": "Mutually referring runtime items consume signatures. Only changes to those signatures reach both bodies."
+      },
+      {
+        "proof": "OpeningErasure.certified",
+        "rules": [
+          "logic.unfold.dependencies",
+          "logic.unfold.application"
+        ],
+        "scope": "Recording an authorized equation and its application leaves the runtime structure unchanged."
+      }
+    ]
   }
 }

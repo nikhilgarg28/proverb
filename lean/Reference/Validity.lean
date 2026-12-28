@@ -144,6 +144,14 @@ import Reference.Validity.NameSite
 import Reference.Validity.NameEffect
 import Reference.Validity.NameCases
 import Reference.Validity.NameExamples
+import Reference.Validity.OpeningRecord
+import Reference.Validity.ProofInputs
+import Reference.Validity.ProofRecheck
+import Reference.Validity.PublishedOpening
+import Reference.Validity.ProofUpdate
+import Reference.Validity.OpeningErasure
+import Reference.Validity.DependencyCases
+import Reference.Validity.DeclarationInputs
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases
