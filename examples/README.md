@@ -19,7 +19,8 @@ different package can rely on. Run it from the repository root with
 Each directory has a `DIARY.md` with counterexamples. The
 [program guide](PROGRAMS.md) links to the proofs, measurements and
 remaining program ideas. See the [papercut inventory](PAPERCUTS.md)
-for open compiler and library issues, workarounds and proposed fixes.
+for open compiler and library issues and [the plan](PLAN.md) for the
+paired RFC and build PRs, workarounds and compile-time checks.
 
 In these examples, a `#[cfg(false)]` function
 with `todo` is a design sketch. Use the checked function in `impl.prvb`

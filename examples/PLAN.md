@@ -1,0 +1,165 @@
+# Plan for the five examples
+
+[Inventory and reproductions](PAPERCUTS.md) · [Checked clients](PROGRAMS.md#reading-the-specs) · [Compiler budgets](../perf/README.md#the-gate)
+
+## Review map
+
+Keep one design PR and one build PR for each new language feature.
+Keep fixes to existing behavior, diagnostics, tests and small library
+improvements together in [#973][polish]. Put each fix and its failing
+control in a focused commit. The examples and this plan stay in [#952][examples].
+A proposed RFC still needs an owner decision. A draft build can establish
+a reference test today without enabling the proposed language rule.
+
+| Work | Design | Build | First useful result |
+|---|---|---|---|
+| Slice snapshots and range proofs | [RFC 0181, #962][slices] | [#971][slice-build] · draft | A locally checked split and merge and four rejection tests. Next, use the same client with std and direct snapshot operations. |
+| Methods on proof receivers | [RFC 0182, #970][methods] | [#972][method-build] · draft | Free-lemma clients and three rejection tests. Next, check the method form against the same obligations. |
+| Proof argument inference | [Existing RFC 0088, #317][inference] | [Spelling fixes][polish] and a single follow-up build for the rest once decided | The type checker already matches some written propositions. Resolve the open scope questions once for every call site. |
+| Mutable slice lengths | [RFC 0176, #940][len] | [#943][len-build] | Existing work. Retest LZ4 when available. |
+
+The two new features can be reviewed independently. The range lemmas
+are useful as free functions. The proof methods can be tried on a local
+`Sorted` without the slice library. Both need a reliable way to consume
+stated propositions at nested calls.
+
+## Delivery order
+
+### 1. Check the fixes together
+
+The [combined PR][polish] carries the 20 reports and the existing fixes
+for checked integer addition, zero-length array repeats, `?` under an
+unrelated bound, full-slice captures, source names in failed strategies
+and proof spelling. It also addresses bare `@p` alongside `@P(x)`.
+Keep successful, rejected and runtime controls together. Before merging,
+reconcile the unsigned implementation with [#893][numeric], retaining
+signed overflow coverage and the pending-body tests.
+
+For remaining work, use the following queues. Group these tasks in the relevant PR. If a fix needs a new semantic rule,
+move that decision and its tests to a feature pair before enabling it.
+
+### 2. Make proof results compose
+
+Start with [the existing decisions](../issues/proof-argument-inference.md).
+The owner chose the type checker for matching and a proof obligation
+for disagreement. The current proposal recommends written matching and
+unchanged ordinary arity. Keep those recommendations explicit until
+Q1 and Q3 are decided. Retain explicit arguments as an escape hatch.
+
+| Reproducer | Implementation and exit test |
+|---|---|
+| `exact(give(...))` and `sym(h(0))` | Keep a reference to a callee's instantiated result and to the result of applying a quantified fact. The outer call reads that result. Verify direct and typed controls, the nested form, then the original LZ4 match with an earlier snapshot. Reject the wrong arm or buffer version. |
+| Named `if` and `gives` facts | Associate a fact with its resolved binding and captured versions. Use the same lookup for `needs` and `gives`. Test shadowing, mutations and a lost branch condition. |
+| `exact({ h })` and `exact(prove!(Q))` | Use the block tail or stated claim and check the body separately. Reject escaping locals and false claims. A hole supplies no evidence for inference. |
+| `exact(p.same)` and `h: @(p.x == p.y)` | First make explicit field access work in logic. Substitute the resolved receiver, then recover the operand types from already checked projections. Test two different receivers, reversed fields and a missing trait bound. |
+
+Use one representation for evidence across these cases and receiver
+lookup. It should refer to the original declaration, arguments and
+snapshot versions. Reusing a local must not recursively copy or recheck
+the expression that produced it. Unannotated aliases outside the stated
+sources need a separate decision if they require a new inference rule.
+
+### 3. Build the two RFCs
+
+**RFC 0181.** After acceptance, prove `compose`, `join` and `at` for
+`RangeEq` as three ordinary free lemmas in std. Resolve each supported
+snapshot operation to a fixed logical operation. Keep exact reads as
+`Snap<T>` and require physical bounds. Compare explicit and abbreviated
+forms in the B+ tree, allocator and LZ4. Require identical evidence at
+the client boundary, no new trusted library bodies and no change in
+erased operations. Run all ten RFC cases. A general logical `Index`
+trait or a separate range data type can wait for a second concrete need.
+
+**RFC 0182.** After acceptance, index methods by resolved proposition
+and member name. Check ownership, visibility, uniform headers and
+duplicates at declaration time. Bind the receiver once. Feed its
+arguments to the same logic call checker as a free lemma. Retain the
+result for the next call and for simple immutable bindings. Use the
+same index for completion. Run all twenty RFC cases. Require the
+strict lower-bound proof, the missing-middle rejection and preservation
+of the old snapshot across writes. Confirm an unrelated family or an
+opaque `p: Prop` cannot acquire a method from the requested result.
+
+For both builds, check whether the lowering requires any change to the
+core model. Model new semantics in Lean first if needed. If ordinary
+lowering suffices, compare its checked terms against the reference calls.
+Test a downstream package with only public signatures and a warm edit
+to a private body. Keep implementation changes in the paired build PR.
+
+### 4. Finish the remaining reports and related polish
+
+| Area | Next step and evidence of completion |
+|---|---|
+| Bounds at branch joins | Compare incoming facts and versions at the existing join. Preserve a common fact where supported. Otherwise show the working per-arm placement. One bad arm must still fail. Retest the JSON cursor and tree descent. |
+| Option match in an explicit proof | Use the [RFC 0076](../design/rfcs/0076-proof-by-cases-on-values.md) decision for new case analysis. Check the allocator proof with and without its equality premise. Keep case splits explicit. |
+| Generic proposition with a logical trait member | Reuse the existing dictionary and generic bound checks for `Seen<K>`. Exercise the logical member across a package boundary and reject missing evidence. Reuse [#902][hash] for equal-key hash laws. |
+| Array contents and comparisons | Prove a general in-bounds read lemma for `replicate`. Distinguish it from zero-length runtime behavior. Check fixed-array equality through the comparison interface, including unequal elements and lengths. Reuse [#941][borrow] for views and test whether it closes the const-capacity gap. |
+| Byte strings | Check the accepted literal and coercion rules first. Cover empty strings, escapes, embedded zero and invalid bytes. Route a new conversion rule through a design/build pair if required. |
+| Proof failures | Keep the inner source span, expected and actual proposition, binder names and fact origin. Show a matching `forall` and its missing argument. Suggest extracting a proof helper for P0232. Check text and JSON after shifting the source. |
+| Tests and linking | Preserve the executed assertion's file, line and predicate without double evaluation. Warn on reachable pending bodies using the existing dependency graph. Keep unreachable bodies and specification-only checking usable. |
+| Proof transport | Try reusable congruence and cursor lemmas with `subst` and `congr`. Reduce frame and copy proofs to the range operations. Keep a separate fill-value fact. Check an overlapping LZ4 match and a cursor that actually moved. |
+| Performance and conventions | Report expensive functions and obligations on demand. Measure unchanged core work separately from typed-body reuse. Compare equivalent generated loops after refactoring. Document `&mut` places, explicit discards and the benchmark's `Heap` constraint. |
+
+### 5. Test specification adequacy independently
+
+Keep a wrong-but-verifying implementation and an independent caller or
+oracle per program. Extend coverage to deleting a colliding key, a
+nonempty JSON query, match-bearing LZ4 blocks, scan completeness and
+allocator selection policy. Each extension should reject its chosen
+mutation. Preserve the weaker public guarantee where the stronger
+behavior is intentionally unspecified.
+
+First automate the comparison of the seven existing scenarios outside
+the nine proof blocks as a development check. If compiler enforcement
+becomes a language guarantee, give it one RFC and one build covering
+allowed replacements, hygiene, public visibility, diagnostics and
+erasure. Use explicit public lemmas for reusable laws. A private test
+cannot silently strengthen a client's assumptions. Keep mutation runs
+opt-in and outside normal checking.
+
+## Compile-time acceptance criteria
+
+**Target zero overhead on unchanged code.** These are engineering targets
+for reviewing the PRs. The repository's existing gates still apply.
+
+- **No speculative inference.** Read stated inputs in one direction.
+  Never call proof search to choose a method, generic argument, unfolding
+  or branch. An unresolved argument requests an annotation. Disagreement
+  creates the ordinary, separately checked obligation.
+- **Count work.** Index binders, fields and method heads by resolved
+  identity. Share substitutions and result nodes. Measure visits, lookups,
+  copied nodes and generated obligations. For fixed signatures, target
+  linear extra work in written arguments, unique instantiated nodes and
+  emitted obligations. Count the size of the emitted terms separately.
+  A small syntax tree that generates a large term is still a regression.
+- **Break cycles.** Track each pending resolution in the item. A repeated
+  active key fails locally. Also require a decreasing structural step
+  or an explicit limit where growing substitutions can create fresh keys.
+  Cache completed results per version and invalidate on the dependencies
+  actually read. Never chase a body in a different item to infer a fact.
+- **Stress failures too.** Double chain length, simultaneous argument
+  count, number of unrelated methods, branching and nested substitutions
+  independently. Use 16, 32, 64 and 128 as starting sizes. Include a
+  shared diamond, a cycle, repeated missing lookup, an endpoint mismatch
+  and a final bad proof. A doubled fixed-width chain should add about
+  twice the work. Investigate sustained faster growth before approval.
+- **Compare the same machine and flags.** Alternate base and branch on
+  the five examples and on explicit versus abbreviated clients. Report
+  stage medians and spread, fresh, no-op and leaf edits. Verify unchanged
+  dependency counts and agreement with a fresh check, including failure
+  and recovery. Run the [incremental suite](../perf/README.md#incremental-regression-suite)
+  for AOT and Jitter. Keep the repository's 5% instruction gate. It is
+  a backstop. Investigate repeatable smaller regressions too.
+
+[polish]: https://github.com/nikhilgarg28/proverb/pull/973
+[examples]: https://github.com/nikhilgarg28/proverb/pull/952
+[slices]: https://github.com/nikhilgarg28/proverb/pull/962
+[slice-build]: https://github.com/nikhilgarg28/proverb/pull/971
+[methods]: https://github.com/nikhilgarg28/proverb/pull/970
+[method-build]: https://github.com/nikhilgarg28/proverb/pull/972
+[inference]: https://github.com/nikhilgarg28/proverb/pull/317
+[len]: https://github.com/nikhilgarg28/proverb/pull/940
+[len-build]: https://github.com/nikhilgarg28/proverb/pull/943
+[numeric]: https://github.com/nikhilgarg28/proverb/pull/893
+[borrow]: https://github.com/nikhilgarg28/proverb/pull/941
+[hash]: https://github.com/nikhilgarg28/proverb/pull/902

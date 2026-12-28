@@ -53,7 +53,8 @@ that fails tells us something different about proof search.
 All five programs use the proofs in client packages. The diaries include
 counterexamples, equivalent rewrites and reduced compiler cases.
 The [papercut inventory](PAPERCUTS.md) links each report to the relevant
-fix or proposal and distinguishes what still fails on the baseline.
+fix or proposal. The [delivery plan](PLAN.md) maps the work to PRs,
+acceptance tests and performance checks.
 
 ## Measurements for 04 and 05
 
