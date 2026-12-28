@@ -733,6 +733,29 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Sealed permissions and private fields
+
+`SealLayout` checks the library discipline in `perm.struct` on a resolved
+declaration. An ordinary struct can use a private payload field as the
+barrier. Without one, it needs a private unit seal. `SealValue` separates
+logical identity from ordered field state and carries the ordinary linear
+obligation through a move.
+
+`SealSite` and `SealDefault` connect interned paths to the named visibility
+judgment. File placement is irrelevant. `SealAgreement` proves that on a
+sealed declaration, checking the owner at the source and checking the private
+fields in Core give the same answer for every action. `SealField` also
+checks the path and both visibility gates. A client can read a visible public
+field while still being forbidden to move it out. `SealDestruct` connects
+that boundary to the ordinary linear destructor.
+
+`SealOrigin` follows a value back to its construction through any finite
+history of function arguments and results. A history ending outside the
+owner's subtree must contain a handoff from within it. The proof needs the
+history back to the source, including for incoming arguments. An authorized
+constructor can still violate an issuance policy. The defining module and
+its descendants must uphold that policy separately.
+
 ### Charter clients and proof scope
 
 [CharterClients.realizable](CharterClients.lean) characterizes the existence

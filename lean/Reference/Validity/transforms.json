@@ -140,6 +140,24 @@
     }
   },
   "Core checking": {
+    "SealDestruct": {
+      "Reference.Validity.Stage.check": ["authority", "fields"],
+      "evidence": ["granted"]
+    },
+    "SealOrigin": {
+      "Reference.Validity.Stage.check": ["unchecked"],
+      "evidence": ["built_inside", "crossed", "origin", "trusted"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.SealOrigin.trace": ["traced"]
+    },
+    "SealAgreement": {
+      "Reference.Validity.Stage.check": ["client", "joined", "owner", "public_move", "rejects", "same"],
+      "evidence": ["core_iff"]
+    },
+    "SealBoundary": {
+      "stage": ["core"],
+      "verdict Reference.Validity.SealBoundary.verify": ["verified"]
+    },
     "ScopeTupleConflict": {
       "Reference.Validity.Stage.check": ["binders", "lends", "lost", "relay"]
     },
@@ -1294,6 +1312,15 @@
     }
   },
   "Name resolution": {
+    "SealDefault": {
+      "Reference.Validity.SealDefault.check": ["physical"],
+      "Reference.Validity.Stage.check": ["ancestor", "child", "defaulted", "foreign", "outside", "same_module", "sibling", "siblings"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.SealDefault.check": ["checked"]
+    },
+    "SealSite": {
+      "evidence": ["consistent", "gate", "location", "path", "reflect"]
+    },
     "ContractScopeCases": {
       "Reference.Validity.Stage.check": ["both_lists", "incoming", "outer_body", "outgoing", "own", "result_in_body", "several", "single"]
     },
@@ -4159,6 +4186,38 @@
     }
   },
   "Source typing": {
+    "SealCases": {
+      "Reference.Validity.SealField.selectField": ["public_read"],
+      "Reference.Validity.SealLayout.check": ["improper", "issue", "legacy"],
+      "Reference.Validity.SealValue.view": ["changed"],
+      "Reference.Validity.Stage.check": ["descendant", "outside"],
+      "evidence": ["sealed_mixed", "sealed_ticket"]
+    },
+    "SealValue": {
+      "Reference.Validity.SealValue.obligation": ["duty"],
+      "Reference.Validity.SealValue.state": ["reads"],
+      "evidence": ["identity", "transfer"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.SealValue.view": ["viewed"]
+    },
+    "SealField": {
+      "Reference.Validity.Stage.check": ["denied", "public_field"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.SealField.selectField": ["selected"]
+    },
+    "SealBoundary": {
+      "Reference.Validity.SealBoundary.opens": ["direct"],
+      "stage": ["pipeline", "source"],
+      "verdict Reference.Validity.SealBoundary.elaborate": ["elaborated"]
+    },
+    "SealLayout": {
+      "Reference.Validity.SealLayout.restricted": ["private_iff"],
+      "Reference.Validity.SealLayout.test": ["sealed_iff"],
+      "Reference.Validity.Stage.check": ["unit"],
+      "evidence": ["barrier"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.SealLayout.check": ["checked"]
+    },
     "CharterClients": {
       "Reference.Validity.CharterResults.check": ["wrong_kind"],
       "Reference.Validity.Stage.check": ["invalid", "relay"],

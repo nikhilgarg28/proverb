@@ -16648,17 +16648,54 @@
     ]
   },
   "mod.vis.default": {
-    "open": "Establish default assignment, module ancestry, and enforcement on items, fields and methods.",
     "parts": [
       {
+        "quote": "Without a visibility modifier, an item is accessible in its declaring module and all descendants, whether inline or out of line.",
+        "scope": "An omitted modifier assigns the declaring module as the root of the permitted subtree. Injective interning of module names preserves exactly the named ancestry relation.",
+        "exhaustive": "Every site, module path, file and inline flag is covered. Both directions follow by preserving and reflecting path prefixes.",
         "proofs": [
           "Resolution.privateReach",
-          "Resolution.permits"
-        ],
-        "quote": "Without a visibility modifier, an item is accessible in its declaring module and all descendants, whether inline or out of line.",
-        "scope": "Given private visibility, access holds exactly at a same-crate path with the owner's path as prefix."
+          "Resolution.permits",
+          "SealSite.reflect",
+          "SealSite.path",
+          "SealSite.location",
+          "SealSite.consistent",
+          "SealSite.gate",
+          "SealDefault.checked",
+          "SealDefault.defaulted",
+          "SealDefault.physical"
+        ]
+      },
+      {
+        "quote": "Ancestors and siblings have no reciprocal private access.",
+        "scope": "Proper ancestors have shorter paths. Distinct paths at the same depth do not contain one another. A crate mismatch or any other failure of the prefix condition excludes access.",
+        "exhaustive": "The refusal theorem holds at every site outside the subtree, with shorter and equal-depth paths as specializations.",
+        "proofs": [
+          "SealDefault.ancestor",
+          "SealDefault.siblings",
+          "SealDefault.outside",
+          "SealDefault.foreign"
+        ]
+      },
+      {
+        "quote": "Private fields and methods follow the same rule; sharing a physical file does not grant access.",
+        "scope": "Fields, ordinary methods and items share the default. Site identity, never physical file identity, decides this access. The same rule supplies the private field barrier at Core checking.",
+        "exhaustive": "Every member kind and arbitrary changes of file and inline placement preserve the judgment. The source and Core projection agree for every sealed schema.",
+        "proofs": [
+          "SealDefault.same_module",
+          "SealDefault.child",
+          "SealDefault.sibling",
+          "SealLayout.private_iff",
+          "SealBoundary.verified",
+          "SealAgreement.core_iff",
+          "SealAgreement.same",
+          "SealCases.descendant",
+          "SealDefault.physical",
+          "SealDefault.defaulted"
+        ]
       }
-    ]
+    ],
+    "open": "The legacy field-other-file example says the two files share a module. The current visibility judgment grants access in that case. The decision issue litmus-field-other-file on #951 records the stale rejection and proposed migration."
   },
   "mod.vis.fields": {
     "open": "The earlier struct-field-hidden example uses pub(mod), forbidden by the accepted module rules before field checking. See litmus-field-other-file on the companion design PR. Reconcile the source witness before whole-rule review.",
@@ -16673,8 +16710,19 @@
           "OpeningScope.no_widening",
           "PrivacyCases.local_field",
           "PrivacyCases.outside",
-          "PrivacyCases.container"
-        ]
+          "PrivacyCases.container",
+          "SealSite.consistent",
+          "SealSite.gate",
+          "SealDefault.same_module",
+          "SealDefault.child",
+          "SealDefault.sibling",
+          "SealAgreement.public_move",
+          "SealField.selected",
+          "SealField.denied",
+          "SealField.public_field",
+          "SealCases.public_read"
+        ],
+        "exhaustive": "The resolved field gate quantifies over every position, both effective visibilities and path availability. Additional constraints on a sealed use cannot widen either audience."
       },
       {
         "quote": "Signature exposure is checked at the resulting effective visibility, not at a field's visibility in isolation from its container.",
@@ -19543,6 +19591,92 @@
     "witnesses": {
       "litmus/allocator/borrowed-shares-may-be-one.reject.prvb": "ScopeTupleExclusive.cannot_join",
       "litmus/allocator/borrowed-shares-one-or-two.accept.prvb": "ScopeTupleShares.apart"
+    }
+  },
+  "perm.struct": {
+    "complete": "The accepted RFC 0080 permission discipline applies to library types intended to seal permissions. The input is a resolved declaration and ordinary typed fields. At use sites, visibility and ownership are separate obligations. For the origin theorem, trace each occurrence to a checked construction following its function transfers, including boundary inputs back to their sources. The defining module and its descendants remain trusted.",
+    "parts": [
+      {
+        "quote": "A permission is an ordinary struct. Its identity is its logical generic parameters (`Alive<k>`), its state is its logical fields, it is linear when it is not `Discard`,",
+        "scope": "Require ordinary struct syntax. At a given constructor and ordinary type instantiation, preserve exactly the logical generic arguments as identity and project the ordered logical fields as state. A non-Discard declaration carries the linear obligation through a move.",
+        "exhaustive": "All declaration forms and field lists are covered. The field relation requires matching arities. Identity is independent of field state. On a whole linear value the ordinary ownership judgment refuses an implicit drop or an unused exit and transfers the obligation exactly once.",
+        "proofs": [
+          "SealValue.reads",
+          "SealValue.viewed",
+          "SealValue.identity",
+          "SealValue.duty",
+          "SealValue.transfer",
+          "SealLayout.checked",
+          "SealCases.changed",
+          "SealCases.legacy"
+        ]
+      },
+      {
+        "quote": "and it is sealed by private fields: outside the module that declares it and its descendants, a program cannot build a value of it, take one apart, or move a field out of one (`mod.vis.default`).",
+        "scope": "Construction, taking apart and moving any field require a same-module or descendant site. Apply ordinary visibility to each named use as well. Reading a visible public field is distinct from moving it.",
+        "exhaustive": "Classify the complete set of operations at this boundary. Direct uses quantify over all field positions and module paths. A field gate checks both visibilities and the path before the additional seal check.",
+        "proofs": [
+          "SealField.selected",
+          "SealField.denied",
+          "SealField.public_field",
+          "SealBoundary.direct",
+          "SealBoundary.elaborated",
+          "SealAgreement.owner",
+          "SealAgreement.rejects",
+          "SealAgreement.public_move",
+          "SealCases.descendant",
+          "SealCases.public_read",
+          "SealCases.outside"
+        ]
+      },
+      {
+        "quote": "A permission with nothing else to keep private has one private field of type `()`.",
+        "scope": "Use a private unit seal if no payload field needs to stay private. A private payload already supplies a barrier.",
+        "exhaustive": "Any accepting layout contains a private field. When there is no private payload, admission is equivalent to having a single dedicated private field of unit type.",
+        "proofs": [
+          "SealLayout.sealed_iff",
+          "SealLayout.unit",
+          "SealLayout.barrier",
+          "SealLayout.private_iff",
+          "SealCases.sealed_ticket",
+          "SealCases.sealed_mixed",
+          "SealCases.improper"
+        ]
+      },
+      {
+        "quote": "The core enforces the same visibility, so a sealed value reaches other code only through functions of the declaring module.",
+        "scope": "Compare the source owner with the Core check over the declared fields. Connect the Core result with the ordinary destructor. Every route ending outside the module subtree contains a transfer from a function within it.",
+        "exhaustive": "The checks agree for all sealed declarations and actions. The transfer proof is by induction on arbitrary finite argument and result histories, allowing further re-exports. A missing origin or disconnected transfer fails.",
+        "proofs": [
+          "SealDestruct.granted",
+          "SealDestruct.fields",
+          "SealDestruct.authority",
+          "SealBoundary.verified",
+          "SealAgreement.core_iff",
+          "SealAgreement.same",
+          "SealAgreement.joined",
+          "SealAgreement.client",
+          "SealOrigin.origin",
+          "SealOrigin.traced",
+          "SealOrigin.built_inside",
+          "SealOrigin.crossed",
+          "SealCases.issue"
+        ]
+      },
+      {
+        "quote": "That module is trusted not to forge one; [deed-forging-in-defining-module](../issues/deed-forging-in-defining-module.md) records the gap.",
+        "scope": "The issuance policy is supplied by the trusted library. Sealing by itself supplies no proof of that policy.",
+        "exhaustive": "For any proposed issuance predicate, prove it given the policy at every authorized constructor. A direct authorized construction with the constantly false predicate disproves unconditional issuance.",
+        "proofs": [
+          "SealOrigin.trusted",
+          "SealOrigin.unchecked"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/perm-struct/sealed-built-elsewhere.reject.json": "SealCases.outside",
+      "litmus-packages/perm-struct/sealed-built-in-own-module.accept.json": "SealCases.issue",
+      "litmus/perm-record/declared.reject.prvb": "SealCases.legacy"
     }
   },
   "perm.tuple": {

@@ -2914,6 +2914,52 @@ example :
 
 end
 
+section
+open Validity.SealCases (owner user child ticket mixed sealed_mixed)
+open Validity.SealLayout (Schema)
+open Validity.SealOrigin (FunctionSite)
+
+example :
+    RuleTask.apply (some (Transforms.SealDefault.stage
+      ⟨⟨owner,0,true⟩,⟨child,7,false⟩,.method,12,none⟩)) .pending =
+        .advance (.filled 12) := rfl
+
+example :
+    RuleTask.apply (some (Transforms.SealLayout.stage ⟨.legacyPerm,mixed⟩)) .pending =
+      .reject () := rfl
+
+example :
+    RuleTask.apply (some (Transforms.SealLayout.stage ⟨.ordinary,ticket⟩)) .pending =
+      .advance (.filled ticket) := rfl
+
+example :
+    RuleTask.apply (some (Transforms.SealBoundary.source ticket
+      ⟨⟨user,5,false⟩,.build⟩)) .pending = .reject () := rfl
+
+example :
+    RuleTask.apply (some (Transforms.SealBoundary.core mixed
+      ⟨user,.move 0⟩)) .pending = .reject () := rfl
+
+example :
+    RuleTask.apply (some (Transforms.SealBoundary.pipeline ticket
+      ⟨⟨owner,0,true⟩,.destruct⟩)) .pending = .advance (.filled .destruct) := rfl
+
+example :
+    RuleTask.apply (some (Transforms.SealField.stage .everywhere sealed_mixed
+      ⟨⟨user,7,false⟩,0,.read,true⟩)) .pending = .advance (.filled (.read 0)) := rfl
+
+example :
+    RuleTask.apply (some (Transforms.SealValue.stage mixed
+      ⟨[1],[2,3]⟩)) .pending = .advance (.filled ⟨[1],[3],false⟩) := rfl
+
+example :
+    let issue : FunctionSite := ⟨owner,2⟩
+    let caller : FunctionSite := ⟨user,3⟩
+    RuleTask.apply (some (Transforms.SealOrigin.stage ticket issue
+      [⟨issue,caller,.result⟩])) .pending = .advance (.filled caller) := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -3324,7 +3370,12 @@ run_cmd do
         `Reference.Validity.CharterPaths, `Reference.Validity.CharterCapture,
         `Reference.Validity.CharterRecord, `Reference.Validity.CharterAccess,
         `Reference.Validity.CharterExamples, `Reference.Validity.CharterCount,
-        `Reference.Validity.CharterClients, `Reference.Validity.CharterConfirm].any
+        `Reference.Validity.CharterClients, `Reference.Validity.CharterConfirm,
+        `Reference.Validity.SealSite, `Reference.Validity.SealDefault,
+        `Reference.Validity.SealLayout, `Reference.Validity.SealBoundary,
+        `Reference.Validity.SealAgreement, `Reference.Validity.SealField,
+        `Reference.Validity.SealValue, `Reference.Validity.SealOrigin,
+        `Reference.Validity.SealDestruct, `Reference.Validity.SealCases].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

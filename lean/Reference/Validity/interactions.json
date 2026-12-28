@@ -8122,5 +8122,39 @@
         "scope": "Positional and named calls check the same evidence after alignment, including an omitted argument at a named position."
       }
     ]
+  },
+  "Private access and sealed permissions": {
+    "rules": [
+      "mod.vis.default",
+      "mod.vis.fields",
+      "perm.struct"
+    ],
+    "open": "Complete the surrounding module path, signature and provenance rules independently of this boundary.",
+    "evidence": [
+      {
+        "proof": "SealSite.gate",
+        "rules": [
+          "mod.vis.default",
+          "mod.vis.fields"
+        ],
+        "scope": "Interning preserves exactly the named module boundary for private fields including the enclosing type gate."
+      },
+      {
+        "proof": "SealAgreement.same",
+        "rules": [
+          "mod.vis.default",
+          "perm.struct"
+        ],
+        "scope": "The source owner test and the independent Core field test agree on every sealed operation."
+      },
+      {
+        "proof": "SealField.public_field",
+        "rules": [
+          "mod.vis.fields",
+          "perm.struct"
+        ],
+        "scope": "A reachable public field is readable from an outside site with container visibility, but the sealed owner still bars a field move."
+      }
+    ]
   }
 }

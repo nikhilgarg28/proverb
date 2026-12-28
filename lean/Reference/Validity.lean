@@ -778,6 +778,16 @@ import Reference.Validity.CharterExamples
 import Reference.Validity.CharterCount
 import Reference.Validity.CharterClients
 import Reference.Validity.CharterConfirm
+import Reference.Validity.SealSite
+import Reference.Validity.SealDefault
+import Reference.Validity.SealLayout
+import Reference.Validity.SealBoundary
+import Reference.Validity.SealAgreement
+import Reference.Validity.SealField
+import Reference.Validity.SealValue
+import Reference.Validity.SealOrigin
+import Reference.Validity.SealDestruct
+import Reference.Validity.SealCases
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases
