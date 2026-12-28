@@ -589,6 +589,60 @@
       }
     ]
   },
+  "core.check.alias": {
+    "complete": "The input is a resolved place or invocation. Each operand occurrence has a content term evaluated at binding and array shape is known at the final projection. The key and lexical block identify the new binding. This judgment fixes the backing and the use expression for either loan mode.",
+    "parts": [
+      {
+        "quote": "An alias of a place, `let x = &p;` or `let x = &mut p;`, is a hold of the path `p` from the binding to the end of the alias's block; an alias of an accessor's result is a hold of the accessor call.",
+        "scope": "Bind the path or accessor invocation for precisely the alias block.",
+        "exhaustive": "The target cases cover the root, field, element, terminal range and accessor. A name carries its fixed mode and owner through the first crossing, including an exit that passes its obligation.",
+        "proofs": [
+          "BundleAlias.resolved",
+          "BundleNamed.created",
+          "BundleNamed.scope",
+          "BundleNamed.call",
+          "BundleNamed.through_last",
+          "BundleNamed.exit",
+          "BundleNamed.handoff"
+        ]
+      },
+      {
+        "quote": "Each index in the path is an immutable temporary that elaboration evaluated at the binding, so a later change to the variables the index was computed from does not change the place.",
+        "scope": "Freeze every computed index and both endpoints of every range at binding.",
+        "exhaustive": "The temporary list agrees with the operand occurrences in order. Under any interpretation of these saved terms the path touches exactly the original cells. A changed variable cannot redirect the held name.",
+        "proofs": [
+          "BundleIndex.once",
+          "BundleIndex.frozen",
+          "BundleIndex.same_cells",
+          "BundleEdges.reassigned",
+          "BundleAlias.indexed",
+          "BundleNamed.index"
+        ]
+      },
+      {
+        "quote": "An alias of a range that covers an array is a hold of the array, and each use of the alias as a slice is the range of the held name that covers it.",
+        "scope": "Recognize whole-array coverage and reapply the covering range to the held name at each slice use.",
+        "exhaustive": "Coverage requires an array, literal zero and its exact literal or parameter upper bound. A slice or a different computation uses the ordinary path. The held path plus its use suffix recovers the original range. Fixed length is stable through arbitrary typed updates, and final facts refer to the same contents on release and forwarding.",
+        "proofs": [
+          "BundleAlias.covering",
+          "BundleAlias.array",
+          "BundleAlias.unchanged",
+          "BundleArray.length",
+          "BundleArray.latest",
+          "BundleArray.holds_after",
+          "BundleArray.forwarded",
+          "BundleArray.held",
+          "BundleArray.direct_only"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/whole-view/fact-after-hold.accept.json": "BundleArray.holds_after",
+      "litmus-packages/whole-view/named-held.reject.json": "BundleArray.held",
+      "litmus-packages/whole-view/named-length.accept.json": "BundleArray.length",
+      "litmus-packages/whole-view/returned-view.accept.json": "BundleArray.forwarded"
+    }
+  },
   "core.check.apart": {
     "open": "Choose the normative enumeration and orientation of call and hold pairs, including expanded tuple parts. See issues/apart-proof-order.md on grounding-design. The explicit Core result depends on this choice. Connect the chosen order to the full argument and active hold construction.",
     "parts": [
@@ -3159,6 +3213,109 @@
         ]
       }
     ]
+  },
+  "elab.accessor-extent": {
+    "complete": "The input is an accessor invocation at its resolved use site, with the consuming statements from innermost to outermost, an optional alias block, a control-flow path, a certified parent and typed result slots. At this boundary the local elaboration emits hold, use, publication, release and transfer operations. Earlier typing supplies the result layout and the actual return dependencies.",
+    "parts": [
+      {
+        "quote": "An accessor call is a hold ([core.check.accessor](13-core.md)) that begins just before the smallest statement that uses the yielded place and is released just after it, or, where the place is bound by an alias, that is released at the end of the alias's block and before each earlier exit from it.",
+        "scope": "Acquire before the innermost consuming statement and end just after it, or keep the hold until the alias block ends or exits.",
+        "exhaustive": "The first crossing is unique for every path, including an unused suffix. A normal statement completes before release. An alias releases at block end or before an early jump across it. The acquire and owned bindings precede the consumer and the owned results remain in the output.",
+        "authority": {
+          "chapter": "spec/135-proposed-contracts-as-parameters.md",
+          "rfc": "0135",
+          "passage": "| `elab.accessor-extent` | The owned part of a mixed result is bound before the statement that uses the place, and is no part of the extent. |"
+        },
+        "proofs": [
+          "BundleExtent.crossing",
+          "BundleExtent.exact_prefix",
+          "BundleExtent.extend",
+          "BundleExtent.located",
+          "BundleExit.ended",
+          "BundleExit.planned",
+          "BundleExit.before",
+          "BundleExit.first",
+          "BundleExit.early",
+          "BundleExit.returned",
+          "BundleExit.unused",
+          "BundleLower.lowered",
+          "BundleLower.smallest",
+          "BundleLower.early",
+          "BundleLower.owned_first",
+          "BundleAgreement.no_early",
+          "BundleAgreement.after_block",
+          "BundleGroups.temporary",
+          "BundleGroups.ticket"
+        ]
+      },
+      {
+        "quote": "The `final` facts of a `&mut` accessor are bound at the release, except at an exit that returns the place as the enclosing accessor's result ([core.check.accessor.pass](13-core.md)).",
+        "scope": "Publish release observations on the restoring path and pass a returned dependency on intact.",
+        "exhaustive": "Publication uses exactly the final store and release phase after parent restoration. The dependency list distinguishes an unrelated return from a return through any part. A passed or pending group has no publication.",
+        "proofs": [
+          "BundleCall.closed",
+          "BundleCall.finished",
+          "BundleCall.sent",
+          "BundleCall.group_only",
+          "BundleAgreement.through_return",
+          "BundleGroups.unrelated",
+          "BundleEdges.deferred",
+          "BundleLower.effect"
+        ]
+      },
+      {
+        "quote": "Each index in an aliased place is copied into an immutable temporary at the binding.",
+        "scope": "Create immutable operands for each index in every aliased path.",
+        "exhaustive": "Each occurrence contributes its binding-time temporary, including both bounds of a range. Reading them preserves the touched cells, including when the source variable is reassigned.",
+        "proofs": [
+          "BundleIndex.once",
+          "BundleIndex.frozen",
+          "BundleIndex.same_cells",
+          "BundleAlias.indexed",
+          "BundleEdges.deferred",
+          "BundleEdges.reassigned"
+        ]
+      },
+      {
+        "quote": "Tuple aliases project the one accessor parent hold; release follows the complete group restoration in [fn.accessor.restore](04-functions.md), including nested holds and retained remainder, on each exit.",
+        "scope": "Use one hold for projected names and restore the entire frame on every release.",
+        "exhaustive": "All projected names have the same key. The whole group stays reserved until the boundary. The returned stores of all descendants are required before parent receipts can be checked, including retained storage. Failure of a child prevents parent release.",
+        "proofs": [
+          "BundlePattern.unpacked",
+          "BundlePattern.consumer",
+          "BundlePattern.columns",
+          "BundlePattern.at_place",
+          "BundlePattern.at_value",
+          "BundlePattern.no_take",
+          "BundleAgreement.aliases",
+          "BundleAgreement.complete",
+          "BundleCall.still",
+          "BundleCall.failed_child",
+          "BundleGroups.nested",
+          "BundleGroups.tuple",
+          "BundleGroups.overlap",
+          "BundleGroups.nested_blocked",
+          "BundleGroups.locked"
+        ]
+      },
+      {
+        "quote": "Rejoining views restores access to the original storage and does not concatenate or copy buffers.",
+        "scope": "Recover one view of the same storage.",
+        "exhaustive": "For every valid split, including empty parts, the two address intervals recover precisely the original extent in the unchanged heap. Concatenation is solely an equation on observations.",
+        "proofs": [
+          "BundleAgreement.original_memory"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/contracts-as-parameters/parent-written-while-held.reject.json": "BundleGroups.locked",
+      "litmus-packages/contracts-as-parameters/value-beside-a-place.accept.json": "BundleGroups.ticket",
+      "litmus/fn-accessor/alias-ends-at-an-unrelated-result.accept.prvb": "BundleGroups.unrelated",
+      "litmus/type-numeric/nested-accessor.accept.prvb": "BundleGroups.nested",
+      "litmus/type-numeric/nested-accessor.reject.prvb": "BundleGroups.nested_blocked",
+      "litmus/type-numeric/tuple-accessor.accept.prvb": "BundleGroups.tuple",
+      "litmus/type-numeric/tuple-accessor.reject.prvb": "BundleGroups.overlap"
+    }
   },
   "elab.element": {
     "open": "Complete the bound obligations and indexed assignment including the decision in issues/indexed-assignment-evaluation-order.md. Use the eventual pair enumeration for the emitted list.",
@@ -18866,6 +19023,30 @@
       "litmus/core-semantics/zero-sized-layout.accept.prvb": "CellLayout.outer"
     }
   },
+  "values.alias.dependent": {
+    "complete": "Apply the field-opening judgment at the binding site and retain the saved types for subsequent whole use. The field declarations supply sibling references and the ordinary dependency check handles nested paths.",
+    "parts": [
+      {
+        "quote": "Binding a `&mut` alias of a field that a sibling's type mentions opens the struct, as assigning or borrowing that field does ([values.open.dependent](#open-and-whole)).",
+        "scope": "Open the containing struct when borrowing a field exclusively and a sibling mentions it.",
+        "exhaustive": "On an intact parent the test is exactly sibling mention, and the result equals both assignment and exclusive borrowing. Every enclosing path level is considered. Reopening preserves the saved types. A shared binding or independent field leaves an intact record intact. The next whole use must check those types against the new values.",
+        "proofs": [
+          "BundleFields.bound",
+          "BundleFields.equivalent",
+          "BundleFields.precise",
+          "BundleFields.fixed",
+          "BundleFields.ancestor",
+          "BundleFields.checks",
+          "BundleFields.resumed",
+          "BundleRepair.whole_use",
+          "BundleRepair.immediate",
+          "BundleRepair.opened",
+          "BundleRepair.reject_stale",
+          "BundleRepair.accept_repair"
+        ]
+      }
+    ]
+  },
   "values.alias.exclusive": {
     "open": "Cover ordinary accesses in both execution and logic, saved observations, extents and access via derived loans.",
     "parts": [
@@ -18888,6 +19069,78 @@
         ]
       }
     ]
+  },
+  "values.alias.extent": {
+    "complete": "For a binding the input is a control-flow path from acquisition, with resolved lexical identities, scopes crossed by each jump and the dependencies of each return. This is the duration of the binding, including shared temporaries. A dependency passed out of the block continues as a caller obligation.",
+    "parts": [
+      {
+        "quote": "An alias lasts to the end of the enclosing block.",
+        "scope": "End at the first normal or abrupt crossing of the enclosing block.",
+        "exhaustive": "The unique split has a prefix without a crossing. Either the path is unfinished or the next event leaves exactly this binding's scope. Jumps that stay inside it do not count. A return needing the group passes it on. Other exits discharge the binding here.",
+        "proofs": [
+          "BundleExtent.crossing",
+          "BundleExtent.exact_prefix",
+          "BundleExtent.extend",
+          "BundleExtent.located",
+          "BundleNamed.created",
+          "BundleNamed.scope",
+          "BundleNamed.call",
+          "BundleNamed.through_last",
+          "BundleNamed.exit",
+          "BundleNamed.handoff",
+          "BundleNamed.index",
+          "BundleExit.ended",
+          "BundleExit.planned",
+          "BundleExit.first",
+          "BundleExit.early",
+          "BundleExit.returned",
+          "BundleEdges.iteration",
+          "BundleEdges.one_bad",
+          "BundleEdges.replaced",
+          "BundleEdges.missing_value",
+          "BundleEdges.deferred"
+        ]
+      },
+      {
+        "quote": "It is not ended earlier and its extent is not inferred.",
+        "scope": "No last-use inference. The reservation survives unused suffixes, including when a child or second reader ends.",
+        "exhaustive": "For any prefix inside the block, including one with no uses, the hold remains live. Another shared borrower can read the field and an independent field can change. Writes to the held field remain forbidden. The negative projection and postcondition examples also distinguish final values from stale or unrelated observations.",
+        "proofs": [
+          "BundleExit.before",
+          "BundleExit.unused",
+          "BundleReaders.extended",
+          "BundleReaders.dependent",
+          "BundleReaders.blocked",
+          "BundleReaders.read",
+          "BundleReaders.two",
+          "BundleReaders.wrong_field",
+          "BundleEdges.arm",
+          "BundleEdges.stale"
+        ]
+      },
+      {
+        "quote": "A shorter extent is written by opening a block.",
+        "scope": "Give a nested binding its own earlier closing boundary.",
+        "exhaustive": "The same path releases the inner binding and keeps an outer one. Releasing the last reader restores the earlier environment, allowing the root to be written again.",
+        "proofs": [
+          "BundleEdges.shorter",
+          "BundleReaders.after"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/fn-accessor/shared-accessor-temporaries-variant-2.reject.prvb": "BundleReaders.dependent",
+      "litmus/fn-accessor/shared-accessor-temporaries.accept.prvb": "BundleReaders.extended",
+      "litmus/values-alias/alias-per-iteration.accept.prvb": "BundleEdges.iteration",
+      "litmus/values-alias/alias-root-after-block.accept.prvb": "BundleEdges.shorter",
+      "litmus/values-hold/release-one-shared-reader-variant-2.reject.prvb": "BundleReaders.two",
+      "litmus/values-hold/release-one-shared-reader.reject.prvb": "BundleReaders.wrong_field",
+      "litmus/values-hold/shared-field-hold-projection-variant-2.reject.prvb": "BundleReaders.wrong_field",
+      "litmus/values-hold/shared-field-hold-projection-variant-3.reject.prvb": "BundleReaders.blocked",
+      "litmus/values-hold/shared-field-hold-projection.accept.prvb": "BundleReaders.read",
+      "litmus/values-match/borrowed-binding-holds-place-variant-2.reject.prvb": "BundleEdges.stale",
+      "litmus/values-match/borrowed-binding-holds-place.reject.prvb": "BundleEdges.arm"
+    }
   },
   "values.alias.result": {
     "complete": "Returning a resolved alias after ordinary mode and separation checking. The handoff carries an arbitrary retained hold payload. The full group restoration judgment consumes it and the final observation at access end.",
@@ -18941,6 +19194,113 @@
     "witnesses": {
       "litmus/values-alias/alias-as-accessor-result.accept.prvb": "YieldReceipts.option",
       "litmus/values-alias/alias-returned-final.accept.prvb": "YieldReceipts.first"
+    }
+  },
+  "values.alias.tuple": {
+    "complete": "A pattern receives the typed slots of one invocation, a chosen borrow mode and its certified group. The ordinary result checker supplies the layout, the enclosing lexical scope, dependent children and actual alias names. RFC 0135 adds owned slots outside that lifetime.",
+    "parts": [
+      {
+        "quote": "Where `p` is a tuple of places, a tuple pattern names its components as aliases: `let (a, b) = &mut v.split_at_mut(k);`. It does not move their contents or make references into values.",
+        "scope": "Project a single invocation into alias names and immediate owned values.",
+        "exhaustive": "An arity match is required. Each place position yields a name with the same key, place and mode. Projection preserves the store readings and agrees with the ordinary result consumer. Only the original owned positions become values.",
+        "authority": {
+          "chapter": "spec/135-proposed-contracts-as-parameters.md",
+          "rfc": "0135",
+          "passage": "| `values.alias.tuple` | An owned part of a mixed result is bound as a value ([fn.accessor.mixed](#results-that-hold-places)). |"
+        },
+        "proofs": [
+          "BundlePattern.unpacked",
+          "BundlePattern.consumer",
+          "BundlePattern.columns",
+          "BundlePattern.at_place",
+          "BundlePattern.at_value",
+          "BundlePattern.no_take",
+          "BundleAgreement.aliases",
+          "BundleGroups.ticket"
+        ]
+      },
+      {
+        "quote": "An accessor invocation has one parent hold for all results; ending one component's use does not release that parent.",
+        "scope": "Reserve the parent through all component uses.",
+        "exhaustive": "An arbitrary prefix with no crossing leaves the entire group intact, including after the last use of any subset of components. Overlap fails before binding. An independent write to the parent remains blocked even for a single returned place beside an owned value.",
+        "proofs": [
+          "BundleCall.still",
+          "BundleAgreement.no_early",
+          "BundleGroups.tuple",
+          "BundleGroups.overlap",
+          "BundleGroups.locked",
+          "BundleGroups.nested_blocked"
+        ]
+      },
+      {
+        "quote": "The lexical extent and checked restoration requirements of [fn.accessor.restore](04-functions.md) apply to the entire group.",
+        "scope": "Close the whole group on each lexical exit, except when transferred.",
+        "exhaustive": "On any path the first crossing determines release or transfer. A release must finish every child and check all parent receipts and invariants together. The earlier environment and the final observations are available only then. A return through a dependent slot passes the group intact.",
+        "proofs": [
+          "BundleExtent.crossing",
+          "BundleExtent.exact_prefix",
+          "BundleExtent.extend",
+          "BundleExtent.located",
+          "BundleExit.ended",
+          "BundleExit.planned",
+          "BundleExit.before",
+          "BundleExit.first",
+          "BundleExit.early",
+          "BundleExit.returned",
+          "BundleExit.unused",
+          "BundleLower.lowered",
+          "BundleLower.owned_first",
+          "BundleLower.effect",
+          "BundleLower.smallest",
+          "BundleLower.early",
+          "BundleCall.closed",
+          "BundleCall.finished",
+          "BundleCall.sent",
+          "BundleCall.group_only",
+          "BundleCall.failed_child",
+          "BundleAgreement.after_block",
+          "BundleAgreement.through_return",
+          "BundleAgreement.complete",
+          "BundleAgreement.original_memory",
+          "BundleGroups.nested",
+          "BundleEdges.deferred"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/contracts-as-parameters/parent-written-while-held.reject.json": "BundleGroups.locked",
+      "litmus-packages/contracts-as-parameters/value-beside-a-place.accept.json": "BundleGroups.ticket",
+      "litmus/type-numeric/nested-accessor.accept.prvb": "BundleGroups.nested",
+      "litmus/type-numeric/nested-accessor.reject.prvb": "BundleGroups.nested_blocked",
+      "litmus/type-numeric/tuple-accessor.accept.prvb": "BundleGroups.tuple",
+      "litmus/type-numeric/tuple-accessor.reject.prvb": "BundleGroups.overlap"
+    }
+  },
+  "values.alias.whole": {
+    "complete": "At each path boundary use the typed field tree at that point, after moves, reinitializations and any required checks of dependent types. The place must close on both ordinary exits and returns of the place. The latter pass the loan and its eventual restoration to the caller.",
+    "parts": [
+      {
+        "quote": "The place of a `&mut` alias is whole when the block ends and at every earlier exit from it ([values.open.borrowed](#open-and-whole)).",
+        "scope": "Require a whole mutable place on every exit from the alias scope.",
+        "exhaustive": "Every completed exit yields a whole tree. A moved-out node at any depth forces failure at both release and transfer. Checking a list of paths entails the condition on each closing path, and one bad member prevents success regardless of the other exits. An incomplete path preserves the current tree. A transfer checks the returned value while keeping the parent hold live.",
+        "proofs": [
+          "BundleWhole.packed",
+          "BundleWhole.ordinary_path",
+          "BundleWhole.checked",
+          "BundleWhole.boundary_whole",
+          "BundleWhole.missing",
+          "BundleWhole.every_exit",
+          "BundleEdges.one_bad",
+          "BundleEdges.replaced",
+          "BundleEdges.missing_value",
+          "BundleEdges.deferred",
+          "BundleEdges.stale"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/values-alias/alias-left-moved-out.reject.prvb": "BundleEdges.missing_value",
+      "litmus/values-alias/alias-restored.accept.prvb": "BundleEdges.replaced"
     }
   },
   "values.drop.call": {
@@ -20000,20 +20360,91 @@
     ]
   },
   "values.place.tuple": {
-    "open": "Establish tuple admission, fixed extent, restoration, parent suspension and repacking from the source typing and lifetime judgments.",
+    "complete": "The input gives the expected rows, spelling and resolved place of each argument, the current value and authority of each occurrence, existing reservations and the obligations of any opened records. The argument and restoration checks operate at these typed boundaries. An address includes the fixed origin, offset and extent. Semantic separation uses the ordinary proof soundness premise.",
     "parts": [
       {
+        "quote": "A tuple of places is a place: `(&mut x, &mut y)` may be passed where one place of tuple type is expected.",
+        "scope": "Check a nested place tuple against the parameter at a single call.",
+        "exhaustive": "The source judgment and proof check must both succeed. Each leaf must be whole and offer the requested mode. The reservation check covers every sibling and earlier use. The by-value branch rejects a place tuple, including when all components could otherwise be copied.",
+        "proofs": [
+          "BundleShape.typed",
+          "BundleShape.present",
+          "BundleShape.by_value",
+          "BundleShape.shared",
+          "BundleBorrow.rights",
+          "BundleBorrow.permitted",
+          "BundleBorrow.reserved",
+          "BundleBorrow.accepted",
+          "BundleCases.wrong_mode",
+          "BundleCases.nonplace",
+          "BundleCases.owned",
+          "BundleCases.nested",
+          "BundleCases.shared"
+        ]
+      },
+      {
         "quote": "Its components retain their origins, fixed extents and modes.",
-        "scope": "Given resolved uses for the original place identities, nested expansion preserves the ordered paths and modes across proof erasure and comparison with other arguments. At accessor return the two distinct sibling parts pass together while returning the same exclusive part twice fails.",
+        "scope": "Keep the order, path, address, extent and loan mode of every runtime part.",
+        "exhaustive": "Erasure leaves exactly the supplied nesting and the common mode on every leaf. Steps through the names keep all the same homes. A successful end returns each observation at its own address, with unchanged contents for shared parts.",
         "proofs": [
           "SepGroups.components",
           "SepGroups.expanded",
           "SepGroups.together",
           "YieldAliases.split",
-          "YieldAliases.same"
+          "YieldAliases.same",
+          "BundleShape.ordered",
+          "BundleShape.modes",
+          "BundleShape.components",
+          "BundleShape.original_tree",
+          "BundleLive.fixed",
+          "BundleLive.fixed_homes",
+          "BundleLive.preserved",
+          "BundleEnd.returned",
+          "BundleCases.field_element"
+        ]
+      },
+      {
+        "quote": "The logical effect is to lend the parts together and restore them when access ends; this does not require moving or copying their runtime storage into a temporary tuple.",
+        "scope": "Lend once and restore all the original locations together.",
+        "exhaustive": "For the exact original tree, admission and a complete release are necessary and sufficient. Every mutable ending is the corresponding value in the final store. The representation uses places and observations throughout, so even a generic swap requires no detached runtime tuple.",
+        "proofs": [
+          "BundleEnd.boundary",
+          "BundleEnd.writeback",
+          "BundleLive.end_at_original",
+          "BundleCases.swapped",
+          "BundleCases.generic",
+          "BundleGroups.tuple"
+        ]
+      },
+      {
+        "quote": "Exclusivity holds throughout the access; an opened parent is inaccessible until its dependent invariants are restored before access to the parent resumes.",
+        "scope": "Keep the reservations while the loan is active. Check each opened parent before resuming access.",
+        "exhaustive": "Conflict with any occupied exclusive part rules out an independent access after any sequence of legal steps. At the next whole use all parent obligations must hold. The dependent instance coincides with closing from the current fields, so the borrower may return an initialized part and the parent may still require repair.",
+        "proofs": [
+          "BundleLive.jointly",
+          "BundleLive.blocked",
+          "BundleCases.twice",
+          "BundleGroups.overlap",
+          "BundleEnd.unavailable",
+          "BundleFields.checks",
+          "BundleFields.resumed",
+          "BundleRepair.whole_use",
+          "BundleRepair.immediate",
+          "BundleRepair.reject_stale",
+          "BundleRepair.accept_repair"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus/type-numeric/tuple-accessor.accept.prvb": "BundleGroups.tuple",
+      "litmus/type-numeric/tuple-accessor.reject.prvb": "BundleGroups.overlap",
+      "litmus/values-place-tuple/generic-parts.accept.prvb": "BundleCases.generic",
+      "litmus/values-place-tuple/part-in-another-mode.reject.prvb": "BundleCases.wrong_mode",
+      "litmus/values-place-tuple/part-not-a-place.reject.prvb": "BundleCases.nonplace",
+      "litmus/values-place-tuple/same-place-twice.reject.prvb": "BundleCases.twice",
+      "litmus/values-place-tuple/separate-variables.accept.prvb": "BundleCases.swapped",
+      "litmus/values-place-tuple/taken-by-value.reject.prvb": "BundleCases.owned"
+    }
   },
   "values.place.tuple.proofs": {
     "complete": "RFC 0136 at a resolved tuple parameter. Inputs are the classified component declarations with free occurrences numbered in their enclosing prefix, place operands with their modes, and terms or explicit holes. The ordinary loan judgment supplies resolved places, their call-time observations and access legality. Ordinary type checking, proof provision and tuple representation supply the other inputs. The trait example starts at the selected associated type equality.",

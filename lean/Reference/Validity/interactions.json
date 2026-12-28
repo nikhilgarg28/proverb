@@ -7132,5 +7132,87 @@
         "scope": "Regardless of the traversal order, the release of a certified forest establishes each nested parent judgment."
       }
     ]
+  },
+  "Place tuples, dependent aliases and the lexical end of a hold": {
+    "rules": [
+      "core.check.alias",
+      "elab.accessor-extent",
+      "values.alias.dependent",
+      "values.alias.extent",
+      "values.alias.tuple",
+      "values.alias.whole",
+      "values.place.tuple"
+    ],
+    "open": "Relate the supplied consuming statements, resolved addresses and dependency paths to general expression evaluation and interleaved cleanup of the surrounding locals.",
+    "evidence": [
+      {
+        "proof": "BundleGroups.tuple",
+        "rules": [
+          "values.place.tuple",
+          "values.alias.tuple",
+          "elab.accessor-extent"
+        ],
+        "scope": "A disjoint pair projects one parent. Using just the first does not release either part. The complete exit returns both updated observations."
+      },
+      {
+        "proof": "BundleAgreement.complete",
+        "rules": [
+          "values.alias.tuple",
+          "elab.accessor-extent"
+        ],
+        "scope": "Every ending from the emitted path restores all certified parents from child results and retained storage, recovers the earlier context and publishes only release facts."
+      },
+      {
+        "proof": "BundleRepair.immediate",
+        "rules": [
+          "values.place.tuple",
+          "values.alias.dependent"
+        ],
+        "scope": "Immediate parent use after borrowing the tuple is equivalent to a complete tuple release and successful dependency checks over its actual returned fields."
+      },
+      {
+        "proof": "BundleNamed.through_last",
+        "rules": [
+          "core.check.alias",
+          "values.alias.extent"
+        ],
+        "scope": "The Core alias keeps the same block boundary after any number of uses, even zero."
+      },
+      {
+        "proof": "BundleIndex.same_cells",
+        "rules": [
+          "elab.accessor-extent",
+          "core.check.alias"
+        ],
+        "scope": "Binding-time temporaries preserve the original footprint for all projections."
+      },
+      {
+        "proof": "BundleExit.early",
+        "rules": [
+          "values.alias.extent",
+          "values.alias.tuple",
+          "elab.accessor-extent"
+        ],
+        "scope": "Every jump across the block closes the shared group at that crossing, independently of the positions used."
+      },
+      {
+        "proof": "BundleEdges.deferred",
+        "rules": [
+          "values.alias.extent",
+          "values.alias.whole",
+          "values.alias.tuple",
+          "elab.accessor-extent"
+        ],
+        "scope": "At an accessor return the alias must hold a whole value now. The same return transfers the group without settling its final facts."
+      },
+      {
+        "proof": "BundleEdges.one_bad",
+        "rules": [
+          "values.alias.extent",
+          "values.alias.whole"
+        ],
+        "scope": "A single lexical exit with a missing value anywhere in its tree rules out success for all paths together."
+      }
+    ]
   }
 }

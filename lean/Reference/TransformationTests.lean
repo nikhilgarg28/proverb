@@ -2454,6 +2454,52 @@ example : RuleTask.apply (some (Transforms.RestErase.stage Nat Nat
 
 end
 
+section
+open Validity.BundleCases (swap localPlace home swapAt plain pair input)
+open Validity.BundleGroups (single split mixed)
+open Validity.RestChecks (addr)
+open Validity.YieldExamples (a)
+
+example : RuleTask.apply (some (Transforms.BundleCases.swap localPlace 3 4
+    (swapAt (home 0) (home 1) 3 4))) .pending =
+    .advance (.filled [(home 0, Validity.LoanFacts.datum 4),(home 1, Validity.LoanFacts.datum 3)]) := rfl
+
+example : RuleTask.apply (some (Transforms.BundleBorrow.stage plain .exclusive pair
+    (input .write .write 0))) .pending = .reject (.inr ()) := rfl
+
+example : RuleTask.apply (some (Transforms.BundleExit.stage 5 (.block 1)
+    [.usePart 0,.endOf (.statement 1),.jump .continueLoop [.block 1]])) .pending =
+    .advance (.filled ⟨⟨[.usePart 0,.endOf (.statement 1)],
+      some (.jump .continueLoop [.block 1]),[]⟩,.release⟩) := rfl
+
+example : RuleTask.apply (some (Transforms.BundleWhole.stage 5 2 Nat
+    ⟨[.returning [5]],.moved⟩)) .pending = .reject () := by
+  rw [RuleTask.reject_iff]
+  exact (Validity.BundleEdges.deferred 1).1
+
+example : RuleTask.apply (some (Transforms.BundlePattern.stage 5 .exclusive 2 mixed)) .pending =
+    .advance (.filled [.alias 5 .exclusive a,.value 7]) := rfl
+
+example : RuleTask.apply (some (Transforms.BundlePattern.stage 5 .exclusive 1 mixed)) .pending =
+    .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.BundleCall.stage split (.block 0)
+    [.usePart 0,.endOf (.block 1)])) .pending = .advance (.filled (.live split)) := rfl
+
+example : RuleTask.apply (some (Transforms.BundleCall.stage single (.block 0)
+    [.returning [5]])) .pending = .advance (.filled (.passed single)) := rfl
+
+example : RuleTask.apply (some (Transforms.BundleLower.stage single ⟨3,[],none⟩ mixed
+    [.usePart 0,.endOf (.statement 3)])) .pending =
+    .advance (.filled ⟨[.acquire 5,.own 7,.event (.usePart 0),.event (.endOf (.statement 3)),
+      .release 5,.publish 5],[7],.ended [(addr 0,1),(addr 1,0)] [] []⟩) := rfl
+
+example : RuleTask.apply (some (Transforms.BundleAlias.stage
+    (fun i => if i = 0 then .literal 0 else .parameter 9)
+    (.range ⟨3,[]⟩ (some (.parameter 9)) 0 1))) .pending =
+    .advance (.filled ⟨.path 3 [],[.range ⟨0,.literal 0⟩ ⟨1,.parameter 9⟩]⟩) := rfl
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -2776,7 +2822,18 @@ run_cmd do
         `Reference.Validity.RestDependent, `Reference.Validity.RestCases,
         `Reference.Validity.RestAccess, `Reference.Validity.RestSlots,
         `Reference.Validity.RestErase,
-        `Reference.Validity.RestConnect].any
+        `Reference.Validity.RestConnect,
+        `Reference.Validity.BundleShape, `Reference.Validity.BundleBorrow,
+        `Reference.Validity.BundleEnd, `Reference.Validity.BundleLive,
+        `Reference.Validity.BundleFields, `Reference.Validity.BundleCases,
+        `Reference.Validity.BundleExtent, `Reference.Validity.BundleExit,
+        `Reference.Validity.BundleWhole, `Reference.Validity.BundleIndex,
+        `Reference.Validity.BundleAlias, `Reference.Validity.BundleNamed,
+        `Reference.Validity.BundleArray, `Reference.Validity.BundlePattern,
+        `Reference.Validity.BundleCall, `Reference.Validity.BundleLower,
+        `Reference.Validity.BundleAgreement, `Reference.Validity.BundleGroups,
+        `Reference.Validity.BundleReaders, `Reference.Validity.BundleEdges,
+        `Reference.Validity.BundleRepair].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

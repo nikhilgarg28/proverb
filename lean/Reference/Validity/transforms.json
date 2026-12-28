@@ -140,6 +140,40 @@
     }
   },
   "Core checking": {
+    "BundleCall": {
+      "Reference.Validity.Stage.check": ["failed_child", "sent", "still"],
+      "evidence": ["group_only"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.BundleCall.close": ["closed"],
+      "verdict Reference.Validity.Stage.check": ["finished"]
+    },
+    "BundleArray": {
+      "Reference.Validity.BundleArray.update": ["latest"],
+      "evidence": ["direct_only", "forwarded", "held", "holds_after", "length"]
+    },
+    "BundleNamed": {
+      "Reference.Validity.BundleNamed.create": ["created"],
+      "Reference.Validity.BundleNamed.holds": ["exit", "handoff", "scope", "through_last"],
+      "Reference.Validity.Stage.check": ["call"],
+      "evidence": ["index"],
+      "stage": ["stage"]
+    },
+    "BundleAlias": {
+      "Reference.Validity.BundleAlias.resolve": ["resolved"],
+      "evidence": ["array", "covering", "indexed", "unchanged"],
+      "stage": ["stage"]
+    },
+    "BundleLive": {
+      "Reference.Validity.BundleLive.active": ["preserved"],
+      "Reference.Validity.Stage.check": ["end_at_original"],
+      "evidence": ["blocked", "fixed", "fixed_homes", "jointly"]
+    },
+    "BundleEnd": {
+      "Reference.Validity.Stage.check": ["unavailable"],
+      "evidence": ["returned", "writeback"],
+      "stage": ["lend", "resume"],
+      "verdict Reference.Validity.Stage.check": ["boundary"]
+    },
     "RestConnect": {
       "Reference.Validity.RestAccess.live": ["invoked"],
       "Reference.Validity.Stage.check": ["again", "overlap"]
@@ -2481,6 +2515,73 @@
     }
   },
   "Source checking": {
+    "BundleRepair": {
+      "Reference.Validity.Stage.check": ["accept_repair", "reject_stale"],
+      "evidence": ["opened"],
+      "verdict Reference.Validity.Stage.check": ["immediate", "whole_use"]
+    },
+    "BundleEdges": {
+      "Reference.Validity.Stage.check": ["deferred", "iteration", "one_bad", "replaced", "stale"],
+      "evidence": ["arm", "missing_value", "reassigned", "shorter"]
+    },
+    "BundleReaders": {
+      "Reference.Validity.Stage.check": ["wrong_field"],
+      "evidence": ["after", "blocked", "dependent", "extended", "read", "two"]
+    },
+    "BundleGroups": {
+      "Reference.Validity.Stage.check": ["temporary"],
+      "evidence": ["locked", "nested", "nested_blocked", "overlap", "ticket", "tuple", "unrelated"]
+    },
+    "BundleAgreement": {
+      "Reference.Validity.Stage.check": ["after_block", "no_early", "through_return"],
+      "evidence": ["aliases", "complete", "original_memory"]
+    },
+    "BundleLower": {
+      "Reference.Validity.Stage.check": ["early", "effect", "smallest"],
+      "evidence": ["owned_first"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.BundleLower.lower": ["lowered"]
+    },
+    "BundlePattern": {
+      "Reference.Validity.Stage.check": ["consumer"],
+      "evidence": ["at_place", "at_value", "columns", "no_take"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.BundlePattern.unpack": ["unpacked"]
+    },
+    "BundleIndex": {
+      "Reference.Validity.BundleIndex.freeze": ["frozen"],
+      "evidence": ["once", "same_cells"],
+      "stage": ["stage"]
+    },
+    "BundleWhole": {
+      "evidence": ["boundary_whole", "every_exit", "missing"],
+      "stage": ["allPaths", "stage"],
+      "verdict Reference.Validity.BundleWhole.check": ["checked"],
+      "verdict Reference.Validity.BundleWhole.closedTree": ["ordinary_path", "packed"]
+    },
+    "BundleExit": {
+      "Reference.Validity.BundleExit.finish": ["ended"],
+      "Reference.Validity.BundleExit.schedule": ["planned"],
+      "Reference.Validity.Stage.check": ["early", "first", "returned", "unused"],
+      "evidence": ["before"],
+      "stage": ["stage"]
+    },
+    "BundleExtent": {
+      "Reference.Validity.BundleExtent.splitAt": ["located"],
+      "evidence": ["crossing", "exact_prefix", "extend"],
+      "stage": ["stage"]
+    },
+    "BundleCases": {
+      "Reference.Validity.Stage.check": ["field_element", "generic", "owned", "swapped", "twice", "wrong_mode"],
+      "evidence": ["nested", "nonplace", "shared"],
+      "stage": ["swap"]
+    },
+    "BundleFields": {
+      "Reference.Validity.BundleFields.bindAt": ["bound"],
+      "Reference.Validity.Stage.check": ["equivalent", "fixed"],
+      "evidence": ["ancestor", "checks", "precise", "resumed"],
+      "stage": ["resume", "stage", "verify"]
+    },
     "RestSlots": {
       "Reference.Validity.RestSlots.getOrPut": ["branch"],
       "Reference.Validity.Stage.check": ["conditional", "linear", "no_replace", "old_contents", "old_result", "put", "replace"],
@@ -3509,6 +3610,20 @@
     }
   },
   "Source typing": {
+    "BundleBorrow": {
+      "evidence": ["rights"],
+      "stage": ["ready", "reservations", "runtime", "stage"],
+      "verdict Reference.Validity.BundleBorrow.permits": ["permitted"],
+      "verdict Reference.Validity.BundleBorrow.reserve": ["reserved"],
+      "verdict Reference.Validity.Stage.check": ["accepted"]
+    },
+    "BundleShape": {
+      "Reference.Validity.BundleShape.writtenPlaces": ["modes"],
+      "Reference.Validity.Stage.check": ["by_value"],
+      "evidence": ["components", "ordered", "original_tree", "present", "shared"],
+      "stage": ["typing"],
+      "verdict Reference.Validity.Stage.check": ["typed"]
+    },
     "LoanBoundary": {
       "Reference.Validity.Stage.check": ["exclusive", "logical", "shared"],
       "stage": ["stage"],

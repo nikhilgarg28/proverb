@@ -733,6 +733,49 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Place tuples and the lifetime of an alias
+
+A call such as `swap((&mut a, &mut b))` borrows two locations together.
+The [argument check](BundleBorrow.lean) reads the typed places after
+argument evaluation, checks that each offers the right mode and checks
+the reservations against one another and against earlier loans. Erasing
+proof slots leaves the original tree. [Throughout the call](BundleLive.lean)
+the parts keep their paths, modes, addresses and extents. On return the
+[ending values](BundleEnd.lean) go to precisely those locations.
+
+An alias of a field mentioned by a sibling's type [opens the same
+record](BundleFields.lean) as a mutable argument. Returning all the
+parts initialized still leaves a separate question. Can the caller use
+the record as a whole? [A swap that changes a length](BundleRepair.lean)
+prevents immediate use if a proof field still speaks of the old length.
+Updating that field restores access.
+
+* [The lexical plan](BundleExit.lean) splits a path at the first event
+  that leaves the owning statement or block. Last use has no effect.
+  [Two readers](BundleReaders.lean) illustrate why closing the inner
+  block may still leave a write forbidden.
+* [Every alias exit](BundleWhole.lean) needs a whole place, including
+  an early return through that place. [A handoff](BundleEdges.lean)
+  checks the value now and passes the hold on. The caller supplies
+  its eventual final contents. A moved-out field on just one branch
+  prevents acceptance of the set of paths.
+* [Index operands](BundleIndex.lean) are fixed at the binding.
+  Reading them later selects exactly the cells selected then. For a
+  [covering array range](BundleAlias.lean), the hold keeps the array
+  and slice uses reapply the range to its name.
+* A [tuple pattern](BundlePattern.lean) projects names from one group.
+  [Elaboration](BundleLower.lean) binds owned parts immediately. The
+  [release proof](BundleAgreement.lean) relates the emitted operations
+  to the checked restoration of every child, retained part and parent.
+  An unrelated return releases the group and publishes its final facts
+  before leaving. A return through the group transfers it intact.
+
+The input to these judgments includes resolved places, expression
+observations, the innermost consuming statement, scopes crossed on each
+path and actual return dependencies. The [examples](BundleGroups.lean)
+exercise these inputs directly. Future work must derive them from the
+surrounding program and check the order of cleanup with other locals.
+
 ### Restoring every borrowed parent
 
 Suppose an accessor returns two disjoint mutable fields of an ordered
