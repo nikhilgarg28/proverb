@@ -1592,3 +1592,12 @@ for each variant is still outstanding. A sparse array requiring over
 The preceding full kernel run through pointer tags passed 1,218
 programs and 1,090 JSON round trips. All four corpus tests that failed
 in CI on 83d23aa2 passed locally, including the parallel comparison.
+
+### Build refusals in the litmus harness
+
+The driver was already refusing Block<100> at build time. The test
+harness stopped after Core, before the bad alignment was encountered.
+For a P0901 mark it now runs erasure, keeping the statement origin to
+check the line as well as the code. All seven such marks report the
+expected error at their exact line, including line 11 of the align
+parameter example.

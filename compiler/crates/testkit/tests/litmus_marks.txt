@@ -391,7 +391,7 @@ impl-evidence/missing-implementation.reject.prvb:12 P0225: reported
 layout-repr/align-by-own-size.reject.prvb:9 P0296: reported
 layout-repr/align-no-bytes.reject.prvb:5 P0296: reported
 layout-repr/align-not-a-power.reject.prvb:5 P0296: reported
-layout-repr/align-parameter-not-a-power.reject.prvb:11 P0901: wrong: accepted
+layout-repr/align-parameter-not-a-power.reject.prvb:11 P0901: reported
 layout-repr/align-parameter-unknown.reject.prvb:14 P0312: reported
 layout-repr/align-too-large.reject.prvb:5 P0296: reported
 layout-repr/c-offset-is-padded.reject.prvb:12 P0312: reported
