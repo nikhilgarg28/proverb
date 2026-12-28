@@ -1729,8 +1729,30 @@ impl Types<'_> {
             }
             _ => Carried::default(),
         };
+        // A proof of a simple motive uses the scrutinee twice. Lower it
+        // once, so both uses see exactly the same capture and proof slots.
+        let subject = if proves && general.is_none() && carried.is_empty() {
+            Some(self.term(scrutinee, s)?)
+        } else {
+            None
+        };
+        // A read of a run-time place is not a logical variable. Give
+        // each written arm its equation, leaving the goal and earlier
+        // facts alone (logic.match.refine).
+        let read = subject
+            .as_ref()
+            .filter(|value| s.next_id.is_some() && refined.is_none() && super::reads_now(value));
         let mut motive = match &general {
             Some((p, g)) => self.general_motive(e.node, &whole, *p, g, s)?,
+            None if let Some(value) = read => {
+                // fun z => (value === z) -> goal
+                let eq = t_::eq(
+                    super::holes::shift(&whole, 1),
+                    super::holes::shift(value, 1),
+                    t_::bound(0),
+                );
+                t_::lam(whole.clone(), pi(eq, super::holes::shift(&result, 2)))
+            }
             None if !carried.is_empty() => {
                 let n = s.binders.len() as u32;
                 let result = match proves {
@@ -1742,11 +1764,11 @@ impl Types<'_> {
                 };
                 carried.motive(&whole, result)
             }
-            None if proves => {
+            None if let Some(value) = &subject => {
                 // the proposition at the scrutinee abstracted: each arm
                 // proves it at its constructor
                 let n = s.binders.len() as u32;
-                let x = close_binders(&self.term(scrutinee, s)?, n);
+                let x = close_binders(value, n);
                 let body = super::trees::abstract_term(&close_binders(&result, n), &x, 0)
                     .and_then(|b| open_binders(&b, n, 1));
                 let Some(body) = body else {
@@ -1897,7 +1919,7 @@ impl Types<'_> {
             // what the arm proves, under the binders it takes, and the bound
             let mut general_goal = None;
             let mut bound = None;
-            if general.is_some() || !carried.is_empty() {
+            if general.is_some() || !carried.is_empty() || read.is_some() {
                 let mut r = 0;
                 for (j, (_, ty)) in fields.iter().enumerate() {
                     if *ty == whole_decl {
@@ -1928,6 +1950,13 @@ impl Types<'_> {
                         bound = Some(self.bound_in_arm(&domain, s, nf + recursive + taken.len()));
                     }
                     taken.push((x, Arc::unwrap_or_clone(domain)));
+                    ty = Arc::unwrap_or_clone(body);
+                }
+                if read.is_some() {
+                    let c::TmTree::Pi { domain, body } = ty else {
+                        unreachable!("the motive takes the scrutinee equation");
+                    };
+                    taken.push((arm.name, Arc::unwrap_or_clone(domain)));
                     ty = Arc::unwrap_or_clone(body);
                 }
                 general_goal = Some(ty);
@@ -2024,6 +2053,7 @@ impl Types<'_> {
                             body: Arc::new(body),
                         })
                     }
+                    Some(_) if read.is_some() => body_at(s, arm_goal.clone()),
                     Some(_) => unsupported(
                         arm.pat.node,
                         "a named arm in logic on something other than a variable",
@@ -2070,10 +2100,17 @@ impl Types<'_> {
             }
             minors.push(minor);
         }
-        let x = self.term(scrutinee, s)?;
+        let mut rest = vec![];
+        if let Some(value) = read {
+            // At the original read the equation is reflexivity.
+            rest.push(t_::apps(t_::c("Eq.refl", &[1]), [whole, value.clone()]));
+        }
+        let x = match subject {
+            Some(value) => value,
+            None => self.term(scrutinee, s)?,
+        };
         // A generalized motive is applied to the parameters and proofs
         // where the match stands.
-        let mut rest = vec![];
         for x in takes {
             match s.local_at(x) {
                 Some(v) => rest.push(v),

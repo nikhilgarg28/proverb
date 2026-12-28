@@ -15441,3 +15441,48 @@ use crate::evidence::Known as Witness;
     );
     success(check(pattern));
 }
+
+#[test]
+fn a_proof_match_uses_the_equation_of_the_current_read() {
+    let w = Workspace::new();
+    let source = r#"fn result(r: Option<usize>) needs(@(r === Some(0))) {
+    prove!(r === Some(0)) by {
+        match r {
+            Some(_) => _,
+            None => std::ops::unreachable(_),
+        }
+    };
+}
+"#;
+    let check = |program: &str| {
+        w.write("main.prvb", program);
+        w.run(&["check", "main.prvb", "--verify-incremental"])
+    };
+    success(check(source));
+    // The named arm exposes the same equation. Its payload is determined
+    // by that equation and the premise together.
+    success(check(&source.replace(
+        "Some(_) => _,",
+        "here: Some(i) => { let _case: @(r === Some(i)) = here; let _zero: @(i === 0) = _; _ },",
+    )));
+    for wrong in [
+        source.replace(" needs(@(r === Some(0)))", ""),
+        source.replace("needs(@(r === Some(0)))", "needs(@(r === Some(1)))"),
+        source.replace("needs(@(r === Some(0)))", "needs(@(r === None))"),
+        source
+            .replace("result(r:", "result(mut r:")
+            .replace("prove!", "r = None; prove!"),
+        source
+            .replace("result(r:", "result(s: Option<usize>, r:")
+            .replace("match r", "match s"),
+    ] {
+        let out = check(&wrong);
+        let errors = text(&out);
+        assert_eq!(out.status.code(), Some(1), "{errors}");
+        assert!(
+            errors.contains("P0312") && !errors.contains("P0300"),
+            "{errors}"
+        );
+    }
+    success(check(source));
+}
