@@ -13087,7 +13087,7 @@ impl Types<'_> {
         // contract read at a call are then one term, which proof search
         // compares as written.
         let scalar = match self.d.ty(a) {
-            t::Ty::Int(_) | t::Ty::Bool | t::Ty::Float { .. } => true,
+            t::Ty::Int(_) | t::Ty::Bool => true,
             t::Ty::Tuple(ts) => ts.is_empty(),
             _ => false,
         };

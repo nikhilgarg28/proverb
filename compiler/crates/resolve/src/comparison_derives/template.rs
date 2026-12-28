@@ -109,7 +109,7 @@ impl<'a> Declaration<'a> {
                 logic fn encode(x:"[logical]"::Snap<Self>, _f:@("[mem]"::fits<Self>("[logical]"::len("[bytes]")))) -> @("[represents]"("[bytes]",x)) {
                     "[open]"
                 }
-                logic fn encoded(b:"[logical]"::List<"[logical]"::Snap<u8>>,x:"[logical]"::Snap<Self>,r:@("[represents]"(b,x))) ->
+                logic fn representation_bytes(b:"[logical]"::List<"[logical]"::Snap<u8>>,x:"[logical]"::Snap<Self>,r:@("[represents]"(b,x))) ->
                     @(b === "[bytes]" && "[mem]"::fits<Self>("[logical]"::len(b))) {
                     let expand = prove!("[relation]"(b,x) ==> unfold!("[relation]"(b,x))) by |g:"[goal]"| g.open(names!("[relation]")).check();
                     let _facts = expand(r);

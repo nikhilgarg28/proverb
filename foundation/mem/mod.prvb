@@ -576,9 +576,11 @@ pub trait IntoBytes: ByteRepresentation {
         Self::represents(Self::bytes(x), x)
     );
 
-    logic fn encoded(b: List<Snap<u8>>, x: Snap<Self>, r: @(Self::represents(b, x))) -> @(
-        b === Self::bytes(x) && fits<Self>(len(b))
-    );
+    logic fn representation_bytes(
+        b: List<Snap<u8>>,
+        x: Snap<Self>,
+        r: @(Self::represents(b, x)),
+    ) -> @(b === Self::bytes(x) && fits<Self>(len(b)));
 
     fn transmute<B: TryFromBytes>(self) -> (b: B)
         needs(
@@ -782,7 +784,7 @@ impl IntoBytes for u8 {
         prove!(_) by |g: Goal| g.open(names!(<u8 as ByteRepresentation>::represents)).check()
     }
 
-    logic fn encoded(
+    logic fn representation_bytes(
         b: List<Snap<u8>>,
         x: Snap<u8>,
         r: @(<u8 as ByteRepresentation>::represents(b, x)),
@@ -817,7 +819,7 @@ impl IntoBytes for u16 {
         prove!(_) by |g: Goal| g.open(names!(<u16 as ByteRepresentation>::represents)).check()
     }
 
-    logic fn encoded(
+    logic fn representation_bytes(
         b: List<Snap<u8>>,
         x: Snap<u16>,
         r: @(<u16 as ByteRepresentation>::represents(b, x)),
@@ -852,7 +854,7 @@ impl IntoBytes for u32 {
         prove!(_) by |g: Goal| g.open(names!(<u32 as ByteRepresentation>::represents)).check()
     }
 
-    logic fn encoded(
+    logic fn representation_bytes(
         b: List<Snap<u8>>,
         x: Snap<u32>,
         r: @(<u32 as ByteRepresentation>::represents(b, x)),
@@ -887,7 +889,7 @@ impl IntoBytes for u64 {
         prove!(_) by |g: Goal| g.open(names!(<u64 as ByteRepresentation>::represents)).check()
     }
 
-    logic fn encoded(
+    logic fn representation_bytes(
         b: List<Snap<u8>>,
         x: Snap<u64>,
         r: @(<u64 as ByteRepresentation>::represents(b, x)),
@@ -922,7 +924,7 @@ impl IntoBytes for u128 {
         prove!(_) by |g: Goal| g.open(names!(<u128 as ByteRepresentation>::represents)).check()
     }
 
-    logic fn encoded(
+    logic fn representation_bytes(
         b: List<Snap<u8>>,
         x: Snap<u128>,
         r: @(<u128 as ByteRepresentation>::represents(b, x)),
@@ -957,7 +959,7 @@ impl IntoBytes for usize {
         prove!(_) by |g: Goal| g.open(names!(<usize as ByteRepresentation>::represents)).check()
     }
 
-    logic fn encoded(
+    logic fn representation_bytes(
         b: List<Snap<u8>>,
         x: Snap<usize>,
         r: @(<usize as ByteRepresentation>::represents(b, x)),
@@ -990,7 +992,7 @@ impl IntoBytes for i8 {
         prove!(_) by |g: Goal| g.open(names!(<i8 as ByteRepresentation>::represents)).check()
     }
 
-    logic fn encoded(
+    logic fn representation_bytes(
         b: List<Snap<u8>>,
         x: Snap<i8>,
         r: @(<i8 as ByteRepresentation>::represents(b, x)),
@@ -1025,7 +1027,7 @@ impl IntoBytes for i16 {
         prove!(_) by |g: Goal| g.open(names!(<i16 as ByteRepresentation>::represents)).check()
     }
 
-    logic fn encoded(
+    logic fn representation_bytes(
         b: List<Snap<u8>>,
         x: Snap<i16>,
         r: @(<i16 as ByteRepresentation>::represents(b, x)),
@@ -1060,7 +1062,7 @@ impl IntoBytes for i32 {
         prove!(_) by |g: Goal| g.open(names!(<i32 as ByteRepresentation>::represents)).check()
     }
 
-    logic fn encoded(
+    logic fn representation_bytes(
         b: List<Snap<u8>>,
         x: Snap<i32>,
         r: @(<i32 as ByteRepresentation>::represents(b, x)),
@@ -1095,7 +1097,7 @@ impl IntoBytes for i64 {
         prove!(_) by |g: Goal| g.open(names!(<i64 as ByteRepresentation>::represents)).check()
     }
 
-    logic fn encoded(
+    logic fn representation_bytes(
         b: List<Snap<u8>>,
         x: Snap<i64>,
         r: @(<i64 as ByteRepresentation>::represents(b, x)),
@@ -1130,7 +1132,7 @@ impl IntoBytes for i128 {
         prove!(_) by |g: Goal| g.open(names!(<i128 as ByteRepresentation>::represents)).check()
     }
 
-    logic fn encoded(
+    logic fn representation_bytes(
         b: List<Snap<u8>>,
         x: Snap<i128>,
         r: @(<i128 as ByteRepresentation>::represents(b, x)),
@@ -1168,7 +1170,7 @@ impl IntoBytes for isize {
         prove!(_) by |g: Goal| g.open(names!(<isize as ByteRepresentation>::represents)).check()
     }
 
-    logic fn encoded(
+    logic fn representation_bytes(
         b: List<Snap<u8>>,
         x: Snap<isize>,
         r: @(<isize as ByteRepresentation>::represents(b, x)),
@@ -1203,7 +1205,7 @@ impl IntoBytes for f32 {
         prove!(_) by |g: Goal| g.open(names!(<f32 as ByteRepresentation>::represents)).check()
     }
 
-    logic fn encoded(
+    logic fn representation_bytes(
         b: List<Snap<u8>>,
         x: Snap<f32>,
         r: @(<f32 as ByteRepresentation>::represents(b, x)),
@@ -1238,7 +1240,7 @@ impl IntoBytes for f64 {
         prove!(_) by |g: Goal| g.open(names!(<f64 as ByteRepresentation>::represents)).check()
     }
 
-    logic fn encoded(
+    logic fn representation_bytes(
         b: List<Snap<u8>>,
         x: Snap<f64>,
         r: @(<f64 as ByteRepresentation>::represents(b, x)),
@@ -1271,7 +1273,7 @@ impl IntoBytes for () {
         prove!(_) by |g: Goal| g.open(names!(<() as ByteRepresentation>::represents)).check()
     }
 
-    logic fn encoded(
+    logic fn representation_bytes(
         b: List<Snap<u8>>,
         x: Snap<()>,
         r: @(<() as ByteRepresentation>::represents(b, x)),
@@ -1314,7 +1316,7 @@ impl IntoBytes for bool {
         prove!(_) by |g: Goal| g.open(names!(<bool as ByteRepresentation>::represents)).check()
     }
 
-    logic fn encoded(
+    logic fn representation_bytes(
         b: List<Snap<u8>>,
         x: Snap<bool>,
         r: @(<bool as ByteRepresentation>::represents(b, x)),
@@ -1349,7 +1351,7 @@ impl IntoBytes for char {
         prove!(_) by |g: Goal| g.open(names!(<char as ByteRepresentation>::represents)).check()
     }
 
-    logic fn encoded(
+    logic fn representation_bytes(
         b: List<Snap<u8>>,
         x: Snap<char>,
         r: @(<char as ByteRepresentation>::represents(b, x)),
@@ -1384,7 +1386,7 @@ impl IntoBytes for str {
         prove!(_) by |g: Goal| g.open(names!(<str as ByteRepresentation>::represents)).check()
     }
 
-    logic fn encoded(
+    logic fn representation_bytes(
         b: List<Snap<u8>>,
         x: Snap<str>,
         r: @(<str as ByteRepresentation>::represents(b, x)),
@@ -1581,7 +1583,7 @@ impl<T: IntoBytes, const N: usize> IntoBytes for [T; N] {
         prove!(_) by |g: Goal| g.open(names!(<[T; N] as ByteRepresentation>::represents)).check()
     }
 
-    logic fn encoded(
+    logic fn representation_bytes(
         b: List<Snap<u8>>,
         x: Snap<[T; N]>,
         r: @(<[T; N] as ByteRepresentation>::represents(b, x)),
@@ -1619,7 +1621,7 @@ impl<T: IntoBytes, const N: usize> IntoBytes for [T; N] {
                     |j: Nat, _h| {
                         let h: @(j < N) = _;
                         let _read =
-                            T::encoded(
+                            T::representation_bytes(
                                 part(b, j * layout_size<T>(), layout_size<T>()),
                                 array_at<T, N>(x, j, h),
                                 items(extent, j, h),
@@ -1714,7 +1716,7 @@ impl<T: IntoBytes> IntoBytes for [T] {
         prove!(_) by |g: Goal| g.open(names!(<[T] as ByteRepresentation>::represents)).check()
     }
 
-    logic fn encoded(
+    logic fn representation_bytes(
         b: List<Snap<u8>>,
         x: Snap<[T]>,
         r: @(<[T] as ByteRepresentation>::represents(b, x)),
@@ -1745,7 +1747,7 @@ impl<T: IntoBytes> IntoBytes for [T] {
                 _,
                 |j: Nat, h| {
                     let _at =
-                        T::encoded(
+                        T::representation_bytes(
                             part(b, j * layout_size<T>(), layout_size<T>()),
                             read_at(snapshots(x), j, h),
                             items(j, h),
@@ -6856,7 +6858,7 @@ pub logic fn bytes_read<T: ?Discard + IntoBytes + TryFromBytes>(
     _r: @(T::reads(b, x)),
 ) -> @(T::bytes(x) === b) {
     let _meaning = T::meaning(b, x);
-    let _read = T::encoded(b, x, _);
+    let _read = T::representation_bytes(b, x, _);
     _
 }
 
@@ -6899,7 +6901,7 @@ pub logic fn there_and_back<
     let eq = bytes_read<B>(A::bytes(x), y, r);
     let back: @(A::reads(A::bytes(x), z)) = subst(eq, |b: List<Snap<u8>>| A::reads(b, z), q);
     let _meaning = A::meaning(A::bytes(x), z);
-    let _bytes = A::encoded(A::bytes(x), z, _);
+    let _bytes = A::representation_bytes(A::bytes(x), z, _);
     let _length = A::bytes_count(x);
     let size: @(fits<A>(value_size<A>(x))) = subst(_length, |n: Nat| fits<A>(n), _);
     reads_one<A>(A::bytes(x), z, x, back, reads_bytes<A>(x, size), f)
@@ -7215,7 +7217,7 @@ logic fn read_text_valid(
 ) -> @(<str as TryFromBytes>::valid(b)) {
     let _eq = bytes_read<str>(b, x, r);
     let _meaning = <str as TryFromBytes>::meaning(b, x);
-    let _image = <str as IntoBytes>::encoded(b, x, _);
+    let _image = <str as IntoBytes>::representation_bytes(b, x, _);
     let _bytes = prove!(<str as IntoBytes>::bytes(x) === text_bytes(x))
         by |g: Goal| g.open(names!(<str as IntoBytes>::bytes)).check();
     let _valid: @(remaining(b, 0)) =

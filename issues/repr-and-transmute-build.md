@@ -1754,3 +1754,24 @@ zero failures. The variant equation for common_bytes is still open.
 The library comparison at bb3717f4 accepted 4,840 definitions and
 348 inductive types, checked 12,488 judgements, and rejected the two
 incorrect definitions. The same 13 declarations remained unfinished.
+
+### Generic float models and the isolated reader
+
+CI on d67225f7 ran 1,976 Rust tests. Three failed and a further six
+were skipped. The formatter found foundation/mem/mod.prvb. The
+half-reads program stopped at the proof that the converted float
+occupied its slot. This affected both the isolated testkit run and
+the executable fixture.
+
+The logic passed to a generic function used the identity on a float
+snapshot. The kernel already passed the function which preserves
+the bits except for the representation of a NaN in the model.
+Use the same function on both sides. An intermediate build then
+exposed a name clash between the new writer law and Encode::encoded
+in the isolated test. Rename the new law to representation_bytes.
+
+The unmodified example returned 42 on C, Cranelift and LLVM in dev
+and release. The isolated two_readers_rejoin_before_the_cell_changes_type
+test passed. The repository format check and cargo fmt --all -- --check
+both passed.
+The four typed inventories and workspace Clippy also passed.

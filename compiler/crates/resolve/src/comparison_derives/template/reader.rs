@@ -70,7 +70,7 @@ impl Reader<'_> {
             return self.meaning(receiver,&quote!(
                 "let _p: @("[reads]" ==> ("[fits]" && b === <"[ty]" as "[m]"::IntoBytes>::bytes(x."[name]"))) = |_r| {
                     let _meaning = <"[ty]" as "[m]"::TryFromBytes>::meaning(b,x."[name]");
-                    let _out = <"[ty]" as "[m]"::IntoBytes>::encoded(b,x."[name]",_);
+                    let _out = <"[ty]" as "[m]"::IntoBytes>::representation_bytes(b,x."[name]",_);
                     _
                 };
                 let _q: @("[fits]" && b === <"[ty]" as "[m]"::IntoBytes>::bytes(x."[name]") ==> ("[reads]")) = |_h| {
