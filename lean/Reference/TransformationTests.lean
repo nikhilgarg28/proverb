@@ -774,6 +774,45 @@ example : RuleTask.apply (some (Transforms.DecisionUse.stage nested (.logical,[]
 
 end
 
+section
+open Validity.GeneratedCases Validity.GeneratedGuards Validity.OpeningCases
+
+example : RuleTask.apply (some (Transforms.GeneratedPlan.stage counted (right .both)))
+    .pending = .advance (.filled (expected .both)) := rfl
+example : RuleTask.apply (some (Transforms.GeneratedPlan.stage same (right .small)))
+    .pending = .reject .P0312 := rfl
+example : RuleTask.apply (some (Transforms.GeneratedPlan.stage ordinary unbounded))
+    .pending = .reject (.body (.P0325 5)) := rfl
+example : RuleTask.apply (some (Transforms.GeneratedPlan.stage ordinary
+    (Validity.GeneratedCases.generic [3] .implementation true)))
+    .pending = .reject .placement := rfl
+example : RuleTask.apply (some (Transforms.GeneratedPlan.stage plainMethod (smallAt [])))
+    .pending = .reject (.body (.P0312 9)) := rfl
+example : RuleTask.apply (some (Transforms.GeneratedRun.stage evenModel arg Unit directMethod))
+    .pending = .advance (.filled
+      (⟨Validity.GeneratedBody.publish owner,ordinary,⟨.body,[],none⟩,⟨simple.body,[.primitive]⟩⟩,
+       fun n _ => decide (n % 2 = 0))) := by
+  rw [RuleTask.advance_iff]
+  exact Validity.OpeningCases.simple_fn
+example : RuleTask.apply (some (Transforms.GeneratedExport.stage evenModel directMethod
+    Validity.DeciderSignature.exampleGraph 2)) .pending =
+    .reject (.inl ⟨.classical,[2,1,0]⟩) := rfl
+example : RuleTask.apply (some (Transforms.DecisionOpening.stage simple (.written 7 3)))
+    .pending = .advance (.filled ⟨simple.signature,4,none⟩) := rfl
+example : RuleTask.apply (some (Transforms.DecisionOpening.stage recursive (.name 7)))
+    .pending = .advance (.filled ⟨recursive.signature,3,
+      some ⟨recursive.body,[.primitive,.predicate (.generated 7)]⟩⟩) := rfl
+example : RuleTask.apply (some (Transforms.DecisionOpening.stage (matched false) (.name 7)))
+    .pending = .advance (.filled ⟨(matched false).signature,8,none⟩) := rfl
+example : RuleTask.apply (some (Transforms.KnownIdentity.stage
+    (.constructor .derived 0 1 0 (.unknown 1)))) .pending = .advance (.filled (.bit false)) := rfl
+example : RuleTask.apply (some (Transforms.KnownIdentity.stage
+    (.constructor .written 0 1 0 .empty))) .pending = .advance (.filled (.call 0)) := rfl
+example : RuleTask.apply (some (Transforms.KnownIdentity.stage
+    (.pair (.boolean false true) (.number 3 3)))) .pending = .advance (.filled (.bit false)) := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -807,7 +846,14 @@ run_cmd do
         `Reference.Validity.DecisionInput, `Reference.Validity.DecisionRun,
         `Reference.Validity.DecisionFunction, `Reference.Validity.FunctionCases,
         `Reference.Validity.DecisionUse, `Reference.Validity.UseCases,
-        `Reference.Validity.DecisionPrelude].any
+        `Reference.Validity.DecisionPrelude,
+        `Reference.Validity.GeneratedBody, `Reference.Validity.GeneratedPlan,
+        `Reference.Validity.GeneratedRun, `Reference.Validity.GeneratedExport,
+        `Reference.Validity.GeneratedCases, `Reference.Validity.GeneratedGuards,
+        `Reference.Validity.GeneratedList, `Reference.Validity.GeneratedBranches,
+        `Reference.Validity.DecisionOpening,
+        `Reference.Validity.OpeningCases, `Reference.Validity.KnownIdentity,
+        `Reference.Validity.KnownValues].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

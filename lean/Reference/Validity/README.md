@@ -691,6 +691,48 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Generating and opening recursive decisions
+
+[GeneratedBody](GeneratedBody.lean) identifies self calls by resolved
+owner and checks a predicate's body in the scope of its bounds and
+`needs`. [GeneratedPlan](GeneratedPlan.lean) preserves its termination
+method, including the expression in a written measure, and the exact
+sequence of recursive sites. [GeneratedRun](GeneratedRun.lean) constructs
+the boolean and its proof together by well-founded recursion. Each call
+must supply the original premises at a smaller argument tuple.
+[GeneratedExport](GeneratedExport.lean) connects that result to the
+signature available to callers and the check on classical dependencies.
+
+The inputs here are typed operands, a relation interpreting the source
+measure or structural descent, and the equation of the predicate under
+its premises. [GeneratedCases](GeneratedCases.lean) exercises bounds,
+placement, guarded indexing and recursion by two.
+[GeneratedGuards](GeneratedGuards.lean) uses the left operand in
+`0 < n && f(n - 1)` to prove descent. A reachable call at the unchanged
+measure fails with P0312. [GeneratedBranches](GeneratedBranches.lean)
+proves the results of three guarded definitions for all naturals,
+including a body that calls itself at both `n - 1` and `n / 2`.
+[GeneratedList](GeneratedList.lean) proves agreement with the separate
+structural definition of `all_even` on every list.
+
+[DecisionOpening](DecisionOpening.lean) handles one occurrence after
+ordinary application and access checks. Explicit permission matches the
+exact instance. A strategy naming a structurally recursive predicate
+also needs a known constructor. Expansion leaves recursive calls intact.
+A stated decision agrees with the opened body when a body decision is
+available. Otherwise the call stays opaque. [OpeningCases](OpeningCases.lean)
+distinguishes one opening from two and checks what the facts available
+at each step actually imply. Choosing occurrences and executing the
+whole ordered strategy remain open.
+
+[KnownIdentity](KnownIdentity.lean) compares numeric and boolean values
+and reduces library and derived constructor comparisons. Distinct tags
+give false. Equal tags retain any opaque field comparisons. A handwritten
+method stays closed under this rule. Reduction preserves meaning for
+every interpretation of the remaining calls. [KnownValues](KnownValues.lean)
+connects the resulting bits to the typed derive and covers lists,
+tuples and handwritten methods.
+
 ### From a decision plan to a boolean function
 
 [DecisionInput](DecisionInput.lean) gives the operands and the proposition
@@ -726,8 +768,8 @@ keeps the original chapter 5 fragment visible alongside the accepted
 amendment in RFC 0113. On that fragment only primitive tests are selected.
 
 These are judgments on interpreted operands. Connecting ordinary source
-evaluation to those operands, implementing strategy opening, and proving
-the executable checker conforms are independent tasks.
+evaluation to those operands and proving the executable checker
+conforms are independent tasks.
 
 ### Dependencies of a recursive decision
 
@@ -751,8 +793,8 @@ proof step, also under the original premises of a generated predicate.
 [SelfCases](SelfCases.lean) checks the Color cycle both directly and
 through an opening. For all_even both derivation trees follow the tail,
 and the boolean function returns true exactly when every element is even.
-The underlying expansion policy and generation of the local proof step
-from arbitrary proposition syntax remain separate obligations.
+The generated case above supplies the local proof step from typed
+operands. General strategy execution remains a separate obligation.
 
 ### Recursion through matched parts
 
@@ -845,8 +887,8 @@ owner's original bounds and preconditions and every additional bound of
 both helpers. Only the original requirements apply to the proposition
 itself. The call supplies a decision and its signed fact without an
 unfolding equation. Where a separate opening and a body decision are
-available, that bit agrees with the stated method. The strategy rule
-for opening remains separate.
+available, that bit agrees with the stated method. See
+[DecisionOpening](DecisionOpening.lean) for the permission check.
 
 [NamedCases](NamedCases.lean) covers all four stated-decision fixtures.
 They include a generic singleton-list predicate that can be stated

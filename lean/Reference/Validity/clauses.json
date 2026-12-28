@@ -1762,7 +1762,7 @@
       },
       {
         "quote": "`same` is `true` for two values of one variant whose compared fields are the same.",
-        "scope": "The computed bit is true exactly for equal variants and componentwise identity. It agrees with every fieldwise exact relation on that schema. The generated decision of equality to Red agrees with the derived method and gives the specified cost on every constructor.",
+        "scope": "The computed bit is true exactly for equal variants and componentwise identity. It agrees with every fieldwise exact relation on that schema. The generated decision of equality to Red agrees with the derived method and gives the specified cost on every constructor. For all typed values with reducing components the constructor evaluator returns the same bit as the derived method.",
         "exhaustive": "Structural induction on finite values includes direct self recursion, repeated and omitted occurrences, products and all variant pairs.",
         "proofs": [
           "DecidableDerive.fields",
@@ -1773,7 +1773,8 @@
           "DeriveDecisionCases.direct_child",
           "DeriveDecisionCases.cost_cases",
           "FunctionCases.color_fn",
-          "FunctionCases.cost_of"
+          "FunctionCases.cost_of",
+          "KnownValues.derived"
         ]
       },
       {
@@ -2347,7 +2348,7 @@
       },
       {
         "quote": "So do tuples of up to 12 components, `List<T>`, `ModelOf<Option<T>>` and `ModelOf<Result<T, E>>` when their components' types, or the payloads' models, do.",
-        "scope": "Products check all positions and the arity bound. List and the Option and Result models require the corresponding logical entries. Comparison uses constructors and all their fields.",
+        "scope": "Products check all positions and the arity bound. List and the Option and Result models require the corresponding logical entries. Comparison uses constructors and all their fields. Known comparison of lists and tuples follows the component decisions. A reducing identity agrees with any lawful visible entry.",
         "exhaustive": "Arbitrary heterogeneous tuples and lists of every finite length. Both alternatives of each sum are covered. Lookup depends on all type arguments even when the compared values omit a payload.",
         "proofs": [
           "DecidableTuple.components",
@@ -2364,7 +2365,11 @@
           "DecidableCases.pair_selected",
           "DecidableCases.nested",
           "DecidableCases.other",
-          "DecidableCases.of_lists"
+          "DecidableCases.of_lists",
+          "KnownIdentity.agreement",
+          "KnownValues.lists",
+          "KnownValues.tuples",
+          "KnownValues.unequal"
         ]
       },
       {
@@ -3296,7 +3301,7 @@
     "parts": [
       {
         "quote": "A decider computes: its body, and the logic fns it calls, use neither `classical!` (`logic.classical`) nor `choose` (`logic.choice`).",
-        "scope": "Admission excludes both forbidden forms, directly and through calls. Every callee inherits the restriction. An admitted body cannot demand a classical answer along any recorded computation. DecidableEq admission composes the signature bans with the member and supertrait checks. Stated deciders check the graph of the named boolean function in addition to the named proof obligation.",
+        "scope": "Admission excludes both forbidden forms, directly and through calls. Every callee inherits the restriction. An admitted body cannot demand a classical answer along any recorded computation. DecidableEq admission composes the signature bans with the member and supertrait checks. Stated deciders check the graph of the named boolean function in addition to the named proof obligation. Registration checks the computation signature and the generated plan together and preserves the offending path on failure.",
         "exhaustive": "Both forbidden forms and arbitrary finite paths including recursion are covered. This restriction is syntactic even if no execution reaches the occurrence.",
         "proofs": [
           "DeciderSignature.safe",
@@ -3305,7 +3310,9 @@
           "DeciderSignature.cannot_demand",
           "DecidableMember.submitted",
           "DecisionHeader.registered",
-          "NamedDecision.submitted"
+          "NamedDecision.submitted",
+          "GeneratedExport.safe",
+          "GeneratedExport.rejected"
         ]
       },
       {
@@ -3357,7 +3364,7 @@
     "parts": [
       {
         "quote": "A **decider** of a proposition `P(xs)` is a logic fn `d(xs) -> bool` with a proof of `d(xs) === true <==> P(xs)`. `decide!(P)` is a call of `P`'s decider.",
-        "scope": "For a family of resolved propositions indexed by an environment and argument tuple, generation returns the exact plan and a boolean function. Calling the function recovers the signed proposition.",
+        "scope": "For a family of resolved propositions indexed by an environment and argument tuple, generation returns the exact plan and a boolean function. Calling the function recovers the signed proposition. The generated recursive function supplies the same proof on every permitted invocation as the exported interface requires.",
         "exhaustive": "The stage admits exactly the specified plan and every function satisfying the pointwise law. Extensionality fixes the whole function. The call returns a guard with a unique decision at the actual argument.",
         "proofs": [
           "DecidableInstance.evaluated",
@@ -3372,7 +3379,9 @@
           "DecisionFunction.generated",
           "DecisionFunction.result",
           "DecisionUse.lowered",
-          "DecisionUse.same"
+          "DecisionUse.same",
+          "GeneratedRun.generated",
+          "GeneratedExport.instantiate"
         ]
       },
       {
@@ -3436,7 +3445,7 @@
     "parts": [
       {
         "quote": "Where `decide!(P)` is `true`, `P` is known, and where it is `false`, `!P` is: in the branches of an `if`, and wherever a fact equates it with `true` or `false`. This holds for every decider, by its proof.",
-        "scope": "Any proved decision gives exactly the polarity of a known bit. Either orientation of a direct or aliased equation suffices. An alias with unknown bit licenses neither inference by this rule. An equality decision gives exactly identity and nonidentity in its two branches. A checked signature yields either signed fact at a resolved application without opening any body. A generated method supplies both polarities of the fact at the argument tuple given to the call.",
+        "scope": "Any proved decision gives exactly the polarity of a known bit. Either orientation of a direct or aliased equation suffices. An alias with unknown bit licenses neither inference by this rule. An equality decision gives exactly identity and nonidentity in its two branches. A checked signature yields either signed fact at a resolved application without opening any body. A generated method supplies both polarities of the fact at the argument tuple given to the call. The recursive definition recovers the fact with either sign from the returned bit.",
         "exhaustive": "Quantifies over every proposition and decider satisfying its proof, every alias, and absent, positive and negative observations. Covers ordinary facts and the two branch equations.",
         "proofs": [
           "DecisionFact.both",
@@ -3464,7 +3473,9 @@
           "DecisionCall.facts",
           "NamedDecision.reading",
           "DecisionFunction.result",
-          "DecisionUse.condition"
+          "DecisionUse.condition",
+          "GeneratedRun.signed",
+          "GeneratedCases.measured"
         ]
       },
       {
@@ -3507,65 +3518,144 @@
     }
   },
   "logic.decide.fn": {
-    "open": "Connect generation from the forms of the original proposition to the recursive body and proof step, including direct inheritance of any written measure. Compose generation with placement and opaque application.",
+    "complete": "At the boundary of an individually resolved declaration the owner is in scope for self calls. The local resolver receives only the declaration premises. Ordinary operand interpretation, application alignment and the predicate equation are inputs. An inferred decrease uses the same projection model as ordinary recursion. The original measure and all actual arguments are retained.",
     "parts": [
       {
         "quote": "`#[decidable]` on a logic fn that returns `Prop` gives it a decider. The compiler writes it from the fn's body, which must have a decider under the fn's own bounds and `needs`.",
-        "scope": "The rule for forms rejects an unbounded forall in the body. An unmarked function cannot itself be decided by a caller.",
+        "scope": "Check the resolved body in its own context. Generate its decision and proof by well-founded recursion. Check the computation restriction from the dependency signature.",
+        "exhaustive": "Success gives the exact signature, unmodified source and complete decision plan, with the boolean law on every legal invocation. Rejection identifies placement, failed descent, a failing site or a forbidden dependency. No use-site bound can enter body selection.",
         "proofs": [
           "FormCases.unmarked",
-          "FormCases.no_bound"
+          "FormCases.no_bound",
+          "GeneratedBody.own",
+          "GeneratedPlan.checked",
+          "GeneratedPlan.denied",
+          "GeneratedPlan.selected",
+          "GeneratedRun.generated",
+          "GeneratedRun.denied",
+          "GeneratedExport.safe",
+          "GeneratedExport.rejected",
+          "GeneratedCases.bounds"
         ]
       },
       {
         "quote": "A call of the fn in its own body is a recursive call of the decider, with the fn's measure (`logic.decide.itself`).",
-        "scope": "At supplied descending invocation relations the generated body satisfies its equation. The local proof step, under the original owner premises, implies the exported method law. Both use the tail in all_even.",
+        "scope": "Classify self calls by owner wherever they occur. Copy the original termination method, including the expression for a declared measure. The correctness proof may invoke the generated decision only at smaller argument tuples.",
+        "exhaustive": "Every resolved recursive site and actual projection is retained. Structural and measured calls give well-founded relations. The equation covers each invocation, including dependent right operands. A reachable same-measure source call fails with P0312.",
         "proofs": [
           "DecisionEquation.unfold_once",
           "DecisionEquation.generated",
           "SelfCases.recursive",
           "SelfCases.step",
-          "SelfCases.all_even"
+          "SelfCases.all_even",
+          "GeneratedBody.identified",
+          "GeneratedBody.occurs",
+          "GeneratedBody.self_method",
+          "GeneratedPlan.inherited",
+          "GeneratedPlan.terminates",
+          "GeneratedRun.equation",
+          "GeneratedCases.plan",
+          "GeneratedCases.structural",
+          "GeneratedCases.measured",
+          "GeneratedGuards.decreasing",
+          "GeneratedGuards.branches",
+          "GeneratedGuards.no_drop",
+          "GeneratedGuards.stationary",
+          "GeneratedList.tail",
+          "GeneratedList.all_even",
+          "GeneratedBranches.half",
+          "GeneratedBranches.generated_all",
+          "GeneratedBranches.computes"
         ]
       },
       {
         "quote": "The decider has the fn's parameters and `needs`.",
-        "scope": "In the list example the generated body of small_at carries its actual index precondition. The enclosing quantifier supplies it on every call. The generated method inherits the original application requirements unchanged. A missing ordinary precondition prevents selection even when the method is visible.",
+        "scope": "Preserve all positional parameter keys, requirements and owner bounds, with no extra bounds. The decision may be invoked exactly where the ordinary requirements hold.",
+        "exhaustive": "The projection is fixed by the accepted output and call lookup is an equivalence for every set of caller facts. The example needs the bounds proof even with a generated signature.",
         "proofs": [
           "RangeCases.application",
           "DecisionCall.generated_call",
           "DecisionAtom.missing_needs",
-          "FormCases.needs"
+          "FormCases.needs",
+          "GeneratedBody.exported",
+          "GeneratedPlan.public_call",
+          "GeneratedCases.admissible",
+          "GeneratedCases.needs"
         ]
       },
       {
         "quote": "The attribute is part of the fn's signature: another module may decide `f(args)` without seeing the body of `f`, and learns nothing about it.",
-        "scope": "From an already resolved application, method selection sees signature requirements and caller evidence alone. The delivered fact is about the predicate. Execution invokes the published code under the signature requirements alone.",
+        "scope": "Signature lookup and the resulting signed fact require no body access. An authorized opening supplies the immediate decision equation. A recursive call inside that equation stays a call.",
+        "exhaustive": "The generated function implements the same opaque interface as any certified method. A closed occurrence contributes no expansion. An authorized definition name exposes only the selected instance and one body. Countermodels distinguish facts available after zero, one and two openings.",
         "proofs": [
           "DecisionCall.selected",
           "DecisionCall.unavailable",
           "DecisionCall.stated_call",
           "DecisionCall.facts",
           "NamedDecision.sealed",
-          "DecisionRun.method"
+          "DecisionRun.method",
+          "GeneratedRun.signed",
+          "GeneratedExport.published",
+          "GeneratedExport.instantiate",
+          "GeneratedExport.open_once",
+          "DecisionOpening.rewritten",
+          "DecisionOpening.hidden",
+          "DecisionOpening.law",
+          "DecisionOpening.generated",
+          "OpeningCases.direct",
+          "OpeningCases.even",
+          "OpeningCases.closed",
+          "OpeningCases.one_step",
+          "OpeningCases.two_steps",
+          "OpeningCases.down",
+          "OpeningCases.structural",
+          "OpeningCases.generic",
+          "OpeningCases.singleton"
         ]
       },
       {
         "quote": "The attribute stands on a free fn or an inherent one. It is rejected on a fn that does not return `Prop`, and on a member of a trait or of its implementation, whose signature the trait fixes (`gen.trait.contract`).",
-        "scope": "The target must be a free or inherent logic function returning a proposition. Stated attachment uses this same test.",
+        "scope": "Check that the owner is logical, returns a proposition and is either free or inherent.",
+        "exhaustive": "The declaration test covers every site, logical mode and result flag. Ineligible declarations fail before body generation.",
         "proofs": [
           "DecisionHeader.placement",
-          "DecisionHeader.attached"
+          "DecisionHeader.attached",
+          "GeneratedCases.sites",
+          "GeneratedPlan.checked",
+          "GeneratedPlan.denied"
+        ]
+      },
+      {
+        "quote": "```proverb #[decidable] logic fn even(n: Nat) -> Prop { n % 2 === 0 } // accept #[decidable] logic fn constant(f: Nat -> Nat) -> Prop { forall |x: Nat| f(x) === f(0) } // reject: P0325, at the forall ```",
+        "scope": "Generate the modulo-two equality decision. Refuse the unrestricted universal at its binder.",
+        "exhaustive": "The modulo function agrees on every natural argument. Failure at the universal is P0325 regardless of the residual comparison.",
+        "proofs": [
+          "OpeningCases.simple_fn",
+          "GeneratedCases.infinite"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus/logic-decide/decidable-fn.accept.prvb": "GeneratedList.all_even",
+      "litmus/logic-decide/fn-with-a-measure.accept.prvb": "GeneratedCases.measured",
+      "litmus/logic-decide/fn-with-needs.accept.prvb": "GeneratedCases.needs",
+      "litmus/logic-decide/fn-with-needs.reject.prvb": "FormCases.needs",
+      "litmus/logic-decide/opened-recursive-fn.accept.prvb": "OpeningCases.down",
+      "litmus/logic-decide/opened-recursive-fn.reject.prvb": "OpeningCases.two_steps",
+      "litmus/logic-decide/opened-with-its-fn.accept.prvb": "OpeningCases.even",
+      "litmus/logic-decide/opened-with-its-fn.reject.prvb": "OpeningCases.closed",
+      "litmus/logic-decide/recursion-on-the-right.accept.prvb": "GeneratedBranches.generated_all",
+      "litmus/logic-decide/recursion-on-the-right.reject.prvb": "GeneratedGuards.stationary",
+      "litmus/logic-decide/undecidable-body.reject.prvb": "GeneratedCases.infinite",
+      "litmus/logic-decide/unmarked-fn.reject.prvb": "FormCases.unmarked"
+    }
   },
   "logic.decide.fn.proof": {
     "complete": "At a resolved declaration and a typed call, attachment, certification and selection characterize the stated decider. Ordinary typing of the proof and its subcalls precedes this check. The interface uses canonical keys for resolved types, preconditions and bounds, and binder positions for arguments.",
     "parts": [
       {
         "quote": "`#[decidable(p)]` gives `f` the decider that `p` states.",
-        "scope": "A matching declaration selects the boolean function in the named proof. Registration requires the checked proof of the equivalence and the computation restriction on that function.",
+        "scope": "A matching declaration selects the boolean function in the named proof. Registration requires the checked proof of the equivalence and the computation restriction on that function. Where the owner opens and its body has a decision, the named method agrees with it. Without a decision the rewrite is unavailable.",
         "exhaustive": "Covers every submitted proof status and signature. At all instantiations satisfying the requirements the computed boolean decides the original proposition in both directions.",
         "proofs": [
           "DecisionHeader.registered",
@@ -3576,7 +3666,11 @@
           "NamedCases.even_law",
           "NamedCases.by_proof",
           "NamedCases.half",
-          "NamedCases.false_proof"
+          "NamedCases.false_proof",
+          "DecisionOpening.unavailable",
+          "DecisionOpening.law",
+          "OpeningCases.stated_method",
+          "OpeningCases.stated_equation"
         ]
       },
       {
@@ -3631,7 +3725,7 @@
     "parts": [
       {
         "quote": "These propositions have a decider, and no others: | Proposition | When | |---|---|",
-        "scope": "A plan preserves the entire resolved proposition and assigns exactly one applicable method per required site, in order. An unavailable part causes rejection. Generation preserves the exact list of methods for every admitted family, including the original primitive fragment. Equivalent inputs yield the same bit.",
+        "scope": "A plan preserves the entire resolved proposition and assigns exactly one applicable method per required site, in order. An unavailable part causes rejection. Generation preserves the exact list of methods for every admitted family, including the original primitive fragment. Equivalent inputs yield the same bit. The generated plan has the selected operations of the entire resolved body, including the generated method at every recursive site.",
         "exhaustive": "For every input, existence of the plan is equivalent to the recursive premises. The two directions for success fix the complete program. The error theorem identifies a failing site after a successful prefix.",
         "proofs": [
           "DecisionAtom.selected",
@@ -3648,7 +3742,9 @@
           "DecisionFunction.available",
           "FunctionCases.absent",
           "DecisionPrelude.primitive",
-          "DecisionPrelude.unchanged"
+          "DecisionPrelude.unchanged",
+          "GeneratedBody.self_method",
+          "GeneratedPlan.selected"
         ]
       },
       {
@@ -3839,7 +3935,7 @@
       },
       {
         "quote": "In the body of `d`, and in what it opens, `decide!(P(ys))` is a recursive call of `d`, so `logic.fn.total` applies to it: `ys` is a smaller part of a parameter, or a measure decreases.",
-        "scope": "Collect every decision at the current key, including through arbitrarily nested openings. Preserve the exact arguments. The boolean definition uses the ordinary structural or measured judgment.",
+        "scope": "Collect every decision at the current key, including through arbitrarily nested openings. Preserve the exact arguments. The boolean definition uses the ordinary structural or measured judgment. The generated definition collects its own sites in the resolved tree. Well-founded recursion supplies both the answer and its proof at each smaller application.",
         "exhaustive": "The entire finite use tree is covered by induction. The returned boolean function satisfies its body equation at the same arguments.",
         "proofs": [
           "DecisionUses.gathered",
@@ -3850,7 +3946,13 @@
           "DecisionRecursion.terminates",
           "DecisionEquation.unfold_once",
           "SelfCases.hidden_same",
-          "SelfCases.by_measure"
+          "SelfCases.by_measure",
+          "GeneratedBody.occurs",
+          "GeneratedPlan.terminates",
+          "GeneratedRun.equation",
+          "GeneratedGuards.decreasing",
+          "GeneratedList.tail",
+          "GeneratedList.all_even"
         ]
       },
       {
@@ -3897,11 +3999,12 @@
     }
   },
   "logic.decide.known": {
-    "open": "Prove the exception for derived equality, the boundary between open and closed terms, and ordinary versus stated decider unfolding including recursion. See issues/opening-a-stated-decider.md.",
+    "complete": "Evaluation starts with typed operands, matched constructor field positions and the origin of each selected method. Opening starts with an application and its already authorized access, including the selected structural argument where relevant. A decision of the body must exist to express the resulting equation. A stated method can exist without such a body decision.",
     "parts": [
       {
         "quote": "Evaluation gives `decide!(a === b)` a value where both sides are numerals, `bool`s or built from constructors: `false` when the constructors differ, and otherwise that of the equations of the fields, together.",
-        "scope": "Primitive decisions reduce on all inputs. On lists, tuples, Option and Result models the standard operations compute by constructor and component on supplied field decisions. A derived method computes by constructor and component on an arbitrary finite value, recursively traversing direct occurrences of the type.",
+        "scope": "Reduce literal tests directly. Different constructors yield false without inspecting payloads. Equal constructors yield the conjunction of the corresponding field decisions.",
+        "exhaustive": "The reduction relation and the evaluator agree on arbitrary nested terms. A bit results exactly when all comparisons needed by the matching constructors reduce. The residual has the original meaning for every interpretation of closed calls.",
         "proofs": [
           "DecidableLibrary.prelude",
           "DecidableLibrary.list_law",
@@ -3914,17 +4017,80 @@
           "DecidableDerive.identity",
           "DeriveDecisionCases.rectangle",
           "DeriveDecisionCases.not_leaf",
-          "DeriveDecisionCases.cost_cases"
+          "DeriveDecisionCases.cost_cases",
+          "KnownIdentity.merged",
+          "KnownIdentity.combined",
+          "KnownIdentity.reduced",
+          "KnownIdentity.sound",
+          "KnownIdentity.agreement",
+          "KnownIdentity.computes",
+          "KnownValues.lists",
+          "KnownValues.tuples",
+          "KnownValues.unequal"
+        ]
+      },
+      {
+        "quote": "It does so for an implementation that a derive or std wrote. An implementation written by hand is a closed logic fn like any other.",
+        "scope": "Library and derived equality reduce structurally. A handwritten method remains a call, even for different known constructors. An opaque field of a derived comparison stays opaque.",
+        "exhaustive": "All origins are covered. The recursive comparison agrees with the derive for every finite typed sum of products with reducing components. The written case preserves its call key independently of its arguments.",
+        "proofs": [
+          "KnownValues.derived",
+          "KnownValues.written",
+          "KnownValues.opaque_field",
+          "KnownIdentity.reduced",
+          "KnownIdentity.computes"
         ]
       },
       {
         "quote": "`decide!(f(args))` opens where `f(args)` does, and is then `decide!` of the body.",
-        "scope": "When an opening equation and a decision of that body are available, the application method yields exactly the same bit. The method itself need not be opened.",
+        "scope": "An authorized opening with an available body decision yields the one-step plan. The generated or stated method agrees with that decision. A stated proof alone cannot manufacture a missing decision for the body.",
+        "exhaustive": "The output preserves the captured instance. Definition names respect structural constructor knowledge and declared measures. A call without an opening stays closed. The proof of the equation includes the named-proof case without exposing the helper.",
         "proofs": [
-          "NamedDecision.opening"
+          "NamedDecision.opening",
+          "GeneratedRun.equation",
+          "GeneratedExport.open_once",
+          "DecisionOpening.permission",
+          "DecisionOpening.rewritten",
+          "DecisionOpening.hidden",
+          "DecisionOpening.unavailable",
+          "DecisionOpening.law",
+          "DecisionOpening.generated",
+          "OpeningCases.simple_fn",
+          "OpeningCases.direct",
+          "OpeningCases.even",
+          "OpeningCases.closed",
+          "OpeningCases.one_step",
+          "OpeningCases.two_steps",
+          "OpeningCases.down",
+          "OpeningCases.structural",
+          "OpeningCases.generic",
+          "OpeningCases.stated_method",
+          "OpeningCases.stated_equation",
+          "OpeningCases.singleton",
+          "OpeningCases.no_search"
+        ]
+      },
+      {
+        "quote": "```proverb logic fn known() -> @(cost(Color::Red) === 1) { rewrite cost(Color::Red) => unfold!(cost(Color::Red)); _ // accept: Red === Red is known } ```",
+        "scope": "Opening cost on Red exposes a derived constructor equality which reduces to true.",
+        "exhaustive": "All three constructors yield the stated costs and the Red case yields one.",
+        "proofs": [
+          "KnownValues.colors",
+          "DeriveDecisionCases.cost_cases"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus/logic-decide/handwritten-is-closed.reject.prvb": "KnownValues.written",
+      "litmus/logic-decide/known-values.accept.prvb": "KnownValues.colors",
+      "litmus/logic-decide/opened-recursive-fn.accept.prvb": "OpeningCases.down",
+      "litmus/logic-decide/opened-recursive-fn.reject.prvb": "OpeningCases.two_steps",
+      "litmus/logic-decide/opened-with-its-fn.accept.prvb": "OpeningCases.even",
+      "litmus/logic-decide/opened-with-its-fn.reject.prvb": "OpeningCases.closed",
+      "litmus/logic-decide/search-reads-a-decision.reject.prvb": "OpeningCases.no_search",
+      "litmus/logic-decide/tuples.accept.prvb": "KnownValues.tuples",
+      "litmus/logic-decide/tuples.reject.prvb": "KnownValues.unequal"
+    }
   },
   "logic.decide.range": {
     "complete": "At the resolved quantifier boundary covers the order of bound selection, validity and failure of a decision for the remaining proposition, all visits and the original universal truth condition. Resolution supplies binder occurrences, scope and endpoint well-formedness in the outer context.",
@@ -4218,7 +4384,7 @@
     "parts": [
       {
         "quote": "A condition gives its fact to the branch it guards. The right operand of `&&` is checked knowing the left is true; the right operand of `||`, knowing it is false.",
-        "scope": "In decision forms, the guard and the signed fact on the right determine the checking context. Dependent branches use the truth on the selected path. The inner comparison and final read in nested list indexing use the preceding positive facts.",
+        "scope": "In decision forms, the guard and the signed fact on the right determine the checking context. Dependent branches use the truth on the selected path. The inner comparison and final read in nested list indexing use the preceding positive facts. The proof from the left supplies the strict decrease required by a recursive call on the right.",
         "proofs": [
           "DecisionLogic.taken",
           "DecisionLogic.skipped",
@@ -4236,7 +4402,10 @@
           "FormCases.wrong_sign",
           "FormCases.no_fact",
           "FormCases.accessed",
-          "UseCases.guarded"
+          "UseCases.guarded",
+          "GeneratedGuards.decreasing",
+          "GeneratedGuards.branches",
+          "GeneratedBranches.generated_all"
         ]
       }
     ]
@@ -4265,14 +4434,21 @@
       },
       {
         "quote": "At each recursive call the measure must be smaller, and for an `Int` non-negative; both are proof obligations.",
-        "scope": "At each resolved call, both checks concern the actual callee. The integer case checks its lower bound in addition to strict decrease. The natural case needs only decrease.",
+        "scope": "At each resolved call, both checks concern the actual callee. The integer case checks its lower bound in addition to strict decrease. The natural case needs only decrease. Generation preserves the predicate measure and its original proof obligations. A same-argument call need not decrease even when guarded by a true comparison.",
         "proofs": [
           "CallMeasure.present_iff",
           "CallMeasure.checked",
           "CallMeasure.lower",
           "CallMeasure.founded",
           "InductionCases.measured",
-          "InductionCases.no_floor"
+          "InductionCases.no_floor",
+          "GeneratedPlan.inherited",
+          "GeneratedPlan.terminates",
+          "GeneratedCases.plan",
+          "GeneratedCases.structural",
+          "GeneratedGuards.no_drop",
+          "GeneratedGuards.stationary",
+          "GeneratedBranches.half"
         ]
       },
       {
@@ -4781,6 +4957,36 @@
       "litmus-packages/inductive-propositions/subsingleton-into-value.reject.json": "ArmCases.explicit_match",
       "litmus-packages/let-takes-a-proof/with-a-witness.reject.json": "ArmCases.halve"
     }
+  },
+  "logic.strategy.equation": {
+    "open": "Cover arbitrary definitions, lemma equation extraction, parameter occurrence and checked lemma application.",
+    "parts": [
+      {
+        "quote": "A name gives equations. A definition `f` gives `f(xs) === body` for one opening of a call, as `unfold!` does. When `f` recurses on a parameter, it gives one only for a call whose argument there is a known constructor. When `f` recurses by `#[decreases]`, it gives one for any call, so `g.open` suits it and `g.simplify` may stop only at its limit.",
+        "scope": "For a resolved predicate decision and an authorized definition name, a structural call requires a known constructor. A measured call permits one equation on any argument.",
+        "proofs": [
+          "DecisionOpening.permission",
+          "DecisionOpening.generated",
+          "OpeningCases.direct",
+          "OpeningCases.down",
+          "OpeningCases.structural"
+        ]
+      }
+    ]
+  },
+  "logic.strategy.steps": {
+    "open": "Cover ordered traversal of available equations over arbitrary goals, proof reconstruction and the remaining strategy operations.",
+    "parts": [
+      {
+        "quote": "| `g.open(names)` | For each name in order, rewrites the goal once, by the first equation of that name that applies |",
+        "scope": "For one applicable definition at one occurrence, retain the exact one-step body and leave recursive calls intact.",
+        "proofs": [
+          "DecisionOpening.rewritten",
+          "OpeningCases.one_step",
+          "OpeningCases.two_steps"
+        ]
+      }
+    ]
   },
   "logic.transport": {
     "open": "The proofs start at resolved positions and terms. Close the repeated-position question on #951, issues/transport-repeated-arguments.md. Relate position selection, argument matching and equality proof elaboration to these steps. Review the combined move and erasure behavior for surrounding contexts.",

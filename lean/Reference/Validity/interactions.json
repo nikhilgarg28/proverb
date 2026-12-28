@@ -2427,7 +2427,7 @@
       "logic.fn.total",
       "logic.fn.total.prop"
     ],
-    "open": "Tie the use tree to formation of every proposition form and to the expansion policy for strategy opening.",
+    "open": "Connect the expansion policy and self-use classification to general strategy execution and mutual definition groups.",
     "evidence": [
       {
         "proof": "DecisionEquation.separate",
@@ -2639,6 +2639,144 @@
           "logic.facts.flow"
         ],
         "scope": "The outer and inner bounds suffice for both reads. Their composition agrees with optional indexing."
+      }
+    ]
+  },
+  "Generating and opening a recursive decision": {
+    "rules": [
+      "logic.decide.computes",
+      "logic.decide.decider",
+      "logic.decide.facts",
+      "logic.decide.fn",
+      "logic.decide.fn.proof",
+      "logic.decide.forms",
+      "logic.decide.itself",
+      "logic.decide.known",
+      "logic.facts.flow",
+      "logic.fn.total",
+      "logic.strategy.equation",
+      "logic.strategy.steps"
+    ],
+    "open": "Relate the resolved operand and projection models to ordinary source evaluation and the strategy engine that selects a particular occurrence.",
+    "evidence": [
+      {
+        "proof": "GeneratedPlan.terminates",
+        "rules": [
+          "logic.decide.fn",
+          "logic.fn.total",
+          "logic.decide.itself"
+        ],
+        "scope": "Both generated definitions can follow the original well-founded call relation."
+      },
+      {
+        "proof": "GeneratedRun.generated",
+        "rules": [
+          "logic.decide.fn",
+          "logic.decide.decider"
+        ],
+        "scope": "A successful generation has exactly the checked plan and the pointwise decision law."
+      },
+      {
+        "proof": "GeneratedList.all_even",
+        "rules": [
+          "logic.decide.fn",
+          "logic.decide.itself"
+        ],
+        "scope": "Structural generation agrees with the separate recursive equation on every list."
+      },
+      {
+        "proof": "GeneratedBranches.generated_all",
+        "rules": [
+          "logic.decide.fn",
+          "logic.facts.flow"
+        ],
+        "scope": "Generation on each nested right context computes its claim for all natural inputs."
+      },
+      {
+        "proof": "GeneratedGuards.decreasing",
+        "rules": [
+          "logic.decide.fn",
+          "logic.facts.flow",
+          "logic.decide.itself"
+        ],
+        "scope": "The left guard is sufficient to construct a strictly smaller recursive decision."
+      },
+      {
+        "proof": "GeneratedExport.safe",
+        "rules": [
+          "logic.decide.fn",
+          "logic.decide.computes"
+        ],
+        "scope": "Registration requires the body plan and both transitive computation restrictions."
+      },
+      {
+        "proof": "GeneratedBody.self_method",
+        "rules": [
+          "logic.decide.fn",
+          "logic.decide.forms"
+        ],
+        "scope": "A recursive site has the same owner, code and caller requirements in form selection."
+      },
+      {
+        "proof": "GeneratedRun.signed",
+        "rules": [
+          "logic.decide.fn",
+          "logic.decide.facts"
+        ],
+        "scope": "The recursive call supplies either sign of the original predicate."
+      },
+      {
+        "proof": "DecisionOpening.law",
+        "rules": [
+          "logic.decide.known",
+          "logic.decide.fn",
+          "logic.decide.fn.proof"
+        ],
+        "scope": "An authorized decision of an unfolded body agrees with the method in the published signature."
+      },
+      {
+        "proof": "DecisionOpening.generated",
+        "rules": [
+          "logic.decide.known",
+          "logic.decide.fn",
+          "logic.strategy.equation"
+        ],
+        "scope": "For a generated method its definition equation is available precisely under the ordinary opening condition."
+      },
+      {
+        "proof": "OpeningCases.two_steps",
+        "rules": [
+          "logic.decide.known",
+          "logic.decide.fn",
+          "logic.strategy.steps"
+        ],
+        "scope": "The fact about the second predecessor is insufficient after just one opening."
+      }
+    ]
+  },
+  "Reduction and the identity method": {
+    "rules": [
+      "gen.derive.decidable-eq",
+      "gen.std.decidable-eq",
+      "logic.decide.known"
+    ],
+    "open": "Relate the resolved comparison tree and method origin to ordinary lookup and evaluation in a complete program.",
+    "evidence": [
+      {
+        "proof": "KnownIdentity.agreement",
+        "rules": [
+          "logic.decide.known",
+          "gen.std.decidable-eq"
+        ],
+        "scope": "Every computed literal agrees with the identity method on the represented operands."
+      },
+      {
+        "proof": "KnownValues.derived",
+        "rules": [
+          "logic.decide.known",
+          "gen.derive.decidable-eq"
+        ],
+        "scope": "The evaluator agrees with generated equality when all component tests reduce."
       }
     ]
   }

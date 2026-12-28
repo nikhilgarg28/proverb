@@ -524,6 +524,70 @@
     }
   },
   "Proof obligations": {
+    "GeneratedBranches": {
+      "evidence": ["computes", "generated_all", "half"]
+    },
+    "OpeningCases": {
+      "Reference.Validity.DecisionOpening.rewrite": ["closed", "direct", "down", "even", "generic", "no_search", "one_step", "stated_method", "structural", "two_steps"],
+      "decide Reference.Validity.GeneratedRun.generate": ["simple_fn"],
+      "evidence": ["singleton", "stated_equation"]
+    },
+    "DecisionOpening": {
+      "Reference.Validity.DecisionOpening.eligible": ["permission"],
+      "Reference.Validity.DecisionOpening.rewrite": ["hidden", "rewritten", "unavailable"],
+      "evidence": ["generated", "law"],
+      "stage": ["stage"]
+    },
+    "KnownValues": {
+      "Reference.Validity.KnownIdentity.reduce": ["colors", "derived", "lists", "opaque_field", "tuples", "unequal", "written"]
+    },
+    "KnownIdentity": {
+      "Reference.Validity.KnownIdentity.combine": ["combined", "merged"],
+      "Reference.Validity.KnownIdentity.reduce": ["reduced", "sound"],
+      "evidence": ["agreement", "computes"],
+      "stage": ["stage"]
+    },
+    "GeneratedList": {
+      "Reference.Validity.GeneratedBody.calls": ["tail"],
+      "evidence": ["all_even"]
+    },
+    "GeneratedGuards": {
+      "decide Reference.Validity.GeneratedPlan.check": ["branches", "stationary"],
+      "evidence": ["decreasing", "no_drop"]
+    },
+    "GeneratedCases": {
+      "Reference.Validity.GeneratedPlan.check": ["bounds", "needs", "sites"],
+      "decide Reference.Validity.GeneratedPlan.check": ["infinite", "plan", "structural"],
+      "evidence": ["admissible", "measured"]
+    },
+    "GeneratedExport": {
+      "Reference.Validity.DecisionCall.select": ["published"],
+      "Reference.Validity.GeneratedExport.register": ["rejected"],
+      "evidence": ["instantiate", "open_once"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.GeneratedExport.register": ["safe"]
+    },
+    "GeneratedRun": {
+      "Reference.Validity.GeneratedRun.decideAt": ["equation", "signed"],
+      "Reference.Validity.GeneratedRun.generate": ["denied"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.GeneratedRun.generate": ["generated"]
+    },
+    "GeneratedPlan": {
+      "Reference.Validity.DecisionCall.select": ["public_call"],
+      "Reference.Validity.DecisionScan.compile": ["selected"],
+      "Reference.Validity.GeneratedPlan.check": ["denied"],
+      "evidence": ["inherited", "terminates"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.GeneratedPlan.check": ["checked"]
+    },
+    "GeneratedBody": {
+      "Reference.Validity.DecisionCall.select": ["exported"],
+      "Reference.Validity.GeneratedBody.calls": ["occurs"],
+      "Reference.Validity.GeneratedBody.premises": ["own"],
+      "Reference.Validity.GeneratedBody.recursive": ["identified"],
+      "evidence": ["self_method"]
+    },
     "DecisionPrelude": {
       "Reference.Validity.DecisionAtom.select": ["primitive"],
       "Reference.Validity.DecisionPrelude.permits": ["permitted"],
