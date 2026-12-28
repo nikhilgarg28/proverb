@@ -2251,3 +2251,82 @@ All five reader programs passed in dev and release on C, Cranelift
 and LLVM. The library gained two typed trees and fifteen parameter
 entries. All four inventory checks passed after updating the count
 from 7,477 to 7,479. Workspace formatting and Clippy passed too.
+
+### 2026-12-28, checking the reader optimization
+
+Cachegrind on two eight-field records counted 34,095,394,322
+instructions before the change and 22,381,658,655 with the new
+proofs, 34.36% fewer. Both checks ran with one thread and a warm
+library. These are dev builds of the compiler crates. A temporary
+driver used the system allocator and omitted the CPU timer on both
+sides, since the ordinary driver faulted in the timer under Valgrind.
+Valgrind reported a brk segment warning on both runs. Both programs
+checked successfully.
+
+After the move to the end of the module, the library comparison
+against Lean accepted 4,877 definitions, 348 inductive types and
+12,488 judgements. Both wrong definitions failed. The list of
+13 unfinished declarations is unchanged. The five focused reader
+tests, four type checks and rejection marks passed again, and the
+recorded results for the 178 accepted sources in the selected groups
+were unchanged.
+
+### 2026-12-28, release measurements after the field proof change
+
+The release compiler for 1ffc2448 checked 200 eight-field records
+with all three byte derives in 47.023 and 47.025 CPU seconds in two
+runs. The median for Copy alone over five runs was 0.459 seconds.
+The difference is about 233 ms per record. This remains a large cost.
+The earlier release executable used for the profile above took
+84.812 CPU seconds for the same 200 derives in an adjacent run.
+It was built while other changes were in progress, so the comparison
+covers more than the field proof change.
+
+On two records the corresponding release crate profiles were as
+follows. Both temporary drivers use the system allocator and leave
+out the CPU timer. As before, Callgrind reported a brk warning.
+
+| Instructions | Earlier profile | New profile |
+| --- | ---: | ---: |
+| Copy | 960,820,431 | 961,411,427 |
+| Copy and the three byte derives | 5,045,043,141 | 3,363,566,935 |
+
+The total fell 33.33% and the difference over Copy fell 41.18%.
+FactSearch::solution accounted for 773,892,971 instructions in
+the new run. On the 1,000-call examples the medians of five checks
+were 0.300 CPU seconds for the constructor with two proofs and
+0.303 for coerce.
+
+### 2026-12-28, empty sysroots against 6537054e
+
+Built both release compilers on this machine. Ran proverb std build
+three times each with a fresh sysroot and cache directory on every
+run, in the order main, build, build, main, main, build. Every run
+produced four images, both word widths and both byte orders.
+
+| Revision | CPU seconds in run order | Median CPU | Median elapsed |
+| --- | --- | ---: | ---: |
+| 6537054e | 43.931, 53.908, 57.084 | 53.908 | 37.342 |
+| 1ffc2448 | 64.947, 69.553, 59.164 | 64.947 | 45.441 |
+
+These are whole builds, including the new declarations and proofs.
+The two source trees have 86,670 and 96,712 lines of Proverb under
+foundation and std respectively. The median CPU increase was 20.48%.
+This does not isolate the cost for an unchanged library. The CI row
+per line above and the approved compile-time exception still apply.
+The first separate cold runs gave 71.174 and 71.208 CPU seconds.
+The variation is why the gate uses instructions.
+
+### 2026-12-28, checking the library as source
+
+Before the two field helpers, the 64-bit reference comparison agreed
+on 122,876 types and no errors in the library. It listed functions
+whose metadata it cannot represent separately. All three exposure
+tests in the local Rust run passed. The manifest comparison requires
+the Lean reference and has its own CI step.
+
+The expanded comparison at 1ffc2448 agreed on 8,853 types and
+18 errors in 60 programs at each of 32 and 64 bits. The four
+additional inputs exercise a boolean check at every field, paired
+records and the two generic tags. The reference listed unsupported
+functions separately on both targets.
