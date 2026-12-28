@@ -1,0 +1,15 @@
+//~ question: Does each result retain its proposition for the next call?
+//~ spec: logic.proof.lookup
+//~ rfc: 0182
+
+prop Equal(a: Nat, b: Nat) { Same => { a === b } }
+impl<a: Nat, b: Nat> @(Equal(a, b)) {
+    logic fn flip(self) -> @(Equal(b, a)) {
+        let Equal::Same @ e = self;
+        Equal::Same @ (std::logical::sym(e))
+    }
+}
+
+logic fn use_twice<a: Nat, b: Nat>(h: @(Equal(a, b))) -> @(Equal(a, b)) {
+    h.flip().flip()
+}

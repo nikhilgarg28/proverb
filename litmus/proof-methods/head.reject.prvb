@@ -1,0 +1,17 @@
+//~ question: Can another family with the same condition borrow the method?
+//~ spec: logic.proof.lookup
+//~ rfc: 0182
+
+prop Equal(a: Nat, b: Nat) { Same => { a === b } }
+impl<a: Nat, b: Nat> @(Equal(a, b)) {
+    logic fn flip(self) -> @(Equal(b, a)) {
+        let Equal::Same @ e = self;
+        Equal::Same @ (std::logical::sym(e))
+    }
+}
+
+prop Other(a: Nat, b: Nat) { Same => { a === b } }
+logic fn use_other<a: Nat, b: Nat>(h: @(Other(a, b))) -> @(Equal(b, a)) {
+    h.flip() //~ error[P0203]: flip
+}
+//~ if-run: no runtime effect, a method would be selected by unfolding another proposition

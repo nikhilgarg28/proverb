@@ -1,0 +1,62 @@
+//~ question: Can two adjacent comparisons certify the cut for all positions?
+//~ spec: logic.proof.apply
+//~ rfc: 0182
+
+use std::logical::{List, length, read_at};
+
+pub prop Sorted(xs: List<Nat>) {
+    Pairs => {
+        forall |i: Nat, j: Nat|
+            (i <= j && j < length(xs)) ==>
+                read_at(xs, i, _) <= read_at(xs, j, _)
+    }
+}
+
+impl<xs: List<Nat>> @(Sorted(xs)) {
+    pub logic fn at<i: Nat, j: Nat>(
+        self, order: @(i <= j), end: @(j < length(xs)),
+    ) -> @(read_at(xs, i, _) <= read_at(xs, j, _)) {
+        let Sorted::Pairs @ pairs = self;
+        pairs(i, j, _)
+    }
+
+    pub logic fn prefix_lt<i: Nat, key: Nat>(
+        self, valid: @(i < length(xs)), small: @(read_at(xs, i, _) < key),
+    ) -> @(forall |j: Nat| j <= i ==> read_at(xs, j, _) < key) {
+        |j: Nat, le: @(j <= i)| {
+            let ord: @(read_at(xs, j, _) <= read_at(xs, i, _)) = self.at(le, valid);
+            prove!(_) by |g: std::proof::Goal| g.search(names!())
+        }
+    }
+
+    pub logic fn suffix_ge<i: Nat, key: Nat>(
+        self, valid: @(i < length(xs)), large: @(key <= read_at(xs, i, _)),
+    ) -> @(forall |j: Nat| (i <= j && j < length(xs)) ==> key <= read_at(xs, j, _)) {
+        |j: Nat, _bounds| {
+            let le: @(i <= j) = _;
+            let end: @(j < length(xs)) = _;
+            let ord: @(read_at(xs, i, _) <= read_at(xs, j, _)) = self.at(le, end);
+            prove!(_) by |g: std::proof::Goal| g.search(names!())
+        }
+    }
+}
+
+pub prop LowerBound(xs: List<Nat>, key: Nat, p: Nat) {
+    Split => {
+        p <= length(xs)
+            && (forall |j: Nat| j < p ==> read_at(xs, j, _) < key)
+            && (forall |j: Nat| (p <= j && j < length(xs)) ==> key <= read_at(xs, j, _))
+    }
+}
+
+pub logic fn certify<xs: List<Nat>, key: Nat, i: Nat>(
+    sorted: @(Sorted(xs)),
+    valid: @(i + 1 < length(xs)),
+    small: @(read_at(xs, i, _) < key),
+    large: @(key <= read_at(xs, i + 1, _)),
+) -> @(LowerBound(xs, key, i + 1)) {
+    let here: @(i < length(xs)) = _;
+    let before = sorted.prefix_lt(here, small);
+    let after = sorted.suffix_ge(valid, large);
+    LowerBound::Split @ (_, |j, _lt| before(j, _), after)
+}

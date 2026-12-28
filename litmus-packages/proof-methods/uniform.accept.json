@@ -1,0 +1,12 @@
+{
+  "question": "May one method cover every index of a declared proposition?",
+  "spec": [
+    "logic.proof.method"
+  ],
+  "rfc": "0182",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub prop Mark(i: Nat) { Here => { true } }\nimpl<i: Nat> @(Mark(i)) { pub logic fn keep(self) -> @(Mark(i)) { self } }\n"
+  }
+}

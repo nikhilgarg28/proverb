@@ -1,0 +1,17 @@
+//~ question: Can an equality justify the intermediate endpoint?
+//~ spec: logic.proof.apply
+//~ rfc: 0182
+
+prop Link(a: Nat, b: Nat) { Step => { a <= b } }
+impl<a: Nat, b: Nat> @(Link(a, b)) {
+    logic fn compose<c: Nat>(self, next: @(Link(b, c))) -> @(Link(a, c)) {
+        let Link::Step @ left = self;
+        let Link::Step @ right = next;
+        Link::Step @ _
+    }
+}
+logic fn chain<a: Nat, b: Nat, c: Nat, d: Nat>(
+    ab: @(Link(a, b)), cd: @(Link(c, d)), same: @(c === b),
+) -> @(Link(a, d)) {
+    ab.compose(cd)
+}
