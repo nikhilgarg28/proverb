@@ -576,6 +576,10 @@ pub enum Value {
     PointerCast(Operand, TypeId),
     /// Observe the address as a target word. This does not grant access.
     PointerAddress(Operand),
+    /// A non-inbounds byte displacement by tag bits known to be clear,
+    /// and its inverse. Both preserve the base pointer's provenance.
+    PointerTag(Operand, Operand),
+    PointerClear(Operand, Operand),
     /// A pointer plus a number of bytes (a `usize`), as a pointer of the
     /// destination's type: how a shared generic body reaches a field whose
     /// offset it computes from witnesses.
@@ -725,7 +729,7 @@ macro_rules! globals {
                             operand(o, &mut visit)?;
                             visit(GlobalRef::Type(t))?;
                         }
-                        Value::Prim(_, _, a, b) | Value::Offset(a, b) | Value::Slot(a, b) | Value::TryAlloc(a, b) => {
+                        Value::Prim(_, _, a, b) | Value::PointerTag(a,b) | Value::PointerClear(a,b) | Value::Offset(a, b) | Value::Slot(a, b) | Value::TryAlloc(a, b) => {
                             operand(a, &mut visit)?;
                             operand(b, &mut visit)?;
                         }
@@ -801,6 +805,8 @@ impl Stmt {
                 | Value::IsNull(o)
                 | Value::ArrayRepeat(o) => visit(o),
                 Value::Prim(_, _, a, b)
+                | Value::PointerTag(a, b)
+                | Value::PointerClear(a, b)
                 | Value::Offset(a, b)
                 | Value::Slot(a, b)
                 | Value::TryAlloc(a, b) => {

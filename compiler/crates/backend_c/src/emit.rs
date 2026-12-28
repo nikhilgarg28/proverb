@@ -380,6 +380,16 @@ impl Emit<'_> {
             Value::SlotMark => "pv_slot_top".into(),
             // Even adding zero to a null pointer is undefined in C. A
             // synthetic run can have many cells with byte stride zero.
+            Value::PointerTag(p, n) => format!(
+                "pv_pointer_tag({}, {}, 0)",
+                self.operand(p),
+                self.operand(n)
+            ),
+            Value::PointerClear(p, n) => format!(
+                "pv_pointer_tag({}, 0, {})",
+                self.operand(p),
+                self.operand(n)
+            ),
             Value::Offset(base, bytes) => {
                 let base = self.operand(base);
                 let bytes = self.operand(bytes);

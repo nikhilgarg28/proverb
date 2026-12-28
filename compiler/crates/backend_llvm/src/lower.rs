@@ -606,7 +606,20 @@ impl Lower<'_> {
                 ty: self.type_id(self.p.usize_type()),
                 v: self.expr("load i64, ptr @pv_slot_top, align 8"),
             },
-            Value::Offset(base, bytes) => {
+            Value::PointerClear(p, mask) => {
+                let p = self.operand(p).v;
+                let mask = self.operand(mask).v;
+                let keep = self.expr(format!("xor i64 {mask}, -1"));
+                Val {
+                    ty: expected,
+                    v: self.expr(format!(
+                        "call ptr @llvm.ptrmask.p0.i64(ptr {p}, i64 {keep})"
+                    )),
+                }
+            }
+            // The mask positions are zero. Adding the tag has no carries.
+            // A high tag may temporarily take this pointer outside the block.
+            Value::PointerTag(base, bytes) | Value::Offset(base, bytes) => {
                 let base = self.operand(base).v;
                 let bytes = self.operand(bytes).v;
                 Val {

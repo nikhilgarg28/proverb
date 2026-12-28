@@ -839,7 +839,9 @@ impl Verify<'_> {
                 Ok(expected)
             }
             Value::SlotMark => self.word(),
-            Value::Offset(base, bytes) => {
+            Value::PointerTag(base, bytes)
+            | Value::PointerClear(base, bytes)
+            | Value::Offset(base, bytes) => {
                 self.pointer(base)?;
                 self.expect(self.operand(bytes)?, self.word()?)?;
                 if !matches!(self.p.types.get(expected.0), Some(Type::Pointer(_))) {

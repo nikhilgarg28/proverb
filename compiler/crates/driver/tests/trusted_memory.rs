@@ -289,3 +289,54 @@ fn main() -> u32 {{
 }}"
     ));
 }
+
+const LIVE_TAG: &str = include_str!("../../../../litmus/transmute/tagged-live.accept.prvb");
+
+#[test]
+fn a_tagged_pointer_retains_access_to_the_allocation() {
+    runs(LIVE_TAG);
+}
+
+#[test]
+fn a_tagged_null_pointer_is_one_word() {
+    runs(include_str!(
+        "../../../../litmus/transmute/tagged-null.accept.prvb"
+    ));
+}
+
+// Exercise other masks with the same allocation, read, write and free.
+fn with_mask(mask: &str, digit: &str, clear: &str) -> String {
+    let (start, rest) = LIVE_TAG.split_once("    if p.address()").unwrap();
+    let (_, end) = rest.split_once("    let (stored, n)").unwrap();
+    let end = end.replace("digit == 5", &format!("digit == {digit}"));
+    format!(
+        "{start}{clear}\n    let t: Tagged<u32, {mask}> = Tagged::new(Some(p), {digit});\n    let (stored, n){end}"
+    )
+}
+
+#[test]
+fn noncontiguous_pointer_tags_use_only_the_selected_bits() {
+    runs(&with_mask(
+        "5",
+        "5",
+        r#"
+    let addr = p.address();
+    if (addr & 5) != 0 { return (p, 0); }
+    let eq: @(addr === p.addr()) = _;
+    let zero: @((addr & 5) === 0) = _;
+    let clear = logical::subst(eq, |a: Nat| (a & 5) === 0, zero);"#,
+    ));
+}
+
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn a_high_bit_tag_survives_a_read_and_write_through_the_recovered_pointer() {
+    let bit = "9223372036854775808";
+    runs(&with_mask(
+        bit,
+        bit,
+        r#"
+    if p.address() >= 9223372036854775808 { return (p, 0); }
+    let clear: @(p.addr() % 18446744073709551616 < 9223372036854775808) = _;"#,
+    ));
+}

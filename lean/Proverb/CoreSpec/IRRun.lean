@@ -565,6 +565,15 @@ partial def value (P : IProgram) (fr : Frame) (dest : IType) : IValue → M Imag
   | .isNull ptr => do
     let p ← asLoc (← cell P fr ptr)
     pure (scalar P (.bool (← isNull p)) 1)
+  | .pointerTag base word => do
+    let l ← asLoc (← cell P fr base)
+    let n ← asNat (← cell P fr word)
+    pure (scalar P (.ptr l.block (l.off + n)) (ptrBytes P))
+  | .pointerClear base mask => do
+    let l ← asLoc (← cell P fr base)
+    let m ← asNat (← cell P fr mask)
+    let a := if (← get).nullBlock == some l.block then l.off else Run.virtualAddress P.word l
+    pure (scalar P (.ptr l.block (l.off - (a &&& m))) (ptrBytes P))
   | .offset base bytes => do
     let l ← asLoc (← cell P fr base)
     let n ← asNat (← cell P fr bytes)
@@ -572,7 +581,7 @@ partial def value (P : IProgram) (fr : Frame) (dest : IType) : IValue → M Imag
   -- Memory is untyped bytes: a cast keeps the address.
   | .pointerAddress o => do
     let p ← asLoc (← cell P fr o)
-    let n := if ← isNull p then 0 else Run.virtualAddress P.word p
+    let n := if (← get).nullBlock == some p.block then p.off else Run.virtualAddress P.word p
     pure (scalar P (.int n) (ptrBytes P))
   | .pointerCast o _ => do pure (← operand P fr o).1
 

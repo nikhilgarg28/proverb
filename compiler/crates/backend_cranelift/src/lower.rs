@@ -1319,7 +1319,17 @@ impl Lower<'_, '_> {
                     value: self.b.ins().load(types::I64, MemFlagsData::new(), top, 0),
                 }
             }
-            proverb_erase::Value::Offset(base, bytes) => {
+            proverb_erase::Value::PointerClear(p, mask) => {
+                let p = self.operand(p).value;
+                let mask = self.operand(mask).value;
+                let keep = self.b.ins().bnot(mask);
+                Value {
+                    ty: expected,
+                    value: self.b.ins().band(p, keep),
+                }
+            }
+            proverb_erase::Value::PointerTag(base, bytes)
+            | proverb_erase::Value::Offset(base, bytes) => {
                 let base = self.operand(base).value;
                 let bytes = self.operand(bytes).value;
                 Value {

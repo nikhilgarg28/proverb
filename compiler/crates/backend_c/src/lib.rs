@@ -625,6 +625,19 @@ _Noreturn static inline void pv_abort(const char *reason) {
   fputs("proverb: ", stderr); fputs(reason, stderr); fputc('\n', stderr);
   abort();
 }
+/* Manipulate the pointer object's representation in native byte order.
+   This also works on null and on tags outside the allocation. No C
+   pointer arithmetic crosses an object boundary. */
+static inline void *pv_pointer_tag(void *p, uintptr_t add, uintptr_t clear) {
+  _Static_assert(sizeof p == sizeof add, "pointer tag word");
+  unsigned char *bytes = (unsigned char *)&p;
+  const unsigned char *set = (const unsigned char *)&add;
+  const unsigned char *unset = (const unsigned char *)&clear;
+  for (size_t i = 0; i < sizeof p; ++i) {
+    bytes[i] = (unsigned char)((bytes[i] | set[i]) & ~unset[i]);
+  }
+  return p;
+}
 static inline uint32_t pv_add(uint32_t a, uint32_t b) {
   uint64_t r = (uint64_t)a + b;
   if (r > UINT32_MAX) pv_abort("integer addition overflow");

@@ -585,6 +585,7 @@ inductive MemOp where
   | sliceBound
   /-- Observe the numeric address without permitting the inverse. -/
   | ptrAddress
+  | tagSet | tagClear | tagBits
   deriving Repr, DecidableEq, Inhabited, BEq
 
 /-- The operation hands out the bytes of a mem block, so that a program is

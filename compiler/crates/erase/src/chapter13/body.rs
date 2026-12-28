@@ -1429,6 +1429,12 @@ impl Fx<'_, '_> {
             if op == c::MemOp::FreshEmpty {
                 return self.bare_block(ret, Value::EmptyPtr);
             }
+            if matches!(
+                op,
+                c::MemOp::TagSet | c::MemOp::TagClear | c::MemOp::TagBits
+            ) {
+                return self.tag_static(op, ins, ret, &operands);
+            }
             if op == c::MemOp::PtrAddress {
                 let [p] = operands.as_slice() else {
                     return Err(unsupported("invalid pointer address"));

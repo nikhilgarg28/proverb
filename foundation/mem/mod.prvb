@@ -5341,3 +5341,87 @@ pub logic fn sequence_read<T: TryFromBytes>(
     let result: @(unfold!(<[T] as TryFromBytes>::reads(b, s))) = h;
     result
 }
+
+// Masks with a run of low or high bits have arithmetic tests that
+// linear can use after MASK is instantiated. The last case also allows
+// noncontiguous tags. See Machine.Tagged for the bit-vector laws.
+pub logic fn inside<const MASK: usize>(n: Nat) -> Prop {
+    if decide!((MASK & (MASK + 1)) === 0) {
+        n < MASK + 1
+    } else if decide!(((USIZE_MAX - MASK) & (USIZE_MAX + 1 - MASK)) === 0) {
+        n % (USIZE_MAX + 1 - MASK) === 0 && n < USIZE_MAX + 1
+    } else {
+        (n & MASK) === n
+    }
+}
+
+pub logic fn clear<const MASK: usize>(n: Nat) -> Prop {
+    if decide!((MASK & (MASK + 1)) === 0) {
+        n % (MASK + 1) === 0
+    } else if decide!(((USIZE_MAX - MASK) & (USIZE_MAX + 1 - MASK)) === 0) {
+        n % (USIZE_MAX + 1) < USIZE_MAX + 1 - MASK
+    } else {
+        (n & MASK) === 0
+    }
+}
+
+// Only the encoded pointer word has a runtime representation. Keep the
+// original pointer in the model, since a numeric address cannot recover
+// the allocation or distinguish zero-sized cells.
+#[derive(Logical, Copy)]
+struct TagOrigin<T: ?Discard> {
+    pointer: Option<Ptr<T>>,
+}
+
+#[repr(transparent)]
+#[derive(Copy)]
+pub struct Tagged<T: ?Discard, const MASK: usize> {
+    word: Option<Ptr<T>>,
+    original: TagOrigin<T>,
+    number: Nat,
+}
+
+impl<T: ?Discard, const MASK: usize> Tagged<T, MASK> {
+    pub logic fn ptr(self) -> Option<Ptr<T>> {
+        self.original.pointer
+    }
+
+    pub logic fn tag(self) -> Nat {
+        self.number
+    }
+
+    #[attr(Lang { item: "mem.tag_set" })]
+    pub fn new(p: Option<Ptr<T>>, tag: usize) -> (t: Self)
+        needs(
+            @(
+                unfold!(
+                    clear<MASK>(
+                        match p {
+                            Some(q) => q.addr(),
+                            None => 0,
+                        },
+                    )
+                )
+            ),
+            @(unfold!(inside<MASK>(tag))),
+        )
+        gives(@(t.ptr() === p), @(t.tag() === tag));
+
+    #[attr(Lang { item: "mem.tag_clear" })]
+    fn unmarked(self, mask: usize) -> (p: Option<Ptr<T>>)
+        needs(@(mask === MASK))
+        gives(@(p === self.ptr()));
+
+    #[attr(Lang { item: "mem.tag_bits" })]
+    fn marked_bits(self, mask: usize) -> (n: usize)
+        needs(@(mask === MASK))
+        gives(@(n === self.tag()), @(unfold!(inside<MASK>(n))));
+
+    pub fn get(self) -> (p: Option<Ptr<T>>, tag: usize)
+        gives(@(p === self.ptr()), @(tag === self.tag()), @(unfold!(inside<MASK>(tag))))
+    {
+        let p = self.unmarked(MASK);
+        let n = self.marked_bits(MASK);
+        (p, n)
+    }
+}

@@ -1319,6 +1319,64 @@ impl Fx<'_, '_> {
         Ok(result)
     }
 
+    fn tag_word(&mut self, op: c::MemOp, ptr: Operand, word: Operand) -> Value {
+        match op {
+            c::MemOp::TagSet => Value::PointerTag(ptr, word),
+            c::MemOp::TagClear => Value::PointerClear(ptr, word),
+            _ => {
+                let address = self.temp(self.cx.usize_rty());
+                self.emit(Stmt::Assign(
+                    Place::local(address),
+                    Value::PointerAddress(ptr),
+                ));
+                Value::Prim(
+                    Op::BitAnd,
+                    Overflow::Checked,
+                    Operand::Read(Place::local(address)),
+                    word,
+                )
+            }
+        }
+    }
+
+    fn word_storage(&mut self, place: Place, rt: RTy) -> Operand {
+        let address = self.address_of(place, rt);
+        self.byte_address(address)
+    }
+
+    /// Nullable pointers and Tagged both occupy one word. Copy the
+    /// representation at the boundary, without projecting a variant or
+    /// reading a pointer through a place of the wrong type.
+    pub(super) fn tag_static(
+        &mut self,
+        op: c::MemOp,
+        ins: &[Ty],
+        ret: &FnResult,
+        os: &[Operand],
+    ) -> Result<Value> {
+        let ([src, _], FnResult::Owned { ty }, [p, n]) = (ins, ret, os) else {
+            return Err(unsupported("invalid pointer tag"));
+        };
+        let src = self.rty(src)?;
+        let input = Place::local(self.temp(src));
+        self.emit(Stmt::Assign(input.clone(), Value::Use(p.clone())));
+        let tmp = Place::local(self.temp(byte_ptr()));
+        let raw = self.word_storage(tmp.clone(), byte_ptr());
+        let from = self.word_storage(input, src);
+        let width = Operand::SizeOf(self.type_id(byte_ptr()));
+        self.emit(Stmt::CopyBytes(raw.clone(), from, width.clone()));
+        let value = self.tag_word(op, Operand::Read(tmp.clone()), n.clone());
+        if op == c::MemOp::TagBits {
+            return Ok(value);
+        }
+        self.emit(Stmt::Assign(tmp, value));
+        let rt = self.rty(ty)?;
+        let out = Place::local(self.temp(rt));
+        let to = self.word_storage(out.clone(), rt);
+        self.emit(Stmt::CopyBytes(to, raw, width));
+        Ok(Value::Use(Operand::Read(out)))
+    }
+
     /// A memory operation (RFC 0082 `mach.model`) at a type parameter `T` in
     /// a shared body (`Erase.memDyn`): byte copies of `T`'s size from its
     /// record. A loaded value goes to the dynamic place `dest`; a stored one
@@ -1366,6 +1424,24 @@ impl Fx<'_, '_> {
             c::MemOp::Transmute | c::MemOp::Coerce | c::MemOp::Zeroed
         ) {
             return self.representation(types, args, dest);
+        }
+        if matches!(
+            op,
+            c::MemOp::TagSet | c::MemOp::TagClear | c::MemOp::TagBits
+        ) {
+            let ([t, _], [p, CArg::Val { o }]) = (types, args) else {
+                return Err(unsupported("invalid pointer tag"));
+            };
+            let ptr = self.ptr_arg(t, p)?;
+            let word = self
+                .operand(o)?
+                .ok_or_else(|| unsupported("missing tag or mask"))?;
+            let value = self.tag_word(op, ptr, word);
+            if op == c::MemOp::TagBits {
+                return Ok(value);
+            }
+            self.write_pointer(dest, value)?;
+            return Ok(Value::Use(Operand::Unit));
         }
         if op == c::MemOp::PtrAddress {
             let ([t], [p]) = (types, args) else {

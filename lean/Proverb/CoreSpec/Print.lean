@@ -366,7 +366,9 @@ def intrinsic : CoreSpec.Intrinsic → String
   | .mem op => match op with
       | .load => "load" | .take => "take" | .store => "store" | .copy => "copy"
       | .move => "move" | .writeBytes => "write_bytes" | .via => "via" | .viaMut => "via_mut" | .offset => "offset"
-      | .ptrCast => "ptr_cast" | .ptrAddress => "ptr_address" | .transmute => "transmute"
+      | .ptrCast => "ptr_cast" | .ptrAddress => "ptr_address"
+      | .tagSet => "tag_set" | .tagClear => "tag_clear" | .tagBits => "tag_bits"
+      | .transmute => "transmute"
       | .coerceCells => "coerce_cells" | .recast => "recast"
       | .coerce => "coerce" | .coerceRef => "coerce_ref" | .coerceMut => "coerce_mut"
       | .view => "view" | .viewMut => "view_mut"

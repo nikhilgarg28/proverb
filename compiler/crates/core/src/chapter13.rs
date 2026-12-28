@@ -1576,6 +1576,10 @@ pub enum MemOp {
     SameType,
     /// Observe the address of a pointer, or of the first byte of a slice.
     PtrAddress,
+    /// Encode and inspect a single word without discarding its provenance.
+    TagSet,
+    TagClear,
+    TagBits,
 }
 
 impl MemOp {

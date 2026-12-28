@@ -1045,6 +1045,27 @@ partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (ar
         | _ => read P src
       return .ret (← liftM (transmute P (.array t (.lit n)) U cs))
     return .ret (← liftM (transmute P T U (← read P src)))
+  -- A nullable pointer has two cells in Core, but one word after
+  -- erasure. Keep the original block even when the tag sets high bits.
+  -- The None case never receives the provenance of an allocation.
+  if op matches .tagSet | .tagClear | .tagBits then
+    let [p, n] := args | stuck "a tag operation needs a pointer and a word"
+    let [.int word] ← read P n | stuck "invalid tag or mask"
+    let w := word.toNat
+    match ← read P p with
+    | [.tag 0, .ptr b off] =>
+      if op == .tagSet then return .ret [.tag 0, .ptr b (off + w)]
+      let t := virtualAddress P.usize ⟨b, off⟩ &&& w
+      if op == .tagBits then return .ret [.int t]
+      return .ret [.tag 0, .ptr b (off - t)]
+    | [.tag 1, .empty] =>
+      if op != .tagSet then stuck "missing tag"
+      return .ret [.tag 1, .int w]
+    | [.tag 1, .int t] =>
+      if op == .tagBits then return .ret [.int (t.toNat &&& w)]
+      if op == .tagClear then return .ret [.tag 1, .empty]
+      stuck "already tagged"
+    | _ => stuck "invalid tagged pointer"
   if op == .ptrAddress then
     let [p] := args | stuck "an address query with the wrong arguments"
     return .ret [.int (virtualAddress P.usize (← ptrAt p))]

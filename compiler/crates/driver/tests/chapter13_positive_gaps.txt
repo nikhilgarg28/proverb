@@ -139,8 +139,6 @@ range-loops/within-kept.accept.prvb P0312
 static-mut/static-mut-acquire.accept.prvb P0300
 text-lit/from-static.accept.prvb P0100
 text-lit/read-without-permission.accept.prvb P0100
-transmute/tagged-pointer-parts.accept.prvb P0100
-transmute/tagged-pointer.accept.prvb P0100
 trust-conditional/conditional-result-perm.accept.prvb P0201
 type-numeric/aggregate-equality.accept.prvb P0300
 type-numeric/checked-shifts.accept.prvb P0312

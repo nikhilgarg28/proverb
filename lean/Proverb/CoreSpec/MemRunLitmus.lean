@@ -37,6 +37,11 @@ def memSig (op : MemOp) : Sg :=
   let ptr : Ty := .ptr T
   let one (params : List (String × Mode × Ty)) (ret : Result KTm KTy) : Sg :=
     { typeParams := [{ name := "T", maybeLinear := true }], params, ret, intrinsic := some (.mem op) }
+  let tagged : Ty := .named "foundation::mem::Tagged" [T, .const (.param "M")] [] []
+  let opt : Ty := .named "foundation::option::Option" [ptr] [] []
+  let tag (src dst : Ty) : Sg :=
+    { typeParams := [{ name := "T", maybeLinear := true }, { name := "M", const := true }]
+      params := [("p", .val, src), ("n", .val, usize)], ret := .owned dst, intrinsic := some (.mem op) }
   match op with
   | .load | .take => one [("p", .val, ptr)] (.owned T)
   | .store => one [("p", .val, ptr), ("v", .val, T)] (.owned unit)
@@ -65,6 +70,9 @@ def memSig (op : MemOp) : Sg :=
   | .sameType =>
     { typeParams := [{name := "T"}, {name := "U"}], params := [], ret := .owned .bool
       intrinsic := some (.mem .sameType) }
+  | .tagSet => tag opt tagged
+  | .tagClear => tag tagged opt
+  | .tagBits => tag tagged usize
   | .ptrAddress => one [("p", .val, ptr)] (.owned usize)
   | .ptrCast =>
     { typeParams := [{ name := "T" }, { name := "U" }]
@@ -81,6 +89,11 @@ def memSig (op : MemOp) : Sg :=
       intrinsic := some (.mem .viaMut) }
   | .sliceBound => one [("s", .shr, .slice T)] (.owned unit)
   | .sizeOf | .alignOf | .viewStride => one [] (.owned usize)
+
+example : memOpOk .tagSet (memSig .tagSet) (fun _ => false) = true := by decide
+example : memOpOk .tagClear (memSig .tagClear) (fun _ => false) = true := by decide
+example : memOpOk .tagBits (memSig .tagBits) (fun _ => false) = true := by decide
+example : memOpOk .tagSet (memSig .tagClear) (fun _ => false) = false := by decide
 
 -- The casts move only permissions. Neither an ordinary call nor a
 -- recast without the carve has the signature of this operation.

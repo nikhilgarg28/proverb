@@ -766,7 +766,10 @@ fn eligible_body(
                         operand(size)?;
                         operand(align)?;
                     }
-                    Value::Prim(_, _, a, b) | Value::Offset(a, b) => {
+                    Value::Prim(_, _, a, b)
+                    | Value::PointerTag(a, b)
+                    | Value::PointerClear(a, b)
+                    | Value::Offset(a, b) => {
                         operand(a)?;
                         operand(b)?;
                     }

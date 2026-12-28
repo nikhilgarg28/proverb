@@ -458,6 +458,17 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
   | .coerce, [T, U], [(.val, p)]
   | .transmute, [T, U], [(.val, p)] | .transmute, [T, U], [(.shr, p)] =>
     isParam T p && (match sig.ret with | .owned r => isParam U r | _ => false)
+  | .tagSet, [T, M], [(.val, .named "foundation::option::Option" [p] _ _), (.val, n)] =>
+    sig.typeParams.map (·.const) == [false, true] && ptr T p && usize n &&
+      (match sig.ret with
+       | .owned (.named "foundation::mem::Tagged" [t, .const (.param m)] _ _) => isParam T t && m == M
+       | _ => false)
+  | .tagClear, [T, M], [(.val, .named "foundation::mem::Tagged" [t, .const (.param m)] _ _), (.val, n)] =>
+    sig.typeParams.map (·.const) == [false, true] && isParam T t && m == M && usize n &&
+      (match sig.ret with | .owned (.named "foundation::option::Option" [p] _ _) => ptr T p | _ => false)
+  | .tagBits, [T, M], [(.val, .named "foundation::mem::Tagged" [t, .const (.param m)] _ _), (.val, n)] =>
+    sig.typeParams.map (·.const) == [false, true] && isParam T t && m == M && usize n &&
+      (match sig.ret with | .owned r => usize r | _ => false)
   | .ptrAddress, [], [(.shr, .slice (.int 8 false false))] =>
     match sig.ret with | .owned n => usize n | _ => false
   | .ptrAddress, [T], [(.val, p)] =>

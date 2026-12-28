@@ -3779,6 +3779,15 @@ foundation/mem/mod.prvb:
   5338:5 s: Snap<[T]>
   5339:5 h: @(..)
   5341:9 result: @(..)
+  5348:40 n: Nat
+  5358:39 n: Nat
+  5385:22 self: Tagged<T, MASK>
+  5389:22 self: Tagged<T, MASK>
+  5420:16 self: Tagged<T, MASK>
+  5420:26 p: Option<Ptr<T>>
+  5420:45 tag: usize
+  5423:13 p: Option<Ptr<T>>
+  5424:13 n: usize
 foundation/ops/mod.prvb:
   9:20 p: @(..)
 foundation/typed/typed.prvb:

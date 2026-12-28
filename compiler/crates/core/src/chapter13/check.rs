@@ -6385,6 +6385,32 @@ fn mem_op_ok(
         | (M::Transmute, [t, u], [(Mode::Val | Mode::Shr, p)]) => {
             is_param(p, t) && matches!(&sig.ret,FnResult::Owned{ty} if is_param(ty,u))
         }
+        (
+            M::TagSet | M::TagClear | M::TagBits,
+            [t, mask],
+            [(Mode::Val, src), (Mode::Val, word)],
+        ) => {
+            let FnResult::Owned { ty: result } = &sig.ret else {
+                return false;
+            };
+            let option = |ty: &Ty| {
+                matches!(ty, Ty::Named { name, args, .. }
+                if name == "foundation::option::Option" && matches!(args.as_slice(), [p] if ptr(p, t)))
+            };
+            let tagged = |ty: &Ty| {
+                matches!(ty, Ty::Named { name, args, .. }
+                if name == "foundation::mem::Tagged" && matches!(args.as_slice(),
+                    [u, Ty::Const { arg: super::Len::Param { name } }] if is_param(u, t) && name == *mask))
+            };
+            !sig.type_params[0].r#const
+                && sig.type_params[1].r#const
+                && usize(word)
+                && match op {
+                    M::TagSet => option(src) && tagged(result),
+                    M::TagClear => tagged(src) && option(result),
+                    _ => tagged(src) && usize(result),
+                }
+        }
         (M::PtrAddress, [], [(Mode::Shr, Ty::Slice { elem })]) => {
             matches!(
                 **elem,

@@ -383,6 +383,8 @@ inductive IValue where
   /-- A pointer as a pointer of another type. -/
   | pointerCast (o : IOperand) (t : IType)
   | pointerAddress (o : IOperand)
+  | pointerTag (p n : IOperand)
+  | pointerClear (p mask : IOperand)
   deriving Inhabited
 
 inductive IStmt where
@@ -2539,6 +2541,53 @@ def markStatic (i : Intrinsic) (mark : IPlace) (ret : Result KTm KTy) : LM IValu
   emit (.assign mark (.use (.bool true)))
   return .struct (← liftE (rty P t)).show [.read ⟨free, []⟩]
 
+/-- `&p` for a concrete place, as a typed pointer. -/
+def addressOf (p : IPlace) (rt : RTy) : LM IPlace := do
+  let tmp ← liftM (temp (.ptr rt))
+  emit (.assign ⟨tmp, []⟩ (.address p))
+  pure ⟨tmp, []⟩
+
+/-- The address of a concrete place as a byte pointer. -/
+def byteAddress (p : IPlace) : LM IOperand := do
+  let it ← liftM (typeOf P bytePtr)
+  let tmp ← liftM (temp bytePtr)
+  emit (.assign ⟨tmp, []⟩ (.pointerCast (.read p) it))
+  pure (.read ⟨tmp, []⟩)
+
+/-- Setting or removing a tag preserves the pointer. Only extraction
+of the numeric tag observes an integer address. -/
+def tagWord (op : MemOp) (p w : IOperand) : LM IValue := do
+  if op == .tagSet then return .pointerTag p w
+  if op == .tagClear then return .pointerClear p w
+  let addr ← liftM (temp (← liftM wordR))
+  emit (.assign ⟨addr, []⟩ (.pointerAddress p))
+  return .prim .and .checked (.read ⟨addr, []⟩) w
+
+def wordStorage (p : IPlace) (rt : RTy) : LM IOperand := do
+  byteAddress P (← addressOf p rt)
+
+/-- The nullable enum and the transparent wrapper each contain exactly
+one word. Neither needs a variant projection. -/
+def tagStatic (op : MemOp) (ins : List Kernel.Ty) (ret : Result KTm KTy)
+    (os : List IOperand) : LM IValue := do
+  let ([src, _], .owned t, [p, n]) := (ins, ret, os) | throwE (unsupported "invalid pointer tag")
+  let src ← liftE (rty P src)
+  let input ← liftM (temp src)
+  emit (.assign ⟨input, []⟩ (.use p))
+  let tmp ← liftM (temp bytePtr)
+  let raw ← wordStorage P ⟨tmp, []⟩ bytePtr
+  let from_ ← wordStorage P ⟨input, []⟩ src
+  let width := IOperand.sizeOf (← liftM (typeOf P bytePtr))
+  emit (.copyBytes raw from_ width)
+  let v ← tagWord op (.read ⟨tmp, []⟩) n
+  if op == .tagBits then return v
+  emit (.assign ⟨tmp, []⟩ v)
+  let rt ← liftE (rty P t)
+  let out ← liftM (temp rt)
+  let dst ← wordStorage P ⟨out, []⟩ rt
+  emit (.copyBytes dst raw width)
+  return .use (.read ⟨out, []⟩)
+
 /-- A primitive operation: its runtime arguments are its operands, and its
 proofs, if any, are erased already (`core.check.prim`). An overflowing
 operation gives the pair of its wrapped result and whether the exact one
@@ -2606,6 +2655,8 @@ def intrinsic (i : Intrinsic) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as 
       emit (.free p)
       return .use .unit
     if op == .freshEmpty then return ← bareBlock P ret .emptyPtr
+    if op matches .tagSet | .tagClear | .tagBits then
+      return ← tagStatic P op ins ret os
     if op == .ptrAddress then
       let [p] := os | throwE (unsupported "invalid pointer address")
       return .pointerAddress p
@@ -2737,6 +2788,14 @@ def memDyn (op : MemOp) (types : List Kernel.Ty) (ret : Result KTm KTy) (as : Li
       return .use .unit
     let .whole path _ ← dynField P l S mark | throwE (unsupported "a static mut without its mark")
     return ← markStatic P (.mem op) (path.then (.payload 1 0)).ir ret
+  if op matches .tagSet | .tagClear | .tagBits then
+    let ([T, _], [p, .val o]) := (types, as) | throwE (unsupported "invalid pointer tag")
+    let src ← ptrArg P T p
+    let some n ← operand P o | throwE (unsupported "missing tag or mask")
+    let v ← tagWord op src n
+    if op == .tagBits then return v
+    writePointer P dest v
+    return .use .unit
   if op == .ptrAddress then
     let ([T], [p]) := (types, as) | throwE (unsupported "invalid pointer address")
     return .pointerAddress (← ptrArg P T p)
@@ -2780,19 +2839,6 @@ def memDyn (op : MemOp) (types : List Kernel.Ty) (ret : Result KTm KTy) (as : Li
   | .writeBytes, [d, b, n] => emit (.setBytes (← ptr d) (← oneArg P (.int 8 false false) b) (← bytes n))
   | _, _ => throwE (unsupported "a memory operation with the wrong operands")
   pure (.use .unit)
-
-/-- `&p` for a concrete place, as a typed pointer. -/
-def addressOf (p : IPlace) (rt : RTy) : LM IPlace := do
-  let tmp ← liftM (temp (.ptr rt))
-  emit (.assign ⟨tmp, []⟩ (.address p))
-  pure ⟨tmp, []⟩
-
-/-- The address of a concrete place as a byte pointer. -/
-def byteAddress (p : IPlace) : LM IOperand := do
-  let it ← liftM (typeOf P bytePtr)
-  let tmp ← liftM (temp bytePtr)
-  emit (.assign ⟨tmp, []⟩ (.pointerCast (.read p) it))
-  pure (.read ⟨tmp, []⟩)
 
 /-- A representation copy. In a shared body either end can have its
 own layout witness. No typed load is performed at the source address.
@@ -4674,6 +4720,8 @@ def IValue.json : IValue → Json
   | .tryAlloc n a => tagged "tryAlloc" (arr [n.json, a.json])
   | .isNull p => tagged "isNull" p.json
   | .nullPtr => "nullPtr"
+  | .pointerTag p n => tagged "pointerTag" (arr [p.json, n.json])
+  | .pointerClear p m => tagged "pointerClear" (arr [p.json, m.json])
   | .pointerAddress o => tagged "pointerAddress" o.json
   | .pointerCast o t => tagged "pointerCast" (arr [o.json, t.json])
 

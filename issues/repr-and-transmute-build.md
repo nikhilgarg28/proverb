@@ -1507,3 +1507,26 @@ allocator, the typed inventories and the positive gap scan after the
 test change. Checked 258 rejection marks and 173 positive programs
 across the ten affected groups. Workspace Clippy passed with warnings
 denied.
+
+### Pointer tags in one word
+
+Tagged carries an optional pointer at run time. Its original pointer
+and the tag are logical. The mask is a constant parameter. The Lean
+machine proof separates provenance from address bits, proves recovery
+for an arbitrary mask and gives the arithmetic forms for high and low
+masks. The source interpreter and both erasure strategies recovered a
+pointer, used it to access memory and returned the tag for masks 7, 5
+and the top bit.
+
+LLVM uses a non-inbounds byte offset and llvm.ptrmask. In release IR
+for callable low and high mask probes with a variable pointer, both
+instructions survived and neither probe contained inttoptr. C updates
+the object representation of the pointer with unsigned bytes. Cranelift
+uses word operations. A tag on None, a low tag, a high tag and a mask
+with a gap all returned 42 on all three backends in dev and release.
+The live probes changed a cell through the recovered pointer and read
+it through the original.
+
+The original tag examples pass, including P0312 for an oversized tag.
+All four tag driver tests and workspace Clippy passed. Checked the
+typed inventories, 258 rejection marks and 175 positive programs.

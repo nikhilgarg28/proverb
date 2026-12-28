@@ -174,6 +174,41 @@ private def offsetRun (base : Program) (i : Int) : Program :=
     fns := ("cast", MemRunLitmus.memSig .ptrCast) :: ("advance", advance) :: ("offset", MemRunLitmus.memSig .offset) :: P.fns
     bodies := ("advance", step) :: P.bodies }
 
+-- The tag is the value stored through the recovered pointer and then
+-- read through the original pointer. Neither address nor allocation
+-- number is compared across the two machines.
+open MemRunLitmus (alloc let_ op p_ un freeP) in
+private def taggedRun (base : Program) (mask digit : Nat) : Program :=
+  let E := MemRunLitmus.usize
+  let T := GenericRunLitmus.T
+  let option (t : Ty) : Ty := .named "foundation::option::Option" [.ptr t] [] []
+  let O : EnumDecl := {
+    name := "foundation::option::Option", typeParams := [{ name := "T" }],
+    variants := [("Some", [T]), ("None", [])], plain := true }
+  let W : StructDecl := {
+    name := "foundation::mem::Tagged",
+    typeParams := [{ name := "T" }, { name := "M", const := true }],
+    fields := [("word", option T)], plain := true }
+  let args : List Ty := [E, .const (.lit mask)]
+  let word : Ty := .named W.name args [] []
+  let body : S :=
+    alloc "p" E 8 8 <|
+    let_ "o" (option E) (.variant (option E) "Some" [.copy (loc "p")] []) <|
+    let_ "word" word (GenericRunLitmus.call "mark" args [p_ "o", .val (un digit)]) <|
+    let_ "bits" E (GenericRunLitmus.call "bits" args [p_ "word", .val (un mask)]) <|
+    let_ "back" (option E) (GenericRunLitmus.call "clear" args [p_ "word", .val (un mask)]) <|
+    .case (.move (loc "back")) "h" [
+      ("Some", some ["q"],
+        op "w" "store" E [p_ "q", p_ "bits"] <|
+        let_ "x" E (GenericRunLitmus.call "load" [E] [p_ "p"]) <|
+        freeP "p" <| .ret (.copy (loc "x")) []),
+      ("None", some [], freeP "p" <| .ret (un 0) [])]
+  let P := MemRunLitmus.program base E E body
+  { P with
+    enums := O :: P.enums, structs := W :: P.structs
+    fns := [("mark", MemRunLitmus.memSig .tagSet), ("bits", MemRunLitmus.memSig .tagBits),
+      ("clear", MemRunLitmus.memSig .tagClear)] ++ P.fns }
+
 -- Distinct synthetic regions can erase to the same pointer. The shared
 -- address permits empty transfers but never a single byte of storage.
 private def emptyTransfer (word bytes : Nat) : IRRun.M Unit := do
@@ -379,6 +414,16 @@ def main : IO UInt32 := do
       (syntheticRange base 1 {fuel := 100} matches .error (.stuck "a memory operation outside its block")) do
     IO.println "FAIL synthetic zero-byte region"
     bad := bad + 1
+  for (mask, digit) in [(7, 5), (2^63, 2^63), (5, 4)] do
+    let marked := taggedRun base mask digit
+    let reads : Run.Outcome → Bool
+      | .returned [.int n] => n == (digit : Int)
+      | _ => false
+    unless reads (Run.run marked "main") &&
+        (match Erase.link marked with | .ok ir => reads (IRRun.run ir) | .error _ => false) &&
+        (match Erase.link marked .alwaysShare with | .ok ir => reads (IRRun.run ir) | .error _ => false) do
+      IO.println s!"FAIL tagged memory access with mask {mask}"
+      bad := bad + 1
   let displaced := offsetRun base 1
   let first : Run.Outcome → Bool
     | .returned [.int 3] => true
