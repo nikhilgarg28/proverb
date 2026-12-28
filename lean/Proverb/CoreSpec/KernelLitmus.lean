@@ -5504,7 +5504,16 @@ def unionCases : List TraitCase :=
       needs := [{ name := "h", ty := slotIs (.var "T") (v "s") "Full" }], ret := .owned (.param "T") }
   let case_ (name : String) (decl : EnumDecl) (sig : Sig) (body : S) (expect : String) : TraitCase :=
     { name, enums := [decl], fns := [("pair_get", pairGetSig), ("drop", dropPrimSig)], sig, body, expect }
-  [ case_ "a union's variant fixed by select, its payload read" (slotDecl true) (readSig "Full")
+  let observation (payload : KTm) : EnumDecl :=
+    let source := KTm.shapeTy (.named "Slot" (.ofList [payload]))
+    let bytes := listTy (intTy 8 false)
+    let body := KTm.lam bytes (.lam source (.lam (c "Nat") (.lam (c "Nat") (.bound 3))))
+    { slotDecl true with fixedLayout := true, storage := some body }
+  [ case_ "a shared observation at the declared snapshot" (observation (.var "T")) (readSig "Full")
+      (.select (loc "s") "Full" (v "h") read) "ok",
+    case_ "a shared observation specialized at another snapshot" (observation boolTy) (readSig "Full")
+      (.select (loc "s") "Full" (v "h") read) "layout.repr.common",
+    case_ "a union's variant fixed by select, its payload read" (slotDecl true) (readSig "Full")
       (.select (loc "s") "Full" (v "h") read) "ok",
     case_ "a union's payload read with no variant fixed" (slotDecl true) (readSig "Full") read
       "core.check.select",

@@ -3606,7 +3606,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// only where the implementation is known and supplies the member.
     /// `selected` is the implementation where `fid` is a trait's own
     /// declaration of the member.
-    fn unfold_access(&mut self, fid: FnId, selected: Option<ImplId>, span: Span) -> Option<FnId> {
+    fn unfold_access(
+        &mut self,
+        fid: FnId,
+        selected: Option<ImplId>,
+        arguments: &[Ty],
+        span: Span,
+    ) -> Option<FnId> {
         use crate::logical_access::{Context, Denied, access};
         let sigs = self.cx.sigs;
         // where the callee is declared is part of its identity, read
@@ -3633,6 +3639,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // the implementation whose member is opened, if any
         let (imp_id, target) = match (callee.owner, callee.trait_owner) {
             (None, None) => {
+                // The equation for a shared read is visible when its
+                // source is known to be a fixed union. Unknown parameters
+                // keep the ordinary free-function access rules.
+                if callee.name == "common_bytes"
+                    && let Some(item) = world.lang_item("parts.common_bytes")
+                    && sigs.fn_of_item.get(&item) == Some(&fid)
+                    && let [source] = arguments
+                    && let Kind::Adt(id, _) = self.kind(*source)
+                    && let adt = &sigs.adts[&id]
+                    && adt.kind == AdtKind::Union
+                    && adt.fixed_repr.is_some()
+                {
+                    self.cx.reader.item(id);
+                    return Some(fid);
+                }
                 if access(
                     world,
                     Context {
@@ -4953,7 +4974,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // An opening is checked only after the ordinary call's evidence
         // is available, even for clients that do not retain typed bodies.
         for (i, (node, span)) in std::mem::take(&mut self.unfolds).into_iter().enumerate() {
-            let Some(((_, fid, _), evidence)) = calls
+            let Some(((_, fid, arguments), evidence)) = calls
                 .iter()
                 .zip(&call_impls)
                 .rev()
@@ -4965,7 +4986,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Some(CallImpl::Impl { id, .. }) => Some(*id),
                 _ => None,
             };
-            if let Some(target) = self.unfold_access(*fid, selected, span)
+            if let Some(target) = self.unfold_access(*fid, selected, arguments, span)
                 && i < self.signature_unfolds
             {
                 self.exposure.push(Use::Opening(node, target));

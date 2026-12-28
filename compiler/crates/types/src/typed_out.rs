@@ -976,6 +976,55 @@ impl<'a> Emit<'a> {
         Ok(found)
     }
 
+    /// Select the byte writers of a fixed union in the scope of its
+    /// declaration. A missing implementation is ordinary here. A payload
+    /// can have just a few readable fields or a pointer word.
+    fn byte_writers(&mut self, at: Node<'_>, payloads: &[Ty]) -> R<Vec<t::Callee>> {
+        let Some(item) = self.resolved.world.lang_item("bytes.into") else {
+            return Ok(vec![]);
+        };
+        let Some(fid) = self
+            .sigs
+            .traits
+            .get(&item)
+            .and_then(|tr| {
+                tr.methods
+                    .iter()
+                    .find(|f| self.sigs.fns[f.0 as usize].name == "bytes")
+            })
+            .copied()
+        else {
+            return Ok(vec![]);
+        };
+        let mut store = crate::ty::Types::resume(&self.sigs.interner, self.view.local.clone());
+        let mut writers = vec![];
+        for &ty in payloads {
+            if let Some(evidence) = crate::founded::projection_evidence(
+                self.sigs,
+                &mut store,
+                self.owner,
+                self.assumed,
+                item,
+                &[ty],
+            ) {
+                writers.push((ty, evidence));
+            }
+        }
+        self.read_more(at, store.into_local())?;
+        let mut out = vec![];
+        for (ty, evidence) in writers {
+            out.push(t::Callee {
+                item: self.path(fn_path(self.resolved, self.sigs, fid)),
+                types: vec![self.ty(at, ty)?],
+                logical: vec![],
+                impls: vec![self.impl_ref(at, &evidence)?],
+                outputs: vec![],
+                agree: vec![],
+            });
+        }
+        Ok(out)
+    }
+
     /// What meets the bounds of each bounded struct or enum instance
     /// written since the last call, and the trait of each such projection
     /// (`TypedDecl.type_impls`, `core.check.evidence`): found under the
@@ -8322,8 +8371,21 @@ pub fn emit_adt(
                 }
                 variants.push((v.name.clone(), fields));
             }
+            let byte_writers =
+                if adt.kind == crate::items::AdtKind::Union && adt.fixed_repr.is_some() {
+                    let mut payloads = Vec::new();
+                    for ty in adt.variants.iter().flat_map(|v| &v.payload) {
+                        if !payloads.contains(ty) {
+                            payloads.push(*ty);
+                        }
+                    }
+                    e.byte_writers(decl, &payloads)?
+                } else {
+                    vec![]
+                };
             e.type_impls(decl)?;
             t::DeclKind::Enum(t::EnumDecl {
+                byte_writers,
                 fixed_layout: adt.fixed_repr.is_some() || adt.foreign,
                 type_params,
                 variants,

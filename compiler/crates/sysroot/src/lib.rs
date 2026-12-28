@@ -849,6 +849,7 @@ mod tests {
             // vector would consume the next field as a vector length.
             for (name, declared) in [("Implicit", false), ("Explicit", true)] {
                 p.enums.push(c::EnumDecl {
+                    storage: None,
                     fixed_layout: false,
                     name: name.into(),
                     type_params: vec![],

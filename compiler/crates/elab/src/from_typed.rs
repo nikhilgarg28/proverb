@@ -204,6 +204,9 @@ pub struct Env {
     /// The structs and enums as Core declares them, for deciding which
     /// values need a drop (`core.ctx.drop`).
     pub adts: (LayeredVec<c::StructDecl>, LayeredVec<c::EnumDecl>),
+    /// A checked logical function for each fixed union.
+    #[serde(default)]
+    observations: LayeredMap<String, c::TmTree>,
     /// The `drop` function of each `Drop` implementation, by path
     /// (`core.check.drop-def`).
     pub drop_fns: LayeredSet<String>,
@@ -270,6 +273,11 @@ pub struct Env {
     /// The logic fn that is the language item "logic.pow": the power Core
     /// states shifts with (`Lang.pow`).
     pub pow_fn: Option<String>,
+    /// Logical address projections for whole words in a shared union read.
+    #[serde(default)]
+    ptr_addr: Option<String>,
+    #[serde(default)]
+    option_addr: Option<String>,
     /// The trait `DecidableEq` (language item `logic.decidable_eq`).
     decidable_eq: Option<String>,
     /// Logical indexing of an array or slice model uses the same element
@@ -723,6 +731,7 @@ impl Env {
     fn share(&mut self) {
         self.adts.0.freeze();
         self.adts.1.freeze();
+        self.observations.freeze();
         self.model_inductives.freeze();
         self.members.freeze();
         self.structs.freeze();
@@ -1522,6 +1531,7 @@ impl Env {
             perms: LayeredSet::new(),
             enums: LayeredMap::new(),
             adts: (LayeredVec::new(), LayeredVec::new()),
+            observations: LayeredMap::new(),
             drop_fns: LayeredSet::new(),
             large_types: BTreeSet::new(),
             semantic_access: BTreeSet::new(),
@@ -1545,6 +1555,8 @@ impl Env {
             unreachable_fns: LayeredSet::new(),
             statics: LayeredMap::new(),
             pow_fn: None,
+            ptr_addr: None,
+            option_addr: None,
             decidable_eq: None,
             list_get: None,
             byte_fits: None,
@@ -1785,6 +1797,10 @@ impl Env {
                     }
                     if f.attrs.lang.as_deref() == Some(POW) {
                         env.pow_fn = Some(path.clone());
+                    } else if f.attrs.lang.as_deref() == Some("mem.ptr_addr") {
+                        env.ptr_addr = Some(path.clone());
+                    } else if f.attrs.lang.as_deref() == Some("mem.option_addr") {
+                        env.option_addr = Some(path.clone());
                     } else if f.attrs.lang.as_deref() == Some("list.get") {
                         env.list_get = Some(path.clone());
                     } else if f.attrs.lang.as_deref() == Some("bytes.fits") {
@@ -2379,6 +2395,18 @@ impl Env {
         // Only unresolved witnesses can depend on the receiver's field
         // shapes. Retry them with the newly available aggregate layouts.
         collect_witnesses(&mut env);
+        // The writer calls in each observation need the implementations'
+        // logical members. Logical clients in this package need the
+        // observation by the time their signatures are lowered.
+        for &d in &aggregates {
+            if let t::DeclKind::Enum(e) = &d.kind
+                && e.union
+                && e.fixed_layout
+                && let Some(body) = Types::new(&env, d).union_observation(e)
+            {
+                env.observations.insert(d.path_of(d.path).to_string(), body);
+            }
+        }
         // A logic fn that does not lower keeps none, and its own
         // elaboration reports why. A logic fn is lowered after the logic
         // fns its declaration names, so a call meets the callee's
@@ -3773,6 +3801,10 @@ fn elaborate_with_reads(
                 copy: e.copy,
                 drop: e.drop.map(|f| d.path_of(f).to_string()),
                 union: e.union,
+                storage: env
+                    .observations
+                    .get(d.path_of(d.path))
+                    .map(|t| c::tree::id(st, t)),
                 phantom: e.phantom,
             }))
         }

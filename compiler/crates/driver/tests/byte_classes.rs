@@ -1521,3 +1521,147 @@ fn main() {}"#;
         .replace("reads_valid<T>(b, x, r)", "reads_valid<T>(b, x, _)");
     refused(&missing, "P0312", "proves");
 }
+
+#[test]
+fn opening_a_common_read_selects_the_active_bytes() {
+    // The law covers any offset and length inside both variants.
+    // Its proof removes the totalizing suffix using the field widths.
+    let program = r#"use foundation::mem::{IntoBytes, common_bytes, part, first_part, bytes_len, part_size};
+use foundation::logical::{Snap, repeat, len};
+
+#[repr(C)]
+union Choice { A(u32), B([u8; 4]) }
+
+logic fn active(u: Snap<Choice>, o: Nat, n: Nat, _range: @(o + n <= 4)) -> @(
+    common_bytes<Choice>(u, o, n) === match u {
+        Choice::A(x) => part(<u32 as IntoBytes>::bytes(x), o, n),
+        Choice::B(b) => part(<[u8; 4] as IntoBytes>::bytes(b), o, n),
+    }
+) {
+    let _opened = prove!(common_bytes<Choice>(u, o, n) === unfold!(common_bytes<Choice>(u, o, n)));
+    let _len: @(len(match u {
+        Choice::A(x) => part(<u32 as IntoBytes>::bytes(x), o, n),
+        Choice::B(b) => part(<[u8; 4] as IntoBytes>::bytes(b), o, n),
+    }) === n) = match u {
+        Choice::A(x) => {
+            let _s = bytes_len<u32>(x);
+            let _p = part_size(<u32 as IntoBytes>::bytes(x), o, n, _);
+            _
+        },
+        Choice::B(b) => {
+            let _s = bytes_len<[u8; 4]>(b);
+            let _p = part_size(<[u8; 4] as IntoBytes>::bytes(b), o, n, _);
+            _
+        },
+    };
+    let _trim = first_part(match u {
+        Choice::A(x) => part(<u32 as IntoBytes>::bytes(x), o, n),
+        Choice::B(b) => part(<[u8; 4] as IntoBytes>::bytes(b), o, n),
+    }, repeat(n, snap!(0u8)), n, _len);
+    _
+}
+fn main() {}"#;
+    accepted(program);
+    let shifted = program.replacen("::bytes(x), o, n", "::bytes(x), o + 1, n", 1);
+    refused(&shifted, "P0312", "proves");
+}
+
+#[test]
+fn opening_a_common_read_uses_the_payloads_writer() {
+    accepted(
+        r#"use foundation::mem::{IntoBytes, common_bytes, part};
+use foundation::logical::{Snap, append, repeat};
+
+#[repr(C)]
+union Choice<T: Copy + IntoBytes> { A(T), B([u8; 4]) }
+
+logic fn active<T: Copy + IntoBytes>(u: Snap<Choice<T>>, o: Nat, n: Nat) -> @(
+    common_bytes<Choice<T>>(u, o, n) === part(append(match u {
+        Choice::A(x) => part(<T as IntoBytes>::bytes(x), o, n),
+        Choice::B(b) => part(<[u8; 4] as IntoBytes>::bytes(b), o, n),
+    }, repeat(n, snap!(0u8))), 0, n)
+) {
+    let _opened = prove!(common_bytes<Choice<T>>(u, o, n) === unfold!(common_bytes<Choice<T>>(u, o, n)));
+    _
+}
+fn main() {}"#,
+    );
+}
+
+#[test]
+fn a_missing_union_equation_never_means_all_zeros() {
+    // Two distinct A variants can have different first bytes, even
+    // though their padded payloads have no IntoBytes implementation.
+    refused(
+        r#"use foundation::mem::common_bytes;
+use foundation::logical::Snap;
+#[repr(C)]
+#[derive(Copy)]
+struct Padded { a: u8, b: u32 }
+#[repr(C)]
+union Choice { A(Padded), B(u8) }
+logic fn forget(a: Snap<Choice>, b: Snap<Choice>) -> @(
+    common_bytes<Choice>(a, 0, 1) === common_bytes<Choice>(b, 0, 1)
+) {
+    let _left = prove!(common_bytes<Choice>(a, 0, 1) === unfold!(common_bytes<Choice>(a, 0, 1)));
+    let _right = prove!(common_bytes<Choice>(b, 0, 1) === unfold!(common_bytes<Choice>(b, 0, 1)));
+    _
+}
+fn main() {}"#,
+        "P0312",
+        "proves",
+    );
+}
+
+#[test]
+fn a_union_observes_the_address_of_its_own_pointer() {
+    let program = r#"use foundation::mem::{layout_size, common_bytes, digits, part};
+use foundation::logical::{append, repeat};
+
+#[repr(C)]
+union Choice {
+    A(usize),
+    B(Ptr<u32>),
+    C(Option<Ptr<u8>>),
+}
+
+fn read(p: Ptr<u32>, q: Option<Ptr<u8>>) {
+    let b = Choice::B(p);
+    let c = Choice::C(q);
+    let _x = prove!(
+        common_bytes<Choice>(snap!(b), 0, layout_size<usize>())
+            === unfold!(common_bytes<Choice>(snap!(b), 0, layout_size<usize>()))
+    );
+    prove!(
+        common_bytes<Choice>(snap!(b), 0, layout_size<usize>())
+            === part(
+                append(
+                    part(digits(p.addr(), layout_size<usize>()), 0, layout_size<usize>()),
+                    repeat(layout_size<usize>(), snap!(0u8)),
+                ),
+                0,
+                layout_size<usize>(),
+            )
+    );
+    let _y = prove!(
+        common_bytes<Choice>(snap!(c), 0, layout_size<usize>())
+            === unfold!(common_bytes<Choice>(snap!(c), 0, layout_size<usize>()))
+    );
+    prove!(
+        common_bytes<Choice>(snap!(c), 0, layout_size<usize>())
+            === part(
+                append(
+                    part(digits(q.addr(), layout_size<usize>()), 0, layout_size<usize>()),
+                    repeat(layout_size<usize>(), snap!(0u8)),
+                ),
+                0,
+                layout_size<usize>(),
+            )
+    );
+}
+
+fn main() {}"#;
+    accepted(program);
+    let wrong = program.replacen("digits(p.addr()", "digits(q.addr()", 1);
+    refused(&wrong, "P0312", "cannot prove");
+}

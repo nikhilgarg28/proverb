@@ -432,6 +432,11 @@ pub struct StructDecl {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EnumDecl {
+    /// Calls to IntoBytes::bytes for payloads of a fixed union.
+    /// The receiver identifies the field type. The witnesses use
+    /// the same trait selection as an explicit call in this scope.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub byte_writers: Vec<Callee>,
     /// Its representation is fixed by the source (layout.repr.common).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fixed_layout: bool,

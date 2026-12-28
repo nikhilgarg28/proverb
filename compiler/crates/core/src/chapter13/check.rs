@@ -7912,6 +7912,32 @@ fn proof_indices_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Ch
 /// (two need a tag at run time), whose payloads are Phantom under its own
 /// type parameters.
 fn enum_representation_ok(k: &Kernel<'_>, st: &mut Store, d: &super::EnumDecl) -> Chk<()> {
+    if let Some(observe) = d.storage {
+        let under = k.scoped(d.type_params.clone());
+        let me = Ty::Named {
+            name: d.name.clone(),
+            args: d.type_params.iter().map(TyParam::arg).collect(),
+            indices: vec![],
+            evidence: super::Evidence(
+                d.type_params
+                    .iter()
+                    .flat_map(super::kernel::bound_evs)
+                    .collect(),
+            ),
+        };
+        let snap = under.image(st, &me);
+        let want = super::kernel::storage_type(super::tree::tree(st, snap));
+        let ty = LogicalTy::Ty {
+            r#type: super::tree::id(st, &want),
+        };
+        if !d.fixed_layout || !d.union || under.check(st, &[], &observe, &ty).is_err() {
+            return Err(CoreError::new(
+                Rule::LayoutReprCommon,
+                "a fixed union's observation must give a byte list for a snapshot and a range",
+            )
+            .in_decl(&d.name));
+        }
+    }
     let valid = match d.tag {
         None => d.tag_values.is_empty(),
         Some(Ty::Int { width, size, .. }) => {

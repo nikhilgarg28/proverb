@@ -175,6 +175,7 @@ impl<T: ?Discard> Ptr<T> {
         self.loc().addr()
     }
 
+    #[attr(Lang { item: "mem.ptr_addr" })]
     pub logic fn addr(self) -> Nat {
         (base(self.block_addr().blk) + self.block_addr().off) % (USIZE_MAX + 1)
     }
@@ -184,6 +185,7 @@ impl<T: ?Discard> Ptr<T> {
 }
 
 impl<T: ?Discard> Option<Ptr<T>> {
+    #[attr(Lang { item: "mem.option_addr" })]
     pub logic fn addr(self) -> Nat {
         match self {
             Some(p) => p.addr(),
@@ -3294,9 +3296,12 @@ logic fn skip_prefix(xs: List<Snap<u8>>, ys: List<Snap<u8>>, i: Nat, end: Nat) -
     }
 }
 
-logic fn first_part(xs: List<Snap<u8>>, ys: List<Snap<u8>>, n: Nat, _size: @(len(xs) === n)) -> @(
-    part(logical::append(xs, ys), 0, n) === xs
-) {
+pub logic fn first_part(
+    xs: List<Snap<u8>>,
+    ys: List<Snap<u8>>,
+    n: Nat,
+    _size: @(len(xs) === n),
+) -> @(part(logical::append(xs, ys), 0, n) === xs) {
     let _n = length_is_len(xs);
     let _step = take_prefix(xs, ys);
     let _end = prove!(length(xs) === 0 + n);
@@ -7104,13 +7109,26 @@ impl<T: ?Discard, const MASK: usize> Tagged<T, MASK> {
 #[attr(Lang { item: "parts.common_at" })]
 pub logic fn common_at<U: ?Discard, B: ?Discard>(o: Nat) -> Prop;
 
-// Only the common range of a variant is observable. Its storage has no
-// public equation. Totalize the length outside that range as well.
+// Without an equation the representation stays opaque, including
+// where the fields are known only through a bound.
 #[attr(Lang { item: "parts.common_storage" })]
 logic fn common_storage<U: ?Discard>(u: Snap<U>, o: Nat, n: Nat) -> List<Snap<u8>>;
 
+#[attr(Lang { item: "parts.common_observe" })]
+logic fn common_observe<U: ?Discard>(unknown: List<Snap<u8>>, u: Snap<U>, o: Nat, n: Nat) -> List<
+    Snap<u8>,
+>;
+
+#[attr(Lang { item: "parts.common_bytes" })]
 pub logic fn common_bytes<U: ?Discard>(u: Snap<U>, o: Nat, n: Nat) -> List<Snap<u8>> {
-    part(logical::append(common_storage<U>(u, o, n), logical::repeat(n, snap!(0u8))), 0, n)
+    part(
+        logical::append(
+            common_observe<U>(common_storage<U>(u, o, n), u, o, n),
+            logical::repeat(n, snap!(0u8)),
+        ),
+        0,
+        n,
+    )
 }
 
 logic fn common_count<U: ?Discard>(u: Snap<U>, o: Nat, n: Nat) -> @(
@@ -7118,10 +7136,17 @@ logic fn common_count<U: ?Discard>(u: Snap<U>, o: Nat, n: Nat) -> @(
 ) {
     let _copies = logical::repeat_spec(n, snap!(0u8));
     let _count: @(len(logical::repeat(n, snap!(0u8))) === n) = _;
-    let _total = logical::len_append(common_storage<U>(u, o, n), logical::repeat(n, snap!(0u8)));
+    let _total =
+        logical::len_append(
+            common_observe<U>(common_storage<U>(u, o, n), u, o, n),
+            logical::repeat(n, snap!(0u8)),
+        );
     let _size =
         part_size(
-            logical::append(common_storage<U>(u, o, n), logical::repeat(n, snap!(0u8))),
+            logical::append(
+                common_observe<U>(common_storage<U>(u, o, n), u, o, n),
+                logical::repeat(n, snap!(0u8)),
+            ),
             0,
             n,
             _,

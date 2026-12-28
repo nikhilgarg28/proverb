@@ -715,6 +715,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
+            byte_writers: vec![],
             fixed_layout: false,
             tag: None,
             tag_values: vec![],
@@ -1207,6 +1208,7 @@ fn generic_opt() -> t::TypedDecl {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
+            byte_writers: vec![],
             fixed_layout: false,
             tag: None,
             tag_values: vec![],
@@ -1611,6 +1613,7 @@ fn generic_choice() -> t::TypedDecl {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
+            byte_writers: vec![],
             fixed_layout: false,
             tag: None,
             tag_values: vec![],
@@ -3119,6 +3122,7 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
         (
             path,
             t::DeclKind::Enum(t::EnumDecl {
+                byte_writers: vec![],
                 fixed_layout: false,
                 tag: None,
                 tag_values: vec![],
@@ -3465,6 +3469,7 @@ fn a_logic_match_on_a_recursive_type_skips_the_hypothesis() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
+            byte_writers: vec![],
             fixed_layout: false,
             tag: None,
             tag_values: vec![],
@@ -3644,6 +3649,7 @@ fn nats_decl() -> t::TypedDecl {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
+            byte_writers: vec![],
             fixed_layout: false,
             tag: None,
             tag_values: vec![],

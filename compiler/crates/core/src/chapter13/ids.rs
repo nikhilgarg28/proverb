@@ -277,6 +277,7 @@ impl EnumDecl {
             copy: _,
             drop: _,
             model,
+            storage,
             union: _,
             tag: _,
             fixed_layout: _,
@@ -284,6 +285,9 @@ impl EnumDecl {
             phantom: _,
         } = self;
         ty_params(type_params, m);
+        if let Some(t) = storage {
+            *t = m.tm(*t);
+        }
         named(variants, m, |ts, m| types(ts, m));
         if let Some(t) = model {
             *t = m.tm(*t);

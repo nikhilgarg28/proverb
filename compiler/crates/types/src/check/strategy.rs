@@ -356,7 +356,7 @@ impl<'r> Fcx<'_, 'r> {
                 "a logic fn with no body has nothing to open",
             );
         }
-        self.unfold_access(fid, selected, n.span())
+        self.unfold_access(fid, selected, &[], n.span())
     }
 
     fn permission(&mut self, t: Ty) -> bool {

@@ -1896,3 +1896,26 @@ The library comparison for 094cad07 included reads_valid and 21
 declarations of sound. Lean accepted 4,872 definitions, 348 inductive
 types and 12,488 judgements. Both wrong definitions were refused. The
 13 arithmetic declarations in lean-unfinished-judgements.md remain.
+
+### Opening the bytes of a fixed union
+
+An observation belongs to the declaration of the union, indexed by its
+snapshot. Instantiate it at the source type, including through calls of
+generic functions. Both kernels check the function's type. The two new
+kernel programs differ in the type of the snapshot the function takes.
+The second, which would use the observation of a different type, must be
+refused even when the two layouts agree.
+
+For a payload with a writer the equation selects part of its bytes. For
+a pointer word it selects the digits of its own address. The choice of
+variant is made on the snapshot and adds no tag to the runtime value.
+Where there is no equation, use the original opaque observation. A list
+of zeros would prove a false equality between unrelated snapshots.
+
+Eight focused driver tests and five pointer and union tests passed.
+These include opening a generic union, removing the padding of the
+result within bounds, and refusing a shifted read, another pointer's
+address and the false equality. The four typed inventories and the
+diagnostic checks passed. Workspace Clippy found two test declarations
+missing the new optional field. After fixing them it passed with
+warnings denied.

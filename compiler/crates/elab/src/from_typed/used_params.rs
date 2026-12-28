@@ -1,6 +1,6 @@
 //! How much a logic fn uses of its run-time type parameters.
 //!
-//! Core gives a run-time type parameter `T` eight variables: its snapshot
+//! Core gives a run-time type parameter `T` the following variables: its snapshot
 //! type, its model type, its model function, its layout, its exact type, and
 //! those of `Snap<T>`, `ModelOf<T>` and `T` as arguments (`k::ExactAs`). A
 //! logic fn takes those that it uses. `Ptr<T>::loc` is about an address and
@@ -31,13 +31,16 @@ pub enum Used {
     /// These and its own exact type.
     Exact,
     All,
+    /// The observation of a fixed union, in addition to the ordinary
+    /// type variables. A logic fn passes it only to one that needs it.
+    Storage,
 }
 
 impl Used {
     /// How many of the exact types (`ExactAs::ALL`) it takes.
     pub(super) fn exact(self) -> usize {
         match self {
-            Used::All => 4,
+            Used::All | Used::Storage => 4,
             Used::Exact => 1,
             _ => 0,
         }
@@ -52,6 +55,7 @@ impl Used {
             Used::Values => (0, 4),
             Used::Exact => (0, 5),
             Used::All => (0, 8),
+            Used::Storage => (0, 9),
         };
         vars.into_iter().take(to).skip(from)
     }
@@ -194,7 +198,7 @@ pub(super) fn of(
 
 fn exact(q: &t::TyParam, used: Used) -> Exact {
     match used {
-        Used::All => Exact::Logic,
+        Used::All | Used::Storage => Exact::Logic,
         Used::Exact => Exact::Used,
         _ if q.bounds.is_empty() => Exact::Unused,
         _ => Exact::Bounds,
@@ -228,7 +232,7 @@ impl<'d> Uses<'d> {
     where
         'd: 'a,
     {
-        if before.iter().all(|u| *u == Used::All) {
+        if before.iter().all(|u| *u == Used::Storage) {
             return None;
         }
         let params = f.map_or_else(|| type_params(d), |f| &f.type_params);
@@ -268,7 +272,9 @@ fn start(d: &t::TypedDecl, f: &t::FnDecl) -> Vec<Used> {
         || f.decreases.is_some()
         || !f.wheres.is_empty();
     let used = |q: &t::TyParam| {
-        if record || q.logical || q.r#const || (opaque && !signed(&q.name)) {
+        if lang == Some("parts.common_observe") {
+            Used::Storage
+        } else if record || q.logical || q.r#const || (opaque && !signed(&q.name)) {
             Used::All
         } else if whole || !q.bounds.is_empty() {
             Used::Values
@@ -323,7 +329,7 @@ impl<'a, K: Known> Walk<'a, K> {
             // whether it has bounds matters only for an argument that is no
             // type parameter, of which this says more than is used
             Some(own) => match own.get(i) {
-                Some(Used::All) | None => Exact::Logic,
+                Some(Used::All | Used::Storage) | None => Exact::Logic,
                 Some(Used::Exact) => Exact::Used,
                 Some(_) => Exact::Bounds,
             },
@@ -382,7 +388,9 @@ impl<'a, K: Known> Walk<'a, K> {
     }
 
     fn every(&mut self) {
-        self.used.fill(Used::All);
+        for u in &mut self.used {
+            *u = (*u).max(Used::All);
+        }
     }
 
     /// Uses the type `ty`: all of it, what its values are, or its layout alone.

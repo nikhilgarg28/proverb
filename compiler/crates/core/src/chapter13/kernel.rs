@@ -1677,6 +1677,23 @@ pub fn layout_name(a: &str) -> String {
     [a, "::layout"].concat()
 }
 
+/// The observation of the active variant has to be instantiated at
+/// the source type, even where two types share their shape or layout.
+pub fn storage_name(a: &str) -> String {
+    [a, "::common_storage"].concat()
+}
+
+/// `Kernel.storageType`, before interning.
+pub fn storage_type(snap: super::TmTree) -> super::TmTree {
+    use super::tree as tr;
+    let nat = tr::c("Nat", &[]);
+    let bytes = tr::list_ty(tr::int_ty(8, false));
+    tr::pi(
+        bytes.clone(),
+        tr::pi(snap, tr::pi(nat.clone(), tr::pi(nat, bytes))),
+    )
+}
+
 /// The logical variable for the exact type of the type variable `a`
 /// ([`Kernel::exact`], `core.type.exact`, `Kernel.exactName`), a function of
 /// the type that holds the parts of the tuple types around `a`.
@@ -5690,6 +5707,9 @@ impl<'p> Kernel<'p> {
                 continue;
             }
             vars(st, &mut out, a.clone(), t);
+            if matches!(wanted, Wanted::All) {
+                out.push((storage_name(a), self.storage_term(st, t)));
+            }
             if params.iter().any(|q| q.byte_extent && q.name == *a) {
                 out.extend(self.extent_terms(st, a, t));
             }
@@ -5779,6 +5799,45 @@ impl<'p> Kernel<'p> {
         let (proof, r#type) = (tree::id(st, &proof), tree::id(st, &is_within));
         self.check(st, &[], &proof, &LogicalTy::Ty { r#type })
             .is_ok()
+    }
+
+    /// The logical observation of a fixed union (`Kernel.storageTerm`).
+    /// Instantiate its checked function at the actual type arguments,
+    /// using the same witnesses as the types of its fields.
+    fn storage_term(&self, st: &mut Store, t: &Ty) -> Tm {
+        if let Ty::Param { name } = t {
+            return mk::var(st, &storage_name(name));
+        }
+        if let Ty::Named {
+            name,
+            args,
+            evidence,
+            ..
+        } = t
+            && let Some(d) = declared(&self.program.enums, name)
+            && let Some(body) = d.storage
+        {
+            if args.is_empty() {
+                return body;
+            }
+            let types: Vec<_> = d
+                .type_params
+                .iter()
+                .zip(args)
+                .map(|(q, a)| (q.name.clone(), a.clone()))
+                .collect();
+            let es = evidence_for(&d.type_params, &evidence.0);
+            let vars = self.type_terms(st, Walk::TOP, &types, &d.type_params, Wanted::All, &es);
+            return body.subst(st, &vars);
+        }
+        // Keep the opaque bytes of a type with no equation.
+        use super::tree as tr;
+        let nat = tr::c("Nat", &[]);
+        let bytes = tr::id(st, &tr::list_ty(tr::int_ty(8, false)));
+        let tail = tr::id(st, &tr::lam(nat.clone(), tr::lam(nat, tr::bound(3))));
+        let snap = self.image(st, t);
+        let rest = mk::lam(st, snap, tail);
+        mk::lam(st, bytes, rest)
     }
 
     /// The layout of a runtime type ([`super::layout`]). A type
@@ -7114,6 +7173,13 @@ impl<'p> Kernel<'p> {
         let mut dicts = vec![];
         for a in self.scope.iter().filter(|a| !a.r#const) {
             out.extend(type_var_context(st, self.usize(), &a.name));
+            let observer = storage_type(super::tree::var(&a.name));
+            out.push((
+                storage_name(&a.name),
+                LogicalTy::Ty {
+                    r#type: super::tree::id(st, &observer),
+                },
+            ));
             if a.byte_extent {
                 use super::tree as tr;
                 let nat = tr::c("Nat", &[]);

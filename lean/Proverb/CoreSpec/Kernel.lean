@@ -1350,6 +1350,10 @@ structure EnumDecl where
   /-- A union (`types.union`): its tag is logical, so it has no `case`
   (`core.check.select`) and holds no tag at run time. -/
   union : Bool := false
+  /-- A fixed union's logical observation. An ordinary checked function
+  of its snapshot, the offset and the length, over the declaration's
+  type parameters. It need not inspect a run-time tag. -/
+  storage : Option KTm := none
   /-- The type of an enum with a declared tag's tag, an integer (`layout.repr.tag`): a
   value is a struct of C of the tag and a union of the payloads. Any other enum
   has a tag of the compiler's choice, or none. -/
@@ -3497,6 +3501,27 @@ def indexedVarContext (maxSize : Nat) (v : String) (As : List KTm) : List (Strin
 def typeVarTerms (P : Program) (image : Ty → KTm) (v : String) (T : Ty) : List (String × KTm) :=
   varTerms P image (modelImage P) (modelFn P) v T
 
+/-- The observation belongs to the source type. Unrelated types can
+have the same snapshot type or the same layout. -/
+def storageName (a : String) := a ++ "::common_storage"
+
+def storageType (A : KTm) : KTm :=
+  let bytes := listTy (intTy 8 false)
+  .pi bytes (.pi A (.pi (c "Nat") (.pi (c "Nat") bytes)))
+
+def storageTerm (P : Program) (image : Ty → KTm) (T : Ty) : KTm := Id.run do
+  if let .param a := T then return .var (storageName a)
+  if let .named n ts _ es := T then
+    if let some d := P.enums.find? (·.name == n) then
+      if let some body := d.storage then
+        let vars := typeVarTerms P image
+        let σ := typeTermsWith P vars vars ((d.typeParams.map (·.name)).zip ts)
+          d.typeParams (evidenceFor d.typeParams es)
+        return body.subst σ
+  -- Keep the opaque bytes supplied by the caller whenever the
+  -- declaration has no equation. In particular they are not zeroes.
+  return .lam (listTy (intTy 8 false)) (.lam (image T) (.lam (c "Nat") (.lam (c "Nat") (.bound 3))))
+
 /-- An accessor reborrows the contents of a slice, never its descriptor.
 Only the type parameters of a byte view carry these two variables. -/
 def extentContext (q : TyParam) : List (String × KTy) :=
@@ -3546,7 +3571,9 @@ layouts and dictionaries. -/
 def typeModelTerms (P : Program) (image : Ty → KTm) (types : List (String × Ty))
     (params : List TyParam) (evs : List (String × List Ev) := []) : List (String × KTm) :=
   typeTermsWith P (typeVarTerms P image) (typeVarTerms P image) types params evs ++
-    extentTerms P image types params
+    extentTerms P image types params ++
+    types.filterMap fun (a, T) =>
+      if T matches .const _ then none else some (storageName a, storageTerm P image T)
 
 /-- The fields of a struct type. -/
 def fieldsOf (P : Program) : Ty → Option (List (String × Ty))
@@ -3641,7 +3668,8 @@ def scopeContext (P : Program) : List (String × KTy) :=
     P.assocIndexTys t N (.param a.name) b.args
       (P.broughtEv a (boundsEv [a]) (Bound.isAt b.trait b.args))
   let types := scope.flatMap fun (a, slots) =>
-    typeVarContext P.maxSize a.name ++ extentContext a ++ (slotOrder P slots).flatMap fun (key, b) =>
+    typeVarContext P.maxSize a.name ++ extentContext a ++
+    [(storageName a.name, .ty (storageType (.var a.name)))] ++ (slotOrder P slots).flatMap fun (key, b) =>
       match P.traits.find? (·.name == b.trait) with
       | some t => t.assocs.flatMap fun N =>
           match indexTys a t b N with
@@ -6751,6 +6779,12 @@ def Program.check (P : Program) : Chk Unit := do
           !accepted (Kernel.check { P with scope := d.typeParams } (d.indices.takeWhile (·.1 != x)) (KTy.asType A) (.ty (.sort 0))) then
         throw { decl := d.name, rule := "core.type.exact", detail := s!"its parameter {x} is no proof" }
   for d in P.enums do
+    if let some observe := d.storage then
+      let Q := { P with scope := d.typeParams }
+      let U : Ty := .named d.name (d.typeParams.map (·.arg)) [] (boundsEv d.typeParams)
+      unless d.fixedLayout && d.union &&
+          accepted (Kernel.check Q [] observe (.ty (storageType (image Q U)))) do
+        throw { decl := d.name, rule := "layout.repr.common", detail := "a fixed union's observation must give a byte list for a snapshot and a range" }
     if d.phantom && (d.union || d.variants.length > 1) then
       throw { decl := d.name, rule := "types.class.phantom", detail := "an enum declared Phantom has more than one variant" }
     if d.phantom && !d.variants.all (·.2.all (isPhantom { P with scope := d.typeParams } ·)) then

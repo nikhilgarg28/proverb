@@ -1724,6 +1724,9 @@ pub struct EnumDecl {
     /// (`core.check.select`) and holds no tag at run time.
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub union: bool,
+    /// A checked observation of the active variant (layout.repr.common).
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
+    pub storage: Option<Tm>,
     /// The type of a declared tag, an integer (`layout.repr.tag`): a
     /// value is a struct of C of the tag and a union of the payloads. Any other
     /// enum has a tag of the compiler's choice, or none.

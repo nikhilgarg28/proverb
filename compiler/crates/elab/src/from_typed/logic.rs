@@ -851,6 +851,65 @@ fn branch(ty: &c::TmTree, c: c::TmTree, level: u32, then: c::TmTree, els: c::TmT
     t_::apps(t_::c("Bool.rec", &[level]), [motive, els, then, c, refl])
 }
 
+/// The payload binders and the arm equation are the same for a
+/// written match on a snapshot and a union's observation of its bytes.
+fn snapshot_arm(
+    shape: &c::ShapeTree,
+    scrut: &c::TmTree,
+    variant: &str,
+    fields: &[(String, c::ShapeTree)],
+    body: c::TmTree,
+) -> c::TmTree {
+    let n = fields.len() as u32;
+    let at = c::TmTree::Variant {
+        s: Arc::new(shape.clone()),
+        v: variant.to_owned(),
+        values: (0..n).rev().map(t_::bound).collect(),
+    };
+    let eq = t_::eq(
+        super::holes::shift(&shape_type(shape.clone()), n),
+        super::holes::shift(scrut, n),
+        at,
+    );
+    fields
+        .iter()
+        .rev()
+        .fold(t_::lam(eq, body), |minor, (_, field)| {
+            t_::lam(shape_type(field.clone()), minor)
+        })
+}
+
+fn snapshot_cases(
+    shape: c::ShapeTree,
+    scrut: c::TmTree,
+    result: c::TmTree,
+    level: u32,
+    arms: Vec<c::TmTree>,
+) -> c::TmTree {
+    let whole = shape_type(shape.clone());
+    let motive = t_::lam(
+        whole.clone(),
+        t_::pi(
+            t_::eq(
+                super::holes::shift(&whole, 1),
+                super::holes::shift(&scrut, 1),
+                t_::bound(0),
+            ),
+            super::holes::shift(&result, 2),
+        ),
+    );
+    t_::app(
+        c::TmTree::Cases {
+            t: Arc::new(scrut.clone()),
+            r: Arc::new(motive),
+            u: level,
+            s: Arc::new(shape),
+            arms,
+        },
+        t_::apps(t_::c("Eq.refl", &[1]), [whole, scrut]),
+    )
+}
+
 /// The type of the values of a shape (`Shape.asType`): a scalar's type,
 /// or the shape's own type.
 pub(super) fn shape_type(s: c::ShapeTree) -> c::TmTree {
@@ -2777,7 +2836,6 @@ impl Types<'_> {
             Some(g) => g,
             None => self.logical_type(e.node, e.ty)?,
         };
-        let whole = shape_type(shape.clone());
         let scrut = self.term(scrutinee, s)?;
         let mut minors = Vec::with_capacity(variants.len());
         for (variant, fields) in &variants {
@@ -2825,52 +2883,14 @@ impl Types<'_> {
             s.goal = proves.then(|| super::holes::shift(&result, nf + 1));
             let body = self.term(&arm.body, s);
             s.binders.truncate(base);
-            let at = c::TmTree::Variant {
-                s: Arc::new(shape.clone()),
-                v: variant.clone(),
-                values: (0..nf).rev().map(|i| c::TmTree::Bound { i }).collect(),
-            };
-            let mut minor = c::TmTree::Lam {
-                domain: Arc::new(c::tree::eq(
-                    super::holes::shift(&whole, nf),
-                    super::holes::shift(&scrut, nf),
-                    at,
-                )),
-                body: Arc::new(body?),
-            };
-            for (_, field) in fields.iter().rev() {
-                minor = c::TmTree::Lam {
-                    domain: Arc::new(shape_type(field.clone())),
-                    body: Arc::new(minor),
-                };
-            }
-            minors.push(minor);
+            minors.push(snapshot_arm(&shape, &scrut, variant, fields, body?));
         }
-        let motive = c::tree::lam(
-            whole.clone(),
-            c::TmTree::Pi {
-                domain: Arc::new(c::tree::eq(
-                    super::holes::shift(&whole, 1),
-                    super::holes::shift(&scrut, 1),
-                    c::TmTree::Bound { i: 0 },
-                )),
-                body: Arc::new(super::holes::shift(&result, 2)),
-            },
-        );
-        Ok(c::tree::app(
-            c::TmTree::Cases {
-                t: Arc::new(scrut.clone()),
-                r: Arc::new(motive),
-                u: if proves {
-                    0
-                } else {
-                    1 + u32::from(self.env.large(&result))
-                },
-                s: Arc::new(shape),
-                arms: minors,
-            },
-            c::tree::apps(c::tree::c("Eq.refl", &[1]), [whole, scrut]),
-        ))
+        let level = if proves {
+            0
+        } else {
+            1 + u32::from(self.env.large(&result))
+        };
+        Ok(snapshot_cases(shape, scrut, result, level, minors))
     }
 
     /// A `match` on the snapshot of a runtime struct: it has one
@@ -4375,7 +4395,11 @@ impl Types<'_> {
             // an implementation's run-time parameter: its variables
             // (`Env::runtime_params`)
             if runtime.is_some_and(|r| r.contains(a)) {
-                out.extend(super::used_params::of_param(used, a).taken(type_vars(a)));
+                let uses = super::used_params::of_param(used, a);
+                out.extend(uses.taken(type_vars(a)));
+                if uses == Used::Storage {
+                    out.push(k::storage_name(a));
+                }
                 continue;
             }
             out.push(k::model_name(a));
@@ -9979,7 +10003,11 @@ impl Types<'_> {
                 out.extend(type_var_binders(self.env.pointer_width, &q.name));
             } else if is_runtime(q) {
                 let vars = type_var_binders(self.env.pointer_width, &q.name);
-                out.extend(super::used_params::of_param(used, &q.name).taken(vars));
+                let uses = super::used_params::of_param(used, &q.name);
+                out.extend(uses.taken(vars));
+                if uses == Used::Storage {
+                    out.push((k::storage_name(&q.name), k::storage_type(t_::var(&q.name))));
+                }
             } else {
                 out.push((q.name.clone(), c::TmTree::Sort { u: 1 }));
             }
@@ -11480,6 +11508,14 @@ impl Types<'_> {
                     .iter()
                     .rev()
                     .fold(empty, |r, a| t_::lam(a.clone(), r))
+            }
+            // Like layout_size, this is instantiated at the source type.
+            // The kernel checks the observation against the union snapshot.
+            (None, Some(item)) if item == "parts.common_observe" => {
+                let [q] = f.type_params.as_slice() else {
+                    return unsupported(node, "a common observation without its source type");
+                };
+                t_::var(&k::storage_name(&q.name))
             }
             // A primitive relation has no equation and cannot be
             // unfolded. Give the kernel an opaque proposition, never
@@ -13040,7 +13076,117 @@ impl Types<'_> {
         if used.exact() > 0 {
             terms.extend(self.exact_types(node, a).into_iter().take(used.exact()));
         }
+        if used == Used::Storage {
+            let observe = self.storage_term(node, a, &terms[0])?;
+            terms.push(observe);
+        }
         Ok(terms)
+    }
+
+    fn payload_bytes(&self, decl: &t::EnumDecl, field: &t::FieldDecl) -> Option<c::TmTree> {
+        let pointer = match self.d.ty(field.ty) {
+            t::Ty::Ptr(u) => Some((self.env.ptr_addr.as_ref()?, *u)),
+            t::Ty::Adt { path, args, .. }
+                if self.d.path_of(*path) == "foundation::option::Option"
+                    && let [p] = args.as_slice()
+                    && let t::Ty::Ptr(u) = self.d.ty(*p) =>
+            {
+                Some((self.env.option_addr.as_ref()?, *u))
+            }
+            _ => None,
+        };
+        Some(if let Some((addr, target)) = pointer {
+            let used = super::used_params::Known::of_fn(self.env, addr, 0);
+            let args = used.taken(self.arg_terms(self.d.node, target, used).ok()?);
+            let method = t_::apps(t_::c(addr, &[]), args);
+            // A logical method receives the model. In particular a
+            // snapshot of Option is a distinct inductive type.
+            let receiver = self.model_of(self.d.node, field.ty, t_::bound(1)).ok()?;
+            let address = t_::app(method, receiver);
+            let width = t_::app(
+                t_::c("foundation::mem::layout_size", &[]),
+                self.layout(self.d.node, field.ty).ok()?,
+            );
+            t_::apps(t_::c("foundation::mem::digits", &[]), [address, width])
+        } else {
+            let writer = decl.byte_writers.iter().find(|f| f.types == [field.ty])?;
+            let to_bytes = self.member_fn(self.d.node, writer, None).ok()?;
+            t_::app(to_bytes, t_::bound(1))
+        })
+    }
+
+    /// A match on the snapshot, in the same form as an explicit
+    /// match in logic. The equality in a branch binds one variable
+    /// after the payload. There is no match in the erased program.
+    pub(super) fn union_observation(&self, decl: &t::EnumDecl) -> Option<c::TmTree> {
+        let name = self.d.path_of(self.d.path);
+        let params = &self.env.snap_shapes.get(name)?.params;
+        let shape = c::ShapeTree::Named {
+            name: name.to_string(),
+            args: params.iter().map(|x| t_::var(x)).collect(),
+        };
+        let whole = shape_type(shape.clone());
+        let bytes = t_::list_ty(t_::int_ty(8, false));
+        let scrut = t_::bound(2);
+        let mut known = false;
+        let mut arms = vec![];
+        for ((variant, fields), (_, source)) in
+            self.env.variants_of(&shape)?.iter().zip(&decl.variants)
+        {
+            // The four outer binders are the opaque fallback, the
+            // snapshot, the offset and the length. Each arm introduces
+            // all of its payloads followed by the arm equation.
+            let body = if let [field] = source.as_slice()
+                && fields.len() == 1
+                && let Some(value) = self.payload_bytes(decl, field)
+            {
+                known = true;
+                t_::apps(
+                    t_::c("foundation::mem::part", &[]),
+                    [value, t_::bound(3), t_::bound(2)],
+                )
+            } else {
+                t_::bound(4 + fields.len() as u32)
+            };
+            arms.push(snapshot_arm(&shape, &scrut, variant, fields, body));
+        }
+        if !known {
+            return None;
+        }
+        let observe = snapshot_cases(shape, scrut, bytes.clone(), 1, arms);
+        let nat = t_::c("Nat", &[]);
+        Some(t_::lam(
+            bytes,
+            t_::lam(whole, t_::lam(nat.clone(), t_::lam(nat, observe))),
+        ))
+    }
+
+    /// The same function as Kernel.storageTerm, substituting the
+    /// arguments used by the corresponding snapshot declaration.
+    fn storage_term(&self, node: t::NodeId, a: t::TyId, snap: &c::TmTree) -> R<c::TmTree> {
+        match self.d.ty(a) {
+            t::Ty::Param(x) => return Ok(t_::var(&k::storage_name(x))),
+            t::Ty::Adt { path, args, .. } => {
+                let name = self.d.path_of(*path);
+                if let Some(body) = self.env.observations.get(name) {
+                    let (shapes, models) = self.arguments(node, a, args)?;
+                    let Some(at) = self.params_at(name, shapes, &models) else {
+                        return unsupported(node, "the parameters of a union");
+                    };
+                    return Ok(body.subst(&at.terms));
+                }
+            }
+            _ => {}
+        }
+        let nat = t_::c("Nat", &[]);
+        let bytes = t_::list_ty(t_::int_ty(8, false));
+        Ok(t_::lam(
+            bytes,
+            t_::lam(
+                snap.clone(),
+                t_::lam(nat.clone(), t_::lam(nat, t_::bound(3))),
+            ),
+        ))
     }
 
     /// A type argument's snapshot type, model type, model function, layout

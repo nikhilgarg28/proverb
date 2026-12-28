@@ -377,6 +377,7 @@ fn random_aggregate_layouts() {
                         }
                         types.push(nominal);
                         enums.push(EnumDecl {
+                            storage: None,
                             fixed_layout: false,
                             name: n.clone(),
                             union,
