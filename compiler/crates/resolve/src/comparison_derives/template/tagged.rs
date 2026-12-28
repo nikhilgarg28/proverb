@@ -10,6 +10,7 @@ impl Declaration<'_> {
     ) -> Option<Tokens> {
         let (tag, c_layout) = proverb_syntax::declared_tag(self.decl, self.text)?;
         let tag_ty = Tokens::capture(tag, self.text);
+        let digits = Tokens::ident(format!("code_of_{}", tag.text(self.text)));
         let (l, m, g) = (cx.logical, cx.mem, cx.goal);
         let (bits, suffix) = match tag.text(self.text) {
             "u8" | "i8" => (8, "8"),
@@ -48,6 +49,7 @@ impl Declaration<'_> {
         let mut alternatives = Vec::new();
         let subst = quote!("prove!(_) by |g:"[g]"| g.substitute().check()");
         let mut equal = Tokens::default();
+        let mut sound = Tokens::default();
         let mut arms = Tokens::default();
         let mut cases = Tokens::default();
         let literal = |n: i128| {
@@ -81,6 +83,7 @@ impl Declaration<'_> {
             let mut pattern = vec![];
             let mut second = vec![];
             let mut proofs = Tokens::default();
+            let mut facts = Tokens::default();
             let head = quote!([m]"::layout_size<"[tag_ty]">()");
             let head_size = quote!([m]"::size_of<"[tag_ty]">()");
             let mut end = None;
@@ -160,6 +163,10 @@ impl Declaration<'_> {
                 proofs.splice(&quote!(
                     "let "[same]" = "[m]"::reads_one<"[ty]">("[part(&b,&offset)]","[x]","[y]",_,_,_);"
                 ));
+                let sound = id("sound");
+                facts.splice(&quote!(
+                    "let "[sound]" = "[m]"::reads_valid<"[ty]">("[part(&b,&offset)]","[x]",_);"
+                ));
                 second.push(y);
                 pattern.push(x);
                 steps.splice(&quote!(
@@ -180,9 +187,19 @@ impl Declaration<'_> {
             };
             if cx.writes {
                 reads = quote!("b === "[tag_bytes]"("[literal(*tag)]")");
+                facts.splice(&quote!(
+                    "let _bytes: @("[reads]") = _;"
+                    "let _n = "[m]"::"[digits]"("[literal(*tag)]");"
+                    "let _code = "[l]"::congr(_bytes, |ys:"[list]"| "[m]"::"[code]"(ys));"
+                    "let _this: @("[predicate(&b,*tag)]") = _;"
+                ));
                 cases.splice(&quote!([name]"::"[case]"=> prove!(_) by |g:"[g]"| g.open(names!("
                         [reader]"::reads, <"[receiver]" as "[m]"::ByteRepresentation>::represents, <"[receiver]" as "[m]"::IntoBytes>::bytes)).check(),"));
             }
+            sound.splice(&quote!(
+                [name]"::"[case][bindings]"=> |_branch| {"
+                [facts]"let _choice: @("[valid]") = _; _ },"
+            ));
             arms.splice(&quote!([name]"::"[case][bindings]"=>"[reads]","));
             // The tag rules out every different variant. In the
             // matching branch each field reads the same part.
@@ -278,6 +295,14 @@ impl Declaration<'_> {
                     "[fits]" && (match x {"[arms]"})
                 }
                 "[cx.meaning(receiver, &quote!("match x {"[cases]"}"))]"
+                logic fn sound(b:"[list]",x:"[l]"::Snap<Self>,r:@(<Self as "[read]">::reads(b,x))) -> @(<Self as "[read]">::valid(b)) {
+                    let _see = prove!(" [reader]"::reads(b,x) ==> unfold!(" [reader]"::reads(b,x)))
+                        by |g:"[g]"| g.open(names!(" [reader]"::reads)).check();
+                    let _result: @(unfold!(" [reader]"::reads(b,x)) ==> unfold!(" [reader]"::valid(b))) =
+                        match x {"[sound]"};
+                    let _opened = _result(_see(r));"
+                    [open]"
+                }
                 logic fn one(b:"[list]",x:"[l]"::Snap<Self>,y:"[l]"::Snap<Self>,
                     p:@(<Self as "[read]">::reads(b,x)), q:@(<Self as "[read]">::reads(b,y)),
                     _fits:@("[m]"::layout_fits<Self>())) -> @(x === y) {

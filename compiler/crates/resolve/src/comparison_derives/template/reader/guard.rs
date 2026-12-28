@@ -5,6 +5,74 @@
 //! an earlier bound, for instance to index an array.
 use super::{Declaration, Field, K, Reader, Tokens, join, quote};
 
+use proverb_syntax::{Node, expansion::Input};
+
+pub(super) fn projection(ty: &str) -> Tokens {
+    match ty {
+        "u8" | "u16" | "u32" | "u64" | "u128" | "usize" => quote!(".as_nat()"),
+        "i8" | "i16" | "i32" | "i64" | "i128" | "isize" => quote!(".as_int()"),
+        _ => Tokens::default(),
+    }
+}
+
+/// The source proof reads a place, so an integer denotes its model.
+/// In the condition a sequence comes from the reader as a snapshot.
+/// Indexing it yields a snapshot too. Project at the last bracket,
+/// including in the types of proof arguments of later conditions.
+fn condition_tokens<'a>(node: Node<'a>, text: &Input<'a>, fields: &[(&str, Node<'a>)]) -> Tokens {
+    fn visit<'a>(
+        n: Node<'a>,
+        text: &Input<'a>,
+        fields: &[(&str, Node<'a>)],
+        edits: &mut Vec<(u32, Tokens)>,
+    ) -> Option<Node<'a>> {
+        match n.kind() {
+            K::SnapExpr => return None,
+            K::PathExpr => {
+                return fields
+                    .iter()
+                    .find(|(name, _)| *name == n.text(text))
+                    .map(|(_, t)| *t);
+            }
+            K::ParenExpr | K::IndexExpr => {
+                let mut children = n.children().filter(|c| !c.is_token());
+                let base = visit(children.next()?, text, fields, edits);
+                if n.kind() == K::ParenExpr {
+                    return base;
+                }
+                let index = children.next()?;
+                visit(index, text, fields, edits);
+                let seq = base?;
+                if index.kind() == K::RangeExpr
+                    || !matches!(seq.kind(), K::ArrayType | K::SliceType)
+                {
+                    return None;
+                }
+                let elem = seq.children().find(|c| c.kind().is_type_node())?;
+                let project = projection(elem.text(text));
+                if !project.is_empty() {
+                    let end = n.child(K::RBracket)?;
+                    edits.push((end.index(), quote!([Tokens::capture(end, text)][project])));
+                }
+                return Some(elem);
+            }
+            _ => {}
+        }
+        for child in n.children().filter(|c| !c.is_token()) {
+            visit(child, text, fields, edits);
+        }
+        None
+    }
+    let mut edits = Vec::new();
+    visit(node, text, fields, &mut edits);
+    Tokens::capture_with(node, text, |i| {
+        edits
+            .iter()
+            .find(|(k, _)| *k == i)
+            .map(|(_, t)| quote!([t]))
+    })
+}
+
 pub(super) struct Guarded<'a> {
     cx: &'a Reader<'a>,
     receiver: &'a Tokens,
@@ -49,6 +117,7 @@ impl<'a> Guarded<'a> {
         }
         let mut args = vec![];
         let mut params = Tokens::default();
+        let mut places = Vec::new();
         let mut data = 0;
         for f in decl
             .decl
@@ -64,7 +133,6 @@ impl<'a> Guarded<'a> {
                 continue;
             };
             let name = Tokens::capture(n, decl.text);
-            let ty = Tokens::capture(t, decl.text);
             if let Some(p) = f
                 .proof_annotation()
                 .and_then(|v| v.children().find(|n| !n.is_token()))
@@ -72,7 +140,8 @@ impl<'a> Guarded<'a> {
                 let i = this.guards.len();
                 let condition = Tokens::ident(format!("{}Condition{i}", cx.prefix));
                 let test = Tokens::ident(format!("{}Check{i}", cx.prefix));
-                let proposition = Tokens::capture(p, decl.text);
+                let proposition = condition_tokens(p, decl.text, &places);
+                let ty = condition_tokens(t, decl.text, &places);
                 let declaration =
                     quote!("logic fn "[condition]"("[params]") -> Prop { "[proposition]" }");
                 this.guards.push(Guard {
@@ -85,6 +154,8 @@ impl<'a> Guarded<'a> {
                 params.splice(&quote!([name]":"[ty]","));
                 args.push(Arg::Proof(i));
             } else if let Some(field) = fields.get(data) {
+                let ty = Tokens::capture(t, decl.text);
+                places.push((n.text(decl.text), t));
                 let domain = if field.projection.is_empty() {
                     quote!([cx.logical]"::Snap<"[ty]">")
                 } else {
@@ -118,7 +189,7 @@ impl<'a> Guarded<'a> {
         } else if i == k && motive {
             quote!("_other")
         } else {
-            quote!("snap!(" [numbered("value",i)] ")")
+            numbered("stored", i)
         }
     }
 
@@ -198,7 +269,7 @@ impl<'a> Guarded<'a> {
             let f = &self.fields[j];
             let eq = numbered("eq", j);
             transport.splice(&quote!(
-                "let "[eq]" = "[m]"::reads_one<"[f.ty]">("[m]"::part(xs,"[f.offset]","[f.width]"),"
+                "let "[eq]" = "[m]"::reads_one<"[f.ty]">("[m]"::part("[xs]","[f.offset]","[f.width]"),"
                 [Self::snapshot(0,false,j)]","[numbered("v",j)]","[numbered("read",j)]","[numbered("r",j)]",_);"
                 "let "[numbered("step",j+1)]": @("[self.predicate(i,j+1,false)]") = "[l]"::subst("[eq]", |_other: "[l]"::Snap<"[f.ty]">| "[self.predicate(i,j,true)]","[numbered("step",j)]");"
             ));
@@ -216,6 +287,42 @@ impl<'a> Guarded<'a> {
 }
 
 impl Guarded<'_> {
+    /// A snapshot supplies its stored fields and the proofs that
+    /// guarded their construction. Transport to each other reading
+    /// in the same order as the runtime checks.
+    pub(super) fn read_guards(&self) -> Tokens {
+        if !self.present() {
+            return Tokens::default();
+        }
+        let l = self.cx.logical;
+        // The quantified reads must name the input in the conclusion.
+        // A fact about a local alias cannot be matched under forall.
+        let xs = quote!("b");
+        let mut out = Tokens::default();
+        let mut read = 0;
+        for (i, g) in self.guards.iter().enumerate() {
+            for j in read..g.data {
+                let field = &self.fields[j];
+                let stored = numbered("stored", j);
+                out.splice(&quote!(
+                    "let "[stored]": "[l]"::Snap<"[field.ty]"> = x."[field.name]";"
+                    "let "[numbered("read", j)]": @("[self.reads(&xs,j,&stored)]") = _;"
+                ));
+            }
+            read = g.data;
+            let actual = self.condition(i, 0, false, false);
+            let op = numbered("op", i);
+            let holds = numbered("holds", i);
+            out.splice(&quote!(
+                "let "[op]" = prove!(" [actual]" === unfold!(" [actual] "));"
+                "let "[holds]": @("[actual]") = "[l]"::subst("[l]"::sym("[op]"), |_q:Prop| _q,"[numbered("evidence",i)]");"
+                [self.equivalence(&xs,i)]
+                "let "[numbered("all",i)]": @("[self.universal(&xs,i)]") = "[numbered("forward",i)]"("[holds]");"
+            ));
+        }
+        out
+    }
+
     /// Reject invalid data before constructing a single field. Run tests
     /// in field order and retain the proof of each successful one.
     pub(super) fn check(
@@ -257,6 +364,7 @@ impl Guarded<'_> {
                 out.splice(&quote!(
                     "let "[numbered("known",j)]" = "[numbered("test",j)]"(_);"
                     "let "[value]" = "[arg]";"
+                    "let "[numbered("stored",j)]": "[l]"::Snap<"[f.ty]"> = snap!(" [value] ");"
                     "let "[numbered("read",j)]": @("[self.reads(&xs,j,&Self::snapshot(0,false,j))]") = _;"
                 ));
             }

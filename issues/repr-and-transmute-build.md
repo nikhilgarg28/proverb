@@ -1837,3 +1837,29 @@ index bound to sequence_part, where it is required.
 The standard-library check passed locally. Both affected programs
 resolved without a diagnostic, and all 140 rows of the updated list
 match the output of the full resolver run in CI.
+
+### A proof of validity from a read
+
+Every TryFromBytes implementation now supplies the proof behind
+reads_valid, including the implementations for slices and text. A
+record uses the reads of its fields. For a checked field, start with
+the evidence in the snapshot and transport it to every other reading
+using reads_one. A later condition can index an earlier array under a
+bound supplied by a previous proof. A numeric element in that condition
+denotes the same Nat or Int as in the original proof field. Taking an
+explicit snapshot keeps its previous meaning.
+
+The unchanged check-uses-earlier-proof example first failed with P0312.
+The generated condition had compared a snapshot of u8 with zero where
+the stored evidence was about its model. All 19 accepted examples with
+a derived reader now pass. Replacing the runtime test of zero with a
+test of one in a copy of the example got P0297 on z. Changing the array
+to signed bytes and indexing a nested array also checked.
+
+Seven driver tests passed, including rejection after removing the read
+premise. All ten run expectations in the four RFC examples that have
+them passed on C, Cranelift and LLVM in dev and release. For an index
+of four in an array of length four the reader returned false without
+evaluating the next condition. The four typed inventories, the 261
+diagnostic entries in the focused comparison, formatting and workspace
+Clippy passed.

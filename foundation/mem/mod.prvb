@@ -676,6 +676,8 @@ pub trait TryFromBytes: ByteRepresentation {
         q: @(Self::reads(b, y)),
         f: @(layout_fits<Self>()),
     ) -> @(x === y);
+
+    logic fn sound(b: List<Snap<u8>>, x: Snap<Self>, r: @(Self::reads(b, x))) -> @(Self::valid(b));
 }
 
 #[attr(Lang { item: "bytes.from" })]
@@ -1882,6 +1884,19 @@ impl TryFromBytes for u8 {
                 .open(names!(<u8 as TryFromBytes>::reads, <u8 as ByteRepresentation>::represents))
                 .check()
     }
+
+    logic fn sound(b: List<Snap<u8>>, x: Snap<u8>, r: @(<u8 as TryFromBytes>::reads(b, x))) -> @(
+        <u8 as TryFromBytes>::valid(b)
+    ) {
+        let _see = prove!(<u8 as TryFromBytes>::reads(b, x) ==> b === <u8 as IntoBytes>::bytes(x))
+            by |g: Goal| g.open(names!(<u8 as TryFromBytes>::reads)).check();
+        let _eq = logical::sym(_see(r));
+        let _count = bytes_len<u8>(x);
+        let _fits: @(fits<u8>(len(b))) = subst(_eq, |bs: List<Snap<u8>>| fits<u8>(len(bs)), _);
+
+        let _opened: @(unfold!(<u8 as TryFromBytes>::valid(b))) = _;
+        prove!(_) by |g: Goal| g.open(names!(<u8 as TryFromBytes>::valid)).check()
+    }
 }
 
 impl FromBytes for u8 {
@@ -1937,6 +1952,19 @@ impl TryFromBytes for u16 {
             by |g: Goal| g
                 .open(names!(<u16 as TryFromBytes>::reads, <u16 as ByteRepresentation>::represents))
                 .check()
+    }
+
+    logic fn sound(b: List<Snap<u8>>, x: Snap<u16>, r: @(<u16 as TryFromBytes>::reads(b, x))) -> @(
+        <u16 as TryFromBytes>::valid(b)
+    ) {
+        let _see = prove!(<u16 as TryFromBytes>::reads(b, x) ==> b === <u16 as IntoBytes>::bytes(x))
+            by |g: Goal| g.open(names!(<u16 as TryFromBytes>::reads)).check();
+        let _eq = logical::sym(_see(r));
+        let _count = bytes_len<u16>(x);
+        let _fits: @(fits<u16>(len(b))) = subst(_eq, |bs: List<Snap<u8>>| fits<u16>(len(bs)), _);
+
+        let _opened: @(unfold!(<u16 as TryFromBytes>::valid(b))) = _;
+        prove!(_) by |g: Goal| g.open(names!(<u16 as TryFromBytes>::valid)).check()
     }
 }
 
@@ -1994,6 +2022,19 @@ impl TryFromBytes for u32 {
                 .open(names!(<u32 as TryFromBytes>::reads, <u32 as ByteRepresentation>::represents))
                 .check()
     }
+
+    logic fn sound(b: List<Snap<u8>>, x: Snap<u32>, r: @(<u32 as TryFromBytes>::reads(b, x))) -> @(
+        <u32 as TryFromBytes>::valid(b)
+    ) {
+        let _see = prove!(<u32 as TryFromBytes>::reads(b, x) ==> b === <u32 as IntoBytes>::bytes(x))
+            by |g: Goal| g.open(names!(<u32 as TryFromBytes>::reads)).check();
+        let _eq = logical::sym(_see(r));
+        let _count = bytes_len<u32>(x);
+        let _fits: @(fits<u32>(len(b))) = subst(_eq, |bs: List<Snap<u8>>| fits<u32>(len(bs)), _);
+
+        let _opened: @(unfold!(<u32 as TryFromBytes>::valid(b))) = _;
+        prove!(_) by |g: Goal| g.open(names!(<u32 as TryFromBytes>::valid)).check()
+    }
 }
 
 impl FromBytes for u32 {
@@ -2049,6 +2090,19 @@ impl TryFromBytes for u64 {
             by |g: Goal| g
                 .open(names!(<u64 as TryFromBytes>::reads, <u64 as ByteRepresentation>::represents))
                 .check()
+    }
+
+    logic fn sound(b: List<Snap<u8>>, x: Snap<u64>, r: @(<u64 as TryFromBytes>::reads(b, x))) -> @(
+        <u64 as TryFromBytes>::valid(b)
+    ) {
+        let _see = prove!(<u64 as TryFromBytes>::reads(b, x) ==> b === <u64 as IntoBytes>::bytes(x))
+            by |g: Goal| g.open(names!(<u64 as TryFromBytes>::reads)).check();
+        let _eq = logical::sym(_see(r));
+        let _count = bytes_len<u64>(x);
+        let _fits: @(fits<u64>(len(b))) = subst(_eq, |bs: List<Snap<u8>>| fits<u64>(len(bs)), _);
+
+        let _opened: @(unfold!(<u64 as TryFromBytes>::valid(b))) = _;
+        prove!(_) by |g: Goal| g.open(names!(<u64 as TryFromBytes>::valid)).check()
     }
 }
 
@@ -2113,6 +2167,23 @@ impl TryFromBytes for u128 {
                     names!(<u128 as TryFromBytes>::reads, <u128 as ByteRepresentation>::represents),
                 )
                 .check()
+    }
+
+    logic fn sound(
+        b: List<Snap<u8>>,
+        x: Snap<u128>,
+        r: @(<u128 as TryFromBytes>::reads(b, x)),
+    ) -> @(<u128 as TryFromBytes>::valid(b)) {
+        let _see = prove!(
+            <u128 as TryFromBytes>::reads(b, x) ==> b === <u128 as IntoBytes>::bytes(x)
+        )
+            by |g: Goal| g.open(names!(<u128 as TryFromBytes>::reads)).check();
+        let _eq = logical::sym(_see(r));
+        let _count = bytes_len<u128>(x);
+        let _fits: @(fits<u128>(len(b))) = subst(_eq, |bs: List<Snap<u8>>| fits<u128>(len(bs)), _);
+
+        let _opened: @(unfold!(<u128 as TryFromBytes>::valid(b))) = _;
+        prove!(_) by |g: Goal| g.open(names!(<u128 as TryFromBytes>::valid)).check()
     }
 }
 
@@ -2183,6 +2254,24 @@ impl TryFromBytes for usize {
                 )
                 .check()
     }
+
+    logic fn sound(
+        b: List<Snap<u8>>,
+        x: Snap<usize>,
+        r: @(<usize as TryFromBytes>::reads(b, x)),
+    ) -> @(<usize as TryFromBytes>::valid(b)) {
+        let _see = prove!(
+            <usize as TryFromBytes>::reads(b, x) ==> b === <usize as IntoBytes>::bytes(x)
+        )
+            by |g: Goal| g.open(names!(<usize as TryFromBytes>::reads)).check();
+        let _eq = logical::sym(_see(r));
+        let _count = bytes_len<usize>(x);
+        let _fits: @(fits<usize>(len(b))) =
+            subst(_eq, |bs: List<Snap<u8>>| fits<usize>(len(bs)), _);
+
+        let _opened: @(unfold!(<usize as TryFromBytes>::valid(b))) = _;
+        prove!(_) by |g: Goal| g.open(names!(<usize as TryFromBytes>::valid)).check()
+    }
 }
 
 impl FromBytes for usize {
@@ -2241,6 +2330,19 @@ impl TryFromBytes for i8 {
                 .open(names!(<i8 as TryFromBytes>::reads, <i8 as ByteRepresentation>::represents))
                 .check()
     }
+
+    logic fn sound(b: List<Snap<u8>>, x: Snap<i8>, r: @(<i8 as TryFromBytes>::reads(b, x))) -> @(
+        <i8 as TryFromBytes>::valid(b)
+    ) {
+        let _see = prove!(<i8 as TryFromBytes>::reads(b, x) ==> b === <i8 as IntoBytes>::bytes(x))
+            by |g: Goal| g.open(names!(<i8 as TryFromBytes>::reads)).check();
+        let _eq = logical::sym(_see(r));
+        let _count = bytes_len<i8>(x);
+        let _fits: @(fits<i8>(len(b))) = subst(_eq, |bs: List<Snap<u8>>| fits<i8>(len(bs)), _);
+
+        let _opened: @(unfold!(<i8 as TryFromBytes>::valid(b))) = _;
+        prove!(_) by |g: Goal| g.open(names!(<i8 as TryFromBytes>::valid)).check()
+    }
 }
 
 impl FromBytes for i8 {
@@ -2296,6 +2398,19 @@ impl TryFromBytes for i16 {
             by |g: Goal| g
                 .open(names!(<i16 as TryFromBytes>::reads, <i16 as ByteRepresentation>::represents))
                 .check()
+    }
+
+    logic fn sound(b: List<Snap<u8>>, x: Snap<i16>, r: @(<i16 as TryFromBytes>::reads(b, x))) -> @(
+        <i16 as TryFromBytes>::valid(b)
+    ) {
+        let _see = prove!(<i16 as TryFromBytes>::reads(b, x) ==> b === <i16 as IntoBytes>::bytes(x))
+            by |g: Goal| g.open(names!(<i16 as TryFromBytes>::reads)).check();
+        let _eq = logical::sym(_see(r));
+        let _count = bytes_len<i16>(x);
+        let _fits: @(fits<i16>(len(b))) = subst(_eq, |bs: List<Snap<u8>>| fits<i16>(len(bs)), _);
+
+        let _opened: @(unfold!(<i16 as TryFromBytes>::valid(b))) = _;
+        prove!(_) by |g: Goal| g.open(names!(<i16 as TryFromBytes>::valid)).check()
     }
 }
 
@@ -2353,6 +2468,19 @@ impl TryFromBytes for i32 {
                 .open(names!(<i32 as TryFromBytes>::reads, <i32 as ByteRepresentation>::represents))
                 .check()
     }
+
+    logic fn sound(b: List<Snap<u8>>, x: Snap<i32>, r: @(<i32 as TryFromBytes>::reads(b, x))) -> @(
+        <i32 as TryFromBytes>::valid(b)
+    ) {
+        let _see = prove!(<i32 as TryFromBytes>::reads(b, x) ==> b === <i32 as IntoBytes>::bytes(x))
+            by |g: Goal| g.open(names!(<i32 as TryFromBytes>::reads)).check();
+        let _eq = logical::sym(_see(r));
+        let _count = bytes_len<i32>(x);
+        let _fits: @(fits<i32>(len(b))) = subst(_eq, |bs: List<Snap<u8>>| fits<i32>(len(bs)), _);
+
+        let _opened: @(unfold!(<i32 as TryFromBytes>::valid(b))) = _;
+        prove!(_) by |g: Goal| g.open(names!(<i32 as TryFromBytes>::valid)).check()
+    }
 }
 
 impl FromBytes for i32 {
@@ -2408,6 +2536,19 @@ impl TryFromBytes for i64 {
             by |g: Goal| g
                 .open(names!(<i64 as TryFromBytes>::reads, <i64 as ByteRepresentation>::represents))
                 .check()
+    }
+
+    logic fn sound(b: List<Snap<u8>>, x: Snap<i64>, r: @(<i64 as TryFromBytes>::reads(b, x))) -> @(
+        <i64 as TryFromBytes>::valid(b)
+    ) {
+        let _see = prove!(<i64 as TryFromBytes>::reads(b, x) ==> b === <i64 as IntoBytes>::bytes(x))
+            by |g: Goal| g.open(names!(<i64 as TryFromBytes>::reads)).check();
+        let _eq = logical::sym(_see(r));
+        let _count = bytes_len<i64>(x);
+        let _fits: @(fits<i64>(len(b))) = subst(_eq, |bs: List<Snap<u8>>| fits<i64>(len(bs)), _);
+
+        let _opened: @(unfold!(<i64 as TryFromBytes>::valid(b))) = _;
+        prove!(_) by |g: Goal| g.open(names!(<i64 as TryFromBytes>::valid)).check()
     }
 }
 
@@ -2472,6 +2613,23 @@ impl TryFromBytes for i128 {
                     names!(<i128 as TryFromBytes>::reads, <i128 as ByteRepresentation>::represents),
                 )
                 .check()
+    }
+
+    logic fn sound(
+        b: List<Snap<u8>>,
+        x: Snap<i128>,
+        r: @(<i128 as TryFromBytes>::reads(b, x)),
+    ) -> @(<i128 as TryFromBytes>::valid(b)) {
+        let _see = prove!(
+            <i128 as TryFromBytes>::reads(b, x) ==> b === <i128 as IntoBytes>::bytes(x)
+        )
+            by |g: Goal| g.open(names!(<i128 as TryFromBytes>::reads)).check();
+        let _eq = logical::sym(_see(r));
+        let _count = bytes_len<i128>(x);
+        let _fits: @(fits<i128>(len(b))) = subst(_eq, |bs: List<Snap<u8>>| fits<i128>(len(bs)), _);
+
+        let _opened: @(unfold!(<i128 as TryFromBytes>::valid(b))) = _;
+        prove!(_) by |g: Goal| g.open(names!(<i128 as TryFromBytes>::valid)).check()
     }
 }
 
@@ -2542,6 +2700,24 @@ impl TryFromBytes for isize {
                 )
                 .check()
     }
+
+    logic fn sound(
+        b: List<Snap<u8>>,
+        x: Snap<isize>,
+        r: @(<isize as TryFromBytes>::reads(b, x)),
+    ) -> @(<isize as TryFromBytes>::valid(b)) {
+        let _see = prove!(
+            <isize as TryFromBytes>::reads(b, x) ==> b === <isize as IntoBytes>::bytes(x)
+        )
+            by |g: Goal| g.open(names!(<isize as TryFromBytes>::reads)).check();
+        let _eq = logical::sym(_see(r));
+        let _count = bytes_len<isize>(x);
+        let _fits: @(fits<isize>(len(b))) =
+            subst(_eq, |bs: List<Snap<u8>>| fits<isize>(len(bs)), _);
+
+        let _opened: @(unfold!(<isize as TryFromBytes>::valid(b))) = _;
+        prove!(_) by |g: Goal| g.open(names!(<isize as TryFromBytes>::valid)).check()
+    }
 }
 
 impl FromBytes for isize {
@@ -2600,6 +2776,19 @@ impl TryFromBytes for f32 {
                 .open(names!(<f32 as TryFromBytes>::reads, <f32 as ByteRepresentation>::represents))
                 .check()
     }
+
+    logic fn sound(b: List<Snap<u8>>, x: Snap<f32>, r: @(<f32 as TryFromBytes>::reads(b, x))) -> @(
+        <f32 as TryFromBytes>::valid(b)
+    ) {
+        let _see = prove!(<f32 as TryFromBytes>::reads(b, x) ==> b === <f32 as IntoBytes>::bytes(x))
+            by |g: Goal| g.open(names!(<f32 as TryFromBytes>::reads)).check();
+        let _eq = logical::sym(_see(r));
+        let _count = bytes_len<f32>(x);
+        let _fits: @(fits<f32>(len(b))) = subst(_eq, |bs: List<Snap<u8>>| fits<f32>(len(bs)), _);
+
+        let _opened: @(unfold!(<f32 as TryFromBytes>::valid(b))) = _;
+        prove!(_) by |g: Goal| g.open(names!(<f32 as TryFromBytes>::valid)).check()
+    }
 }
 
 impl FromBytes for f32 {
@@ -2656,6 +2845,19 @@ impl TryFromBytes for f64 {
                 .open(names!(<f64 as TryFromBytes>::reads, <f64 as ByteRepresentation>::represents))
                 .check()
     }
+
+    logic fn sound(b: List<Snap<u8>>, x: Snap<f64>, r: @(<f64 as TryFromBytes>::reads(b, x))) -> @(
+        <f64 as TryFromBytes>::valid(b)
+    ) {
+        let _see = prove!(<f64 as TryFromBytes>::reads(b, x) ==> b === <f64 as IntoBytes>::bytes(x))
+            by |g: Goal| g.open(names!(<f64 as TryFromBytes>::reads)).check();
+        let _eq = logical::sym(_see(r));
+        let _count = bytes_len<f64>(x);
+        let _fits: @(fits<f64>(len(b))) = subst(_eq, |bs: List<Snap<u8>>| fits<f64>(len(bs)), _);
+
+        let _opened: @(unfold!(<f64 as TryFromBytes>::valid(b))) = _;
+        prove!(_) by |g: Goal| g.open(names!(<f64 as TryFromBytes>::valid)).check()
+    }
 }
 
 impl FromBytes for f64 {
@@ -2711,6 +2913,19 @@ impl TryFromBytes for () {
             by |g: Goal| g
                 .open(names!(<() as TryFromBytes>::reads, <() as ByteRepresentation>::represents))
                 .check()
+    }
+
+    logic fn sound(b: List<Snap<u8>>, x: Snap<()>, r: @(<() as TryFromBytes>::reads(b, x))) -> @(
+        <() as TryFromBytes>::valid(b)
+    ) {
+        let _see = prove!(<() as TryFromBytes>::reads(b, x) ==> b === <() as IntoBytes>::bytes(x))
+            by |g: Goal| g.open(names!(<() as TryFromBytes>::reads)).check();
+        let _eq = logical::sym(_see(r));
+        let _count = bytes_len<()>(x);
+        let _fits: @(fits<()>(len(b))) = subst(_eq, |bs: List<Snap<u8>>| fits<()>(len(bs)), _);
+
+        let _opened: @(unfold!(<() as TryFromBytes>::valid(b))) = _;
+        prove!(_) by |g: Goal| g.open(names!(<() as TryFromBytes>::valid)).check()
     }
 }
 
@@ -2789,6 +3004,34 @@ impl TryFromBytes for bool {
                     names!(<bool as TryFromBytes>::reads, <bool as ByteRepresentation>::represents),
                 )
                 .check()
+    }
+
+    logic fn sound(
+        b: List<Snap<u8>>,
+        x: Snap<bool>,
+        r: @(<bool as TryFromBytes>::reads(b, x)),
+    ) -> @(<bool as TryFromBytes>::valid(b)) {
+        let _see = prove!(
+            <bool as TryFromBytes>::reads(b, x) ==> b === <bool as IntoBytes>::bytes(x)
+        )
+            by |g: Goal| g.open(names!(<bool as TryFromBytes>::reads)).check();
+        let _eq = logical::sym(_see(r));
+        let _count = bytes_len<bool>(x);
+        let _fits: @(fits<bool>(len(b))) = subst(_eq, |bs: List<Snap<u8>>| fits<bool>(len(bs)), _);
+
+        let _d = logical::congr(_eq, |bs: List<Snap<u8>>| digit(bs, 0));
+        let _valid: @(digit(b, 0) <= 1) = if decide!(x === true) {
+            let _yes = prove!(digit(<bool as IntoBytes>::bytes(x), 0) === 1)
+                by |g: Goal| g.open(names!(<bool as IntoBytes>::bytes, digit)).check();
+            _
+        } else {
+            let _no = prove!(digit(<bool as IntoBytes>::bytes(x), 0) === 0)
+                by |g: Goal| g.open(names!(<bool as IntoBytes>::bytes, digit)).check();
+            _
+        };
+
+        let _opened: @(unfold!(<bool as TryFromBytes>::valid(b))) = _;
+        prove!(_) by |g: Goal| g.open(names!(<bool as TryFromBytes>::valid)).check()
     }
 }
 
@@ -2924,6 +3167,58 @@ impl TryFromBytes for char {
                     names!(<char as TryFromBytes>::reads, <char as ByteRepresentation>::represents),
                 )
                 .check()
+    }
+
+    logic fn sound(
+        b: List<Snap<u8>>,
+        x: Snap<char>,
+        r: @(<char as TryFromBytes>::reads(b, x)),
+    ) -> @(<char as TryFromBytes>::valid(b)) {
+        let _see = prove!(
+            <char as TryFromBytes>::reads(b, x) ==> b === <char as IntoBytes>::bytes(x)
+        )
+            by |g: Goal| g.open(names!(<char as TryFromBytes>::reads)).check();
+        let _eq = logical::sym(_see(r));
+        let _count = bytes_len<char>(x);
+        let _fits: @(fits<char>(len(b))) = subst(_eq, |bs: List<Snap<u8>>| fits<char>(len(bs)), _);
+
+        let _n = read_char_code(b, x, r);
+        let _h = scalar_range(x);
+        let h: @(scalar(x) < 0xD800 || 0xE000 <= scalar(x) && scalar(x) < 0x110000) = if decide!(
+            scalar(x) < 0xD800
+        ) {
+            _
+        } else {
+            let _a = prove!(0xE000 <= scalar(x));
+            let _b = prove!(scalar(x) < 0x110000);
+            _
+        };
+
+        let _number = prove!(
+            scalar(x)
+                === digit(b, CHAR_LOW) + 256 * digit(b, CHAR_MID) + 65536 * digit(b, CHAR_HIGH)
+                    + 16777216 * digit(b, CHAR_TOP)
+        )
+            by |g: Goal| g.open(names!(code32)).check();
+        let _range =
+            scalar_digits(
+                scalar(x),
+                digit(b, CHAR_LOW),
+                digit(b, CHAR_MID),
+                digit(b, CHAR_HIGH),
+                digit(b, CHAR_TOP),
+                _number,
+                digit_bound(b, CHAR_LOW),
+                digit_bound(b, CHAR_MID),
+                h,
+            );
+        let _scalar = prove!(
+            scalar_code(digit(b, CHAR_TOP), digit(b, CHAR_HIGH), digit(b, CHAR_MID))
+        )
+            by |g: Goal| g.open(names!(scalar_code)).check();
+
+        let _opened: @(unfold!(<char as TryFromBytes>::valid(b))) = _;
+        prove!(_) by |g: Goal| g.open(names!(<char as TryFromBytes>::valid)).check()
     }
 }
 
@@ -3555,6 +3850,42 @@ impl<T: TryFromBytes, const N: usize> TryFromBytes for [T; N] {
                 )
                 .check()
     }
+
+    logic fn sound(
+        b: List<Snap<u8>>,
+        x: Snap<[T; N]>,
+        r: @(<[T; N] as TryFromBytes>::reads(b, x)),
+    ) -> @(<[T; N] as TryFromBytes>::valid(b)) {
+        let see = prove!(
+            <[T; N] as TryFromBytes>::reads(b, x) ==> unfold!(<[T; N] as TryFromBytes>::reads(b, x))
+        )
+            by |g: Goal| g.open(names!(<[T; N] as TryFromBytes>::reads)).check();
+        let _all = see(r);
+        let condition: @(
+            layout_size<[T; N]>() === N * layout_size<T>()
+                ==> forall |j: Nat|
+                    forall |h: @(j < N)|
+                        T::reads(
+                            part(b, j * layout_size<T>(), layout_size<T>()),
+                            array_at<T, N>(x, j, h),
+                        )
+        ) = _;
+        let _valid: @(
+            layout_size<[T; N]>() === N * layout_size<T>()
+                ==> forall |j: Nat|
+                    j < N ==> T::valid(part(b, j * layout_size<T>(), layout_size<T>()))
+        ) =
+            |ok| {
+                let all = condition(ok);
+                |j: Nat, h| T::sound(
+                    part(b, j * layout_size<T>(), layout_size<T>()),
+                    array_at<T, N>(x, j, h),
+                    all(j, h),
+                )
+            };
+        let _opened: @(unfold!(<[T; N] as TryFromBytes>::valid(b))) = _;
+        prove!(_) by |g: Goal| g.open(names!(<[T; N] as TryFromBytes>::valid)).check()
+    }
 }
 
 impl<T: FromBytes, const N: usize> FromBytes for [T; N] {
@@ -3793,6 +4124,40 @@ impl<T: TryFromBytes> TryFromBytes for [T] {
                 _
             };
         prove!(_) by |g: Goal| g.open(names!(<[T] as ByteRepresentation>::represents)).check()
+    }
+
+    logic fn sound(b: List<Snap<u8>>, x: Snap<[T]>, r: @(<[T] as TryFromBytes>::reads(b, x))) -> @(
+        <[T] as TryFromBytes>::valid(b)
+    ) {
+        let see = prove!(
+            <[T] as TryFromBytes>::reads(b, x) ==> unfold!(reads_sequence<T>(b, snapshots(x)))
+        )
+            by |g: Goal| g.open(names!(<[T] as TryFromBytes>::reads, reads_sequence)).check();
+        let _all = see(r);
+        let _n = length_is_len(snapshots(x));
+        let fields: @(
+            forall |j: Nat|
+                forall |h: @(j < length(snapshots(x)))|
+                    T::reads(
+                        part(b, j * layout_size<T>(), layout_size<T>()),
+                        read_at(snapshots(x), j, h),
+                    )
+        ) = _;
+        let _valid: @(
+            forall |j: Nat|
+                j < len(b) / layout_size<T>()
+                    ==> T::valid(part(b, j * layout_size<T>(), layout_size<T>()))
+        ) =
+            |j: Nat, _h| {
+                let h: @(j < length(snapshots(x))) = _;
+                T::sound(
+                    part(b, j * layout_size<T>(), layout_size<T>()),
+                    read_at(snapshots(x), j, h),
+                    fields(j, h),
+                )
+            };
+        let _opened: @(unfold!(<[T] as TryFromBytes>::valid(b))) = _;
+        prove!(_) by |g: Goal| g.open(names!(<[T] as TryFromBytes>::valid)).check()
     }
 }
 
@@ -4183,6 +4548,27 @@ impl TryFromBytes for str {
             by |g: Goal| g
                 .open(names!(<str as TryFromBytes>::reads, <str as ByteRepresentation>::represents))
                 .check()
+    }
+
+    logic fn sound(b: List<Snap<u8>>, x: Snap<str>, r: @(<str as TryFromBytes>::reads(b, x))) -> @(
+        <str as TryFromBytes>::valid(b)
+    ) {
+        let _see = prove!(<str as TryFromBytes>::reads(b, x) ==> b === <str as IntoBytes>::bytes(x))
+            by |g: Goal| g.open(names!(<str as TryFromBytes>::reads)).check();
+        let _eq = logical::sym(_see(r));
+        let _n = <str as IntoBytes>::bytes_count(x);
+        let _fits = subst(_eq, |ys: List<Snap<u8>>| fits<str>(len(ys)), _);
+        let _bytes = prove!(<str as IntoBytes>::bytes(x) === text_bytes(x))
+            by |g: Goal| g.open(names!(<str as IntoBytes>::bytes)).check();
+        let _valid: @(remaining(b, 0)) =
+            subst(
+                logical::trans(logical::sym(_bytes), _eq),
+                |ys: List<Snap<u8>>| remaining(ys, 0),
+                text_valid(x),
+            );
+        let _utf8 = prove!(utf8(b)) by |g: Goal| g.open(names!(utf8)).check();
+        let _opened: @(unfold!(<str as TryFromBytes>::valid(b))) = _;
+        prove!(_) by |g: Goal| g.open(names!(<str as TryFromBytes>::valid)).check()
     }
 }
 
@@ -5046,6 +5432,17 @@ logic fn same_i8(x: Snap<i8>, y: Snap<i8>, _h: @(x.as_int() === y.as_int())) -> 
     ..
 }
 
+pub logic fn code_of_i8(x: Snap<i8>) -> @(
+    logical::integer_bits(256, x.as_int()) === code8(<i8 as IntoBytes>::bytes(x))
+) {
+    let _bounds = signed_bytes(128, x.as_int(), _, _, _);
+    let v: Nat = logical::integer_bits(256, x.as_int());
+    let _n = decode8(v, _);
+    let _code = prove!(v === code8(<i8 as IntoBytes>::bytes(x)))
+        by |g: Goal| g.open(names!(<i8 as IntoBytes>::bytes)).check();
+    _
+}
+
 logic fn read_i8_code(b: List<Snap<u8>>, x: Snap<i8>, r: @(<i8 as TryFromBytes>::reads(b, x))) -> @(
     x.as_int() === signed_bits(128, code8(b))
 ) {
@@ -5054,9 +5451,7 @@ logic fn read_i8_code(b: List<Snap<u8>>, x: Snap<i8>, r: @(<i8 as TryFromBytes>:
     let _bytes = logical::congr(logical::sym(_read(r)), |xs: List<Snap<u8>>| code8(xs));
     let _bounds = signed_bytes(128, x.as_int(), _, _, _);
     let v: Nat = logical::integer_bits(256, x.as_int());
-    let _n = decode8(v, _);
-    let _code = prove!(v === code8(<i8 as IntoBytes>::bytes(x)))
-        by |g: Goal| g.open(names!(<i8 as IntoBytes>::bytes)).check();
+    let _code = code_of_i8(x);
     let _value: @(signed_bits(128, v) === x.as_int()) = _;
     logical::trans(
         logical::sym(_value),
@@ -5069,6 +5464,17 @@ logic fn same_i16(x: Snap<i16>, y: Snap<i16>, _h: @(x.as_int() === y.as_int())) 
     ..
 }
 
+pub logic fn code_of_i16(x: Snap<i16>) -> @(
+    logical::integer_bits(65536, x.as_int()) === code16(<i16 as IntoBytes>::bytes(x))
+) {
+    let _bounds = signed_bytes(32768, x.as_int(), _, _, _);
+    let v: Nat = logical::integer_bits(65536, x.as_int());
+    let _n = decode16(v, _);
+    let _code = prove!(v === code16(<i16 as IntoBytes>::bytes(x)))
+        by |g: Goal| g.open(names!(<i16 as IntoBytes>::bytes)).check();
+    _
+}
+
 logic fn read_i16_code(
     b: List<Snap<u8>>,
     x: Snap<i16>,
@@ -5079,9 +5485,7 @@ logic fn read_i16_code(
     let _bytes = logical::congr(logical::sym(_read(r)), |xs: List<Snap<u8>>| code16(xs));
     let _bounds = signed_bytes(32768, x.as_int(), _, _, _);
     let v: Nat = logical::integer_bits(65536, x.as_int());
-    let _n = decode16(v, _);
-    let _code = prove!(v === code16(<i16 as IntoBytes>::bytes(x)))
-        by |g: Goal| g.open(names!(<i16 as IntoBytes>::bytes)).check();
+    let _code = code_of_i16(x);
     let _value: @(signed_bits(32768, v) === x.as_int()) = _;
     logical::trans(
         logical::sym(_value),
@@ -5094,6 +5498,17 @@ logic fn same_i32(x: Snap<i32>, y: Snap<i32>, _h: @(x.as_int() === y.as_int())) 
     ..
 }
 
+pub logic fn code_of_i32(x: Snap<i32>) -> @(
+    logical::integer_bits(4294967296, x.as_int()) === code32(<i32 as IntoBytes>::bytes(x))
+) {
+    let _bounds = signed_bytes(2147483648, x.as_int(), _, _, _);
+    let v: Nat = logical::integer_bits(4294967296, x.as_int());
+    let _n = decode32(v, _);
+    let _code = prove!(v === code32(<i32 as IntoBytes>::bytes(x)))
+        by |g: Goal| g.open(names!(<i32 as IntoBytes>::bytes)).check();
+    _
+}
+
 logic fn read_i32_code(
     b: List<Snap<u8>>,
     x: Snap<i32>,
@@ -5104,9 +5519,7 @@ logic fn read_i32_code(
     let _bytes = logical::congr(logical::sym(_read(r)), |xs: List<Snap<u8>>| code32(xs));
     let _bounds = signed_bytes(2147483648, x.as_int(), _, _, _);
     let v: Nat = logical::integer_bits(4294967296, x.as_int());
-    let _n = decode32(v, _);
-    let _code = prove!(v === code32(<i32 as IntoBytes>::bytes(x)))
-        by |g: Goal| g.open(names!(<i32 as IntoBytes>::bytes)).check();
+    let _code = code_of_i32(x);
     let _value: @(signed_bits(2147483648, v) === x.as_int()) = _;
     logical::trans(
         logical::sym(_value),
@@ -5119,6 +5532,17 @@ logic fn same_i64(x: Snap<i64>, y: Snap<i64>, _h: @(x.as_int() === y.as_int())) 
     ..
 }
 
+pub logic fn code_of_i64(x: Snap<i64>) -> @(
+    logical::integer_bits(18446744073709551616, x.as_int()) === code64(<i64 as IntoBytes>::bytes(x))
+) {
+    let _bounds = signed_bytes(9223372036854775808, x.as_int(), _, _, _);
+    let v: Nat = logical::integer_bits(18446744073709551616, x.as_int());
+    let _n = decode64(v, _);
+    let _code = prove!(v === code64(<i64 as IntoBytes>::bytes(x)))
+        by |g: Goal| g.open(names!(<i64 as IntoBytes>::bytes)).check();
+    _
+}
+
 logic fn read_i64_code(
     b: List<Snap<u8>>,
     x: Snap<i64>,
@@ -5129,9 +5553,7 @@ logic fn read_i64_code(
     let _bytes = logical::congr(logical::sym(_read(r)), |xs: List<Snap<u8>>| code64(xs));
     let _bounds = signed_bytes(9223372036854775808, x.as_int(), _, _, _);
     let v: Nat = logical::integer_bits(18446744073709551616, x.as_int());
-    let _n = decode64(v, _);
-    let _code = prove!(v === code64(<i64 as IntoBytes>::bytes(x)))
-        by |g: Goal| g.open(names!(<i64 as IntoBytes>::bytes)).check();
+    let _code = code_of_i64(x);
     let _value: @(signed_bits(9223372036854775808, v) === x.as_int()) = _;
     logical::trans(
         logical::sym(_value),
@@ -5261,6 +5683,13 @@ logic fn same_usize(x: Snap<usize>, y: Snap<usize>, _h: @(x.as_nat() === y.as_na
     ..
 }
 
+pub logic fn code_of_usize(x: Snap<usize>) -> @(
+    x.as_nat() === code_word(<usize as IntoBytes>::bytes(x))
+) {
+    let _limit = decode_word(x.as_nat(), _);
+    prove!(_) by |g: Goal| g.open(names!(<usize as IntoBytes>::bytes)).check()
+}
+
 logic fn read_usize_code(
     b: List<Snap<u8>>,
     x: Snap<usize>,
@@ -5271,9 +5700,7 @@ logic fn read_usize_code(
     )
         by |g: Goal| g.open(names!(<usize as TryFromBytes>::reads)).check();
     let _bytes = logical::congr(logical::sym(_read(r)), |xs: List<Snap<u8>>| code_word(xs));
-    let _number = decode_word(x.as_nat(), _);
-    let _code = prove!(x.as_nat() === code_word(<usize as IntoBytes>::bytes(x)))
-        by |g: Goal| g.open(names!(<usize as IntoBytes>::bytes)).check();
+    let _code = code_of_usize(x);
     logical::trans(_code, _bytes)
 }
 
@@ -5282,6 +5709,21 @@ logic fn same_isize(x: Snap<isize>, y: Snap<isize>, _h: @(x.as_int() === y.as_in
     x === y
 ) {
     ..
+}
+
+pub logic fn code_of_isize(x: Snap<isize>) -> @(
+    logical::integer_bits((USIZE_MAX / 2 + 1) + (USIZE_MAX / 2 + 1), x.as_int())
+        === code_word(<isize as IntoBytes>::bytes(x))
+) {
+    let h: Nat = USIZE_MAX / 2 + 1;
+    let _bounds = signed_bytes(h, x.as_int(), _, _, _);
+    let v: Nat = logical::integer_bits(h + h, x.as_int());
+    let _limit = prove!(h + h === USIZE_MAX + 1);
+    let _below = prove!(v < h + h);
+    let _n = decode_word(v, _);
+    let _code = prove!(v === code_word(<isize as IntoBytes>::bytes(x)))
+        by |g: Goal| g.open(names!(<isize as IntoBytes>::bytes)).check();
+    _
 }
 
 logic fn read_isize_code(
@@ -5297,11 +5739,7 @@ logic fn read_isize_code(
     let h: Nat = USIZE_MAX / 2 + 1;
     let _bounds = signed_bytes(h, x.as_int(), _, _, _);
     let v: Nat = logical::integer_bits(h + h, x.as_int());
-    let _limit = prove!(h + h === USIZE_MAX + 1);
-    let _below = prove!(v < h + h);
-    let _n = decode_word(v, _);
-    let _code = prove!(v === code_word(<isize as IntoBytes>::bytes(x)))
-        by |g: Goal| g.open(names!(<isize as IntoBytes>::bytes)).check();
+    let _code = code_of_isize(x);
     let _value: @(signed_bits((USIZE_MAX / 2 + 1), v) === x.as_int()) = _;
     logical::trans(
         logical::sym(_value),
@@ -6818,6 +7256,14 @@ logic fn whole_sequence<T: IntoBytes>(xs: List<Snap<T>>) -> @(
     }
 }
 
+pub logic fn reads_valid<T: ?Discard + TryFromBytes>(
+    b: List<Snap<u8>>,
+    x: Snap<T>,
+    r: @(T::reads(b, x)),
+) -> @(T::valid(b)) {
+    T::sound(b, x, r)
+}
+
 #[attr(Lang { item: "bytes.reads_bytes" })]
 pub logic fn reads_bytes<T: ?Discard + IntoBytes + TryFromBytes>(
     x: Snap<T>,
@@ -7206,27 +7652,4 @@ pub logic fn record_one<p: Prop>(
     } else {
         _
     }
-}
-
-// The range of a text snapshot provides both halves of valid.
-// Transfer them to the input bytes using the reader's equation.
-logic fn read_text_valid(
-    b: List<Snap<u8>>,
-    x: Snap<str>,
-    r: @(<str as TryFromBytes>::reads(b, x)),
-) -> @(<str as TryFromBytes>::valid(b)) {
-    let _eq = bytes_read<str>(b, x, r);
-    let _meaning = <str as TryFromBytes>::meaning(b, x);
-    let _image = <str as IntoBytes>::representation_bytes(b, x, _);
-    let _bytes = prove!(<str as IntoBytes>::bytes(x) === text_bytes(x))
-        by |g: Goal| g.open(names!(<str as IntoBytes>::bytes)).check();
-    let _valid: @(remaining(b, 0)) =
-        subst(
-            logical::trans(logical::sym(_bytes), _eq),
-            |ys: List<Snap<u8>>| remaining(ys, 0),
-            text_valid(x),
-        );
-    let _utf8 = prove!(utf8(b)) by |g: Goal| g.open(names!(utf8)).check();
-    let _opened: @(unfold!(<str as TryFromBytes>::valid(b))) = _;
-    prove!(_) by |g: Goal| g.open(names!(<str as TryFromBytes>::valid)).check()
 }

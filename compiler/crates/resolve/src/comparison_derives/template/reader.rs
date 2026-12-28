@@ -175,11 +175,7 @@ impl Declaration<'_> {
                 } else {
                     quote!("offset_of!(" [receiver] ","[name]")")
                 };
-                let projection = match t.text(self.text) {
-                    "u8" | "u16" | "u32" | "u64" | "u128" | "usize" => quote!(".as_nat()"),
-                    "i8" | "i16" | "i32" | "i64" | "i128" | "isize" => quote!(".as_int()"),
-                    _ => Tokens::default(),
-                };
+                let projection = guard::projection(t.text(self.text));
                 let read_offset = if repeated {
                     let index = Tokens::integer(i as u128);
                     quote!([index]" * "[width])
@@ -448,6 +444,78 @@ impl Declaration<'_> {
         } else {
             body(&reads)
         };
+        // Reduce a read to the corresponding read of each field.
+        // This implication does not require a layout premise. Only
+        // the obligations for a representable record need the fields.
+        let mut valid_fields = Tokens::default();
+        if !unsized_tail && !single && !parts.is_empty() {
+            if generic_repeat {
+                let ty = &parts[0].ty;
+                let n = Tokens::integer(parts.len() as u128);
+                valid_fields.splice(&quote!("let _array = "[m]"::array_size<"[ty]","[n]">(_);"));
+            }
+            valid_fields.splice(&quote!(
+                "let _at: @("[guard]" ==> ("[reads]")) = _;"
+                "let _fields = _at(_);"
+            ));
+        }
+        for (i, f) in parts.iter().enumerate() {
+            let known = Tokens::ident(format!("_valid{i}"));
+            // Transporting a dependent guard to any other reading uses
+            // reads_one. Supply the same layout facts as check does.
+            if guarded.present() {
+                valid_fields.splice(&bounds(i, f));
+            }
+            valid_fields.splice(&quote!(
+                "let "[known]" = "[m]"::reads_valid<"[f.ty]">("[read_input(f)]",x."[f.name]",_);"
+            ));
+            if generic_repeat {
+                // The round trip indexes equal fields by stride. The
+                // external validity law uses the declared field offset.
+                let offset = Tokens::ident(format!("_offset{i}"));
+                let actual = Tokens::ident(format!("_actual{i}"));
+                let proof = if i == 0 {
+                    quote!([l]"::sym("[l]"::zero_mul("[f.width]"))")
+                } else {
+                    quote!("prove!(_) by "[cx.check])
+                };
+                valid_fields.splice(&quote!(
+                    "let "[offset]": @("[f.offset]" === "[f.read_offset]") = "[proof]";"
+                    "let "[actual]" = "[l]"::subst("[l]"::sym("[offset]"),"
+                    "|j:Nat| <"[f.ty]" as "[read]">::valid("[m]"::part(b,j,"[f.width]")),"[known]");"
+                ));
+            }
+        }
+        for (i, f) in self
+            .decl
+            .child(K::FieldList)
+            .into_iter()
+            .flat_map(|a| a.children())
+            .filter(|n| n.proof_annotation().is_some())
+            .enumerate()
+        {
+            let Some(id) = f.child(K::Ident) else {
+                continue;
+            };
+            let name = Tokens::capture(id, self.text);
+            let h = Tokens::ident(format!("_evidence{i}"));
+            valid_fields.splice(&quote!("let "[h]" = x."[name]";"));
+        }
+        valid_fields.splice(&guarded.read_guards());
+        let prove_fields = if unsized_tail {
+            valid_fields
+        } else {
+            quote!("let _all: @("[repr]" ==> ("[values]")) = |_range| {"[valid_fields]" _ };")
+        };
+        let sound = quote!(
+            "logic fn sound(b:"[list]",x:"[l]"::Snap<Self>,r:@(<Self as "[read]">::reads(b,x))) -> @(<Self as "[read]">::valid(b)) {
+                let _see = prove!(" [reader]"::reads(b,x) ==> unfold!(" [reader]"::reads(b,x))) by |g:"[g]"| g.open(names!(" [reader]"::reads)).check();
+                let _seen = _see(r);"
+                [prove_fields]
+                "let _opened: @(unfold!(" [reader]"::valid(b))) = _;"
+                [open]"
+            }"
+        );
         let length_check = if unsized_tail {
             Tokens::default()
         } else {
@@ -493,7 +561,7 @@ impl Declaration<'_> {
             "impl"[generics][read]" for "[receiver][constraints]"{
                 logic fn valid(b:"[list]") -> Prop {"[body(&values)]"}
                 logic fn reads(b:"[list]", x: "[l]"::Snap<Self>) -> Prop {"[read_body]"}"
-                [one]
+                [one][sound]
                 [cx.record_meaning(receiver, &parts, &reads, &fits, generic_repeat)]
                 "fn check(b: &[u8]) -> (ok: bool)
                     gives(@("[m]"::layout_fits<Self>() ==> (ok <==> <Self as "[read]">::valid("[bytes]"))))

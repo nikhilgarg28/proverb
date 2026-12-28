@@ -47,7 +47,9 @@ fn a_field_test_is_equivalent_in_both_directions() {
 
 #[test]
 fn the_next_test_can_rely_on_the_previous_proof() {
-    accepted(
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
         "use foundation::mem::TryFromBytes;
         #[repr(C)]
         #[derive(TryFromBytes)]
@@ -59,8 +61,16 @@ fn the_next_test_can_rely_on_the_previous_proof() {
             #[check(a[n as usize] == 0)]
             z: @(a[n as usize] === 0),
         }
-        fn main() {}",
+        fn example(unused: u8) {}
+        fn main() { example(0); }",
     );
+    let output = w.run(&["check", "main.prvb"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    // The first check and its logical condition do not use a. Only
+    // the parameter written by the user should trigger this warning.
+    assert_eq!(stderr.matches("W0002").count(), 1, "{stderr}");
+    assert!(stderr.contains("`unused`"), "{stderr}");
 }
 
 #[test]
@@ -1459,4 +1469,32 @@ fn main() {}"#;
     accepted(src);
     refused(&src.replace("-> usize", "-> u8"), "P0312", "prove");
     refused(&src.replace("4096 *", "1 + 4095 *"), "P0312", "prove");
+}
+
+#[test]
+fn a_read_proves_validity_even_for_an_unsized_type() {
+    let program = r#"use foundation::logical::{List, Snap};
+use foundation::mem::{TryFromBytes, FromBytes, IntoBytes, reads_valid, reads_bytes, layout_size};
+
+logic fn valid<T: ?Discard + TryFromBytes>(
+    b: List<Snap<u8>>, x: Snap<T>, r: @(T::reads(b, x))
+) -> @(T::valid(b)) {
+    reads_valid<T>(b, x, r)
+}
+
+logic fn valid_slice<T: IntoBytes + FromBytes>(
+    x: Snap<[T]>, _positive: @(0 < layout_size<T>()),
+) -> @(<[T] as TryFromBytes>::valid(<[T] as IntoBytes>::bytes(x))) {
+    reads_valid<[T]>(<[T] as IntoBytes>::bytes(x), x, reads_bytes<[T]>(x, _))
+}
+
+logic fn valid_text(x: Snap<str>) -> @(<str as TryFromBytes>::valid(<str as IntoBytes>::bytes(x))) {
+    reads_valid<str>(<str as IntoBytes>::bytes(x), x, reads_bytes<str>(x, _))
+}
+fn main() {}"#;
+    accepted(program);
+    let missing = program
+        .replace(", r: @(T::reads(b, x))", "")
+        .replace("reads_valid<T>(b, x, r)", "reads_valid<T>(b, x, _)");
+    refused(&missing, "P0312", "proves");
 }

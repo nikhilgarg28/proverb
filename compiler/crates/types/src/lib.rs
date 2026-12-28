@@ -100,10 +100,12 @@ fn finish_diagnostics(resolved: &Resolved, files: &mut [FileTypes]) {
                 });
             }
         }
-        // The generated helper receives every preceding field. The
-        // author of a test need not mention every one in its expression.
+        // Both the runtime test and its logical condition receive all
+        // preceding fields. Neither has to mention every parameter.
         types.diags.retain(|d| {
-            d.code != codes::UNUSED_PARAMETER || file.field_test(d.primary.span.start).is_none()
+            let pos = d.primary.span.start;
+            d.code != codes::UNUSED_PARAMETER
+                || !(file.in_derive(pos) || file.field_test(pos).is_some())
         });
         for d in &mut types.diags {
             if !d.is_warning()
