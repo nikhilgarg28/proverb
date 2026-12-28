@@ -1987,6 +1987,53 @@ example : RuleTask.apply (some (Transforms.ClosureInference.pipeline facts
 
 end
 
+section
+open Validity.ClosureParseCases (env ambiguous handleName)
+open Validity.ClosureNeedCases (caller shared abort one context)
+
+example : RuleTask.apply (some (Transforms.CaptureSyntax.stage
+    [⟨some .shared,none⟩])) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.CaptureResolution.pipeline env
+    [handleName,⟨some .exclusive,some (.name 1)⟩])) .pending =
+    .advance (.filled [.value .take 5,.byType .write 6]) := rfl
+
+example : RuleTask.apply (some (Transforms.ClosureStart.pipeline
+    ⟨some [⟨none,none⟩],none,some [],none⟩)) .pending = .reject (.inr ()) := rfl
+
+example : RuleTask.apply (some (Transforms.ClosureStart.pipeline
+    ⟨some [⟨none,none⟩],none,none,none⟩)) .pending = .advance (.filled .fallback) := rfl
+
+example : RuleTask.apply (some (Transforms.ClosureBody.pipeline
+    { ambiguous with frames := [.head .usingSource] }
+    ⟨none,none,some [],none⟩)) .pending =
+    .advance (.filled (.closure ⟨none,none,[],none⟩ (.expression 7))) := rfl
+
+example : RuleTask.apply (some (Transforms.ClosureNames.pipeline env
+    { ambiguous with frames := [.parens,.head .whileTest] }
+    ⟨some [handleName],some [4],some [],some 9⟩)) .pending =
+    .advance (.filled (.closure ⟨some [.use .take (.name 0)],some [4],[],some 9⟩
+      (.block [3] 8) [.value .take 5])) := rfl
+
+example : RuleTask.apply (some (Transforms.ClosureEntries.stage
+    Validity.ClosureNeedCases.env [] [.fact (some 8) .read 4])) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.ClosureInvocation.pipeline
+    Validity.ClosureNeedCases.env [] caller (.named []) [abort])) .pending =
+    .advance (.filled (one .read)) := by
+  rw [RuleTask.advance_iff]
+  exact Validity.ClosureNeedCases.may_abort
+
+example : RuleTask.apply (some (Transforms.ClosureStorage.repeatCalls ⟨shared,()⟩
+    Unit (List Validity.PermissionPlan.Use)
+    [(caller,.named []),(context [],.named [])])) .pending = .reject () := by
+  rw [RuleTask.reject_iff]
+  change (Validity.ClosureStorage.calls ⟨shared,()⟩
+    [(caller,.named []),(context [],.named [])]).mapError (fun _ => ()) = .error ()
+  rw [Validity.ClosureNeedCases.revoked]; rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -2230,7 +2277,13 @@ run_cmd do
         `Reference.Validity.ClosureRoute, `Reference.Validity.ClosureFixed,
         `Reference.Validity.ClosureInference, `Reference.Validity.ClosureMapper,
         `Reference.Validity.ClosureScopeCases, `Reference.Validity.ClosureMethodCases,
-        `Reference.Validity.ClosureTraitCases].any
+        `Reference.Validity.ClosureTraitCases,
+        `Reference.Validity.CaptureSyntax, `Reference.Validity.CaptureResolution,
+        `Reference.Validity.ClosureBrace, `Reference.Validity.ClosureStart,
+        `Reference.Validity.ClosureBody, `Reference.Validity.ClosureNames,
+        `Reference.Validity.ClosureParseCases, `Reference.Validity.ClosureEntries,
+        `Reference.Validity.ClosureInvocation, `Reference.Validity.ClosureStorage,
+        `Reference.Validity.ClosureLocals, `Reference.Validity.ClosureNeedCases].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

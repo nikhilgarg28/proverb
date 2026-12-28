@@ -6195,5 +6195,111 @@
         "scope": "The mapped iterator combines the inferred read and write requirements with the source’s two projections."
       }
     ]
+  },
+  "Closure capture and contract syntax through invocation": {
+    "rules": [
+      "fn.capture.entry",
+      "fn.closure.generics",
+      "fn.closure.needs",
+      "fn.closure.needs.about",
+      "fn.closure.needs.type",
+      "fn.contract.explicit.named",
+      "fn.contract.find",
+      "fn.contract.find.choice",
+      "fn.contract.modes",
+      "fn.contract.unit",
+      "gen.trait.perm.modes",
+      "perm.merged",
+      "syntax.capture.entry",
+      "syntax.closure.needs"
+    ],
+    "open": "Compose the abstract subgrammar boundaries with a full parser and the entry environment with captured facts and general body moves. Resolve the earlier Mapper forwarding fixture under the accepted two-slot requirement.",
+    "evidence": [
+      {
+        "proof": "ClosureStart.same_prefix",
+        "rules": [
+          "syntax.capture.entry",
+          "fn.closure.generics"
+        ],
+        "scope": "The bracketed generic lookahead is the same before and after attaching intact capture and pattern syntax."
+      },
+      {
+        "proof": "ClosureBody.generic",
+        "rules": [
+          "syntax.closure.needs",
+          "syntax.capture.entry",
+          "fn.closure.generics"
+        ],
+        "scope": "An angle header, capture list and selected body are read in one grammar and retain every annotation."
+      },
+      {
+        "proof": "ClosureNames.independent",
+        "rules": [
+          "syntax.closure.needs",
+          "syntax.capture.entry",
+          "fn.capture.entry"
+        ],
+        "scope": "Resolving captures in the full syntax is equivalent to resolving the bracketed list independently and deriving the same body."
+      },
+      {
+        "proof": "ClosureEntries.formed",
+        "rules": [
+          "fn.closure.needs",
+          "fn.closure.needs.about"
+        ],
+        "scope": "One interface carries the normalized entries and the keys of their original type occurrences."
+      },
+      {
+        "proof": "ClosureEntries.checked",
+        "rules": [
+          "fn.closure.needs",
+          "perm.merged"
+        ],
+        "scope": "Borrowed and consumed entries use the corresponding permission size rules."
+      },
+      {
+        "proof": "ClosureInvocation.called",
+        "rules": [
+          "fn.closure.needs",
+          "fn.contract.find"
+        ],
+        "scope": "At invocation the interface becomes the ordered public function signature for ordinary call discharge."
+      },
+      {
+        "proof": "ClosureInvocation.bound",
+        "rules": [
+          "fn.closure.needs",
+          "fn.contract.explicit.named",
+          "fn.contract.unit"
+        ],
+        "scope": "Every named or unnamed position reaches the corresponding operand in the call frame, even for zero parts."
+      },
+      {
+        "proof": "ClosureLocals.shared",
+        "rules": [
+          "fn.closure.needs",
+          "fn.contract.modes",
+          "perm.merged"
+        ],
+        "scope": "A shared entry is read-only under recursive scope projection."
+      },
+      {
+        "proof": "ClosureNeedCases.label_priority",
+        "rules": [
+          "fn.closure.needs",
+          "fn.contract.find.choice"
+        ],
+        "scope": "The same body lookup observes both preference for unnamed entries and recency."
+      },
+      {
+        "proof": "ClosureNeedCases.forward",
+        "rules": [
+          "fn.closure.needs",
+          "fn.closure.needs.type",
+          "gen.trait.perm.modes"
+        ],
+        "scope": "A missing abstract write projection blocks apply and, once forwarded, count. The second role can also be explicitly fixed to unit."
+      }
+    ]
   }
 }

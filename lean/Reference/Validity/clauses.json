@@ -2593,12 +2593,61 @@
       }
     ]
   },
+  "fn.capture.entry": {
+    "complete": "Resolve each parsed capture in the outer lexical and type environments, including a possible receiver. Inputs are the ordinary lookup results for local and type spelling identities. The later eligibility of a type for capture and local-use permissions belong to separate rules.",
+    "parts": [
+      {
+        "quote": "An entry, after its mode, that is a single name is the local of that name if there is one.",
+        "scope": "Resolve a single local name or receiver first. Keep the selected binding and the original access or binding mode, independently of any type with that spelling.",
+        "exhaustive": "The local relation has exactly the bare name and receiver cases. In the presence of a local the disjoint type relation is impossible. All borrowing modes and mutable local binding use the same lookup.",
+        "proofs": [
+          "CaptureResolution.local_iff",
+          "CaptureResolution.priority",
+          "CaptureResolution.resolved",
+          "ClosureParseCases.shadow",
+          "ClosureParseCases.receiver"
+        ]
+      },
+      {
+        "quote": "Otherwise the entry is a type.",
+        "scope": "Allow a type only for an unshadowed single name or a compound type. Interpret the whole list and the body suffix against their respective environments.",
+        "exhaustive": "The type judgment covers exactly the two spellings on which type resolution can succeed. Each slot keeps its identity and order. Resolving a whole closure and resolving the list separately give equivalent judgments.",
+        "proofs": [
+          "CaptureResolution.type_iff",
+          "CaptureResolution.interpreted",
+          "CaptureResolution.bindings",
+          "ClosureNames.resolved_in",
+          "ClosureNames.composed",
+          "ClosureNames.independent",
+          "ClosureParseCases.scope_permission",
+          "ClosureParseCases.handle"
+        ]
+      },
+      {
+        "quote": "An entry that is neither is an error, and so is a type after `mut`.",
+        "scope": "Reject an unknown name, a failed type resolution and every mutable binding without a local, including a valid type name.",
+        "exhaustive": "Failure of both lookups eliminates both ordinary choices. A mutable binding has only a local derivation, even when a type is present. A failed entry rules out success of the whole traversal.",
+        "proofs": [
+          "CaptureResolution.unknown",
+          "CaptureResolution.mutable_only",
+          "CaptureResolution.resolved",
+          "ClosureParseCases.typo",
+          "ClosureParseCases.mutable_type"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/closure-lists/local-before-type.accept.json": "ClosureParseCases.shadow",
+      "litmus-packages/closure-lists/misspelled-name.reject.json": "ClosureParseCases.typo",
+      "litmus-packages/closure-lists/mutable-type.reject.json": "ClosureParseCases.mutable_type"
+    }
+  },
   "fn.closure.generics": {
     "complete": "RFC 0134 at expression start after delimiting subforms. The judgment decides priority and presence of the capture list, joins that choice to resolved angle binders and specializes each invocation separately. The inputs supply the subgrammar results, distinct name identities, alpha-aligned kinds and bounds, and ordinary judgments on actual type and logical arguments. The scope and call projections concern exactly the data affected by these binders.",
     "parts": [
       {
         "quote": "A closure may name the generic parameters of the method that it implements, in angle brackets between its captures and its parameters: `[n]<t> |x| ..`. The list of captures is then always written, as `[]` where there are none, because an expression that begins with `<` is a qualified path. Where a list, such names and a complete list of parameters follow each other at the start of an expression, they are read as a closure, before any reading as an array and comparisons (`syntax.closure.direct`).",
-        "scope": "Recognize an angle list only between explicit brackets and a complete bar header, including the empty forms. A bare angle starts a qualified path. A complete generic closure has priority over a competing array parse.",
+        "scope": "Recognize an angle list only between explicit brackets and a complete bar header, including the empty forms. A bare angle starts a qualified path. A complete generic closure has priority over a competing array parse. The bracket and bar classifier agrees with the generic prefix rule, retaining annotations and explicit empty brackets through body parsing.",
         "exhaustive": "Every prefix shape has exactly one route. Construction of a generic closure requires a bracketed list and a complete header, independently of whether an array reading was possible. A bare angle cannot produce a generic closure. Other fallback syntax continues in its own grammar.",
         "proofs": [
           "ClosurePrefix.selected",
@@ -2606,7 +2655,12 @@
           "ClosurePrefix.written",
           "ClosureHeader.resolved",
           "ClosureHeader.recognized",
-          "ClosureScopeCases.missing_list"
+          "ClosureScopeCases.missing_list",
+          "ClosureStart.selected",
+          "ClosureStart.brackets",
+          "ClosureStart.same_prefix",
+          "ClosureBody.generic",
+          "ClosureParseCases.annotations"
         ]
       },
       {
@@ -2658,6 +2712,101 @@
       "litmus-packages/threads/job-that-names-too-much.reject.json": "ClosureScopeCases.too_many"
     }
   },
+  "fn.closure.needs": {
+    "open": "RFC 0049 requires a second mutable projection for Mapper. The earlier generic-forward fixture omits it both at the inner apply and in the outer function once forwarded. The current rejection and the effect of supplying both projections or fixing the second to unit are proved separately. Resolve the fixture in issues/trait-permission-pair.md on #951. Also compose the ordinary body judgments for owned moves and captured facts with this interface.",
+    "parts": [
+      {
+        "quote": "An entry of the block is a mode and a `Fungible` type, with or without a name, as an entry of a function's `needs` is.",
+        "scope": "After ordinary binder resolution and specialization, preserve each optional label and mode. Normalize each permission type, require Fungible and check sizedness for a by-value position. Scan all free occurrences for surviving keys.",
+        "exhaustive": "Every specialized source element has a permission derivation exactly for a permitted normalized type at the appropriate site. The conjunction with free-name validation and the ordered traversal is exact for arbitrarily long lists.",
+        "proofs": [
+          "ClosureEntries.mode",
+          "ClosureEntries.checked",
+          "ClosureEntries.elaborated",
+          "ClosureEntries.formed",
+          "ClosureNeedCases.not_fungible",
+          "ClosureNeedCases.sized",
+          "ClosureNeedCases.handle"
+        ]
+      },
+      {
+        "quote": "It is not a proposition; a fact is listed ([fn.capture.fact](123-proposed-closure-lists.md)).",
+        "scope": "A proposition has no closure requirement derivation in any mode, with or without a name. Its alternative route is the separate fact capture grammar.",
+        "proofs": [
+          "ClosureEntries.no_fact",
+          "ClosureEntries.checked",
+          "ClosureNeedCases.fact"
+        ]
+      },
+      {
+        "quote": "The closure holds nothing for an entry.",
+        "scope": "Separate static keys and entry types from stored capture fields. No invocation frame is needed to form a closure even if the next call cannot supply a permission.",
+        "proofs": [
+          "ClosureStorage.captures_only",
+          "ClosureStorage.transported",
+          "ClosureNeedCases.missing",
+          "ClosureNeedCases.between_calls"
+        ]
+      },
+      {
+        "quote": "Each call of the closure supplies it, by the rules for a call of a function with that `needs` ([fn.contract.find](18-proposed-fungible-contracts.md)).",
+        "scope": "Use the same declared rows, explicit arguments, ordinary discharge and per-call reservation frame as a function. Retain every entry during execution, and require each later site to supply it again. Project the two sites of generic-forward separately.",
+        "proofs": [
+          "ClosureInvocation.supplied",
+          "ClosureInvocation.called",
+          "ClosureInvocation.positions",
+          "ClosureInvocation.routed_at",
+          "ClosureInvocation.bound",
+          "ClosureInvocation.live",
+          "ClosureStorage.each_call",
+          "ClosureStorage.later_failure",
+          "ClosureNeedCases.may_abort",
+          "ClosureNeedCases.missing",
+          "ClosureNeedCases.between_calls",
+          "ClosureNeedCases.consumed",
+          "ClosureNeedCases.written",
+          "ClosureNeedCases.revoked",
+          "ClosureNeedCases.forward"
+        ]
+      },
+      {
+        "quote": "In the body the entry is found, or used by its name, as in a function's body.",
+        "scope": "The local name maps to the same entry position and routed operand. For implicit borrows install declarations in order and apply the ordinary tuple, Merged, availability and choice rules. Only the entry contribution to the surrounding body scope is modeled here.",
+        "proofs": [
+          "ClosureLocals.lookup",
+          "ClosureLocals.same_position",
+          "ClosureLocals.direct_name",
+          "ClosureLocals.found",
+          "ClosureLocals.shared",
+          "ClosureNeedCases.two",
+          "ClosureNeedCases.exclusive",
+          "ClosureNeedCases.unlisted",
+          "ClosureNeedCases.label_priority"
+        ]
+      },
+      {
+        "quote": "A closure with entries is stored, copied, moved and dropped as its captures allow.",
+        "scope": "At a fixed scope, project storage, copying, moving and dropping onto the operation for the capture fields alone. Keep the type-level key boundary when transporting the value.",
+        "exhaustive": "For every capture operation and every pair of interfaces over the same fields, the exact outputs and failures agree. At a boundary, admission additionally requires all type keys to remain in scope.",
+        "proofs": [
+          "ClosureStorage.captures_only",
+          "ClosureStorage.transported"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/closure-needs/a-fact.reject.json": "ClosureNeedCases.fact",
+      "litmus-packages/closure-needs/free-between-calls.accept.json": "ClosureNeedCases.between_calls",
+      "litmus-packages/closure-needs/generic-forward.accept.json": "ClosureNeedCases.forward",
+      "litmus-packages/closure-needs/may-abort.accept.json": "ClosureNeedCases.may_abort",
+      "litmus-packages/closure-needs/missing-at-the-call.reject.json": "ClosureNeedCases.missing",
+      "litmus-packages/closure-needs/not-fungible.reject.json": "ClosureNeedCases.not_fungible",
+      "litmus-packages/closure-needs/stored-unlisted.reject.json": "ClosureNeedCases.unlisted",
+      "litmus-packages/closure-needs/through-a-handle.accept.json": "ClosureNeedCases.handle",
+      "litmus-packages/closure-needs/two-entries.accept.json": "ClosureNeedCases.two",
+      "litmus-packages/closure-needs/used-exclusively.reject.json": "ClosureNeedCases.exclusive"
+    }
+  },
   "fn.closure.needs.about": {
     "complete": "Closure entry type occurrences are resolved before permission normalization. The judgment takes all free name occurrences in the type and its indices, lexical scope, and any keys already held by captures. RFC 0134 adds method generic names. Destination scope supplies the identities of the keys still live, regardless of how the closure reaches that destination.",
     "parts": [
@@ -2697,7 +2846,7 @@
       },
       {
         "quote": "A key that it names is part of the closure's type, so the closure stays where that key does, also if it captures nothing.",
-        "scope": "Add key occurrences to the closure independently of captures. At each boundary, require that every retained key is live in the destination.",
+        "scope": "Add key occurrences to the closure independently of captures. At each boundary, require that every retained key is live in the destination. Binding the permissions leaves the free keys of their original type occurrences on the interface. Moving a closure still requires these keys.",
         "exhaustive": "For all lists of types and any capture support, a key is present exactly when a capture already has it or a type mentions it. Every escape with a missing key is rejected. Empty captures, multiple occurrences, reuse after invocation and intermediate destinations use the same check.",
         "proofs": [
           "ClosureMentions.exactly",
@@ -2710,7 +2859,10 @@
           "ClosureEscape.transitive",
           "ClosureCallers.no_escape",
           "ClosureScopeCases.leaves",
-          "ClosureScopeCases.handle"
+          "ClosureScopeCases.handle",
+          "ClosureEntries.formed",
+          "ClosureStorage.transported",
+          "ClosureNeedCases.handle"
         ]
       }
     ],
@@ -2887,7 +3039,7 @@
       },
       {
         "quote": "If the bound that the closure is checked against states `N`, each entry is found in that type by the rules of a call.",
-        "scope": "Each fixed slot is retained unchanged. Within its projected permission scope run the ordinary simultaneous lookup for the assigned entries. A fixed bound may supply more than needed. Check the generic body separately.",
+        "scope": "Each fixed slot is retained unchanged. Within its projected permission scope run the ordinary simultaneous lookup for the assigned entries. A fixed bound may supply more than needed. Check the generic body separately. For the generic Mapper witness, separately test the forwarded write projection under an abstract and a unit bound.",
         "exhaustive": "All three modes use the ordinary call judgment for the slot under the supplied path identities and copy facts. The result has exactly one binding per requested part. Earlier selections constrain later requests. A consumed place can be reused only with Copy. No outer permission enters the lookup.",
         "proofs": [
           "ClosureFixed.supplied",
@@ -2898,7 +3050,8 @@
           "ClosureTraitCases.fixed",
           "ClosureTraitCases.duplicate",
           "ClosureTraitCases.consumed",
-          "ClosureTraitCases.generic_body"
+          "ClosureTraitCases.generic_body",
+          "ClosureNeedCases.forward"
         ]
       },
       {
@@ -3072,7 +3225,7 @@
       },
       {
         "quote": "A named `#` list may supply a subset of the named entries, each at most once.",
-        "scope": "Allow any subset of declared names. Reject a repeated or unknown key. Preserve omissions for entries without a matching name.",
+        "scope": "Allow any subset of declared names. Reject a repeated or unknown key. Preserve omissions for entries without a matching name. An explicit argument and a use of its entry by name in the closure body share the same position.",
         "exhaustive": "The success equivalence checks precisely distinct keys and membership, with the result at each named slot characterized by presence of its key and value. Unknown names cannot be supplied even if used in the implementation.",
         "proofs": [
           "ContractList.read_iff",
@@ -3085,7 +3238,11 @@
           "UnitCases.unknown",
           "SparseCases.missing_input",
           "SparseCases.repeated_input",
-          "ContractTrial.bad_arguments"
+          "ContractTrial.bad_arguments",
+          "ClosureInvocation.bound",
+          "ClosureLocals.same_position",
+          "ClosureNeedCases.written",
+          "ClosureNeedCases.two"
         ]
       },
       {
@@ -3181,7 +3338,7 @@
     "parts": [
       {
         "quote": "A permission entry that is not passed explicitly is found among the permissions in scope by exactly its type, which the call's ordinary arguments, generic arguments and passed entries give. A call or a return with no permission of that type in scope is rejected. Otherwise one is taken, however many there are.",
-        "scope": "Given the contributions visible from passed entries and specialized signatures, require a match for each omitted permission at calls and returns. Choose deterministically among any number of eligible matches. The same exact candidate test applies to each specialized part of a borrowed requirement. Resolve every fixed associated requirement in isolation, using precisely the supplied permissions in its mode.",
+        "scope": "Given the contributions visible from passed entries and specialized signatures, require a match for each omitted permission at calls and returns. Choose deterministically among any number of eligible matches. The same exact candidate test applies to each specialized part of a borrowed requirement. Resolve every fixed associated requirement in isolation, using precisely the supplied permissions in its mode. Each closure invocation runs ordinary lookup on its own frame. Successful lookup at an earlier call cannot satisfy a later omitted argument.",
         "proofs": [
           "PermissionChoice.exact_type",
           "PermissionChoice.first",
@@ -3226,7 +3383,15 @@
           "PermissionInput.same_types",
           "BorrowSearch.fits",
           "ClosureFixed.supplied",
-          "ClosureTraitCases.duplicate"
+          "ClosureTraitCases.duplicate",
+          "ClosureInvocation.supplied",
+          "ClosureInvocation.called",
+          "ClosureStorage.each_call",
+          "ClosureStorage.later_failure",
+          "ClosureNeedCases.may_abort",
+          "ClosureNeedCases.missing",
+          "ClosureNeedCases.consumed",
+          "ClosureNeedCases.revoked"
         ]
       }
     ]
@@ -3236,7 +3401,7 @@
     "parts": [
       {
         "quote": "Among eligible permissions in scope of the exact type, the one taken is the unnamed one that came into scope last, or, where every eligible permission has a name, the named one that came into scope last.",
-        "scope": "Choose the first available exact unnamed match, falling back to the first named match only in its absence. Unbound results keep their anonymity when introduced alongside named results. Subsequent lookup uses the same priority. A part uses precisely the ordinary choice of place on its eligible scope.",
+        "scope": "Choose the first available exact unnamed match, falling back to the first named match only in its absence. Unbound results keep their anonymity when introduced alongside named results. Subsequent lookup uses the same priority. A part uses precisely the ordinary choice of place on its eligible scope. For direct body entries derive name status from the declared label. An older unnamed permission wins over a newer named permission, while two named permissions prefer the newer one.",
         "exhaustive": "Induction characterizes the first eligible occurrence including duplicate types. Failure excludes every eligible occurrence. Distinct identities fail even with an unnamed candidate.",
         "proofs": [
           "PermissionChoice.exact_type",
@@ -3259,7 +3424,9 @@
           "SparseCases.later",
           "BorrowSearch.equivalent",
           "BorrowSearch.ordinary",
-          "BorrowSearch.picked"
+          "BorrowSearch.picked",
+          "ClosureLocals.direct_name",
+          "ClosureNeedCases.label_priority"
         ]
       },
       {
@@ -3339,13 +3506,17 @@
     "parts": [
       {
         "quote": "A permission in `needs` has a mode with the same meaning as for data: unmarked is consumed, `&` is read-only use, `&mut` is exclusive use.",
-        "scope": "The empty-entry decision checks the requested mode and the caller rights, including the pairwise exclusion test for mutable arguments.",
+        "scope": "The empty-entry decision checks the requested mode and the caller rights, including the pairwise exclusion test for mutable arguments. Shared closure entries cannot supply an exclusive use. Their invocation frame persists through body steps and the caller can reborrow after return.",
         "proofs": [
           "UnitOperand.prepared",
           "ContractFrame.permitted",
           "ContractFrame.no_alias",
           "UnitCases.overlap",
-          "UnitCases.alias"
+          "UnitCases.alias",
+          "ClosureInvocation.live",
+          "ClosureLocals.shared",
+          "ClosureNeedCases.between_calls",
+          "ClosureNeedCases.exclusive"
         ]
       }
     ]
@@ -3376,7 +3547,7 @@
     "parts": [
       {
         "quote": "An entry whose type is `()` remains in the contract and occupies its position in a full positional `#` list.",
-        "scope": "Keep every empty entry in the signature and in full positional argument lists. Apply the same rule to all entries without parts under RFC 0049.",
+        "scope": "Keep every empty entry in the signature and in full positional argument lists. Apply the same rule to all entries without parts under RFC 0049. Successful closure calls preserve every position even for entries that require no caller parts.",
         "exhaustive": "The empty predicate characterizes the absence of parts exactly. The decision runs on every specialized position. Alignment cannot drop an empty position and the final frame has the declaration length.",
         "authority": {
           "chapter": "spec/49-proposed-drop-contracts.md",
@@ -3397,7 +3568,10 @@
           "ContractCall.no_position_lost",
           "UnitCases.missing",
           "UnitCases.nested",
-          "ContractTrial.bad_arguments"
+          "ContractTrial.bad_arguments",
+          "ClosureInvocation.positions",
+          "ClosureInvocation.routed_at",
+          "ClosureInvocation.bound"
         ]
       },
       {
@@ -6425,7 +6599,7 @@
       },
       {
         "quote": "`Iterator`, `Drop`, `Allocator` (`mem.alloc.needs`), and the traits that the library declares for closures to implement ([fn.closure.needs.type](133-proposed-closure-needs.md)) are declared so. ``` trait Iterator { type Item; type Needs: ?Discard + Fungible; type NeedsMut: ?Discard + Fungible; fn next(&mut self) -> Option<Item> needs(&Needs, &mut NeedsMut); } ```",
-        "scope": "Fix the shared and mutable declarations of the library traits, including both Allocator methods. Check method restatements with either names or concrete types. Iterator contributes the pair to next. The two method roles give distinct destinations to all borrowed closure entries. Each projection uses its own optional bound and retains exactly its own subsequence otherwise. The inferred adapter can run into a separate conflict with a reduction’s shared requirement.",
+        "scope": "Fix the shared and mutable declarations of the library traits, including both Allocator methods. Check method restatements with either names or concrete types. Iterator contributes the pair to next. The two method roles give distinct destinations to all borrowed closure entries. Each projection uses its own optional bound and retains exactly its own subsequence otherwise. The inferred adapter can run into a separate conflict with a reduction’s shared requirement. The inner Mapper call and the enclosing count both require the mutable projection when a generic callback forwards both roles, even if the outer caller also has Abort.",
         "exhaustive": "The borrowed interface decision covers every named family and arbitrary other library callbacks. Either slot must admit unsized Fungible permissions without a Discard bound. Exactly the two roles in order are required beside the common entries. The logical and ordinary signature fields belong to their respective trait rules.",
         "proofs": [
           "ModeLibrary.compared",
@@ -6446,7 +6620,8 @@
           "ClosureMapper.stored",
           "ClosureMapper.either_use",
           "ClosureTraitCases.generic_body",
-          "ClosureTraitCases.reduction"
+          "ClosureTraitCases.reduction",
+          "ClosureNeedCases.forward"
         ]
       },
       {
@@ -13126,7 +13301,7 @@
     "parts": [
       {
         "quote": "`foundation::perm::Merged<A, B>`, which `std::perm` gives too, is the type of a borrowed entry that asks for `A` and for `B`, though not for both at once.",
-        "scope": "Lookup in the foundation and std export tables gives one type. Both eligible sides are required. A mutable body cannot rely on simultaneous access.",
+        "scope": "Lookup in the foundation and std export tables gives one type. Both eligible sides are required. A mutable body cannot rely on simultaneous access. Apply the size distinction at closure entries, including a merged type supplied directly by a projection.",
         "exhaustive": "Both public paths, the exact arity and type arguments, the absence of a prelude entry, and the condition for borrowing that type agree for every query in the library tables.",
         "proofs": [
           "MergedExport.resolved",
@@ -13134,7 +13309,10 @@
           "MergedExport.no_prelude",
           "MergedExport.borrow",
           "BorrowCases.no_common_side",
-          "MergedExamples.nested_conflict"
+          "MergedExamples.nested_conflict",
+          "ClosureEntries.mode",
+          "ClosureEntries.checked",
+          "ClosureNeedCases.sized"
         ]
       },
       {
@@ -13245,7 +13423,7 @@
       },
       {
         "quote": "- *In a body*, an entry of a call is looked for outside every `Merged` first. If it is not there, it is looked for in the permission `m` that came into scope last among those that were borrowed as a `&mut Merged<A, B>` and have it in one of their sides. All that one call takes from `m` comes from one side, the first that has all of it. A call for which no side has all of it is rejected. One case is different: if all that the call takes from `m` is for one `Merged` entry, each side of that entry is looked up by itself, and two of them may come from different sides of `m`.",
-        "scope": "With resolved ordinary scopes and ordered mutable owners, look outside first and commit to the newest owner offering each missing part. Select the first side covering the whole ordered group. Only for a single exclusive Merged demand at that owner may distinct requested sides be served independently. A tuple side can contain its own owners. Test the entire group recursively on that side. An offer is enough to commit to an owner, even when no complete solution exists there. The nonrecursive decision agrees with the ordinary side search. Construct the recursive method scope of a fixed bound before attempting lookup of the assigned entries.",
+        "scope": "With resolved ordinary scopes and ordered mutable owners, look outside first and commit to the newest owner offering each missing part. Select the first side covering the whole ordered group. Only for a single exclusive Merged demand at that owner may distinct requested sides be served independently. A tuple side can contain its own owners. Test the entire group recursively on that side. An offer is enough to commit to an owner, even when no complete solution exists there. The nonrecursive decision agrees with the ordinary side search. Construct the recursive method scope of a fixed bound before attempting lookup of the assigned entries. Supply the ordinary declaration scope at local closure entry paths, including the read-only restriction.",
         "exhaustive": "The two-stage relation fixes all origins before testing groups, so a failed group cannot retry an older owner. Group membership determines the exact same award at every corresponding position. Failure at an assigned position means no side supplies its group. Arguments, including repeats, are restored in original order.",
         "proofs": [
           "BorrowSource.offers",
@@ -13315,7 +13493,9 @@
           "MergedExamples.nested_conflict",
           "MergedExamples.nested_relend",
           "MergedExamples.nested_fallback",
-          "ClosureFixed.supplied"
+          "ClosureFixed.supplied",
+          "ClosureLocals.found",
+          "ClosureLocals.shared"
         ]
       },
       {
@@ -13779,6 +13959,115 @@
     "witnesses": {
       "litmus/machine/offset-in-run.accept.prvb": "OffsetRun.in_run",
       "litmus/machine/offset-past-run.reject.prvb": "BlockHistory.too_far"
+    }
+  },
+  "syntax.capture.entry": {
+    "complete": "RFC 0123 runtime capture production at expression start. The input abstracts the existing delimiter, name, parameter-list and type subgrammars by their parsed subtrees or failure. The later angle-list case uses the RFC 0134 priority rule. No implicit catch-all is admitted.",
+    "parts": [
+      {
+        "quote": "The entry of a capture list is ``` capture = (\"&\" | \"&\" \"mut\")? \"self\" | \"mut\" (name | \"self\") | type ``` where the type may have a mode before it, `&` or `&mut`, as in an unnamed entry of `needs`.",
+        "scope": "Recognize a receiver or type operand under no marker, shared or exclusive borrowing. Restrict binding mutability to self or a single name. An invalid operand or marker has no production.",
+        "exhaustive": "The entry relation enumerates all productions and the ordered traversal requires a derivation for every element, including proof and path syntax. Missing operands, malformed modifiers and mutable compound types have no successful constructor.",
+        "proofs": [
+          "CaptureSyntax.parsed",
+          "CaptureSyntax.all_entries",
+          "CaptureSyntax.no_rest",
+          "CaptureSyntax.mutable_path",
+          "ClosureParseCases.fact",
+          "ClosureParseCases.scope_permission",
+          "ClosureParseCases.receiver"
+        ]
+      },
+      {
+        "quote": "The entries `x`, `&x` and `&mut x` are of this form too.",
+        "scope": "Bare names retain their spelling and mode through parsing, without consulting either namespace.",
+        "exhaustive": "Single names take the same three unmarked or borrowed productions as compound types. Separating parsing from resolution gives exactly the same bindings as resolving the entire parsed list inside the closure production.",
+        "proofs": [
+          "CaptureResolution.interpreted",
+          "ClosureNames.resolved_in",
+          "ClosureNames.composed",
+          "ClosureNames.independent",
+          "ClosureParseCases.handle"
+        ]
+      },
+      {
+        "quote": "A bracketed list is a capture list when a complete `|..|` parameter header follows its closing bracket, whatever the entries are (`syntax.closure.direct`).",
+        "scope": "Commit on a complete bar header after the brackets, even for an empty or ill-formed capture list. Preserve the separate generic priority and incomplete-header routes.",
+        "exhaustive": "For every bracketed list and optional angle list the route depends only on header completion. A bad entry after commitment is a grammar failure, with no array fallback. All parameter, binder and result subtrees survive successful composition.",
+        "proofs": [
+          "ClosureStart.selected",
+          "ClosureStart.brackets",
+          "ClosureStart.same_prefix",
+          "ClosureStart.formed",
+          "ClosureStart.written",
+          "ClosureStart.committed_error",
+          "ClosureBody.literal",
+          "ClosureBody.generic",
+          "ClosureParseCases.annotations"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/closure-lists/fact.accept.json": "ClosureParseCases.fact",
+      "litmus-packages/closure-lists/permission-of-a-scope.accept.json": "ClosureParseCases.scope_permission"
+    }
+  },
+  "syntax.closure.needs": {
+    "complete": "RFC 0133 runtime closure grammar after the ordinary subgrammars identify complete bar headers and parse patterns, annotations, expressions, lists and blocks. Suffix tokens distinguish the exact name needs, parentheses, opening brace and other tokens. Head and grouping frames are innermost first. The capture and generic header extensions use RFCs 0123 and 0134.",
+    "parts": [
+      {
+        "quote": "A closure may have a `needs` block after its parameters and its result type. Its body is then a block: ``` closure = captures? \"|\" list(pattern (\":\" type)?) \"|\" (\"->\" type)? (needs block | expr) ```",
+        "scope": "Combine optional captures, method binders, a complete list of optionally annotated parameters and an optional result with exactly one body. Preserve each subtree and distinguish absent captures from written empty brackets.",
+        "exhaustive": "The product of header and body judgments covers every optional component and every list length. A committed contract requires a parsed list and a block. Composing through name resolution preserves the exact successful syntax.",
+        "proofs": [
+          "ClosureStart.selected",
+          "ClosureStart.formed",
+          "ClosureStart.written",
+          "ClosureBody.finished",
+          "ClosureBody.literal",
+          "ClosureBody.generic",
+          "ClosureBody.ordinary",
+          "ClosureNames.resolved_in",
+          "ClosureNames.composed",
+          "ClosureNames.independent",
+          "ClosureParseCases.handle",
+          "ClosureParseCases.annotations"
+        ]
+      },
+      {
+        "quote": "`needs` stays an ordinary name. It starts this block only where it stands directly after the header and the closing parenthesis of its list is followed by `{`. Otherwise it is part of the body.",
+        "scope": "Look only at the immediate suffix. Match the outer closing parenthesis by depth and require the very next token to open a block. Use the ordinary expression grammar otherwise, without recovery from a bad committed production.",
+        "exhaustive": "Induction on the entire remaining token stream proves the depth test equivalent to the matching-delimiter relation. Missing or extra delimiters cannot skip an intervening token. The selected subgrammar must succeed even if the alternative would parse.",
+        "proofs": [
+          "ClosureBrace.scanned",
+          "ClosureBrace.starts",
+          "ClosureBrace.ownership",
+          "ClosureBrace.first_close",
+          "ClosureBody.parsed",
+          "ClosureBody.committed",
+          "ClosureParseCases.name",
+          "ClosureParseCases.unbraced",
+          "ClosureParseCases.incomplete"
+        ]
+      },
+      {
+        "quote": "In the head of a `match`, `if`, `while`, `for` or `using`, outside parentheses and brackets, it never starts one, because the `{` there begins the block of that construct.",
+        "scope": "Reserve the brace in every ungrouped match, if, while, for and using head. A nearer parenthesis or bracket shields the closure. A new inner head introduces its own reservation.",
+        "exhaustive": "The frame classification exhausts the five kinds of head and both shielding delimiters at arbitrary nesting depth. The ownership equivalence is independent of the competing subgrammar results.",
+        "proofs": [
+          "ClosureBrace.external",
+          "ClosureBrace.grouped",
+          "ClosureBrace.ownership",
+          "ClosureParseCases.match_on_closure",
+          "ClosureParseCases.nested"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/closure-needs/body-without-braces.reject.json": "ClosureParseCases.unbraced",
+      "litmus-packages/closure-needs/match-on-a-closure.accept.json": "ClosureParseCases.match_on_closure",
+      "litmus-packages/closure-needs/needs-is-a-name.accept.json": "ClosureParseCases.name",
+      "litmus-packages/closure-needs/through-a-handle.accept.json": "ClosureParseCases.handle"
     }
   },
   "test.declaration": {

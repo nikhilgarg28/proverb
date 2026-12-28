@@ -733,6 +733,50 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Closure syntax and invocation
+
+The [capture grammar](CaptureSyntax.lean) and [outer name resolution](CaptureResolution.lean)
+give separate answers for `[mut T]`. A single identifier parses, and
+the binding succeeds only for a local. A compound type after `mut`
+already fails during parsing. [Header selection](ClosureStart.lean)
+commits to brackets on a complete bar header even for a bad entry.
+It retains written empty brackets, all parameter annotations, generic
+names and the optional result type. This covers the local productions
+of RFCs 0123, 0133 and 0134. The ordinary expression, type, list,
+pattern and block subgrammars supply their subtrees or a failure.
+
+[Brace ownership](ClosureBrace.lean) scans the immediate token suffix,
+tracking nested parentheses through the first matching close. An
+ungrouped `match`, `if`, `while`, `for` or `using` head reserves its own
+brace. Thus `match || needs(3) { ... }` still contains a call.
+[Body selection](ClosureBody.lean) proves that a failed committed
+contract cannot fall back to an expression. [The combined judgment](ClosureNames.lean)
+gives the same capture bindings as resolving the list independently.
+[Source cases](ClosureParseCases.lean) include both name interpretations,
+a bracketed generic closure and nested heads.
+
+[Requirement formation](ClosureEntries.lean) keeps key references from
+before normalization. It rejects propositions and checks the size of
+entries taken by value. [Storage](ClosureStorage.lean) takes the exact
+operation on the capture fields as a parameter. No entry contributes
+a held operand. Escape still depends on every key on the interface.
+[Invocation](ClosureInvocation.lean) instantiates the existing function
+contract judgment at each supplied caller context. [Body lookup](ClosureLocals.lean)
+ties optional names to those same positions and projects the entry
+contribution to the implicit borrow scope. The ordinary function
+judgments supply access rights, reservations and the remaining context.
+
+The [permission cases](ClosureNeedCases.lean) are projections of the
+source programs. They check, among other things, that earlier supply
+does not excuse a missing permission at a later call. The initial
+`generic-forward` example lacks the mutable projection at `apply`.
+Forwarding it through the closure also requires it at `count`. With
+the missing projection supplied at both sites, or with its type fixed
+to unit, both calls can get their permissions. See the
+[companion decision](https://github.com/nikhilgarg28/proverb/blob/grounding-design/issues/trait-permission-pair.md).
+`fn.closure.needs` remains partial pending that reconciliation and
+composition with owned body moves and captured facts.
+
 ### Closure generics and permission inference
 
 RFC 0134 distinguishes a generic argument supplied at each call from a

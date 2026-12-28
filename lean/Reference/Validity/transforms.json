@@ -794,6 +794,21 @@
     }
   },
   "Name resolution": {
+    "ClosureNames": {
+      "Reference.Validity.Stage.check": ["composed"],
+      "evidence": ["independent"],
+      "stage": ["pipeline", "stage"],
+      "verdict Reference.Validity.ClosureNames.resolveIn": ["resolved_in"]
+    },
+    "CaptureResolution": {
+      "Reference.Validity.CaptureResolution.lookup": ["local_iff"],
+      "Reference.Validity.CaptureResolution.resolve": ["mutable_only", "priority", "unknown"],
+      "evidence": ["type_iff"],
+      "stage": ["pipeline", "stage"],
+      "verdict Reference.Validity.CaptureResolution.resolve": ["resolved"],
+      "verdict Reference.Validity.CaptureResolution.resolveAll": ["bindings"],
+      "verdict Reference.Validity.Stage.check": ["interpreted"]
+    },
     "ClosureMentions": {
       "Reference.Validity.ClosureMentions.names": ["characterized", "exactly"],
       "Reference.Validity.ClosureMentions.present": ["present_iff"],
@@ -844,6 +859,36 @@
     }
   },
   "Parsing": {
+    "ClosureParseCases": {
+      "Reference.Validity.ClosureBody.parse": ["incomplete", "nested"],
+      "Reference.Validity.Stage.check": ["annotations", "fact", "handle", "match_on_closure", "mutable_type", "name", "receiver", "scope_permission", "shadow", "typo", "unbraced"]
+    },
+    "ClosureBody": {
+      "Reference.Validity.ClosureBody.parse": ["committed"],
+      "Reference.Validity.Stage.check": ["generic", "literal", "ordinary"],
+      "stage": ["pipeline", "stage"],
+      "verdict Reference.Validity.ClosureBody.finish": ["finished"],
+      "verdict Reference.Validity.ClosureBody.parse": ["parsed"]
+    },
+    "ClosureStart": {
+      "Reference.Validity.ClosureStart.read": ["brackets", "same_prefix", "selected"],
+      "Reference.Validity.Stage.check": ["committed_error"],
+      "stage": ["contents", "pipeline", "stage"],
+      "verdict Reference.Validity.ClosureStart.form": ["formed"],
+      "verdict Reference.Validity.Stage.check": ["written"]
+    },
+    "ClosureBrace": {
+      "Reference.Validity.ClosureBrace.contract": ["external", "grouped", "ownership"],
+      "Reference.Validity.ClosureBrace.immediate": ["starts"],
+      "Reference.Validity.ClosureBrace.scan": ["first_close", "scanned"]
+    },
+    "CaptureSyntax": {
+      "Reference.Validity.CaptureSyntax.entries": ["no_rest"],
+      "Reference.Validity.CaptureSyntax.parse": ["mutable_path"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.CaptureSyntax.entries": ["all_entries"],
+      "verdict Reference.Validity.CaptureSyntax.parse": ["parsed"]
+    },
     "ClosurePrefix": {
       "Reference.Validity.ClosurePrefix.read": ["priority", "selected"],
       "evidence": ["written"],
@@ -2013,6 +2058,34 @@
     }
   },
   "Source checking": {
+    "ClosureNeedCases": {
+      "Reference.Validity.ClosureEntries.check": ["sized"],
+      "Reference.Validity.ClosureEntries.form": ["fact", "handle", "missing", "not_fungible", "two"],
+      "Reference.Validity.ClosureInvocation.call": ["consumed", "written"],
+      "Reference.Validity.ClosureNeedCases.useIn": ["exclusive", "label_priority", "unlisted"],
+      "Reference.Validity.ClosureStorage.calls": ["between_calls", "revoked"],
+      "Reference.Validity.ModeCases.places": ["forward"],
+      "Reference.Validity.Stage.check": ["may_abort"]
+    },
+    "ClosureLocals": {
+      "Reference.Validity.MergedScope.shelf": ["shared"],
+      "evidence": ["direct_name", "lookup", "same_position"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.Stage.check": ["found"]
+    },
+    "ClosureStorage": {
+      "Reference.Validity.ClosureStorage.calls": ["later_failure"],
+      "Reference.Validity.Stage.check": ["captures_only"],
+      "stage": ["destination", "repeatCalls", "stage"],
+      "verdict Reference.Validity.ClosureStorage.calls": ["each_call"],
+      "verdict Reference.Validity.ClosureStorage.transport": ["transported"]
+    },
+    "ClosureInvocation": {
+      "evidence": ["bound", "live", "positions", "routed_at"],
+      "stage": ["pipeline", "stage"],
+      "verdict Reference.Validity.ClosureInvocation.call": ["supplied"],
+      "verdict Reference.Validity.Stage.check": ["called"]
+    },
     "ClosureTraitCases": {
       "Reference.Validity.ClosureFixed.supply": ["consumed", "duplicate"],
       "Reference.Validity.ClosureInference.infer": ["fixed"],
@@ -2759,6 +2832,13 @@
     }
   },
   "Source typing": {
+    "ClosureEntries": {
+      "evidence": ["mode", "no_fact"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ClosureEntries.check": ["checked"],
+      "verdict Reference.Validity.ClosureEntries.elaborate": ["elaborated"],
+      "verdict Reference.Validity.ClosureEntries.form": ["formed"]
+    },
     "ClosureMapper": {
       "Reference.Validity.ClosureMapper.slots": ["unique"],
       "Reference.Validity.Stage.check": ["either_use", "stored", "two"],
