@@ -1140,6 +1140,25 @@ example : RuleTask.apply (some (Transforms.HolePolicy.stage [same x y] (.atoms x
 
 end
 
+section
+open Validity.BodyCases (body decl path)
+open Validity.NameCases (root child)
+open Validity.DependencyCases (callerAt before)
+example : RuleTask.apply (some (Transforms.BodyContext.stage (decl root 4 none)))
+    .pending = .advance (.filled (callerAt root)) := rfl
+example : RuleTask.apply (some (Transforms.BodyLookup.stage (callerAt root)
+    ⟨true,true,[some (body root),none]⟩)) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.BodySite.stage
+    (.lexical (.member (decl child 3 (some 1)))))) .pending =
+    .advance (.filled (callerAt child)) := rfl
+example : RuleTask.apply (some (Transforms.BodySite.opening
+    (.member (decl child 3 none)) (path (body root)))) .pending =
+    .advance (.filled before) := rfl
+example : RuleTask.apply (some (Transforms.BodySite.opening
+    (.free root) (path (body root)))) .pending = .reject () := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -1245,7 +1264,10 @@ run_cmd do
         `Reference.Validity.ScopeReduction, `Reference.Validity.ScopeSearch,
         `Reference.Validity.ScopeLinear, `Reference.Validity.ScopeCases,
         `Reference.Validity.ScopeNames, `Reference.Validity.HoleEqualityCases,
-        `Reference.Validity.HoleArm, `Reference.Validity.HolePolicy].any
+        `Reference.Validity.HoleArm, `Reference.Validity.HolePolicy,
+        `Reference.Validity.BodyContext, `Reference.Validity.BodyDirection,
+        `Reference.Validity.BodyLookup, `Reference.Validity.BodySite,
+        `Reference.Validity.BodyCases, `Reference.Validity.HelperCases].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

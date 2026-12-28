@@ -536,6 +536,44 @@
     }
   },
   "Proof obligations": {
+    "HelperCases": {
+      "Reference.Validity.BodySite.atPath": ["outside", "published"],
+      "Reference.Validity.WrittenStrategy.run": ["nested", "ordered"]
+    },
+    "BodyCases": {
+      "Reference.Validity.BodyContext.form": ["identities"],
+      "Reference.Validity.BodyLookup.lookup": ["earlier_checks"],
+      "Reference.Validity.BodySite.atPath": ["blocks", "direction", "helper", "instances", "other"]
+    },
+    "BodySite": {
+      "Reference.Validity.BodySite.atPath": ["origin", "separate", "unchanged"],
+      "Reference.Validity.ScopeReduction.reduce": ["one_layer"],
+      "Reference.Validity.SignatureCall.openAt": ["signature"],
+      "evidence": ["helper"],
+      "stage": ["opening", "stage"],
+      "verdict Reference.Validity.BodySite.atPath": ["opened"],
+      "verdict Reference.Validity.BodySite.context": ["declared"]
+    },
+    "BodyLookup": {
+      "Reference.Validity.BodyLookup.lookup": ["rejected"],
+      "Reference.Validity.BodyLookup.select": ["selected"],
+      "Reference.Validity.NameGrant.issue": ["named"],
+      "evidence": ["bodies", "distinct", "earlier", "independent"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.BodyLookup.lookup": ["found"]
+    },
+    "BodyDirection": {
+      "Reference.Validity.OpeningAccess.permits": ["foreign", "inherited", "member", "reciprocal"],
+      "evidence": ["antisymmetric", "separate"]
+    },
+    "BodyContext": {
+      "Reference.Validity.BodyContext.caller": ["same"],
+      "Reference.Validity.BodyContext.form": ["alias", "placement"],
+      "Reference.Validity.BodyContext.outer": ["canonical", "distinct"],
+      "evidence": ["shared"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.BodyContext.form": ["formed"]
+    },
     "HolePolicy": {
       "Reference.Validity.HolePolicy.offer": ["absent", "composed", "offered"],
       "evidence": ["after_block", "only_known", "preserved", "sound"],

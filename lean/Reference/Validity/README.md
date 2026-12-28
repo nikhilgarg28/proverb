@@ -702,6 +702,46 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Who can open a logical body
+
+An alias of `Wrap<u32>` and `Wrap<bool>` can share a receiver
+context. An equation about one application still carries its own
+arguments. Even two implementations that share a context cannot use
+that fact to settle an ambiguity in ordinary lookup.
+
+[BodyContext](BodyContext.lean) implements
+[`logic.unfold.context`](../../../spec/22-logical-unfolding.md)
+at resolved, instantiated receiver types. Placement must already
+succeed. Context equality reduces to equality of the compilation
+tree, module path and outer constructor. [BodyDirection](BodyDirection.lean)
+proves that permission passes down to authorized descendants and
+that mutual access forces identical contexts. This covers arbitrarily
+deep aliases and subtrees, including divergent paths and shared files.
+
+For `logic.unfold.lookup`, [BodyLookup](BodyLookup.lean) consumes
+the ordinary distinct candidates, effective path visibility, coherence
+and the application test on the actual arguments. An applicable
+candidate without a body still counts for uniqueness. Selection
+precedes permission. If two callers can open the same resolved
+application, both obtain the same equation. The named strategy path
+agrees on permission for that checked supply.
+
+[BodySite](BodySite.lean) derives the caller from the declaration.
+A lexical proof block keeps the enclosing context. A nested named
+helper starts its own. Neither a client nor release specialization
+can supply a missing receiver. For a checked free helper,
+`logic.unfold.helpers` requires only the directional home test
+after ordinary admission. A signature with the same supply and
+arguments gives the same receipt or the same absence of a receipt.
+An introduced call remains opaque until separately opened.
+
+[BodyCases](BodyCases.lean) and [HelperCases](HelperCases.lean)
+cover the access decisions in the 15 context, 18 lookup and 14
+helper examples, some of which appear in several sets. The examples
+start after ordinary resolution and stop at the resulting equation
+or strategy goal. They do not establish the upstream candidate set,
+implementation placement, body checking or the final solver verdict.
+
 ### Retaining an unfolding equation
 
 Consider a proof that `wrapper(n) === next(n)` followed by one that

@@ -6842,6 +6842,83 @@
       }
     ]
   },
+  "logic.unfold.context": {
+    "complete": "Context formation consumes a resolved home, the instantiated receiver including aliases, and the ordinary placement verdict. RFC 0046 retains this access rule. Permission at the resulting context is distinct from establishment of the ordinary call.",
+    "parts": [
+      {
+        "quote": "A member explicitly written in an inherent or trait implementation has an implementation context consisting of its resolved declaring module and the receiver's canonical outer type constructor or primitive type. Module identity includes its owning crate/compilation unit; textual paths, shared packages and physical source files do not equate different module trees. Separate implementation blocks for that constructor in one module share a context.",
+        "scope": "A placed member gets the home and canonical receiver of its declaration. Its compilation unit and resolved module path are the complete identity. Packages, filenames, spelling, block and trait identity contribute nothing.",
+        "exhaustive": "The result relation is exact on every resolved declaration and arbitrary nesting of aliases. Two placed declarations share a context exactly when both components coincide.",
+        "proofs": [
+          "BodyContext.canonical",
+          "BodyContext.formed",
+          "BodyContext.same",
+          "BodyContext.shared",
+          "BodyCases.blocks",
+          "BodyCases.direction"
+        ]
+      },
+      {
+        "quote": "Descendant contexts inherit permission to open ancestor definitions; this is a directional permission, not an equivalence merging parent, child and sibling contexts.",
+        "scope": "One tree and a path extension characterize descent. Access passes down any number of same-receiver contexts. Mutual member access forces the same context.",
+        "exhaustive": "The proof covers any two members and target, empty or nonempty suffixes, sibling subtrees of arbitrary depth, and separate compilation trees.",
+        "proofs": [
+          "BodyDirection.member",
+          "BodyDirection.antisymmetric",
+          "BodyDirection.separate",
+          "BodyDirection.reciprocal",
+          "BodyDirection.inherited",
+          "BodyDirection.foreign",
+          "BodyLookup.bodies",
+          "BodyCases.direction",
+          "BodyCases.other"
+        ]
+      },
+      {
+        "quote": "Aliases preserve the underlying constructor; equal models, layouts, short names or erased indices never merge unrelated constructors or modules. Built-in constructors retain their distinct identities (including tuple arity).",
+        "scope": "Resolve through each alias. The named key includes the declaring unit. Distinct built-in tags remain distinct and tuple arity is part of identity. Captured arguments remain in the equation even when the outer constructor is shared.",
+        "exhaustive": "The exact key result covers every constructor form and arbitrary arguments independent of representation, spelling and model. Equality of the resulting left applications implies equality of the complete argument vector.",
+        "proofs": [
+          "BodyContext.canonical",
+          "BodyContext.same",
+          "BodyContext.alias",
+          "BodyContext.distinct",
+          "BodyLookup.distinct",
+          "BodyCases.identities",
+          "BodyCases.instances",
+          "BodyCases.other"
+        ]
+      },
+      {
+        "quote": "This rule permits no implementation placement otherwise forbidden by the language.",
+        "scope": "Formation requires placement approval.",
+        "exhaustive": "For every member the negative verdict is exactly rejection by ordinary placement.",
+        "proofs": [
+          "BodyContext.formed",
+          "BodyContext.placement",
+          "BodyContext.shared",
+          "BodyCases.identities"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/logical-unfolding/alias-context.accept.json": "BodyCases.identities",
+      "litmus-packages/logical-unfolding/another-module.reject.json": "BodyCases.direction",
+      "litmus-packages/logical-unfolding/another-type.reject.json": "BodyCases.other",
+      "litmus-packages/logical-unfolding/child-implementation.accept.json": "BodyCases.direction",
+      "litmus-packages/logical-unfolding/child-import-alias.accept.json": "BodyCases.direction",
+      "litmus-packages/logical-unfolding/child-other-receiver.reject.json": "BodyCases.other",
+      "litmus-packages/logical-unfolding/child-trait-implementation.accept.json": "BodyCases.direction",
+      "litmus-packages/logical-unfolding/cross-trait-context.accept.json": "BodyCases.blocks",
+      "litmus-packages/logical-unfolding/grandchild-implementation.accept.json": "BodyCases.direction",
+      "litmus-packages/logical-unfolding/inherent-to-trait.accept.json": "BodyCases.blocks",
+      "litmus-packages/logical-unfolding/same-constructor-distinct-applications.reject.json": "BodyCases.instances",
+      "litmus-packages/logical-unfolding/same-context-across-files.accept.json": "BodyCases.blocks",
+      "litmus-packages/logical-unfolding/separate-inherent-blocks.accept.json": "BodyCases.blocks",
+      "litmus-packages/logical-unfolding/sibling-implementation.reject.json": "BodyCases.direction",
+      "litmus-packages/logical-unfolding/trait-to-inherent.accept.json": "BodyCases.blocks"
+    }
+  },
   "logic.unfold.dependencies": {
     "complete": "Cover each dependency at the boundary of resolved checked supplies and uses. Body versions are exact identities. The static graph relates signatures and bodies across units, the separate read record belongs to the strategy site, and erasure preserves the remaining runtime tree. Checking the declarations, admitting an opening in a particular source position and validating an export belong to adjacent rules.",
     "parts": [
@@ -6984,6 +7061,170 @@
       "litmus-packages/unfold-term/signature-caller-sees-body.accept.json": "DependencyCases.imported"
     }
   },
+  "logic.unfold.helpers": {
+    "complete": "RFC 0046 keeps access to checked free pure logical bodies directional. These judgments consume the effective name visibility, ordinarily selected body, resolved owner and instantiated arguments. The returned equation contains exactly one expansion.",
+    "parts": [
+      {
+        "quote": "An ordinary free pure logical function may be explicitly opened from its resolved declaring module or any descendant in the same module tree, whether the opening occurs in a free function or implementation member. Ordinary name visibility is still required.",
+        "scope": "Given ordinary admission, a free function can open from its declaring home and every descendant in its tree. This is independent of whether the caller has a receiver. The resolved path must be visible.",
+        "exhaustive": "The helper theorem gives both directions for every caller kind and every ready free request. Any failed ordinary check prevents all such uses.",
+        "proofs": [
+          "BodySite.declared",
+          "BodySite.opened",
+          "BodySite.helper",
+          "BodySite.signature",
+          "BodyLookup.selected",
+          "BodyLookup.found",
+          "BodyLookup.rejected",
+          "BodyLookup.earlier",
+          "BodyLookup.bodies",
+          "HelperCases.published"
+        ]
+      },
+      {
+        "quote": "Ancestors, siblings and other module trees cannot open its body merely because the declaration is public.",
+        "scope": "Publication and spelling do not affect the ancestry check. A sibling, strict ancestor or separate compilation tree cannot use visibility to obtain permission.",
+        "exhaustive": "The direction proof covers all strict ancestors and arbitrary suffixes after a divergent segment. Foreign roots always fail.",
+        "proofs": [
+          "BodyDirection.antisymmetric",
+          "BodyDirection.separate",
+          "BodyDirection.inherited",
+          "BodyDirection.foreign",
+          "BodySite.origin",
+          "BodySite.unchanged",
+          "HelperCases.published"
+        ]
+      },
+      {
+        "quote": "An implementation member instead uses `logic.unfold.lookup`, even when a free-function caller is in the member's declaring module. Publication exposes a function's signature, not permission to open its body.",
+        "scope": "Member calls require the original receiver and module even when the path is visible and declared locally. Permission cannot change which equation the ordinary call supplies.",
+        "exhaustive": "The member criterion excludes each receiverless caller for every member target and only admits matching receivers with ancestry.",
+        "proofs": [
+          "BodySite.separate",
+          "BodyLookup.independent",
+          "BodyLookup.named",
+          "BodyLookup.bodies",
+          "BodyCases.helper",
+          "BodyCases.other",
+          "HelperCases.nested"
+        ]
+      },
+      {
+        "quote": "Helper calls inside an opened body remain opaque until separately opened under their own access rules.",
+        "scope": "An opening supplies only the substituted outer body. An introduced call remains an ordinary opaque application. An explicit further request needs its own permission and must reach that call.",
+        "exhaustive": "For every successful output, substitution fixes the entire right side. Any call at a resolved redex stays stuck under ordinary reduction and each named body grant requires the corresponding access test.",
+        "proofs": [
+          "BodySite.one_layer",
+          "BodyLookup.found",
+          "BodyLookup.named",
+          "HelperCases.ordered",
+          "HelperCases.nested"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/logical-unfolding/explicit-free-helper.accept.json": "HelperCases.published",
+      "litmus-packages/logical-unfolding/free-caller.reject.json": "BodyCases.helper",
+      "litmus-packages/logical-unfolding/free-helper-another-file.accept.json": "HelperCases.published",
+      "litmus-packages/logical-unfolding/free-helper-child-module.accept.json": "HelperCases.published",
+      "litmus-packages/logical-unfolding/free-helper-import-alias.reject.json": "HelperCases.published",
+      "litmus-packages/logical-unfolding/free-helper-parent-module.reject.json": "HelperCases.published",
+      "litmus-packages/logical-unfolding/free-helper-sibling-module.reject.json": "HelperCases.published",
+      "litmus-packages/logical-unfolding/hidden-helper-access.reject.json": "HelperCases.nested",
+      "litmus-packages/logical-unfolding/hidden-helper-equation.accept.json": "HelperCases.nested",
+      "litmus-packages/logical-unfolding/nested-explicit.accept.json": "HelperCases.nested",
+      "litmus-packages/logical-unfolding/nested-one-layer.reject.json": "HelperCases.nested",
+      "litmus/unfold-term/opening-keeps-helpers-opaque-variant-2.reject.prvb": "HelperCases.ordered",
+      "litmus/unfold-term/opening-keeps-helpers-opaque-variant-3.reject.prvb": "HelperCases.ordered",
+      "litmus/unfold-term/opening-keeps-helpers-opaque.accept.prvb": "HelperCases.ordered"
+    }
+  },
+  "logic.unfold.lookup": {
+    "complete": "RFC 0046 retains member lookup at the boundary after resolution. The input is the list of distinct applicable candidates in the abstract environment, with ordinary visibility and coherence results. A present request includes its checked supply and ordinary application test. Signature and named uses share this permission decision.",
+    "parts": [
+      {
+        "quote": "To open an implementation member's logical body, the current definition must itself be an implementation member with the same canonical receiver constructor, and its module must be the callee definition's module or a descendant in the same resolved module tree. The callee must also be visible and resolve to one explicitly supplied member of a unique applicable implementation.",
+        "scope": "A visible, uniquely selected, explicitly supplied implementation member requires a caller with the same canonical receiver in the same or a descendant module. The same criterion governs checked bodies requested by name and in signatures.",
+        "exhaustive": "On every candidate list the lookup stage either returns precisely the checked receipt or proves no valid receipt exists. Inherited, indirect and abstract targets have no permission.",
+        "proofs": [
+          "BodyDirection.member",
+          "BodyContext.same",
+          "BodyLookup.found",
+          "BodyLookup.rejected",
+          "BodyLookup.named",
+          "BodyLookup.bodies",
+          "BodySite.declared",
+          "BodySite.opened",
+          "BodySite.signature",
+          "BodyCases.blocks",
+          "BodyCases.other",
+          "HelperCases.outside",
+          "HelperCases.nested"
+        ]
+      },
+      {
+        "quote": "Ancestors and siblings have no reciprocal body permission, even for a public declaration; imports, aliases and re-exports retain the original definition's module.",
+        "scope": "A visible import, alias or re-export preserves the resolved definition. Member permission is directional through any number of descendants and stops at compilation unit boundaries.",
+        "exhaustive": "Changing the path spelling at fixed resolution cannot change the outcome. Reciprocal access requires equal contexts and divergent paths cannot be ancestors of one another.",
+        "proofs": [
+          "BodyDirection.antisymmetric",
+          "BodyDirection.separate",
+          "BodyDirection.reciprocal",
+          "BodyDirection.inherited",
+          "BodyDirection.foreign",
+          "BodySite.origin",
+          "BodyContext.alias",
+          "BodyCases.direction"
+        ]
+      },
+      {
+        "quote": "All ordinary bounds, type and logical arguments, index equality, and coherence checks precede this permission check. A matching context does not select an implementation or equate different applications.",
+        "scope": "The selector requires visibility, coherence, one applicable candidate with a supply, and successful ordinary obligations for the full argument vector. It has no caller access input. Permission cannot repair failure, resolve ambiguity or conflate applications.",
+        "exhaustive": "Every ordinary failure rules out success for every context. Two successful contexts return the same receipt. Changing any argument changes the left application.",
+        "proofs": [
+          "BodyLookup.selected",
+          "BodyLookup.earlier",
+          "BodyLookup.independent",
+          "BodyLookup.distinct",
+          "BodyCases.instances",
+          "BodyCases.earlier_checks"
+        ]
+      },
+      {
+        "quote": "No context is gained by a free function, caller, alias, nested named helper, trait default or release specialization; a separately checked helper uses its own declaration context. Lexical proof blocks retain their enclosing definition's context.",
+        "scope": "Free definitions, nested named helpers and trait defaults have no receiver. Caller or release information never replaces the declaration context. Lexical proof blocks preserve it.",
+        "exhaustive": "Induction on all nesting, calling and specialization forms gives the declaration context exactly. A receiverless site cannot open any member even at the same home.",
+        "proofs": [
+          "BodySite.declared",
+          "BodySite.separate",
+          "BodySite.unchanged",
+          "BodySite.helper",
+          "BodyCases.helper",
+          "BodyCases.blocks"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/logical-unfolding/another-module.reject.json": "BodyCases.direction",
+      "litmus-packages/logical-unfolding/another-type.reject.json": "BodyCases.other",
+      "litmus-packages/logical-unfolding/child-implementation.accept.json": "BodyCases.direction",
+      "litmus-packages/logical-unfolding/child-import-alias.accept.json": "BodyCases.direction",
+      "litmus-packages/logical-unfolding/child-other-receiver.reject.json": "BodyCases.other",
+      "litmus-packages/logical-unfolding/child-trait-implementation.accept.json": "BodyCases.direction",
+      "litmus-packages/logical-unfolding/cross-trait-context.accept.json": "BodyCases.blocks",
+      "litmus-packages/logical-unfolding/free-caller.reject.json": "BodyCases.helper",
+      "litmus-packages/logical-unfolding/grandchild-implementation.accept.json": "BodyCases.direction",
+      "litmus-packages/logical-unfolding/hidden-helper-access.reject.json": "HelperCases.nested",
+      "litmus-packages/logical-unfolding/inherent-to-trait.accept.json": "BodyCases.blocks",
+      "litmus-packages/logical-unfolding/parent-import-alias.reject.json": "BodyCases.direction",
+      "litmus-packages/logical-unfolding/same-context-across-files.accept.json": "BodyCases.blocks",
+      "litmus-packages/logical-unfolding/sibling-implementation.reject.json": "BodyCases.direction",
+      "litmus-packages/logical-unfolding/trait-to-inherent.accept.json": "BodyCases.blocks",
+      "litmus-packages/unfold-term/open-no-access.reject.json": "HelperCases.outside",
+      "litmus-packages/unfold-term/signature-no-access.reject.json": "HelperCases.outside",
+      "litmus/unfold-term/local-function-value-not-openable.reject.prvb": "BodyCases.earlier_checks"
+    }
+  },
   "logic.unfold.open": {
     "complete": "U2 is an additional source conversion on resolved types in one declaration. Ordinary type equality, proof search and reduction have their own judgments. The two kernel policies are modeled at their specified interfaces, assuming the checked supply validates its equation. The named strategy amendment is independent of marker comparison.",
     "parts": [
@@ -7066,7 +7307,7 @@
       },
       {
         "quote": "Neither the search nor any other conversion opens or folds an application that no written `unfold!` names.",
-        "scope": "RFC 0101 adds named equations to strategies only. For direct conversion with no written markers the expanded sides must already agree. No name list supplies a U2 marker. Later comparison is unchanged by any sequence of successful proof bindings at fixed ordinary premises.",
+        "scope": "RFC 0101 adds named equations to strategies only. For direct conversion with no written markers the expanded sides must already agree. No name list supplies a U2 marker. Later comparison is unchanged by any sequence of successful proof bindings at fixed ordinary premises. A nested free helper remains opaque until its explicit step in the right order.",
         "exhaustive": "Every used definition in a forwarded subset has an authorized path with that version. Ordered opening justifies the original goal. The empty list changes nothing, the fact list is preserved, and even a successful step does not convert distinct unmarked types.",
         "authority": {
           "rfc": "0101",
@@ -7094,7 +7335,8 @@
           "WrittenEquation.closed",
           "WrittenCases.no_effect",
           "WrittenCases.silent",
-          "ProofUse.comparison"
+          "ProofUse.comparison",
+          "HelperCases.ordered"
         ]
       }
     ],
@@ -7395,14 +7637,15 @@
       },
       {
         "quote": "Ordinary beta, let and match reduction remains available, but calls introduced by the expanded body stay opaque until separately opened.",
-        "scope": "Inside an expansion a resolved beta, let or known arm substitutes its arguments. An ordinary call or unknown match stays stuck. Further named strategies have their own permissions and limits.",
+        "scope": "Inside an expansion a resolved beta, let or known arm substitutes its arguments. An ordinary call or unknown match stays stuck. Further named strategies have their own permissions and limits. Given a call as the result of a successful lookup, ordinary reduction leaves that call opaque.",
         "exhaustive": "Reduction is determined for every resolved redex and every body shape, including newly introduced calls.",
         "proofs": [
           "ScopeReduction.reduced",
           "ScopeReduction.blocked",
           "ScopeReduction.after_insertion",
           "ScopeNames.nested",
-          "WrittenExamples.ordered"
+          "WrittenExamples.ordered",
+          "BodySite.one_layer"
         ]
       },
       {
@@ -7528,7 +7771,7 @@
       },
       {
         "quote": "It is checked with the access rules in the declaration's own context, with the declaration's earlier parameters and `needs` in scope for the opened call's obligations, and expanded once there.",
-        "scope": "Use only the declaration context and the earlier expanded parameters and requirements to discharge ordinary obligations. Check nested operands before substitution. For each signature position, conversion sees precisely its checked prefix and reconstructs the same type and opening records.",
+        "scope": "Use only the declaration context and the earlier expanded parameters and requirements to discharge ordinary obligations. Check nested operands before substitution. For each signature position, conversion sees precisely its checked prefix and reconstructs the same type and opening records. For fully instantiated sites the declaration lookup decision agrees exactly with signature opening, including failure.",
         "exhaustive": "Every cut of a successful signature has exactly the checked prefix in scope. Positions introducing no binding cannot supply an assumption. All written sites are checked once, even inside discarded arguments. Exports check the expanded references.",
         "proofs": [
           "SignatureCall.issued",
@@ -7546,7 +7789,9 @@
           "SignatureCases.no_access",
           "SignatureCases.private_field",
           "SignatureExamples.nested",
-          "WrittenCheck.prior_only"
+          "WrittenCheck.prior_only",
+          "BodySite.signature",
+          "HelperCases.outside"
         ]
       },
       {

@@ -195,6 +195,12 @@ import Reference.Validity.ScopeNames
 import Reference.Validity.HoleEqualityCases
 import Reference.Validity.HoleArm
 import Reference.Validity.HolePolicy
+import Reference.Validity.BodyContext
+import Reference.Validity.BodyDirection
+import Reference.Validity.BodyLookup
+import Reference.Validity.BodySite
+import Reference.Validity.BodyCases
+import Reference.Validity.HelperCases
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases

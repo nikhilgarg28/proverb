@@ -3794,5 +3794,85 @@
         "scope": "Only the known value case of the automatic interface produces another goal and fact reading together."
       }
     ]
+  },
+  "Declaration context and explicit logical access": {
+    "rules": [
+      "logic.unfold.context",
+      "logic.unfold.helpers",
+      "logic.unfold.lookup",
+      "logic.unfold.open",
+      "logic.unfold.scope",
+      "logic.unfold.signature"
+    ],
+    "open": "Derive candidate lists and ordinary obligations from generic and trait resolution, and connect default checking and diagnostics.",
+    "evidence": [
+      {
+        "proof": "BodyDirection.reciprocal",
+        "rules": [
+          "logic.unfold.context",
+          "logic.unfold.lookup"
+        ],
+        "scope": "The member permission relation is reciprocal exactly on equal implementation contexts."
+      },
+      {
+        "proof": "BodyDirection.inherited",
+        "rules": [
+          "logic.unfold.context",
+          "logic.unfold.lookup",
+          "logic.unfold.helpers"
+        ],
+        "scope": "Any member or free target already available remains available in an authorized descendant context."
+      },
+      {
+        "proof": "BodyLookup.bodies",
+        "rules": [
+          "logic.unfold.context",
+          "logic.unfold.lookup",
+          "logic.unfold.helpers"
+        ],
+        "scope": "The same caller and ancestry check yields distinct conditions for free and member requests after ordinary application checking."
+      },
+      {
+        "proof": "BodyLookup.distinct",
+        "rules": [
+          "logic.unfold.context",
+          "logic.unfold.lookup"
+        ],
+        "scope": "A shared receiver constructor cannot erase differences between the captured application arguments."
+      },
+      {
+        "proof": "BodySite.separate",
+        "rules": [
+          "logic.unfold.lookup",
+          "logic.unfold.helpers"
+        ],
+        "scope": "Lexically nested named declarations cannot borrow an implementation context to open a member."
+      },
+      {
+        "proof": "BodySite.signature",
+        "rules": [
+          "logic.unfold.lookup",
+          "logic.unfold.helpers",
+          "logic.unfold.signature"
+        ],
+        "scope": "After selecting a supply the signature and declaration paths return exactly the same optional receipt."
+      },
+      {
+        "proof": "BodySite.one_layer",
+        "rules": [
+          "logic.unfold.helpers",
+          "logic.unfold.scope"
+        ],
+        "scope": "Ordinary reduction stops at a call obtained by an authorized expansion."
+      },
+      {
+        "proof": "HelperCases.ordered",
+        "rules": [
+          "logic.unfold.helpers",
+          "logic.unfold.open"
+        ],
+        "scope": "Two permitted free names can open a nested call only in an order that reaches it."
+      }
+    ]
   }
 }
