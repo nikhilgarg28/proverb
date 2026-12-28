@@ -482,6 +482,16 @@ import Reference.Validity.CaptureAccess
 import Reference.Validity.CaptureContext
 import Reference.Validity.CaptureScopeCases
 import Reference.Validity.CaptureSchedule
+import Reference.Validity.CaptureSearch
+import Reference.Validity.CaptureSolve
+import Reference.Validity.CaptureData
+import Reference.Validity.CaptureParts
+import Reference.Validity.CaptureAcquire
+import Reference.Validity.CaptureRights
+import Reference.Validity.CaptureInside
+import Reference.Validity.CaptureLive
+import Reference.Validity.CaptureCombined
+import Reference.Validity.CaptureCases
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases

@@ -6392,5 +6392,101 @@
         "scope": "Every sequence of paths back preserves the versioned statement of a retained pre-loop fact."
       }
     ]
+  },
+  "Type capture, ordinary permission lookup and closure lifetimes": {
+    "rules": [
+      "fn.capture.about",
+      "fn.capture.all",
+      "fn.capture.by-type",
+      "fn.capture.entry",
+      "fn.capture.fact",
+      "fn.closure.needs",
+      "fn.contract.find.choice",
+      "fn.contract.unit",
+      "perm.merged",
+      "perm.tuple.parts"
+    ],
+    "open": "Connect the resolved place, ownership and call-site projections to the general language judgments as those are developed. The independent Mapper projection decision remains open on #951.",
+    "evidence": [
+      {
+        "proof": "CaptureCombined.source",
+        "rules": [
+          "fn.capture.by-type",
+          "fn.capture.entry",
+          "fn.capture.about",
+          "fn.capture.fact"
+        ],
+        "scope": "A single local-first resolution determines both the logical obligations and the permission search at the literal."
+      },
+      {
+        "proof": "CaptureCombined.agree",
+        "rules": [
+          "fn.capture.by-type",
+          "fn.capture.about",
+          "fn.capture.fact"
+        ],
+        "scope": "Data acquisition before evidence and the reverse logical traversal before data acquisition yield identical successes and equal rejection domains."
+      },
+      {
+        "proof": "CaptureParts.as_call",
+        "rules": [
+          "fn.capture.by-type",
+          "fn.contract.find.choice",
+          "perm.merged"
+        ],
+        "scope": "Arbitrary borrowed blocks give the ordinary coordinated lookup result including errors."
+      },
+      {
+        "proof": "CaptureSolve.exclusive",
+        "rules": [
+          "fn.capture.by-type",
+          "perm.tuple.parts",
+          "perm.merged"
+        ],
+        "scope": "Reusing a write provider for a distinct request requires different sides of the same entry."
+      },
+      {
+        "proof": "CaptureParts.empty",
+        "rules": [
+          "fn.capture.by-type",
+          "perm.tuple.parts",
+          "fn.contract.unit"
+        ],
+        "scope": "Exactly the empty part lists have a supplied zero-part operand in the same mode and position."
+      },
+      {
+        "proof": "CaptureRights.exact_effect",
+        "rules": [
+          "fn.capture.by-type",
+          "fn.capture.all"
+        ],
+        "scope": "Every selected place has exactly the named capture effect determined by one listed position."
+      },
+      {
+        "proof": "CaptureRights.available",
+        "rules": [
+          "fn.capture.by-type",
+          "fn.contract.find.choice"
+        ],
+        "scope": "Outer availability during a capture is the conjunction of ordinary eligibility and all live place restrictions."
+      },
+      {
+        "proof": "CaptureInside.explicit_only",
+        "rules": [
+          "fn.capture.by-type",
+          "fn.closure.needs"
+        ],
+        "scope": "Captured fields never add to the ordinary interface at repeated calls."
+      },
+      {
+        "proof": "CaptureInside.unnamed",
+        "rules": [
+          "fn.capture.by-type",
+          "fn.capture.all",
+          "fn.contract.find.choice"
+        ],
+        "scope": "Every type capture has a distinct anonymous position with no provider name in the body."
+      }
+    ]
   }
 }

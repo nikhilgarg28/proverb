@@ -733,6 +733,43 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Permissions captured by type
+
+[Type admission](CaptureData.lean) separates ordinary type entries from
+propositions on the original resolved list. [Parts](CaptureParts.lean)
+retain the entry position and the actual mode of each access. A by-value
+part needs either a read for a copy or ownership for a move.
+[Lookup](CaptureSearch.lean) starts with the ordinary eligible candidates
+at the literal, including active loans and explicit reservations.
+[The solver](CaptureSolve.lean) groups deferred requests by mutable
+`Merged` owner. On any borrowed block its result equals ordinary call
+lookup, including failure.
+
+[Acquisition](CaptureAcquire.lean) proves both directions of the mapping
+between slots and providers. Each slot gets exactly its ordered parts and
+every provider belongs to a slot. [Outer access](CaptureRights.lean)
+gives each part the effect of naming that place. While the closure lives,
+overlapping accesses to a borrowed place can only share a read. At the
+end, only moves still restrict access. The ordinary place judgment provides
+paths and the independent access rights of each site.
+
+[Inside the closure](CaptureInside.lean) the permission is anonymous even
+if its source has a name. A shared capture cannot supply a write. A direct
+borrow rules out storage even for an empty tuple. An explicit RFC 0133
+`needs` list supplies the ordinary call interface independently of the
+captures. [Live histories](CaptureLive.lean) check every intervening access
+and invocation footprint against the same saved identities. Reordering
+these checks preserves the outcome for a fixed set of resolved footprints.
+Source evaluation order and changes to contents remain with the ordinary
+place and call rules.
+
+[The combined stage](CaptureCombined.lean) parses and resolves one list.
+Checking dependencies and proofs before permission acquisition, or acquiring
+permissions before checking the logical entries, yields identical evidence
+and providers on success and the same rejection domain. [Examples](CaptureCases.lean)
+cover the permission judgments of all eleven `fn.capture.by-type` package
+cases, plus mixed proofs, moves, empty borrows and repeated parts.
+
 ### Captured facts and nested scopes
 
 For RFC 0123 the [dependency judgment](CaptureAnchor.lean) resolves

@@ -2085,6 +2085,43 @@ example : RuleTask.apply (some (Transforms.CaptureAccess.pipeline [without,inner
 
 end
 
+section
+open Validity.CaptureCases (req outer twice saved paths scope combined)
+open Validity.ClosureNeedCases (env)
+
+example : RuleTask.apply (some (Transforms.CaptureAcquire.pipeline env
+    (outer 4) [(.take,req 4)])) .pending = .reject (.inl ()) := by
+  rw [RuleTask.reject_iff]
+  exact Validity.CaptureCases.not_fungible
+
+example : RuleTask.apply (some (Transforms.CaptureAcquire.pipeline env
+    (scope []) [(.read,req 1)])) .pending = .reject (.inr ()) := by
+  rw [RuleTask.reject_iff]
+  exact Validity.CaptureCases.missing
+
+example : RuleTask.apply (some (Transforms.CaptureLive.pipeline paths env
+    (outer 3) twice [(.read,req 3)])) .pending = .advance (.filled (saved 3 .shared)) := by
+  rw [RuleTask.advance_iff]
+  exact Validity.CaptureCases.generic.1
+
+example : RuleTask.apply (some (Transforms.CaptureLive.pipeline paths env (outer 1)
+    [.invoke [],.outside (.exclusive,paths 7),.invoke []] [(.read,req 1)])) .pending =
+      .reject (.inr ()) := by
+  rw [RuleTask.reject_iff]
+  exact Validity.CaptureCases.between
+
+example : RuleTask.apply (some (Transforms.CaptureInside.storage
+    (saved 2 .exclusive))) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.CaptureCombined.pipeline
+    (combined (outer 2)) Validity.CaptureFactCases.env
+    [⟨some .plain,some (.name 7)⟩,⟨some .shared,some (.compound 2)⟩])) .pending =
+      .advance (.filled ([],saved 2 .shared)) := by
+  rw [RuleTask.advance_iff]
+  exact Validity.CaptureCases.using_key.1
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -2342,7 +2379,12 @@ run_cmd do
         `Reference.Validity.CaptureFactCases, `Reference.Validity.VersionLoop,
         `Reference.Validity.CaptureScope, `Reference.Validity.CaptureAccess,
         `Reference.Validity.CaptureContext, `Reference.Validity.CaptureScopeCases,
-        `Reference.Validity.CaptureSchedule].any
+        `Reference.Validity.CaptureSchedule,
+        `Reference.Validity.CaptureSearch, `Reference.Validity.CaptureSolve,
+        `Reference.Validity.CaptureData, `Reference.Validity.CaptureParts,
+        `Reference.Validity.CaptureAcquire, `Reference.Validity.CaptureRights,
+        `Reference.Validity.CaptureInside, `Reference.Validity.CaptureLive,
+        `Reference.Validity.CaptureCombined, `Reference.Validity.CaptureCases].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

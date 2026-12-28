@@ -2109,6 +2109,60 @@
     }
   },
   "Source checking": {
+    "CaptureCases": {
+      "Reference.Validity.CaptureCases.after": ["owned"],
+      "Reference.Validity.CaptureCases.chosen": ["grouped", "order"],
+      "Reference.Validity.ModeCases.places": ["skipped"],
+      "Reference.Validity.Stage.check": ["abort", "between", "callee", "empty", "exclusive", "filter", "generic", "missing", "mixed", "not_fungible", "read_only", "shared", "using_key"]
+    },
+    "CaptureCombined": {
+      "Reference.Validity.CaptureCombined.check": ["agree"],
+      "stage": ["pipeline", "stage"],
+      "verdict Reference.Validity.CaptureCombined.check": ["checked"],
+      "verdict Reference.Validity.CaptureCombined.other": ["reversed"],
+      "verdict Reference.Validity.Stage.check": ["source"]
+    },
+    "CaptureLive": {
+      "Reference.Validity.CaptureLive.run": ["any_order", "repeated"],
+      "evidence": ["throughout"],
+      "stage": ["pipeline", "stage"],
+      "verdict Reference.Validity.CaptureLive.run": ["executed"],
+      "verdict Reference.Validity.CaptureLive.step": ["stepped"],
+      "verdict Reference.Validity.Stage.check": ["through"]
+    },
+    "CaptureInside": {
+      "Reference.Validity.ClosureStorage.calls": ["explicit_only"],
+      "Reference.Validity.Stage.check": ["direct"],
+      "evidence": ["position", "read_only", "unnamed"],
+      "stage": ["stage", "storage"],
+      "verdict Reference.Validity.CaptureInside.stored": ["storable"],
+      "verdict Reference.Validity.Stage.check": ["found"]
+    },
+    "CaptureRights": {
+      "Reference.Validity.CaptureRights.allows": ["allowed"],
+      "Reference.Validity.CaptureRights.effect": ["as_named"],
+      "Reference.Validity.CaptureRights.free": ["clear", "released"],
+      "Reference.Validity.MergedScope.available": ["available"],
+      "evidence": ["exact_effect", "held"]
+    },
+    "CaptureAcquire": {
+      "evidence": ["after", "complete", "contributes", "no_extra", "origin", "providers", "selected", "skip"],
+      "stage": ["pipeline", "stage"],
+      "verdict Reference.Validity.CaptureAcquire.acquire": ["acquired"],
+      "verdict Reference.Validity.Stage.check": ["captured"]
+    },
+    "CaptureSolve": {
+      "Reference.Validity.CaptureSolve.solve": ["same_result"],
+      "evidence": ["borrowing", "exclusive", "ordered"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.CaptureSolve.solve": ["solved"]
+    },
+    "CaptureSearch": {
+      "Reference.Validity.CaptureSearch.choose": ["no_move"],
+      "evidence": ["ordered", "ordinary"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.CaptureSearch.choose": ["chosen"]
+    },
     "VersionLoop": {
       "Reference.Validity.VersionLoop.clear": ["clear_iff"],
       "Reference.Validity.VersionLoop.keep": ["reorder", "unwritten", "written_field"],
@@ -2907,6 +2961,17 @@
     }
   },
   "Source typing": {
+    "CaptureParts": {
+      "Reference.Validity.CaptureParts.block": ["borrowed"],
+      "Reference.Validity.CaptureParts.select": ["as_call"],
+      "Reference.Validity.CaptureParts.temporary": ["empty"],
+      "evidence": ["keys", "no_move", "position"]
+    },
+    "CaptureData": {
+      "evidence": ["fungible", "included", "rebasing"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.CaptureData.check": ["checked"]
+    },
     "CaptureTypes": {
       "evidence": ["exactly", "order", "prior", "same_read"],
       "stage": ["pipeline", "stage"],
