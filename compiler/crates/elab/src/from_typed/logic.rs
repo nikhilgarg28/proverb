@@ -5311,7 +5311,12 @@ impl Types<'_> {
                 Ok(f)
             }
             K::Unfold { call } => self.unfold(call, s),
-            K::PropApp { prop, types, args } => self.prop_app(e.node, *prop, types, args, s),
+            K::PropApp {
+                prop,
+                types,
+                impls,
+                args,
+            } => self.prop_app(e.node, *prop, types, impls, args, s),
             K::Final(x) => self.final_value(e, *x, s),
             // a struct at a snapshot type (`Grant { slot: .., _seal: .. }`
             // where a `Snap<Grant<..>>` is due): the snapshot's record, its
@@ -9465,13 +9470,25 @@ impl Types<'_> {
         callee: &t::Callee,
         interface: Option<&str>,
     ) -> R<Vec<c::TmTree>> {
+        self.generic_values(node, path, &callee.types, &callee.impls, interface)
+    }
+
+    /// The type and interface arguments of a logic function or proposition.
+    pub(super) fn generic_values(
+        &self,
+        node: t::NodeId,
+        path: &str,
+        types: &[t::TyId],
+        evidence: &[t::ImplRef],
+        interface: Option<&str>,
+    ) -> R<Vec<c::TmTree>> {
         let Some(generics) = self.env.logic_generics.get(path) else {
-            return match callee.types.is_empty() && callee.impls.is_empty() {
+            return match types.is_empty() && evidence.is_empty() {
                 true => Ok(vec![]),
                 false => unsupported(node, "a call of a generic logic fn"),
             };
         };
-        if generics.len() != callee.types.len() {
+        if generics.len() != types.len() {
             return unsupported(node, "a call of a generic logic fn");
         }
         // a type argument only proofs fix is found with the logical
@@ -9482,7 +9499,7 @@ impl Types<'_> {
         let runtime = self.env.runtime_params.get(path);
         let used = self.env.used_params.get(path);
         let mut out = vec![];
-        for (i, (u, g)) in callee.types.iter().zip(generics.iter()).enumerate() {
+        for (i, (u, g)) in types.iter().zip(generics.iter()).enumerate() {
             if g.r#const || runtime.is_some_and(|r| r.contains(&g.name)) {
                 if matches!(self.d.ty(*u), t::Ty::Infer) {
                     return unsupported(
@@ -9504,8 +9521,8 @@ impl Types<'_> {
                 _ => self.image(node, *u)?,
             });
         }
-        let mut impls = callee.impls.iter();
-        for (g, u) in generics.iter().zip(&callee.types) {
+        let mut impls = evidence.iter();
+        for (g, u) in generics.iter().zip(types) {
             let (name, bounds) = (&g.name, &g.bounds);
             // each bound's arguments, then in the binders' order
             let mut chunks: Vec<Vec<c::TmTree>> = vec![];

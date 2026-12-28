@@ -481,9 +481,8 @@ pub struct Body {
     /// The expressions of run-time code whose value is a `Nat`, or has one
     /// as its model, and stands where an `Int` is expected, sorted.
     pub to_int: Vec<u32>,
-    /// The type arguments of each declared proposition applied in logical
-    /// code, by the application's node.
-    pub prop_types: FastMap<u32, Vec<Ty>>,
+    /// Type arguments and evidence for their bounds, by application node.
+    pub prop_types: FastMap<u32, PropArguments>,
     /// The `needs` entries and the names of proofs that nothing in the
     /// source names, by declaring token, sorted: whether a proof found by
     /// search uses each is elaboration's to say (RFC 0050 U2).
@@ -702,6 +701,12 @@ fn retain_implementations(into: &mut Vec<ImplId>, selected: impl IntoIterator<It
     }
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct PropArguments {
+    pub types: Vec<Ty>,
+    pub impls: Vec<CallImpl>,
+}
+
 #[derive(Debug, Clone)]
 pub struct BodyCall {
     /// Argument position, literal node (possibly at a local binding),
@@ -905,7 +910,7 @@ struct Fcx<'c, 'r> {
     /// `Body::to_int`
     to_int: Vec<u32>,
     /// `Body::prop_types`
-    prop_types: Vec<(u32, Vec<Ty>)>,
+    prop_types: Vec<(u32, ItemId, Vec<Ty>)>,
     /// the declared proposition whose arms are being checked
     declaring: Option<props::Declaring<'r>>,
     /// what the pattern being checked takes apart, where it is written
@@ -4820,53 +4825,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 _ => {}
             }
-            // what the callee's bounds fix, `T: Tr<N = U>`, holds here
-            for e in &callee.equalities {
-                let written_projection = self.tys.subst(e.projection, arguments);
-                let projection = self.resolved_type(written_projection);
-                let value = self.tys.subst(e.value, arguments);
-                let value = self.resolved_type(value);
-                if self.unify(projection, value) {
-                    continue;
-                }
-                let binding = self.cx.reader.node(e.file, e.node);
-                let written = binding.text(self.cx.reader.text(e.file)).to_string();
-                let (named, is, wanted) = (
-                    self.show(written_projection),
-                    self.show(projection),
-                    self.show(value),
-                );
-                let abstract_projection = matches!(self.kind(projection), Kind::Associated(..));
-                let (message, label, help) = if abstract_projection {
-                    (
-                        format!(
-                            "`{}` requires `{named}` to be `{wanted}`, which is not known here",
-                            callee.name
-                        ),
-                        format!("`{named}` is not known to be `{wanted}`"),
-                        format!("fix it in the caller's bound too: `{written}`"),
-                    )
-                } else {
-                    (
-                        format!(
-                            "`{named}` is `{is}`, and `{}` requires `{wanted}`",
-                            callee.name
-                        ),
-                        format!("this is `{is}`"),
-                        "use a type whose associated type is the one required".to_string(),
-                    )
-                };
-                let d = Diagnostic::new(codes::GENERIC_REQUIREMENT, message, span, label);
-                let d = self
-                    .point(
-                        d,
-                        e.file,
-                        binding.span(),
-                        format!("the signature requires `{written}`"),
-                    )
-                    .help(help);
-                self.report(d);
-            }
+            self.check_associated_equalities(span, &callee.name, &callee.equalities, arguments);
         }
         // An opening is checked only after the ordinary call's evidence
         // is available, even for clients that do not retain typed bodies.
@@ -5051,10 +5010,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
             })
             .collect();
         opened.sort_by_key(|o| o.index);
-        let prop_types: FastMap<u32, Vec<Ty>> = std::mem::take(&mut self.prop_types)
-            .into_iter()
-            .map(|(n, types)| (n, types.iter().map(|t| self.final_type(*t)).collect()))
-            .collect();
+        let mut prop_types = FastMap::default();
+        let mut selections = Vec::new();
+        for (node, prop, types) in std::mem::take(&mut self.prop_types) {
+            let types: Vec<_> = types.into_iter().map(|ty| self.final_type(ty)).collect();
+            let impls = self.proposition_evidence(node, prop, &types, &mut selections);
+            if self.cx.locals {
+                prop_types.insert(node, PropArguments { types, impls });
+            }
+        }
+        // Each concrete implementation is a dependency once, in order of
+        // first use. Repeated propositions must not scan a growing list.
+        if !selections.is_empty() {
+            let mut seen: std::collections::HashSet<_> = implementations.iter().copied().collect();
+            implementations.extend(selections.into_iter().filter(|id| seen.insert(*id)));
+        }
         FnResult {
             diags: self.diags,
             locals,
@@ -5613,6 +5583,60 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.call_impls(&required, &picked, 0)
             }
             _ => None,
+        }
+    }
+
+    /// A bound such as `T: Tr<N = U>` requires the same associated type
+    /// at a logic call and at a proposition application.
+    fn check_associated_equalities(
+        &mut self,
+        span: Span,
+        name: &str,
+        equalities: &[crate::items::Equality],
+        arguments: &[Ty],
+    ) {
+        for e in equalities {
+            let written_projection = self.tys.subst(e.projection, arguments);
+            let projection = self.resolved_type(written_projection);
+            let value = self.tys.subst(e.value, arguments);
+            let value = self.resolved_type(value);
+            if self.unify(projection, value) {
+                continue;
+            }
+            let binding = self.cx.reader.node(e.file, e.node);
+            let written = binding.text(self.cx.reader.text(e.file)).to_string();
+            let (named, is, wanted) = (
+                self.show(written_projection),
+                self.show(projection),
+                self.show(value),
+            );
+            let abstract_projection = matches!(self.kind(projection), Kind::Associated(..));
+            let (message, label, help) = if abstract_projection {
+                (
+                    format!(
+                        "`{}` requires `{named}` to be `{wanted}`, which is not known here",
+                        name
+                    ),
+                    format!("`{named}` is not known to be `{wanted}`"),
+                    format!("fix it in the caller's bound too: `{written}`"),
+                )
+            } else {
+                (
+                    format!("`{named}` is `{is}`, and `{}` requires `{wanted}`", name),
+                    format!("this is `{is}`"),
+                    "use a type whose associated type is the one required".to_string(),
+                )
+            };
+            let d = Diagnostic::new(codes::GENERIC_REQUIREMENT, message, span, label);
+            let d = self
+                .point(
+                    d,
+                    e.file,
+                    binding.span(),
+                    format!("the signature requires `{written}`"),
+                )
+                .help(help);
+            self.report(d);
         }
     }
 

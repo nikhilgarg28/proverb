@@ -1802,6 +1802,14 @@ impl Env {
                     env.perms.insert(path.to_string());
                 }
                 t::DeclKind::Prop(p) => {
+                    if !p.type_params.is_empty() {
+                        env.logic_generics
+                            .insert(path.to_string(), logic_generics(d, &p.type_params));
+                        let runtime = runtime_type_params(&p.type_params);
+                        if !runtime.is_empty() {
+                            env.runtime_params.insert(path.to_string(), runtime);
+                        }
+                    }
                     if d.lang.as_deref() == Some("exists") {
                         env.exists = Some(path.to_string());
                     }
@@ -7889,8 +7897,9 @@ impl Types<'_> {
                 }
                 f.type_params.iter().skip(own).any(|q| q.name == a)
             }
-            // a declared proposition's are the kernel's parameters
-            t::DeclKind::Prop(_) => true,
+            // A proposition takes a run-time parameter's model and
+            // snapshot separately, just like a generic logic function.
+            t::DeclKind::Prop(p) => p.type_params.iter().any(|q| q.name == a && q.logical),
             t::DeclKind::Struct(s) => s.logical,
             t::DeclKind::Enum(e) => e.logical,
             // a permission step is a logic fn: its type parameters are

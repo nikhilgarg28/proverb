@@ -1192,6 +1192,9 @@ pub enum ExprKind {
         prop: PathId,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         types: Vec<TyId>,
+        /// Selected bounds, ordered as in a logic call.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        impls: Vec<ImplRef>,
         args: Vec<Expr>,
     },
     /// `P::Arm(w, ..) @ h` or `P::Arm(w, ..) @ (h1, .., hn)`

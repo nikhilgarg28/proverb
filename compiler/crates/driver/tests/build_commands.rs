@@ -15115,3 +15115,206 @@ fn proof_inputs_keep_their_site_and_annotation_after_an_edit() {
         "{errors}"
     );
 }
+
+/// The interface of a generic proposition's bound is a parameter of
+/// the inductive family, including in a downstream package.
+#[test]
+fn proposition_interfaces_cross_packages_and_follow_changed_evidence() {
+    let w = Workspace::new();
+    for name in ["lib", "app"] {
+        fs::create_dir_all(w.0.join(name).join("src")).unwrap();
+    }
+    w.write("lib/Proverb.toml", "[package]\nname = \"keys\"\n");
+    w.write(
+        "app/Proverb.toml",
+        r#"[package]
+name = "consumer"
+[dependencies]
+keys = { path = "../lib", public = true }
+"#,
+    );
+    let keys = r#"use std::logical::ModelOf;
+pub trait Key: Eq {
+    logic fn hash_code(key: ModelOf<Self>) -> Nat;
+}
+
+impl Key for u32 {
+    logic fn hash_code(key: Nat) -> Nat { key }
+}
+
+pub prop Seen<K: Copy + Key>(key: ModelOf<K>, hash: Nat) {
+    Here => { K::hash_code(key) === hash }
+}
+"#;
+    let app = r#"use keys::{Key, Seen};
+use std::logical::ModelOf;
+
+pub logic fn pack<K: Copy + Key>(key: ModelOf<K>, hash: Nat, h: @(K::hash_code(key) === hash))
+    -> @Seen<K>(key, hash) {
+    Seen::Here @ h
+}
+
+pub logic fn read<K: Copy + Key>(key: ModelOf<K>, hash: Nat, h: @Seen<K>(key, hash))
+    -> @(K::hash_code(key) === hash) {
+    let Seen::Here @ eq = h;
+    eq
+}
+
+pub logic fn round_trip(key: Nat, hash: Nat, h: @(u32::hash_code(key) === hash))
+    -> @(u32::hash_code(key) === hash) {
+    let seen: @Seen<u32>(key, hash) = pack<u32>(key, hash, h);
+    read<u32>(key, hash, seen)
+}
+"#;
+    let check = || w.run(&["check", "app", "--verify-incremental", "--timings"]);
+    w.write("lib/src/lib.prvb", keys);
+    w.write("app/src/lib.prvb", app);
+    assert_reuse(&success(check()), "typed-body", 0, 4);
+    assert_reuse(&success(check()), "typed-body", 4, 0);
+    // The application, the trait and the selected impl move independently.
+    w.write(
+        "lib/src/lib.prvb",
+        format!("pub fn unrelated() {{}}\n{keys}"),
+    );
+    w.write("app/src/lib.prvb", format!("// shifted\n{app}"));
+    success(check());
+    for (wrong, expect) in [
+        (
+            app.replace("-> @Seen<K>(key, hash)", "-> @Seen<K>(key, hash + 1)"),
+            "P0312",
+        ),
+        (
+            format!(
+                "{app}\npub logic fn missing(key: Nat, hash: Nat, _h: @Seen<u16>(key, hash)) -> @(key === key) {{ _ }}"
+            ),
+            "P0225",
+        ),
+    ] {
+        assert_ne!(wrong, app);
+        w.write("app/src/lib.prvb", wrong);
+        let out = check();
+        let err = text(&out);
+        assert_eq!(out.status.code(), Some(1), "{err}");
+        assert!(err.contains(expect) && !err.contains("P0900"), "{err}");
+    }
+    w.write("app/src/lib.prvb", app);
+    success(check());
+    w.write("lib/src/lib.prvb", keys);
+    success(check());
+    // The public condition changed despite all the API names remaining the same.
+    w.write(
+        "lib/src/lib.prvb",
+        keys.replace("=== hash }", "=== hash + 1 }"),
+    );
+    let out = check();
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(text(&out).contains("P0312"), "{}", text(&out));
+    assert_reuse(&out, "typed-body", 1, 3);
+    w.write("lib/src/lib.prvb", keys);
+    success(check());
+}
+
+#[test]
+fn proposition_interfaces_require_the_declared_associated_type() {
+    let w = Workspace::new();
+    let source = r#"trait Kind {
+    type Tag;
+    logic fn is_valid() -> Prop;
+}
+impl Kind for u32 {
+    type Tag = u8;
+    logic fn is_valid() -> Prop { true }
+}
+prop Chosen<K: Copy + Kind<Tag = u16>>(n: Nat) {
+    Ready => { K::is_valid() && n === 42 }
+}
+logic fn example(n: Nat, _h: @Chosen<u32>(n)) -> @(n === n) { _ }
+"#;
+    w.write("main.prvb", source);
+    let check = || w.run(&["check", "main.prvb", "--verify-incremental"]);
+    let out = check();
+    let errors = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{errors}");
+    assert!(
+        errors.contains("P0225") && errors.contains("u8") && errors.contains("u16"),
+        "{errors}"
+    );
+    w.write(
+        "main.prvb",
+        source.replace("Kind<Tag = u16>", "Kind<Tag = u8>"),
+    );
+    success(check());
+}
+
+#[test]
+fn proposition_interfaces_keep_snapshots_distinct_from_models() {
+    let w = Workspace::new();
+    let source = r#"use std::logical::{List, length, read_at, ModelOf, Model};
+
+trait Key: Eq {
+    logic fn hash_code(key: ModelOf<Self>) -> Nat;
+}
+
+logic fn hash_of<K: Copy + Key>(key: ModelOf<K>) -> Nat {
+    K::hash_code(key)
+}
+
+#[derive(Copy, Model)]
+enum Slot<K: Copy, V: Copy> {
+    Empty,
+    Live(K, V),
+}
+
+prop Seen<K: Copy + Key, V: Copy>(
+    xs: List<Snap<Slot<K, V>>>, key: ModelOf<K>, v: ModelOf<V>, hash: Nat,
+) {
+    At(i: Nat) => {
+        (b: i < length(xs))
+            && hash_of<K>(key) === hash
+            && Slot<K, V>::model(read_at(xs, i, b)) === Slot::Live(key, v)
+    }
+}
+
+logic fn pack<K: Copy + Key, V: Copy>(
+    xs: List<Snap<Slot<K, V>>>, key: ModelOf<K>, v: ModelOf<V>, i: Nat,
+    b: @(i < length(xs)),
+    h: @(Slot<K, V>::model(read_at(xs, i, b)) === Slot::Live(key, v)),
+) -> @Seen<K, V>(xs, key, v, hash_of<K>(key)) {
+    Seen::At(i) @ (b, _, h)
+}
+
+logic fn read<K: Copy + Key, V: Copy>(
+    xs: List<Snap<Slot<K, V>>>, key: ModelOf<K>, v: ModelOf<V>, hash: Nat,
+    h: @Seen<K, V>(xs, key, v, hash),
+) -> @(hash_of<K>(key) === hash) {
+    let Seen::At(_i) @ (_b, code, _cell) = h;
+    code
+}
+"#;
+    w.write("main.prvb", source);
+    let check = || w.run(&["check", "main.prvb", "--verify-incremental"]);
+    success(check());
+    w.write(
+        "main.prvb",
+        source.replace("=== Slot::Live(key, v)),", "=== Slot::Empty),"),
+    );
+    let out = check();
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(text(&out).contains("P0312"), "{}", text(&out));
+    w.write("main.prvb", source);
+    success(check());
+}
+
+#[test]
+fn proposition_interfaces_stop_growing_supertrait_cycles() {
+    let w = Workspace::new();
+    let source = r#"trait Loop<T>: Loop<(T, u32)> {}
+prop Bad<K: Copy + Loop<u32>>(n: Nat) {
+    Here => { n === n }
+}
+"#;
+    w.write("main.prvb", source);
+    let out = w.run(&["check", "main.prvb", "--verify-incremental"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(text(&out).contains("P0247"), "{}", text(&out));
+}
