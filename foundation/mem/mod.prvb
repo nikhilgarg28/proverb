@@ -821,7 +821,8 @@ impl IntoBytes for str {
     }
 }
 
-logic fn sequence<T: IntoBytes>(xs: List<Snap<T>>) -> List<Snap<u8>> {
+// The native representations of the elements, in sequence.
+pub logic fn sequence<T: IntoBytes>(xs: List<Snap<T>>) -> List<Snap<u8>> {
     match xs {
         List::Nil => List::Nil,
         List::Cons(x, rest) => logical::append(T::bytes(x), sequence<T>(rest)),
@@ -841,7 +842,7 @@ pub logic fn nonempty_array<T, const N: usize>(_h: @(!(layout_size<[T; N]>() ===
     layout_size<[T; N]>() === N * layout_size<T>()
 );
 
-logic fn sequence_size<T: IntoBytes>(xs: List<Snap<T>>) -> @(
+pub logic fn sequence_size<T: IntoBytes>(xs: List<Snap<T>>) -> @(
     len(sequence<T>(xs)) === len(xs) * layout_size<T>()
 ) {
     match xs {
@@ -2272,6 +2273,17 @@ impl<T: FromBytes, const N: usize> FromBytes for [T; N] {
     }
 }
 
+// A collection can expose its live values without fabricating a
+// borrowed slice or copying any runtime data.
+pub logic fn reads_sequence<T: TryFromBytes>(b: List<Snap<u8>>, xs: List<Snap<T>>) -> Prop {
+    fits<[T]>(len(b)) && len(xs) === len(b) / layout_size<T>()
+        && (
+            forall |j: Nat|
+                forall |h: @(j < length(xs))|
+                    T::reads(part(b, j * layout_size<T>(), layout_size<T>()), read_at(xs, j, h))
+        )
+}
+
 impl<T: TryFromBytes> TryFromBytes for [T] {
     logic fn valid(b: List<Snap<u8>>) -> Prop {
         fits<[T]>(len(b))
@@ -2283,15 +2295,7 @@ impl<T: TryFromBytes> TryFromBytes for [T] {
     }
 
     logic fn reads(b: List<Snap<u8>>, x: Snap<[T]>) -> Prop {
-        fits<[T]>(len(b)) && len(snapshots(x)) === len(b) / layout_size<T>()
-            && (
-                forall |j: Nat|
-                    forall |h: @(j < length(snapshots(x)))|
-                        T::reads(
-                            part(b, j * layout_size<T>(), layout_size<T>()),
-                            read_at(snapshots(x), j, h),
-                        )
-            )
+        reads_sequence<T>(b, snapshots(x))
     }
 
     fn check(b: &[u8]) -> (ok: bool)
@@ -5124,6 +5128,7 @@ logic fn read_octets(
     )
         by |g: Goal| g.open(names!(<[u8] as TryFromBytes>::reads)).check();
     let ax = openx(r);
+    let all: @(unfold!(reads_sequence<u8>(b, snapshots(x)))) = ax;
     let one: @(
         forall |j: Nat|
             forall |h: @(j < length(snapshots(x)))|
@@ -5290,7 +5295,8 @@ pub logic fn singleton_reads<T: TryFromBytes>(
     size: @(len(b) === layout_size<T>()),
     read: @(<[T] as TryFromBytes>::reads(b, a)),
 ) -> @(T::reads(b, x)) {
-    let known: @(unfold!(<[T] as TryFromBytes>::reads(b, a))) = read;
+    let sequence: @(unfold!(<[T] as TryFromBytes>::reads(b, a))) = read;
+    let known: @(unfold!(reads_sequence<T>(b, snapshots(a)))) = sequence;
     let xs = snapshots<T>(a);
     let ys = List::Cons(x, List::Nil);
     let n = logical::len_one(x);
@@ -5319,4 +5325,19 @@ pub logic fn singleton_reads<T: TryFromBytes>(
     let cell =
         subst(at, |v: Snap<T>| T::reads(part(b, 0 * layout_size<T>(), layout_size<T>()), v), first);
     subst(whole, |bs: List<Snap<u8>>| T::reads(bs, x), cell)
+}
+
+pub logic fn sequence_bytes<T: IntoBytes>(s: Snap<[T]>) -> @(
+    <[T] as IntoBytes>::bytes(s) === sequence<T>(snapshots(s))
+) {
+    prove!(_) by |g: Goal| g.open(names!(<[T] as IntoBytes>::bytes)).check()
+}
+
+pub logic fn sequence_read<T: TryFromBytes>(
+    b: List<Snap<u8>>,
+    s: Snap<[T]>,
+    h: @(<[T] as TryFromBytes>::reads(b, s)),
+) -> @(reads_sequence<T>(b, snapshots(s))) {
+    let result: @(unfold!(<[T] as TryFromBytes>::reads(b, s))) = h;
+    result
 }

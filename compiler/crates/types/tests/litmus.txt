@@ -377,8 +377,6 @@ static-read/static-written.reject.prvb: P0228
 text-lit/from-static.accept.prvb: P0200
 text-lit/literal-without-from-static.reject.prvb: P0200
 transmute/align-to-bool.reject.prvb: P0225
-transmute/recast-vec-alignment.reject.prvb: P0203
-transmute/recast-vec.accept.prvb: P0203
 transmute/target-not-fixed.reject.prvb: P0201
 transmute/view-as-bytes-text.reject.prvb: P0263
 transmute/view-mut-bool.reject.prvb: P0225

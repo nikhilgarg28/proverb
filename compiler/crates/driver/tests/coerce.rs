@@ -553,3 +553,70 @@ fn main() {{}}
         );
     }
 }
+
+#[test]
+fn a_vector_recast_needs_alignment_validity_and_nonzero_strides() {
+    for (from, to) in [
+        ("u32", "[u8; 4]"),
+        ("[u8; 4]", "u32"),
+        ("u8", "bool"),
+        ("()", "u8"),
+        ("u8", "()"),
+        ("u8", "[u8; 3]"),
+    ] {
+        runs::refused(
+            &format!(
+                r#"
+use std::alloc::Malloc;
+use std::vec::Vec;
+
+fn wrong(v: Vec<{from}, Malloc>) -> Result<Vec<{to}, Malloc>, Vec<{from}, Malloc>> {{
+    v.recast()
+}}
+fn main() {{}}
+"#
+            ),
+            "P0312",
+            "cannot prove the condition",
+        );
+    }
+}
+
+#[test]
+fn any_does_not_remove_the_size_premise() {
+    runs::refused(
+        r#"
+use foundation::logical::{List, Snap};
+use foundation::mem::TryFromBytes;
+
+fn read(b: List<Snap<u8>>) needs(@(0 === 0 ==> <[u8] as TryFromBytes>::valid(b))) {}
+fn wrong(b: List<Snap<u8>>) {
+    read(b)
+}
+fn main() {}
+"#,
+        "P0312",
+        "cannot prove the condition",
+    );
+}
+
+#[test]
+fn a_vector_can_recut_the_live_elements_and_spare_capacity_together() {
+    runs::runs(include_str!(
+        "../../../../litmus/transmute/recast-live-bytes.accept.prvb"
+    ));
+}
+
+#[test]
+fn a_spare_byte_can_prevent_a_recast_and_leave_the_vector_usable() {
+    runs::runs(include_str!(
+        "../../../../litmus/transmute/recast-spare-byte.accept.prvb"
+    ));
+}
+
+#[test]
+fn an_empty_vector_can_be_recast_then_grow_on_both_sides_of_another_recast() {
+    runs::runs(include_str!(
+        "../../../../litmus/transmute/recast-grow.accept.prvb"
+    ));
+}

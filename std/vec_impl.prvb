@@ -10,7 +10,7 @@ use foundation::corp::State;
 use foundation::logical;
 use foundation::logical::{every_is, len_cons, len_nil, len_take, length, read_at, skip, pred};
 use foundation::typed::copyable;
-use foundation::mem::{FULL, Loc, is_pow2, layout_align_is_pow2};
+use foundation::mem::{USIZE_MAX, FULL, Loc, is_pow2, layout_align_is_pow2};
 use std::alloc::Raw;
 use std::heap;
 use std::heap::{live_values as values, values_cons, values_len};
@@ -476,6 +476,7 @@ struct Vec<T: ?Discard, A: ?Discard + Allocator> {
     // the block they were made from, and the allocator that takes it back
     n: Nat,
     sized: @(n === c * layout_size<T>()),
+    bounded: @(n <= USIZE_MAX),
     rest: Spent<a, n>,
     carved: @(rest.size() === layout_size<T>() && rest.count() === c),
     aligned: @(layout_align<T>() <= rest.align()),
@@ -504,6 +505,7 @@ struct Parts<T: ?Discard> {
     // the block they were made from, and the allocator that takes it back
     n: Nat,
     sized: @(n === c * layout_size<T>()),
+    bounded: @(n <= USIZE_MAX),
     rest: Spent<a, n>,
     carved: @(rest.size() === layout_size<T>() && rest.count() === c),
     aligned: @(layout_align<T>() <= rest.align()),
@@ -588,6 +590,7 @@ impl<T: ?Discard> Parts<T> {
             run,
             n: 0,
             sized,
+            bounded: _,
             rest,
             carved,
             aligned,
@@ -885,6 +888,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
             run,
             n,
             sized,
+            bounded,
             rest,
             carved,
             aligned,
@@ -914,6 +918,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
             run,
             n,
             sized,
+            bounded,
             rest,
             carved,
             aligned,
@@ -1000,6 +1005,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
             run,
             n,
             sized,
+            bounded,
             rest,
             carved,
             aligned,
@@ -1030,6 +1036,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
             run,
             n,
             sized,
+            bounded,
             rest,
             carved,
             aligned,
@@ -1169,6 +1176,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
             run,
             n,
             sized,
+            bounded,
             rest,
             carved,
             aligned,
@@ -1226,6 +1234,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
             run: converted,
             n,
             sized: bytes,
+            bounded,
             rest,
             carved: keep,
             aligned: enough,
@@ -1281,6 +1290,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
             run,
             n,
             sized,
+            bounded,
             rest,
             carved,
             aligned,
@@ -1314,6 +1324,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
             carved,
             free,
             size,
+            bounded,
             enough,
             ticket,
             from,
@@ -1335,6 +1346,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
         carved: @(prev.size() === layout_size<T>() && prev.count() === c),
         free: @(every_is(old.slots(), snap!(Slot::Uninit))),
         size: @(n === c * layout_size<U>()),
+        bounded: @(n <= USIZE_MAX),
         enough: @(layout_align<U>() <= prev.align()),
         ticket: Receipt<a, n>,
         from: @((n > 0 ==> ticket.issuer() === A::id()) && ticket.align() === prev.block_align()),
@@ -1370,6 +1382,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
             run,
             n,
             sized: size,
+            bounded,
             rest,
             carved,
             aligned,
@@ -1403,6 +1416,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
             run,
             n,
             sized,
+            bounded,
             rest,
             carved,
             aligned,
@@ -1427,6 +1441,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
             run,
             n,
             sized,
+            bounded,
             rest,
             carved,
             aligned,
@@ -1462,6 +1477,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
             run,
             n,
             sized,
+            bounded,
             rest,
             carved,
             aligned,
@@ -1487,6 +1503,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
             run,
             n,
             sized,
+            bounded,
             rest,
             carved,
             aligned,
@@ -1510,6 +1527,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
             run,
             n: _n,
             sized,
+            bounded,
             rest,
             carved,
             ticket,
@@ -1634,6 +1652,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
             run,
             n,
             sized,
+            bounded: _,
             rest,
             carved,
             aligned,
@@ -4089,6 +4108,7 @@ impl<T: Copy, A: ?Discard + Allocator> Vec<T, A> {
             run,
             n,
             sized,
+            bounded,
             rest,
             carved,
             aligned,
@@ -4116,6 +4136,7 @@ impl<T: Copy, A: ?Discard + Allocator> Vec<T, A> {
             run,
             n,
             sized,
+            bounded,
             rest,
             carved,
             aligned,
@@ -4505,4 +4526,284 @@ logic fn listed<T: ?Discard, a: Loc, n: Nat, k: Nat>(
     let contents: @(LiveRun::elems(r) === values(logical::take(LiveRun::slots(r), k))) = _;
     let same = logical::congr(eq, |s: List<Snap<Slot<T>>>| values(logical::take(s, k)));
     logical::trans(contents, same)
+}
+
+logic fn portion<U: TryFromBytes>(
+    n: Nat,
+    limit: @(n <= USIZE_MAX),
+    positive: @(0 < layout_size<U>()),
+    cut: @(n % layout_size<U>() === 0),
+) -> @(fits<[U]>(n)) {
+    let parts: @(n === n / layout_size<U>() * layout_size<U>() + n % layout_size<U>()) = _;
+    let lower = foundation::logical::mul_le(1, layout_size<U>(), n / layout_size<U>(), _);
+    let same = foundation::logical::mul_comm(layout_size<U>(), n / layout_size<U>());
+    _
+}
+
+logic fn cut_size(used: Nat, dest: Nat, size: Nat, width: @(dest === size)) -> @(
+    used / dest === used / size
+) {
+    logical::congr(width, |n: Nat| used / n)
+}
+
+logic fn product_size(
+    count: Nat,
+    width: Nat,
+    c: Nat,
+    size: Nat,
+    amount: @(c === count),
+    measured: @(width === size),
+) -> @(count * width === c * size) {
+    logical::trans(
+        logical::congr(measured, |n: Nat| count * n),
+        logical::congr(logical::sym(amount), |n: Nat| n * size),
+    )
+}
+
+logic fn usable_area(
+    c: Nat,
+    width: Nat,
+    n: Nat,
+    size: Nat,
+    cap: Nat,
+    live: Nat,
+    sized: @(n === c * size),
+    width_is: @(width === size),
+    capped: @(c === cap),
+    bound: @(n <= USIZE_MAX),
+    room: @(live <= cap),
+) -> @(cap * width <= USIZE_MAX && live * width <= USIZE_MAX) {
+    let below = logical::mul_le(live, cap, width, room);
+    let eq: @(cap * width === n) = prove!(_) by search;
+    _
+}
+
+logic fn recast_fit(
+    l: Nat,
+    c: Nat,
+    p: Nat,
+    q: Nat,
+    len: Nat,
+    cap: Nat,
+    size: @(c * p <= USIZE_MAX),
+    room: @(l <= c),
+    positive: @(0 < q),
+    real: @(len === l * p),
+    space: @(cap === c * p),
+    full: @(len % q === 0),
+    all: @(cap % q === 0),
+) -> @(
+    len <= cap && len <= USIZE_MAX && len / q <= cap / q && l * p === (len / q) * q
+        && c * p === (cap / q) * q
+) {
+    let lower = logical::mul_le(l, c, p, room);
+    let first: @(len === (len / q) * q + len % q) = _;
+    let second: @(cap === (cap / q) * q + cap % q) = _;
+    if decide!(cap / q < len / q) {
+        let less = logical::mul_le(cap / q + 1, len / q, q, _);
+        let next = logical::succ_mul(cap / q, q);
+        unreachable(_)
+    } else {
+        _
+    }
+}
+
+impl<T: IntoBytes, A: ?Discard + Allocator> Vec<T, A> {
+    fn recast<U: TryFromBytes>(self) -> (r: Result<Vec<U, A>, Self>)
+        needs(
+            @(0 < layout_size<T>() && 0 < layout_size<U>()),
+            @(layout_align<T>() === layout_align<U>()),
+            divisible: @(len(sequence<T>(Self::elems(snap!(self)))) % layout_size<U>() === 0),
+            accepts: @(
+                fits<[U]>(len(sequence<T>(Self::elems(snap!(self)))))
+                    ==> <[U] as TryFromBytes>::valid(sequence<T>(Self::elems(snap!(self))))
+            ),
+        )
+        gives(
+            @(
+                match snap!(r) {
+                    Ok(v) => reads_sequence<U>(
+                        sequence<T>(Self::elems(snap!(self))),
+                        Vec::elems(v),
+                    ),
+                    Err(original) => original === snap!(self),
+                }
+            ),
+        )
+    {
+        let vs = Self::elems(snap!(self));
+        let bs = sequence<T>(vs);
+        let bytes = foundation::mem::sequence_size<T>(vs);
+        let count = self.elems_len();
+        let source = size_of<T>();
+        let dest = size_of<U>();
+        let area =
+            usable_area(
+                self.c,
+                source,
+                self.n,
+                layout_size<T>(),
+                self.cap,
+                self.len,
+                self.sized,
+                _,
+                self.capped,
+                self.bounded,
+                self.fits,
+            );
+        let cap_bytes = self.cap * source;
+        if cap_bytes % dest != 0 {
+            return Err(self);
+        }
+        let used_bytes = self.len * source;
+        let new_cap = cap_bytes / dest;
+        let new_len = used_bytes / dest;
+        let Vec {
+            ptr,
+            a,
+            at,
+            len: used,
+            cap,
+            fits: room,
+            l,
+            counted,
+            c,
+            capped,
+            spare: _spare,
+            split,
+            run,
+            n: block,
+            sized,
+            bounded,
+            rest,
+            carved,
+            aligned,
+            ticket,
+            from,
+        } = self;
+        let initial = snap!(run);
+        let first: @(vs === LiveRun::elems(initial)) = _;
+        let old = unpack_run(run);
+        let xs = Grants::slots(snap!(old));
+        let amount: @(len(xs) === c) = old.counted();
+        let size: @(len(vs) === l) = _;
+        let old_slots: @(xs === LiveRun::slots(initial)) = _;
+        let before = logical::trans(first, listed(initial, xs, logical::sym(old_slots)));
+        let full = heap::prefix_filled<T>(xs, l, _, _, _, _);
+        let values = heap::values<T>(xs, l, full);
+        let list = heap::values_are<T>(xs, l, full);
+        let same = logical::trans(list, logical::sym(before));
+        let written =
+            logical::trans(
+                foundation::mem::sequence_bytes<T>(values),
+                logical::congr(same, |elements: List<Snap<T>>| sequence<T>(elements)),
+            );
+        let source_width: @(source === layout_size<T>()) = _;
+        let dest_width: @(dest === layout_size<U>()) = _;
+        let live: @(used_bytes === l * layout_size<T>()) =
+            product_size(used, source, l, layout_size<T>(), counted, source_width);
+        let total: @(cap_bytes === c * layout_size<T>()) =
+            product_size(cap, source, c, layout_size<T>(), capped, source_width);
+        let fits_block: @(c * layout_size<T>() <= USIZE_MAX) = _;
+        let exact = logical::congr(size, |n: Nat| n * layout_size<T>());
+        let input: @(len(bs) === used_bytes) =
+            logical::trans(bytes, logical::trans(exact, logical::sym(live)));
+        let cut: @(used_bytes % layout_size<U>() === 0) =
+            logical::subst(input, |a: Nat| a % layout_size<U>() === 0, divisible);
+        let whole: @(cap_bytes % layout_size<U>() === 0) =
+            logical::subst(dest_width, |a: Nat| cap_bytes % a === 0, _);
+        let bounds =
+            recast_fit(
+                l,
+                c,
+                layout_size<T>(),
+                layout_size<U>(),
+                used_bytes,
+                cap_bytes,
+                fits_block,
+                _,
+                _,
+                live,
+                total,
+                cut,
+                whole,
+            );
+        let m: Nat = logical::to_nat(new_cap);
+        let j: Nat = logical::to_nat(new_len);
+        let cap_cut: @(m === cap_bytes / layout_size<U>()) =
+            cut_size(cap_bytes, dest, layout_size<U>(), dest_width);
+        let live_cut: @(j === used_bytes / layout_size<U>()) =
+            cut_size(used_bytes, dest, layout_size<U>(), dest_width);
+        let recut =
+            logical::subst(
+                logical::sym(cap_cut),
+                |k: Nat| c * layout_size<T>() === k * layout_size<U>(),
+                _,
+            );
+        let prefix =
+            logical::subst(
+                logical::sym(live_cut),
+                |k: Nat| l * layout_size<T>() === k * layout_size<U>(),
+                _,
+            );
+        let fit = portion<U>(len(bs), _, _, divisible);
+        let valid = accepts(fit);
+        let good =
+            logical::subst(
+                logical::sym(written),
+                |b: List<Snap<u8>>| <[U] as TryFromBytes>::valid(b),
+                valid,
+            );
+        let (q, cells, next) = heap::recast<T, U, a, block, c>(ptr, old, rest, l, m, j)
+            # (at, carved, _, recut, prefix, _, full, good);
+        let ys = Grants::slots(snap!(cells));
+        let filled: @(heap::filled_prefix(ys, j)) = _;
+        let facts = heap::prefix_facts(ys, j, filled);
+        let result = heap::values<U>(ys, j, filled);
+        let after = heap::values_are<U>(ys, j, filled);
+        let read: @(<[U] as TryFromBytes>::reads(<[T] as IntoBytes>::bytes(values), result)) = _;
+        let relation =
+            foundation::mem::sequence_read<U>(<[T] as IntoBytes>::bytes(values), result, read);
+        let kept =
+            logical::subst(
+                written,
+                |b: List<Snap<u8>>| reads_sequence<U>(b, snapshots(result)),
+                relation,
+            );
+        let agreed: @(reads_sequence<U>(bs, snapshots(result))) = _;
+        let converted = pack_run(cells, j, _, _);
+        let target = snap!(converted);
+        let new_slots: @(LiveRun::slots(target) === ys) = _;
+        let equal = logical::trans(after, logical::sym(listed(target, ys, new_slots)));
+        let spare: Nat = logical::to_nat(m - j);
+        let v: Vec<U, A> = Vec {
+            ptr: q,
+            a,
+            at: _,
+            len: new_len,
+            cap: new_cap,
+            fits: _,
+            l: j,
+            counted: _,
+            c: m,
+            capped: _,
+            spare,
+            split: _,
+            run: converted,
+            n: block,
+            sized: _,
+            bounded,
+            rest: next,
+            carved: _,
+            aligned: _,
+            ticket,
+            from: _,
+        };
+        let last: @(Vec::elems(snap!(v)) === LiveRun::elems(target)) = _;
+        let done = logical::trans(equal, logical::sym(last));
+        let connection: @(snapshots(result) === Vec::elems(snap!(v))) = _;
+        let output: @(reads_sequence<U>(bs, Vec::elems(snap!(v)))) =
+            logical::subst(connection, |items: List<Snap<U>>| reads_sequence<U>(bs, items), agreed);
+        Ok(v)
+    }
 }

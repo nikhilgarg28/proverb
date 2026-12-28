@@ -1476,3 +1476,34 @@ release. The driver also rejected a zero size, a change of alignment,
 a change of size and unconstrained bytes for bool. Checked the library,
 three box tests, the four typed inventories, 258 marks and 170 positive
 programs in the affected groups. The mark and gap lists did not change.
+
+### Recasting the live prefix of a vector
+
+Vec::recast uses the live slots' sequence of bytes. It requires nonzero
+strides, the same alignment, divisibility of the live bytes and validity
+when the bytes fit. Vec and Parts retain the erased allocation bound.
+This proves both multiplications safe and discharges the slice length
+bound without asking the caller. The allocator, receipt, original
+alignment and byte count survive the change in stride. A spare byte
+that cannot be given to an element returns the original vector.
+
+A hole for the implication from fits to valid may now use the partially
+applied FromBytes law. Its domain and conclusion are checked against
+the entire goal. A weaker premise and arbitrary bytes for bool both
+remain rejected. No Vec name or special case was added to the compiler.
+
+Both original mem.recast examples now have their decided answers. The
+new programs check an RGB buffer as bytes, failure with three live bytes
+and four allocated, and a zero-capacity vector growing before and after
+a second recast. The test allocator checks requested sizes and alignment
+at allocation. At free, Raw carries the same location and size in Bytes
+and Receipt, and the allocator checks the receipt's alignment against
+the original block in a proof. This part is erased. The machine free
+operation receives just a pointer.
+
+C, LLVM and Cranelift returned 42 for all three in dev and release.
+All 24 driver tests passed. Reran the growth test with the checked
+allocator, the typed inventories and the positive gap scan after the
+test change. Checked 258 rejection marks and 173 positive programs
+across the ten affected groups. Workspace Clippy passed with warnings
+denied.

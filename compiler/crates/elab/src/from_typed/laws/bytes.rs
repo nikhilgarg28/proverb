@@ -211,12 +211,28 @@ pub(crate) fn validity(
     goal: Tm,
 ) -> Option<Tm> {
     let goal = beta_head(st, goal);
-    let name = head_const(st, goal)?;
+    // An owner can establish the size bound from its allocation. Its
+    // caller supplies just the implication from fits to valid. In that
+    // case the partially applied FromBytes law is the entire proof.
+    let implication = pi(st, goal);
+    let conclusion = implication.map_or(goal, |(_, body)| body);
+    let name = head_const(st, conclusion)?;
     if !(name.ends_with("::valid") || name.strip_suffix(".rec") == Some(TRY)) {
         return None;
     }
     let all = k.relations(|p| super::relations(st, p, []));
     let known = Known { k, l, all: &all };
+    if implication.is_some() {
+        // The conclusion must be independent of the proof of fits.
+        // Check the complete domain too, so a weaker premise cannot
+        // certify invalid or out-of-range input.
+        let body = super::unshift(st, conclusion, 1)?;
+        let (target, input) = Operation::read(&known, st, body, TRY)?;
+        let law = target.law(&known, st, "any")?;
+        let proof = mk::app(st, law, input);
+        let (ty, _) = k.type_of(st, l, &proof)?;
+        return k.same(st, l, &ty, &goal).then_some(proof);
+    }
     let (target, input) = Operation::read(&known, st, goal, TRY)?;
     let part = spine(st, input).and_then(|(s, _, a)| match (s, &a[..]) {
         (PART, [bytes, i, n]) => Some((*bytes, *i, *n)),

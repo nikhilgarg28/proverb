@@ -8,7 +8,19 @@
 // elements needs none. A zero-sized `T` takes no memory.
 
 use foundation::logical::{List, Nat, Snap, append, get, len, set, snapshots};
-use foundation::mem::{layout_align, layout_size, coerces, coerces_layout, takes, same_parts};
+use foundation::mem::{
+    IntoBytes,
+    TryFromBytes,
+    sequence,
+    reads_sequence,
+    fits,
+    layout_align,
+    layout_size,
+    coerces,
+    coerces_layout,
+    takes,
+    same_parts,
+};
 use std::alloc::{Allocator, Issuer};
 use std::perm::Heap;
 use std::logical::{Model, ModelOf, Seq};
@@ -204,4 +216,30 @@ impl<T: ?Discard> Parts<T> {
     // No elements and no block, for the allocator `id`.
     pub fn new(id: Issuer) -> (p: Self)
         gives(@(Self::elems(snap!(p)) === List::Nil), @(Self::is_from(snap!(p), id)));
+}
+
+impl<T: IntoBytes, A: ?Discard + Allocator> Vec<T, A> {
+    // The live bytes must fit the new elements. If the allocation as a
+    // whole does not divide evenly, return the vector unchanged.
+    pub fn recast<U: TryFromBytes>(self) -> (r: Result<Vec<U, A>, Self>)
+        needs(
+            @(0 < layout_size<T>() && 0 < layout_size<U>()),
+            @(layout_align<T>() === layout_align<U>()),
+            divisible: @(len(sequence<T>(Self::elems(snap!(self)))) % layout_size<U>() === 0),
+            accepts: @(
+                fits<[U]>(len(sequence<T>(Self::elems(snap!(self)))))
+                    ==> <[U] as TryFromBytes>::valid(sequence<T>(Self::elems(snap!(self))))
+            ),
+        )
+        gives(
+            @(
+                match snap!(r) {
+                    Ok(v) => reads_sequence<U>(
+                        sequence<T>(Self::elems(snap!(self))),
+                        Vec::elems(v),
+                    ),
+                    Err(original) => original === snap!(self),
+                }
+            ),
+        );
 }
