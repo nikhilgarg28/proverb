@@ -140,6 +140,21 @@
     }
   },
   "Core checking": {
+    "PointerOperand": {
+      "Reference.Validity.PointerOperand.adapt": ["denied"],
+      "Reference.Validity.Stage.check": ["inherited"],
+      "evidence": ["unchanged", "word"],
+      "stage": ["pipeline", "readStage", "stage"],
+      "verdict Reference.Validity.PointerOperand.adapt": ["adapted"],
+      "verdict Reference.Validity.PointerOperand.fetch": ["fetched"],
+      "verdict Reference.Validity.Stage.check": ["accepted"]
+    },
+    "CoreAddress": {
+      "evidence": ["assigned", "logical", "preserves"],
+      "stage": ["pipeline", "setStage", "stage"],
+      "verdict Reference.Validity.CoreAddress.lower": ["lowered"],
+      "verdict Reference.Validity.Stage.check": ["loaded"]
+    },
     "PointerReturn": {
       "Reference.Validity.PointerReturn.allowed": ["eligible"],
       "evidence": ["only_named", "unchanged"],
@@ -408,6 +423,31 @@
     }
   },
   "Execution": {
+    "OperandCases": {
+      "Reference.Validity.Stage.check": ["cross", "half", "localValue", "nullable", "refused", "unavailable"],
+      "evidence": ["copy_snapshot", "no_right", "ordered", "pointer"],
+      "stage": ["read"],
+      "verdict Reference.Validity.Stage.check": ["loaded"]
+    },
+    "AddressExamples": {
+      "Reference.Validity.CoreAddress.lower": ["by_value"],
+      "Reference.Validity.Stage.check": ["entered"],
+      "evidence": ["named", "no_loan", "slice"]
+    },
+    "PlacedOrder": {
+      "Reference.Validity.PlacedOrder.execute": ["all_pairs"],
+      "evidence": ["agrees", "no_block_order", "too_wide"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.PlacedOrder.execute": ["executed"]
+    },
+    "BlockHistory": {
+      "evidence": ["actual", "extent", "history", "reused_after_free", "too_far"]
+    },
+    "BlockMemory": {
+      "evidence": ["coordinates", "live", "no_escape", "null", "raw_bounds", "zero"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.BlockMemory.locate": ["located"]
+    },
     "ReturnCases": {
       "Reference.Validity.PointerReturn.admit": ["null", "unproved"],
       "Reference.Validity.PointerReturn.after": ["named", "not_original", "round_trip"],
@@ -567,6 +607,11 @@
     }
   },
   "Layout": {
+    "PointerABI": {
+      "evidence": ["fits", "native", "nullable", "single"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.PointerABI.encode": ["encoded"]
+    },
     "LiteralImage": {
       "Reference.Validity.LiteralImage.translate": ["readable", "round_trip"],
       "evidence": ["terminal"],
@@ -614,6 +659,22 @@
     }
   },
   "Proof obligations": {
+    "CorpOffset": {
+      "evidence": ["in_view", "judgment", "world"]
+    },
+    "RunPosition": {
+      "Reference.Validity.RunPosition.localSlot": ["machine"],
+      "evidence": ["distinct", "exact", "same_result", "steps", "suffix", "zero"]
+    },
+    "OffsetRun": {
+      "evidence": ["element", "exact_range", "in_run", "no_live", "past", "placed"]
+    },
+    "ClaimOffset": {
+      "Reference.Validity.ClaimOffset.submit": ["missing"],
+      "evidence": ["in_block", "possible", "realization", "realized", "required"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ClaimOffset.submit": ["submitted"]
+    },
     "PointerIdentity": {
       "Reference.Validity.PointerIdentity.access": ["no_right"],
       "Reference.Validity.PointerIdentity.copy": ["copied"],
@@ -2013,6 +2074,12 @@
     }
   },
   "Source typing": {
+    "PointerValue": {
+      "Reference.Validity.PointerValue.request": ["missing"],
+      "evidence": ["copies", "direct", "named_only", "no_gain", "no_proof"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.PointerValue.request": ["permitted"]
+    },
     "AddressUse": {
       "Reference.Validity.AddressUse.positive": ["grant"],
       "Reference.Validity.AddressUse.resolve": ["no_cast"],

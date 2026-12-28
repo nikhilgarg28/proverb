@@ -99,6 +99,6 @@ theorem sound (held : List Loc) (valid : ∀ l ∈ held, 0 < (addr w l).val)
 -- spec: mem.addr
 theorem unbacked :
     ∃ w l, addr w l = 0 ∧ positive (w := w) [] (.location l) = false :=
-  ⟨fun _ => 0,⟨⟨0,0⟩,⟨0,[]⟩⟩,rfl,rfl⟩
+  ⟨fun _ => 0,⟨⟨0,0⟩,⟨0,[]⟩,0⟩,rfl,rfl⟩
 
 end Reference.Validity.AddressUse

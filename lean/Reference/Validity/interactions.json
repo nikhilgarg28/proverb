@@ -4724,5 +4724,136 @@
         "scope": "A second pointer with the same bits survives the register round trip as the named result."
       }
     ]
+  },
+  "Allocation bounds, offsets and pointer representations": {
+    "rules": [
+      "asm.mem.address",
+      "core.asm.mem.ptr",
+      "core.rval.addr",
+      "core.rval.ptr",
+      "gen.std.pointer",
+      "heap.grants",
+      "mem.addr",
+      "mem.cell.identity",
+      "mem.model",
+      "ptr.offset",
+      "types.ptr"
+    ],
+    "open": "Connect the general laws to concrete heap ownership, the source place and operand rules, and target instruction sequences.",
+    "evidence": [
+      {
+        "proof": "CorpOffset.world",
+        "rules": [
+          "ptr.offset",
+          "mem.model"
+        ],
+        "scope": "A compatible stake in any invariant machine world forces the output span into a live block of that Corp."
+      },
+      {
+        "proof": "RunPosition.same_result",
+        "rules": [
+          "ptr.offset",
+          "mem.cell.identity",
+          "heap.grants"
+        ],
+        "scope": "Success through an intermediate offset and direct success agree on the full resulting location and preserved stake."
+      },
+      {
+        "proof": "ClaimOffset.realized",
+        "rules": [
+          "ptr.offset",
+          "mem.model",
+          "types.ptr"
+        ],
+        "scope": "An offset in an admitted world with a non-null placement inhabits the pointer type without changing allocation."
+      },
+      {
+        "proof": "BlockHistory.actual",
+        "rules": [
+          "ptr.offset",
+          "mem.model",
+          "types.ptr"
+        ],
+        "scope": "A concrete sixteen-byte allocation realizes the second eight-byte cell under its claim."
+      },
+      {
+        "proof": "BlockHistory.reused_after_free",
+        "rules": [
+          "mem.model",
+          "gen.std.pointer",
+          "mem.cell.identity"
+        ],
+        "scope": "New and retired addresses can compare equal without sharing cell identity, liveness or rights."
+      },
+      {
+        "proof": "PointerABI.nullable",
+        "rules": [
+          "mem.model",
+          "types.ptr"
+        ],
+        "scope": "Logical null, optional absence and a zero target image agree exactly."
+      },
+      {
+        "proof": "PlacedOrder.executed",
+        "rules": [
+          "mem.model",
+          "gen.std.pointer"
+        ],
+        "scope": "The target and logical comparison results agree for all representable pairs."
+      },
+      {
+        "proof": "PointerValue.no_gain",
+        "rules": [
+          "types.ptr",
+          "mem.cell.identity"
+        ],
+        "scope": "Neither result of a pointer copy gains a right to its cell."
+      },
+      {
+        "proof": "AddressExamples.by_value",
+        "rules": [
+          "asm.mem.address",
+          "core.rval.addr"
+        ],
+        "scope": "A by-value signature root supplies no name to address lowering."
+      },
+      {
+        "proof": "AddressExamples.slice",
+        "rules": [
+          "core.rval.addr",
+          "types.ptr",
+          "mem.model",
+          "ptr.offset"
+        ],
+        "scope": "Under the bounds of a lent run, the register and element addresses agree and the element has the original lent right."
+      },
+      {
+        "proof": "PointerOperand.word",
+        "rules": [
+          "mem.addr",
+          "core.rval.addr",
+          "core.asm.mem.ptr"
+        ],
+        "scope": "An input and both pointer read forms observe the same word."
+      },
+      {
+        "proof": "OperandCases.pointer",
+        "rules": [
+          "types.ptr",
+          "core.asm.mem.ptr",
+          "core.rval.ptr"
+        ],
+        "scope": "A checked load and a named exit with the corresponding proof return that same pointer and preserve state."
+      },
+      {
+        "proof": "PointerValue.named_only",
+        "rules": [
+          "mem.model",
+          "types.ptr",
+          "core.rval.ptr"
+        ],
+        "scope": "Every admitted return names the pointer it recovers and leaves the original state intact."
+      }
+    ]
   }
 }

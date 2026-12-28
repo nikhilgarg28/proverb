@@ -20,8 +20,10 @@ theorem copied (s : S) :
 -- spec: mem.cell.identity
 theorem identity (a b : Loc) :
     a.cell = b.cell ↔ a.cell.origin = b.cell.origin ∧ a.cell.path = b.cell.path := by
-  rcases a with ⟨_,⟨_,_⟩⟩
-  rcases b with ⟨_,⟨_,_⟩⟩
+  generalize a.cell = x
+  generalize b.cell = y
+  cases x
+  cases y
   simp
 
 -- spec: mem.cell.identity

@@ -1,4 +1,17 @@
 {
+  "asm.mem.address": {
+    "open": "Resolve places and subplaces, aliases, storage, alignment, closure restrictions, concrete addressing forms and updates. The signature test here assumes an otherwise eligible part.",
+    "parts": [
+      {
+        "quote": "In the signature of a function or of a closure type, results and proof parameters included, `p` is a parameter taken by `&` or `&mut`, a static, or a part of one.",
+        "scope": "Test the root of an already resolved place in a signature, including a reference used by a result or proof parameter. A by-value parameter cannot supply this address.",
+        "proofs": [
+          "AddressExamples.named",
+          "AddressExamples.by_value"
+        ]
+      }
+    ]
+  },
   "asm.mem.wrap": {
     "open": "Prove the stronger bound for an element backed by its own Grant and distinguish it from the base Grant alone. Account for all listed restrictions on what is built and subsequent amendments.",
     "parts": [
@@ -260,6 +273,70 @@
         "scope": "Through any chain of open fields and trait payloads a step through a shared payload makes canWrite false. The structural test is equivalent to the existence of such a step."
       }
     ]
+  },
+  "core.asm.mem.ptr": {
+    "complete": "The operand rule extends a checked read of a full pointer or optional pointer. The earlier read stage is a parameter for each form and access mode, including the ordinary proof obligations from chapters 142 and 149. A shared argument is a read-only Mem whose state is Set. Instruction semantics after argument formation are separate.",
+    "parts": [
+      {
+        "quote": "The place `p` of an operand that is only read may also have a pointer type, on an architecture whose addresses have 64 bits, where the instruction reads a `u64`.",
+        "scope": "The architecture has 64-bit addresses and the instruction reads a u64 by value or through a shared operand.",
+        "exhaustive": "For any instruction and payload these conditions are necessary and sufficient for exactly the stated parameter.",
+        "proofs": [
+          "PointerOperand.adapted",
+          "PointerOperand.denied"
+        ]
+      },
+      {
+        "quote": "This holds for the operands of [core.asm.mem](142-proposed-asm-memory-operands.md) and of [core.asm.mem.at](149-proposed-asm-borrowed-memory.md), and all other conditions are those of these rules.",
+        "scope": "Both addressing forms run their own prior stage for the requested access. The pipeline accepts exactly a valid read and its valid pointer parameter.",
+        "exhaustive": "Any prior rejection is preserved with its error. A successful load requires a valid output from that very read. Authorized and unavailable reads are distinguished for each form.",
+        "proofs": [
+          "PointerOperand.accepted",
+          "PointerOperand.inherited",
+          "OperandCases.loaded",
+          "OperandCases.unavailable"
+        ]
+      },
+      {
+        "quote": "With `q` what the place holds: | Argument | The parameter | |---|---| | `mem p`, `mem p at t # h` | the `u64` `q.addr()` | | `mem &p`, `mem &p at t # h` | `Set(q.addr())`, of type `&Mem<u64>` |",
+        "scope": "A value argument yields the word and a shared argument yields Set of that same word, including zero for absence.",
+        "exhaustive": "The result agrees with Core address lowering for every pointer payload. An addressed read can supply a named register exit with its proof and a frame read supplies the same number.",
+        "proofs": [
+          "PointerOperand.adapted",
+          "PointerOperand.word",
+          "OperandCases.pointer",
+          "OperandCases.nullable",
+          "OperandCases.localValue"
+        ]
+      },
+      {
+        "quote": "The place keeps `q`. The parameter is a number and gives no right to the memory at that address.",
+        "scope": "The slot keeps its original payload. No rights to the target come from the argument.",
+        "exhaustive": "Every success preserves the complete read result and state, including arbitrary rights projections. A loaded address without a lent target still fails access.",
+        "proofs": [
+          "PointerOperand.fetched",
+          "PointerOperand.unchanged",
+          "OperandCases.no_right"
+        ]
+      },
+      {
+        "quote": "`mem &mut p`, with or without an address, is refused for such a place. So is a place of a pointer type for an instruction that reads another type than `u64`.",
+        "scope": "Mutable operands, narrower architectures and non-u64 instructions fail.",
+        "exhaustive": "The rejection test covers both forms and every payload after a successful ordinary read. An earlier failure is also preserved.",
+        "proofs": [
+          "PointerOperand.denied",
+          "OperandCases.refused",
+          "OperandCases.half"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/asm-code/loaded-pointer-gives-no-right.reject.json": "OperandCases.no_right",
+      "litmus-packages/asm-code/pointer-from-memory.accept.json": "OperandCases.pointer",
+      "litmus-packages/asm-code/pointer-in-half-a-register.reject.json": "OperandCases.half",
+      "litmus-packages/asm-code/pointer-or-null-from-memory.accept.json": "OperandCases.nullable",
+      "litmus-packages/asm-code/pointer-variable-as-operand.accept.json": "OperandCases.localValue"
+    }
   },
   "core.check.accessor": {
     "open": "Show how signatures, fresh contents, retained holds, gives and releases establish and preserve those modes.",
@@ -1538,6 +1615,54 @@
       }
     ]
   },
+  "core.rval.addr": {
+    "complete": "The input is a resolved place name or value, or a source that did not qualify. A register file records its Set words. Source name eligibility is a premise of lowering and is checked separately. The written result and all untouched state are part of the judgment.",
+    "parts": [
+      {
+        "quote": "At run time `addr q` is a value of type `u64`, equal to the logical `q.addr()`.",
+        "scope": "The Core result is the same 64-bit word as the logical address of the resolved source.",
+        "exhaustive": "For every phase and source, the exact word is characterized in terms of logical resolution.",
+        "proofs": [
+          "CoreAddress.logical",
+          "PointerOperand.word"
+        ]
+      },
+      {
+        "quote": "`q` is a pointer that is named for a place, or a run-time value of type `Ptr<T>` or `Option<Ptr<T>>`.",
+        "scope": "A name supplies its pointer. A value supplies a pointer or a nullable pointer. An unavailable place yields no operand.",
+        "exhaustive": "All cases of the resolved source and phase are covered. In a signature a by-value parameter is unavailable as a place.",
+        "proofs": [
+          "CoreAddress.lowered",
+          "AddressExamples.named",
+          "AddressExamples.by_value"
+        ]
+      },
+      {
+        "quote": "It is no use of the place and gives no permission to it.",
+        "scope": "The source is observed without looking at its contents or modifying its state. The caller supplies rights separately.",
+        "exhaustive": "For arbitrary state the permission projection is unchanged. A named slice with lent elements allows the corresponding reads while the same input alone gives no right.",
+        "proofs": [
+          "CoreAddress.preserves",
+          "AddressExamples.no_loan",
+          "AddressExamples.slice"
+        ]
+      },
+      {
+        "quote": "The compiler writes it only for the inputs of an asm block, where source allows an address, and the register that takes the input is `Set` to it.",
+        "scope": "Only the permitted input phase lowers. Exactly the selected register becomes Set to that word and every other register is preserved.",
+        "exhaustive": "The composed judgment characterizes the complete register map and state in both directions for all indices, phases and sources.",
+        "proofs": [
+          "CoreAddress.assigned",
+          "CoreAddress.loaded",
+          "AddressExamples.entered"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/asm-code/address-of-a-value.reject.json": "AddressExamples.by_value",
+      "litmus-packages/asm-code/sum-of-a-slice.accept.json": "AddressExamples.slice"
+    }
+  },
   "core.rval.ptr": {
     "complete": "Chapter 158 at a resolved candidate for returning a pointer from a word. The register value, register class, copy permission, term type and checked address proof are supplied by their own judgments. Missing, invalid or absent evidence supplies no equality. Selection of the actual machine instruction belongs to core.asm.ptr.code.",
     "parts": [
@@ -1574,12 +1699,15 @@
       },
       {
         "quote": "No other form of the core gives a pointer for a number. The value gives no right to memory, as no `Ptr` does.",
-        "scope": "No ordinary cast or untyped read is admitted. The right to use the pointed-to memory is unchanged.",
+        "scope": "No ordinary cast or untyped read is admitted. The right to use the pointed-to memory is unchanged. A pointer read supplies a word usable with a named proof at exit. Without that evidence the conversion fails.",
         "exhaustive": "An output requires the named form with a proof. The frame theorem covers any projection of the caller state to rights.",
         "proofs": [
           "PointerReturn.only_named",
           "PointerReturn.unchanged",
-          "AddressWitness.unnamed"
+          "AddressWitness.unnamed",
+          "PointerValue.no_proof",
+          "PointerValue.named_only",
+          "OperandCases.pointer"
         ]
       },
       {
@@ -3582,14 +3710,20 @@
       },
       {
         "quote": "The model's relation is address equivalence/order, retaining distinct erased cell identities.",
-        "scope": "The full pointer survives copying. Address equivalence and the two-way case of the order agree. Runtime comparison factors through placement alone, including zero-sized cells.",
+        "scope": "The full pointer survives copying. Address equivalence and the two-way case of the order agree. Runtime comparison factors through placement alone, including zero-sized cells. The target comparison on representable pointer words agrees with the model result, including across a retirement and a new allocation.",
         "exhaustive": "The total-order laws including comparison by cases hold on the whole pointer carrier. Observations forget ghost identity for any list of pointers.",
         "proofs": [
           "PointerOrder.total",
           "PointerSpace.same_block",
           "PointerSpace.zero_size",
           "PointerIdentity.copied",
-          "PointerIdentity.runtime"
+          "PointerIdentity.runtime",
+          "BlockHistory.reused_after_free",
+          "PlacedOrder.agrees",
+          "PlacedOrder.executed",
+          "PlacedOrder.all_pairs",
+          "PlacedOrder.no_block_order",
+          "OperandCases.ordered"
         ]
       },
       {
@@ -4508,6 +4642,20 @@
       "litmus/types-logical/model-observers-fixed-variant-4.reject.prvb": "IndexViews.observers",
       "litmus/types-logical/model-observers-fixed.reject.prvb": "IndexViews.observers"
     }
+  },
+  "heap.grants": {
+    "open": "Derive the stakes and permissions of a range, slots, splitting, joining, byte alignment, carving and conversion. This part concerns the locations of cells only.",
+    "parts": [
+      {
+        "quote": "Cell `i` is at `a.elem<T>(i)`.",
+        "scope": "The cell reached by stepping into a suffix is the identical absolute slot in the original run. Its containment predicate and possible offset result are the same for a fixed stake.",
+        "proofs": [
+          "RunPosition.steps",
+          "RunPosition.suffix",
+          "RunPosition.same_result"
+        ]
+      }
+    ]
   },
   "logic.classical": {
     "complete": "Separates denotation under the one stated assumption from logic-only formation, facts, failed evaluation on demand and static exclusion from decider bodies. The semantic model has a witness in classical Lean.",
@@ -9673,6 +9821,13 @@
         "proofs": [
           "ArrayLayout.product_iff"
         ]
+      },
+      {
+        "quote": "`Option<Ptr<T>>` is one.",
+        "scope": "The immediate optional data pointer has exactly the pointer size and alignment supplied by the target. This projection covers no other enum.",
+        "proofs": [
+          "PointerABI.single"
+        ]
       }
     ]
   },
@@ -9681,7 +9836,7 @@
     "parts": [
       {
         "quote": "`q.addr()`, for a `Ptr` `q`, is its virtual address, a `u64` above 0. It exists in logic, and at run time in the inputs of an asm block. For an `Option<Ptr<T>>` it is the address in `Some`, and 0 for `None`.",
-        "scope": "Every pointer has a positive 64-bit word. Logical and permitted asm input queries return the same address. Runtime uses elsewhere, including inside closures, fail. None alone has the zero representation.",
+        "scope": "Every pointer has a positive 64-bit word. Logical and permitted asm input queries return the same address. Runtime uses elsewhere, including inside closures, fail. None alone has the zero representation. Core loads, explicit register inputs and the target image agree with the same virtual address. Placement must realize the non-null invariant when returning a pointer.",
         "exhaustive": "The success judgment covers each context and receiver. It accounts for every pointer and nullable value, and positivity is part of admitting a pointer.",
         "proofs": [
           "PointerSpace.nullable",
@@ -9694,7 +9849,13 @@
           "AddressWitness.first",
           "ReturnCases.round_trip",
           "ReturnCases.null",
-          "ReturnCases.erased"
+          "ReturnCases.erased",
+          "ClaimOffset.realization",
+          "OffsetRun.placed",
+          "PointerABI.native",
+          "CoreAddress.lowered",
+          "CoreAddress.logical",
+          "PointerOperand.word"
         ]
       },
       {
@@ -9762,7 +9923,7 @@
       },
       {
         "quote": "Distinct cells, including adjacent zero-sized cells, have distinct identities even when their byte addresses are equal.",
-        "scope": "A slot appends its index to the path. Equality of child identities is equivalent to equal parent identities and indices. A later fresh creation cannot reuse an earlier origin. Different slots with stride zero have one byte address but cannot be interchanged.",
+        "scope": "A slot appends its absolute index to the region path. Equality of selected identities is equivalent to equal regions and equal absolute indices. Stepping within a run advances that index. A later fresh creation cannot reuse an earlier origin. Different slots with stride zero have one byte address but cannot be interchanged. Offset zero preserves the cell, steps compose, and the typed machine projection reflects identity within a region. Retirement can invalidate an old pointer while a new block has the same address.",
         "exhaustive": "The slot proof uses arbitrary depths, strides and indices and agrees with the existing ghost model. The freshness proof covers arbitrary creation histories satisfying the issuance premises.",
         "proofs": [
           "PointerSpace.slot",
@@ -9771,12 +9932,20 @@
           "PointerIdentity.fresh",
           "PointerIdentity.cannot_substitute",
           "PointerCases.identity_fails",
-          "TransportCases.no_address_cast"
+          "TransportCases.no_address_cast",
+          "BlockHistory.history",
+          "BlockHistory.reused_after_free",
+          "RunPosition.zero",
+          "RunPosition.steps",
+          "RunPosition.distinct",
+          "RunPosition.machine",
+          "RunPosition.exact",
+          "RunPosition.same_result"
         ]
       },
       {
         "quote": "Cell identity, ownership and physical address are separate: neither address equality nor a newly chosen identity grants authority to access a cell.",
-        "scope": "Access at this boundary requires an exact right to the location. Neither comparing pointers nor obtaining a pointer by name from a register changes the rights. An unheld identity fails even at the same address.",
+        "scope": "Access at this boundary requires an exact right to the location. Neither comparing pointers nor obtaining a pointer by name from a register changes the rights. An unheld identity fails even at the same address. The typed request uses the same rights after a copy.",
         "exhaustive": "Every supplied list of usable rights is covered. For any observation of rights in caller state, both pointer operations preserve it.",
         "proofs": [
           "PointerIdentity.exact_right",
@@ -9784,7 +9953,10 @@
           "PointerIdentity.no_gain",
           "PointerCall.unchanged",
           "PointerCases.reuse",
-          "PointerReturn.unchanged"
+          "PointerReturn.unchanged",
+          "PointerValue.copies",
+          "PointerValue.permitted",
+          "PointerValue.no_gain"
         ]
       },
       {
@@ -9799,30 +9971,106 @@
     ]
   },
   "mem.model": {
-    "open": "Formalize the allocation world and arithmetic, the null address, and the agreement obligation for target execution. Complete the amendments in chapters 121 and 158 on number and pointer use.",
+    "complete": "Addresses are opaque to the program and modeled internally by machine coordinates, with a disjoint null. Bounds concern a live block in the selected memory. Placement is a parameter of execution. Backend agreement is a requirement on the encoded words, independent of which instructions implement it.",
     "parts": [
+      {
+        "quote": "Memory is a set of allocation blocks. An address (`Addr`, opaque) is a block and a byte offset within it.",
+        "scope": "A raw memory maps allocation identities to blocks. A non-null logical address consists of the machine block and byte offset. Looking up a span requires a live entry with room for the entire span.",
+        "exhaustive": "The coordinate maps are inverse. Lookup agrees exactly with the raw machine bounds test for any table, including absent and retired entries. An alignment-one read witnesses containment without granting a right.",
+        "proofs": [
+          "BlockMemory.coordinates",
+          "BlockMemory.live",
+          "BlockMemory.located",
+          "BlockMemory.raw_bounds",
+          "BlockHistory.history",
+          "CorpOffset.in_view",
+          "CorpOffset.world"
+        ]
+      },
+      {
+        "quote": "A pointer never leaves its block by arithmetic.",
+        "scope": "An offset leaves the allocation identity unchanged. A published result fits every accepted live view, even at stride zero. Slice indexing uses that same containment judgment.",
+        "exhaustive": "Every admitted offset preserves the block for any stride and index. A single accepted view with a dead or short block rules out the proof.",
+        "proofs": [
+          "BlockMemory.no_escape",
+          "BlockMemory.zero",
+          "ClaimOffset.required",
+          "ClaimOffset.in_block",
+          "ClaimOffset.realized",
+          "OffsetRun.element",
+          "OffsetRun.past",
+          "OffsetRun.no_live",
+          "BlockHistory.actual",
+          "AddressExamples.slice"
+        ]
+      },
       {
         "quote": "There are no casts between pointers and integers.",
         "scope": "A number can supply a named pointer at a register exit with an address proof. The address observation has no ordinary runtime cast.",
+        "exhaustive": "Both directions fail as ordinary conversions. The accepted register exception requires the exact named snapshot and proof on exit.",
         "proofs": [
           "AddressUse.no_cast",
           "AddressWitness.recovered",
           "AddressWitness.unnamed",
-          "PointerReturn.only_named"
+          "PointerReturn.only_named",
+          "PointerValue.direct",
+          "PointerValue.no_proof",
+          "PointerValue.named_only"
+        ],
+        "authority": {
+          "chapter": "spec/121-proposed-asm-code.md",
+          "rfc": "0121",
+          "passage": "- `types.ptr`, `mem.model`, and `bytes.class` of chapter 111, on pointers and integers: \"In asm code `q.addr()` is the address in a pointer, as a number. A number becomes a pointer only there, and only the pointer that the program names and proves it to be (`asm.reg.read`).\""
+        }
+      },
+      {
+        "quote": "`Addr::NULL` is an address that no pointer has.",
+        "scope": "The distinguished address is outside the block and offset pairs. Only absence encodes to zero.",
+        "exhaustive": "The logical address, positive word invariant and representation tests agree on every option that the target can represent.",
+        "proofs": [
+          "BlockMemory.null",
+          "PointerABI.encoded",
+          "PointerABI.fits",
+          "PointerABI.nullable"
         ]
       },
       {
-        "quote": "Allocation assets and cell identities are distinct from their placement at observable target addresses. Distinct zero-sized cells, and old and new allocations after address reuse, may have equal runtime addresses without equal logical identities. Pointer comparison observes that placement; the model and backend must agree on its address equivalence and order without exposing an integer cast or using logical allocation order as physical address order.",
+        "quote": "Allocation assets and cell identities are distinct from their placement at observable target addresses. Distinct zero-sized cells, and old and new allocations after address reuse, may have equal runtime addresses without equal logical identities.",
         "scope": "At a fixed placement, runtime comparison depends only on the placed words. Cell identity may still distinguish slots with no bytes and allocations using the same address. Changing placement can reverse a comparison.",
+        "exhaustive": "A birth, retirement and new birth exhibit reuse with different identities and different live sets. The zero-stride theorem covers all distinct indices. A copy preserves identity independently of the placement.",
         "proofs": [
           "PointerSpace.zero_size",
           "PointerOrder.addresses",
           "PointerIdentity.runtime",
           "PointerCases.reuse",
-          "PointerCases.across_runs"
+          "PointerCases.across_runs",
+          "BlockHistory.reused_after_free",
+          "OperandCases.copy_snapshot"
+        ]
+      },
+      {
+        "quote": "Pointer comparison observes that placement; the model and backend must agree on its address equivalence and order without exposing an integer cast or using logical allocation order as physical address order.",
+        "scope": "The target compares the placed words for equality and unsigned order. A target cannot narrow either word silently. Comparison never consults the order of allocation identities.",
+        "exhaustive": "For any two representable pointers the target and model results coincide. Both words always fit at 64 bits. A narrow-target counterexample exhibits representation failure, and block order can disagree with word order.",
+        "proofs": [
+          "PlacedOrder.agrees",
+          "PlacedOrder.executed",
+          "PlacedOrder.all_pairs",
+          "PlacedOrder.no_block_order",
+          "PlacedOrder.too_wide",
+          "OperandCases.ordered",
+          "OperandCases.cross"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus-packages/asm-code/number-as-pointer.reject.json": "PointerValue.no_proof",
+      "litmus-packages/asm-code/sum-of-a-slice.accept.json": "AddressExamples.slice",
+      "litmus/type-numeric/pointer-identity.accept.prvb": "OperandCases.copy_snapshot",
+      "litmus/type-numeric/pointer-identity.reject.prvb": "BlockHistory.reused_after_free",
+      "litmus/type-numeric/pointer-order.accept.prvb": "OperandCases.ordered",
+      "litmus/type-numeric/pointer-order.reject.prvb": "OperandCases.cross"
+    }
   },
   "mod.check": {
     "open": "Show that individual checking against complete declarations requires only the recorded inputs, even in cyclic modules. Reconcile the earlier bare opening in the module opacity example.",
@@ -10658,6 +10906,61 @@
         "scope": "The proved primitive step is exact on fitting inputs. This does not establish proof search at the use or absence of emitted checks."
       }
     ]
+  },
+  "ptr.offset": {
+    "complete": "After obtaining the stake and target element size, check a supplied containment proof. A location retains the run origin, absolute slot and machine coordinates. Non-null placement is a representation obligation in an actual admitted world. The offset judgment neither decides an arbitrary proposition nor authorizes a read.",
+    "parts": [
+      {
+        "quote": "`offset(p, &c, n)`, of `foundation::corp`, is the pointer to the `n`-th cell of type `T` after `p`; its location is `p.loc().elem<T>(n)`.",
+        "scope": "Successful submission yields exactly the indexed location, preserves the stake and never changes block. Index zero is the original location. Advancing in a suffix yields the very same slot as advancing directly.",
+        "exhaustive": "The exact result and unchanged stake hold for every success. Projection commutes with the typed machine element operation and reflects equality within each region. A placement positive on live cells realizes the result as a pointer.",
+        "proofs": [
+          "ClaimOffset.submitted",
+          "ClaimOffset.in_block",
+          "ClaimOffset.realization",
+          "ClaimOffset.realized",
+          "RunPosition.zero",
+          "RunPosition.steps",
+          "RunPosition.distinct",
+          "RunPosition.machine",
+          "RunPosition.exact",
+          "RunPosition.suffix",
+          "RunPosition.same_result",
+          "OffsetRun.placed",
+          "BlockHistory.actual"
+        ]
+      },
+      {
+        "quote": "It needs a proof that, in every memory `K`'s books accept with `c`'s stake, the bytes of that cell lie inside one live block of `K`.",
+        "scope": "The proof quantifies over all accepted memories and remaining stakes. It covers the whole cell. Containment in a nonempty run is equivalent to containment of all its elements.",
+        "exhaustive": "Proof existence is equivalent to the universal condition for any books. Specializing to any machine Corp recovers exactly its view and join. The global invariant supplies the compatible remainder including stored stakes. One shorter accepted memory defeats a proof even when another fits.",
+        "proofs": [
+          "ClaimOffset.required",
+          "ClaimOffset.possible",
+          "ClaimOffset.missing",
+          "BlockMemory.live",
+          "BlockMemory.located",
+          "BlockMemory.raw_bounds",
+          "BlockMemory.no_escape",
+          "BlockMemory.zero",
+          "CorpOffset.in_view",
+          "CorpOffset.judgment",
+          "CorpOffset.world",
+          "OffsetRun.element",
+          "OffsetRun.exact_range",
+          "OffsetRun.in_run",
+          "OffsetRun.past",
+          "OffsetRun.no_live",
+          "BlockHistory.extent",
+          "BlockHistory.too_far",
+          "AddressExamples.slice"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/machine/offset-in-run.accept.prvb": "OffsetRun.in_run",
+      "litmus/machine/offset-past-run.reject.prvb": "BlockHistory.too_far"
+    }
   },
   "test.declaration": {
     "open": "Supply checked shape, nominal trait evidence, concrete result and any permitted roots. Prove all tests are enumerated.",
@@ -12000,6 +12303,80 @@
         "scope": "The supplied pointer width controls both target-sized names and leaves fixed widths unchanged. The corresponding Core annotations distinguish fixed and target-sized integers on 32- and 64-bit targets."
       }
     ]
+  },
+  "types.ptr": {
+    "complete": "Take the resolved pointee type, usable rights for each operation and the C target pointer layout as inputs. This rule describes the pointer and its immediate option. How a grant becomes usable and the layout of other enums are separate rules.",
+    "parts": [
+      {
+        "quote": "`Ptr<T>` is a non-null pointer to a `T`.",
+        "scope": "A typed snapshot carries a location with a strictly positive address. A realized result of an offset has that invariant.",
+        "exhaustive": "All typed pointers have the invariant. A location admits a pointer exactly when its word is nonzero.",
+        "proofs": [
+          "PointerValue.copies",
+          "BlockMemory.null",
+          "ClaimOffset.realization",
+          "ClaimOffset.realized",
+          "OffsetRun.placed",
+          "BlockHistory.actual"
+        ]
+      },
+      {
+        "quote": "It is `Copy` and grants nothing: all access through it needs a permission (chapter 9).",
+        "scope": "Copy is unconditional in the pointee type. A request requires a preexisting usable right at the exact location, type and action. Copies, register inputs and pointer loads create no permission.",
+        "exhaustive": "For every right projection and action, the permitted judgment is necessary and sufficient. Both copies give the original access result. Loading and observing preserve all rights.",
+        "proofs": [
+          "PointerValue.copies",
+          "PointerValue.permitted",
+          "PointerValue.no_gain",
+          "PointerValue.missing",
+          "CoreAddress.loaded",
+          "CoreAddress.preserves",
+          "PointerOperand.fetched",
+          "PointerOperand.unchanged",
+          "AddressExamples.entered",
+          "AddressExamples.slice",
+          "AddressExamples.no_loan",
+          "OperandCases.copy_snapshot",
+          "OperandCases.no_right",
+          "OperandCases.pointer"
+        ]
+      },
+      {
+        "quote": "`Option<Ptr<T>>` has the layout of a nullable C pointer.",
+        "scope": "The direct option uses one C pointer of the same size and alignment. Zero represents absence and a present pointer has its address as the entire image.",
+        "exhaustive": "Encode succeeds exactly on the single prescribed target word. The width test is necessary and sufficient. Size and alignment are independent of the pointee and presence.",
+        "proofs": [
+          "PointerABI.single",
+          "PointerABI.encoded",
+          "PointerABI.fits",
+          "PointerABI.nullable",
+          "PointerABI.native",
+          "PlacedOrder.too_wide",
+          "OperandCases.nullable"
+        ]
+      },
+      {
+        "quote": "There are no casts between pointers and integers.",
+        "scope": "Ordinary conversions in either direction fail. An asm exit can recover only a named snapshot with a proof about the word.",
+        "exhaustive": "The conversion rules exclude every type and every number. Every successful recovery has the designated form and preserves the state, and a checked load supplies a positive example.",
+        "proofs": [
+          "PointerValue.direct",
+          "PointerValue.no_proof",
+          "PointerValue.named_only",
+          "OperandCases.pointer"
+        ],
+        "authority": {
+          "chapter": "spec/121-proposed-asm-code.md",
+          "rfc": "0121",
+          "passage": "- `types.ptr`, `mem.model`, and `bytes.class` of chapter 111, on pointers and integers: \"In asm code `q.addr()` is the address in a pointer, as a number. A number becomes a pointer only there, and only the pointer that the program names and proves it to be (`asm.reg.read`).\""
+        }
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/asm-code/number-as-pointer.reject.json": "PointerValue.no_proof",
+      "litmus-packages/asm-code/pointer-from-memory.accept.json": "OperandCases.pointer",
+      "litmus-packages/asm-code/sum-of-a-slice.accept.json": "AddressExamples.slice"
+    }
   },
   "types.static": {
     "open": "Connect handle formation and storage to unsized targets, visibility, prelude, ordinary traits, address erasure and Core representation.",

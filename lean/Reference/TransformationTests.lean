@@ -1468,6 +1468,64 @@ example : RuleTask.apply (some (Transforms.PointerReturn.stage reused 8192
 
 end
 
+section
+open Validity.BlockHistory Validity.PointerCases
+
+example : RuleTask.apply (some (Transforms.BlockMemory.stage (first 8) 8 ⟨0,1⟩)) .pending =
+    .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.BlockMemory.stage released 0 ⟨0,0⟩)) .pending =
+    .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.ClaimOffset.stage bounds 8 root 8 1 .missing))
+    .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.ClaimOffset.stage bounds 16 root 8 1
+    (.proved (Validity.OffsetRun.element bounds 16 root 8 2 (extent 2) 1 (by decide)))))
+    .pending = .advance (.filled (⟨⟨0,8⟩,⟨4,[]⟩,1⟩,16)) := rfl
+
+example : RuleTask.apply (some (Transforms.PointerABI.stage ⟨4,4,by decide⟩ reused none))
+    .pending = .advance (.filled 0) := rfl
+
+example : RuleTask.apply (some (Transforms.PlacedOrder.stage ⟨4,4,by decide⟩ reused
+    (cell 0 4,cell 1 5))) .pending = .advance (.filled (true,.eq)) := rfl
+
+example : RuleTask.apply (some (Transforms.CoreAddress.pipeline () (fun _ => none) 3
+    reused .input (.named (cell 0 4)))) .pending =
+    .advance (.filled (Validity.CoreAddress.assign (fun _ => none) 3 8192,())) := rfl
+
+example : RuleTask.apply (some (Transforms.PointerOperand.stage reused ⟨64,.u64,.mutable⟩
+    (.optional none))) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.PointerOperand.stage reused ⟨32,.u64,.shared⟩
+    (.pointer (cell 1 5)))) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.PointerValue.stage () (fun _ _ _ => [])
+    () reused ⟨.bool,cell 0 4⟩)) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.PointerOperand.pipeline
+    (Validity.OperandCases.read reused Unit) .addressed ⟨64,.u64,.shared⟩
+    ⟨(),fun _ _ => some (.optional none)⟩)) .pending =
+    .advance (.filled (.set 0,.optional none,())) := rfl
+
+example : RuleTask.apply (some (Transforms.PointerOperand.pipeline
+    (Validity.OperandCases.read reused Unit) .frame ⟨64,.u64,.byValue⟩
+    ⟨(),fun _ _ => none⟩)) .pending = .reject (.inl ()) := rfl
+
+end
+
+section
+open Validity.BlockHistory Validity.PointerCases
+
+example : RuleTask.apply (some (Transforms.ClaimOffset.stage bounds 16 root 8 0
+    (.proved (Validity.OffsetRun.element bounds 16 root 8 2 (extent 2) 0 (by decide)))))
+    .pending = .advance (.filled (root,16)) := rfl
+
+example : Validity.PointerSpace.elem (Validity.PointerSpace.elem root 0 3) 0 4 =
+    ⟨⟨0,0⟩,⟨4,[]⟩,7⟩ := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -1635,7 +1693,14 @@ run_cmd do
         `Reference.Validity.PointerCall, `Reference.Validity.PointerIdentity,
         `Reference.Validity.PointerCases, `Reference.Validity.AddressUse,
         `Reference.Validity.AddressWitness, `Reference.Validity.PointerReturn,
-        `Reference.Validity.ReturnCases].any
+        `Reference.Validity.ReturnCases,
+        `Reference.Validity.BlockMemory, `Reference.Validity.ClaimOffset,
+        `Reference.Validity.OffsetRun, `Reference.Validity.BlockHistory,
+        `Reference.Validity.PointerABI, `Reference.Validity.PlacedOrder,
+        `Reference.Validity.CoreAddress, `Reference.Validity.PointerOperand,
+        `Reference.Validity.PointerValue, `Reference.Validity.AddressExamples,
+        `Reference.Validity.OperandCases,
+        `Reference.Validity.RunPosition, `Reference.Validity.CorpOffset].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

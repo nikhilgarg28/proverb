@@ -32,7 +32,7 @@ def reused : Placement := fun _ => 8192
 
 -- spec: gen.std.pointer mem.cell.identity mem.addr mem.model
 def cell (block origin : Nat) : Ptr reused :=
-  ⟨⟨⟨block,0⟩,⟨origin,[]⟩⟩,Nat.zero_lt_succ 8191⟩
+  ⟨⟨⟨block,0⟩,⟨origin,[]⟩,0⟩,Nat.zero_lt_succ 8191⟩
 
 -- spec: gen.std.pointer mem.cell.identity mem.addr mem.model
 theorem reuse :
@@ -56,8 +56,8 @@ def adjacent : Placement := fun k => if k = 0 then 8192 else 8200
 
 -- spec: gen.std.pointer mem.addr
 theorem boundary :
-    let endPtr : Ptr adjacent := ⟨⟨⟨0,8⟩,⟨0,[1]⟩⟩,by decide⟩
-    let startPtr : Ptr adjacent := ⟨⟨⟨1,0⟩,⟨1,[0]⟩⟩,by decide⟩
+    let endPtr : Ptr adjacent := ⟨⟨⟨0,8⟩,⟨0,[]⟩,1⟩,by decide⟩
+    let startPtr : Ptr adjacent := ⟨⟨⟨1,0⟩,⟨1,[]⟩,0⟩,by decide⟩
     let extent := fun _ : Nat => 8
     word adjacent endPtr = word adjacent startPtr ∧
     ¬ endPtr.val.block.off < extent endPtr.val.block.blk ∧
@@ -70,8 +70,8 @@ def reversed : Placement := fun k => if k = 0 then 8200 else 8192
 
 -- spec: gen.std.pointer mem.model
 theorem across_runs :
-    let a : Loc := ⟨⟨0,0⟩,⟨2,[]⟩⟩
-    let b : Loc := ⟨⟨1,0⟩,⟨3,[]⟩⟩
+    let a : Loc := ⟨⟨0,0⟩,⟨2,[]⟩,0⟩
+    let b : Loc := ⟨⟨1,0⟩,⟨3,[]⟩,0⟩
     cmp adjacent ⟨a,by decide⟩ ⟨b,by decide⟩ = .lt ∧
     cmp reversed ⟨a,by decide⟩ ⟨b,by decide⟩ = .gt := ⟨rfl,rfl⟩
 

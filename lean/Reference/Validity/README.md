@@ -713,6 +713,61 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Blocks and pointer representations
+
+For `mem.model`, [BlockMemory](BlockMemory.lean) relates the internal
+block and byte offset to the raw machine. A span must be contained in a
+single live allocation. A raw read with alignment one gives an equivalent
+bounds test. Typed access still needs its own rights and alignment.
+[BlockHistory](BlockHistory.lean) follows a birth, a retirement and
+another birth. The new allocation can have the old address while the old
+pointer remains out of bounds.
+
+For `ptr.offset`, [ClaimOffset](ClaimOffset.lean) accepts evidence about
+**every memory compatible with the stake**. In the extent example the
+second eight-byte cell fits a sixteen-byte allocation. A stake promising
+eight bytes still leaves open an eight-byte allocation where the cell
+does not fit. [CorpOffset](CorpOffset.lean) specializes this judgment to
+each machine Corp and uses its world invariant to find the remainder of
+the stake, including the holdings of stored values. The result keeps
+the stake and fixes the exact location. To represent that location as
+a pointer, an actual world needs a placement that keeps the cell away
+from zero. [OffsetRun](OffsetRun.lean) gives a sufficient placement
+condition and proves range containment for every element size.
+
+[RunPosition](RunPosition.lean) distinguishes choosing a slot in a
+region from moving within its run. The path ends in the absolute slot.
+Offset zero preserves the location. Starting at slot 3 and moving four
+slots reaches slot 7, even at zero stride. Appending each relative
+index to the path would break both laws. Direct and successive offsets
+agree on the entire location and their proof obligations. The numerical
+slot in the typed machine distinguishes locations within a fixed region.
+The proof does not identify locations across regions by their numbers.
+
+[PointerValue](PointerValue.lean) covers copying and access for
+`types.ptr`. The caller supplies the usable rights per type and operation.
+[PointerABI](PointerABI.lean) takes the C pointer width and alignment as
+inputs and represents the immediate option in one word. Only absence
+maps to zero. [PlacedOrder](PlacedOrder.lean) proves that comparing
+the encoded words agrees with both logical equality and order. Failure
+to fit a word on a narrow target identifies a bad placement. It gives
+no new source diagnostic or permission to truncate.
+
+RFC 0121 qualifies the chapter 2 and 9 cast prohibition. Chapter 149
+distinguishes a block address from the numerical observation. For
+`core.rval.addr`, [CoreAddress](CoreAddress.lean) starts with a resolved
+source and writes the word to exactly one register at a permitted asm
+input. [AddressExamples](AddressExamples.lean) checks signature roots
+and the address and bounds obligations of the slice loop. For
+`core.asm.mem.ptr`, [PointerOperand](PointerOperand.lean) composes
+with the ordinary checked read for the requested addressing form and
+access mode. Any failure there survives. The pointer rule requires a
+64-bit target address and a read of a `u64`. [OperandCases](OperandCases.lean)
+links the shared read to a named register exit and checks that the
+pointer slot and the referent require separate rights. This leaves the
+ordinary place rules, general enum layout and machine instruction
+selection to their respective judgments.
+
 ### Pointer comparisons and logical identity
 
 [PointerSpace](PointerSpace.lean) uses the existing
