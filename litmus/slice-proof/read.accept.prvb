@@ -1,6 +1,6 @@
 //~ question: Can a proved in-bounds read return the byte snapshot?
 //~ spec: logic.snapshot.sequence
-//~ rfc: 0176
+//~ rfc: 0181
 logic fn at<s: Snap<[u8]>, i: Nat>(h: @(i < s.len())) -> Snap<u8> {
     s[i]
 }

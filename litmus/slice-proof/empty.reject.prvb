@@ -1,6 +1,6 @@
 //~ question: Can an empty range start one position past the end?
 //~ spec: std.logical.ranges
-//~ rfc: 0176
+//~ rfc: 0181
 use std::logical::{List, length};
 use std::logical::range_eq::RangeEq;
 

@@ -1,6 +1,6 @@
 //~ question: May an equality for a different list supply the second premise?
 //~ spec: std.logical.ranges
-//~ rfc: 0176
+//~ rfc: 0181
 use std::logical::List;
 use std::logical::range_eq::{RangeEq, compose};
 

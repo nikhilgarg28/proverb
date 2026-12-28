@@ -1,6 +1,6 @@
-# 176. Slice proofs (proposed)
+# 181. Slice proofs (proposed)
 
-Proposed by [RFC 0176](../design/rfcs/0176-slice-proofs.md). These rules
+Proposed by [RFC 0181](../design/rfcs/0181-slice-proofs.md). These rules
 are inactive until accepted.
 
 r[logic.snapshot.sequence]

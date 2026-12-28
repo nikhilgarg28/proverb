@@ -1,4 +1,4 @@
-# RFC 0176: Slice snapshots and range proofs
+# RFC 0181: Slice snapshots and range proofs
 
 - **Status:** proposed
 - **Issue:** issues/slice-proof-api.md
@@ -68,7 +68,7 @@ Call the result of the inner call `restored`.
   also need physical bounds. These follow from the range limits and
   `inside` once the limits are in scope.
 
-[Chapter 176](../../spec/176-proposed-slice-proofs.md) gives the
+[Chapter 181](../../spec/181-proposed-slice-proofs.md) gives the
 signatures and checked proof bodies. Use `snapshots(snap!(s))` for
 exact element snapshots. For a page contract expressed over key
 models, instantiate the same lemmas with `List<Nat>`. Only the former

@@ -1,6 +1,6 @@
 //~ question: Does the position proof determine which equality to read?
 //~ spec: std.logical.ranges
-//~ rfc: 0176
+//~ rfc: 0181
 use std::logical::{List, length, read_at};
 use std::logical::range_eq::{RangeEq, at};
 

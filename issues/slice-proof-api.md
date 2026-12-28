@@ -7,7 +7,7 @@
 
 ## Question
 
-[RFC 0176](../design/rfcs/0176-slice-proofs.md) proposes two
+[RFC 0181](../design/rfcs/0181-slice-proofs.md) proposes two
 independent changes. Should std expose the checked range lemmas? Should
 a captured slice support the element list's logical operations directly?
 
@@ -29,7 +29,7 @@ the existing list and runtime indexing decisions intact.
 
 If we pursue proof receivers, should we start with inherent methods on
 proofs of named propositions? I recommend the [explicit proof impl
-sketch](../design/rfcs/0176-slice-proofs.md#possible-follow-up-methods-on-evidence).
+sketch](../design/rfcs/0181-slice-proofs.md#possible-follow-up-methods-on-evidence).
 It would extend the set of allowed impl targets while keeping the
 defining-crate, visibility and duplicate-name rules from RFCs 0006 and
 0073. Treating all imported lemmas as methods would need new lookup and
