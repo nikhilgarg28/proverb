@@ -74,6 +74,29 @@ fn the_next_test_can_rely_on_the_previous_proof() {
 }
 
 #[test]
+fn a_chain_of_indexed_guards_keeps_the_bound_in_scope() {
+    // Opening the third condition also opens the proposition of z.
+    // Its two indices still have the bound supplied by h.
+    let program = r#"use foundation::mem::TryFromBytes;
+#[repr(C)]
+#[derive(TryFromBytes)]
+struct Entry {
+    n: u8,
+    a: [[i8; 4]; 4],
+    #[check(n < 4)]
+    h: @(n < 4),
+    #[check(a[n as usize][n as usize] == 0)]
+    z: @(a[n as usize][n as usize] === 0),
+    #[check(n < 3)]
+    small: @(n < 3),
+}
+fn main() {}"#;
+    accepted(program);
+    let wrong = program.replace("] == 0)", "] == 1)");
+    refused(&wrong, "P0297", "`z`");
+}
+
+#[test]
 fn implicit_try_from_bytes_is_available_to_generic_code() {
     runs::runs(
         "use foundation::mem::{FromBytes, IntoBytes, TryFromBytes};

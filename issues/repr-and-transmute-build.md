@@ -1863,3 +1863,17 @@ of four in an array of length four the reader returned false without
 evaluating the next condition. The four typed inventories, the 261
 diagnostic entries in the focused comparison, formatting and workspace
 Clippy passed.
+
+### Opening an indexed condition in another guard
+
+Adding one more proof field after the indexed test gave P0300. Opening
+the condition inside valid asked for the index bound again. When a
+logic function already takes a parameter of exactly this type, use
+the parameter at the current binders. The kernel checks this term as
+it checks the result of proof search.
+
+Both the extra condition and a three-condition example with two indices
+into a nested array of signed bytes passed. Changing only the middle
+runtime test to compare with one instead of zero was rejected with
+P0297. The focused run before this extension produced the same list
+of 17 outstanding positives in other features across 178 programs.

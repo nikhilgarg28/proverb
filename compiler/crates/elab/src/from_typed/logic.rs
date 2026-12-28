@@ -9194,6 +9194,21 @@ impl Types<'_> {
         };
         let callee = self.env.list_get.as_deref().unwrap_or("");
         read.read(self.env.pointer_width, base, |bound| {
+            // A parameter may already be the index bound. Keep that
+            // evidence in the term: opening this predicate under a
+            // later guard must not reintroduce a proof obligation.
+            if self.d.strategy(node).is_none()
+                && let Some(this) = &s.this
+            {
+                let mut args = Vec::new();
+                for (&x, domain) in this.locals.iter().zip(&this.domains) {
+                    let Some(value) = s.local_at(x) else { break };
+                    if rebase(domain, args.len(), &args) == bound {
+                        return Ok(value);
+                    }
+                    args.push(value);
+                }
+            }
             self.hole(node, bound, callee, s)
         })
     }
