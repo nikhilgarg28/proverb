@@ -81,6 +81,7 @@ when it is out of date.
 | [Charter/Asset/Deed/Stake vocabulary; `perm X(..)`; a perm is always logical](charter-asset-deed-stake-vocabulary.md) | 2026-12-08 | ch08 | D7 |
 | [Slice accessors prove their observations from a checked element projection](checked-element-projection.md) | 2026-12-21 | ops.index, types.slice | — |
 | [A proof or definition splits on a proposition with no decider by a word of its own, `classical!(P)`, which rests on one axiom and never computes](classical-is-a-word-of-its-own.md) | 2026-12-23 11:21Z | `logic.classical`, `logic.decide.computes` (RFC 0113, D2) | — |
+| [Clone preserves the snapshot whenever Self is Copy](clone-preserves-copy-snapshots.md) | 2026-12-28 | `gen.std`, `types.class.copy` | — |
 | [Closure-typed parameters guarantee immediate use and generic values may escape](closure-parameter-escape.md) | 2026-12-21 | fn.closure.second-class, fn.capture.storage | — |
 | [A closure lists everything it uses; an entry is a mode and a local or a fungible type](closures-list-everything.md) | 2026-12-25 | fn.closure, fn.capture, syntax.expr | — |
 | [A closure names the generic parameters of the method that it implements after its captures, `[n]<t> \|x\| ..`](closures-name-type-parameters-after-the-captures.md) | 2026-12-26 04:07Z | `fn.closure.generics` (proposed) | — |

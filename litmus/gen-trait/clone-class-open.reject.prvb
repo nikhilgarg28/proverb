@@ -1,0 +1,10 @@
+//~ question: Is an unconstrained type necessarily Copy?
+//~ spec: logic.hole.fact, logic.class.copy, mod.std.builtin
+//~ rfc: 0177
+
+use std::marker::is_copy;
+
+fn check<T>(x: &T) {
+    let _proof: @(is_copy<T>()) = _; //~ error[P0312]: T may be move-only
+}
+//~ if-run: a caller could supply a move-only record

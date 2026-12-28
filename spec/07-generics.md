@@ -210,12 +210,17 @@ the model's relation and are proved once, on the model type.
 | `Eq` | `PartialEq`, with `ModelOf<Self>: Equiv` | Nothing more to run |
 | `Ord` | `Eq`, with `ModelOf<Self>: TotalOrder` | `cmp` agrees with the model's order, and is `Equal` exactly when the models are equivalent |
 | `PartialOrd` | `PartialEq` | `partial_cmp` agrees with a partial order on the model |
-| `Clone` | `Model` | The clone's model is the same as the original's: `r === self` |
+| `Clone` | `Model` | The clone preserves the model (`r === self`). Under `Self: Copy` it also preserves the snapshot (`snap!(r) === snap!(self)`). |
 | `Hash` | `Model` | A logic fn `trace` gives the sequence of events a model feeds to a hasher. `hash` feeds exactly that, and equivalent models have the same trace |
 
-`a == b` in runtime code calls `PartialEq::eq`. `Clone` promises the model,
-not the snapshot: a cloned vector may have another capacity. Unequal models
-may have equal traces. Floats implement `PartialEq` and `PartialOrd` and
+`a == b` in runtime code calls `PartialEq::eq`. **Proposed amendment
+in [RFC 0177](../design/rfcs/0177-clone-copy-snapshots.md).** The
+extra guarantee belongs to the result of `Clone::clone` itself. It applies
+equally to handwritten and generated implementations, even for a custom
+model that omits a field. A caller knowing only `T: Clone` can rely on
+model identity. A caller also knowing `T: Copy` can prove snapshot identity
+of that same result. A cloned vector may still have another capacity.
+Unequal models may have equal traces. Floats implement `PartialEq` and `PartialOrd` and
 neither `Eq` nor `Ord`; their model is opaque in the logic.
 
 r[gen.std.equality]
