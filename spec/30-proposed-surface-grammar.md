@@ -65,10 +65,6 @@ a path or in a visibility. Elsewhere each is an ordinary name.
 `mod` and a name follow it, and `mod` is a word after `spec` and after
 `impl` when a name follows it.
 
-**Amendment accepted in RFC 0173.** `whenever` is a keyword only
-immediately after the completed supertrait bounds in a trait header.
-Elsewhere it remains a name, including as the name of a trait or function.
-
 r[syntax.lex.numbers]
 A number is decimal, or hexadecimal, octal or binary after `0x`, `0o` or
 `0b`, with at least one digit. `_` may follow any digit, as in Rust
@@ -240,18 +236,6 @@ impl        = `derive`? `impl` generics? type (`for` type)? where? `{` (item | `
 ```
 
 An `impl` always has its braces.
-
-**Amendment accepted in RFC 0173.** Add the following alternative
-to the `trait` production. The `impl` production stays as above.
-
-```
-trait       = `trait` name generics? `:` bounds guard where? `{` (item | `..`)* `}`
-guard       = `whenever` condition (`,` condition)* `,`?
-condition   = type `:` bounds
-```
-
-[Chapter 173](173-proposed-whenever-traits.md) restricts the supertrait,
-guard subjects, bounds and optional `where` clause.
 
 r[syntax.body-to-come]
 `..` in a list of declarations, fields or contract clauses, and `{ .. }`

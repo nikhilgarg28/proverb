@@ -1,0 +1,13 @@
+{
+  "question": "Can this generic head meet the method condition?",
+  "spec": [
+    "gen.trait.omission",
+    "core.check.impl"
+  ],
+  "rfc": "0183",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Mark {}\ntrait Base<Q> { fn code(&self) -> u32 where Q: Mark; }\nstruct W<T> { x: T }\nimpl<T> Base<W<T>> for W<T> {}\n"
+  }
+}

@@ -4,7 +4,7 @@
 - **Status:** closed
 - **Closed by:** RFC 0178, accepted 2026-12-28
 - **Blocks:** checking the Copy case of cloning
-- **Rules:** `gen.trait.super`, `gen.whenever.guard`, `gen.whenever.regions`, `gen.whenever.use`
+- **Rules:** `gen.trait.condition`, `gen.trait.omission`, `gen.trait.super`
 
 ## Question
 
@@ -25,3 +25,9 @@ The owner requested compiler-checked guards on the two existing
 The owner accepted guards and ordinary supertraits with a regression
 test for [M1-37](chapter13-migration-expectations.md). Check the
 move-only implementation itself and accept a valid declaration.
+
+### 2026-12-28, PR #920
+
+RFC 0183 replaces the conditional trait rules. Ordinary compiler-checked
+supertraits remain in chapter 7. Earlier decisions and examples are
+retained in the history of this branch at fb631cfd9.
