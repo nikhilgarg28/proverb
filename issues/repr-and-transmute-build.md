@@ -1640,3 +1640,18 @@ The over-limit example now stops at the missing reads_bytes import.
 A development helper rechecking a client with an unsealed library and
 an empty std exhausted its stack on a negative isize tag at 64 bits.
 The same input checks with the ordinary driver and an 8 MiB stack.
+
+### Checking the result of Tagged::get
+
+Reproduced the proof-library timeout from CI on 5bf0ebce. Returning the
+expanded definition of inside made Lean check the mask arithmetic in
+the generic getter. Keep inside in both result contracts as in ptr.tag.
+With a concrete mask of 7, the caller proves n < 8 and cannot prove n < 7.
+
+Checked all seven tagged-pointer examples, the four tag driver tests
+and workspace Clippy. With the generic read and write proofs also in
+the working tree, the Lean comparison went from the same timeout to
+accepting the library (4,832 definitions, 348 inductive types and
+12,488 judgements, with the existing 13 unfinished declarations).
+The two intentionally wrong definitions were rejected. No time limit
+or exception changed.

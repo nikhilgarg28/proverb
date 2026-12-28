@@ -5470,10 +5470,10 @@ impl<T: ?Discard, const MASK: usize> Tagged<T, MASK> {
     #[attr(Lang { item: "mem.tag_bits" })]
     fn marked_bits(self, mask: usize) -> (n: usize)
         needs(@(mask === MASK))
-        gives(@(n === self.tag()), @(unfold!(inside<MASK>(n))));
+        gives(@(n === self.tag()), @(inside<MASK>(n)));
 
     pub fn get(self) -> (p: Option<Ptr<T>>, tag: usize)
-        gives(@(p === self.ptr()), @(tag === self.tag()), @(unfold!(inside<MASK>(tag))))
+        gives(@(p === self.ptr()), @(tag === self.tag()), @(inside<MASK>(tag)))
     {
         let p = self.unmarked(MASK);
         let n = self.marked_bits(MASK);
