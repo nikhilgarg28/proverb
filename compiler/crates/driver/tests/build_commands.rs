@@ -11540,6 +11540,37 @@ fn logical_reads_observe_exclusive_reborrows() {
 }
 
 #[test]
+fn infer_logic_arguments_from_bare_and_parenthesized_local_propositions() {
+    let w = Workspace::new();
+    let args = ["check", "main.prvb"];
+    let declarations = r#"logic fn bare<p: Prop>(h: @p) -> @p { h }
+logic fn grouped<p: Prop>(h: @(p)) -> @(p) { h }
+"#;
+    let clients = r#"logic fn aa(v: Prop, h: @v) -> @v { bare(h) }
+logic fn ab(v: Prop, h: @v) -> @v { grouped(h) }
+logic fn ba(v: Prop, h: @(v)) -> @v { bare(h) }
+logic fn bb(v: Prop, h: @(v)) -> @v { grouped(h) }
+logic fn shadow(v: Prop, h: @v) -> @v {
+    let v: Prop = false;
+    let _use = v;
+    bare(h)
+}
+"#;
+    w.write("main.prvb", format!("{declarations}{clients}"));
+    success(w.run(&args));
+    w.write(
+        "main.prvb",
+        format!("{declarations}logic fn missing(v: Prop) -> @v {{ bare(_) }}"),
+    );
+    let out = w.run(&args);
+    let errors = text(&out);
+    assert!(
+        !out.status.success() && errors.contains("P0281"),
+        "{errors}"
+    );
+}
+
+#[test]
 fn infer_logic_arguments_from_either_spelling_of_a_declared_proposition() {
     let w = Workspace::new();
     let source = r#"prop Run(a: Nat, b: Nat) {

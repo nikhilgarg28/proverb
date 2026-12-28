@@ -11041,7 +11041,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 continue;
             };
             let due = self.cx.reader.node(f.file, due);
-            if let (Some(due), Some(stated)) = (proposition_of(due), proposition_of(stated)) {
+            if let (Some(due), Some(stated)) = (
+                proposition_of(&self.cx.reader, f.file, due),
+                proposition_of(&self.cx.reader, self.file, stated),
+            ) {
                 let mut here = vec![None; open.len()];
                 self.match_proposition(f, args, due, stated, &open, &mut here);
                 // A fact the function needs speaks of its arguments as they
@@ -11414,14 +11417,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
     ) {
         let reader = &self.cx.reader;
         let (due, stated) = (unparen(due), unparen(stated));
-        if due.kind() == K::PathExpr
-            && let [seg] = segments(due)[..]
-            && let Some(Def::Local(l)) = reader.def(f.file, seg.index())
-        {
+        if let Some(decl) = index_binding(reader, f.file, due) {
             if let Some(i) = f
                 .generics
                 .iter()
-                .position(|g| g.decl == l.decl && g.kind == GenericKind::Logical)
+                .position(|g| g.decl == decl && g.kind == GenericKind::Logical)
                 && open.get(i) == Some(&true)
                 && found[i].is_none()
             {
@@ -16566,15 +16566,16 @@ fn logic_operator_member(item: &str) -> Option<&'static str> {
     })
 }
 
-/// The proposition written in a proof type, including a direct `@P(..)`.
-fn proposition_of(proof: Node<'_>) -> Option<Node<'_>> {
+/// Both parenthesized propositions and the direct spellings `@P(..)` and
+/// `@p`. A bare name must refer to a local in the file that declared it.
+fn proposition_of<'a>(reader: &Reader<'_>, file: FileId, proof: Node<'a>) -> Option<Node<'a>> {
     proof
         .child(K::ParenExpr)
         .or_else(|| proof.child(K::Lit))
         .or_else(|| {
-            proof
-                .child(K::PathType)
-                .filter(|p| p.child(K::ValueArgs).is_some())
+            proof.child(K::PathType).filter(|p| {
+                p.child(K::ValueArgs).is_some() || index_binding(reader, file, *p).is_some()
+            })
         })
 }
 

@@ -444,7 +444,7 @@ impl<'r> Fcx<'_, 'r> {
         let stated = self.stated_proposition(e)?;
         let p = match stated.child(K::PathType) {
             Some(path) => path,
-            None => unparen(proposition_of(stated)?),
+            None => unparen(proposition_of(&self.cx.reader, self.file, stated)?),
         };
         let path = if p.kind() == K::CallExpr {
             first_expr(p)?
