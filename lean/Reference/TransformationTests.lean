@@ -550,6 +550,57 @@ example : RuleTask.apply (some (Transforms.RangeCases.from_index [4,0,0] 1)) .pe
     .advance (.filled ⟨[(0,true),(1,true),(2,true)],true⟩) := rfl
 end
 
+section
+open Validity.DecisionHeader Validity.NamedCases
+
+-- spec: logic.decide.fn.proof
+private def twoArguments : Owner := {only with needs := [3,4]}
+
+-- spec: logic.decide.fn.proof
+private def privateHelpers : Named 1 :=
+  {givenProof twoArguments [1] with testBounds := [2]}
+
+-- spec: logic.decide.fn.proof
+private def supplied (missing : Nat) : Validity.DecisionCall.Facts :=
+  ⟨fun key => decide (key ≠ missing),fun key => decide (key ≠ missing)⟩
+
+example : RuleTask.apply (some (Transforms.DecisionHeader.stage twoArguments 1
+    privateHelpers)) .pending =
+    .advance (.filled ⟨5,[9,8],[3,4],[0],.stated 0,[1,2]⟩) := rfl
+example : RuleTask.apply (some (Transforms.DecisionHeader.stage twoArguments 1
+    {privateHelpers with proofScope := 3})) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.DecisionHeader.stage twoArguments 1
+    {privateHelpers with parameters := [8,9]})) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.DecisionHeader.stage twoArguments 1
+    {privateHelpers with needs := [4,3]})) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.DecisionHeader.stage twoArguments 1
+    {privateHelpers with
+      stated := .equivalent (.identity (.call 0 [.slot 1,.slot 0]) (.boolean true))
+        (.call 5 [.slot 0,.slot 1])})) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.DecisionHeader.stage twoArguments 1
+    {privateHelpers with
+      stated := .equivalent (.identity (.call 0 [.slot 0,.slot 1]) (.boolean true))
+        (.call 6 [.slot 0,.slot 1])})) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.DecisionHeader.checked (n := 1)
+    (fun _ => ⟨[.choose],[]⟩) twoArguments privateHelpers)) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.NamedDecision.stage evenWorld safe even
+    evenRequest)) .pending = .advance (.filled published) := rfl
+example : RuleTask.apply (some Transforms.NamedCases.one_way) .pending = .reject () := rfl
+example : RuleTask.apply (some Transforms.NamedCases.false_proof) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.DecisionCall.stage (supplied 0)
+    (some (stated twoArguments privateHelpers)))) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.DecisionCall.stage (supplied 1)
+    (some (stated twoArguments privateHelpers)))) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.DecisionCall.stage (supplied 2)
+    (some (stated twoArguments privateHelpers)))) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.DecisionCall.stage (supplied 4)
+    (some (stated twoArguments privateHelpers)))) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.DecisionCall.stage (supplied 5)
+    (some (stated twoArguments privateHelpers)))) .pending = .advance (.filled (.stated 0)) := rfl
+example : RuleTask.apply (some (Transforms.DecisionCall.stage (supplied 5) none))
+    .pending = .reject () := rfl
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -565,7 +616,9 @@ run_cmd do
         `Reference.Validity.DecidableDerive, `Reference.Validity.DecidableRequest,
         `Reference.Validity.DecidableInstance, `Reference.Validity.DeriveDecisionCases,
         `Reference.Validity.RangeBound, `Reference.Validity.RangePlan,
-        `Reference.Validity.RangeRun, `Reference.Validity.RangeCases].any
+        `Reference.Validity.RangeRun, `Reference.Validity.RangeCases,
+        `Reference.Validity.DecisionHeader, `Reference.Validity.DecisionCall,
+        `Reference.Validity.NamedDecision, `Reference.Validity.NamedCases].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

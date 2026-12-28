@@ -524,6 +524,18 @@
     }
   },
   "Proof obligations": {
+    "NamedCases": {
+      "Reference.Validity.DecisionCall.select": ["at_any", "at_nat", "half"],
+      "decide Reference.Validity.DecisionHeader.attach": ["bad_method", "one_way"],
+      "decide Reference.Validity.NamedDecision.submit": ["by_proof", "false_proof", "only_installed"],
+      "evidence": ["even_law", "only_law"]
+    },
+    "DecisionCall": {
+      "Reference.Validity.DecisionCall.select": ["unavailable"],
+      "evidence": ["certified", "extras", "facts"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.DecisionCall.select": ["generated_call", "selected", "stated_call"]
+    },
     "RangeCases": {
       "Reference.Validity.RangeRun.evaluate": ["from_index", "nested", "telescope"],
       "Reference.Validity.RangeRun.run": ["application"],
@@ -632,6 +644,22 @@
     }
   },
   "Source checking": {
+    "NamedDecision": {
+      "Reference.Validity.DecisionCall.Meaning.value": ["opening", "reading"],
+      "Reference.Validity.DecisionCall.select": ["sealed"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.DecisionCall.select": ["usable"],
+      "verdict Reference.Validity.NamedDecision.submit": ["submitted"]
+    },
+    "DecisionHeader": {
+      "Reference.Validity.DecisionHeader.attach": ["privacy"],
+      "Reference.Validity.DecisionHeader.matchesProof": ["matching"],
+      "Reference.Validity.DecisionHeader.permitted": ["placement"],
+      "evidence": ["interface"],
+      "stage": ["checked", "stage"],
+      "verdict Reference.Validity.DecisionHeader.attach": ["attached"],
+      "verdict Reference.Validity.DecisionHeader.register": ["registered"]
+    },
     "DeciderSignature": {
       "Reference.Validity.DeciderSignature.admit": ["errors", "safe"],
       "Reference.Validity.DeciderSignature.register": ["independent"],

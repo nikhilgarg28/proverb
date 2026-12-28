@@ -661,6 +661,32 @@ including the recursive tree, a number with a proof of its bound, and
 the distinction between a proposition field and a proof field. The
 axiom audit excludes classical choice throughout these four modules.
 
+### Declaring a decision with a proof
+
+[DecisionHeader](DecisionHeader.lean) checks the target, proof module,
+ordered parameters and preconditions. The statement must be the
+biconditional about that target and the named boolean function, with
+every argument in order. Names, binder positions, type keys and
+precondition keys are resolved inputs. Ordinary typing checks any calls
+inside the proof. The helper names may be private.
+
+[NamedDecision](NamedDecision.lean) requires a checked proof in addition
+to its statement and the helper's signature check. [DecisionCall](DecisionCall.lean)
+selects the exported method from the owner's signature. It needs the
+owner's original bounds and preconditions and every additional bound of
+both helpers. Only the original requirements apply to the proposition
+itself. The call supplies a decision and its signed fact without an
+unfolding equation. Where a separate opening and a body decision are
+available, that bit agrees with the stated method. The strategy rule
+for opening remains separate.
+
+[NamedCases](NamedCases.lean) covers all four stated-decision fixtures.
+They include a generic singleton-list predicate that can be stated
+without a DecidableEq bound and decided at Nat. Transformation tests
+also exercise private helpers with different bounds, permuted parameters
+and preconditions, wrong arguments, and an invalid proof of the right
+statement. The choice audit covers these modules as well.
+
 ### Bounded universal decisions
 
 [RangeBound](RangeBound.lean) starts with a resolved premise. The input

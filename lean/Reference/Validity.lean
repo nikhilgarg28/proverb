@@ -25,8 +25,12 @@ import Reference.Validity.DecidableRequest
 import Reference.Validity.DecidableTuple
 import Reference.Validity.DeciderReach
 import Reference.Validity.DeciderSignature
+import Reference.Validity.DecisionCall
 import Reference.Validity.DecisionCases
 import Reference.Validity.DecisionFact
+import Reference.Validity.DecisionHeader
+import Reference.Validity.NamedDecision
+import Reference.Validity.NamedCases
 import Reference.Validity.DeriveDecisionCases
 import Reference.Validity.ConstAlias
 import Reference.Validity.ConstApplication

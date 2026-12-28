@@ -2217,5 +2217,77 @@
         "scope": "The in-range hypothesis at each visit justifies a call with a dependent index precondition."
       }
     ]
+  },
+  "Proofs and requirements of a stated decision": {
+    "rules": [
+      "gen.std.decidable-eq",
+      "logic.decide.computes",
+      "logic.decide.decider",
+      "logic.decide.facts",
+      "logic.decide.fn",
+      "logic.decide.fn.proof",
+      "logic.decide.forms",
+      "logic.decide.known"
+    ],
+    "open": "Connect call and declaration evidence with the general type and proof judgments. Extend the equation on opening to full strategies and account for bodies with no decision.",
+    "evidence": [
+      {
+        "proof": "DecisionHeader.attached",
+        "rules": [
+          "logic.decide.fn",
+          "logic.decide.fn.proof"
+        ],
+        "scope": "Attachment checks both eligibility of the predicate and the exact ordered proof statement."
+      },
+      {
+        "proof": "NamedDecision.submitted",
+        "rules": [
+          "logic.decide.fn.proof",
+          "logic.decide.computes"
+        ],
+        "scope": "Admission combines the declaration, call graph and checked proof."
+      },
+      {
+        "proof": "NamedDecision.usable",
+        "rules": [
+          "logic.decide.fn.proof",
+          "logic.decide.decider"
+        ],
+        "scope": "A certified export names exactly the boolean method required by the proof and enforces both sets of additional bounds."
+      },
+      {
+        "proof": "NamedDecision.reading",
+        "rules": [
+          "logic.decide.fn.proof",
+          "logic.decide.facts"
+        ],
+        "scope": "Any caller of a certified export can read both signed facts."
+      },
+      {
+        "proof": "NamedDecision.opening",
+        "rules": [
+          "logic.decide.fn.proof",
+          "logic.decide.known"
+        ],
+        "scope": "Decisions on the call and on its opened body agree whenever both are present."
+      },
+      {
+        "proof": "NamedCases.at_any",
+        "rules": [
+          "logic.decide.fn.proof",
+          "gen.std.decidable-eq"
+        ],
+        "scope": "Without equality evidence a singleton-list proposition is still available but its decision is absent."
+      },
+      {
+        "proof": "DecisionCall.selected",
+        "rules": [
+          "logic.decide.fn",
+          "logic.decide.fn.proof",
+          "logic.decide.forms"
+        ],
+        "scope": "Method selection requires the published decision and all its premises."
+      }
+    ]
   }
 }

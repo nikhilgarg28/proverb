@@ -2370,14 +2370,17 @@
       },
       {
         "quote": "```proverb logic fn both<T: Copy + DecidableEq>(a: T, b: T, c: T) -> bool { decide!(a === b && b === c) } // accept logic fn both<T: Logical + Copy>(a: T, b: T, c: T) -> bool { decide!(a === b && b === c) } // reject: P0325 ```",
-        "scope": "A visible generic bound supplies the decision for each occurrence. Logical and Copy on their own supply no entry.",
+        "scope": "A visible generic bound supplies the decision for each occurrence. Logical and Copy on their own supply no entry. A named decision of singleton-list identity uses the list entry at Nat. Absence of evidence blocks only the decision at an abstract parameter.",
         "exhaustive": "All pairs and triples are covered. Both visibility cases are explicit. Generic list counting accepts nested lists through the standard instance.",
         "proofs": [
           "DecidableMember.called",
           "DecidableMember.unavailable",
           "DecidableCases.absent",
           "DecidableCases.both",
-          "DecidableCases.counts"
+          "DecidableCases.counts",
+          "NamedCases.only_law",
+          "NamedCases.at_nat",
+          "NamedCases.at_any"
         ]
       }
     ],
@@ -3204,14 +3207,16 @@
     "parts": [
       {
         "quote": "A decider computes: its body, and the logic fns it calls, use neither `classical!` (`logic.classical`) nor `choose` (`logic.choice`).",
-        "scope": "Admission excludes both forbidden forms, directly and through calls. Every callee inherits the restriction. An admitted body cannot demand a classical answer along any recorded computation. DecidableEq admission composes the signature bans with the member and supertrait checks.",
+        "scope": "Admission excludes both forbidden forms, directly and through calls. Every callee inherits the restriction. An admitted body cannot demand a classical answer along any recorded computation. DecidableEq admission composes the signature bans with the member and supertrait checks. Stated deciders check the graph of the named boolean function in addition to the named proof obligation.",
         "exhaustive": "Both forbidden forms and arbitrary finite paths including recursion are covered. This restriction is syntactic even if no execution reaches the occurrence.",
         "proofs": [
           "DeciderSignature.safe",
           "DeciderSignature.inherited",
           "DeciderSignature.recorded",
           "DeciderSignature.cannot_demand",
-          "DecidableMember.submitted"
+          "DecidableMember.submitted",
+          "DecisionHeader.registered",
+          "NamedDecision.submitted"
         ]
       },
       {
@@ -3263,11 +3268,13 @@
     "parts": [
       {
         "quote": "A **decider** of a proposition `P(xs)` is a logic fn `d(xs) -> bool` with a proof of `d(xs) === true <==> P(xs)`. `decide!(P)` is a call of `P`'s decider.",
-        "scope": "A derived identity call succeeds exactly with an applicable entry and the bit that decides the proposition. The three color alternatives exercise the selected call. For bounded universal propositions the constructed iteration supplies the proof of the exact result.",
+        "scope": "A derived identity call succeeds exactly with an applicable entry and the bit that decides the proposition. The three color alternatives exercise the selected call. For bounded universal propositions the constructed iteration supplies the proof of the exact result. A stated decision checks the proof and both sets of bounds, then selects the function named by the equivalence.",
         "proofs": [
           "DecidableInstance.evaluated",
           "DeriveDecisionCases.cost_cases",
-          "RangeRun.correct"
+          "RangeRun.correct",
+          "DecisionCall.certified",
+          "NamedDecision.usable"
         ]
       }
     ]
@@ -3277,7 +3284,7 @@
     "parts": [
       {
         "quote": "Where `decide!(P)` is `true`, `P` is known, and where it is `false`, `!P` is: in the branches of an `if`, and wherever a fact equates it with `true` or `false`. This holds for every decider, by its proof.",
-        "scope": "Any proved decision gives exactly the polarity of a known bit. Either orientation of a direct or aliased equation suffices. An alias with unknown bit licenses neither inference by this rule. An equality decision gives exactly identity and nonidentity in its two branches.",
+        "scope": "Any proved decision gives exactly the polarity of a known bit. Either orientation of a direct or aliased equation suffices. An alias with unknown bit licenses neither inference by this rule. An equality decision gives exactly identity and nonidentity in its two branches. A checked signature yields either signed fact at a resolved application without opening any body.",
         "exhaustive": "Quantifies over every proposition and decider satisfying its proof, every alias, and absent, positive and negative observations. Covers ordinary facts and the two branch equations.",
         "proofs": [
           "DecisionFact.both",
@@ -3301,7 +3308,9 @@
           "DecisionCases.goal",
           "DecisionCases.parts",
           "DecisionCases.generic",
-          "DecidableMember.branch"
+          "DecidableMember.branch",
+          "DecisionCall.facts",
+          "NamedDecision.reading"
         ]
       },
       {
@@ -3344,16 +3353,101 @@
     }
   },
   "logic.decide.fn": {
-    "open": "Complete attribute placement, signature and cross-module opacity, ordinary and recursive calls, termination measures and production of a decision from a body.",
+    "open": "Complete generation from a proposition body, including recursive decision calls and transfer of the decreasing argument. Join placement and opaque application with generation.",
     "parts": [
       {
         "quote": "The decider has the fn's parameters and `needs`.",
-        "scope": "In the list example the generated body of small_at carries its actual index precondition. The enclosing quantifier supplies it on every call.",
+        "scope": "In the list example the generated body of small_at carries its actual index precondition. The enclosing quantifier supplies it on every call. The generated method inherits the original application requirements unchanged.",
         "proofs": [
-          "RangeCases.application"
+          "RangeCases.application",
+          "DecisionCall.generated_call"
+        ]
+      },
+      {
+        "quote": "The attribute is part of the fn's signature: another module may decide `f(args)` without seeing the body of `f`, and learns nothing about it.",
+        "scope": "From an already resolved application, method selection sees signature requirements and caller evidence alone. The delivered fact is about the predicate.",
+        "proofs": [
+          "DecisionCall.selected",
+          "DecisionCall.unavailable",
+          "DecisionCall.stated_call",
+          "DecisionCall.facts",
+          "NamedDecision.sealed"
+        ]
+      },
+      {
+        "quote": "The attribute stands on a free fn or an inherent one. It is rejected on a fn that does not return `Prop`, and on a member of a trait or of its implementation, whose signature the trait fixes (`gen.trait.contract`).",
+        "scope": "The target must be a free or inherent logic function returning a proposition. Stated attachment uses this same test.",
+        "proofs": [
+          "DecisionHeader.placement",
+          "DecisionHeader.attached"
         ]
       }
     ]
+  },
+  "logic.decide.fn.proof": {
+    "complete": "At a resolved declaration and a typed call, attachment, certification and selection characterize the stated decider. Ordinary typing of the proof and its subcalls precedes this check. The interface uses canonical keys for resolved types, preconditions and bounds, and binder positions for arguments.",
+    "parts": [
+      {
+        "quote": "`#[decidable(p)]` gives `f` the decider that `p` states.",
+        "scope": "A matching declaration selects the boolean function in the named proof. Registration requires the checked proof of the equivalence and the computation restriction on that function.",
+        "exhaustive": "Covers every submitted proof status and signature. At all instantiations satisfying the requirements the computed boolean decides the original proposition in both directions.",
+        "proofs": [
+          "DecisionHeader.registered",
+          "DecisionCall.certified",
+          "DecisionCall.facts",
+          "NamedDecision.submitted",
+          "NamedDecision.reading",
+          "NamedCases.even_law",
+          "NamedCases.by_proof",
+          "NamedCases.half",
+          "NamedCases.false_proof"
+        ]
+      },
+      {
+        "quote": "`p` names a logic fn of the same module, with the parameters and `needs` of `f` in the same order, whose result is `@(d(xs) === true <==> f(xs))`, where `xs` are the parameters and `d` is a logic fn.",
+        "scope": "The proof must be a logic function in the same module with the same ordered parameter types and needs. Its statement must refer to the actual boolean and predicate in the specified orientation and on exactly those arguments.",
+        "exhaustive": "The shape test is an equivalence over arbitrary resolved statements, including wrong heads, arguments, polarity and one-way implications. A well-typed but unrelated theorem is insufficient.",
+        "proofs": [
+          "DecisionHeader.matching",
+          "DecisionHeader.attached",
+          "NamedCases.one_way",
+          "NamedCases.bad_method"
+        ]
+      },
+      {
+        "quote": "`p` and `d` may be less visible than `f`.",
+        "scope": "Neither helper has to be public. The call checks only the exported signature and facts. When the definition can separately be opened and its body decided, that decision has the same value.",
+        "exhaustive": "Both helper visibility flags vary independently. The public decision yields no additional definition or opening authority.",
+        "proofs": [
+          "DecisionHeader.privacy",
+          "NamedDecision.sealed",
+          "NamedDecision.opening"
+        ]
+      },
+      {
+        "quote": "They may have bounds that `f` has not; those are then part of the signature of `f`, and `f(args)` has a decider only where they hold. ```proverb #[decidable(has_ok)] logic fn has<T>(l: List<T>, x: T) -> Prop { .. } logic fn has_ok<T: Copy + DecidableEq>(l: List<T>, x: T) -> @(find(l, x) === true <==> has(l, x)) { .. } ```",
+        "scope": "The signature carries the bounds of both helpers in addition to the owner requirements. Calling the proposition does not require those extra bounds. Calling its decision requires all of them.",
+        "exhaustive": "Every ordinary bound, precondition and both sets of additional bounds are quantified. Selection includes repeated bounds, absent methods and missing evidence at generic instantiations.",
+        "proofs": [
+          "DecisionHeader.interface",
+          "DecisionCall.selected",
+          "DecisionCall.unavailable",
+          "DecisionCall.extras",
+          "DecisionCall.stated_call",
+          "NamedDecision.usable",
+          "NamedCases.only_law",
+          "NamedCases.only_installed",
+          "NamedCases.at_nat",
+          "NamedCases.at_any"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/logic-decide/decidable-by-a-proof.accept.prvb": "NamedCases.half",
+      "litmus/logic-decide/proof-needs-more-than-its-fn.accept.prvb": "NamedCases.at_nat",
+      "litmus/logic-decide/proof-needs-more-than-its-fn.reject.prvb": "NamedCases.at_any",
+      "litmus/logic-decide/proof-of-something-else.reject.prvb": "NamedCases.one_way"
+    }
   },
   "logic.decide.forms": {
     "open": "Complete the mutually dependent form rules, including fact flow, type and member lookup, negative evidence and diagnostics. Resolve the remaining table rows and exclusions.",
@@ -3373,6 +3467,14 @@
         "scope": "Given both exactness and a decision of identity, the same bit decides the chosen relation and its negation.",
         "proofs": [
           "DecidableMember.relation"
+        ]
+      },
+      {
+        "quote": "| `f(args)` for a logic fn `f` that returns `Prop` | `f` is marked `#[decidable]` (`logic.decide.fn`) |",
+        "scope": "At an already resolved function, a unique attached method and its application requirements determine availability.",
+        "proofs": [
+          "DecisionCall.selected",
+          "DecisionCall.unavailable"
         ]
       },
       {
@@ -3404,6 +3506,13 @@
           "DeriveDecisionCases.rectangle",
           "DeriveDecisionCases.not_leaf",
           "DeriveDecisionCases.cost_cases"
+        ]
+      },
+      {
+        "quote": "`decide!(f(args))` opens where `f(args)` does, and is then `decide!` of the body.",
+        "scope": "When an opening equation and a decision of that body are available, the application method yields exactly the same bit. The method itself need not be opened.",
+        "proofs": [
+          "NamedDecision.opening"
         ]
       }
     ]
