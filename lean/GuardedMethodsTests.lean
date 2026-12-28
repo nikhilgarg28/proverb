@@ -1,11 +1,11 @@
-import Reference.Whenever
+import Reference.GuardPatterns
 import Reference.Conditional
 
-open Proverb.GenericHead Reference.Whenever
+open Proverb.GenericHead Reference.GuardPatterns
 
 private def pair (a b : Pattern) := Pattern.node "Pair" [a,b]
 
--- An independent oracle for the diagonal provider: it covers exactly
+-- An independent oracle for the diagonal guard: it covers exactly
 -- the equal pairs, including when differences are hidden inside indices.
 private def examples : List Pattern :=
   (.node "bool" []) :: (.node "u32" []) ::
@@ -44,9 +44,9 @@ def main : IO Unit := do
       let region := [pair a b]
       let diagonal := covers region [] [pair x x] []
       unless diagonal == (a == b) do
-        throw (IO.userError s!"diagonal provider for {repr region}")
+        throw (IO.userError s!"diagonal guard for {repr region}")
       -- Dropping the equality check must change a verdict.
       if diagonal != covers region [] [pair x y] [] then missed := missed + 1
   unless missed == examples.length * (examples.length - 1) do
-    throw (IO.userError "the off-diagonal controls did not distinguish the providers")
+    throw (IO.userError "the off-diagonal controls did not distinguish the guards")
   IO.println s!"checked {examples.length ^ 2} pairs and {missed} off-diagonal controls"

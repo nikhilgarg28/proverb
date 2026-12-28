@@ -296,6 +296,7 @@ impl TraitDecl {
             assocs: _,
             maybe_linear_assocs: _,
             param_classes: _,
+            member_bounds,
             copy_assocs: _,
             assoc_bounds,
             supers,
@@ -310,6 +311,7 @@ impl TraitDecl {
         supers.iter_mut().for_each(|b| b.ids(m));
         super_dicts.iter_mut().for_each(|b| b.ids(m));
         named(members, m, FnSig::ids);
+        named(member_bounds, m, |ps, m| ty_params(ps, m));
         named(assoc_params, m, |ps, m| named(ps, m, Ty::ids));
     }
 }

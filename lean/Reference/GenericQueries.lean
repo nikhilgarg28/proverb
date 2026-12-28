@@ -853,7 +853,7 @@ def instanceClasses (w : World) (scope : TyScope) (declared : Array TraitApplica
 def callRequirements (w : World) (scope : TyScope) (declared : Array TraitApplication)
     (callee : FnSig) (actual : Array Ty) : Except String (Option RequirementFailure) := do
   if actual.size != callee.generics.size then throw "unresolved generic argument count"
-  if (w.files[callee.file]!.src.child callee.node "WhereClause").isSome then
+  if callee.traitOwner.isNone && (w.files[callee.file]!.src.child callee.node "WhereClause").isSome then
     throw "unrepresented function prerequisites"
   -- Preserve the full declaration and inferred arguments. Only the
   -- ordinary requirement query can omit unused receiver value indices.

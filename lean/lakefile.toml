@@ -225,5 +225,5 @@ name = "test-prop-cases"
 root = "PropCasesTests"
 
 [[lean_exe]]
-name = "test-whenever"
-root = "WheneverTests"
+name = "test-guarded-methods"
+root = "GuardedMethodsTests"

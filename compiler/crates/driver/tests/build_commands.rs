@@ -11685,94 +11685,10 @@ fn packages_reach_their_verdicts(topic: &str, pending: &[&str]) -> usize {
     results.len()
 }
 
-/// RFC 0173. Exercise actual packages, including cross-crate checks and
-/// the first error of each rejected case.
+/// RFC 0183. Check the caller, implementation and missing methods together.
 #[test]
-fn whenever_packages_reach_their_verdicts() {
-    assert_eq!(packages_reach_their_verdicts("whenever", &[]), 80);
-}
-
-#[test]
-fn whenever_calls_use_the_provider_and_recheck_changed_guards() {
-    let w = Workspace::new();
-    let src = "trait Base {} trait Mark {}
-trait Extra: Base whenever Self: Mark { fn code(&self) -> u32; }
-struct Key {}
-impl Base for Key {}
-fn read<K: Extra>(key: &K) -> u32 { <K as Extra>::code(&key) }
-";
-    w.write("main.prvb", format!("{src}fn main() {{}}"));
-    success(w.run(&["check", "main.prvb"]));
-    let active = format!("{src}impl Mark for Key {{}}");
-    w.write("main.prvb", format!("{active} fn main() {{}}"));
-    let out = w.run(&["check", "main.prvb"]);
-    assert_eq!(out.status.code(), Some(1));
-    assert!(text(&out).contains("Extra for Key"), "{}", text(&out));
-    w.write(
-        "main.prvb",
-        format!(
-            "{active}
-impl Extra for Key {{ fn code(&self) -> u32 {{ 7 }} }}
-fn main() -> u32 {{ let key = Key {{}}; if read<Key>(&key) == 7 {{ 0 }} else {{ 1 }} }}"
-        ),
-    );
-    success(w.run(&["run", "main.prvb", "--backend", "c"]));
-}
-
-#[test]
-fn whenever_copy_reaches_the_default_method_body() {
-    let w = Workspace::new();
-    w.write(
-        "main.prvb",
-        "trait Base {}
-trait Extra: Base whenever Self: Copy {
-    fn twice(self) -> (Self, Self) { (self, self) }
-}
-impl Base for u32 {}
-impl Extra for u32 {}
-fn main() -> u32 {
-    let (a, b) = <u32 as Extra>::twice(7);
-    if a == 7 && b == 7 { 0 } else { 1 }
-}",
-    );
-    success(w.run(&["run", "main.prvb", "--backend", "c"]));
-}
-
-#[test]
-fn whenever_copy_rechecks_derives_and_supplies_a_generic_copy() {
-    let w = Workspace::new();
-    let src = "trait Cloning {}
-trait CopyClone: Cloning whenever Self: Copy {}
-struct Key { id: u32 }
-impl Cloning for Key {}
-fn twice<T: CopyClone>(x: T) -> (T, T) { (x, x) }
-";
-    w.write("main.prvb", format!("{src}fn main() {{}}"));
-    success(w.run(&["check", "main.prvb"]));
-    let active = src.replace("struct Key", "#[derive(Copy)] struct Key");
-    w.write("main.prvb", format!("{active}fn main() {{}}"));
-    let out = w.run(&["check", "main.prvb"]);
-    assert_eq!(out.status.code(), Some(1));
-    assert!(text(&out).contains("CopyClone for Key"), "{}", text(&out));
-    w.write(
-        "main.prvb",
-        format!(
-            "{active}
-impl CopyClone for Key {{}}
-fn main() -> u32 {{
-    let (a, b) = twice<Key>(Key {{ id: 7 }});
-    if a.id == 7 && b.id == 7 {{ 0 }} else {{ 1 }}
-}}"
-        ),
-    );
-    success(w.run(&["run", "main.prvb", "--backend", "c"]));
-    w.write(
-        "main.prvb",
-        format!("{src}impl CopyClone for Key {{}} fn main() {{}}"),
-    );
-    let out = w.run(&["check", "main.prvb"]);
-    assert_eq!(out.status.code(), Some(1));
-    assert!(text(&out).contains("Key: Copy"), "{}", text(&out));
+fn guarded_method_packages_reach_their_verdicts() {
+    assert_eq!(packages_reach_their_verdicts("guarded-methods", &[]), 19);
 }
 
 /// Owner decision 10: the source prelude stays fixed, so the proof-slot

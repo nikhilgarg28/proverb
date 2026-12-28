@@ -1559,6 +1559,22 @@ pub(crate) fn call_requirements(
     )
 }
 
+/// A validated empty receiver bucket includes any generic fallback.
+/// An unsupported catalog entry is never negative evidence.
+pub(crate) fn empty_group(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &impl Store,
+    bound: &TraitApplication,
+) -> bool {
+    let mut b = Builder::new(reader, sigs, store);
+    let Ok(goal) = b.application(bound, false) else {
+        return false;
+    };
+    b.finish()
+        .is_ok_and(|catalog| catalog.candidates(&goal).next().is_none())
+}
+
 /// A ground predicate cannot depend on a caller's choice of arguments.
 /// In particular, using function_scope here would let it prove itself.
 pub(crate) fn ground_requirement(

@@ -178,14 +178,14 @@ impl FileAnswer {
     }
 }
 
-/// RFC 0173. Exercise the actual source checkers on the diagonal test
-/// from WheneverTests.lean. There are 18 equal pairs and 306 unequal
-/// ones. Each pair is a different anchor, including types with the
+/// RFC 0183. Exercise the actual source checkers on the diagonal test
+/// from GuardedMethodsTests.lean. There are 18 equal pairs and 306 unequal
+/// ones. Each pair is a different implementation, including types with the
 /// same outer constructor. Only equal pairs intersect the guard.
-fn whenever_heads() -> Case {
+fn conditional_heads() -> Case {
     use std::fmt::Write;
     let mut text = String::from(
-        "trait Base {} trait Mark {} trait Extra: Base whenever Self: Mark {}\n\
+        "trait Base { fn required(&self) where Self: Mark; } trait Mark {}\n\
          struct Pair<A,B> { a: A, b: B } struct At<A> { value: A }\n\
          impl<T> Mark for Pair<T,T> {}\n",
     );
@@ -203,7 +203,7 @@ fn whenever_heads() -> Case {
     Case {
         pointer_bits: 64,
         edges: Vec::new(),
-        name: "whenever/diagonal".into(),
+        name: "guarded-methods/diagonal".into(),
         packages: PackageSource::from_example(&text),
     }
 }
@@ -258,10 +258,8 @@ fn corpus(root: &Path) -> Vec<Case> {
             });
         }
     }
-    cases.push(whenever_heads());
-    // Keep each RFC 0173 package separate. In particular a provider in a
-    // different crate must not discharge the anchor owner's obligation.
-    for path in repo::files(&root.join("litmus-packages/whenever"), "json") {
+    cases.push(conditional_heads());
+    for path in repo::files(&root.join("litmus-packages/guarded-methods"), "json") {
         cases.push(package_case(root, &path));
     }
     // the examples of bounds on associated types, each a package of one file
@@ -1185,19 +1183,22 @@ mod tests {
     #[test]
     fn package_comparison_preserves_the_guard_dependency() {
         let root = repo::root();
-        for (name, expected) in [("before.accept", 0), ("after.reject", 1)] {
-            let path = root.join(format!("litmus-packages/whenever/{name}.json"));
+        for (name, expected) in [("law-omit.accept", 0), ("law-omit.reject", 1)] {
+            let path = root.join(format!("litmus-packages/guarded-methods/{name}.json"));
             let case = package_case(&root, &path);
             let resolved = case.resolve();
             let answers = types_of(&resolved, false, 64);
             let app = &answers.files[&("app".into(), "lib.prvb".into())];
             assert_eq!(
-                app.errors.get(&("P0225".into(), 3)).copied().unwrap_or(0),
+                app.errors
+                    .iter()
+                    .filter(|((code, _), _)| code == "P0225")
+                    .count(),
                 expected,
                 "{name}"
             );
             let request = input(&[case], &[resolved], Stage::Types);
-            assert_eq!(request["cases"][0]["dependencies"], json!([["app", "api"]]));
+            assert_eq!(request["cases"][0]["dependencies"], json!([]));
         }
     }
 

@@ -456,8 +456,21 @@ pub struct PermDecl {
     pub linear: bool,
 }
 
+/// The subject is a position in the enclosing trait's type parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LawCondition<I> {
+    Trait(I),
+    Copy,
+    Discard,
+    Logical,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TraitDecl {
+    /// Required proof members with method-local bounds on trait parameters.
+    /// Zero denotes Self, the remaining positions denote trait arguments.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub law_guards: Vec<(String, Vec<(usize, LawCondition<PathId>)>)>,
     /// Receiver and type parameter ownership requirements (Copy, Discard).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_classes: Vec<(String, (bool, bool))>,

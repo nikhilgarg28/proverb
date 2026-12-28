@@ -314,11 +314,21 @@ pub struct NeedSlot {
     pub permission: Option<usize>,
 }
 
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Conditions {
+    pub bounds: Vec<TraitApplication>,
+    pub classes: Vec<(Ty, Marker)>,
+    pub equalities: Vec<Equality>,
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct FnSig {
     /// Prefix supplied by a trait or impl. Only the remaining parameters
     /// can be written at a call of this function.
     pub inherited_generics: usize,
+    /// Requirements written on this method alone, before specialization.
+    #[serde(default)]
+    pub(crate) conditions: Option<Box<Conditions>>,
     /// Call interface, including named and positional proof slots.
     pub needs: Vec<NeedSlot>,
     pub name: String,
@@ -2574,7 +2584,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     /// then the predicates of its `where` clause, whatever their receiver
     /// (`gen.trait.assoc-bound`).
     fn bounds(&mut self, decl: Node<'r>) -> Vec<TraitApplication> {
-        self.bounds_within(None, decl)
+        self.bounds_within(None, decl).0
     }
 
     /// The bounds of `decl` after those of `outer`, the implementation whose
@@ -2585,9 +2595,11 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         &mut self,
         outer: Option<(Node<'r>, usize)>,
         decl: Node<'r>,
-    ) -> Vec<TraitApplication> {
+    ) -> (Vec<TraitApplication>, usize, usize) {
         let mut out = vec![];
         let mut from = 0;
+        let mut start = 0;
+        let mut eq = 0;
         for (part, to) in outer.into_iter().chain([(decl, self.generics.len())]) {
             for i in from..to {
                 let receiver = self.interner.mk(Kind::Param(i as u32));
@@ -2595,9 +2607,11 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 out.extend(self.requirements(receiver, nodes));
             }
             from = to;
+            start = out.len();
+            eq = self.equalities.len();
             out.extend(self.where_bounds(part));
         }
-        out
+        (out, start, eq)
     }
 
     /// The trait bounds the `where` clause of a declaration writes.
@@ -3533,19 +3547,7 @@ pub(crate) fn read_generics(
     decl: Node<'_>,
     outer: &[Generic],
 ) -> Vec<Generic> {
-    let mut out = declared_generics(reader, file, decl, outer);
-    if decl.kind() == K::TraitItem && decl.child(K::WheneverClause).is_some() {
-        for g in &mut out[outer.len()..] {
-            for n in guard_nodes(decl, reader.text(file), &g.name) {
-                let b = reader.node(file, n);
-                inherit_bound(reader, file, b, &mut Vec::new(), g);
-                if Marker::of(reader, file, b).is_none() {
-                    g.bound_nodes.push(n);
-                }
-            }
-        }
-    }
-    out
+    declared_generics(reader, file, decl, outer)
 }
 
 pub(crate) fn declared_generics(
@@ -3670,7 +3672,7 @@ pub(crate) fn declared_generics(
 }
 
 fn guard_nodes(decl: Node<'_>, text: &str, name: &str) -> Vec<u32> {
-    decl.child(K::WheneverClause)
+    decl.child(K::WhereClause)
         .into_iter()
         .flat_map(|clause| clause.children())
         .filter(|p| {
@@ -5085,9 +5087,7 @@ fn interface(
         .map(|b| b.index())
         .collect::<Vec<_>>();
     bounds.extend(lower.requirements(self_ty, &inherited));
-    // Self guards use the existing supertrait dictionary and cycle checks.
     let guards = guard_nodes(decl, reader.text(item.file), "Self");
-    bounds.extend(lower.requirements(self_ty, &guards));
     let equalities = std::mem::take(&mut lower.equalities);
     let associated = lower.associated(decl, Some(&app));
     // what the trait's bounds fix holds in its members too
@@ -5102,7 +5102,7 @@ fn interface(
             classes.push((0, c));
         }
     }
-    if decl.child(K::WheneverClause).is_some() {
+    if decl.child(K::WhereClause).is_some() {
         for (i, g) in generics.iter().enumerate() {
             for n in guard_nodes(decl, reader.text(item.file), &g.name) {
                 if let Some(c) = Marker::of(reader, item.file, reader.node(item.file, n)) {
@@ -5532,6 +5532,12 @@ impl FnSig {
         }
         self.self_ty = self.self_ty.map(&mut *mv);
         self.written_receiver = self.written_receiver.map(&mut *mv);
+        if let Some(cs) = &mut self.conditions {
+            map_bounds(&mut cs.bounds, &mut cs.equalities, mv);
+            for (ty, _) in &mut cs.classes {
+                *ty = mv(*ty);
+            }
+        }
         for t in self.logical_tys.iter_mut().flatten() {
             *t = mv(*t);
         }
@@ -5941,6 +5947,7 @@ fn constant_fn(
     let imp = owner.map(|(_, imp)| imp);
     FnSig {
         projected_copy: Vec::new(),
+        conditions: None,
         inherited_generics: imp.map_or(0, |i| i.generics.len()),
         needs: Vec::new(),
         name: name.map_or_else(String::new, |n| n.text(reader.text(file)).to_string()),
@@ -6187,7 +6194,25 @@ fn function(
     }
     // Result projections can also inherit from a where predicate.
     // Lower the predicates once all value parameters are in scope.
-    let bounds = lower.bounds_within(implementation.map(|i| (i, outer.len())), n);
+    let (bounds, start, eq) = lower.bounds_within(implementation.map(|i| (i, outer.len())), n);
+    let conditions = (self_ty.is_some() && n.child(K::WhereClause).is_some()).then(|| {
+        let mut conditions = Conditions {
+            bounds: bounds[start..].to_vec(),
+            equalities: lower.equalities[eq..].to_vec(),
+            classes: vec![],
+        };
+        for p in where_predicates(n) {
+            let Some(subject) = p.children().find(|c| is_type_node(c.kind())) else {
+                continue;
+            };
+            for b in p.child(K::Bounds).into_iter().flat_map(|bs| bs.children()) {
+                if let Some(c) = Marker::of(reader, file, b) {
+                    conditions.classes.push((lower.ty(subject), c));
+                }
+            }
+        }
+        Box::new(conditions)
+    });
     if n.child(K::WhereClause).is_some() {
         lower.extra_bounds = &bounds;
     }
@@ -6383,8 +6408,18 @@ fn function(
         })
         .collect();
     let logical_tys = logical_tys(&mut lower, file, &generics);
+    if let Some(cs) = &conditions {
+        for &(ty, c) in &cs.classes {
+            if c != Marker::Discard
+                && let Kind::Param(slot) = sigs.interner.kind(ty)
+            {
+                c.apply(&mut generics[slot as usize]);
+            }
+        }
+    }
     sigs.fns.push(FnSig {
         inherited_generics: outer.len(),
+        conditions,
         needs,
         name: name.map_or_else(String::new, |n| n.text(text).to_string()),
         file,

@@ -373,6 +373,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
     for &m in &tr.methods {
         let method = &sigs.fns[m.0 as usize];
         if constrained(sigs, method)
+            && (static_accessor(sigs, method) || !method.projected_copy.is_empty())
             && resolved
                 .world
                 .file(method.file)
@@ -407,7 +408,55 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
             .then(|| (g.name.clone(), (g.copy, !g.maybe_linear)))
         })
         .collect();
+    let mut law_guards = vec![];
+    for &m in &tr.methods {
+        let f = &sigs.fns[m.0 as usize];
+        let Some(conditions) = &f.conditions else {
+            continue;
+        };
+        if !f.logic
+            || resolved
+                .world
+                .file(f.file)
+                .parsed
+                .tree
+                .node(f.node)
+                .child(K::Block)
+                .is_some()
+        {
+            continue;
+        }
+        let mut guards = vec![];
+        for b in &conditions.bounds {
+            if let Kind::Param(i) = e.view.kind(b.receiver) {
+                if !b.arguments.is_empty() {
+                    continue;
+                }
+                guards.push((
+                    i as usize,
+                    t::LawCondition::Trait(e.path(item_path(resolved, sigs, b.interface))),
+                ));
+            }
+        }
+        for &(u, c) in &conditions.classes {
+            use crate::founded::markers::Marker;
+            let Kind::Param(i) = e.view.kind(u) else {
+                continue;
+            };
+            let condition = match c {
+                Marker::Copy => t::LawCondition::Copy,
+                Marker::Discard => t::LawCondition::Discard,
+                Marker::Logical => t::LawCondition::Logical,
+                _ => continue,
+            };
+            guards.push((i as usize, condition));
+        }
+        if !guards.is_empty() {
+            law_guards.push((f.name.clone(), guards));
+        }
+    }
     let kind = t::DeclKind::Trait(t::TraitDecl {
+        law_guards,
         param_classes,
         type_params,
         indices,
@@ -1851,6 +1900,23 @@ impl<'a> Emit<'a> {
             generic.push((local, None));
         }
         let (mut type_params, mut wheres) = self.type_params(decl, &f.generics, &f.bounds, true)?;
+        // An implementation proof over an already constructed subject
+        // uses selected dictionaries in the term itself. Only parameter
+        // bounds become extra abstract dictionary arguments.
+        if f.logic
+            && f.owner.is_some()
+            && let Some(c) = &f.conditions
+        {
+            for b in &c.bounds {
+                if !matches!(self.view.kind(b.receiver), Kind::Param(_)) {
+                    let u = self.ty(decl, b.receiver)?;
+                    let t = self.trait_ref(decl, b)?;
+                    if let Some(j) = wheres.iter().rposition(|w| w.ty == u && w.bound == t) {
+                        wheres.remove(j);
+                    }
+                }
+            }
+        }
         // the implementation's come first, after its own parameters: each
         // of its functions takes the parameters it has
         let of_impl = f.owner.map_or(0, |id| {
@@ -2804,6 +2870,20 @@ impl<'a> Emit<'a> {
     fn impl_ref(&mut self, at: Node<'_>, c: &CallImpl) -> R<t::ImplRef> {
         Ok(match c {
             CallImpl::Bound(b) => {
+                if self.owner.is_some() && !matches!(self.view.kind(b.receiver), Kind::Param(_)) {
+                    let mut store =
+                        crate::ty::Types::resume(&self.sigs.interner, self.view.local.clone());
+                    if let Some(met) = crate::founded::constructed_evidence(
+                        self.sigs,
+                        &mut store,
+                        self.owner,
+                        self.assumed,
+                        b,
+                    ) {
+                        self.read_more(at, store.into_local())?;
+                        return self.impl_ref(at, &met);
+                    }
+                }
                 let r = self.trait_ref(at, b)?;
                 let receiver = self.ty(at, b.receiver)?;
                 t::ImplRef::Bound(r, receiver)

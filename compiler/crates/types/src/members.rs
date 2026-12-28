@@ -100,6 +100,7 @@ fn required(
                 .iter()
                 .any(|id| sigs.fns[id.0 as usize].name == m.name)
             && reader.node(m.file, m.node).child(K::Block).is_none()
+            && !crate::founded::omission::impossible(reader, sigs, imp, m)
         {
             missing.push(("function", &m.name, m.file, m.name_span));
         }
@@ -158,6 +159,31 @@ struct Member<'a, 'r> {
 }
 
 impl Member<'_, '_> {
+    fn same_conditions(&mut self, args: &[Ty]) -> bool {
+        let (a, b) = (&self.own.conditions, &self.declared.conditions);
+        let (Some(x), Some(y)) = (a, b) else {
+            return a.is_none() && b.is_none();
+        };
+        x.bounds.len() == y.bounds.len()
+            && x.classes.len() == y.classes.len()
+            && x.equalities.len() == y.equalities.len()
+            && x.bounds.iter().zip(&y.bounds).all(|(l, r)| {
+                l.interface == r.interface
+                    && l.arguments.len() == r.arguments.len()
+                    && self.same(l.receiver, r.receiver, args)
+                    && l.arguments
+                        .iter()
+                        .zip(&r.arguments)
+                        .all(|(&a, &b)| self.same(a, b, args))
+            })
+            && x.classes
+                .iter()
+                .zip(&y.classes)
+                .all(|(&(a, c), &(b, d))| c == d && self.same(a, b, args))
+            && x.equalities.iter().zip(&y.equalities).all(|(l, r)| {
+                self.same(l.projection, r.projection, args) && self.same(l.value, r.value, args)
+            })
+    }
     fn compare(&mut self, receiver: Ty, arguments: &[Ty], impl_count: usize, trait_count: usize) {
         let (own, declared) = (self.own, self.declared);
         let own_generics = &own.generics[impl_count.min(own.generics.len())..];
@@ -234,6 +260,22 @@ impl Member<'_, '_> {
                 return self.report(codes::WRONG_COUNT, message, own.name_span, "declared here");
             }
             _ => {}
+        }
+        if !self.same_conditions(&args) {
+            let message = format!(
+                "the conditions on `{}` differ from its declaration in `{}`",
+                own.name, self.trait_name
+            );
+            self.report(
+                codes::GENERIC_REQUIREMENT,
+                message,
+                own.name_span,
+                "the trait declares this method here",
+            );
+            if let Some(d) = self.found.take() {
+                self.found=Some(d.help("repeat the method's where conditions after substituting the implementation types"));
+            }
+            return;
         }
         // A bare logical receiver means ModelOf<Self>. When only one
         // side spells a type, compare in the same scopes as the parameters.

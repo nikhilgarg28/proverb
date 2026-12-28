@@ -686,13 +686,7 @@ pub(super) fn runtime(
     let mut term = |x: &str| c::tree::id(st, &Term::Var { x: x.into() });
     let target = c::Target {
         callee: c::Callee::Fn { g: path.into() },
-        types: sig
-            .type_params
-            .iter()
-            .map(|p| c::Ty::Param {
-                name: p.name.clone(),
-            })
-            .collect(),
+        types: sig.type_params.iter().map(c::TyParam::arg).collect(),
         indices: sig.generic.iter().map(|(x, _)| term(x)).collect(),
         // each bound by itself (`core.check.evidence`)
         evidence: sig

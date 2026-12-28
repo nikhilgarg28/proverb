@@ -1,7 +1,7 @@
 //! Compiler-checked type bounds (RFC 0178). Keep resolved identities,
 //! including the subject slot. A class is checked structurally and has
 //! no implementation head to search for or dictionary to pass.
-use super::{BOUND_LIMIT, whenever};
+use super::{BOUND_LIMIT, omission};
 use crate::codes;
 use crate::items::{Generic, Reader, Sigs, TraitApplication};
 use crate::items::{last_args, last_segment, std_name};
@@ -100,7 +100,7 @@ impl Marker {
                 }
                 Kind::LocalTerm(_) | Kind::ScopeKey(_) | Kind::LocalIndex(..) => false,
                 _ if self == Self::Closed => {
-                    todo.extend(whenever::parts(store, t));
+                    todo.extend(omission::parts(store, t));
                     true
                 }
                 Kind::Tuple(l) => {
@@ -149,7 +149,7 @@ impl Marker {
         Ok(Some(ns))
     }
 
-    pub(super) fn holds(
+    pub(crate) fn holds(
         self,
         reader: &Reader<'_>,
         sigs: &Sigs,

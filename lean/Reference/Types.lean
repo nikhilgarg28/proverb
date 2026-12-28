@@ -862,7 +862,7 @@ def typeClass? (w : World) (fi b : Nat) : Option String := do
 
 def guardNodes (f : SFile) (decl : Nat) (name : String) : Array Nat := Id.run do
   let mut out := #[]
-  for pred in ((f.child decl "WheneverClause").map f.nodes).getD #[] do
+  for pred in ((f.child decl "WhereClause").map f.nodes).getD #[] do
     if (f.child pred "PathType").map f.text != some name then continue
     out := out ++ ((f.child pred "Bounds").map f.nodes).getD #[]
   return out
@@ -1916,7 +1916,7 @@ def clauseBounds (w : World) (sc : TyScope) (decl : Nat) (clause : String) : Arr
   return out
 
 def declarationBounds (w : World) (sc : TyScope) (decl : Nat) : Array TraitApplication :=
-  boundsOf w sc ++ clauseBounds w sc decl "WhereClause" ++ clauseBounds w sc decl "WheneverClause"
+  boundsOf w sc ++ clauseBounds w sc decl "WhereClause"
 
 /-- Both Drop checks use the resolved language item (values.drop.trait). -/
 def namesDrop (w : World) (fi tok : Nat) : Bool :=
@@ -2049,7 +2049,11 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
     let some subject := (f.nodes pred).find? (fun c => isType (f.kind c)) | continue
     let .param i := readTy w context subject | continue
     let bs := ((f.child pred "Bounds").map f.nodes).getD #[]
-    gens := gens.modify i fun g => {g with boundNodes := g.boundNodes ++ bs}
+    let cs := inheritedClasses w fi bs
+    gens := gens.modify i fun g =>
+      let stronger := g.withClasses (cs ++ g.classes)
+      {stronger with boundNodes := g.boundNodes ++ bs,
+                     maybeLinear := g.maybeLinear && !cs.contains "Copy" && !cs.contains "Discard"}
   -- the parameters a `needs` or `gives` entry mentions
   for clause in (f.nodes n).filter (fun c => f.kind c == "Needs" || f.kind c == "Gives") do
     for tok in [clause:f.elems[clause]!.next] do

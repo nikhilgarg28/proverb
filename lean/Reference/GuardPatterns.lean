@@ -3,7 +3,7 @@ import Proverb.GenericHead
 /-! RFC 0173. Small executable model of the two different head tests.
 Inputs are already freshened, uniform heads. An index occupies a variable
 position, including under a repeated ordinary type. No change to Core. -/
-namespace Reference.Whenever
+namespace Reference.GuardPatterns
 open Proverb.GenericHead
 
 inductive Intersection where
@@ -56,4 +56,4 @@ private def z := Pattern.variable 2
 #guard (List.range 8).all fun i => (List.range 8).all fun j =>
   covers [pair (.variable i) (.variable j)] [] [pair z z] [] == (i == j)
 
-end Reference.Whenever
+end Reference.GuardPatterns
