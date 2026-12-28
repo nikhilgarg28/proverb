@@ -2289,5 +2289,68 @@
         "scope": "Method selection requires the published decision and all its premises."
       }
     ]
+  },
+  "Proposition construction, elimination and proof-only bindings": {
+    "rules": [
+      "logic.fn.total.prop",
+      "logic.prop.build.parts",
+      "logic.prop.decl.parts",
+      "logic.prop.decl.recursive",
+      "logic.prop.match.let",
+      "logic.prop.match.parts",
+      "logic.prop.match.proof"
+    ],
+    "open": "Connect the resolved parts to constructor elaboration and the formation of recursive hypotheses for arbitrary self-references.",
+    "evidence": [
+      {
+        "proof": "PartUse.same_order",
+        "rules": [
+          "logic.prop.decl.parts",
+          "logic.prop.build.parts",
+          "logic.prop.match.parts"
+        ],
+        "scope": "Building an arm and taking it apart align the same propositions in the same order."
+      },
+      {
+        "proof": "PropOccurrence.grouped",
+        "rules": [
+          "logic.prop.decl.parts",
+          "logic.prop.decl.recursive"
+        ],
+        "scope": "Grouping prevents decomposition and forbids an otherwise exposed self-reference."
+      },
+      {
+        "proof": "PartEvidence.eliminate",
+        "rules": [
+          "logic.prop.build.parts",
+          "logic.prop.match.parts"
+        ],
+        "scope": "Every successful construction supplies all proofs of every aligned pattern."
+      },
+      {
+        "proof": "ProofExit.facts",
+        "rules": [
+          "logic.prop.match.let",
+          "logic.prop.match.parts"
+        ],
+        "scope": "Every named or unnamed slot retains its proof before a witness-free continuation."
+      },
+      {
+        "proof": "ArmCases.explicit_match",
+        "rules": [
+          "logic.prop.match.proof",
+          "logic.prop.match.let"
+        ],
+        "scope": "Changing a let to an explicit match changes permission to produce a value even with no witnesses."
+      },
+      {
+        "proof": "PartUse.combined",
+        "rules": [
+          "logic.prop.match.parts",
+          "logic.fn.total.prop"
+        ],
+        "scope": "A name for a multiple-part condition cannot be a separately bound induction hypothesis."
+      }
+    ]
   }
 }

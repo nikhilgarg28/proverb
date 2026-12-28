@@ -3800,6 +3800,19 @@
       }
     ]
   },
+  "logic.fn.total.prop": {
+    "open": "Prove structural descent along names and applications at one fixed parameter for all calls, and the alternative of an explicit measure.",
+    "parts": [
+      {
+        "quote": "for an arm with one part, `@ h` names that part",
+        "scope": "A lone pattern name identifies a single part exactly when the arm has one part.",
+        "proofs": [
+          "PartUse.singleton",
+          "PartUse.combined"
+        ]
+      }
+    ]
+  },
   "logic.if": {
     "complete": "At a logical conditional with resolved operand types, the partition of the condition, the branch contexts and the selected result are exact. Includes RFC 0113 on both kinds of proof-carrying condition.",
     "parts": [
@@ -3862,19 +3875,290 @@
       "litmus/logic-decide/proposition-condition.reject.prvb": "DecisionCases.proposition"
     }
   },
-  "logic.prop.match.proof": {
-    "open": "Formalize proof elimination and witness scope, including impossible alternatives. Connect the equality of proofs to the impossibility of extracting which witness was used.",
+  "logic.prop.build.parts": {
+    "complete": "Judgment at an arm instantiated with its actual witnesses. The dependent sequence of propositions carries checked, missing or invalid evidence for a submitted term at its expected proposition.",
     "parts": [
       {
-        "quote": "Any two proofs of one proposition are the same proof, so a proof does not record which witness it was built with.",
-        "scope": "For any dependent proof component, equality of the data gives equality of both proof-bearing values. The derived bit is independent of the proof.",
+        "quote": "In `Name::Arm(witnesses) @ (p1, .., pn)` with two or more proofs, each `pi` proves the arm's `i`th part for the witnesses and the proofs before it, and `n` is the number of parts.",
+        "scope": "Separate proofs must align with all parts and establish each proposition using the proofs before it.",
+        "exhaustive": "Quantifies over dependent families of arbitrary length and all proof statuses. Every success implies the whole condition and permits elimination.",
+        "proofs": [
+          "PartUse.count",
+          "PartUse.assigned",
+          "PartUse.same_order",
+          "PartEvidence.supplied",
+          "PartEvidence.verified",
+          "PartEvidence.built",
+          "PartEvidence.condition",
+          "PartEvidence.eliminate",
+          "ArmCases.two_steps",
+          "ArmCases.swapped",
+          "ArmCases.via_names"
+        ]
+      },
+      {
+        "quote": "`@ h` or `@ (h)`, with one proof, proves the whole condition as `logic.prop.build` says.",
+        "scope": "The one-term syntax targets the whole condition including all dependent parts.",
+        "exhaustive": "A singleton is checked against the whole for any arity, even where separate proofs would be required to name the parts.",
+        "proofs": [
+          "ArmCases.one_term",
+          "PartEvidence.verified"
+        ]
+      },
+      {
+        "quote": "Two or more proofs for an arm with another number of parts is P0293, which gives the arm's number of parts and suggests `@ (..)` with that many proofs or `@ h`. ``` let r = Reachable::Via(m) @ (step, rest); // two parts, two proofs let s = Reachable::Via(m) @ (both); // one proof: of the whole condition let t = Reachable::Via(m) @ (step, rest, x); // P0293: `Via` has 2 parts ```",
+        "scope": "Count mismatch is P0293 with the actual and expected counts and both suggested forms.",
+        "exhaustive": "Count failure takes precedence over proof checking and is distinct from an unproved claim with the correct arity.",
+        "proofs": [
+          "PartUse.wrong",
+          "PartEvidence.refused",
+          "ArmCases.extra_proof",
+          "ArmCases.together"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/inductive-propositions/reachable-build.accept.json": "ArmCases.two_steps",
+      "litmus-packages/inductive-propositions/build-parts-count.reject.json": "ArmCases.extra_proof"
+    }
+  },
+  "logic.prop.decl.parts": {
+    "complete": "At the resolved final expression the ordered list, available facts and operand binders are determined for every chain. Ordinary checking of an individual expression in a context is a parameter.",
+    "parts": [
+      {
+        "quote": "The *parts* of an arm's condition are the operands of the chain of `&&` that is the final expression of its block, read without regard to associativity as in `logic.facts.flow`.",
+        "scope": "Decompose the ungrouped outer conjunction, preserving left to right order through every reassociation.",
+        "exhaustive": "The grammar covers leaves and binary nodes of arbitrary depth. The output is nonempty and both construction and elimination see the same order.",
+        "proofs": [
+          "ArmParts.operands",
+          "ArmParts.associative",
+          "ArmParts.nonempty",
+          "PartUse.same_order"
+        ]
+      },
+      {
+        "quote": "A parenthesized operand is one part, whatever it holds; a named operand `(h: c)` is the part `c`, and `h` names its proof in the later parts. A comparison chain `0 <= i < n` is one part. A condition that is not a chain of `&&` has one part, itself. `Via(middle: State) => { transition(from, middle) && Reachable(middle, to) }` has two parts; `{ (a && b) || c }` and `{ (a && b) }` have one.",
+        "scope": "Each named, grouped, comparison or other leaf contributes exactly one proposition. Parentheses keep their interior opaque to self-reference. Only a named operand adds an explicit proof identifier.",
+        "exhaustive": "Every leaf rule is in the Parts relation. The two-part Via, the one-part grouped condition and the later reference to an earlier proof exercise that distinction.",
+        "proofs": [
+          "PropOccurrence.grouped",
+          "ArmCases.reachable",
+          "ArmCases.together",
+          "ArmCases.hidden",
+          "ArmCases.dependent"
+        ]
+      },
+      {
+        "quote": "Each part is checked knowing the parts before it (`logic.facts.flow`).",
+        "scope": "Each premise receives exactly the preceding facts. Every explicit reference to another operand requires its binder in that prefix.",
+        "exhaustive": "The prefix characterization quantifies over all decompositions, including a first part, unnamed facts and missing or later names.",
+        "proofs": [
+          "ArmParts.scope",
+          "ArmParts.declared",
+          "ArmParts.bad_scope",
+          "ArmCases.late"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/inductive-propositions/parts-dependent.accept.json": "ArmCases.dependent",
+      "litmus-packages/inductive-propositions/parts-dependent-order.reject.json": "ArmCases.late",
+      "litmus-packages/inductive-propositions/parts-grouped.reject.json": "ArmCases.together",
+      "litmus-packages/inductive-propositions/self-reference-in-parentheses.reject.json": "ArmCases.hidden"
+    }
+  },
+  "logic.prop.decl.recursive": {
+    "complete": "For each arm the input includes each resolved final part and opaque regions for witness types, local declarations and other types. Regions carry every resolved declaration mention. The judgment is per region and imposes no traversal order across regions.",
+    "parts": [
+      {
+        "quote": "A declared proposition `R` may refer to itself only in a part of an arm's condition, written in the final expression of the arm's block. Each such *self-reference* is the whole part, or the whole part under a prefix of `forall |x: T, ..|` binders and right sides of `==>` whose left sides do not mention `R`: `forall |x: Nat| x < n ==> R(x, m)`.",
+        "scope": "The only recursive site is the root of a part, possibly under an arbitrary sequence of quantifiers and right sides of implications. Record the arguments in order.",
+        "exhaustive": "Induction on the shape is exhaustive. The route exists exactly for a legal occurrence of this declaration. Empty and mixed prefixes are included.",
+        "proofs": [
+          "PropOccurrence.exposed",
+          "PropOccurrence.direct",
+          "PropOccurrence.inspected",
+          "ArmCases.reachable",
+          "ArmCases.accessible",
+          "ArmCases.parity"
+        ]
+      },
+      {
+        "quote": "It is nowhere else: never under `!`, `||`, `<==>`, `exists`, `if` or `match`, or the left side of `==>`; never inside a parenthesized part, an argument of another proposition or of a logic fn, a comparison or `===`; never in a `let` of the arm's block, a witness's type, its own arguments or a type.",
+        "scope": "All other positions are opaque or disallowed. Check each domain, premise and argument, even when the body would be a permitted occurrence.",
+        "exhaustive": "Opaque positions carry every nested reference. The first bad region is located for any position tag, with separate paths for own arguments, premises and binder types.",
+        "proofs": [
+          "PropOccurrence.grouped",
+          "PropOccurrence.located",
+          "ArmCases.argument",
+          "ArmCases.witness",
+          "ArmCases.negative",
+          "ArmCases.hidden",
+          "ArmCases.existential",
+          "ArmCases.negation",
+          "ArmCases.disjunction"
+        ]
+      },
+      {
+        "quote": "A violation is P0239, which names the arm and the position and says how to write it instead (another arm for `||`, a witness for `exists`, a part for a witness). ``` prop Reachable(from: State, to: State) { Same => { from === to } Via(middle: State) => { transition(from, middle) && Reachable(middle, to) } // allowed } prop Bad(n: Nat) { Flip => { Bad(n) ==> n === 0 } // P0239: on the left of `==>` } ```",
+        "scope": "Report P0239 with the arm, location and the alternatives of a separate arm, witness or separate part.",
+        "exhaustive": "The failure equivalence determines the entire diagnostic data, including the help choices, for every rejected region.",
+        "proofs": [
+          "PropOccurrence.reported"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/inductive-propositions/forall-part.accept.json": "ArmCases.accessible",
+      "litmus-packages/inductive-propositions/reachable-build.accept.json": "ArmCases.reachable",
+      "litmus-packages/inductive-propositions/single-family-parity.accept.json": "ArmCases.parity",
+      "litmus-packages/inductive-propositions/self-reference-in-argument.reject.json": "ArmCases.argument",
+      "litmus-packages/inductive-propositions/self-reference-in-parentheses.reject.json": "ArmCases.hidden",
+      "litmus-packages/inductive-propositions/self-reference-in-witness.reject.json": "ArmCases.witness",
+      "litmus-packages/inductive-propositions/self-reference-negative.reject.json": "ArmCases.negative",
+      "litmus-packages/inductive-propositions/self-reference-under-exists.reject.json": "ArmCases.existential",
+      "litmus-packages/inductive-propositions/self-reference-under-not.reject.json": "ArmCases.negation",
+      "litmus-packages/inductive-propositions/self-reference-under-or.reject.json": "ArmCases.disjunction"
+    }
+  },
+  "logic.prop.match.let": {
+    "complete": "For a resolved let the selected arm, its instantiated parts, witness identities, remaining arm count and result kind determine the form of elimination. This is RFC 0131’s proof projection boundary.",
+    "parts": [
+      {
+        "quote": "Where the declaration has one arm and that arm has no witnesses, a `let` that takes a proof apart binds only proofs. It may stand wherever a `let` may, also in a function that runs, and the code after it may produce any value: each part is a fact there, as in the arm of a match, and each name is bound to the proof of its part.",
+        "scope": "A witness-free single arm introduces all its facts, associates names with their proofs and permits any subsequent result. Additional arms prevent the let.",
+        "exhaustive": "All patterns and all logical, proof and running result kinds are included. Slots retain anonymous facts. The result is independent of the proof supplied.",
+        "proofs": [
+          "ProofExit.routed",
+          "ProofExit.refused",
+          "ProofExit.bound",
+          "ProofExit.projection",
+          "ProofExit.facts",
+          "ProofExit.lookup",
+          "ProofExit.erased",
+          "ArmCases.within",
+          "ArmCases.below",
+          "ArmCases.two_arms",
+          "ArmCases.explicit_match"
+        ]
+      },
+      {
+        "quote": "If the arm has witnesses, the code after the `let` is the arm of a match, so it produces a proof (`logic.prop.match.proof`). ``` prop Within(n: Nat, low: Nat, high: Nat) { Is => { low <= n && n < high } } fn read(xs: &[u32], i: usize, h: @Within(i, 0, xs.len())) -> u32 { let Within::Is @ (_, below) = h; // below: @(i < xs.len()) xs[i] } ```",
+        "scope": "The body following a witness-binding let is the minor premise and must produce a proof. The Within example instead uses projection before indexing.",
+        "exhaustive": "Any positive number of witnesses invokes the proof-result restriction regardless of use. In the witness-free case the extracted bound justifies an actual list access.",
+        "proofs": [
+          "ProofExit.permitted",
+          "ProofExit.blocked",
+          "ArmCases.halve",
+          "ArmCases.within"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/let-takes-a-proof/before-a-logical-value.accept.json": "ArmCases.below",
+      "litmus-packages/let-takes-a-proof/in-running-code.accept.json": "ArmCases.within",
+      "litmus-packages/let-takes-a-proof/of-two-arms.reject.json": "ArmCases.two_arms",
+      "litmus-packages/let-takes-a-proof/with-a-witness.reject.json": "ArmCases.halve"
+    }
+  },
+  "logic.prop.match.parts": {
+    "complete": "At each resolved proof pattern, either in a match or a let, the alignment judgment identifies each name and proof target. Its semantics follows from the evidence of the instantiated arm.",
+    "parts": [
+      {
+        "quote": "In a match or a `let` on a proof, the proof pattern `Name::Arm(w..) @ (h1, .., hn)` with two or more names binds each `hi` to a proof of the arm's `i`th part, where `n` is the number of parts and each `hi` is a name or `_`.",
+        "scope": "Multiple slots align in exact order. Each slot has its own proof. An underscore consumes a slot and introduces no name.",
+        "exhaustive": "Covers all name and underscore combinations and all dependent families. The same positions are used when building and taking apart.",
+        "proofs": [
+          "PartUse.count",
+          "PartUse.assigned",
+          "PartUse.same_order",
+          "PartEvidence.slots",
+          "PartEvidence.eliminate",
+          "ProofExit.bound",
+          "ProofExit.projection",
+          "ProofExit.facts",
+          "ProofExit.lookup",
+          "ArmCases.dependent",
+          "ArmCases.via_names",
+          "ArmCases.within"
+        ]
+      },
+      {
+        "quote": "`@ h` binds the whole condition, as `logic.prop.match` says; for an arm with one part that is the part.",
+        "scope": "The single name denotes precisely the whole condition. That names the individual part only for singleton arms.",
+        "exhaustive": "No multiple-part whole name is mistaken for a separate recursive premise.",
+        "proofs": [
+          "PartUse.singleton",
+          "PartUse.combined"
+        ]
+      },
+      {
+        "quote": "Two or more names for an arm with another number of parts is P0293. ``` match r { Reachable::Same @ eq => .., // eq: @(from === to) Reachable::Via(m) @ (step, rest) => .., // step: @transition(from, m), rest: @Reachable(m, to) } ```",
+        "scope": "More than one slot with a count mismatch raises P0293.",
+        "exhaustive": "Every mismatch fails even when some slots are anonymous. Single-slot patterns bypass this count test.",
+        "proofs": [
+          "PartUse.wrong",
+          "ArmCases.extra_name"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/inductive-propositions/parts-dependent.accept.json": "ArmCases.dependent",
+      "litmus-packages/inductive-propositions/reachable-le.accept.json": "ArmCases.via_names",
+      "litmus-packages/inductive-propositions/reachable-trans.accept.json": "ArmCases.via_names",
+      "litmus-packages/let-takes-a-proof/in-running-code.accept.json": "ArmCases.within",
+      "litmus-packages/inductive-propositions/match-parts-count.reject.json": "ArmCases.extra_name"
+    }
+  },
+  "logic.prop.match.proof": {
+    "complete": "The input distinguishes the empty elimination of False or an armless family from a nonempty covered match, and includes the local witness identities and all references to them outside the match. RFC 0131 leaves explicit matches unchanged.",
+    "parts": [
+      {
+        "quote": "A match on a proof produces a proof. A witness is available inside the match and does not leave it as a value: it cannot be the result of a logic fn that is not a proof, be bound for use after the match, or appear in a type outside it. A match on a proof that produces a value, whether or not it is a witness, is P0232.",
+        "scope": "A nonempty match is proof-valued. Result, binding and external type references cannot take a local witness outside the arm.",
+        "exhaustive": "Checks every result kind and every outside use. The rule applies even with no witnesses. A value result is P0232.",
+        "proofs": [
+          "ProofExit.scope",
+          "ProofExit.permitted",
+          "ProofExit.blocked",
+          "ProofExit.routed",
+          "ProofExit.refused",
+          "ArmCases.index_of",
+          "ArmCases.no_escape",
+          "ArmCases.halve",
+          "ArmCases.explicit_match"
+        ]
+      },
+      {
+        "quote": "The one exception is the empty match on a proof of `False`, or of a declared proposition with no arms, which is `unreachable` ([logic.unreachable](#holes)).",
+        "scope": "Empty elimination is unreachable at any result kind. Both a false proof and evidence indexed by an empty set of arms entail any goal.",
+        "exhaustive": "No empty case needs a witness or further proof of its result.",
+        "proofs": [
+          "ProofExit.impossible",
+          "ArmCases.no_arms"
+        ]
+      },
+      {
+        "quote": "Any two proofs of one proposition are the same proof, so a proof does not record which witness it was built with. `Among::At(0) @ _` and `Among::At(1) @ _` are one proof of `Among(5, [5, 5])`; a function that returned \"the\" index would have to return both.",
+        "scope": "Proof irrelevance prevents an observer, including a derived comparison or a proof-only let, from identifying a witness. The two positions of 5 give an explicit contradiction for an extractor.",
+        "exhaustive": "All functions of a proof have the same result for any two inhabitants. Returning both distinct positions is impossible.",
         "proofs": [
           "DecidableDerive.proof_fields",
           "DecidableDerive.independent",
-          "DeriveDecisionCases.omitted"
+          "DeriveDecisionCases.omitted",
+          "ProofExit.indistinguishable",
+          "ProofExit.cannot_extract",
+          "ProofExit.erased"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus-packages/inductive-propositions/no-arms-absurd.accept.json": "ArmCases.no_arms",
+      "litmus/logic-prop/witness-leaves-proof.reject.prvb": "ArmCases.index_of",
+      "litmus-packages/inductive-propositions/or-into-value.reject.json": "ArmCases.explicit_match",
+      "litmus-packages/inductive-propositions/subsingleton-into-value.reject.json": "ArmCases.explicit_match",
+      "litmus-packages/let-takes-a-proof/with-a-witness.reject.json": "ArmCases.halve"
+    }
   },
   "logic.transport": {
     "open": "The proofs start at resolved positions and terms. Close the repeated-position question on #951, issues/transport-repeated-arguments.md. Relate position selection, argument matching and equality proof elaboration to these steps. Review the combined move and erasure behavior for surrounding contexts.",

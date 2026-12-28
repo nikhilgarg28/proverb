@@ -524,6 +524,29 @@
     }
   },
   "Proof obligations": {
+    "ArmCases": {
+      "Reference.Validity.ArmParts.declare": ["dependent"],
+      "Reference.Validity.ArmParts.flatten": ["reachable"],
+      "Reference.Validity.PartEvidence.build": ["two_steps"],
+      "Reference.Validity.PartUse.assign": ["via_names"],
+      "Reference.Validity.ProofExit.bind": ["within"],
+      "Reference.Validity.ProofExit.route": ["explicit_match"],
+      "decide Reference.Validity.ArmParts.declare": ["late"],
+      "decide Reference.Validity.PartEvidence.build": ["extra_proof", "one_term", "swapped"],
+      "decide Reference.Validity.PartUse.assign": ["extra_name", "together"],
+      "decide Reference.Validity.ProofExit.bind": ["below", "halve", "two_arms"],
+      "decide Reference.Validity.ProofExit.route": ["index_of", "no_arms", "no_escape"],
+      "decide Reference.Validity.PropOccurrence.inspect": ["accessible", "argument", "disjunction", "existential", "hidden", "negation", "negative", "witness"],
+      "evidence": ["parity"]
+    },
+    "PartEvidence": {
+      "Reference.Validity.PartEvidence.build": ["refused"],
+      "Reference.Validity.PartEvidence.supply": ["supplied"],
+      "Reference.Validity.PartEvidence.verify": ["verified"],
+      "evidence": ["condition", "eliminate", "slots"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.PartEvidence.build": ["built"]
+    },
     "NamedCases": {
       "Reference.Validity.DecisionCall.select": ["at_any", "at_nat", "half"],
       "decide Reference.Validity.DecisionHeader.attach": ["bad_method", "one_way"],
@@ -644,6 +667,21 @@
     }
   },
   "Source checking": {
+    "PropOccurrence": {
+      "Reference.Validity.PropOccurrence.expose": ["located"],
+      "Reference.Validity.PropOccurrence.inspect": ["reported"],
+      "evidence": ["direct", "grouped"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.PropOccurrence.expose": ["exposed"],
+      "verdict Reference.Validity.PropOccurrence.inspect": ["inspected"]
+    },
+    "ArmParts": {
+      "Reference.Validity.ArmParts.declare": ["bad_scope"],
+      "Reference.Validity.ArmParts.flatten": ["associative", "nonempty", "operands"],
+      "Reference.Validity.ArmParts.scan": ["scope"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ArmParts.declare": ["declared"]
+    },
     "NamedDecision": {
       "Reference.Validity.DecisionCall.Meaning.value": ["opening", "reading"],
       "Reference.Validity.DecisionCall.select": ["sealed"],
@@ -698,6 +736,25 @@
     }
   },
   "Source typing": {
+    "ProofExit": {
+      "Reference.Validity.ProofExit.bind": ["facts"],
+      "Reference.Validity.ProofExit.minor": ["blocked"],
+      "Reference.Validity.ProofExit.named": ["lookup"],
+      "Reference.Validity.ProofExit.route": ["impossible", "refused"],
+      "decide Reference.Validity.ProofExit.bind": ["projection"],
+      "evidence": ["cannot_extract", "erased", "indistinguishable", "scope"],
+      "stage": ["bindingStage", "stage"],
+      "verdict Reference.Validity.ProofExit.bind": ["bound"],
+      "verdict Reference.Validity.ProofExit.minor": ["permitted"],
+      "verdict Reference.Validity.ProofExit.route": ["routed"]
+    },
+    "PartUse": {
+      "Reference.Validity.PartUse.assign": ["wrong"],
+      "decide Reference.Validity.PartUse.assign": ["singleton"],
+      "evidence": ["combined", "count", "same_order"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.PartUse.assign": ["assigned"]
+    },
     "LogicalIf": {
       "Reference.Validity.LogicalIf.context": ["formed"],
       "Reference.Validity.LogicalIf.named": ["binding"],

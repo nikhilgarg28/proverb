@@ -601,6 +601,49 @@ example : RuleTask.apply (some (Transforms.DecisionCall.stage (supplied 5) none)
     .pending = .reject () := rfl
 end
 
+section
+open Validity.ArmCases
+
+example : RuleTask.apply (some (Transforms.ArmParts.stage (fun _ _ => true)
+    (.both (.plain half.term) (.named 8 first.term)))) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.ArmParts.stage (fun _ _ => true)
+    (.both (.named 8 first.term) (.plain half.term)))) .pending =
+    .advance (.filled [even,half]) := rfl
+example : RuleTask.apply (some (Transforms.PropOccurrence.stage 0 1
+    (.all [] (.arrow [] (.call 0 []))))) .pending =
+    .advance (.filled (some [.value,.proof])) := rfl
+example : RuleTask.apply (some (Transforms.PropOccurrence.stage 0 1
+    (.all [] (.arrow [0] (.call 0 []))))) .pending =
+    .reject (.P0239 1 .premise [.separateArm,.introduceWitness,.separatePart]) := rfl
+example : RuleTask.apply (some (Transforms.PropOccurrence.stage 0 1
+    (.call 0 [0]))) .pending =
+    .reject (.P0239 1 .ownArgument [.separateArm,.introduceWitness,.separatePart]) := rfl
+example : RuleTask.apply (some (Transforms.PartUse.stage [first,rest]
+    (.many (some 2) none [none]))) .pending =
+    .reject (.P0293 2 3 [.separate 2,.whole]) := rfl
+example : RuleTask.apply (some (Transforms.PartUse.stage [first,rest]
+    (.one (some 3)))) .pending = .advance (.filled [(some 3,[first,rest])]) := rfl
+example : RuleTask.apply (some (Transforms.PartEvidence.stage (Validity.ArmCases.via 1 2 .same)
+    (whole 1 2 .same) (.many 10 11 []))) .pending =
+    .advance (.filled [(10,[first]),(11,[rest])]) := rfl
+example : RuleTask.apply (some Transforms.ArmCases.swapped) .pending =
+    .reject .unproved := rfl
+example : RuleTask.apply (some Transforms.ArmCases.extra_proof) .pending =
+    .reject (.count (.P0293 2 3 [.separate 2,.whole])) := rfl
+example : RuleTask.apply (some (Transforms.ProofExit.bindingStage [first,limit] [] 0
+    .runtimeValue (.many none (some 7) []))) .pending =
+    .advance (.filled ⟨[first,limit],[(7,[limit])],[],.projections⟩) := rfl
+example : RuleTask.apply (some (Transforms.ProofExit.bindingStage [first] [4] 0
+    .runtimeValue (.one none))) .pending = .reject (.inr .P0232) := rfl
+example : RuleTask.apply (some (Transforms.ProofExit.stage ⟨.ordinary [],.runtimeValue,[]⟩))
+    .pending = .reject .P0232 := rfl
+example : RuleTask.apply (some (Transforms.ProofExit.stage ⟨.ordinary [3],.proof,[(3,.inType)]⟩))
+    .pending = .reject .escapes := rfl
+example : RuleTask.apply (some (Transforms.ProofExit.stage ⟨.empty,.runtimeValue,[]⟩))
+    .pending = .advance (.filled .unreachable) := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -618,11 +661,14 @@ run_cmd do
         `Reference.Validity.RangeBound, `Reference.Validity.RangePlan,
         `Reference.Validity.RangeRun, `Reference.Validity.RangeCases,
         `Reference.Validity.DecisionHeader, `Reference.Validity.DecisionCall,
-        `Reference.Validity.NamedDecision, `Reference.Validity.NamedCases].any
+        `Reference.Validity.NamedDecision, `Reference.Validity.NamedCases,
+        `Reference.Validity.ArmParts, `Reference.Validity.PropOccurrence,
+        `Reference.Validity.PartUse, `Reference.Validity.PartEvidence,
+        `Reference.Validity.ProofExit, `Reference.Validity.ArmCases].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do
-          throwError "{name} unexpectedly uses {ax} in a decision judgment"
+          throwError "{name} unexpectedly uses {ax} in a decision or proposition judgment"
 
 open Lean in
 run_cmd do

@@ -2,6 +2,12 @@ import Lean.Util.CollectAxioms
 import Reference.Validity.Access
 import Reference.Validity.Apart
 import Reference.Validity.Arithmetic
+import Reference.Validity.ArmParts
+import Reference.Validity.ArmCases
+import Reference.Validity.PartUse
+import Reference.Validity.PartEvidence
+import Reference.Validity.PropOccurrence
+import Reference.Validity.ProofExit
 import Reference.Validity.ArrayLayout
 import Reference.Validity.AssociatedAdmission
 import Reference.Validity.AssociatedBounds

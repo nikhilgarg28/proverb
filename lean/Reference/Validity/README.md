@@ -661,6 +661,45 @@ including the recursive tree, a number with a proof of its bound, and
 the distinction between a proposition field and a proof field. The
 axiom audit excludes classical choice throughout these four modules.
 
+### Constructing and eliminating propositions
+
+[ArmParts](ArmParts.lean) splits the final, ungrouped conjunction of an
+arm. Each operand is checked with exactly its predecessors. The resolved
+input distinguishes references to other operand binders from ambient
+names. The local expression judgment is a parameter. A grouped
+conjunction is one part even when its interior mentions the proposition.
+
+[PropOccurrence](PropOccurrence.lean) inspects every resolved region
+individually. Only a final part can have an exposed head. Opaque regions
+include the declarations mentioned anywhere within that region, including
+its types. A recursive premise is a self call under zero or more
+quantifiers or implications with independent premises. Its route records
+the value and proof arguments needed to reach that call. A violation
+carries P0239, the arm, the position and the suggested forms.
+
+[PartUse](PartUse.lean) aligns both proofs and pattern slots. Every
+successful multiple-slot alignment projects to the original slots and
+the original parts in order. A single slot targets the whole, so only
+a singleton arm can supply an individual recursive premise in this form.
+[PartEvidence](PartEvidence.lean) interprets a resolved arm with its
+actual witnesses. Each later proposition can depend on the earlier proofs.
+The individual evidence judgments are inputs. An accepted construction
+supplies the proof needed by every aligned pattern, including one with
+anonymous slots. Wrong counts produce P0293 before any proof check.
+
+[ProofExit](ProofExit.lean) checks witness scope and the result of a
+covered match. Empty elimination handles an impossible case. A nonempty
+match can only return a proof. RFC 0131 permits a witness-free single-arm
+let before a runtime value by projecting proofs. A witness-bearing let
+retains the match restriction. A pair of indistinguishable proofs for
+different occurrences of 5 rules out extracting the original index.
+
+[ArmCases](ArmCases.lean) includes nested Reachable constructions,
+reversed proof terms, bounds used in an actual list access and rejections
+across these six rules. These are judgments on resolved inputs. Parsing,
+expression typing, finding evidence and checking the executable pipeline
+remain separate. The proof-only checks require no classical choice.
+
 ### Declaring a decision with a proof
 
 [DecisionHeader](DecisionHeader.lean) checks the target, proof module,
