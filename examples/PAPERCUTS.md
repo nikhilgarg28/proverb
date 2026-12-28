@@ -3,8 +3,8 @@
 The [delivery plan](PLAN.md) pairs each new feature with its build and
 gives the compile-time checks for both. [PR #973][polish] now
 holds the 14 reports from the [five diaries](PROGRAMS.md#field-notes)
-and six from proof inference. Five of the 20 are marked resolved on
-that branch. The diagnostic fix is partial and 14 other reports remain
+and six from proof inference. Six of the 20 are marked resolved on
+that branch. The diagnostic fix is partial and 13 other reports remain
 open. The PR also fixes a spelling difference outside the 20 that arose
 while writing the slice RFC. None of the fixes is in the baseline [`6537054ed`][base].
 
@@ -30,15 +30,15 @@ experiments for their original measurements and tests.
 | [JSON captures `snap!(a[..])`][capture-slice-expression] | [Full-slice capture][polish] captures a whole array or slice without a temporary loan. | Partial ranges and calling `.len()` on the result are separate. |
 | `@Run(...)` versus `@(Run(...))` | [The application fix][polish] matches both forms by declaration and arguments, including inferring the whole application as a `Prop`. | Bare `@p` is handled separately below. |
 | [Bare proposition names][proof-inference-named-propositions] | [The spelling fix][polish] matches `@p` and `@(p)` by the resolved binding. | A hole alone still gives P0281. The shadowing test keeps the original binding. |
+| [Projected operands][proof-inference-projected-terms] | [The projection fix][polish] uses the checked field types in `h: @(p.x == p.y)` to resolve `exact(h)`. | A swapped result or different receiver fails. Reading a proof itself from a field remains open. |
 
-## Five inference cases still to address
+## Four inference cases still to address
 
 [Proposed RFC 0088](../design/rfcs/0088-proof-argument-inference.md#stated-propositions)
 asks the checker to use a proof's **stated proposition** when resolving
 a logic call. A caller should be able to write `exact(h)` when `h`
-already says what is equal. Four cases below are about where that
-proposition comes from. One is about finding the type of a term inside
-it. A proposal covering a case does not establish that the case works.
+already says what is equal. The four cases below concern where the
+proposition comes from. A proposal covering a case does not establish that the case works.
 
 | Argument | Baseline observation | Needed for a fix |
 |---|---|---|
@@ -46,7 +46,6 @@ it. A proposal covering a case does not establish that the case works.
 | [Proof expression][proof-inference-proof-expressions] | `exact({ h })` and `exact(prove!(x == y))` fail. | Read the block tail or written goal. Keep block-local terms inside the block. |
 | [Named facts][proof-inference-fact-names] | A name introduced by `if h: ...` or `let y # (h) = give(x)` needs help even though `exact<Nat>(h)` works. | Use the branch condition or instantiated `gives`, with the right snapshot. |
 | [Proof field][proof-inference-proof-fields] | `exact(p.same)` fails. Supplying `Nat` exposes a second failure at field access. | Substitute the receiver into the declared field type and support the projection in logic. |
-| [Projected operands][proof-inference-projected-terms] | For `h: @(p.x == p.y)`, `exact<Nat>(h)` works. The proof was already named and typed. | Recover the type of `p.x` or `p.y` in time to resolve the bound. |
 
 ## Nine further reports from the programs
 
@@ -84,8 +83,8 @@ features available to a client today.
 | Reduce repeated work | [#889][889], [#890][890] and [#899][899] merged improvements to dev checks, sharing and std parallelism. The JSON measurement above is a reason to measure unchanged core checking independently. It is not a prediction for a newer compiler. |
 | Separate runtime regressions from proof cost | The [LZ4 diary](lz4/DIARY.md#runtime-and-checking-cost) records a change in the generated loop after extracting a helper. Inlining recovered the speed locally. Compare erased code and equivalent executable paths before attributing a change to proofs. |
 | Make Rust differences easy to diagnose | `&mut` parameters already denote places (P0206). Ignoring a value requires `let _ =` (P0289). The map benchmark used inline storage because its defined `extern fn` could not require `Heap`. Document these patterns. They are distinct from the unsupported syntax above. |
-| Let a human own a scenario and delegate only proof blocks | [RFC 0051](../design/rfcs/0051-module-specs.md) checks public contracts and theorem signatures. [Seven scenarios](PROGRAMS.md#reading-the-specs) use nine `todo` replacements. The equality of the surrounding code was compared byte for byte once. Automatic enforcement and a first-class proof test runner remain open. |
-| Detect a vacuous or weak spec | Independent client proofs work today. [All five diaries](PROGRAMS.md#field-notes) include a wrong implementation that still verified, such as rejecting every nonempty JSON query. Keep positive input classes, mutation checks and runtime oracles. There is no automated adequacy check here. |
+| Let a human own a scenario and delegate only proof blocks | [RFC 0051](../design/rfcs/0051-module-specs.md) checks public contracts and theorem signatures. [Seven scenarios](PROGRAMS.md#reading-the-specs) use nine `todo` replacements. The [scenario check](PROGRAMS.md#checking-the-scenarios) now compares the surrounding bytes and tests each missing proof. Compiler enforcement and a first-class proof test runner remain open. |
+| Detect a vacuous or weak spec | Independent client proofs work today. [All five diaries](PROGRAMS.md#field-notes) include a wrong implementation that still verified, such as rejecting every nonempty JSON query. Keep positive input classes, mutation checks and runtime oracles. The [mutation runner](check_scenarios.py) reproduces one such gap per package and checks the named client failure. It cannot find new gaps by itself. |
 
 ## Suggested order
 

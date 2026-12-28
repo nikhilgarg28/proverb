@@ -127,3 +127,11 @@ A release [call](README.md#work-per-call) covering 96 operations per
 policy took a median of 2.69 µs (2.59–4.38 µs). That includes initialization
 and failures. All six tests passed in both profiles, incremental
 verification passed and the C executable ran successfully.
+
+## Repeating the experiment
+
+Run `python3 examples/check_scenarios.py --mutations --package allocators`
+from the repository root. On `6537054ed` the original passed and each
+omitted proof failed at its goal. The [mutated program](../check_scenarios.py)
+verified and `buddy_bitmap` failed.
+Choosing the highest fitting address satisfies the allocation guarantees. The bitmap client separately enforces first fit.

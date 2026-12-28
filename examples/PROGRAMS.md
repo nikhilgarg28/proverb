@@ -30,10 +30,33 @@ signatures and their implementations. Only the unfinished scenarios use
 copies the entire function and fills in each `todo` with proof steps.
 The completed function checks for arbitrary inputs satisfying its `needs`.
 
-I compared the seven functions byte for byte outside the nine replacements.
-This was a one-time check. The compiler does not enforce the copy rule.
-Removing the proof blocks left all nine goals unproved. Each diary records
-what happened when I changed the program or the claim.
+## Checking the scenarios
+
+Run these commands from the repository root.
+
+```sh
+python3 examples/check_scenarios.py
+python3 examples/check_scenarios.py --mutations
+python3 examples/check_scenarios.py --mutations --package json --driver /path/to/proverb
+```
+
+The first command compares seven functions byte for byte outside nine
+`todo` replacements. It checks the signatures, calls and claims, including
+whitespace. The [script](check_scenarios.py) expects the layout used here.
+It counts nested braces and refuses strings, character literals and comments
+inside scenario bodies. It does not check helpers or module scope. The
+compiler checks the completed proofs but does not enforce this editing rule.
+
+With `--mutations`, each program runs in a temporary copy. First the
+original must verify and pass its client suite. The script then removes
+one proof block at a time and requires P0312 at that exact `prove!`.
+All nine omissions failed at the intended goal on `6537054ed`.
+
+Finally the script restores the proofs and makes one algorithm change
+per program from the table below. Each altered program still verified,
+and a named client failed in each case. This identifies a property that
+a caller cannot deduce from the public guarantees. A future proof that
+rules out a mutation will require revisiting the experiment.
 
 ## Field notes
 

@@ -240,3 +240,11 @@ were reused every time. The rebuild still spent 95.67 ms in
 per call over batches of 32,768. The earlier README figures came from
 another machine. The paired comparison is more informative about the
 cost of the new proof.
+
+## Repeating the experiment
+
+Run `python3 examples/check_scenarios.py --mutations --package lz4`
+from the repository root. On `6537054ed` the original passed and each
+omitted proof failed at its goal. The [mutated program](../check_scenarios.py)
+verified and `overlapping_match_and_exact_fit` failed.
+Rejecting all blocks with a match violates the expected behavior even though the guarantee for short literal blocks still holds.

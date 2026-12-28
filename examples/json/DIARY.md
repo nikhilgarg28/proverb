@@ -262,3 +262,11 @@ rebuild, yet `chapter13-check` alone took 136.81 ms. Rebuilds ranged
 from 311 to 719 ms. I would not rely on a fixed speedup. Parsing,
 projecting, compacting and checksumming the 73-byte fixture took 276 ns
 per call in batches of 65,536. That's a small, cache-friendly document.
+
+## Repeating the experiment
+
+Run `python3 examples/check_scenarios.py --mutations --package json`
+from the repository root. On `6537054ed` the original passed and each
+omitted proof failed at its goal. The [mutated program](../check_scenarios.py)
+verified and `last_equal_key_wins` failed.
+Rejecting every nonempty query satisfies the success guarantee without returning a selected field.

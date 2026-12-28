@@ -315,3 +315,11 @@ only the key stride from 64 to 1. The same operations and expected
 checksums took 5.14 µs clustered and 0.90 µs spread out. Probe order
 made a much larger difference than I could have learned from a single
 throughput number.
+
+## Repeating the experiment
+
+Run `python3 examples/check_scenarios.py --mutations --package hashmap`
+from the repository root. On `6537054ed` the original passed and each
+omitted proof failed at its goal. The [mutated program](../check_scenarios.py)
+verified and `collision_across_zero` failed.
+Deleting to an empty slot hides a colliding key that a probe should still reach.

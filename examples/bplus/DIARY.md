@@ -100,3 +100,11 @@ time improvement on this host.
 The median release [workload](README.md#work-per-call) took 2.22 µs per
 call, ranging from 1.35 to 2.60 µs. All four tests passed in both profiles,
 incremental verification passed and the C executable ran successfully.
+
+## Repeating the experiment
+
+Run `python3 examples/check_scenarios.py --mutations --package bplus`
+from the repository root. On `6537054ed` the original passed and each
+omitted proof failed at its goal. The [mutated program](../check_scenarios.py)
+verified and `vector_oracle` failed.
+Changing the inclusive lower bound to a strict one skips eligible keys while every emitted key remains in range.

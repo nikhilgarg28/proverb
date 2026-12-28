@@ -22,9 +22,11 @@ remaining program ideas. See the [papercut inventory](PAPERCUTS.md)
 for open compiler and library issues and [the plan](PLAN.md) for the
 paired RFC and build PRs, workarounds and compile-time checks.
 
-In these examples, a `#[cfg(false)]` function
-with `todo` is a design sketch. Use the checked function in `impl.prvb`
-as the working example.
+In these examples, a `#[cfg(false)]` function with `todo` is a design
+sketch. Use the checked function in `impl.prvb` as the working example.
+Run `python3 examples/check_scenarios.py` from the repository root to
+compare the copies. Add `--mutations` to [repeat the proof and client
+experiments](PROGRAMS.md#checking-the-scenarios).
 
 ## Iterators and modules
 

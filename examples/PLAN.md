@@ -30,7 +30,8 @@ stated propositions at nested calls.
 The [combined PR][polish] carries the 20 reports and the existing fixes
 for checked integer addition, zero-length array repeats, `?` under an
 unrelated bound, full-slice captures, source names in failed strategies
-and proof spelling. It also addresses bare `@p` alongside `@P(x)`.
+and proof spelling. It also addresses bare `@p` alongside `@P(x)` and reuses the types of
+checked field selections in named proof arguments.
 Keep successful, rejected and runtime controls together. Before merging,
 reconcile the unsigned implementation with [#893][numeric], retaining
 signed overflow coverage and the pending-body tests.
@@ -51,7 +52,7 @@ Q1 and Q3 are decided. Retain explicit arguments as an escape hatch.
 | `exact(give(...))` and `sym(h(0))` | Keep a reference to a callee's instantiated result and to the result of applying a quantified fact. The outer call reads that result. Verify direct and typed controls, the nested form, then the original LZ4 match with an earlier snapshot. Reject the wrong arm or buffer version. |
 | Named `if` and `gives` facts | Associate a fact with its resolved binding and captured versions. Use the same lookup for `needs` and `gives`. Test shadowing, mutations and a lost branch condition. |
 | `exact({ h })` and `exact(prove!(Q))` | Use the block tail or stated claim and check the body separately. Reject escaping locals and false claims. A hole supplies no evidence for inference. |
-| `exact(p.same)` and `h: @(p.x == p.y)` | First make explicit field access work in logic. Substitute the resolved receiver, then recover the operand types from already checked projections. Test two different receivers, reversed fields and a missing trait bound. |
+| `exact(p.same)` | #973 covers `exact(h)` where `h: @(p.x == p.y)`. To handle evidence stored inside a struct, support explicit proof field access in logic, substitute the resolved receiver and check field visibility. Repeat the two-receiver and wrong-order tests. |
 
 Use one representation for evidence across these cases and receiver
 lookup. It should refer to the original declaration, arguments and
@@ -102,17 +103,17 @@ to a private body. Keep implementation changes in the paired build PR.
 
 ### 5. Test specification adequacy independently
 
-Keep a wrong-but-verifying implementation and an independent caller or
-oracle per program. Extend coverage to deleting a colliding key, a
-nonempty JSON query, match-bearing LZ4 blocks, scan completeness and
-allocator selection policy. Each extension should reject its chosen
-mutation. Preserve the weaker public guarantee where the stronger
-behavior is intentionally unspecified.
+[The scenario runner](PROGRAMS.md#checking-the-scenarios) now compares
+all seven functions outside the nine proof blocks. Every omission failed
+at the affected claim. It also verifies five mutated programs and requires
+an independent client to catch each change. The cases cover a colliding
+key after deletion, a nonempty JSON query, an LZ4 match, scan completeness
+and the choice of fitting block. Keep the stronger behavior in the client
+where the public contract intentionally leaves it unspecified.
 
-First automate the comparison of the seven existing scenarios outside
-the nine proof blocks as a development check. If compiler enforcement
-becomes a language guarantee, give it one RFC and one build covering
-allowed replacements, hygiene, public visibility, diagnostics and
+If compiler enforcement becomes a language guarantee, give it one RFC
+and one build covering allowed replacements, hygiene, public visibility,
+diagnostics and
 erasure. Use explicit public lemmas for reusable laws. A private test
 cannot silently strengthen a client's assumptions. Keep mutation runs
 opt-in and outside normal checking.
