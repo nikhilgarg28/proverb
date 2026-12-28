@@ -15318,3 +15318,36 @@ prop Bad<K: Copy + Loop<u32>>(n: Nat) {
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
     assert!(text(&out).contains("P0247"), "{}", text(&out));
 }
+
+#[test]
+fn proposition_qualifiers_use_the_import_in_builds_and_patterns() {
+    let w = Workspace::new();
+    let header = r#"mod evidence {
+    pub prop Known(n: Nat) {
+        Same => { n === n }
+    }
+}
+use crate::evidence::Known as Witness;
+"#;
+    let check = |body: &str| {
+        w.write("main.prvb", format!("{header}\n{body}\n"));
+        w.run(&[
+            "check",
+            "main.prvb",
+            "--deny-warnings",
+            "--verify-incremental",
+        ])
+    };
+    let build = "logic fn pack(n: Nat) -> @evidence::Known(n) { Witness::Same @ _ }";
+    let pattern = "logic fn read(n: Nat, h: @evidence::Known(n)) -> @(n === n) { let Witness::Same @ eq = h; eq }";
+    success(check(build));
+    success(check(pattern));
+    let out = check("logic fn read(n: Nat, _h: @evidence::Known(n)) -> @(n === n) { _ }");
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    let warning = text(&out);
+    assert!(
+        warning.contains("W0001") && warning.contains("Witness"),
+        "{warning}"
+    );
+    success(check(pattern));
+}
