@@ -11337,7 +11337,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         false
     }
 
-    /// The `@(..)` written for what `arg` names: a parameter or a local of
+    /// The proof type written for what `arg` names: a parameter or a local of
     /// this body declared with a proof type.
     fn stated_proposition(&self, arg: Node<'r>) -> Option<Node<'r>> {
         let arg = unparen(arg);
@@ -11384,6 +11384,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.f.logical_tys.get(i).copied().flatten()
     }
 
+    /// The same declared proposition is a type path in `@P(x)` and a
+    /// call expression in `@(P(x))`. Keep the argument nodes in their file.
+    fn prop_application(&self, file: FileId, n: Node<'r>) -> Option<(ItemId, Node<'r>)> {
+        let (path, values) = match n.kind() {
+            K::PathType => (n, n.child(K::ValueArgs)?),
+            K::CallExpr => (first_expr(n)?, n.child(K::Args)?),
+            _ => return None,
+        };
+        let name = last_segment(path)?;
+        let (id, _) = self.prop_of(self.cx.reader.def(file, name.index()))?;
+        Some((id, values))
+    }
+
     /// Matches `due`, in `f`'s file, against `stated`, in this one
     /// (`logic.call.infer.proposition`): part by part, as written, with
     /// the call's `args` put in for `f`'s parameters. Where `due` names
@@ -11402,6 +11415,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let reader = &self.cx.reader;
         let (due, stated) = (unparen(due), unparen(stated));
         if due.kind() == K::PathExpr
+            && stated.kind() != K::PathType
             && let [seg] = segments(due)[..]
             && let Some(Def::Local(l)) = reader.def(f.file, seg.index())
         {
@@ -11415,6 +11429,23 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 found[i] = Some(stated);
             }
             return;
+        }
+        // Never infer from the arguments of an unrelated proposition.
+        match (
+            self.prop_application(f.file, due),
+            self.prop_application(self.file, stated),
+        ) {
+            (None, None) => {}
+            (Some((p, ds)), Some((q, ss))) if p == q => {
+                let (ds, ss) = (exprs(ds), exprs(ss));
+                if ds.len() == ss.len() {
+                    for (d, s) in ds.into_iter().zip(ss) {
+                        self.match_proposition(f, args, d, s, open, found);
+                    }
+                }
+                return;
+            }
+            _ => return,
         }
         if due.kind() != stated.kind() {
             return;
@@ -16536,9 +16567,16 @@ fn logic_operator_member(item: &str) -> Option<&'static str> {
     })
 }
 
-/// The proposition written in a proof type `@(..)`.
+/// The proposition written in a proof type, including a direct `@P(..)`.
 fn proposition_of(proof: Node<'_>) -> Option<Node<'_>> {
-    proof.child(K::ParenExpr).or_else(|| proof.child(K::Lit))
+    proof
+        .child(K::ParenExpr)
+        .or_else(|| proof.child(K::Lit))
+        .or_else(|| {
+            proof
+                .child(K::PathType)
+                .filter(|p| p.child(K::ValueArgs).is_some())
+        })
 }
 
 /// `e` without the parentheses around it.
