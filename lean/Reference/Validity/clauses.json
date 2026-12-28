@@ -2547,7 +2547,7 @@
     "parts": [
       {
         "quote": "At the top it is known if no path back writes a place that it reads.",
-        "scope": "Given the writes on relevant paths, count every descendant of a Merged against its root for the loop boundary.",
+        "scope": "Given the writes on relevant paths, count every descendant of a Merged against its root for the loop boundary. For arbitrary resolved field-write footprints supplied by the control-flow judgment, evidence from before the loop survives at its top exactly when every path back preserves its reads. This remains true for any number of iterations in any order.",
         "authority": {
           "chapter": "spec/49-proposed-drop-contracts.md",
           "rfc": "0049",
@@ -2557,7 +2557,13 @@
           "MergedPlace.counts",
           "MergedPlace.counted",
           "MergedEffect.listed_iff",
-          "MergedEffect.at_boundary"
+          "MergedEffect.at_boundary",
+          "VersionLoop.clear_iff",
+          "VersionLoop.kept",
+          "VersionLoop.reorder",
+          "VersionLoop.repeated",
+          "VersionLoop.unwritten",
+          "VersionLoop.written_field"
         ]
       }
     ]
@@ -2593,19 +2599,165 @@
       }
     ]
   },
+  "fn.capture.about": {
+    "complete": "Applies to the entire ordered list of resolved runtime captures. The ordinary type environment supplies the resolved type or proposition, with all free local reads distinguished from rigid syntax, and unique names. The rules for borrowing, movement and proof search determine whether the resulting captures are otherwise admissible.",
+    "parts": [
+      {
+        "quote": "Each local that the type of an entry mentions, or the proposition of a proof entry, has an entry by name before it, which is neither `mut x` nor `&mut x`.",
+        "scope": "Require a preceding named capture for every local root read in a type or proposition. Only an immutable owned binding or a shared borrow qualifies. Skip no entry and never introduce a name from a typed lookup.",
+        "exhaustive": "Existence of a layout is equivalent to the condition for every prefix, next binding, remaining suffix and free read. The two qualifying modes are exhaustive. The syntax pipeline preserves order, rejects dependencies on later entries and admits named shared fields.",
+        "proofs": [
+          "CaptureAnchor.stable_iff",
+          "CaptureAnchor.located",
+          "CaptureAnchor.slot",
+          "CaptureAnchor.available",
+          "CaptureAnchor.rebased",
+          "CaptureTypes.built",
+          "CaptureTypes.from_syntax",
+          "CaptureTypes.prior",
+          "CaptureTypes.exactly",
+          "CaptureTypes.order",
+          "CaptureFactCases.mutable_index",
+          "CaptureFactCases.unlisted",
+          "CaptureFactCases.type_entry"
+        ]
+      },
+      {
+        "quote": "Inside the closure the type is about that entry.",
+        "scope": "Transport each read to the qualifying capture slot, preserving its full field path and every other piece of syntax. Valid proof entries see the original versioned statement at every call.",
+        "exhaustive": "Every rebased occurrence names an actual preceding immutable slot. Simultaneous substitution into the transported tree recovers exactly the original reads for every entry at every reachable live state. A reverse traversal returns identical facts and witnesses, with exactly the same rejection domain.",
+        "proofs": [
+          "VersionRead.agree",
+          "VersionRead.compose",
+          "CaptureAnchor.anchor",
+          "CaptureHistory.initialized",
+          "CaptureHistory.preserved",
+          "CaptureHistory.transport",
+          "CaptureHistory.every_call",
+          "CaptureSchedule.reversed",
+          "CaptureSchedule.equivalent",
+          "CaptureSchedule.identical",
+          "CaptureSchedule.rejects",
+          "CaptureTypes.same_read",
+          "CaptureFacts.captured",
+          "CaptureFacts.from_source",
+          "CaptureFacts.at_call",
+          "CaptureContext.known",
+          "CaptureFactCases.branch_fact",
+          "CaptureFactCases.borrowed",
+          "CaptureFactCases.after_copy"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/closure-lists/fact-about-changed.reject.json": "CaptureFactCases.mutable_index",
+      "litmus-packages/closure-lists/fact-about-unlisted.reject.json": "CaptureFactCases.unlisted"
+    }
+  },
+  "fn.capture.all": {
+    "complete": "The visibility rule at any resolved body site and any finite depth. Each ordinary capture, declaration, proof and call judgment supplies its resolved identities and dependencies. Scope controls availability of those identities. The separate judgments govern valid types, permissible moves, aliasing, evidence derivation and operand selection. RFC 0133 includes the closure’s needs entries, and method requirements have parameter status.",
+    "parts": [
+      {
+        "quote": "The body of a closure uses nothing local from around the closure except what the list has an entry for. This holds for run-time values, permissions, proofs and other logical values.",
+        "scope": "Check every dependency of a listed capture in the immediately surrounding environment, then start the body with just the exported entries and declarations authorized there. An unlisted outer local cannot change acceptance or the resulting body scope.",
+        "exhaustive": "The membership equivalence exhausts all four categories of local identity and all permitted origins. Inputs that agree on the declared dependencies and global scope have identical successful scopes or the same refusal.",
+        "proofs": [
+          "CaptureScope.present",
+          "CaptureScope.contributes",
+          "CaptureScope.only",
+          "CaptureScope.entered",
+          "CaptureScope.insensitive",
+          "CaptureAccess.tested",
+          "CaptureAccess.permitted",
+          "CaptureAccess.accessed",
+          "CaptureScopeCases.logical"
+        ]
+      },
+      {
+        "quote": "A call in the body finds its permissions, and a proof hole finds its facts, among the closure's parameters, its entries and what the body itself introduces.",
+        "scope": "Restrict each permission operand and proof premise to the body scope. Include parameters, captures, inherited method requirements, declared closure needs and local introductions. Do not make the premises of a synthesized proof available as additional captures.",
+        "exhaustive": "All selected operands and premises must be visible. Inherited and additional permissions enter through disjoint classifications. The visibility of exported facts is exact for any site and a listed fact retains its evidence throughout the live history.",
+        "authority": [
+          {
+            "chapter": "spec/133-proposed-closure-needs.md",
+            "passage": "| `fn.capture.all` (chapter 123) | \"Among the closure's parameters, its entries and what the body itself introduces\" also has the entries of its `needs`. |",
+            "rfc": "0133"
+          }
+        ],
+        "proofs": [
+          "CaptureAccess.tested",
+          "CaptureAccess.permitted",
+          "CaptureAccess.accessed",
+          "CaptureContext.inherited",
+          "CaptureContext.requirements",
+          "CaptureContext.at_creation",
+          "CaptureContext.at_use",
+          "CaptureContext.known",
+          "CaptureScopeCases.missing_permission",
+          "CaptureScopeCases.missing_fact",
+          "CaptureScopeCases.amended",
+          "CaptureScopeCases.proved_here"
+        ]
+      },
+      {
+        "quote": "A closure in the body lists from those in turn.",
+        "scope": "Check each inner capture against its immediate outer body. Apply the same restriction again at every depth.",
+        "exhaustive": "Every finite nesting path splits at any boundary. Success requires each dependency of the next layer to originate in the current one. The paired witnesses distinguish failure at an intermediate capture from failure in a final body.",
+        "proofs": [
+          "CaptureAccess.passes",
+          "CaptureAccess.adjacent",
+          "CaptureAccess.split",
+          "CaptureAccess.no_skip",
+          "CaptureScopeCases.nested",
+          "CaptureScopeCases.skipped"
+        ]
+      },
+      {
+        "quote": "Items, the generic parameters of the enclosing function and the keys of `using` blocks are not listed.",
+        "scope": "Retain in-scope items, enclosing generic parameters and using keys independently of the local capture list.",
+        "exhaustive": "Every global identity visible at a site comes from the enclosing lexical environment or a local introduction. All enclosing identities survive arbitrary nested entry within that environment.",
+        "proofs": [
+          "CaptureScope.unlisted",
+          "CaptureAccess.globals",
+          "CaptureScopeCases.logical"
+        ]
+      },
+      {
+        "quote": "No list means an empty list.",
+        "scope": "Treat absent captures exactly like explicit empty brackets.",
+        "exhaustive": "The resulting entry decision, including its entire output scope, is identical for either spelling at every site.",
+        "proofs": [
+          "CaptureScope.empty",
+          "CaptureScopeCases.logical"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/closure-lists/fact-unlisted.reject.json": "CaptureScopeCases.missing_fact",
+      "litmus-packages/closure-lists/inner-closure.accept.json": "CaptureScopeCases.nested",
+      "litmus-packages/closure-lists/inner-closure.reject.json": "CaptureScopeCases.skipped",
+      "litmus-packages/closure-lists/permission-unlisted.reject.json": "CaptureScopeCases.missing_permission"
+    }
+  },
   "fn.capture.entry": {
     "complete": "Resolve each parsed capture in the outer lexical and type environments, including a possible receiver. Inputs are the ordinary lookup results for local and type spelling identities. The later eligibility of a type for capture and local-use permissions belong to separate rules.",
     "parts": [
       {
         "quote": "An entry, after its mode, that is a single name is the local of that name if there is one.",
-        "scope": "Resolve a single local name or receiver first. Keep the selected binding and the original access or binding mode, independently of any type with that spelling.",
+        "scope": "Resolve a single local name or receiver first. Keep the selected binding and the original access or binding mode, independently of any type with that spelling. Carry resolved homes through the ordered type layout and the complete capture proof judgment. Only earlier named immutable entries may anchor dependencies.",
         "exhaustive": "The local relation has exactly the bare name and receiver cases. In the presence of a local the disjoint type relation is impossible. All borrowing modes and mutable local binding use the same lookup.",
         "proofs": [
           "CaptureResolution.local_iff",
           "CaptureResolution.priority",
           "CaptureResolution.resolved",
           "ClosureParseCases.shadow",
-          "ClosureParseCases.receiver"
+          "ClosureParseCases.receiver",
+          "CaptureAnchor.stable_iff",
+          "CaptureTypes.from_syntax",
+          "CaptureTypes.order",
+          "CaptureFacts.from_source",
+          "CaptureFactCases.branch_fact",
+          "CaptureFactCases.named"
         ]
       },
       {
@@ -2640,6 +2792,115 @@
       "litmus-packages/closure-lists/local-before-type.accept.json": "ClosureParseCases.shadow",
       "litmus-packages/closure-lists/misspelled-name.reject.json": "ClosureParseCases.typo",
       "litmus-packages/closure-lists/mutable-type.reject.json": "ClosureParseCases.mutable_type"
+    }
+  },
+  "fn.capture.fact": {
+    "complete": "RFC 0123 at typed proof entries. Ordinary binder and type resolution supply the proposition of a proof and the homes of free reads. The existing hole judgment at the definition site is a parameter returning ordinary stored terms. The rule fixes its use, not its internal search algorithm. Resolved read identities include field paths and their versions. The history is the stability projection of permitted events on a live closure.",
+    "parts": [
+      {
+        "quote": "`@(P)` is a fact. `P` is proved where the closure is written, about the values the entries have there, as a hole there is.",
+        "scope": "Issue a synthesized proof only at creation, applying the site’s ordinary hole judgment to the proposition evaluated on the source versions. Retain the witness alongside its transported field. Check each dependency and each entry even when unused.",
+        "exhaustive": "The derivation is exact for arbitrary lists and any certified hole decision at the definition site. Every proof entry contributes evidence and every evidence record comes from such an entry. Traversing backwards and checking evidence before transport agrees on the complete result and the rejection domain. A free index with no bound has a countermodel.",
+        "proofs": [
+          "CaptureEvidence.proved",
+          "CaptureEvidence.ordinary",
+          "CaptureFacts.issued",
+          "CaptureFacts.captured",
+          "CaptureFacts.from_source",
+          "CaptureFacts.origin",
+          "CaptureFacts.included",
+          "CaptureSchedule.reversed",
+          "CaptureSchedule.equivalent",
+          "CaptureSchedule.identical",
+          "CaptureSchedule.rejects",
+          "CaptureBounds.computed",
+          "CaptureBounds.found",
+          "CaptureBounds.counterexample",
+          "CaptureFactCases.branch_fact",
+          "CaptureFactCases.unproved"
+        ]
+      },
+      {
+        "quote": "It is known in the body at every call.",
+        "scope": "Every live activation reads the same captured proposition and has the original evidence. The body sees the fact itself, without inheriting all the facts that proved it. Relate this to truth under an arbitrary interpretation supported by the definition-site inputs.",
+        "exhaustive": "Induction on all live histories preserves the identities referenced by every statement, including copies after exterior writes and shared loans. The body projection exports exactly the listed fact identities. For every sound assignment to proof inputs all exported propositions hold after every such history.",
+        "proofs": [
+          "VersionRead.agree",
+          "VersionRead.compose",
+          "CaptureAnchor.anchor",
+          "CaptureHistory.initialized",
+          "CaptureHistory.preserved",
+          "CaptureHistory.transport",
+          "CaptureHistory.every_call",
+          "CaptureContext.at_creation",
+          "CaptureContext.at_use",
+          "CaptureContext.known",
+          "CaptureTypes.same_read",
+          "CaptureEvidence.supports",
+          "CaptureFacts.at_call",
+          "CaptureFacts.sound",
+          "CaptureBounds.bound",
+          "CaptureBounds.sound_site",
+          "CaptureFactCases.copy",
+          "CaptureFactCases.after_copy",
+          "CaptureScopeCases.proved_here"
+        ]
+      },
+      {
+        "quote": "A proof `h` captured by name is the entry `@(P)`, for the `P` that `h` proves, with `h` as its proof and its name.",
+        "scope": "A local proof is evidence under its own home for the proposition of the binding, retained by name. Resolution and issue use the recorded statement directly, without running hole search.",
+        "exhaustive": "The given-proof constructor preserves precisely the named identity. Only its recorded statement can satisfy this request. The positive example works with a hole solver that has no applicable evidence.",
+        "proofs": [
+          "CaptureEvidence.proved",
+          "CaptureEvidence.reused",
+          "CaptureEvidence.supports",
+          "CaptureFacts.from_source",
+          "CaptureFacts.origin",
+          "CaptureFactCases.named"
+        ]
+      },
+      {
+        "quote": "It is an error if a local that `P` mentions has another value by then than the one `h` is about.",
+        "scope": "Check every free place read in a named proof against its version at capture. A mismatch cannot be repaired by searching for a different proof.",
+        "exhaustive": "Equality of the versioned trees is equivalent to agreement on all reads. For a history of resolved field writes this is equivalent to absence of overlaps. A changed read fails even when a freshly written proof entry would succeed.",
+        "proofs": [
+          "VersionPath.unchanged",
+          "VersionRead.current",
+          "VersionRead.survives",
+          "CaptureEvidence.fresh",
+          "CaptureEvidence.after_writes",
+          "CaptureFactCases.older",
+          "CaptureFactCases.no_fallback"
+        ]
+      },
+      {
+        "quote": "`&` and `&mut` before a proof type are errors.",
+        "scope": "Exclude shared and exclusive borrowing of proof types.",
+        "exhaustive": "Both modes fail for every proposition, site and identity, including a proof captured by name. Failure occurs even with available evidence and a valid earlier capture.",
+        "proofs": [
+          "CaptureEvidence.borrowed",
+          "CaptureEvidence.proved",
+          "CaptureFactCases.borrowed"
+        ]
+      },
+      {
+        "quote": "``` fn both(f: |u32| -> bool) -> bool { f(1) && f(2) } fn below(limit: &u32) -> bool { let mut ok = false; using<k> limit.lend() as r { ok = both([r, &Alive<k>] |x| x < r.get()); } ok } fn sum(xs: &[u32; 4], i: usize) -> u32 needs(@(i < 4)) { apply([&xs, i, @(i < 4)] |x| xs[i].wrapping_add(x)) } ```",
+        "scope": "In the example block the handle and Alive entries introduce no facts. In sum the proof is synthesized from the available bound and transported to the captured index.",
+        "exhaustive": "Both examples are covered at the proof-entry boundary. The first has no proof field. The second has precisely one proof with its index rebased to slot one. Permission selection and array computation have separate rules.",
+        "proofs": [
+          "CaptureFactCases.data_only",
+          "CaptureFactCases.branch_fact",
+          "CaptureFacts.included",
+          "CaptureContext.known"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/closure-lists/fact-about-a-copy.accept.json": "CaptureFactCases.after_copy",
+      "litmus-packages/closure-lists/fact-by-name.accept.json": "CaptureFactCases.named",
+      "litmus-packages/closure-lists/fact-unproved.reject.json": "CaptureFactCases.unproved",
+      "litmus-packages/closure-lists/fact.accept.json": "CaptureFactCases.branch_fact",
+      "litmus-packages/closure-lists/proof-about-older-value.reject.json": "CaptureFactCases.older"
     }
   },
   "fn.closure.generics": {
@@ -2713,7 +2974,7 @@
     }
   },
   "fn.closure.needs": {
-    "open": "RFC 0049 requires a second mutable projection for Mapper. The earlier generic-forward fixture omits it both at the inner apply and in the outer function once forwarded. The current rejection and the effect of supplying both projections or fixing the second to unit are proved separately. Resolve the fixture in issues/trait-permission-pair.md on #951. Also compose the ordinary body judgments for owned moves and captured facts with this interface.",
+    "open": "RFC 0049 requires a second mutable projection for Mapper. The earlier generic-forward fixture omits it both at the inner apply and in the outer function once forwarded. The current rejection and the effect of supplying both projections or fixing the second to unit are proved separately. Resolve the fixture in issues/trait-permission-pair.md on #951. Also compose ordinary owned moves and selection across the entire mixed capture and permission scope. Captured facts and needs now share the body visibility judgment.",
     "parts": [
       {
         "quote": "An entry of the block is a mode and a `Fungible` type, with or without a name, as an entry of a function's `needs` is.",
@@ -2771,7 +3032,7 @@
       },
       {
         "quote": "In the body the entry is found, or used by its name, as in a function's body.",
-        "scope": "The local name maps to the same entry position and routed operand. For implicit borrows install declarations in order and apply the ordinary tuple, Merged, availability and choice rules. Only the entry contribution to the surrounding body scope is modeled here.",
+        "scope": "The local name maps to the same entry position and routed operand. For implicit borrows install declarations in order and apply the ordinary tuple, Merged, availability and choice rules. Only the entry contribution to the surrounding body scope is modeled here. A closure need is visible even when absent from the surrounding definition site. It can supply a nested capture in the body, alongside captured facts.",
         "proofs": [
           "ClosureLocals.lookup",
           "ClosureLocals.same_position",
@@ -2781,7 +3042,9 @@
           "ClosureNeedCases.two",
           "ClosureNeedCases.exclusive",
           "ClosureNeedCases.unlisted",
-          "ClosureNeedCases.label_priority"
+          "ClosureNeedCases.label_priority",
+          "CaptureContext.requirements",
+          "CaptureScopeCases.amended"
         ]
       },
       {
@@ -2968,7 +3231,7 @@
     "parts": [
       {
         "quote": "Where a closure implements the one method of a trait, what the method's own `needs` states, a permission or a fact, is available in the body without an entry, as the method's parameters are.",
-        "scope": "Introduce the parameter bindings and inherited permissions and assumptions. A method fact is available for every argument valuation satisfying the inherited requirements, independently of captured facts.",
+        "scope": "Introduce the parameter bindings and inherited permissions and assumptions. A method fact is available for every argument valuation satisfying the inherited requirements, independently of captured facts. Include method parameters, permissions and facts in the body visibility judgment together with the additional needs. An alias of an inherited permission remains visible through the method.",
         "exhaustive": "Induction over all signature entries preserves both subsequences in order and gives exact membership in each. There are no extra assumptions from the enclosing caller. An index of four refutes the unguarded four-element example.",
         "proofs": [
           "ClosureOwn.formed",
@@ -2977,7 +3240,11 @@
           "ClosureOwn.usable",
           "ClosureMethodCases.fact",
           "ClosureMethodCases.no_fact",
-          "ClosureMethodCases.inherited"
+          "ClosureMethodCases.inherited",
+          "CaptureScope.only",
+          "CaptureContext.inherited",
+          "CaptureContext.requirements",
+          "CaptureScopeCases.amended"
         ]
       },
       {
@@ -8487,14 +8754,15 @@
     "parts": [
       {
         "quote": "A found proof is a term that calls no procedure.",
-        "scope": "Project a reconstructed proof tree to a term free of procedure and strategy calls at every depth.",
+        "scope": "Project a reconstructed proof tree to a term free of procedure and strategy calls at every depth. A synthesized capture retains a procedure-free term supplied by the ordinary hole stage at its creation site.",
         "exhaustive": "Extraction succeeds exactly on clean trees. Expansion reconstructs the entire original tree and every stored term round-trips.",
         "proofs": [
           "StoredProof.roundtrip",
           "StoredProof.recovered",
           "StoredProof.storable",
           "StrategyStore.written",
-          "StoreCases.invalid"
+          "StoreCases.invalid",
+          "CaptureEvidence.ordinary"
         ]
       },
       {
@@ -11830,6 +12098,56 @@
       "litmus/unfold-term/signature-restated-equation.accept.prvb": "SignatureExamples.equation",
       "litmus/unfold-term/signature-restated.accept.prvb": "SignatureExamples.countdown"
     }
+  },
+  "logic.version": {
+    "open": "Compose these resolved field-path observations with all ordinary place and write sources, aliases, array and payload footprint expansion, historical snapshots, joins and the remaining version fixtures. Clocks compare observations along one history only. They do not establish that different branches ending at the same clock know the same facts.",
+    "parts": [
+      {
+        "quote": "Every write to a place gives it a new version.",
+        "scope": "Advance exactly the observed path counters that overlap a resolved field write. Include ancestors and descendants. Count repeated writes even at identical runtime values.",
+        "proofs": [
+          "VersionPath.comparable",
+          "VersionPath.overlap",
+          "VersionPath.written",
+          "VersionPath.self",
+          "VersionPath.parent",
+          "VersionPath.monotone",
+          "VersionPath.unchanged"
+        ]
+      },
+      {
+        "quote": "A proposition is about the versions it read. A proof about one version is not a proof about another.",
+        "scope": "A versioned statement records every place read. Named proof reuse during capture requires the exact versioned statement, independent of what a fresh search would derive.",
+        "proofs": [
+          "VersionRead.agree",
+          "VersionRead.current",
+          "VersionRead.survives",
+          "CaptureEvidence.reused",
+          "CaptureEvidence.fresh",
+          "CaptureEvidence.after_writes",
+          "CaptureFactCases.older",
+          "CaptureFactCases.no_fallback",
+          "CaptureFactCases.after_copy"
+        ]
+      },
+      {
+        "quote": "A write to a field `p.x` gives a new version to `p.x` and to `p`, and none to another field `p.y`: what is known of `p.y` stays known, also after a branch or a loop that writes only `p.x`.",
+        "scope": "Prove sibling preservation for arbitrary depths, finite write histories and supplied path-back footprints. Retain evidence at a loop top only when every path back preserves the reads. The two litmus/logic-facts/unwritten-field cases project to VersionLoop.unwritten and VersionLoop.written_field.",
+        "proofs": [
+          "VersionPath.sibling",
+          "VersionPath.parent",
+          "VersionPath.unchanged",
+          "VersionRead.across_paths",
+          "VersionRead.sibling_history",
+          "VersionLoop.clear_iff",
+          "VersionLoop.kept",
+          "VersionLoop.reorder",
+          "VersionLoop.repeated",
+          "VersionLoop.unwritten",
+          "VersionLoop.written_field"
+        ]
+      }
+    ]
   },
   "mach.value.size": {
     "open": "Derive the supplied element layout and buildability from all machine types, including target primitives, records, variants and nullable pointers. Extend the limit check through those constructors and across whole programs.",

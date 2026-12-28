@@ -2034,6 +2034,57 @@ example : RuleTask.apply (some (Transforms.ClosureStorage.repeatCalls ⟨shared,
 
 end
 
+section
+open Validity.CaptureFactCases (schema zero given branch xs i assertion known)
+open Validity.CaptureScopeCases (outer inner without caller requests)
+open Validity.VersionLoop (yIsOne)
+
+example : RuleTask.apply (some (Transforms.VersionLoop.stage zero
+    [[⟨0,[0]⟩,⟨1,[]⟩]] yIsOne)) .pending =
+    .advance (.filled (Validity.VersionRead.read zero yIsOne)) := rfl
+
+example : RuleTask.apply (some (Transforms.VersionLoop.stage zero
+    [[],[⟨0,[1]⟩]] yIsOne)) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.CaptureAnchor.stage [.value .read 7]
+    (.ref ⟨7,[2]⟩))) .pending = .advance (.filled (.ref ⟨0,[2]⟩)) := rfl
+
+example : RuleTask.apply (some (Transforms.CaptureTypes.stage schema
+    [xs,.value .write 7,assertion 4])) .pending = .reject () := by
+  rw [RuleTask.reject_iff]
+  exact Validity.CaptureFactCases.mutable_index.1
+
+example : RuleTask.apply (some (Transforms.CaptureFacts.pipeline schema branch
+    [xs,i,assertion 4])) .pending = .advance (.filled [known]) := by
+  rw [RuleTask.advance_iff]
+  change (Validity.CaptureFacts.pipeline schema branch).check [xs,i,assertion 4] = .ok [known]
+  cbv
+
+example : RuleTask.apply (some (Transforms.CaptureSchedule.stage schema branch
+    [xs,i,assertion 4])) .pending = .advance (.filled [known]) := by
+  rw [RuleTask.advance_iff]
+  apply (Validity.CaptureSchedule.equivalent schema branch [xs,i,assertion 4] [known]).mpr
+  cbv
+
+example : RuleTask.apply (some (Transforms.CaptureFacts.pipeline schema
+    { given with now := Validity.VersionPath.write ⟨7,[]⟩ zero }
+    [xs,i,.value .take 8])) .pending = .reject (.inr ()) := by
+  rw [RuleTask.reject_iff]
+  exact Validity.CaptureFactCases.older
+
+example : RuleTask.apply (some (Transforms.CaptureAccess.pipeline [outer,inner] requests
+    caller)) .pending =
+    .advance (.filled ⟨[.runtime 2,.runtime 3,.permission 1,.runtime 4],[]⟩) := by
+  rw [RuleTask.advance_iff]
+  exact Validity.CaptureScopeCases.nested
+
+example : RuleTask.apply (some (Transforms.CaptureAccess.pipeline [without,inner] requests
+    caller)) .pending = .reject (.inl ()) := by
+  rw [RuleTask.reject_iff]
+  exact Validity.CaptureScopeCases.skipped
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -2283,7 +2334,15 @@ run_cmd do
         `Reference.Validity.ClosureBody, `Reference.Validity.ClosureNames,
         `Reference.Validity.ClosureParseCases, `Reference.Validity.ClosureEntries,
         `Reference.Validity.ClosureInvocation, `Reference.Validity.ClosureStorage,
-        `Reference.Validity.ClosureLocals, `Reference.Validity.ClosureNeedCases].any
+        `Reference.Validity.ClosureLocals, `Reference.Validity.ClosureNeedCases,
+        `Reference.Validity.VersionPath, `Reference.Validity.VersionRead,
+        `Reference.Validity.CaptureAnchor, `Reference.Validity.CaptureHistory,
+        `Reference.Validity.CaptureEvidence, `Reference.Validity.CaptureTypes,
+        `Reference.Validity.CaptureFacts, `Reference.Validity.CaptureBounds,
+        `Reference.Validity.CaptureFactCases, `Reference.Validity.VersionLoop,
+        `Reference.Validity.CaptureScope, `Reference.Validity.CaptureAccess,
+        `Reference.Validity.CaptureContext, `Reference.Validity.CaptureScopeCases,
+        `Reference.Validity.CaptureSchedule].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

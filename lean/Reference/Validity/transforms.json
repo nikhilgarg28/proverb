@@ -794,6 +794,28 @@
     }
   },
   "Name resolution": {
+    "CaptureScopeCases": {
+      "Reference.Validity.Stage.check": ["amended", "logical", "missing_fact", "missing_permission", "nested", "proved_here", "skipped"]
+    },
+    "CaptureContext": {
+      "evidence": ["at_creation", "at_use", "inherited", "known", "requirements"]
+    },
+    "CaptureAccess": {
+      "Reference.Validity.CaptureAccess.test": ["tested"],
+      "evidence": ["adjacent", "globals", "no_skip", "split"],
+      "stage": ["pipeline", "site", "stage"],
+      "verdict Reference.Validity.CaptureAccess.descend": ["passes"],
+      "verdict Reference.Validity.CaptureAccess.useAt": ["permitted"],
+      "verdict Reference.Validity.Stage.check": ["accessed"]
+    },
+    "CaptureScope": {
+      "Reference.Validity.CaptureScope.contains": ["present"],
+      "Reference.Validity.CaptureScope.enter": ["empty", "insensitive"],
+      "Reference.Validity.CaptureScope.exportAs": ["contributes"],
+      "evidence": ["only", "unlisted"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.CaptureScope.enter": ["entered"]
+    },
     "ClosureNames": {
       "Reference.Validity.Stage.check": ["composed"],
       "evidence": ["independent"],
@@ -896,6 +918,35 @@
     }
   },
   "Proof obligations": {
+    "CaptureSchedule": {
+      "Reference.Validity.Stage.check": ["equivalent", "rejects"],
+      "evidence": ["identical"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.CaptureSchedule.reverseCheck": ["reversed"]
+    },
+    "CaptureFactCases": {
+      "Reference.Validity.Stage.check": ["borrowed", "branch_fact", "copy", "data_only", "mutable_index", "named", "no_fallback", "older", "type_entry", "unlisted", "unproved"],
+      "evidence": ["after_copy"]
+    },
+    "CaptureBounds": {
+      "Reference.Validity.CaptureBounds.compute": ["computed"],
+      "evidence": ["bound", "counterexample", "sound_site"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.CaptureBounds.find": ["found"]
+    },
+    "CaptureFacts": {
+      "evidence": ["at_call", "included", "origin", "sound"],
+      "stage": ["fromSource", "pipeline", "stage"],
+      "verdict Reference.Validity.CaptureFacts.issue": ["issued"],
+      "verdict Reference.Validity.Stage.check": ["captured", "from_source"]
+    },
+    "CaptureEvidence": {
+      "Reference.Validity.CaptureEvidence.prove": ["after_writes", "borrowed", "fresh"],
+      "evidence": ["ordinary", "supports"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.CaptureEvidence.prove": ["proved"],
+      "verdict Reference.Validity.CaptureEvidence.reuse": ["reused"]
+    },
     "CorpOffset": {
       "evidence": ["in_view", "judgment", "world"]
     },
@@ -2058,6 +2109,30 @@
     }
   },
   "Source checking": {
+    "VersionLoop": {
+      "Reference.Validity.VersionLoop.clear": ["clear_iff"],
+      "Reference.Validity.VersionLoop.keep": ["reorder", "unwritten", "written_field"],
+      "evidence": ["repeated"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.VersionLoop.keep": ["kept"]
+    },
+    "CaptureHistory": {
+      "Reference.Validity.VersionRead.subst": ["every_call", "transport"],
+      "evidence": ["initialized", "preserved"]
+    },
+    "VersionRead": {
+      "Reference.Validity.VersionRead.read": ["current", "survives"],
+      "Reference.Validity.VersionRead.subst": ["agree", "compose"],
+      "evidence": ["across_paths", "sibling_history"]
+    },
+    "VersionPath": {
+      "Reference.Validity.VersionPath.related": ["comparable"],
+      "Reference.Validity.VersionPath.run": ["unchanged"],
+      "Reference.Validity.VersionPath.touches": ["overlap"],
+      "Reference.Validity.VersionPath.write": ["parent", "self"],
+      "evidence": ["monotone", "sibling", "written"],
+      "stage": ["stage"]
+    },
     "ClosureNeedCases": {
       "Reference.Validity.ClosureEntries.check": ["sized"],
       "Reference.Validity.ClosureEntries.form": ["fact", "handle", "missing", "not_fungible", "two"],
@@ -2832,6 +2907,19 @@
     }
   },
   "Source typing": {
+    "CaptureTypes": {
+      "evidence": ["exactly", "order", "prior", "same_read"],
+      "stage": ["pipeline", "stage"],
+      "verdict Reference.Validity.CaptureTypes.build": ["built"],
+      "verdict Reference.Validity.Stage.check": ["from_syntax"]
+    },
+    "CaptureAnchor": {
+      "Reference.Validity.CaptureAnchor.locate": ["located"],
+      "Reference.Validity.CaptureAnchor.stable": ["stable_iff"],
+      "evidence": ["anchor", "available", "slot"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.CaptureAnchor.rewriteType": ["rebased"]
+    },
     "ClosureEntries": {
       "evidence": ["mode", "no_fact"],
       "stage": ["stage"],

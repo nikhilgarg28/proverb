@@ -733,6 +733,54 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Captured facts and nested scopes
+
+For RFC 0123 the [dependency judgment](CaptureAnchor.lean) resolves
+every free local read against the entries before the one being checked.
+An earlier owned immutable binding or shared borrow supplies the root.
+A mutable binding, exclusive borrow or unnamed provider cannot.
+[The layout theorem](CaptureTypes.lean) quantifies over every split
+of the list into a prefix, the current entry and the remaining suffix.
+The new expression points to the selected slot and preserves the full
+field path. [Transport](CaptureHistory.lean) recovers the original
+statement at every live call, even after the owner of a copy changes
+its source. Ordinary ownership judgments determine which events are legal.
+
+[Evidence](CaptureEvidence.lean) for a written proposition comes from
+the ordinary hole judgment at definition time. A proof captured by name
+must itself supply the right versioned proposition. Proof borrowing is
+rejected. [The combined judgment](CaptureFacts.lean) retains each witness
+and proves its statement true under any interpretation that validates
+the definition-site evidence. [Checking in reverse](CaptureSchedule.lean)
+processes the tail first and searches for evidence before rebasing the
+entry. Both orders succeed with identical ordered proof terms or both
+reject. Runtime capture evaluation keeps its source order.
+
+[The examples](CaptureFactCases.lean) use a [small bound solver](CaptureBounds.lean)
+for facts and natural constants. The general theorem takes the ordinary
+hole stage as a parameter. The missing bound has a counterexample even
+without restricting the solver. A stale named proof still fails when
+a fresh hole for the same written proposition could succeed.
+
+[Scope](CaptureScope.lean) distinguishes runtime values, permissions,
+proofs and other logical values. [Nested access](CaptureAccess.lean)
+checks all dependencies in the immediately enclosing body. A fact can
+be available without exporting its premises. [The body context](CaptureContext.lean)
+also includes the method's requirements and RFC 0133 closure entries.
+[Examples](CaptureScopeCases.lean) distinguish a missing intermediate
+capture from a missing operand or fact at the last use. These judgments
+check visibility on resolved identities. They depend on ordinary typing
+and selection for the actual provider and on lexical scope for live keys.
+
+[Versioned paths](VersionPath.lean) and [statement reads](VersionRead.lean)
+cover resolved field writes along a history. Writing a child invalidates
+the parent and leaves sibling reads alone. [The loop-top rule](VersionLoop.lean)
+checks every supplied path back. It preserves pre-loop evidence through
+arbitrary repetitions when no path overlaps its reads. `logic.version`
+remains partial. Equal clock counts across different histories do not
+prove the same propositions. Source footprints, aliases and joins need
+further connections to this model.
+
 ### Closure syntax and invocation
 
 The [capture grammar](CaptureSyntax.lean) and [outer name resolution](CaptureResolution.lean)

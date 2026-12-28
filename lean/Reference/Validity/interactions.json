@@ -6301,5 +6301,96 @@
         "scope": "A missing abstract write projection blocks apply and, once forwarded, count. The second role can also be explicitly fixed to unit."
       }
     ]
+  },
+  "Captured dependencies, versioned evidence and nested closure scopes": {
+    "rules": [
+      "elab.loop.writes",
+      "fn.capture.about",
+      "fn.capture.all",
+      "fn.capture.entry",
+      "fn.capture.fact",
+      "fn.closure.needs",
+      "fn.closure.needs.method",
+      "logic.hole.store",
+      "logic.version"
+    ],
+    "open": "Connect the ordinary type, proof and call providers to the resolved interfaces over the complete language. Extend the resolved field history to every write source and all control-flow footprints.",
+    "evidence": [
+      {
+        "proof": "CaptureTypes.from_syntax",
+        "rules": [
+          "fn.capture.about",
+          "fn.capture.entry"
+        ],
+        "scope": "The dependency judgment uses exactly the list of bindings obtained from syntax and outer name lookup."
+      },
+      {
+        "proof": "CaptureFacts.from_source",
+        "rules": [
+          "fn.capture.about",
+          "fn.capture.fact",
+          "fn.capture.entry"
+        ],
+        "scope": "The same resolved entries determine which declarations are stable and which require a proof."
+      },
+      {
+        "proof": "CaptureSchedule.equivalent",
+        "rules": [
+          "fn.capture.about",
+          "fn.capture.fact"
+        ],
+        "scope": "Reversing the logical traversal and changing whether evidence or dependencies are checked first preserves every successful fact and witness."
+      },
+      {
+        "proof": "CaptureSchedule.rejects",
+        "rules": [
+          "fn.capture.about",
+          "fn.capture.fact"
+        ],
+        "scope": "Both schedules reject precisely the same inputs, independent of which failed check they report."
+      },
+      {
+        "proof": "CaptureEvidence.after_writes",
+        "rules": [
+          "fn.capture.fact",
+          "logic.version"
+        ],
+        "scope": "Reuse of a recorded proof succeeds exactly when there was no overlapping field write on any of its reads."
+      },
+      {
+        "proof": "CaptureEvidence.ordinary",
+        "rules": [
+          "fn.capture.fact",
+          "logic.hole.store"
+        ],
+        "scope": "The creation-site proof is a storable term and incurs no procedure invocation at a later call."
+      },
+      {
+        "proof": "CaptureContext.known",
+        "rules": [
+          "fn.capture.all",
+          "fn.capture.fact",
+          "fn.capture.about"
+        ],
+        "scope": "A listed proof becomes visible under its body identity and its evidence remains applicable at every live call."
+      },
+      {
+        "proof": "CaptureContext.requirements",
+        "rules": [
+          "fn.capture.all",
+          "fn.closure.needs",
+          "fn.closure.needs.method"
+        ],
+        "scope": "Whether repeated from the method or additional, every closure requirement reaches the visible permission set."
+      },
+      {
+        "proof": "VersionLoop.repeated",
+        "rules": [
+          "logic.version",
+          "elab.loop.writes"
+        ],
+        "scope": "Every sequence of paths back preserves the versioned statement of a retained pre-loop fact."
+      }
+    ]
   }
 }
