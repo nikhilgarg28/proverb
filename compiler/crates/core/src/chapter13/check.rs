@@ -5455,7 +5455,6 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
         let lead = super::kernel::lead(st, t);
         need!(
             lookup(&t.members, m).is_some()
-                && lookup(&t.defaults, m).is_none()
                 && lookup(&t.member_bounds[..j], m).is_none()
                 && ps.len() == lead.len()
                 && ps.iter().zip(&lead).all(|(q, p)| q.name == p.name
@@ -5498,7 +5497,9 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
             let Some(fs) = k.sig(st, &super::Callee::Fn { g: f.clone() }, &[]) else {
                 fail!(Rule::CheckTrait, "no function {f}")
             };
-            let lead = super::kernel::lead(st, t);
+            let lead = lookup(&t.member_bounds, m.as_str())
+                .cloned()
+                .unwrap_or_else(|| super::kernel::lead(st, t));
             let params = |st: &mut Store, s: &FnSig| -> Vec<(Mode, Ty)> {
                 s.params
                     .iter()
@@ -5515,10 +5516,10 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
                 && fs.type_params[lead.len()..] == msig.type_params[..]
                 && fs.type_params.iter().zip(&lead).all(|(q, r)| {
                     q.name == r.name
-                            && q.r#const == r.r#const
-                        && (!r.copy || q.copy) && (!q.copy || !q.maybe_linear)
-                        && (r.maybe_linear || !q.maybe_linear)
-                        && (!r.phantom || q.phantom)
+                        && q.r#const == r.r#const
+                        && q.copy == r.copy
+                        && q.maybe_linear == r.maybe_linear
+                        && q.phantom == r.phantom
                         // the trait's own bounds first: a call's evidence
                         // gives them first
                         && q.bounds.len() >= r.bounds.len()
