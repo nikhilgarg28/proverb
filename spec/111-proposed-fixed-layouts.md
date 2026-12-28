@@ -3,6 +3,8 @@
 The rules of [RFC 0111](../design/rfcs/0111-repr-and-transmute.md)
 are in the chapters they amend.
 
+## Where to find the rules
+
 - [Chapter 2](02-types.md#fixed-layouts) defines fixed layouts, field
   offsets, common bytes of unions and [type identity](02-types.md#type-identity).
 - [Chapter 6](06-operations.md#transmute) defines conversions by value,
