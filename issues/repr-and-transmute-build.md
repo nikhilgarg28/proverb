@@ -1547,3 +1547,21 @@ direct call needed an explicit proof that 2 < 4. With that proof it
 passed the driver test and returned 42 on C, LLVM and Cranelift in dev
 and release. The four typed inventories passed, with 259 rejection
 marks across the ten affected groups and no new positive gaps.
+
+### CI on 83d23aa2 and fixes after the pointer tests
+
+Incremental and reproducible builds passed. The repository test job
+ran 1,960 Rust tests, with 1,953 passes and seven failures.
+
+Four tests counted 1,502 exported programs against an outdated
+constant of 1,501. Kept the equality check and counted the tracked
+programs excluding the prelude. The printer, JSON round trip and
+serial checker passed locally. The standard library test passed with
+the unused proof binder in singleton_valid marked as implicit.
+
+The coherence diagnostic points to Vec three lines later after the
+addition of its model. The package resolver test passed with that
+location updated. The litmus resolver no longer reports 22 missing
+imports under coerce. On this branch three pointer-tag programs also
+find their imports. Replayed resolution for all 25 and for seven new
+programs before removing those entries.

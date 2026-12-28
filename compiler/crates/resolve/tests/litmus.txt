@@ -3,28 +3,6 @@ bytes-class/byte-order.accept.prvb: P0101
 bytes-class/round-trip-over-limit.reject.prvb: foundation::mem
 bytes-class/round-trip.accept.prvb: foundation::mem
 bytes-class/written-by-hand.reject.prvb: P0105
-coerce/drop.reject.prvb: foundation::mem
-coerce/empty-arrays-say-nothing.reject.prvb: foundation::mem
-coerce/generic-pair.accept.prvb: foundation::mem foundation::mem foundation::mem
-coerce/newtype-generic-proof.accept.prvb: foundation::mem
-coerce/newtype-mut-proof.reject.prvb: foundation::mem
-coerce/newtype-shared-proof.accept.prvb: foundation::mem
-coerce/newtype-without-proof.reject.prvb: foundation::mem
-coerce/newtype.accept.prvb: foundation::mem
-coerce/other-type.reject.prvb: foundation::mem
-coerce/permission.reject.prvb: foundation::mem
-coerce/regroup-arrays.accept.prvb: foundation::mem
-coerce/regroup-count.reject.prvb: foundation::mem
-coerce/regroup-empty.reject.prvb: foundation::mem
-coerce/regroup-inner-empty.reject.prvb: foundation::mem
-coerce/regroup-proofs.reject.prvb: foundation::mem
-coerce/regroup-rest.reject.prvb: foundation::mem
-coerce/regroup.accept.prvb: foundation::mem
-coerce/same-type-untested.reject.prvb: foundation::mem
-coerce/same-type.accept.prvb: foundation::mem
-coerce/slice.accept.prvb: foundation::mem
-coerce/text.accept.prvb: foundation::mem
-coerce/whole-vec.reject.prvb: foundation::mem
 const-item/const-static-text.accept.prvb: Static
 core-semantics/charter-no-valid-value.reject.prvb: P0105 P0105 P0105 P0105 P0105 False P0105 P0105 join P0105 P0105 P0105 P0105 empty P0105 P0105 valid
 fn-closure/closure-needs-kept.reject.prvb: Io
@@ -122,9 +100,6 @@ perm-struct/remains-discardable.accept.prvb: Remains
 perm-struct/remains-linear-dropped.reject.prvb: Remains
 text-lit/from-static.accept.prvb: std::text Static
 text-lit/read-without-permission.accept.prvb: Static
-transmute/tagged-pointer-parts.accept.prvb: foundation::mem
-transmute/tagged-pointer-too-large.reject.prvb: foundation::mem
-transmute/tagged-pointer.accept.prvb: foundation::mem
 trust-import/const-mark-not-pointer.reject.prvb: P0131
 trust-import/const-mark-outside-import.reject.prvb: P0131
 types-class/class-after-colon.reject.prvb: P0017

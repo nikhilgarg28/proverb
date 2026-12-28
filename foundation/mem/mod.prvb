@@ -5276,7 +5276,7 @@ pub logic fn singleton_valid<T: TryFromBytes>(
             i < len(b) / layout_size<T>()
                 ==> T::valid(part(b, i * layout_size<T>(), layout_size<T>()))
     ) =
-        |i| |less| {
+        |i| |_less| {
             let at: @(i === 0) = _;
             let zero = logical::zero_mul(layout_size<T>());
             let mul = logical::congr(at, |i: Nat| i * layout_size<T>());
