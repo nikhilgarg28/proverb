@@ -142,18 +142,73 @@
     ]
   },
   "const.proof": {
-    "open": "Account for Literal classification of proofs, aggregate fields, initializer evidence including holes, and the declaration-time proof obligations in the examples.",
+    "complete": "The judgment consumes the proof positions and propositions from the typed initializer at the declaration. A written proof and a hole each require evidence at that position. The model checks the evidence itself. It does not prescribe a proof search strategy.",
     "parts": [
       {
+        "quote": "`types.class.literal`, revised in one point: a proof type `@P` is `Literal`, and a struct, enum or union that declares `Literal` may have a field of such a type.",
+        "scope": "A proof is Literal and a proof field is allowed in a struct, enum or union declaring the class.",
+        "exhaustive": "The same derive and membership judgments quantify over all three declaration kinds and do not inspect the proposition to grant class membership.",
+        "proofs": [
+          "LiteralClass.proof_field",
+          "ProofConstant.holds_proof"
+        ]
+      },
+      {
+        "quote": "So a constant may be a proof or hold one.",
+        "scope": "Either a standalone proof or an aggregate can have a proof obligation. The initializer requires a Literal type and evidence for every required path.",
+        "exhaustive": "The success condition covers arbitrary typed proof positions, including the root, any list of nested positions and any Literal type.",
+        "proofs": [
+          "ProofConstant.initialized",
+          "ProofConstant.header",
+          "ProofConstant.holds_proof"
+        ]
+      },
+      {
+        "quote": "The proof is written in the initializer, and `_` is one.",
+        "scope": "Missing syntax is rejected even if evidence is available. A written term or hole must be backed by a proof of the declared proposition.",
+        "exhaustive": "Every syntactic form and both evidence outcomes are covered. A successful evidence choice exists exactly for a present form and a true goal.",
+        "proofs": [
+          "ProofConstant.accepts",
+          "ProofConstant.errors",
+          "ProofConstant.possible"
+        ]
+      },
+      {
+        "quote": "It is checked where the constant is declared.",
+        "scope": "At the declaration, the proof certificates follow all the required paths in order. A false goal cannot be certified. Later uses do not enter this judgment.",
+        "exhaustive": "Arbitrary lists are checked, including empty lists and multiple obligations. A path mismatch or an omitted result precludes success.",
+        "proofs": [
+          "ProofConstant.checked",
+          "ProofConstant.every_field",
+          "ProofConstant.false_goal",
+          "ProofConstant.initialized",
+          "ProofConstant.positions"
+        ]
+      },
+      {
         "quote": "A type that holds a proof is not the type of a const parameter.",
-        "scope": "Any path to a proof component prevents admission, even when evidence for both classes is supplied.",
-        "exhaustive": "The proof applies to every occurrence path and declaration kind, regardless of other errors.",
+        "scope": "A proof-bearing type cannot be a const parameter even with Literal and Structural evidence.",
+        "exhaustive": "Every proof path excludes admission in every kind of generic declaration.",
         "proofs": [
           "ConstParameter.proof_rejected",
-          "ConstParameter.nonzero"
+          "ConstParameter.nonzero",
+          "ProofConstant.nonzero"
+        ]
+      },
+      {
+        "quote": "``` const HEADER_IS_16: @(size_of<Header>() == 16) = _; // accept if it is, an error if not #[derive(Literal)] struct NonZero { v: u32, ok: @(v != 0) } const ONE: NonZero = NonZero { v: 1, ok: _ }; // accept const ZERO: NonZero = NonZero { v: 0, ok: _ }; // reject: `0 != 0` is not proved ```",
+        "scope": "The header proof is possible precisely when the size equals the stated target. The proof field of NonZero is discharged for one and rejected for zero.",
+        "exhaustive": "The size is arbitrary for both the chapter target of sixteen and the package target of eight. Both NonZero initializers exercise the field at path one.",
+        "proofs": [
+          "ProofConstant.header_sizes",
+          "ProofConstant.nonzero"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus-packages/constants/proof-false.reject.json": "ProofConstant.nonzero",
+      "litmus-packages/constants/proof.accept.json": "ProofConstant.nonzero"
+    }
   },
   "core.any.held": {
     "open": "Prove the home and transfer restrictions, the classification of the body, Discard and linearity, snapshot interpretation and all logical-context effects.",
@@ -3654,6 +3709,153 @@
       }
     ]
   },
+  "types.class.literal": {
+    "complete": "Literal membership and derivation apply at resolved type shapes. The structural image theorem assumes typed field selection, the declared instantiation and lossless primitive and bound encodings. Target bytes, handle validity and memory placement belong to the machine and trust rules. RFC 0128 admits unions and RFC 0138 admits proofs.",
+    "parts": [
+      {
+        "quote": "`Literal` is the class of types whose values can be written out in full when the program is compiled, so that a value can be placed in the compiled program and read there. These types have it:",
+        "scope": "An admitted type has a structural image. Writing out the value preserves every tag, position and leaf when the respective primitive and bound encodings round trip.",
+        "exhaustive": "Induction covers every allowed type constructor and arbitrary finite value trees using its reachable leaves. The result includes the whole value after reading the exact image produced.",
+        "proofs": [
+          "LiteralClass.membership",
+          "LiteralClass.accepts",
+          "LiteralImage.terminal",
+          "LiteralImage.placement",
+          "LiteralImage.readable",
+          "LiteralImage.round_trip"
+        ]
+      },
+      {
+        "quote": "- the integer types, `bool`, `char`, the float types and `()`;",
+        "scope": "The primitive whitelist includes each integer and float type, booleans, characters and unit.",
+        "exhaustive": "The shape abstracts over widths. No primitive requires class evidence from a child.",
+        "proofs": [
+          "LiteralClass.membership"
+        ]
+      },
+      {
+        "quote": "- a tuple or an array whose element types have it;",
+        "scope": "Each tuple component must qualify. An array requires eligibility of the element even at length zero.",
+        "exhaustive": "The recursive proof covers arbitrary tuple arity and nesting and every array bound.",
+        "proofs": [
+          "LiteralClass.membership",
+          "LiteralClass.composite"
+        ]
+      },
+      {
+        "quote": "- `str`, and `[T]` when `T` has it;",
+        "scope": "Text qualifies and slice membership coincides with that of the element.",
+        "exhaustive": "The member law covers str directly and both directions of slice closure.",
+        "proofs": [
+          "LiteralClass.membership",
+          "LiteralClass.composite"
+        ]
+      },
+      {
+        "quote": "- `Static<T>` ([types.static](#the-type-static));",
+        "scope": "Well-formed Static handles belong to the class.",
+        "exhaustive": "The class test treats every formed handle uniformly. The referent bound has already been checked by type formation.",
+        "proofs": [
+          "LiteralClass.membership",
+          "LiteralClass.version"
+        ]
+      },
+      {
+        "quote": "- a struct or enum that declares it with `#[derive(Literal)]`.",
+        "scope": "A derive request is required for a struct, enum or union. RFC 0128 extends the same declaration and instantiation rules to all union payloads.",
+        "exhaustive": "The kind includes all three aggregate forms. The undeclared case cannot acquire evidence from qualifying fields alone.",
+        "authority": {
+          "revision": "A union may declare `Literal` as a struct or enum does: every payload has it. \"a union\" leaves the list of types without it.",
+          "rfc": "0128"
+        },
+        "proofs": [
+          "LiteralClass.membership",
+          "LiteralClass.exclusions",
+          "LiteralClass.instance_iff"
+        ]
+      },
+      {
+        "quote": "A struct or enum may declare it only if the type of every field has it or is a type parameter of the declaration, the type is not `!Discard`, and the type has no implementation of `Drop`.",
+        "scope": "Derivation permits each direct type parameter or field known to be Literal at the declaration. The !Discard mark and a destructor each prevent it.",
+        "exhaustive": "The equivalence covers every field sequence, kind and flag combination, including empty types.",
+        "proofs": [
+          "LiteralClass.derives",
+          "LiteralClass.permitted",
+          "LiteralClass.invalid"
+        ]
+      },
+      {
+        "quote": "A generic type that declares it has it for exactly the instantiations in which the type of every field does, as `Discard` is decided ([types.class.discard.param](02-types.md)); no bound is written on the parameter.",
+        "scope": "Every field of every variant is checked after substitution. A missing field also fails. A declaration with a direct type parameter needs no written Literal bound for it.",
+        "exhaustive": "The actual field list and declaration are arbitrary. The instance test checks every supplied field recursively and requires the declared arity.",
+        "proofs": [
+          "LiteralClass.instance_iff",
+          "LiteralClass.maybe"
+        ]
+      },
+      {
+        "quote": "No other type has it: not `Ptr<T>`, a permission, a proof, a logical type, a function pointer, a closure, a union or a collection that owns memory.",
+        "scope": "Pointers, permissions, ordinary logical types, function pointers, closures, owning collections and any unlisted type fail. The union exclusion was removed in RFC 0128.",
+        "exhaustive": "The closed constructor set covers all eligible forms. The exclusions and aggregates without a derive have no success derivation. Proof eligibility follows the separate RFC 0138 amendment below.",
+        "authority": {
+          "revision": "A union may declare `Literal` as a struct or enum does: every payload has it. \"a union\" leaves the list of types without it.",
+          "rfc": "0128"
+        },
+        "proofs": [
+          "LiteralClass.membership",
+          "LiteralClass.exclusions",
+          "ProofConstant.holds_proof"
+        ]
+      },
+      {
+        "quote": "So a struct with a proof field or a logical field is not `Literal`, and a refined type cannot yet be the type of a constant or a static.",
+        "scope": "RFC 0138 allows proof types and proof fields. The separate ban on other logical fields remains. A proof-bearing literal constant can succeed although the same type fails const parameter admission.",
+        "exhaustive": "The proof case works for every aggregate kind. A field without Literal still fails the general derivation and instance tests. The constant and parameter checks use the same type.",
+        "authority": {
+          "chapter": "spec/138-proposed-constants.md",
+          "rfc": "0138",
+          "passage": "`types.class.literal`, revised in one point: a proof type `@P` is `Literal`, and a struct, enum or union that declares `Literal` may have a field of such a type."
+        },
+        "proofs": [
+          "LiteralClass.proof_field",
+          "LiteralClass.parameter",
+          "LiteralClass.exclusions",
+          "ProofConstant.initialized",
+          "ProofConstant.header",
+          "ProofConstant.holds_proof",
+          "ProofConstant.nonzero"
+        ]
+      },
+      {
+        "quote": "`Literal` is derived by the compiler as `Copy` is ([types.class.derive.compiler](02-types.md)), and may be written as a bound.",
+        "scope": "The derive decision produces the eligible declaration kind. In a generic context a parameter has the class when its binder has the bound.",
+        "exhaustive": "The decision is defined for every declaration and any set of provided binder identities.",
+        "proofs": [
+          "LiteralClass.derives",
+          "LiteralClass.membership",
+          "LiteralClass.composite"
+        ]
+      },
+      {
+        "quote": "``` #[derive(Literal)] struct Version { major: u32, minor: u32, name: Static<str> } // accept #[derive(Literal)] struct Cursor { at: Ptr<u8> } // reject: types.class.literal ```",
+        "scope": "Version with two integers and a static text handle qualifies. Cursor with its pointer field cannot derive the class.",
+        "exhaustive": "The witnesses cover the accepted profile and the pointer prohibition, including the extra integer field in the decided source program.",
+        "proofs": [
+          "LiteralClass.version",
+          "LiteralClass.invalid",
+          "LiteralClass.exclusions"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/constants/proof.accept.json": "ProofConstant.nonzero",
+      "litmus/types-class/literal-generic-argument.reject.prvb": "LiteralClass.maybe",
+      "litmus/types-class/literal-generic.accept.prvb": "LiteralClass.maybe",
+      "litmus/types-class/literal-pointer-field.reject.prvb": "LiteralClass.invalid",
+      "litmus/types-class/literal-struct.accept.prvb": "LiteralClass.version",
+      "litmus/types-class/literal-with-drop.reject.prvb": "LiteralClass.invalid"
+    }
+  },
   "types.literal.range": {
     "open": "Prove parsing, literal collection and type resolution, and that the reporting site reaches every out-of-range literal.",
     "parts": [
@@ -3733,7 +3935,7 @@
     "parts": [
       {
         "quote": "A const parameter is an integer.",
-        "scope": "All nine generic declaration kinds admit a const binder exactly for a closed Literal and Structural type with no proof component. They also permit logical parameters, including a non-opaque type on a trait.",
+        "scope": "All nine generic declaration kinds admit a const binder exactly for a closed Literal and Structural type with no proof component. They also permit logical parameters, including a non-opaque type on a trait. Literal evidence comes from the recursive class judgment. A proof component disqualifies a parameter even when the refined type can initialize a constant.",
         "exhaustive": "The success and fault judgments cover every class combination and any nested proof and generic occurrences. List traversal preserves declared types and order for any number of parameters. The accepted amendment supplies both the const and logical parameter clauses.",
         "authority": {
           "chapter": "spec/138-proposed-constants.md",
@@ -3751,7 +3953,9 @@
           "ConstParameter.places",
           "LogicalIndex.declaration",
           "LogicalIndex.within",
-          "ConstRead.capacity"
+          "ConstRead.capacity",
+          "LiteralClass.parameter",
+          "ProofConstant.nonzero"
         ]
       },
       {

@@ -39,6 +39,45 @@ example : (Transforms.ConstIdentity.stage (V := Nat) (A := Nat) (fun _ _ => none
 example : (Transforms.ConstIdentity.stage (V := Nat) (A := Nat) (fun _ _ => some 16)
     [] (.application 1 [2], .closed 3 16)).run () = .ok (.value 16) := rfl
 
+-- A derive checks every payload, including those of inactive variants.
+-- These executions use the registered tasks for the two different checks.
+run_cmd do
+  let d : Validity.LiteralClass.Declaration := ⟨.unionType,[.parameter 0],false,false⟩
+  let .ok .unionType := (Transforms.LiteralClass.deriveStage d).run ()
+    | throwError "union declaration should permit a direct generic payload"
+  let .ok _ := (Transforms.LiteralClass.stage [] (.derived d [.base .integer])).run ()
+    | throwError "literal payload instantiation failed"
+  let .error () := (Transforms.LiteralClass.stage [] (.derived d [.excluded .pointer])).run ()
+    | throwError "pointer payload accepted"
+  let .error () := (Transforms.LiteralClass.stage [] (.derived d [])).run ()
+    | throwError "missing payload accepted"
+  let .error () := (Transforms.LiteralClass.stage [] (.array 0 (.excluded .pointer))).run ()
+    | throwError "zero length hid a non-Literal element"
+
+run_cmd do
+  let t := Validity.ProofConstant.refined .structureType
+  let evidence : Validity.ProofConstant.Input := ⟨[1],1 ≠ 0,.hole,some ⟨by decide⟩⟩
+  let .ok [c] := (Transforms.ProofConstant.initializerStage t [[1]] [evidence]).run ()
+    | throwError "valid proof was rejected"
+  unless c.path == [1] do throwError "proof moved to a different field"
+  let .error () := (Transforms.ProofConstant.initializerStage t [[0]] [evidence]).run ()
+    | throwError "evidence at the wrong path was accepted"
+  let .error () := (Transforms.ProofConstant.initializerStage t [[1]] []).run ()
+    | throwError "missing proof field was accepted"
+  let .error () := (Transforms.ProofConstant.initializerStage t [[1]]
+    [{ evidence with form := .omitted }]).run ()
+    | throwError "missing initializer expression was accepted"
+  let .error () := (Transforms.ProofConstant.initializerStage t [[1]]
+    [{ evidence with evidence := none }]).run ()
+    | throwError "hole was accepted without a proof"
+
+run_cmd do
+  let t := Validity.LiteralClass.Ty.base .integer
+  let x : Validity.LiteralImage.Tree Nat := .atom t 7
+  let .ok (.atom _ 8) := (Transforms.LiteralImage.stage [] (fun _ => Nat.succ)
+    t ⟨x, .atom .base⟩).run ()
+    | throwError "image did not use the supplied scalar encoding"
+
 -- The declaration can fail before a use. If it succeeds, the argument
 -- is checked against exactly the type the declaration returned.
 example : (Transforms.ConstParameter.argument .structureType false true [] .usize .literal

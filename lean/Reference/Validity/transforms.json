@@ -418,6 +418,12 @@
     }
   },
   "Layout": {
+    "LiteralImage": {
+      "Reference.Validity.LiteralImage.translate": ["readable", "round_trip"],
+      "evidence": ["terminal"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.LiteralImage.place": ["placement"]
+    },
     "ArrayLayout": {
       "Reference.Validity.ArrayLayout.build": ["boundary"],
       "Reference.Validity.ArrayLayout.compute": ["array", "bounded", "builds", "calculated", "product_iff", "sound", "zero"],
@@ -451,6 +457,16 @@
     }
   },
   "Proof obligations": {
+    "ProofConstant": {
+      "Reference.Validity.ProofConstant.check": ["errors"],
+      "Reference.Validity.ProofConstant.establish": ["nonzero"],
+      "decide Reference.Validity.ProofConstant.check": ["false_goal"],
+      "evidence": ["every_field", "header", "header_sizes", "holds_proof", "positions", "possible"],
+      "stage": ["declarationStage", "initializerStage", "stage"],
+      "verdict Reference.Validity.ProofConstant.check": ["accepts"],
+      "verdict Reference.Validity.ProofConstant.declaration": ["checked"],
+      "verdict Reference.Validity.ProofConstant.establish": ["initialized"]
+    },
     "CastSlot": {
       "Reference.Types.narrows": ["narrows_iff", "portable"],
       "evidence": ["atTarget", "limits"]
@@ -512,6 +528,15 @@
     }
   },
   "Source typing": {
+    "LiteralClass": {
+      "Reference.Validity.LiteralClass.check": ["exclusions", "proof_field"],
+      "Reference.Validity.LiteralClass.derive": ["invalid", "permitted"],
+      "Reference.Validity.LiteralClass.member": ["composite", "instance_iff", "maybe", "membership", "version"],
+      "stage": ["deriveStage", "stage"],
+      "verdict Reference.Validity.ConstParameter.admit": ["parameter"],
+      "verdict Reference.Validity.LiteralClass.check": ["accepts"],
+      "verdict Reference.Validity.LiteralClass.derive": ["derives"]
+    },
     "ArrayLayout": {
       "Reference.Validity.ConstForm.check": ["constant_length", "page"],
       "decide Reference.Validity.ConstForm.check": ["wrong_length"],

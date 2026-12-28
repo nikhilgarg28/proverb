@@ -260,6 +260,32 @@ throw (CoreSpec.err rule "detail")
         with self.assertRaisesRegex(ValueError, 'invalid governing passage'):
             audit.current_authority(dict(anchor, chapter='../elsewhere.md'))
 
+    def test_accepted_amendments_only_attach_to_the_rule_column(self):
+        text = ('- **Status:** accepted\n## Rules revised when built\n'
+                '| Rule | Revision |\n|---|---|\n'
+                '| `a.b` (RFC 0010), `a.c` | Applies also to unions (see `x.y`). |\n'
+                '| `X.acquire()` | Retire this row. |\n'
+                '## Interactions\n| `x.y` | Other discussion. |\n')
+        path = self.put('design/rfcs/0012-unions.md', text)
+        self.put('design/TRUST.md', '')
+        index = {k: dict(english='Old.') for k in ['a.b', 'a.c', 'x.y']}
+        sections = audit.surrounding(index)
+        self.assertEqual(len(sections), 2)  # Include the row without a marked ID.
+        self.assertEqual(sections[path + ':5']['mentions'], ['a.b', 'a.c'])
+        self.assertNotIn('surrounding', index['x.y'])
+        anchor = dict(rfc='0012', revision='Applies also to unions (see `x.y`).')
+        part = dict(quote='Old.', scope='Updated.', authority=anchor, proofs=['Demo.go'])
+        records = {'a.b': dict(parts=[part], open='Other cases.')}
+        rows = {audit.VALIDITY + 'Demo.lean': [dict(kind='theorem', name='go', rules=['a.b'])]}
+        audit.attach_clauses(index, rows, records, {})
+        self.assertEqual(index['a.b']['revisions'], [anchor])
+        self.assertNotIn('stale', index['a.b'])
+        for before, after in [('accepted', 'proposed'), ('unions', 'enums'), ('`a.b`', '`x.y`')]:
+            self.put(path, text.replace(before, after))
+            changed = {'a.b': dict(english='Old.')}
+            audit.attach_clauses(changed, rows, records, {})
+            self.assertTrue(changed['a.b']['stale'])
+
     def test_semantic_witness_map_covers_the_decided_programs_for_the_rule(self):
         path = self.put('litmus/demo/yes.accept.prvb', '//~ spec: x.other, a.b')
         self.put('litmus/demo/open.open.prvb', '//~ spec: a.b')

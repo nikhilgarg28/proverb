@@ -90,7 +90,12 @@ The scope job checks the proposed tree even on design-only changes.
 * A clause can cite a governing passage under `authority` when an accepted
   amendment changes the meaning of the original quote or syntax in an
   illustration. The audit checks the chapter's link to the named accepted
-  RFC and the exact passage. A change makes the affected rule stale.
+  RFC and the exact passage. In accepted RFCs with a separate
+  `Rules revised when built` table, every row also enters `--surrounding`.
+  An authority of the form `{"rfc": "0128", "revision": "..."}` cites the
+  complete revision cell for an ID named in the rule column. Losing the
+  ID, amending the quoted revision or withdrawing acceptance invalidates
+  the claim. These rows are independent of the ordinary RFC Rules tables.
 * A reviewed rule can carry a `witnesses` map from decided files in
   `litmus/` and `litmus-packages/` to its cited semantic theorems. The
   audit requires an entry for every accept or reject file directly tagged

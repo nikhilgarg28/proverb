@@ -243,8 +243,33 @@ def accepted_design(number, key):
     return ' '.join(bodies.get('Design', '').split())
 
 
-def current_authority(anchor):
-    """Check the verbatim governing passage when another accepted chapter amends a rule."""
+def revision_rows():
+    """Preserve accepted amendment tables, including rows with no rule marker."""
+    for path in sorted((ROOT / 'design/rfcs').glob('[0-9][0-9][0-9][0-9]-*.md')):
+        text = path.read_text()
+        if not re.search(r'^- \*\*Status:\*\* accepted\s*$', text, re.M):
+            continue
+        active = False
+        for line, raw in enumerate(text.splitlines(), 1):
+            if raw.startswith('## '):
+                active = raw.strip() == '## Rules revised when built'
+            if not active or not raw.startswith('|') or not raw.endswith('|'):
+                continue
+            labels, sep, revision = raw[1:-1].partition('|')
+            if not sep or '`' not in labels:
+                continue
+            ids = re.findall(r'`([a-z0-9-]+(?:\.[a-z0-9-]+)+)`', labels)
+            anchor = dict(rfc=path.name[:4], revision=' '.join(revision.split()))
+            yield f'{path.relative_to(ROOT)}:{line}', raw, ids, anchor
+
+
+def current_authority(anchor, revisions=()):
+    """Check a governing chapter passage or the exact revision of this rule."""
+    if isinstance(anchor, dict) and anchor.keys() == {'rfc', 'revision'}:
+        require(re.fullmatch(r'[0-9]{4}', anchor['rfc']) and anchor['revision'].strip(),
+                'invalid governing revision')
+        expected = dict(anchor, revision=' '.join(anchor['revision'].split()))
+        return revisions.count(expected) == 1
     require(isinstance(anchor, dict) and anchor.keys() == {'rfc', 'chapter', 'passage'}
             and re.fullmatch(r'[0-9]{4}', anchor['rfc'])
             and re.fullmatch(r'spec/[a-zA-Z0-9-]+\.md', anchor['chapter'])
@@ -288,11 +313,19 @@ def attach_clauses(index, audit, records, changed):
                     for row in rows if row['kind'] == 'theorem'
                     for key in row.get('rules', []))
     require(records.keys() <= index.keys(), f'unknown clause IDs {sorted(records.keys() - index.keys())}')
+    amendments = {}
+    for _, _, keys, anchor in revision_rows():
+        for key in keys:
+            amendments.setdefault(key, []).append(anchor)
     unused = set(edges)
     previous = json.loads(changed.get(CLAUSES) or '{}')
     witnesses = semantic_witnesses(records)
     for key, row in index.items():
         body = ' '.join(row['english'].split())
+        if key in amendments:
+            row['revisions'] = amendments[key]
+        else:
+            row.pop('revisions', None)
         row['unmapped'] = [body]
         if key not in records:
             continue
@@ -326,7 +359,7 @@ def attach_clauses(index, audit, records, changed):
             source = part.get('rfc')
             english = accepted_design(source, key) if 'rfc' in part else body
             start = english.find(quote)
-            current = 'authority' not in part or current_authority(part['authority'])
+            current = 'authority' not in part or current_authority(part['authority'], amendments.get(key, []))
             if not current or start < 0 or english.find(quote, start + 1) >= 0:
                 # Design-only edits may invalidate a citation before a build
                 # updates it. Keep the gap visible across subsequent runs.
@@ -406,6 +439,11 @@ def surrounding(index):
             sections[key] = {'english': body, 'mentions': refs}
             for ref in refs:
                 index[ref].setdefault('surrounding', []).append(key)
+    for key, body, ids, anchor in revision_rows():
+        refs = sorted(index.keys() & set(ids))
+        sections[key] = {'english': body, 'mentions': refs, 'authority': anchor}
+        for ref in refs:
+            index[ref].setdefault('surrounding', []).append(key)
     return sections
 
 
@@ -596,7 +634,7 @@ def main():
              f"{sum(len(r.get('prior', [])) for r in index.values())} prior claims set aside. "
              f"{sum(bool(r['unmapped']) for r in index.values())} IDs have unmapped text. "
              f"Stale claims excluded for {len(stale)} IDs. All claims need English review.",
-             f"{len(sections)} unmarked sections and trust documents to classify separately.",
+             f"{len(sections)} unmarked sections, trust documents and accepted revision rows to classify separately.",
              f"{len(index)} rules including proposals. {counts['index']} in RULES.tsv, "
              f"{counts['definitions']} with explicitly linked definitions, "
              f"{counts['steps']} linked to translation steps, {counts['litmus']} cited by selected litmus files.",

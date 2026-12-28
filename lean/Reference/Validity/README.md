@@ -509,6 +509,29 @@ the resolved trait declaration, even when ordinary type arguments occur
 on either side. The type stage preserves formation errors such as P0294
 when a length computes with a generic.
 
+### Literal types and proofs in constants
+
+[LiteralClass](LiteralClass.lean) checks derive requests and then the
+fields of each instantiation. Generic declarations can mention a direct
+type parameter without demanding a bound. A specific instantiation still
+needs Literal for every payload. [RFC 0128](../../../design/rfcs/0128-static-mut-for-every-type.md#rules-revised-when-built)
+extends the rule to unions. [RFC 0138](../../../spec/138-proposed-constants.md)
+admits proof fields. Both amendments are linked to the old exclusions
+in the clause ledger. The coverage script checks their continued authority.
+
+[LiteralImage](LiteralImage.lean) proves that the structural image of a
+typed value reads back with the same leaves, tags and field order, given
+lossless encodings for primitive leaves and parameters with a Literal
+bound. Active variant selection comes from ordinary typing. This theorem
+leaves machine layout, loading and target byte encodings to other rules.
+
+[ProofConstant](ProofConstant.lean) receives the proof positions of the
+chosen initializer and checks them in order at the declaration. A written
+proof and a hole each need evidence of the proposition at that position.
+No later use can supply a missing proof. A type containing a proof can
+qualify for a constant while failing the const parameter check. The
+NonZero example checks both outcomes on the same type.
+
 ### Generic parameter declarations and uses
 
 [ConstParameter](ConstParameter.lean) takes the resolved parameter type,

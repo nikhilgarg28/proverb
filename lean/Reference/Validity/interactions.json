@@ -1375,5 +1375,48 @@
         "scope": "The same closed arithmetic syntax may be a length and is forbidden as a logical index."
       }
     ]
+  },
+  "Literal types, proof fields and const parameters": {
+    "rules": [
+      "const.proof",
+      "types.class.literal",
+      "types.param.const"
+    ],
+    "open": "Connect instantiated field lists and proof paths to source type formation. Relate the abstract structural image to target placement and the runtime reader.",
+    "evidence": [
+      {
+        "proof": "LiteralClass.parameter",
+        "rules": [
+          "types.class.literal",
+          "types.param.const"
+        ],
+        "scope": "The recursive class decision supplies precisely the Literal premise of parameter admission."
+      },
+      {
+        "proof": "LiteralClass.proof_field",
+        "rules": [
+          "types.class.literal",
+          "const.proof"
+        ],
+        "scope": "A proof qualifies even where the field belongs to a union payload."
+      },
+      {
+        "proof": "ProofConstant.initialized",
+        "rules": [
+          "types.class.literal",
+          "const.proof"
+        ],
+        "scope": "The initializer needs the class and the evidence for exactly the declared proof paths."
+      },
+      {
+        "proof": "ProofConstant.nonzero",
+        "rules": [
+          "types.class.literal",
+          "const.proof",
+          "types.param.const"
+        ],
+        "scope": "One passes the proof check and zero fails. The proof-bearing type remains excluded as a const parameter in either case."
+      }
+    ]
   }
 }

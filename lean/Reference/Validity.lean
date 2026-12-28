@@ -52,6 +52,8 @@ import Reference.Validity.Index
 import Reference.Validity.InferredArray
 import Reference.Validity.Integer
 import Reference.Validity.Literal
+import Reference.Validity.LiteralClass
+import Reference.Validity.LiteralImage
 import Reference.Validity.LogicalField
 import Reference.Validity.LogicalIndex
 import Reference.Validity.NoSpecialization
@@ -67,6 +69,7 @@ import Reference.Validity.ParameterMove
 import Reference.Validity.Place
 import Reference.Validity.Primitive
 import Reference.Validity.Projection
+import Reference.Validity.ProofConstant
 import Reference.Validity.ProjectionBinding
 import Reference.Validity.ProjectionRead
 import Reference.Validity.Read
