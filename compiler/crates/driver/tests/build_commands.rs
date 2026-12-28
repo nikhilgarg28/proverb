@@ -11540,6 +11540,60 @@ fn logical_reads_observe_exclusive_reborrows() {
 }
 
 #[test]
+fn infer_logic_arguments_from_either_spelling_of_a_declared_proposition() {
+    let w = Workspace::new();
+    let source = r#"prop Run(a: Nat, b: Nat) {
+    Same => { a === b }
+}
+logic fn join<a: Nat, b: Nat, c: Nat>(
+    ab: @Run(a, b), bc: @(Run(b, c)),
+) -> @Run(a, c) {
+    let Run::Same @ left = ab;
+    let Run::Same @ right = bc;
+    Run::Same @ (std::logical::trans(left, right))
+}
+logic fn same(x: Nat, y: Nat, z: Nat, p: @Run(x, y), q: @(Run(y, z))) -> @Run(x, z) {
+    join(p, q)
+}
+logic fn mixed(x: Nat, y: Nat, t: Nat, z: Nat,
+               p: @(Run(x, y)), q: @Run(t, z), h: @(t === y)) -> @Run(x, z) {
+    join(p, q)
+}
+"#;
+    let args = ["check", "main.prvb"];
+    w.write("main.prvb", source);
+    success(w.run(&args));
+
+    // Arguments under a different proposition cannot determine a.
+    let other = source.replace("p: @Run(x, y)", "p: @Other(x, y)");
+    let other = format!("prop Other(a: Nat, b: Nat) {{ Same => {{ a === b }} }}\n{other}");
+    for different in [
+        other.clone(),
+        other
+            .replace("@Run(a, b)", "@(Run(a, b))")
+            .replace("@Other(x, y)", "@(Other(x, y))"),
+    ] {
+        w.write("main.prvb", different);
+        let out = w.run(&args);
+        let errors = text(&out);
+        assert!(
+            !out.status.success() && errors.contains("P0281"),
+            "{errors}"
+        );
+    }
+
+    // The two occurrences of b still require evidence that t equals y.
+    w.write("main.prvb", source.replace(", h: @(t === y)", ""));
+    let out = w.run(&args);
+    let errors = text(&out);
+    assert!(!out.status.success(), "{errors}");
+    assert!(
+        errors.contains("P0312") && !errors.contains("P0281"),
+        "{errors}"
+    );
+}
+
+#[test]
 fn nested_explicit_proofs_must_establish_the_outer_proposition() {
     let w = Workspace::new();
     let check = |proof: &str| {
