@@ -1,9 +1,9 @@
-# Which programs should test tuple keys and missing permissions after RFC 0145?
+# Which tuple scope examples should change after RFC 0145?
 
 - **Kind:** decision
 - **Status:** open
-- **Blocks:** reconciling two decided package examples with one lifetime per block
-- **Rules:** `ops.using.key`, `ops.using.period.key`, `ops.using.deed`, `core.check.enter.tuple`
+- **Blocks:** reconciling three decided package examples with RFC 0145
+- **Rules:** `ops.using.key`, `ops.using.period.key`, `ops.using.deed`, `gen.scope.tuple`, `core.check.enter.tuple`
 
 ## Question
 
@@ -39,6 +39,26 @@ the owner's instruction.
    for the rejecting case as above. This would shift the older acceptance
    away from tuple binding.
 
+## A tuple passed to a generic function
+
+Should [generic-scope-tuple](../litmus-packages/ops-using/generic-scope-tuple.accept.json)
+keep testing the built-in `Scope` implementation for tuples? It calls
+`inside<S: Scope>` with a pair of `Lending<Vec<u32>>` values. Under
+[RFC 0145](../design/rfcs/0145-one-lifetime-per-block.md), `Lending`
+implements `During`, which excludes `Scope`. The [amendment to
+`gen.scope.tuple`](../spec/145-proposed-block-lifetimes.md) therefore
+rules out this instantiation. Entering the same tuple directly with
+`using t` remains legal by `ops.using.period.one`.
+
+1. Keep `inside` and give its caller two scope parameters, as in
+   `pub fn ok<A: Scope, B: Scope>(t: &(A, B)) { inside(t); }`.
+   Add a rejection for the original pair of lends. I recommend this
+   because it preserves the generic bound test and distinguishes it
+   from [entering a tuple place directly](../litmus-packages/using-period/a-tuple-in-one-place.accept.json).
+2. Use a pair of concrete ordinary scopes in the accepted program.
+   This still exercises the tuple implementation but would require
+   the package to supply those scopes.
+
 ## Log
 
 ### 2026-12-28, checking alias and key scopes on PR #933
@@ -48,3 +68,9 @@ the owner's instruction.
 [deed-of-one-component](../litmus/ops-using/deed-of-one-component.accept.prvb)
 example to a single key. Both packages above still use two names at
 that revision. No decided examples were changed here.
+
+### 2026-12-28, checking generic tuple bounds on PR #933
+
+The same revision of PR #827 leaves `generic-scope-tuple` unchanged.
+The question above concerns the program used to test the bound. RFC
+0145 already settles which types satisfy it.
