@@ -1,5 +1,5 @@
 //~ exit 42
-use std::borrow::{Borrow, BorrowMut, BorrowEq, BorrowHash, BorrowOrd, ToOwned, borrowed};
+use std::borrow::{Borrow, BorrowMut, ToOwned, borrowed};
 use std::logical::{ModelOf, Equiv, PartialEquiv};
 use std::proof::Goal;
 use std::hash::{Hasher, DefaultHasher};
@@ -57,12 +57,12 @@ impl Borrow<u32> for Key {
     fn borrow(&self) -> (r: &u32) gives(@(r === unfold!(Self::view(self)))) {
         &self.id
     }
-}
 
-impl BorrowEq<u32> for Key {
     logic fn preserves(a: ModelOf<Self>, b: ModelOf<Self>, h: @(a == b)) -> @(
         Self::view(a) == Self::view(b)
-    ) {
+    )
+    where Self: Eq, u32: Eq
+    {
         let eq = <ModelOf<Key> as IdLaw>::by_id(a, b);
         prove!(_) by |g: Goal| g.search(names!(Self::view))
     }
@@ -71,17 +71,19 @@ impl BorrowEq<u32> for Key {
         a: ModelOf<Self>,
         b: ModelOf<Self>,
         h: @(Self::view(a) == Self::view(b)),
-    ) -> @(a == b) {
+    ) -> @(a == b)
+    where Self: Eq, u32: Eq
+    {
         let eq = <ModelOf<Key> as IdLaw>::by_id(a, b);
         prove!(_) by |g: Goal| g.search(names!(Self::view))
     }
 }
 
-fn lookup<K: BorrowEq<u32>>(key: &K, query: &u32) -> bool {
+fn lookup<K: Borrow<u32> + Eq>(key: &K, query: &u32) -> bool {
     key.borrow() == query
 }
 
-fn hash_agrees<K: BorrowHash<u32>>(key: &K) -> bool {
+fn hash_agrees<K: Borrow<u32> + Hash>(key: &K) -> bool {
     let mut stored = DefaultHasher::new();
     let mut query = DefaultHasher::new();
     key.hash(&mut stored);
@@ -89,7 +91,7 @@ fn hash_agrees<K: BorrowHash<u32>>(key: &K) -> bool {
     stored.finish() == query.finish()
 }
 
-fn order_agrees<K: BorrowOrd<u32>>(a: &K, b: &K) -> bool {
+fn order_agrees<K: Borrow<u32> + Ord>(a: &K, b: &K) -> bool {
     a.cmp(&b).is_lt() && a.borrow().cmp(&b.borrow()).is_lt()
 }
 
