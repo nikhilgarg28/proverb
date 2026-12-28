@@ -2147,6 +2147,18 @@
         ]
       },
       {
+        "quote": "| `Ord` | `Eq`, with `ModelOf<Self>: TotalOrder` | `cmp` agrees with the model's order, and is `Equal` exactly when the models are equivalent | | `PartialOrd` | `PartialEq` | `partial_cmp` agrees with a partial order on the model |",
+        "scope": "A total comparator is determined by its model order, reports Equal exactly on equivalent models and agrees with the Eq method. The boolean partial comparator always returns the total direction.",
+        "proofs": [
+          "ModelOrder.equal",
+          "ModelOrder.comparison",
+          "ModelOrder.determined",
+          "BooleanOrder.ordered",
+          "BooleanOrder.agreement",
+          "BooleanOrder.implementations"
+        ]
+      },
+      {
         "quote": "`a == b` in runtime code calls `PartialEq::eq`.",
         "scope": "The selected PartialEq method determines the boolean and leaves the store unchanged. The answer depends only on model values.",
         "proofs": [
@@ -2156,6 +2168,39 @@
         ]
       }
     ]
+  },
+  "gen.std.bool": {
+    "complete": "The runtime methods use the same boolean view as the scalar equality model. The logical carrier includes exactly the two boolean values. The examples compose the resolved comparison with the obligation to return true.",
+    "parts": [
+      {
+        "quote": "`bool` implements `PartialEq`, `Eq`, `PartialOrd` and `Ord`,",
+        "scope": "PartialEq and Eq are the scalar entries. The partial comparator always supplies the direction selected by the total comparator, with the logical order and equivalence laws.",
+        "exhaustive": "Every ordered pair has a result at both comparison levels. The model proofs cover every pair and triple, including ties. Boolean supports a proof by cases independently of the public location of that member.",
+        "proofs": [
+          "BooleanOrder.implementations",
+          "BooleanOrder.ordered",
+          "BooleanOrder.total",
+          "BooleanOrder.cases_le"
+        ]
+      },
+      {
+        "quote": "with `false < true` and equality consistent with the logical `Bool` model.",
+        "scope": "The unique strict forward pair is false followed by true. Equal comparison results, runtime equality, and logical Bool identity coincide. Only that forward pair establishes the less-than example’s result contract.",
+        "exhaustive": "The strict comparison verdict characterizes both boolean outputs for all inputs. The composed check identifies every successful result and every rejection, including the stage that fails.",
+        "proofs": [
+          "BooleanOrder.agreement",
+          "BooleanOrder.less_iff",
+          "BooleanOrder.ensures",
+          "BooleanOrder.refuted",
+          "BooleanOrder.order",
+          "BooleanOrder.wrong"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/type-numeric/bool-order.accept.prvb": "BooleanOrder.order",
+      "litmus/type-numeric/bool-order.reject.prvb": "BooleanOrder.wrong"
+    }
   },
   "gen.std.equality": {
     "complete": "A resolved comparison has two nominal type identities, readable operands at the common type, and a selection stage for its method. The comparison uses the selected method with no access to the store apart from the operand projections. Establishing readability and discovering the component implementations are upstream obligations.",
@@ -2430,6 +2475,24 @@
       }
     ]
   },
+  "gen.std.logical": {
+    "open": "Connect every logical relation level and named carrier to its implementations and resolve placement of the case proof tracked in issues/logical-order-cases.md.",
+    "parts": [
+      {
+        "quote": "| `TotalOrder: Equiv` | `le(a, b) -> Prop`; a total order whose two-way case is `equiv` |",
+        "scope": "The two-way case is equivalence and order respects equivalent representatives in both arguments. Directions are unique. Given totality, existence of a direction for every pair is equivalent to a case proof for each directed comparison.",
+        "proofs": [
+          "ModelOrder.unique",
+          "ModelOrder.directions",
+          "ModelOrder.equal",
+          "ModelOrder.respects",
+          "ModelOrder.comparison",
+          "BooleanOrder.total",
+          "BooleanOrder.cases_le"
+        ]
+      }
+    ]
+  },
   "gen.std.logical.laws": {
     "complete": "Pass 1 covers the whole law declaration over an arbitrary resolved logical carrier and predicate. Written, generated and library members all require proofs of the same propositions.",
     "parts": [
@@ -2602,6 +2665,20 @@
         "proofs": [
           "LogicalIndex.declaration",
           "LogicalIndex.within"
+        ]
+      }
+    ]
+  },
+  "logic.eq.equiv": {
+    "open": "Cover logical operator resolution, the absence of general substitution, all builtin scalar carriers and remaining comparison operators.",
+    "parts": [
+      {
+        "quote": "On `Int`, `Nat`, `Bool` and the bounded integers `==` is `===`. `!=` is its negation. The comparisons `<`, `<=`, `>`, `>=` on a logical type are its order, from `TotalOrder`; on `Int` and `Nat` they are built in.",
+        "scope": "Bool equivalence is logical identity. The strict comparison uses forward order and excludes reverse order.",
+        "proofs": [
+          "BooleanOrder.ordered",
+          "BooleanOrder.agreement",
+          "BooleanOrder.less_iff"
         ]
       }
     ]

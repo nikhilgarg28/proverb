@@ -509,6 +509,26 @@ the resolved trait declaration, even when ordinary type arguments occur
 on either side. The type stage preserves formation errors such as P0294
 when a length computes with a generic.
 
+### Boolean order and model comparison
+
+[ModelOrder](ModelOrder.lean) characterizes comparison by the two
+directions of a logical order. A tie means equivalence. Replacing either
+argument by an equivalent representative preserves the order. A total
+runtime comparator agreeing with that order is unique and gives the
+same equality answer as the ordinary method.
+
+The proof of [comparison cases](../../../issues/logical-order-cases.md)
+is a separate premise here. Given totality, deciding each directed
+comparison by cases is equivalent to proving that every pair has a
+direction. This equivalence does not place a new obligation on a public
+trait.
+
+[BooleanOrder](BooleanOrder.lean) supplies that premise constructively.
+Boolean implication defines the model order. All four operand pairs agree
+with both runtime comparators and scalar equality. The strict comparison
+returns false for the reversed pair. Only the subsequent postcondition
+requiring true fails. Both directly attributed programs are linked.
+
 ### Standard library equality
 
 [Equality](Equality.lean) lifts the ordinary comparison contract over

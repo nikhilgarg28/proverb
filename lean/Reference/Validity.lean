@@ -6,6 +6,7 @@ import Reference.Validity.ArrayLayout
 import Reference.Validity.AssociatedAdmission
 import Reference.Validity.AssociatedBounds
 import Reference.Validity.AssociatedClassStage
+import Reference.Validity.BooleanOrder
 import Reference.Validity.BoundReach
 import Reference.Validity.CastSlot
 import Reference.Validity.Character
@@ -61,6 +62,7 @@ import Reference.Validity.LiteralClass
 import Reference.Validity.LiteralImage
 import Reference.Validity.LogicalField
 import Reference.Validity.LogicalIndex
+import Reference.Validity.ModelOrder
 import Reference.Validity.NoSpecialization
 import Reference.Validity.NominalOverlap
 import Reference.Validity.NominalCopy

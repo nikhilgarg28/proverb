@@ -356,6 +356,14 @@
     }
   },
   "Execution": {
+    "BooleanOrder": {
+      "Reference.Validity.BooleanOrder.cmp": ["agreement"],
+      "Reference.Validity.Stage.check": ["refuted"],
+      "decide Reference.Validity.Stage.check": ["order", "wrong"],
+      "stage": ["compareStage", "contractStage", "pipeline"],
+      "verdict Reference.Validity.BooleanOrder.less": ["less_iff"],
+      "verdict Reference.Validity.Stage.check": ["ensures"]
+    },
     "EqualityCases": {
       "Reference.Validity.Stage.check": ["aggregate", "capacities"],
       "decide Reference.Validity.Stage.check": ["both_none", "empty_array", "optional_bound", "sequences", "singleton", "thirteen", "unit_result"]
@@ -634,6 +642,12 @@
     }
   },
   "Trait evidence": {
+    "BooleanOrder": {
+      "evidence": ["cases_le", "implementations", "ordered", "total"]
+    },
+    "ModelOrder": {
+      "evidence": ["comparison", "determined", "directions", "equal", "respects", "unique"]
+    },
     "CheckedDerive": {
       "Reference.Validity.Stage.check": ["failed", "uniform"],
       "decide Reference.Validity.Stage.check": ["capacity"],

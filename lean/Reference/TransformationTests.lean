@@ -242,6 +242,17 @@ example : RuleTask.apply (some (Transforms.EqualityEntry.outcomeStage u32 u32 .e
 example : RuleTask.apply (some Transforms.EqualityCases.thirteen) .pending =
     .reject (.inr (.inl ())) := rfl
 
+-- The comparison can succeed with false. It is the result contract
+-- that rejects the reversed pair in the bool-order fixture.
+example : RuleTask.apply (some (Transforms.BooleanOrder.compareStage (true,false))) .pending =
+    .advance (.filled false) := rfl
+example : RuleTask.apply (some (Transforms.BooleanOrder.pipeline (false,true))) .pending =
+    .advance (.filled true) := rfl
+example : RuleTask.apply (some (Transforms.BooleanOrder.pipeline (true,false))) .pending =
+    .reject (.inr ()) := rfl
+example : RuleTask.apply (some (Transforms.BooleanOrder.pipeline (true,true))) .pending =
+    .reject (.inr ()) := rfl
+
 open Lean in
 run_cmd do
   let env ← getEnv

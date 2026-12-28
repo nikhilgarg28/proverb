@@ -1659,5 +1659,57 @@
         "scope": "The checked payload-only comparison accepts distinct snapshots. Omitting the method prevents the same call."
       }
     ]
+  },
+  "Boolean comparison and order on models": {
+    "rules": [
+      "gen.std",
+      "gen.std.bool",
+      "gen.std.logical",
+      "logic.eq.equiv"
+    ],
+    "open": "Prove the aggregate lifting and the general partial comparison contract. Connect the resolved model and method to ordinary operator resolution.",
+    "evidence": [
+      {
+        "proof": "ModelOrder.equal",
+        "rules": [
+          "gen.std.logical",
+          "gen.std"
+        ],
+        "scope": "A direction characterized by both order tests reports Equal exactly on equivalent models."
+      },
+      {
+        "proof": "ModelOrder.comparison",
+        "rules": [
+          "gen.std.logical",
+          "gen.std"
+        ],
+        "scope": "The runtime order method and the runtime equality method agree on every operand pair."
+      },
+      {
+        "proof": "BooleanOrder.total",
+        "rules": [
+          "gen.std.bool",
+          "gen.std.logical"
+        ],
+        "scope": "Boolean implication supplies a model order with identity as its two-way case."
+      },
+      {
+        "proof": "BooleanOrder.ordered",
+        "rules": [
+          "gen.std.bool",
+          "gen.std",
+          "logic.eq.equiv"
+        ],
+        "scope": "The same boolean comparator realizes the model order on both runtime and logical operands."
+      },
+      {
+        "proof": "BooleanOrder.less_iff",
+        "rules": [
+          "gen.std.bool",
+          "logic.eq.equiv"
+        ],
+        "scope": "The returned strict comparison agrees with the direction of the model order."
+      }
+    ]
   }
 }
