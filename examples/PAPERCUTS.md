@@ -1,4 +1,19 @@
-# What the first five programs exposed
+# What the examples exposed
+
+## Borrowed archives
+
+The [archive diary](rkyv/DIARY.md#reduced-compiler-cases) adds five
+standalone cases from [the RFC 0111 build](https://github.com/nikhilgarg28/proverb/pull/914).
+These are separate from the first five programs' counts below.
+
+| Operation | Result and workaround |
+|---|---|
+| [Carry a named proposition in a struct](rkyv/DIARY.md#carry-a-proposition-in-a-struct) | P0300 on drop or P0907 with `Copy`. A logic function returning the same proposition checks in both cases. |
+| [Pass a returned proof directly to `subst`](rkyv/DIARY.md#inline-a-returned-proof) | P0300. Name the intermediate proof with its type. |
+| [Borrow text as bytes](rkyv/DIARY.md#borrow-text-as-bytes) | P0300 points to the function body. The writer accepts bytes and checks UTF-8. |
+| [Use `u16::to_le_bytes`](rkyv/DIARY.md#encode-a-little-endian-word) | Check passes, build reports a pending body. Division and remainder give a provable encoding. |
+
+## The first five programs
 
 The [delivery plan](PLAN.md) pairs each new feature with its build and
 gives the compile-time checks for both. [PR #973][polish] now
@@ -84,8 +99,8 @@ features available to a client today.
 | Reduce repeated work | [#889][889], [#890][890] and [#899][899] merged improvements to dev checks, sharing and std parallelism. The JSON measurement above is a reason to measure unchanged core checking independently. It is not a prediction for a newer compiler. |
 | Separate runtime regressions from proof cost | The [LZ4 diary](lz4/DIARY.md#runtime-and-checking-cost) records a change in the generated loop after extracting a helper. Inlining recovered the speed locally. Compare erased code and equivalent executable paths before attributing a change to proofs. |
 | Make Rust differences easy to diagnose | `&mut` parameters already denote places (P0206). Ignoring a value requires `let _ =` (P0289). The map benchmark used inline storage because its defined `extern fn` could not require `Heap`. Document these patterns. They are distinct from the unsupported syntax above. |
-| Let a human own a scenario and delegate only proof blocks | [RFC 0051](../design/rfcs/0051-module-specs.md) checks public contracts and theorem signatures. [Seven scenarios](PROGRAMS.md#reading-the-specs) use nine `todo` replacements. The [scenario check](PROGRAMS.md#checking-the-scenarios) now compares the surrounding bytes and tests each missing proof. Compiler enforcement and a first-class proof test runner remain open. |
-| Detect a vacuous or weak spec | Independent client proofs work today. [All five diaries](PROGRAMS.md#field-notes) include a wrong implementation that still verified, such as rejecting every nonempty JSON query. Keep positive input classes, mutation checks and runtime oracles. The [mutation runner](check_scenarios.py) reproduces one such gap per package and checks the named client failure. It cannot find new gaps by itself. |
+| Let a human own a scenario and delegate only proof blocks | [RFC 0051](../design/rfcs/0051-module-specs.md) checks public contracts and theorem signatures. [Eight scenarios](PROGRAMS.md#reading-the-specs) use eleven `todo` replacements. The [scenario check](PROGRAMS.md#checking-the-scenarios) now compares the surrounding bytes and tests each missing proof. Compiler enforcement and a first-class proof test runner remain open. |
+| Detect a vacuous or weak spec | Independent client proofs work today. [All six diaries](PROGRAMS.md#field-notes) include a wrong implementation that still verified, such as rejecting every nonempty JSON query. Keep positive input classes, mutation checks and runtime oracles. The [mutation runner](check_scenarios.py) reproduces one such gap per package and checks the named client failure. It cannot find new gaps by itself. |
 
 ## Suggested order
 

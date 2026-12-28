@@ -1,0 +1,201 @@
+# 51 · Borrowed archive diary
+
+## What survives a successful read?
+
+I wanted to open a byte buffer once, keep a directory of relative offsets
+and let a different package read a record without repeating the validation
+loop. A boolean alone left every lookup responsible for establishing
+the same bounds.
+
+[Validate](src/impl.prvb#L117) now keeps a proof about the prefix it has
+seen. Each step either finds a bad range or extends the proof by one
+entry. At the end the [handle](src/lib.prvb) carries a fact about *all*
+entries. Validation also handles zero entries and zero-length ranges.
+Checking an entry's representation (including the boolean and priority)
+and checking endpoints against the body are separate passes.
+
+The more interesting result is what an application can do with that
+fact. [A client](tests/archive.prvb#L33) picks **any two** records starting
+at the same offset. [The public contract](src/spec.prvb#L15) suffices to
+prove that their bytes agree up to the end of the shorter one. It takes
+no assumption about the values in the buffer. Both reads have to refer
+to the same body in the proof. Equal-length buffers could have completely
+different bytes.
+
+Coming from Rust, I expected a lifetime to constrain how long I could
+keep a reference. I also got to keep a fact about the contents. The
+[client's own type](tests/archive.prvb#L215) has two bytes and the
+invariant `low <= high`. Validation turns that comparison into evidence
+that travels with the value. Dropping the checked field and its uses
+made `high - low` fail with P0312. The compiler checks that subtraction
+even though the schema and arithmetic live outside the archive package.
+
+## Where the contracts stop
+
+I changed one thing at a time in scratch copies. The checked cases used
+the same contracts as the package.
+
+| Change | Observed result |
+|---|---|
+| Ignore reversed ranges or omit the upper bound in `validate` | P0312 in the prefix step for either change |
+| Cut `hi..hi` instead of `lo..hi` in `payload` | P0200 transporting the slice proof |
+| Encode the high byte twice for the start | P0312 proving that the decoded start equals the argument |
+| Return the body offset as the total size | P0312 at the writer guarantee |
+| Clear byte zero on failure of the UTF-8 check | P0312 at the writer guarantee |
+| Accept versions 0 through 2 | Verified. The `check_version` client failed |
+
+The [scenario runner](../check_scenarios.py) reproduces the version
+experiment and removes each of the two proof blocks separately. Both
+omissions fail with P0312 at the intended claim. The disabled copy in
+[the spec](src/spec.prvb#L81) is just the runner's template.
+
+The version bug is possible because an archive carries facts about the
+directory and the body length. Nothing in the result connects the header
+back to the input. To prove a full round trip I would first define a
+relation between the input bytes, decoded rows, title and body. The
+reader and writer would both need to establish that relation.
+
+Until then, a [hand-written oracle](tests/archive.prvb#L287) checks
+5,120 cases on a 20-byte input. A surprising valid edit is changing the
+directory end from 14 to 8. The one row disappears, its six bytes are
+valid UTF-8, and the title grows. A test that assumes every modified
+offset is invalid would reject a legal archive.
+
+## Reduced compiler cases
+
+These are standalone files for `proverb check case.prvb` on the
+[RFC 0111 build](https://github.com/nikhilgarg28/proverb/commit/5a13be68c76833cbc39d58c9bcb639cf65bd3cf6).
+The final case also needs `proverb build case.prvb`.
+
+### Carry a proposition in a struct
+
+Destructuring this value and returning its bytes gives P0300 about
+dropping a value.
+
+```proverb
+use std::lifetime::{Ref, Lifetime};
+use std::logical::length;
+prop Fits(n: Nat) { Empty => { n === 0 } }
+struct Blob<k: Lifetime> {
+    bytes: Ref<k, [u8]>,
+    ok: @Fits(length(bytes)),
+}
+fn take<k: Lifetime>(a: Blob<k>) -> Ref<k, [u8]> {
+    let Blob { bytes, ok } = a;
+    bytes
+}
+fn main() {}
+```
+
+With `Copy` a function that just returns `None` already hits P0907.
+The compiler reports that its own checker rejected `core.check.move`.
+
+```proverb
+use std::lifetime::{Ref, Lifetime};
+use std::logical::length;
+prop Fits(n: Nat) { Empty => { n === 0 } }
+#[derive(Copy)]
+struct Blob<k: Lifetime> {
+    bytes: Ref<k, [u8]>,
+    ok: @Fits(length(bytes)),
+}
+fn empty<k: Lifetime>() -> Option<Blob<k>> { None }
+fn main() {}
+```
+
+Both cases check after adding `logic fn fits(n: Nat) -> Prop { Fits(n) }`
+and changing the field to `ok: @(fits(length(bytes)))`. The archive uses
+the same workaround with `certified`. That adds two proofs to wrap and
+unwrap the proposition with `unfold!`. It does not need an axiom.
+
+### Inline a returned proof
+
+Passing the proof directly to `subst` gets P0300 at `fits(_)`.
+
+```proverb
+use std::logical::subst;
+prop Fits(n: Nat) { Empty => { n === 0 } }
+fn check(n: usize) -> (ok: bool) gives(@(ok ==> Fits(n))) {
+    if n == 0 {
+        let done: @Fits(n) = Fits::Empty @ (_);
+        let yes: @(true ==> Fits(n)) = |_yes| done;
+        return true # (yes);
+    }
+    let no: @(false ==> Fits(n)) = |_h| unreachable(_);
+    false # (no)
+}
+fn run(n: usize, m: usize) needs(same: @(n === m)) {
+    let ok # (fits) = check(n);
+    if ok {
+        let moved: @Fits(m) = subst(same, |s: Nat| Fits(s), fits(_));
+    }
+}
+fn main() {}
+```
+
+Binding `let good: @Fits(n) = fits(_);` and passing `good` instead checks.
+[Open](src/impl.prvb#L63) has the same extra binding. A useful improvement
+would be to propagate the expected proof type into the nested call.
+
+### Borrow text as bytes
+
+```proverb
+fn size(s: &str) -> usize {
+    let bytes = &s.view<[u8]>();
+    bytes.len()
+}
+fn main() {}
+```
+
+This gets P0300 at the function body with “the compiler does not support
+this type yet”. The writer takes title bytes and checks UTF-8 before
+writing. In the other direction the reader can use `try_view<str>()`.
+
+### Encode a little-endian word
+
+```proverb
+fn main() -> u32 {
+    let word = (42u16).to_le_bytes();
+    word[0] as u32
+}
+```
+
+This passes `check`. Building gives P0300 because the library declaration
+still has a pending body. [Little](src/impl.prvb#L250) splits the word by
+division and remainder and proves that recombining the two bytes recovers
+the original word.
+
+## Edit and test experience
+
+In a temporary package I ran `check --bin rkyv --threads 1` in a new
+process each time. Wall times were 2.30 s from a fresh copy, 2.24 s
+unchanged, 0.28 s to reject the inline edit above and 2.44 s after
+restoring the binding. For the median fresh check below, the compiler
+reported 1.81 s in `chapter13-check` out of 2.25 s total. This is where
+I would start investigating the delay. These timings alone don't isolate
+the cost of any particular proof.
+
+Eight client tests passed in development and release. Each of the C,
+Cranelift and LLVM backends also built and ran the self-checking executable
+in both profiles. A separate 1,024-call harness run for each combination
+gave the same checksum, 2,225,149,878,784.
+
+## Initial measurements
+
+Five samples from [the examples runner](../bench.py) with the
+[workload](README.md#work-per-call) in `6283eba0` (package tree `214780a3`).
+The release driver used Rust 1.101.0 on Linux x86-64,
+Intel Xeon Platinum 8573C, with a warm standard library and one compiler
+worker. Development used Cranelift and release used LLVM 23.
+
+| Operation | Median | Range |
+|---|---:|---:|
+| Fresh check | 2,251 ms | 2,193–4,331 ms |
+| Development build | 2,499 ms | 2,309–3,415 ms |
+| Unchanged development rebuild | 2,332 ms | 2,249–2,490 ms |
+| Release build | 2,602 ms | 2,489–5,715 ms |
+| Release time per call | 0.999 µs | 0.927–1.139 µs |
+
+The runtime includes writing and opening the archive plus 256 lookups.
+Each batch of 16,384 calls returned 35,602,398,060,544. These are local
+measurements of this format. There is no Rust comparison in this run.

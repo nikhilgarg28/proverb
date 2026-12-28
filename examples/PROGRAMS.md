@@ -22,6 +22,7 @@ them tell you which facts and theorems a caller can use.
 | JSON | [Locate a field and emit it](json/src/spec.prvb) | [Identify the last matching field](json/src/impl.prvb#L64) | [Apply the same theorem to a one-call projection](json/tests/documents.prvb#L173) |
 | B+ tree | [Separate adjacent scans](bplus/src/spec.prvb) | [Reassemble a leaf and partition ranges](bplus/src/impl.prvb#L319) | [Recover the key at any rank](bplus/tests/index.prvb) |
 | Allocators | [Allocate and release any width](allocators/src/spec.prvb) | [Recover all 64 bytes](allocators/src/impl.prvb#L568) | [Reuse an aligned span in a fragmented arena](allocators/tests/arena.prvb) |
+| Archive | [Read a record by index](rkyv/src/spec.prvb#L81) | [Prove the size and source of every byte](rkyv/src/impl.prvb#L397) | [Show two records agree on their common prefix](rkyv/tests/archive.prvb#L33) |
 
 Each package pairs a public `spec mod api` with an `impl mod api` over
 the existing algorithms. The compiler checks the public contracts, theorem
@@ -40,7 +41,7 @@ python3 examples/check_scenarios.py --mutations
 python3 examples/check_scenarios.py --mutations --package json --driver /path/to/proverb
 ```
 
-The first command compares seven functions byte for byte outside nine
+The first command compares eight functions byte for byte outside eleven
 `todo` replacements. It checks the signatures, calls and claims, including
 whitespace. The [script](check_scenarios.py) expects the layout used here.
 It counts nested braces and refuses strings, character literals and comments
@@ -50,7 +51,8 @@ compiler checks the completed proofs but does not enforce this editing rule.
 With `--mutations`, each program runs in a temporary copy. First the
 original must verify and pass its client suite. The script then removes
 one proof block at a time and requires P0312 at that exact `prove!`.
-All nine omissions failed at the intended goal on `6537054ed`.
+The first five programs passed the nine omission checks on `6537054ed`.
+All six passed the eleven checks on the [RFC 0111 build](https://github.com/nikhilgarg28/proverb/pull/914) at `5a13be68`.
 
 Finally the script restores the proofs and makes one algorithm change
 per program from the table below. Each altered program still verified,
@@ -72,12 +74,24 @@ that fails tells us something different about proof search.
 | [03 · Hash map](hashmap/DIARY.md) | An immediate lookup after successful insertion returns the written value. Failure requires a full table without the key | Deleting to an empty slot hides a colliding key |
 | [04 · B+ tree](bplus/DIARY.md) | Split and merge preserve every key at its rank. Results of adjacent scans cannot overlap | Skipping the inclusive lower bound |
 | [05 · Allocators](allocators/DIARY.md) | A failed search rules out all aligned fits. A reset arena is fully reusable after a take and release | Returning the highest fitting offset instead of the lowest |
+| [51 · Archive](rkyv/DIARY.md) | Each in-range lookup returns exactly the bytes named by the directory. A failed write preserves the destination | Accepting an unsupported format version |
 
-All five programs use the proofs in client packages. The diaries include
+All six programs use the proofs in client packages. The diaries include
 counterexamples, equivalent rewrites and reduced compiler cases.
-The [papercut inventory](PAPERCUTS.md) links each report to the relevant
-fix or proposal. The [delivery plan](PLAN.md) maps the work to PRs,
+The [papercut inventory](PAPERCUTS.md) links reports and workarounds.
+The [delivery plan](PLAN.md) maps work on the first five programs to PRs,
 acceptance tests and performance checks.
+
+## Measurements for 51
+
+[The archive](rkyv/README.md#work-per-call) needs the RFC 0111 build.
+Five samples on Linux x86-64, Intel Xeon Platinum 8573C, gave the medians
+below. The [diary](rkyv/DIARY.md#initial-measurements) records the ranges
+and environment. Each call includes packing, opening and 256 lookups.
+
+| Program | Check | Dev build | Dev rebuild | Release build | Release time per call |
+|---|---:|---:|---:|---:|---:|
+| [Archive](rkyv/) | 2,251 ms | 2,499 ms | 2,332 ms | 2,602 ms | 0.999 µs |
 
 ## Measurements for 04 and 05
 
@@ -158,6 +172,7 @@ python3 examples/bench.py json
 python3 examples/bench.py hashmap
 python3 examples/bench.py bplus
 python3 examples/bench.py allocators
+python3 examples/bench.py rkyv
 python3 examples/bench.py lz4 --samples 10 --json > lz4-results.json
 ```
 
@@ -177,7 +192,7 @@ the same workload. A change to the inputs or the work per call starts a new
 series. See [perf](../perf/README.md) for incremental edits and compiler
 stage benchmarks.
 
-## The 50 programs
+## The 51 programs
 
 Only linked entries have code. Each row names a first useful implementation
 and a repeatable task for the benchmark. No program needs a live service.
@@ -197,6 +212,7 @@ The host can supply bytes, clock ticks, device replies and failure schedules.
 | 08 | Protocol Buffers | Decode and encode a bounded message with unknown fields | Protobuf conformance vectors |
 | 09 | DEFLATE | Inflate stored, fixed and dynamic blocks | zlib |
 | 10 | UTF-8 and Unicode normalization | Decode chunks split inside code points and normalize to NFC | Unicode NormalizationTest |
+| [51](rkyv/) | Borrowed archives | Write an archive and read shared byte ranges and typed records in place | Hand-written wire bytes and a single-byte mutation oracle |
 
 ### Embedded systems, storage and networking
 

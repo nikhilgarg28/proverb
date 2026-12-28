@@ -15,6 +15,7 @@ different package can rely on. Run it from the repository root with
 | A custom grammar and a proof about a selected field | [JSON](json/) | Which valid inputs the parser accepts |
 | Composing range and prefix proofs | [B+ tree](bplus/) | Whether scans skip eligible keys |
 | Failure conditions and preserving unrelated state | [Allocators](allocators/) | Which fitting block is chosen |
+| Validating once and borrowing typed records | [rkyv-style archive](rkyv/) | Format version and exact encoded bytes |
 
 Each directory has a `DIARY.md` with counterexamples. The
 [program guide](PROGRAMS.md) links to the proofs, measurements and
