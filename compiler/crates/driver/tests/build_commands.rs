@@ -12205,19 +12205,96 @@ fn f(out: &mut [u8]) {
     write(&mut out);
     prove!(forall |i: Nat| i < out.len() ==> out[i] === 0) by search;
 }"#,
-            "List::length(out) ==> out[",
+            "could not prove `forall |i: Nat| i < List::length(out) ==> out[i] === 0`",
+        ),
+        (
+            r#"fn get(n: usize) -> Option<usize> { Some(n) }
+fn other(x: usize, y: usize) {
+    if let Some(a) = get(x) {
+        if let Some(b) = get(y) {
+            if a < b {
+                prove!(a === 7) by search;
+            }
+        }
+    }
+}"#,
+            "known here: `a < b`",
+        ),
+        (
+            r#"fn step(a: &mut usize) gives(@(final!(a) < 15)) { a = 10; }
+fn f(mut n: usize) needs(@(n < 5)) {
+    step(&mut n);
+    prove!(n < 5) by search;
+}"#,
+            "known here: `n < 15`, `n (earlier) < 5`",
+        ),
+        (
+            r#"fn previous(mut count: usize) {
+    if count < 10 {
+        count = 17;
+        prove!(count === 0) by search;
+    }
+}"#,
+            "known here: `count (earlier) < 10`",
+        ),
+        (
+            r#"fn two(out: &[u8]) {
+    prove!(forall |left: Nat, right: Nat| left < out.len() ==> right < out.len() ==> out[left] === out[right]) by search;
+}"#,
+            "forall |left: Nat| forall |right: Nat| left < List::length(out) ==> right < List::length(out) ==> out[left] === out[right]",
+        ),
+        (
+            r#"logic fn foo(x: Nat) -> @(forall |index: Nat| index < x) {
+    prove!(forall |index: Nat| index < x) by search
+}"#,
+            "could not prove `forall |index: Nat| index < x`",
+        ),
+        (
+            r#"fn get(n: usize) -> Option<usize> { Some(n) }
+fn f(x: usize) {
+    if let Some(item) = get(x) {
+        if item < x { prove!(x === 7) by search; }
+    }
+}"#,
+            "known here: `item < x`",
+        ),
+        (
+            r#"use std::proof::Goal;
+logic fn lemma(x: Nat) -> @(forall |offset: Nat| offset < x) {
+    prove!(forall |offset: Nat| offset < x) by |g: Goal| g.intro(|h: Goal| h.check())
+}"#,
+            "could not prove `offset < x`",
         ),
     ] {
         w.write("main.prvb", source);
-        let out = w.run(&["check", "main.prvb"]);
-        let errors = text(&out);
-        assert!(!out.status.success(), "{errors}");
-        assert!(
-            errors.contains("P0312") && errors.contains(want),
-            "{errors}"
-        );
-        assert!(!errors.contains(['$', '%']), "{errors}");
+        for json in [false, true] {
+            let mut args = vec!["check", "main.prvb", "--verify-incremental"];
+            if json {
+                args.push("--json");
+            }
+            let out = w.run(&args);
+            let errors = if json {
+                String::from_utf8(out.stdout).unwrap()
+            } else {
+                text(&out)
+            };
+            assert_eq!(out.status.code(), Some(1), "{errors}");
+            assert!(
+                errors.contains("P0312") && errors.contains(want),
+                "{errors}"
+            );
+            assert!(!errors.contains(['$', '%']), "{errors}");
+        }
     }
+    w.write(
+        "main.prvb",
+        r#"fn step(a: &mut usize) gives(@(final!(a) < 15)) { a = 10; }
+fn f(mut n: usize) needs(@(n < 5)) {
+    step(&mut n);
+    prove!(n < 15) by search;
+}"#,
+    );
+    success(w.run(&["check", "main.prvb", "--verify-incremental"]));
 }
 
 /// In run-time code, what a strategy was left with is said in the words of
@@ -12255,8 +12332,8 @@ pub fn last(xs: [u32; 4]) -> u32 {
         "|g: Goal| if decide!(n < 3) { g.check() } else { g.search(names!(small)) };\n        }",
     );
     let cases = [
-        (limit, "`check` could not prove `xs[_] < 10`"),
-        (limit, "known here: `xs[_] < 11`, `small(0)`"),
+        (limit, "`check` could not prove `xs[i] < 10`"),
+        (limit, "known here: `xs[i] < 11`, `small(0)`"),
         (on_value, "the value of `xs` is not known here"),
     ];
     for ((right, wrong), says) in cases {
@@ -12267,6 +12344,10 @@ pub fn last(xs: [u32; 4]) -> u32 {
         let errors = text(&out);
         assert!(!out.status.success(), "{errors}");
         assert!(errors.contains(says), "{says}: {errors}");
+        assert!(
+            !errors.contains("it.start") && !errors.contains("item ==="),
+            "{errors}"
+        );
         assert!(!errors.contains(['$', '%']), "{errors}");
     }
 }

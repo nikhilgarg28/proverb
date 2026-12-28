@@ -5558,7 +5558,7 @@ impl Types<'_> {
             // of the expression's proposition is due (`elab.hole`).
             K::Prove(p) => {
                 let goal = self.written_goal(p, s)?;
-                self.hole(e.node, goal, "", s)
+                self.hole_from(e.node, goal, "", s, Some(p))
             }
             K::Component { depth, index } => Ok(c::TmTree::Var {
                 x: component_name(*depth, *index),
@@ -6132,6 +6132,17 @@ impl Types<'_> {
         callee: &str,
         s: &mut Scope,
     ) -> R<c::TmTree> {
+        self.hole_from(node, goal, callee, s, None)
+    }
+
+    fn hole_from(
+        &self,
+        node: t::NodeId,
+        goal: c::TmTree,
+        callee: &str,
+        s: &mut Scope,
+        source: Option<&t::Expr>,
+    ) -> R<c::TmTree> {
         if self.d.strategy(node).is_none()
             && let Some(proof) = s.openings.iter().find_map(|o| o.equation(&goal))
         {
@@ -6161,7 +6172,7 @@ impl Types<'_> {
             return Ok(c::TmTree::Var { x: need(slot) });
         }
         let id = self.fresh_hole(node, callee, s)?;
-        let hole = self.strategy_hole(id, node, s, Some(&goal))?;
+        let hole = self.strategy_hole(id, node, s, Some(&goal), source)?;
         Ok(super::holes::written(goal, hole))
     }
 
@@ -6197,7 +6208,7 @@ impl Types<'_> {
     /// The hole `id`, left at `node`, with what the strategy written there
     /// reads (`logic.prove.strategy`).
     pub(super) fn hole_at(&self, id: u32, node: t::NodeId, s: &mut Scope) -> R<c::TmTree> {
-        self.strategy_hole(id, node, s, None)
+        self.strategy_hole(id, node, s, None, None)
     }
 
     pub(super) fn strategy_hole(
@@ -6206,8 +6217,33 @@ impl Types<'_> {
         node: t::NodeId,
         s: &mut Scope,
         written: Option<&c::TmTree>,
+        source: Option<&t::Expr>,
     ) -> R<c::TmTree> {
         use super::strategy::{COMPUTE, LINEAR, crate_of, request};
+        // Keep the source spelling of the explicit universal prefix.
+        // The underlying Pi terms deliberately carry no binder names.
+        let quantified = || {
+            let mut names = vec![];
+            let mut expr = source;
+            while let Some(t::ExprKind::Quant {
+                quantifier: t::Quantifier::Forall,
+                binders,
+                body,
+            }) = expr.map(|e| &e.kind)
+            {
+                for id in binders {
+                    let Ok(local) = self.d_fn_local(body.node, *id) else {
+                        return names;
+                    };
+                    if local.name.contains(['$', '%']) || local.name == "_" {
+                        return names;
+                    }
+                    names.push(local.name);
+                }
+                expr = Some(body);
+            }
+            names
+        };
         let within = crate_of(self.d.path_of(self.d.path));
         let strategy = match self.d.strategy(node) {
             None => return Ok(c::TmTree::Hole { id }),
@@ -6226,6 +6262,7 @@ impl Types<'_> {
                     strategy?,
                     within,
                     self.named_binders(s, written),
+                    quantified(),
                     given,
                 ));
             }
@@ -6236,6 +6273,7 @@ impl Types<'_> {
             strategy,
             within,
             self.named_binders(s, written),
+            quantified(),
             vec![],
         ))
     }

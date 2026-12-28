@@ -376,9 +376,33 @@ pub struct SearchContext<'a, 'p> {
     pub request: Option<Tm>,
     pub kernel: &'a Kernel<'p>,
     reads: &'a mut BodyReads,
+    // Borrowed, never materialized on the successful path.
+    at: Option<&'a State>,
 }
 
 impl<'p> SearchContext<'_, 'p> {
+    /// For error reporting only. These are already checked values. Do
+    /// not read a moved or partially open place or name a stale snapshot
+    /// of a root that is currently on loan for writing.
+    pub fn current_values(&self) -> impl Iterator<Item = (&str, Tm)> {
+        let held: std::collections::HashSet<_> = self
+            .at
+            .into_iter()
+            .flat_map(State::held)
+            .filter_map(|(place, mode)| match &place.root {
+                Root::Loc(x) if mode != Mode::Shr => Some(x.as_str()),
+                _ => None,
+            })
+            .collect();
+        self.at
+            .into_iter()
+            .flat_map(|s| s.locals.iter())
+            .filter_map(move |(x, local)| match local.content {
+                Content::Whole(t) if !held.contains(x.as_str()) => Some((x.as_str(), t)),
+                _ => None,
+            })
+    }
+
     pub fn static_decl(&mut self, name: &str) -> Option<&'p super::StaticDecl> {
         self.reads.lookup(self.kernel, name)
     }
@@ -712,6 +736,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             hole: None,
             request: None,
             kernel: self.k,
+            at: Some(s),
             reads: &mut self.reads,
         };
         let Some(id) = super::terms::hole(self.st, t) else {
@@ -798,6 +823,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     hole: Some(id),
                     request: None,
                     kernel: self.k,
+                    at: None,
                     reads: &mut self.reads,
                 };
                 let found = self
@@ -2711,6 +2737,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 hole: None,
                 request: None,
                 kernel: self.k,
+                at: None,
                 reads: &mut self.reads,
             };
             search.common(context, self.st, &join)

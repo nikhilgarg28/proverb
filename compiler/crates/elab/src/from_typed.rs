@@ -17381,10 +17381,15 @@ impl<'a> Body<'a> {
 
     /// A hole that is left at `node`, for the strategy written there.
     fn hole_at(&mut self, node: t::NodeId) -> R<c::TmTree> {
-        self.hole_for(node, None)
+        self.hole_for(node, None, None)
     }
 
-    fn hole_for(&mut self, node: t::NodeId, goal: Option<&c::TmTree>) -> R<c::TmTree> {
+    fn hole_for(
+        &mut self,
+        node: t::NodeId,
+        goal: Option<&c::TmTree>,
+        source: Option<&t::Expr>,
+    ) -> R<c::TmTree> {
         let id = self.next();
         if self.tys.d.strategy(node).is_none() {
             return Ok(c::TmTree::Hole { id });
@@ -17393,7 +17398,7 @@ impl<'a> Body<'a> {
         let mut s = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
         s.parts = parts;
         s.stated = &self.stated;
-        let hole = self.tys.strategy_hole(id, node, &mut s, goal)?;
+        let hole = self.tys.strategy_hole(id, node, &mut s, goal, source)?;
         let (next, strategies) = s.numbered();
         self.numbered(next, strategies);
         Ok(hole)
@@ -18351,7 +18356,7 @@ impl<'a> Body<'a> {
             && !matches!(self.tys.d.term(*p).kind, t::ExprKind::Hole)
         {
             let prop = self.logic_term(self.tys.d.term(*p))?;
-            let hole = self.hole_for(e.node, Some(&prop))?;
+            let hole = self.hole_for(e.node, Some(&prop), Some(self.tys.d.term(*p)))?;
             if let c::TmTree::Hole { id } = &hole {
                 let goal = self.tys.d.term(*p);
                 // For an equality about an immutable local, show where the
@@ -18436,8 +18441,10 @@ impl<'a> Body<'a> {
                 };
                 let value = match known {
                     Some(proof) => proof,
-                    None if opened.is_empty() => self.hole_for(e.node, Some(&prop))?,
-                    None => holes::written(prop.clone(), self.hole_for(e.node, Some(&prop))?),
+                    None if opened.is_empty() => self.hole_for(e.node, Some(&prop), Some(p))?,
+                    None => {
+                        holes::written(prop.clone(), self.hole_for(e.node, Some(&prop), Some(p))?)
+                    }
                 };
                 (prop, value, opened)
             }

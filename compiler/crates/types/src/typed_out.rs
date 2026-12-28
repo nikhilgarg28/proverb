@@ -1797,6 +1797,8 @@ impl<'a> Emit<'a> {
         name.index() > 0 && self.node(name.index() - 1).kind() == K::Mut
     }
 
+    // Prefix names synthesized for desugaring with $ so they cannot
+    // shadow a user binding or appear as source names in proof errors.
     fn declare(&mut self, token: Node<'_>, name: &str, ty: t::TyId, mutable: bool) -> t::LocalId {
         let id = t::LocalId(self.locals.len() as u32);
         self.locals.push(t::LocalDecl {
@@ -2310,7 +2312,7 @@ impl<'a> Emit<'a> {
             let ty = part(self, decl, w, ty)?;
             let local = match name {
                 Some(name) => self.declare(name, name.text(self.text), ty, false),
-                None => self.declare(at, "part", ty, false),
+                None => self.declare(at, "$part", ty, false),
             };
             // a logical result's type is logical, which elaboration checks
             if r < leading {
@@ -5434,7 +5436,7 @@ impl<'a> Emit<'a> {
         }
         let token = self.resolved.world.file(self.file).parsed.tree.node(id);
         let ty = self.opaque_ty(token, item)?;
-        let local = self.declare(token, "key", ty, false);
+        let local = self.declare(token, "$key", ty, false);
         self.scope_keys.insert(id, local);
         Ok(local)
     }
@@ -5502,7 +5504,7 @@ impl<'a> Emit<'a> {
                             return unsupported(*name, "a key this stage did not type");
                         };
                         let ty = self.ty(*name, entry.key)?;
-                        let key = self.declare(*name, "key", ty, false);
+                        let key = self.declare(*name, "$key", ty, false);
                         self.scope_keys.insert(id, key);
                         let whole = t::Expr {
                             node: t::NodeId(name.index()),
@@ -5548,7 +5550,7 @@ impl<'a> Emit<'a> {
                     Some(&local) => local,
                     None => {
                         let ty = self.ty(*c, entry.key)?;
-                        let local = self.declare(*c, "key", ty, false);
+                        let local = self.declare(*c, "$key", ty, false);
                         self.scope_keys.insert(id, local);
                         local
                     }
@@ -5653,7 +5655,7 @@ impl<'a> Emit<'a> {
                     ..place.clone()
                 };
                 let ty = self.ty(at, types.0)?;
-                let key = self.declare(at, "key", ty, false);
+                let key = self.declare(at, "$key", ty, false);
                 parts.push(self.using_head(at, place, key, types, found, exclusive)?);
             }
         }
@@ -5704,8 +5706,8 @@ impl<'a> Emit<'a> {
         };
         let mut branch = self.try_member_call(n, branch_ty, vec![operand])?;
         self.name_continuing(n, &mut branch);
-        let v = self.declare(q, "v", out, false);
-        let r = self.declare(q, "r", residual, false);
+        let v = self.declare(q, "$v", out, false);
+        let r = self.declare(q, "$r", residual, false);
         let bind = |local, ty| t::Pat {
             node: t::NodeId(q.index()),
             ty,
@@ -5893,7 +5895,7 @@ impl<'a> Emit<'a> {
                 // Name a projected cursor once, just as in
                 // { let it = &mut place; for x in &mut it { .. } }.
                 let ty = place.ty;
-                let local = self.declare(for_tok, "it", ty, true);
+                let local = self.declare(for_tok, "$it", ty, true);
                 binding = Some(t::Stmt::Let {
                     pat: t::Pat {
                         node: place.node,
@@ -5914,7 +5916,7 @@ impl<'a> Emit<'a> {
             return unsupported(head_node, "a `for` loop over a lent collection");
         } else {
             let head = self.value(head_node)?;
-            let it = self.declare(for_tok, "it", head.ty, true);
+            let it = self.declare(for_tok, "$it", head.ty, true);
             (head, Some(it))
         };
         let iter_ty = head.ty;
@@ -5943,7 +5945,7 @@ impl<'a> Emit<'a> {
                 needs,
             },
         );
-        let item = self.declare(in_tok, "item", item_ty, false);
+        let item = self.declare(in_tok, "$item", item_ty, false);
         let item_read = t::Expr {
             node: t::NodeId(in_tok.index()),
             ty: item_ty,

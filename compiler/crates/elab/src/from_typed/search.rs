@@ -282,7 +282,7 @@ impl FactSearch {
             return written(id, k, st, l, a).ok_or(None);
         }
         if let View::App { .. } = st.tm_view(hole) {
-            return super::strategy::prove(self, k, st, l, hole, a).map_err(Some);
+            return super::strategy::prove(self, k, st, l, hole, a, None).map_err(Some);
         }
         self.check(k, st, l, a).ok_or(None)
     }
@@ -619,7 +619,7 @@ impl c::check::Search for FactSearch {
         let kernel = context.kernel;
         let l = visible(l);
         if let Some(request) = context.request {
-            let proof = super::strategy::prove(self, kernel, st, &l, request, a);
+            let proof = super::strategy::prove(self, kernel, st, &l, request, a, Some(&context));
             return proof.map_err(Some);
         }
         let found = solve_id(id, kernel, st, &l, a);
@@ -670,7 +670,8 @@ impl c::check::Search for FactSearch {
         {
             let goal = prop(ty);
             let proof =
-                super::strategy::prove(self, context.kernel, st, &l, hole, &goal).map_err(Some)?;
+                super::strategy::prove(self, context.kernel, st, &l, hole, &goal, Some(&context))
+                    .map_err(Some)?;
             return match context.kernel.has_type(st, &l, &proof, &goal) {
                 true => Ok(vec![(id, proof)]),
                 false => Err(None),
