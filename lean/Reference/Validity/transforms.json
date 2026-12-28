@@ -536,6 +536,49 @@
     }
   },
   "Proof obligations": {
+    "WrittenExamples": {
+      "Reference.Validity.WrittenConversion.elaborate": ["let_value"],
+      "Reference.Validity.WrittenStrategy.run": ["escaped", "hidden", "maximum", "no_grant", "ordered", "propositions", "selected", "unrelated"]
+    },
+    "WrittenCases": {
+      "Reference.Validity.WrittenConversion.elaborate": ["both_sides", "discard", "field", "folds", "identity", "inaccessible", "indirect", "no_effect", "opaque_proof", "opens", "proposition", "silent", "wrong"]
+    },
+    "WrittenStrategy": {
+      "Reference.Validity.WrittenConversion.elaborate": ["separate"],
+      "Reference.Validity.WrittenStrategy.run": ["rejected", "unnamed"],
+      "evidence": ["forwarded", "origin", "original"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.WrittenStrategy.run": ["accepted"]
+    },
+    "WrittenConversion": {
+      "Reference.Validity.WrittenConversion.elaborate": ["agree", "rejected", "same_decision"],
+      "evidence": ["sealed", "transparency"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.WrittenConversion.elaborate": ["accepted"]
+    },
+    "WrittenEvidence": {
+      "evidence": ["kernel", "licensed", "members", "sound", "transport"]
+    },
+    "WrittenEquation": {
+      "Reference.Validity.WrittenEquation.bridge": ["connects"],
+      "Reference.Validity.WrittenEquation.build": ["built"],
+      "Reference.Validity.WrittenEquation.equations": ["closed", "exact_sites", "leaves"]
+    },
+    "WrittenCheck": {
+      "Reference.Validity.WrittenCheck.contextAt": ["local_only"],
+      "Reference.Validity.WrittenCheck.verify": ["external", "rejected"],
+      "evidence": ["prior_only"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.WrittenCheck.verify": ["accepted"]
+    },
+    "WrittenEquality": {
+      "Reference.Validity.WrittenEquality.align": ["mismatch", "reverse"],
+      "Reference.Validity.WrittenEquality.strip": ["stripped"],
+      "Reference.Validity.WrittenEquality.term": ["origins"],
+      "evidence": ["ordinary"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.WrittenEquality.align": ["aligned"]
+    },
     "PrivateAccess": {
       "Reference.Validity.NameGrant.issue": ["le"],
       "Reference.Validity.OpeningScope.acquire": ["helper_equation"],

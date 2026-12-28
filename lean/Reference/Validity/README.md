@@ -691,6 +691,48 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Converting proofs across written openings
+
+The additional expected-type conversion in
+[`logic.unfold.open`](../../../spec/22-logical-unfolding.md)
+uses two views of a resolved type. In `unfold!(small(i))`, removing the
+marker leaves `small(i)`, while expanding it might give `i < 10`.
+[WrittenEquality](WrittenEquality.lean) compares the two sides with
+their markers removed. [WrittenCheck](WrittenCheck.lean) checks the
+actual openings in the declaration before allowing this comparison.
+The body can use its own signature as written. Other declarations see
+only its expanded bindings. A mismatch rules out this additional
+conversion. Ordinary equality and ordinary evaluation are separate.
+
+[WrittenEquation](WrittenEquation.lean) constructs an equation from each
+marker-free side to its expansion. It reverses the first and composes
+with the second, using congruence for applications. The ordered list of
+premises is precisely the checked instances on both sides. This works
+when there are openings at several depths and when substituting an
+argument drops a nested call. [WrittenEvidence](WrittenEvidence.lean)
+proves each premise is licensed and proves soundness for any congruence
+validating the instances. [WrittenConversion](WrittenConversion.lean)
+distinguishes equality holes (U1) from transporting an existing proof
+(U2). The transparent kernel uses reflexivity or conversion. With sealed
+bodies, it receives the explicit equation proof or transport along it.
+Both modes have identical source decisions, endpoints and dependencies.
+
+The [RFC 0101 amendment](../../../spec/101-proposed-proof-strategies.md)
+allows a strategy to use equations from `names!`.
+[WrittenStrategy](WrittenStrategy.lean) connects the ordinary access and
+equation judgments to ordered opening. Every applied definition traces
+back to a permitted path, even in a forwarded subset. A proof of the
+resulting goal justifies the original goal. Grants do not change U2.
+[WrittenCases](WrittenCases.lean) and [WrittenExamples](WrittenExamples.lean)
+exercise the relevant decisions in 33 fixtures. For a fixture that ends
+with a search or arithmetic check, the witness covers which applications
+can open and what proposition reaches that check.
+
+The wider `logic.unfold.scope` rule still has open claims for ordinary
+proof values, reduction and proof holes. [RFC 0120](../../../spec/120-proposed-without-rewrite.md)
+removes the earlier reference to the `rewrite` statement. The internal
+equation proof for sealed bodies remains applicable.
+
 ### Checking openings in signatures
 
 [`logic.unfold.signature`](../../../spec/22-logical-unfolding.md)

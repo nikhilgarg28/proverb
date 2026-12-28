@@ -1087,6 +1087,28 @@ example : RuleTask.apply (some (Transforms.SignatureView.stage (instanceAt after
 
 end
 
+section
+open Validity.WrittenCases (fact record small)
+open Validity.SignatureCases (member foreignClient)
+open Validity.SignatureExamples (closed ltTen)
+open Validity.NameCases (caller request child path)
+
+example : RuleTask.apply (some (Transforms.WrittenEquality.stage fact))
+    .pending = .advance (.filled closed) := rfl
+example : RuleTask.apply (some (Transforms.WrittenCheck.stage foreignClient fact))
+    .pending = .reject (.expected 22) := rfl
+example : RuleTask.apply (some (Transforms.WrittenConversion.stage member .transparent
+    .proof fact)) .pending =
+    .advance (.filled ⟨closed,ltTen,[record],.conversion⟩) := rfl
+example : RuleTask.apply (some (Transforms.WrittenConversion.stage member .sealed
+    .proof ⟨.body (.plain closed),.body (.plain ltTen)⟩)) .pending = .reject .different := rfl
+example (g : Validity.StrategyGoal.Goal) :
+    RuleTask.apply (some (Transforms.WrittenStrategy.stage caller
+      Validity.StrategyEncoding.presentation Validity.NameExamples.env g (request [path child])))
+      .pending = .reject (.unavailable 5) := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -1180,7 +1202,11 @@ run_cmd do
         `Reference.Validity.SignatureEntry, `Reference.Validity.SignatureFields,
         `Reference.Validity.SignatureProgram, `Reference.Validity.SignatureBatch,
         `Reference.Validity.SignatureView, `Reference.Validity.SignatureCases,
-        `Reference.Validity.SignatureExamples].any
+        `Reference.Validity.SignatureExamples,
+        `Reference.Validity.WrittenEquality, `Reference.Validity.WrittenCheck,
+        `Reference.Validity.WrittenEquation, `Reference.Validity.WrittenEvidence,
+        `Reference.Validity.WrittenConversion, `Reference.Validity.WrittenStrategy,
+        `Reference.Validity.WrittenCases, `Reference.Validity.WrittenExamples].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

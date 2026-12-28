@@ -3597,5 +3597,71 @@
         "scope": "An ordering failure points to a written opening with a path back to its source, precluding any legal schedule."
       }
     ]
+  },
+  "Written proof conversion and strategy equations": {
+    "rules": [
+      "logic.strategy.names",
+      "logic.strategy.steps",
+      "logic.unfold.dependencies",
+      "logic.unfold.open",
+      "logic.unfold.scope",
+      "logic.unfold.signature"
+    ],
+    "open": "Ground the independent reduction, proof-value operations and complete search rules. Connect the two kernel policies to the concrete equation interfaces.",
+    "evidence": [
+      {
+        "proof": "WrittenCheck.prior_only",
+        "rules": [
+          "logic.unfold.signature",
+          "logic.unfold.open"
+        ],
+        "scope": "The signature operand uses the same bindings and yields the same opening records as ordinary signature checking."
+      },
+      {
+        "proof": "WrittenEquation.exact_sites",
+        "rules": [
+          "logic.unfold.open",
+          "logic.unfold.scope",
+          "logic.unfold.dependencies"
+        ],
+        "scope": "Both hole evidence and type transport use the exact concatenated opening occurrences."
+      },
+      {
+        "proof": "WrittenConversion.agree",
+        "rules": [
+          "logic.unfold.open",
+          "logic.unfold.scope"
+        ],
+        "scope": "Across the two proof requests and kernel policies only the final instruction changes."
+      },
+      {
+        "proof": "WrittenStrategy.forwarded",
+        "rules": [
+          "logic.unfold.open",
+          "logic.unfold.scope",
+          "logic.strategy.names"
+        ],
+        "scope": "Any applied definition from forwarded tokens maps back to a permitted written source path of the right revision."
+      },
+      {
+        "proof": "WrittenStrategy.original",
+        "rules": [
+          "logic.unfold.open",
+          "logic.unfold.scope",
+          "logic.strategy.names",
+          "logic.strategy.steps"
+        ],
+        "scope": "Every proof after the step justifies the original goal when the supplied equations are valid."
+      },
+      {
+        "proof": "WrittenExamples.ordered",
+        "rules": [
+          "logic.unfold.open",
+          "logic.unfold.scope",
+          "logic.strategy.steps"
+        ],
+        "scope": "A second named opening may see a newly introduced call. An earlier name is never retried implicitly."
+      }
+    ]
   }
 }

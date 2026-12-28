@@ -5714,7 +5714,7 @@
     "parts": [
       {
         "quote": "`names!(a, b, ..)` is the `List<Name>` of the definitions and lemmas a strategy may use, in the order written. It is written only inside a closure that is the strategy after `by`; a strategy that is a logic fn takes its names as a parameter. Each name is a path to a logic fn. There may be none, and 32 at most:",
-        "scope": "Check placement and the 32-name inclusive bound, then pass the grants in path order to the strategy. A logical function can receive this list without spelling a literal.",
+        "scope": "Check placement and the 32-name inclusive bound, then pass the grants in path order to the strategy. A logical function can receive this list without spelling a literal. Every use from an authorized sublist still has a written source path for the exact body version. Named steps preserve the original goal and do not license implicit conversion.",
         "exhaustive": "All placements and list lengths, including zero and repeats. Ordered relates paths and grants one to one. First identifies the earliest unavailable path.",
         "proofs": [
           "NameList.collected",
@@ -5726,7 +5726,14 @@
           "NameCases.sites",
           "NameCases.repeated",
           "NameCases.limit",
-          "NameExamples.forwarded"
+          "NameExamples.forwarded",
+          "WrittenStrategy.accepted",
+          "WrittenStrategy.rejected",
+          "WrittenStrategy.origin",
+          "WrittenStrategy.original",
+          "WrittenStrategy.separate",
+          "WrittenStrategy.forwarded",
+          "WrittenExamples.hidden"
         ]
       },
       {
@@ -6069,7 +6076,7 @@
       },
       {
         "quote": "| `g.open(names)` | For each name in order, rewrites the goal once, by the first equation of that name that applies |",
-        "scope": "For one applicable definition at one occurrence, retain the exact one-step body and leave recursive calls intact. For every ordered list of resolved lookups, one traversal per name selects the first applicable equation. It rewrites every matching occurrence, including duplicates, and preserves the original facts. Later names see earlier results. A granted name with no equation at any position is skipped. A name outside the given list contributes nothing.",
+        "scope": "For one applicable definition at one occurrence, retain the exact one-step body and leave recursive calls intact. For every ordered list of resolved lookups, one traversal per name selects the first applicable equation. It rewrites every matching occurrence, including duplicates, and preserves the original facts. Later names see earlier results. A granted name with no equation at any position is skipped. A name outside the given list contributes nothing. Checked paths supply the ordered equations. Every match comes from one of those paths. A proof after the step justifies the original goal under the ordinary equation laws.",
         "proofs": [
           "DecisionOpening.rewritten",
           "OpeningCases.one_step",
@@ -6089,7 +6096,14 @@
           "NameEffect.passed",
           "NameExamples.supplied",
           "NameExamples.absent",
-          "NameExamples.passes"
+          "NameExamples.passes",
+          "WrittenStrategy.accepted",
+          "WrittenStrategy.rejected",
+          "WrittenStrategy.origin",
+          "WrittenStrategy.original",
+          "WrittenStrategy.unnamed",
+          "WrittenExamples.ordered",
+          "WrittenExamples.maximum"
         ]
       },
       {
@@ -6583,7 +6597,7 @@
     "parts": [
       {
         "quote": "An explicit opening records a proof dependency on the exact supplied definition and its checked instantiated equation.",
-        "scope": "Record the supplied identity, version and instantiated equation. A named definition records the version even if no equation is demanded. Every successful match agrees with explicit instantiation.",
+        "scope": "Record the supplied identity, version and instantiated equation. A named definition records the version even if no equation is demanded. Every successful match agrees with explicit instantiation. Conversion uses precisely the ordered concatenation of the two lists of written occurrences.",
         "exhaustive": "For any arity, acceptance fixes both sides of the equation, with unique captured arguments. A statement contributes no body version. For every ordered list of grants, static versions agree with the name judgment.",
         "authority": {
           "rfc": "0101",
@@ -6614,7 +6628,8 @@
           "ProofInputs.named",
           "ProofInputs.needed",
           "ProofInputs.exact_body",
-          "DependencyCases.checked"
+          "DependencyCases.checked",
+          "WrittenEquation.exact_sites"
         ]
       },
       {
@@ -6720,21 +6735,153 @@
     }
   },
   "logic.unfold.open": {
-    "open": "Define the full local opening and folding relation with ordinary reduction and derive its kernel evidence for both transparent and sealed bodies.",
+    "complete": "U2 is an additional source conversion on resolved types in one declaration. Ordinary type equality, proof search and reduction have their own judgments. The two kernel policies are modeled at their specified interfaces, assuming the checked supply validates its equation. The named strategy amendment is independent of marker comparison.",
     "parts": [
       {
+        "quote": "A proof whose type is `P` is accepted where `Q` is expected when `P` and `Q` are equal up to written unfolding (`logic.unfold.scope`): opening replaces an application by its unfolding, folding the reverse (U2).",
+        "scope": "Compare both sides after removing all written markers, then convert their checked expansions in either direction.",
+        "exhaustive": "Structural induction covers arbitrarily nested marks and disjoint sites. Success fixes exactly one common term. Interchanging the two inputs preserves agreement, including failure to align.",
+        "proofs": [
+          "WrittenEquality.stripped",
+          "WrittenEquality.aligned",
+          "WrittenEquality.mismatch",
+          "WrittenEquality.reverse",
+          "WrittenEquality.ordinary",
+          "WrittenEquality.origins",
+          "WrittenCheck.accepted",
+          "WrittenCheck.rejected",
+          "WrittenCases.opens",
+          "WrittenCases.folds",
+          "WrittenCases.proposition",
+          "WrittenCases.wrong",
+          "WrittenCases.both_sides"
+        ]
+      },
+      {
+        "quote": "Only an `unfold!` written in the current declaration's own source licenses this: in its body, or in its own signature while its body is checked. Each such `unfold!` passes the access rules where it is written.",
+        "scope": "Only the current body and the current signature retain markers. The latter uses its own prefix. Every site checks access and the instantiated equation before alignment.",
+        "exhaustive": "The owner, home and policy never change. Every equation leaf comes from an authorized site of one of the two terms. The error judgment identifies the first invalid side or a marker-free mismatch after both checks.",
+        "proofs": [
+          "WrittenCheck.accepted",
+          "WrittenCheck.rejected",
+          "WrittenCheck.local_only",
+          "WrittenCheck.prior_only",
+          "WrittenEvidence.licensed",
+          "WrittenEvidence.members",
+          "WrittenCases.inaccessible",
+          "WrittenCases.indirect"
+        ]
+      },
+      {
         "quote": "An expanded signature of another declaration carries no `unfold!` (`logic.unfold.signature`), so passing a proof to or from a callee opens nothing for the caller.",
-        "scope": "An imported expanded signature has no written openings. Rechecking the public form preserves bindings, always with empty opening records. A proof parameter written using an opening expects the expanded type.",
+        "scope": "Project foreign signatures to the expanded binding alone. Such an operand contributes no equation.",
+        "exhaustive": "For every binding and client the check returns a plain value. Passing a different plain proposition cannot use U2 in either direction.",
         "proofs": [
           "SignatureEntry.imported",
           "SignatureView.no_openings",
           "SignatureView.reuse",
           "SignatureCases.foreign_use",
           "SignatureExamples.through_callee",
-          "SignatureExamples.one_layer"
+          "SignatureExamples.one_layer",
+          "WrittenCheck.external",
+          "WrittenCases.silent"
+        ]
+      },
+      {
+        "quote": "The kernel checks the result: in the chapter 13 core the two types are definitionally equal, so it accepts the proof by conversion; where bodies are sealed, elaboration inserts a rewrite along the definition's equation. The access rule is enforced before the kernel, by type checking and elaboration.",
+        "scope": "Emit conversion for transparent proofs and an explicit equation derivation for sealed ones. Preserve the source access gate in both cases.",
+        "exhaustive": "The concrete script relates the two expanded endpoints using exactly the checked equations. For every congruence validating those instances the endpoints agree. The resulting transport preserves truth under every compositional interpretation. The two modes give the same source verdict, expanded types and dependencies.",
+        "proofs": [
+          "WrittenEquation.leaves",
+          "WrittenEquation.built",
+          "WrittenEquation.connects",
+          "WrittenEquation.exact_sites",
+          "WrittenEquation.closed",
+          "WrittenEvidence.sound",
+          "WrittenEvidence.licensed",
+          "WrittenEvidence.members",
+          "WrittenEvidence.kernel",
+          "WrittenEvidence.transport",
+          "WrittenConversion.accepted",
+          "WrittenConversion.rejected",
+          "WrittenConversion.same_decision",
+          "WrittenConversion.transparency",
+          "WrittenConversion.sealed",
+          "WrittenConversion.agree",
+          "WrittenCases.discard",
+          "WrittenCases.identity",
+          "WrittenCases.field",
+          "WrittenCases.opaque_proof"
+        ]
+      },
+      {
+        "quote": "Neither the search nor any other conversion opens or folds an application that no written `unfold!` names.",
+        "scope": "RFC 0101 adds named equations to strategies only. For direct conversion with no written markers the expanded sides must already agree. No name list supplies a U2 marker.",
+        "exhaustive": "Every used definition in a forwarded subset has an authorized path with that version. Ordered opening justifies the original goal. The empty list changes nothing, the fact list is preserved, and even a successful step does not convert distinct unmarked types.",
+        "authority": {
+          "rfc": "0101",
+          "chapter": "spec/101-proposed-proof-strategies.md",
+          "passage": "`logic.unfold.open`: \"Neither the search nor any other conversion opens or folds an application that no written `unfold!` names\" gains \"or `names!`\". The conversion that the rule allows is still for `unfold!` alone: a step opens a definition by its equation, and the proof it describes has the type of the goal."
+        },
+        "proofs": [
+          "WrittenStrategy.accepted",
+          "WrittenStrategy.rejected",
+          "WrittenStrategy.origin",
+          "WrittenStrategy.original",
+          "WrittenStrategy.unnamed",
+          "WrittenStrategy.separate",
+          "WrittenStrategy.forwarded",
+          "WrittenExamples.ordered",
+          "WrittenExamples.maximum",
+          "WrittenExamples.hidden",
+          "WrittenExamples.selected",
+          "WrittenExamples.unrelated",
+          "WrittenExamples.escaped",
+          "WrittenExamples.propositions",
+          "WrittenExamples.no_grant",
+          "WrittenExamples.let_value",
+          "WrittenEquation.exact_sites",
+          "WrittenEquation.closed",
+          "WrittenCases.no_effect",
+          "WrittenCases.silent"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus-packages/proof-strategies/names-a-closed-body.reject.json": "WrittenExamples.hidden",
+      "litmus-packages/proof-strategies/steps-in-order.accept.json": "WrittenExamples.maximum",
+      "litmus-packages/unfold-term/open-no-access.reject.json": "WrittenCases.inaccessible",
+      "litmus/logic-hole/prove-keeps-checked-fact.accept.prvb": "WrittenCases.proposition",
+      "litmus/unfold-term/computation-opened-definitions-variant-2.reject.prvb": "WrittenExamples.no_grant",
+      "litmus/unfold-term/computation-opened-definitions-variant-3.reject.prvb": "WrittenExamples.selected",
+      "litmus/unfold-term/computation-opened-definitions-variant-4.reject.prvb": "WrittenExamples.no_grant",
+      "litmus/unfold-term/computation-opened-definitions.accept.prvb": "WrittenExamples.selected",
+      "litmus/unfold-term/entry-proofs-equations.accept.prvb": "WrittenCases.identity",
+      "litmus/unfold-term/equations-not-implicit-variant-2.reject.prvb": "WrittenCases.no_effect",
+      "litmus/unfold-term/equations-not-implicit-variant-3.reject.prvb": "WrittenCases.no_effect",
+      "litmus/unfold-term/equations-not-implicit.reject.prvb": "WrittenCases.no_effect",
+      "litmus/unfold-term/fold-fact.accept.prvb": "WrittenCases.folds",
+      "litmus/unfold-term/let-values-known-variant-2.accept.prvb": "WrittenExamples.let_value",
+      "litmus/unfold-term/let-values-known.accept.prvb": "WrittenExamples.selected",
+      "litmus/unfold-term/local-function-value-not-openable.reject.prvb": "WrittenCases.indirect",
+      "litmus/unfold-term/model-observers-after-unfolding.accept.prvb": "WrittenCases.field",
+      "litmus/unfold-term/no-silent-open.reject.prvb": "WrittenCases.silent",
+      "litmus/unfold-term/open-fact.accept.prvb": "WrittenCases.opens",
+      "litmus/unfold-term/open-through-callee.reject.prvb": "WrittenCases.silent",
+      "litmus/unfold-term/open-wrong-application.reject.prvb": "WrittenCases.wrong",
+      "litmus/unfold-term/opening-keeps-helpers-opaque-variant-2.reject.prvb": "WrittenExamples.ordered",
+      "litmus/unfold-term/opening-keeps-helpers-opaque-variant-3.reject.prvb": "WrittenExamples.ordered",
+      "litmus/unfold-term/opening-keeps-helpers-opaque.accept.prvb": "WrittenExamples.ordered",
+      "litmus/unfold-term/opening-proposition-transport.accept.prvb": "WrittenExamples.propositions",
+      "litmus/unfold-term/opening-scope-ends-variant-2.reject.prvb": "WrittenExamples.escaped",
+      "litmus/unfold-term/opening-scope-ends.accept.prvb": "WrittenExamples.escaped",
+      "litmus/unfold-term/opening-selected-application-variant-2.reject.prvb": "WrittenExamples.unrelated",
+      "litmus/unfold-term/opening-selected-application-variant-3.reject.prvb": "WrittenExamples.selected",
+      "litmus/unfold-term/opening-selected-application.accept.prvb": "WrittenExamples.selected",
+      "litmus/unfold-term/openings-transport-parameters.accept.prvb": "WrittenExamples.propositions",
+      "litmus/unfold-term/proof-bodies-alias-equations.accept.prvb": "WrittenCases.opaque_proof",
+      "litmus/unfold-term/unfolding-equations-lemmas.accept.prvb": "WrittenCases.proposition"
+    }
   },
   "logic.unfold.privacy": {
     "complete": "Check the original binding identities on resolved templates with fresh binders and captured arguments. Ordinary path accessibility and the effective audience after re-exports and semantic exposure are supplied by module resolution. Check every referenced atom of the expansion against that audience, and preserve written access and opening authority across all acquisitions of equations and exported statements.",
@@ -6849,6 +6996,86 @@
       "litmus/unfold-term/trait-logic-bodies-opaque.reject.prvb": "PrivateAccess.sealed_body"
     }
   },
+  "logic.unfold.scope": {
+    "open": "Prove the ordinary proof-value operations, escape under scope, reduction and noninterference with hole rules, including arithmetic. RFC 0120 replaces the removed rewrite syntax with a goal or signature. Review the earlier paper fixtures against RFC 0046.",
+    "parts": [
+      {
+        "quote": "Two logical terms are *equal up to written unfolding* when they are equal after each `unfold!(e)` written in them is replaced by `e`, in any number of positions. A goal `a === b` whose sides are equal up to written unfolding is proved by a hole (U1); in the chapter 13 core the proof is reflexivity, which the kernel checks by unfolding the definition.",
+        "scope": "Erase markers in arbitrary positions for the U1 reflexivity test. Check both operands and derive their definitional equality from the checked instances.",
+        "exhaustive": "A unique common expression exists exactly when alignment succeeds. For valid applications every output relates both expanded terms by congruence and exactly the listed checked equations.",
+        "proofs": [
+          "WrittenEquality.stripped",
+          "WrittenEquality.aligned",
+          "WrittenEquality.mismatch",
+          "WrittenEquality.reverse",
+          "WrittenEquality.ordinary",
+          "WrittenEquality.origins",
+          "WrittenCheck.accepted",
+          "WrittenCheck.rejected",
+          "WrittenCheck.local_only",
+          "WrittenEquation.leaves",
+          "WrittenEquation.built",
+          "WrittenEquation.connects",
+          "WrittenEquation.exact_sites",
+          "WrittenEquation.closed",
+          "WrittenEvidence.sound",
+          "WrittenEvidence.licensed",
+          "WrittenEvidence.members",
+          "WrittenEvidence.kernel",
+          "WrittenEvidence.transport",
+          "WrittenConversion.accepted",
+          "WrittenConversion.rejected",
+          "WrittenConversion.same_decision",
+          "WrittenConversion.transparency",
+          "WrittenConversion.sealed",
+          "WrittenConversion.agree",
+          "WrittenCases.opens",
+          "WrittenCases.folds",
+          "WrittenCases.proposition",
+          "WrittenCases.no_effect",
+          "WrittenCases.silent",
+          "WrittenCases.wrong",
+          "WrittenCases.inaccessible",
+          "WrittenCases.indirect",
+          "WrittenCases.identity",
+          "WrittenCases.field",
+          "WrittenCases.opaque_proof",
+          "WrittenCases.both_sides",
+          "WrittenCases.discard",
+          "WrittenExamples.let_value"
+        ]
+      },
+      {
+        "quote": "No wildcard, recursive reveal or implicit source body opening is introduced by `compute`, `linear`, proof holes or conversion: a goal is proved through a body only where `unfold!` names it.",
+        "scope": "Neither direct proof conversion nor a hole reveals an unnamed application. Strategy grants are tracked separately and a step may act on occurrences introduced by a previous step.",
+        "authority": {
+          "rfc": "0101",
+          "chapter": "spec/101-proposed-proof-strategies.md",
+          "passage": "`logic.unfold.scope`: \"a goal is proved through a body only where `unfold!` names it\" becomes \"a goal is proved through a body only where `unfold!` or `names!` names it\". After \"stay opaque until separately opened\" it says: \"A step may open a definition of its `names!` in what another opening brought in, within its limits (`logic.strategy.steps`).\""
+        },
+        "proofs": [
+          "WrittenStrategy.accepted",
+          "WrittenStrategy.rejected",
+          "WrittenStrategy.origin",
+          "WrittenStrategy.original",
+          "WrittenStrategy.unnamed",
+          "WrittenStrategy.separate",
+          "WrittenStrategy.forwarded",
+          "WrittenExamples.ordered",
+          "WrittenExamples.maximum",
+          "WrittenExamples.hidden",
+          "WrittenExamples.selected",
+          "WrittenExamples.unrelated",
+          "WrittenExamples.escaped",
+          "WrittenExamples.propositions",
+          "WrittenExamples.no_grant",
+          "WrittenExamples.let_value",
+          "WrittenEquation.exact_sites",
+          "WrittenEquation.closed"
+        ]
+      }
+    ]
+  },
   "logic.unfold.signature": {
     "complete": "Start with the resolved declaration spine in ordinary binder order, unique checked supplies, ordinary application obligations as a function of captured arguments and preceding bindings, and the resolved audiences. The ordering judgment uses all local jobs and the body uses before substitution. Already checked imports are external prerequisites. The body judgment is parametric. The rule determines the expanded signature and ordering independently of which body stage is supplied.",
     "parts": [
@@ -6875,7 +7102,7 @@
       },
       {
         "quote": "It is checked with the access rules in the declaration's own context, with the declaration's earlier parameters and `needs` in scope for the opened call's obligations, and expanded once there.",
-        "scope": "Use only the declaration context and the earlier expanded parameters and requirements to discharge ordinary obligations. Check nested operands before substitution.",
+        "scope": "Use only the declaration context and the earlier expanded parameters and requirements to discharge ordinary obligations. Check nested operands before substitution. For each signature position, conversion sees precisely its checked prefix and reconstructs the same type and opening records.",
         "exhaustive": "Every cut of a successful signature has exactly the checked prefix in scope. Positions introducing no binding cannot supply an assumption. All written sites are checked once, even inside discarded arguments. Exports check the expanded references.",
         "proofs": [
           "SignatureCall.issued",
@@ -6892,7 +7119,8 @@
           "SignatureCases.scope",
           "SignatureCases.no_access",
           "SignatureCases.private_field",
-          "SignatureExamples.nested"
+          "SignatureExamples.nested",
+          "WrittenCheck.prior_only"
         ]
       },
       {
@@ -6907,7 +7135,7 @@
       },
       {
         "quote": "The expanded signature, with no `unfold!` left in it, is the declaration's signature for every other use: callers, the restate comparison, other modules and other packages. A caller thereby sees the opened body without access to open it itself. Calls inside an expanded body stay calls unless the signature opens them with a nested `unfold!`.",
-        "scope": "Expose precisely the expanded interface to callers and restatement, including foreign clients. Preserve only written equations for local dependency checking.",
+        "scope": "Expose precisely the expanded interface to callers and restatement, including foreign clients. Preserve only written equations for local dependency checking. An imported binding reads as a plain type for U2.",
         "exhaustive": "For any client, rechecking the projected signature at the original audience produces identical bindings with no receipts. Restatement compares the two resolved expansions. Nested calls survive and the comparison distinguishes changes to captured arguments when they affect the body.",
         "proofs": [
           "PublishedOpening.expanded",
@@ -6935,7 +7163,8 @@
           "SignatureExamples.countdown",
           "SignatureExamples.wrong",
           "SignatureCases.lemma",
-          "SignatureCases.foreign_use"
+          "SignatureCases.foreign_use",
+          "WrittenCheck.external"
         ]
       },
       {

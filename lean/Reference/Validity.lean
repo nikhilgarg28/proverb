@@ -171,6 +171,14 @@ import Reference.Validity.SignatureBatch
 import Reference.Validity.SignatureView
 import Reference.Validity.SignatureCases
 import Reference.Validity.SignatureExamples
+import Reference.Validity.WrittenEquality
+import Reference.Validity.WrittenCheck
+import Reference.Validity.WrittenEquation
+import Reference.Validity.WrittenEvidence
+import Reference.Validity.WrittenConversion
+import Reference.Validity.WrittenStrategy
+import Reference.Validity.WrittenCases
+import Reference.Validity.WrittenExamples
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases
