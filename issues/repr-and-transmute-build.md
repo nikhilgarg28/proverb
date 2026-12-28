@@ -1775,3 +1775,16 @@ and release. The isolated two_readers_rejoin_before_the_cell_changes_type
 test passed. The repository format check and cargo fmt --all -- --check
 both passed.
 The four typed inventories and workspace Clippy also passed.
+
+### A variant's bytes and a shared read
+
+The Lean machine now proves that, on every covered range, reading
+without a tag gives the same bytes as taking a part of the active
+variant's representation. The proof allows any choice for padding.
+It uses the address in target byte order for a whole pointer. A second
+lemma shows that extending and truncating the result to the requested
+length preserves it on that range.
+
+Lean checked Machine/Common.lean. Changing the index in the target
+address by one in a temporary copy left observe_pointer with an
+unsolved goal. Connecting the variant equation to unfold! remains.

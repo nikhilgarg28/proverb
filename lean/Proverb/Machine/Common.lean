@@ -75,6 +75,47 @@ theorem common_len (h : commonAt encode o m word n) (u : U) :
   obtain ⟨xs, e, size, _⟩ := covered_read (h u)
   simp [commonBytes, e, size]
 
+/-- The logical representation of a variant. Padding can be filled with
+    any byte. A pointer contributes its address in target byte order.
+    This map is for proofs only. The machine must still use project. -/
+def observed (m : Target) (pad : UInt8) : AByte → AByte
+  | .data x => .data x
+  | .ptr p i => .data ((m.number p)[i]?.getD pad)
+  | .uninit => .data pad
+
+theorem observe_pointer (m : Target) (p : Addr) (pad : UInt8) :
+    (pointer m p).map (observed m pad) = (m.number p).map AByte.data := by
+  apply List.ext_getElem
+  · simp [pointer, m.size]
+  · intro i h _
+    have hi : i < (m.number p).length := by simpa [pointer, m.size] using h
+    simp [pointer, observed, List.getElem?_eq_getElem hi]
+
+theorem observed_projection (h : Covered m word n bs) (pad : UInt8) :
+    project m word bs = some (bs.map (observed m pad)) := by
+  cases h with
+  | data xs _ => simp [project_data, List.map_map, Function.comp_def, observed]
+  | address p u _ => rw [u, (project_address m p).1, observe_pointer]
+
+/-- Opening a union selects the encoding of the active variant. Under
+    common_at, taking a part of that representation agrees with reading
+    the same range without a tag. In particular it is independent of the
+    byte chosen for padding and out-of-bounds pointer positions. -/
+theorem variant_bytes (h : commonAt encode o m word n) (u : U) (pad : UInt8) :
+    commonBytes encode o m word n u = part ((encode u).map (observed m pad)) o n := by
+  rw [commonBytes, observed_projection (h u) pad]
+  simp [part]
+
+/-- The total length used in the generic definition does not add
+    or drop bytes at any offset permitted by the layout check. -/
+theorem total_variant_bytes (h : commonAt encode o m word n) (u : U) (pad : UInt8) :
+    part (part ((encode u).map (observed m pad)) o n ++ List.replicate n (.data 0)) 0 n =
+      commonBytes encode o m word n u := by
+  rw [← variant_bytes encode o h u pad]
+  have len := common_len encode o h u
+  simp only [part, List.drop_zero]
+  exact List.take_left' len
+
 /-- The unaligned copy and decode are defined and return the value
     described by the logical reader. No tag or variant test is needed. -/
 theorem common {V : Values} {t : V.Ty} {A : Type} (dst : Reader V t A) (u : U)
