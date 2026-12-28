@@ -676,6 +676,8 @@ fn project(
         }
     } else {
         for child in node.children() {
+            // Keep macro templates in the revision. Even a body-only edit
+            // can change the code placed at every invocation.
             if node.kind() == Kind::FnItem && child.kind() == Kind::Block {
                 skipped.push((child.index(), child.end_index(), node.index()));
                 continue;

@@ -1056,6 +1056,28 @@ def isPatternKind (k : String) : Bool :=
 /-- The first segment's and the last segment's tokens of a path. -/
 def pathToks (f : SFile) (n : Nat) : Array Nat := (segments f n).1
 
+/-- Check control targets and the boundary between a fixed template and
+its code parameters before checking ordinary expressions in the template.
+A name in a splice belongs to macro code. Look at declaration identities
+so a template-local binder may shadow a parameter. -/
+partial def templateError (tf : TFile) (s : FnSig) (n : Nat)
+    (insideFn loop : Bool) : Option (String × Nat) := Id.run do
+  let f := tf.src
+  let kind := f.kind n
+  if kind == "Splice" then return none
+  if !insideFn && ["ReturnExpr", "TryExpr"].contains kind then return some ("P0273", n)
+  if !loop && ["BreakExpr", "ContinueExpr"].contains kind then return some ("P0273", n)
+  if kind == "PathExpr" then
+    if let some name := (pathToks f n).back? then
+      if let some (.loc decl _) := tf.names[name]? then
+        if s.params.any (·.decl == decl) then return some ("P0271", name)
+  let nested := ["ClosureExpr", "FnItem"].contains kind
+  let localLoop := ["LoopExpr", "WhileExpr", "ForExpr"].contains kind
+  for child in f.nodes n do
+    let inLoop := !nested && (loop || (localLoop && f.kind child == "Block"))
+    if let some e := templateError tf s child (insideFn || nested) inLoop then return some e
+  return none
+
 /-! ## What the arms of a match cover
 
 The reference model of `types/src/check/patterns.rs`: the patterns of a
@@ -2224,28 +2246,6 @@ there, whatever a call inside them gives (`fn.contract.explicit`,
 def noOperation : List String :=
   ["FieldExpr", "PathExpr", "Lit", "TupleExpr", "ArrayExpr", "RepeatExpr",
    "StructExpr"]
-
-/-- Check control targets and the boundary between a fixed template and
-its code parameters before checking ordinary expressions in the template.
-A name in a splice belongs to macro code. Look at declaration identities
-so a template-local binder may shadow a parameter. -/
-partial def templateError (tf : TFile) (s : FnSig) (n : Nat)
-    (insideFn loop : Bool) : Option (String × Nat) := Id.run do
-  let f := tf.src
-  let kind := f.kind n
-  if kind == "Splice" then return none
-  if !insideFn && ["ReturnExpr", "TryExpr"].contains kind then return some ("P0273", n)
-  if !loop && ["BreakExpr", "ContinueExpr"].contains kind then return some ("P0273", n)
-  if kind == "PathExpr" then
-    if let some name := (pathToks f n).back? then
-      if let some (.loc decl _) := tf.names[name]? then
-        if s.params.any (·.decl == decl) then return some ("P0271", name)
-  let nested := ["ClosureExpr", "FnItem"].contains kind
-  let localLoop := ["LoopExpr", "WhileExpr", "ForExpr"].contains kind
-  for child in f.nodes n do
-    let inLoop := !nested && (loop || (localLoop && f.kind child == "Block"))
-    if let some e := templateError tf s child (insideFn || nested) inLoop then return some e
-  return none
 
 mutual
 
@@ -7323,8 +7323,9 @@ def checkProp (w : World) (tb : Founded.Tables) (key : String) : Option (Except 
   | none => some (.ok st)
 
 def codes : List String :=
+  ["P0271", "P0273", "P0274"] ++
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0260", "P0266", "P0269", "P0270", "P0271", "P0273", "P0274", "P0287", "P0290", "P0293", "P0294", "P0295", "P0296", "P0327", "P0288", "P0289", "P0334", "W0002", "W0003", "W0005"]
+   "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0260", "P0266", "P0269", "P0270", "P0287", "P0290", "P0293", "P0294", "P0295", "P0296", "P0327", "P0288", "P0289", "P0334", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool

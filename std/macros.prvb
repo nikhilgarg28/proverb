@@ -1,0 +1,5 @@
+// Code in a macro has no runtime representation (RFC 0016).
+
+/// Code for an expression of type `T`.
+#[attr(Lang { item: "macros.expr" })]
+pub struct Expr<T> {}
