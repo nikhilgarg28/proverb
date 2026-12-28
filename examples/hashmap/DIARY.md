@@ -190,20 +190,29 @@ prop Visible<K: Copy + Key, V: Copy>(
 }
 ```
 
-The useful change in `resolve` is this one line after unfolding `visible`.
+In `resolve`, `subst` converts the public predicate into its private form.
+The new pattern binds all four parts at once.
 
 ```proverb
-let Visible::At(j) @ (b, prev, placed) = witness;
+let Visible::At(j) @ (b, prev, placed) =
+    subst(
+        prove!(visible<K, V>(xs, key, v) === unfold!(visible<K, V>(xs, key, v))),
+        |p: Prop| p,
+        h,
+    );
 ```
 
 I now have the index, its bound, the earlier probes and the exact pair.
 Previously I had to restate a quantified claim, apply it to the bound and
-ask for the two components separately. The new proof saves 13 lines net
+ask for the two components separately. The new proof saves 15 lines net
 over the three files. It still needs an explicit conversion across the
-opaque predicate. Naming the witness in its own type annotation also
-avoided an unused-import warning I saw when only the arm used the import.
+opaque predicate. At first the compiler warned that `Visible` was
+unused when only the arm used the import. Removing the import then made
+the arm fail to resolve. [The resolver fix](https://github.com/nikhilgarg28/proverb/commit/ddefaad7a055f0b43838841eb8bf06c4a01e7ee8)
+counts that use. This version checks with `--deny-warnings` and needs no
+extra annotation.
 
-The [driver tests](https://github.com/nikhilgarg28/proverb/blob/826be1e06edf8b11b299d0942f00ab83dbb2e1b4/compiler/crates/driver/tests/build_commands.rs#L15122) check construction and elimination across
+The [driver tests](https://github.com/nikhilgarg28/proverb/blob/ddefaad7a055f0b43838841eb8bf06c4a01e7ee8/compiler/crates/driver/tests/build_commands.rs#L15122) check construction and elimination across
 packages, including edits to the constructor condition. Replacing a live
 slot premise with an empty slot fails with P0312. The helper call matters.
 `Key` inherits `Eq` and `PartialEq`, and `rank` needs that evidence too.
@@ -215,12 +224,12 @@ This checks the connection to the chosen slot. It leaves the existing
 limitations on deletion and growth unchanged.
 
 To reproduce, use a clean copy of #952 with the driver from
-[`826be1e06`](https://github.com/nikhilgarg28/proverb/commit/826be1e06edf8b11b299d0942f00ab83dbb2e1b4) on the path.
+[`ddefaad7a`](https://github.com/nikhilgarg28/proverb/commit/ddefaad7a055f0b43838841eb8bf06c4a01e7ee8) on the path.
 
 ```sh
 git apply examples/hashmap/visible.patch
 cd examples/hashmap
-proverb check --lib --verify-incremental
+proverb check --lib --deny-warnings --verify-incremental
 proverb test --json
 ```
 

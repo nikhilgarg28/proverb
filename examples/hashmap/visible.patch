@@ -8,12 +8,12 @@
 
  logic fn placed<K: Copy + Key, V: Copy>(xs: Table<K, V>, k: ModelOf<K>, v: ModelOf<V>) -> Prop {
      visible<K, V>(xs, k, v)
-@@ -61,20 +61,13 @@
+@@ -61,20 +61,12 @@
          subst(prove!(placed(xs, key, v) === unfold!(placed(xs, key, v))), |p: Prop| p, wrote);
      // A full table for this key would have a different live key at every
      // index, including the one that witnesses visibility.
 -    let Exists::Witness(i) @ _there =
-+    let witness: @Visible<K, V>(xs, key, v) =
++    let Visible::At(i) @ (b, _earlier, cell) =
          subst(
              prove!(visible<K, V>(xs, key, v) === unfold!(visible<K, V>(xs, key, v))),
              |p: Prop| p,
@@ -27,7 +27,6 @@
 -    ) = _;
 -    let _both = live(b);
 -    let cell: @(Slot<K, V>::model(read_at(xs, i, b)) === Slot::Live(key, v)) = _;
-+    let Visible::At(i) @ (b, _earlier, cell) = witness;
      |h| {
          let all = occupied_slots<K, V>(xs, key, h);
          let _bad: @(!(key == key)) =
@@ -72,12 +71,12 @@
  use std::logical::{ModelOf, Model, Equiv, List, length, read_at, subst, sym, congr, trans};
  use std::proof::Goal;
 
-@@ -87,21 +87,13 @@
+@@ -87,21 +87,12 @@
      ),
  ) -> @(forall |v: ModelOf<V>| visible<K, V>(xs, key, v) ==> result === Some(v)) {
      |v, h| {
 -        let Exists::Witness(j) @ _both =
-+        let witness: @Visible<K, V>(xs, key, v) =
++        let Visible::At(j) @ (b, prev, placed) =
              subst(
                  prove!(visible<K, V>(xs, key, v) === unfold!(visible<K, V>(xs, key, v))),
                  |p: Prop| p,
@@ -92,11 +91,10 @@
 -        let _hit = live(b);
 -        let prev: @(prefix<K, V>(xs, key, true, rank<K>(key, length(xs), j))) = _;
 -        let placed: @(Slot<K, V>::model(read_at(xs, j, b)) === Slot::Live(key, v)) = _;
-+        let Visible::At(j) @ (b, prev, placed) = witness;
          if decide!(rank<K>(key, length(xs), j) < end) {
              let before = earlier_cells<K, V>(xs, key, true, end, earlier);
              let there = before(j, b, _);
-@@ -189,13 +181,7 @@
+@@ -189,13 +180,7 @@
      rewrite visible<K, V>(xs, key, value)
          => (unfold!(visible<K, V>(xs, key, value)))
          by prove!(visible<K, V>(xs, key, value) === unfold!(visible<K, V>(xs, key, value)));

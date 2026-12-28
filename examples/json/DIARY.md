@@ -122,7 +122,7 @@ The [logic helper, now exported as `selected`](src/impl.prvb#L29-L40) is short. 
 first tried unpacking the existential witnesses in the runtime function.
 That got P0232 because a match on a proof must produce a proof. Separating
 the small reasoning step made it clear that the output size comes only
-from the executable call. [P0232](https://github.com/nikhilgarg28/proverb/blob/826be1e06edf8b11b299d0942f00ab83dbb2e1b4/diagnostics/P0232.md)
+from the executable call. [P0232](https://github.com/nikhilgarg28/proverb/blob/ddefaad7a055f0b43838841eb8bf06c4a01e7ee8/diagnostics/P0232.md)
 now suggests computing the value separately and unpacking the witness
 in a proof-returning `logic fn`. The two examples on that page show
 the failing and working forms.
