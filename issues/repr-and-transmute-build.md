@@ -1996,3 +1996,13 @@ prerequisites and 6537054e passed with the expectation flag, 507 files
 and 13 expectation changes. Against main the stacked design and build
 still fail the guard. The repository check reported 1,191 rules,
 2,784 examples, 353 issues, zero errors and three existing warnings.
+
+### Explaining a private coercion boundary
+
+The package test for a private transparent field reached P0312, but
+the diagnostic named only the two types. When field visibility stops
+the comparison it now also names the field that would have to be
+opened. It does not print the hidden field's type. The package still
+fails on the marked call and now identifies `n`. The driver tests for
+both directions and the existing nested mismatch passed, as did
+workspace Clippy.

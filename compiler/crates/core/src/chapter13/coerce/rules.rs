@@ -543,9 +543,25 @@ pub(in crate::chapter13) fn entry(
         Err(pair) => {
             if kind == COERCES {
                 let (x, y) = *pair;
-                let x = crate::chapter13::print::ty(st, &x);
-                let y = crate::chapter13::print::ty(st, &y);
-                *mismatch = Some(format!("the inner types `{x}` and `{y}` do not match"));
+                let left = crate::chapter13::print::ty(st, &x);
+                let right = crate::chapter13::print::ty(st, &y);
+                let mut why = format!("the inner types `{left}` and `{right}` do not match");
+                // A hidden field stops the comparison before its type can
+                // be used. Name the boundary without revealing that type.
+                for ty in [&x, &y] {
+                    if let Ty::Named { name, .. } = ty
+                        && let Some(d) = declared(&k.program.structs, name)
+                        && let Some(i) = d.coerce_field
+                        && let Some((field, _)) = d.fields.get(i)
+                        && !k.destructible(ty, module)
+                    {
+                        why = format!(
+                            "{why}. Coercion through `{field}` requires access to all fields of `{name}`"
+                        );
+                        break;
+                    }
+                }
+                *mismatch = Some(why);
             }
             return None;
         }

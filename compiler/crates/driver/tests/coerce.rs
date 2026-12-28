@@ -154,6 +154,36 @@ fn main() {}
 }
 
 #[test]
+fn an_inaccessible_newtype_names_the_field_that_would_be_opened() {
+    let w = workspace::Workspace::new();
+    std::fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"app\"\n");
+    w.write(
+        "src/raw.prvb",
+        "#[repr(transparent)] pub struct Checked { value: u32 }",
+    );
+    for (source, target) in [("u32", "Checked"), ("Checked", "u32")] {
+        w.write(
+            "src/main.prvb",
+            format!(
+                "use crate::raw::Checked;
+                 use foundation::mem::Coerce;
+                 mod raw;
+                 fn convert(x: &{source}) -> &{target} {{ x.coerce_ref() }}
+                 fn main() {{}}"
+            ),
+        );
+        let out = w.run(&["check", "."]);
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{error}");
+        assert!(
+            error.contains("P0312") && error.contains("through `value`"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
 fn no_hole_opens_the_opaque_relation() {
     runs::refused(
         r#"
