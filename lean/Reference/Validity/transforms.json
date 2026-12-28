@@ -140,6 +140,96 @@
     }
   },
   "Core checking": {
+    "YieldLife": {
+      "Reference.Validity.Stage.check": ["blocked"],
+      "evidence": ["observations"],
+      "stage": ["enter", "leave"],
+      "verdict Reference.Validity.YieldLife.begin": ["opened"],
+      "verdict Reference.Validity.YieldLife.close": ["closed"]
+    },
+    "YieldEnd": {
+      "Reference.Validity.Stage.check": ["deferred", "latest"],
+      "evidence": ["at_slot", "unchanged"],
+      "stage": ["pipeline", "stage"],
+      "verdict Reference.Validity.Stage.check": ["accepted"],
+      "verdict Reference.Validity.YieldEnd.finish": ["settled"]
+    },
+    "YieldWrites": {
+      "Reference.Validity.Stage.check": ["final_write"],
+      "Reference.Validity.YieldWrites.run": ["append"],
+      "evidence": ["retained", "shared"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.YieldWrites.run": ["executed"]
+    },
+    "YieldPass": {
+      "Reference.Validity.Stage.check": ["again", "alias", "member"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.YieldPass.pass": ["passed"]
+    },
+    "YieldAliases": {
+      "Reference.Validity.Stage.check": ["adjacency", "alias_parent", "bypass", "call_parent", "downgraded", "forward", "forwarded_local", "same", "shared_pair", "shared_write", "split", "two_names", "wrong_shape"]
+    },
+    "YieldBind": {
+      "Reference.Validity.YieldBind.invoke": ["held"],
+      "Reference.Validity.YieldBind.reserve": ["other", "reserved", "through"],
+      "evidence": ["nested"]
+    },
+    "YieldOrder": {
+      "Reference.Validity.Stage.check": ["violation"],
+      "Reference.Validity.YieldOrder.run": ["failed"],
+      "stage": ["checks", "schedule", "unit"],
+      "verdict Reference.Validity.Stage.check": ["agrees", "pass"],
+      "verdict Reference.Validity.YieldOrder.run": ["visited"]
+    },
+    "YieldReturn": {
+      "Reference.Validity.Stage.check": ["conflict", "invalid", "missing", "same"],
+      "evidence": ["all_roots", "compatible", "disjoint", "modes"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.Stage.check": ["accepted"]
+    },
+    "YieldOwned": {
+      "Reference.Validity.Stage.check": ["missing"],
+      "Reference.Validity.YieldOwned.preserves": ["intact"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.YieldOwned.check": ["checked"]
+    },
+    "YieldApart": {
+      "Reference.Validity.YieldApart.comparisons": ["complete", "coverage"],
+      "evidence": ["joined", "safe"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.YieldApart.test": ["tested"]
+    },
+    "YieldNames": {
+      "Reference.Validity.YieldNames.descend": ["projection"],
+      "Reference.Validity.YieldNames.ready": ["admitted"],
+      "evidence": ["mutable", "rooted", "unchanged"],
+      "stage": ["resolve", "stage"],
+      "verdict Reference.Validity.Stage.check": ["resolved"],
+      "verdict Reference.Validity.YieldNames.inspect": ["inspected"]
+    },
+    "YieldColumns": {
+      "evidence": ["borrowed", "positions"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.YieldColumns.align": ["aligned"]
+    },
+    "YieldTrace": {
+      "Reference.Validity.Stage.check": ["alias", "forbidden", "no_local", "no_owned", "no_value"],
+      "Reference.Validity.YieldBase.base": ["authority"],
+      "evidence": ["every", "traced", "transferred"]
+    },
+    "YieldOrigin": {
+      "Reference.Validity.Stage.check": ["rejected"],
+      "Reference.Validity.YieldOrigin.allInputs": ["checked_inputs"],
+      "Reference.Validity.YieldOrigin.valid": ["permitted"],
+      "evidence": ["smaller"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.YieldOrigin.inspect": ["inspected"]
+    },
+    "YieldBase": {
+      "Reference.Validity.YieldBase.base": ["exclusive", "supports"],
+      "Reference.Validity.YieldBase.borrow": ["borrowed"],
+      "Reference.Validity.YieldBase.can": ["permission"]
+    },
     "SepFields": {
       "Reference.Validity.SepPlan.run": ["inert", "skip"],
       "Reference.Validity.Stage.check": ["core", "source"],
@@ -1085,6 +1175,17 @@
     }
   },
   "Proof obligations": {
+    "YieldPublish": {
+      "Reference.Validity.YieldPublish.emit": ["emitted", "future", "only_declared", "private_choice"],
+      "Reference.Validity.YieldPublish.phrase": ["settled"],
+      "stage": ["stage"]
+    },
+    "YieldFacts": {
+      "Reference.Validity.YieldFacts.divide": ["classified", "deferred", "divided", "immediate", "silence"],
+      "Reference.Validity.YieldFacts.late": ["detected"],
+      "evidence": ["independent"],
+      "stage": ["stage"]
+    },
     "SepEvidence": {
       "evidence": ["rechecks", "sound"],
       "stage": ["kernel", "solver"],
@@ -2294,6 +2395,38 @@
     }
   },
   "Source checking": {
+    "YieldReads": {
+      "Reference.Validity.Stage.check": ["conditional", "front", "replaced"],
+      "Reference.Validity.YieldReads.inspect": ["grid", "inner", "original", "outer", "selected"],
+      "Reference.Validity.YieldReads.table": ["entries"]
+    },
+    "YieldPublic": {
+      "Reference.Validity.Stage.check": ["early", "forward_order", "guarantee", "hidden", "inserted_fact", "no_first", "result_proof"],
+      "Reference.Validity.YieldPublish.emit": ["ordinary_proof", "stale", "wrong_value"]
+    },
+    "YieldReceipts": {
+      "Reference.Validity.Stage.check": ["first", "inserted", "last", "nested", "old_slot", "option", "wrong_input"],
+      "evidence": ["ignored"],
+      "stage": ["update"]
+    },
+    "YieldMixed": {
+      "Reference.Validity.Stage.check": ["from_parent", "gives", "logical", "lost", "mixed", "order", "parent_blocked", "proof", "selected", "whole"]
+    },
+    "YieldExamples": {
+      "Reference.Validity.Stage.check": ["bad", "choose", "demoted", "frozen", "immutable", "no_backing", "permission", "renamed", "second_local", "selector"]
+    },
+    "YieldConsumer": {
+      "Reference.Validity.Stage.check": ["second_class"],
+      "evidence": ["ownership", "projection"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.YieldConsumer.applyAt": ["applied"]
+    },
+    "YieldPick": {
+      "Reference.Validity.Stage.check": ["linear"],
+      "Reference.Validity.YieldPick.pick": ["focus"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.YieldPick.pick": ["picked"]
+    },
     "SepRecords": {
       "Reference.Validity.SepRecords.separate": ["alias", "changed", "deed", "disabled", "exchange", "fallback", "guard", "immutable", "keep", "literal", "overlap", "snapshot", "wrong_source"]
     },

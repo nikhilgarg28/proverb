@@ -733,6 +733,56 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Accessor origins and the two observation times
+
+Consider `let x = &mut p.a` followed by a return of `(x.b, p.a.c)`.
+The fields differ, but the second result uses the parent directly.
+[The return check](YieldReturn.lean) rejects it. Returning
+`(x.b, x.c)` through the same loan succeeds. The
+[alias cases](YieldAliases.lean) also cover returning two shared
+results while the earlier reservation is still exclusive.
+
+* [Origins](YieldOrigin.lean) use resolved names and the borrowed
+  operands of each call, including implicit permissions. Each argument
+  must itself have a legitimate origin. [Tracing](YieldTrace.lean)
+  rejects a local or by-value dependency at any depth. Every exclusive
+  success exhibits a path of exclusive authority down to a root.
+  Permanent storage includes the referent of a `Static<T>` handle
+  under [RFC 0052](../../../spec/52-proposed-static-data.md).
+* [Alignment](YieldColumns.lean) separates place and ordinary components
+  without losing the signature positions. [RFC 0135](../../../design/rfcs/0135-contracts-as-parameters.md)
+  admits mixed results, including a logical result beside a place. It
+  explicitly changes the old `key-beside-place.reject.prvb` verdict.
+  [YieldMixed.logical](YieldMixed.lean) records the current acceptance.
+  The historical fixture stays in place until the compiler changes.
+  [Projection](YieldPick.lean) checks that every omitted value can be
+  dropped. [Whole-value uses](YieldConsumer.lean) of a place aggregate
+  remain invalid.
+* After the [owned operand](YieldOwned.lean) has been evaluated,
+  [all schedules](YieldOrder.lean) covering origin and separation
+  agree on each successful output. If both checks fail, the first
+  visited error may differ. The [separation proof](YieldApart.lean)
+  includes all live reservations, using existing typed name resolution
+  and the established separation evidence for prior loans.
+* [Handoff](YieldPass.lean) preserves the original hold. A second
+  handoff retains the earlier receipt and records the new one.
+  [Completed writes](YieldWrites.lean) determine the caller's last
+  value. [Release](YieldEnd.lean) uses it to instantiate the final
+  observation, also for a proof written in the result list.
+* [Publication](YieldLife.lean) gives the caller exactly the public
+  facts with no final occurrence at receipt. Those facts are
+  [independent of future observations](YieldPublish.lean). Only
+  successful restoration publishes the deferred batch. The
+  [examples](YieldPublic.lean) distinguish an absent receipt fact
+  from a claim about a different version of the place.
+
+These judgments take ordinary typing, the resolved reservations and
+the group restoration decision as inputs. They cover the origins, result
+shape, handoff and observation rules. Proving that every permissible
+mutation restores the entire parent, including its permissions and
+dependent fields, remains part of `fn.accessor.restore`. No executable
+checker correspondence is assumed.
+
 ### Separating fields and indexed places
 
 The [path judgment](SepPath.lean) starts with resolved places. The

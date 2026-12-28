@@ -2367,6 +2367,61 @@ example : RuleTask.apply (some (Transforms.SepPair.stage
 
 end
 
+section
+open Validity.YieldExamples (a b parent shared scope atName)
+open Validity.YieldAliases (pair both made first second inner heldA reads)
+open Validity.YieldMixed (ticket taken)
+open Validity.YieldPublic (packet fact before after observation)
+open Validity.YieldReceipts (returned update)
+
+example : RuleTask.apply (some (Transforms.YieldOrigin.stage .exclusive
+    (.direct (.permanent .referent 0)))) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.YieldOrigin.stage .shared
+    (.direct (.permanent .referent 0)))) .pending =
+    .advance (.filled (.direct (.permanent .referent 0))) := rfl
+
+example : RuleTask.apply (some (Transforms.YieldOrigin.stage .exclusive
+    (.call .exclusive [(.exclusive,.direct (.parameter 0 .write)),(.shared,.direct (.local 1))])))
+    .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.YieldReturn.stage parent both
+    (pair a b))) .pending = .advance (.filled (made a b)) := by
+  rw [RuleTask.advance_iff]
+  exact Validity.YieldAliases.split
+
+example : RuleTask.apply (some (Transforms.YieldReturn.stage (inner (scope (.local 0))) both
+    (pair first second))) .pending = .reject (.inl (.inr ())) := rfl
+
+example : RuleTask.apply (some (Transforms.YieldReturn.stage heldA reads
+    (pair first a))) .pending = .reject (.inr ()) := rfl
+
+example : RuleTask.apply (some (Transforms.YieldOrder.schedule parent both [.apart,.origin]
+    (pair a b))) .pending = .advance (.filled (made a b)) := rfl
+
+example : RuleTask.apply (some (Transforms.YieldReturn.stage taken [some .exclusive,none]
+    ticket)) .pending = .reject (.inl (.inl (.inr ()))) := rfl
+
+example : RuleTask.apply (some (Transforms.YieldConsumer.stage (· ≠ 7) ticket
+    (.project 0))) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.YieldEnd.pipeline update .exclusive
+    [5,6,7] (returned 2 [1]))) .pending = .advance (.filled ⟨2,7,[7,1]⟩) := rfl
+
+example : RuleTask.apply (some (Transforms.YieldEnd.pipeline update .shared
+    [5] (returned 2 [1]))) .pending = .reject (.inl (.inr ())) := rfl
+
+example : RuleTask.apply (some (Transforms.YieldFacts.stage [packet true,packet false]))
+    .pending = .advance (.filled ⟨[packet false],[packet true]⟩) := rfl
+
+example : RuleTask.apply (some (Transforms.YieldLife.enter .exclusive [fact true 1]
+    observation (before 7) (List Nat) (returned 7 []))) .pending =
+    .advance (.filled (Validity.YieldPass.start .exclusive (returned 7 []),[])) := by
+  rw [RuleTask.advance_iff]
+  exact Validity.YieldPublic.early.1
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -2667,7 +2722,19 @@ run_cmd do
         `Reference.Validity.SepGroups, `Reference.Validity.SepIndex,
         `Reference.Validity.SepEvidence, `Reference.Validity.SepCases,
         `Reference.Validity.SepOrder, `Reference.Validity.SepFields,
-        `Reference.Validity.SepRecords].any
+        `Reference.Validity.SepRecords,
+        `Reference.Validity.YieldBase, `Reference.Validity.YieldOrigin,
+        `Reference.Validity.YieldTrace, `Reference.Validity.YieldColumns,
+        `Reference.Validity.YieldNames, `Reference.Validity.YieldApart,
+        `Reference.Validity.YieldOwned, `Reference.Validity.YieldReturn,
+        `Reference.Validity.YieldPick, `Reference.Validity.YieldConsumer,
+        `Reference.Validity.YieldOrder, `Reference.Validity.YieldBind,
+        `Reference.Validity.YieldExamples, `Reference.Validity.YieldAliases,
+        `Reference.Validity.YieldMixed, `Reference.Validity.YieldPass,
+        `Reference.Validity.YieldWrites, `Reference.Validity.YieldEnd,
+        `Reference.Validity.YieldFacts, `Reference.Validity.YieldPublish,
+        `Reference.Validity.YieldLife, `Reference.Validity.YieldReceipts,
+        `Reference.Validity.YieldPublic, `Reference.Validity.YieldReads].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

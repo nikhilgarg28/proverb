@@ -375,10 +375,168 @@
       {
         "proofs": [
           "Access.yielded",
-          "Access.root"
+          "Access.root",
+          "YieldBind.nested",
+          "YieldBind.held",
+          "YieldAliases.call_parent"
         ],
         "quote": "For a tuple result, `x` is a tuple place whose components have the signature's individual modes and fresh contents.",
-        "scope": "The exclusive-access test on an already yielded tuple selects a mutable component exactly when the first field is its decimal index and the recorded entry permits mutation, subject to shared open payloads."
+        "scope": "The exclusive-access test on an already yielded tuple selects a mutable component exactly when the first field is its decimal index and the recorded entry permits mutation, subject to shared open payloads. Every borrowed actual remains reserved at its original mode. Returning one of the resulting names requires checking all the borrowed origins."
+      }
+    ]
+  },
+  "core.check.accessor-def": {
+    "open": "Supply trusted-body coverage, whole-parent checks and the proof of restoration for all permitted mutations. Relate concrete permission lookup to the resolved storage root in issues/core-relations-readings.md.",
+    "parts": [
+      {
+        "quote": "In the definition of an accessor, `return places (p..; t..)` yields the places corresponding to its declared borrowed result components. Each returned place must be rooted as [fn.accessor.origin](04-functions.md) requires: in a parameter held by `&` or `&mut`, in a static, in a name bound by a hold of a place or an accessor call so rooted, or in storage reached through a permission held by `&` or `&mut`. A `&mut` result needs a `&mut` root, and a static is never one. A local, including a by-value parameter, is not a root.",
+        "scope": "At a checked body with the borrowed components and the owned operand effects resolved, establish every component origin and mode. The move condition is checked before origin. Permanent storage includes Static referents.",
+        "authority": [
+          {
+            "chapter": "spec/135-proposed-contracts-as-parameters.md",
+            "rfc": "0135",
+            "passage": "| `core.syntax.functions`, `core.syntax.statements`, `core.check.accessor`, `core.check.accessor-def`, `core.check.accessor.pass`, `core.check.return`, `core.check.release` | The forms and checks under [The core](#the-core). |"
+          },
+          {
+            "chapter": "spec/52-proposed-static-data.md",
+            "rfc": "0052",
+            "passage": "| `fn.accessor.origin`, `core.check.accessor-def` | The list of roots gains \"the value a `Static<T>` refers to\" |"
+          }
+        ],
+        "proofs": [
+          "YieldBase.permission",
+          "YieldBase.borrowed",
+          "YieldBase.supports",
+          "YieldBase.exclusive",
+          "YieldOrigin.smaller",
+          "YieldOrigin.checked_inputs",
+          "YieldOrigin.permitted",
+          "YieldOrigin.inspected",
+          "YieldOrigin.rejected",
+          "YieldTrace.every",
+          "YieldTrace.forbidden",
+          "YieldTrace.no_local",
+          "YieldTrace.no_value",
+          "YieldTrace.no_owned",
+          "YieldTrace.traced",
+          "YieldTrace.authority",
+          "YieldTrace.transferred",
+          "YieldTrace.alias",
+          "YieldColumns.aligned",
+          "YieldColumns.positions",
+          "YieldColumns.borrowed",
+          "YieldNames.projection",
+          "YieldNames.admitted",
+          "YieldNames.inspected",
+          "YieldNames.resolved",
+          "YieldNames.rooted",
+          "YieldNames.mutable",
+          "YieldNames.unchanged",
+          "YieldOwned.intact",
+          "YieldOwned.checked",
+          "YieldOwned.missing",
+          "YieldReturn.accepted",
+          "YieldReturn.same",
+          "YieldReturn.modes",
+          "YieldReturn.all_roots",
+          "YieldReturn.compatible",
+          "YieldReturn.disjoint",
+          "YieldReturn.missing",
+          "YieldReturn.invalid",
+          "YieldReturn.conflict",
+          "YieldOrder.pass",
+          "YieldOrder.violation",
+          "YieldOrder.visited",
+          "YieldOrder.failed",
+          "YieldOrder.agrees",
+          "YieldBind.reserved",
+          "YieldBind.other",
+          "YieldBind.through",
+          "YieldBind.nested",
+          "YieldBind.held",
+          "YieldExamples.choose",
+          "YieldExamples.frozen",
+          "YieldExamples.bad",
+          "YieldExamples.renamed",
+          "YieldExamples.selector",
+          "YieldExamples.immutable",
+          "YieldExamples.permission",
+          "YieldExamples.demoted",
+          "YieldExamples.no_backing",
+          "YieldExamples.second_local",
+          "YieldMixed.mixed",
+          "YieldMixed.from_parent",
+          "YieldMixed.parent_blocked",
+          "YieldMixed.order",
+          "YieldPass.member"
+        ]
+      },
+      {
+        "quote": "The rule applies to every yielded component, and two yielded components of which one is exclusive are apart ([fn.accessor.one](04-functions.md)).",
+        "scope": "Check all simultaneous loans relative to previously established holds and the ordinary separation provider.",
+        "proofs": [
+          "YieldApart.complete",
+          "YieldApart.coverage",
+          "YieldApart.tested",
+          "YieldApart.safe",
+          "YieldApart.joined",
+          "YieldAliases.split",
+          "YieldAliases.same",
+          "YieldAliases.two_names",
+          "YieldAliases.shared_pair",
+          "YieldAliases.bypass",
+          "YieldAliases.alias_parent",
+          "YieldAliases.downgraded",
+          "YieldAliases.shared_write",
+          "YieldAliases.call_parent",
+          "YieldAliases.forward",
+          "YieldAliases.forwarded_local",
+          "YieldAliases.wrong_shape",
+          "YieldAliases.adjacency",
+          "YieldReturn.compatible",
+          "YieldReturn.disjoint",
+          "YieldReturn.conflict"
+        ]
+      }
+    ]
+  },
+  "core.check.accessor.pass": {
+    "open": "Model the complete transfer set, retained remainder, symbolic obligations and group release.",
+    "parts": [
+      {
+        "quote": "When an accessor returns one or more held places, each is checked against its corresponding declared result mode and origin. The necessary holds pass to the caller with their complete restoration obligations, including retained remainder; no parent is released piecemeal. For each mutable returned component, its eventual content is the enclosing result's `final`, not the current content at the return. Shared components keep their contents.",
+        "scope": "Check all mode and origin correspondences. Trace the original hold through multiple handoffs and through all writes to one slot. The slot supplies its eventual value at release.",
+        "authority": {
+          "chapter": "spec/135-proposed-contracts-as-parameters.md",
+          "rfc": "0135",
+          "passage": "| `core.syntax.functions`, `core.syntax.statements`, `core.check.accessor`, `core.check.accessor-def`, `core.check.accessor.pass`, `core.check.return`, `core.check.release` | The forms and checks under [The core](#the-core). |"
+        },
+        "proofs": [
+          "YieldTrace.transferred",
+          "YieldNames.rooted",
+          "YieldNames.mutable",
+          "YieldReturn.modes",
+          "YieldReturn.all_roots",
+          "YieldBind.nested",
+          "YieldAliases.forward",
+          "YieldAliases.forwarded_local",
+          "YieldPass.passed",
+          "YieldPass.alias",
+          "YieldPass.member",
+          "YieldPass.again",
+          "YieldWrites.executed",
+          "YieldWrites.retained",
+          "YieldWrites.shared",
+          "YieldWrites.append",
+          "YieldWrites.final_write",
+          "YieldEnd.settled",
+          "YieldEnd.accepted",
+          "YieldEnd.latest",
+          "YieldEnd.unchanged",
+          "YieldEnd.deferred",
+          "YieldPublish.settled",
+          "YieldReceipts.nested"
+        ]
       }
     ]
   },
@@ -492,10 +650,12 @@
           "SepOrder.extra",
           "SepOrder.held",
           "SepOrder.repeated",
-          "SepOrder.skipped"
+          "SepOrder.skipped",
+          "YieldApart.safe",
+          "YieldApart.joined"
         ],
         "quote": "Where two arguments of a call, or a new hold and a hold in force, overlap and are not both `&`, the call or hold carries in `apart` a proof for that pair, in the order of the pairs:",
-        "scope": "For every ordered list of resolved uses and every list of hole-free kernel proofs, apartFrom consumes precisely the justified prefix. The actual apartAll accepts exactly ApartAll, leaves the generator unchanged and reports core.check.apart for every rejection, including missing, extra and mistyped proofs. This is relative to the kernel typing judgment. Require each external separation even for repeated actuals. Simultaneous shared reads may overlap. Generate exactly one entry for each required pair, checking order, multiplicity and absence of extras relative to an ordered enumeration. Calls cover each earlier and later position. New holds compare with each active one. A permutation preserves the inferred verdict and permutes the evidence. A fixed list can be accepted under one ordering and rejected under another."
+        "scope": "For every ordered list of resolved uses and every list of hole-free kernel proofs, apartFrom consumes precisely the justified prefix. The actual apartAll accepts exactly ApartAll, leaves the generator unchanged and reports core.check.apart for every rejection, including missing, extra and mistyped proofs. This is relative to the kernel typing judgment. Require each external separation even for repeated actuals. Simultaneous shared reads may overlap. Generate exactly one entry for each required pair, checking order, multiplicity and absence of extras relative to an ordered enumeration. Calls cover each earlier and later position. New holds compare with each active one. A permutation preserves the inferred verdict and permutes the evidence. A fixed list can be accepted under one ordering and rejected under another. At a return, the simultaneous result and live reservation comparisons cover precisely all pairs outside the already-checked live context. With sound evidence these preserve physical compatibility."
       },
       {
         "quote": "`@(i !== j)` for elements at `i` and `j`, `@(i < lo || hi <= i)` for an element and a range, and `@(hi1 <= lo2 || hi2 <= lo1)` for two ranges.",
@@ -1242,10 +1402,29 @@
           "SepSafety.release",
           "SepSafety.hold",
           "SepOrder.held",
-          "SepOrder.repeated"
+          "SepOrder.repeated",
+          "YieldApart.complete",
+          "YieldApart.coverage",
+          "YieldApart.tested",
+          "YieldApart.safe",
+          "YieldApart.joined",
+          "YieldReturn.compatible",
+          "YieldReturn.conflict",
+          "YieldBind.reserved",
+          "YieldBind.other",
+          "YieldBind.through",
+          "YieldBind.held",
+          "YieldAliases.two_names",
+          "YieldAliases.shared_pair",
+          "YieldAliases.bypass",
+          "YieldAliases.alias_parent",
+          "YieldAliases.downgraded",
+          "YieldAliases.shared_write",
+          "YieldAliases.call_parent",
+          "YieldMixed.parent_blocked"
         ],
         "quote": "While it is in force, a place that overlaps `p` is not used except through `x` if `M` is `&mut`, and is only read (copied, passed or held by `&`, branched on by `case &`) if `M` is `&`.",
-        "scope": "On resolved places, canRead checks for shared access on every overlapping hold. canWrite requires no overlapping hold and exclusive access. The latter is checked for each root, including yielded components, relative to sharedOpenOn. The actual operand branch requires read access on copy and write access on move, including the respective failure labels. Traversal through a payload opened for sharing rules out mutation even when nested. For every syntactic place, both the declarative operand judgment and the concrete kernel copy branch require a whole value, Copy membership, a sized type and readable access. Copy returns precisely that value and the original store. The executable statement carries through the generator produced by lookup. An initialized whole local must be readable for a successful copy, including at a free associated member type. An independent new hold is compared to every active hold. Sound proofs maintain pairwise compatibility under acquisition and removal of holds at their fixed paths."
+        "scope": "On resolved places, canRead checks for shared access on every overlapping hold. canWrite requires no overlapping hold and exclusive access. The latter is checked for each root, including yielded components, relative to sharedOpenOn. The actual operand branch requires read access on copy and write access on move, including the respective failure labels. Traversal through a payload opened for sharing rules out mutation even when nested. For every syntactic place, both the declarative operand judgment and the concrete kernel copy branch require a whole value, Copy membership, a sized type and readable access. Copy returns precisely that value and the original store. The executable statement carries through the generator produced by lookup. An initialized whole local must be readable for a successful copy, including at a free associated member type. An independent new hold is compared to every active hold. Sound proofs maintain pairwise compatibility under acquisition and removal of holds at their fixed paths. A resolved alias reservation keeps its original path and mode during accessor return. Names returned from calls keep the entire borrowed input list active."
       }
     ]
   },
@@ -1842,6 +2021,42 @@
       }
     ]
   },
+  "core.check.release": {
+    "open": "Construct the active hold forest and implement the full group restoration, permission, final-substitution, extent and release premises.",
+    "parts": [
+      {
+        "quote": "Each shared result keeps its yielded content; each mutable result supplies its final content. Only then are the `gives` entries mentioning `final` bound to `zs`, with those component contents and argument variables substituted.",
+        "scope": "At one slot, shared access keeps the original observation and exclusive access supplies the last write. Only the group restoration judgment authorizes the final batch. The earlier unrelated discard failures remain separate.",
+        "authority": {
+          "chapter": "spec/135-proposed-contracts-as-parameters.md",
+          "rfc": "0135",
+          "passage": "| `core.syntax.functions`, `core.syntax.statements`, `core.check.accessor`, `core.check.accessor-def`, `core.check.accessor.pass`, `core.check.return`, `core.check.release` | The forms and checks under [The core](#the-core). |"
+        },
+        "proofs": [
+          "YieldWrites.executed",
+          "YieldWrites.retained",
+          "YieldWrites.shared",
+          "YieldWrites.append",
+          "YieldWrites.final_write",
+          "YieldEnd.settled",
+          "YieldEnd.accepted",
+          "YieldEnd.latest",
+          "YieldEnd.unchanged",
+          "YieldEnd.deferred",
+          "YieldPublish.settled",
+          "YieldLife.opened",
+          "YieldLife.closed",
+          "YieldLife.blocked",
+          "YieldLife.observations",
+          "YieldReceipts.last",
+          "YieldReceipts.first",
+          "YieldReceipts.ignored",
+          "YieldReceipts.wrong_input",
+          "YieldReceipts.old_slot"
+        ]
+      }
+    ]
+  },
   "core.check.return": {
     "open": "Check result typing, logical entries, final substitution and accessor transfers, including the function gives sequence and the distinguished destructor receiver.",
     "parts": [
@@ -1862,6 +2077,22 @@
           "ExitExamples.lost_field",
           "ExitExamples.inside_box",
           "DropPayload.still_owed"
+        ]
+      },
+      {
+        "quote": "`return places (p..; t..)` is only for an accessor. It checks the declared component modes, origins and complete restoration by [core.check.accessor-def](#checking-statements) and [core.check.accessor.pass](#checking-statements), rather than moving or copying a yielded place.",
+        "scope": "RFC 0135 adds the ordinary owned operand. Check its resolved missing-home effects before checking the borrowed results.",
+        "authority": {
+          "chapter": "spec/135-proposed-contracts-as-parameters.md",
+          "rfc": "0135",
+          "passage": "| `core.syntax.functions`, `core.syntax.statements`, `core.check.accessor`, `core.check.accessor-def`, `core.check.accessor.pass`, `core.check.return`, `core.check.release` | The forms and checks under [The core](#the-core). |"
+        },
+        "proofs": [
+          "YieldOwned.intact",
+          "YieldOwned.checked",
+          "YieldOwned.missing",
+          "YieldReturn.missing",
+          "YieldMixed.from_parent"
         ]
       }
     ]
@@ -2934,18 +3165,17 @@
     ]
   },
   "fn.accessor.final": {
-    "open": "Connect the result-list proof to accessor execution, including the handoff and the value returned by the caller.",
+    "complete": "At each mutable result position in a resolved signature with typed observations and an ordinary group restoration judgment. A write records the new observation of the slot, including subplace updates. RFC 0135 covers the same occurrences inside result proofs. The two owned-input rejection fixtures already fail on an ignored field with no Discard bound. Their witnesses keep this separate from the release reading.",
     "parts": [
       {
         "quote": "In the `gives` block of an accessor with result `-> (e: &mut T)`, `e` is the value in the yielded place when the caller receives it, and `final!(e)` is the value the caller leaves there.",
-        "scope": "Distinguish an earlier mutable place result from ordinary results. Its receipt and release need not agree with entry and return of a parameter.",
-        "authority": [
-          {
-            "chapter": "spec/135-proposed-contracts-as-parameters.md",
-            "passage": "| `fn.accessor.final`, `fn.accessor.yield` | Said of a proof in the result list as of an entry of `gives`. |",
-            "rfc": "0135"
-          }
-        ],
+        "scope": "Distinguish an earlier mutable place result from ordinary results. Its receipt and release need not agree with entry and return of a parameter. At handoff freeze the receipt. Instantiate every final occurrence at successful release from the actual write history, even when an enclosing accessor passes the place on.",
+        "exhaustive": "Every completed trace yields precisely the receipt and the last written observation, with the receipt unchanged for an empty trace. Repeated handoff retains the original view. The slot theorem agrees with dependent result substitution and applies equally to both channels, under every larger term constructor.",
+        "authority": {
+          "chapter": "spec/135-proposed-contracts-as-parameters.md",
+          "rfc": "0135",
+          "passage": "| `fn.accessor.final`, `fn.accessor.yield` | Said of a proof in the result list as of an entry of `gives`. |"
+        },
         "proofs": [
           "TupleReads.allowed",
           "TupleReads.permitted",
@@ -2957,10 +3187,487 @@
           "TupleValues.place",
           "TupleTimeCases.nested",
           "TupleTimeCases.released",
-          "TupleTimeCases.by_value"
+          "TupleTimeCases.by_value",
+          "YieldPass.passed",
+          "YieldPass.again",
+          "YieldWrites.executed",
+          "YieldWrites.retained",
+          "YieldWrites.shared",
+          "YieldWrites.append",
+          "YieldWrites.final_write",
+          "YieldEnd.settled",
+          "YieldEnd.accepted",
+          "YieldEnd.latest",
+          "YieldEnd.unchanged",
+          "YieldEnd.deferred",
+          "YieldEnd.at_slot",
+          "YieldFacts.detected",
+          "YieldFacts.classified",
+          "YieldFacts.divided",
+          "YieldFacts.immediate",
+          "YieldFacts.deferred",
+          "YieldFacts.silence",
+          "YieldFacts.independent",
+          "YieldPublish.emitted",
+          "YieldPublish.only_declared",
+          "YieldPublish.future",
+          "YieldPublish.private_choice",
+          "YieldPublish.settled",
+          "YieldLife.opened",
+          "YieldLife.closed",
+          "YieldLife.blocked",
+          "YieldLife.observations",
+          "YieldReceipts.last",
+          "YieldReceipts.first",
+          "YieldReceipts.nested",
+          "YieldReceipts.inserted",
+          "YieldReceipts.ignored",
+          "YieldReceipts.wrong_input",
+          "YieldReceipts.old_slot",
+          "YieldPublic.guarantee",
+          "YieldPublic.forward_order",
+          "YieldPublic.result_proof",
+          "YieldPublic.early",
+          "YieldPublic.hidden",
+          "YieldPublic.stale"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/contracts-as-parameters/final-of-a-place-early.reject.json": "YieldPublic.early",
+      "litmus-packages/contracts-as-parameters/release-proof-in-result.accept.json": "YieldPublic.result_proof",
+      "litmus/fn-accessor/accessor-owned-input-release-variant-2.reject.prvb": "YieldReceipts.wrong_input",
+      "litmus/fn-accessor/accessor-owned-input-release.reject.prvb": "YieldReceipts.old_slot",
+      "litmus/fn-accessor/accessor-write-updates-model.accept.prvb": "YieldReceipts.first",
+      "litmus/fn-accessor/mutable-accessor-yield-fact.accept.prvb": "YieldPublic.forward_order",
+      "litmus/fn-accessor/mutable-accessor-yield-proofs-variant-2.reject.prvb": "YieldPublic.hidden",
+      "litmus/fn-accessor/mutable-accessor-yield-proofs-variant-3.reject.prvb": "YieldPublic.stale",
+      "litmus/fn-accessor/mutable-accessor-yield-proofs.accept.prvb": "YieldPublic.guarantee"
+    }
+  },
+  "fn.accessor.mixed": {
+    "open": "Check pattern and mode typing, aggregate ownership and lifetimes, dependency of result types, and timing of permissions across mixed statements.",
+    "parts": [
+      {
+        "quote": "A result list may hold places and owned values together, in any order. A function whose result list or `gives` holds a place is an accessor. A caller takes a mixed result apart where it is called. A `let` with a pattern for each part does so. A mode before the call, `= &mut f(..)`, says how the places are taken, and their names are then aliases, as for one place ([values.alias.tuple](03-values-and-places.md)). With no mode each place is read, as in `let x = f(..);`, and the access ends with the `let`. An owned part is bound as a value either way. `f(x).0` uses one part: it is a place if the part is, the other owned parts are dropped at the end of the statement, and it is an error if one of them is linear. The result is not kept whole in a variable, passed or stored, because a place is not a value. An accessor may return such a call as its own result.",
+        "scope": "Preserve each typed position in a mixed return, including a borrowed entry of gives. At the use site check the shape of an already typed unpacking, projection with implicit discards, or forwarding. Reject retention as one value.",
+        "proofs": [
+          "YieldColumns.aligned",
+          "YieldColumns.positions",
+          "YieldColumns.borrowed",
+          "YieldPick.focus",
+          "YieldPick.picked",
+          "YieldPick.linear",
+          "YieldConsumer.applied",
+          "YieldConsumer.second_class",
+          "YieldConsumer.ownership",
+          "YieldConsumer.projection",
+          "YieldMixed.mixed",
+          "YieldMixed.from_parent",
+          "YieldMixed.logical",
+          "YieldMixed.proof",
+          "YieldMixed.gives",
+          "YieldMixed.whole",
+          "YieldMixed.lost",
+          "YieldMixed.selected"
+        ]
+      },
+      {
+        "quote": "An owned part belongs to the caller at once and outlives the access. It is moved out of the body as any result is, so taking it from a place that the caller lends leaves that place not whole, and is an error.",
+        "scope": "Check the effects on every borrowed home before returning the loans. Preserve non-place identities independently of the place positions.",
+        "proofs": [
+          "YieldOwned.intact",
+          "YieldOwned.checked",
+          "YieldOwned.missing",
+          "YieldReturn.accepted",
+          "YieldReturn.missing",
+          "YieldMixed.from_parent",
+          "YieldMixed.mixed"
         ]
       }
     ]
+  },
+  "fn.accessor.one": {
+    "complete": "Accessor result shape, origins and coexistence at the resolved place boundary. The declaration includes borrowed gives entries. Name resolution supplies distinct live identities for held names, including each result of a prior checked call. Active reservations include what those calls still hold. Ordinary operand typing, availability to move, fact checking and the separate restoration obligation remain premises of the full definition. The solver supplies evidence at the requested separation propositions.",
+    "parts": [
+      {
+        "quote": "An accessor yields one place, or a tuple of places: `fn split_at_mut(&mut self, mid: usize) -> (&mut [T], &mut [T])`.",
+        "scope": "Admit a single place or any nonempty collection of result places. Preserve result positions even with interleaved values.",
+        "exhaustive": "The nonempty origin guard and exact layout jointly enforce at least one loan. The arbitrary list includes split results and the single-place case.",
+        "proofs": [
+          "YieldColumns.aligned",
+          "YieldColumns.positions",
+          "YieldColumns.borrowed",
+          "YieldNames.admitted",
+          "YieldNames.resolved",
+          "YieldAliases.split",
+          "YieldAliases.wrong_shape",
+          "YieldMixed.gives",
+          "YieldMixed.mixed",
+          "YieldMixed.proof"
+        ]
+      },
+      {
+        "quote": "Every component has its signature's mode and satisfies the origin and exclusivity rules.",
+        "scope": "Check each declared loan mode and origin on its resolved path and account for the active holds at return.",
+        "exhaustive": "The output carries exactly the borrowed signature modes and the original places. Every borrowed dependency is rooted. Existing holds retain their original modes and reservations even if both supplied results are reads. Both legal orders of the independent checks agree on success.",
+        "authority": {
+          "chapter": "spec/135-proposed-contracts-as-parameters.md",
+          "rfc": "0135",
+          "passage": "| `fn.accessor.one` | \"Every component has its signature's mode\" is said of the places. The last clause, that mixed forms are not admitted, goes. |"
+        },
+        "proofs": [
+          "YieldNames.projection",
+          "YieldNames.admitted",
+          "YieldNames.inspected",
+          "YieldNames.resolved",
+          "YieldNames.rooted",
+          "YieldNames.mutable",
+          "YieldNames.unchanged",
+          "YieldOrder.pass",
+          "YieldOrder.violation",
+          "YieldOrder.visited",
+          "YieldOrder.failed",
+          "YieldOrder.agrees",
+          "YieldReturn.accepted",
+          "YieldReturn.same",
+          "YieldReturn.modes",
+          "YieldReturn.all_roots",
+          "YieldReturn.invalid",
+          "YieldReturn.compatible",
+          "YieldBind.held",
+          "YieldPass.member",
+          "YieldAliases.forward",
+          "YieldAliases.forwarded_local",
+          "YieldAliases.call_parent",
+          "YieldAliases.bypass",
+          "YieldAliases.downgraded",
+          "YieldMixed.order",
+          "YieldMixed.parent_blocked"
+        ]
+      },
+      {
+        "quote": "Coexisting exclusive results must be disjoint.",
+        "scope": "Check every result pair and every result against each active independent reservation.",
+        "exhaustive": "Complete positional coverage and sound separation evidence exclude a common cell whenever either use is exclusive. Siblings, shared aliases, duplicate places, held parents and adjacent ranges exercise the distinctions.",
+        "proofs": [
+          "YieldApart.complete",
+          "YieldApart.coverage",
+          "YieldApart.tested",
+          "YieldApart.safe",
+          "YieldApart.joined",
+          "YieldAliases.split",
+          "YieldAliases.same",
+          "YieldAliases.two_names",
+          "YieldAliases.shared_pair",
+          "YieldAliases.bypass",
+          "YieldAliases.alias_parent",
+          "YieldAliases.downgraded",
+          "YieldAliases.shared_write",
+          "YieldAliases.call_parent",
+          "YieldAliases.forward",
+          "YieldAliases.forwarded_local",
+          "YieldAliases.wrong_shape",
+          "YieldAliases.adjacency",
+          "YieldReturn.compatible",
+          "YieldReturn.disjoint",
+          "YieldReturn.conflict"
+        ]
+      },
+      {
+        "quote": "The results remain second-class places; this rule does not admit mixed owned-value/place result forms.",
+        "scope": "Keep places second-class. RFC 0135 removes the old ban on mixing them with owned results. Its section on changed examples explicitly makes key-beside-place.reject.prvb an acceptance, witnessed by YieldMixed.logical.",
+        "exhaustive": "No whole place-containing aggregate can be bound as a value, passed as a value or stored. Typed decomposition preserves aliases and ordinary values. Projection retains the exact chosen kind and accounts for every dropped sibling. Forwarding preserves the result list.",
+        "authority": {
+          "chapter": "spec/135-proposed-contracts-as-parameters.md",
+          "rfc": "0135",
+          "passage": "| `fn.accessor.one` | \"Every component has its signature's mode\" is said of the places. The last clause, that mixed forms are not admitted, goes. |"
+        },
+        "proofs": [
+          "YieldPick.focus",
+          "YieldPick.picked",
+          "YieldPick.linear",
+          "YieldConsumer.applied",
+          "YieldConsumer.second_class",
+          "YieldConsumer.ownership",
+          "YieldConsumer.projection",
+          "YieldMixed.mixed",
+          "YieldMixed.from_parent",
+          "YieldMixed.logical",
+          "YieldMixed.proof",
+          "YieldMixed.gives",
+          "YieldMixed.whole",
+          "YieldMixed.lost",
+          "YieldMixed.selected",
+          "YieldMixed.parent_blocked",
+          "YieldMixed.order"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/contracts-as-parameters/borrowed-entry-given.accept.json": "YieldMixed.gives",
+      "litmus-packages/contracts-as-parameters/mixed-kept-whole.reject.json": "YieldMixed.whole",
+      "litmus-packages/contracts-as-parameters/owned-part-from-a-parent.reject.json": "YieldMixed.from_parent",
+      "litmus-packages/contracts-as-parameters/proof-beside-a-place.accept.json": "YieldMixed.proof",
+      "litmus-packages/contracts-as-parameters/value-beside-a-place.accept.json": "YieldMixed.mixed",
+      "litmus/fn-accessor/accessor-result-and-its-argument.reject.prvb": "YieldAliases.call_parent",
+      "litmus/fn-accessor/alias-part-and-held-part.reject.prvb": "YieldAliases.bypass",
+      "litmus/fn-accessor/exclusive-alias-and-held-place.reject.prvb": "YieldAliases.alias_parent",
+      "litmus/fn-accessor/exclusive-alias-and-place-both-shared.reject.prvb": "YieldAliases.downgraded",
+      "litmus/fn-accessor/exclusive-aliases-apart.accept.prvb": "YieldAliases.two_names",
+      "litmus/fn-accessor/shared-alias-and-exclusive-place.reject.prvb": "YieldAliases.shared_write",
+      "litmus/fn-accessor/shared-alias-and-held-place.accept.prvb": "YieldAliases.shared_pair",
+      "litmus/fn-result/key-beside-place.reject.prvb": "YieldMixed.logical",
+      "litmus/life-project/split-same-field.reject.prvb": "YieldAliases.same",
+      "litmus/type-numeric/accessor-forward.accept.prvb": "YieldAliases.forward",
+      "litmus/type-numeric/accessor-forward.reject.prvb": "YieldAliases.forwarded_local",
+      "litmus/type-numeric/tuple-accessor.accept.prvb": "YieldAliases.split",
+      "litmus/type-numeric/tuple-accessor.reject.prvb": "YieldAliases.same"
+    }
+  },
+  "fn.accessor.origin": {
+    "complete": "Origin at a typed return site after resolving names, borrowed argument modes, and storage reached through permissions. Projections include an evaluated path and inherited origin. An invocation records all its borrowed inputs, including implicit ones, and the declared mode of this result. Owned inputs never supply authority. Restoration, separation and the validity of callee declarations are distinct checks.",
+    "parts": [
+      {
+        "quote": "The place an accessor yields must come from its caller. The result expression of an accessor body must be rooted in one of:",
+        "scope": "Apply the root requirement to every place component, including interleavings with owned values and borrowed entries of gives. Check the selected return branch.",
+        "exhaustive": "The declaration and operand streams agree exactly in length and component kind. All and only their borrowed positions enter the origin judgment. The full check implies the same origin derivation at all of them. The owned move in the negative mixed fixture passes the root check and separately fails the whole-parent condition.",
+        "authority": {
+          "chapter": "spec/135-proposed-contracts-as-parameters.md",
+          "rfc": "0135",
+          "passage": "| `fn.accessor.origin` | Said of the parts that are places. |"
+        },
+        "proofs": [
+          "YieldColumns.aligned",
+          "YieldColumns.positions",
+          "YieldColumns.borrowed",
+          "YieldReturn.accepted",
+          "YieldReturn.same",
+          "YieldReturn.modes",
+          "YieldReturn.all_roots",
+          "YieldReturn.missing",
+          "YieldReturn.invalid",
+          "YieldOrder.pass",
+          "YieldOrder.violation",
+          "YieldOrder.visited",
+          "YieldOrder.failed",
+          "YieldOrder.agrees",
+          "YieldMixed.mixed",
+          "YieldMixed.from_parent",
+          "YieldMixed.order",
+          "YieldNames.admitted",
+          "YieldNames.inspected",
+          "YieldNames.resolved",
+          "YieldNames.unchanged",
+          "YieldNames.rooted"
+        ]
+      },
+      {
+        "quote": "- a parameter taken by `&` or `&mut`, or a part of one;",
+        "scope": "Derive the root and mode from a borrowed parameter, preserving them through every projection.",
+        "exhaustive": "Both parameter loan modes are available according to their rights. The projection equivalence covers every depth, field, element and range, for any selected branch.",
+        "proofs": [
+          "YieldBase.permission",
+          "YieldBase.borrowed",
+          "YieldBase.supports",
+          "YieldNames.projection",
+          "YieldNames.rooted",
+          "YieldExamples.choose",
+          "YieldExamples.frozen"
+        ]
+      },
+      {
+        "quote": "- a constant, a static ([static.read](03-values-and-places.md)), or a string or byte literal;",
+        "scope": "Accept read-only permanent storage including the referent of a Static handle. The handle itself may be a local.",
+        "exhaustive": "All five permanent forms admit shared access only. Their block identity survives the check.",
+        "authority": {
+          "chapter": "spec/52-proposed-static-data.md",
+          "rfc": "0052",
+          "passage": "| `fn.accessor.origin`, `core.check.accessor-def` | The list of roots gains \"the value a `Static<T>` refers to\" |"
+        },
+        "proofs": [
+          "YieldBase.supports",
+          "YieldBase.exclusive",
+          "YieldExamples.immutable"
+        ]
+      },
+      {
+        "quote": "- an alias of a place so rooted ([values.alias.result](03-values-and-places.md));",
+        "scope": "Resolve the named loan, preserving its actual acquired mode even if the caller requests a weaker one.",
+        "exhaustive": "The check through an alias is equivalent to checking its source at acquisition mode and satisfying the result mode. No alias can promote a shared loan.",
+        "proofs": [
+          "YieldTrace.alias",
+          "YieldBind.reserved",
+          "YieldBind.other",
+          "YieldBind.through",
+          "YieldPass.alias",
+          "YieldPass.member",
+          "YieldExamples.demoted",
+          "YieldExamples.renamed",
+          "YieldReceipts.option"
+        ]
+      },
+      {
+        "quote": "- the place yielded by another accessor call whose borrowed arguments are themselves so rooted;",
+        "scope": "Require every borrowed operand of a nested accessor to be rooted, regardless of which the callee might choose.",
+        "exhaustive": "Induction through every dependency enforces the borrowed-input judgment, including the last operand. A shared call can reach permanent storage with no borrowed inputs. An exclusive result needs a borrowed path with exclusive authority.",
+        "proofs": [
+          "YieldOrigin.smaller",
+          "YieldOrigin.checked_inputs",
+          "YieldOrigin.permitted",
+          "YieldOrigin.inspected",
+          "YieldOrigin.rejected",
+          "YieldAliases.forward",
+          "YieldAliases.forwarded_local",
+          "YieldBind.nested",
+          "YieldExamples.second_local",
+          "YieldExamples.no_backing"
+        ]
+      },
+      {
+        "quote": "- storage reached through a permission that the accessor holds by `&` or `&mut` in its `needs` block, or borrows from a parameter.",
+        "scope": "Accept permission-backed storage via a borrowed needs entry or parameter. Reject permission ownership as a source.",
+        "exhaustive": "The resolved permission sources distinguish ownership from either form of borrowing and check the mode at the boundary.",
+        "proofs": [
+          "YieldBase.supports",
+          "YieldTrace.no_owned",
+          "YieldExamples.permission"
+        ]
+      },
+      {
+        "quote": "A local of the accessor, including a parameter taken by value, is never a root. A `&mut` result needs a root held by `&mut`. ``` fn bad() -> &u32 { let x = 7u32; x } // reject: fn.accessor.origin fn pick(p: &Pair, first: bool) -> &u32 { if first { p.a } else { p.b } // accept } ```",
+        "scope": "Exclude local and by-value roots transitively. Trace a mutable result through every intermediate loan to a mutable source.",
+        "exhaustive": "A forbidden root on any dependency path rejects the result. Every successful exclusive result exhibits a chain with exclusive modes down to an eligible root. The direct local and both projections of the field selector instantiate the two examples.",
+        "proofs": [
+          "YieldTrace.every",
+          "YieldTrace.forbidden",
+          "YieldTrace.no_local",
+          "YieldTrace.no_value",
+          "YieldTrace.no_owned",
+          "YieldTrace.traced",
+          "YieldTrace.authority",
+          "YieldTrace.transferred",
+          "YieldTrace.alias",
+          "YieldNames.mutable",
+          "YieldBase.exclusive",
+          "YieldExamples.bad",
+          "YieldExamples.renamed",
+          "YieldExamples.selector",
+          "YieldExamples.choose",
+          "YieldAliases.forwarded_local"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/contracts-as-parameters/owned-part-from-a-parent.reject.json": "YieldMixed.from_parent",
+      "litmus-packages/contracts-as-parameters/value-beside-a-place.accept.json": "YieldMixed.mixed",
+      "litmus/fn-accessor/accessor-chooses-field.accept.prvb": "YieldExamples.choose",
+      "litmus/fn-accessor/accessor-returns-local.reject.prvb": "YieldExamples.bad",
+      "litmus/fn-accessor/alias-of-local-returned.reject.prvb": "YieldExamples.renamed",
+      "litmus/fn-accessor/shared-accessor-chosen-element.accept.prvb": "YieldExamples.frozen",
+      "litmus/life-project/shared-local.reject.prvb": "YieldExamples.selector"
+    }
+  },
+  "fn.accessor.yield": {
+    "complete": "Timing and public scope of the already typed, justified accessor facts. All occurrences in the resolved expression tree carry their final marker. The ordinary proof checker establishes the facts and may derive consequences. This rule exports declared facts only. It does not infer promises from the private code of an accessor.",
+    "parts": [
+      {
+        "quote": "A fact in that block that mentions no `final` holds when the caller receives the place, and the caller may use it at once.",
+        "scope": "Publish exactly the facts without a final occurrence at receipt, preserving order and identity from either channel. Generic projection witnesses start at the already established shared dereference.",
+        "exhaustive": "Every term in the input list appears in the proper phase in its relative order. The receipt batch depends only on entry and receipt observations, even when an earlier declaration in the list mentions a final value.",
+        "authority": {
+          "chapter": "spec/135-proposed-contracts-as-parameters.md",
+          "rfc": "0135",
+          "passage": "| `fn.accessor.final`, `fn.accessor.yield` | Said of a proof in the result list as of an entry of `gives`. |"
+        },
+        "proofs": [
+          "YieldFacts.detected",
+          "YieldFacts.classified",
+          "YieldFacts.divided",
+          "YieldFacts.immediate",
+          "YieldFacts.independent",
+          "YieldPublish.emitted",
+          "YieldPublish.only_declared",
+          "YieldPublish.future",
+          "YieldLife.opened",
+          "YieldLife.observations",
+          "YieldReads.original",
+          "YieldReads.grid",
+          "YieldReads.entries",
+          "YieldReads.outer",
+          "YieldReads.inner",
+          "YieldReads.selected",
+          "YieldReads.conditional",
+          "YieldReads.replaced",
+          "YieldReads.front",
+          "YieldPublic.guarantee",
+          "YieldPublic.forward_order",
+          "YieldPublic.ordinary_proof",
+          "YieldPublic.inserted_fact",
+          "YieldReceipts.option",
+          "YieldReceipts.inserted"
+        ]
+      },
+      {
+        "quote": "A fact that mentions `final` holds when the access ends.",
+        "scope": "Delay every fact with a final occurrence to the successful end of access, including a proof written in the result list.",
+        "exhaustive": "A single marked occurrence anywhere suffices. The two batches are exclusive. Only successful restoration emits the release batch at actual final contents. A later write cannot rewrite the receipt facts.",
+        "authority": {
+          "chapter": "spec/135-proposed-contracts-as-parameters.md",
+          "rfc": "0135",
+          "passage": "| `fn.accessor.final`, `fn.accessor.yield` | Said of a proof in the result list as of an entry of `gives`. |"
+        },
+        "proofs": [
+          "YieldFacts.deferred",
+          "YieldFacts.detected",
+          "YieldFacts.divided",
+          "YieldPublish.emitted",
+          "YieldPublish.only_declared",
+          "YieldPublish.settled",
+          "YieldLife.closed",
+          "YieldLife.blocked",
+          "YieldLife.observations",
+          "YieldPublic.result_proof",
+          "YieldPublic.early",
+          "YieldPublic.stale"
+        ]
+      },
+      {
+        "quote": "An accessor that does not state what the yielded place first holds promises nothing about it.",
+        "scope": "Do not add an implicit fact about initial contents. Unmentioned observations may vary independently of the receipt list.",
+        "exhaustive": "The complete public list is the partition of the supplied facts with just the recorded substitutions. If no early fact refers to a private choice, changing it leaves this list identical. A final-only specification exports nothing at receipt.",
+        "proofs": [
+          "YieldFacts.silence",
+          "YieldFacts.independent",
+          "YieldPublish.private_choice",
+          "YieldPublish.only_declared",
+          "YieldPublic.hidden",
+          "YieldPublic.no_first",
+          "YieldPublic.wrong_value",
+          "YieldPublic.stale"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/contracts-as-parameters/final-of-a-place-early.reject.json": "YieldPublic.early",
+      "litmus-packages/contracts-as-parameters/proof-beside-a-place.accept.json": "YieldPublic.ordinary_proof",
+      "litmus/fn-accessor/accessor-exposes-inserted-value.accept.prvb": "YieldPublic.inserted_fact",
+      "litmus/fn-accessor/accessor-no-yield-fact.reject.prvb": "YieldPublic.no_first",
+      "litmus/fn-accessor/accessor-replaces-parent-before-yield.accept.prvb": "YieldReads.replaced",
+      "litmus/fn-accessor/conditional-accessor-retains-or-inserts.accept.prvb": "YieldReads.conditional",
+      "litmus/fn-accessor/generic-accessor-projections-variant-2.accept.prvb": "YieldReads.entries",
+      "litmus/fn-accessor/generic-accessor-projections-variant-3.accept.prvb": "YieldReads.outer",
+      "litmus/fn-accessor/generic-accessor-projections-variant-4.accept.prvb": "YieldReads.inner",
+      "litmus/fn-accessor/generic-accessor-projections.accept.prvb": "YieldReads.grid",
+      "litmus/fn-accessor/inserted-value-proof-variant-2.reject.prvb": "YieldPublic.wrong_value",
+      "litmus/fn-accessor/inserted-value-proof.reject.prvb": "YieldPublic.hidden",
+      "litmus/fn-accessor/mutable-accessor-yield-fact.accept.prvb": "YieldPublic.forward_order",
+      "litmus/fn-accessor/mutable-accessor-yield-proofs-variant-2.reject.prvb": "YieldPublic.hidden",
+      "litmus/fn-accessor/mutable-accessor-yield-proofs-variant-3.reject.prvb": "YieldPublic.stale",
+      "litmus/fn-accessor/mutable-accessor-yield-proofs.accept.prvb": "YieldPublic.guarantee",
+      "litmus/fn-accessor/shared-accessor-chosen-element.accept.prvb": "YieldReads.selected",
+      "litmus/fn-accessor/yield-fact-after-final.accept.prvb": "YieldReads.front"
+    }
   },
   "fn.capture.about": {
     "complete": "Applies to the entire ordered list of resolved runtime captures. The ordinary type environment supplies the resolved type or proposition, with all free local reads distinguished from rigid syntax, and unique names. The rules for borrowing, movement and proof search determine whether the resulting captures are otherwise admissible.",
@@ -17824,6 +18531,83 @@
       "litmus/core-semantics/zero-sized-layout.accept.prvb": "CellLayout.outer"
     }
   },
+  "values.alias.exclusive": {
+    "open": "Cover ordinary accesses in both execution and logic, saved observations, extents and access via derived loans.",
+    "parts": [
+      {
+        "quote": "While a `&mut` alias lasts, no place that overlaps `p` is used except through the alias, in runtime code or in logical code.",
+        "scope": "Return loans are compared with the original mode and path of a still-held reservation. Even sharing a previously exclusive alias cannot authorize bypassing that alias.",
+        "proofs": [
+          "YieldApart.safe",
+          "YieldApart.joined",
+          "YieldReturn.compatible",
+          "YieldBind.reserved",
+          "YieldBind.other",
+          "YieldAliases.two_names",
+          "YieldAliases.shared_pair",
+          "YieldAliases.bypass",
+          "YieldAliases.alias_parent",
+          "YieldAliases.downgraded",
+          "YieldAliases.shared_write",
+          "YieldMixed.parent_blocked"
+        ]
+      }
+    ]
+  },
+  "values.alias.result": {
+    "complete": "Returning a resolved alias after ordinary mode and separation checking. The handoff carries an arbitrary retained hold payload. The full group restoration judgment consumes it and the final observation at access end.",
+    "parts": [
+      {
+        "quote": "An alias may be the result expression of an accessor body when its place is rooted as [fn.accessor.origin](04-functions.md) requires.",
+        "scope": "Check the actual acquired mode and the rooted place under all projections. Transfer a checked component with its hold.",
+        "exhaustive": "For every name and root, admission as an alias is equivalent to source authority at the acquisition mode plus permission to supply the requested mode. The checked view implies that exact handoff.",
+        "proofs": [
+          "YieldTrace.transferred",
+          "YieldTrace.alias",
+          "YieldBind.through",
+          "YieldPass.passed",
+          "YieldPass.alias",
+          "YieldPass.member",
+          "YieldReceipts.option"
+        ]
+      },
+      {
+        "quote": "Returning it does not end the access: the caller goes on using the place, and what the accessor's `gives` block says of `final` is settled when the caller's access ends. ``` fn first_mut(v: &mut Vec<u32>) -> (e: &mut u32) needs(@(v.len() > 0)) gives(@(e === v[0]), @(final!(v) === v.update(0, final!(e)))) { let e = &mut v[0]; e } first_mut(&mut v) = 7; // the caller's write is the final value of e ```",
+        "scope": "Pass on access without ending it, including across another accessor. Settle final facts only at release using the caller's last value.",
+        "exhaustive": "The original payload and receipt remain intact through any allowed write sequence. Another handoff preserves the previous live view and takes a new receipt. Release uses the final observation, and failed restoration cannot publish final facts. The first-element update replaces only that position, keeping the old tail.",
+        "proofs": [
+          "YieldPass.passed",
+          "YieldPass.alias",
+          "YieldPass.member",
+          "YieldPass.again",
+          "YieldWrites.executed",
+          "YieldWrites.retained",
+          "YieldWrites.shared",
+          "YieldWrites.append",
+          "YieldWrites.final_write",
+          "YieldEnd.settled",
+          "YieldEnd.accepted",
+          "YieldEnd.latest",
+          "YieldEnd.unchanged",
+          "YieldEnd.deferred",
+          "YieldEnd.at_slot",
+          "YieldPublish.settled",
+          "YieldLife.opened",
+          "YieldLife.closed",
+          "YieldLife.blocked",
+          "YieldLife.observations",
+          "YieldReceipts.last",
+          "YieldReceipts.first",
+          "YieldReceipts.option",
+          "YieldReceipts.nested"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/values-alias/alias-as-accessor-result.accept.prvb": "YieldReceipts.option",
+      "litmus/values-alias/alias-returned-final.accept.prvb": "YieldReceipts.first"
+    }
+  },
   "values.drop.call": {
     "open": "Derive the actual call relation, permission search, diagnostics and later use of gives, and account for all insertion sites.",
     "parts": [
@@ -18881,11 +19665,13 @@
     "parts": [
       {
         "quote": "Its components retain their origins, fixed extents and modes.",
-        "scope": "Given resolved uses for the original place identities, nested expansion preserves the ordered paths and modes across proof erasure and comparison with other arguments.",
+        "scope": "Given resolved uses for the original place identities, nested expansion preserves the ordered paths and modes across proof erasure and comparison with other arguments. At accessor return the two distinct sibling parts pass together while returning the same exclusive part twice fails.",
         "proofs": [
           "SepGroups.components",
           "SepGroups.expanded",
-          "SepGroups.together"
+          "SepGroups.together",
+          "YieldAliases.split",
+          "YieldAliases.same"
         ]
       }
     ]

@@ -6957,5 +6957,115 @@
         "scope": "Core separation for the expanded nested tuple and all other argument uses implies compatibility of the complete original list."
       }
     ]
+  },
+  "Accessor origins, exclusive return groups and the observation at release": {
+    "rules": [
+      "core.check.accessor",
+      "core.check.accessor-def",
+      "core.check.accessor.pass",
+      "core.check.hold",
+      "core.check.release",
+      "core.check.return",
+      "fn.accessor.final",
+      "fn.accessor.mixed",
+      "fn.accessor.one",
+      "fn.accessor.origin",
+      "fn.accessor.yield",
+      "values.alias.exclusive",
+      "values.alias.result",
+      "values.place.tuple"
+    ],
+    "open": "Close the concrete restoration and lifetime judgments for every parent and remaining part, including retained permissions. Connect expression evaluation to the resolved origins, environments and supplied facts.",
+    "evidence": [
+      {
+        "proof": "YieldReturn.all_roots",
+        "rules": [
+          "fn.accessor.origin",
+          "fn.accessor.one",
+          "core.check.accessor-def",
+          "core.check.accessor.pass"
+        ],
+        "scope": "Every dependency of every returned place is rooted in eligible storage. This includes calls with more than one borrowed operand."
+      },
+      {
+        "proof": "YieldOrder.agrees",
+        "rules": [
+          "fn.accessor.origin",
+          "fn.accessor.one",
+          "core.check.accessor-def"
+        ],
+        "scope": "After checking the owned result first, all covering schedules of origin and separation agree on the exact success set and returned list."
+      },
+      {
+        "proof": "YieldReturn.missing",
+        "rules": [
+          "core.check.accessor-def",
+          "fn.accessor.mixed",
+          "fn.accessor.origin",
+          "core.check.return"
+        ],
+        "scope": "Taking the owned result out of a borrowed home rejects even before origin checking."
+      },
+      {
+        "proof": "YieldReturn.compatible",
+        "rules": [
+          "fn.accessor.one",
+          "core.check.accessor-def",
+          "core.check.hold",
+          "values.alias.exclusive"
+        ],
+        "scope": "A delivered group satisfies pairwise separation and is compatible with every existing independent reservation."
+      },
+      {
+        "proof": "YieldBind.held",
+        "rules": [
+          "core.check.accessor-def",
+          "fn.accessor.one",
+          "core.check.hold",
+          "core.check.accessor"
+        ],
+        "scope": "Every borrowed argument appears in the live reservations when yielding from a nested invocation."
+      },
+      {
+        "proof": "YieldAliases.split",
+        "rules": [
+          "fn.accessor.one",
+          "core.check.accessor-def",
+          "values.place.tuple"
+        ],
+        "scope": "Two sibling parts of one borrowed parent can be supplied as a single result group."
+      },
+      {
+        "proof": "YieldPass.member",
+        "rules": [
+          "fn.accessor.origin",
+          "fn.accessor.one",
+          "core.check.accessor-def",
+          "core.check.accessor.pass",
+          "values.alias.result"
+        ],
+        "scope": "A checked result component supplies the precise origin and mode needed for live handoff with all its prior obligations."
+      },
+      {
+        "proof": "YieldEnd.accepted",
+        "rules": [
+          "values.alias.result",
+          "fn.accessor.final",
+          "core.check.accessor.pass",
+          "core.check.release"
+        ],
+        "scope": "Handoff, the entire write trace, and release agree exactly on receipt, final and group restoration."
+      },
+      {
+        "proof": "YieldLife.observations",
+        "rules": [
+          "values.alias.result",
+          "fn.accessor.final",
+          "fn.accessor.yield",
+          "core.check.release"
+        ],
+        "scope": "The immediate and deferred public lists specialize at the same receipt, with eventual contents supplied only after group restoration."
+      }
+    ]
   }
 }
