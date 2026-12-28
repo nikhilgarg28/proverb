@@ -1,0 +1,285 @@
+use std::logical::{
+    ModelOf,
+    Model,
+    Equiv,
+    length,
+    read_at,
+    snapshots,
+    List,
+    written,
+    congr,
+    subst,
+    sym,
+};
+
+// Key implementations must give equal keys equal hashes.
+pub trait Key: Eq {
+    fn hash(&self) -> usize;
+}
+
+impl Key for u32 {
+    fn hash(&self) -> usize {
+        self as usize
+    }
+}
+
+#[derive(Copy, Model)]
+pub enum Slot<K: Copy, V: Copy> {
+    Empty,
+    Deleted,
+    Live(K, V),
+}
+
+// Membership ignores probe order. A witness is a physical slot holding the pair.
+pub logic fn contains<K: Copy + Key, V: Copy>(
+    slots: List<Snap<Slot<K, V>>>,
+    key: ModelOf<K>,
+    value: ModelOf<V>,
+) -> Prop {
+    exists |i: Nat|
+        i < length(slots)
+            && forall |b: @(i < length(slots))|
+                match Slot<K, V>::model(read_at(slots, i, b)) {
+                    Slot::Live(k, v) => k == key && v === value,
+                    _ => false,
+                }
+}
+
+logic fn witness<K: Copy + Key, V: Copy>(
+    slots: List<Snap<Slot<K, V>>>,
+    key: ModelOf<K>,
+    value: ModelOf<V>,
+    actual: ModelOf<K>,
+    i: Nat,
+    b: @(i < length(slots)),
+    h: @(Slot<K, V>::model(read_at(slots, i, b)) === Slot::Live(actual, value)),
+    eq: @(actual == key),
+) -> @(contains<K, V>(slots, key, value)) {
+    rewrite contains<K, V>(slots, key, value)
+        => (unfold!(contains<K, V>(slots, key, value)))
+        by prove!(contains<K, V>(slots, key, value) === unfold!(contains<K, V>(slots, key, value)));
+    let hit: @(
+        forall |a: @(i < length(slots))|
+            match Slot<K, V>::model(read_at(slots, i, a)) {
+                Slot::Live(k, v) => k == key && v === value,
+                _ => false,
+            }
+    ) =
+        |_other| subst(
+            sym(h),
+            |s: ModelOf<Slot<K, V>>| match s {
+                Slot::Live(k, v) => k == key && v === value,
+                _ => false,
+            },
+            _,
+        );
+    Exists::Witness(i) @ _
+}
+
+pub fn new<K: Copy, V: Copy, const N: usize>() -> [Slot<K, V>; N] needs(@(0 < N)) {
+    [Slot::Empty; N]
+}
+
+// Return the key's slot, otherwise the first reusable slot. A tombstone
+// is a candidate for insertion but never ends the search for a live key.
+fn probe<K: Copy + Key, V: Copy>(slots: &[Slot<K, V>], key: K) -> (
+    slot: Option<usize>,
+    old: Option<V>,
+)
+    gives(
+        @(
+            match slot {
+                Some(i) => i < slots.len(),
+                None => true,
+            }
+        ),
+        @(
+            match old {
+                Some(v) => contains<K, V>(snapshots<Slot<K, V>>(snap!(slots)), key, v),
+                None => true,
+            }
+        ),
+    )
+{
+    if slots.len() == 0 {
+        return (None, None);
+    }
+    let mut i = key.hash() % slots.len();
+    let mut deleted = slots.len();
+    let mut steps = 0usize;
+    let mut inside: @(i < slots.len()) = _;
+    while steps < slots.len() {
+        match slots[i] {
+            Slot::Empty => {
+                if deleted < slots.len() {
+                    return (Some(deleted), None);
+                }
+                return (Some(i), None);
+            },
+            Slot::Deleted => {
+                if deleted == slots.len() {
+                    deleted = i;
+                }
+            },
+            Slot::Live(k, v) => {
+                if k == key {
+                    let _observed: @(slots[i] === Slot::Live(k, v)) = _;
+                    let _found =
+                        witness<K, V>(
+                            snapshots<Slot<K, V>>(snap!(slots)),
+                            model!(key),
+                            model!(v),
+                            model!(k),
+                            model!(i),
+                            _,
+                            _observed,
+                            _,
+                        );
+                    return (Some(i), Some(v));
+                }
+            },
+        }
+        if i + 1 < slots.len() {
+            i += 1;
+            inside = _;
+        } else {
+            i = 0;
+            inside = _;
+        }
+        steps += 1;
+    }
+    if deleted < slots.len() {
+        return (Some(deleted), None);
+    }
+    (None, None)
+}
+
+pub fn get<K: Copy + Key, V: Copy>(slots: &[Slot<K, V>], key: K) -> (value: Option<V>)
+    gives(
+        @(
+            match value {
+                Some(v) => contains<K, V>(snapshots<Slot<K, V>>(snap!(slots)), key, v),
+                None => true,
+            }
+        ),
+    )
+{
+    let (_, old) = probe(&slots, key);
+    old
+}
+
+// Ok returns the previous value. Err returns the pair on a full table.
+pub fn insert<K: Copy + Key, V: Copy>(slots: &mut [Slot<K, V>], key: K, value: V) -> (
+    result: Result<Option<V>, (K, V)>,
+)
+    gives(
+        @(final!(slots).len() === slots.len()),
+        @(
+            match result {
+                Ok(_) => contains<K, V>(snapshots<Slot<K, V>>(snap!(final!(slots))), key, value),
+                Err(_) => final!(slots) === slots,
+            }
+        ),
+        @(
+            match result {
+                Ok(old) => match old {
+                    Some(v) => contains<K, V>(snapshots<Slot<K, V>>(snap!(slots)), key, v),
+                    None => true,
+                },
+                Err((k, v)) => k === key && v === value,
+            }
+        ),
+    )
+{
+    let (position, old) = probe(&slots, key);
+    let i = match position {
+        Some(i) => i,
+        None => return Err((key, value)),
+    };
+    // Lift the physical write through the slot model to get a membership witness.
+    let cells = snapshots<Slot<K, V>>(snap!(slots));
+    let _size: @(length(cells) === slots.len()) = _;
+    let entry: Slot<K, V> = Slot::Live(key, value);
+    let k = model!(i);
+    let x: Snap<Slot<K, V>> = snap!(entry);
+    let b: @(k < length(cells)) = _;
+    slots[i] = entry;
+    let a: @(k < slots.len()) = _;
+    let at: @(read_at(snapshots<Slot<K, V>>(snap!(slots)), k, a) === x) =
+        written(cells, k, |_old: Snap<Slot<K, V>>| x)(b, a);
+    let _eq = <ModelOf<K> as Equiv>::refl(model!(key));
+    let _placed: @(slots[i] === Slot::Live(key, value)) =
+        congr(at, |v: Snap<Slot<K, V>>| Slot<K, V>::model(v));
+    let _has =
+        witness<K, V>(
+            snapshots<Slot<K, V>>(snap!(slots)),
+            model!(key),
+            model!(value),
+            model!(key),
+            k,
+            a,
+            _placed,
+            _eq,
+        );
+    Ok(old)
+}
+
+pub fn remove<K: Copy + Key, V: Copy>(slots: &mut [Slot<K, V>], key: K) -> (value: Option<V>)
+    gives(
+        @(final!(slots).len() === slots.len()),
+        @(
+            match value {
+                Some(v) => contains<K, V>(snapshots<Slot<K, V>>(snap!(slots)), key, v),
+                None => final!(slots) === slots,
+            }
+        ),
+    )
+{
+    let (position, old) = probe(&slots, key);
+    let i = match position {
+        Some(i) => i,
+        None => return None,
+    };
+    match old {
+        Some(v) => {
+            slots[i] = Slot::Deleted;
+            Some(v)
+        },
+        None => None,
+    }
+}
+
+// Counting on demand avoids a second mutable representation of occupancy.
+pub fn len<K: Copy, V: Copy>(slots: &[Slot<K, V>]) -> (n: usize) gives(@(n <= slots.len())) {
+    let mut i = 0usize;
+    let mut count = 0usize;
+    let mut bounds: @(count <= i && i <= slots.len()) = _;
+    while i < slots.len() {
+        if let Slot::Live(_, _) = slots[i] {
+            count += 1;
+            i += 1;
+            bounds = _;
+        } else {
+            i += 1;
+            bounds = _;
+        }
+    }
+    count
+}
+
+// Rehash into a strictly larger table. The old storage remains usable.
+pub fn grow<K: Copy + Key, V: Copy, const M: usize>(slots: &[Slot<K, V>]) -> Option<[Slot<K, V>; M]>
+    needs(@(slots.len() < M))
+{
+    let mut next = new<K, V, M>();
+    let mut i = 0usize;
+    while i < slots.len() {
+        if let Slot::Live(k, v) = slots[i] {
+            if insert(&mut next[..], k, v).is_err() {
+                return None;
+            }
+        }
+        i += 1;
+    }
+    Some(next)
+}

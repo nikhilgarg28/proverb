@@ -1,0 +1,62 @@
+use hashmap::{new, grow, get, insert, remove};
+
+// Deliberately collide in both tables, even when the seed wraps around.
+fn key(seed: u32, i: u32) -> u32 {
+    seed.wrapping_add(i.wrapping_mul(64))
+}
+
+pub extern fn bench(seed: u32) -> u32 {
+    let mut small = new<u32, u32, 16>();
+    let mut i = 0u32;
+    while i < 16 {
+        if insert(&mut small[..], key(seed, i), seed.wrapping_add(i)).is_err() {
+            return 0;
+        }
+        i += 1;
+    }
+    let mut map = match grow<u32, u32, 64>(&small[..]) {
+        Some(m) => m,
+        None => return 0,
+    };
+    while i < 48 {
+        if insert(&mut map[..], key(seed, i), seed.wrapping_add(i)).is_err() {
+            return 0;
+        }
+        i += 1;
+    }
+    let mut sum = 0u32;
+    i = 0;
+    while i < 48 {
+        let old = match remove(&mut map[..], key(seed, i)) {
+            Some(v) => v,
+            None => return 0,
+        };
+        sum = sum.wrapping_add(old);
+        i += 3;
+    }
+    i = 0;
+    while i < 48 {
+        if insert(&mut map[..], key(seed, i), seed.wrapping_mul(i)).is_err() {
+            return 0;
+        }
+        i += 3;
+    }
+    i = 0;
+    while i < 48 {
+        let value = match get(&map[..], key(seed, i)) {
+            Some(v) => v,
+            None => return 0,
+        };
+        sum = sum.wrapping_mul(31).wrapping_add(value);
+        i += 1;
+    }
+    sum
+}
+
+fn main() -> u32 {
+    if bench(42) == 1550033400 {
+        0
+    } else {
+        1
+    }
+}

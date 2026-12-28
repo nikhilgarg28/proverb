@@ -1,0 +1,187 @@
+use hashmap::{Key, new, grow, get, insert, remove, len};
+use std::logical::{Equiv, PartialEquiv};
+
+#[derive(Model(derive(PartialEquiv, Equiv)), Copy, PartialEq, Eq)]
+struct Label {
+    a: u8,
+    b: u8,
+}
+
+impl Key for Label {
+    fn hash(&self) -> usize {
+        self.a as usize
+    }
+}
+
+#[test]
+fn collision_across_zero() needs(Abort) {
+    let mut map = new<Label, bool, 3>();
+    let a = Label { a: 2, b: 1 };
+    let b = Label { a: 2, b: 2 };
+    let c = Label { a: 2, b: 3 };
+    assert(insert(&mut map[..], a, false).is_ok());
+    assert(insert(&mut map[..], b, true).is_ok());
+    assert(remove(&mut map[..], a) == Some(false));
+    // Inserting through a tombstone must find and replace b, never duplicate it.
+    assert(
+        match insert(&mut map[..], b, false) {
+            Ok(Some(v)) => v,
+            _ => false,
+        },
+    );
+    assert(len(&map[..]) == 1);
+    assert(insert(&mut map[..], c, true).is_ok());
+    assert(get(&map[..], c) == Some(true));
+    assert(remove(&mut map[..], b) == Some(false));
+    assert(get(&map[..], b).is_none());
+}
+
+#[test]
+fn no_space() needs(Abort) {
+    let mut one = new<u32, u32, 1>();
+    assert(insert(&mut one[..], 1, 2).is_ok());
+    assert(
+        match insert(&mut one[..], 3, 4) {
+            Err((k, v)) => k == 3 && v == 4,
+            _ => false,
+        },
+    );
+    assert(get(&one[..], 1) == Some(2));
+    assert(insert(&mut one[..], 1, 5).is_ok());
+    assert(remove(&mut one[..], 1) == Some(5));
+    assert(remove(&mut one[..], 1).is_none());
+    assert(insert(&mut one[..], 3, 4).is_ok());
+    assert(get(&one[..], 3) == Some(4));
+}
+
+#[test]
+fn grow_and_rehash() needs(Abort) {
+    let mut small = new<u32, u32, 4>();
+    assert(insert(&mut small[..], 3, 10).is_ok());
+    assert(insert(&mut small[..], 7, 20).is_ok());
+    assert(insert(&mut small[..], 11, 30).is_ok());
+    assert(remove(&mut small[..], 7) == Some(20));
+    let mut large = match grow<u32, u32, 9>(&small[..]) {
+        Some(m) => m,
+        None => return assert(false),
+    };
+    assert(len(&large[..]) == 2);
+    assert(get(&large[..], 3) == Some(10));
+    assert(get(&large[..], 7).is_none());
+    assert(get(&large[..], 11) == Some(30));
+    assert(insert(&mut large[..], 7, 40).is_ok());
+    assert(get(&large[..], 7) == Some(40));
+    assert(get(&small[..], 7).is_none());
+}
+
+// A linear list of pairs, with no hashing, probe order or tombstones.
+fn find(pairs: &[Option<(u32, u32)>], key: u32) -> Option<u32> {
+    let mut i = 0usize;
+    while i < pairs.len() {
+        if let Some((k, v)) = pairs[i] {
+            if k == key {
+                return Some(v);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+#[test]
+fn compare_every_operation() needs(Abort) {
+    let mut map = new<u32, u32, 11>();
+    let mut pairs: [Option<(u32, u32)>; 11] = [None; 11];
+    let mut state = 42u32;
+    let mut step = 0usize;
+    while step < 512 {
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        let key = (state % 17) * 11 + 9;
+        let old = find(&pairs[..], key);
+        let mut i = 0usize;
+        while i < 11 {
+            if let Some((k, _)) = pairs[i] {
+                if k == key {
+                    break;
+                }
+            } else if old.is_none() {
+                break;
+            }
+            i += 1;
+        }
+        if state % 3 == 0 {
+            assert(remove(&mut map[..], key) == old);
+            if i < 11 {
+                pairs[i] = None;
+            }
+        } else {
+            let result = insert(&mut map[..], key, state);
+            if i < 11 {
+                assert(
+                    match result {
+                        Ok(previous) => previous == old,
+                        _ => false,
+                    },
+                );
+                pairs[i] = Some((key, state));
+            } else {
+                assert(result.is_err());
+            }
+        }
+        let mut j = 0u32;
+        let mut count = 0usize;
+        while j < 17 {
+            let k = j * 11 + 9;
+            let expected = find(&pairs[..], k);
+            assert(get(&map[..], k) == expected);
+            if expected.is_some() {
+                count = count.wrapping_add(1);
+            }
+            j += 1;
+        }
+        assert(len(&map[..]) == count);
+        step += 1;
+    }
+}
+
+// A client can require membership without knowing any probe indices.
+fn member(slots: &[hashmap::Slot<u32, u32>], key: u32, value: u32)
+    needs(
+        @(
+            hashmap::contains<u32, u32>(
+                std::logical::snapshots<hashmap::Slot<u32, u32>>(snap!(slots)),
+                key,
+                value,
+            )
+        ),
+    )
+{}
+
+fn exercise(slots: &mut [hashmap::Slot<u32, u32>], key: u32, value: u32) needs(&Abort) {
+    match insert(&mut slots, key, value) {
+        Ok(_) => member(&slots, key, value),
+        Err(_) => return assert(false),
+    }
+    match get(&slots, key) {
+        Some(v) => {
+            member(&slots, key, v);
+            assert(v == value);
+        },
+        None => assert(false),
+    }
+}
+
+#[test]
+fn client_uses_membership() needs(Abort) {
+    let mut table = new<u32, u32, 2>();
+    exercise(&mut table[..], 7, 90);
+    exercise(&mut table[..], 7, 91);
+}
+
+#[test]
+fn empty_slice() needs(Abort) {
+    let mut slots: [hashmap::Slot<u32, u32>; 0] = [];
+    assert(insert(&mut slots[..], 1, 2).is_err());
+    assert(get(&slots[..], 1).is_none());
+    assert(remove(&mut slots[..], 1).is_none());
+}
