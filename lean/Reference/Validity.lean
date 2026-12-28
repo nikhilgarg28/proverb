@@ -66,6 +66,7 @@ import Reference.Validity.Storage
 import Reference.Validity.Subscript
 import Reference.Validity.Symbolic
 import Reference.Validity.Testing
+import Reference.Validity.Transform
 import Reference.Validity.Traversal
 import Reference.Validity.Write
 

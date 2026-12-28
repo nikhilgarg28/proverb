@@ -243,10 +243,8 @@ jobs:
           lake env lean Reference/Validity.lean
           lake build Reference.TransformationTests
           # Run the client and axiom checks against the current JSON even on a cache hit.
-          fresh=$(mktemp -d)
-          mkdir -p "$fresh/Reference"
-          lake env lean -o "$fresh/Reference/Transformations.olean" Reference/Transformations.lean
-          lake env bash -c 'LEAN_PATH="$1:$LEAN_PATH" lean Reference/TransformationTests.lean' -- "$fresh"
+          lake env lean -o .lake/build/lib/lean/Reference/Transformations.olean Reference/Transformations.lean
+          lake env lean Reference/TransformationTests.lean
       - name: The model's tests
         working-directory: ${{ steps.validation.outputs.root }}/lean
         run: python3 run-tests.py
