@@ -45,3 +45,23 @@ and a 12-byte match give 16 bytes of history. A 4,075-byte match at distance
 initialization, decoding and summing all bytes. The four answers in
 [bench.json](bench.json) are the sums of pages decoded with
 `LZ4_decompress_safe` for seeds 42 through 39.
+
+## First measurements
+
+The first ten samples used the release driver built from `6537054` on
+Linux x86-64 (AMD EPYC 9V74, Rust 1.101.0). The standard library was warm.
+The measurement command was `python3 crucible/bench.py lz4 --samples 10 --json`.
+
+| Operation | Median |
+|---|---:|
+| Check | 139.27 ms |
+| Development build with Cranelift | 188.19 ms |
+| Unchanged development rebuild | 185.46 ms |
+| Release build with LLVM 23 | 204.31 ms |
+| Release decode and sum, 32,768 calls per sample | 1.80 µs per page |
+
+All ten clean builds in each profile recomputed five typed bodies. All ten
+rebuilds reused the five. A rebuild still spent a median 34.32 ms in
+`chapter13-check`. Development builds ranged from 167 to 299 ms on this
+shared machine, so the small difference between build and rebuild times
+does not establish a speedup.
