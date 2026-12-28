@@ -1,9 +1,11 @@
 # 03 · Generic hash map
 
 The [map](src/lib.prvb) uses linear probing over a caller-owned slice of
-`Slot<K, V>`. Keys implement `Copy`, `Eq` and `Key::hash`. Values implement
-`Copy`. Equal keys must have equal hashes. The example `u32` implementation
+`Slot<K, V>`. Keys implement `Copy`, `Eq` and `Key`. An implementation
+defines a logical `hash_code` and proves `hash` returns it. Equivalent keys
+must have equal hashes even if their models differ. The `u32` implementation
 uses the integer itself. The client tests also define a two-byte key.
+Values need only `Copy`.
 
 Start with `new<K, V, N>()` for positive capacity. Keep the table intact
 between calls. Editing its slots or changing their order can break lookup.
@@ -18,9 +20,19 @@ A zero-length slice is a valid full table.
   reinsertion would return `None`. The proof does not rule that out.
 - `len` counts live slots by scanning the table.
 
-The [diary](DIARY.md) separates these intended semantics from the properties
-proved by the public contracts. In particular, a successful lookup proves
-pair membership. A miss carries no proof of absence.
+## Checked guarantees
+
+The [generic client](tests/map.prvb#L197-L239) proves that after a successful
+`insert`, an immediate `get` on the same slice with the same key returns
+`Some(value)` in the model. This includes replacement and works even when
+the input has duplicate keys. An error requires every slot to hold a live,
+unequal key. One known tombstone anywhere rules out failure.
+
+The [diary](DIARY.md#get-after-insert) explains how the probe order proof
+works, why membership alone fell short and how much checking it cost.
+A lookup hit also proves pair membership. A miss needn't imply physical
+absence. Preserving other keys across writes, deletion and growth remains
+unproved.
 
 ## Checks
 
@@ -34,8 +46,9 @@ python3 crucible/bench.py hashmap --samples 10
 The [client tests](tests/map.prvb) compare 512 deterministic operations
 against a linear list of pairs. After every operation they check the size
 and all 17 candidate keys, including absent ones. Other tests cover growth,
-a collision that wraps past the last slot, replacement after deletion,
-and zero and one slot.
+wraparound, duplicate keys, full-circuit tombstone reuse with a value
+that has no equality operator, replacement after deletion, and capacities
+zero and one.
 
 ## Work per call
 

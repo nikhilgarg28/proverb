@@ -20,7 +20,7 @@ that fails tells us something different about proof search.
 |---|---|---|
 | [01 · LZ4](lz4/DIARY.md) | Each match preserves the history and repeats bytes at the given distance | Zeroing the literals |
 | [02 · JSON](json/DIARY.md) | Successful compaction preserves every byte except whitespace outside strings | Selecting the wrong field |
-| [03 · Hash map](hashmap/DIARY.md) | Successful insertion establishes membership and a lookup hit proves membership | Ending a probe early after deletion |
+| [03 · Hash map](hashmap/DIARY.md) | An immediate lookup after successful insertion returns the written value. Failure requires a full table without the key | Deleting to an empty slot hides a colliding key |
 
 The JSON and map clients consume their proofs across a package boundary.
 The LZ4 byte proof is internal to match expansion. None of these proofs
@@ -41,6 +41,10 @@ and 30 timed batches succeeded. Each row times a different workload.
 | [LZ4](lz4/) | 248.66 ms | 300.00 ms | 282.43 ms | 334.67 ms | 1.32 µs |
 | [JSON](json/) | 324.16 ms | 442.31 ms | 367.10 ms | 554.17 ms | 276 ns |
 | [Hash map](hashmap/) | 211.59 ms | 236.99 ms | 224.31 ms | 330.11 ms | 5.53 µs |
+
+The hash map row predates the [read-after-write proof](hashmap/DIARY.md#what-it-cost-to-check-and-run).
+A later paired run measured fresh checks at 261 ms for membership alone
+and 511 ms with the round trip and failure guarantees.
 
 ### What did the proofs cost?
 

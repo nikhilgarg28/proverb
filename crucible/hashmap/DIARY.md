@@ -1,6 +1,161 @@
 # 03 · Hash map diary
 
-## Can another package rely on lookup?
+## Get after insert
+
+**Proved for a generic client.** On any input slice, if insertion succeeds,
+the next lookup of the same key returns exactly `Some(value)` in the model.
+If insertion fails, every slot was live with an unequal key, the table is
+unchanged and the caller gets the pair back. The empty slice qualifies.
+Both claims are checked on return. I didn't prove termination.
+
+The nicest part was [using the proof](tests/map.prvb#L197-L239). Inside
+the successful arm of `insert`, these two lines suffice.
+
+```proverb
+let answer # (reads, _) = get(&slots, key);
+let _exact: @(answer === Some(value)) = reads(model!(value), _);
+```
+
+`reads` is the first guarantee of `get`. I give it the value I want.
+The last `_` picks up the evidence from `insert`. This rules out both
+`None` and a stale hit. The client never opens a model definition or
+mentions a bucket. It works for `V: Copy` even when I can't write
+`assert(v == value)`. The `Payload` test exercises that case. For a
+type with a lossy model the equality is only as precise as that model.
+
+### What made it provable
+
+I initially thought I'd have to prove uniqueness and maintain a valid
+table through deletion and growth. The counterexample to that intuition
+is a table with two copies of key 2.
+
+| Slot | 0 | 1 | 2 |
+|---|---|---|---|
+| Before | (2, 1) | (2, 2) | Deleted |
+| After inserting (2, 99) | (2, 99) | (2, 2) | Deleted |
+
+The probe visits 2, 0, 1. The stale copy at 1 doesn't matter. What I
+need is a path to the write, with **no earlier empty slot or matching
+key**. That observation let me prove the round trip without a global
+invariant, even for tables built by hand.
+
+1. I added a logical `hash_code` to [Key](src/lib.prvb#L32-L49) and
+   required the runtime hash to agree with it. Two calls now start at
+   the same bucket for the same key model. The old return type `usize`
+   said nothing about that. Distinct models that compare equal still
+   need a separate equal-hashes law for a more general theorem.
+2. The [model](src/lib.prvb#L73-L131) numbers a slot `i` by `i` if
+   it's at or after home and by `n + i` otherwise. The ranks in the
+   example are 2, 3, 4 in visit order. Using unbounded `Nat` kept the
+   wraparound reasoning linear without adding machine overflow checks.
+3. [probe](src/lib.prvb#L208-L406) proves that all lower ranks can be
+   skipped. When it saves a tombstone it saves that shorter proof too.
+   This matters when the search completes a circuit and **then** goes
+   back to write an earlier slot. `written` proves the new cell's contents.
+   `kept` proves that every cell along the earlier path is unchanged.
+   Together these establish `visible(slots, key, value)`.
+4. [resolve and stop](src/probe_order.prvb) compare the rank of any
+   visible witness with the rank where lookup stops. An earlier witness
+   contradicts the skipped prefix. A later one would have to skip the
+   stop itself. At equal ranks the indices coincide and we can read off
+   the value. After a complete circuit there is no remaining rank.
+
+### Can the implementation dodge the theorem?
+
+I tried returning `Err` on every nonempty table. The successful-write
+theorem still checked, and the tests failed. So I added a second use of
+the same prefix proof. Until we see a tombstone, every skipped cell has
+to be **live** and unequal. Only finishing a circuit with that stronger
+fact permits failure. Now the same edit gets P0312.
+
+The [second client](tests/map.prvb#L223-L239) takes evidence of any one
+tombstone. That's enough to contradict `full_for` in the error arm and
+prove the unconditional result `answer === Some(value)`. No assertion or
+abort permission is involved. I tried both updating a duplicate across
+zero and inserting a missing key after scanning the whole table.
+
+| Edit in a scratch copy | What happened |
+|---|---|
+| Return `None` from every `get` | Checked with membership alone. P0312 at the new return. |
+| Start at zero, or save slot zero instead of the tombstone | P0200 at the home equality or saved prefix respectively. |
+| Wrap to slot 1 | P0312 at the cursor invariant. |
+| Replace just the success guarantee of `insert` with `true` | The library checked. The client failed at `reads` with P0312. |
+| Weaken the conclusion of `reads` to `true` | The library checked. The client got P0200 at the same line. |
+| Delete to `Empty` | Still checked. Two tests failed. |
+
+This last result is the boundary I'd tackle next. The proof says what
+happens to the key just written. It doesn't preserve a second key's
+visibility across an update, deletion or growth. Nor does it guarantee
+the returned old value was the first hit. Those need their own contracts.
+
+Two other edits passed both verification and all eight tests. I rebuilt
+the result of `get` by matching on `old` and returning each variant
+explicitly. I also tried remembering the last tombstone instead of the
+first, updating the saved prefix at each one. The second edit can change
+the physical layout. The read-after-write proof and its client worked
+unchanged because **any** reachable tombstone is good enough for this law.
+
+### Where I spent the effort
+
+The library grew from 285 to 832 formatted lines, counting comments and
+the [proof module](src/probe_order.prvb). The extra 547 lines buy the
+round trip **and** the failure guarantee. I would pay this cost in one
+shared map implementation. I wouldn't want to repeat it in clients.
+
+- **Quantified postconditions.** A bare `prove!(answer === Some(value))`
+  failed with P0312. So did `g.search(names!())` in that client. Binding
+  the proof with `#` and instantiating it worked. A diagnostic suggesting
+  the matching `forall` and its missing argument would have saved more
+  time than another search tactic.
+- **Transporting equalities.** Even with equal hashes and equal lengths
+  in scope, proving equality of the remainders took two `congr` calls
+  and `trans`. I repeatedly used `subst` to move a prefix proof between
+  equal endpoints. A reusable congruence lemma for `%` and a way to
+  rewrite inside an existing proof's type would help. The existing
+  `written` and `kept` lemmas were exactly what I wanted for slices.
+- **Packaging the invariant.** I wanted a single-constructor `prop` so
+  I could name the parts of the witness when unpacking it. The reduced
+  example below gets P0300. I used a `logic fn` returning `Prop` with
+  an existential instead. The cost shows up in `resolve`, where I have
+  to restate the type of the evidence before applying it. Supporting
+  the trait bound here would remove a reason to avoid the simpler form.
+
+```proverb
+use std::logical::ModelOf;
+
+pub trait Key: Eq {
+    logic fn hash_code(key: ModelOf<Self>) -> Nat;
+}
+
+pub prop Seen<K: Copy + Key>(key: ModelOf<K>) {
+    Here => { true }
+}
+```
+
+### What it cost to check and run
+
+I alternated the order of ten pairs of fresh single-threaded binary
+checks of `05946429a` and `38e6d8a37` on the same host. The median went
+from **260.67 to 511.25 ms**. All ten pairs were slower, with a median
+within-pair increase of 275.10 ms. The largest changes in stage medians
+were `chapter13-check` (63.7 to 250.6 ms) and `chapter13-frontend`
+(29.5 to 110.7 ms).
+
+In a separate `python3 crucible/bench.py hashmap --samples 10 --json`
+run at `38e6d8a37`, the medians were 490.88 ms to check, 541.38 ms to
+build in development, 499.77 ms to rebuild and 621.95 ms for release.
+Every rebuild reused all 31 typed bodies and still spent a median
+224.23 ms in `chapter13-check`. All 40 compiler samples and ten checked
+batches succeeded. Runtime was 5.39 µs per call.
+
+In ten alternating pairs of 16,384 calls per version the medians were
+4.99 and 5.13 µs. I moved the step increment before the slot match so
+each branch could update its proof for the next count. The only change
+in the release disassembly was the position of that increment. Moving
+it in the old source made the two 2,873-byte `.text` sections identical.
+I wouldn't attribute the small timing difference to proof execution.
+
+## First attempt with membership alone
 
 I tried to use the map from a client that had just inserted a pair.
 There are two facts I'd like to use after that call.
@@ -8,7 +163,7 @@ There are two facts I'd like to use after that call.
 1. The pair exists in the table.
 2. Looking up the key will return exactly the value I inserted.
 
-I got the first. The [model](src/lib.prvb) defines `contains` as the
+I initially got the first. The [model](src/lib.prvb) defines `contains` as the
 existence of a live slot with an equivalent key and the specified value.
 It says nothing about which bucket to start at or which path to probe.
 This made the same predicate useful across the public API.
@@ -23,11 +178,10 @@ The [client](tests/map.prvb) calls a function that **requires** membership
 after both insert and lookup. No runtime scan or assertion supplies the
 evidence. But replacing `assert(v == value)` with `prove!(v === value)`
 in that same client got P0312. Both pairs could exist. Also, `None`
-from lookup makes no claim at all. To close the gap I'd need uniqueness
-and a reason every live key is reachable before the first empty slot.
-That invariant would have to survive rehashing and deletion.
+from lookup made no claim at all in that version. That was the point
+at which I started looking for a stronger model.
 
-## What changed under edits
+### What changed under edits
 
 Reversing the branch to accept unequal keys failed at the membership
 witness. Writing `Deleted` instead of the input pair failed at the
@@ -44,11 +198,11 @@ last argument of `witness`.
 The most revealing bug was deleting to `Empty` instead of `Deleted`.
 That checks. It hides later keys in the same cluster, but every lookup
 that still succeeds tells the truth. Both `collision_across_zero` and
-the linear reference caught it. The six tests passed on the final
-version. Checking all 17 keys after **each** operation was worth more
+the linear reference caught it. All six original tests passed on the
+membership version. Checking all 17 keys after **each** operation was worth more
 than comparing just the final contents.
 
-## Practical costs
+### Practical costs
 
 I first put the slots inside a const-generic struct. I got as far as a
 working map, then struggled to connect the length of the array field's
