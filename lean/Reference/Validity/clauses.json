@@ -4895,6 +4895,77 @@
       "litmus-packages/inductive-propositions/self-reference-under-or.reject.json": "ArmCases.disjunction"
     }
   },
+  "logic.prop.forall": {
+    "complete": "At a resolved proof obligation the normalized proposition determines the closure parameters, their lexical context, explicit applications and premise checks. Proving the body and reading a typed argument are ordinary judgments supplied at that boundary. An expected result cannot contribute a value. Explicit strategy operations choose arguments separately. The historical proof-domain translation limitation is tracked in generic-proof-completion and supplies no language prohibition.",
+    "parts": [
+      {
+        "quote": "A proof of `forall |x: T| P ==> Q` is a closure `|x, h| ..`,",
+        "scope": "A closure is checked in the context extended by its bound variables and premise facts. Each written annotation must match the domain. Check its body at the resulting proposition.",
+        "exhaustive": "The context judgment and rejection cover all binder lists and shapes. For the stated two parameters the body must prove Q under x of type T and h proving P. Soundness follows by induction under fresh lexical extensions.",
+        "proofs": [
+          "ForallIntro.fits",
+          "ForallIntro.prepared",
+          "ForallIntro.rejected",
+          "ForallIntro.sound",
+          "ForallProof.closed",
+          "ForallProof.binders",
+          "ForallProof.semantic",
+          "ForallProof.closure_application",
+          "ForallCases.closure",
+          "ForallCases.mismatched",
+          "ForallCases.different",
+          "ForallCases.body_obligation"
+        ]
+      },
+      {
+        "quote": "and it is used by applying it.",
+        "scope": "Consume supplied values by typed substitution and premise arguments by checking the instantiated premise. Return the remaining proposition after exactly these arguments.",
+        "exhaustive": "Application and failure cover all argument and proposition shapes. Application to a prefix followed by the suffix equals a single application. Closure introduction and elimination compose under agreement of the interpretations on the given proposition and result.",
+        "proofs": [
+          "SpecializeTerm.opened",
+          "BoundValue.substitution",
+          "BoundValue.instance_value",
+          "StrategySpecialize.some_iff",
+          "StrategySpecialize.eliminate",
+          "StrategySpecialize.sound",
+          "SpecializeCases.applied",
+          "SpecializeModel.quantified",
+          "SpecializeModel.at_three",
+          "SpecializeModel.missing",
+          "ForallUse.applied",
+          "ForallUse.rejected",
+          "ForallUse.explicit",
+          "ForallUse.curried",
+          "ForallUse.strategy",
+          "ForallUse.sound",
+          "ForallProof.checked",
+          "ForallProof.premise",
+          "ForallProof.semantic",
+          "ForallProof.closure_application",
+          "ForallCases.returned",
+          "ForallCases.no_premise",
+          "ForallCases.first",
+          "ForallCases.arithmetic",
+          "ForallCases.generic",
+          "ForallCases.proof_domain"
+        ]
+      },
+      {
+        "quote": "The checker never instantiates a `forall` by itself.",
+        "scope": "The ordinary checker can retain a universal as is. No expected result instantiates it, including when the result is a proof returned by another call.",
+        "exhaustive": "For all signatures and expected results, an empty spine succeeds exactly on the original proposition. A different result from a universal requires a supplied value and an accepted typed read. An implication premise is a distinct operation.",
+        "proofs": [
+          "ForallUse.explicit",
+          "ForallUse.applied",
+          "ForallProof.checked",
+          "ForallProof.no_inference",
+          "ForallProof.requires_value",
+          "ForallCases.implicit_use",
+          "ForallCases.proof_domain"
+        ]
+      }
+    ]
+  },
   "logic.prop.match.let": {
     "complete": "For a resolved let the selected arm, its instantiated parts, witness identities, remaining arm count and result kind determine the form of elimination. This is RFC 0131’s proof projection boundary.",
     "parts": [
@@ -5183,7 +5254,7 @@
       },
       {
         "quote": "`g.want()` is the proposition and `g.facts()` the list of facts, the newest first; `f.says()` is what a fact `f` states.",
-        "scope": "Read the goal and each fact in the same term language. Facts are newest first, including ties in what two facts say. Introduction preserves the previous fact list for a universal and adds exactly one leading fact for an implication. Learning prepends new facts, preserves all old facts in order, and never reuses an identity with a fresh starting key. The order within the new group is observable.",
+        "scope": "Read the goal and each fact in the same term language. Facts are newest first, including ties in what two facts say. Introduction preserves the previous fact list for a universal and adds exactly one leading fact for an implication. Learning prepends new facts, preserves all old facts in order, and never reuses an identity with a fresh starting key. The order within the new group is observable. The newest universal can be read at 3, specialized and added as a separate fact. A newest implication does not select an older universal.",
         "exhaustive": "The order relation is equivalent to reversing the entire chronological context. The most recent two facts remain in order even with an arbitrary older prefix.",
         "proofs": [
           "StrategyGoal.order",
@@ -5205,7 +5276,10 @@
           "SimplifyCases.order",
           "SimplifyCases.visibility",
           "BudgetCases.twenty",
-          "BudgetCases.cycle"
+          "BudgetCases.cycle",
+          "StrategySpecialize.description",
+          "SpecializeCases.applied",
+          "SpecializeCases.no_instance"
         ]
       },
       {
@@ -5236,7 +5310,7 @@
       }
     ],
     "witnesses": {
-      "litmus-packages/proof-strategies/fact-at-a-value.accept.json": "TermCases.at_three",
+      "litmus-packages/proof-strategies/fact-at-a-value.accept.json": "SpecializeCases.applied",
       "litmus-packages/proof-strategies/fact-rewritten.accept.json": "StrategyCases.rewritten_fact",
       "litmus-packages/proof-strategies/in-a-loop.accept.json": "StrategyGoal.loop",
       "litmus-packages/proof-strategies/reads-the-goal.accept.json": "TermCases.by_form",
@@ -5245,7 +5319,7 @@
     }
   },
   "logic.strategy.steps": {
-    "open": "Resolve competing simplifications, budget accounting and learned fact order, visibility and cycle handling. Extend direct decisions to the full fact judgment. Cover specialization, remaining finishing and combinator steps, and built-in declarations. Assumes resolved capture-free syntax, typed tests, fresh identities, sound equations and continuations. Kernel proof reconstruction is separate.",
+    "open": "Resolve competing simplifications, budget accounting and learned fact order, visibility and cycle handling. Extend direct decisions to the full fact judgment. Cover remaining finishing and combinator steps, and built-in declarations. Assumes resolved capture-free syntax, typed tests, fresh identities, sound equations and continuations. Kernel proof reconstruction is separate.",
     "parts": [
       {
         "quote": "| `g.by_cases(c: Term, yes: Try, no: Try)` | Proves the goal by `yes` where `c`, of type `bool`, holds, and by `no` where it does not. Each gets the goal with that as a new fact, and with every `if` on `c` replaced by the branch it takes |",
@@ -5316,7 +5390,7 @@
       },
       {
         "quote": "| `g.intro(rest: Try)` | Proves `forall |x: A| p` or `a ==> p` by a strategy for `p`, with `x` or the fact `a` in its goal |",
-        "scope": "For a universal, move the fresh binder into the local typing context. For an implication, add the antecedent as a fact instead. Run the continuation on the body.",
+        "scope": "For a universal, move the fresh binder into the local typing context. For an implication, add the antecedent as a fact instead. Run the continuation on the body. The body of a proof closure receives the same local or fact as introduction in a strategy, with a fresh fact key per premise.",
         "exhaustive": "Both directions cover all goal shapes and every continuation result. For universal introduction the semantic proof ranges over all assignments extending the environment at the new variable, assuming freshness for prior facts and locals. Implication needs just the new premise.",
         "proofs": [
           "StrategyParts.extended",
@@ -5327,7 +5401,12 @@
           "PartCases.parts",
           "PartCases.introduce",
           "PartCases.released",
-          "SplitCases.required"
+          "SplitCases.required",
+          "ForallIntro.prepared",
+          "ForallIntro.sound",
+          "ForallProof.binders",
+          "ForallProof.closure_application",
+          "ForallCases.closure"
         ]
       },
       {
@@ -5548,6 +5627,38 @@
           "SimplifyCases.decided_swap",
           "SimplifyCases.sides"
         ]
+      },
+      {
+        "quote": "| `f.specialize(t: Term)` | For a fact `forall |x: A| p`, the fact that `p` holds of `t`; for a fact `a ==> p`, `None`, as for any other form and for a `t` not of type `A` |",
+        "scope": "Use the actual universal binder and read the supplied term at its domain. Return a new fact with all occurrences replaced, preserving references below inner binders. Every implication, other shape or failed typed read returns None.",
+        "exhaustive": "Both outcomes are exact for any typed reader and resolved fact. In a fresh context the result agrees with replacing the public bound index and with evaluating the original body at the supplied value. The argument and identity are inputs, and adding the result remains a separate operation.",
+        "proofs": [
+          "SpecializeTerm.inside",
+          "SpecializeTerm.other",
+          "SpecializeTerm.opened",
+          "BoundValue.scope",
+          "BoundValue.closed",
+          "BoundValue.substitution",
+          "BoundValue.instance_value",
+          "StrategySpecialize.some_iff",
+          "StrategySpecialize.none_iff",
+          "StrategySpecialize.implication",
+          "StrategySpecialize.description",
+          "StrategySpecialize.eliminate",
+          "StrategySpecialize.sound",
+          "SpecializeCases.applied",
+          "SpecializeCases.no_instance",
+          "SpecializeCases.nested",
+          "SpecializeCases.capture",
+          "SpecializeModel.quantified",
+          "SpecializeModel.at_three",
+          "SpecializeModel.missing",
+          "ForallUse.strategy",
+          "ForallUse.sound",
+          "ForallProof.semantic",
+          "ForallCases.proof_domain",
+          "ForallProof.closure_application"
+        ]
       }
     ]
   },
@@ -5567,7 +5678,7 @@
       },
       {
         "quote": "| `Term::Local(n)` | A variable or a named fact of the context | | `Term::Bound(n)` | The variable of the `n`th `Term::Forall` around it, counted outwards from 0. One that stands for `a ==> p` counts too |",
-        "scope": "A free reference identifies a variable or named fact. A bound reference uses the distance to its closest enclosing binder, counting an implication as a binder too. After universal introduction the variable is a local, with the original domain in the typing context. An implication adds its antecedent as one fact.",
+        "scope": "A free reference identifies a variable or named fact. A bound reference uses the distance to its closest enclosing binder, counting an implication as a binder too. After universal introduction the variable is a local, with the original domain in the typing context. An implication adds its antecedent as one fact. On specialization the eliminated binder has distance equal to the number of intervening binders. Substitution at that distance preserves nearer variables and free locals given fresh resolved identities.",
         "exhaustive": "The index is absent exactly for a free reference. A successful index is exactly the length of a prefix containing no closer occurrence. This covers every depth and shadowing.",
         "proofs": [
           "StrategyTerm.indexed",
@@ -5578,7 +5689,18 @@
           "TermCases.nested",
           "TermCases.at_three",
           "PartCases.introduce",
-          "PartCases.released"
+          "PartCases.released",
+          "SpecializeTerm.inside",
+          "SpecializeTerm.other",
+          "SpecializeTerm.opened",
+          "BoundValue.scope",
+          "BoundValue.closed",
+          "BoundValue.substitution",
+          "BoundValue.instance_value",
+          "StrategySpecialize.implication",
+          "StrategySpecialize.description",
+          "SpecializeCases.nested",
+          "SpecializeCases.capture"
         ]
       },
       {

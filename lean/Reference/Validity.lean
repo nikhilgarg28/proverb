@@ -102,6 +102,15 @@ import Reference.Validity.LearnSound
 import Reference.Validity.DirectDecision
 import Reference.Validity.SimplifyCases
 import Reference.Validity.BudgetCases
+import Reference.Validity.SpecializeTerm
+import Reference.Validity.BoundValue
+import Reference.Validity.StrategySpecialize
+import Reference.Validity.SpecializeCases
+import Reference.Validity.SpecializeModel
+import Reference.Validity.ForallIntro
+import Reference.Validity.ForallUse
+import Reference.Validity.ForallProof
+import Reference.Validity.ForallCases
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases

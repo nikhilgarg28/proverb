@@ -691,6 +691,48 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Introducing and applying universal proofs
+
+The boundary for `logic.prop.forall` is a resolved proof obligation.
+[ForallIntro](ForallIntro.lean) checks the parameters of a closure at
+the expected proposition. For `forall |x: T| P ==> Q`, the two parameters
+give a local of type `T` and a fact of `P`. The body owes exactly `Q`.
+An omitted annotation uses that expected domain. A written one has to
+agree. The typing and fact contexts are local to the body.
+
+[ForallUse](ForallUse.lean) consumes the written arguments. A value
+uses the ordinary typed reader. A premise uses evidence in the calling
+context, which can include a hole. `h(i, b)` and `h(i)(b)` have the
+same result even on failure. [ForallProof](ForallProof.lean) proves
+that without arguments only the original proposition is available.
+The expected result cannot supply an instance. Explicit strategies can
+choose an argument. The closure and application proofs compose under
+freshness, sound typing and premise checks, and agreement on the
+input and output propositions in each world.
+
+[StrategySpecialize](StrategySpecialize.lean) returns exactly the same
+proposition for one value argument. The underlying fact distinguishes
+a universal from an implication even though both have the public
+`Forall` tag. [SpecializeTerm](SpecializeTerm.lean) relates replacement
+on resolved variables to removing the correct bound index, counting
+intervening implications. [BoundValue](BoundValue.lean) proves the
+substitution lemma by induction under binders. Fresh resolved identities
+exclude capture. The inserted term can have free locals.
+
+[SpecializeCases](SpecializeCases.lean) and
+[SpecializeModel](SpecializeModel.lean) follow `fact-at-a-value` from
+the newest fact to `f(3) === 0` for an arbitrary function satisfying
+the universal. [ForallCases](ForallCases.lean) covers returned proofs,
+partial application, missing evidence and mismatched parameters.
+These are judgments on the relevant obligations. They do not run the
+source programs. The [existing implementation issue](../../../issues/generic-proof-completion.md)
+identifies the `P0300` proof-domain rejection in
+[quantified-not-instantiated](../../../litmus/logic-hole/quantified-not-instantiated.reject.prvb)
+as a translation gap. It cannot establish a language restriction. The
+rule inventory therefore does not claim a complete mapping of decided
+source verdicts for this rule. Ordinary proposition formation, including
+the rejection of a non-proposition body, precedes these judgments.
+
 ### Simplifying goals and learning facts
 
 [StrategyDecided](StrategyDecided.lean) converts a decision from the

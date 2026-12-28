@@ -906,6 +906,31 @@ example : RuleTask.apply (some (Transforms.StrategyLearn.stage snapshot (engine 
 
 end
 
+section
+open Validity.SpecializeCases
+open Validity.ForallCases
+open Validity.SplitCases (site)
+
+example : RuleTask.apply (some (Transforms.StrategySpecialize.stage numbers 4 all three))
+    .pending = .advance (.filled (some ⟨4,zeroAt (num 3)⟩)) := rfl
+example : RuleTask.apply (some (Transforms.StrategySpecialize.stage numbers 4
+    ⟨2,.pair (.bind none) nat (zeroAt (ref 3))⟩ three)) .pending =
+    .advance (.filled none) := rfl
+example : RuleTask.apply (some (Transforms.ForallIntro.stage (site 7) ⟨⟨below,[]⟩,[]⟩
+    [⟨1,none⟩,⟨8,none⟩])) .pending =
+    .advance (.filled ⟨⟨lt (ref 1) next,[⟨8,lt (ref 1) n⟩]⟩,[(1,nat)]⟩) := rfl
+example : RuleTask.apply (some (Transforms.ForallIntro.stage (site 7) ⟨⟨below,[]⟩,[]⟩
+    [⟨1,some (.data (.leaf (.name (.type 1))))⟩])) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.ForallUse.stage (given true) below
+    [.value three,.evidence none])) .pending =
+    .advance (.filled (lt (num 3) next)) := rfl
+example : RuleTask.apply (some (Transforms.ForallUse.stage (given false) below
+    [.value three,.evidence none])) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.ForallUse.stage (given false) below []))
+    .pending = .advance (.filled below) := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -962,7 +987,12 @@ run_cmd do
         `Reference.Validity.RewriteBudget, `Reference.Validity.StrategySimplify,
         `Reference.Validity.StrategyLearn, `Reference.Validity.LearnSound,
         `Reference.Validity.DirectDecision, `Reference.Validity.SimplifyCases,
-        `Reference.Validity.BudgetCases].any
+        `Reference.Validity.BudgetCases,
+        `Reference.Validity.SpecializeTerm, `Reference.Validity.BoundValue,
+        `Reference.Validity.StrategySpecialize, `Reference.Validity.SpecializeCases,
+        `Reference.Validity.SpecializeModel, `Reference.Validity.ForallIntro,
+        `Reference.Validity.ForallUse, `Reference.Validity.ForallProof,
+        `Reference.Validity.ForallCases].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

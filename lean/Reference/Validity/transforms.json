@@ -524,6 +524,47 @@
     }
   },
   "Proof obligations": {
+    "ForallCases": {
+      "Reference.Validity.ForallIntro.prepare": ["body_obligation", "closure", "mismatched"],
+      "Reference.Validity.ForallProof.check": ["implicit_use"],
+      "Reference.Validity.ForallUse.applyArgs": ["no_premise", "proof_domain", "returned"],
+      "evidence": ["arithmetic", "different", "first", "generic"]
+    },
+    "ForallProof": {
+      "Reference.Validity.ForallProof.check": ["checked", "no_inference", "premise"],
+      "Reference.Validity.ForallProof.close": ["binders", "closed"],
+      "evidence": ["closure_application", "requires_value", "semantic"]
+    },
+    "ForallUse": {
+      "Reference.Validity.ForallUse.applyArgs": ["applied", "curried", "rejected", "strategy"],
+      "evidence": ["explicit", "sound"],
+      "stage": ["stage"]
+    },
+    "ForallIntro": {
+      "Reference.Validity.ForallIntro.prepare": ["prepared", "rejected"],
+      "evidence": ["fits", "sound"],
+      "stage": ["stage"]
+    },
+    "SpecializeModel": {
+      "evidence": ["at_three", "missing", "quantified"]
+    },
+    "SpecializeCases": {
+      "Reference.Validity.SpecializeCases.useNewest": ["applied", "no_instance"],
+      "Reference.Validity.StrategySpecialize.specialize": ["nested"],
+      "evidence": ["capture"]
+    },
+    "StrategySpecialize": {
+      "Reference.Validity.StrategySpecialize.specialize": ["description", "implication", "none_iff", "some_iff"],
+      "evidence": ["eliminate", "sound"],
+      "stage": ["stage"]
+    },
+    "BoundValue": {
+      "Reference.Validity.BoundValue.eval": ["closed", "instance_value", "scope", "substitution"]
+    },
+    "SpecializeTerm": {
+      "Reference.Validity.StrategyTerm.describe": ["opened"],
+      "evidence": ["inside", "other"]
+    },
     "BudgetCases": {
       "Reference.Validity.RewriteBudget.run": ["cycle", "limit"],
       "Reference.Validity.StrategyLearn.learn": ["twenty"],

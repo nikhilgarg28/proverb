@@ -3059,5 +3059,67 @@
         "scope": "At the same conditional occurrence the chosen arm and the result of a fold lemma give distinct final syntax under two policies."
       }
     ]
+  },
+  "Specializing a universal proof at a supplied term": {
+    "rules": [
+      "logic.prop.forall",
+      "logic.strategy.goal",
+      "logic.strategy.steps",
+      "logic.strategy.term"
+    ],
+    "open": "Connect the reader and context model to complete source typing, in particular proof-domain binder provenance, and prove the hole and explicit search algorithms respect the distinction.",
+    "evidence": [
+      {
+        "proof": "SpecializeTerm.opened",
+        "rules": [
+          "logic.strategy.steps",
+          "logic.strategy.term",
+          "logic.prop.forall"
+        ],
+        "scope": "Named substitution agrees with removal at exactly the distance of the outermost binder, counting implications."
+      },
+      {
+        "proof": "BoundValue.instance_value",
+        "rules": [
+          "logic.strategy.steps",
+          "logic.strategy.term",
+          "logic.prop.forall"
+        ],
+        "scope": "The resulting public term evaluates to the value of the original body in an extended environment."
+      },
+      {
+        "proof": "ForallUse.strategy",
+        "rules": [
+          "logic.strategy.steps",
+          "logic.prop.forall"
+        ],
+        "scope": "One supplied value gives exactly the same proposition by ordinary proof application and by strategy specialization, with matching absence."
+      },
+      {
+        "proof": "ForallProof.closure_application",
+        "rules": [
+          "logic.strategy.steps",
+          "logic.prop.forall"
+        ],
+        "scope": "A valid closure body and a checked spine establish the requested conclusion in the original context under the two interpretations and their agreement."
+      },
+      {
+        "proof": "SpecializeCases.applied",
+        "rules": [
+          "logic.strategy.steps",
+          "logic.strategy.goal",
+          "logic.prop.forall"
+        ],
+        "scope": "Specializing the newest universal at 3 and adding the result preserves every old fact, in order."
+      },
+      {
+        "proof": "SpecializeModel.at_three",
+        "rules": [
+          "logic.strategy.steps",
+          "logic.prop.forall"
+        ],
+        "scope": "For any function satisfying the universal, the general rule establishes its value at 3 in the example model."
+      }
+    ]
   }
 }
