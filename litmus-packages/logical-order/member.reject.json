@@ -1,7 +1,8 @@
 {
   "question": "Does omitting only le_decidable reject a TotalOrder implementation?",
   "spec": [
-    "gen.std.logical"
+    "gen.std.logical",
+    "gen.trait.laws"
   ],
   "rfc": "0179",
   "entry": "app",

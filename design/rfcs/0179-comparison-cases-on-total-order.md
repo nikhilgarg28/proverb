@@ -35,8 +35,11 @@ The proof concerns this order on the whole logical carrier. It is erased.
 
 ## Rules
 
+The change to `gen.trait.laws` updates its TotalOrder example only.
+
 | Rule | Examples |
 |---|---|
+| `gen.trait.laws` | `litmus-packages/logical-order/member.accept.json`, `litmus-packages/logical-order/member.reject.json` |
 | `gen.std.logical` | `litmus-packages/logical-order/cases.accept.json`, `litmus-packages/logical-order/member.accept.json`, `litmus-packages/logical-order/member.reject.json` |
 
 ## Interactions
