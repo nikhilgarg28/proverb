@@ -4666,6 +4666,39 @@
       "litmus-packages/inductive-propositions/induction-on-whole.reject.json": "InductionCases.from_whole"
     }
   },
+  "logic.hole.store": {
+    "complete": "At the proof storage interface, arbitrary ordinary proof nodes, calls and combinations are classified before storage. The kernel and goal are parameters to replay.",
+    "parts": [
+      {
+        "quote": "A found proof is a term that calls no procedure.",
+        "scope": "Project a reconstructed proof tree to a term free of procedure and strategy calls at every depth.",
+        "exhaustive": "Extraction succeeds exactly on clean trees. Expansion reconstructs the entire original tree and every stored term round-trips.",
+        "proofs": [
+          "StoredProof.roundtrip",
+          "StoredProof.recovered",
+          "StoredProof.storable",
+          "StrategyStore.written",
+          "StoreCases.invalid"
+        ]
+      },
+      {
+        "quote": "It may be stored so that a later build checks it without searching.",
+        "scope": "Replay the exact stored term against the goal using only the kernel.",
+        "exhaustive": "Successful replay returns that term precisely when the kernel accepts it. A successful write always replays with the same goal and check, in either declaration position.",
+        "proofs": [
+          "StoredProof.replayed",
+          "StoredProof.rejected",
+          "StoredProof.checked",
+          "StrategyStore.written",
+          "StrategyStore.later",
+          "StrategyStore.signature",
+          "StoreCases.kept",
+          "StoreCases.in_signature",
+          "StoreCases.invalid"
+        ]
+      }
+    ]
+  },
   "logic.if": {
     "complete": "At a logical conditional with resolved operand types, the partition of the condition, the branch contexts and the selected result are exact. Includes RFC 0113 on both kinds of proof-carrying condition.",
     "parts": [
@@ -5110,6 +5143,94 @@
       "litmus-packages/let-takes-a-proof/with-a-witness.reject.json": "ArmCases.halve"
     }
   },
+  "logic.prove.strategy": {
+    "open": "Cover type and position dispatch, location on failed reconstruction, forms and name resolution, implicit requests and the remaining examples.",
+    "parts": [
+      {
+        "quote": "`by s`, for a strategy `s`, runs `s` on the goal due there when the declaration is checked. When `s` returns `Some(p)`, the compiler builds the proof that `p` describes, the kernel checks it as it checks any proof, and it is the proof. When `s` returns `None`, or `p` describes no proof of the goal, the program is rejected, at `s`. No strategy is trusted.",
+        "scope": "After choosing a strategy, compose the run with reconstruction and ordinary kernel checking at the given goal. Invalid descriptions fail before entering the declaration.",
+        "proofs": [
+          "StrategyStore.written",
+          "StrategyStore.completed",
+          "StrategyStore.admitted",
+          "StrategyStore.sound",
+          "StoreCases.invalid"
+        ]
+      }
+    ]
+  },
+  "logic.strategy.crate": {
+    "complete": "For resolved function identities, exact body versions and the std primitive catalog, quantify over all reached calls, checking permissions, readiness predicates and later catalogs. The dependencies here are the contribution of running strategies, independent of ordinary checking, opening or naming.",
+    "parts": [
+      {
+        "quote": "Running a strategy reads the bodies of the logic fns it calls. They are those of the crate being checked and of std. A run that reaches a logic fn of any other crate is an error at the strategy, which names that fn and its crate; so is one that reaches a logic fn without a body, such as a trusted one, unless it is a built-in step.",
+        "scope": "Each evaluated call must have a local or std body, except for a std built-in. Report the exact foreign function and crate or missing body at the strategy.",
+        "exhaustive": "All origins and body states are partitioned by the fetch judgments. Their errors propagate through the first interrupted event to the run site. A primitive contributes no body.",
+        "proofs": [
+          "StrategyBody.fetched",
+          "StrategyBody.denied",
+          "StrategyEvent.advanced",
+          "StrategyEvent.failed",
+          "StrategyTrace.audited",
+          "StrategyTrace.resume",
+          "StrategyTrace.stopped",
+          "StrategyDemand.trace",
+          "StrategyDemand.ran",
+          "StrategyDemand.failed",
+          "StrategyReport.reported",
+          "StrategyReport.rejected",
+          "StrategyReads.primitive",
+          "StrategyRun.executed",
+          "StrategyRun.failed",
+          "RunIsolation.same_step",
+          "RunIsolation.same_trace",
+          "RunIsolation.invariant",
+          "RunCases.foreign",
+          "RunCases.local_std",
+          "RunAttempts.in_order",
+          "RunAttempts.opened"
+        ]
+      },
+      {
+        "quote": "A body is read to be run: `unfold!` and `names!` may open no more than before (`logic.unfold.dependencies`), so the proof found depends on none of these bodies. They are no part of a signature (`mod.signature`).",
+        "scope": "Reading for execution preserves opening and call permissions. The same proof description produces the same declaration entry regardless of reads and permissions.",
+        "exhaustive": "Single reads and arbitrary paths preserve permissions. Execution records stay outside the term and signature, including for a closed std body.",
+        "proofs": [
+          "StrategyBody.unchanged",
+          "StrategyBody.never_opens",
+          "StrategyTrace.permissions",
+          "StrategyReads.closed",
+          "RunCases.std_closed",
+          "StrategyStore.separate"
+        ]
+      },
+      {
+        "quote": "A declaration that runs a strategy records the bodies the run read, and is checked again when one of them changes. Only such a declaration waits for a body.",
+        "scope": "Record each reached body with its version. Wait for unready recorded bodies and invalidate when any recorded version changes or disappears.",
+        "exhaustive": "Membership, waiting and invalidation are biconditionals over all keys and versions. With no reads there is no wait or invalidation. This also covers repeated calls and skipped branches.",
+        "proofs": [
+          "RunSchedule.waiting",
+          "RunSchedule.ordinary",
+          "RunSchedule.exact",
+          "RunSchedule.change",
+          "StrategyReads.fetched_key",
+          "StrategyReads.reads",
+          "StrategyReads.changed_iff",
+          "StrategyReads.invalidates",
+          "StrategyReads.signature_only",
+          "StrategyReads.stable",
+          "StrategyBody.recorded",
+          "RunAttempts.recheck",
+          "RunCases.skipped"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/proof-strategies/from-another-crate.reject.json": "RunCases.foreign",
+      "litmus-packages/proof-strategies/opens-a-step.reject.json": "RunCases.std_closed",
+      "litmus-packages/proof-strategies/steps-in-order.accept.json": "RunAttempts.in_order"
+    }
+  },
   "logic.strategy.equation": {
     "open": "The one-step definition judgment takes a resolved recursion position. The accepted text leaves a choice when several positions decrease at all calls but only some constructors are known. See strategy-structural-position on the companion design PR. Ordinary typed applications, fresh binder identities, in-scope names and the goal check are inputs.",
     "parts": [
@@ -5232,6 +5353,51 @@
       "litmus-packages/proof-strategies/unknown-argument.reject.json": "EquationCases.unknown"
     }
   },
+  "logic.strategy.erase": {
+    "complete": "At resolved declaration slots and for any reconstruction and kernel, the entry contains just the position and a procedure-free term. The proof of semantic soundness is conditional on the kernel accepting only valid proofs.",
+    "parts": [
+      {
+        "quote": "Nothing of a strategy is in the declaration that runs it. It holds the proof, a term that calls no strategy, which may be stored as any found proof is (`logic.hole.store`).",
+        "scope": "A successful run supplies only a description. Reconstruct and check a clean term at the due goal before writing the entry. Keep execution metadata outside it.",
+        "exhaustive": "The composed stage succeeds exactly for a valid run and reconstruction with a checked term. There is no strategy node in a stored term. Bare descriptions, absent reconstructions, nested calls and a wrong goal are exercised.",
+        "proofs": [
+          "StoredProof.roundtrip",
+          "StoredProof.recovered",
+          "StoredProof.storable",
+          "StoredProof.replayed",
+          "StoredProof.rejected",
+          "StoredProof.checked",
+          "StrategyStore.written",
+          "StrategyStore.completed",
+          "StrategyStore.admitted",
+          "StrategyStore.sound",
+          "StoreCases.kept",
+          "StoreCases.invalid",
+          "StoreCases.description",
+          "StrategyStore.separate",
+          "StrategyStore.later"
+        ]
+      },
+      {
+        "quote": "So a strategy may also stand in a signature, which then holds the proof and needs no name opened by whoever calls it.",
+        "scope": "The same term is admissible in a signature and in a body. A caller can check the stored proof without names, strategies or their permissions.",
+        "exhaustive": "Moving between these positions preserves admission in both directions. For fixed reconstruction and kernel, the execution context cannot affect the entry or replay.",
+        "proofs": [
+          "StrategyStore.later",
+          "StrategyStore.separate",
+          "StrategyStore.signature",
+          "StoreCases.in_signature",
+          "StoreCases.leaves",
+          "StrategyStore.written"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/proof-strategies/proof-is-used-like-any-other.accept.json": "StoreCases.kept",
+      "litmus-packages/proof-strategies/strategy-as-a-proof.reject.json": "StoreCases.description",
+      "litmus-packages/proof-strategies/strategy-in-a-signature.accept.json": "StoreCases.in_signature"
+    }
+  },
   "logic.strategy.goal": {
     "complete": "The starting context is exactly that of the hole, with saved fact identities and evaluated propositions. The rule governs the projection of that context and the private type boundary. Ordinary context formation, the strategy run, proof reconstruction and the kernel are separately governed inputs. RFC 0120 removed the reference to an active rewrite.",
     "parts": [
@@ -5298,14 +5464,17 @@
       },
       {
         "quote": "A `Proof` or a `Fact` describes a proof and is none: it has no type `@(P)`, and no expression turns one into a proof except `prove!` with `by`.",
-        "scope": "Neither description is proof evidence. At a prove-by site a returned description must rebuild into evidence accepted by the kernel for this goal.",
+        "scope": "Neither description is proof evidence. At a prove-by site a returned description must rebuild into evidence accepted by the kernel for this goal. Writing a proof matches admission through prove-by at the same goal. Direct use of a description fails.",
         "exhaustive": "Both directions of the boundary judgment distinguish a missing result, failed reconstruction, kernel rejection and the exact evidence returned. Soundness requires only the kernel law, independently of what the strategy returned.",
         "proofs": [
           "StrategyAccess.describes",
           "StrategyAccess.accepted",
           "StrategyAccess.rejected",
           "StrategyAccess.sound",
-          "TermCases.check_goal"
+          "TermCases.check_goal",
+          "StrategyStore.admitted",
+          "StrategyStore.sound",
+          "StoreCases.description"
         ]
       }
     ],
@@ -5318,8 +5487,148 @@
       "litmus-packages/proof-strategies/strategy-as-a-proof.reject.json": "StrategyAccess.describes"
     }
   },
+  "logic.strategy.names": {
+    "open": "Cover placement, name order and count, kind, visibility, opening, use and step eligibility. Derive the graph from source declarations.",
+    "parts": [
+      {
+        "quote": "A declaration depends on what it calls, opens and names, and on the strategies it runs. One that depends on itself, where at least one step of the way is a name or a run, is an error, whether or not a run gets there. Recursion by calls alone is as before.",
+        "scope": "On the resolved call, opening, name and run graph, reject any cycle containing a name or run before evaluating the strategy.",
+        "exhaustive": "Finite search is equivalent to an unrestricted walk back from the target of a name or run edge. This includes unvisited branches and leaves recursion via ordinary calls to its own rules.",
+        "proofs": [
+          "StrategyCycle.fewer",
+          "StrategyCycle.lift",
+          "StrategyCycle.suffix",
+          "StrategyCycle.visited",
+          "StrategyCycle.detected",
+          "StrategyCycle.self",
+          "StrategyCycle.calls",
+          "StrategyRun.executed",
+          "StrategyRun.failed",
+          "StrategyRun.before_run",
+          "RunCases.self",
+          "RunCases.unvisited_cycle"
+        ]
+      }
+    ]
+  },
+  "logic.strategy.run": {
+    "complete": "At the interface to total logical evaluation, a strategy takes the goal and supplied names and produces a suspended sequence of demands. The model covers every finite computation, meter and catalog. It assumes faithful reporting of evaluation, term visits and search work. It makes no claim about the implementation of individual finishers, instrumentation or wall clock time.",
+    "parts": [
+      {
+        "quote": "A strategy is run by evaluating it, and each part only when its value is needed: `or_else(p, q)` does not run `q` where `p` is a proof. It sees its goal and its names, and nothing else of the program or the machine. Where the next step depends on a value that is not known when the program is checked, such as a parameter of the lemma being proved, the program is rejected, at the strategy, with that value named.",
+        "scope": "Force a step only after its predecessor succeeds. The fallback is demanded only for a completed absence. A demanded unknown stops at the strategy location with its identity. For a given goal and names, equal traces and answers give the same result when the meter and lookup results of demanded calls agree.",
+        "exhaustive": "Every execution and failure is characterized by the declaration dependency test and a path or first failed event, including an unused branch containing an unknown, a costly computation, or a body call. The dependency test is independent of demand.",
+        "proofs": [
+          "StrategyEvent.advanced",
+          "StrategyEvent.failed",
+          "StrategyTrace.audited",
+          "StrategyTrace.resume",
+          "StrategyTrace.stopped",
+          "StrategyTrace.permissions",
+          "StrategyDemand.trace",
+          "StrategyDemand.ran",
+          "StrategyDemand.failed",
+          "StrategyDemand.untouched",
+          "StrategyDemand.selection",
+          "StrategyDemand.demanded",
+          "StrategyDemand.fallback_run",
+          "StrategyDemand.short",
+          "StrategyDemand.retry",
+          "StrategyReads.reads",
+          "StrategyReads.invalidates",
+          "StrategyReads.stable",
+          "StrategyReads.closed",
+          "StrategyCycle.self",
+          "StrategyRun.executed",
+          "StrategyRun.failed",
+          "StrategyRun.before_run",
+          "StrategyRun.independent",
+          "RunIsolation.same_step",
+          "RunIsolation.same_trace",
+          "RunIsolation.invariant",
+          "RunIsolation.unknown",
+          "RunCases.unknown",
+          "RunCases.unused",
+          "RunCases.self",
+          "RunCases.unvisited_cycle",
+          "RunCases.foreign",
+          "RunCases.local_std",
+          "RunCases.std_closed",
+          "RunCases.skipped",
+          "RunAttempts.in_order",
+          "RunAttempts.opened",
+          "RunAttempts.arithmetic",
+          "RunAttempts.recheck",
+          "StrategyStore.completed",
+          "StoreCases.kept",
+          "StoreCases.in_signature",
+          "RunSchedule.exact",
+          "RunDepth.not_needed",
+          "StrategyReport.reported",
+          "StrategyReport.rejected"
+        ]
+      },
+      {
+        "quote": "Where a run ends with `None`, the error shows what was left to prove: the goal, with its facts, of the last of `check`, `compute`, `linear` and `search` that the run evaluated, or the goal due there if it evaluated none.",
+        "scope": "Report the full goal and facts of the rightmost finishing attempt, falling back to the original goal when no such event exists.",
+        "exhaustive": "For any trace the last goal is identified by a suffix with no further finishing event. Both directions of the no-proof result require a completed path with no description.",
+        "proofs": [
+          "StrategyReport.quiet",
+          "StrategyReport.rightmost",
+          "StrategyReport.reported",
+          "StrategyReport.rejected",
+          "StrategyTrace.last",
+          "StrategyRun.left_to_prove",
+          "RunCases.last_goal",
+          "RunCases.last_failed"
+        ]
+      },
+      {
+        "quote": "A run ends, since logic fns are total (`logic.fn.total`), and does a limited amount of work. Work is counted in evaluation steps, and each built-in step counts for the terms it reads and the search it does, so that the count bounds the time. A run past the limit is an error that says so. The limit is one number for every strategy of a compiler. The count does not depend on the machine or its load, so a compiler gives one answer everywhere.",
+        "scope": "Use one deterministic compiler meter. Charge a positive step plus every reported visit and unit of search, allowing fixed extra charges by work. Stop on the first unaffordable demand with the compiler limit.",
+        "exhaustive": "Induction covers arbitrary demand trees and all natural limits. Paid prefixes of failures and all completed runs are bounded in both length and work. The doubling examples distinguish exhausted computation from a suspended fallback.",
+        "proofs": [
+          "RunDepth.empty",
+          "RunDepth.twice",
+          "RunDepth.size",
+          "RunDepth.only",
+          "RunDepth.stopped",
+          "RunDepth.too_many",
+          "RunDepth.not_needed",
+          "StrategyEvent.covers",
+          "StrategyEvent.paid",
+          "StrategyTrace.budget",
+          "StrategyTrace.bounded",
+          "StrategyTrace.overflow",
+          "StrategyRun.limit",
+          "RunIsolation.rejected_work",
+          "StrategyDemand.finite",
+          "RunCases.few",
+          "StrategyDemand.untouched",
+          "StrategyEvent.failed",
+          "RunIsolation.invariant"
+        ]
+      },
+      {
+        "quote": "A `check` asked for by a hole, or by leaving `by` out, is no run in this sense: it has the limits of `logic.hole` only.",
+        "scope": "A hole and an omitted request use ordinary hole checking on the due goal.",
+        "exhaustive": "For any ordinary checker and any two compiler limits both implicit requests return exactly the ordinary result. Explicit strategies use the run stage.",
+        "proofs": [
+          "StrategyRun.bypass",
+          "RunCases.ordinary"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/proof-strategies/a-few-tries.accept.json": "RunAttempts.opened",
+      "litmus-packages/proof-strategies/depends-on-a-value.reject.json": "RunCases.unknown",
+      "litmus-packages/proof-strategies/not-needed-is-not-run.accept.json": "RunDepth.not_needed",
+      "litmus-packages/proof-strategies/runs-itself.reject.json": "RunCases.self",
+      "litmus-packages/proof-strategies/too-many-steps.reject.json": "RunDepth.too_many"
+    }
+  },
   "logic.strategy.steps": {
-    "open": "Resolve competing simplifications, budget accounting and learned fact order, visibility and cycle handling. Extend direct decisions to the full fact judgment. Cover remaining finishing and combinator steps, and built-in declarations. Assumes resolved capture-free syntax, typed tests, fresh identities, sound equations and continuations. Kernel proof reconstruction is separate.",
+    "open": "Resolve competing simplifications, budget accounting and learned fact order, visibility and cycle handling. Extend direct decisions to the full fact judgment. Cover remaining finishing steps, and built-in declarations. Assumes resolved capture-free syntax, typed tests, fresh identities, sound equations and continuations. Kernel proof reconstruction is separate.",
     "parts": [
       {
         "quote": "| `g.by_cases(c: Term, yes: Try, no: Try)` | Proves the goal by `yes` where `c`, of type `bool`, holds, and by `no` where it does not. Each gets the goal with that as a new fact, and with every `if` on `c` replaced by the branch it takes |",
@@ -5658,6 +5967,31 @@
           "ForallProof.semantic",
           "ForallCases.proof_domain",
           "ForallProof.closure_application"
+        ]
+      },
+      {
+        "quote": "| `or_else(p: Option<Proof>, q: Option<Proof>)` | `p` where it is a proof, and otherwise `q` |",
+        "scope": "Keep the first proof and evaluate the second argument only on absence, continuing with the remaining budget and reads.",
+        "exhaustive": "Selection, the demanded events and execution agree for arbitrary suspended arguments, including faults. A failed demand never retries.",
+        "proofs": [
+          "StrategyDemand.selection",
+          "StrategyDemand.demanded",
+          "StrategyDemand.fallback_run",
+          "StrategyDemand.short",
+          "StrategyDemand.retry",
+          "RunDepth.empty",
+          "RunDepth.twice",
+          "RunDepth.too_many",
+          "RunDepth.not_needed",
+          "RunCases.few",
+          "RunCases.last_failed",
+          "RunCases.unused",
+          "RunCases.unvisited_cycle",
+          "RunCases.local_std",
+          "RunCases.skipped",
+          "RunAttempts.in_order",
+          "RunAttempts.opened",
+          "RunAttempts.arithmetic"
         ]
       }
     ]

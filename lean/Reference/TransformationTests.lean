@@ -931,6 +931,38 @@ example : RuleTask.apply (some (Transforms.ForallUse.stage (given false) below [
 
 end
 
+section
+open Validity.RunCases
+open Validity.StrategyEvent (start)
+open Validity.StoreCases (build check proof)
+
+example : RuleTask.apply (some (Transforms.StrategyBody.stage (compiler 1).catalog
+    ⟨.external 4,7⟩)) .pending = .reject (.foreign 4 7) := rfl
+example : RuleTask.apply (some (Transforms.StrategyEvent.stage (compiler 4)
+    (start (compiler 4) due perms) (.demand 9))) .pending = .reject (.unknown 9) := rfl
+example : RuleTask.apply (some (Transforms.StrategyTrace.stage (compiler 1)
+    (start (compiler 1) due perms) [.evaluate,.evaluate])) .pending = .reject (.limit 1) := rfl
+example : RuleTask.apply (some (Transforms.StrategyDemand.stage Nat (compiler 3)
+    (start (compiler 3) due perms) (finish .linear due (some 8)))) .pending =
+    .reject (.limit 3) := rfl
+example : RuleTask.apply (some (Transforms.StrategyReport.stage Nat (compiler 4)
+    (start (compiler 4) due perms) (finish .search changed none))) .pending =
+    .reject (.noProof changed) := rfl
+example : RuleTask.apply (some (Transforms.StrategyCycle.stage [⟨3,3,.run⟩])) .pending =
+    .reject () := rfl
+example : RuleTask.apply (some (Transforms.StrategyRun.stage Nat (compiler 4) site
+    (fun g _ => finish .linear g (some 8)))) .pending = .advance (.filled ⟨8,⟨perms,[]⟩⟩) := rfl
+example : RuleTask.apply (some (Transforms.StoredProof.stage
+    (.join (.ordinary 1) (.procedure 7)))) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.StoredProof.replayStage check due (proof 8)))
+    .pending = .advance (.filled (proof 8)) := rfl
+example : RuleTask.apply (some (Transforms.StrategyStore.stage build due .signature
+    ⟨8,⟨perms,[]⟩⟩)) .pending = .advance (.filled ⟨.signature,proof 8⟩) := rfl
+example : RuleTask.apply (some (Transforms.StrategyStore.pipeline (compiler 4) site build
+    .body (Validity.StoreCases.linear 9))) .pending = .reject (.inr ()) := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -992,7 +1024,15 @@ run_cmd do
         `Reference.Validity.StrategySpecialize, `Reference.Validity.SpecializeCases,
         `Reference.Validity.SpecializeModel, `Reference.Validity.ForallIntro,
         `Reference.Validity.ForallUse, `Reference.Validity.ForallProof,
-        `Reference.Validity.ForallCases].any
+        `Reference.Validity.ForallCases,
+        `Reference.Validity.StrategyBody, `Reference.Validity.StrategyEvent,
+        `Reference.Validity.StrategyTrace, `Reference.Validity.StrategyDemand,
+        `Reference.Validity.StrategyReport, `Reference.Validity.StrategyReads,
+        `Reference.Validity.StrategyCycle, `Reference.Validity.StrategyRun,
+        `Reference.Validity.RunIsolation, `Reference.Validity.RunDepth,
+        `Reference.Validity.RunCases, `Reference.Validity.RunAttempts,
+        `Reference.Validity.StoredProof, `Reference.Validity.StrategyStore,
+        `Reference.Validity.StoreCases, `Reference.Validity.RunSchedule].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

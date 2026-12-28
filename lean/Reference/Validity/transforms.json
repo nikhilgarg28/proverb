@@ -524,6 +524,99 @@
     }
   },
   "Proof obligations": {
+    "RunSchedule": {
+      "Reference.Validity.RunSchedule.requirements": ["change", "exact", "ordinary", "waiting"]
+    },
+    "StoreCases": {
+      "Reference.Validity.Stage.check": ["in_signature", "invalid", "kept"],
+      "Reference.Validity.StrategyAccess.admit": ["description"],
+      "evidence": ["leaves"]
+    },
+    "StrategyStore": {
+      "Reference.Validity.StrategyStore.write": ["admitted", "separate", "signature"],
+      "evidence": ["later", "sound"],
+      "stage": ["pipeline", "stage"],
+      "verdict Reference.Validity.Stage.check": ["completed"],
+      "verdict Reference.Validity.StrategyStore.write": ["written"]
+    },
+    "StoredProof": {
+      "Reference.Validity.StoredProof.extract": ["recovered", "roundtrip", "storable"],
+      "Reference.Validity.StoredProof.replay": ["rejected"],
+      "evidence": ["checked"],
+      "stage": ["replayStage", "stage"],
+      "verdict Reference.Validity.StoredProof.replay": ["replayed"]
+    },
+    "RunAttempts": {
+      "Reference.Validity.StrategyReads.changed": ["recheck"],
+      "Reference.Validity.StrategyRun.execute": ["in_order", "opened"],
+      "evidence": ["arithmetic"]
+    },
+    "RunCases": {
+      "Reference.Validity.RunCases.attempt": ["few", "foreign", "last_failed", "last_goal", "skipped", "std_closed", "unused"],
+      "Reference.Validity.StrategyRun.dispatch": ["ordinary"],
+      "Reference.Validity.StrategyRun.execute": ["local_std", "self", "unknown", "unvisited_cycle"]
+    },
+    "RunDepth": {
+      "Reference.Validity.StrategyDemand.answer": ["empty"],
+      "Reference.Validity.StrategyDemand.events": ["twice"],
+      "Reference.Validity.StrategyDemand.run": ["not_needed", "stopped", "too_many"],
+      "evidence": ["only", "size"]
+    },
+    "RunIsolation": {
+      "Reference.Validity.StrategyEvent.advance": ["same_step"],
+      "Reference.Validity.StrategyRun.execute": ["invariant", "unknown"],
+      "Reference.Validity.StrategyTrace.audit": ["same_trace"],
+      "evidence": ["rejected_work"]
+    },
+    "StrategyRun": {
+      "Reference.Validity.StrategyRun.dispatch": ["bypass"],
+      "Reference.Validity.StrategyRun.execute": ["before_run", "failed", "independent", "left_to_prove"],
+      "evidence": ["limit"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.StrategyRun.execute": ["executed"]
+    },
+    "StrategyCycle": {
+      "Reference.Validity.StrategyCycle.cyclic": ["calls", "detected", "self"],
+      "Reference.Validity.StrategyCycle.visit": ["visited"],
+      "evidence": ["fewer", "lift", "suffix"],
+      "stage": ["stage"]
+    },
+    "StrategyReads": {
+      "Reference.Validity.StrategyReads.changed": ["changed_iff", "invalidates", "signature_only"],
+      "evidence": ["closed", "fetched_key", "primitive", "reads", "stable"]
+    },
+    "StrategyReport": {
+      "Reference.Validity.StrategyReport.report": ["rejected"],
+      "evidence": ["quiet", "rightmost"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.StrategyReport.report": ["reported"]
+    },
+    "StrategyDemand": {
+      "Reference.Validity.StrategyDemand.answer": ["selection"],
+      "Reference.Validity.StrategyDemand.events": ["demanded"],
+      "Reference.Validity.StrategyDemand.run": ["failed", "fallback_run", "retry", "short", "trace", "untouched"],
+      "evidence": ["finite"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.StrategyDemand.run": ["ran"]
+    },
+    "StrategyTrace": {
+      "Reference.Validity.StrategyTrace.audit": ["resume", "stopped"],
+      "evidence": ["bounded", "budget", "last", "overflow", "permissions"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.StrategyTrace.audit": ["audited"]
+    },
+    "StrategyEvent": {
+      "Reference.Validity.StrategyEvent.advance": ["failed"],
+      "evidence": ["covers", "paid"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.StrategyEvent.advance": ["advanced"]
+    },
+    "StrategyBody": {
+      "Reference.Validity.StrategyBody.fetch": ["denied"],
+      "Reference.Validity.StrategyBody.record": ["never_opens", "recorded", "unchanged"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.StrategyBody.fetch": ["fetched"]
+    },
     "ForallCases": {
       "Reference.Validity.ForallIntro.prepare": ["body_obligation", "closure", "mismatched"],
       "Reference.Validity.ForallProof.check": ["implicit_use"],

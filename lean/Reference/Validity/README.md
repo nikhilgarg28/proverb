@@ -691,6 +691,44 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Running and storing proof strategies
+
+[StrategyRun](StrategyRun.lean) takes a resolved strategy site and a
+total logical computation of its goal and names. The computation
+suspends after each demand. [StrategyDemand](StrategyDemand.lean)
+runs only the portion it needs. A proof from the first argument of
+`or_else` skips the second. An absent result continues with the
+remaining budget, reads and last attempted goal. An error stops the run.
+[StrategyCycle](StrategyCycle.lean) separately checks the static
+graph for a cycle containing a name or run, including unused branches.
+
+[StrategyTrace](StrategyTrace.lean) characterizes a run by the path
+of charged events or a paid prefix followed by the first fault.
+[StrategyReport](StrategyReport.lean) recovers the goal and facts of
+the last finishing attempt, or the goal due at the site.
+[RunDepth](RunDepth.lean) proves that the doubling example at depth
+64 exhausts any budget below `2^64` when demanded. A successful first
+alternative avoids it entirely. The limit and charging schedule are
+compiler parameters. The work bound assumes faithful reporting of
+steps, terms read and search work. This is a specification of execution
+at that interface. The actual evaluator and its costs remain to verify.
+
+[StrategyBody](StrategyBody.lean) distinguishes reading a body from
+opening it. [StrategyReads](StrategyReads.lean) and
+[RunSchedule](RunSchedule.lean) identify the bodies that contribute
+to waiting and rechecking. [RunAttempts](RunAttempts.lean) follows the
+two branches of the maximum proof in `steps-in-order` and the repeated
+local call in `a-few-tries`, with a small model of the std helpers.
+
+[StrategyStore](StrategyStore.lean) composes running, reconstruction
+and checking. Only the resulting term goes into the declaration.
+[StoredProof](StoredProof.lean) rules out a procedure or strategy at
+any depth. [StoreCases](StoreCases.lean) checks replay in signatures
+and bodies and rejection at a different goal. The kernel and proof
+builder are parameters. Soundness assumes a sound kernel. Formation
+of the names and graph, resolution of `by` and the individual finishing
+algorithms have separate obligations.
+
 ### Introducing and applying universal proofs
 
 The boundary for `logic.prop.forall` is a resolved proof obligation.

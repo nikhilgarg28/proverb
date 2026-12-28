@@ -3121,5 +3121,95 @@
         "scope": "For any function satisfying the universal, the general rule establishes its value at 3 in the example model."
       }
     ]
+  },
+  "Running and storing proof strategies": {
+    "rules": [
+      "logic.hole.store",
+      "logic.prove.strategy",
+      "logic.strategy.crate",
+      "logic.strategy.erase",
+      "logic.strategy.goal",
+      "logic.strategy.names",
+      "logic.strategy.run",
+      "logic.strategy.steps"
+    ],
+    "open": "Connect the resolved graph to name lookup and the demands to individual finishing algorithms, and discharge the reconstruction and kernel assumptions.",
+    "evidence": [
+      {
+        "proof": "StrategyRun.before_run",
+        "rules": [
+          "logic.strategy.run",
+          "logic.strategy.names"
+        ],
+        "scope": "Even an unforced branch participates in the static name and run cycle test."
+      },
+      {
+        "proof": "RunAttempts.opened",
+        "rules": [
+          "logic.strategy.run",
+          "logic.strategy.crate",
+          "logic.strategy.steps"
+        ],
+        "scope": "Trying, opening and splitting produces both branch obligations and the precise local and std body versions."
+      },
+      {
+        "proof": "StrategyDemand.short",
+        "rules": [
+          "logic.strategy.steps",
+          "logic.strategy.run"
+        ],
+        "scope": "A first proof or failure leaves the second argument unforced."
+      },
+      {
+        "proof": "StrategyReads.invalidates",
+        "rules": [
+          "logic.strategy.run",
+          "logic.strategy.crate"
+        ],
+        "scope": "A changed body invalidates a successful run exactly for a recorded version."
+      },
+      {
+        "proof": "RunSchedule.exact",
+        "rules": [
+          "logic.strategy.run",
+          "logic.strategy.crate"
+        ],
+        "scope": "A successful run waits exactly for unready bodies that its demanded calls read."
+      },
+      {
+        "proof": "StrategyStore.completed",
+        "rules": [
+          "logic.strategy.erase",
+          "logic.prove.strategy",
+          "logic.strategy.run"
+        ],
+        "scope": "A stored declaration exists precisely through a valid strategy result and checked reconstruction."
+      },
+      {
+        "proof": "StrategyStore.admitted",
+        "rules": [
+          "logic.strategy.erase",
+          "logic.prove.strategy",
+          "logic.strategy.goal"
+        ],
+        "scope": "Storage agrees with the description admission rule at the goal."
+      },
+      {
+        "proof": "StrategyStore.later",
+        "rules": [
+          "logic.strategy.erase",
+          "logic.hole.store"
+        ],
+        "scope": "Any written term is clean and can be checked again without search."
+      },
+      {
+        "proof": "StrategyStore.separate",
+        "rules": [
+          "logic.strategy.crate",
+          "logic.strategy.erase"
+        ],
+        "scope": "Changing the execution record alone has no effect on the proof entry."
+      }
+    ]
   }
 }
