@@ -2379,6 +2379,25 @@ generated programs gave another 1,200 backend runs. Both GCC and
 Clang sanitizer runs over the 64 view programs passed, 384 backend
 runs each.
 
+### 2026-12-28, retiring the old result inference example
+
+RFC 0111 calls for replacing the RFC 0003 package
+`fn-determined/expected-result-does-not-fix.reject.json` with
+`fn-contract/result-index-from-context.accept.prvb`. Both compiler
+tests now use the accepted example. The old package was still on
+disk. The release compiler accepted its unchanged source and the
+replacement. The companion example `result-index-not-from-scope`
+was rejected with P0201 on line 17, where the caller has the
+permission but no use of the result fixes the lifetime.
+
+Removed the obsolete rejection. The earlier note about editing
+RFC 0003 was mistaken. Accepted records preserve historical paths
+and the repository checker permits a later RFC to retire a case.
+With the old package removed, xtask check reported 1,191 rules,
+2,784 examples, 353 issues, zero errors, three warnings and no
+diagnostic leaks. The owner sets expectation-change for this
+removal along with the other changes listed on PR 914.
+
 ### 2026-12-28, chapters and trust inventory
 
 The fixed layout rules and type identity are in chapter 2, conversions
