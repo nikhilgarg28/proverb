@@ -1412,3 +1412,14 @@ The prefix example now imports Goal directly. The standalone driver
 accepted the qualified annotation but testkit resolved the proof
 parameter differently. Both now check it. The earlier kernel run
 also finished its JSON pass, 1090 of 1090.
+
+### Incremental method lookup
+
+The incremental job at 373a0399 opened nine standard function headers
+on the fresh method edit. Five were opened solely to look up the
+declarations of lend, lend_mut, coerce, coerce_ref and coerce_mut for
+the revision key. The image directory already records those locations.
+Use them directly, keeping the same unshifted identity for local rows.
+The typed-image test checks every location against the full index,
+including the appended row and a missing row, and records zero decodes.
+It passed. The eight-header limit stays in place.
