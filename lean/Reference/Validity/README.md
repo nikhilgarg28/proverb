@@ -661,6 +661,31 @@ including the recursive tree, a number with a proof of its bound, and
 the distinction between a proposition field and a proof field. The
 axiom audit excludes classical choice throughout these four modules.
 
+### Dependencies of a recursive decision
+
+[DecisionUses](DecisionUses.lean) works over resolved decision requests,
+additional dependencies and the expansions actually opened at a site.
+Identity at a particular type and a named proposition have separate keys.
+Opening an expression retains every recursive call in that expansion.
+[DecisionRecursion](DecisionRecursion.lean) checks descent for uses of
+the current key. In the boolean body the call needs the decision. In
+the correctness proof it needs the induction hypothesis. Only the latter
+can use structural induction on a proof parameter.
+
+[DecisionEquation](DecisionEquation.lean) checks both definitions
+together. A circular dependency introduced by decision lookup is P0326.
+Ordinary recursive calls in the original predicate are checked earlier,
+so failure to prove a written decrease remains P0312. The two invocation
+relations can differ. Recursion on the first constructs the boolean
+function. Induction on the second proves its law using only a local
+proof step, also under the original premises of a generated predicate.
+
+[SelfCases](SelfCases.lean) checks the Color cycle both directly and
+through an opening. For all_even both derivation trees follow the tail,
+and the boolean function returns true exactly when every element is even.
+The underlying expansion policy and generation of the local proof step
+from arbitrary proposition syntax remain separate obligations.
+
 ### Recursion through matched parts
 
 [Smaller](Smaller.lean) follows an argument back through the actual

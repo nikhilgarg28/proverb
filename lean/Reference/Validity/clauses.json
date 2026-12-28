@@ -2311,7 +2311,7 @@
     "parts": [
       {
         "quote": "`std::logical::DecidableEq: Logical` (lang item `logic.decidable_eq`) has two members, `logic fn same(a: Self, b: Self) -> bool` and `logic fn decides(a: Self, b: Self) -> @(Self::same(a, b) === true <==> a === b)`. An implementation defines both, and one whose `decides` does not prove its type is rejected.",
-        "scope": "Installation at the logical lang item requires a Logical parent, a typed same function and a checked decides proof for that exact function. Missing and invalid bodies fail. The additional computation check agrees with the signature bans. Generated comparisons supply those same members and use the same declaration and signature checks.",
+        "scope": "Installation at the logical lang item requires a Logical parent, a typed same function and a checked decides proof for that exact function. Missing and invalid bodies fail. The additional computation check agrees with the signature bans. Generated comparisons supply those same members and use the same declaration and signature checks. A well-founded boolean body and proof with their local correctness step supply the required same law.",
         "exhaustive": "Quantified over every carrier, function, proof status and parent verdict. Every admitted entry has the same denotation on a given carrier. A comparison that omits one component of a pair cannot meet the signature.",
         "proofs": [
           "DecidableMember.installed",
@@ -2324,7 +2324,8 @@
           "DecidableCases.wrong",
           "DecidableDerive.installed",
           "DecidableDerive.admitted",
-          "DecidableInstance.evaluated"
+          "DecidableInstance.evaluated",
+          "DecisionEquation.equality"
         ]
       },
       {
@@ -3268,13 +3269,15 @@
     "parts": [
       {
         "quote": "A **decider** of a proposition `P(xs)` is a logic fn `d(xs) -> bool` with a proof of `d(xs) === true <==> P(xs)`. `decide!(P)` is a call of `P`'s decider.",
-        "scope": "A derived identity call succeeds exactly with an applicable entry and the bit that decides the proposition. The three color alternatives exercise the selected call. For bounded universal propositions the constructed iteration supplies the proof of the exact result. A stated decision checks the proof and both sets of bounds, then selects the function named by the equivalence.",
+        "scope": "A derived identity call succeeds exactly with an applicable entry and the bit that decides the proposition. The three color alternatives exercise the selected call. For bounded universal propositions the constructed iteration supplies the proof of the exact result. A stated decision checks the proof and both sets of bounds, then selects the function named by the equivalence. Induction on the invocations of a recursive decision proof certifies the result of the separately defined boolean function.",
         "proofs": [
           "DecidableInstance.evaluated",
           "DeriveDecisionCases.cost_cases",
           "RangeRun.correct",
           "DecisionCall.certified",
-          "NamedDecision.usable"
+          "NamedDecision.usable",
+          "DecisionEquation.law",
+          "SelfCases.all_even"
         ]
       }
     ]
@@ -3353,8 +3356,19 @@
     }
   },
   "logic.decide.fn": {
-    "open": "Complete generation from a proposition body, including recursive decision calls and transfer of the decreasing argument. Join placement and opaque application with generation.",
+    "open": "Connect generation from the forms of the original proposition to the recursive body and proof step, including direct inheritance of any written measure. Compose generation with placement and opaque application.",
     "parts": [
+      {
+        "quote": "A call of the fn in its own body is a recursive call of the decider, with the fn's measure (`logic.decide.itself`).",
+        "scope": "At supplied descending invocation relations the generated body satisfies its equation. The local proof step, under the original owner premises, implies the exported method law. Both use the tail in all_even.",
+        "proofs": [
+          "DecisionEquation.unfold_once",
+          "DecisionEquation.generated",
+          "SelfCases.recursive",
+          "SelfCases.step",
+          "SelfCases.all_even"
+        ]
+      },
       {
         "quote": "The decider has the fn's parameters and `needs`.",
         "scope": "In the list example the generated body of small_at carries its actual index precondition. The enclosing quantifier supplies it on every call. The generated method inherits the original application requirements unchanged.",
@@ -3486,6 +3500,80 @@
         ]
       }
     ]
+  },
+  "logic.decide.itself": {
+    "complete": "Dependency judgment for a resolved decision and its correctness proof. The use tree retains all decision applications, other dependencies on a key and the expansions actually opened. Ordinary written calls in the original predicate have already passed source termination.",
+    "parts": [
+      {
+        "quote": "A decider and its proof are defined without themselves.",
+        "scope": "Check both definitions. Either a non-call dependency or a recursive application without admissible descent prevents admission.",
+        "exhaustive": "Success requires both plans together. Rejection means no such pair exists. Under the local projection interpretation both invocation relations are well-founded.",
+        "proofs": [
+          "DecisionEquation.prepared",
+          "DecisionEquation.invalid",
+          "DecisionEquation.separate",
+          "DecisionRecursion.verified",
+          "DecisionRecursion.denied"
+        ]
+      },
+      {
+        "quote": "In the body of `d`, and in what it opens, `decide!(P(ys))` is a recursive call of `d`, so `logic.fn.total` applies to it: `ys` is a smaller part of a parameter, or a measure decreases.",
+        "scope": "Collect every decision at the current key, including through arbitrarily nested openings. Preserve the exact arguments. The boolean definition uses the ordinary structural or measured judgment.",
+        "exhaustive": "The entire finite use tree is covered by induction. The returned boolean function satisfies its body equation at the same arguments.",
+        "proofs": [
+          "DecisionUses.gathered",
+          "DecisionUses.opening",
+          "DecisionRecursion.parameters",
+          "DecisionRecursion.scheduled",
+          "DecisionRecursion.opened",
+          "DecisionRecursion.terminates",
+          "DecisionEquation.unfold_once",
+          "SelfCases.hidden_same",
+          "SelfCases.by_measure"
+        ]
+      },
+      {
+        "quote": "In the proof it is a use of the proof being given, under the same rule.",
+        "scope": "An application in the proof uses an induction hypothesis at the corresponding smaller invocation. Its result kind permits proof descent.",
+        "exhaustive": "The law is constructed by induction on the proof calls after defining the function. The two relations may differ and neither may contain a nondecreasing self-use.",
+        "proofs": [
+          "DecisionRecursion.proof_position",
+          "DecisionEquation.law",
+          "SelfCases.proof_only",
+          "SelfCases.circular_proof"
+        ]
+      },
+      {
+        "quote": "Any other use is a logical definition that depends on itself (P0326).",
+        "scope": "A dependency outside a recursive application is a cycle. Unauthorized self-dependence introduced by decision lookup gives P0326.",
+        "exhaustive": "Both a direct cycle and a failed descent are characterized separately, including inside opened terms.",
+        "proofs": [
+          "DecisionUses.cycle",
+          "DecisionRecursion.circular",
+          "SelfCases.dependency"
+        ]
+      },
+      {
+        "quote": "This holds for an implementation of `DecidableEq` at its own type and for a fn marked `#[decidable]`. ```proverb impl DecidableEq for Color { logic fn same(a: Color, b: Color) -> bool { decide!(a === b) } // reject: it calls itself .. } ```",
+        "scope": "The same stage serves resolved identities and predicate names. Specializing the decision law gives the equality method law or a generated method correct on every permitted invocation.",
+        "exhaustive": "Keys distinguish the two namespaces even at the same numeric identifier. The Color call is circular. Both recursive checks supply the law for all_even on arbitrary lists.",
+        "proofs": [
+          "DecisionEquation.equality",
+          "DecisionEquation.generated",
+          "SelfCases.circular_same",
+          "SelfCases.external",
+          "SelfCases.recursive",
+          "SelfCases.projection",
+          "SelfCases.foundation",
+          "SelfCases.step",
+          "SelfCases.all_even"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/logic-decide/decidable-fn.accept.prvb": "SelfCases.all_even",
+      "litmus/logic-decide/decider-of-itself.reject.prvb": "SelfCases.circular_same"
+    }
   },
   "logic.decide.known": {
     "open": "Prove the exception for derived equality, the boundary between open and closed terms, and ordinary versus stated decider unfolding including recursion. See issues/opening-a-stated-decider.md.",
@@ -3805,7 +3893,7 @@
     "parts": [
       {
         "quote": "Every recursive call of a logic fn is on a structurally smaller part of a parameter, exposed by a `match`, or it decreases a measure declared with `#[decreases(e)]`, where `e` is a `Nat` or an `Int`.",
-        "scope": "For a single function the measure and structural judgments share the same invocation relation. Given the actual projections, a well-founded interpretation exists and its equations have a unique solution.",
+        "scope": "For a single function the measure and structural judgments share the same invocation relation. Given the actual projections, a well-founded interpretation exists and its equations have a unique solution. Applications introduced by a decision in a body and in a proof have separately decreasing invocation relations.",
         "proofs": [
           "CallTree.terminating",
           "CallTree.equation",
@@ -3814,7 +3902,12 @@
           "RecursiveCall.refused",
           "RecursiveCall.founded",
           "RecursiveCall.order",
-          "NestedCases.length"
+          "NestedCases.length",
+          "DecisionRecursion.scheduled",
+          "DecisionRecursion.terminates",
+          "DecisionEquation.separate",
+          "SelfCases.foundation",
+          "SelfCases.by_measure"
         ]
       },
       {
@@ -3901,7 +3994,7 @@
     "parts": [
       {
         "quote": "In [logic.fn.total](05-logic.md), a recursive call of a logic fn that returns a proof is structural when its argument at one proof parameter, the same for every recursive call, is a *smaller name*: a name bound by a proof pattern to a part that is a self-reference (`logic.prop.match.parts`; for an arm with one part, `@ h` names that part), where the pattern matches that parameter or another smaller name; or such a name applied to arguments, when the part is under `forall` or `==>`.",
-        "scope": "Each proof path starts at the same parameter position on every call, follows a nonempty chain of matched self-reference parts and supplies every argument of any quantifiers and implications. A proof argument cannot drive a value result.",
+        "scope": "Each proof path starts at the same parameter position on every call, follows a nonempty chain of matched self-reference parts and supplies every argument of any quantifiers and implications. A proof argument cannot drive a value result. Of the two definitions of a decision only the proof can recurse structurally on a proof name.",
         "exhaustive": "All candidates are retained in declaration order under every permutation of the sites. The well-founded tree argument handles arbitrary depth and branching, assuming the resolved projections follow the corresponding derivation branches.",
         "proofs": [
           "PartUse.singleton",
@@ -3930,7 +4023,9 @@
           "InductionCases.different",
           "InductionCases.applied",
           "InductionCases.unsaturated",
-          "InductionCases.value_result"
+          "InductionCases.value_result",
+          "DecisionRecursion.proof_position",
+          "SelfCases.proof_only"
         ]
       },
       {

@@ -524,6 +524,19 @@
     }
   },
   "Proof obligations": {
+    "SelfCases": {
+      "Reference.Validity.DecisionEquation.evaluate": ["all_even"],
+      "decide Reference.Validity.DecisionEquation.prepare": ["circular_proof", "circular_same", "dependency", "external", "hidden_same", "recursive"],
+      "decide Reference.Validity.DecisionRecursion.verify": ["by_measure"],
+      "evidence": ["foundation", "projection", "proof_only", "step"]
+    },
+    "DecisionEquation": {
+      "Reference.Validity.DecisionEquation.evaluate": ["law", "unfold_once"],
+      "Reference.Validity.DecisionEquation.prepare": ["invalid"],
+      "evidence": ["equality", "generated", "separate"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.DecisionEquation.prepare": ["prepared"]
+    },
     "NestedCases": {
       "Reference.Validity.NestedCases.fold": ["dot", "empty", "folded", "own_head"],
       "Reference.Validity.NestedCases.total": ["part_of_body"],
@@ -689,6 +702,20 @@
     }
   },
   "Source checking": {
+    "DecisionRecursion": {
+      "Reference.Validity.DecisionRecursion.header": ["parameters", "proof_position"],
+      "Reference.Validity.DecisionRecursion.schedule": ["circular"],
+      "Reference.Validity.DecisionRecursion.verify": ["denied", "opened"],
+      "evidence": ["terminates"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.DecisionRecursion.schedule": ["scheduled"],
+      "verdict Reference.Validity.DecisionRecursion.verify": ["verified"]
+    },
+    "DecisionUses": {
+      "Reference.Validity.DecisionUses.gather": ["cycle", "opening"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.DecisionUses.gather": ["gathered"]
+    },
     "RecursiveCall": {
       "Reference.Validity.RecursiveCall.decideCalls": ["order", "refused"],
       "evidence": ["founded"],

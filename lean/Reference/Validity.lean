@@ -42,6 +42,10 @@ import Reference.Validity.DecisionCall
 import Reference.Validity.DecisionCases
 import Reference.Validity.DecisionFact
 import Reference.Validity.DecisionHeader
+import Reference.Validity.DecisionUses
+import Reference.Validity.DecisionRecursion
+import Reference.Validity.DecisionEquation
+import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases
 import Reference.Validity.DeriveDecisionCases

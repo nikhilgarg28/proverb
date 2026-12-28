@@ -2417,5 +2417,67 @@
         "scope": "A checked measure decreases at the actual callee and its value there is nonnegative."
       }
     ]
+  },
+  "A recursive decision and its correctness proof": {
+    "rules": [
+      "gen.std.decidable-eq",
+      "logic.decide.decider",
+      "logic.decide.fn",
+      "logic.decide.itself",
+      "logic.fn.total",
+      "logic.fn.total.prop"
+    ],
+    "open": "Tie the use tree to formation of every proposition form and to the expansion policy for strategy opening.",
+    "evidence": [
+      {
+        "proof": "DecisionEquation.separate",
+        "rules": [
+          "logic.decide.itself",
+          "logic.fn.total"
+        ],
+        "scope": "Admission yields both well-founded invocation relations on the resolved sites."
+      },
+      {
+        "proof": "DecisionRecursion.proof_position",
+        "rules": [
+          "logic.decide.itself",
+          "logic.fn.total.prop"
+        ],
+        "scope": "A proof argument can only justify structural recursion on the proof side."
+      },
+      {
+        "proof": "DecisionEquation.law",
+        "rules": [
+          "logic.decide.itself",
+          "logic.decide.decider"
+        ],
+        "scope": "Well-founded induction supplies the equivalence without assuming it at the current application."
+      },
+      {
+        "proof": "DecisionEquation.equality",
+        "rules": [
+          "logic.decide.itself",
+          "gen.std.decidable-eq"
+        ],
+        "scope": "At an identity this is the two-argument equality law."
+      },
+      {
+        "proof": "DecisionEquation.generated",
+        "rules": [
+          "logic.decide.itself",
+          "logic.decide.fn"
+        ],
+        "scope": "On a predicate the law is required precisely on calls under the original premises."
+      },
+      {
+        "proof": "SelfCases.all_even",
+        "rules": [
+          "logic.decide.itself",
+          "logic.decide.fn",
+          "logic.decide.decider"
+        ],
+        "scope": "Both projections and the induction step yield a decision for every list."
+      }
+    ]
   }
 }
