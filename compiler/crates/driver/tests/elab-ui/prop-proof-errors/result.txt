@@ -13,7 +13,7 @@ error[P0232]: a match on a proof must produce a proof
    |                                 ^ this is a `Nat`
    |
    = two proofs of one proposition are the same, so a value cannot depend on which one is given
-help: return the value from a function that computes it, and prove what the proof says about it
+help: compute the value separately and unpack the witness in a `logic fn` that returns a proof
 
 error[P0232]: a match on a proof must produce a proof
   --> example/main.prvb:17:31
@@ -22,7 +22,7 @@ error[P0232]: a match on a proof must produce a proof
    |                               ^ this is a `Nat`
    |
    = two proofs of one proposition are the same, so a value cannot depend on which one is given
-help: return the value from a function that computes it, and prove what the proof says about it
+help: compute the value separately and unpack the witness in a `logic fn` that returns a proof
 
 error[P0239]: `Negative` cannot appear on the left of `==>` in the condition of `Negative::Bad`
   --> example/main.prvb:26:14
