@@ -4059,19 +4059,23 @@
       },
       {
         "quote": "It does so for an implementation that a derive or std wrote. An implementation written by hand is a closed logic fn like any other.",
-        "scope": "Library and derived equality reduce structurally. A handwritten method remains a call, even for different known constructors. An opaque field of a derived comparison stays opaque.",
+        "scope": "Library and derived equality reduce structurally. A handwritten method remains a call, even for different known constructors. An opaque field of a derived comparison stays opaque. At the scope boundary the precise ground criterion determines which automatic computations may produce a bit and its meaning.",
         "exhaustive": "All origins are covered. The recursive comparison agrees with the derive for every finite typed sum of products with reducing components. The written case preserves its call key independently of its arguments.",
         "proofs": [
           "KnownValues.derived",
           "KnownValues.written",
           "KnownValues.opaque_field",
           "KnownIdentity.reduced",
-          "KnownIdentity.computes"
+          "KnownIdentity.computes",
+          "ScopeReduction.manual",
+          "ScopeReduction.automatic",
+          "ScopeReduction.sound",
+          "ScopeNames.exceptions"
         ]
       },
       {
         "quote": "`decide!(f(args))` opens where `f(args)` does, and is then `decide!` of the body.",
-        "scope": "An authorized opening with an available body decision yields the one-step plan. The generated or stated method agrees with that decision. A stated proof alone cannot manufacture a missing decision for the body. The same constructor condition at the resolved recursion position governs strategy lookup and the decision of an opened predicate.",
+        "scope": "An authorized opening with an available body decision yields the one-step plan. The generated or stated method agrees with that decision. A stated proof alone cannot manufacture a missing decision for the body. The same constructor condition at the resolved recursion position governs strategy lookup and the decision of an opened predicate. An explicit decision application grants no extra automatic reduction at this interface.",
         "exhaustive": "The output preserves the captured instance. Definition names respect structural constructor knowledge and declared measures. A call without an opening stays closed. The proof of the equation includes the named-proof case without exposing the helper.",
         "proofs": [
           "NamedDecision.opening",
@@ -4096,7 +4100,8 @@
           "OpeningCases.stated_equation",
           "OpeningCases.singleton",
           "OpeningCases.no_search",
-          "StrategyEquation.shared"
+          "StrategyEquation.shared",
+          "ScopeReduction.separate"
         ]
       },
       {
@@ -4454,6 +4459,22 @@
         ]
       },
       {
+        "quote": "- **In a proof written out**, by a lemma such as `trans` or `subst` (`logic.eq.use`).",
+        "scope": "The four explicit calls check their ordinary proof arguments. Predicate substitution needs both the equality and the source proof, and supplies the result only to this proof.",
+        "proofs": [
+          "EquationValue.required",
+          "EquationValue.applied",
+          "EquationValue.rejected",
+          "EquationValue.substitute",
+          "EquationValue.sound",
+          "ScopeCases.composition",
+          "ScopeCases.substitution",
+          "ScopeCases.explicit_only",
+          "HoleEqualityCases.by_hand",
+          "HoleEqualityCases.one_proof"
+        ]
+      },
+      {
         "quote": "Only `===` is replaced along. A fact `p <==> q` is used by its two halves, `p ==> q` and `q ==> p`.",
         "scope": "A replacement requires an actual identity. Elimination transports arbitrary facts and dependent values. The two implications are available for an iff, which is never a substitution equation. The two implications cannot be extracted as an identity fact.",
         "proofs": [
@@ -4468,6 +4489,121 @@
         ]
       }
     ]
+  },
+  "logic.eq.use": {
+    "complete": "At the level of equality use, the four ordinary lemma signatures and the closed set of automatic equality steps exhaust the amended rule. The judgments take typed operands, resolved binders, normalized forms, known constructor evidence and the earlier search result as input. Separate rules govern how these premises are obtained, including call inference, fact saturation and the linear solver.",
+    "parts": [
+      {
+        "quote": "An equality is used through library lemmas, not by the checker. The standard ones are: ``` logic fn sym<A, x: A, y: A>(e: @(x === y)) -> @(y === x) logic fn trans<A, x: A, y: A, z: A>(e: @(x === y), f: @(y === z)) -> @(x === z) logic fn congr<A, B, x: A, y: A>(e: @(x === y), f: A -> B) -> @(f(x) === f(y)) logic fn subst<A, x: A, y: A>(e: @(x === y), p: A -> Prop, h: @(p(x))) -> @(p(y)) ```",
+        "scope": "Use an explicit resolved library call with the indicated arguments and exact proof types. Symmetry reverses, transitivity joins at one value, congruence applies a function and substitution transports a predicate proof.",
+        "exhaustive": "For each lemma and any argument stack, acceptance is equivalent to its signature and failure to the absence of any matching result. All four preserve truth for every admissible interpretation and arbitrary templates.",
+        "proofs": [
+          "EquationValue.encoding",
+          "EquationValue.exact_pair",
+          "EquationValue.required",
+          "EquationValue.applied",
+          "EquationValue.rejected",
+          "EquationValue.substitute",
+          "EquationValue.sound",
+          "ProofBlock.resolved",
+          "ProofBlock.from_stack",
+          "ProofUse.sound",
+          "ProofUse.valid",
+          "ProofExampleModel.interpreted",
+          "ProofExampleModel.composed",
+          "ScopeCases.returned",
+          "ScopeCases.reversed",
+          "ScopeCases.composition",
+          "ScopeCases.congruence",
+          "ScopeCases.substitution",
+          "HoleEqualityCases.by_hand"
+        ]
+      },
+      {
+        "quote": "A hole does not perform general equality rewriting. The exceptions are reading a match at a known constructor ([logic.hole.fact](#propositions-and-proofs)) and treating equal atoms as equal in `linear`.",
+        "scope": "Direct or reversed facts and one middle value, final congruence with independent changed arguments, a known value in goal and facts, a determined match arm, and normalized linear atom identity exhaust the automatic equality interface. An unavailable step leaves the goal open.",
+        "exhaustive": "Each request and result is decided in both directions. Only a direct equation for a closed or constructor value can supply an alternate reading. The arm requires supplied constructor knowledge with at most one model link. Equal argument goals suffice for the original fully applied equation and a two-edge proof cannot silently extend to a path of three.",
+        "authority": {
+          "chapter": "spec/104-proposed-proof-holes.md",
+          "rfc": "0104",
+          "passage": "`logic.eq.use`: after \"A hole does not perform general equality rewriting\", the exceptions gain \"putting in a known value, proving `f(a) === f(b)` from `a === b` (`logic.hole.goal`), and proving `a === c` from two facts `a === b` and `b === c` (`logic.hole.fact`)\"."
+        },
+        "proofs": [
+          "HoleEquation.oriented",
+          "HoleEquation.direct",
+          "HoleEquation.known",
+          "HoleEquation.reversed",
+          "HoleEquation.sound",
+          "HoleArguments.aligned",
+          "HoleArguments.offered",
+          "HoleArguments.skipped",
+          "HoleArguments.lifted",
+          "HoleArguments.sound",
+          "HoleValue.constructor_iff",
+          "HoleValue.occurrences",
+          "HoleValue.original",
+          "HoleValue.eligible",
+          "HoleValue.read",
+          "HoleValue.skipped",
+          "HoleValue.preserves",
+          "HoleValue.sound",
+          "ScopeLinear.atom_identity",
+          "ScopeLinear.equal_values",
+          "ScopeLinear.retained",
+          "ScopeLinear.successor",
+          "HoleArm.available",
+          "HoleArm.missing",
+          "HoleArm.no_chain",
+          "HoleArm.replace",
+          "HoleArm.sound",
+          "HolePolicy.offered",
+          "HolePolicy.absent",
+          "HolePolicy.only_known",
+          "HolePolicy.after_block",
+          "HolePolicy.sound",
+          "HolePolicy.preserved",
+          "HolePolicy.composed",
+          "HoleEqualityCases.middle",
+          "HoleEqualityCases.argument_goals",
+          "HoleEqualityCases.changed_head",
+          "HoleEqualityCases.known",
+          "ScopeCases.arithmetic"
+        ]
+      },
+      {
+        "quote": "Rewriting is asked for with `rewrite` ([logic.rewrite](#propositions-and-proofs)).",
+        "scope": "All further replacement is an explicit operation under logic.eq.replace. Its proof result can be retained and used again. An ordinary proof request sees no block-wide replacement.",
+        "exhaustive": "The complete automatic effect classification excludes arbitrary goal and fact substitution. For any stack history only statements returned by successful bindings survive. Explicit replacement has a separate request and leaves later goals untouched.",
+        "authority": {
+          "chapter": "spec/120-proposed-without-rewrite.md",
+          "rfc": "0120",
+          "passage": "`logic.eq.use`: the last sentence, \"Rewriting is asked for with `rewrite` (logic.rewrite)\", becomes \"Replacing equals anywhere else is asked for (`logic.eq.replace`)\"."
+        },
+        "proofs": [
+          "ScopeCases.explicit_only",
+          "ScopeCases.substitution",
+          "HoleEqualityCases.one_proof",
+          "HoleEqualityCases.by_hand",
+          "HolePolicy.only_known",
+          "HolePolicy.after_block",
+          "ProofUse.valid"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/proof-holes/equal-arguments.accept.json": "HoleEqualityCases.argument_goals",
+      "litmus-packages/proof-holes/known-value-in-a-fact.accept.json": "HoleEqualityCases.known",
+      "litmus-packages/proof-holes/through-a-third.accept.json": "HoleEqualityCases.middle",
+      "litmus-packages/proof-holes/through-two-values.reject.json": "HoleEqualityCases.middle",
+      "litmus-packages/without-rewrite/along-an-equation-in-a-fact.accept.json": "HoleEqualityCases.by_hand",
+      "litmus-packages/without-rewrite/one-proof-only.reject.json": "HoleEqualityCases.one_proof",
+      "litmus/logic-call-infer/agreeing-by-fact.accept.prvb": "HoleEqualityCases.middle",
+      "litmus/logic-call-infer/disagreeing-proofs.reject.prvb": "HoleEqualityCases.middle",
+      "litmus/logic-call-infer/nested-call.accept.prvb": "HoleEqualityCases.by_hand",
+      "litmus/logic-hole/snapshot-cases.accept.prvb": "HoleArm.replace",
+      "litmus/logic-hole/snapshot-cases.reject.prvb": "HoleArm.replace",
+      "litmus/unfold-term/unfolding-equations-lemmas.accept.prvb": "ScopeCases.substitution"
+    }
   },
   "logic.facts.flow": {
     "open": "Extend these branch and short-circuit contexts to general expressions and statements.",
@@ -4690,6 +4826,120 @@
       "litmus-packages/inductive-propositions/induction-on-derived.reject.json": "InductionCases.derived",
       "litmus-packages/inductive-propositions/induction-on-whole.reject.json": "InductionCases.from_whole"
     }
+  },
+  "logic.hole.fact": {
+    "parts": [
+      {
+        "quote": "| `x === y` | `y === x` is a fact | `y !== x` is a fact |",
+        "scope": "The positive equality step reads the same fact either way or combines two with a common endpoint once. Denial is separate.",
+        "authority": {
+          "chapter": "spec/104-proposed-proof-holes.md",
+          "rfc": "0104",
+          "passage": "`logic.hole.fact`: \"A fact is known when it follows from the facts in scope by their logical form\" gains \", up to evaluation\". \"and a goal that holds in each case of a `||` fact, or in each value of a `bool` atom that a fact mentions, each case with the facts it decides (a `bool` equation and a `||` goal included)\" becomes \"and a side that `logic.hole.ruled-out` leaves\". It gains: \"A fact on `bool` is read through `!`: `!b === false` is `b === true`. What a `bool` decides is a fact as well: `decide!(p) === true` is also the fact `p`, and `decide!(p) === false` the fact `!p`. A `bool` that an operation on `bool`s gives, such as `a == b`, is read the same way. A fact `a === b` is also the fact `b === a`. A goal `a === c` holds when `a === b` and `b === c` are facts for some `b`; this takes one step and does not chain. A proposition and its negation, both facts, prove any goal.\" \"Each case is searched like the hole itself\" is removed, and so are the examples `either` and `range`, which need two cases."
+        },
+        "proofs": [
+          "HoleEquation.oriented",
+          "HoleEquation.direct",
+          "HoleEquation.known",
+          "HoleEquation.reversed",
+          "HoleEquation.sound",
+          "HoleEqualityCases.middle"
+        ]
+      },
+      {
+        "quote": "When a constructor is already known by sameness or by the current arm of an explicit match, a fact that matches on that value may be read at the determined arm. A single sameness fact relating a returned model to the matched model can identify that arm, as for `replace`. Search does not enumerate the constructors of an unknown enum or struct value. The programmer supplies the match or a fact that states the common conclusion.",
+        "scope": "Given the current constructor tag and fields, read its fact arm directly or across one model link. The step cannot invent an arm, chain equations or enumerate constructors.",
+        "proofs": [
+          "HoleArm.available",
+          "HoleArm.missing",
+          "HoleArm.no_chain",
+          "HoleArm.replace",
+          "HoleArm.sound"
+        ]
+      }
+    ],
+    "open": "Cover all remaining proposition forms, denials, constructor and snapshot projections, contradiction, struct fields, and saturation of the resulting facts."
+  },
+  "logic.hole.goal": {
+    "parts": [
+      {
+        "quote": "| `f(a, ..) === f(b, ..)`, for one logic fn, function value or operator `f` | the equation of each argument that differs |",
+        "scope": "Congruence produces exactly the differing argument equations and proving them suffices.",
+        "proofs": [
+          "HoleArguments.aligned",
+          "HoleArguments.lifted",
+          "HoleArguments.sound",
+          "HoleEqualityCases.argument_goals"
+        ]
+      },
+      {
+        "quote": "`f(a) === f(b)` may hold where `a === b` does not, so the last row is tried after everything else, `linear` included. It opens no definition. It is not tried where the type of an argument depends on one that differs, as that of a proof about it does: `low(i, a) === low(j, b)`, with `a` a proof about `i`, needs a `rewrite` or `g.substitute()`.",
+        "scope": "Only try this after earlier alternatives fail and when the heads match and no type depends on a differing earlier argument.",
+        "authority": {
+          "chapter": "spec/120-proposed-without-rewrite.md",
+          "rfc": "0120",
+          "passage": "`logic.hole.goal`: \"needs a `rewrite` or `g.substitute()`\" becomes \"needs `g.substitute()`\", and \"`x === y` does not, and `rewrite` and the steps of `logic.strategy.steps` do\" becomes \"`x === y` does not, and the steps of `logic.strategy.steps` do\"."
+        },
+        "proofs": [
+          "HoleArguments.offered",
+          "HoleArguments.skipped",
+          "HoleEqualityCases.argument_goals",
+          "HoleEqualityCases.changed_head"
+        ]
+      },
+      {
+        "quote": "A **known value** is a fact `x === v` where `x` is a variable or a place's model, and `v` has no variable or is a constructor applied to terms, as RFC 0039 says. The goal and the facts are also read with `v` in place of `x`. No other equation rewrites a goal or a fact: `x === y` does not, and `rewrite` and the steps of `logic.strategy.steps` do.",
+        "scope": "One candidate substitution checks the resolved variable or captured place, its direct equation in either orientation, and the closed or constructor value. It preserves the meaning of goal and facts.",
+        "authority": {
+          "chapter": "spec/120-proposed-without-rewrite.md",
+          "rfc": "0120",
+          "passage": "`logic.hole.goal`: \"needs a `rewrite` or `g.substitute()`\" becomes \"needs `g.substitute()`\", and \"`x === y` does not, and `rewrite` and the steps of `logic.strategy.steps` do\" becomes \"`x === y` does not, and the steps of `logic.strategy.steps` do\"."
+        },
+        "proofs": [
+          "HoleValue.constructor_iff",
+          "HoleValue.occurrences",
+          "HoleValue.original",
+          "HoleValue.eligible",
+          "HoleValue.read",
+          "HoleValue.skipped",
+          "HoleValue.preserves",
+          "HoleValue.sound",
+          "HoleEqualityCases.known"
+        ]
+      }
+    ],
+    "open": "Cover the other goal forms, branch contexts, constructor knowledge, quantification and the interaction with the full hole procedure."
+  },
+  "logic.hole.linear": {
+    "parts": [
+      {
+        "quote": "Two atoms are the same atom when they are written the same once numerals are evaluated; an atom is never opened.",
+        "scope": "At numeral-normalized operands identical atom keys agree for every valuation, distinct keys can be separated and a retained equation constrains a valuation without changing a goal.",
+        "proofs": [
+          "ScopeLinear.atom_identity",
+          "ScopeLinear.opaque_atoms",
+          "ScopeLinear.equal_values",
+          "ScopeLinear.retained",
+          "ScopeLinear.successor",
+          "ScopeCases.arithmetic"
+        ]
+      }
+    ],
+    "open": "Ground numeral normalization, extraction of terms, natural number subtraction, solving and the limits of search."
+  },
+  "logic.hole.principle": {
+    "parts": [
+      {
+        "quote": "1. Known facts and the form of the goal, in no order that matters: `logic.hole.fact`, `logic.hole.goal`, `logic.hole.ruled-out`, `logic.hole.length` and `logic.hole.laws`; the first arm of a `match` that no fact excludes (`logic.match.rest`); a numeral against a bounded integer (`types.logical.snapshot.int`); and two terms that are equal up to written unfolding (`logic.unfold.scope`). 2. `compute`, which proves what evaluation alone decides. 3. `linear` (`logic.hole.linear`). 4. Equal arguments (`logic.hole.goal`).",
+        "scope": "The U1 alternative checks only the written expressions. Compute sees no extra facts and ordinary solvers receive the same prepared query as on a plain expansion.",
+        "proofs": [
+          "ScopeSearch.compute",
+          "ScopeSearch.identical",
+          "ScopeSearch.reflexivity"
+        ]
+      }
+    ],
+    "open": "Formalize the complete step inventory, ordering, limits, subgoal sharing and restrictions on splitting."
   },
   "logic.hole.store": {
     "complete": "At the proof storage interface, arbitrary ordinary proof nodes, calls and combinations are classified before storage. The kernel and goal are parameters to replay.",
@@ -6816,7 +7066,7 @@
       },
       {
         "quote": "Neither the search nor any other conversion opens or folds an application that no written `unfold!` names.",
-        "scope": "RFC 0101 adds named equations to strategies only. For direct conversion with no written markers the expanded sides must already agree. No name list supplies a U2 marker.",
+        "scope": "RFC 0101 adds named equations to strategies only. For direct conversion with no written markers the expanded sides must already agree. No name list supplies a U2 marker. Later comparison is unchanged by any sequence of successful proof bindings at fixed ordinary premises.",
         "exhaustive": "Every used definition in a forwarded subset has an authorized path with that version. Ordered opening justifies the original goal. The empty list changes nothing, the fact list is preserved, and even a successful step does not convert distinct unmarked types.",
         "authority": {
           "rfc": "0101",
@@ -6843,7 +7093,8 @@
           "WrittenEquation.exact_sites",
           "WrittenEquation.closed",
           "WrittenCases.no_effect",
-          "WrittenCases.silent"
+          "WrittenCases.silent",
+          "ProofUse.comparison"
         ]
       }
     ],
@@ -6920,7 +7171,7 @@
       },
       {
         "quote": "An opening never widens the ordinary visibility of a field, method or helper; this rule does not prescribe whether the language uses a private-by-default module rule or how visibility is spelled.",
-        "scope": "Keep ordinary path, field and member checks independent of every learned fact.",
+        "scope": "Keep ordinary path, field and member checks independent of every learned fact. A proof crossing a block must satisfy the audience and capture checks on the entire result and leaves the receiving opening scope intact.",
         "exhaustive": "All use positions require a reachable path and access to both container and member. The policy and caller are unchanged for every trace. No visibility spelling is assumed.",
         "proofs": [
           "OpeningScope.written",
@@ -6931,7 +7182,13 @@
           "OpeningAudience.accessible",
           "PrivacyCases.local_field",
           "PrivacyCases.outside",
-          "PrivacyCases.container"
+          "PrivacyCases.container",
+          "ProofBoundary.permitted",
+          "ProofBoundary.leaves",
+          "ProofBoundary.stops",
+          "ProofUse.stable",
+          "ScopeNames.receiver",
+          "ScopeNames.paths"
         ]
       },
       {
@@ -6997,12 +7254,12 @@
     }
   },
   "logic.unfold.scope": {
-    "open": "Prove the ordinary proof-value operations, escape under scope, reduction and noninterference with hole rules, including arithmetic. RFC 0120 replaces the removed rewrite syntax with a goal or signature. Review the earlier paper fixtures against RFC 0046.",
+    "complete": "At resolved, typed operands the comparison, checked equation and result boundary fix exactly what each written opening contributes. Subsequent steps see only the returned statements. The chapter is read with the accepted changes to named steps, known deciders and removal of rewrite. The scope claim is about the input and authority of each proof operation, independent of completeness of the solvers or implementation correspondence.",
     "parts": [
       {
         "quote": "Two logical terms are *equal up to written unfolding* when they are equal after each `unfold!(e)` written in them is replaced by `e`, in any number of positions. A goal `a === b` whose sides are equal up to written unfolding is proved by a hole (U1); in the chapter 13 core the proof is reflexivity, which the kernel checks by unfolding the definition.",
-        "scope": "Erase markers in arbitrary positions for the U1 reflexivity test. Check both operands and derive their definitional equality from the checked instances.",
-        "exhaustive": "A unique common expression exists exactly when alignment succeeds. For valid applications every output relates both expanded terms by congruence and exactly the listed checked equations.",
+        "scope": "Align both sides after erasing written sites, then check both sets of expansions and produce the ordinary equation of the expanded sides. The kernel evidence works for both transparency policies.",
+        "exhaustive": "Alignment and both checks are necessary and sufficient for this U1 proof. This handles any number and arrangement of sites, including none, either orientation, and invalid operands.",
         "proofs": [
           "WrittenEquality.stripped",
           "WrittenEquality.aligned",
@@ -7042,12 +7299,129 @@
           "WrittenCases.opaque_proof",
           "WrittenCases.both_sides",
           "WrittenCases.discard",
-          "WrittenExamples.let_value"
+          "WrittenExamples.let_value",
+          "ScopeSearch.reflexivity",
+          "ScopeCases.by_hole",
+          "EquationValue.encoding",
+          "EquationValue.exact_pair"
         ]
       },
       {
-        "quote": "No wildcard, recursive reveal or implicit source body opening is introduced by `compute`, `linear`, proof holes or conversion: a goal is proved through a body only where `unfold!` names it.",
-        "scope": "Neither direct proof conversion nor a hole reveals an unnamed application. Strategy grants are tracked separately and a step may act on occurrences introduced by a previous step.",
+        "quote": "Written as a goal (`prove!(f(args) === unfold!(f(args)))`, a signature, or a `rewrite f(args) => unfold!(f(args));` whose proof is a hole; `logic.rewrite.limits` applies to `u` after expansion) it gives an ordinary proof value: it may be bound, passed, returned, reversed with `sym` or composed through the existing equality lemmas, and leaves a block under the ordinary scope and signature rules without body-access authority.",
+        "scope": "Bind, pass, reverse, compose, lift through a function or substitute through a predicate. Exit checks the ordinary expanded result, live captured identities and audience. Explicit strategy requests supersede rewrite statements.",
+        "exhaustive": "Induction covers every proof term with any initial stack and each resolved lemma signature. Every accepted result is valid for each congruence respecting the checked openings and prior facts. The exit test covers every name and argument in the whole result.",
+        "authority": {
+          "chapter": "spec/120-proposed-without-rewrite.md",
+          "rfc": "0120",
+          "passage": "`logic.unfold.scope`: \"a signature, or a `rewrite f(args) => unfold!(f(args));` whose proof is a hole; `logic.rewrite.limits` applies to `u` after expansion\" becomes \"or a signature\"."
+        },
+        "proofs": [
+          "ProofBoundary.closed",
+          "ProofBoundary.permitted",
+          "ProofBoundary.leaves",
+          "ProofBoundary.stops",
+          "ProofBoundary.local_reference",
+          "ProofBlock.resolved",
+          "ProofBlock.from_stack",
+          "ProofBlock.proves",
+          "ProofBlock.accepted",
+          "ProofBlock.rejected",
+          "ProofBlock.modes",
+          "ProofExampleModel.interpreted",
+          "ProofExampleModel.composed",
+          "EquationValue.required",
+          "EquationValue.applied",
+          "EquationValue.rejected",
+          "EquationValue.substitute",
+          "EquationValue.sound",
+          "ProofUse.escape",
+          "ProofUse.sound",
+          "ScopeCases.returned",
+          "ScopeCases.reversed",
+          "ScopeCases.composition",
+          "ScopeCases.congruence",
+          "ScopeCases.substitution",
+          "ScopeCases.private_binding",
+          "ScopeNames.passed"
+        ]
+      },
+      {
+        "quote": "Obtaining or retaining it does not change logical comparison, open another application, or introduce an automatic equality-rewrite search.",
+        "scope": "Retaining adds one fact and preserves the frame. In particular the comparison for fixed ordinary premises, available bodies and scope cannot change, even when additional facts enable proof obligations.",
+        "exhaustive": "All finite sequences keep the prior facts and one result per step. No local binding, implicit substitution permission or new comparison rule is exposed.",
+        "proofs": [
+          "ProofUse.retained",
+          "ProofUse.rejected",
+          "ProofUse.stack",
+          "ProofUse.valid",
+          "ProofUse.stable",
+          "ProofUse.comparison",
+          "ScopeSearch.later",
+          "HolePolicy.after_block",
+          "HolePolicy.only_known",
+          "ScopeCases.explicit_only",
+          "HoleEqualityCases.one_proof",
+          "ScopeNames.receiver",
+          "ScopeNames.paths"
+        ]
+      },
+      {
+        "quote": "Ordinary proof-hole rules remain unchanged, including linear arithmetic's treatment of equal atoms under `logic.eq.use`.",
+        "scope": "Prepare the expanded goal and original facts. Calculation is independent of the context of facts. Linear forms on numeral-normalized keys use exactly those opaque keys and can exploit an equation as an ordinary constraint.",
+        "exhaustive": "For each method, any solver on the prepared input agrees with its invocation on the same plain expanded expression. All valuations distinguish distinct atom keys collectively, and agree on a retained equation exactly as on the extra arithmetic constraint.",
+        "proofs": [
+          "ScopeSearch.prepared",
+          "ScopeSearch.denied",
+          "ScopeSearch.unmarked",
+          "ScopeSearch.compute",
+          "ScopeSearch.identical",
+          "HoleEquation.oriented",
+          "HoleEquation.direct",
+          "HoleEquation.known",
+          "HoleEquation.reversed",
+          "HoleEquation.sound",
+          "ScopeLinear.atom_identity",
+          "ScopeLinear.opaque_atoms",
+          "ScopeLinear.equal_values",
+          "ScopeLinear.retained",
+          "ScopeLinear.successor",
+          "ScopeCases.arithmetic",
+          "HolePolicy.offered",
+          "HolePolicy.absent",
+          "HolePolicy.sound",
+          "HolePolicy.preserved",
+          "HolePolicy.composed"
+        ]
+      },
+      {
+        "quote": "Ordinary beta, let and match reduction remains available, but calls introduced by the expanded body stay opaque until separately opened.",
+        "scope": "Inside an expansion a resolved beta, let or known arm substitutes its arguments. An ordinary call or unknown match stays stuck. Further named strategies have their own permissions and limits.",
+        "exhaustive": "Reduction is determined for every resolved redex and every body shape, including newly introduced calls.",
+        "proofs": [
+          "ScopeReduction.reduced",
+          "ScopeReduction.blocked",
+          "ScopeReduction.after_insertion",
+          "ScopeNames.nested",
+          "WrittenExamples.ordered"
+        ]
+      },
+      {
+        "quote": "An equation concerns its captured argument versions.",
+        "scope": "Each local denotes a captured version. Both its continued availability and identity at the expected result are required.",
+        "exhaustive": "Any occurrence of an unavailable local rejects. Replacing a version by a distinct one changes the checked result even with both versions live.",
+        "proofs": [
+          "ProofBoundary.closed",
+          "ProofBoundary.local_reference",
+          "ProofBoundary.leaves",
+          "ProofBoundary.stops",
+          "ScopeCases.captures",
+          "ScopeNames.changed"
+        ]
+      },
+      {
+        "quote": "No wildcard, recursive reveal or implicit source body opening is introduced by `compute`, `linear`, proof holes or conversion:",
+        "scope": "Opening sites and separately supplied names account for the entire body authority. A further strategy can target an introduced call.",
+        "exhaustive": "Every successful named opening traces to a supplied and permitted path. Each plain solver request has the ordinary goal with no new authority.",
         "authority": {
           "rfc": "0101",
           "chapter": "spec/101-proposed-proof-strategies.md",
@@ -7071,10 +7445,62 @@
           "WrittenExamples.no_grant",
           "WrittenExamples.let_value",
           "WrittenEquation.exact_sites",
-          "WrittenEquation.closed"
+          "WrittenEquation.closed",
+          "ScopeSearch.unmarked",
+          "ScopeSearch.compute",
+          "ScopeSearch.identical",
+          "ScopeReduction.blocked"
+        ]
+      },
+      {
+        "quote": "a goal is proved through a body only where `unfold!` names it.",
+        "scope": "Together with explicit sites and strategy names, the known decider rule admits a computation for an eligible structural decision. It does not silently expand a written implementation or an arbitrary call.",
+        "exhaustive": "The decision criterion is necessary and sufficient for all resolved requests, including unknown fields and hand-written implementations. Every resulting bit agrees with its interpretation.",
+        "authority": {
+          "chapter": "spec/113-proposed-deciding-propositions.md",
+          "rfc": "0113",
+          "passage": "`logic.unfold.scope`: \"a goal is proved through a body only where `unfold!` names it\" gains \", or through a derived decider at known values (`logic.decide.known`)\"."
+        },
+        "proofs": [
+          "ScopeReduction.automatic",
+          "ScopeReduction.manual",
+          "ScopeReduction.separate",
+          "ScopeReduction.sound",
+          "ScopeNames.exceptions",
+          "WrittenStrategy.origin",
+          "WrittenStrategy.separate"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus-packages/logical-unfolding/different-application.reject.json": "ScopeNames.changed",
+      "litmus-packages/logical-unfolding/equation-compose.accept.json": "ScopeCases.composition",
+      "litmus-packages/logical-unfolding/equation-fold.accept.json": "ScopeCases.reversed",
+      "litmus-packages/logical-unfolding/equation-inline-rewrite.accept.json": "ScopeCases.returned",
+      "litmus-packages/logical-unfolding/equation-leaves-block.accept.json": "ScopeCases.returned",
+      "litmus-packages/logical-unfolding/equation-no-effect.reject.json": "ScopeCases.substitution",
+      "litmus-packages/logical-unfolding/equation-prop-rewrite.accept.json": "ScopeCases.explicit_only",
+      "litmus-packages/logical-unfolding/equation-substitution.accept.json": "ScopeCases.substitution",
+      "litmus-packages/logical-unfolding/equation-value.accept.json": "ScopeCases.by_hole",
+      "litmus-packages/logical-unfolding/inherent-to-trait.accept.json": "ScopeNames.passed",
+      "litmus-packages/logical-unfolding/new-capture.reject.json": "ScopeNames.changed",
+      "litmus-packages/logical-unfolding/opening-does-not-escape.reject.json": "ScopeNames.passed",
+      "litmus-packages/logical-unfolding/proof-leaves-block.accept.json": "ScopeNames.passed",
+      "litmus-packages/proof-strategies/names-a-closed-body.reject.json": "WrittenExamples.hidden",
+      "litmus-packages/proof-strategies/names-another-crate.reject.json": "WrittenExamples.hidden",
+      "litmus-packages/proof-strategies/steps-in-order.accept.json": "WrittenExamples.maximum",
+      "litmus/unfold-term/equation-by-hole.accept.prvb": "ScopeCases.by_hole",
+      "litmus/unfold-term/no-equation-without-unfold.reject.prvb": "ScopeCases.by_hole",
+      "litmus/unfold-term/opening-permission-directional-variant-2.reject.prvb": "ScopeNames.paths",
+      "litmus/unfold-term/opening-permission-directional-variant-3.accept.prvb": "ScopeNames.paths",
+      "litmus/unfold-term/opening-permission-directional-variant-4.accept.prvb": "ScopeNames.paths",
+      "litmus/unfold-term/opening-permission-directional-variant-5.reject.prvb": "ScopeNames.paths",
+      "litmus/unfold-term/opening-permission-directional-variant-6.reject.prvb": "ScopeNames.receiver",
+      "litmus/unfold-term/opening-permission-directional-variant-7.reject.prvb": "ScopeNames.paths",
+      "litmus/unfold-term/opening-permission-directional.accept.prvb": "ScopeNames.receiver",
+      "litmus/unfold-term/opening-scope-ends-variant-2.reject.prvb": "WrittenExamples.escaped",
+      "litmus/unfold-term/opening-scope-ends.accept.prvb": "WrittenExamples.escaped"
+    }
   },
   "logic.unfold.signature": {
     "complete": "Start with the resolved declaration spine in ordinary binder order, unique checked supplies, ordinary application obligations as a function of captured arguments and preceding bindings, and the resolved audiences. The ordering judgment uses all local jobs and the body uses before substitution. Already checked imports are external prerequisites. The body judgment is parametric. The rule determines the expanded signature and ordering independently of which body stage is supplied.",

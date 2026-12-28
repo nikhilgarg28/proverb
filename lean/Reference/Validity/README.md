@@ -691,6 +691,73 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Retaining an unfolding equation
+
+Consider a proof that `wrapper(n) === next(n)` followed by one that
+`next(n) === n + 1`. If a block returns their composition, the caller
+can reverse it to prove `n + 1 === wrapper(n)`. Neither intermediate
+statement enters the caller's context. The bodies the caller can open
+remain exactly the same.
+
+This is the boundary between
+[`logic.unfold.scope`](../../../spec/22-logical-unfolding.md) and
+[`logic.eq.use`](../../../spec/05-logic.md).
+[EquationValue](EquationValue.lean) checks the arguments of `sym`,
+`trans`, `congr` and `subst` at their instantiated types.
+[ProofBlock](ProofBlock.lean) checks ordinary proof terms against a stack
+of statements. A proof by written unfolding produces the equation of the
+expanded sides. [ProofBoundary](ProofBoundary.lean) checks its result
+against the expected type, live captures and audience.
+[ProofUse](ProofUse.lean) proves by induction that each successful
+binding adds exactly one true statement when the starting facts and
+the particular opening equations used are valid. The proof works for
+any congruence respecting the meaning of propositions. At fixed ordinary
+argument obligations, retaining proofs preserves comparison and access.
+
+[ScopeReduction](ScopeReduction.lean) distinguishes beta, let and
+known match arms from ordinary calls. Further openings need the
+separate permissions of [RFC 0101](../../../spec/101-proposed-proof-strategies.md).
+The automatic decision exception of
+[RFC 0113](../../../spec/113-proposed-deciding-propositions.md)
+uses the ground decider test. [ScopeSearch](ScopeSearch.lean)
+proves that plain solvers see the same goal as if the expanded term
+had been written directly. Compute sees no extra facts.
+[ScopeLinear](ScopeLinear.lean) separates the identity of a normalized
+atom from an equation constraining its arithmetic value.
+
+[HolePolicy](HolePolicy.lean) gives the automatic equality steps of
+[RFC 0104](../../../spec/104-proposed-proof-holes.md) a common
+interpretation. For every successful stack history and valid branch
+inputs, `preserved` proves the following consequences.
+
+* [HoleEquation](HoleEquation.lean) can use an equation in either
+  direction or join two facts once.
+* [HoleArm](HoleArm.lean) instantiates a match fact at a known arm.
+  At most one equation links the known value to the match subject.
+* [HoleArguments](HoleArguments.lean) leaves exactly the differing
+  arguments as goals after earlier alternatives fail. A dependency on
+  a differing argument blocks this step. Proving the remaining goals
+  justifies the original application equation.
+* [HoleValue](HoleValue.lean) reads the goal and facts again at a known
+  value. This preserves their meaning. It is the only automatic step
+  that can replace occurrences throughout both.
+* Linear comparison identifies identical atom keys. Other replacements
+  require an explicit request under
+  [RFC 0120](../../../spec/120-proposed-without-rewrite.md).
+
+[ProofExampleModel](ProofExampleModel.lean) interprets two openings
+while distinguishing unrelated calls and different arguments.
+`HolePolicy.composed` uses that model to separate a true local equation
+from a fact available to the caller. [ScopeCases](ScopeCases.lean),
+[ScopeNames](ScopeNames.lean) and [HoleEqualityCases](HoleEqualityCases.lean)
+exercise the decisions behind the 27 scope and 12 equality fixtures.
+Those links cover the relevant subjudgment. For instance the inference
+examples supply an equality goal and the witnesses check whether the
+given facts establish it. This leaves the inference policy in RFC 0088
+separate. The model takes resolved types, captured identities,
+normalized atom keys, arm evidence and the outcome of earlier search
+as inputs. Full proof search and checker correspondence remain separate.
+
 ### Converting proofs across written openings
 
 The additional expected-type conversion in
@@ -728,9 +795,8 @@ exercise the relevant decisions in 33 fixtures. For a fixture that ends
 with a search or arithmetic check, the witness covers which applications
 can open and what proposition reaches that check.
 
-The wider `logic.unfold.scope` rule still has open claims for ordinary
-proof values, reduction and proof holes. [RFC 0120](../../../spec/120-proposed-without-rewrite.md)
-removes the earlier reference to the `rewrite` statement. The internal
+[RFC 0120](../../../spec/120-proposed-without-rewrite.md) removes the
+earlier reference to the `rewrite` statement. The internal
 equation proof for sealed bodies remains applicable.
 
 ### Checking openings in signatures

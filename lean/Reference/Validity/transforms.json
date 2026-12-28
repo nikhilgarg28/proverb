@@ -536,6 +536,105 @@
     }
   },
   "Proof obligations": {
+    "HolePolicy": {
+      "Reference.Validity.HolePolicy.offer": ["absent", "composed", "offered"],
+      "evidence": ["after_block", "only_known", "preserved", "sound"],
+      "stage": ["stage"]
+    },
+    "HoleArm": {
+      "Reference.Validity.HoleArm.readArm": ["available", "missing", "no_chain", "replace"],
+      "evidence": ["sound"],
+      "stage": ["stage"]
+    },
+    "HoleEqualityCases": {
+      "Reference.Validity.EquationValue.invoke": ["by_hand"],
+      "Reference.Validity.HoleArguments.offer": ["argument_goals", "changed_head"],
+      "Reference.Validity.HoleEquation.prove": ["middle"],
+      "Reference.Validity.HoleValue.alternate": ["known"],
+      "Reference.Validity.StrategyFacts.substitute": ["one_proof"]
+    },
+    "ScopeNames": {
+      "Reference.Validity.ProofBlock.run": ["changed"],
+      "Reference.Validity.ScopeReduction.decideValue": ["exceptions"],
+      "Reference.Validity.ScopeReduction.reduce": ["nested"],
+      "Reference.Validity.WrittenStrategy.run": ["passed", "paths", "receiver"]
+    },
+    "ScopeCases": {
+      "Reference.Validity.ProofBlock.run": ["by_hole", "captures", "composition", "congruence", "reversed", "substitution"],
+      "Reference.Validity.ProofUse.retain": ["arithmetic", "private_binding", "returned"],
+      "Reference.Validity.StrategyFacts.substitute": ["explicit_only"]
+    },
+    "ScopeLinear": {
+      "Reference.Validity.ScopeLinear.denote": ["opaque_atoms", "successor"],
+      "evidence": ["atom_identity", "equal_values", "retained"]
+    },
+    "ScopeSearch": {
+      "Reference.Validity.ProofBlock.run": ["reflexivity"],
+      "Reference.Validity.ScopeSearch.prepare": ["compute", "denied", "identical"],
+      "evidence": ["later", "unmarked"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ScopeSearch.prepare": ["prepared"]
+    },
+    "ScopeReduction": {
+      "Reference.Validity.ScopeReduction.decideValue": ["manual", "separate"],
+      "Reference.Validity.ScopeReduction.reduce": ["after_insertion", "blocked", "reduced"],
+      "evidence": ["automatic", "sound"],
+      "stage": ["stage"]
+    },
+    "HoleValue": {
+      "Reference.Validity.HoleValue.allowed": ["eligible"],
+      "Reference.Validity.HoleValue.alternate": ["read", "skipped"],
+      "Reference.Validity.HoleValue.constructorHead": ["constructor_iff"],
+      "Reference.Validity.HoleValue.put": ["occurrences", "original"],
+      "evidence": ["preserves", "sound"],
+      "stage": ["stage"]
+    },
+    "HoleArguments": {
+      "Reference.Validity.HoleArguments.offer": ["offered", "skipped"],
+      "Reference.Validity.HoleArguments.scan": ["aligned"],
+      "evidence": ["lifted", "sound"],
+      "stage": ["stage"]
+    },
+    "HoleEquation": {
+      "Reference.Validity.HoleEquation.edges": ["oriented"],
+      "Reference.Validity.HoleEquation.prove": ["known", "reversed"],
+      "evidence": ["direct", "sound"],
+      "stage": ["stage"]
+    },
+    "ProofExampleModel": {
+      "Reference.Validity.ProofBlock.run": ["composed"],
+      "evidence": ["interpreted"]
+    },
+    "ProofUse": {
+      "Reference.Validity.ProofUse.retain": ["rejected"],
+      "Reference.Validity.WrittenCheck.verify": ["comparison"],
+      "evidence": ["escape", "sound", "stable", "stack", "valid"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ProofUse.retain": ["retained"]
+    },
+    "ProofBlock": {
+      "Reference.Validity.ProofBlock.arguments": ["resolved"],
+      "Reference.Validity.ProofBlock.eval": ["proves"],
+      "Reference.Validity.ProofBlock.run": ["modes", "rejected"],
+      "evidence": ["from_stack"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ProofBlock.run": ["accepted"]
+    },
+    "ProofBoundary": {
+      "Reference.Validity.ProofBoundary.fits": ["closed"],
+      "Reference.Validity.ProofBoundary.leave": ["local_reference", "stops"],
+      "Reference.Validity.ProofBoundary.permit": ["permitted"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ProofBoundary.leave": ["leaves"]
+    },
+    "EquationValue": {
+      "Reference.Validity.EquationValue.invoke": ["rejected"],
+      "Reference.Validity.EquationValue.same": ["encoding", "exact_pair"],
+      "Reference.Validity.EquationValue.signature": ["required"],
+      "evidence": ["sound", "substitute"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.EquationValue.invoke": ["applied"]
+    },
     "WrittenExamples": {
       "Reference.Validity.WrittenConversion.elaborate": ["let_value"],
       "Reference.Validity.WrittenStrategy.run": ["escaped", "hidden", "maximum", "no_grant", "ordered", "propositions", "selected", "unrelated"]

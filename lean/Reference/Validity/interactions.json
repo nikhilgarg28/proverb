@@ -3663,5 +3663,136 @@
         "scope": "A second named opening may see a newly introduced call. An earlier name is never retried implicitly."
       }
     ]
+  },
+  "Ordinary proofs after written unfolding": {
+    "rules": [
+      "logic.decide.known",
+      "logic.eq.replace",
+      "logic.eq.use",
+      "logic.hole.fact",
+      "logic.hole.goal",
+      "logic.hole.linear",
+      "logic.hole.principle",
+      "logic.unfold.open",
+      "logic.unfold.privacy",
+      "logic.unfold.scope"
+    ],
+    "open": "Supply typed inputs, current branch information, ordinary evaluation and argument obligations from the surrounding judgments. Integrate the separate solver steps into complete proof search.",
+    "evidence": [
+      {
+        "proof": "ProofUse.stable",
+        "rules": [
+          "logic.unfold.scope",
+          "logic.unfold.privacy"
+        ],
+        "scope": "A stack history cannot export opening permission even as new statements become usable."
+      },
+      {
+        "proof": "ProofUse.comparison",
+        "rules": [
+          "logic.unfold.scope",
+          "logic.unfold.open"
+        ],
+        "scope": "A retained equation preserves the exact written comparison for the same resolved operands."
+      },
+      {
+        "proof": "ProofUse.sound",
+        "rules": [
+          "logic.unfold.scope",
+          "logic.eq.use"
+        ],
+        "scope": "All checked equations and explicit calls compose in one interpretation."
+      },
+      {
+        "proof": "ProofExampleModel.composed",
+        "rules": [
+          "logic.unfold.scope",
+          "logic.eq.use"
+        ],
+        "scope": "Two licensed equations and explicit lemmas compose in a model distinguishing unrelated calls."
+      },
+      {
+        "proof": "ScopeCases.substitution",
+        "rules": [
+          "logic.unfold.scope",
+          "logic.eq.use",
+          "logic.eq.replace"
+        ],
+        "scope": "An unfolding statement fills the first proof argument of explicit predicate substitution."
+      },
+      {
+        "proof": "ScopeReduction.automatic",
+        "rules": [
+          "logic.unfold.scope",
+          "logic.decide.known"
+        ],
+        "scope": "At the automatic computation boundary only the ground decider condition enables a bit."
+      },
+      {
+        "proof": "ScopeLinear.retained",
+        "rules": [
+          "logic.unfold.scope",
+          "logic.eq.use",
+          "logic.hole.linear"
+        ],
+        "scope": "Preparing a linear query forwards precisely the returned equation and does not modify the plain goal."
+      },
+      {
+        "proof": "HoleValue.sound",
+        "rules": [
+          "logic.eq.use",
+          "logic.hole.goal"
+        ],
+        "scope": "Putting a known value in both goal and facts preserves their interpretation."
+      },
+      {
+        "proof": "HoleEquation.sound",
+        "rules": [
+          "logic.eq.use",
+          "logic.hole.fact"
+        ],
+        "scope": "The positive fact step follows from the same congruence used for explicit calls."
+      },
+      {
+        "proof": "ScopeSearch.reflexivity",
+        "rules": [
+          "logic.unfold.scope",
+          "logic.hole.principle"
+        ],
+        "scope": "The U1 alternative and the ordinary equation have exactly the same approved operands."
+      },
+      {
+        "proof": "HoleArm.sound",
+        "rules": [
+          "logic.eq.use",
+          "logic.hole.fact"
+        ],
+        "scope": "The single direct link transports branch knowledge to the subject of the match, so its instantiated arm holds."
+      },
+      {
+        "proof": "HolePolicy.preserved",
+        "rules": [
+          "logic.unfold.scope",
+          "logic.eq.use"
+        ],
+        "scope": "The five automatic steps preserve truth, or reduce to sufficient obligations, after every successful stack history under valid opening and branch inputs."
+      },
+      {
+        "proof": "HolePolicy.composed",
+        "rules": [
+          "logic.unfold.scope",
+          "logic.eq.use"
+        ],
+        "scope": "With a valid history of one composite proof, the reverse result is available. A true intermediate equation and a false unrelated one are both unavailable."
+      },
+      {
+        "proof": "HolePolicy.only_known",
+        "rules": [
+          "logic.unfold.scope",
+          "logic.eq.use"
+        ],
+        "scope": "Only the known value case of the automatic interface produces another goal and fact reading together."
+      }
+    ]
   }
 }

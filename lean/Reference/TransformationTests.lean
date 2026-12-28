@@ -1109,6 +1109,37 @@ example (g : Validity.StrategyGoal.Goal) :
 
 end
 
+section
+open Validity.SignatureCases (member)
+open Validity.EquationValue (same)
+open Validity.ScopeCases (initial boundary successor inc plusOne)
+open Validity.EquationCases (x y)
+
+example : RuleTask.apply (some (Transforms.EquationValue.stage (.sym x y) [same x y]))
+    .pending = .advance (.filled (same y x)) := rfl
+example : RuleTask.apply (some (Transforms.ProofBoundary.stage (boundary inc) plusOne))
+    .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.ProofBlock.stage member .transparent [] successor))
+    .pending = .advance (.filled (same inc plusOne)) := rfl
+example : RuleTask.apply (some (Transforms.ProofUse.stage .sealed successor initial))
+    .pending = .advance (.filled ⟨member,[same inc plusOne]⟩) := rfl
+example : RuleTask.apply (some (Transforms.HoleEquation.stage [same x y] (y,x)))
+    .pending = .advance (.filled true) := rfl
+example : RuleTask.apply (some (Transforms.HoleArguments.stage ⟨false,x,x,[⟨0,[],x,y⟩]⟩))
+    .pending = .advance (.filled (some [same x y])) := rfl
+example : RuleTask.apply (some (Transforms.HoleValue.stage (Validity.HoleEqualityCases.replace y)))
+    .pending = .advance (.filled none) := rfl
+example : RuleTask.apply (some (Transforms.ScopeReduction.stage (.call inc plusOne)))
+    .pending = .advance (.filled none) := rfl
+example : RuleTask.apply (some (Transforms.ScopeSearch.stage ⟨member,[same x y]⟩ .compute
+    (.body (.plain inc)))) .pending = .advance (.filled ⟨inc,[]⟩) := rfl
+example : RuleTask.apply (some (Transforms.HoleArm.stage 0 ⟨none,none,[]⟩))
+    .pending = .advance (.filled none) := rfl
+example : RuleTask.apply (some (Transforms.HolePolicy.stage [same x y] (.atoms x y)))
+    .pending = .advance (.filled none) := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -1206,7 +1237,15 @@ run_cmd do
         `Reference.Validity.WrittenEquality, `Reference.Validity.WrittenCheck,
         `Reference.Validity.WrittenEquation, `Reference.Validity.WrittenEvidence,
         `Reference.Validity.WrittenConversion, `Reference.Validity.WrittenStrategy,
-        `Reference.Validity.WrittenCases, `Reference.Validity.WrittenExamples].any
+        `Reference.Validity.WrittenCases, `Reference.Validity.WrittenExamples,
+        `Reference.Validity.EquationValue, `Reference.Validity.ProofBoundary,
+        `Reference.Validity.ProofBlock, `Reference.Validity.ProofUse,
+        `Reference.Validity.ProofExampleModel, `Reference.Validity.HoleEquation,
+        `Reference.Validity.HoleArguments, `Reference.Validity.HoleValue,
+        `Reference.Validity.ScopeReduction, `Reference.Validity.ScopeSearch,
+        `Reference.Validity.ScopeLinear, `Reference.Validity.ScopeCases,
+        `Reference.Validity.ScopeNames, `Reference.Validity.HoleEqualityCases,
+        `Reference.Validity.HoleArm, `Reference.Validity.HolePolicy].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do
