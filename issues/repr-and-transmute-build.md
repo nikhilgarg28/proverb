@@ -2132,3 +2132,30 @@ builder in a temporary copy of that test returned false. The
 generic program ran in dev and release on all three backends.
 The negative test passed at pass(&a) and the test of a snapshot
 without a real loan passed too.
+
+### Cost of an eight-field derive
+
+A single-threaded release check of 200 repr(C) records, each with
+eight u32 fields and Copy, took 0.626 CPU seconds at the median of
+five runs with a warm library. Adding IntoBytes, TryFromBytes and
+FromBytes took 132.879 CPU seconds in one run, about 661 ms more
+per record. Wall time on the shared host was 436.884 seconds.
+The timing report attributed 115.208 seconds to the chapter 13
+front end and 276.089 seconds to checking the resulting declarations
+and bodies. This is well over the 1 ms threshold for profiling.
+
+Callgrind on a smaller pair of records counted 960,820,431
+instructions for Copy and 5,045,043,141 for all four derives.
+The second profile spent 2,915,785,921 instructions filling holes
+in logical terms, including 2,496,907,399 finding proofs. The
+generated checks, readers and writers carry checked proofs for
+each field. Bypassing proof checking would change the trust model.
+The cost of deriving these classes remains a performance issue.
+
+The other workload had 1,000 functions, each converting a u32 into
+a transparent wrapper. A call to an ordinary wrapper constructor
+requiring proofs of x === x and x <= u32::MAX took 1,435,494,926
+instructions for the whole file. With x.coerce() the file took
+1,574,046,938 instructions, 9.65% more. Five checks per file took
+median CPU times of 0.626 and 0.662 seconds respectively. Both
+Callgrind runs reported a brk segment warning and completed.
