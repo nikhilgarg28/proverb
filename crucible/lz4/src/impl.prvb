@@ -1,0 +1,171 @@
+use super::{Plain, decode};
+
+fn encode_short(input: &[u8], block: &mut [u8])
+    needs(@(input.len() < 15), @(block.len() === 1 + input.len()))
+    gives(
+        @(final!(block).len() === 1 + input.len()),
+        @(final!(block)[0] >> 4 === input.len()),
+        @(final!(block)[0] === (input.len() << 4)),
+        @Payload(snapshots(snap!(final!(block))), snapshots(snap!(input)), input.len()),
+    )
+{
+    let n = input.len() as u8;
+    let token = n << 4;
+    let _header: @(token >> 4 === input.len()) = _;
+    let _exact_token: @(token === (input.len() << 4)) = _;
+    use std::logical::{written, kept, congr, trans};
+    let bytes = snapshots(snap!(block));
+    let _length: @(length(bytes) === 1 + input.len()) = _;
+    let x = snap!(token);
+    block[0] = token;
+    let mut size: @(block.len() === 1 + input.len()) = _;
+    let exact = written(bytes, 0, |_u: Snap<u8>| x)(_, _);
+    let mut tag: @(block[0] === token) = congr(exact, |b: Snap<u8>| u8::model(b));
+    let mut i = 0usize;
+    let mut bound: @(i <= input.len()) = _;
+    let mut copied: @(
+        forall |j: Nat|
+            j < i ==> 1 + j < block.len() ==> j < input.len() ==> block[1 + j] === input[j]
+    ) =
+        |_j, _h, _b, _c| unreachable(_);
+    while i < input.len() {
+        let old = snapshots(snap!(block));
+        let _len: @(length(old) === 1 + input.len()) = _;
+        let previous = copied;
+        let head = tag;
+        let at = model!(i);
+        let value = input[i];
+        let v = snap!(value);
+        block[1 + i] = value;
+        size = _;
+        let same: @(read_at(snapshots(snap!(block)), 0, _) === read_at(old, 0, _)) =
+            kept(old, 1 + at, |_u: Snap<u8>| v, 0)(_, _, _);
+        tag = trans(congr(same, |b: Snap<u8>| u8::model(b)), head);
+        i += 1;
+        bound = _;
+        copied = |j, _h, _b, c| {
+            if decide!(j < at) {
+                let keep: @(read_at(snapshots(snap!(block)), 1 + j, _) === read_at(old, 1 + j, _)) =
+                    kept(old, 1 + at, |_u: Snap<u8>| v, 1 + j)(_, _, _);
+                trans(congr(keep, |b: Snap<u8>| u8::model(b)), previous(j, _, _, c))
+            } else {
+                let _at: @(at === j) = _;
+                let write: @(read_at(snapshots(snap!(block)), 1 + at, _) === v) =
+                    written(old, 1 + at, |_u: Snap<u8>| v)(_, _);
+                let _here: @(block[1 + at] === input[at]) =
+                    congr(write, |b: Snap<u8>| u8::model(b));
+                let moved: @(
+                    j < input.len() ==> 1 + j < block.len() ==> block[1 + j] === input[j]
+                ) =
+                    std::logical::subst(
+                        _at,
+                        |p: Nat| p < input.len()
+                            ==> 1 + p < block.len() ==> block[1 + p] === input[p],
+                        |_a, _b| _here,
+                    );
+                moved(c, _b)
+            }
+        };
+    }
+    let _all: @(forall |j: Nat| j < input.len() ==> block[1 + j] === input[j]) =
+        |j, h| copied(j, _, _, h);
+    let _token: @(block[0] >> 4 === input.len()) = prove!(_)
+        by |g: std::proof::Goal| g.search(names!());
+    let _canonical: @(block[0] === (input.len() << 4)) = prove!(_)
+        by |g: std::proof::Goal| g.search(names!());
+    let data = snapshots(snap!(input));
+    let bytes = snapshots(snap!(block));
+    let _size: @(length(bytes) === 1 + input.len()) = _;
+    let _len: @(length(data) === input.len()) = _;
+    let _payload: @Payload(bytes, data, input.len()) = Payload::Literals @ (_, _, _all);
+}
+
+fn unpack(input: &[u8], out: &mut [u8]) -> (size: usize)
+    needs(
+        @(0 < input.len()),
+        @(input[0] >> 4 < 15),
+        @((input[0] >> 4) + 1 === input.len()),
+        @(input.len() <= out.len() + 1),
+    )
+    gives(
+        @(size + 1 === input.len()),
+        @(size <= final!(out).len()),
+        @Payload(snapshots(snap!(input)), snapshots(snap!(final!(out))), size),
+    )
+{
+    let bytes = snapshots(snap!(input));
+    let _size: @(length(bytes) === input.len()) = _;
+    let b: @(0 < length(bytes)) = _;
+    let n = input[0] >> 4;
+    let head: @(n === u8::model(read_at(bytes, 0, b)) >> 4) = _;
+    let small: @(n < 15) = _;
+    let size: @(n + 1 === length(bytes)) = _;
+    let fits: @(n <= out.len()) = _;
+    let cap = out.len();
+    let room: @Plain(bytes, cap) = Plain::Fits(b, model!(n)) @ (head, small, size, fits);
+    match decode(&input, &mut out) {
+        None => {
+            let no: @(!Plain(bytes, cap)) = _;
+            std::ops::unreachable(no(room))
+        },
+        Some(size) => {
+            let read: @(
+                Plain(bytes, cap)
+                    ==> (
+                        size + 1 === input.len()
+                            && forall |i: Nat|
+                                i < size
+                                    ==> i < out.len()
+                                        ==> 1 + i < input.len() ==> out[i] === input[1 + i]
+                    )
+            ) = _;
+            let _all = read(room);
+            let _size: @(size + 1 === input.len()) = _;
+            let copy: @(
+                forall |j: Nat|
+                    j < size ==> j < out.len() ==> 1 + j < input.len() ==> out[j] === input[1 + j]
+            ) = _;
+            let data = snapshots(snap!(out));
+            let _length: @(out.len() === length(data)) = _;
+            let result: @Payload(bytes, data, size) = Payload::Literals @ (
+                _,
+                _,
+                |j, h| std::logical::sym(copy(j, h, _, _)),
+            );
+            return size # (_size, _, result);
+        },
+    }
+}
+
+logic fn roundtrip(
+    input: Bytes,
+    block: Bytes,
+    out: Bytes,
+    n: Nat,
+    size: @(n === length(input)),
+    fits: @(n <= length(out)),
+    encoded: @Payload(block, input, length(input)),
+    decoded: @Payload(block, out, n),
+) -> @(
+    forall |i: Nat|
+        i < length(input) ==> u8::model(read_at(out, i, _)) === u8::model(read_at(input, i, _))
+) {
+    let Payload::Literals @ (_, _, written) = encoded;
+    let Payload::Literals @ (_, _, read) = decoded;
+    |i, h| std::logical::trans(std::logical::sym(read(i, _)), written(i, h))
+}
+
+fn encode_then_decode(input: &[u8], block: &mut [u8], out: &mut [u8])
+    needs(@(input.len() < 15), @(block.len() === 1 + input.len()), @(input.len() <= out.len()))
+{
+    encode_short(&input, &mut block);
+    let n = unpack(&block, &mut out);
+    prove!(n === input.len());
+    prove!(forall |i: Nat| i < input.len() ==> out[i] === input[i])
+        by {
+            let src = snapshots(snap!(input));
+            let dst = snapshots(snap!(out));
+            let bytes = snapshots(snap!(block));
+            roundtrip(src, bytes, dst, model!(n), _, _, _, _)
+        };
+}

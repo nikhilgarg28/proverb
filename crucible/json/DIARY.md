@@ -1,12 +1,42 @@
 # 02 · JSON diary
 
+## One public theorem, two ways to reach it
+
+The [spec](src/spec.prvb) lifts a fact I originally had to derive in
+the test package into the library. The [outside caller](tests/documents.prvb#L173-L196)
+can now pass the success proof from `project` to `selected` and get a
+`LastValue` proof. It no longer needs to unpack a parse tree.
+
+I wanted the private scenario to try a different route. It locates a
+field, checks for a nonempty span and emits it into a document-sized
+buffer. At that point the caller has a document proof and a compaction
+proof. Bare `prove!` couldn't turn those into the last-match claim.
+The [filled block](src/impl.prvb#L64) constructs `Projection::Field` with
+the actual span and applies the same public theorem. This is where the
+public model pays for itself. A caller can assemble the evidence even
+when it came from two different operations.
+
+I changed the claim and its proof to use the entire input as the query.
+P0312 at the projection constructor caught the mismatch. A much worse
+edit passed verification. I made `project` return `None` unconditionally.
+Four of eight runtime tests caught it. The public theorem needs a
+successful result and the private scenario exercises the other path.
+Neither forces `project` to succeed. A client with a checked nonempty
+span and enough space *can* demand success from `emit`.
+
+All eight tests passed in development and release. In three samples
+of the [existing benchmark](README.md#work-per-call), the median fresh
+check took 1,975.74 ms and the release workload took 518 ns per call.
+These figures cover the package with the new API. The runtime driver
+still exercises the original workload.
+
 ## Can a caller rely on the last matching field?
 
 I wanted the proof to distinguish these three answers for the query `a`
 on `{"a":1,"a":2,"b":{"a":3}}`. The first match is 1, the last top-level
 match is 2, and the last occurrence anywhere is 3. Only **2** is right.
 
-The [client](tests/documents.prvb#L172-L219) now derives two facts from a
+The [client](tests/documents.prvb#L173-L196) now derives two facts from a
 successful `project`. The selected name matches the requested sequence of
 Unicode scalars, and **every later top-level field has a different name**.
 The output is the compaction of precisely the selected value's source span.
@@ -54,7 +84,7 @@ for the field names, the boundaries of values and the bytes written.
   due. This rules out a trailing comma. Closing the root and consuming the
   trailing whitespace yields `Document`. Both `valid` returning true and
   `compact` succeeding now carry evidence of acceptance by this grammar.
-- [Projection](src/lib.prvb#L348-L429) feeds the selected slice to the
+- [Projection](src/lib.prvb#L348-L402) feeds the selected slice to the
   existing `Compact` relation. The slice model reduced directly to
   `drop_list(lo, take_list(hi, xs))`. That was a pleasant surprise after
   the work needed to transport cursor equalities elsewhere.
@@ -64,7 +94,7 @@ for the field names, the boundaries of values and the bytes written.
 I split the public operation into [locate](src/lib.prvb#L92-L129) and
 [write_field](src/lib.prvb#L357-L403). The existing `project` uses both.
 The second call requires evidence relating this span to this input and
-query. In [emit](tests/documents.prvb#L225-L246), a buffer at least as
+query. In [emit](src/impl.prvb#L42-L62), a buffer at least as
 large as the uncompressed span rules out `None`. The key model and proof
 arguments disappear at runtime. A shorter buffer can suffice when there
 is whitespace to remove.
@@ -88,7 +118,7 @@ passed, as did all eight package tests in both profiles.
 
 ### What was hard to express?
 
-The [client's logic helper](tests/documents.prvb#L185-L196) is short. I
+The [logic helper, now exported as `selected`](src/impl.prvb#L29-L40) is short. I
 first tried unpacking the existential witnesses in the runtime function.
 That got P0232 because a match on a proof must produce a proof. Separating
 the small reasoning step made it clear that the output size comes only

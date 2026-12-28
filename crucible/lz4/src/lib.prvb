@@ -483,3 +483,9 @@ pub fn decode(input: &[u8], output: &mut [u8]) -> (size: Option<usize>)
         first = |h| unreachable(no(h));
     }
 }
+
+#[path = "spec.prvb"]
+pub spec mod api;
+
+#[path = "impl.prvb"]
+impl mod api;

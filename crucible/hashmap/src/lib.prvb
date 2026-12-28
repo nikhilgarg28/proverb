@@ -563,3 +563,9 @@ pub fn grow<K: Copy + Key, V: Copy, const M: usize>(slots: &[Slot<K, V>]) -> Opt
     }
     Some(next)
 }
+
+#[path = "spec.prvb"]
+pub spec mod api;
+
+#[path = "impl.prvb"]
+impl mod api;

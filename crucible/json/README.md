@@ -17,11 +17,19 @@ The writers return `Some(n)` for the first `n` bytes or `None` for invalid
 input, a failed selection or insufficient space. Discard partial output on
 failure. The writer preserves token spellings and consumes existing values.
 
+## A spec for field selection
+
+The [spec](src/spec.prvb) exposes `selected` to turn a successful
+`project` into evidence of the last matching field. The
+[implementation](src/impl.prvb) also proves the same property for a
+two-step caller that uses `locate` followed by `emit`. A buffer as long as
+the document suffices for every field it can select.
+
 ## Checked guarantees
 
 A successful parse covers the whole input under the example's grammar.
-The [projection client](tests/documents.prvb#L172-L219) uses the
-[parse proof](src/document.prvb#L425-L540) to show the selected field
+The [projection client](tests/documents.prvb#L173-L196) uses the
+[public theorem](src/impl.prvb#L29-L40) to show the selected field
 matches the requested name and every later top-level field differs.
 `Compact` relates the returned bytes to precisely this field's source span.
 
@@ -29,7 +37,7 @@ To separate validation from writing, `locate(input, key)` returns
 `None` on rejection, an empty span when there is no match, or the selected
 half-open span. [write_field](src/lib.prvb#L357-L403) takes a nonempty span,
 the logical key and evidence that the span came from this input and query.
-The [second client](tests/documents.prvb#L225-L246) proves writing that
+The [emit wrapper](src/impl.prvb#L42-L62) proves writing that
 span into a buffer at least as large as the span must succeed.
 
 These are guarantees about accepted inputs. The [diary](DIARY.md) covers

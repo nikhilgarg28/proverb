@@ -13,6 +13,15 @@ requires a positive distance into the available history and enough space
 for the whole match. The proof also preserves the history and relates
 every newly written byte to the one at the given distance.
 
+## A spec for short literal blocks
+
+The [spec](src/spec.prvb) pairs a short encoder with an infallible call
+to the existing decoder. Its [implementation](src/impl.prvb) proves that
+decoding recovers every input byte for lengths 0 through 14, given a block
+buffer exactly one byte longer and sufficient output space. A
+[client](tests/blocks.prvb#L130) applies the theorem and tests both limits.
+Two distinct blocks can decode to the same bytes.
+
 ## Checked guarantees
 
 On success [decode](src/lib.prvb#L192) returns a count within the original

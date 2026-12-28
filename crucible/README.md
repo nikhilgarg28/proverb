@@ -9,6 +9,30 @@ If a compiler or library gap blocks one, save the smallest reproducer, link
 it here and take the next independent item.
 The numbers stay with the programs even when priorities change.
 
+## Reading the specs
+
+Start at the bottom of each spec file. The final function is a small program
+with a claim about its result. The signatures above it tell you which
+facts a caller can keep and which theorems a caller can apply.
+
+| Case | Spec | Implementation | Independent caller |
+|---|---|---|---|
+| Map | [Write one key twice](hashmap/src/spec.prvb) | [Prove the second write fits and wins](hashmap/src/impl.prvb#L94) | [Iterate for any nonempty list of values](hashmap/tests/updates.prvb) |
+| LZ4 | [Round-trip 0–14 literal bytes](lz4/src/spec.prvb) | [Connect the two payloads](lz4/src/impl.prvb#L158) | [Use the law and check both limits](lz4/tests/blocks.prvb#L130) |
+| JSON | [Locate a field and emit it](json/src/spec.prvb) | [Identify the last matching field](json/src/impl.prvb#L64) | [Apply the same theorem to a one-call projection](json/tests/documents.prvb#L173) |
+
+Each package pairs a public `spec mod api` with an `impl mod api` over
+the existing algorithms. The compiler checks the public contracts, theorem
+signatures and their implementations. Only the unfinished scenario has
+`#[cfg(false)]` so the package can contain both copies. The implementation
+copies the entire function and fills in each `todo` with proof steps.
+The completed function checks for arbitrary inputs satisfying its `needs`.
+
+I compared the three functions byte for byte outside the four replacements.
+This was a one-time check. The compiler does not enforce the copy rule.
+Removing the proof blocks left all four goals unproved. Each diary records
+what happened when I changed the program or the claim.
+
 ## Field notes
 
 My most useful test was to make a client depend on a theorem, then

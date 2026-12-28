@@ -1,5 +1,6 @@
-use lz4::{decode, Plain};
-use std::logical::{Model, read_at, length, snapshots};
+use lz4::decode;
+use lz4::api::{encode_short, unpack, roundtrip};
+use std::logical::{length, snapshots};
 
 fn check(block: &[u8], expected: &[u8]) needs(&Abort) {
     let mut bytes = [0xa5u8; 64];
@@ -9,8 +10,8 @@ fn check(block: &[u8], expected: &[u8]) needs(&Abort) {
         Some(n) => n,
         None => return assert(false),
     };
-    let input = snapshots<u8>(snap!(block));
-    let output = snapshots<u8>(snap!(out));
+    let input = snapshots(snap!(block));
+    let output = snapshots(snap!(out));
     let _input: @(length(input) === block.len()) = _;
     let _output: @(length(output) === out.len()) = _;
     let decoded: @lz4::Decoded(input, output, size) = _;
@@ -116,64 +117,70 @@ fn terminal_restrictions() needs(Abort) {
     reject(&late[..]);
 }
 
-// Sufficient space and a single short token rule out failure. Neither
-// an abort capability nor a comparison loop is needed by this client.
-fn unpack(input: &[u8], out: &mut [u8]) -> (size: usize)
-    needs(
-        @(0 < input.len()),
-        @(input[0] >> 4 < 15),
-        @((input[0] >> 4) + 1 === input.len()),
-        @(input.len() <= out.len() + 1),
-    )
-    gives(
-        @(size + 1 === input.len()),
-        @(size <= final!(out).len()),
-        @(forall |j: Nat| j < size ==> final!(out)[j] === input[1 + j]),
-    )
-{
-    let bytes = snapshots<u8>(snap!(input));
-    let _size: @(length(bytes) === input.len()) = _;
-    let b: @(0 < length(bytes)) = _;
-    let n = input[0] >> 4;
-    let head: @(n === u8::model(read_at(bytes, 0, b)) >> 4) = _;
-    let small: @(n < 15) = _;
-    let size: @(n + 1 === length(bytes)) = _;
-    let fits: @(n <= out.len()) = _;
-    let cap = out.len();
-    let room: @Plain(bytes, cap) = Plain::Fits(b, model!(n)) @ (head, small, size, fits);
-    match decode(&input, &mut out) {
-        None => {
-            let no: @(!Plain(bytes, cap)) = _;
-            std::ops::unreachable(no(room))
-        },
-        Some(size) => {
-            let read: @(
-                Plain(bytes, cap)
-                    ==> (
-                        size + 1 === input.len()
-                            && forall |i: Nat|
-                                i < size
-                                    ==> i < out.len()
-                                        ==> 1 + i < input.len() ==> out[i] === input[1 + i]
-                    )
-            ) = _;
-            let _all = read(room);
-            let _size: @(size + 1 === input.len()) = _;
-            let copy: @(
-                forall |j: Nat|
-                    j < size ==> j < out.len() ==> 1 + j < input.len() ==> out[j] === input[1 + j]
-            ) = _;
-            let _bytes: @(forall |j: Nat| j < size ==> out[j] === input[1 + j]) =
-                |j, h| copy(j, h, _, _);
-            return size # (_size, _, _bytes);
-        },
-    }
-}
-
 #[test]
 fn literal_client() needs(Abort) {
     let block = [0x30u8, 4, 5, 6];
     let mut out = [0u8; 3];
     assert(unpack(&block[..], &mut out[..]) == 3);
     assert(out[0] == 4 && out[1] == 5 && out[2] == 6);
+}
+
+// One final run of at most fourteen literals needs no length extension.
+// A separate caller can use the law without opening the decoder proof.
+fn check_short(input: &[u8], block: &mut [u8], out: &mut [u8])
+    needs(
+        &Abort,
+        @(input.len() < 15),
+        @(block.len() === 1 + input.len()),
+        @(input.len() <= out.len()),
+    )
+{
+    encode_short(&input, &mut block);
+    let n = unpack(&block, &mut out);
+    prove!(n === input.len());
+    prove!(forall |i: Nat| i < input.len() ==> out[i] === input[i])
+        by roundtrip(
+            snapshots(snap!(input)),
+            snapshots(snap!(block)),
+            snapshots(snap!(out)),
+            model!(n),
+            _,
+            _,
+            _,
+            _,
+        );
+    assert(n == input.len());
+    let mut i = 0usize;
+    while i < n {
+        assert(out[i] == input[i]);
+        i += 1;
+    }
+}
+
+#[test]
+fn literal_limits() needs(Abort) {
+    let input = [0u8, 255, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+    let mut block = [0xffu8; 15];
+    let mut out = [0xa5u8; 15];
+    check_short(&input[..0], &mut block[..1], &mut out[..0]);
+    assert(block[0] == 0);
+    check_short(&input[..], &mut block[..], &mut out[..]);
+    assert(block[0] == 0xe0 && out[14] == 0xa5);
+}
+
+// Same payload, once with a back-reference and once entirely literal.
+#[test]
+fn two_encodings() needs(Abort) {
+    let short = [0x23u8, 97, 98, 2, 0, 0x50, 1, 2, 3, 4, 5];
+    let long = [0xe0u8, 97, 98, 97, 98, 97, 98, 97, 98, 97, 1, 2, 3, 4, 5];
+    let mut a = [0u8; 14];
+    let mut b = [0u8; 14];
+    assert(decode(&short[..], &mut a[..]) == Some(14));
+    assert(decode(&long[..], &mut b[..]) == Some(14));
+    let mut i = 0usize;
+    while i < 14 {
+        assert(a[i] == b[i]);
+        i += 1;
+    }
+    assert(decode(&short[..], &mut a[..13]).is_none());
 }

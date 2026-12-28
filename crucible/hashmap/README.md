@@ -20,6 +20,15 @@ A zero-length slice is a valid full table.
   reinsertion would return `None`. The proof does not rule that out.
 - `len` counts live slots by scanning the table.
 
+## A spec for repeated writes
+
+The [spec](src/spec.prvb) offers `api::put` when the caller can rule out
+a full table without this key. The [implementation](src/impl.prvb) calls
+`insert` and proves its error branch impossible. The [client](tests/updates.prvb)
+proves that any nonempty sequence of writes to that key leaves its last
+value readable. It uses only the public facts about each write and read,
+without walking the probe order.
+
 ## Checked guarantees
 
 The [generic client](tests/map.prvb#L197-L239) proves that after a successful

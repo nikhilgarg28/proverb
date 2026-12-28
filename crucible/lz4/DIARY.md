@@ -1,5 +1,42 @@
 # 01 · LZ4 diary
 
+## A spec for an actual round trip
+
+I chose the largest literal-only payload that needs no extension byte.
+The [spec](src/spec.prvb) covers **every** byte string of length 0–14.
+Give the encoder exactly one extra byte and the decoder room for the
+original. The [completed scenario](src/impl.prvb#L158) uses both operations,
+proves the returned length and compares the entire output prefix with
+the original in logic. `unpack` calls the existing general decoder.
+A decoder that returned `None` on one of these blocks would break its proof.
+
+I first tried to write the theorem with `&[u8]` arguments and
+`input.len()`. The compiler reported P0300 for the runtime value in the
+logic body. I ended up with a public `Payload` relation over byte snapshots.
+It pins every payload byte to its position after the header. Destructuring
+two such proofs for the same block reduces the theorem to transitivity.
+It also fixes the on-wire data independently of agreement between the
+encoder and decoder.
+
+Bare `prove!` handled the length. For the bytes it failed with P0312.
+Once I stated the theorem with the encoder's original length and the
+decoder's returned length as separate expressions, Proverb filled in
+all four proof arguments at the call. Replacing the copied byte with
+zero failed at the loop invariant. Claiming every output byte was zero
+failed at the theorem application. Both gave P0200.
+
+The [external tests](tests/blocks.prvb#L130) use the theorem, run both
+endpoints and demonstrate why the converse fails for general LZ4.
+An 11-byte block with a back-reference and a 15-byte literal block both
+decode to the same 14 bytes. I have no encoder proof for longer payloads
+or compressed matches.
+
+All ten tests passed in development and release. In three samples
+of the [existing benchmark](README.md#work-per-call), the median fresh
+check took 1,177.79 ms and the release workload took 1.37 µs per call.
+These figures cover the package with the new API. The runtime driver
+still exercises the original workload.
+
 ## What can a caller prove about the whole block?
 
 The most satisfying proof here is about a byte the decoder never
@@ -38,7 +75,9 @@ loop at runtime.
 A successful-result theorem alone would let a decoder reject everything.
 I chose a family of blocks I could describe independently in a caller.
 If the high nibble is below 15, exactly that many bytes follow the token
-and there's room, [unpack](tests/blocks.prvb#L121-L169) has this result.
+and there's room, [the original unpack client](https://github.com/nikhilgarg28/proverb/blob/8f50dfc4cbef22ca42c221e90bd1b642aaf526a2/crucible/lz4/tests/blocks.prvb#L121-L169)
+had this result. The [current wrapper](src/impl.prvb#L83-L138) packages the
+byte equalities in `Payload`.
 
 ```proverb
 gives(

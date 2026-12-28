@@ -1,5 +1,41 @@
 # 03 · Hash map diary
 
+## Two writes in the spec, any number in a client
+
+The [spec](src/spec.prvb) asks for a read after two writes to the same
+key. The useful surprise was the **first** proof step. If the table has
+one free slot, writing once may fill it. Why can the second write still
+go ahead? I wanted the caller to need a capacity proof only once.
+
+I used `put` for the case where the caller has that proof. The existing
+fallible `insert` is still available. The new API gives names to the
+facts returned by `put` and `get`. Both depend on a specific table
+snapshot and key. The [implementation](src/impl.prvb) decides what
+`placed` and `observed` mean. The spec fixes what they buy a caller.
+
+- `can_update` rules out a full table of *unequal* keys. Internally
+  the visible slot witnesses a key equal to itself.
+- `read_after_write` takes the write and read facts for the same state.
+  It yields the exact option value, without requiring `V: Eq`.
+
+The two bare `prove!` calls each failed with P0312 when I took away
+their proof blocks separately. With the theorems, each block needed only
+a snapshot and one call. Changing the final claim **and** the theorem
+argument to the first value failed. The old evidence belongs to the
+previous snapshot. Skipping the underlying insertion also failed.
+
+The [independent client](tests/updates.prvb) carries one `placed` proof
+around a loop. That proves the last value wins for an arbitrary nonempty
+list of writes. The running test uses four writes and a single tombstone.
+The proof covers repeated writes to **one** key. Interleaving writes to
+other keys would require a guarantee that they preserve this binding.
+
+All nine tests passed in development and release. In three samples
+of the [existing benchmark](README.md#work-per-call), the median fresh
+check took 680.52 ms and the release workload took 6.16 µs per call.
+These figures cover the package with the new API. The runtime driver
+still exercises the original workload.
+
 ## Get after insert
 
 **Proved for a generic client.** On any input slice, if insertion succeeds,
