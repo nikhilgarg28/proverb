@@ -661,6 +661,37 @@ including the recursive tree, a number with a proof of its bound, and
 the distinction between a proposition field and a proof field. The
 axiom audit excludes classical choice throughout these four modules.
 
+### Selecting a decision for each form
+
+[DecisionForm](DecisionForm.lean) describes the forms in RFC 0113 at the
+point where the operands have types, names have been resolved and any
+explicit unfolding or range decomposition has supplied its body. A site
+identifies an expression in that tree. The resolver supplies the local
+evidence for a site under a list of assumptions. An empty alternative
+stands for elimination of an impossible case. It has no result to check.
+
+[DecisionAtom](DecisionAtom.lean) selects a primitive, an identity
+method, a predicate method or a range bound. [DecisionScan](DecisionScan.lean)
+retains the tree and all selections. The proof of `all_parts` relates
+the existence of that program to the recursive premises for **every**
+subformula. Even an untaken branch needs a decision. On failure the
+scan names the first offending site in source order. A read or call
+lacking an ordinary proof gives P0312. Absence of a method gives P0325.
+Other valid schedules can identify a different failing site.
+
+[DecisionPrimitive](DecisionPrimitive.lean) proves the laws of numeric
+chains, boolean comparisons and equality at an abstract type.
+[DecisionLogic](DecisionLogic.lean) lets the right operand depend on the
+actual proof supplied by the left. [FormCases](FormCases.lean) uses
+that proof to index a list and proves the result agrees with optional
+indexing for all inputs. Disjunction needs the opposite polarity.
+Equivalence supplies neither fact.
+
+This settles the **selection** table. Deriving the boolean function
+and proof for an entire selected program is a separate obligation of
+`logic.decide.decider`. The local resolver also leaves the derivation
+of ordinary evidence to the surrounding rules.
+
 ### Dependencies of a recursive decision
 
 [DecisionUses](DecisionUses.lean) works over resolved decision requests,

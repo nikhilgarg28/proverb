@@ -524,6 +524,42 @@
     }
   },
   "Proof obligations": {
+    "FormCases": {
+      "Reference.Validity.DecisionScan.compile": ["matching", "needs", "right_side"],
+      "decide Reference.Validity.DecisionScan.compile": ["bad_guard", "every_arm", "generic", "identity", "no_bound", "no_fact", "parameter", "plain", "relation", "reversed", "unmarked", "wrong_sign"],
+      "evidence": ["accessed", "stated"]
+    },
+    "DecisionPrimitive": {
+      "Reference.Validity.DecisionPrimitive.bits": ["booleans"],
+      "Reference.Validity.DecisionPrimitive.chain": ["linked"],
+      "Reference.Validity.DecisionPrimitive.compare": ["compared"],
+      "Reference.Validity.DecisionPrimitive.test": ["opaque_law"],
+      "evidence": ["installed"]
+    },
+    "DecisionScan": {
+      "Reference.Validity.DecisionScan.compile": ["diagnostic"],
+      "Reference.Validity.DecisionScan.scan": ["rejected"],
+      "Reference.Validity.DecisionScan.solve": ["fault"],
+      "evidence": ["all_parts", "complete", "ready"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.DecisionScan.compile": ["compiled"],
+      "verdict Reference.Validity.DecisionScan.scan": ["planned"],
+      "verdict Reference.Validity.DecisionScan.solve": ["solved"]
+    },
+    "DecisionForm": {
+      "Reference.Validity.DecisionForm.requests": ["all", "split", "unfolding"]
+    },
+    "DecisionAtom": {
+      "Reference.Validity.DecisionAtom.select": ["absent", "evidence", "missing_needs", "selected"]
+    },
+    "DecisionLogic": {
+      "Reference.Validity.DecisionLogic.boolean": ["truth"],
+      "Reference.Validity.DecisionLogic.branch": ["chosen"],
+      "Reference.Validity.DecisionLogic.conjunction": ["binary", "matches_guard"],
+      "Reference.Validity.DecisionLogic.guarded": ["and_law", "implies_law", "or_law", "skipped", "taken"],
+      "Reference.Validity.DecisionLogic.iffBit": ["equivalent"],
+      "Reference.Validity.DecisionLogic.negate": ["negated"]
+    },
     "SelfCases": {
       "Reference.Validity.DecisionEquation.evaluate": ["all_even"],
       "decide Reference.Validity.DecisionEquation.prepare": ["circular_proof", "circular_same", "dependency", "external", "hidden_same", "recursive"],

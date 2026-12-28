@@ -715,6 +715,32 @@ example : RuleTask.apply (some Transforms.SelfCases.by_measure) .pending =
 
 end
 
+section
+open Validity.FormCases
+
+example : RuleTask.apply (some (Transforms.DecisionScan.stage resolve []
+    (guardedRead .or 1))) .pending =
+    .advance (.filled ⟨guardedRead .or 1,[.primitive,.primitive]⟩) := rfl
+example : RuleTask.apply (some (Transforms.DecisionScan.stage resolve []
+    (guardedRead .or 0))) .pending = .reject (.P0312 2) := rfl
+example : RuleTask.apply (some (Transforms.DecisionScan.stage resolve []
+    (.branch 0 access (.boolean 3)))) .pending =
+    .advance (.filled ⟨.branch 0 access (.boolean 3),[.primitive,.primitive]⟩) := rfl
+example : RuleTask.apply (some (Transforms.DecisionScan.stage resolve []
+    (.branch 0 (.boolean 3) access))) .pending = .reject (.P0312 2) := rfl
+example : RuleTask.apply (some (Transforms.DecisionScan.stage resolve []
+    (.block 3 (.unfolded (.excluded 5 .boundMember))))) .pending = .reject (.P0325 5) := rfl
+example : RuleTask.apply (some (Transforms.DecisionScan.stage resolve []
+    (.neg (.bits 6 .unrelated)))) .pending =
+    .advance (.filled ⟨.neg (.bits 6 .unrelated),[.primitive]⟩) := rfl
+example : RuleTask.apply (some Transforms.FormCases.every_arm) .pending = .reject (.P0325 9) := rfl
+example : RuleTask.apply (some Transforms.FormCases.no_bound) .pending = .reject (.P0325 1) := rfl
+example : RuleTask.apply (some Transforms.FormCases.generic) .pending = .reject (.P0325 6) := rfl
+example : RuleTask.apply (some Transforms.FormCases.identity) .pending =
+    .advance (.filled ⟨.comparison 6 4 .identity,[.same 4]⟩) := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -741,7 +767,10 @@ run_cmd do
         `Reference.Validity.RecursiveCall, `Reference.Validity.InductionCases,
         `Reference.Validity.NestedCases,
         `Reference.Validity.DecisionUses, `Reference.Validity.DecisionRecursion,
-        `Reference.Validity.DecisionEquation, `Reference.Validity.SelfCases].any
+        `Reference.Validity.DecisionEquation, `Reference.Validity.SelfCases,
+        `Reference.Validity.DecisionLogic, `Reference.Validity.DecisionAtom,
+        `Reference.Validity.DecisionForm, `Reference.Validity.DecisionScan,
+        `Reference.Validity.DecisionPrimitive, `Reference.Validity.FormCases].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

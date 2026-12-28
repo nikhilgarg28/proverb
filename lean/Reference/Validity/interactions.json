@@ -2479,5 +2479,68 @@
         "scope": "Both projections and the induction step yield a decision for every list."
       }
     ]
+  },
+  "Choosing decisions under local facts": {
+    "rules": [
+      "gen.std.decidable-eq",
+      "logic.decide",
+      "logic.decide.decider",
+      "logic.decide.fn",
+      "logic.decide.fn.proof",
+      "logic.decide.forms",
+      "logic.facts.flow"
+    ],
+    "open": "Relate the selected program to a proof of the full decision function for each resolved proposition. Extend local fact derivation to the surrounding program.",
+    "evidence": [
+      {
+        "proof": "DecisionScan.all_parts",
+        "rules": [
+          "logic.decide.forms",
+          "logic.facts.flow"
+        ],
+        "scope": "A decision plan exists precisely when all the required parts have methods under their local assumptions."
+      },
+      {
+        "proof": "FormCases.right_side",
+        "rules": [
+          "logic.decide.forms",
+          "logic.facts.flow",
+          "logic.decide"
+        ],
+        "scope": "All three permitted polarities discharge the indexing requirement."
+      },
+      {
+        "proof": "FormCases.needs",
+        "rules": [
+          "logic.decide.forms",
+          "logic.decide.fn"
+        ],
+        "scope": "The same visible method requires the proof of the index precondition."
+      },
+      {
+        "proof": "FormCases.stated",
+        "rules": [
+          "logic.decide.forms",
+          "logic.decide.fn.proof"
+        ],
+        "scope": "The named decision enters the plan through an additional bound."
+      },
+      {
+        "proof": "DecisionPrimitive.installed",
+        "rules": [
+          "logic.decide.forms",
+          "logic.decide.decider"
+        ],
+        "scope": "The installed entry proves the decision of the selected comparison."
+      },
+      {
+        "proof": "DecisionAtom.evidence",
+        "rules": [
+          "logic.decide.forms",
+          "gen.std.decidable-eq"
+        ],
+        "scope": "A comparison requires precisely the relevant identity and exactness evidence."
+      }
+    ]
   }
 }
