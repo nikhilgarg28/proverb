@@ -2704,6 +2704,7 @@ end
 
 section
 open Validity.ScopeTupleLaw (Env)
+-- spec: perm.fungible.builtin perm.fungible.held
 private def lawEnv : Env := ⟨fun _ => false,fun n => n == 7⟩
 
 example : RuleTask.apply (some (Transforms.ScopeTupleSame.declaration
