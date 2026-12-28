@@ -790,6 +790,37 @@
     }
   },
   "Trait evidence": {
+    "DecidableCases": {
+      "Reference.Validity.DecidableCases.count": ["counts", "of_lists"],
+      "Reference.Validity.DecidableCases.pick": ["at_nat", "pick_is"],
+      "Reference.Validity.DecidableMember.Entry.same": ["both", "nested", "other"],
+      "decide Reference.Validity.DecidableMember.call": ["absent"],
+      "decide Reference.Validity.DecidableTuple.provide": ["pair_selected"],
+      "evidence": ["wrong"]
+    },
+    "DecidableTuple": {
+      "Reference.Validity.DecidableTuple.compare": ["components"],
+      "Reference.Validity.DecidableTuple.provide": ["rejected"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.DecidableTuple.provide": ["provided", "selected"]
+    },
+    "DecidableLibrary": {
+      "Reference.Validity.DecidableMember.Entry.same": ["prelude", "single"],
+      "evidence": ["list_law", "option_law", "result_law"],
+      "stage": ["resultStage", "unaryStage"],
+      "verdict Reference.Validity.DecidableLibrary.lift": ["lifted"],
+      "verdict Reference.Validity.DecidableLibrary.liftResult": ["result_entry"],
+      "verdict Reference.Validity.Stage.check": ["list_entry", "option_entry"]
+    },
+    "DecidableMember": {
+      "Reference.Validity.DecidableMember.Entry.same": ["negative", "relation"],
+      "Reference.Validity.DecidableMember.call": ["unavailable"],
+      "evidence": ["branch", "possible", "unique"],
+      "stage": ["callStage", "checkStage", "stage"],
+      "verdict Reference.Validity.DecidableMember.call": ["called"],
+      "verdict Reference.Validity.DecidableMember.install": ["installed"],
+      "verdict Reference.Validity.DecidableMember.submit": ["submitted"]
+    },
     "BooleanOrder": {
       "evidence": ["cases_le", "implementations", "ordered", "total"]
     },

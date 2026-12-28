@@ -16,6 +16,10 @@ import Reference.Validity.Configuration
 import Reference.Validity.Constant
 import Reference.Validity.Conversion
 import Reference.Validity.CoreOverlap
+import Reference.Validity.DecidableCases
+import Reference.Validity.DecidableLibrary
+import Reference.Validity.DecidableMember
+import Reference.Validity.DecidableTuple
 import Reference.Validity.DeciderReach
 import Reference.Validity.DeciderSignature
 import Reference.Validity.DecisionCases

@@ -2052,5 +2052,69 @@
         "scope": "A computation located in an admitted body is free of opaque classical demands."
       }
     ]
+  },
+  "Identity decisions and their uses": {
+    "rules": [
+      "gen.std.decidable-eq",
+      "gen.std.exact-equiv",
+      "logic.decide.computes",
+      "logic.decide.facts",
+      "logic.decide.forms",
+      "logic.decide.known",
+      "logic.eq"
+    ],
+    "open": "Compose with the derive judgment, formation of compound decisions, strategy visibility and totality of the supplied functions.",
+    "evidence": [
+      {
+        "proof": "DecidableMember.submitted",
+        "rules": [
+          "gen.std.decidable-eq",
+          "logic.decide.computes"
+        ],
+        "scope": "Both signature safety and an approved pair of members are necessary and sufficient for the combined check."
+      },
+      {
+        "proof": "DecidableMember.branch",
+        "rules": [
+          "gen.std.decidable-eq",
+          "logic.decide.facts",
+          "logic.eq"
+        ],
+        "scope": "Either branch of a logical equality decision knows exactly the corresponding fact about identity."
+      },
+      {
+        "proof": "DecidableMember.relation",
+        "rules": [
+          "gen.std.decidable-eq",
+          "gen.std.exact-equiv",
+          "logic.decide.forms"
+        ],
+        "scope": "An exact relation and its negation use the same equality decider."
+      },
+      {
+        "proof": "DecidableMember.called",
+        "rules": [
+          "gen.std.decidable-eq",
+          "logic.decide.forms"
+        ],
+        "scope": "The selected method supplies both the bit and a proof for the original proposition."
+      },
+      {
+        "proof": "DecidableLibrary.prelude",
+        "rules": [
+          "gen.std.decidable-eq",
+          "logic.decide.known"
+        ],
+        "scope": "Primitive comparisons agree definitionally across specialization."
+      },
+      {
+        "proof": "DecidableTuple.components",
+        "rules": [
+          "gen.std.decidable-eq",
+          "logic.decide.known"
+        ],
+        "scope": "The product method reads the deciders of every component and characterizes pointwise identity."
+      }
+    ]
   }
 }

@@ -438,6 +438,55 @@ example : RuleTask.apply (some (Transforms.DeciderSignature.independent
     .pending = .advance (.filled (.ok ())) := rfl
 end
 
+section
+open Validity.DecidableLibrary
+
+-- spec: gen.std.decidable-eq
+private def natMembers : Validity.DecidableMember.Declaration Nat :=
+  .members natural.same (.proved natural.decides)
+
+example : RuleTask.apply (some (Transforms.DecidableMember.stage Nat false natMembers)) .pending =
+    .reject () := rfl
+example : RuleTask.apply (some (Transforms.DecidableMember.stage Nat true .missingSame)) .pending =
+    .reject () := rfl
+example : RuleTask.apply (some (Transforms.DecidableMember.stage Nat true
+    (.members Nat.beq .missing))) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.DecidableMember.stage Nat true
+    (.members Nat.beq .invalid))) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.DecidableMember.checkStage Nat true
+    Validity.DeciderSignature.exampleGraph 2 natMembers)) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.DecidableMember.checkStage Nat true
+    Validity.DeciderSignature.exampleGraph 3 natMembers)) .pending =
+    .advance (.filled natural) := rfl
+
+example (x : Nat) : RuleTask.apply (some (Transforms.DecidableMember.callStage x x none))
+    .pending = .reject () := rfl
+example (x y : Nat) : RuleTask.apply (some (Transforms.DecidableMember.callStage x y
+    (some natural))) .pending = .advance (.filled ⟨Nat.beq x y,natural.decides x y⟩) := rfl
+example : RuleTask.apply (some Transforms.DecidableCases.nested) .pending =
+    .advance (.filled true) := rfl
+example : RuleTask.apply (some Transforms.DecidableCases.other) .pending =
+    .advance (.filled false) := rfl
+example (x y : Nat) : RuleTask.apply (some (Transforms.DecidableCases.at_nat x y)) .pending =
+    .advance (.filled (if Nat.beq x y then 1 else 2)) := rfl
+
+example : RuleTask.apply (some (Transforms.DecidableTuple.stage (fun _ : Fin 12 => Nat)
+    (fun _ => some natural))) .pending =
+    .advance (.filled (Validity.DecidableTuple.product (fun _ : Fin 12 => natural))) := rfl
+example : RuleTask.apply (some (Transforms.DecidableTuple.stage (fun _ : Fin 13 => Nat)
+    (fun _ => some natural))) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.DecidableTuple.stage (fun _ : Fin 2 => Nat)
+    (fun i => if i.val = 0 then some natural else none))) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.DecidableLibrary.unaryStage (list (A := Nat))
+    none)) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.DecidableLibrary.unaryStage option
+    (some natural))) .pending = .advance (.filled (option natural)) := rfl
+example : RuleTask.apply (some (Transforms.DecidableLibrary.resultStage Nat Bool
+    (some natural,none))) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.DecidableLibrary.resultStage Nat Bool
+    (some natural,some boolean))) .pending = .advance (.filled (result natural boolean)) := rfl
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -447,7 +496,9 @@ run_cmd do
     let user := privateToUserName name
     if [`Reference.Validity.DecisionFact, `Reference.Validity.LogicalIf,
         `Reference.Validity.ClassicalGuard, `Reference.Validity.DeciderReach,
-        `Reference.Validity.DeciderSignature, `Reference.Validity.DecisionCases].any
+        `Reference.Validity.DeciderSignature, `Reference.Validity.DecisionCases,
+        `Reference.Validity.DecidableMember, `Reference.Validity.DecidableLibrary,
+        `Reference.Validity.DecidableTuple, `Reference.Validity.DecidableCases].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

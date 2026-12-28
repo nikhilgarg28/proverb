@@ -609,6 +609,30 @@ the other five fixtures to these judgments. Constructing the graph,
 selecting deciders and the full semantics of strategies are separate
 obligations.
 
+### Deciding logical identity
+
+[DecidableMember](DecidableMember.lean) checks a resolved
+`std::logical::DecidableEq` declaration. It needs the Logical parent, the
+typed boolean function and the checked proof for that function. The
+combined check also excludes both forbidden uses through the signature.
+Any two admitted entries agree as functions, by their proof and boolean
+extensionality. This says nothing about the syntax of their bodies.
+An absent bound still blocks an abstract call. At a visible entry, the
+branch facts express identity and disequality. A separate ExactEquiv
+proof lets the same bit decide the chosen relation.
+
+[DecidableLibrary](DecidableLibrary.lean) defines primitive entries
+directly by their prelude operations. Int uses decidable integer identity.
+[DecidableTuple](DecidableTuple.lean) compares heterogeneous components
+and checks every entry and the arity bound. List uses the same field
+comparison recursion as structural equality. Option and Result take
+entries on the logical payload models, independent of runtime Eq.
+[DecidableCases](DecidableCases.lean) covers all six decided fixtures,
+including the generic lemma specialized to open Nat arguments, nested
+tuple computation and a comparison that ignores the second field.
+The choice audit also covers these four modules. The clause ledger
+keeps the form table, opening of functions and derive rules separate.
+
 ### Transport of logical arguments
 
 [TransportStep](TransportStep.lean) starts with a chosen position among

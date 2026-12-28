@@ -2220,6 +2220,87 @@
       "litmus/type-numeric/bool-order.reject.prvb": "BooleanOrder.wrong"
     }
   },
+  "gen.std.decidable-eq": {
+    "complete": "At resolved trait and call boundaries, the member, library and generic use judgments cover the two signatures, all specified standard heads and the primitive evaluation rule. Compiling derives and finding visible evidence are separate judgments.",
+    "parts": [
+      {
+        "quote": "`std::logical::DecidableEq: Logical` (lang item `logic.decidable_eq`) has two members, `logic fn same(a: Self, b: Self) -> bool` and `logic fn decides(a: Self, b: Self) -> @(Self::same(a, b) === true <==> a === b)`. An implementation defines both, and one whose `decides` does not prove its type is rejected.",
+        "scope": "Installation at the logical lang item requires a Logical parent, a typed same function and a checked decides proof for that exact function. Missing and invalid bodies fail. The additional computation check agrees with the signature bans.",
+        "exhaustive": "Quantified over every carrier, function, proof status and parent verdict. Every admitted entry has the same denotation on a given carrier. A comparison that omits one component of a pair cannot meet the signature.",
+        "proofs": [
+          "DecidableMember.installed",
+          "DecidableMember.possible",
+          "DecidableMember.unique",
+          "DecidableMember.submitted",
+          "DecidableMember.branch",
+          "DecidableMember.negative",
+          "DecidableMember.relation",
+          "DecidableCases.wrong"
+        ]
+      },
+      {
+        "quote": "`Nat`, `Int`, `bool`, `()` and `Phantom<T>` implement it.",
+        "scope": "The five unconditional heads have entries. Phantom has no payload evidence premise.",
+        "exhaustive": "The three primitive functions carry universal proofs. Unit and every Phantom are singleton carriers.",
+        "proofs": [
+          "DecidableLibrary.single",
+          "DecidableLibrary.prelude"
+        ]
+      },
+      {
+        "quote": "So do tuples of up to 12 components, `List<T>`, `ModelOf<Option<T>>` and `ModelOf<Result<T, E>>` when their components' types, or the payloads' models, do.",
+        "scope": "Products check all positions and the arity bound. List and the Option and Result models require the corresponding logical entries. Comparison uses constructors and all their fields.",
+        "exhaustive": "Arbitrary heterogeneous tuples and lists of every finite length. Both alternatives of each sum are covered. Lookup depends on all type arguments even when the compared values omit a payload.",
+        "proofs": [
+          "DecidableTuple.components",
+          "DecidableTuple.provided",
+          "DecidableTuple.selected",
+          "DecidableTuple.rejected",
+          "DecidableLibrary.list_law",
+          "DecidableLibrary.option_law",
+          "DecidableLibrary.result_law",
+          "DecidableLibrary.lifted",
+          "DecidableLibrary.list_entry",
+          "DecidableLibrary.option_entry",
+          "DecidableLibrary.result_entry",
+          "DecidableCases.pair_selected",
+          "DecidableCases.nested",
+          "DecidableCases.other",
+          "DecidableCases.of_lists"
+        ]
+      },
+      {
+        "quote": "At `Nat`, `Int` and `bool`, `same` evaluates to the prelude's decider everywhere, so that `decide!(a === b)` means one thing in generic code and at these types.",
+        "scope": "The generic entry reduces to the primitive decider for arbitrary values of Nat, Int or bool, including open arguments in a specialized lemma.",
+        "exhaustive": "The same functions are used definitionally on each of the three carriers. The equalities require no test of whether the operands are closed.",
+        "proofs": [
+          "DecidableLibrary.prelude",
+          "DecidableCases.pick_is",
+          "DecidableCases.at_nat"
+        ]
+      },
+      {
+        "quote": "```proverb logic fn both<T: Copy + DecidableEq>(a: T, b: T, c: T) -> bool { decide!(a === b && b === c) } // accept logic fn both<T: Logical + Copy>(a: T, b: T, c: T) -> bool { decide!(a === b && b === c) } // reject: P0325 ```",
+        "scope": "A visible generic bound supplies the decision for each occurrence. Logical and Copy on their own supply no entry.",
+        "exhaustive": "All pairs and triples are covered. Both visibility cases are explicit. Generic list counting accepts nested lists through the standard instance.",
+        "proofs": [
+          "DecidableMember.called",
+          "DecidableMember.unavailable",
+          "DecidableCases.absent",
+          "DecidableCases.both",
+          "DecidableCases.counts"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/logic-decide/generic-equality.accept.prvb": "DecidableCases.of_lists",
+      "litmus/logic-decide/generic-lemma-at-nat.accept.prvb": "DecidableCases.at_nat",
+      "litmus/logic-decide/generic-without-the-bound.reject.prvb": "DecidableCases.absent",
+      "litmus/logic-decide/tuples.accept.prvb": "DecidableCases.nested",
+      "litmus/logic-decide/tuples.reject.prvb": "DecidableCases.other",
+      "litmus/logic-decide/wrong-decider.reject.prvb": "DecidableCases.wrong"
+    }
+  },
   "gen.std.equality": {
     "complete": "A resolved comparison has two nominal type identities, readable operands at the common type, and a selection stage for its method. The comparison uses the selected method with no access to the store apart from the operand projections. Establishing readability and discovering the component implementations are upstream obligations.",
     "parts": [
@@ -2357,7 +2438,7 @@
         "quote": "`std::logical::ExactEquiv: Equiv` (lang item `logic.exact_equiv`) has one member, `logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b)`. Its body is a proof the kernel checks like any logic fn body; an implementation whose body does not prove it is rejected."
       },
       {
-        "scope": "Exactness converts a fact to equality. Reflexivity and substitution recover the relation from equality. Exactness on snapshots is compatible with non-exactness outside the model image. For an exact model the additional condition is injectivity. For an Equiv relation, preserving every predicate from the left operand to the right is equivalent to exactness.",
+        "scope": "Exactness converts a fact to equality. Reflexivity and substitution recover the relation from equality. Exactness on snapshots is compatible with non-exactness outside the model image. For an exact model the additional condition is injectivity. For an Equiv relation, preserving every predicate from the left operand to the right is equivalent to exactness. A separate DecidableEq entry decides both polarities of the chosen exact relation.",
         "exhaustive": "The biconditional holds for every relation with these laws, independently of the shape or origin of its implementation.",
         "proofs": [
           "Equivalence.coincides",
@@ -2370,7 +2451,8 @@
           "Structural.snapshot_laws",
           "Structural.faithful",
           "StructuralCases.outside",
-          "LogicalComparison.boundary"
+          "LogicalComparison.boundary",
+          "DecidableMember.relation"
         ],
         "quote": "With `refl`, it makes `==` and `===` one relation on the type."
       },
@@ -3032,13 +3114,14 @@
     "parts": [
       {
         "quote": "A decider computes: its body, and the logic fns it calls, use neither `classical!` (`logic.classical`) nor `choose` (`logic.choice`).",
-        "scope": "Admission excludes both forbidden forms, directly and through calls. Every callee inherits the restriction. An admitted body cannot demand a classical answer along any recorded computation.",
+        "scope": "Admission excludes both forbidden forms, directly and through calls. Every callee inherits the restriction. An admitted body cannot demand a classical answer along any recorded computation. DecidableEq admission composes the signature bans with the member and supertrait checks.",
         "exhaustive": "Both forbidden forms and arbitrary finite paths including recursion are covered. This restriction is syntactic even if no execution reaches the occurrence.",
         "proofs": [
           "DeciderSignature.safe",
           "DeciderSignature.inherited",
           "DeciderSignature.recorded",
-          "DeciderSignature.cannot_demand"
+          "DeciderSignature.cannot_demand",
+          "DecidableMember.submitted"
         ]
       },
       {
@@ -3090,7 +3173,7 @@
     "parts": [
       {
         "quote": "Where `decide!(P)` is `true`, `P` is known, and where it is `false`, `!P` is: in the branches of an `if`, and wherever a fact equates it with `true` or `false`. This holds for every decider, by its proof.",
-        "scope": "Any proved decision gives exactly the polarity of a known bit. Either orientation of a direct or aliased equation suffices. An alias with unknown bit licenses neither inference by this rule.",
+        "scope": "Any proved decision gives exactly the polarity of a known bit. Either orientation of a direct or aliased equation suffices. An alias with unknown bit licenses neither inference by this rule. An equality decision gives exactly identity and nonidentity in its two branches.",
         "exhaustive": "Quantifies over every proposition and decider satisfying its proof, every alias, and absent, positive and negative observations. Covers ordinary facts and the two branch equations.",
         "proofs": [
           "DecisionFact.both",
@@ -3113,7 +3196,8 @@
           "DecisionCases.search",
           "DecisionCases.goal",
           "DecisionCases.parts",
-          "DecisionCases.generic"
+          "DecisionCases.generic",
+          "DecidableMember.branch"
         ]
       },
       {
@@ -3155,17 +3239,60 @@
       "litmus/logic-decide/search-reads-a-decision.accept.prvb": "DecisionCases.search"
     }
   },
+  "logic.decide.forms": {
+    "open": "Complete the mutually dependent form rules, including fact flow, type and member lookup, negative evidence and diagnostics. Resolve the remaining table rows and exclusions.",
+    "parts": [
+      {
+        "quote": "| `a === b`, `a !== b` at another type `T` | `T: DecidableEq` (`gen.std.decidable-eq`) |",
+        "scope": "For opaque types, given the result of evidence lookup, an identity decision exists exactly with a visible DecidableEq entry. Negation decides disequality.",
+        "proofs": [
+          "DecidableMember.called",
+          "DecidableMember.unavailable",
+          "DecidableMember.negative",
+          "DecidableCases.absent"
+        ]
+      },
+      {
+        "quote": "| `a == b`, `a != b` at another type `T` | `T: ExactEquiv + DecidableEq` |",
+        "scope": "Given both exactness and a decision of identity, the same bit decides the chosen relation and its negation.",
+        "proofs": [
+          "DecidableMember.relation"
+        ]
+      }
+    ]
+  },
+  "logic.decide.known": {
+    "open": "Prove the exception for derived equality, the boundary between open and closed terms, and ordinary versus stated decider unfolding including recursion. See issues/opening-a-stated-decider.md.",
+    "parts": [
+      {
+        "quote": "Evaluation gives `decide!(a === b)` a value where both sides are numerals, `bool`s or built from constructors: `false` when the constructors differ, and otherwise that of the equations of the fields, together.",
+        "scope": "Primitive decisions reduce on all inputs. On lists, tuples, Option and Result models the standard operations compute by constructor and component on supplied field decisions.",
+        "proofs": [
+          "DecidableLibrary.prelude",
+          "DecidableLibrary.list_law",
+          "DecidableLibrary.option_law",
+          "DecidableLibrary.result_law",
+          "DecidableTuple.components",
+          "DecidableCases.nested",
+          "DecidableCases.other"
+        ]
+      }
+    ]
+  },
   "logic.eq": {
     "complete": "The equality judgment starts at a pair of values of the same logical type. The governing text of RFC 0120 retains only identity as the basis for substitution. The mechanisms that request individual substitutions have separate rules.",
     "parts": [
       {
         "quote": "`a === b` is sameness of logical values.",
-        "scope": "The head is logical identity. Its truth is sameness of the two values under the interpretation of the carrier.",
+        "scope": "The head is logical identity. Its truth is sameness of the two values under the interpretation of the carrier. All admitted equality deciders coincide on the underlying type and their branch facts express identity and its negation. A key comparison can violate this obligation.",
         "exhaustive": "Quantification over arbitrary carriers and inputs covers propositions and values without any relation entry as well as types with a user implementation.",
         "proofs": [
           "LogicalComparison.fixed",
           "LogicalCases.proposition",
-          "LogicalCases.unbound"
+          "LogicalCases.unbound",
+          "DecidableMember.unique",
+          "DecidableMember.branch",
+          "DecidableCases.wrong"
         ]
       },
       {
