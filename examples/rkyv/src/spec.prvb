@@ -1,0 +1,99 @@
+use super::{Archive, Entry, Valid, start, end};
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::logical::{List, length, read_at, take_list, drop_list};
+
+// Accept unaligned input. Reject invalid tags, text, directory cuts and payload ranges.
+pub fn open<k: Lifetime>(bytes: Ref<k, [u8]>) -> Option<Archive<k>> needs(&Alive<k>);
+
+pub prop Slice(data: List<Nat>, lo: Nat, hi: Nat, part: List<Nat>) {
+    Exact => {
+        lo <= hi && hi <= length(data) && drop_list(lo, take_list(hi, data)) === part
+    }
+}
+
+// No failure case. The caller supplies the checked directory and the index bound.
+pub fn payload<k: Lifetime>(table: Ref<k, [Entry]>, blob: Ref<k, [u8]>, i: usize) -> (
+    part: Ref<k, [u8]>,
+)
+    needs(&Alive<k>, inside: @(i < length(table)), proof: @(super::certified(table, length(blob))))
+    gives(@Slice(blob, start(read_at(table, i, inside)), end(read_at(table, i, inside)), part));
+
+// A reference and the model it captured have the same element count.
+pub fn count<k: Lifetime, T: Copy>(x: Ref<k, [T]>) -> (n: usize)
+    needs(&Alive<k>)
+    gives(@(n === length(x)));
+
+// Read one entry at a proved position without scanning the other entries.
+pub fn fetch<k: Lifetime>(entries: Ref<k, [Entry]>, i: usize) -> (row: Entry)
+    needs(&Alive<k>, @(i < length(entries)))
+    gives(@(row === read_at(entries, i, _)));
+
+// All offsets are unsigned little-endian words. Different entries may
+// describe overlapping ranges, including precisely the same range.
+pub fn entry(first: u16, limit: u16, enabled: bool, priority: u8) -> (result: Option<Entry>)
+    gives(
+        @(
+            match result {
+                Some(row) => first <= limit && priority < 8 && start(row) === first
+                    && end(row) === limit
+                    && row.enabled === enabled
+                    && row.priority === priority,
+                None => limit < first || 8 <= priority,
+            }
+        ),
+    );
+
+// Write one complete archive to the beginning of out. Returns its byte count.
+pub fn pack(rows: &[Entry], text: &[u8], data: &[u8], out: &mut [u8]) -> (result: Option<usize>)
+    gives(
+        @(
+            match result {
+                None => snap!(final!(out)) === snap!(out),
+                Some(n) => n <= final!(out).len() && final!(out).len() === out.len()
+                    && n === 8 + 6 * rows.len() + text.len() + data.len(),
+            }
+        ),
+    );
+
+pub logic fn size_of_slice(
+    data: List<Nat>,
+    lo: Nat,
+    hi: Nat,
+    part: List<Nat>,
+    selected: @Slice(data, lo, hi, part),
+) -> @(length(part) + lo === hi);
+
+// The byte at offset j within a payload came from offset j + lo in the body.
+pub logic fn byte_at(
+    data: List<Nat>,
+    lo: Nat,
+    hi: Nat,
+    part: List<Nat>,
+    j: Nat,
+    selected: @Slice(data, lo, hi, part),
+) -> @(
+    forall |a: @(j < length(part))|
+        forall |b: @(j + lo < length(data))| read_at(part, j, a) === read_at(data, j + lo, b)
+);
+
+// What can a client prove after one directory check?
+#[cfg(false)]
+fn read_record<k: Lifetime>(rows: Ref<k, [Entry]>, data: Ref<k, [u8]>, i: usize)
+    needs(&Alive<k>, inside: @(i < length(rows)), @(super::certified(rows, length(data))))
+{
+    let r = read_at(model!(rows), model!(i), inside);
+    let part # (selected) = payload(rows, data, i);
+    prove!(length(part) + start(r) === end(r))
+        by {
+            todo
+        };
+    prove!(
+        forall |j: Nat|
+            forall |a: @(j < length(part))|
+                forall |b: @(j + start(r) < length(data))|
+                    read_at<Nat>(part, j, a) === read_at<Nat>(data, j + start(r), b)
+    )
+        by {
+            todo
+        };
+}

@@ -1,0 +1,415 @@
+use foundation::mem::{IntoBytes, TryFromBytes};
+use super::{Header, certified};
+use std::lifetime::{project_index, project_range};
+use std::logical::{Model, ModelOf, snapshots, project_length, subst, trans, congr};
+
+fn word(lo: u8, hi: u8) -> (v: usize) gives(@(v === lo + 256 * hi)) {
+    lo as usize + 256 * (hi as usize)
+}
+
+fn count<k: Lifetime, T: Copy>(x: Ref<k, [T]>) -> (n: usize)
+    needs(&Alive<k>)
+    gives(@(n === length(x)))
+{
+    let v = &x.deref();
+    let _size: @(length(model!(v)) === v.len()) =
+        project_length(snapshots(snap!(v)), |e: Snap<T>| <T as Model>::model(e));
+    let _same: @(length(model!(v)) === length(x)) =
+        congr(_, |m: std::logical::List<ModelOf<T>>| length(m));
+    v.len()
+}
+
+fn fetch<k: Lifetime>(entries: Ref<k, [Entry]>, i: usize) -> (row: Entry)
+    needs(&Alive<k>, @(i < length(entries)))
+    gives(@(row === read_at(entries, i, _)))
+{
+    match project_index(entries, i) {
+        None => {
+            let _past: @(length(entries) <= i) = _;
+            return std::ops::unreachable(_);
+        },
+        Some(r) => {
+            let value = r.get();
+            let h: @(forall |p: @(i < length(entries))| r === read_at(entries, i, p)) = _;
+            let here: @(value === read_at(entries, i, _)) = trans(_, h(_));
+            return value # (here);
+        },
+    }
+}
+
+fn open<k: Lifetime>(bytes: Ref<k, [u8]>) -> Option<Archive<k>> needs(&Alive<k>) {
+    let prefix = project_range(bytes, 0, 8)?;
+    let h = prefix.try_view<Header>()?.get();
+    if h.magic[0] != 82 || h.magic[1] != 86 || h.magic[2] != 1 || h.magic[3] != 0 {
+        return None;
+    }
+    let middle = word(h.directory_end[0], h.directory_end[1]);
+    let last = word(h.data_start[0], h.data_start[1]);
+    let n = count(bytes);
+    if middle < 8 || last < middle || n < last {
+        return None;
+    }
+    if n - last > 65535 {
+        return None;
+    }
+    let entries = project_range(bytes, 8, middle)?.try_view<[Entry]>()?;
+    let title = project_range(bytes, middle, last)?.try_view<str>()?;
+    let data = project_range(bytes, last, n)?;
+    let size # (equal) = count(data);
+    let ok # (fits) = validate(entries, size);
+    if !ok {
+        return None;
+    }
+    let good: @Valid(entries, size) = fits(_);
+    let checked: @Valid(entries, length(data)) =
+        subst(equal, |s: Nat| Valid(model!(entries), s), good);
+    let checks = cert(model!(entries), length(model!(data)), checked);
+    Some(Archive { title, entries, data, checked: checks })
+}
+
+// Extend the checked prefix by one row. Transport the new proof only at index i.
+logic fn extend(
+    rows: ModelOf<[Entry]>,
+    size: Nat,
+    i: Nat,
+    inside: @(i < length(rows)),
+    before: @(
+        forall |j: Nat|
+            j < i
+                ==> forall |b: @(j < length(rows))|
+                    start(read_at(rows, j, b)) <= end(read_at(rows, j, b))
+                        && end(read_at(rows, j, b)) <= size
+    ),
+    here: @(
+        start(read_at(rows, i, inside)) <= end(read_at(rows, i, inside))
+            && end(read_at(rows, i, inside)) <= size
+    ),
+) -> @(
+    forall |j: Nat|
+        j < i + 1
+            ==> forall |b: @(j < length(rows))|
+                start(read_at(rows, j, b)) <= end(read_at(rows, j, b))
+                    && end(read_at(rows, j, b)) <= size
+) {
+    |j, _lt, bound| {
+        if decide!(j < i) {
+            before(j, _, bound)
+        } else {
+            let same_index: @(i === j) = _;
+            let moved: @(
+                forall |b: @(j < length(rows))|
+                    start(read_at(rows, j, b)) <= end(read_at(rows, j, b))
+                        && end(read_at(rows, j, b)) <= size
+            ) =
+                subst(
+                    same_index,
+                    |p: Nat| forall |b: @(p < length(rows))|
+                        start(read_at(rows, p, b)) <= end(read_at(rows, p, b))
+                            && end(read_at(rows, p, b)) <= size,
+                    |_b| here,
+                );
+            moved(bound)
+        }
+    }
+}
+
+// One pass proves every entry is in bounds. No query needs to scan the directory again.
+fn validate<k: Lifetime>(rows: Ref<k, [Entry]>, size: usize) -> (valid: bool)
+    needs(&Alive<k>)
+    gives(@(valid ==> Valid(rows, size)))
+{
+    let n = count(rows);
+    let n_eq: @(n === length(rows)) = _;
+    let mut i = 0usize;
+    let mut bound: @(i <= n) = _;
+    let mut ok: @(
+        forall |j: Nat|
+            j < i
+                ==> forall |b: @(j < length(rows))|
+                    start(read_at(rows, j, b)) <= end(read_at(rows, j, b))
+                        && end(read_at(rows, j, b)) <= size
+    ) =
+        |_j, _lt, _inside| unreachable(_);
+    while i < n {
+        let ix = model!(i);
+        let lt: @(i < n) = _;
+        let inside: @(i < length(rows)) = subst(n_eq, |z: Nat| ix < z, lt);
+        let row # (same) = fetch(rows, i);
+        let lo = word(row.start_lo, row.start_hi);
+        let hi = word(row.end_lo, row.end_hi);
+        if hi < lo || size < hi {
+            let no: @(false ==> Valid(rows, size)) = |_h| unreachable(_);
+            return false # (no);
+        }
+        let _a = prove!(start(row) === unfold!(start(row)));
+        let _b = prove!(end(row) === unfold!(end(row)));
+        let _lo: @(lo === start(row)) = _;
+        let _hi: @(hi === end(row)) = _;
+        let good: @(start(row) <= end(row) && end(row) <= size) = _;
+        let limit = model!(size);
+        let all = model!(rows);
+        let eq: @(row === read_at(all, ix, inside)) = same;
+        let in_range: @(
+            start(read_at(all, ix, inside)) <= end(read_at(all, ix, inside))
+                && end(read_at(all, ix, inside)) <= limit
+        ) =
+            subst<ModelOf<Entry>>(
+                eq,
+                |e: ModelOf<Entry>| start(e) <= end(e) && end(e) <= limit,
+                good,
+            );
+        let next = extend(all, limit, ix, inside, ok, in_range);
+        i += 1;
+        bound = _;
+        ok = next;
+    }
+    prove!(i === n);
+    prove!(n === length(rows));
+    let last: @(length(rows) === i) = _;
+    let done: @Valid(rows, size) = Valid::All @ (
+        |j, b| {
+            let lt: @(j < i) = subst(last, |z: Nat| j < z, b);
+            ok(j, lt, b)
+        },
+    );
+    let yes: @(true ==> Valid(rows, size)) = |_yes| done;
+    true # (yes)
+}
+
+fn cut<k: Lifetime>(data: Ref<k, [u8]>, lo: usize, hi: usize) -> (part: Ref<k, [u8]>)
+    needs(&Alive<k>, ordered: @(lo <= hi), fits: @(hi <= length(data)))
+    gives(@Slice(data, lo, hi, part))
+{
+    match project_range(data, lo, hi) {
+        None => {
+            let _bad: @(length(data) < hi) = _;
+            return std::ops::unreachable(_);
+        }
+        Some(bytes) => {
+            let same: @(drop_list<Nat>(lo, take_list<Nat>(hi, data)) === bytes) = _;
+            let result: @Slice(data, lo, hi, bytes) = Slice::Exact @ (ordered, fits, same);
+            return bytes # (result);
+        },
+    }
+}
+
+fn payload<k: Lifetime>(table: Ref<k, [Entry]>, blob: Ref<k, [u8]>, i: usize) -> (
+    part: Ref<k, [u8]>,
+)
+    needs(&Alive<k>, inside: @(i < length(table)), proof: @(super::certified(table, length(blob))))
+    gives(@Slice(blob, start(read_at(table, i, inside)), end(read_at(table, i, inside)), part))
+{
+    let row # (same) = fetch(table, i);
+    let lo = word(row.start_lo, row.start_hi);
+    let hi = word(row.end_lo, row.end_hi);
+    let _a = prove!(start(row) === unfold!(start(row)));
+    let _b = prove!(end(row) === unfold!(end(row)));
+    let r = read_at(model!(table), model!(i), inside);
+    let eq: @(row === r) = same;
+    let _lo: @(start(row) === start(r)) = congr(eq, |e: ModelOf<Entry>| start(e));
+    let _hi: @(end(row) === end(r)) = congr(eq, |e: ModelOf<Entry>| end(e));
+    let low: @(lo === start(r)) = _;
+    let high: @(hi === end(r)) = _;
+    let valid = super::unpack(model!(table), length(model!(blob)), proof);
+    let _ok: @(start(r) <= end(r) && end(r) <= length(blob)) =
+        bounded(model!(table), length(model!(blob)), model!(i), inside, valid);
+    prove!(lo <= hi);
+    prove!(hi <= length(blob));
+    let part # (selected) = cut(blob, lo, hi);
+    let data = model!(blob);
+    let out = model!(part);
+    let at: @Slice(data, start(r), hi, out) =
+        subst(low, |x: Nat| Slice(data, x, model!(hi), out), selected);
+    let result: @Slice(data, start(r), end(r), out) =
+        subst(high, |x: Nat| Slice(data, start(r), x, out), at);
+    part # (result)
+}
+
+logic fn bounded(
+    rows: ModelOf<[Entry]>,
+    size: Nat,
+    i: Nat,
+    p: @(i < length(rows)),
+    valid: @Valid(rows, size),
+) -> @(start(read_at(rows, i, p)) <= end(read_at(rows, i, p)) && end(read_at(rows, i, p)) <= size) {
+    let Valid::All @ all = valid;
+    all(i, p)
+}
+
+logic fn cert(rows: ModelOf<[Entry]>, size: Nat, h: @Valid(rows, size)) -> @(
+    certified(rows, size)
+) {
+    subst(
+        std::logical::sym(prove!(certified(rows, size) === unfold!(certified(rows, size)))),
+        |p: Prop| p,
+        h,
+    )
+}
+
+// Split a word explicitly until u16::to_le_bytes has a body.
+fn little(n: u16) -> (b: [u8; 2]) gives(@(b[0] + 256 * b[1] === n)) {
+    let _parts: @(n === (n / 256) * 256 + n % 256) = _;
+    let low = (n % 256) as u8;
+    let high = (n / 256) as u8;
+    prove!(low + 256 * high === n);
+    let bytes = [low, high];
+    prove!(bytes[0] === low);
+    prove!(bytes[1] === high);
+    bytes
+}
+
+fn entry(first: u16, limit: u16, enabled: bool, priority: u8) -> (result: Option<Entry>)
+    gives(
+        @(
+            match result {
+                Some(row) => first <= limit && priority < 8 && start(row) === first
+                    && end(row) === limit
+                    && row.enabled === enabled
+                    && row.priority === priority,
+                None => limit < first || 8 <= priority,
+            }
+        ),
+    )
+{
+    if priority >= 8 {
+        let bad: @(limit < first || 8 <= priority) = _;
+        return (None) # (bad);
+    }
+    if limit < first {
+        let bad: @(limit < first || 8 <= priority) = _;
+        return (None) # (bad);
+    }
+    let a = little(first);
+    let b = little(limit);
+    let row = Entry {
+        start_lo: a[0],
+        start_hi: a[1],
+        end_lo: b[0],
+        end_hi: b[1],
+        enabled,
+        priority,
+        small: _,
+    };
+    let _a = prove!(start(row) === unfold!(start(row)));
+    let _b = prove!(end(row) === unfold!(end(row)));
+    prove!(start(row) === first);
+    prove!(end(row) === limit);
+    let ok: @(
+        first <= limit && priority < 8 && start(row) === first && end(row) === limit
+            && row.enabled === enabled
+            && row.priority === priority
+    ) = _;
+    return (Some(row)) # (ok);
+}
+
+fn pack(rows: &[Entry], text: &[u8], data: &[u8], out: &mut [u8]) -> (result: Option<usize>)
+    gives(
+        @(
+            match result {
+                None => snap!(final!(out)) === snap!(out),
+                Some(n) => n <= final!(out).len() && final!(out).len() === out.len()
+                    && n === 8 + 6 * rows.len() + text.len() + data.len(),
+            }
+        ),
+    )
+{
+    // Nothing below may touch the destination until every check has passed.
+    let raw = &rows.view<[u8]>();
+    if raw.len() > 65527 || text.len() > 65527 - raw.len() || data.len() > 65535 {
+        return None;
+    }
+    let middle = 8 + raw.len();
+    let last = middle + text.len();
+    if out.len() < last || out.len() - last < data.len() {
+        return None;
+    }
+    if !str::check(&text) {
+        return None;
+    }
+    let n = last + data.len();
+    let ok = using rows.lend() as r {
+        validate(r, data.len())
+    };
+    if !ok {
+        return None;
+    }
+    // Four disjoint regions. Both the header and each row have alignment one.
+    let h = Header {
+        magic: [82, 86, 1, 0],
+        directory_end: little(middle as u16),
+        data_start: little(last as u16),
+    };
+    out[0..8].copy_from_slice(&h.view<[u8]>());
+    out[8..middle].copy_from_slice(&raw);
+    out[middle..last].copy_from_slice(&text);
+    out[last..n].copy_from_slice(&data);
+    Some(n)
+}
+
+logic fn size_of_slice(
+    data: List<Nat>,
+    lo: Nat,
+    hi: Nat,
+    part: List<Nat>,
+    selected: @Slice(data, lo, hi, part),
+) -> @(length(part) + lo === hi) {
+    let Slice::Exact @ (ordered, fits, same) = selected;
+    let size = std::logical::view_length(data, lo, hi, ordered, fits);
+    subst(same, |xs: List<Nat>| length(xs) + lo === hi, size)
+}
+
+logic fn byte_at(
+    data: List<Nat>,
+    lo: Nat,
+    hi: Nat,
+    part: List<Nat>,
+    j: Nat,
+    selected: @Slice(data, lo, hi, part),
+) -> @(
+    forall |a: @(j < length(part))|
+        forall |b: @(j + lo < length(data))| read_at(part, j, a) === read_at(data, j + lo, b)
+) {
+    use std::logical::{take_length, take_index, drop_index, view_length};
+    let Slice::Exact @ (ordered, fits, same) = selected;
+    let prefix = take_list(hi, data);
+    let view = drop_list(lo, prefix);
+    let _prefix: @(length(prefix) === hi) = take_length(data, hi)(fits);
+    let _size: @(length(view) + lo === hi) = view_length(data, lo, hi, ordered, fits);
+    let indices: @(
+        forall |a: @(j < length(view))|
+            forall |b: @(j + lo < length(data))| read_at(view, j, a) === read_at(data, j + lo, b)
+    ) =
+        |a, b| {
+            let inside: @(j + lo < length(prefix)) = _;
+            let at = drop_index(prefix, lo)(j, a, inside);
+            let source = take_index(data, hi)(j + lo, inside, b);
+            trans(at, source)
+        };
+    subst(
+        same,
+        |xs: List<Nat>| forall |a: @(j < length(xs))|
+            forall |b: @(j + lo < length(data))| read_at(xs, j, a) === read_at(data, j + lo, b),
+        indices,
+    )
+}
+
+// The caller has only the public proof, no access to the validation loop.
+fn read_record<k: Lifetime>(rows: Ref<k, [Entry]>, data: Ref<k, [u8]>, i: usize)
+    needs(&Alive<k>, inside: @(i < length(rows)), @(super::certified(rows, length(data))))
+{
+    let r = read_at(model!(rows), model!(i), inside);
+    let part # (selected) = payload(rows, data, i);
+    prove!(length(part) + start(r) === end(r))
+        by {
+            size_of_slice(model!(data), start(r), end(r), model!(part), selected)
+        };
+    prove!(
+        forall |j: Nat|
+            forall |a: @(j < length(part))|
+                forall |b: @(j + start(r) < length(data))|
+                    read_at<Nat>(part, j, a) === read_at<Nat>(data, j + start(r), b)
+    )
+        by {
+            |j| byte_at(model!(data), start(r), end(r), model!(part), j, selected)
+        };
+}

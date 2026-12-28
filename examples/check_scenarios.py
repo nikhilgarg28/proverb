@@ -1,4 +1,4 @@
-"""Compare the five examples' proof templates and optionally rerun the diary mutations."""
+"""Compare the examples' proof templates and optionally rerun the diary mutations."""
 
 import argparse
 import json
@@ -17,6 +17,7 @@ SCENARIOS = {
     "json": {"locate_then_emit": 1},
     "bplus": {"round_trip": 1, "partition": 1},
     "allocators": {"two_sizes": 1, "reclaim": 2},
+    "rkyv": {"read_record": 2},
 }
 TEMPLATE = re.compile(rb"(?m)^#\[cfg\(false\)\]\nfn (\w+)\b")
 HOLE = re.compile(rb"(?m)^( +)by \{\n\1    (todo)\n\1\};")
@@ -85,6 +86,7 @@ def compare(package, spec, impl):
 # Each change is permitted by the current contracts and violates a separately
 # tested behavior. If a stronger contract catches one, revisit this expectation.
 MUTATIONS = {
+    "rkyv": ("impl", "h.magic[2] != 1", "h.magic[2] > 2", "check_version"),
     "hashmap": ("lib", "slots[i] = Slot::Deleted;", "slots[i] = Slot::Empty;",
                 "collision_across_zero"),
     "lz4": ("lib", "if input.len() - pos < 2 {", "if input.len() - pos > 0 { return None; }\n"

@@ -1,0 +1,98 @@
+use foundation::mem::{FromBytes, IntoBytes, TryFromBytes};
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::logical::{List, length, ModelOf, read_at};
+
+#[repr(C)]
+#[derive(Copy, FromBytes, IntoBytes)]
+struct Header {
+    magic: [u8; 4],
+    directory_end: [u8; 2],
+    data_start: [u8; 2],
+}
+
+// One record on disk, with alignment one. The offsets are relative to
+// the payload. Repeated or overlapping ranges deliberately share bytes.
+#[repr(C)]
+#[derive(Copy, TryFromBytes, IntoBytes)]
+pub struct Entry {
+    pub start_lo: u8,
+    pub start_hi: u8,
+    pub end_lo: u8,
+    pub end_hi: u8,
+    pub enabled: bool,
+    pub priority: u8,
+    #[check(priority < 8)]
+    small: @(priority < 8),
+}
+
+pub type Directory = List<ModelOf<Entry>>;
+
+pub logic fn start(e: ModelOf<Entry>) -> Nat {
+    e.start_lo + 256 * e.start_hi
+}
+
+pub logic fn end(e: ModelOf<Entry>) -> Nat {
+    e.end_lo + 256 * e.end_hi
+}
+
+pub prop Valid(rows: Directory, size: Nat) {
+    All => {
+        forall |i: Nat|
+            forall |b: @(i < length(rows))|
+                start(read_at(rows, i, b)) <= end(read_at(rows, i, b))
+                    && end(read_at(rows, i, b)) <= size
+    }
+}
+
+// A predicate lets the handle carry the proof as one erased field.
+pub logic fn certified(rows: ModelOf<[Entry]>, size: Nat) -> Prop {
+    Valid(rows, size)
+}
+
+logic fn unpack(rows: ModelOf<[Entry]>, size: Nat, h: @(certified(rows, size))) -> @Valid(
+    rows,
+    size,
+) {
+    std::logical::subst(
+        prove!(certified(rows, size) === unfold!(certified(rows, size))),
+        |p: Prop| p,
+        h,
+    )
+}
+
+#[derive(Copy)]
+pub struct Archive<k: Lifetime> {
+    pub title: Ref<k, str>,
+    pub entries: Ref<k, [Entry]>,
+    pub data: Ref<k, [u8]>,
+    pub checked: @(certified(entries, length(data))),
+}
+
+#[path = "spec.prvb"]
+pub spec mod api;
+
+#[path = "impl.prvb"]
+impl mod api;
+
+impl<k: Lifetime> Archive<k> {
+    // This convenience path makes the index check at runtime.
+    pub fn get(self, i: usize) -> Option<Ref<k, [u8]>> needs(&Alive<k>) {
+        let Archive { title: _title, entries, data, checked } = self;
+        let n # (eq) = api::count(entries);
+        if i < n {
+            let lt: @(i < n) = _;
+            let ix = model!(i);
+            let inside: @(i < length(entries)) = std::logical::subst(eq, |m: Nat| ix < m, lt);
+            Some(api::payload(entries, data, i) # (_, inside, checked))
+        } else {
+            None
+        }
+    }
+
+    // The directory is already validated. A new interpretation of the
+    // payload still needs its own type, address and length checks.
+    pub fn objects<T: TryFromBytes>(self, i: usize) -> Option<Ref<k, [T]>> needs(&Alive<k>) {
+        let bytes = self.get(i)?;
+        bytes.try_view<[T]>()
+    }
+}
