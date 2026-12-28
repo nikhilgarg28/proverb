@@ -1,9 +1,18 @@
 # A generic caller cannot forward a borrowing law through its explicit trait bound
 
 - **Kind:** task
-- **Status:** open
+- **Status:** closed
+- **Closed by:** checked proof arguments for laws depending on trait parameters
 - **Blocks:** generic calls of equality compatibility laws in std borrowing
 - **Rules:** `gen.trait.laws`, `core.check.trait`, `elab.evidence`
+
+## Current API
+
+[RFC 0183](../design/rfcs/0183-guarded-methods.md) puts the five laws on
+`Borrow` itself. For example, `K: Borrow<Q> + Hash` and `Q: Hash` suffice to call
+`<K as Borrow<Q>>::preserves_trace(x)`. An implementation repeats each
+method's conditions. The examples below record the former API and the
+original compiler limitation.
 
 ## Reproduction
 
@@ -77,3 +86,18 @@ implementations for singleton tuples and rejects a missing provider.
 The [runtime client](../compiler/crates/testkit/tests/source-runs/borrow.prvb)
 can call both `hash` and `borrow` through the same bound. Include this
 forwarding case in the fix alongside `preserves`.
+
+### 2026-12-27, proof arguments for generic laws
+
+The interface for a law over two models can require a dictionary for
+the trait argument as well as dictionaries for the receiver. Core's
+ordinary interface parameters carry supertrait dictionaries of the
+receiver. Elaborating the law as an erased proof argument after those
+dictionaries lets the caller supply the selected implementation or
+forward an existing proof. The declaration determines its proposition.
+
+Both examples now check. The ordinary trait example also checks with
+the implied model bounds omitted. The regression tests retain P0312
+for the converse and P0203 for the missing bound. The standard client
+exercises both directions of equality and order, the trace law, and a
+second generic call instantiated at a concrete integer type.

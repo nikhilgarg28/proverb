@@ -106,7 +106,9 @@ APIs. They have no direct module-for-module Rust equivalent.
 
 `Borrow<Q>` identifies the exact logical view returned by `borrow`.
 `BorrowMut<Q>` also ties the final view to the final returned place.
-Neither operation requires equality. When a law applies, the implementation supplies it directly on
+Neither operation requires equality.
+
+When a law applies, the implementation supplies it directly on
 `Borrow<Q>`, repeating the method conditions. The compiler checks these
 obligations even when no caller uses the view.
 
@@ -120,9 +122,8 @@ obligations even when no caller uses the view.
 The [lookup example](../compiler/crates/testkit/tests/source-runs/borrow.prvb)
 compares keys by ID and borrows their ID field. Borrowing an ignored field can
 split equal keys. A constant view can collapse distinct keys. The compiler
-checks the law bodies when admitting each implementation. Directly calling
-the proof members through generic bounds still has
-[compiler limitations](../issues/borrowing-law-evidence.md).
+checks the law bodies when admitting each implementation. A generic caller supplies the bounds on the method and calls it through
+`Borrow`, for example `<K as Borrow<Q>>::preserves_trace(x)`.
 
 All twelve integer types and bool have identity views, all three compatibility
 proofs and `ToOwned`. A singleton tuple borrows its element, including
