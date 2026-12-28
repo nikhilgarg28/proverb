@@ -691,6 +691,43 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Filling a proof slot
+
+[ProofDue](ProofDue.lean) expands `prove!(_) by e` at the expected
+type. The proposition and ordered facts are exactly the ones given to
+a hole. With no proof due the request fails. Omitting the argument or
+writing `by _` here asks for the shorter spelling `_`. If both faults
+occur, choosing either diagnostic first preserves the verdict.
+[DueUse](DueUse.lean) proves that writing the expected proposition by
+hand gives the same term or downstream error. This holds for both
+ordinary proofs and strategies, including in a signature.
+
+[ByArgument](ByArgument.lean) uses the resolved type. A closure over
+a `Goal` can prove a universal. To be a strategy it must return
+`Option<Proof>`. An expression that needs the expected type takes the
+ordinary proof route. After an operation a closure requires parentheses.
+[ByLookup](ByLookup.lean) uses the visible declaration first, even if
+its type is unsuitable. [ByDispatch](ByDispatch.lean) proves that
+unshadowed `by search` agrees with the closure supplying no names.
+Implicit checking always uses the standard checker. Unshadowed written
+`check` admits precisely the same entries when the graph is acyclic
+and the explicit step fits the budget.
+
+[DueCases](DueCases.lean), [ByCases](ByCases.lean),
+[ByClosures](ByClosures.lean) and [BySearch](BySearch.lean) illustrate
+these judgments at the obligations from the package programs. The
+inputs include the expectation, visible binding and evaluated goal.
+The logical examples prove the underlying propositions separately.
+The algorithm that finds a proof is a parameter here. For example,
+the search test distinguishes empty and nonempty name lists using a
+small method that reports different answers for each.
+
+[Retirements](retirements.json) records the accepted passages removing
+entire rules while their old markers remain. In particular RFC 0101
+replaced the closed procedure list. RFC 0120 removed the statement
+`rewrite` and its four rules. The two proof slot rules above also cite
+the exact RFC 0120 changes to their earlier wording.
+
 ### Running and storing proof strategies
 
 [StrategyRun](StrategyRun.lean) takes a resolved strategy site and a

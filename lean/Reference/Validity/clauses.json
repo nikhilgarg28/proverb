@@ -5143,21 +5143,194 @@
       "litmus-packages/let-takes-a-proof/with-a-witness.reject.json": "ArmCases.halve"
     }
   },
-  "logic.prove.strategy": {
-    "open": "Cover type and position dispatch, location on failed reconstruction, forms and name resolution, implicit requests and the remaining examples.",
+  "logic.prove.due": {
+    "complete": "At the expected-type boundary, the surrounding judgment supplies the evaluated proposition or a non-proof or absent expectation and the chronological facts of a hole. A written expression has already been classified. The active-rewrite phrase was removed by RFC 0120.",
     "parts": [
       {
+        "quote": "`prove!(_) by e` means `prove!(P) by e`, where `@(P)` is the expected type at the expression, as for `assume!(_)` (`trust.assume.local`). `P` is what a hole at that place would have to prove, after each active `rewrite`. `e` is a proof or a strategy.",
+        "scope": "Fill the proposition from the expected proof and give the written argument precisely the goal of a hole, including its newest-first facts. Use the same ordinary proof and strategy checks as for a written proposition.",
+        "exhaustive": "For arbitrary expectations, facts and arguments, the obligation is uniquely determined. Running that argument preserves the exact entry or downstream error of the explicit form. A successful entry checks at the original proposition and in the same declaration position. The examples include argument and signature positions and a proof inside an operation.",
+        "authority": {
+          "rfc": "0120",
+          "chapter": "spec/120-proposed-without-rewrite.md",
+          "passage": "`logic.prove.due`: \", after each active `rewrite`\" goes."
+        },
+        "proofs": [
+          "ProofDue.expanded",
+          "ProofDue.same",
+          "ProofDue.agree",
+          "DueUse.elaborated",
+          "DueUse.equivalent",
+          "DueUse.checked",
+          "DueCases.assigned",
+          "DueCases.positions",
+          "DueCases.alternatives",
+          "DueCases.signature",
+          "DueCases.nested",
+          "DueCases.leaves",
+          "DueCases.invalid"
+        ]
+      },
+      {
+        "quote": "Where the expected type is not that of a proof, or there is none, as in a statement or a `let` with no type, the error is that no proof is due here.",
+        "scope": "Reject an absent or non-proof expectation at the request with no proof due.",
+        "exhaustive": "Each non-proof or absent expectation fails for every written argument. With two simultaneous errors either priority yields failure.",
+        "proofs": [
+          "ProofDue.errors",
+          "ProofDue.failure",
+          "DueCases.nothing"
+        ]
+      },
+      {
+        "quote": "`prove!(_)` without `by`, and `prove!(_) by _`, ask for nothing more than `_` and are errors that say to write `_`.",
+        "scope": "Reject omission of by and a blank after by with the suggestion to write the hole directly.",
+        "exhaustive": "Both cases fail for any expected proof. The diagnostic priority parameter only distinguishes requests with both faults and can never change acceptance or a successful obligation.",
+        "proofs": [
+          "ProofDue.errors",
+          "ProofDue.failure",
+          "ProofDue.agree",
+          "DueCases.redundant"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/proof-strategies/due-at-its-place.accept.json": "DueCases.positions",
+      "litmus-packages/proof-strategies/due-by-a-hole.reject.json": "DueCases.redundant",
+      "litmus-packages/proof-strategies/due-by-linear.accept.json": "DueCases.alternatives",
+      "litmus-packages/proof-strategies/due-in-an-operation.accept.json": "DueCases.nested",
+      "litmus-packages/proof-strategies/due-without-by.reject.json": "DueCases.redundant",
+      "litmus-packages/proof-strategies/nothing-due.reject.json": "DueCases.nothing",
+      "litmus-packages/proof-strategies/strategy-in-a-signature.accept.json": "DueCases.signature"
+    }
+  },
+  "logic.prove.strategy": {
+    "complete": "RFC 0101 with RFC 0120 removing statement rewrites and RFC 0144 adding search. The judgment starts with the visible binding, intrinsic type shape or contextual proof reader, and the resolved goal. The syntax input distinguishes a direct closure from an otherwise valid postfix expression. The logical evaluator, name permissions, hole solver, finishing methods, reconstruction and kernel are parameters. Litmus witnesses cover the attributed obligations at this boundary, independent of full program execution.",
+    "parts": [
+      {
+        "quote": "What follows `by` is a proof or a **strategy**: a function value from `Goal` to `Option<Proof>`. Its type alone tells which, since a proof is never a value of this type. An expression whose type depends on its place, such as `unreachable(_)` or `prove!(_) by ..`, is a proof.",
+        "scope": "Classify a proof and a contextual expression on the ordinary proof route. A logical function must have the single Goal argument and Option<Proof> result. Reject any other type.",
+        "exhaustive": "Every argument vector, result shape and syntactic form is covered by an exact decision. The two routes are disjoint. A proof closure taking a Goal can introduce a universal and a goal-to-goal function cannot act as a strategy.",
+        "proofs": [
+          "ByArgument.chosen",
+          "ByArgument.contextual",
+          "ByArgument.disjoint",
+          "ByCases.invalid",
+          "ByCases.proof_closure",
+          "ByCases.shadow_wrong",
+          "ByCases.supplied",
+          "ByClosures.about_goals",
+          "DueCases.nested"
+        ]
+      },
+      {
         "quote": "`by s`, for a strategy `s`, runs `s` on the goal due there when the declaration is checked. When `s` returns `Some(p)`, the compiler builds the proof that `p` describes, the kernel checks it as it checks any proof, and it is the proof. When `s` returns `None`, or `p` describes no proof of the goal, the program is rejected, at `s`. No strategy is trusted.",
-        "scope": "After choosing a strategy, compose the run with reconstruction and ordinary kernel checking at the given goal. Invalid descriptions fail before entering the declaration.",
+        "scope": "At the site, run the strategy on the supplied goal. Require successful reconstruction at that goal and check the ordinary term in both routes. Preserve the strategy location on no answer, interruption or invalid reconstruction.",
+        "exhaustive": "The composed stage characterizes both acceptance and error at every resolved site. Both paths require a successful kernel check, including in a signature. The general soundness result assumes a sound kernel.",
         "proofs": [
           "StrategyStore.written",
           "StrategyStore.completed",
           "StrategyStore.admitted",
           "StrategyStore.sound",
-          "StoreCases.invalid"
+          "StoreCases.invalid",
+          "DueUse.accepted",
+          "DueUse.rejected",
+          "DueUse.elaborated",
+          "DueUse.equivalent",
+          "DueUse.checked",
+          "DueCases.assigned",
+          "DueCases.positions",
+          "DueCases.alternatives",
+          "DueCases.signature",
+          "DueCases.nested",
+          "DueCases.invalid",
+          "ByDispatch.completed",
+          "ByDispatch.checked",
+          "ByClosures.failed"
+        ]
+      },
+      {
+        "quote": "`s` is an ordinary logical value: a logic fn of that type, or a closure whose parameter is written `g: Goal`. This holds wherever a proof follows `by`: after `prove!`, after an operation (`ops.by`) and after a rewrite (`logic.rewrite.by`). In the last two a closure is in parentheses, since a postfix expression stands there.",
+        "scope": "A written strategy closure needs its explicit Goal parameter. A closure following an operation must be grouped. The same classification applies in a proof expression and in an operation, in logical and runtime code.",
+        "exhaustive": "All annotation and grouping combinations are covered for both remaining positions. The operation cases exercise an ungrouped closure, a grouped closure and function names.",
+        "authority": {
+          "rfc": "0120",
+          "chapter": "spec/120-proposed-without-rewrite.md",
+          "passage": "`logic.prove.strategy`: \"after `prove!`, after an operation (`ops.by`) and after a rewrite (`logic.rewrite.by`). In the last two a closure is in parentheses\" becomes \"after `prove!` and after an operation (`ops.by`). After an operation a closure is in parentheses\"."
+        },
+        "proofs": [
+          "ByArgument.chosen",
+          "ByCases.named",
+          "ByCases.operation_forms",
+          "ByCases.invalid",
+          "ByClosures.ordered",
+          "ByClosures.runtime",
+          "ByClosures.runtime_valid"
+        ]
+      },
+      {
+        "quote": "`check`, `compute`, `linear` and `search` are strategies of `std::proof` that the compiler runs (`logic.strategy.steps`), and the prelude has their names. `by search` is `by |g: Goal| g.search(names!())`: it uses no definition or lemma. Like any prelude name, they give way to a declaration of the module, a parameter or a local with the same name.",
+        "scope": "Supply all four standard functions by default. Use any nearer visible declaration even if it has an unsuitable type. A standard search receives the empty list, independently of the names available at the site.",
+        "exhaustive": "Lookup and the invocation equation quantify over every visible binding and all four methods. The empty search closure and the prelude use produce identical results and errors. The example obligations show the propositional cases, function instantiation and operation bound, without assuming completeness of a particular search.",
+        "proofs": [
+          "ByLookup.resolved",
+          "ByLookup.shadow",
+          "ByLookup.builtin",
+          "ByLookup.empty",
+          "ByDispatch.search",
+          "ByDispatch.finished",
+          "ByCases.own_compute",
+          "ByCases.own_search",
+          "ByCases.supplied",
+          "ByCases.shadow_wrong",
+          "BySearch.invocation",
+          "BySearch.proof_cases",
+          "BySearch.operation",
+          "BySearch.closed"
+        ]
+      },
+      {
+        "quote": "A proof that is not written is asked of `check`, the one of std, whatever the module declares: `_` means `prove!(_) by check`, `prove!(P)` means `prove!(P) by check`, and an operation or a call without `by` asks `check` for what it needs. So `logic.hole` says what `check` does, and `_` runs no other strategy.",
+        "scope": "Every implicit form directly asks the standard hole checker. Shadowing and the strategy meter cannot change that request.",
+        "exhaustive": "For any scope and omission kind, success is equivalent to a checked reconstruction of the ordinary check answer. Unshadowed written check accepts exactly those entries with a sufficient budget and acyclic graph. A zero strategy limit distinguishes the forms.",
+        "proofs": [
+          "ByLookup.implicit_only",
+          "ByDispatch.implicit_iff",
+          "ByDispatch.check_iff",
+          "ByCases.hole",
+          "ByCases.no_budget"
+        ]
+      },
+      {
+        "quote": "```proverb logic fn max_is_above(a: Nat, b: Nat) -> @(a <= max(a, b)) { prove!(a <= max(a, b)) by |g: Goal| g.open(names!(max)).split(|yes| yes.linear(), |no| no.linear()) } logic fn arithmetic(g: Goal) -> Option<Proof> { g.linear() } logic fn weaker(a: Nat, b: Nat, h: @(a < b)) -> @(a <= b) { prove!(a <= b) by arithmetic } let i = a + b by linear; let j = a + b by arithmetic; let k = a + b by (|g: Goal| fits(g, names!(bound))); ```",
+        "scope": "Apply the closure to max, a named arithmetic function to the weaker bound, and the three operation forms including a closure with the supplied bound.",
+        "exhaustive": "The maximum example yields both branch obligations. The named example checks the same arithmetic proof. For any fits computation the grouped closure gets exactly the supplied name and goal.",
+        "proofs": [
+          "ByClosures.ordered",
+          "ByClosures.supplied_names",
+          "ByCases.named",
+          "ByCases.operation_forms",
+          "DueCases.alternatives"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus-packages/proof-strategies/about-goals.accept.json": "ByClosures.about_goals",
+      "litmus-packages/proof-strategies/by-check.accept.json": "ByCases.hole",
+      "litmus-packages/proof-strategies/by-its-name.accept.json": "ByCases.named",
+      "litmus-packages/proof-strategies/by-search-in-an-operation.accept.json": "BySearch.operation",
+      "litmus-packages/proof-strategies/by-search-opens-nothing.reject.json": "BySearch.closed",
+      "litmus-packages/proof-strategies/by-search.accept.json": "BySearch.proof_cases",
+      "litmus-packages/proof-strategies/check-of-ones-own.accept.json": "ByCases.hole",
+      "litmus-packages/proof-strategies/compute-of-ones-own.accept.json": "ByCases.own_compute",
+      "litmus-packages/proof-strategies/in-a-runtime-fn.accept.json": "ByClosures.runtime",
+      "litmus-packages/proof-strategies/neither-proof-nor-strategy.reject.json": "ByCases.shadow_wrong",
+      "litmus-packages/proof-strategies/no-proof-found.reject.json": "ByClosures.failed",
+      "litmus-packages/proof-strategies/parameter-named-compute.accept.json": "ByCases.supplied",
+      "litmus-packages/proof-strategies/returns-a-goal.reject.json": "ByCases.invalid",
+      "litmus-packages/proof-strategies/search-of-ones-own.accept.json": "ByCases.own_search",
+      "litmus-packages/proof-strategies/steps-in-order.accept.json": "ByClosures.ordered",
+      "litmus-packages/proof-strategies/strategy-in-an-operation.accept.json": "ByCases.operation_forms"
+    }
   },
   "logic.strategy.crate": {
     "complete": "For resolved function identities, exact body versions and the std primitive catalog, quantify over all reached calls, checking permissions, readiness predicates and later catalogs. The dependencies here are the contribution of running strategies, independent of ordinary checking, opening or naming.",
@@ -5358,7 +5531,7 @@
     "parts": [
       {
         "quote": "Nothing of a strategy is in the declaration that runs it. It holds the proof, a term that calls no strategy, which may be stored as any found proof is (`logic.hole.store`).",
-        "scope": "A successful run supplies only a description. Reconstruct and check a clean term at the due goal before writing the entry. Keep execution metadata outside it.",
+        "scope": "A successful run supplies only a description. Reconstruct and check a clean term at the due goal before writing the entry. Keep execution metadata outside it. Direct evidence and reconstructed terms must pass the same kernel at the supplied goal, including an inferred proof in a signature.",
         "exhaustive": "The composed stage succeeds exactly for a valid run and reconstruction with a checked term. There is no strategy node in a stored term. Bare descriptions, absent reconstructions, nested calls and a wrong goal are exercised.",
         "proofs": [
           "StoredProof.roundtrip",
@@ -5375,7 +5548,11 @@
           "StoreCases.invalid",
           "StoreCases.description",
           "StrategyStore.separate",
-          "StrategyStore.later"
+          "StrategyStore.later",
+          "DueUse.accepted",
+          "DueUse.checked",
+          "DueCases.signature",
+          "ByDispatch.checked"
         ]
       },
       {
@@ -5403,7 +5580,7 @@
     "parts": [
       {
         "quote": "A `Goal` describes a proposition to prove and the facts for it. The goal a strategy is given has the facts that a hole at the same place has (`logic.hole.fact`), each as it is written and not its parts. An active `rewrite` changes the proposition and not the facts.",
-        "scope": "Show the proposition due and precisely the facts supplied to the hole. Keep each compound proposition as a single fact. The deleted active rewrite sentence contributes no transformation.",
+        "scope": "Show the proposition due and precisely the facts supplied to the hole. Keep each compound proposition as a single fact. The deleted active rewrite sentence contributes no transformation. Inferring a proof position and supplying the same proposition explicitly give exactly this hole goal and the same result.",
         "exhaustive": "For every ordered hole context, presentation transports every original fact with its identity and syntactic structure. No fact can be inserted, split or dropped. There is no statement rewrite parameter.",
         "authority": {
           "rfc": "0120",
@@ -5415,7 +5592,11 @@
           "StrategyGoal.membership",
           "StrategyGoal.whole",
           "StrategyGoal.loop",
-          "StrategyFacts.preserved"
+          "StrategyFacts.preserved",
+          "ProofDue.expanded",
+          "ProofDue.same",
+          "DueUse.equivalent",
+          "DueCases.assigned"
         ]
       },
       {
@@ -5516,7 +5697,7 @@
     "parts": [
       {
         "quote": "A strategy is run by evaluating it, and each part only when its value is needed: `or_else(p, q)` does not run `q` where `p` is a proof. It sees its goal and its names, and nothing else of the program or the machine. Where the next step depends on a value that is not known when the program is checked, such as a parameter of the lemma being proved, the program is rejected, at the strategy, with that value named.",
-        "scope": "Force a step only after its predecessor succeeds. The fallback is demanded only for a completed absence. A demanded unknown stops at the strategy location with its identity. For a given goal and names, equal traces and answers give the same result when the meter and lookup results of demanded calls agree.",
+        "scope": "Force a step only after its predecessor succeeds. The fallback is demanded only for a completed absence. A demanded unknown stops at the strategy location with its identity. For a given goal and names, equal traces and answers give the same result when the meter and lookup results of demanded calls agree. The maximum examples preserve the branch facts and the last attempted goal. An explicit strategy closure receives the exact supplied names.",
         "exhaustive": "Every execution and failure is characterized by the declaration dependency test and a path or first failed event, including an unused branch containing an unknown, a costly computation, or a body call. The dependency test is independent of demand.",
         "proofs": [
           "StrategyEvent.advanced",
@@ -5565,7 +5746,12 @@
           "RunSchedule.exact",
           "RunDepth.not_needed",
           "StrategyReport.reported",
-          "StrategyReport.rejected"
+          "StrategyReport.rejected",
+          "ByClosures.ordered",
+          "ByClosures.runtime",
+          "ByClosures.failed",
+          "ByClosures.supplied_names",
+          "ByDispatch.finished"
         ]
       },
       {
@@ -5611,11 +5797,16 @@
       },
       {
         "quote": "A `check` asked for by a hole, or by leaving `by` out, is no run in this sense: it has the limits of `logic.hole` only.",
-        "scope": "A hole and an omitted request use ordinary hole checking on the due goal.",
+        "scope": "A hole and an omitted request use ordinary hole checking on the due goal. Implicit requests use ordinary check even under shadowing and a zero strategy limit. Written check agrees on successful entries given sufficient budget and an acyclic graph.",
         "exhaustive": "For any ordinary checker and any two compiler limits both implicit requests return exactly the ordinary result. Explicit strategies use the run stage.",
         "proofs": [
           "StrategyRun.bypass",
-          "RunCases.ordinary"
+          "RunCases.ordinary",
+          "ByLookup.implicit_only",
+          "ByDispatch.implicit_iff",
+          "ByDispatch.check_iff",
+          "ByCases.hole",
+          "ByCases.no_budget"
         ]
       }
     ],
@@ -5992,6 +6183,22 @@
           "RunAttempts.in_order",
           "RunAttempts.opened",
           "RunAttempts.arithmetic"
+        ]
+      },
+      {
+        "quote": "`check`, `compute`, `linear` and `search` are also fns, as in `linear(g)`, so that each can follow `by`; `search(g)` is `g.search(names!())`.",
+        "scope": "Offer the four methods as functions, with an empty name list for the search function.",
+        "exhaustive": "The resolved lookup covers every finisher. Given enough budget and an acyclic graph the answer is exactly the method result. The standard search function and the explicit empty-list invocation agree even on failure.",
+        "proofs": [
+          "ByLookup.builtin",
+          "ByLookup.empty",
+          "ByDispatch.search",
+          "ByDispatch.finished",
+          "ByDispatch.check_iff",
+          "ByCases.own_compute",
+          "BySearch.invocation",
+          "BySearch.operation",
+          "BySearch.closed"
         ]
       }
     ]

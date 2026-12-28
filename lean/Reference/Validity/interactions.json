@@ -3211,5 +3211,94 @@
         "scope": "Changing the execution record alone has no effect on the proof entry."
       }
     ]
+  },
+  "Filling an expected proof and selecting a by argument": {
+    "rules": [
+      "logic.prove.due",
+      "logic.prove.strategy",
+      "logic.strategy.erase",
+      "logic.strategy.goal",
+      "logic.strategy.run",
+      "logic.strategy.steps"
+    ],
+    "open": "Relate visible bindings, expected types and strategy descriptions to source elaboration and the complete hole and search judgments.",
+    "evidence": [
+      {
+        "proof": "ProofDue.expanded",
+        "rules": [
+          "logic.prove.due",
+          "logic.strategy.goal"
+        ],
+        "scope": "A written argument inherits precisely the proposition and facts of the hole."
+      },
+      {
+        "proof": "DueUse.equivalent",
+        "rules": [
+          "logic.prove.due",
+          "logic.prove.strategy",
+          "logic.strategy.goal"
+        ],
+        "scope": "The inferred and explicit forms apply the same argument and preserve success and rejection."
+      },
+      {
+        "proof": "DueUse.checked",
+        "rules": [
+          "logic.prove.due",
+          "logic.prove.strategy",
+          "logic.strategy.erase"
+        ],
+        "scope": "Both proof and strategy routes check the term at the expected proposition and keep the same declaration slot."
+      },
+      {
+        "proof": "DueCases.signature",
+        "rules": [
+          "logic.prove.due",
+          "logic.prove.strategy",
+          "logic.strategy.erase"
+        ],
+        "scope": "The implicit and explicit propositions produce the same stored proof in a signature."
+      },
+      {
+        "proof": "ByDispatch.checked",
+        "rules": [
+          "logic.prove.strategy",
+          "logic.strategy.erase"
+        ],
+        "scope": "Every successful by argument yields a checked term."
+      },
+      {
+        "proof": "ByDispatch.search",
+        "rules": [
+          "logic.prove.strategy",
+          "logic.strategy.steps"
+        ],
+        "scope": "Prelude search and the closure with no names give identical results, including errors."
+      },
+      {
+        "proof": "ByDispatch.check_iff",
+        "rules": [
+          "logic.prove.strategy",
+          "logic.strategy.run",
+          "logic.strategy.steps"
+        ],
+        "scope": "When the explicit run is possible, the written and implicit check admit exactly the same entries."
+      },
+      {
+        "proof": "ByCases.no_budget",
+        "rules": [
+          "logic.prove.strategy",
+          "logic.strategy.run"
+        ],
+        "scope": "A zero strategy budget does not disable implicit holes."
+      },
+      {
+        "proof": "ByClosures.failed",
+        "rules": [
+          "logic.prove.strategy",
+          "logic.strategy.run"
+        ],
+        "scope": "Failure of the opened maximum proof retains the exact goal and fact at the attempted branch."
+      }
+    ]
   }
 }

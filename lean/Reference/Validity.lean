@@ -127,6 +127,15 @@ import Reference.Validity.StoredProof
 import Reference.Validity.StrategyStore
 import Reference.Validity.StoreCases
 import Reference.Validity.RunSchedule
+import Reference.Validity.ProofDue
+import Reference.Validity.DueUse
+import Reference.Validity.DueCases
+import Reference.Validity.ByArgument
+import Reference.Validity.ByLookup
+import Reference.Validity.ByDispatch
+import Reference.Validity.ByCases
+import Reference.Validity.BySearch
+import Reference.Validity.ByClosures
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases

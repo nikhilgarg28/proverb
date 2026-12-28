@@ -524,6 +524,56 @@
     }
   },
   "Proof obligations": {
+    "ByClosures": {
+      "Reference.Validity.ByArgument.choose": ["about_goals"],
+      "Reference.Validity.StrategyRun.execute": ["failed", "ordered", "runtime", "supplied_names"],
+      "evidence": ["runtime_valid"]
+    },
+    "BySearch": {
+      "Reference.Validity.Stage.check": ["closed", "invocation", "operation"],
+      "evidence": ["proof_cases"]
+    },
+    "ByCases": {
+      "Reference.Validity.ByArgument.choose": ["proof_closure"],
+      "Reference.Validity.ByCases.run": ["hole", "invalid", "named", "own_compute", "own_search", "shadow_wrong"],
+      "Reference.Validity.Stage.check": ["no_budget", "operation_forms", "supplied"]
+    },
+    "ByDispatch": {
+      "Reference.Validity.Stage.check": ["search"],
+      "evidence": ["checked", "finished"],
+      "stage": ["obligation", "stage"],
+      "verdict Reference.Validity.Stage.check": ["check_iff", "completed", "implicit_iff"]
+    },
+    "ByLookup": {
+      "Reference.Validity.ByLookup.resolve": ["builtin", "implicit_only", "shadow"],
+      "Reference.Validity.ByLookup.standard": ["empty"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ByLookup.resolve": ["resolved"]
+    },
+    "ByArgument": {
+      "Reference.Validity.ByArgument.choose": ["contextual"],
+      "evidence": ["disjoint"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ByArgument.choose": ["chosen"]
+    },
+    "DueCases": {
+      "Reference.Validity.DueCases.use": ["alternatives", "assigned", "invalid", "nested", "signature"],
+      "Reference.Validity.Stage.check": ["nothing", "positions", "redundant"],
+      "evidence": ["leaves"]
+    },
+    "DueUse": {
+      "Reference.Validity.DueUse.applyAt": ["equivalent", "rejected"],
+      "evidence": ["checked"],
+      "stage": ["inferred", "stage"],
+      "verdict Reference.Validity.DueUse.applyAt": ["accepted"],
+      "verdict Reference.Validity.Stage.check": ["elaborated"]
+    },
+    "ProofDue": {
+      "Reference.Validity.ProofDue.expand": ["errors", "same"],
+      "evidence": ["agree", "failure"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ProofDue.expand": ["expanded"]
+    },
     "RunSchedule": {
       "Reference.Validity.RunSchedule.requirements": ["change", "exact", "ordinary", "waiting"]
     },

@@ -963,6 +963,34 @@ example : RuleTask.apply (some (Transforms.StrategyStore.pipeline (compiler 4) s
 
 end
 
+section
+open Validity.DueCases (context)
+open Validity.RunCases (due)
+open Validity.StoreCases (proof linear)
+open Validity.ByCases (lib arithmetic)
+
+example : RuleTask.apply (some (Transforms.ProofDue.stage Nat .slot
+    ⟨.proof due.proposition,[],.blank⟩)) .pending = .reject .writeHole := rfl
+example : RuleTask.apply (some (Transforms.ProofDue.stage Nat .expected
+    ⟨.absent,[],.written 1⟩)) .pending = .reject .noProofDue := rfl
+example : RuleTask.apply (some (Transforms.DueUse.stage (context .body)
+    ⟨due,.strategy (linear 9)⟩)) .pending = .reject (.invalid 7) := rfl
+example : RuleTask.apply (some (Transforms.DueUse.inferred (context .body) .slot
+    ⟨.proof due.proposition,due.facts.reverse,.written (.strategy (linear 8))⟩)) .pending =
+    .advance (.filled ⟨.body,proof 8⟩) := rfl
+example : RuleTask.apply (some (Transforms.ByArgument.stage Nat Nat
+    ⟨.operation,.closure true false,arithmetic⟩)) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.ByLookup.stage lib (fun _ => none)
+    (context .body).builder (.name .prove .linear))) .pending =
+    .advance (.filled (.strategy (Validity.ByLookup.standard lib .linear))) := rfl
+example : RuleTask.apply (some (Transforms.ByDispatch.obligation (context .body) due
+    (.strategy (linear 8)))) .pending = .advance (.filled ⟨.body,proof 8⟩) := rfl
+example : RuleTask.apply (some (Transforms.ByDispatch.stage lib (fun _ => none) (context .body)
+    due (.name .prove .search))) .pending =
+    .reject (.inr (.interrupted (.atStrategy 7 (.noProof due)))) := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -1032,7 +1060,12 @@ run_cmd do
         `Reference.Validity.RunIsolation, `Reference.Validity.RunDepth,
         `Reference.Validity.RunCases, `Reference.Validity.RunAttempts,
         `Reference.Validity.StoredProof, `Reference.Validity.StrategyStore,
-        `Reference.Validity.StoreCases, `Reference.Validity.RunSchedule].any
+        `Reference.Validity.StoreCases, `Reference.Validity.RunSchedule,
+        `Reference.Validity.ProofDue, `Reference.Validity.DueUse,
+        `Reference.Validity.DueCases, `Reference.Validity.ByArgument,
+        `Reference.Validity.ByLookup, `Reference.Validity.ByDispatch,
+        `Reference.Validity.ByCases, `Reference.Validity.BySearch,
+        `Reference.Validity.ByClosures].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

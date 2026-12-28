@@ -203,6 +203,40 @@ throw (CoreSpec.err rule "detail")
         with self.assertRaisesRegex(ValueError, 'missing RFC'):
             audit.attach_provenance({'a.b': {}}, {'a.b': {'legacy': False, 'rfcs': {}}})
 
+    def test_accepted_removal_overrides_prior_rfc_and_legacy(self):
+        path = self.put('design/rfcs/0003-end.md', '- **Status:** accepted\n')
+        chapter = self.put('spec/3-end.md', f'[RFC 0003](../{path})\n`a.b` and `a.c` are removed.')
+        anchor = dict(rfc='0003', chapter=chapter, passage='`a.b` and `a.c` are removed.')
+        entry = dict(rules={'a.b': ['0001'], 'a.c': []}, authority=anchor)
+        rows = {'a.b': {}, 'a.c': {}, 'a.d': {}}
+        audit.attach_retirements(rows, [entry])
+        data = {'a.b': dict(legacy=False, rfcs={'0001': 'accepted', '0004': 'draft'}),
+                'a.c': dict(legacy=True, rfcs={}), 'a.d': dict(legacy=True, rfcs={})}
+        audit.attach_provenance(rows, data)
+        self.assertEqual(audit.current_claim_counts(rows), (0, 1))
+        self.assertTrue(rows['a.b']['provenance']['pending'])
+        self.assertEqual(rows['a.c']['retirement']['authority'], anchor)
+        data['a.b']['rfcs']['0004'] = 'accepted'
+        with self.assertRaisesRegex(ValueError, 'accepted RFCs changed'):
+            audit.attach_provenance(rows, data)
+        with self.assertRaisesRegex(ValueError, 'changed retirement'):
+            audit.attach_retirements({'a.d': {}}, [dict(entry, rules={'a.d': []})])
+        self.put(path, '- **Status:** proposed\n')
+        with self.assertRaisesRegex(ValueError, 'changed retirement'):
+            audit.attach_retirements({'a.b': {}, 'a.c': {}}, [entry])
+
+    def test_retirement_requires_unique_authority_and_no_active_claims(self):
+        anchor = dict(rfc='0002', revision='Retired.')
+        entry = dict(rules={'a.b': []}, authority=anchor)
+        rows = {'a.b': dict(revisions=[anchor])}
+        audit.attach_retirements(rows, [entry])
+        with self.assertRaisesRegex(ValueError, 'duplicate'):
+            audit.attach_retirements(rows, [entry])
+        for row in [{}, dict(revisions=[anchor, dict(rfc='0003', revision='Restored.')]),
+                    dict(revisions=[anchor], parts=[{}]), dict(revisions=[anchor], stale=True)]:
+            with self.assertRaises(ValueError):
+                audit.attach_retirements({'a.b': row}, [entry])
+
     def test_scope_needs_a_real_theorem_and_exposes_the_unmapped_remainder(self):
         path = audit.VALIDITY + 'Demo.lean'
         rows = {path: [{'kind': 'theorem', 'name': 'go', 'rules': ['a.b']}]}

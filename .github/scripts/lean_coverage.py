@@ -14,6 +14,7 @@ MANIFEST = 'lean/source.json'
 MODEL = ('lean/Reference/', 'lean/Proverb/', 'lean/SourceRunMain.lean')
 VALIDITY = 'lean/Reference/Validity/'
 CLAUSES = VALIDITY + 'clauses.json'
+RETIREMENTS = VALIDITY + 'retirements.json'
 INTERACTIONS = VALIDITY + 'interactions.json'
 INFRASTRUCTURE = {VALIDITY + file for file in ('Stage.lean', 'Traversal.lean', 'Transform.lean')}
 DECL = re.compile(r"^\s*(?:@\[[^\]]+\]\s*)?(?:(?:private|protected|noncomputable|partial|unsafe|public)\s+)*"
@@ -190,6 +191,26 @@ def validity_proofs(audit):
             for d in rows if d['kind'] == 'theorem' and 'rules' in d]
 
 
+def attach_retirements(index, retirements):
+    """Retain old markers whose whole rule an accepted amendment removed."""
+    for entry in retirements:
+        require(entry.keys() == {'rules', 'authority'} and entry['rules'],
+                'expected a retirement with affected rules and authority')
+        anchor = entry['authority']
+        for key, accepted in entry['rules'].items():
+            require(key in index and 'retirement' not in index[key],
+                    f'{key}: unknown or duplicate retirement')
+            row = index[key]
+            revisions = row.get('revisions', [])
+            require(current_authority(anchor, revisions)
+                    and (f'`{key}`' in anchor.get('passage', '') or 'revision' in anchor)
+                    and revisions == ([anchor] if 'revision' in anchor else []),
+                    f'{key}: review changed retirement authority')
+            require(not row.get('parts') and not row.get('stale'),
+                    f'{key}: cannot retire a current or stale claim')
+            row['retirement'] = dict(authority=anchor, accepted=accepted)
+
+
 def attach_provenance(index, records):
     """Retain open changes alongside the previous basis for the same ID."""
     require(records.keys() == index.keys(),
@@ -197,7 +218,12 @@ def attach_provenance(index, records):
     counts = Counter()
     for key, record in records.items():
         statuses = set(record['rfcs'].values())
-        if 'accepted' in statuses:
+        if 'retirement' in index[key]:
+            basis = sorted(n for n, status in record['rfcs'].items() if status == 'accepted')
+            require(basis == index[key]['retirement']['accepted'],
+                    f'{key}: accepted RFCs changed since retirement review')
+            group = 'historical'
+        elif 'accepted' in statuses:
             group = 'accepted RFC'
         elif record['legacy']:
             group = 'legacy'
@@ -505,6 +531,7 @@ def inventory(changed):
         for key in refs:
             index[key]['litmus'].append(case)
     attach_clauses(index, audit, read(CLAUSES), changed)
+    attach_retirements(index, read(RETIREMENTS))
     attach_interactions(index, read(INTERACTIONS))
     return index, audit
 

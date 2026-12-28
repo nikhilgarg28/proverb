@@ -115,6 +115,16 @@ The scope job checks the proposed tree even on design-only changes.
   and the trust model. It cross-references literal mentions of IDs so that
   unnumbered revisions can be found. Classifying those passages, checking
   decisions and finding unstated assumptions still require human review.
+* [Retirements](../../lean/Reference/Validity/retirements.json) preserve
+  the English and history of markers that an accepted amendment explicitly
+  removes from the target language. Each record names the governing passage
+  or revision row and lists all accepted RFC numbers that xtask still
+  attributes to each old marker. A new accepted basis, a changed passage
+  or a competing revision requires review. These rules count as historical
+  with `--provenance`. They earn no credit for a proof. Only record a
+  whole-rule removal after checking its effective date and replacements.
+  For example, chapter 80 explicitly keeps the old rules in force until
+  their replacements land.
 * A clause can use `"rfc": "0072"` to anchor its quote in the Design section
   of an accepted RFC whose Rules table names the same rule ID. These quotes
   carry their own proof links and preserve all unmapped text in the marked

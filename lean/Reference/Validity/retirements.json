@@ -1,0 +1,62 @@
+[
+  {
+    "rules": {
+      "ops.for": []
+    },
+    "authority": {
+      "rfc": "0041",
+      "chapter": "spec/41-proposed-range-loops.md",
+      "passage": "`ops.for`: removed. Its loop is `ops.for.iter` over the `Range` of `ops.range`, and its fact comes from `gen.std.iter.within`."
+    }
+  },
+  {
+    "rules": {
+      "perm.fungible.same.kind": [
+        "0003"
+      ]
+    },
+    "authority": {
+      "rfc": "0090",
+      "revision": "Retired. `same` is an ordinary function whatever the receiver, so logical code never calls it."
+    }
+  },
+  {
+    "rules": {
+      "logic.prove.procedure": []
+    },
+    "authority": {
+      "rfc": "0101",
+      "chapter": "spec/101-proposed-proof-strategies.md",
+      "passage": "`logic.prove.procedure` is replaced by `logic.prove.strategy`."
+    }
+  },
+  {
+    "rules": {
+      "logic.rewrite": [
+        "0080"
+      ],
+      "logic.rewrite.by": [
+        "0101"
+      ],
+      "logic.rewrite.compare": [
+        "0079"
+      ],
+      "logic.rewrite.limits": []
+    },
+    "authority": {
+      "rfc": "0120",
+      "chapter": "spec/120-proposed-without-rewrite.md",
+      "passage": "`logic.rewrite`, `logic.rewrite.by`, `logic.rewrite.compare` and `logic.rewrite.limits` are removed, and so is what RFC 0101 says of `logic.rewrite.by`."
+    }
+  },
+  {
+    "rules": {
+      "fn.closure.move.needs": []
+    },
+    "authority": {
+      "rfc": "0123",
+      "chapter": "spec/123-proposed-closure-lists.md",
+      "passage": "| `fn.closure.move.needs` (chapter 4) | The rule goes. A closure's `Needs` is `()`, and a permission its body borrows is an entry. |"
+    }
+  }
+]
