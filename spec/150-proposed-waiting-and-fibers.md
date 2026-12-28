@@ -3,7 +3,8 @@
 These rules are from [RFC 0150](../design/rfcs/0150-waiting-and-fibers.md), which the owner accepted
 on 2026-12-26. None is implemented yet. They build on [chapter 134](134-proposed-threads.md), whose words *lent*, *job* and
 *root* they use, on the lifetimes of [chapter 145](145-proposed-block-lifetimes.md), and for
-`drop.waits` and `Merged` on RFC 0049. The table at the end names the rules that change.
+`drop.waits` and `Merged` on RFC 0049. [RFC 0183](../design/rfcs/0183-tuple-scope-needs.md)
+clarifies how a tuple scope combines its requirements. The table at the end names the rules that change.
 
 ## Waiting
 
@@ -396,9 +397,12 @@ away.
 A lock block has `Holds = Suspend` and `Body = Locked<A>`. A group of fibers has `NeedsMut =
 Suspend`, so its body may wait and its exit too.
 
-A tuple of scopes that is one place is a scope (`gen.scope.tuple`). Its `Needs` and `NeedsMut` are
-those of its components, each permission counted once with `Merged` (RFC 0049), and its `Holds` is
-the tuple of theirs. A head that lists several components finds these for each on its own.
+A tuple of scopes that is one place is a scope (`gen.scope.tuple`). Work out its `Needs`
+and `NeedsMut` from its components in order by the part and side rules for fields in
+`values.drop.derive` (RFC 0049). A shared part covered by a mutable side occurs in
+`NeedsMut` alone. When the overlap is unknown, keep the tuple projection abstract until
+the component requirements determine it. Its `Holds` is the tuple of theirs.
+A head that lists several components finds these for each on its own.
 
 ## Existing rules this chapter would revise
 

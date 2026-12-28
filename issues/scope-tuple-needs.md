@@ -1,8 +1,8 @@
 # When does a tuple scope combine shared and mutable requests for the same permission?
 
 - **Kind:** decision
-- **Status:** open
-- **Blocks:** exact associated types for the built-in tuple scope and the resulting call arguments
+- **Status:** closed
+- **Closed by:** [owner decision](../design/decisions/tuple-scope-combines-known-needs.md) recorded in RFC 0183
 - **Rules:** `ops.using.needs`, `gen.scope.tuple`, `gen.trait.perm.modes`, `perm.merged`
 
 ## Question
@@ -53,3 +53,9 @@ store. Keeping both entries fails. Keeping only the mutable request
 succeeds. The two-place head also succeeds. Two mutable sides can reuse
 one place, while two separate `Holds` slots cannot. The proof leaves
 the choice of associated types open.
+
+### 2026-12-28, owner decision
+
+The owner chose option 1. Combine known overlap into `NeedsMut` alone.
+When the overlap is unknown the tuple projection stays abstract.
+[RFC 0183](../design/rfcs/0183-tuple-scope-needs.md) records the rule.

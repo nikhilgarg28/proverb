@@ -5,6 +5,13 @@ only the current rules; the history lives here.
 
 ## 2026-12-28
 
+### Borrowing a permission in two modes in a tuple scope (RFC 0183, accepted)
+
+If one component needs `&J` and another needs `&mut J`, one mutable
+`J` suffices for the tuple (`ops.using.needs`). Unknown overlap leaves
+the tuple projection abstract. Each component still keeps its own
+`Holds` positions.
+
 ### Proof by cases on logical orders (RFC 0179, accepted)
 
 Every `TotalOrder` implementation supplies `le_decidable` (`gen.std.logical`).

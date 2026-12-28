@@ -441,6 +441,7 @@ when it is out of date.
 | [Try's view is `ModelOf<Self> -> ModelOf<Branch<..>>`; logic reads values as models, no snapshot constructors](try-view-over-models.md) (superseded by [each-type-states-what-try-proves](each-type-states-what-try-proves.md) (the `view` member only)) | 2026-12-14 01:10Z | ch18, ch05 | D80 |
 | [Tuple comparison impls written in std for a fixed arity range; no per-build generation (RFC 0064)](tuple-comparisons-written-in-std.md) | 2026-12-12 07:05Z | std | D62 |
 | [Std tuple `partial_cmp` impls carry written proofs; **search not extended**; keep search simple and fast](tuple-partial-cmp-written-proofs.md) | 2026-12-13 17:34Z | search, std | D78 |
+| [A tuple scope combines known shared and mutable requests into NeedsMut and keeps unknown overlap abstract](tuple-scope-combines-known-needs.md) | 2026-12-28 | `ops.using.needs`, `gen.scope.tuple` | — |
 | [A tuple of borrowed places may carry proofs about them](tuples-of-places-carry-proofs.md) | 2026-12-25 | values.place.tuple, core.check.place-tuple | — |
 | [The trusted rule about two borrowed Shares says that their stakes are equal or their join is valid; the old rule, which asks for a proof that the stakes differ, is derived from it](two-borrowed-shares-are-one-or-two.md) | 2026-12-23 | `perm.rules.validate-two.borrowed`, `perm.fungible` | — |
 | [Two parts that need the same permission are combined with `Merged<A, B>`, which one permission satisfies](two-parts-may-need-one-permission.md) | 2026-12-26 01:19Z | `perm.merged`, `core.check.merged` (proposed) | — |

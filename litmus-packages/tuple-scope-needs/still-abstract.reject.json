@@ -1,0 +1,17 @@
+{
+  "question": "Can a generic caller assume the shared part survives when the other mutable requirements are unknown?",
+  "spec": [
+    "ops.using.needs"
+  ],
+  "rfc": "0183",
+  "issue": "issues/scope-tuple-needs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::lifetime::Scope;\nuse std::perm::Fungible;\n\n#[derive(Phantom, Fungible)]\npub struct Journal { _seal: () }\n\nfn needs_read<S: Scope<Needs = Journal>>(_s: &S) {}\n\npub fn pair<A: Scope<Needs = Journal, NeedsMut = (), Holds = ()>, B: Scope<Needs = (), Holds = ()>>(t: &(A, B)) {\n    needs_read(t);\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Needs"
+  }
+}
