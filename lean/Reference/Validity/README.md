@@ -691,6 +691,36 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Splitting a goal and composing proofs
+
+[SplitOrder](SplitOrder.lean) gives `split` its own search order.
+For `if c { x } else { y }`, any conditional in `c` comes first,
+then the enclosing conditional, then the arms from left to right.
+Failure to find a test is equivalent to absence of an `if` anywhere
+in the goal. [BranchReduce](BranchReduce.lean) selects every branch
+on the same test, including inside a retained arm.
+
+[BranchGoals](BranchGoals.lean) proves that automatic and explicit
+splits on the selected test give identical goals. Each side has one
+new fact, the corresponding boolean equation. That equation agrees
+with the context for an ordinary logical conditional and, for a
+certified decision, gives the positive or negative proposition.
+
+[StrategyParts](StrategyParts.lean) checks the results of both
+continuations of a split or conjunction. Introduction puts a new
+local in the typing context for a universal, or adds a fact for an
+implication. [PartSound](PartSound.lean) proves that sound continuations
+give a sound result. The universal case uses every assignment to
+the new variable and assumes that its fresh identity preserves the old
+facts and local types.
+
+[SplitCases](SplitCases.lean) opens `max(max(a, b), c)` twice and
+computes the four remaining goals and their facts. [PartCases](PartCases.lean)
+composes opening, conjunction, introduction and splitting. Its
+arithmetic lemmas prove the leaf inequalities over all natural numbers.
+The examples record leaf goals in place of running an arithmetic tactic.
+The strategy result still has to be reconstructed and kernel checked.
+
 ### What a proof strategy sees
 
 [StrategyGoal](StrategyGoal.lean) starts with the context of a hole.
@@ -737,7 +767,7 @@ a fact and adds the result alongside the original. [StrategyCases](StrategyCases
 checks the two orders of substitution, repeated occurrences, opening
 `max` inside an inequality, and the known and unknown list arguments of
 `append`. The list match is one of the forms without a public tag.
-Full simplification, learning, splitting and strategy execution remain
+Full simplification, learning and strategy execution remain
 separate obligations.
 
 ### Finding an equation for a name

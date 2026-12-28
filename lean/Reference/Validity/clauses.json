@@ -3445,7 +3445,7 @@
     "parts": [
       {
         "quote": "Where `decide!(P)` is `true`, `P` is known, and where it is `false`, `!P` is: in the branches of an `if`, and wherever a fact equates it with `true` or `false`. This holds for every decider, by its proof.",
-        "scope": "Any proved decision gives exactly the polarity of a known bit. Either orientation of a direct or aliased equation suffices. An alias with unknown bit licenses neither inference by this rule. An equality decision gives exactly identity and nonidentity in its two branches. A checked signature yields either signed fact at a resolved application without opening any body. A generated method supplies both polarities of the fact at the argument tuple given to the call. The recursive definition recovers the fact with either sign from the returned bit.",
+        "scope": "Any proved decision gives exactly the polarity of a known bit. Either orientation of a direct or aliased equation suffices. An alias with unknown bit licenses neither inference by this rule. An equality decision gives exactly identity and nonidentity in its two branches. A checked signature yields either signed fact at a resolved application without opening any body. A generated method supplies both polarities of the fact at the argument tuple given to the call. The recursive definition recovers the fact with either sign from the returned bit. A strategy split on the result of any certified decision provides the corresponding signed proposition.",
         "exhaustive": "Quantifies over every proposition and decider satisfying its proof, every alias, and absent, positive and negative observations. Covers ordinary facts and the two branch equations.",
         "proofs": [
           "DecisionFact.both",
@@ -3475,7 +3475,9 @@
           "DecisionFunction.result",
           "DecisionUse.condition",
           "GeneratedRun.signed",
-          "GeneratedCases.measured"
+          "GeneratedCases.measured",
+          "BranchGoals.guard",
+          "BranchGoals.decision"
         ]
       },
       {
@@ -4681,7 +4683,7 @@
       },
       {
         "quote": "The branch taken knows its condition: the then branch has the fact `c === true`, the else branch `c === false`.",
-        "scope": "Each branch assumes the equation to its own bit. The extra named or unnamed fact for a decision or classical guard is precisely the proposition on true and its negation on false.",
+        "scope": "Each branch assumes the equation to its own bit. The extra named or unnamed fact for a decision or classical guard is precisely the proposition on true and its negation on false. The two generated facts in a strategy split have the same meaning as the branch contexts of an ordinary logical conditional.",
         "exhaustive": "Both polarities and all three forms of guard are quantified. The additional facts preserve the exact truth conditions of the branch equation.",
         "authority": {
           "rfc": "0113",
@@ -4696,7 +4698,10 @@
           "LogicalIf.proofs",
           "ClassicalGuard.classical_if",
           "ClassicalGuard.cases_of",
-          "DecisionCases.named"
+          "DecisionCases.named",
+          "BranchGoals.formed",
+          "BranchGoals.opposite",
+          "BranchGoals.guard"
         ]
       }
     ],
@@ -5141,7 +5146,7 @@
       },
       {
         "quote": "`g.want()` is the proposition and `g.facts()` the list of facts, the newest first; `f.says()` is what a fact `f` states.",
-        "scope": "Read the goal and each fact in the same term language. Facts are newest first, including ties in what two facts say.",
+        "scope": "Read the goal and each fact in the same term language. Facts are newest first, including ties in what two facts say. Introduction preserves the previous fact list for a universal and adds exactly one leading fact for an implication.",
         "exhaustive": "The order relation is equivalent to reversing the entire chronological context. The most recent two facts remain in order even with an arbitrary older prefix.",
         "proofs": [
           "StrategyGoal.order",
@@ -5152,7 +5157,8 @@
           "TermCases.on_left",
           "TermCases.at_three",
           "StrategyFacts.added",
-          "StrategyCases.rewritten_fact"
+          "StrategyCases.rewritten_fact",
+          "PartCases.introduce"
         ]
       },
       {
@@ -5192,8 +5198,91 @@
     }
   },
   "logic.strategy.steps": {
-    "open": "Cover simplifying and learning, decisions from facts, specialization, conditional splitting, proof construction, the remaining operations and their built-in declaration rules. The proofs of rewriting start with resolved capture-free syntax and lawful equations.",
+    "open": "Cover simplification and learning, decisions from facts, specialization, remaining finishing and combinator steps, and built-in declaration rules. The current proofs assume resolved capture-free syntax, typed boolean tests and sound continuations. They characterize strategy answers independently of kernel proof reconstruction.",
     "parts": [
+      {
+        "quote": "| `g.by_cases(c: Term, yes: Try, no: Try)` | Proves the goal by `yes` where `c`, of type `bool`, holds, and by `no` where it does not. Each gets the goal with that as a new fact, and with every `if` on `c` replaced by the branch it takes |",
+        "scope": "For any resolved boolean test, add the matching signed fact to each branch. Reduce all original ifs on that condition throughout the goal and in the retained arms. Require both continuation results.",
+        "exhaustive": "Structural induction covers every term. For every pair of continuations success gives exactly the two child proof descriptions. Failure is exact, including an ill-typed supplied condition. Truth follows from both subgoals for any congruent interpretation of the chosen boolean.",
+        "proofs": [
+          "BranchReduce.reduced",
+          "BranchReduce.preserves",
+          "BranchReduce.truth",
+          "BranchGoals.formed",
+          "BranchGoals.opposite",
+          "BranchGoals.chosen",
+          "BranchGoals.planned",
+          "BranchGoals.missing",
+          "BranchGoals.explicit",
+          "BranchGoals.both",
+          "BranchGoals.guard",
+          "BranchGoals.decision",
+          "StrategyParts.joined",
+          "StrategyParts.returns",
+          "StrategyParts.failed",
+          "PartSound.sound",
+          "SplitCases.moved_out",
+          "SplitCases.nested_test",
+          "SplitCases.required"
+        ]
+      },
+      {
+        "quote": "| `g.split(yes: Try, no: Try)` | `g.by_cases(c, yes, no)`, for the condition `c` of the goal's first `if`. An `if` in the condition of another comes before it; otherwise the first is the outermost, then the leftmost |",
+        "scope": "Choose the first conditional in the goal, giving its own condition priority over it. Then run the same two continuations as an explicit case split.",
+        "exhaustive": "Selection agrees with the priority list at every depth. Absence means the tree has no if. Both nested comparisons in max of three compose from the actual named openings down to all four arithmetic obligations.",
+        "proofs": [
+          "SplitOrder.leftmost",
+          "SplitOrder.first",
+          "SplitOrder.found",
+          "SplitOrder.missing",
+          "SplitOrder.present",
+          "SplitOrder.absent",
+          "SplitOrder.condition",
+          "BranchGoals.chosen",
+          "BranchGoals.planned",
+          "BranchGoals.missing",
+          "BranchGoals.explicit",
+          "BranchGoals.both",
+          "StrategyParts.joined",
+          "StrategyParts.returns",
+          "StrategyParts.failed",
+          "PartSound.sound",
+          "SplitCases.inside",
+          "SplitCases.no_if",
+          "PartCases.three"
+        ]
+      },
+      {
+        "quote": "| `g.and(first: Try, second: Try)` | Proves a goal `p && q` by a strategy for each half |",
+        "scope": "Give each sub-strategy its own conjunct in the unchanged context and require both answers.",
+        "exhaustive": "Both conjuncts carry exactly the old facts and local types. Decomposition succeeds precisely for a conjunction with both results, and truth in any model composes across the two proofs.",
+        "proofs": [
+          "StrategyParts.joined",
+          "StrategyParts.returns",
+          "StrategyParts.failed",
+          "PartSound.sound",
+          "PartCases.parts",
+          "PartCases.arithmetic",
+          "PartCases.one_missing",
+          "SplitCases.required"
+        ]
+      },
+      {
+        "quote": "| `g.intro(rest: Try)` | Proves `forall |x: A| p` or `a ==> p` by a strategy for `p`, with `x` or the fact `a` in its goal |",
+        "scope": "For a universal, move the fresh binder into the local typing context. For an implication, add the antecedent as a fact instead. Run the continuation on the body.",
+        "exhaustive": "Both directions cover all goal shapes and every continuation result. For universal introduction the semantic proof ranges over all assignments extending the environment at the new variable, assuming freshness for prior facts and locals. Implication needs just the new premise.",
+        "proofs": [
+          "StrategyParts.extended",
+          "StrategyParts.returns",
+          "StrategyParts.failed",
+          "PartSound.introduction",
+          "PartSound.sound",
+          "PartCases.parts",
+          "PartCases.introduce",
+          "PartCases.released",
+          "SplitCases.required"
+        ]
+      },
       {
         "quote": "| `g.open(names)` | For each name in order, rewrites the goal once, by the first equation of that name that applies |",
         "scope": "For one applicable definition at one occurrence, retain the exact one-step body and leave recursive calls intact. For every ordered list of resolved lookups, one traversal per name selects the first applicable equation. It rewrites every matching occurrence, including duplicates, and preserves the original facts. Later names see earlier results.",
@@ -5343,7 +5432,7 @@
       },
       {
         "quote": "| `Term::Local(n)` | A variable or a named fact of the context | | `Term::Bound(n)` | The variable of the `n`th `Term::Forall` around it, counted outwards from 0. One that stands for `a ==> p` counts too |",
-        "scope": "A free reference identifies a variable or named fact. A bound reference uses the distance to its closest enclosing binder, counting an implication as a binder too.",
+        "scope": "A free reference identifies a variable or named fact. A bound reference uses the distance to its closest enclosing binder, counting an implication as a binder too. After universal introduction the variable is a local, with the original domain in the typing context. An implication adds its antecedent as one fact.",
         "exhaustive": "The index is absent exactly for a free reference. A successful index is exactly the length of a prefix containing no closer occurrence. This covers every depth and shadowing.",
         "proofs": [
           "StrategyTerm.indexed",
@@ -5352,7 +5441,9 @@
           "StrategyTerm.implication",
           "StrategyTerm.described",
           "TermCases.nested",
-          "TermCases.at_three"
+          "TermCases.at_three",
+          "PartCases.introduce",
+          "PartCases.released"
         ]
       },
       {

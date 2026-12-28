@@ -2946,5 +2946,51 @@
         "scope": "A known constructor opens append to an unlisted match form. An unknown constructor leaves its call alone."
       }
     ]
+  },
+  "From a split condition to its branch facts": {
+    "rules": [
+      "logic.decide.facts",
+      "logic.if",
+      "logic.strategy.goal",
+      "logic.strategy.steps",
+      "logic.strategy.term"
+    ],
+    "open": "Connect the surrounding typing and scoping premises and the concrete arithmetic and check strategies to proof reconstruction.",
+    "evidence": [
+      {
+        "proof": "BranchGoals.guard",
+        "rules": [
+          "logic.strategy.steps",
+          "logic.if",
+          "logic.decide.facts"
+        ],
+        "scope": "For every interpreted guard, a strategy branch equation holds exactly in the corresponding logical if context."
+      },
+      {
+        "proof": "BranchGoals.decision",
+        "rules": [
+          "logic.strategy.steps",
+          "logic.decide.facts"
+        ],
+        "scope": "Both signs recover precisely the predicate information certified by a boolean decision."
+      },
+      {
+        "proof": "PartCases.introduce",
+        "rules": [
+          "logic.strategy.steps",
+          "logic.strategy.goal",
+          "logic.strategy.term"
+        ],
+        "scope": "The same public universal form has distinct continuations for a typed local and an implication fact."
+      },
+      {
+        "proof": "PartCases.released",
+        "rules": [
+          "logic.strategy.steps",
+          "logic.strategy.term"
+        ],
+        "scope": "Removing a universal exposes the same reference as a free local in the child goal."
+      }
+    ]
   }
 }

@@ -524,6 +524,42 @@
     }
   },
   "Proof obligations": {
+    "PartCases": {
+      "Reference.Validity.StrategyParts.extend": ["released"],
+      "Reference.Validity.StrategyParts.run": ["introduce", "one_missing", "parts"],
+      "evidence": ["arithmetic", "three"]
+    },
+    "SplitCases": {
+      "Reference.Validity.BranchReduce.takeSide": ["nested_test"],
+      "Reference.Validity.StrategyParts.run": ["inside", "moved_out", "no_if", "required"]
+    },
+    "PartSound": {
+      "evidence": ["introduction", "sound"]
+    },
+    "StrategyParts": {
+      "Reference.Validity.StrategyParts.extend": ["extended"],
+      "Reference.Validity.StrategyParts.run": ["failed", "returns"],
+      "Reference.Validity.StrategyParts.together": ["joined"],
+      "stage": ["stage"]
+    },
+    "BranchGoals": {
+      "Reference.Validity.BranchGoals.branch": ["formed"],
+      "Reference.Validity.BranchGoals.condition": ["chosen"],
+      "Reference.Validity.BranchGoals.plan": ["explicit", "missing", "planned"],
+      "Reference.Validity.BranchGoals.sign": ["decision", "guard", "opposite"],
+      "evidence": ["both"],
+      "stage": ["stage"]
+    },
+    "BranchReduce": {
+      "Reference.Validity.BranchReduce.takeSide": ["reduced", "truth"],
+      "evidence": ["preserves"],
+      "stage": ["stage"]
+    },
+    "SplitOrder": {
+      "Reference.Validity.SplitOrder.pick": ["absent", "condition", "first", "found", "missing"],
+      "Reference.Validity.SplitOrder.priority": ["present"],
+      "Reference.Validity.StrategyFind.next": ["leftmost"]
+    },
     "StrategyCases": {
       "Reference.Validity.StrategyCases.maximum": ["max_iff"],
       "Reference.Validity.StrategyEncoding.readBack": ["partial_operator"],

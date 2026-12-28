@@ -862,6 +862,28 @@ example : RuleTask.apply (some (Transforms.StrategyFacts.stage ⟨px x,[xy,yz]�
     .pending = .advance (.filled ⟨px z,[xy,yz]⟩) := rfl
 end
 
+section
+open Validity.StrategyCases (x y z call)
+open Validity.SplitCases
+
+example : RuleTask.apply (some (Transforms.BranchReduce.stage x true
+    (.fork .ifThen x (.fork .ifThen x y z) z))) .pending = .advance (.filled y) := rfl
+example : RuleTask.apply (some (Transforms.BranchGoals.stage (site 3) .auto (moved []).goal))
+    .pending = .advance (.filled (some ⟨x,(side y true []).goal,(side z false []).goal⟩)) := rfl
+example : RuleTask.apply (some (Transforms.BranchGoals.stage (site 3) .auto
+    ⟨call 4 x y,[]⟩)) .pending = .advance (.filled none) := rfl
+example : RuleTask.apply (some (Transforms.StrategyParts.stage (site 3)
+    (.byCases .auto two two) firstOfThree)) .pending =
+    .advance (.filled (some (.branches test (second y true) (second x false)))) := rfl
+example : RuleTask.apply (some (Transforms.StrategyParts.stage (site 3)
+    (.byCases .auto leaf (fun _ => none)) (moved []))) .pending =
+    .advance (.filled none) := rfl
+example : RuleTask.apply (some (Transforms.StrategyParts.stage (site 3)
+    (.intro leaf) ⟨⟨.pair (.bind (some 0)) x y,[]⟩,[]⟩)) .pending =
+    .advance (.filled (some (.intro (some 0) ⟨⟨y,[]⟩,[(0,x)]⟩))) := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -910,7 +932,10 @@ run_cmd do
         `Reference.Validity.TermCases, `Reference.Validity.StrategyFind,
         `Reference.Validity.StrategySwap, `Reference.Validity.StrategyOpen,
         `Reference.Validity.StrategyEncoding, `Reference.Validity.StrategyFacts,
-        `Reference.Validity.StrategyCases].any
+        `Reference.Validity.StrategyCases, `Reference.Validity.SplitOrder,
+        `Reference.Validity.BranchReduce, `Reference.Validity.BranchGoals,
+        `Reference.Validity.StrategyParts, `Reference.Validity.PartSound,
+        `Reference.Validity.SplitCases, `Reference.Validity.PartCases].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

@@ -86,6 +86,13 @@ import Reference.Validity.StrategyOpen
 import Reference.Validity.StrategyEncoding
 import Reference.Validity.StrategyFacts
 import Reference.Validity.StrategyCases
+import Reference.Validity.SplitOrder
+import Reference.Validity.BranchReduce
+import Reference.Validity.BranchGoals
+import Reference.Validity.StrategyParts
+import Reference.Validity.PartSound
+import Reference.Validity.SplitCases
+import Reference.Validity.PartCases
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases
