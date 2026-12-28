@@ -1,0 +1,16 @@
+{
+  "question": "Does the receiver meet its compiler-checked supertrait?",
+  "spec": [
+    "gen.trait.super"
+  ],
+  "rfc": "0183",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Required: Copy {}\nstruct Key { id: u32 }\nimpl Required for Key {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "Key: Copy"
+  }
+}

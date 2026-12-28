@@ -22,7 +22,7 @@ use std::num::{
     outside,
 };
 use std::proof::Goal;
-use std::borrow::{Borrow, BorrowMut, BorrowEq, BorrowOrd, BorrowHash, ToOwned};
+use std::borrow::{Borrow, BorrowMut, ToOwned};
 use std::hash::Hash;
 use std::logical::congr;
 use std::logical::{
@@ -1221,6 +1221,27 @@ impl Borrow<{T}> for {T} {
     fn borrow(&self) -> (r: &{T}) gives(@(r === unfold!(Self::view(self)))) {
         &self
     }
+
+    logic fn preserves(a: {M}, b: {M}, h: @(a == b)) -> @(Self::view(a) == Self::view(b)) where Self: Eq, {T}: Eq {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: {M}, b: {M}, h: @(Self::view(a) == Self::view(b))) -> @(a == b) where Self: Eq, {T}: Eq {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: {M}) -> @(Self::trace(x) === Self::trace(Self::view(x))) where Self: Hash, {T}: Hash {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: {M}| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: {M}, b: {M}, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b)) where Self: Ord, {T}: Ord {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: {M}, b: {M}, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b) where Self: Ord, {T}: Ord {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
 }
 
 impl BorrowMut<{T}> for {T} {
@@ -1231,33 +1252,6 @@ impl BorrowMut<{T}> for {T} {
         )
     {
         &mut self
-    }
-}
-
-impl BorrowEq<{T}> for {T} {
-    logic fn preserves(a: {M}, b: {M}, h: @(a == b)) -> @(Self::view(a) == Self::view(b)) {
-        prove!(_) by |g: Goal| g.search(names!(Self::view))
-    }
-
-    logic fn reflects(a: {M}, b: {M}, h: @(Self::view(a) == Self::view(b))) -> @(a == b) {
-        prove!(_) by |g: Goal| g.search(names!(Self::view))
-    }
-}
-
-impl BorrowHash<{T}> for {T} {
-    logic fn preserves_trace(x: {M}) -> @(Self::trace(x) === Self::trace(Self::view(x))) {
-        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
-        congr(e, |a: {M}| Self::trace(a))
-    }
-}
-
-impl BorrowOrd<{T}> for {T} {
-    logic fn preserves_le(a: {M}, b: {M}, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b)) {
-        prove!(_) by |g: Goal| g.search(names!(Self::view))
-    }
-
-    logic fn reflects_le(a: {M}, b: {M}, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b) {
-        prove!(_) by |g: Goal| g.search(names!(Self::view))
     }
 }
 

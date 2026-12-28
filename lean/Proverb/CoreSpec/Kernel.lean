@@ -1421,6 +1421,11 @@ structure TraitDecl where
   interface : KTm
   /-- The trait's type parameters after the receiver. -/
   params : List String := []
+  /-- Explicit ownership bounds on Self and the trait parameters.
+  Each entry names its subject and its Copy and Discard requirements. -/
+  paramClasses : List (String × Bool × Bool) := []
+  /-- Enclosing parameters refined by a required member. -/
+  memberBounds : List (String × List TyParam) := []
   /-- The trait's logical indices, with their types, which may mention
   `Self` and `params` (`gen.trait.logical`). A member's signature, the
   interface and the supertraits may mention them by name. -/
@@ -1460,13 +1465,16 @@ def boundIndices (n : Nat) : List KTm := (List.range n).reverse.map .bound
 
 /-- The type parameters a trait's member signatures are written over:
 `Self`, bounded by the trait at its own parameters, then those parameters.
-`Self` may be linear: any type may implement a trait, so a default body
-never drops a `Self` value. -/
+`Self` may be linear unless the trait requires Discard or Copy. -/
 def TraitDecl.lead (t : TraitDecl) : List TyParam :=
-  { name := "Self",
-    bounds := [{ trait := t.name, args := t.params.map .param, indices := t.indices.map (.var ·.1) }],
-    maybeLinear := true } ::
-    t.params.map ({ name := · })
+  let ps : List TyParam :=
+    { name := "Self",
+      bounds := [{ trait := t.name, args := t.params.map .param, indices := t.indices.map (.var ·.1) }],
+      maybeLinear := true } ::
+      t.params.map ({ name := · })
+  ps.map fun p => match t.paramClasses.lookup p.name with
+    | none => p
+    | some (copy, discard) => { p with copy, maybeLinear := !discard }
 
 /-- An implementation: the closed term it gives for the trait's family at
 the type's model type. -/
@@ -5077,7 +5085,11 @@ def memberBounds (P : Program) (f : Target KTm KTy) : Bool := Option.getD (dflt 
   let types := ((t.lead ++ msig.typeParams).map (·.name)).zip (ts ++ f.types)
   let lead ← match t.defaults.lookup m with
     | some g => do pure ((← P.sigs.lookup g).typeParams.take t.lead.length)
-    | none => pure t.lead
+    | none => pure ((t.memberBounds.lookup m).getD t.lead)
+  unless ((lead.zip t.lead).zip ts).all (fun ((q,r),u) =>
+      (!q.copy || r.copy || isCopy P u) &&
+      (q.maybeLinear || !r.maybeLinear || isDiscardF P 64 u) &&
+      (!q.phantom || r.phantom || isPhantom P u)) do return false
   let indices := ((t.indices ++ msig.generic).map (·.1)).zip (idx ++ f.indices)
   -- the bounds at the call's arguments, as a member's own are (`substSig`)
   let inst := substSig P types (lead ++ msig.typeParams) { typeParams := lead } indices
@@ -5325,6 +5337,35 @@ def Impl.overlaps (i j : Impl) : Bool :=
   let jHead := (j.ty :: j.args).map (·.subst ren id id)
   i.trait == j.trait && (unifyTys vars [] (i.ty :: i.args) jHead).isSome
 
+private def refinesParam (q r : TyParam) : Bool :=
+  q.name == r.name && q.const == r.const &&
+  (!r.copy || q.copy) && (!q.copy || !q.maybeLinear) &&
+  (r.maybeLinear || !q.maybeLinear) && (!r.phantom || q.phantom)
+
+private def memberImpossible (P : Program) (i : Impl) (ps : List TyParam) : Bool :=
+  (ps.zipIdx.zip (i.ty :: i.args)).any fun ((q,j),u) => Id.run do
+    let .named n .. := u | return false
+    if q.copy && (P.structs.any (fun d => d.name == n && !d.copy) ||
+                  P.enums.any (fun d => d.name == n && !d.copy)) then return true
+    return (q.bounds.drop (if j == 0 then 1 else 0)).any fun b =>
+      b.args.isEmpty && b.indices.isEmpty && b.bindings.isEmpty &&
+      P.traits.any (·.name == b.trait) &&
+      !P.impls.any (fun k => k.overlaps { i with ty := u, trait := b.trait, args := [] })
+
+private def methodPrefix (i : Impl) (ps : List TyParam) : List TyParam :=
+  let ts := i.ty :: i.args
+  let types := (ps.map (·.name)).zip ts
+  (ps.zipIdx.zip ts).foldl (init := i.typeParams) fun acc ((q,j),u) =>
+    match u with
+    | .param name => acc.map fun r =>
+      if r.name != name then r else
+      let extra := (q.bounds.drop (if j == 0 then 1 else 0)).map fun b =>
+        { b with args := b.args.map (·.subst types id id)
+                 bindings := b.bindings.map (fun (n,v) => (n,v.subst types id id)) }
+      { r with copy := r.copy || q.copy, maybeLinear := r.maybeLinear && q.maybeLinear,
+               phantom := r.phantom || q.phantom, bounds := r.bounds ++ extra }
+    | _ => acc
+
 /-- A signature's logical entries match another's (`core.check.trait`): the
 generic parameters, the `needs` entries and the `gives` entries pairwise,
 each kernel-convertible to the other's under what comes before it in `sig`.
@@ -5539,6 +5580,15 @@ def Program.implsOk (P : Program) : Chk Unit := do
   for t in P.traits do
     unless t.maybeLinearAssocs.all (t.assocs.contains ·) do
       throw (err "core.check.trait" s!"unknown associated type marked ?Discard in {t.name}")
+    unless (t.paramClasses.map Prod.fst).eraseDups.length == t.paramClasses.length &&
+        t.paramClasses.all (fun (n,c,d) => (n == "Self" || t.params.contains n) && (!c || d)) do
+      throw (err "core.check.trait" s!"invalid parameter class requirement in {t.name}")
+    for ((m,ps),j) in t.memberBounds.zipIdx do
+      unless (t.members.lookup m).isSome && (t.defaults.lookup m).isNone &&
+          ((t.memberBounds.take j).lookup m).isNone && ps.length == t.lead.length &&
+          (ps.zip t.lead).all (fun (q,p) => refinesParam q p &&
+              q.bounds.take p.bounds.length == p.bounds) do
+        throw (err "core.check.trait" s!"invalid member conditions in {t.name}::{m}")
     unless t.copyAssocs.all (t.assocs.contains ·) do
       throw (err "core.check.trait" s!"unknown associated type marked Copy in {t.name}")
     for (m, f) in t.defaults do
@@ -5550,7 +5600,7 @@ def Program.implsOk (P : Program) : Chk Unit := do
         let lead := t.lead
         let key (q : TyParam) := (q.name, q.const, q.bounds, q.maybeLinear, q.copy, q.phantom)
         let base (q : TyParam) (r : TyParam) :=
-          key { q with bounds := r.bounds } == key r &&
+          refinesParam q r &&
           -- the trait's own bounds first: a call's evidence gives them first
           (q.bounds.take r.bounds.length).map ({ · with bindings := [] }) == r.bounds
         unless (fs.typeParams.zip lead).all (fun (q,r) => base q r)
@@ -5633,6 +5683,14 @@ def Program.implsOk (P : Program) : Chk Unit := do
           throw (err "core.check.evidence" s!"the evidence of the implementation of {i.trait} does not prove its supertrait {S.trait}")
       if i.args.length != t.params.length then
         throw (err "core.check.trait" s!"the implementation of {i.trait} gives the wrong number of arguments")
+      for (name,copy,discard) in t.paramClasses do
+        let some value := (("Self",i.ty) :: t.params.zip i.args).lookup name
+          | throw (err "core.check.trait" s!"unknown parameter {name} in {t.name}")
+        let under := { P with scope := i.typeParams }
+        unless !copy || isCopyF under 64 value do
+          throw (err "core.check.trait" s!"the implementation of {i.trait} requires {name}: Copy")
+        unless !discard || isDiscardF under 64 value do
+          throw (err "core.check.trait" s!"the implementation of {i.trait} requires {name}: Discard")
       for N in t.assocs do
         let some value := i.assocTys.lookup N
           | throw (err "core.check.trait" s!"the implementation of {i.trait} gives no type {N}")
@@ -5676,7 +5734,8 @@ def Program.implsOk (P : Program) : Chk Unit := do
         throw (err "core.check.trait" s!"the witness of the implementation of {i.trait} does not have the trait's interface type")
       for (m, msig) in t.members do
         let some f := i.members.lookup m
-          | if (t.defaults.lookup m).isSome then continue
+          | if (t.defaults.lookup m).isSome ||
+                (t.memberBounds.lookup m).any (memberImpossible P i) then continue
             else throw (err "core.check.trait" s!"the implementation of {i.trait} names no function for {m}")
         (do
           let some fs := P.sigs.lookup f
@@ -5684,13 +5743,14 @@ def Program.implsOk (P : Program) : Chk Unit := do
           -- The function takes the implementation's parameters first, as it
           -- declares them.
           let key (q : TyParam) := (q.name, q.const, q.bounds, q.maybeLinear, q.copy)
-          unless (fs.typeParams.take vars.length).map key == i.typeParams.map key
+          let refined := methodPrefix i ((t.memberBounds.lookup m).getD [])
+          unless (fs.typeParams.take vars.length).map key == refined.map key
               && fs.generic.take i.indices.length == i.indices do
             throw (err "core.check.trait" s!"{f} does not take the parameters of its implementation first")
           let fs := { fs with typeParams := fs.typeParams.drop vars.length
                               generic := fs.generic.drop i.indices.length }
           -- Substitution selects conditional witnesses under the implementation's bounds.
-          let Pi := { P with scope := i.typeParams ++ fs.typeParams }
+          let Pi := { P with scope := refined ++ fs.typeParams }
           -- The member's own type parameters are compared by position: the
           -- function may name them differently.
           -- `Self` meets the trait by this implementation, at its own

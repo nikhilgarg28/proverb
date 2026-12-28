@@ -335,20 +335,14 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
     let tr = &sigs.traits[&id];
     let decl = resolved.world.file(tr.file).parsed.tree.node(tr.node);
     let empty = Body::default();
-    let mut scope = vec![crate::items::Generic {
-        decl: u32::MAX,
-        name: "Self".into(),
-        kind: GenericKind::Type,
-        opaque_index: None,
-        maybe_linear: true,
-        copy: false,
-        logical: false,
-        bound_nodes: Vec::new(),
-        default: None,
-        in_contract: false,
-        closed: false,
-        counts: false,
-    }];
+    let mut receiver = crate::items::self_generic();
+    crate::items::inherit_classes(
+        &crate::items::Reader::new(resolved),
+        id,
+        &mut Vec::new(),
+        &mut receiver,
+    );
+    let mut scope = vec![receiver];
     scope.extend(tr.generics.iter().cloned());
     if tr.generics.iter().any(|g| g.kind == GenericKind::Const) {
         return unsupported(decl, "a trait with a const parameter");
@@ -408,6 +402,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
     for &m in &tr.methods {
         let method = &sigs.fns[m.0 as usize];
         if constrained(sigs, method)
+            && (static_accessor(sigs, method) || !method.projected_copy.is_empty())
             && resolved
                 .world
                 .file(method.file)
@@ -426,7 +421,72 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
         members.push((name, e.path(fn_path(resolved, sigs, m))));
     }
     let locals = std::mem::take(&mut e.locals);
+    // Self has no implicit Discard. Ordinary type arguments have it
+    // unless relaxed. Preserve changes to either default in Core.
+    let param_classes = scope
+        .iter()
+        .enumerate()
+        .filter_map(|(slot, g)| {
+            (g.kind == GenericKind::Type
+                && (g.copy
+                    || g.maybe_linear != (slot == 0)
+                    || tr
+                        .classes
+                        .iter()
+                        .any(|&(i, c)| i == slot && c == crate::founded::markers::Marker::Discard)))
+            .then(|| (g.name.clone(), (g.copy, !g.maybe_linear)))
+        })
+        .collect();
+    let mut law_guards = vec![];
+    for &m in &tr.methods {
+        let f = &sigs.fns[m.0 as usize];
+        let Some(conditions) = &f.conditions else {
+            continue;
+        };
+        if !f.logic
+            || resolved
+                .world
+                .file(f.file)
+                .parsed
+                .tree
+                .node(f.node)
+                .child(K::Block)
+                .is_some()
+        {
+            continue;
+        }
+        let mut guards = vec![];
+        for b in &conditions.bounds {
+            if let Kind::Param(i) = e.view.kind(b.receiver) {
+                if !b.arguments.is_empty() {
+                    continue;
+                }
+                guards.push((
+                    i as usize,
+                    t::LawCondition::Trait(e.path(item_path(resolved, sigs, b.interface))),
+                ));
+            }
+        }
+        for &(u, c) in &conditions.classes {
+            use crate::founded::markers::Marker;
+            let Kind::Param(i) = e.view.kind(u) else {
+                continue;
+            };
+            let condition = match c {
+                Marker::Copy => t::LawCondition::Copy,
+                Marker::Discard => t::LawCondition::Discard,
+                Marker::Logical => t::LawCondition::Logical,
+                _ => continue,
+            };
+            guards.push((i as usize, condition));
+        }
+        if !guards.is_empty() {
+            law_guards.push((f.name.clone(), guards));
+        }
+    }
     let kind = t::DeclKind::Trait(t::TraitDecl {
+        law_guards,
+        param_classes,
         type_params,
         indices,
         locals,
@@ -1883,6 +1943,23 @@ impl<'a> Emit<'a> {
             generic.push((local, None));
         }
         let (mut type_params, mut wheres) = self.type_params(decl, &f.generics, &f.bounds, true)?;
+        // An implementation proof over an already constructed subject
+        // uses selected dictionaries in the term itself. Only parameter
+        // bounds become extra abstract dictionary arguments.
+        if f.logic
+            && f.owner.is_some()
+            && let Some(c) = &f.conditions
+        {
+            for b in &c.bounds {
+                if !matches!(self.view.kind(b.receiver), Kind::Param(_)) {
+                    let u = self.ty(decl, b.receiver)?;
+                    let t = self.trait_ref(decl, b)?;
+                    if let Some(j) = wheres.iter().rposition(|w| w.ty == u && w.bound == t) {
+                        wheres.remove(j);
+                    }
+                }
+            }
+        }
         // the implementation's come first, after its own parameters: each
         // of its functions takes the parameters it has
         let of_impl = f.owner.map_or(0, |id| {
@@ -2836,6 +2913,20 @@ impl<'a> Emit<'a> {
     fn impl_ref(&mut self, at: Node<'_>, c: &CallImpl) -> R<t::ImplRef> {
         Ok(match c {
             CallImpl::Bound(b) => {
+                if self.owner.is_some() && !matches!(self.view.kind(b.receiver), Kind::Param(_)) {
+                    let mut store =
+                        crate::ty::Types::resume(&self.sigs.interner, self.view.local.clone());
+                    if let Some(met) = crate::founded::constructed_evidence(
+                        self.sigs,
+                        &mut store,
+                        self.owner,
+                        self.assumed,
+                        b,
+                    ) {
+                        self.read_more(at, store.into_local())?;
+                        return self.impl_ref(at, &met);
+                    }
+                }
                 let r = self.trait_ref(at, b)?;
                 let receiver = self.ty(at, b.receiver)?;
                 t::ImplRef::Bound(r, receiver)

@@ -1,0 +1,16 @@
+{
+  "question": "Can this default be called with the given bounds?",
+  "spec": [
+    "gen.trait.condition"
+  ],
+  "rfc": "0183",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Base { fn code(&self) -> u32 where Self: Copy { 7 } }\nfn read<T: Base>(x: &T) -> u32 { x.code() }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "Copy"
+  }
+}

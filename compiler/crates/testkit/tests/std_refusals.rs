@@ -197,30 +197,28 @@ fn borrowing_neither_splits_nor_collapses_keys() {
 #[test]
 fn equality_requires_a_borrow_law_even_without_a_lookup() {
     let (key, _) = include_str!("source-runs/borrow.prvb")
-        .split_once("impl BorrowEq<u32> for Key")
+        .split_once("    logic fn preserves(")
         .unwrap();
-    let program = key.replace(
+    let program = format!("{key}}}").replace(
         "impl Borrow<u32> for Key {",
         "impl Borrow<u32> for Key { //~ error[P0225]",
     );
     if let Some(failure) = wrong(&program) {
-        panic!("missing BorrowEq {failure}");
+        panic!("missing equality methods {failure}");
     }
 }
 
 #[test]
-fn separate_hash_bounds_do_not_supply_the_trace_law() {
+fn borrowing_alone_does_not_supply_the_trace_law() {
     let program = "
-use std::borrow::{Borrow, BorrowEq, BorrowHash};
+use std::borrow::Borrow;
+use std::hash::Hash;
+use std::logical::ModelOf;
 
-fn lookup<K: BorrowHash<u32>>(key: &K) -> u32 {
-    key.borrow()
-}
-
-fn separate<K: BorrowEq<u32> + Hash>(key: &K) -> u32 {
-    lookup<K>(&key) //~ error[P0225]
+logic fn separate<K: Borrow<u32>>(x: ModelOf<K>) {
+    let _h = <K as Borrow<u32>>::preserves_trace(x); //~ error[P0225]
 }";
     if let Some(failure) = wrong(program) {
-        panic!("missing BorrowHash bound {failure}");
+        panic!("missing Hash bound {failure}");
     }
 }

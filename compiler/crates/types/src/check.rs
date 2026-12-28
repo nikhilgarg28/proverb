@@ -1452,6 +1452,7 @@ fn impl_scope(cx: &Cx<'_>, id: ImplId, name: String, node: u32, name_span: Span,
     let imp = &cx.sigs.impls[id.0 as usize];
     FnSig {
         inherited_generics: 0,
+        conditions: Default::default(),
         name,
         file: imp.file,
         node,
@@ -1530,6 +1531,7 @@ pub(crate) fn named_fields<'t>(decl: Node<'t>) -> Vec<(Node<'t>, Node<'t>)> {
 fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
     FnSig {
         inherited_generics: 0,
+        conditions: Default::default(),
         name: item.name.clone(),
         file: item.file,
         node: item.node,
@@ -1680,6 +1682,7 @@ fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
     // the result
     let scope = FnSig {
         inherited_generics: 0,
+        conditions: Default::default(),
         name_span: adt.class_span,
         generics: adt.generics.clone(),
         bounds: adt.bounds.clone(),
@@ -4635,6 +4638,45 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 continue;
             }
             self.closed_arguments(span, callee, arguments);
+            // A class on the method belongs to the call even if ordinary
+            // evidence comes from the trait or a checked default.
+            if let Some(cs) = &callee.conditions {
+                for &(subject, class) in &cs.classes {
+                    if matches!(self.tys.kind(subject), Kind::Associated(..)) {
+                        continue;
+                    }
+                    let ty = self.tys.subst(subject, arguments);
+                    let ty = self.resolved_type(ty);
+                    if self
+                        .f
+                        .conditions
+                        .as_ref()
+                        .is_some_and(|ctx| ctx.classes.contains(&(ty, class)))
+                    {
+                        continue;
+                    }
+                    if !class.holds(
+                        &self.cx.reader,
+                        self.cx.sigs,
+                        &mut self.tys,
+                        (self.f.file, &self.f.generics, &self.f.bounds),
+                        ty,
+                    ) {
+                        let shown = self.show(ty);
+                        self.report(
+                            Diagnostic::new(
+                                codes::GENERIC_REQUIREMENT,
+                                format!("`{}` requires `{shown}: {class:?}`", callee.name),
+                                span,
+                                "this method's condition is not met",
+                            )
+                            .help(format!(
+                                "provide the required `{class:?}` bound before calling this method"
+                            )),
+                        );
+                    }
+                }
+            }
             for &projection in &callee.projected_copy {
                 let ty = self.tys.subst(projection, arguments);
                 let ty = self.resolved_type(ty);
@@ -10318,12 +10360,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     name.span(),
                     "method is unavailable",
                 )
-                .help(if self.cx.reader.node(tr.file,tr.node).child(K::WheneverClause).is_some() && candidates == 0 {
-                    format!("declare `{}: {}` explicitly, even when its anchor and guards are available",
-                        receiver_node.text(self.text), trait_path.text(self.text))
-                } else {
-                    "declare the required trait bound or provide its unique implementation".to_string()
-                }),
+                .help("declare the required trait bound or provide its unique implementation"),
             );
             return None;
         }
@@ -14393,6 +14430,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     default: None,
                     in_contract: false,
                     closed: false,
+                    phantom: false,
+                    literal: false,
                     counts: false,
                 });
                 let Some(entries) = entries else { continue };
@@ -15576,6 +15615,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 default: None,
                 in_contract: false,
                 closed: false,
+                phantom: false,
+                literal: false,
                 counts: false,
             });
             self.opened.push(Opened {
