@@ -136,6 +136,14 @@ import Reference.Validity.ByDispatch
 import Reference.Validity.ByCases
 import Reference.Validity.BySearch
 import Reference.Validity.ByClosures
+import Reference.Validity.OpeningAccess
+import Reference.Validity.NameGrant
+import Reference.Validity.NameList
+import Reference.Validity.NameGraph
+import Reference.Validity.NameSite
+import Reference.Validity.NameEffect
+import Reference.Validity.NameCases
+import Reference.Validity.NameExamples
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases

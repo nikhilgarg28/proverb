@@ -524,6 +524,60 @@
     }
   },
   "Proof obligations": {
+    "NameExamples": {
+      "Reference.Validity.NameList.select": ["generic", "lemma", "premise"],
+      "Reference.Validity.Stage.check": ["absent", "forwarded", "supplied"],
+      "Reference.Validity.StrategyOpen.openNames": ["passes"]
+    },
+    "NameCases": {
+      "Reference.Validity.NameCases.test": ["circle", "self"],
+      "Reference.Validity.NameList.collect": ["repeated"],
+      "Reference.Validity.NameList.select": ["closed", "external", "invalid", "limit", "sites"],
+      "Reference.Validity.StrategyAccess.admit": ["symbol"]
+    },
+    "NameEffect": {
+      "Reference.Validity.NameEffect.bodies": ["body_iff"],
+      "Reference.Validity.NameEffect.use": ["offered", "opened", "skip", "used"],
+      "Reference.Validity.StrategyOpen.openNames": ["passed"],
+      "evidence": ["sound"],
+      "stage": ["stage"]
+    },
+    "NameSite": {
+      "Reference.Validity.NameSite.bind": ["denied"],
+      "Reference.Validity.Stage.check": ["circular"],
+      "evidence": ["projected", "receives"],
+      "stage": ["invoke", "pipeline", "stage"],
+      "verdict Reference.Validity.NameSite.bind": ["bound"],
+      "verdict Reference.Validity.Stage.check": ["completed"]
+    },
+    "NameGraph": {
+      "Reference.Validity.NameGraph.edges": ["member", "named"],
+      "Reference.Validity.NameGraph.graph": ["detected", "generated", "reaches"],
+      "stage": ["stage"]
+    },
+    "NameList": {
+      "Reference.Validity.NameList.collect": ["stopped"],
+      "Reference.Validity.NameList.select": ["denied"],
+      "evidence": ["origin", "uses"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.NameList.collect": ["collected"],
+      "verdict Reference.Validity.NameList.select": ["selected"]
+    },
+    "NameGrant": {
+      "Reference.Validity.NameGrant.admit": ["rejected"],
+      "Reference.Validity.NameGrant.dependency": ["records"],
+      "Reference.Validity.NameGrant.issue": ["issued", "lemma_only"],
+      "Reference.Validity.NameGrant.key": ["preserves_key"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.NameGrant.admit": ["accepted"]
+    },
+    "OpeningAccess": {
+      "Reference.Validity.OpeningAccess.permits": ["allowed", "cross_unit", "free_helper", "local_member", "no_context", "no_supply"],
+      "Reference.Validity.OpeningAccess.prefixOf": ["prefix_iff"],
+      "Reference.Validity.OpeningAccess.within": ["ancestry"],
+      "evidence": ["descend"],
+      "stage": ["stage"]
+    },
     "ByClosures": {
       "Reference.Validity.ByArgument.choose": ["about_goals"],
       "Reference.Validity.StrategyRun.execute": ["failed", "ordered", "runtime", "supplied_names"],

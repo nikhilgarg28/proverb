@@ -691,6 +691,34 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Strategy names and body permissions
+
+[NameList](NameList.lean) checks one literal `names!` at a resolved
+proof site. It accepts the empty list, preserves order and repeated
+uses, caps the list at 32 and reports the first unavailable path.
+[NameGrant](NameGrant.lean) uses a lemma's statement even when its body
+is unavailable. A definition needs a checked body and permission to
+open it. [OpeningAccess](OpeningAccess.lean) checks the unit, module
+path and canonical receiver. Ordinary path resolution, callability,
+selection of a supplied body and its totality are inputs.
+
+[NameGraph](NameGraph.lean) projects calls, openings, names and runs
+from declarations, including both sides of suspended alternatives.
+[NameSite](NameSite.lean) connects the list to execution. Its projection
+theorem checks the graph against the other uses of this declaration,
+the granted identities in order and the remaining declarations.
+Rejection for a cycle at this stage means there is a return path
+through a name or run. Ordinary call recursion has its own checks.
+
+[NameEffect](NameEffect.lean) records a definition's version even when
+the step never uses it. A match additionally records the instantiated
+equation. Its semantic proof takes a valid template and a sound premise
+checker. The recursion position is supplied by the equation rule.
+[NameCases](NameCases.lean) and [NameExamples](NameExamples.lean)
+cover the relevant judgments for all fourteen package examples,
+including passing a list to a logical function and skipping a name
+that cannot rewrite the goal. These witnesses start after resolution.
+
 ### Filling a proof slot
 
 [ProofDue](ProofDue.lean) expands `prove!(_) by e` at the expected

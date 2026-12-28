@@ -3300,5 +3300,84 @@
         "scope": "Failure of the opened maximum proof retains the exact goal and fact at the attempted branch."
       }
     ]
+  },
+  "Strategy names, opening authority and dependency cycles": {
+    "rules": [
+      "logic.strategy.equation",
+      "logic.strategy.goal",
+      "logic.strategy.names",
+      "logic.strategy.run",
+      "logic.strategy.steps",
+      "logic.unfold.dependencies",
+      "logic.unfold.privacy"
+    ],
+    "open": "Connect ordinary path lookup to granted subjects and extend the dependency and visibility judgments to exported signatures. The equation matcher takes a resolved recursion position.",
+    "evidence": [
+      {
+        "proof": "NameSite.projected",
+        "rules": [
+          "logic.strategy.names",
+          "logic.strategy.run"
+        ],
+        "scope": "The run graph contains exactly the other uses, one edge for every grant in order, and the remaining declarations."
+      },
+      {
+        "proof": "NameSite.circular",
+        "rules": [
+          "logic.strategy.names",
+          "logic.strategy.run"
+        ],
+        "scope": "Name admission and static occurrence projection agree on precisely the cycles that interrupt a run."
+      },
+      {
+        "proof": "NameSite.receives",
+        "rules": [
+          "logic.strategy.names",
+          "logic.strategy.run"
+        ],
+        "scope": "Each successful run uses grants with exactly the identities written at the site, in order."
+      },
+      {
+        "proof": "NameEffect.used",
+        "rules": [
+          "logic.strategy.names",
+          "logic.strategy.equation",
+          "logic.unfold.dependencies"
+        ],
+        "scope": "Matching a grant determines the equation, the declaration and any body version together."
+      },
+      {
+        "proof": "NameEffect.passed",
+        "rules": [
+          "logic.strategy.names",
+          "logic.strategy.steps"
+        ],
+        "scope": "A grant that provides no equation anywhere leaves the opening pass unchanged."
+      },
+      {
+        "proof": "NameCases.symbol",
+        "rules": [
+          "logic.strategy.names",
+          "logic.strategy.goal"
+        ],
+        "scope": "Ordinary admission refuses to treat an observed symbol as an opening authority."
+      },
+      {
+        "proof": "NameCases.closed",
+        "rules": [
+          "logic.strategy.names",
+          "logic.unfold.privacy"
+        ],
+        "scope": "Even an otherwise accessible ancestor body cannot be named through an unavailable path."
+      },
+      {
+        "proof": "NameCases.external",
+        "rules": [
+          "logic.strategy.names",
+          "logic.unfold.dependencies"
+        ],
+        "scope": "A foreign lemma is usable without any foreign definition dependency."
+      }
+    ]
   }
 }

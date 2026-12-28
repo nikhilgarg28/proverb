@@ -5409,7 +5409,7 @@
     "parts": [
       {
         "quote": "A name gives equations. A definition `f` gives `f(xs) === body` for one opening of a call, as `unfold!` does.",
-        "scope": "Instantiate a definition at a resolved call by substituting in its body once. Retain nested calls and require the same owner and argument tuple. For an authorized name, the curried encoding of each resolved subterm has a unique inverse. Returned terms pass through this same representation when a strategy opens the name. Definition equations can simplify repeated occurrences in a fact while retaining the original.",
+        "scope": "Instantiate a definition at a resolved call by substituting in its body once. Retain nested calls and require the same owner and argument tuple. For an authorized name, the curried encoding of each resolved subterm has a unique inverse. Returned terms pass through this same representation when a strategy opens the name. Definition equations can simplify repeated occurrences in a fact while retaining the original. A checked grant records exactly the instance given by its template for this application, or contributes nothing.",
         "exhaustive": "Any arity including zero gives a full spine. Matching it recovers each actual argument uniquely. The successful equation has the queried term on the left and precisely the instantiated body on the right.",
         "proofs": [
           "DecisionOpening.permission",
@@ -5443,7 +5443,14 @@
           "StrategyCases.partial_operator",
           "SimplifyCases.learned",
           "SimplifyCases.unchanged",
-          "SimplifyCases.copies"
+          "SimplifyCases.copies",
+          "NameEffect.used",
+          "NameEffect.skip",
+          "NameEffect.opened",
+          "NameEffect.sound",
+          "NameEffect.offered",
+          "NameExamples.generic",
+          "NameExamples.forwarded"
         ]
       },
       {
@@ -5474,7 +5481,7 @@
       },
       {
         "quote": "A lemma gives an equation when its result is one, `l === r`, and every parameter that is not a proof occurs in `l`.",
-        "scope": "Only a proof of identity yields a lemma equation. Each ordinary parameter must occur in the left pattern. Proof obligations become premises instead of slots. A lemma can compete with a decided branch at one occurrence. A reflexive conclusion can mask later candidates.",
+        "scope": "Only a proof of identity yields a lemma equation. Each ordinary parameter must occur in the left pattern. Proof obligations become premises instead of slots. A lemma can compete with a decided branch at one occurrence. A reflexive conclusion can mask later candidates. A granted statement can rewrite several occurrences and uses the goal to discharge its premises.",
         "exhaustive": "Induction covers every occurrence, including function positions and nested terms. A missing parameter forbids every equation. A result other than identity yields no candidate.",
         "proofs": [
           "EquationPattern.seen",
@@ -5486,7 +5493,9 @@
           "EquationCases.skipped",
           "EquationCases.twice",
           "SimplifyCases.competing",
-          "BudgetCases.skip"
+          "BudgetCases.skip",
+          "NameExamples.lemma",
+          "NameExamples.premise"
         ]
       },
       {
@@ -5631,7 +5640,7 @@
       },
       {
         "quote": "`Goal`, `Fact`, `Equation`, `Proof`, `Name` and `Symbol` are logical types of `std::proof` with private fields, so only `names!` and the steps of `logic.strategy.steps` make a value of one.",
-        "scope": "User field construction is forbidden for all six private logical types. Legitimate values enter as already authorized names and results of the typed goal and step interfaces.",
+        "scope": "User field construction is forbidden for all six private logical types. Legitimate values enter as already authorized names and results of the typed goal and step interfaces. A symbol obtained from a term cannot stand for a name in an opening.",
         "exhaustive": "The check quantifies over every private type and distinguishes every possible access request. A symbol never confers a name.",
         "proofs": [
           "StrategyAccess.sealed",
@@ -5640,7 +5649,8 @@
           "StrategyAccess.symbol",
           "StrategyAccess.unchanged",
           "StrategyGoal.presented",
-          "StrategyFacts.added"
+          "StrategyFacts.added",
+          "NameCases.symbol"
         ]
       },
       {
@@ -5669,12 +5679,86 @@
     }
   },
   "logic.strategy.names": {
-    "open": "Cover placement, name order and count, kind, visibility, opening, use and step eligibility. Derive the graph from source declarations.",
+    "complete": "On resolved paths at proof sites, with ordinary callability and checked supplies as inputs, cover list formation, use, opening authority, ignored names and all declaration dependencies. The equation rule supplies the matcher for each checked template. The run receives exactly the granted names. Ordinary resolution, totality and proof checking have their own judgments.",
     "parts": [
       {
+        "quote": "`names!(a, b, ..)` is the `List<Name>` of the definitions and lemmas a strategy may use, in the order written. It is written only inside a closure that is the strategy after `by`; a strategy that is a logic fn takes its names as a parameter. Each name is a path to a logic fn. There may be none, and 32 at most:",
+        "scope": "Check placement and the 32-name inclusive bound, then pass the grants in path order to the strategy. A logical function can receive this list without spelling a literal.",
+        "exhaustive": "All placements and list lengths, including zero and repeats. Ordered relates paths and grants one to one. First identifies the earliest unavailable path.",
+        "proofs": [
+          "NameList.collected",
+          "NameList.stopped",
+          "NameList.selected",
+          "NameList.denied",
+          "NameList.uses",
+          "NameList.origin",
+          "NameCases.sites",
+          "NameCases.repeated",
+          "NameCases.limit",
+          "NameExamples.forwarded"
+        ]
+      },
+      {
+        "quote": "- a **lemma** when its result is a proof. Its declaration is used and not its body, so it may be named wherever it may be called, a trusted one included;",
+        "scope": "A callable proof result without permission inputs contributes its statement, regardless of body, trust or unit.",
+        "exhaustive": "The lemma branch uses only the declared statement and produces no opening dependency for any statement or location.",
+        "proofs": [
+          "NameGrant.lemma_only",
+          "NameGrant.issued",
+          "NameExamples.lemma",
+          "NameExamples.premise",
+          "NameCases.external"
+        ]
+      },
+      {
+        "quote": "- a **definition** otherwise. It may be named only where `unfold!` may open a call of it: the access rules are those of chapter 22 (`logic.unfold.lookup`, `logic.unfold.helpers`, `logic.unfold.defaults`, `logic.unfold.generic` and `logic.unfold.checked`), and so is what is recorded (`logic.unfold.dependencies`).",
+        "scope": "Admit a callable definition with a supplied checked body only within the authorized module subtree and receiver context. Retain its exact version and instantiate it on use.",
+        "exhaustive": "Ancestry is equality of unit and prefix of resolved module path. Matching receivers, free functions and all excluded origins are covered. Body membership and successful instantiation are equivalences for arbitrary checked templates.",
+        "proofs": [
+          "OpeningAccess.prefix_iff",
+          "OpeningAccess.ancestry",
+          "OpeningAccess.allowed",
+          "OpeningAccess.cross_unit",
+          "OpeningAccess.local_member",
+          "OpeningAccess.free_helper",
+          "OpeningAccess.no_context",
+          "OpeningAccess.no_supply",
+          "OpeningAccess.descend",
+          "NameGrant.records",
+          "NameGrant.issued",
+          "NameEffect.body_iff",
+          "NameEffect.opened",
+          "NameEffect.sound",
+          "NameCases.closed",
+          "NameExamples.generic"
+        ]
+      },
+      {
+        "quote": "Anything else is an error at the name: a runtime fn, a lemma that takes a permission, a definition without a body. A step passes over a name that gives it nothing. A name is a use of what it names, as a call is.",
+        "scope": "Report invalid paths at their locations. Keep every use, including a name passed over for lack of a matching equation. A symbol cannot act as a name.",
+        "exhaustive": "Every resolved subject has an admission or rejection judgment. Match failure leaves the rest of the opening pass intact. The list preserves identities independently of which equations are used.",
+        "proofs": [
+          "NameGrant.accepted",
+          "NameGrant.rejected",
+          "NameGrant.preserves_key",
+          "NameEffect.used",
+          "NameEffect.skip",
+          "NameEffect.offered",
+          "NameEffect.passed",
+          "NameCases.invalid",
+          "NameCases.symbol",
+          "NameExamples.supplied",
+          "NameExamples.absent",
+          "NameExamples.passes",
+          "NameList.origin",
+          "NameGrant.issued",
+          "NameList.uses"
+        ]
+      },
+      {
         "quote": "A declaration depends on what it calls, opens and names, and on the strategies it runs. One that depends on itself, where at least one step of the way is a name or a run, is an error, whether or not a run gets there. Recursion by calls alone is as before.",
-        "scope": "On the resolved call, opening, name and run graph, reject any cycle containing a name or run before evaluating the strategy.",
-        "exhaustive": "Finite search is equivalent to an unrestricted walk back from the target of a name or run edge. This includes unvisited branches and leaves recursion via ordinary calls to its own rules.",
+        "scope": "Project uses from resolved declarations, including both alternatives. Reject a cycle involving a name or run before evaluation. Leave cycles of ordinary calls to totality.",
+        "exhaustive": "Projection covers every occurrence and only those occurrences. Bounded search agrees with an arbitrary return walk. The combined site rejects precisely these cycles after name admission, even for an unforced use.",
         "proofs": [
           "StrategyCycle.fewer",
           "StrategyCycle.lift",
@@ -5687,17 +5771,46 @@
           "StrategyRun.failed",
           "StrategyRun.before_run",
           "RunCases.self",
-          "RunCases.unvisited_cycle"
+          "RunCases.unvisited_cycle",
+          "NameGraph.member",
+          "NameGraph.generated",
+          "NameGraph.named",
+          "NameGraph.reaches",
+          "NameGraph.detected",
+          "NameSite.bound",
+          "NameSite.projected",
+          "NameSite.denied",
+          "NameSite.completed",
+          "NameSite.circular",
+          "NameSite.receives",
+          "NameCases.self",
+          "NameCases.circle"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus-packages/proof-strategies/a-strategy-of-ones-own.accept.json": "NameExamples.forwarded",
+      "litmus-packages/proof-strategies/generic-definition.accept.json": "NameExamples.generic",
+      "litmus-packages/proof-strategies/lemma-by-name.accept.json": "NameExamples.lemma",
+      "litmus-packages/proof-strategies/lemma-with-a-premise.accept.json": "NameExamples.premise",
+      "litmus-packages/proof-strategies/name-not-given.reject.json": "NameExamples.absent",
+      "litmus-packages/proof-strategies/names-a-closed-body.reject.json": "NameCases.closed",
+      "litmus-packages/proof-strategies/names-a-runtime-fn.reject.json": "NameCases.invalid",
+      "litmus-packages/proof-strategies/names-another-crate.reject.json": "NameCases.external",
+      "litmus-packages/proof-strategies/names-in-a-circle.reject.json": "NameCases.circle",
+      "litmus-packages/proof-strategies/names-in-a-strategy.reject.json": "NameCases.sites",
+      "litmus-packages/proof-strategies/names-itself.reject.json": "NameCases.self",
+      "litmus-packages/proof-strategies/runs-itself.reject.json": "NameCases.self",
+      "litmus-packages/proof-strategies/symbol-as-a-name.reject.json": "NameCases.symbol",
+      "litmus-packages/proof-strategies/too-many-names.reject.json": "NameCases.limit"
+    }
   },
   "logic.strategy.run": {
     "complete": "At the interface to total logical evaluation, a strategy takes the goal and supplied names and produces a suspended sequence of demands. The model covers every finite computation, meter and catalog. It assumes faithful reporting of evaluation, term visits and search work. It makes no claim about the implementation of individual finishers, instrumentation or wall clock time.",
     "parts": [
       {
         "quote": "A strategy is run by evaluating it, and each part only when its value is needed: `or_else(p, q)` does not run `q` where `p` is a proof. It sees its goal and its names, and nothing else of the program or the machine. Where the next step depends on a value that is not known when the program is checked, such as a parameter of the lemma being proved, the program is rejected, at the strategy, with that value named.",
-        "scope": "Force a step only after its predecessor succeeds. The fallback is demanded only for a completed absence. A demanded unknown stops at the strategy location with its identity. For a given goal and names, equal traces and answers give the same result when the meter and lookup results of demanded calls agree. The maximum examples preserve the branch facts and the last attempted goal. An explicit strategy closure receives the exact supplied names.",
+        "scope": "Force a step only after its predecessor succeeds. The fallback is demanded only for a completed absence. A demanded unknown stops at the strategy location with its identity. For a given goal and names, equal traces and answers give the same result when the meter and lookup results of demanded calls agree. The maximum examples preserve the branch facts and the last attempted goal. An explicit strategy closure receives the exact supplied names. Name admission feeds the exact ordered uses to the logical function.",
         "exhaustive": "Every execution and failure is characterized by the declaration dependency test and a path or first failed event, including an unused branch containing an unknown, a costly computation, or a body call. The dependency test is independent of demand.",
         "proofs": [
           "StrategyEvent.advanced",
@@ -5751,7 +5864,13 @@
           "ByClosures.runtime",
           "ByClosures.failed",
           "ByClosures.supplied_names",
-          "ByDispatch.finished"
+          "ByDispatch.finished",
+          "NameSite.bound",
+          "NameSite.completed",
+          "NameSite.receives",
+          "NameExamples.forwarded",
+          "NameExamples.supplied",
+          "NameExamples.absent"
         ]
       },
       {
@@ -5771,7 +5890,7 @@
       },
       {
         "quote": "A run ends, since logic fns are total (`logic.fn.total`), and does a limited amount of work. Work is counted in evaluation steps, and each built-in step counts for the terms it reads and the search it does, so that the count bounds the time. A run past the limit is an error that says so. The limit is one number for every strategy of a compiler. The count does not depend on the machine or its load, so a compiler gives one answer everywhere.",
-        "scope": "Use one deterministic compiler meter. Charge a positive step plus every reported visit and unit of search, allowing fixed extra charges by work. Stop on the first unaffordable demand with the compiler limit.",
+        "scope": "Use one deterministic compiler meter. Charge a positive step plus every reported visit and unit of search, allowing fixed extra charges by work. Stop on the first unaffordable demand with the compiler limit. Cycle rejection precedes even a successful constant strategy on the generated occurrence graph.",
         "exhaustive": "Induction covers arbitrary demand trees and all natural limits. Paid prefixes of failures and all completed runs are bounded in both length and work. The doubling examples distinguish exhausted computation from a suspended fallback.",
         "proofs": [
           "RunDepth.empty",
@@ -5792,7 +5911,11 @@
           "RunCases.few",
           "StrategyDemand.untouched",
           "StrategyEvent.failed",
-          "RunIsolation.invariant"
+          "RunIsolation.invariant",
+          "NameSite.projected",
+          "NameSite.circular",
+          "NameCases.self",
+          "NameCases.circle"
         ]
       },
       {
@@ -5911,7 +6034,7 @@
       },
       {
         "quote": "| `g.open(names)` | For each name in order, rewrites the goal once, by the first equation of that name that applies |",
-        "scope": "For one applicable definition at one occurrence, retain the exact one-step body and leave recursive calls intact. For every ordered list of resolved lookups, one traversal per name selects the first applicable equation. It rewrites every matching occurrence, including duplicates, and preserves the original facts. Later names see earlier results.",
+        "scope": "For one applicable definition at one occurrence, retain the exact one-step body and leave recursive calls intact. For every ordered list of resolved lookups, one traversal per name selects the first applicable equation. It rewrites every matching occurrence, including duplicates, and preserves the original facts. Later names see earlier results. A granted name with no equation at any position is skipped. A name outside the given list contributes nothing.",
         "proofs": [
           "DecisionOpening.rewritten",
           "OpeningCases.one_step",
@@ -5926,7 +6049,12 @@
           "StrategyCases.steps",
           "StrategyCases.no_step",
           "StrategyCases.ordered_names",
-          "StrategyCases.list_body"
+          "StrategyCases.list_body",
+          "NameEffect.offered",
+          "NameEffect.passed",
+          "NameExamples.supplied",
+          "NameExamples.absent",
+          "NameExamples.passes"
         ]
       },
       {
@@ -6379,6 +6507,50 @@
       "litmus-packages/loop-labels/needs-permission.accept.json": "TransportCases.index",
       "litmus-packages/loop-labels/needs-permission-index.reject.json": "TransportCases.index"
     }
+  },
+  "logic.unfold.dependencies": {
+    "open": "Extend to explicit openings, changes through proof and expanded signature dependencies, cross-unit callers, strategy reads and erasure.",
+    "parts": [
+      {
+        "quote": "An explicit opening records a proof dependency on the exact supplied definition and its checked instantiated equation.",
+        "scope": "A named definition records the supplied identity and version even before matching. Each successful use carries the checked instantiated equation. A lemma contributes no body.",
+        "authority": {
+          "rfc": "0101",
+          "chapter": "spec/101-proposed-proof-strategies.md",
+          "passage": "`logic.unfold.dependencies`: a definition in `names!` records what an `unfold!` of it does."
+        },
+        "proofs": [
+          "OpeningAccess.prefix_iff",
+          "OpeningAccess.ancestry",
+          "OpeningAccess.cross_unit",
+          "OpeningAccess.descend",
+          "NameGrant.issued",
+          "NameGrant.records",
+          "NameGrant.lemma_only",
+          "NameEffect.used",
+          "NameEffect.opened",
+          "NameEffect.sound",
+          "NameEffect.body_iff",
+          "NameCases.external",
+          "NameExamples.generic",
+          "NameExamples.lemma",
+          "NameExamples.supplied"
+        ]
+      }
+    ]
+  },
+  "logic.unfold.privacy": {
+    "open": "Show definition-site identity preservation, visibility of written paths and exported signatures after expansion, and lack of new authority through retained facts.",
+    "parts": [
+      {
+        "quote": "The body of a visible member may expose logical facts inside authorized same-module or descendant contexts, but inaccessible names within it cannot be named by the caller or opened as additional helpers.",
+        "scope": "Opening authority in a strategy requires the caller context and ordinary callability. A hidden helper stays unavailable to a descendant.",
+        "proofs": [
+          "OpeningAccess.allowed",
+          "NameCases.closed"
+        ]
+      }
+    ]
   },
   "mach.value.size": {
     "open": "Derive the supplied element layout and buildability from all machine types, including target primitives, records, variants and nullable pointers. Extend the limit check through those constructors and across whole programs.",

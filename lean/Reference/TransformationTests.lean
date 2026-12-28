@@ -991,6 +991,33 @@ example : RuleTask.apply (some (Transforms.ByDispatch.stage lib (fun _ => none) 
 
 end
 
+section
+open Validity.NameCases
+open Validity.NameExamples (site attempt)
+open Validity.RunCases (compiler perms)
+open Validity.RunAttempts (want)
+
+example : RuleTask.apply (some (Transforms.OpeningAccess.stage caller ⟨child,.free⟩))
+    .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.NameGrant.stage caller (path child)))
+    .pending = .reject 5 := rfl
+example : RuleTask.apply (some (Transforms.NameList.stage caller (request [path root])))
+    .pending = .advance (.filled [.definition 8 maximum]) := rfl
+example : RuleTask.apply (some (Transforms.NameGraph.stage [(1,.names [lemmaAt 1])]))
+    .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.NameSite.stage site ⟨2,.functionBody,[]⟩))
+    .pending = .reject (.misplaced 2) := rfl
+example : RuleTask.apply (some (Transforms.NameSite.invoke (compiler 11) attempt
+    ⟨8,want,[],perms,[]⟩)) .pending = .reject (.atStrategy 8 (.noProof want)) := rfl
+example : RuleTask.apply (some (Transforms.NameSite.pipeline site (compiler 11) attempt
+    (request []))) .pending = .reject (.inr (.atStrategy 8 (.noProof want))) := rfl
+example : RuleTask.apply (some (Transforms.NameEffect.stage Validity.NameExamples.env
+    (.definition 7 Validity.NameExamples.appendBody)
+    (Validity.EquationCases.call 7 Validity.EquationCases.x Validity.EquationCases.nil)))
+    .pending = .advance (.filled none) := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -1065,7 +1092,11 @@ run_cmd do
         `Reference.Validity.DueCases, `Reference.Validity.ByArgument,
         `Reference.Validity.ByLookup, `Reference.Validity.ByDispatch,
         `Reference.Validity.ByCases, `Reference.Validity.BySearch,
-        `Reference.Validity.ByClosures].any
+        `Reference.Validity.ByClosures,
+        `Reference.Validity.OpeningAccess, `Reference.Validity.NameGrant,
+        `Reference.Validity.NameList, `Reference.Validity.NameGraph,
+        `Reference.Validity.NameSite, `Reference.Validity.NameEffect,
+        `Reference.Validity.NameCases, `Reference.Validity.NameExamples].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do
