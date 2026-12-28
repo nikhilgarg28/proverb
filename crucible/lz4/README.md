@@ -10,9 +10,12 @@ A match can be longer than its distance. With two bytes of history `ab`,
 a distance of two and a length of seven, the next seven bytes are `abababa`.
 The decoder must read the bytes it just wrote. The contract of `expand`
 requires a positive distance into the available history and enough space
-for the whole match. These facts justify the index operations. `decode`
+for the whole match. The proof also preserves the history and relates
+every newly written byte to the one at the given distance. `decode`
 guarantees that the output slice keeps its length and that a successful
-count fits. The byte values and LZ4 format rules are tested separately.
+count fits. The tests check literal copying, whole-block content and the
+LZ4 format rules. See the [diary](DIARY.md) for the stronger match proof,
+deliberate mistakes and updated timings.
 
 ## Checks
 

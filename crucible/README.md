@@ -4,10 +4,66 @@ Crucible is a collection of working programs for testing Proverb. Each program
 poses a question about the language, has an independent way to tell whether
 it works, and supplies the same source for compile-time and runtime measurements.
 
-Start with **[01 · LZ4](lz4/)**. Next up are JSON and a generic map. Work down
-the list one program at a time. If a compiler or library gap blocks one,
-save the smallest reproducer, link it here and take the next independent item.
+Start with **[01 · LZ4](lz4/)**. Work down the list one program at a time.
+If a compiler or library gap blocks one, save the smallest reproducer, link
+it here and take the next independent item.
 The numbers stay with the programs even when priorities change.
+
+## Field notes
+
+My most useful test was to make a client depend on a theorem, then
+deliberately break the implementation in a scratch copy. A wrong program
+that still checks shows where the contract stops. An equivalent rewrite
+that fails tells us something different about proof search.
+
+| Diary | What the proof establishes | A bug that still checked |
+|---|---|---|
+| [01 · LZ4](lz4/DIARY.md) | Each match preserves the history and repeats bytes at the given distance | Zeroing the literals |
+| [02 · JSON](json/DIARY.md) | Successful compaction preserves every byte except whitespace outside strings | Selecting the wrong field |
+| [03 · Hash map](hashmap/DIARY.md) | Successful insertion establishes membership and a lookup hit proves membership | Ending a probe early after deletion |
+
+The JSON and map clients consume their proofs across a package boundary.
+The LZ4 byte proof is internal to match expansion. None of these proofs
+covers the entire format or data structure. The diaries include the
+counterexamples, equivalent rewrites and reduced compiler cases.
+
+## Measurements
+
+These are medians from ten samples per program at `86134d5af`, using
+`python3 crucible/bench.py PACKAGE --samples 10 --json`. The release
+driver was built from `7121e1c56` with Rust 1.101.0 on Linux x86-64,
+Intel Xeon Platinum 8573C. The standard library was warm. Development
+used Cranelift and release used LLVM 23. All 120 compiler invocations
+and 30 timed batches succeeded. Each row times a different workload.
+
+| Program | Check | Dev build | Dev rebuild | Release build | Release time per call |
+|---|---:|---:|---:|---:|---:|
+| [LZ4](lz4/) | 248.66 ms | 300.00 ms | 282.43 ms | 334.67 ms | 1.32 µs |
+| [JSON](json/) | 324.16 ms | 442.31 ms | 367.10 ms | 554.17 ms | 276 ns |
+| [Hash map](hashmap/) | 211.59 ms | 236.99 ms | 224.31 ms | 330.11 ms | 5.53 µs |
+
+### What did the proofs cost?
+
+In a separate experiment I alternated the order of ten pairs of fresh
+checks per program. Each pair used the same executable statements.
+I removed the content proof from a scratch copy, keeping the bounds
+checks and the proofs needed to run the code. For LZ4 I removed the
+history and recurrence proofs, for JSON the emission model and transition
+contracts, and for the map the membership model and related contracts.
+These are source-level costs, including parsing and checking the extra
+code. The paired column takes the median of the ten individual differences.
+
+| Program | Extra library lines including comments and formatting | Lighter check | With content proof | Paired increase |
+|---|---:|---:|---:|---:|
+| LZ4 | 88 | 181.99 ms | 272.19 ms | 97.05 ms |
+| JSON | 125 | 234.16 ms | 327.50 ms | 78.53 ms |
+| Hash map | 130 | 135.08 ms | 171.30 ms | 35.09 ms |
+
+Timing varied on this shared host. The stronger check was slower in
+8, 9 and 7 of the 10 respective pairs. I built and ran a release
+executable for each variant and compared its `.text` section with
+`objcopy`. Within each pair the machine code was byte-for-byte identical.
+That result applies to these three builds.
 
 ## Run a benchmark
 
@@ -18,6 +74,8 @@ the pinned Rust toolchain installed, run
 (cd compiler && cargo build --locked --release -p proverb-driver)
 export "$(bash .github/scripts/llvm23.sh)"
 python3 crucible/bench.py lz4
+python3 crucible/bench.py json
+python3 crucible/bench.py hashmap
 python3 crucible/bench.py lz4 --samples 10 --json > lz4-results.json
 ```
 
@@ -48,8 +106,8 @@ The host can supply bytes, clock ticks, device replies and failure schedules.
 | ID | Program | First workload | Check against |
 |---|---|---|---|
 | [01](lz4/) | LZ4 block decoder | Expand overlapping matches into a caller's page | liblz4 and malformed block tests |
-| 02 | JSON reader and writer | Parse a nested document, select fields and serialize | JSONTestSuite and Python's json |
-| 03 | Generic hash map | Grow, remove and reinsert colliding keys | A linear list of pairs |
+| [02](json/) | JSON reader and writer | Parse a nested document, select fields and serialize | JSONTestSuite and Python's json |
+| [03](hashmap/) | Generic hash map | Grow, remove and reinsert colliding keys | A linear list of pairs |
 | 04 | B+ tree | Split and merge nodes, then scan a key range | A sorted vector |
 | 05 | Allocator suite | Replay mixed-size allocations through a pool and a buddy allocator | A bitmap of live bytes |
 | 06 | Graph library | Find shortest paths over several vertex and weight types | Bellman–Ford on small graphs |
@@ -133,3 +191,7 @@ The host can supply bytes, clock ticks, device replies and failure schedules.
 4. Run the tests and both benchmarks, record the initial measurements with
    their environment, and link the program in the table. Keep a reduced
    regression case for each compiler failure.
+5. Keep a `DIARY.md` alongside the code. Record a useful guarantee, a bug
+   it missed, and what happened when you rewrote equivalent code. Include
+   the edit and test experience, timings, surprises coming from Rust and
+   small reproducers for missing functionality. Link it in the field notes.
