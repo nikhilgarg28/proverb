@@ -1,7 +1,8 @@
 # 138. Proposed: constants (RFC 0138)
 
-**Every rule in this chapter is from
+**This chapter is from
 [RFC 0138](../design/rfcs/0138-constants.md), which the owner accepted on 2026-12-25. It is not built on main yet.**
+[RFC 0178](../design/rfcs/0178-repeated-const-parameters.md) amends `gen.impl.const`.
 Rules marked "revised" replace their namesakes in chapters 2, 3, 7, 15, 17, 23, 31 and 52. Those
 chapters keep their text until the build.
 
@@ -590,15 +591,30 @@ struct Chain<const N: usize> { next: Ptr<Chain<Step<N>::NEXT>> }       // reject
 
 r[gen.impl.const]
 In the head of an `impl`, every const argument is a const parameter of the
-`impl`, and each is written there once. So a value never chooses an
-implementation or a member. `gen.impl.coherence` is revised to match: it
-ignores const arguments, as it ignores logical ones.
+`impl`, alone. A parameter may occur more than once. Check the receiver
+and trait arguments together, both as written and after expanding
+transparent type aliases.
+A value never chooses an implementation or a member. For overlap
+(`gen.impl.coherence`) and selection, the compiler ignores const arguments,
+as it ignores logical ones.
+After selection, the arguments at all occurrences
+of each const parameter must be the same (`types.arg.const.same`). A
+disagreement rejects the use. Selection never tries another candidate.
 
 ```
 impl<const N: usize> Name for [u8; N] { .. }          // accept
 impl Name for [u16; 4] { .. }                         // reject: gen.impl.const
 impl Tag<1> { fn one(&self) {} }                      // reject: gen.impl.const
 fn one(t: &Tag<1>) {}                                 // accept: a function may be for one value
+
+struct Grid<const R: usize, const C: usize> {}
+type Square<const N: usize> = Grid<N, N>;
+trait Mark { fn mark(&self) -> u32; }
+impl<const N: usize> Mark for Square<N> {             // also written Grid<N, N>
+    fn mark(&self) -> u32 { 1 }
+}
+fn square(g: &Grid<3, 3>) -> u32 { g.mark() }        // accept
+fn rectangle(g: &Grid<3, 4>) -> u32 { g.mark() }     // reject: gen.impl.const
 ```
 
 ## The core

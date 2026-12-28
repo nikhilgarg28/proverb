@@ -1,0 +1,16 @@
+{
+  "question": "Can expansion hide a fixed argument in an implementation head?",
+  "spec": [
+    "gen.impl.const"
+  ],
+  "rfc": "0178",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "struct Grid<const R: usize, const C: usize> {}\ntype Four = Grid<4, 4>;\ntrait Mark { fn mark(&self) -> u32; }\nimpl Mark for Four { fn mark(&self) -> u32 { 1 } }\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "for one value of a const parameter"
+  }
+}

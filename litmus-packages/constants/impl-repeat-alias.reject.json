@@ -1,0 +1,16 @@
+{
+  "question": "Can the implementation for Square<N> be applied at Grid<3, 4>?",
+  "spec": [
+    "gen.impl.const"
+  ],
+  "rfc": "0178",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "struct Grid<const R: usize, const C: usize> {}\ntype Square<const N: usize> = Grid<N, N>;\ntrait Mark { fn mark(&self) -> u32; }\nimpl<const N: usize> Mark for Square<N> { fn mark(&self) -> u32 { 1 } }\nfn test(g: &Grid<3, 4>) -> u32 { g.mark() }\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "same const argument"
+  }
+}
