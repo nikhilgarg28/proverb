@@ -4,10 +4,27 @@
 //! changed. Keep types, implementations, annotated functions and generic
 //! functions in the active environment. Follow resolved edges for unchanged
 //! uses and conservatively demand homonyms for new or indirect references.
-use proverb_syntax::{Kind, Parsed, SourceText, parse_direct_captures, reparse_module};
+use proverb_syntax::{Kind, Node, Parsed, SourceText, parse_direct_captures, reparse_module};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+
+// A direct std import always selects from the same checked prefix. Keep
+// the binding in every projection, even if it is unused in that slice.
+fn direct_std_import(item: Node<'_>, text: &str) -> bool {
+    item.children()
+        .map(|n| n.kind())
+        .eq([Kind::Use, Kind::UseTree, Kind::Semi])
+        && item.child(Kind::UseTree).is_some_and(|path| {
+            path.children()
+                .next()
+                .is_some_and(|n| n.kind() == Kind::Ident && n.text(text) == "std")
+                && path.child(Kind::ColonColon).is_some()
+                && path
+                    .children()
+                    .all(|n| matches!(n.kind(), Kind::Ident | Kind::ColonColon))
+        })
+}
 
 fn supported(parsed: &Parsed, text: &str) -> bool {
     parsed.diags.is_empty()
@@ -16,6 +33,12 @@ fn supported(parsed: &Parsed, text: &str) -> bool {
                 .child(Kind::Ident)
                 .is_some_and(|n| n.text(text) == "test"),
             Kind::FnItem => node.declarations().next().is_none(),
+            Kind::MacroItem => {
+                node.child(Kind::Attr).is_none() && node.declarations().next().is_none()
+            }
+            Kind::UseItem => direct_std_import(node, text),
+            // Calls of fixed templates have an ordinary resolved callee.
+            Kind::BangExpr => node.child(Kind::PathExpr).is_some(),
             Kind::ImplItem => {
                 node.child(Kind::For).is_none()
                     && node
@@ -29,10 +52,8 @@ fn supported(parsed: &Parsed, text: &str) -> bool {
             | Kind::Export
             | Kind::Extern
             | Kind::Static
-            | Kind::Use
             | Kind::CfgExpr
             | Kind::LeftOut
-            | Kind::BangExpr
             | Kind::FormatLit
             // Expansion rewrites these before resolution, for the whole
             // package at once.
@@ -137,7 +158,7 @@ fn bucket(hash: u64, names: usize) -> usize {
 fn references(node: proverb_syntax::Node<'_>) -> impl Iterator<Item = proverb_syntax::Node<'_>> {
     let own = node
         .child(Kind::Ident)
-        .filter(|_| node.kind() == Kind::FnItem)
+        .filter(|_| matches!(node.kind(), Kind::FnItem | Kind::MacroItem))
         .map(|n| n.span());
     node.subtree()
         .filter(move |n| n.kind() == Kind::Ident && Some(n.span()) != own)
@@ -261,15 +282,20 @@ impl Builder {
                 let s = item.span();
                 let mut body = s.end;
                 match item.kind() {
-                    Kind::FnItem
+                    Kind::FnItem | Kind::MacroItem
                         if item.child(Kind::Attr).is_none()
-                            && item.child(Kind::Generics).is_none() =>
+                            && (item.kind() == Kind::MacroItem
+                                || item.child(Kind::Generics).is_none()) =>
                     {
                         bindings.insert(
                             (file, item.child(Kind::Ident)?.span().start),
                             u32::try_from(slot).ok()?,
                         );
-                        body = item.child(Kind::Block)?.span().start;
+                        // A template has no runtime interface independent
+                        // of its body. Only a use can be edited in isolation.
+                        if item.kind() == Kind::FnItem {
+                            body = item.child(Kind::Block)?.span().start;
+                        }
                         names.push((
                             name_key(item.child(Kind::Ident)?.text(text)),
                             u32::try_from(slot).ok()?,
@@ -280,9 +306,11 @@ impl Builder {
                         declarations.insert((file, name.span().start), slot);
                         names.push((name_key(name.text(text)), u32::try_from(slot).ok()?));
                     }
-                    Kind::ImplItem | Kind::EnumItem | Kind::StructItem | Kind::FnItem => {
-                        dir.roots.push(slot)
-                    }
+                    Kind::UseItem
+                    | Kind::ImplItem
+                    | Kind::EnumItem
+                    | Kind::StructItem
+                    | Kind::FnItem => dir.roots.push(slot),
                     _ => return None,
                 }
                 for value in [s.start, body, s.end] {
@@ -682,7 +710,13 @@ pub(crate) fn restore(
             };
             let delta = isize::try_from(after.len()).ok()? - isize::try_from(old.len()).ok()?;
             u32::try_from(module.len.checked_add_signed(delta)?).ok()?;
-            let new = reparse_module(&old, &parse_direct_captures(&old), &after)?;
+            let parsed = parse_direct_captures(&old);
+            // Even callers that were omitted can gain errors when the
+            // template changes. Recheck the full source in that case.
+            if parsed.tree.root().child(Kind::MacroItem).is_some() {
+                return None;
+            }
+            let new = reparse_module(&old, &parsed, &after)?;
             if !supported(&new, &after) {
                 return None;
             }
@@ -892,6 +926,47 @@ mod tests {
     }
 
     #[test]
+    fn demand_follows_templates_and_their_definition_site_helpers() {
+        let base = "use std::macros::Expr; fn helper(x:u32) -> u32 { x } \
+            macro fn inner(x:Expr<u32>) -> Expr<u32> { `helper($x)` } \
+            macro fn outer(x:Expr<u32>) -> Expr<u32> { `inner!($x)` } \
+            fn marker() -> u32 { outer!(1u32) } fn leaf() -> u32 { 2u32 } \
+            fn unrelated() -> u32 { 3u32 }";
+        let record = index(&parse_direct_captures(base), base).unwrap();
+        for (expr, want) in [
+            ("4u32", vec![Kind::UseItem, Kind::FnItem]),
+            (
+                "outer!(4u32)",
+                vec![
+                    Kind::UseItem,
+                    Kind::FnItem,
+                    Kind::MacroItem,
+                    Kind::MacroItem,
+                    Kind::FnItem,
+                ],
+            ),
+            (
+                "marker()",
+                vec![
+                    Kind::UseItem,
+                    Kind::FnItem,
+                    Kind::MacroItem,
+                    Kind::MacroItem,
+                    Kind::FnItem,
+                    Kind::FnItem,
+                ],
+            ),
+        ] {
+            let text = base.replace("2u32", expr);
+            let slice = restore(&record, &text).unwrap();
+            let file = &slice.files.values().next().unwrap().1;
+            assert_eq!(slice.omitted, 7 - want.len());
+            assert!(file.tree.root().children().map(|n| n.kind()).eq(want));
+        }
+        assert!(restore(&record, &base.replace("helper($x)", "missing($x)")).is_none());
+    }
+
+    #[test]
     fn inline_name_answers_belong_to_one_complete_snapshot() {
         for (extra, expected) in [("", 1), ("fn local() {} ", 2)] {
             let base = format!(
@@ -994,6 +1069,10 @@ mod tests {
             "#[cfg(test)]",
             "#[derive(Copy)] struct S {}",
             "impl T for S {}",
+            "use self::other;",
+            "use std::macros::*;",
+            "use std::macros::Expr as Code;",
+            "pub use std::macros::Expr;",
             "fn call(f: |u32| -> u32) {}",
             "fn make() { [&x] |y| x }",
         ] {
