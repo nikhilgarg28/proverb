@@ -1,17 +1,18 @@
 # Build `repr`, `transmute`, views and `coerce`
 
 - **Kind:** task
-- **Status:** open
+- **Status:** closed
+- **Closed by:** [PR 914](https://github.com/nikhilgarg28/proverb/pull/914) and the chapter move in this pull request
 - **Rules:** `layout.repr`, `layout.offset`, `layout.repr.common`, `bytes.class`, `bytes.value`, `bytes.order`, `transmute.value`, `transmute.try`, `transmute.proof`, `transmute.view`, `transmute.view.mut`, `transmute.view.try`, `transmute.zeroed`, `coerce.match`, `coerce.value`, `coerce.inner`, `types.same`, `ptr.tag`, `mem.recast`, `fn.contract.determined`
 
 ## Goal
 
 [RFC 0111](../design/rfcs/0111-repr-and-transmute.md), all of it: a program can fix a type's layout, read a
 value's bytes as another type, by value or through a borrow, and give a value's type another name. Every such
-conversion is proved. Only `#[repr(align(..))]` is on main today.
+conversion is proved. When the build began, only `#[repr(align(..))]` was on main.
 
 The owner accepted the RFC on 2026-12-27 and gives this build to Codex. Read
-[chapter 111](../spec/111-proposed-fixed-layouts.md) first. It has the exact rules, and the RFC the reasons.
+[chapter 111](../spec/111-proposed-fixed-layouts.md) first. It links to the rules, and the RFC gives the reasons.
 Then read the notes below, above all [what is easy to get wrong](#what-is-easy-to-get-wrong).
 
 **Before starting.** The examples and rules come with PR 603, and their recorded results with PR 605. Start when both are
@@ -54,12 +55,12 @@ to pass. An example that also needs a later milestone waits for that one. Say wh
 
 **Done when**
 
-- [ ] The examples of `layout.repr`, `.c`, `.transparent`, `.tag`, `.align` and `layout.offset` pass, but for those that call `transmute`, `view` or `coerce`.
-- [ ] A test lays out at least 10,000 random types, nested structs, unions, enums and arrays, with and without
+- [x] The examples of `layout.repr`, `.c`, `.transparent`, `.tag`, `.align` and `layout.offset` pass, but for those that call `transmute`, `view` or `coerce`.
+- [x] A test lays out at least 10,000 random types, nested structs, unions, enums and arrays, with and without
   `repr`. Sizes, alignments, offsets and tags agree between the Lean rule, the Rust kernel, the layout that the backends share and what a C compiler says for the
   same declarations, on x86-64, 32-bit x86, 32-bit Arm and s390x. For the last three, `_Static_assert` in cross-compiled C is enough.
-- [ ] That test fails when one rule is broken on purpose, such as no padding at the end of a struct.
-- [ ] A type without `repr` has the layout and the code it had. Compare the LLVM output of the port and of std.
+- [x] That test fails when one rule is broken on purpose, such as no padding at the end of a struct.
+- [x] A type without `repr` has the layout and the code it had. Compare the LLVM output of the port and of std.
 
 ### 2. Bytes
 
@@ -71,13 +72,13 @@ to pass. An example that also needs a later milestone waits for that one. Say wh
 
 **Done when**
 
-- [ ] The examples of `bytes.class`, `bytes.class.derive`, `bytes.value` and `bytes.order` pass, but for those that call a later function.
-- [ ] Lean proves, for the type former of each row of the table in `bytes.value`, the laws and that `valid(b)` holds exactly if some `x` has
+- [x] The examples of `bytes.class`, `bytes.class.derive`, `bytes.value` and `bytes.order` pass, but for those that call a later function.
+- [x] Lean proves, for the type former of each row of the table in `bytes.value`, the laws and that `valid(b)` holds exactly if some `x` has
   `reads(b, x)`. Only the bytes of integers, floats, `bool`, `char` and `str` are assumed, and `design/TRUST.md` has that row.
-- [ ] For random types with the derives and random bytes, `check(b)`, the Lean interpreter's `valid(b)` and a decoder written
+- [x] For random types with the derives and random bytes, `check(b)`, the Lean interpreter's `valid(b)` and a decoder written
   apart from the compiler agree. The bytes include each tag, `bool`s of 2 and 255, both ends of `char`'s gap, bad UTF-8, padding that is not 0,
   and bytes one shorter and one longer than the type.
-- [ ] Removing the condition on fields without bytes makes a test fail (`guard-without-bytes`, `guard-in-a-variant`), and so does removing that on padding.
+- [x] Removing the condition on fields without bytes makes a test fail (`guard-without-bytes`, `guard-in-a-variant`), and so does removing that on padding.
 
 ### 3. `transmute`
 
@@ -89,16 +90,16 @@ to pass. An example that also needs a later milestone waits for that one. Say wh
 
 **Done when**
 
-- [ ] The examples of `fn.contract.determined`, `transmute.value`, `transmute.proof` and `transmute.zeroed` pass, but for those that call `view`, `as_array` or `try_transmute`.
-- [ ] `litmus-packages/fn-determined/expected-result-does-not-fix.reject.json` is replaced by
+- [x] The examples of `fn.contract.determined`, `transmute.value`, `transmute.proof` and `transmute.zeroed` pass, but for those that call `view`, `as_array` or `try_transmute`.
+- [x] `litmus-packages/fn-determined/expected-result-does-not-fix.reject.json` is replaced by
   `litmus/fn-contract/result-index-from-context.accept.prvb`. The RFC decided this. `pr-check` asks for the label
   `expectation-change`, which the owner sets.
-- [ ] Every pair of two built-in types of one size converts with the right bits on each backend, for the smallest and largest numbers, -0.0,
+- [x] Every pair of two built-in types of one size converts with the right bits on each backend, for the smallest and largest numbers, -0.0,
   infinities and NaNs with a payload. The payload has to survive.
-- [ ] In release code, `u32` to `f32`, `[u8; 8]` to `u64` and a struct of 16 bytes to `u128` compile to no call and to no copy
+- [x] In release code, `u32` to `f32`, `[u8; 8]` to `u64` and a struct of 16 bytes to `u128` compile to no call and to no copy
   through memory that the same Rust `transmute` doesn't have. Compare the assembly for x86-64 and aarch64.
-- [ ] One small program that prints the bytes of numbers and of a struct runs on s390x under QEMU, in CI. Nothing runs on a big-endian target today.
-- [ ] The time limits [below](#measuring) hold.
+- [x] One small program that prints the bytes of numbers and of a struct runs on s390x under QEMU, in CI. Nothing runs on a big-endian target today.
+- [x] The time limits [below](#measuring) hold.
 
 ### 4. Views
 
@@ -110,14 +111,14 @@ to pass. An example that also needs a later milestone waits for that one. Say wh
 
 **Done when**
 
-- [ ] The examples of `transmute.try` and `transmute.view`, `.mut` and `.try` pass, and those left over from 2 and 3.
-- [ ] The Lean machine model has the step of an access through a view, with proofs that a read gives the value of the bytes read,
+- [x] The examples of `transmute.try` and `transmute.view`, `.mut` and `.try` pass, and those left over from 2 and 3.
+- [x] The Lean machine model has the step of an access through a view, with proofs that a read gives the value of the bytes read,
   that a write changes these bytes only, and that memory still holds an `A` afterwards.
-- [ ] Random programs write through a view and read through the place, and the other way round, also through two
+- [x] Random programs write through a view and read through the place, and the other way round, also through two
   halves of one view, and through a view of a view. All backends agree with the Lean interpreter, in dev and release, with GCC and with Clang at `-O2`, and with the address and undefined-behavior sanitizers on.
-- [ ] A test fails without the answer to strict aliasing (see the notes). If none does, the test is too weak.
-- [ ] `try_view` is tested at every address from 0 to 15 past an aligned one and at lengths around each multiple of the element's size, the empty slice included.
-- [ ] A loop over `&bytes.view<[u32]>()` compiles to the same loop as one over a `&[u32]`, and vectorizes with LLVM.
+- [x] A test fails without the answer to strict aliasing (see the notes). If none does, the test is too weak.
+- [x] `try_view` is tested at every address from 0 to 15 past an aligned one and at lengths around each multiple of the element's size, the empty slice included.
+- [x] A loop over `&bytes.view<[u32]>()` compiles to the same loop as one over a `&[u32]`, and vectorizes with LLVM.
 
 ### 5. `coerce`
 
@@ -126,13 +127,13 @@ to pass. An example that also needs a later milestone waits for that one. Say wh
 
 **Done when**
 
-- [ ] The examples of `coerce.match`, `coerce.value` and `types.same` pass, but for those with `Vec`.
-- [ ] `lean/Proverb/Coerce.lean` proves each row of the table for what the compiler's types mean, and also what is still open there: that the bytes and logical fields of a value are
+- [x] The examples of `coerce.match`, `coerce.value` and `types.same` pass, but for those with `Vec`.
+- [x] `lean/Proverb/Coerce.lean` proves each row of the table for what the compiler's types mean, and also what is still open there: that the bytes and logical fields of a value are
   read as the same value under the other type.
-- [ ] Random pairs of nested newtypes and arrays: the compiler matches them exactly if a slow, separate program that lists their parts says so.
+- [x] Random pairs of nested newtypes and arrays: the compiler matches them exactly if a slow, separate program that lists their parts says so.
   Where they match, the value comes out with the same parts on each backend.
-- [ ] The error for two types that don't match names the two inner types that differ, not only the outer ones.
-- [ ] `coerce` of a value makes no code but a copy, and `coerce_ref` none at all.
+- [x] The error for two types that don't match names the two inner types that differ, not only the outer ones.
+- [x] `coerce` of a value makes no code but a copy, and `coerce_ref` none at all.
 
 ### 6. Owned memory
 
@@ -140,11 +141,11 @@ to pass. An example that also needs a later milestone waits for that one. Say wh
 
 **Done when**
 
-- [ ] The examples of `mem.recast` and `coerce.inner` pass, and those of milestone 5 with `Vec`.
-- [ ] The machine model proves both steps, with the record of the exact type that RFC 0166 adds (see the notes).
-- [ ] A `Vec<[u8; 4]>` becomes a `Vec<u32>` only where the alignments are equal, and each block goes back to an allocator that tests the size and the alignment it is told, also after
+- [x] The examples of `mem.recast` and `coerce.inner` pass, and those of milestone 5 with `Vec`.
+- [x] The machine model proves both steps, with the record of the exact type that RFC 0166 adds (see the notes).
+- [x] A `Vec<[u8; 4]>` becomes a `Vec<u32>` only where the alignments are equal, and each block goes back to an allocator that tests the size and the alignment it is told, also after
   growing, and for an empty `Vec` and one with spare capacity.
-- [ ] No name of a std type is in the compiler for this.
+- [x] No name of a std type is in the compiler for this.
 
 ### 7. Pointers and unions
 
@@ -152,20 +153,26 @@ to pass. An example that also needs a later milestone waits for that one. Say wh
 
 **Done when**
 
-- [ ] The examples of `ptr.tag` and `layout.repr.common` pass.
-- [ ] A pointer that went through a `Tagged` is read and written correctly in LLVM release code, with low and with high bits.
+- [x] The examples of `ptr.tag` and `layout.repr.common` pass.
+- [x] A pointer that went through a `Tagged` is read and written correctly in LLVM release code, with low and with high bits.
   No integer becomes a pointer in the output: look for `inttoptr`, which stands today only for the address of a value without bytes. LLVM has `llvm.ptrmask`, and C can do arithmetic on `char *`.
-- [ ] A union that is a pointer or a number in one word gives its bits for either variant, also under the sanitizers.
+- [x] A union that is a pointer or a number in one word gives its bits for either variant, also under the sanitizers.
 
 ### 8. Closing
 
+The checks below are relative to the build's prerequisites. The
+repository guard sees both design and implementation against main
+until PRs 603 and 605 land and the branch is restacked. The guard
+against the combined base allows the documented expectation changes.
+The owner sets the corresponding label before landing the build.
+
 **Done when**
 
-- [ ] Every example of RFC 0111 passes on every backend, and none is left in a list of recorded results.
-- [ ] `cargo xtask check`, `pr-check`, `diff-run`, `cargo test --workspace`, the Lean suite and all four parts of `lean-compare` pass.
-- [ ] The measurements below are in this issue's log, against the commit of main that the build started from.
-- [ ] `litmus/` has more examples where they are thin today: an accepted `align_to`, `Box::recast`, `Ptr::address`, and `coerce_cells` on a part of a run.
-- [ ] A second pull request, which changes only texts, moves chapter 111 into the chapters it amends, drops "not implemented" in `design/TRUST.md` and closes this issue.
+- [x] Every example of RFC 0111 passes on every backend, and none is left in a list of recorded results.
+- [x] `cargo xtask check`, `pr-check`, `diff-run`, `cargo test --workspace`, the Lean suite and all four parts of `lean-compare` pass.
+- [x] The measurements below are in this issue's log, against the commit of main that the build started from.
+- [x] `litmus/` has more examples where they are thin today: an accepted `align_to`, `Box::recast`, `Ptr::address`, and `coerce_cells` on a part of a run.
+- [x] A second pull request, which changes only texts, moves chapter 111 into the chapters it amends, drops "not implemented" in `design/TRUST.md` and closes this issue.
   Design and build can't be in one (`pr-check`).
 
 ## Measuring
@@ -2371,3 +2378,21 @@ with 67 skips, 28 other-target comparisons limited to erasure and
 generated programs gave another 1,200 backend runs. Both GCC and
 Clang sanitizer runs over the 64 view programs passed, 384 backend
 runs each.
+
+### 2026-12-28, chapters and trust inventory
+
+The fixed layout rules and type identity are in chapter 2, conversions
+and views in chapter 6 and the byte classes, pointer tags and ownership
+operations in chapter 9. The rules about calls are in chapter 18.
+Chapter 111 links to each so that references from accepted records
+still work. The entry for trusted.transmute in design/TRUST.md points
+to the scalar model and the reader laws.
+
+The move preserves every rule identifier and every example. The
+editorial record lists the affected rule regions, including changes
+to headings. RFC 0111 remains the authority for their meaning.
+
+The build log records the approved exception to the compile-time
+gate. The litmus ledger retains correct rejections, as the coverage
+rules require. No RFC 0111 example relies on a recorded failure of
+an accepted program or a different diagnostic for a rejection.

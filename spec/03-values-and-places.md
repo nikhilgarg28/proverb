@@ -362,7 +362,7 @@ integer, `bool`, a float, or an array, tuple, struct or enum of plain data.
 r[const.expr]
 The initializer is built from literals, other constants, the arithmetic,
 comparison, bit and conversion operators on integers and `bool`,
-`size_of` and `align_of`, and array, tuple, struct and enum literals of
+`size_of`, `align_of` and `offset_of!`, and array, tuple, struct and enum literals of
 such expressions. It calls no function and has no control flow. A float
 constant is a literal.
 

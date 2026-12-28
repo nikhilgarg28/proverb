@@ -58,39 +58,47 @@ bounds that type, as in `type Needs: Fungible`. A permission of any other
 type is passed and returned as an ordinary parameter or result.
 
 r[fn.contract.determined]
-The type of every entry of a `needs` or `gives` block is determined by
-what a call writes, and by nothing in scope. A generic parameter, logical
-or type, that occurs in an entry's type is one of two kinds.
-
-- It is *determined* if it also occurs in the type of an ordinary
-  parameter, outside any associated type and any operator. The argument's
-  type then says what it is.
-- Otherwise it is *explicit*. A call fixes it in one of two ways: by
-  writing it as a generic argument, or by passing with `#` an entry in
-  whose type it occurs, outside any associated type and any operator, as
-  an ordinary argument's type would determine it. Where a call does both,
-  or passes two such entries, that they agree is an obligation at the call,
-  discharged as a hole, as for the indices of a passed permission
-  ([perm.index-eq](08-permissions.md)). Where it does neither and
-  the declaration gives a default, the parameter is the default. It is
-  never taken from what the call does not write: not from a permission
-  found in scope, and not from an expected type. A call that fixes no
-  value for an explicit parameter that has no default is rejected.
+The type of every entry of a `needs` or `gives` block follows from the call's
+generic arguments. The permissions and proofs in scope never fix one of these,
+however few would fit. A generic argument, logical or type, is what the call
+writes, or what an entry passed with `#` shows, if it occurs in that entry's type
+outside any associated type and any operator. Where a call does both, or passes
+two such entries, that they agree is an obligation at the call, discharged as a
+hole, as for the indices of a passed permission (`perm.index-eq`). Where it does
+neither, the argument is inferred, by the same steps and with the same defaults
+as for a function without a contract: the types of the ordinary arguments, the
+type the result must have, a later use of the result and the bounds can each fix
+it. A name that the call gives to an outgoing entry is used like a result here.
+What is inferred may mention only names in scope at the call. A call that leaves a
+parameter of an entry's type without an argument is rejected.
 
 r[fn.contract.determined.gives]
 A `gives` entry may refer to the values supplied by the function's named
 results, including its logical results, and to named `needs` entries.
 A generic argument already appears in the instantiated signature before
-the call. If its only ordinary occurrence is in the result type, that
-occurrence cannot fix it from an expected type. The call fixes it under
-`fn.contract.determined`. In either block an entry may mention an entry
+the call. If its only ordinary occurrence is in the result type, it is fixed
+as any other (`fn.contract.determined`). In either block an entry may mention an entry
 written before it.
 
 r[fn.contract.find]
 A permission entry that is not passed explicitly is found among the
-permissions in scope by exactly its type, which the call's ordinary
-arguments, generic arguments and passed entries give. A call or a return with no permission of that type in
+permissions in scope by exactly its type, which the call's generic
+arguments give (`fn.contract.determined`). They are the permissions
+in scope at the call, also where a later use of the result fixes an
+argument. A call or a return with no permission of that type in
 scope is rejected. Otherwise one is taken, however many there are.
+An entry that ends in `coerces`, `takes` or `returns` of two types is
+proved by comparing them (`coerce.match`).
+
+```
+fn make<k: Lifetime>() -> Ref<k, u32> needs(&Alive<k>) { .. }
+
+fn caller<k: Lifetime>() -> Ref<k, u32> needs(&Alive<k>) { make() }    // accept: the result says k
+fn dropped<k: Lifetime>() needs(&Alive<k>) { make(); }                 // reject: only the scope has a k
+
+let r = make();
+using<k> xs.lend() as x { touch<k>(r); }                               // reject: k is not in scope at `make()`
+```
 
 r[fn.contract.find.choice]
 Among eligible permissions in scope of the exact type, the one taken is

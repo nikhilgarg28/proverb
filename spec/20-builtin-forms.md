@@ -5,7 +5,7 @@ compiler-known syntax with checked lowering.
 
 r[builtin.syntax]
 The bare forms snap!(...), model!(...), final!(...), held!(...), prove!(...),
-unfold!(...), cfg!(...), debug!(...), abort!(), assert!(...) and assert_eq!(...) are fixed compiler-known
+unfold!(...), offset_of!(...), cfg!(...), debug!(...), abort!(), assert!(...) and assert_eq!(...) are fixed compiler-known
 syntax. Parentheses are required. Unknown names, qualified paths and user
 definitions in this bang namespace are rejected. Ordinary bindings with the
 same name neither shadow nor implement a bang form. Lowerings that call designated standard-library declarations resolve them

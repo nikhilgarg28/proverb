@@ -57,7 +57,8 @@ retire takes back, allows a plain write of every byte of the block. It also stat
 r[mach.atomic]
 `foundation::atomic` declares one trusted function for each atomic step: `load`, `store`, `swap`,
 `compare_exchange`, `fetch_add`, `fetch_sub`, `fetch_and`, `fetch_or`, `fetch_xor`, `fetch_min`
-and `fetch_max` at a location, and `fence`. A step is on an integer, a `bool` or a `Ptr<T>`, and
+and `fetch_max` at a location, and `fence`. A step is on an integer, a `bool`, a `Ptr<T>`, or a
+`Tagged<T, MASK>`, and
 exists for a type only on a target that has such a step for its size. Naming one that the target
 lacks is an error at the call. `fetch_add` and `fetch_sub` wrap.
 
@@ -147,7 +148,7 @@ unless it *reaches* `std::marker::OneThread`, a type of std that has no bytes. A
 - the type of each of its parts, which is a field, a payload, a component or an element, and what
   that reaches;
 - for a closure, the type of each value that it captures, also by borrow;
-- `T`, for `Ptr<T>`, and each type that a permission in it is over (`types.owner`). One that is
+- `T`, for `Ptr<T>` and `Tagged<T, MASK>`, and each type that a permission in it is over (`types.owner`). One that is
   over every type reaches `OneThread`.
 
 So `Box<T, A>`, `Vec<T, A>` and `Ref<k, T>` lack `Send` where `T` does. `Snap<T>` and `ModelOf<T>`

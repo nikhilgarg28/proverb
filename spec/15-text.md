@@ -7,6 +7,8 @@ r[text.str]
 `[T]` is, and is used as `&str` and `&mut str`. It has the representation
 of `[u8]`. Its model is the sequence of its bytes, and `s.len()` is the
 number of bytes.
+A `#[repr(transparent)]` struct whose last field has type `str` can be
+used where the text it holds may be (`layout.repr.transparent`).
 
 r[text.str.valid]
 Every `str` satisfies `utf8(s)`, where `utf8` is the logic function on a

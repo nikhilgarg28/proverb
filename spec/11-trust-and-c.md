@@ -12,6 +12,14 @@ memory primitives ([mem.trusted](09-memory.md)); the lifetime rules
 trusted C declarations the program imports. Under RFC 0011 it also includes
 the propositions explicitly assumed by admitted trusted bodies.
 
+The trusted operations of [RFC 0111](../design/rfcs/0111-repr-and-transmute.md)
+are `transmute`, `view`, `view_mut`, `try_view`, `align_to` and `zeroed`,
+the bytes of the scalars and of `str` (`bytes.value`), and the fact that zeros
+are the value `zero()` (`transmute.zeroed`). They also include the laws of
+`coerce.match`, with `coerce`, `coerce_ref`, `coerce_mut`, `coerce_cells` and
+`same_type`, the method `common` of a union, `Tagged`, `Ptr::address` and
+`recast`. The other functions of that RFC are ordinary code over these.
+
 r[trust.no-assume]
 Ordinary Proverb bodies cannot introduce an unchecked proposition. RFC 0011
 proposes the following exception inside an explicitly trusted function.
@@ -164,7 +172,9 @@ r[trust.layout]
 An admitted `extern` type has the target C representation. An admitted
 extern struct has C's layout for its fields in declaration order,
 including padding and alignment. Ordinary user-defined types have
-implementation-defined layout and no promised C ABI. Imported types retain
+implementation-defined layout and no promised C ABI except as their
+`repr` says (`layout.repr`). A `repr` promises a layout. It does not
+promise that a value may cross to C. Imported types retain
 the explicit representations checked against their headers; primitive
 representations explicitly specified by the language are unchanged.
 `Option<Ptr<T>>` is represented as a nullable C pointer.

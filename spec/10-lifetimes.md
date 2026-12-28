@@ -60,13 +60,13 @@ rule states.
 ## Trusted rules
 
 r[life.rules]
-The library rests on eleven trusted rules. Each is a trusted declaration of
+The library rests on twelve trusted rules. Each is a trusted declaration of
 `std::lifetime` ([mod.std.trusted](16-modules.md)): a logic fn or a runtime
 function with an assumed contract and no checked body. *Project* and
 *Split* are the exception: they are functions with checked bodies, trusted
 only to build the references they return
 ([mod.std.trusted.checked](16-modules.md)). The core has no rule for any of
-the eleven; a call of one is checked against its declaration as any call
+the twelve; a call of one is checked against its declaration as any call
 is.
 
 "Fresh" in the rule *New*, and in the `enter` functions that rest on it,
@@ -87,6 +87,7 @@ values, so the names prove nothing about distinctness.
 | Read | A `Ref<k, T>` with `&Alive(k)` yields a read-only place with the captured model |
 | Project | A `Ref<k, T>` gives a `Ref<k, U>` with the model of the place a selector yields for the referent, and a `RefMut<k, T>` becomes a `RefMut<k, U>` to a part of its referent |
 | Split | A `RefMut<k, T>` becomes two `RefMut`s to disjoint parts of its referent |
+| View | A `Ref<k, A>` with `&Alive(k)` gives a `Ref<k, B>` to exactly the bytes of its referent, or to a run of them, where their address is a multiple of `B`'s alignment and they are a value of `B`, and a `RefMut<k, A>` becomes a `RefMut<k, B>` in the same way, if any bytes are an `A` (`transmute.view.try`) |
 | Final value | When a `RefMut` is given up, its final value is the value then in the place |
 | Lend held | A place held by `&` gives a `Ref<k, T>` with the held value's model for a fresh `k`, and one held by `&mut` a `RefMut<k, T>` with the held value's model as its starting model, provided `Alive(k)` is consumed while the place is still held |
 

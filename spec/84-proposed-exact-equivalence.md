@@ -90,7 +90,8 @@ names the conversion, for `rewrite .. by` and for arguments.
 `rewrite` itself still needs `===` or `<==>` (`logic.rewrite`).
 
 r[logic.hole.laws]
-The known-fact step of `logic.hole` gains six rules: three read known
+The known-fact step of `logic.hole` gains eight rules. The last
+two are those of `transmute.proof`. Of the first six, three read known
 facts (in the sense of `logic.hole.fact`, in each case of a split), each
 once per source fact, and three apply to an `==` goal. Evidence for a trait at a type `T` is an implementation the
 trait solver finds or a bound in scope. Where `T` has `ExactEquiv`

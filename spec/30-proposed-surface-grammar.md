@@ -140,6 +140,8 @@ the ones the specification defines; any other is an error, not ignored:
 | Attribute | Rule |
 |---|---|
 | `#[derive(..)]`, at most one list; a derive may take arguments | `gen.derive`, `gen.derive.args` |
+| `#[repr(..)]`, at most one, before a struct, an enum or a union | `layout.repr` |
+| `#[check(expr)]`, at most one, before a proof field of a struct | `bytes.class.derive` |
 | `#[cfg(p)]` | `cfg.placement` |
 | `#[cfg_attr(p, attributes)]` | `cfg.helpers` |
 | `#[test]`, `#[test(ignore)]`, `#[test(ignore = "..")]` | `test.declaration`, `test.selection` |
@@ -218,13 +220,13 @@ struct      = `struct` name generics? where?
               ( `{` list( attr* ( `..` | vis? name `:` type ) ) `}` | `;` )
             | `struct` name generics? `(` list(attr* vis? type) `)` where? `;`
 enum        = (`enum` | `union`) name generics? where?
-              `{` list( attr* name (`(` list(type) `)`)? ) `}`
+              `{` list( attr* name (`(` list(type) `)`)? (`=` `-`? integer)? ) `}`
 perm        = `perm` name generics? (`(` list(param) `)`)? ( `{` .. `}` | `;` )
 prop        = `prop` name generics? (`(` list(param) `)`)?
               ( `{` ( name (`(` list(param) `)`)? `=>` block `,`? )* `}` | `;` )
 ```
 
-A variant has no `= value`. `extern` may precede any of them, as chapter
+A variant's `= value` is its tag (`layout.repr.tag`). `extern` may precede any of them, as chapter
 11 says.
 
 r[syntax.trait-impl]

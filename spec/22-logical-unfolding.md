@@ -41,6 +41,10 @@ select an implementation or equate different applications. No context is gained
 by a free function, caller, alias, nested named helper, trait default or release
 specialization; a separately checked helper uses its own declaration context.
 Lexical proof blocks retain their enclosing definition's context.
+The members `bytes`, `valid` and `reads` of the classes of `bytes.class`,
+which no one writes, are opened wherever the fields of their type are
+visible (`bytes.value`). The same holds for `zero` of `Zeroable`
+(`transmute.zeroed`).
 
 r[logic.unfold.helpers]
 An ordinary free pure logical function may be explicitly opened from its

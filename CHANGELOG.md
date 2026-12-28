@@ -3,6 +3,16 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-28
+
+### Fixed layouts and byte conversions (RFC 0111)
+
+[Chapter 2](spec/02-types.md#fixed-layouts) now defines fixed layouts,
+[chapter 6](spec/06-operations.md#transmute) defines conversions and views,
+and [chapter 9](spec/09-memory.md#values-and-bytes) defines byte classes and
+recasting. The compiler and library implement these rules in
+[PR 914](https://github.com/nikhilgarg28/proverb/pull/914).
+
 ## 2026-12-27
 
 ### Four more steps for claims (RFC 0174, accepted)

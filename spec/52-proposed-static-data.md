@@ -97,14 +97,16 @@ fn same<T: Structural>(a: &T, b: &T) -> bool { a == b }
 r[types.static]
 `Static<T>` is a handle to one value of type `T` that is in the compiled
 program: the value exists for the whole run, is never written and is
-never freed. `T` implements `Literal`. `T` may be `str` or `[U]`: a
-type parameter stands for `str` or `[U]` only in the declaration of
-`Static` and in its own implementations and members, where it appears
+never freed. `T` implements `Literal`. `T` may be `str` or `[U]`: in the declaration of `Static` and in its own implementations and
+members, a type parameter may stand for `str` or `[U]` where it appears
 as the argument of `Static` or `StaticAt`, in a mode (`&T`), and as the
-target of `Deref`; nowhere else is a stored value of an unsized type
-formed. A type parameter of any other declaration stands only for a sized
-type: giving it `str` or `[U]` is rejected (P0263), whether the argument is
-written or inferred. Code generic over handles to text names
+target of `Deref`; the only other stored value of an unsized type is
+behind a borrow, in a `#[repr(transparent)]` struct whose last field is
+declared with type `str` or `[U]` (`layout.repr.transparent`). Except
+where `bytes.class` says otherwise, a type parameter of any other
+declaration stands only for a sized type. Passing `str` or `[U]` for a
+sized parameter is rejected (P0263), whether the argument is written
+or inferred. Code generic over handles to text names
 `Static<str>`. The handle is an address, and a length when `T` is `str` or `[U]`. It is `Copy` and
 `Literal`, and it is `Structural` when `T` is. Its model is the model of
 the value it refers to. It is declared in `std::mem` and is in the
@@ -187,7 +189,7 @@ let e: Static<u32> = COUNT;                 // reject: a `static mut` has no han
 
 fn g<T: Literal>(x: Static<T>) {}
 g(c);                                       // accept: `c` is already a `Static<(u8, bool)>`
-g(a);                                       // reject: `T` would be `str`, and only `Static`'s own items take an unsized type
+g(a);                                       // reject: `T` would be `str`, but `g` requires a sized type
 g(PRIMES);                                  // reject: `T` is not known, and `[u32; 4]` is not a `Static<T>`
 ```
 
