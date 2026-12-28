@@ -15,7 +15,7 @@ a reference test today without enabling the proposed language rule.
 |---|---|---|---|
 | Slice snapshots and range proofs | [RFC 0181, #962][slices] | [#971][slice-build] · draft | A locally checked split and merge and four rejection tests. Next, use the same client with std and direct snapshot operations. |
 | Methods on proof receivers | [RFC 0182, #970][methods] | [#972][method-build] · draft | Free-lemma clients and three rejection tests. Next, check the method form against the same obligations. |
-| Proof argument inference | [Existing RFC 0088, #317][inference] | [Spelling fixes][polish] and a single follow-up build for the rest once decided | The type checker already matches some written propositions. Resolve the open scope questions once for every call site. |
+| Proof argument inference | [Existing RFC 0088, #317][inference] | [Build #974][inference-build] · draft, with small fixes in [#973][polish] | The type checker already matches some written propositions. Resolve the open scope questions once for every call site. |
 | Mutable slice lengths | [RFC 0176, #940][len] | [#943][len-build] | Existing work. Retest LZ4 when available. |
 
 The two new features can be reviewed independently. The range lemmas
@@ -31,7 +31,9 @@ The [combined PR][polish] carries the 20 reports and the existing fixes
 for checked integer addition, zero-length array repeats, `?` under an
 unrelated bound, full-slice captures, source names in failed strategies
 and proof spelling. It also addresses bare `@p` alongside `@P(x)` and reuses the types of
-checked field selections in named proof arguments.
+checked field selections in named proof arguments. The byte string fix
+uses immutable arrays for shared byte slices, including embedded zeroes
+and bytes above 127.
 Keep successful, rejected and runtime controls together. Before merging,
 reconcile the unsigned implementation with [#893][numeric], retaining
 signed overflow coverage and the pending-body tests.
@@ -41,6 +43,8 @@ move that decision and its tests to a feature pair before enabling it.
 
 ### 2. Make proof results compose
 
+[The reference callers in #974][inference-build] check the explicit forms
+and six negative cases. They also check recovery after a rejected edit.
 Start with [the existing decisions](../issues/proof-argument-inference.md).
 The owner chose the type checker for matching and a proof obligation
 for disagreement. The current proposal recommends written matching and
@@ -95,7 +99,6 @@ to a private body. Keep implementation changes in the paired build PR.
 | Option match in an explicit proof | Use the [RFC 0076](../design/rfcs/0076-proof-by-cases-on-values.md) decision for new case analysis. Check the allocator proof with and without its equality premise. Keep case splits explicit. |
 | Generic proposition with a logical trait member | Reuse the existing dictionary and generic bound checks for `Seen<K>`. Exercise the logical member across a package boundary and reject missing evidence. Reuse [#902][hash] for equal-key hash laws. |
 | Array contents and comparisons | Prove a general in-bounds read lemma for `replicate`. Distinguish it from zero-length runtime behavior. Check fixed-array equality through the comparison interface, including unequal elements and lengths. Reuse [#941][borrow] for views and test whether it closes the const-capacity gap. |
-| Byte strings | Check the accepted literal and coercion rules first. Cover empty strings, escapes, embedded zero and invalid bytes. Route a new conversion rule through a design/build pair if required. |
 | Proof failures | Keep the inner source span, expected and actual proposition, binder names and fact origin. Show a matching `forall` and its missing argument. Suggest extracting a proof helper for P0232. Check text and JSON after shifting the source. |
 | Tests and linking | Preserve the executed assertion's file, line and predicate without double evaluation. Warn on reachable pending bodies using the existing dependency graph. Keep unreachable bodies and specification-only checking usable. |
 | Proof transport | Try reusable congruence and cursor lemmas with `subst` and `congr`. Reduce frame and copy proofs to the range operations. Keep a separate fill-value fact. Check an overlapping LZ4 match and a cursor that actually moved. |
@@ -174,6 +177,7 @@ for reviewing the PRs. The repository's existing gates still apply.
 [methods]: https://github.com/nikhilgarg28/proverb/pull/970
 [method-build]: https://github.com/nikhilgarg28/proverb/pull/972
 [inference]: https://github.com/nikhilgarg28/proverb/pull/317
+[inference-build]: https://github.com/nikhilgarg28/proverb/pull/974
 [len]: https://github.com/nikhilgarg28/proverb/pull/940
 [len-build]: https://github.com/nikhilgarg28/proverb/pull/943
 [numeric]: https://github.com/nikhilgarg28/proverb/pull/893
