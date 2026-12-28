@@ -33,52 +33,88 @@ In particular, `get` and `len` on lists remain distinct from the
 `read_at` and `length` operations on which snapshot indexing is based.
 
 r[std.logical.ranges]
-`std::logical` exports the following checked propositions and lemmas.
-In these signature schemas `X: Logical + Copy` is shared per declaration,
-`a,b,c: List<X>`, `v: X`, and all other untyped arguments are `Nat`.
-Write `a[j]` here for `read_at(a,j,_)`. Each read uses its enclosing
-bounds. `@P` is evidence of P. Intervals are half open.
-
-* `Run(a,u,b,v0,n)` means `u+n <= length(a)`, `v0+n <= length(b)`
-  and `a[u+j] === b[v0+j]` for every `j < n`.
-* `Outside(a,b,i,n)` means equal lengths, `i+n <= length(a)` and
-  `a[j] === b[j]` for every `j < length(a)` with `j < i || i+n <= j`.
-* `Filled(a,i,n,v)` means `i+n <= length(a)` and `a[i+j] === v`
-  for every `j < n`. Each proposition has one public
-  constructor `At`. Its evidence is a conjunction in the order listed
-  above, unpacked as `let Run::At @ (left, right, cells) = h;` for a run.
-  For `Outside`, the first conjunct is `length(a) === length(b)`.
+The proposed module `std::logical::range_eq` exports one proposition and
+three checked lemmas. `RangeEq(a, u, b, w, n)` says that the half-open
+ranges starting at `u` and `w` both fit and agree at all `n` positions.
+The constructor and signatures below specify the API. The bodies show
+one implementation. They have no special status in the checker.
 
 ```proverb-loose
-copy_range(a,u,b,w,n, left: @(u+n <= length(a)), right: @(w+n <= length(b)),
-           cells: @(forall |j: Nat| j < n ==> a[u+j] === b[w+j]))
-    -> @Run(a,u,b,w,n)
-compose_ranges(a,u,b,w,c,z,n, ab: @Run(a,u,b,w,n), bc: @Run(b,w,c,z,n))
-    -> @Run(a,u,c,z,n)
-range_at(a,u,b,w,n,j, run: @Run(a,u,b,w,n), inside: @(j < n))
-    -> @(forall |l: @(u+j < length(a))| forall |r: @(w+j < length(b))|
-             read_at(a,u+j,l) === read_at(b,w+j,r))
-unchanged_outside(a,i,v, ok: @(i < length(a)))
-    -> @Outside(a,modify(a,i,|_old: X| v),i,1)
-compose_outside(a,b,c,i,n, ab: @Outside(a,b,i,n), bc: @Outside(b,c,i,n))
-    -> @Outside(a,c,i,n)
-preserve_prefix(a,b,i,n,k, frame: @Outside(a,b,i,n), before: @(k <= i))
-    -> @Run(a,0,b,0,k)
-extend_prefix(a,b,k, old: @Run(a,0,b,0,k), left: @(k < length(a)),
-              right: @(k < length(b)), next: @(a[k] === b[k]))
-    -> @Run(a,0,b,0,k+1)
-preserve_relation(a,b,i,n,p,q, frame: @Outside(a,b,i,n),
-                  lp: @(p < length(a)), lq: @(q < length(a)),
-                  op: @(p < i || i+n <= p), oq: @(q < i || i+n <= q),
-                  eq: @(a[p] === a[q]))
-    -> @(forall |l: @(p < length(b))| forall |r: @(q < length(b))|
-             read_at(b,p,l) === read_at(b,q,r))
-fill_range(a,i,n,v, ok: @(i+n <= length(a)),
-           cells: @(forall |j: Nat| j < n ==> a[i+j] === v))
-    -> @Filled(a,i,n,v)
+use std::logical::{List, length, read_at, trans};
+
+pub prop RangeEq<X: Logical + Copy>(a: List<X>, u: Nat, b: List<X>, w: Nat, n: Nat) {
+    ByIndex => {
+        u + n <= length(a) && w + n <= length(b)
+            && forall |i: Nat|
+                i < n ==> read_at(a, u + i, _) === read_at(b, w + i, _)
+    }
+}
+
+pub logic fn compose<
+    X: Logical + Copy,
+    a: List<X>, u: Nat,
+    b: List<X>, w: Nat,
+    c: List<X>, z: Nat, n: Nat
+>(
+    ab: @(RangeEq(a, u, b, w, n)),
+    bc: @(RangeEq(b, w, c, z, n)),
+) -> @(RangeEq(a, u, c, z, n)) {
+    let RangeEq::ByIndex @ (a_fits, _, left) = ab;
+    let RangeEq::ByIndex @ (_, c_fits, right) = bc;
+    RangeEq::ByIndex @ (a_fits, c_fits, |i: Nat, h: @(i < n)| {
+        let ab_i: @(read_at(a, u + i, _) === read_at(b, w + i, _)) = left(i, h);
+        let bc_i: @(read_at(b, w + i, _) === read_at(c, z + i, _)) = right(i, h);
+        trans(ab_i, bc_i)
+    })
+}
+
+pub logic fn join<
+    X: Logical + Copy,
+    a: List<X>, u: Nat, b: List<X>, w: Nat, m: Nat, p: Nat, q: Nat, n: Nat
+>(
+    left: @(RangeEq(a, u, b, w, m)),
+    right: @(RangeEq(a, p, b, q, n)),
+) -> @(RangeEq(a, u, b, w, m + n)) needs(@(u + m === p), @(w + m === q)) {
+    let RangeEq::ByIndex @ (_, _, first) = left;
+    let RangeEq::ByIndex @ (_, _, second) = right;
+    RangeEq::ByIndex @ (_, _, |i, _p| {
+        if decide!(i < m) {
+            first(i, _)
+        } else {
+            let j: Nat = i - m;
+            let _ix: @(p + j === u + i) = _;
+            let _iy: @(q + j === w + i) = _;
+            let _same = second(j, _);
+            prove!(_) by |g: std::proof::Goal| g.search(names!())
+        }
+    })
+}
+
+pub logic fn at<
+    X: Logical + Copy,
+    a: List<X>, u: Nat,
+    b: List<X>, w: Nat, n: Nat, j: Nat
+>(
+    same: @(RangeEq(a, u, b, w, n)),
+    inside: @(j < n),
+) -> @(read_at(a, u + j, _) === read_at(b, w + j, _))
+    needs(@(u + j < length(a)), @(w + j < length(b)))
+{
+    let RangeEq::ByIndex @ (_, _, cells) = same;
+    cells(j, inside)
+}
 ```
 
-The caller supplies the final two bounds to `range_at` and
-`preserve_relation` from the range or frame, as for `kept`. Empty runs at the end are valid. No rank can
-be read from them. Copy and fill lemmas package pointwise evidence from
-a loop or slice contract and cannot establish that a write occurred.
+The lists, offsets, lengths and index are logical generics inferred
+from the stated propositions of the two proof arguments under
+`logic.call.infer.proposition` (proposed RFC 0088). Normal agreement checks still
+apply. In particular, `compose` requires the same middle list, offset
+and extent. `join` requires adjacency on both sides. The two equalities
+in `needs` allow the second proof to name its starts independently.
+
+For `at`, the second argument supplies the relative bound. The caller
+must also discharge the two read bounds, either from context or by
+unpacking `RangeEq::ByIndex` and using its first two conjuncts with
+the relative bound. Empty ranges at the end are valid. No index is
+inside an empty range. These lemmas relate logical values only. They
+do not prove that a write occurred.

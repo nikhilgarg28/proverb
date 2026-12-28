@@ -6,10 +6,10 @@
 
 ## Summary
 
-Give a captured slice the logical operations of its element list. Add
-checked lemmas in `std::logical` for copying, extending and preserving
-ranges. Both parts are proposals. No compiler or library change ships
-with this RFC.
+Give a captured slice the logical operations of its element list. Use one
+proposition, `RangeEq`, and three operations on its evidence. A call
+like `compose(moved, joined)` infers every list, offset and length.
+Both parts are proposals.
 
 ## Motivation
 
@@ -22,7 +22,7 @@ to survive a later write. Today each loop rebuilds those proofs from
 ## Design
 
 ```proverb-loose
-logic fn byte(s: Snap<[u8]>, i: Nat, h: @(i < s.len())) -> Snap<u8> {
+logic fn byte<s: Snap<[u8]>, i: Nat>(h: @(i < s.len())) -> Snap<u8> {
     s[i]
 }
 ```
@@ -35,42 +35,69 @@ proposition already gives its mathematical value. A custom model can
 forget fields, so a proof that a write preserves the model alone cannot
 establish that it preserved the stored value.
 
-[Chapter 176](../../spec/176-proposed-slice-proofs.md) lists the signatures
-and definitions. Here are calls in proof code, with bounds filled by
-`_` and named inputs denoting proofs from the preceding operations.
-`a`, `b` and `c` below are logical lists, obtainable with
-`snapshots(snap!(s))`. Read bounds follow from the unpacked range and frame limits.
+### A split followed by a merge
+
+The split moved a suffix into a temporary page. The merge copied it
+back and preserved the prefix. Each operation has already proved its
+own effect. Here is the whole proof that the resulting page agrees
+with the original over the combined extent.
 
 ```proverb-loose
-let ab = copy_range(a, start, b, 0, n, _, _, copied);
-let ac = compose_ranges(a, start, b, 0, c, dest, n, ab, bc);
-let Run::At @ (left, right, cells) = ac;
-let cell = range_at(a, start, c, dest, n, j, ac, _)(_, _);
+use std::logical::{List, length};
+use std::logical::range_eq::{RangeEq, compose, join};
 
-let f = unchanged_outside(a, i, value, _);
-let b1 = modify(a, i, |_old: X| value);
-let prefix = preserve_prefix(a, b1, i, 1, k, f, _);
-let longer = extend_prefix(a, b, k, prefix_k, _, _, next);
-let both = compose_outside(a, b, c, i, n, reserved, released);
-let Outside::At @ (size, fits, same) = both;
-let old_pair = preserve_relation(a, c, i, n, p, q, both, _, _, _, _, eq)(_, _);
-let cleared = fill_range(c, i, n, zero, _, filled);
+pub logic fn reassembled<
+    before: List<Snap<u32>>, right: List<Snap<u32>>, after: List<Snap<u32>>, cut: Nat
+>(
+    moved: @(RangeEq(before, cut, right, 0, length(right))),
+    kept: @(RangeEq(before, 0, after, 0, cut)),
+    joined: @(RangeEq(right, 0, after, cut, length(right))),
+) -> @(RangeEq(before, 0, after, 0, cut + length(right))) {
+    join(kept, compose(moved, joined))
+}
 ```
 
-For a split and merge, take `start = dest = cut`. Compose the two
-suffix copies, then use `range_at` at the desired relative index.
-For allocation, use `both` outside the span and `cleared` inside it.
-For a copy loop, use `extend_prefix` after separately proving that earlier
-positions survived. No strategy needs to guess which lists to compose.
+Call the result of the inner call `restored`.
+
+* `compose(moved, joined)` follows the same keys through two copies.
+  The intermediate list, start and count must agree.
+* `join(kept, restored)` puts two adjacent proofs side by side. A gap
+  in either page invalidates the proof.
+* `at(restored, inside)` proves equality at one rank. If
+  `inside: @(j < length(right))`, the call infers `j`. Both reads
+  also need physical bounds. These follow from the range limits and
+  `inside` once the limits are in scope.
+
+[Chapter 176](../../spec/176-proposed-slice-proofs.md) gives the
+signatures and checked proof bodies. Use `snapshots(snap!(s))` for
+exact element snapshots. For a page contract expressed over key
+models, instantiate the same lemmas with `List<Nat>`. Only the former
+proves exact preservation of the stored keys.
+
+### Reuse
+
+A copy loop can construct `RangeEq::ByIndex` directly and grow a prefix
+with `join` and a one-element proof. An allocator can keep independent
+prefix and suffix proofs and `compose` each across reserve and release.
+The fill value inside the allocation is a separate pointwise contract.
+For LZ4, use `at` twice on the preserved prefix, then symmetry and
+transitivity with the old byte equality. Each client still proves its
+own loop invariant. No lemma assumes a copy preserves its source.
 
 ## Rules
 
 | Rule | Examples |
 |---|---|
 | `logic.snapshot.sequence` | `litmus/slice-proof/read.accept.prvb`, `litmus/slice-proof/read.reject.prvb` |
-| `std.logical.ranges` | `litmus/slice-proof/compose.accept.prvb`, `litmus/slice-proof/compose.reject.prvb` |
+| `std.logical.ranges` | `litmus/slice-proof/compose.accept.prvb`, `litmus/slice-proof/compose.reject.prvb`, `litmus/slice-proof/join.accept.prvb`, `litmus/slice-proof/join.reject.prvb`, `litmus/slice-proof/at.accept.prvb`, `litmus/slice-proof/at.reject.prvb`, `litmus/slice-proof/empty.accept.prvb`, `litmus/slice-proof/empty.reject.prvb` |
 
 ## Interactions
+
+The library API depends on proof argument inference in
+[proposed RFC 0088](0088-proof-argument-inference.md). The nested call
+uses the stated result of `compose`. No inference from the expected
+result or unfolding of `RangeEq` is required. Snapshot projections are
+independent of that proposal.
 
 | Area | Effect |
 |---|---|
@@ -89,6 +116,21 @@ Explicit projection works today. Giving every slice read its element
 model would make exact copies harder to specify. Forwarding arbitrary
 methods would make future imports affect snapshot lookup. Use a fixed
 logical surface and review additions alongside the list API.
+
+A logical `Range` could group a list, start and length. It would still
+need a relation between two such values. The evidence for that relation
+is the natural receiver for `moved.compose(joined)`,
+`kept.join(restored)` and `restored.at(inside)`. Today a proof type
+cannot be an inherent implementation receiver. Start with single-word
+functions in `std::logical::range_eq`. A later method lookup rule could
+pass the proof as the first argument to exactly these functions. It
+would need to specify visibility and ambiguity before adding syntax.
+
+Keep `s[i]` for reading an element. An equality proof relates two
+elements and `at` returns their equality. The runtime `Index` trait
+borrows its result and tracks permissions. A logical indexing trait
+could be useful across more collections, but these projections need
+neither a loan nor general trait search.
 
 ## Prior art
 

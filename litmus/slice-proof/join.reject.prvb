@@ -1,0 +1,14 @@
+//~ question: May a join skip one element of the destination?
+//~ spec: std.logical.ranges
+//~ rfc: 0176
+use std::logical::List;
+use std::logical::range_eq::{RangeEq, join};
+
+logic fn adjacent<
+    a: List<Nat>, b: List<Nat>, m: Nat, n: Nat
+>(
+    first: @(RangeEq(a, 0, b, 0, m)), next: @(RangeEq(a, m, b, m + 1, n)),
+) -> @(RangeEq(a, 0, b, 0, m + n)) {
+    join(first, next) //~ error[P0312]: no fact in scope proves what this needs
+}
+//~ if-run: no runtime effect, the proof would claim equality at an unjustified position

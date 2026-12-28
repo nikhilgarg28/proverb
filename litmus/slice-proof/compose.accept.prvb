@@ -1,9 +1,13 @@
-//~ question: Do two runs with the same intermediate positions compose?
+//~ question: Do two equalities with the same intermediate positions compose?
 //~ spec: std.logical.ranges
 //~ rfc: 0176
-use std::logical::{List, Run, compose_ranges};
+use std::logical::List;
+use std::logical::range_eq::{RangeEq, compose};
 
-logic fn chain(a: List<Nat>, b: List<Nat>, c: List<Nat>, n: Nat,
-               ab: @Run(a,0,b,0,n), bc: @Run(b,0,c,0,n)) -> @Run(a,0,c,0,n) {
-    compose_ranges(a,0,b,0,c,0,n,ab,bc)
+logic fn chain<
+    a: List<Nat>, b: List<Nat>, c: List<Nat>, n: Nat
+>(
+    ab: @(RangeEq(a, 0, b, 0, n)), bc: @(RangeEq(b, 0, c, 0, n)),
+) -> @(RangeEq(a, 0, c, 0, n)) {
+    compose(ab, bc)
 }
