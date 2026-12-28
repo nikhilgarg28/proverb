@@ -13083,6 +13083,21 @@ impl Types<'_> {
         Ok(terms)
     }
 
+    // An opaque field does not hide the fields beside it. Keep the
+    // observation of those bytes opaque, as for a whole unknown arm.
+    fn field_bytes(&self, decl: &t::EnumDecl, ty: t::TyId, value: c::TmTree) -> Option<c::TmTree> {
+        if let Some(bytes) = self.payload_bytes(decl, ty, value.clone()) {
+            return Some(bytes);
+        }
+        let args = self.arg_terms(self.d.node, ty, Used::Storage).ok()?;
+        let len = t_::app(
+            t_::c("foundation::mem::layout_size", &[]),
+            self.layout(self.d.node, ty).ok()?,
+        );
+        let unknown = t_::apps(t_::c("foundation::mem::common_bytes", &[]), args);
+        Some(t_::apps(unknown, [value, t_::nat(0), len]))
+    }
+
     fn payload_bytes(
         &self,
         decl: &t::EnumDecl,
@@ -13170,7 +13185,7 @@ impl Types<'_> {
                     t: Arc::new(value.clone()),
                     f: field.name.clone(),
                 };
-                let item = self.payload_bytes(decl, field.ty, member)?;
+                let item = self.field_bytes(decl, field.ty, member)?;
                 prefix = place(prefix, off, item);
             }
             let len = t_::app(
@@ -13210,7 +13225,7 @@ impl Types<'_> {
                 }
                 let (_, data) = decl.byte_fields.iter().find(|(t, _)| *t == ty)?;
                 let payload = data.iter().find(|f| &f.name == variant)?;
-                self.payload_bytes(decl, payload.ty, t_::bound(1))?
+                self.field_bytes(decl, payload.ty, t_::bound(1))?
             };
             arms.push(snapshot_arm(&shape, &value, variant, fields, body));
         }

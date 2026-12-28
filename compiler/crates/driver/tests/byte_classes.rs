@@ -1802,3 +1802,39 @@ fn main() {}"#;
     let wrong = inner.replace("bytes(snap!(x))", "bytes(snap!(0u32))");
     refused(&wrong, "P0312", "cannot prove");
 }
+
+#[test]
+fn a_field_of_unknown_layout_does_not_hide_its_neighbor() {
+    let program = r#"use foundation::mem::{IntoBytes, common_bytes, common_place, part, layout_size};
+use foundation::logical::{Snap, List, append, repeat};
+
+#[derive(Copy)]
+struct Opaque { x: u8 }
+#[repr(C)]
+#[derive(Copy)]
+struct Pair { a: u8, b: Opaque }
+#[repr(C)]
+union Choice { A(Pair), B(u8) }
+
+logic fn active(u: Snap<Choice>, o: Nat, n: Nat) -> @(
+    common_bytes<Choice>(u, o, n) === part(append(match u {
+        Choice::A(x) => part(common_place(common_place(
+            common_place(List::Nil, 0, <u8 as IntoBytes>::bytes(x.a)),
+            1, common_bytes<Opaque>(x.b, 0, layout_size<Opaque>())),
+            layout_size<Pair>(), List::Nil), o, n),
+        Choice::B(b) => part(<u8 as IntoBytes>::bytes(b), o, n),
+    }, repeat(n, snap!(0u8))), 0, n)
+) {
+    let _opened = prove!(common_bytes<Choice>(u, o, n) === unfold!(common_bytes<Choice>(u, o, n)));
+    _
+}
+fn main() {}"#;
+    accepted(program);
+    // Retain an observation for the unknown field too. Replacing it
+    // by a string of zeros would make the following equation false.
+    let wrong = program.replace(
+        "common_bytes<Opaque>(x.b, 0, layout_size<Opaque>())",
+        "repeat(layout_size<Opaque>(), snap!(0u8))",
+    );
+    refused(&wrong, "P0312", "proves");
+}

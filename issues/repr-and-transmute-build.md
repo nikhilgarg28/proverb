@@ -1975,3 +1975,24 @@ without a fixed layout or writer.
 All five core corpus tests passed, including checking, printing,
 round-tripping the exports and comparing parallel checking with serial
 checking. The sysroot test for optional binary fields passed as well.
+
+### A readable field next to an opaque field
+
+A record can have a common first byte and no representation equation
+for the next field. Previously the missing writer hid both. For just
+the unknown part, keep common_bytes of the field's snapshot at its
+own size. This also keeps the observation of a nested union's unknown
+member opaque. Neither case supplies a proof that the field is readable.
+
+The equation for a pair of u8 and a record with no repr failed with
+P0312 before this change. It passed afterwards. Replacing the second
+field by zeros still gives P0312. All eight targeted tests passed,
+as did workspace Clippy, cargo fmt and the Proverb formatter.
+
+On d65e2975 the test with both layout oracles passed on all four
+targets. The type, mark and positive checks covered the same cases
+as before this extension. The local comparison against the combined
+prerequisites and 6537054e passed with the expectation flag, 507 files
+and 13 expectation changes. Against main the stacked design and build
+still fail the guard. The repository check reported 1,191 rules,
+2,784 examples, 353 issues, zero errors and three existing warnings.
