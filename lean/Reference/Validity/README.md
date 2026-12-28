@@ -705,6 +705,30 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### What a method call reveals
+
+The [legacy contract rule](../../../spec/07-generics.md) names a
+proposed revision. [RFC 0046](../../../design/rfcs/0046-unfold-term.md)
+explicitly retains the access rules of RFC 0008. [RFC 0041](../../../design/rfcs/0041-range-loops.md)
+changes the signature a concrete call sees when the implementation
+legally restates the contract. These are the authorities used here.
+
+[MemberKnowledge](MemberKnowledge.lean) computes the visible bindings
+of an already resolved call. A regular call returns the signature alone,
+even when code is available. Explicit access requires a checked logical
+definition and the chapter 22 judgment. [MemberAccess](MemberAccess.lean)
+shows that every returned equation has an authorized, supplied source.
+An inherited method or a call available solely by parameter evidence
+remains opaque in either build. A successful override exposes exactly
+the concrete signature used to check its body.
+
+[MemberExamples](MemberExamples.lean) projects the nine linked fixtures
+onto the use of declared facts and the explicit opening decision.
+An output of type `u32` alone permits the counterexample `1` to a claimed
+guarantee of zero. A declared `gives` is available through recursion and
+bounds. These claims concern what the caller may use. Runtime execution
+and general proof search have their own obligations.
+
 ### Checking and inheriting a default
 
 [MethodDefault](MethodDefault.lean) builds a check at the declaration

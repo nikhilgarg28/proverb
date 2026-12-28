@@ -1935,6 +1935,18 @@
     }
   },
   "Source typing": {
+    "MemberExamples": {
+      "Reference.Validity.MemberKnowledge.inspect": ["cannot", "forwards", "from_inherent", "from_trait", "unconstrained", "wrong_fact"]
+    },
+    "MemberAccess": {
+      "Reference.Validity.MemberKnowledge.inspect": ["evidence", "inherited", "ordinary", "replacement", "stable"],
+      "evidence": ["authorized"]
+    },
+    "MemberKnowledge": {
+      "Reference.Validity.MemberKnowledge.surface": ["views"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.MemberKnowledge.inspect": ["accepted"]
+    },
     "OverrideCases": {
       "Reference.Validity.OverrideContract.agree": ["exact_fields"],
       "Reference.Validity.OverrideMember.check": ["change_to_logic", "change_to_runtime", "invalid", "replace", "required"],

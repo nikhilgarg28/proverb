@@ -3354,7 +3354,7 @@
     "parts": [
       {
         "quote": "A call that selects the implementation at concrete types sees the signature as the implementation wrote it; a call through a bound sees the trait's (`logic.unfold.generic`).",
-        "scope": "Given the checked concrete and abstract signatures, return exactly the selected view. After aligned expansion an accepted implementation retains its concrete view while a bound retains the original. Changing from runtime to logical or back fails before a body can be accepted.",
+        "scope": "Given the checked concrete and abstract signatures, return exactly the selected view. After aligned expansion an accepted implementation retains its concrete view while a bound retains the original. Changing from runtime to logical or back fails before a body can be accepted. Ordinary calls erase opening receipts. Concrete replacements return the checked contract. Parameter evidence retains the original.",
         "proofs": [
           "SignatureView.clients",
           "SignatureExamples.countdown",
@@ -3362,7 +3362,10 @@
           "OverrideContract.clients",
           "OverrideMember.consistent",
           "OverrideCases.change_to_logic",
-          "OverrideCases.change_to_runtime"
+          "OverrideCases.change_to_runtime",
+          "MemberKnowledge.views",
+          "MemberAccess.replacement",
+          "MemberExamples.forwards"
         ]
       },
       {
@@ -3477,6 +3480,57 @@
       "litmus/unfold-term/default-bodies-opaque.reject.prvb": "MethodCases.receivers"
     }
   },
+  "gen.trait.default.contract": {
+    "complete": "This legacy rule includes a proposed revision notice. Its operative access conditions are retained by accepted RFC 0046 (What does not change) and the applicable signature is governed by the RFC 0041 revision to gen.trait.contract. No other provision of RFC 0008 acquires accepted status here. The scope is ordinary use or explicit access after resolution, including logical bodies already available to the checker.",
+    "parts": [
+      {
+        "quote": "A caller knows a trait method by its declared contract.",
+        "scope": "Return the declared surface including its facts and any authorized restatement at a selected implementation. No local opening receipt is exported.",
+        "exhaustive": "For every ordinary call, the view follows the selection and is invariant under arbitrary changes of available body. Each override supplies the surface checked against its declared goal while a bound preserves the original.",
+        "proofs": [
+          "MemberKnowledge.views",
+          "MemberAccess.replacement",
+          "MemberExamples.forwards",
+          "MemberAccess.ordinary",
+          "MemberExamples.unconstrained",
+          "MemberExamples.wrong_fact"
+        ]
+      },
+      {
+        "quote": "Its logical body is available only through an explicit opening authorized by chapter 22; a concrete receiver alone grants no opening.",
+        "scope": "A request to use code is a distinct explicit operation on a logical member at the caller. A concrete implementation grants no automatic access.",
+        "exhaustive": "Both outcomes of the stage are characterized by the declared surface and the chapter 22 judgment. Every returned receipt requires explicit access to a supplied member. Ordinary use and specialization cannot supply that permission.",
+        "proofs": [
+          "MemberKnowledge.accepted",
+          "MemberAccess.authorized",
+          "MemberAccess.stable",
+          "MemberAccess.evidence",
+          "MemberExamples.from_trait",
+          "MemberExamples.from_inherent",
+          "MemberExamples.cannot"
+        ]
+      },
+      {
+        "quote": "Inherited defaults stay opaque. This is a proposed revision under RFC 0008. ``` trait Iterator { type Item; type Needs; fn next(&mut self) -> Option<Item> needs(&Needs); fn filter<F: Pred<Item>>(self, f: F) -> Filter<Self, F> { Filter { it: self, f } } } ```",
+        "scope": "An inherited slot retains the declared contract and has no opening target. The final sentence identifies the proposed origin of the wording.",
+        "exhaustive": "For any place, build, body and receiver, ordinary inheritance returns the contract alone and an explicit request fails. This is the retained default opacity rule under RFC 0046.",
+        "proofs": [
+          "MemberAccess.inherited"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/logical-unfolding/free-caller.reject.json": "MemberExamples.cannot",
+      "litmus-packages/logical-unfolding/inherent-to-trait.accept.json": "MemberExamples.from_trait",
+      "litmus-packages/logical-unfolding/inherited-default.reject.json": "MemberExamples.cannot",
+      "litmus-packages/logical-unfolding/supplied-override.accept.json": "MemberExamples.from_inherent",
+      "litmus-packages/logical-unfolding/trait-to-inherent.accept.json": "MemberExamples.from_inherent",
+      "litmus/gen-trait/default-body-not-known.reject.prvb": "MemberExamples.unconstrained",
+      "litmus/gen-trait/default-returns-declared-fact.reject.prvb": "MemberExamples.wrong_fact",
+      "litmus/gen-trait/recursive-default-contract.accept.prvb": "MemberExamples.forwards",
+      "litmus/gen-trait/typed-default-proves-predicate.accept.prvb": "MemberExamples.forwards"
+    }
+  },
   "gen.trait.default.override": {
     "complete": "The rule adds an optional implementation and requires the ordinary member check. Quantify over every ordinary body judgment and both kinds of function after signature alignment. The missing and inherited cases are distinguished. The two positive fixtures supply a required second member, so separate controls cover actual runtime and logical replacements.",
     "parts": [
@@ -3495,7 +3549,7 @@
       },
       {
         "quote": "Its definition is checked against the declared contract, as for any method.",
-        "scope": "Compare the aligned header, types, proofs, requirements and guarantees under the applicable restatement. Check the written body against the resulting declared contract.",
+        "scope": "Compare the aligned header, types, proofs, requirements and guarantees under the applicable restatement. Check the written body against the resulting declared contract. Following a checked replacement at a concrete call returns precisely the ordinary body goal.",
         "exhaustive": "For every ordinary judgment and declaration the exact acceptance and rejection relations are proved in both directions. Mismatches cannot be adapted. Body errors are preserved and a failed definition never takes the inherited path.",
         "proofs": [
           "OverrideContract.matched",
@@ -3509,7 +3563,8 @@
           "OverrideCases.change_to_logic",
           "OverrideCases.change_to_runtime",
           "OverrideCases.invalid",
-          "OverrideCases.exact_fields"
+          "OverrideCases.exact_fields",
+          "MemberAccess.replacement"
         ]
       }
     ],
@@ -7466,7 +7521,7 @@
       },
       {
         "quote": "An inherited default retains this status in each implementation, even if no override is present or the trait is in an otherwise authorized module.",
-        "scope": "An inherited member has only its interface. No caller, attached code, current implementation or specialization can expose its body. A candidate lacking an available body still counts for ambiguity. All specializations share one original check and have no opening target.",
+        "scope": "An inherited member has only its interface. No caller, attached code, current implementation or specialization can expose its body. A candidate lacking an available body still counts for ambiguity. All specializations share one original check and have no opening target. No explicit request can expose the inherited body in any caller context.",
         "exhaustive": "For all candidate lists, the presence of a slot for inherited or evidence-only dispatch precludes a successful opening. This includes singletons and mixed selections.",
         "proofs": [
           "DefaultAccess.supplied",
@@ -7483,12 +7538,14 @@
           "DefaultCases.inheritance",
           "GenericCases.bound_only",
           "MethodInstance.reused",
-          "MethodCases.receivers"
+          "MethodCases.receivers",
+          "MemberAccess.inherited",
+          "MemberExamples.cannot"
         ]
       },
       {
         "quote": "An explicitly supplied override has its own implementation context; opening a wrapper does not open any inherited default it calls.",
-        "scope": "The override supplies its own declaring context subject to ordinary placement and lookup. One expansion of a wrapper retains the nested call with no authority to open an inherited body.",
+        "scope": "The override supplies its own declaring context subject to ordinary placement and lookup. One expansion of a wrapper retains the nested call with no authority to open an inherited body. An accessible supplied definition requires an explicit request. Its ordinary interface is independent of that grant.",
         "exhaustive": "For every checked override the permission test is equivalent to placement, ancestry and receiver equality. Every exposed call still needs its own authorized lookup.",
         "proofs": [
           "DefaultAccess.override_at",
@@ -7496,7 +7553,11 @@
           "GenericAccess.accepted",
           "DefaultCases.inheritance",
           "DefaultCases.wrapper",
-          "DefaultCases.proof_body"
+          "DefaultCases.proof_body",
+          "MemberKnowledge.accepted",
+          "MemberAccess.authorized",
+          "MemberExamples.from_trait",
+          "MemberExamples.from_inherent"
         ]
       }
     ],
@@ -7736,7 +7797,7 @@
       },
       {
         "quote": "A logical body may be opened only when its supplied declaration and applicable implementation can be selected in that abstract environment.",
-        "scope": "Retain exactly one applicable, supplied and already checked declaration in the abstract environment. Require ordinary application, coherence, visibility and body access before obtaining its equation. Applications from an authenticated candidate table reproduce the checked body instance.",
+        "scope": "Retain exactly one applicable, supplied and already checked declaration in the abstract environment. Require ordinary application, coherence, visibility and body access before obtaining its equation. Applications from an authenticated candidate table reproduce the checked body instance. Any explicit receipt requires a checked selected application and a supplied definition.",
         "exhaustive": "Every source and candidate list, including missing and ambiguous supplies, has exactly the permitted outcome. Mapping to body requests preserves every ordinary slot.",
         "proofs": [
           "DefaultAccess.supplied",
@@ -7747,19 +7808,22 @@
           "GenericAccess.rejected",
           "GenericAccess.ambiguity",
           "GenericCases.generic",
-          "CheckedReplay.generic"
+          "CheckedReplay.generic",
+          "MemberKnowledge.accepted",
+          "MemberAccess.authorized"
         ]
       },
       {
         "quote": "A call available solely through a parameter's trait evidence remains opaque.",
-        "scope": "Evidence suffices for an ordinary contract but provides no definition. A call constrained to a member in a default also has no opening authority.",
+        "scope": "Evidence suffices for an ordinary contract but provides no definition. A call constrained to a member in a default also has no opening authority. An evidence-only path yields its surface and no receipt even if code is present.",
         "exhaustive": "The absence proof holds for every call containing an evidence-only slot and every potential body.",
         "proofs": [
           "GenericBody.hidden",
           "GenericAccess.opaque_slot",
           "GenericAccess.no_default",
           "GenericAccess.abstract_self",
-          "GenericCases.bound_only"
+          "GenericCases.bound_only",
+          "MemberAccess.evidence"
         ]
       },
       {
@@ -7775,13 +7839,14 @@
       },
       {
         "quote": "Development and release builds admit exactly the same openings.",
-        "scope": "Release specialization retains exactly the declaration-site decision.",
+        "scope": "Release specialization retains exactly the declaration-site decision. Switching builds preserves both ordinary knowledge and explicit decisions.",
         "exhaustive": "Equality is of the entire result for all places, calls and release receiver choices, including rejection and the exact checked receipt.",
         "proofs": [
           "GenericAccess.same",
           "GenericCases.generic",
           "GenericCases.concrete_only",
-          "GenericCases.bound_only"
+          "GenericCases.bound_only",
+          "MemberAccess.stable"
         ]
       }
     ],

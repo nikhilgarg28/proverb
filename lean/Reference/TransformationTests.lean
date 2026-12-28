@@ -1286,6 +1286,22 @@ example : RuleTask.apply (some (Transforms.MethodInstance.stage initial.saved 0 
 
 end
 
+section
+open Validity.MemberExamples (site)
+open Validity.DefaultCases (member)
+
+example : RuleTask.apply (some (Transforms.MemberKnowledge.stage member .development
+    Validity.MemberExamples.supplied .ordinary)) .pending = .advance (.filled ⟨[],none⟩) := rfl
+example : RuleTask.apply (some (Transforms.MemberKnowledge.stage member .development
+    Validity.MemberExamples.supplied .explicit)) .pending = .advance (.filled ⟨[],some Validity.DependencyCases.before⟩) := rfl
+example : RuleTask.apply (some (Transforms.MemberKnowledge.stage member .development
+    (site (.inherited 3)) .explicit)) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.MemberKnowledge.stage member
+    (.release Validity.DependencyCases.owner) (site .bound) .explicit))
+    .pending = .reject () := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -1419,7 +1435,9 @@ run_cmd do
         `Reference.Validity.OverrideCases,
         `Reference.Validity.MethodDefault, `Reference.Validity.MethodSchedule,
         `Reference.Validity.MethodInstance, `Reference.Validity.MethodReuse,
-        `Reference.Validity.MethodCases, `Reference.Validity.MethodDependencies].any
+        `Reference.Validity.MethodCases, `Reference.Validity.MethodDependencies,
+        `Reference.Validity.MemberKnowledge, `Reference.Validity.MemberAccess,
+        `Reference.Validity.MemberExamples].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

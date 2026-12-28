@@ -4250,5 +4250,51 @@
         "scope": "A saved check leaves the ordinary recursive call requirements in force."
       }
     ]
+  },
+  "The information supplied by a method call": {
+    "rules": [
+      "gen.trait.contract.restate",
+      "gen.trait.default.contract",
+      "gen.trait.default.override",
+      "logic.unfold.defaults",
+      "logic.unfold.generic"
+    ],
+    "open": "Produce resolved calls and the checked signature alignment from source. Follow the resulting facts through all later proof and call forms.",
+    "evidence": [
+      {
+        "proof": "MemberKnowledge.accepted",
+        "rules": [
+          "gen.trait.default.contract",
+          "logic.unfold.generic",
+          "logic.unfold.defaults"
+        ],
+        "scope": "The only body-bearing results of the call judgment satisfy the ordinary chapter 22 checks."
+      },
+      {
+        "proof": "MemberAccess.replacement",
+        "rules": [
+          "gen.trait.default.contract",
+          "gen.trait.default.override",
+          "gen.trait.contract.restate"
+        ],
+        "scope": "A checked concrete replacement returns the contract of its body goal. A bound returns the declaration."
+      },
+      {
+        "proof": "MemberAccess.inherited",
+        "rules": [
+          "gen.trait.default.contract",
+          "logic.unfold.defaults"
+        ],
+        "scope": "Inheritance exposes no body, even in a context with available code."
+      },
+      {
+        "proof": "MemberAccess.evidence",
+        "rules": [
+          "gen.trait.default.contract",
+          "logic.unfold.generic"
+        ],
+        "scope": "A call solely through evidence remains opaque under release specialization."
+      }
+    ]
   }
 }

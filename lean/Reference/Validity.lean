@@ -249,6 +249,9 @@ import Reference.Validity.MethodInstance
 import Reference.Validity.MethodReuse
 import Reference.Validity.MethodCases
 import Reference.Validity.MethodDependencies
+import Reference.Validity.MemberKnowledge
+import Reference.Validity.MemberAccess
+import Reference.Validity.MemberExamples
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases
