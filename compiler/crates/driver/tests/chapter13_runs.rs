@@ -69,6 +69,31 @@ fn run_one(path: &Path, scratch: &Path) -> Option<Vec<String>> {
 }
 
 #[test]
+fn repeated_array_specialized_to_zero_still_evaluates_its_initializer_once() {
+    let scratch = &Workspace::new().0;
+    let source = r#"fn init(calls: &mut u32) -> u8 {
+    calls = calls.wrapping_add(1);
+    21
+}
+
+fn fill<const N: usize>(calls: &mut u32) -> [u8; N] {
+    [init(&mut calls); N]
+}
+
+fn main() -> u32 {
+    let mut calls = 0u32;
+    let empty = fill<0>(&mut calls);
+    if empty.len() != 0 || calls != 1 { return 1; }
+    let pair = fill<2>(&mut calls);
+    if calls != 2 { return 2; }
+    (pair[0] as u32).wrapping_add(pair[1] as u32)
+}
+"#;
+    let failures = run_source("empty-repeat", source, 42, scratch);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+#[test]
 fn diverging_initializers_preserve_the_runtime_returns() {
     let scratch = &Workspace::new().0;
     let source = include_str!("../../elab/tests/generic-diverging-initializers.prvb");
