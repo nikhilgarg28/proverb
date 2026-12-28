@@ -2059,3 +2059,18 @@ The 66 accepted examples passed all 396 native checks, including
 60 runtime expectations, on C, LLVM and Cranelift in both profiles.
 For erasure the model comparison passed on 851 programs in each
 of the specialized, shared and threshold policies.
+
+### Looking up a member inside a module spec
+
+The first Callgrind run on one copy of the 2,784-file package took
+5,219,178,345 instructions in the type checker. Two of its hottest
+loops collected the spans of every function body and body attribute
+in a module spec for each name selected in it. They took 434,216,298
+instructions between them. The lookup now descends through the items
+that enclose that name. The whole-file check still collects the spans
+once and uses them for all the names.
+
+The new resolver test compares the two answers for every name in a
+trait declaration, a default method with a measure and a function
+with a contract. It passed. In a temporary copy, leaving out the
+attribute check made the test fail at decreases.
