@@ -7481,5 +7481,74 @@
         "scope": "One path with a failed exit prevents success for all of the paths together."
       }
     ]
+  },
+  "Auxiliary permissions of a using block": {
+    "rules": [
+      "core.check.enter",
+      "core.check.enter.key",
+      "core.check.enter.pinned",
+      "elab.hold",
+      "ops.using.needs"
+    ],
+    "open": "Integrate the typed place contexts and drop effects with full control flow and the general Core call judgment.",
+    "evidence": [
+      {
+        "proof": "AuxHead.two",
+        "rules": [
+          "ops.using.needs",
+          "elab.hold"
+        ],
+        "scope": "Each component resolves its own calls and the retained Holds places exclude uses by the other component."
+      },
+      {
+        "proof": "AuxBlock.all_exits",
+        "rules": [
+          "ops.using.needs",
+          "elab.hold"
+        ],
+        "scope": "All paths crossing this block must be able to supply the same extra arguments at their original addresses, in reverse component order."
+      },
+      {
+        "proof": "AuxFlow.pinned",
+        "rules": [
+          "ops.using.needs",
+          "elab.hold"
+        ],
+        "scope": "No use in the checked prefix or drop effects can touch an address reserved by Holds."
+      },
+      {
+        "proof": "AuxPins.exact_pins",
+        "rules": [
+          "ops.using.needs",
+          "elab.hold",
+          "core.check.enter",
+          "core.check.enter.key",
+          "core.check.enter.pinned"
+        ],
+        "scope": "Holds positions alone are reserved. The release set equals the corresponding reservation."
+      },
+      {
+        "proof": "AuxBlock.consistent",
+        "rules": [
+          "ops.using.needs",
+          "elab.hold",
+          "core.check.enter",
+          "core.check.enter.key",
+          "core.check.enter.pinned"
+        ],
+        "scope": "An accepted head and paths determine one selection and exactly one Core program of attached operands for the fixed period policy."
+      },
+      {
+        "proof": "AuxBody.core",
+        "rules": [
+          "ops.using.needs",
+          "elab.hold",
+          "core.check.enter",
+          "core.check.enter.key",
+          "core.check.enter.pinned"
+        ],
+        "scope": "The concrete two-component plan has one shared period and one reserved Suspend. Omitting the exit argument or skipping release fails."
+      }
+    ]
   }
 }

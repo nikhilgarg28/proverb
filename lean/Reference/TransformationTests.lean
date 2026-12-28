@@ -2584,6 +2584,52 @@ example : RuleTask.apply (some (Transforms.PeriodStack.stage policy
     .advance (.filled [.release 3,.drop 2,.endScope 1 result]) := rfl
 end
 
+section
+open Validity.AuxCases (held write waitUse)
+open Validity.AuxBody (one two inside post usePath)
+open Validity.PeriodExitCases (policy result)
+
+example : RuleTask.apply (some (Transforms.AuxRights.stage [held] [waitUse]))
+    .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.AuxRights.stage [write] [waitUse]))
+    .pending = .advance (.filled [waitUse]) := rfl
+
+example : RuleTask.apply (some (Transforms.AuxRights.stage [one,two] [.inside 1 .transfer]))
+    .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.AuxExit.stage post [one,two]))
+    .pending = .advance (.filled [two,one]) := rfl
+
+example : RuleTask.apply (some (Transforms.AuxExit.stage
+    {post with body := fun i => if i = 0 then some 2 else none} [one,two]))
+    .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.AuxFlow.stage policy [one,two] usePath))
+    .pending = .advance (.filled ⟨⟨⟨[.usePart 0],some (.returning []),[.usePart 1]⟩,
+      some result⟩,[inside],[two,one]⟩) := rfl
+
+example : RuleTask.apply (some (Transforms.AuxFlow.stage policy [one,two]
+    {usePath with dropUses := [waitUse]})) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.AuxPins.core policy [one,two] ([],[])))
+    .pending = .reject () := rfl
+end
+
+section
+open Validity.AuxProjectionCases (unresolved)
+
+example : RuleTask.apply (some (Transforms.AuxNormalize.stage
+    ⟨[3,2,3,4,1],[[],[1,1],[2],[1,1]]⟩)) .pending =
+    .advance (.filled ⟨[3,4],[[1,1],[2]]⟩) := rfl
+
+example : RuleTask.apply (some (Transforms.AuxAbstract.stage unresolved))
+    .pending = .advance (.filled (.projection 19 .shared)) := rfl
+
+example : RuleTask.apply (some (Transforms.AuxAbstract.constraint unresolved [[1]]))
+    .pending = .reject () := rfl
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -2941,7 +2987,16 @@ run_cmd do
         `Reference.Validity.PeriodFlow, `Reference.Validity.PeriodStack,
         `Reference.Validity.PeriodCases, `Reference.Validity.PeriodUse,
         `Reference.Validity.PeriodTuple, `Reference.Validity.PeriodExitCases,
-        `Reference.Validity.PeriodPattern, `Reference.Validity.PeriodCalls].any
+        `Reference.Validity.PeriodPattern, `Reference.Validity.PeriodCalls,
+        `Reference.Validity.AuxSignature, `Reference.Validity.AuxLookup,
+        `Reference.Validity.AuxHead, `Reference.Validity.AuxRights,
+        `Reference.Validity.AuxExit, `Reference.Validity.AuxFlow,
+        `Reference.Validity.AuxPins, `Reference.Validity.AuxBlock,
+        `Reference.Validity.AuxCases, `Reference.Validity.AuxBody,
+        `Reference.Validity.AuxTuple, `Reference.Validity.AuxMixed,
+        `Reference.Validity.AuxNormalize, `Reference.Validity.AuxSides,
+        `Reference.Validity.AuxRender, `Reference.Validity.AuxAbstract,
+        `Reference.Validity.AuxProjectionCases].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

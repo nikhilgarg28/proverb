@@ -733,6 +733,44 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Permissions borrowed by a using block
+
+Suppose `A` reads a journal and `B` changes it. A caller has one mutable
+journal. Can it enter both scopes?
+
+* In `using (a, b)`, each component has a [separate call](AuxHead.lean).
+  Both can use the same journal because neither keeps it in `Holds`.
+* In `using t` with one tuple place, the built-in implementation needs
+  a single signature. [The part and side rules](AuxSides.lean) collect
+  the two lists in order. [Normalization](AuxNormalize.lean) removes
+  the covered read. [The resulting types](AuxRender.lean) are
+  `Needs = ()` and `NeedsMut = Journal`. A shared-only caller fails.
+* If the second scope's mutable requirements are unknown, the first
+  scope's read may survive. [Two specializations](AuxProjectionCases.lean)
+  give different answers. [The projection proof](AuxAbstract.lean)
+  rules out guessing either concrete answer and shows that resolving
+  the projection later agrees with evaluating the concrete tuple.
+  The generic environment supplies evidence of agreement across
+  instantiations or a pair that differs. Inferring that evidence from
+  arbitrary bounds belongs to the generic rules.
+
+The [signature judgment](AuxSignature.lean) checks each associated
+type and both lists of arguments. [Lookup](AuxLookup.lean) uses the
+ordinary call rules once at the start. In [the waiting examples](AuxCases.lean)
+a group lends `Suspend` to its body and its exit. A lock reserves
+`Suspend` in `Holds` so that even local drops cannot use it.
+[Two entries sharing a lifetime](AuxBody.lean) still need two
+distinct `Body` slots. Each is lent exclusively to the body.
+
+[Every crossing](AuxBlock.lean) checks the entire live prefix and
+the drop effects, then checks types and modes at the original places.
+[The Core check](AuxPins.lean) accepts precisely the extra arguments
+generated for the fixed component schedule. It pins the `Holds`
+addresses through release. This proof starts with resolved components,
+call contexts, normalized type identities and the effects of ordinary
+access and drop judgments. It covers the auxiliary arguments. The
+callee, receiver and key checks have their own obligations.
+
 ### From a using head to its exits
 
 For `using (a.lend(), b.lend_mut())`, the two places have separate
@@ -777,8 +815,8 @@ the relative order of components, drops and releases in either case.
 These judgments take resolved identities, typed projections, ordinary
 call evidence, exact local matches and a path-specific drop service as
 inputs. They check the order and timing of cleanup. Constructing the
-drop service and checking all auxiliary permissions, including `Holds`,
-remain separate obligations.
+drop service remains a separate obligation. [The auxiliary permission
+check](AuxBlock.lean) uses these same crossing and cleanup judgments.
 
 ### Using an alias as a parameter
 

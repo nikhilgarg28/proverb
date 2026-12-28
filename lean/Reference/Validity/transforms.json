@@ -140,6 +140,13 @@
     }
   },
   "Core checking": {
+    "AuxPins": {
+      "Reference.Validity.AuxPins.build": ["built"],
+      "Reference.Validity.Stage.check": ["roundtrip"],
+      "evidence": ["attached", "exact_pins", "index"],
+      "stage": ["core", "stage"],
+      "verdict Reference.Validity.AuxPins.verify": ["verified"]
+    },
     "PeriodCalls": {
       "Reference.Validity.Stage.check": ["authorized"],
       "evidence": ["exact_pair", "finals"]
@@ -2558,6 +2565,66 @@
     }
   },
   "Source checking": {
+    "AuxProjectionCases": {
+      "Reference.Validity.Stage.check": ["delayed", "duplicate_sides", "known_types", "nesting", "one_mutable", "shared_only", "still_abstract"],
+      "evidence": ["distinct"]
+    },
+    "AuxMixed": {
+      "Reference.Validity.AuxLookup.select": ["read_ok"],
+      "Reference.Validity.Stage.check": ["independent", "merged", "mixed", "shared_pair", "simultaneous"]
+    },
+    "AuxBody": {
+      "Reference.Validity.AuxBody.run": ["before_release", "lock_body", "payment", "success"],
+      "Reference.Validity.AuxLookup.select": ["lock_ok", "other_ok"],
+      "Reference.Validity.Stage.check": ["core"]
+    },
+    "AuxCases": {
+      "Reference.Validity.AuxCases.runBlock": ["announced", "cannot_downgrade", "exit_waits", "lost", "quietly", "transfer", "without"],
+      "Reference.Validity.AuxLookup.select": ["group_no", "group_ok", "quiet_ok"],
+      "Reference.Validity.Stage.check": ["restate", "separate"]
+    },
+    "AuxBlock": {
+      "Reference.Validity.Stage.check": ["rejects"],
+      "evidence": ["all_exits", "consistent", "path"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.AuxBlock.elaborate": ["elaborated"]
+    },
+    "AuxFlow": {
+      "evidence": ["cleanup_uses", "no_return", "pinned", "prefix_only", "replay"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.AuxFlow.finish": ["finished"],
+      "verdict Reference.Validity.AuxFlow.run": ["executed"]
+    },
+    "AuxExit": {
+      "Reference.Validity.AuxExit.present": ["supplied"],
+      "Reference.Validity.AuxExit.ready": ["access"],
+      "Reference.Validity.Stage.check": ["lost_body", "missing"],
+      "evidence": ["all", "same"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.AuxExit.pay": ["paid"]
+    },
+    "AuxRights": {
+      "Reference.Validity.AuxRights.allows": ["allowed"],
+      "Reference.Validity.AuxRights.loan": ["available", "exclusive"],
+      "Reference.Validity.Stage.check": ["available_between", "body", "cannot_give", "withheld"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.AuxRights.check": ["checked"]
+    },
+    "AuxHead": {
+      "Reference.Validity.AuxHead.apart": ["separated"],
+      "Reference.Validity.AuxHead.fits": ["pairwise"],
+      "Reference.Validity.Stage.check": ["two"],
+      "evidence": ["individual", "ordered"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.AuxHead.resolve": ["resolved"]
+    },
+    "AuxLookup": {
+      "Reference.Validity.AuxLookup.arguments": ["positions"],
+      "Reference.Validity.Stage.check": ["unavailable"],
+      "evidence": ["classified", "delivers", "holds"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.AuxLookup.select": ["selected"]
+    },
     "PeriodExitCases": {
       "Reference.Validity.Stage.check": ["cleanup", "escape", "lost", "named", "nested", "ordered", "pick"],
       "evidence": ["relay"],
@@ -3792,6 +3859,48 @@
     }
   },
   "Source typing": {
+    "AuxAbstract": {
+      "Reference.Validity.AuxAbstract.reduce": ["reduced"],
+      "Reference.Validity.AuxAbstract.specialize": ["late"],
+      "Reference.Validity.Stage.check": ["cannot_guess"],
+      "evidence": ["justified", "unique"],
+      "stage": ["constraint", "stage"],
+      "verdict Reference.Validity.AuxAbstract.require": ["required"]
+    },
+    "AuxRender": {
+      "Reference.Validity.AuxRender.pack": ["packed"],
+      "Reference.Validity.AuxRender.project": ["projected"],
+      "Reference.Validity.AuxRender.render": ["rendered"],
+      "Reference.Validity.AuxRender.sequence": ["sequenced"],
+      "evidence": ["sound"],
+      "stage": ["known", "stage", "supply"],
+      "verdict Reference.Validity.Stage.check": ["supplied"]
+    },
+    "AuxSides": {
+      "Reference.Validity.AuxSides.gather": ["collected"],
+      "Reference.Validity.AuxSides.sides": ["split"],
+      "evidence": ["complete", "covered", "law"],
+      "stage": ["pipeline", "stage"],
+      "verdict Reference.Validity.Stage.check": ["verdict"]
+    },
+    "AuxNormalize": {
+      "Reference.Validity.AuxNormalize.normalize": ["normalized"],
+      "Reference.Validity.AuxNormalize.retain": ["retained"],
+      "evidence": ["contains", "disjoint", "mutable", "once", "shared", "sides", "unique"],
+      "stage": ["stage"]
+    },
+    "AuxTuple": {
+      "Reference.Validity.PermissionParts.parts": ["holds_parts"],
+      "evidence": ["compare", "distinct_places", "ordered", "shared"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.AuxTuple.resolve": ["resolved"]
+    },
+    "AuxSignature": {
+      "Reference.Validity.AuxSignature.checkValue": ["by_value"],
+      "evidence": ["required", "restatement"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.AuxSignature.inspect": ["inspected"]
+    },
     "PeriodPattern": {
       "Reference.Validity.Stage.check": ["omitted", "wrong"],
       "evidence": ["matched", "skipped"],

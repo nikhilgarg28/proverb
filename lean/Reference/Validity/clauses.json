@@ -1227,6 +1227,30 @@
       "litmus/values-open/drop-type-made-whole.accept.prvb": "ExitExamples.put_back"
     }
   },
+  "core.check.enter": {
+    "open": "Derive the callee and receiver from the typed hold, check call evidence and outputs, freshness, and the separate tuple implementation.",
+    "parts": [
+      {
+        "quote": "`enter v := f(&x) -> (ys)` calls `f`, which must be the function an implementation of the trait `Scope` ([ops.using](06-operations.md)) names for `enter`, for the type of `x`; for the trait `ScopeMut` it is written `f(&mut x)` ([core.check.enter.exclusive](#checking-statements)). `x` must be a name bound by a hold of mode `&`, or `&mut` for `ScopeMut`, and the hold must not have been entered before.",
+        "scope": "Attach the resolved permission arguments of enter to the component's hold and pin exactly the Holds arguments.",
+        "authority": {
+          "chapter": "spec/150-proposed-waiting-and-fibers.md",
+          "rfc": "0150",
+          "passage": "| `core.check.enter`, `core.check.enter.key`, `core.check.enter.pinned` | the calls of `enter` and `exit` take these permissions as arguments, and the entry holds the place of `Holds` exclusively until the `release` |"
+        },
+        "proofs": [
+          "AuxPins.built",
+          "AuxPins.verified",
+          "AuxPins.roundtrip",
+          "AuxPins.index",
+          "AuxPins.attached",
+          "AuxPins.exact_pins",
+          "AuxBlock.consistent",
+          "AuxBody.core"
+        ]
+      }
+    ]
+  },
   "core.check.enter.exclusive": {
     "complete": "The receiver projection of a typed Core path takes the valid call contracts, the operand valuation, the first unused variable number, intervening binder count and attempted accesses as inputs. This same receiver judgment applies to DuringMut under RFC 0145. Checking the key, auxiliary arguments, exit identity and permission is separate.",
     "parts": [
@@ -1293,6 +1317,54 @@
       "litmus/ops-using/exclusive-and-shared-head.accept.prvb": "PeriodCases.mixed",
       "litmus/ops-using/exclusive-entered-twice.reject.prvb": "PeriodCases.twice"
     }
+  },
+  "core.check.enter.key": {
+    "open": "Check the key argument, period evidence, receiver, result bindings and the recorded function through the full life of the hold.",
+    "parts": [
+      {
+        "quote": "A function that implements `enter` of `During` or `DuringMut` is called only by `enter v := f<k>(&x, args) -> (ys)`, or with `&mut x`. This is checked as [core.check.enter](13-core.md) and [core.check.enter.exclusive](13-core.md) say, except that `k` is an argument and `f` may take more than the place.",
+        "scope": "Check the additional entry and exit operands of During and DuringMut with the key already in scope.",
+        "authority": {
+          "chapter": "spec/150-proposed-waiting-and-fibers.md",
+          "rfc": "0150",
+          "passage": "| `core.check.enter`, `core.check.enter.key`, `core.check.enter.pinned` | the calls of `enter` and `exit` take these permissions as arguments, and the entry holds the place of `Holds` exclusively until the `release` |"
+        },
+        "proofs": [
+          "AuxPins.built",
+          "AuxPins.verified",
+          "AuxPins.roundtrip",
+          "AuxPins.index",
+          "AuxPins.attached",
+          "AuxPins.exact_pins",
+          "AuxBlock.consistent",
+          "AuxBody.core"
+        ]
+      }
+    ]
+  },
+  "core.check.enter.pinned": {
+    "open": "Derive the exact callee, active hold, key, Held move or copy and the transition of the phase. Check storage and repacking of Held.",
+    "parts": [
+      {
+        "quote": "A function implementing `exit` of `Scope` or `ScopeMut` is called only as `exit(&x, o)`, or `exit(&mut x, o)` where the entry was exclusive, for a hold `x` that was entered and has not been exited, and only when it is the function that `x` recorded, at the same key.",
+        "scope": "Check the extra permission positions on the recorded exit. Check that each Holds loan selected at entry remains pinned until release.",
+        "authority": {
+          "chapter": "spec/150-proposed-waiting-and-fibers.md",
+          "rfc": "0150",
+          "passage": "| `core.check.enter`, `core.check.enter.key`, `core.check.enter.pinned` | the calls of `enter` and `exit` take these permissions as arguments, and the entry holds the place of `Holds` exclusively until the `release` |"
+        },
+        "proofs": [
+          "AuxPins.built",
+          "AuxPins.verified",
+          "AuxPins.roundtrip",
+          "AuxPins.index",
+          "AuxPins.attached",
+          "AuxPins.exact_pins",
+          "AuxBlock.consistent",
+          "AuxBody.core"
+        ]
+      }
+    ]
   },
   "core.check.evidence": {
     "open": "Validate the full implementation and bound evidence syntax, scoped bindings, equalities, application obligations and all substitution sites. The route table assumes well-formed written evidence.",
@@ -3486,8 +3558,54 @@
     ]
   },
   "elab.hold": {
-    "open": "Connect these plans to the general Core local declarations and to alias, join and loop states. Check auxiliary permissions under RFC 0150 and the order of calls for different period types.",
+    "open": "Connect the resolved plans, drop effects and permission stores to general Core locals, joins and loops. Settle the order of calls for different period types.",
     "parts": [
+      {
+        "quote": "An alias is a hold from the statement that binds it to the end of the enclosing block, and a `using` from its head to the end of its body.",
+        "scope": "For using, select and reserve the extra permission operands before entering. Protect the Holds subset through the entire body and its drops. All crossed paths replay the choices in reverse exit order, followed by release.",
+        "authority": {
+          "chapter": "spec/150-proposed-waiting-and-fibers.md",
+          "rfc": "0150",
+          "passage": "| `ops.using.deed`, `elab.hold` | the block also finds and lends these permissions, and holds `Holds` from its start until after its last exit |"
+        },
+        "proofs": [
+          "AuxHead.separated",
+          "AuxHead.pairwise",
+          "AuxHead.resolved",
+          "AuxHead.ordered",
+          "AuxHead.individual",
+          "AuxHead.two",
+          "AuxExit.access",
+          "AuxExit.supplied",
+          "AuxExit.paid",
+          "AuxExit.all",
+          "AuxExit.same",
+          "AuxExit.missing",
+          "AuxExit.lost_body",
+          "AuxFlow.finished",
+          "AuxFlow.executed",
+          "AuxFlow.replay",
+          "AuxFlow.pinned",
+          "AuxFlow.no_return",
+          "AuxFlow.prefix_only",
+          "AuxFlow.cleanup_uses",
+          "AuxPins.built",
+          "AuxPins.verified",
+          "AuxPins.roundtrip",
+          "AuxPins.index",
+          "AuxPins.attached",
+          "AuxPins.exact_pins",
+          "AuxBlock.elaborated",
+          "AuxBlock.path",
+          "AuxBlock.rejects",
+          "AuxBlock.consistent",
+          "AuxBlock.all_exits",
+          "AuxBody.success",
+          "AuxBody.before_release",
+          "AuxBody.payment",
+          "AuxBody.core"
+        ]
+      },
       {
         "quote": "Each is released at the end of the block and before every `return`, `break`, `continue` and `?` that leaves it, after the locals declared since have been dropped and ended. For `using`, the call of the scope's `exit` with what it holds comes just before the release. Holds are released in the reverse of the order in which they began, and interleave with the drops of [elab.drop-order](#rules-that-need-more-than-a-table-row) in the order of [ops.using.order](06-operations.md).",
         "scope": "On the lexical suffix of resolved frames, emit the matching releases in reverse order. The first event that leaves a using body forces that path's exit. Locals drop before the period ends and before component exits, which precede release.",
@@ -16221,19 +16339,210 @@
     ]
   },
   "ops.using.needs": {
-    "open": "Check the associated types and implementation signatures, simultaneous availability of the permissions, their distinct body rights and their preservation at exit. Reconcile tuple Merged needs.",
+    "complete": "The input has resolved trait slots, normalized permission identities, ordinary call contexts with earlier places reserved, and resolved body and drop effects on each path. The generic environment supplies checked evidence for its possible instantiations. The combination of tuple requirements follows the owner's clarification in RFC 0183. Projection is per associated type. The ordinary lookup and the block agree on the same selected places, with all exits checked against that choice.",
     "parts": [
       {
-        "quote": "`During` and `DuringMut` also have a type `Body`, since the permission of their block is that of the key (`ops.using.period`). A `Body` is the first entry that `enter` gives and the first that `exit` needs. The block keeps it in between as it keeps a `Held` (`ops.using.deed`), and lends it to the body with `&mut` only. `enter` and `exit` list the three of the table after what they have today, in the order given here.",
-        "scope": "Compare entry and exit permission roles. During gives Body first and consumes it first. The three additional positions occur at the end of both argument lists with shared, exclusive and exclusive modes.",
+        "quote": "`Scope`, `ScopeMut`, `During` and `DuringMut` have three more associated types. Each is a permission or a tuple of them, and `()` where a scope needs nothing: | Type | Lent to `enter` and `exit` | In between | |---|---|---| | `Needs` | with `&` | the body may use it too | | `NeedsMut` | with `&mut` | the body may use it too | | `Holds` | with `&mut` | the block holds it, so the body cannot use it |",
+        "scope": "Check three declared type identities, including explicit unit, and recursive permission eligibility. Borrow shared, exclusive and exclusive at the calls. At ordinary body uses keep access to Needs and NeedsMut subject to ordinary authority. Reserve the places of Holds against all uses.",
+        "exhaustive": "Every component is covered. The eligibility equivalence traverses arbitrary tuple and Merged types. The first two entries permit reborrowing. Every use of any selected Holds place is forbidden, including sharing it or passing it away.",
+        "proofs": [
+          "AuxSignature.by_value",
+          "AuxSignature.inspected",
+          "AuxSignature.required",
+          "AuxSignature.restatement",
+          "AuxRights.allowed",
+          "AuxRights.checked",
+          "AuxRights.withheld",
+          "AuxRights.available_between",
+          "AuxCases.quiet_ok",
+          "AuxCases.quietly"
+        ]
+      },
+      {
+        "quote": "`During` and `DuringMut` also have a type `Body`, since the permission of their block is that of the key (`ops.using.period`). A `Body` is the first entry that `enter` gives and the first that `exit` needs. The block keeps it in between as it keeps a `Held` (`ops.using.deed`), and lends it to the body with `&mut` only.",
+        "scope": "Require a sized permission Body precisely for the two During variants, give and consume it first, expose its slot to the body as an exclusive parameter and keep it reserved by component number through every exit.",
+        "exhaustive": "The Body loan is exclusive whenever present. Transfers out of it are rejected. The exit judgment examines all indexed positions independently, so sharing one key does not allow either component to omit its Body.",
         "proofs": [
           "PeriodContract.same",
           "PeriodContract.protocol",
           "PeriodContract.selected",
+          "PeriodContract.permissions",
+          "AuxRights.available",
+          "AuxRights.exclusive",
+          "AuxRights.body",
+          "AuxBody.lock_ok",
+          "AuxBody.other_ok",
+          "AuxBody.success",
+          "AuxBody.payment",
+          "AuxExit.all",
+          "AuxExit.lost_body"
+        ]
+      },
+      {
+        "quote": "`enter` and `exit` list the three of the table after what they have today, in the order given here. An implementation states each type and repeats it in the two signatures (`gen.trait.contract`).",
+        "scope": "Check exact associated identities and the order and access modes of every added argument, including an empty entry.",
+        "exhaustive": "The implementation judgment is equivalent to checking the declared types and both resolved signatures. An independent suffix theorem specifies the three distinct associated identities at both calls and the optional Body positions.",
+        "proofs": [
+          "AuxSignature.required",
+          "AuxSignature.inspected",
+          "AuxSignature.restatement",
+          "AuxCases.restate",
           "PeriodContract.permissions"
         ]
+      },
+      {
+        "quote": "The block finds `Needs`, `NeedsMut` and `Holds` at its start, by the rules of a call.",
+        "scope": "Use the ordinary call search at the start of the block after receiver and earlier argument reservations. Obtain all three entries together with the selected paths in order.",
+        "exhaustive": "The resulting selection contains exactly the normalized requests and is pairwise compatible by the Merged call judgment. Missing a required permission prevents entering even if no path exits.",
+        "proofs": [
+          "AuxLookup.positions",
+          "AuxLookup.classified",
+          "AuxLookup.selected",
+          "AuxLookup.delivers",
+          "AuxLookup.holds",
+          "AuxLookup.unavailable",
+          "AuxCases.group_ok",
+          "AuxCases.group_no",
+          "AuxCases.without"
+        ]
+      },
+      {
+        "quote": "What it found must be there at every exit: the body may lend it on, and may not give it away.",
+        "scope": "Protect each selected loan against transfers. Inspect resolved uses through the first crossing, then the local drops. Check the post-drop type and available mode at each original place. Pin the Holds operands through the corresponding release.",
+        "exhaustive": "There is one selection for all paths. Every crossing requires its full reversed list and all indexed Body slots. Neither moving a loan away nor losing it on just one return permits acceptance. Unfinished prefixes retain their reservations. The verifier accepts exactly the generated auxiliary arguments at each call and reservation.",
+        "proofs": [
+          "AuxExit.access",
+          "AuxExit.supplied",
+          "AuxExit.paid",
+          "AuxExit.all",
+          "AuxExit.same",
+          "AuxExit.missing",
+          "AuxExit.lost_body",
+          "AuxFlow.finished",
+          "AuxFlow.executed",
+          "AuxFlow.replay",
+          "AuxFlow.pinned",
+          "AuxFlow.no_return",
+          "AuxFlow.prefix_only",
+          "AuxFlow.cleanup_uses",
+          "AuxPins.built",
+          "AuxPins.verified",
+          "AuxPins.roundtrip",
+          "AuxPins.index",
+          "AuxPins.attached",
+          "AuxPins.exact_pins",
+          "AuxBlock.elaborated",
+          "AuxBlock.path",
+          "AuxBlock.rejects",
+          "AuxBlock.consistent",
+          "AuxBlock.all_exits",
+          "AuxRights.cannot_give",
+          "AuxCases.transfer",
+          "AuxCases.lost",
+          "AuxCases.cannot_downgrade",
+          "AuxBody.before_release",
+          "AuxBody.core"
+        ]
+      },
+      {
+        "quote": "A lock block has `Holds = Suspend` and `Body = Locked<A>`. A group of fibers has `NeedsMut = Suspend`, so its body may wait and its exit too.",
+        "scope": "Specialize the store to Suspend, a lock Body and the two kinds of waiting scopes.",
+        "exhaustive": "The group's sole mutable Suspend serves the body and the exit. In the lock case the body can borrow the Locked value and cannot reach Suspend. A drop that uses it fails as well.",
+        "proofs": [
+          "AuxCases.exit_waits",
+          "AuxCases.announced",
+          "AuxCases.without",
+          "AuxCases.quietly",
+          "AuxBody.lock_body",
+          "AuxBody.success"
+        ]
+      },
+      {
+        "quote": "A tuple of scopes that is one place is a scope (`gen.scope.tuple`). Its `Needs` and `NeedsMut` are those of its components, each permission counted once with `Merged` (RFC 0049), and its `Holds` is the tuple of theirs.",
+        "scope": "Use the ordered tuple of Holds. Build the two other types from normalized parts. Omit shared parts served by a mutable side, retaining every occurrence inside a simultaneous side. Keep an undetermined projection abstract. Check the resulting types together as a single call.",
+        "exhaustive": "For arbitrary component lists the mutable parts are exactly the union of mutable requirements. Shared parts are exactly the remaining reads. The side judgment preserves order, groups and multiplicity within each side. Every nonempty side and uncovered read occurs once, at its first position. The type constructors are unique. Specialization agrees with direct evaluation in every admitted instance. One mutable journal suffices and a shared one fails. Two retained positions cannot alias.",
+        "proofs": [
+          "AuxTuple.holds_parts",
+          "AuxTuple.resolved",
+          "AuxTuple.ordered",
+          "AuxTuple.compare",
+          "AuxTuple.distinct_places",
+          "AuxTuple.shared",
+          "AuxMixed.read_ok",
+          "AuxMixed.independent",
+          "AuxMixed.merged",
+          "AuxMixed.simultaneous",
+          "AuxMixed.mixed",
+          "AuxMixed.shared_pair",
+          "AuxNormalize.retained",
+          "AuxNormalize.contains",
+          "AuxNormalize.unique",
+          "AuxNormalize.normalized",
+          "AuxNormalize.sides",
+          "AuxNormalize.mutable",
+          "AuxNormalize.shared",
+          "AuxNormalize.disjoint",
+          "AuxNormalize.once",
+          "AuxSides.split",
+          "AuxSides.complete",
+          "AuxSides.collected",
+          "AuxSides.covered",
+          "AuxSides.verdict",
+          "AuxSides.law",
+          "AuxRender.packed",
+          "AuxRender.sound",
+          "AuxRender.sequenced",
+          "AuxRender.rendered",
+          "AuxRender.projected",
+          "AuxRender.supplied",
+          "AuxAbstract.justified",
+          "AuxAbstract.unique",
+          "AuxAbstract.reduced",
+          "AuxAbstract.required",
+          "AuxAbstract.cannot_guess",
+          "AuxAbstract.late",
+          "AuxProjectionCases.known_types",
+          "AuxProjectionCases.one_mutable",
+          "AuxProjectionCases.shared_only",
+          "AuxProjectionCases.distinct",
+          "AuxProjectionCases.still_abstract",
+          "AuxProjectionCases.delayed",
+          "AuxProjectionCases.duplicate_sides",
+          "AuxProjectionCases.nesting"
+        ]
+      },
+      {
+        "quote": "A head that lists several components finds these for each on its own.",
+        "scope": "Use a separate ordinary lookup context per component, subject to exclusion of reserved Holds places.",
+        "exhaustive": "For two components the decision is exactly both individual call judgments and separation of retained places. For arbitrary lists the result preserves every individual choice in source order and checks all pairs.",
+        "proofs": [
+          "AuxHead.separated",
+          "AuxHead.pairwise",
+          "AuxHead.resolved",
+          "AuxHead.ordered",
+          "AuxHead.individual",
+          "AuxHead.two",
+          "AuxCases.separate",
+          "AuxMixed.independent"
+        ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus-packages/fibers/scope-whose-exit-waits.accept.json": "AuxCases.exit_waits",
+      "litmus-packages/fibers/block-that-waits-holding-suspend.reject.json": "AuxCases.quietly",
+      "litmus-packages/fibers/scope-exit-without-what-it-needs.reject.json": "AuxCases.without"
+    },
+    "companion": {
+      "rfc": "0183",
+      "part": 6,
+      "quote": "A tuple of scopes that is one place is a scope (`gen.scope.tuple`). Work out its `Needs` and `NeedsMut` from its components in order by the part and side rules for fields in `values.drop.derive` (RFC 0049). A shared part covered by a mutable side occurs in `NeedsMut` alone. When the overlap is unknown, keep the tuple projection abstract until the component requirements determine it. Its `Holds` is the tuple of theirs.",
+      "witnesses": {
+        "litmus-packages/tuple-scope-needs/one-mutable.accept.json": "AuxProjectionCases.one_mutable",
+        "litmus-packages/tuple-scope-needs/shared-only.reject.json": "AuxProjectionCases.shared_only",
+        "litmus-packages/tuple-scope-needs/known-types.accept.json": "AuxProjectionCases.known_types",
+        "litmus-packages/tuple-scope-needs/still-abstract.reject.json": "AuxProjectionCases.still_abstract"
+      }
+    }
   },
   "ops.using.only": {
     "complete": "The resolution input already identifies the runtime member behind a direct, qualified, generic or imported name. Written calls, method uses and function values are distinguished from calls inserted by the block. Logical predicates and defining a method are outside runtime use.",
