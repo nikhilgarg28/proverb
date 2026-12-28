@@ -794,6 +794,27 @@
     }
   },
   "Name resolution": {
+    "ClosureMentions": {
+      "Reference.Validity.ClosureMentions.names": ["characterized", "exactly"],
+      "Reference.Validity.ClosureMentions.present": ["present_iff"],
+      "Reference.Validity.ClosureMentions.scan": ["local_rejected"],
+      "Reference.Validity.ClosureMentions.visible": ["allows"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ClosureMentions.scan": ["scanned"]
+    },
+    "ClosureHeader": {
+      "Reference.Validity.Stage.check": ["recognized"],
+      "evidence": ["scope"],
+      "stage": ["pipeline", "stage"],
+      "verdict Reference.Validity.ClosureHeader.resolve": ["resolved"]
+    },
+    "ClosureBinders": {
+      "Reference.Validity.ClosureBinders.extend": ["available"],
+      "evidence": ["order"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ClosureBinders.align": ["aligned"],
+      "verdict Reference.Validity.ClosureBinders.bind": ["bound"]
+    },
     "MergedExport": {
       "Reference.Validity.MergedExport.resolve": ["borrow", "no_prelude", "reexport"],
       "stage": ["stage"],
@@ -820,6 +841,13 @@
       "Reference.Organization.qualifiedReceiverMatches": ["receiver"],
       "Reference.Organization.restrict": ["restricted"],
       "Reference.Organization.selectMethods": ["methods"]
+    }
+  },
+  "Parsing": {
+    "ClosurePrefix": {
+      "Reference.Validity.ClosurePrefix.read": ["priority", "selected"],
+      "evidence": ["written"],
+      "stage": ["stage"]
     }
   },
   "Proof obligations": {
@@ -1985,6 +2013,39 @@
     }
   },
   "Source checking": {
+    "ClosureTraitCases": {
+      "Reference.Validity.ClosureFixed.supply": ["consumed", "duplicate"],
+      "Reference.Validity.ClosureInference.infer": ["fixed"],
+      "Reference.Validity.ClosureRoute.route": ["task"],
+      "Reference.Validity.ModeCases.places": ["generic_body"],
+      "Reference.Validity.Stage.check": ["abort", "alive", "reduction", "reused", "tuple"]
+    },
+    "ClosureMethodCases": {
+      "Reference.Validity.ClosureOwn.inheritAll": ["fact", "no_fact"],
+      "Reference.Validity.ClosureRoute.route": ["ambiguous", "inherited", "no_destination"],
+      "Reference.Validity.ClosureRoute.select": ["ordering"]
+    },
+    "ClosureScopeCases": {
+      "Reference.Validity.ClosureBinders.bind": ["bad_context"],
+      "Reference.Validity.ClosureEscape.includeKeys": ["captured", "parameter"],
+      "Reference.Validity.ClosureMentions.scan": ["absent"],
+      "Reference.Validity.Stage.check": ["any_loan", "current", "handle", "leaves", "missing_list", "too_many"],
+      "stage": ["job"]
+    },
+    "ClosureFixed": {
+      "evidence": ["count", "reuse"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ClosureFixed.supply": ["supplied"]
+    },
+    "ClosureEscape": {
+      "Reference.Validity.ClosureMentions.names": ["mentions"],
+      "Reference.Validity.Stage.check": ["trapped"],
+      "evidence": ["carries", "transitive"],
+      "stage": ["boundary", "pipeline", "stage"],
+      "verdict Reference.Validity.ClosureEscape.includeKeys": ["included"],
+      "verdict Reference.Validity.ClosureEscape.move": ["moved"],
+      "verdict Reference.Validity.Stage.check": ["crosses"]
+    },
     "AllocatorCases": {
       "Reference.Validity.AllocatorNeeds.project": ["operations"],
       "Reference.Validity.ModeCases.places": ["generic", "generic_empty", "missing_backing", "missing_generic", "nested", "shared"]
@@ -2698,6 +2759,46 @@
     }
   },
   "Source typing": {
+    "ClosureMapper": {
+      "Reference.Validity.ClosureMapper.slots": ["unique"],
+      "Reference.Validity.Stage.check": ["either_use", "stored", "two"],
+      "verdict Reference.Validity.Stage.check": ["projects"]
+    },
+    "ClosureInference": {
+      "Reference.Validity.ClosureInference.agrees": ["agreement"],
+      "Reference.Validity.ClosureInference.pack": ["components", "packed"],
+      "evidence": ["fixed_type"],
+      "stage": ["definitions", "pipeline", "stage"],
+      "verdict Reference.Validity.ClosureInference.infer": ["inferred"],
+      "verdict Reference.Validity.ClosureInference.solve": ["solved"],
+      "verdict Reference.Validity.Stage.check": ["implemented"]
+    },
+    "ClosureRoute": {
+      "Reference.Validity.ClosureRoute.accepts": ["unambiguous"],
+      "Reference.Validity.ClosureRoute.route": ["no_slots", "unmatched"],
+      "Reference.Validity.ClosureRoute.select": ["selected"],
+      "evidence": ["destination", "grouped"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ClosureRoute.route": ["routed"]
+    },
+    "ClosureMethod": {
+      "Reference.Validity.ClosureMethod.classify": ["classified"],
+      "Reference.Validity.ClosureMethod.matchesNeed": ["same"],
+      "Reference.Validity.ClosureMethod.others": ["residual"],
+      "Reference.Validity.ClosureMethod.prepare": ["alias_of", "prepared"],
+      "stage": ["stage"]
+    },
+    "ClosureOwn": {
+      "Reference.Validity.ClosureOwn.inheritAll": ["formed", "inherited"],
+      "evidence": ["exact_members", "usable"],
+      "stage": ["stage"]
+    },
+    "ClosureCallers": {
+      "Reference.Validity.ClosureEscape.includeKeys": ["method_name"],
+      "evidence": ["fresh", "no_escape", "substitution"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ClosureCallers.invoke": ["invoked"]
+    },
     "AllocatorSurface": {
       "Reference.Validity.AllocatorSurface.accepts": ["shape"],
       "evidence": ["heap_position", "system"],

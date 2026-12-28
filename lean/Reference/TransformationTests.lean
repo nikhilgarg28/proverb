@@ -1949,6 +1949,44 @@ example : RuleTask.apply (some (Transforms.AllocatorNeeds.pipeline facts .finish
 
 end
 
+section
+open Validity.ClosureScopeCases (here alive thread lifetime)
+open Validity.BorrowCases (journal cache)
+open Validity.ClosureTraitCases (facts)
+
+example : RuleTask.apply (some (Transforms.ClosurePrefix.stage
+    ⟨.brackets [],.complete [9] [],true⟩)) .pending =
+    .advance (.filled (.closure [] [9] [])) := rfl
+
+example : RuleTask.apply (some (Transforms.ClosureHeader.pipeline (fun _ => none)
+    (.trait [thread]) ⟨.brackets [5],.complete [3] [],false⟩)) .pending =
+    .advance (.filled (.generic [5] [(3,thread)] [])) := rfl
+
+example : RuleTask.apply (some (Transforms.ClosureBinders.stage .unknown
+    [⟨3,none⟩])) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.ClosureEscape.pipeline here [] []
+    [alive])) .pending = .reject (.inr ()) := rfl
+
+example : RuleTask.apply (some (Transforms.ClosureCallers.stage (fun _ _ => true)
+    [(3,lifetime)] [] [.leaf (.name 13)])) .pending =
+    .advance (.filled ⟨[],[(3,.leaf (.name 13))]⟩) := rfl
+
+example : RuleTask.apply (some (Transforms.ClosureOwn.stage [0]
+    [.permission ⟨journal,.write⟩,.fact 4])) .pending =
+    .advance (.filled ⟨[0],[4],[⟨journal,.write⟩]⟩) := rfl
+
+example : RuleTask.apply (some (Transforms.ClosureRoute.stage
+    [⟨0,.read,some journal⟩,⟨1,.read,some cache⟩] [⟨journal,.read⟩])) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.ClosureInference.pipeline facts
+    (Validity.ClosureMapper.slots ⟨none,none⟩) [⟨cache,.read⟩,⟨journal,.read⟩])) .pending =
+    .advance (.filled (Validity.ClosureMapper.result ⟨.tuple [cache,journal],.tuple []⟩)) := by
+  rw [RuleTask.advance_iff]
+  exact Validity.ClosureTraitCases.tuple
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -2184,7 +2222,15 @@ run_cmd do
         `Reference.Validity.ClosureBlame, `Reference.Validity.ClosureLifetime,
         `Reference.Validity.AllocatorNeeds, `Reference.Validity.AllocatorSurface,
         `Reference.Validity.AllocatorUse, `Reference.Validity.ModeCases,
-        `Reference.Validity.ClosureCases, `Reference.Validity.AllocatorCases].any
+        `Reference.Validity.ClosureCases, `Reference.Validity.AllocatorCases,
+        `Reference.Validity.ClosurePrefix, `Reference.Validity.ClosureBinders,
+        `Reference.Validity.ClosureHeader, `Reference.Validity.ClosureCallers,
+        `Reference.Validity.ClosureMentions, `Reference.Validity.ClosureEscape,
+        `Reference.Validity.ClosureOwn, `Reference.Validity.ClosureMethod,
+        `Reference.Validity.ClosureRoute, `Reference.Validity.ClosureFixed,
+        `Reference.Validity.ClosureInference, `Reference.Validity.ClosureMapper,
+        `Reference.Validity.ClosureScopeCases, `Reference.Validity.ClosureMethodCases,
+        `Reference.Validity.ClosureTraitCases].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

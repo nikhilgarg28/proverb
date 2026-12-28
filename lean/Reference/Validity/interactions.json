@@ -6084,5 +6084,116 @@
         "scope": "The nested container permission stream contains every allocator and element part, even where one place supplies opposing sides."
       }
     ]
+  },
+  "Closure method binders, free keys and permission inference": {
+    "rules": [
+      "fn.closure.generics",
+      "fn.closure.needs.about",
+      "fn.closure.needs.lent",
+      "fn.closure.needs.method",
+      "fn.closure.needs.type",
+      "fn.contract.find",
+      "fn.contract.find.choice",
+      "gen.trait.perm.modes",
+      "ops.using.key",
+      "perm.merged",
+      "perm.tuple.parts",
+      "thread.start"
+    ],
+    "open": "Compose with the full expression grammar, ordinary trait selection, proof discharge and storage judgments. Resolve the scope of user trait declarations and the two generic Mapper fixtures under RFC 0049 on #951.",
+    "evidence": [
+      {
+        "proof": "ClosureHeader.scope",
+        "rules": [
+          "fn.closure.generics",
+          "fn.closure.needs.about"
+        ],
+        "scope": "Every accepted generic header contributes exactly its angle names at entry type sites, without introducing a free block key."
+      },
+      {
+        "proof": "ClosureCallers.no_escape",
+        "rules": [
+          "fn.closure.generics",
+          "fn.closure.needs.about",
+          "ops.using.key"
+        ],
+        "scope": "A method invocation leaves the same keys on the closure, even when the generic argument changes."
+      },
+      {
+        "proof": "ClosureEscape.crosses",
+        "rules": [
+          "fn.closure.needs.about",
+          "ops.using.key"
+        ],
+        "scope": "The destination must admit every key in captures and resolved entry types."
+      },
+      {
+        "proof": "ClosureInference.implemented",
+        "rules": [
+          "fn.closure.needs.type",
+          "fn.closure.needs.method"
+        ],
+        "scope": "The permission inference judgment starts exactly at the classified entries of the inherited method context."
+      },
+      {
+        "proof": "ClosureRoute.no_slots",
+        "rules": [
+          "fn.closure.needs.type",
+          "fn.closure.needs.method",
+          "thread.start"
+        ],
+        "scope": "At a method without associated slots every entry must already be present among the method’s own permissions."
+      },
+      {
+        "proof": "ClosureScopeCases.current",
+        "rules": [
+          "fn.closure.generics",
+          "thread.start"
+        ],
+        "scope": "A Job call instantiates the thread selected for that call."
+      },
+      {
+        "proof": "ClosureFixed.supplied",
+        "rules": [
+          "fn.closure.needs.type",
+          "fn.contract.find",
+          "perm.merged"
+        ],
+        "scope": "A fixed bound supplies only its projected scope to simultaneous lookup in that mode."
+      },
+      {
+        "proof": "ClosureFixed.reuse",
+        "rules": [
+          "fn.closure.needs.type",
+          "fn.contract.find.choice"
+        ],
+        "scope": "A repeated by-value place requires the Copy fact for the selected component."
+      },
+      {
+        "proof": "ClosureInference.components",
+        "rules": [
+          "fn.closure.needs.type",
+          "perm.tuple.parts"
+        ],
+        "scope": "Inferring a tuple preserves the entire part stream without altering its type structure."
+      },
+      {
+        "proof": "ClosureMapper.either_use",
+        "rules": [
+          "fn.closure.needs.type",
+          "fn.closure.needs.lent",
+          "gen.trait.perm.modes"
+        ],
+        "scope": "For the two borrowed library projections, exactly the same entry modes can be passed on without storing the closure."
+      },
+      {
+        "proof": "ClosureMapper.stored",
+        "rules": [
+          "fn.closure.needs.type",
+          "gen.trait.perm.modes"
+        ],
+        "scope": "The mapped iterator combines the inferred read and write requirements with the source’s two projections."
+      }
+    ]
   }
 }

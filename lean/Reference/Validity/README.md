@@ -733,6 +733,50 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Closure generics and permission inference
+
+RFC 0134 distinguishes a generic argument supplied at each call from a
+free key mentioned by the closure. [Prefix selection](ClosurePrefix.lean)
+takes delimited captures, angle names and bar parameters. A complete
+generic header takes priority over an array reading. Without brackets,
+an initial angle starts a qualified path. [Header resolution](ClosureHeader.lean)
+carries that choice into [binder alignment](ClosureBinders.lean). The
+ordinary binder and type judgments supply distinct identities and
+alpha-aligned signatures. The [call judgment](ClosureCallers.lean)
+preserves the closure's free keys while substituting a new list of actual
+arguments on every invocation.
+
+For `fn.closure.needs.about`, the [name judgment](ClosureMentions.lean)
+visits all resolved occurrences inside types and indices before reduction.
+Parameter and local identities fail even under nested applications.
+[The escape judgment](ClosureEscape.lean) requires all keys from entries
+and captures to remain live at the destination. The [scope witnesses](ClosureScopeCases.lean)
+include a closure with no captures that still cannot escape, and one
+called at two different lifetimes.
+
+For `fn.closure.needs.method`, the [body context](ClosureOwn.lean)
+inherits the method's parameters, facts and concrete permissions.
+[A repeated permission](ClosureMethod.lean) supplies a name without
+adding a requirement. [The method witnesses](ClosureMethodCases.lean)
+include an out-of-bounds valuation for an unguarded parameter even
+when the only call in the example uses a safe index.
+
+For `fn.closure.needs.type`, [routing](ClosureRoute.lean) requires a
+unique destination per extra entry by mode. [Inference](ClosureInference.lean)
+keeps each subsequence in order. [A fixed bound](ClosureFixed.lean)
+supplies only its own projected permissions to ordinary simultaneous
+lookup. The input supplies stable place numbers and Copy evidence.
+[Library callbacks](ClosureMapper.lean) use both slots from RFC 0049.
+
+The [trait witnesses](ClosureTraitCases.lean) isolate the closure from
+the surrounding generic body. In the example with `Needs = Abort`, both
+closures satisfy the fixed requirement. The earlier generic caller
+cannot supply an unconstrained `F::NeedsMut`. Conversely a mutable
+mapper can satisfy the two-slot interface and still conflict with the
+shared requirement of `sum`. The [open issue on #951](https://github.com/nikhilgarg28/proverb/blob/grounding-design/issues/trait-permission-pair.md)
+records the affected examples and the separate question of which user
+traits must declare both slots. Whole-rule coverage remains open here.
+
 ### Borrowed traits, closure loans and allocators
 
 Start with the [declarations](ModePair.lean) for the two borrowed

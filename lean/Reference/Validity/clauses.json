@@ -2593,12 +2593,140 @@
       }
     ]
   },
+  "fn.closure.generics": {
+    "complete": "RFC 0134 at expression start after delimiting subforms. The judgment decides priority and presence of the capture list, joins that choice to resolved angle binders and specializes each invocation separately. The inputs supply the subgrammar results, distinct name identities, alpha-aligned kinds and bounds, and ordinary judgments on actual type and logical arguments. The scope and call projections concern exactly the data affected by these binders.",
+    "parts": [
+      {
+        "quote": "A closure may name the generic parameters of the method that it implements, in angle brackets between its captures and its parameters: `[n]<t> |x| ..`. The list of captures is then always written, as `[]` where there are none, because an expression that begins with `<` is a qualified path. Where a list, such names and a complete list of parameters follow each other at the start of an expression, they are read as a closure, before any reading as an array and comparisons (`syntax.closure.direct`).",
+        "scope": "Recognize an angle list only between explicit brackets and a complete bar header, including the empty forms. A bare angle starts a qualified path. A complete generic closure has priority over a competing array parse.",
+        "exhaustive": "Every prefix shape has exactly one route. Construction of a generic closure requires a bracketed list and a complete header, independently of whether an array reading was possible. A bare angle cannot produce a generic closure. Other fallback syntax continues in its own grammar.",
+        "proofs": [
+          "ClosurePrefix.selected",
+          "ClosurePrefix.priority",
+          "ClosurePrefix.written",
+          "ClosureHeader.resolved",
+          "ClosureHeader.recognized",
+          "ClosureScopeCases.missing_list"
+        ]
+      },
+      {
+        "quote": "There are as many names as the method has parameters, in the same order, and each has the kind and the bounds that the method states. A bound may be written too, and is then the method's. The body may use the names, and so may the types of the closure's parameters and the entries of its `needs`. Where no bound says which trait the closure implements, such names are an error, as they are in a closure type.",
+        "scope": "Check exact arity in order. Inherit each kind and bounds and check any restatement. Require a trait method target. Introduce names in the body, parameter types and needs.",
+        "exhaustive": "The correspondence is positional and total for both lists. Only a method reached through a trait is a valid target. Every optional bound is absent or identical after alignment. Every successful header extends precisely the three use sites by the written identities.",
+        "proofs": [
+          "ClosureBinders.aligned",
+          "ClosureBinders.bound",
+          "ClosureBinders.order",
+          "ClosureBinders.available",
+          "ClosureHeader.resolved",
+          "ClosureHeader.recognized",
+          "ClosureHeader.scope",
+          "ClosureCallers.method_name",
+          "ClosureScopeCases.too_many",
+          "ClosureScopeCases.bad_context"
+        ]
+      },
+      {
+        "quote": "```proverb fn draw<t: ThreadId>(n: u32) needs(&Current<t>) { .. } spawn([n]<t> || draw<t>(n)) // the `t` of the new thread ```",
+        "scope": "Resolve the named thread parameter of the generic job and bind it to the thread of this invocation.",
+        "exhaustive": "The job header contains one method name and no ordinary parameters. The displayed body can refer to that binder, whose value is the invocation argument.",
+        "proofs": [
+          "ClosureScopeCases.current",
+          "ClosureHeader.recognized",
+          "ClosureCallers.invoked"
+        ]
+      },
+      {
+        "quote": "Each call of the closure says anew what they stand for. They are no part of the closure's type, so what is lent for a call alone, as in `[ten]<k> |x: Ref<k, u32>| x.get() < ten`, does not keep the closure in any block.",
+        "scope": "Produce a fresh positional substitution from each checked list of generic arguments. Keep method generics outside the closure’s stored key dependencies.",
+        "exhaustive": "For any two valid calls each substitution uses just its own arguments and the original binder order. Each call retains exactly the original free key support. The example specializes a single closure at two different lifetimes.",
+        "proofs": [
+          "ClosureCallers.substitution",
+          "ClosureCallers.invoked",
+          "ClosureCallers.fresh",
+          "ClosureCallers.method_name",
+          "ClosureCallers.no_escape",
+          "ClosureEscape.carries",
+          "ClosureScopeCases.any_loan"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/threads/closure-for-any-loan.accept.json": "ClosureScopeCases.any_loan",
+      "litmus-packages/threads/closure-parameter-without-a-list.reject.json": "ClosureScopeCases.missing_list",
+      "litmus-packages/threads/current-of-the-new-thread.accept.json": "ClosureScopeCases.current",
+      "litmus-packages/threads/job-that-names-too-much.reject.json": "ClosureScopeCases.too_many"
+    }
+  },
+  "fn.closure.needs.about": {
+    "complete": "Closure entry type occurrences are resolved before permission normalization. The judgment takes all free name occurrences in the type and its indices, lexical scope, and any keys already held by captures. RFC 0134 adds method generic names. Destination scope supplies the identities of the keys still live, regardless of how the closure reaches that destination.",
+    "parts": [
+      {
+        "quote": "The type of an entry may name types, generic parameters and keys that are in scope.",
+        "scope": "Visit every resolved reference, retaining exactly the in-scope types, generics and keys. Method generics from the angle list extend the environment of entry types without extending the set of local keys.",
+        "exhaustive": "The structural judgment covers closed nodes, every class of reference and arbitrary nested combinations. Its success criterion is universal over occurrences. The binder extension introduces exactly the method names and preserves all other generics and the free key set.",
+        "authority": [
+          {
+            "chapter": "spec/134-proposed-threads.md",
+            "passage": "| `syntax.closure.direct`, `fn.closure.needs.about` (chapters 91 and 133) | names in angle brackets may stand between the captures and the parameters, and an entry may mention them (`fn.closure.generics`) |",
+            "rfc": "0134"
+          }
+        ],
+        "proofs": [
+          "ClosureMentions.present_iff",
+          "ClosureMentions.allows",
+          "ClosureMentions.characterized",
+          "ClosureMentions.scanned",
+          "ClosureBinders.available",
+          "ClosureHeader.scope",
+          "ClosureCallers.method_name",
+          "ClosureScopeCases.absent",
+          "ClosureScopeCases.any_loan"
+        ]
+      },
+      {
+        "quote": "It mentions no parameter of the closure and no other local.",
+        "scope": "Reject every parameter and every other local, including a captured value inside a logical index.",
+        "exhaustive": "One such occurrence anywhere rules out success. Different name categories with the same numeric identity remain distinct.",
+        "proofs": [
+          "ClosureMentions.local_rejected",
+          "ClosureMentions.characterized",
+          "ClosureScopeCases.captured",
+          "ClosureScopeCases.parameter"
+        ]
+      },
+      {
+        "quote": "A key that it names is part of the closure's type, so the closure stays where that key does, also if it captures nothing.",
+        "scope": "Add key occurrences to the closure independently of captures. At each boundary, require that every retained key is live in the destination.",
+        "exhaustive": "For all lists of types and any capture support, a key is present exactly when a capture already has it or a type mentions it. Every escape with a missing key is rejected. Empty captures, multiple occurrences, reuse after invocation and intermediate destinations use the same check.",
+        "proofs": [
+          "ClosureMentions.exactly",
+          "ClosureEscape.mentions",
+          "ClosureEscape.included",
+          "ClosureEscape.carries",
+          "ClosureEscape.moved",
+          "ClosureEscape.crosses",
+          "ClosureEscape.trapped",
+          "ClosureEscape.transitive",
+          "ClosureCallers.no_escape",
+          "ClosureScopeCases.leaves",
+          "ClosureScopeCases.handle"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/closure-needs/about-a-captured-value.reject.json": "ClosureScopeCases.captured",
+      "litmus-packages/closure-needs/about-a-parameter.reject.json": "ClosureScopeCases.parameter",
+      "litmus-packages/closure-needs/key-leaves.reject.json": "ClosureScopeCases.leaves",
+      "litmus-packages/closure-needs/through-a-handle.accept.json": "ClosureScopeCases.handle"
+    }
+  },
   "fn.closure.needs.lent": {
     "complete": "For resolved, otherwise callable values and known permission types, the conversion, omitted lookup, duration and invocation judgments cover every target and entry mode. The input supplies explicit reservations, invocation targets and each ordinary eligibility decision. The anonymous closure parameter is distinct from a stored callback implementing a trait. The trailing filter example uses the two library slots of accepted RFC 0049. The three litmus witnesses concern these call obligations, independently of boolean results.",
     "parts": [
       {
         "quote": "A closure type `|A| -> R` has no `needs`. An argument for a parameter of a closure type may still be a closure with entries.",
-        "scope": "The closure parameter has no contract. It accepts a possibly nonempty list of borrowed entries from an otherwise compatible argument. Keep the argument number and the original index even for an empty permission.",
+        "scope": "The closure parameter has no contract. It accepts a possibly nonempty list of borrowed entries from an otherwise compatible argument. Keep the argument number and the original index even for an empty permission. The same entry modes can be passed directly or stored under the library pair. A shared requirement is witnessed in both forms.",
         "exhaustive": "Every parameter is an unannotated closure type or a pointer. For closures the extraction relation enumerates all three entry modes. The collect stage yields one sequence in ordinary argument and entry order or a justified rejection.",
         "proofs": [
           "ClosureParameter.checked",
@@ -2608,7 +2736,9 @@
           "ClosureParameter.collected",
           "ClosureParameter.locate",
           "ClosureCases.indexed",
-          "ClosureCases.negative"
+          "ClosureCases.negative",
+          "ClosureMapper.either_use",
+          "ClosureTraitCases.reused"
         ]
       },
       {
@@ -2679,6 +2809,125 @@
       "litmus-packages/closure-needs/lent-while-used.reject.json": "ClosureCases.lent",
       "litmus-packages/closure-needs/one-closure-two-ways.accept.json": "ClosureCases.filter",
       "litmus-packages/closure-needs/to-a-closure-type.accept.json": "ClosureCases.both"
+    }
+  },
+  "fn.closure.needs.method": {
+    "complete": "For a closure implementing the selected single method, after ordinary parameter and fact substitution, expose precisely its own context. Classify entries by exact normalized type and mode after ordinary name checks. The subsequent inference judgment consumes the residual sequence. The two program witnesses use the arbitrary parameter of the method, including a counterexample independent of the supplied call-site constant.",
+    "parts": [
+      {
+        "quote": "Where a closure implements the one method of a trait, what the method's own `needs` states, a permission or a fact, is available in the body without an entry, as the method's parameters are.",
+        "scope": "Introduce the parameter bindings and inherited permissions and assumptions. A method fact is available for every argument valuation satisfying the inherited requirements, independently of captured facts.",
+        "exhaustive": "Induction over all signature entries preserves both subsequences in order and gives exact membership in each. There are no extra assumptions from the enclosing caller. An index of four refutes the unguarded four-element example.",
+        "proofs": [
+          "ClosureOwn.formed",
+          "ClosureOwn.inherited",
+          "ClosureOwn.exact_members",
+          "ClosureOwn.usable",
+          "ClosureMethodCases.fact",
+          "ClosureMethodCases.no_fact",
+          "ClosureMethodCases.inherited"
+        ]
+      },
+      {
+        "quote": "An entry may repeat such a permission to name it.",
+        "scope": "Repeat an existing permission under a local name. Keep each label and distinguish different modes and normalized types.",
+        "exhaustive": "Every written entry is classified in its original position. Repeating a permission leaves the original permission count and the sequence for inference unchanged.",
+        "proofs": [
+          "ClosureMethod.same",
+          "ClosureMethod.classified",
+          "ClosureMethod.prepared",
+          "ClosureMethod.alias_of",
+          "ClosureMethodCases.inherited"
+        ]
+      },
+      {
+        "quote": "The entries below are the others.",
+        "scope": "Feed only the remaining entries to associated type inference. With no associated requirements this accepts exactly the inherited permissions.",
+        "exhaustive": "Classification and routing compose for arbitrary method and closure lists. A residual permission occurs exactly when present in the closure and absent from the method. An inherited alias cannot change the routing result.",
+        "proofs": [
+          "ClosureMethod.residual",
+          "ClosureRoute.unmatched",
+          "ClosureRoute.no_slots",
+          "ClosureInference.implemented"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/closure-needs/fact-not-of-the-method.reject.json": "ClosureMethodCases.no_fact",
+      "litmus-packages/closure-needs/fact-of-the-method.accept.json": "ClosureMethodCases.fact"
+    }
+  },
+  "fn.closure.needs.type": {
+    "open": "Reconcile the Task declaration with RFC 0049 and the earlier Mapper fixtures on #951, issues/trait-permission-pair.md. The witnesses here isolate inference from admission of the surrounding trait and generic body. In particular, fixing Needs = Abort does not by itself authorize the generic call. The exclusive map example can fail at sum even though the two-slot interface admits a mutable entry.",
+    "parts": [
+      {
+        "quote": "The method takes the closure's entries as an associated type `N`, with `needs(N)`, `needs(&N)` or `needs(&mut N)`. An entry belongs to the `N` that the method takes in the entry's mode. It is an error if there is none, or more than one.",
+        "scope": "For a resolved method, remove repetitions of concrete inherited permissions, then determine a unique associated requirement for each remaining entry by its mode. Process each mode in source order. Consistent definitions must agree for the same associated identity.",
+        "proofs": [
+          "ClosureMethod.residual",
+          "ClosureMethod.alias_of",
+          "ClosureRoute.unambiguous",
+          "ClosureRoute.destination",
+          "ClosureRoute.selected",
+          "ClosureRoute.grouped",
+          "ClosureRoute.routed",
+          "ClosureRoute.unmatched",
+          "ClosureRoute.no_slots",
+          "ClosureInference.agreement",
+          "ClosureInference.implemented",
+          "ClosureInference.solved",
+          "ClosureMapper.unique",
+          "ClosureMapper.projects",
+          "ClosureMethodCases.no_destination",
+          "ClosureMethodCases.ambiguous",
+          "ClosureMethodCases.inherited",
+          "ClosureTraitCases.task",
+          "ClosureTraitCases.reduction"
+        ]
+      },
+      {
+        "quote": "If the bound that the closure is checked against states `N`, each entry is found in that type by the rules of a call.",
+        "scope": "Each fixed slot is retained unchanged. Within its projected permission scope run the ordinary simultaneous lookup for the assigned entries. A fixed bound may supply more than needed. Check the generic body separately.",
+        "exhaustive": "All three modes use the ordinary call judgment for the slot under the supplied path identities and copy facts. The result has exactly one binding per requested part. Earlier selections constrain later requests. A consumed place can be reused only with Copy. No outer permission enters the lookup.",
+        "proofs": [
+          "ClosureFixed.supplied",
+          "ClosureFixed.count",
+          "ClosureFixed.reuse",
+          "ClosureInference.inferred",
+          "ClosureInference.fixed_type",
+          "ClosureTraitCases.fixed",
+          "ClosureTraitCases.duplicate",
+          "ClosureTraitCases.consumed",
+          "ClosureTraitCases.generic_body"
+        ]
+      },
+      {
+        "quote": "Otherwise `N` is `()` without entries, the type of a single entry, and else the tuple of the entries' types in order.",
+        "scope": "Infer unit, a single type, or a tuple of the ordered entry types for each unfixed slot. For the library pair split shared and mutable entries, then combine them with the source iterator.",
+        "exhaustive": "The list-length cases exhaust all possibilities. A single tuple retains its original type, and unit and repeated entries retain their positions in longer lists. Both library slots are inferred independently from the same list. The allowable entry modes coincide with those that can be lent to an ordinary closure parameter.",
+        "proofs": [
+          "ClosureInference.packed",
+          "ClosureInference.components",
+          "ClosureInference.inferred",
+          "ClosureMapper.two",
+          "ClosureMapper.stored",
+          "ClosureMapper.either_use",
+          "ClosureMethodCases.ordering",
+          "ClosureTraitCases.abort",
+          "ClosureTraitCases.reused",
+          "ClosureTraitCases.alive",
+          "ClosureTraitCases.tuple"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/closure-needs/exclusive-by-the-trait.accept.json": "ClosureTraitCases.task",
+      "litmus-packages/closure-needs/exclusive.reject.json": "ClosureTraitCases.reduction",
+      "litmus-packages/closure-needs/may-abort.accept.json": "ClosureTraitCases.abort",
+      "litmus-packages/closure-needs/needs-given-by-bound.accept.json": "ClosureTraitCases.fixed",
+      "litmus-packages/closure-needs/one-closure-two-ways.accept.json": "ClosureTraitCases.reused",
+      "litmus-packages/closure-needs/through-a-handle.accept.json": "ClosureTraitCases.alive",
+      "litmus-packages/closure-needs/two-entries.accept.json": "ClosureTraitCases.tuple"
     }
   },
   "fn.contract.determined": {
@@ -2932,7 +3181,7 @@
     "parts": [
       {
         "quote": "A permission entry that is not passed explicitly is found among the permissions in scope by exactly its type, which the call's ordinary arguments, generic arguments and passed entries give. A call or a return with no permission of that type in scope is rejected. Otherwise one is taken, however many there are.",
-        "scope": "Given the contributions visible from passed entries and specialized signatures, require a match for each omitted permission at calls and returns. Choose deterministically among any number of eligible matches. The same exact candidate test applies to each specialized part of a borrowed requirement.",
+        "scope": "Given the contributions visible from passed entries and specialized signatures, require a match for each omitted permission at calls and returns. Choose deterministically among any number of eligible matches. The same exact candidate test applies to each specialized part of a borrowed requirement. Resolve every fixed associated requirement in isolation, using precisely the supplied permissions in its mode.",
         "proofs": [
           "PermissionChoice.exact_type",
           "PermissionChoice.first",
@@ -2975,7 +3224,9 @@
           "PermissionInput.independent",
           "PermissionInput.same_requests",
           "PermissionInput.same_types",
-          "BorrowSearch.fits"
+          "BorrowSearch.fits",
+          "ClosureFixed.supplied",
+          "ClosureTraitCases.duplicate"
         ]
       }
     ]
@@ -3013,7 +3264,7 @@
       },
       {
         "quote": "Eligibility includes availability and the requested mode under the ordinary call rules.",
-        "scope": "Check current availability for the requested mode and compatibility with every reservation or earlier choice. Only the absence of any eligible ordinary candidate can defer a part to Merged lookup.",
+        "scope": "Check current availability for the requested mode and compatibility with every reservation or earlier choice. Only the absence of any eligible ordinary candidate can defer a part to Merged lookup. A second by-value selection in a fixed bound may use the same place only when the component has Copy.",
         "exhaustive": "The criterion is necessary and sufficient at any position. A held place is skipped. A taken place cannot satisfy a later conflicting use.",
         "proofs": [
           "PermissionPlan.eligible",
@@ -3023,7 +3274,9 @@
           "PermissionPlanCases.spent",
           "BorrowSearch.fits",
           "BorrowSearch.taken_part",
-          "BorrowSearch.missing"
+          "BorrowSearch.missing",
+          "ClosureFixed.reuse",
+          "ClosureTraitCases.consumed"
         ]
       },
       {
@@ -6172,7 +6425,7 @@
       },
       {
         "quote": "`Iterator`, `Drop`, `Allocator` (`mem.alloc.needs`), and the traits that the library declares for closures to implement ([fn.closure.needs.type](133-proposed-closure-needs.md)) are declared so. ``` trait Iterator { type Item; type Needs: ?Discard + Fungible; type NeedsMut: ?Discard + Fungible; fn next(&mut self) -> Option<Item> needs(&Needs, &mut NeedsMut); } ```",
-        "scope": "Fix the shared and mutable declarations of the library traits, including both Allocator methods. Check method restatements with either names or concrete types. Iterator contributes the pair to next.",
+        "scope": "Fix the shared and mutable declarations of the library traits, including both Allocator methods. Check method restatements with either names or concrete types. Iterator contributes the pair to next. The two method roles give distinct destinations to all borrowed closure entries. Each projection uses its own optional bound and retains exactly its own subsequence otherwise. The inferred adapter can run into a separate conflict with a reduction’s shared requirement.",
         "exhaustive": "The borrowed interface decision covers every named family and arbitrary other library callbacks. Either slot must admit unsized Fungible permissions without a Discard bound. Exactly the two roles in order are required beside the common entries. The logical and ordinary signature fields belong to their respective trait rules.",
         "proofs": [
           "ModeLibrary.compared",
@@ -6186,7 +6439,14 @@
           "ModePair.drop",
           "ModeCases.closure",
           "ModeCases.iterator",
-          "ClosureCases.filter"
+          "ClosureCases.filter",
+          "ClosureMapper.unique",
+          "ClosureMapper.projects",
+          "ClosureMapper.two",
+          "ClosureMapper.stored",
+          "ClosureMapper.either_use",
+          "ClosureTraitCases.generic_body",
+          "ClosureTraitCases.reduction"
         ]
       },
       {
@@ -12771,6 +13031,25 @@
       }
     ]
   },
+  "ops.using.key": {
+    "open": "Cover matching the key pattern to period groups, source naming and general value escape across every containing type.",
+    "parts": [
+      {
+        "quote": "The key is a logical variable local to the block: no value whose type mentions it outlives the block, whether by being returned, assigned or pushed to an outer place, or captured by a closure that outlives it.",
+        "scope": "For closure entry types and captures, a boundary cannot discard a needed block key. Specializing a method generic has no effect on the free occurrences of the enclosing key.",
+        "proofs": [
+          "ClosureCallers.no_escape",
+          "ClosureEscape.carries",
+          "ClosureEscape.moved",
+          "ClosureEscape.crosses",
+          "ClosureEscape.trapped",
+          "ClosureEscape.transitive",
+          "ClosureScopeCases.handle",
+          "ClosureScopeCases.leaves"
+        ]
+      }
+    ]
+  },
   "perm.find": {
     "complete": "At an omitted position, use the evaluated identities fixed by the call. The separate parameter and place judgments supply visible contributions, agreement, specialization, ordinary rights and compatibility. RFC 0003 allows multiple matches and fixes explicit parameters only from written inputs or defaults.",
     "parts": [
@@ -12966,7 +13245,7 @@
       },
       {
         "quote": "- *In a body*, an entry of a call is looked for outside every `Merged` first. If it is not there, it is looked for in the permission `m` that came into scope last among those that were borrowed as a `&mut Merged<A, B>` and have it in one of their sides. All that one call takes from `m` comes from one side, the first that has all of it. A call for which no side has all of it is rejected. One case is different: if all that the call takes from `m` is for one `Merged` entry, each side of that entry is looked up by itself, and two of them may come from different sides of `m`.",
-        "scope": "With resolved ordinary scopes and ordered mutable owners, look outside first and commit to the newest owner offering each missing part. Select the first side covering the whole ordered group. Only for a single exclusive Merged demand at that owner may distinct requested sides be served independently. A tuple side can contain its own owners. Test the entire group recursively on that side. An offer is enough to commit to an owner, even when no complete solution exists there. The nonrecursive decision agrees with the ordinary side search.",
+        "scope": "With resolved ordinary scopes and ordered mutable owners, look outside first and commit to the newest owner offering each missing part. Select the first side covering the whole ordered group. Only for a single exclusive Merged demand at that owner may distinct requested sides be served independently. A tuple side can contain its own owners. Test the entire group recursively on that side. An offer is enough to commit to an owner, even when no complete solution exists there. The nonrecursive decision agrees with the ordinary side search. Construct the recursive method scope of a fixed bound before attempting lookup of the assigned entries.",
         "exhaustive": "The two-stage relation fixes all origins before testing groups, so a failed group cannot retry an older owner. Group membership determines the exact same award at every corresponding position. Failure at an assigned position means no side supplies its group. Arguments, including repeats, are restored in original order.",
         "proofs": [
           "BorrowSource.offers",
@@ -13035,7 +13314,8 @@
           "MergedScope.nested",
           "MergedExamples.nested_conflict",
           "MergedExamples.nested_relend",
-          "MergedExamples.nested_fallback"
+          "MergedExamples.nested_fallback",
+          "ClosureFixed.supplied"
         ]
       },
       {
@@ -13230,7 +13510,7 @@
     "parts": [
       {
         "quote": "A `needs` entry whose type is a tuple stands for the *parts* of the tuple. A tuple inside a tuple is its components in place, and `()` is no part. The parts are those that the type has once associated types of known implementations are reduced ([perm.lookup.normalize](08-permissions.md)).",
-        "scope": "Reduce known members before enumerating tuple positions in order. Recurse into subtuples and record Merged side edges. Preserve entry indices and every repeated occurrence.",
+        "scope": "Reduce known members before enumerating tuple positions in order. Recurse into subtuples and record Merged side edges. Preserve entry indices and every repeated occurrence. A packed sequence preserves all part occurrences, even nested inside individual types. A fixed associated requirement yields one binding per requested part.",
         "exhaustive": "The expansion relation numbers fields by list index. For arbitrary shapes its projection agrees exactly with the ordered part judgment. Every two occurrences first differ at a field or side, including inside repeated and empty tuples.",
         "proofs": [
           "PermissionParts.visits",
@@ -13251,7 +13531,9 @@
           "BorrowPaths.different_paths",
           "BorrowPaths.entry",
           "BorrowPaths.block_order",
-          "BorrowExamples.agreement"
+          "BorrowExamples.agreement",
+          "ClosureFixed.count",
+          "ClosureInference.components"
         ]
       },
       {
@@ -13656,6 +13938,21 @@
         ],
         "quote": "`\"hello\"` is a constant place of type `str`.",
         "scope": "The shared Core payload helper types every string constant as str. It is the only case accepted in addition to the declarative constant operands."
+      }
+    ]
+  },
+  "thread.start": {
+    "open": "Ground launch, failure recovery and retained ownership, the Job declaration, Send and Closed, and the connection to actual thread identities and results.",
+    "parts": [
+      {
+        "quote": "By the rules for closures, its body has the two permissions of `run`, with or without an entry for them (`fn.closure.needs.method`), and an entry for another one is an error, since `run` takes none (`fn.closure.needs.type`).",
+        "scope": "At the generic Job method, bind the fresh thread name and put Current and Suspend in the method context. A job has no associated slot for any additional requirement.",
+        "exhaustive": "When the list of associated slots is empty, routing succeeds exactly when every written permission is already inherited in its own mode. The job example checks a named repetition and two additional requests.",
+        "proofs": [
+          "ClosureRoute.no_slots",
+          "ClosureScopeCases.current",
+          "ClosureMethodCases.inherited"
+        ]
       }
     ]
   },
