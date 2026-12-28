@@ -1,0 +1,17 @@
+{
+  "question": "Does a required Copy method have an instance here?",
+  "spec": [
+    "gen.trait.omission",
+    "core.check.impl"
+  ],
+  "rfc": "0183",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Base { fn twice(&self) -> u32 where Self: Copy; }\n#[derive(Copy)]\nstruct Key { id: u32 }\nimpl Base for Key {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "missing `twice`"
+  }
+}

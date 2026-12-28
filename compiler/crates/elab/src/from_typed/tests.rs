@@ -1876,6 +1876,8 @@ fn a_trait_and_its_implementation_reach_core() {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Trait(t::TraitDecl {
+            law_guards: vec![],
+            param_classes: vec![],
             indices: vec![],
             locals: vec![],
             type_params: vec![],
@@ -2460,6 +2462,8 @@ fn a_model_supertrait_or_bound_asks_nothing() {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Trait(t::TraitDecl {
+            law_guards: vec![],
+            param_classes: vec![],
             indices: vec![],
             locals: vec![],
             type_params: vec![],

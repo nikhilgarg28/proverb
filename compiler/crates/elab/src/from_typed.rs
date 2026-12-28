@@ -307,6 +307,12 @@ pub struct Env {
     /// Required laws that depend on dictionaries of trait arguments.
     /// A logical function takes these proofs after all its dictionaries.
     #[serde(default)]
+    law_guards: LayeredMap<String, Vec<(String, Vec<(usize, t::LawCondition<String>)>)>>,
+    /// Positions in the callee's declared bounds, independent of its body
+    /// and of any stronger evidence available to a particular caller.
+    #[serde(default)]
+    active_laws: LayeredMap<String, Vec<(usize, usize, String)>>,
+    #[serde(default)]
     parameter_laws: LayeredMap<String, Vec<(String, c::TmTree)>>,
     #[serde(skip)]
     opened: OpenedHelpers,
@@ -618,6 +624,14 @@ impl Env {
         Some(out)
     }
 
+    fn law_required(&self, path: &str, a: usize, j: usize, tr: &str, m: &str) -> bool {
+        !self.law_guards.contains_key(tr)
+            || self
+                .active_laws
+                .get(path)
+                .is_some_and(|entries| entries.iter().any(|(p, k, n)| *p == a && *k == j && n == m))
+    }
+
     /// The supertraits without arguments of the trait `path`, transitively.
     fn supers_of(&self, path: &str) -> Vec<&str> {
         let direct = |s: &str| self.simple_supers.get(s).into_iter().flatten();
@@ -728,6 +742,8 @@ impl Env {
         self.unreachable_fns.freeze();
         self.statics.freeze();
         self.interfaces.freeze();
+        self.law_guards.freeze();
+        self.active_laws.freeze();
         self.parameter_laws.freeze();
         self.contract_calls.freeze();
         self.simple_supers.freeze();
@@ -1550,6 +1566,8 @@ impl Env {
             scope_trait: None,
             scope_trait_mut: None,
             interfaces: LayeredMap::new(),
+            law_guards: LayeredMap::new(),
+            active_laws: LayeredMap::new(),
             parameter_laws: LayeredMap::new(),
             opened: OpenedHelpers::default(),
             contract_calls: LayeredMap::new(),
@@ -2138,7 +2156,49 @@ impl Env {
             // of other parameters. Abstract its laws separately, after
             // the interfaces their propositions project from are known.
             let path = d.path_of(d.path);
-            if !env.interfaces.contains_key(path)
+            let mut laws = vec![];
+            let mut guards = vec![];
+            for (m, gs) in &tr.law_guards {
+                let Some((_, p)) = tr.members.iter().find(|(n, _)| n == m) else {
+                    continue;
+                };
+                let Some((md, f)) = inputs.logic_fn(d.path_of(*p)) else {
+                    continue;
+                };
+                if !matches!(md.ty(f.ret), t::Ty::Proof(_)) {
+                    continue;
+                }
+                // Project the ordinary members from the bound's dictionary,
+                // rather than from the fields of an interface under construction.
+                match Types::new(&env, md).member_type(f, "") {
+                    Ok(ty) => {
+                        laws.push((m.clone(), ty));
+                        guards.push((
+                            m.clone(),
+                            gs.iter()
+                                .map(|(i, cond)| {
+                                    use t::LawCondition::*;
+                                    (
+                                        *i,
+                                        match cond {
+                                            Trait(id) => Trait(d.path_of(*id).to_string()),
+                                            Copy => Copy,
+                                            Discard => Discard,
+                                            Logical => Logical,
+                                        },
+                                    )
+                                })
+                                .collect(),
+                        ));
+                    }
+                    // The declaration reports unsupported signatures during elaboration.
+                    Err(_) => continue,
+                }
+            }
+            if !laws.is_empty() {
+                env.law_guards.insert(path.to_string(), guards);
+                env.parameter_laws.insert(path.to_string(), laws);
+            } else if !env.interfaces.contains_key(path)
                 && !tr.type_params.is_empty()
                 && tr.indices.is_empty()
                 && tr.assocs.is_empty()
@@ -2261,6 +2321,64 @@ impl Env {
                     );
                     env.restated.insert(path.clone());
                 }
+            }
+        }
+        for d in decls {
+            let d = d.borrow();
+            let (t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f)) = &d.kind else {
+                continue;
+            };
+            let mut active = vec![];
+            for (slot, q) in f.type_params.iter().enumerate() {
+                for (j, b) in q.bounds.iter().enumerate() {
+                    let tr = d.path_of(b.r#trait);
+                    let Some(laws) = env.law_guards.get(tr) else {
+                        continue;
+                    };
+                    for (m, gs) in laws {
+                        let available = gs.iter().all(|(i, want)| {
+                            let actual = if *i == 0 {
+                                q
+                            } else {
+                                let Some(&u) = b.args.get(i - 1) else {
+                                    return false;
+                                };
+                                let t::Ty::Param(x) = d.ty(u) else {
+                                    let t::LawCondition::Trait(want) = want else {
+                                        return false;
+                                    };
+                                    return ground_receiver(d, u).is_some_and(|r| {
+                                        env.field_witnesses.contains_key(&c::kernel::dict_name(
+                                            &r,
+                                            &env.core_trait(want),
+                                        ))
+                                    });
+                                };
+                                let Some(a) = f.type_params.iter().find(|a| a.name == *x) else {
+                                    return false;
+                                };
+                                a
+                            };
+                            let want = match want {
+                                t::LawCondition::Copy => return actual.copy,
+                                t::LawCondition::Discard => return !actual.maybe_linear,
+                                t::LawCondition::Logical => return actual.logical,
+                                t::LawCondition::Trait(name) => name,
+                            };
+                            actual.bounds.iter().any(|p| {
+                                let got = d.path_of(p.r#trait);
+                                got == want || env.supers_of(got).contains(&want.as_str())
+                            })
+                        });
+                        if available {
+                            active.push((slot, j, m.clone()));
+                        }
+                    }
+                }
+            }
+            if !active.is_empty() {
+                env.active_laws
+                    .insert(d.path_of(d.path).to_string(), active);
             }
         }
         // The witness of each implementation of a trait with logical members,
@@ -3512,7 +3630,15 @@ fn elaborate_with_reads(
             // A trait without an interface: its member says why, if it is
             // the one that does not lower.
             let m = &env.members[&name];
-            if !env.interfaces.contains_key(&m.r#trait) {
+            if !env
+                .interfaces
+                .get(&m.r#trait)
+                .is_some_and(|iface| iface.members.iter().any(|(n, _)| *n == m.name))
+                && !env
+                    .parameter_laws
+                    .get(&m.r#trait)
+                    .is_some_and(|ls| ls.iter().any(|(n, _)| *n == m.name))
+            {
                 tys.member_type(f, &m.r#trait)?;
             }
             Ok(Elaborated::Nothing)
@@ -3788,6 +3914,8 @@ fn elaborate_with_reads(
                 })
                 .unwrap_or_default();
             let trait_decl = c::TraitDecl {
+                member_bounds: vec![],
+                param_classes: tr.param_classes.clone(),
                 assoc_bounds,
                 supers,
                 super_dicts,
@@ -4458,6 +4586,10 @@ fn build_interface(
             let Some((md, f)) = inputs.logic_fn(d.path_of(*p)) else {
                 continue;
             };
+            if tr.law_guards.iter().any(|(n, _)| n == m) && matches!(md.ty(f.ret), t::Ty::Proof(_))
+            {
+                continue;
+            }
             fields.push((m, md, f));
         }
         // A default may use a required method declared later. Order the
@@ -17122,10 +17254,17 @@ impl<'a> Body<'a> {
             .bound_traits
             .get(self.tys.d.path_of(callee.item))
         {
-            for (tr, r) in bounds.iter().flatten().zip(&callee.impls) {
-                if let Some(laws) = self.tys.env.parameter_laws.get(tr) {
-                    for (m, _) in laws {
-                        indices.push(self.tys.law_value(node, tr, m, r, None)?);
+            let path = self.tys.d.path_of(callee.item);
+            let mut refs = callee.impls.iter();
+            for (i, group) in bounds.iter().enumerate() {
+                for (j, tr) in group.iter().enumerate() {
+                    let Some(r) = refs.next() else { break };
+                    if let Some(laws) = self.tys.env.parameter_laws.get(tr) {
+                        for (m, _) in laws {
+                            if self.tys.env.law_required(path, i, j, tr, m) {
+                                indices.push(self.tys.law_value(node, tr, m, r, None)?);
+                            }
+                        }
                     }
                 }
             }

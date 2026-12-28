@@ -1,6 +1,7 @@
 # RFC 0173: Traits required whenever a condition holds
 
-- **Status:** accepted
+- **Status:** superseded
+- **Superseded by:** RFC 0183
 - **Issue:** issues/whenever-traits.md
 - **Supersedes:** none
 

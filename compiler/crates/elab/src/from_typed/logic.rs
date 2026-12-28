@@ -3549,7 +3549,7 @@ impl Types<'_> {
                 };
                 Ok(t_::apps(
                     t_::c(f, &[]),
-                    self.generic_args(node, f, &callee, interface)?,
+                    self.arguments_at(node, f, &callee, interface, Some(self.d.path_of(*path)))?,
                 ))
             }
             _ => unsupported(node, "a law without its declared trait evidence"),
@@ -4484,12 +4484,13 @@ impl Types<'_> {
             }
         }
         out.extend(self.where_vars(path).into_iter().filter_map(|(_, x)| x));
-        for g in generics {
+        for (slot, g) in generics.iter().enumerate() {
             for (j, (tr, _)) in g.bounds.iter().enumerate() {
                 if let Some(laws) = self.env.parameter_laws.get(tr) {
                     let index = g.bounds[..j].iter().filter(|(p, _)| p == tr).count();
                     out.extend(
                         laws.iter()
+                            .filter(|(m, _)| self.env.law_required(path, slot, j, tr, m))
                             .map(|(m, _)| Self::law_var(&g.name, tr, index, m)),
                     );
                 }
@@ -9574,6 +9575,21 @@ impl Types<'_> {
         callee: &t::Callee,
         interface: Option<&str>,
     ) -> R<Vec<c::TmTree>> {
+        self.arguments_at(node, path, callee, interface, None)
+    }
+
+    /// A guarded proof implementation has the implementation's bounds,
+    /// then the method's own bounds on each parameter. The selection for
+    /// the former is stored at the call. Specialize the latter against
+    /// the very same arguments, retaining their checked dictionaries.
+    fn arguments_at(
+        &self,
+        node: t::NodeId,
+        path: &str,
+        callee: &t::Callee,
+        interface: Option<&str>,
+        provider: Option<&str>,
+    ) -> R<Vec<c::TmTree>> {
         let Some(generics) = self.env.logic_generics.get(path) else {
             return match callee.types.is_empty() && callee.impls.is_empty() {
                 true => Ok(vec![]),
@@ -9615,18 +9631,73 @@ impl Types<'_> {
         }
         let mut proofs = vec![];
         let mut impls = callee.impls.iter();
-        for (g, u) in generics.iter().zip(&callee.types) {
+        for (slot, (g, u)) in generics.iter().zip(&callee.types).enumerate() {
             let (name, bounds) = (&g.name, &g.bounds);
             // each bound's arguments, then in the binders' order
             let mut chunks: Vec<Vec<c::TmTree>> = vec![];
-            for (tr, fixed) in bounds {
+            for (j, (tr, fixed)) in bounds.iter().enumerate() {
                 let mut out = vec![];
+                if let Some(provider) = provider
+                    && j >= self
+                        .env
+                        .bound_traits
+                        .get(provider)
+                        .and_then(|ps| ps.get(slot))
+                        .map_or(0, Vec::len)
+                {
+                    if let Some(iface) = self.env.interfaces.get(tr) {
+                        if iface
+                            .assocs
+                            .iter()
+                            .any(|n| !fixed.contains(n) && !n.starts_with('$'))
+                        {
+                            return unsupported(node, "a guarded law with open associated types");
+                        }
+                        if let Some(a) = self.bound_param(*u) {
+                            let Some(b) = self
+                                .scope_params()
+                                .iter()
+                                .find(|p| p.name == a)
+                                .and_then(|p| {
+                                    p.bounds.iter().find(|b| {
+                                        self.d.path_of(b.r#trait) == tr && b.args.is_empty()
+                                    })
+                                })
+                            else {
+                                return unsupported(
+                                    node,
+                                    "a missing parameter dictionary for a guarded law",
+                                );
+                            };
+                            out.push(self.bound_witness(node, b, *u, interface)?.1);
+                        } else {
+                            let Some(p) = super::ground_receiver(self.d, *u).and_then(|r| {
+                                self.env
+                                    .field_witnesses
+                                    .get(&k::dict_name(&r, &self.core_name(tr)))
+                            }) else {
+                                return unsupported(
+                                    node,
+                                    "a missing concrete dictionary for a guarded law",
+                                );
+                            };
+                            out.push(
+                                self.witness_selected(node, p, &[*u], &[], &[], interface)?
+                                    .0,
+                            );
+                        }
+                    }
+                    chunks.push(out);
+                    continue;
+                }
                 let Some(r) = impls.next() else {
                     return unsupported(node, "a call of a generic logic fn");
                 };
                 if let Some(laws) = self.env.parameter_laws.get(tr) {
                     for (m, _) in laws {
-                        proofs.push(self.law_value(node, tr, m, r, interface)?);
+                        if self.env.law_required(path, slot, j, tr, m) {
+                            proofs.push(self.law_value(node, tr, m, r, interface)?);
+                        }
                     }
                 }
                 let runtime_name = runtime.is_some_and(|r| r.contains(name));
@@ -9927,7 +9998,7 @@ impl Types<'_> {
         params: &[t::TyParam],
     ) -> R<Vec<(String, c::TmTree)>> {
         let mut out = vec![];
-        for q in params {
+        for (slot, q) in params.iter().enumerate() {
             for (j, b) in q.bounds.iter().enumerate() {
                 let tr = self.d.path_of(b.r#trait);
                 if let Some(laws) = self.env.parameter_laws.get(tr) {
@@ -9936,6 +10007,12 @@ impl Types<'_> {
                         .filter(|p| p.r#trait == b.r#trait)
                         .count();
                     for (name, ty) in laws {
+                        if !self
+                            .env
+                            .law_required(self.d.path_of(self.d.path), slot, j, tr, name)
+                        {
+                            continue;
+                        }
                         out.push((
                             Self::law_var(&q.name, tr, index, name),
                             self.law_type(node, &q.name, tr, &b.args, ty)?,

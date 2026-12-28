@@ -1,5 +1,5 @@
 use std::proof::Goal;
-use std::logical::{ModelOf, Equiv, TotalOrder, congr, subst};
+use std::logical::{ModelOf, TotalOrder, congr, subst};
 use std::lifetime::{Ref, Alive, Lifetime};
 use std::cmp::Ord;
 use std::hash::Hash;
@@ -9,55 +9,44 @@ pub trait Borrow<Q: ?Discard + Model>: Model {
     logic fn view(x: ModelOf<Self>) -> ModelOf<Q>;
 
     fn borrow(&self) -> (r: &Q) gives(@(r === Self::view(self)));
+
+    // Equal keys cannot split, and distinct keys cannot collapse.
+    logic fn preserves(a: ModelOf<Self>, b: ModelOf<Self>, h: @(a == b)) -> @(
+        Self::view(a) == Self::view(b)
+    )
+    where Self: Eq, Q: Eq;
+
+    logic fn reflects(
+        a: ModelOf<Self>,
+        b: ModelOf<Self>,
+        h: @(Self::view(a) == Self::view(b)),
+    ) -> @(a == b)
+    where Self: Eq, Q: Eq;
+
+    // Both representations feed the same events to the hasher.
+    logic fn preserves_trace(x: ModelOf<Self>) -> @(Self::trace(x) === Q::trace(Self::view(x)))
+    where Self: Hash, Q: Hash;
+
+    // The view preserves and reflects the non-strict order.
+    logic fn preserves_le(
+        a: ModelOf<Self>,
+        b: ModelOf<Self>,
+        h: @(<ModelOf<Self> as TotalOrder>::le(a, b)),
+    ) -> @(<ModelOf<Q> as TotalOrder>::le(Self::view(a), Self::view(b)))
+    where Self: Ord, Q: Ord;
+
+    logic fn reflects_le(
+        a: ModelOf<Self>,
+        b: ModelOf<Self>,
+        h: @(<ModelOf<Q> as TotalOrder>::le(Self::view(a), Self::view(b))),
+    ) -> @(<ModelOf<Self> as TotalOrder>::le(a, b))
+    where Self: Ord, Q: Ord;
 }
 
 // When the loan ends, the same view must describe the updated source.
 pub trait BorrowMut<Q: ?Discard + Model>: Borrow<Q> {
     fn borrow_mut(&mut self) -> (r: &mut Q)
         gives(@(r === Self::view(self)), @(final!(r) === Self::view(final!(self))));
-}
-
-// Require this bound for equality lookup. Equal keys cannot split, and
-// distinct keys cannot collapse to the same query.
-pub trait BorrowEq<Q: ?Discard + Model>: Borrow<Q>
-whenever Self: Eq, Q: Eq
-where ModelOf<Self>: Equiv, ModelOf<Q>: Equiv
-{
-    logic fn preserves(a: ModelOf<Self>, b: ModelOf<Self>, h: @(a == b)) -> @(
-        Self::view(a) == Self::view(b)
-    );
-
-    logic fn reflects(
-        a: ModelOf<Self>,
-        b: ModelOf<Self>,
-        h: @(Self::view(a) == Self::view(b)),
-    ) -> @(a == b);
-}
-
-// A hash lookup must issue the same events for either representation.
-pub trait BorrowHash<Q: ?Discard + Model>: BorrowEq<Q>
-whenever Self: Hash, Q: Hash
-where ModelOf<Self>: Equiv, ModelOf<Q>: Equiv
-{
-    logic fn preserves_trace(x: ModelOf<Self>) -> @(Self::trace(x) === Q::trace(Self::view(x)));
-}
-
-// Ordered lookup preserves and reflects the non-strict order.
-pub trait BorrowOrd<Q: ?Discard + Model>: BorrowEq<Q>
-whenever Self: Ord, Q: Ord
-where ModelOf<Self>: TotalOrder, ModelOf<Q>: TotalOrder
-{
-    logic fn preserves_le(
-        a: ModelOf<Self>,
-        b: ModelOf<Self>,
-        h: @(<ModelOf<Self> as TotalOrder>::le(a, b)),
-    ) -> @(<ModelOf<Q> as TotalOrder>::le(Self::view(a), Self::view(b)));
-
-    logic fn reflects_le(
-        a: ModelOf<Self>,
-        b: ModelOf<Self>,
-        h: @(<ModelOf<Q> as TotalOrder>::le(Self::view(a), Self::view(b))),
-    ) -> @(<ModelOf<Self> as TotalOrder>::le(a, b));
 }
 
 // Both ways of making an owned value round-trip through its borrowed view.
@@ -112,6 +101,56 @@ impl<T: ?Discard> Borrow<T> for (T,) {
     fn borrow(&self) -> (r: &T) gives(@(r === unfold!(Self::view(self)))) {
         &self.0
     }
+
+    logic fn preserves(a: ModelOf<Self>, b: ModelOf<Self>, h: @(a == b)) -> @(
+        Self::view(a) == Self::view(b)
+    )
+    where Self: Eq, T: Eq
+    {
+        prove!(_) by |g: Goal| g.open(names!(Self::view)).open(names!(Self::view)).check()
+    }
+
+    logic fn reflects(
+        a: ModelOf<Self>,
+        b: ModelOf<Self>,
+        h: @(Self::view(a) == Self::view(b)),
+    ) -> @(a == b)
+    where Self: Eq, T: Eq
+    {
+        let x: @(Self::view(a) === a.0) = prove!(_) by |g: Goal| g.open(names!(Self::view)).check();
+        let y: @(Self::view(b) === b.0) = prove!(_) by |g: Goal| g.open(names!(Self::view)).check();
+        let p = subst(x, |z: ModelOf<T>| z == Self::view(b), h);
+        subst(y, |z: ModelOf<T>| a.0 == z, p)
+    }
+
+    logic fn preserves_trace(x: ModelOf<Self>) -> @(Self::trace(x) === T::trace(Self::view(x)))
+    where Self: Hash, T: Hash
+    {
+        prove!(_) by |g: Goal| g.open(names!(Self::view)).check()
+    }
+
+    logic fn preserves_le(
+        a: ModelOf<Self>,
+        b: ModelOf<Self>,
+        h: @(<ModelOf<Self> as TotalOrder>::le(a, b)),
+    ) -> @(<ModelOf<T> as TotalOrder>::le(Self::view(a), Self::view(b)))
+    where Self: Ord, T: Ord
+    {
+        prove!(_) by |g: Goal| g.open(names!(Self::view)).open(names!(Self::view)).check()
+    }
+
+    logic fn reflects_le(
+        a: ModelOf<Self>,
+        b: ModelOf<Self>,
+        h: @(<ModelOf<T> as TotalOrder>::le(Self::view(a), Self::view(b))),
+    ) -> @(<ModelOf<Self> as TotalOrder>::le(a, b))
+    where Self: Ord, T: Ord
+    {
+        let x: @(Self::view(a) === a.0) = prove!(_) by |g: Goal| g.open(names!(Self::view)).check();
+        let y: @(Self::view(b) === b.0) = prove!(_) by |g: Goal| g.open(names!(Self::view)).check();
+        let p = subst(x, |z: ModelOf<T>| <ModelOf<T> as TotalOrder>::le(z, Self::view(b)), h);
+        subst(y, |z: ModelOf<T>| <ModelOf<T> as TotalOrder>::le(a.0, z), p)
+    }
 }
 
 impl<T: ?Discard> BorrowMut<T> for (T,) {
@@ -125,52 +164,6 @@ impl<T: ?Discard> BorrowMut<T> for (T,) {
     }
 }
 
-impl<T: ?Discard + Eq> BorrowEq<T> for (T,) {
-    logic fn preserves(a: ModelOf<Self>, b: ModelOf<Self>, h: @(a == b)) -> @(
-        Self::view(a) == Self::view(b)
-    ) {
-        prove!(_) by |g: Goal| g.open(names!(Self::view)).open(names!(Self::view)).check()
-    }
-
-    logic fn reflects(
-        a: ModelOf<Self>,
-        b: ModelOf<Self>,
-        h: @(Self::view(a) == Self::view(b)),
-    ) -> @(a == b) {
-        let x: @(Self::view(a) === a.0) = prove!(_) by |g: Goal| g.open(names!(Self::view)).check();
-        let y: @(Self::view(b) === b.0) = prove!(_) by |g: Goal| g.open(names!(Self::view)).check();
-        let p = subst(x, |z: ModelOf<T>| z == Self::view(b), h);
-        subst(y, |z: ModelOf<T>| a.0 == z, p)
-    }
-}
-
-impl<T: Hash> BorrowHash<T> for (T,) {
-    logic fn preserves_trace(x: ModelOf<Self>) -> @(Self::trace(x) === T::trace(Self::view(x))) {
-        prove!(_) by |g: Goal| g.open(names!(Self::view)).check()
-    }
-}
-
-impl<T: ?Discard + Ord> BorrowOrd<T> for (T,) {
-    logic fn preserves_le(
-        a: ModelOf<Self>,
-        b: ModelOf<Self>,
-        h: @(<ModelOf<Self> as TotalOrder>::le(a, b)),
-    ) -> @(<ModelOf<T> as TotalOrder>::le(Self::view(a), Self::view(b))) {
-        prove!(_) by |g: Goal| g.open(names!(Self::view)).open(names!(Self::view)).check()
-    }
-
-    logic fn reflects_le(
-        a: ModelOf<Self>,
-        b: ModelOf<Self>,
-        h: @(<ModelOf<T> as TotalOrder>::le(Self::view(a), Self::view(b))),
-    ) -> @(<ModelOf<Self> as TotalOrder>::le(a, b)) {
-        let x: @(Self::view(a) === a.0) = prove!(_) by |g: Goal| g.open(names!(Self::view)).check();
-        let y: @(Self::view(b) === b.0) = prove!(_) by |g: Goal| g.open(names!(Self::view)).check();
-        let p = subst(x, |z: ModelOf<T>| <ModelOf<T> as TotalOrder>::le(z, Self::view(b)), h);
-        subst(y, |z: ModelOf<T>| <ModelOf<T> as TotalOrder>::le(a.0, z), p)
-    }
-}
-
 impl Borrow<bool> for bool {
     logic fn view(x: bool) -> bool {
         x
@@ -178,6 +171,46 @@ impl Borrow<bool> for bool {
 
     fn borrow(&self) -> (r: &bool) gives(@(r === unfold!(Self::view(self)))) {
         &self
+    }
+
+    logic fn preserves(a: bool, b: bool, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, bool: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: bool, b: bool, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, bool: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: bool) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, bool: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: bool| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: bool, b: bool, h: @(<bool as TotalOrder>::le(a, b))) -> @(
+        <bool as TotalOrder>::le(Self::view(a), Self::view(b))
+    )
+    where Self: Ord, bool: Ord
+    {
+        prove!(_) by |g: Goal| g.open(names!(Self::view)).open(names!(Self::view)).check()
+    }
+
+    logic fn reflects_le(
+        a: bool,
+        b: bool,
+        h: @(<bool as TotalOrder>::le(Self::view(a), Self::view(b))),
+    ) -> @(<bool as TotalOrder>::le(a, b))
+    where Self: Ord, bool: Ord
+    {
+        let x: @(Self::view(a) === a) = prove!(_) by |g: Goal| g.open(names!(Self::view)).check();
+        let y: @(Self::view(b) === b) = prove!(_) by |g: Goal| g.open(names!(Self::view)).check();
+        let p = subst(x, |z: bool| <bool as TotalOrder>::le(z, Self::view(b)), h);
+        subst(y, |z: bool| <bool as TotalOrder>::le(a, z), p)
     }
 }
 
@@ -189,23 +222,6 @@ impl BorrowMut<bool> for bool {
         )
     {
         &mut self
-    }
-}
-
-impl BorrowEq<bool> for bool {
-    logic fn preserves(a: bool, b: bool, h: @(a == b)) -> @(Self::view(a) == Self::view(b)) {
-        prove!(_) by |g: Goal| g.search(names!(Self::view))
-    }
-
-    logic fn reflects(a: bool, b: bool, h: @(Self::view(a) == Self::view(b))) -> @(a == b) {
-        prove!(_) by |g: Goal| g.search(names!(Self::view))
-    }
-}
-
-impl BorrowHash<bool> for bool {
-    logic fn preserves_trace(x: bool) -> @(Self::trace(x) === Self::trace(Self::view(x))) {
-        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
-        congr(e, |a: bool| Self::trace(a))
     }
 }
 
@@ -225,25 +241,6 @@ impl ToOwned for bool {
     }
 }
 
-impl BorrowOrd<bool> for bool {
-    logic fn preserves_le(a: bool, b: bool, h: @(<bool as TotalOrder>::le(a, b))) -> @(
-        <bool as TotalOrder>::le(Self::view(a), Self::view(b))
-    ) {
-        prove!(_) by |g: Goal| g.open(names!(Self::view)).open(names!(Self::view)).check()
-    }
-
-    logic fn reflects_le(
-        a: bool,
-        b: bool,
-        h: @(<bool as TotalOrder>::le(Self::view(a), Self::view(b))),
-    ) -> @(<bool as TotalOrder>::le(a, b)) {
-        let x: @(Self::view(a) === a) = prove!(_) by |g: Goal| g.open(names!(Self::view)).check();
-        let y: @(Self::view(b) === b) = prove!(_) by |g: Goal| g.open(names!(Self::view)).check();
-        let p = subst(x, |z: bool| <bool as TotalOrder>::le(z, Self::view(b)), h);
-        subst(y, |z: bool| <bool as TotalOrder>::le(a, z), p)
-    }
-}
-
 impl Borrow<char> for char {
     logic fn view(x: Nat) -> Nat {
         x
@@ -251,6 +248,30 @@ impl Borrow<char> for char {
 
     fn borrow(&self) -> (r: &char) gives(@(r === unfold!(Self::view(self)))) {
         &self
+    }
+
+    logic fn preserves(a: Nat, b: Nat, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, char: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Nat, b: Nat, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, char: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_le(a: Nat, b: Nat, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, char: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Nat, b: Nat, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, char: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
     }
 }
 
@@ -262,26 +283,6 @@ impl BorrowMut<char> for char {
         )
     {
         &mut self
-    }
-}
-
-impl BorrowEq<char> for char {
-    logic fn preserves(a: Nat, b: Nat, h: @(a == b)) -> @(Self::view(a) == Self::view(b)) {
-        prove!(_) by |g: Goal| g.search(names!(Self::view))
-    }
-
-    logic fn reflects(a: Nat, b: Nat, h: @(Self::view(a) == Self::view(b))) -> @(a == b) {
-        prove!(_) by |g: Goal| g.search(names!(Self::view))
-    }
-}
-
-impl BorrowOrd<char> for char {
-    logic fn preserves_le(a: Nat, b: Nat, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b)) {
-        prove!(_) by |g: Goal| g.search(names!(Self::view))
-    }
-
-    logic fn reflects_le(a: Nat, b: Nat, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b) {
-        prove!(_) by |g: Goal| g.search(names!(Self::view))
     }
 }
 

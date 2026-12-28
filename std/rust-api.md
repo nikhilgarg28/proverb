@@ -106,22 +106,18 @@ APIs. They have no direct module-for-module Rust equivalent.
 
 `Borrow<Q>` identifies the exact logical view returned by `borrow`.
 `BorrowMut<Q>` also ties the final view to the final returned place.
-Neither operation requires equality. The crate implementing `Borrow<Q>`
-must also prove `BorrowEq<Q>` whenever both representations implement
-`Eq`. That in turn requires `BorrowHash<Q>` when both implement `Hash`
-and `BorrowOrd<Q>` when both implement `Ord`. The compiler checks each
-obligation even if no caller uses the view.
+Neither operation requires equality.
 
-Generic callers name the evidence they need. For example, a hash lookup
-uses `K: BorrowHash<Q>` and `Q: Hash`. Separate bounds `K: Borrow<Q> + Hash`
-and `Q: Hash` do not supply the trace proof.
+When a law applies, the implementation supplies it directly on
+`Borrow<Q>`, repeating the method conditions. The compiler checks these
+obligations even when no caller uses the view.
 
-| Operation | Required evidence |
+| Operation | Caller bounds and available methods |
 |---|---|
-| Read or update | `Borrow<Q>` or `BorrowMut<Q>` |
-| Compare keys | `BorrowEq<Q>` proves both preservation and reflection of model equivalence. |
-| Hash lookup | `BorrowHash<Q>` adds equality of the entire input trace. |
-| Ordered lookup | `BorrowOrd<Q>` adds preservation and reflection of the non-strict order. |
+| Read or update | `K: Borrow<Q>` or `K: BorrowMut<Q>` |
+| Compare keys | `K: Borrow<Q> + Eq, Q: Eq` gives `preserves` and `reflects`. |
+| Hash lookup | `K: Borrow<Q> + Hash, Q: Hash` gives `preserves_trace`. |
+| Ordered lookup | `K: Borrow<Q> + Ord, Q: Ord` gives `preserves_le` and `reflects_le`. |
 
 The [lookup example](../compiler/crates/testkit/tests/source-runs/borrow.prvb)
 compares keys by ID and borrows their ID field. Borrowing an ignored field can
@@ -129,7 +125,7 @@ split equal keys. A constant view can collapse distinct keys. The compiler
 checks the law bodies when admitting each implementation. The example
 also forwards each law through its declared bound. For instance, a
 generic hash lookup can call
-`<K as BorrowHash<Q>>::preserves_trace(x)` to transport the trace from
+`<K as Borrow<Q>>::preserves_trace(x)` to transport the trace from
 the stored key to its view.
 
 All twelve integer types and bool have identity views, all three compatibility

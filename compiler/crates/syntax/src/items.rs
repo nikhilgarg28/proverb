@@ -931,10 +931,6 @@ impl P<'_> {
     }
 
     fn where_clause(&mut self) {
-        self.predicates(WhereClause);
-    }
-
-    fn predicates(&mut self, clause: Kind) {
         let m = self.open();
         self.bump();
         loop {
@@ -947,7 +943,7 @@ impl P<'_> {
                 break;
             }
         }
-        self.close(m, clause);
+        self.close(m, WhereClause);
     }
 
     /// What follows the name of a struct, enum, union or trait, up to
@@ -1006,9 +1002,6 @@ impl P<'_> {
                 self.eat(Bang);
             }
             self.bounds();
-        }
-        if !class && self.at_word(0, "whenever") {
-            self.predicates(WheneverClause);
         }
         if self.at(Where) {
             self.where_clause();
