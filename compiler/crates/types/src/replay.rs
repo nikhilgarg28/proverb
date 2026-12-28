@@ -208,6 +208,12 @@ impl Export {
         checked.chain(self.reads.iter().map(|key| (key, false)))
     }
 
+    pub(crate) fn calls_template(&self, sigs: &crate::Sigs) -> bool {
+        self.callees
+            .iter()
+            .any(|(_, id)| sigs.is_template(id.0 as usize))
+    }
+
     pub fn summary(&self) -> FnResult {
         FnResult {
             locals: self.locals.clone(),

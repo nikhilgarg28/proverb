@@ -169,7 +169,7 @@ pub fn fn_path(resolved: &Resolved, sigs: &Sigs, id: FnId) -> String {
         && sigs.fn_of_item.get(&item) == Some(&id)
         && matches!(
             resolved.world.item(item).kind,
-            ItemKind::Fn | ItemKind::Const
+            ItemKind::Fn | ItemKind::Const | ItemKind::Macro
         )
     {
         return item_path(resolved, sigs, item);
@@ -4455,9 +4455,39 @@ impl<'a> Emit<'a> {
         })
     }
 
+    /// During template export the parameter's typed read marks a splice.
+    /// Placement substitutes the argument's code at that read.
+    fn template_code(n: Node<'a>) -> Option<Node<'a>> {
+        matches!(n.kind(), K::TemplateExpr | K::Splice)
+            .then(|| n.children().find(|c| !c.is_token()))
+            .flatten()
+    }
+
+    fn macro_use(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        let (sig, callee) = self.callee(n)?;
+        let args = n
+            .children()
+            .filter(|c| !c.is_token())
+            .skip(1)
+            .map(|a| self.value(a))
+            .collect::<R<Vec<_>>>()?;
+        if args.len() != sig.params.len() {
+            return unsupported(n, "a use with a different number of arguments");
+        }
+        let needs = self.call_needs(n, sig, &callee.types)?;
+        Ok(t::ExprKind::Call {
+            callee,
+            args,
+            needs,
+        })
+    }
+
     /// An expression read for its value: a place is read by a move or a
     /// copy.
     fn value(&mut self, n: Node<'a>) -> R<t::Expr> {
+        if let Some(code) = Self::template_code(n) {
+            return self.value(code);
+        }
         if let Some(at) = self.returns.iter().position(|&r| r == n.index()) {
             self.returns.swap_remove(at);
             let value = self.value(n)?;
@@ -4776,6 +4806,9 @@ impl<'a> Emit<'a> {
     }
 
     pub(super) fn expr(&mut self, n: Node<'a>) -> R<t::Expr> {
+        if let Some(code) = Self::template_code(n) {
+            return self.expr(code);
+        }
         if (n.kind() == K::ClosureExpr && self.is_proof(n))
             || n.kind() == K::WitnessExpr
             || self.matches_proof(n)
@@ -5151,6 +5184,7 @@ impl<'a> Emit<'a> {
                 self.logic = was;
                 return e;
             }
+            K::BangExpr => self.macro_use(n)?,
             K::CallExpr => self.call(n)?,
             K::MethodCall => self.method_call(n)?,
             K::StructExpr => self.struct_expr(n)?,
@@ -8312,7 +8346,13 @@ pub fn into_shared(resolved: &Resolved, mut checked: crate::Checked) -> Vec<Shar
     checked
         .exported
         .take()
-        .map(|trees| trees.iter().cloned().collect())
+        .map(|trees| {
+            trees
+                .iter()
+                .filter(|e| crate::templates::visible(resolved, &checked.sigs, e))
+                .cloned()
+                .collect()
+        })
         .unwrap_or_else(|| {
             emit_all(resolved, &checked)
                 .into_iter()
@@ -8329,6 +8369,7 @@ pub fn into_trees(resolved: &Resolved, mut checked: crate::Checked) -> Vec<Expor
         .map(|trees| {
             trees
                 .iter()
+                .filter(|e| crate::templates::visible(resolved, &checked.sigs, e))
                 .cloned()
                 .map(|(f, t)| (f, t.map(std::sync::Arc::unwrap_or_clone)))
                 .collect()
@@ -8344,6 +8385,7 @@ pub fn emit_all(resolved: &Resolved, checked: &crate::Checked) -> Vec<(u32, R<t:
     if let Some(trees) = &checked.exported {
         return trees
             .iter()
+            .filter(|e| crate::templates::visible(resolved, &checked.sigs, e))
             .map(|(f, t)| (*f, t.as_deref().cloned().map_err(Clone::clone)))
             .collect();
     }
@@ -8623,8 +8665,28 @@ fn emit_where(
 ) -> Vec<(u32, String, R<t::TypedDecl>)> {
     let sigs = &checked.sigs;
     let mut out = non_functions(resolved, checked, &wanted);
+    let mut templates = crate::templates::Templates::default();
+    for &i in &sigs.macro_fns {
+        let f = &sigs.fns[i];
+        if !wanted(f.file) {
+            continue;
+        }
+        let id = FnId(i as u32);
+        let body = checked.bodies.get(i).and_then(Option::as_ref);
+        let tree = function(resolved, sigs, id, body).map(|(tree, _)| std::sync::Arc::new(tree));
+        if let Err(err) = &tree {
+            out.push((
+                f.file.0,
+                format!("macro {}", fn_path(resolved, sigs, id)),
+                Err(err.clone()),
+            ));
+        }
+        templates.insert(resolved, sigs, i, Some(&tree));
+    }
     let fns: Vec<_> = (sigs.fns.numbered())
-        .filter(|(_, f)| f.restated_by.is_none() && wanted(f.file))
+        .filter(|(id, f)| {
+            f.restated_by.is_none() && wanted(f.file) && !sigs.is_template(id.0 as usize)
+        })
         .collect();
     out.extend(proverb_work::map_items(fns.len(), threads, |k| {
         let (id, f) = fns[k];
@@ -8637,7 +8699,10 @@ fn emit_where(
         (
             f.file.0,
             format!("fn {}", fn_path(resolved, sigs, id)),
-            function(resolved, sigs, id, body).map(|(tree, _)| tree),
+            function(resolved, sigs, id, body).and_then(|(mut tree, _)| {
+                templates.place(&mut tree)?;
+                Ok(tree)
+            }),
         )
     }));
     out

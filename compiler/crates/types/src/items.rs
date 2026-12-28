@@ -702,6 +702,10 @@ type PrimitiveMethods = std::sync::Arc<FastMap<String, Vec<SelectedMethod>>>;
 
 #[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Sigs {
+    /// Fixed templates in function order. Rebuild while assigning the
+    /// merged function numbers, including on a file-shard hit.
+    #[serde(skip)]
+    pub(crate) macro_fns: Vec<usize>,
     #[serde(skip)]
     pub(crate) solver: crate::queries::Catalog,
     /// Which parameters each run-time struct and enum holds inline
@@ -3994,6 +3998,9 @@ pub(crate) fn collect_with_cache(
     for (i, f) in sigs.fns.indexed_from(first) {
         if let Some(item) = sigs.identities.item_at(f.file, f.node) {
             sigs.fn_of_item.insert(item, FnId(i as u32));
+            if resolved.world.item(item).kind == ItemKind::Macro {
+                sigs.macro_fns.push(i);
+            }
         }
     }
     (finish(sigs, resolved), reuse, differs)
