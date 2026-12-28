@@ -36,7 +36,8 @@ def uniform (w : World) (i : TraitInstance) (bounds : Array TraitApplication)
   let ns := (List.range i.generics.size).filter (i.generics[·]!.kind != .type)
   let used := (bounds.toList.flatMap head ++ eqs.toList.flatMap fun e =>
     [e.projection,e.value]).flatMap variables
-  slots.length == ns.length && ns.all fun n => slots.contains (.param n) && !used.contains n
+  slots.length == ns.length && ns.all fun n =>
+    slots.contains (.param n) && !used.contains n && !i.generics[n]!.closed
 
 /-- All the headers in one region share one substitution. Index variables
 from distinct headers may coincide, those from a single header may not. -/
@@ -47,6 +48,7 @@ structure Region where
   bounds : Array TraitApplication := #[]
   outputs : Array (Ty × Ty) := #[]
   classes : Array (Ty × Bool × Bool) := #[]
+  markers : Array (Ty × String) := #[]
   deriving Inhabited
 
 abbrev Result := Except Unit
@@ -103,12 +105,78 @@ def intersect (w : World) (r : Region) (xs ys : List Ty) (limit : Nat) (fits : T
     if actual.eraseDups != actual then throw ()
   return some {r with sub}
 
+/-- Only a definite failure on a concrete constructor excludes a
+region. An exhausted traversal rejects the obligation instead. -/
+def markerParams (w : World) (c : String) (t : Ty) (fuel : Nat := 128) :
+    Result (Option (List Nat)) := do
+  let fuel + 1 := fuel | throw ()
+  if c == "Closed" then return some (variables t)
+  let all (ts : List Ty) : Result (Option (List Nat)) := do
+    let mut ns := []
+    for arg in ts do
+      let some more ← markerParams w c arg fuel | return none
+      ns := more ++ ns
+    return some ns
+  let holds (b : Bool) := if b then some ([] : List Nat) else none
+  match t with
+  | .param n => return some [n]
+  | .tuple ts => all ts
+  | .array t _ => if c == "Logical" then return none else markerParams w c t fuel
+  | .slice t => if c == "Literal" then markerParams w c t fuel else return none
+  | .adt key args =>
+    let some a := w.adts[key]? | throw ()
+    if c == "Phantom" && hasClass w a.file a.node "Logical" then return some []
+    unless hasClass w a.file a.node c do return none
+    if c != "Literal" then return some []
+    all ((a.fields.toList.map (·.ty) ++ a.variants.toList.flatMap (·.2)).map
+      (·.subst args.toArray))
+  | .nat | .logicInt | .prop | .proof | .arrow .. | .snap _ => return holds (c != "Literal")
+  | .bool => return holds (c == "Logical" || c == "Literal")
+  | .int _ | .float _ | .char | .str => return holds (c == "Literal")
+  | .never => return holds (c == "Phantom")
+  | .assoc key _ _ => return holds (w.lang.get? "model" == some key && c != "Literal")
+  | .error => throw ()
+  | _ => return none
+
+def satisfies (w : World) (sc : TyScope) (facts : Array TraitApplication) (t : Ty) (c : String) :
+    Bool := Id.run do
+  if c == "Copy" || c == "Discard" then
+    let .ok none := Queries.checkRequirements w sc facts [(t,c == "Copy",c == "Discard")] #[] | return false
+    return true
+  let .ok (some ns) := markerParams w c t | return false
+  return ns.all fun n => sc.generics[n]?.any (classGiven · c)
+
+/-- Check the source markers separately from the generic query, which
+represents only Copy and Discard. Keep every ordinary requirement. -/
+def instanceClasses (w : World) (sc : TyScope) (facts : Array TraitApplication)
+    (i : TraitInstance) (args : Array Ty) : Bool := Id.run do
+  let other := fun c => c != "Copy" && c != "Discard"
+  for (g,t) in i.generics.zip args do
+    for c in g.classes.filter other do
+      unless satisfies w sc facts t c do return false
+  let ownership := fun fi (g : Generic) =>
+    { g with boundNodes := g.boundNodes.filter fun b => !((typeClass? w fi b).any other) }
+  return Queries.instanceClasses w {sc with generics := sc.generics.map (ownership sc.file)}
+    facts {i with generics := i.generics.map (ownership i.file)} args
+
+def Region.addClass (r : Region) (t : Ty) (c : String) : Region :=
+  if c == "Copy" || c == "Discard" then
+    {r with classes := r.classes.push (t,c == "Copy",true)}
+  else {r with markers := r.markers.push (t,c)}
+
 /-- For structural classes the premises form a conjunction. Relax each
 variable in turn from the strongest assignment to recover that conjunction.
 A symbolic output can acquire a class later and cannot prove emptiness. -/
 def reduceClasses (w : World) (file : Nat) (r : Region) (normalize : Ty → Ty)
     (projected : Ty → Bool) (facts : Array TraitApplication) : Result (Option TyScope) := do
   let mut gs := r.gs
+  for (arg,c) in r.markers do
+    let t := normalize (arg.subst r.sub)
+    let some ns ← markerParams w c t | do
+      if projected t then continue
+      return none
+    for n in ns do
+      gs := gs.modify n fun g => g.withClasses (c :: g.classes)
   for (arg,copy,discard) in r.classes do
     let t := normalize (arg.subst r.sub)
     if let .param n := t then

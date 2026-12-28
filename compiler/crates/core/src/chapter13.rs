@@ -1793,6 +1793,14 @@ pub struct OwnModel {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TraitDecl {
+    /// Enclosing parameters as refined by a required method. Defaults
+    /// already retain this information in their function signature.
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub member_bounds: Vec<(String, Vec<TyParam>)>,
+    /// Explicit ownership requirements on Self or a trait argument.
+    /// Each pair gives the Copy and Discard requirements in that order.
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub param_classes: Vec<(String, (bool, bool))>,
     pub name: String,
     pub interface: Tm,
     /// The trait's type parameters after the receiver.

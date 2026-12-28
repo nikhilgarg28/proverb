@@ -5,7 +5,8 @@
 //! lead back to it (`core.check.trait.acyclic`). These checks are all the
 //! search for implementations needs to end; no other analysis runs.
 
-pub(crate) mod whenever;
+pub(crate) mod markers;
+pub(crate) mod omission;
 
 use crate::codes;
 use crate::items::{Generic, GenericKind, ImplSig, Reader, Sigs, TraitApplication};
@@ -620,13 +621,6 @@ fn acyclic(reader: &Reader<'_>, sigs: &Sigs) -> (Vec<(FileId, Diagnostic)>, Hash
         let name = |k: usize| reader.item(ids[k]).name.clone();
         let decl = reader.node(tr.file, tr.node);
         let at = decl.child(K::Ident).map_or(decl.span(), |n| n.span());
-        let conditional = path.iter().any(|&k| {
-            let t = &sigs.traits[&ids[k]];
-            reader
-                .node(t.file, t.node)
-                .child(K::WheneverClause)
-                .is_some()
-        });
         let chain = path
             .iter()
             .map(|&k| format!("`{}`", name(k)))
@@ -641,11 +635,7 @@ fn acyclic(reader: &Reader<'_>, sigs: &Sigs) -> (Vec<(FileId, Diagnostic)>, Hash
                 "required again through its own requirements",
             )
             .note(chain)
-            .help(if conditional {
-                "break the cycle by removing a supertrait, a `whenever` guard or a `where` bound"
-            } else {
-                "remove one of these supertraits or `where` bounds"
-            }),
+            .help("remove one of these supertraits or `where` bounds"),
         ));
     }
     (out, cyclic)
@@ -716,9 +706,60 @@ fn bound_at(
 /// what they require, or by other implementations.
 pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = Vec::new();
+    for i in sigs.pending_ids() {
+        let f = &sigs.fns[i];
+        if f.bounds.is_empty() {
+            continue;
+        }
+        let _row = sigs.report_reads.note(Row::Function(i));
+        markers::check_arguments(
+            reader,
+            sigs,
+            (f.file, &f.generics, &f.bounds),
+            f.name_span,
+            &mut out,
+        );
+    }
+    for id in sigs.pending_adts() {
+        let _row = sigs.report_reads.note(Row::Adt(id));
+        let a = &sigs.adts[&id];
+        if a.bounds.iter().any(|b| !b.arguments.is_empty()) {
+            markers::check_arguments(
+                reader,
+                sigs,
+                (a.file, &a.generics, &a.bounds),
+                reader.node(a.file, reader.item(id).node).span(),
+                &mut out,
+            );
+        }
+    }
+    for id in sigs.pending_traits() {
+        let _row = sigs.report_reads.note(Row::Trait(id));
+        let t = &sigs.traits[&id];
+        if t.bounds.iter().any(|b| !b.arguments.is_empty()) {
+            let mut scope = tr_scope(t);
+            crate::items::inherit_classes(reader, id, &mut Vec::new(), &mut scope[0]);
+            markers::check_arguments(
+                reader,
+                sigs,
+                (t.file, &scope, &t.bounds),
+                header(reader, t.file, t.node),
+                &mut out,
+            );
+        }
+    }
     for i in sigs.pending_impls() {
         let _row = sigs.report_reads.note(Row::Impl(i));
         let imp = &sigs.impls[i];
+        if imp.bounds.iter().any(|b| !b.arguments.is_empty()) {
+            markers::check_arguments(
+                reader,
+                sigs,
+                (imp.file, &imp.generics, &imp.bounds),
+                header(reader, imp.file, imp.node),
+                &mut out,
+            );
+        }
         let Some(app) = imp.application() else {
             continue;
         };
@@ -735,7 +776,7 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
                     .flat_map(|a| a.bounds.iter().map(move |r| (r, Some(a)))),
             )
             .peekable();
-        if (requirements.peek().is_none() && tr.equalities.is_empty())
+        if (requirements.peek().is_none() && tr.equalities.is_empty() && tr.classes.is_empty())
             || tr.generics.len() != app.arguments.len()
         {
             continue;
@@ -744,6 +785,25 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
         let head: Vec<Ty> = std::iter::once(app.receiver)
             .chain(app.arguments.iter().copied())
             .collect();
+        for &(slot, c) in &tr.classes {
+            let t = head[slot];
+            if !c.holds(
+                reader,
+                sigs,
+                &mut store,
+                (imp.file, &imp.generics, &imp.bounds),
+                t,
+            ) {
+                let ty = crate::show_in(reader, &store, &imp.generics, t);
+                let name = &reader.item(app.interface).name;
+                out.push((imp.file, Diagnostic::new(
+                    codes::GENERIC_REQUIREMENT,
+                    format!("this implementation of `{name}` requires `{ty}: {c:?}`"),
+                    header(reader, imp.file, imp.node),
+                    format!("the implementation does not establish `{ty}: {c:?}`"))
+                    .help(format!("use a type with `{c:?}` evidence or add the bound to the implementation's parameter"))));
+            }
+        }
         let mut solver = Solver::new(sigs, Some(crate::items::ImplId(i as u32)));
         solver.assume(&mut store, &imp.bounds);
         // An associated bound has the projection as its receiver.
@@ -801,7 +861,7 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
                 continue;
             }
             let written = show_goal(reader, sigs, &tr_scope(tr), r);
-            let mut diagnostic = Diagnostic::new(
+            let diagnostic = Diagnostic::new(
                     codes::GENERIC_REQUIREMENT,
                     format!("this implementation of `{trait_name}` needs `{shown}`, which no bound or implementation gives"),
                     header(reader, imp.file, imp.node),
@@ -809,21 +869,6 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
                 )
                 .note(format!("`{trait_name}` requires `{written}` of every type that implements it"))
                 .help("implement that trait for the type, or bound the implementation's type parameters so that it holds");
-            if reader
-                .node(tr.file, tr.node)
-                .child(K::WheneverClause)
-                .is_some()
-                && let Some(reason) = whenever::missing_bound(
-                    reader,
-                    sigs,
-                    &mut store,
-                    &mut solver,
-                    &goal,
-                    &imp.generics,
-                )
-            {
-                diagnostic = diagnostic.note(reason);
-            }
             out.push((imp.file, diagnostic));
         }
         // what the trait's bounds fix, `trait A: B<N = U>`, holds of the
@@ -1339,6 +1384,24 @@ pub(crate) fn requirement_in(
 
 /// Logical relations can have structural models as receivers. Resolve
 /// those by the same rules as the trait's model requirements.
+pub(crate) fn constructed_evidence(
+    sigs: &Sigs,
+    store: &mut crate::ty::Types<'_>,
+    owner: Option<crate::items::ImplId>,
+    bounds: &[TraitApplication],
+    goal: &TraitApplication,
+) -> Option<crate::check::CallImpl> {
+    let mut solver = Solver::new(sigs, owner);
+    for b in bounds {
+        if matches!(store.kind(b.receiver), Kind::Param(_)) {
+            solver.assume(store, std::slice::from_ref(b));
+        }
+    }
+    solver
+        .evidence(store, goal)
+        .filter(|m| !matches!(m, crate::check::CallImpl::Bound(_)))
+}
+
 pub(crate) fn relation_evidence(
     sigs: &Sigs,
     store: &mut crate::ty::Types<'_>,

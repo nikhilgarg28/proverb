@@ -455,19 +455,6 @@ fn declared(input: &ModuleInput, first: u32) -> Option<(FileId, Span)> {
 }
 
 impl World {
-    /// Public names reachable directly or through public imports. Compute
-    /// the export closure once per caller, including re-exported modules.
-    pub fn publicly_named(&self) -> impl Fn(ItemId) -> bool + '_ {
-        let exports = self.imports.exports(self, |_, _, _, _| {});
-        move |id| {
-            let item = self.item(id);
-            item.vis == Vis::Public
-                && (exports.items.contains(&id)
-                    || exports.modules.contains(&item.module)
-                    || self.exported_module(item.module))
-        }
-    }
-
     /// Take where each module of the files from `first` on is declared now.
     /// They are the same modules as before, in the same files.
     pub(crate) fn place_modules<'a>(
