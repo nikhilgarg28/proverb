@@ -509,6 +509,33 @@ the resolved trait declaration, even when ordinary type arguments occur
 on either side. The type stage preserves formation errors such as P0294
 when a length computes with a generic.
 
+### Generic parameter declarations and uses
+
+[ConstParameter](ConstParameter.lean) takes the resolved parameter type,
+class evidence, paths to proof components and occurrences of generic
+names. It checks all nine declaration kinds. Its argument stage passes
+the exact declared type to [ConstForm](ConstForm.lean). The worked
+profiles assume the class facts, including the absence of Structural
+for floats. Deriving those facts and collecting the occurrences in a
+source type remain obligations of their respective rules.
+
+[ConstRead](ConstRead.lean) models a substitution with a different value
+type and model type for each binder. No read consumes the parameter.
+A sequence of reads fails exactly when one of the uses demands a place.
+The capacity example uses the same length in the body and in the result
+contract for every instantiation. The earlier [Core operand](Parameter.lean)
+covers the existing usize representation.
+
+[LogicalIndex](LogicalIndex.lean) follows the accepted amendments in
+[RFC 0080](../../../spec/80-proposed-permissions-as-structs.md) for data
+types and [RFC 0138](../../../spec/138-proposed-constants.md) for traits.
+A logical index can be a variable, named constant or literal. For
+`Token<m + 1>` the direct expression fails. Using `Token<k>` with a
+logical field or parameter works given a proof about that exact binder
+that `k === m + 1`. The equality is separate from index formation.
+The [clause ledger](clauses.json) records the older words and checks
+the accepted passages that replace them.
+
 ### From const arguments to array layout
 
 [ConstForm](ConstForm.lean) decides which typed constant expressions

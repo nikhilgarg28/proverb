@@ -1274,5 +1274,106 @@
         "scope": "A size failure requires a valid inferred identity whose instantiated array fails the recursive bound."
       }
     ]
+  },
+  "Const declarations and reads": {
+    "rules": [
+      "const.proof",
+      "gen.const.once",
+      "types.arg.const",
+      "types.arg.const.same",
+      "types.param.const",
+      "types.param.const.value"
+    ],
+    "open": "Prove class and component discovery, source resolution to dependent environments and the production of the concrete arguments during specialization.",
+    "evidence": [
+      {
+        "proof": "ConstParameter.application",
+        "rules": [
+          "types.param.const",
+          "types.arg.const"
+        ],
+        "scope": "The declared parameter type flows unchanged into the generic argument decision."
+      },
+      {
+        "proof": "ConstParameter.proof_rejected",
+        "rules": [
+          "types.param.const",
+          "const.proof"
+        ],
+        "scope": "A proof field rules out a const parameter even if both class tests succeed."
+      },
+      {
+        "proof": "ConstRead.capacity",
+        "rules": [
+          "types.param.const",
+          "types.param.const.value"
+        ],
+        "scope": "Capacity uses the same admitted usize parameter for its runtime result and its logical model."
+      },
+      {
+        "proof": "ConstRead.capacity_checked",
+        "rules": [
+          "types.param.const.value",
+          "gen.const.once"
+        ],
+        "scope": "The symbolic contract requires no information about the observed set of lengths."
+      },
+      {
+        "proof": "ConstRead.same_binder",
+        "rules": [
+          "types.param.const.value",
+          "types.arg.const.same"
+        ],
+        "scope": "The identity rule for an open parameter agrees with the runtime binder read."
+      }
+    ]
+  },
+  "Logical parameter sites and index forms": {
+    "rules": [
+      "gen.trait.logical",
+      "types.arg.const",
+      "types.param.const",
+      "types.param.const.value",
+      "types.param.index",
+      "types.param.logical"
+    ],
+    "open": "Relate evidence for a selected trait implementation and substitution of an index into dependent fields to these same resolved binders.",
+    "evidence": [
+      {
+        "proof": "LogicalIndex.declaration",
+        "rules": [
+          "types.param.const",
+          "gen.trait.logical",
+          "types.param.index",
+          "types.param.logical"
+        ],
+        "scope": "Runtime data declarations and traits both preserve the exact logical type without imposing an opacity condition."
+      },
+      {
+        "proof": "LogicalIndex.within",
+        "rules": [
+          "types.param.const",
+          "types.param.const.value",
+          "gen.trait.logical"
+        ],
+        "scope": "Traits support both the Hash const binder and a logical binder as in Within."
+      },
+      {
+        "proof": "LogicalIndex.bound",
+        "rules": [
+          "types.param.index",
+          "types.param.logical"
+        ],
+        "scope": "Field and parameter bindings require equality evidence for the resolved index."
+      },
+      {
+        "proof": "LogicalIndex.closed_operation",
+        "rules": [
+          "types.param.index",
+          "types.arg.const"
+        ],
+        "scope": "The same closed arithmetic syntax may be a length and is forbidden as a logical index."
+      }
+    ]
   }
 }

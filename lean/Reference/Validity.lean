@@ -19,7 +19,9 @@ import Reference.Validity.ConstDispatch
 import Reference.Validity.ConstIdentity
 import Reference.Validity.ConstInference
 import Reference.Validity.ConstOnce
+import Reference.Validity.ConstParameter
 import Reference.Validity.ConstPattern
+import Reference.Validity.ConstRead
 import Reference.Validity.ConstUses
 import Reference.Validity.ConstForm
 import Reference.Validity.ConstHead
@@ -51,6 +53,7 @@ import Reference.Validity.InferredArray
 import Reference.Validity.Integer
 import Reference.Validity.Literal
 import Reference.Validity.LogicalField
+import Reference.Validity.LogicalIndex
 import Reference.Validity.NoSpecialization
 import Reference.Validity.NominalOverlap
 import Reference.Validity.NominalCopy

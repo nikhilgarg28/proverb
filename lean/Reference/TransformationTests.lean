@@ -39,6 +39,36 @@ example : (Transforms.ConstIdentity.stage (V := Nat) (A := Nat) (fun _ _ => none
 example : (Transforms.ConstIdentity.stage (V := Nat) (A := Nat) (fun _ _ => some 16)
     [] (.application 1 [2], .closed 3 16)).run () = .ok (.value 16) := rfl
 
+-- The declaration can fail before a use. If it succeeds, the argument
+-- is checked against exactly the type the declaration returned.
+example : (Transforms.ConstParameter.argument .structureType false true [] .usize .literal
+    ⟨.usize,[.structural,.literal],[[2,3]],[]⟩).run () = .error (.inl .containsProof) := rfl
+example : (Transforms.ConstParameter.argument .method false true [] .usize .literal
+    ⟨.usize,[.structural,.literal],[],[2]⟩).run () = .error (.inl .dependent) := rfl
+example : (Transforms.ConstParameter.argument .implementation false true [] .usize .literal
+    ⟨.usize,[.structural],[],[]⟩).run () = .error (.inl .notLiteral) := rfl
+example : (Transforms.ConstParameter.argument .alias false true [] .usize .literal
+    (Validity.ConstParameter.supported (.other 0))).run () = .error (.inr ()) := rfl
+example : (Transforms.ConstParameter.argument .function true false [] .usize
+    (.compound (.name 0) .literal) (Validity.ConstParameter.supported .usize)).run () =
+      .ok (.compound (.name 0) .literal) := rfl
+
+-- A logical observation can have a different type from its runtime value.
+example : (Transforms.ConstRead.stage (V := fun _ => List Nat) (M := fun _ => Nat)
+    (fun _ => [1,2,3]) (fun _ => List.length) ((1,.logical),42)).run () =
+      .ok (.model 1 3,42) := rfl
+example : (Transforms.ConstRead.stage (V := fun _ => List Nat) (M := fun _ => Nat)
+    (fun _ => [1,2,3]) (fun _ => List.length) ((1,.place),42)).run () = .error () := rfl
+
+example : (Transforms.LogicalIndex.declarationStage .unionType (.logical 2 false)).run () =
+    .ok 2 := rfl
+example : (Transforms.LogicalIndex.declarationStage .trait (.runtime 2)).run () =
+    .error () := rfl
+example : (Transforms.LogicalIndex.stage (V := Nat) (.expression (3+1))).run () =
+    .error () := rfl
+example : (Transforms.LogicalIndex.stage (E := Nat) (.literal 4)).run () =
+    .ok (.literal 4) := rfl
+
 -- Inference observes typed positions, including the result. Neither a
 -- visible proposition nor an ambient binder can fill a missing position.
 example : RuleTask.apply (some (Transforms.ConstInference.stage (fun _ _ => none)

@@ -141,6 +141,20 @@
       }
     ]
   },
+  "const.proof": {
+    "open": "Account for Literal classification of proofs, aggregate fields, initializer evidence including holes, and the declaration-time proof obligations in the examples.",
+    "parts": [
+      {
+        "quote": "A type that holds a proof is not the type of a const parameter.",
+        "scope": "Any path to a proof component prevents admission, even when evidence for both classes is supplied.",
+        "exhaustive": "The proof applies to every occurrence path and declaration kind, regardless of other errors.",
+        "proofs": [
+          "ConstParameter.proof_rejected",
+          "ConstParameter.nonzero"
+        ]
+      }
+    ]
+  },
   "core.any.held": {
     "open": "Prove the home and transfer restrictions, the classification of the body, Discard and linearity, snapshot interpretation and all logical-context effects.",
     "parts": [
@@ -1569,14 +1583,15 @@
     "parts": [
       {
         "quote": "A declaration with a const parameter is checked once, with the parameter standing for any value of its type.",
-        "scope": "The schedule has a single declaration task. Symbolic checking is equivalent to unconditional formation plus safety for all environments satisfying bounds and needs. Every task order gives the same acceptance condition.",
+        "scope": "The schedule has a single declaration task. Symbolic checking is equivalent to unconditional formation plus safety for all environments satisfying bounds and needs. Every task order gives the same acceptance condition. The capacity contract follows from the common runtime and logical source of the length for every substitution.",
         "exhaustive": "Quantifies over arbitrary environment types, predicates, bodies and lists of uses, including no uses, repeated calls and uses that cover only a proper subset of the available const values.",
         "proofs": [
           "ConstOnce.universal",
           "ConstOnce.once",
           "ConstOnce.schedule",
           "ConstOnce.accepted",
-          "ConstOnce.order"
+          "ConstOnce.order",
+          "ConstRead.capacity_checked"
         ]
       },
       {
@@ -2235,6 +2250,24 @@
       "litmus/gen-exact-equiv/refl-missing.reject.prvb": "EquivalenceCases.missing_refl",
       "litmus/gen-exact-equiv/refl-written.accept.prvb": "EquivalenceCases.key_members"
     }
+  },
+  "gen.trait.logical": {
+    "open": "After implementation selection, connect the requested logical index to the equality obligation for the selected identity and its evidence.",
+    "parts": [
+      {
+        "quote": "A trait may take a logical parameter of an opaque type, as a struct may.",
+        "scope": "RFC 0138 admits every logical domain on traits. The Within example uses the non-opaque natural numbers.",
+        "authority": {
+          "chapter": "spec/138-proposed-constants.md",
+          "rfc": "0138",
+          "passage": "`types.param.const`, revised: A const parameter is declared `const N: T` in the generic parameters of a function, method, struct, enum, union, trait, implementation, logic fn or type alias. `T` is `Literal` and `Structural`, holds no proof, and names no generic parameter. A logical parameter `n: T` may be declared in the same places, a trait among them with a parameter of any logical type (`gen.trait.logical` is revised, which allows only an opaque one)."
+        },
+        "proofs": [
+          "LogicalIndex.declaration",
+          "LogicalIndex.within"
+        ]
+      }
+    ]
   },
   "mach.value.size": {
     "open": "Derive the supplied element layout and buildability from all machine types, including target primitives, records, variants and nullable pointers. Extend the limit check through those constructors and across whole programs.",
@@ -3132,12 +3165,13 @@
     "parts": [
       {
         "quote": "The argument for a const parameter is one of these, of the parameter's type:",
-        "scope": "A generic argument must have the declared type. Lengths and counts require usize. A mismatched literal fails even if it has an admissible spelling.",
+        "scope": "A generic argument must have the declared type. Lengths and counts require usize. A mismatched literal fails even if it has an admissible spelling. The expected type of a generic argument is the result of checking the parameter declaration.",
         "exhaustive": "Any resolved type identity is represented by usize or an identity distinct from usize. Success returns exactly the supplied expression and requires all four formation conditions.",
         "proofs": [
           "ConstForm.formation",
           "ConstForm.wrong_type",
-          "ConstForm.tag"
+          "ConstForm.tag",
+          "ConstParameter.application"
         ]
       },
       {
@@ -3215,7 +3249,7 @@
       },
       {
         "quote": "An array length and a count are const arguments of type `usize`, and may be any expression without braces.",
-        "scope": "Lengths and counts use the same usize judgment without a generic delimiter restriction. A successfully read const is a parameter or a numeral. An array uses the count at its actual second child. A closed evaluated length reaches the impl-head rejection at the written receiver or trait-argument position. For an ill-formed written array length, the type stage retains the position and the evaluator’s source diagnostic.",
+        "scope": "Lengths and counts use the same usize judgment without a generic delimiter restriction. A successfully read const is a parameter or a numeral. An array uses the count at its actual second child. A closed evaluated length reaches the impl-head rejection at the written receiver or trait-argument position. For an ill-formed written array length, the type stage retains the position and the evaluator’s source diagnostic. A closed operation may be an array length even though a logical index cannot use it directly.",
         "exhaustive": "The two decisions agree for every expression, scope, signature flag and resolved type. The success law characterizes the expression returned.",
         "proofs": [
           "ConstForm.length",
@@ -3229,7 +3263,8 @@
           "CountSource.rejected",
           "CountSource.array_parameter",
           "CountSource.problems",
-          "CountSource.invalid_length"
+          "CountSource.invalid_length",
+          "LogicalIndex.closed_operation"
         ]
       },
       {
@@ -3348,10 +3383,11 @@
       },
       {
         "quote": "A const parameter is the same only as itself.",
-        "scope": "The binder token must be identical.",
+        "scope": "The binder token must be identical. In any typed substitution, identical parameter arguments select the same stored value.",
         "exhaustive": "The other argument ranges over every form including evaluated and unevaluated applications.",
         "proofs": [
-          "ConstIdentity.parameter"
+          "ConstIdentity.parameter",
+          "ConstRead.same_binder"
         ]
       },
       {
@@ -3692,29 +3728,119 @@
       }
     ]
   },
-  "types.param.const.value": {
-    "open": "The implemented Core parameter operand assumes usize. Connect the source declaration and kernel context, arbitrary allowed parameter types, and runtime specialization to the rule.",
+  "types.param.const": {
+    "complete": "RFC 0138 replaces the integer-only declaration and the earlier argument list. The inputs are resolved type identities, class evidence, proof paths and generic occurrences. Discovering those inputs and parsing the binder are separate judgments.",
     "parts": [
       {
+        "quote": "A const parameter is an integer.",
+        "scope": "All nine generic declaration kinds admit a const binder exactly for a closed Literal and Structural type with no proof component. They also permit logical parameters, including a non-opaque type on a trait.",
+        "exhaustive": "The success and fault judgments cover every class combination and any nested proof and generic occurrences. List traversal preserves declared types and order for any number of parameters. The accepted amendment supplies both the const and logical parameter clauses.",
+        "authority": {
+          "chapter": "spec/138-proposed-constants.md",
+          "rfc": "0138",
+          "passage": "`types.param.const`, revised: A const parameter is declared `const N: T` in the generic parameters of a function, method, struct, enum, union, trait, implementation, logic fn or type alias. `T` is `Literal` and `Structural`, holds no proof, and names no generic parameter. A logical parameter `n: T` may be declared in the same places, a trait among them with a parameter of any logical type (`gen.trait.logical` is revised, which allows only an opaque one)."
+        },
         "proofs": [
+          "ConstParameter.admitted",
+          "ConstParameter.errors",
+          "ConstParameter.group",
+          "ConstParameter.proof_rejected",
+          "ConstParameter.generic_rejected",
+          "ConstParameter.nonzero",
+          "ConstParameter.examples",
+          "ConstParameter.places",
+          "LogicalIndex.declaration",
+          "LogicalIndex.within",
+          "ConstRead.capacity"
+        ]
+      },
+      {
+        "quote": "Its arguments are literals, constants ([const.item](03-values-and-places.md)), other const parameters, and operator expressions over these.",
+        "scope": "Form the argument at precisely the type returned by the declaration. The current forms are determined by the amended argument rule, including the restriction on generic arithmetic.",
+        "exhaustive": "The equivalence composes both judgments over all parameter profiles and generic argument forms, with arbitrary brace and signature flags, actual type and scope.",
+        "authority": {
+          "chapter": "spec/138-proposed-constants.md",
+          "rfc": "0138",
+          "passage": "The argument for a const parameter is one of these, of the parameter's type: - a const parameter in scope, alone; - a constant that names a generic parameter, alone: `C::BLOCK`, `Self::HALF`; - a constant expression that names no generic parameter. So no expression in a type computes with a generic parameter. A relation between sizes is stated in a `needs`. In a signature none of them has a `cfg!` in it ([cfg.placement](19-configuration-and-tests.md)), also not inside an `if`. A signature may name a constant whose value depends on the configuration. In a list of generic arguments, a constant expression is a literal, a negated number, the path of a constant or an expression in braces. An array length and a count are const arguments of type `usize`, and may be any expression without braces."
+        },
+        "proofs": [
+          "ConstParameter.application"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/constants/parameter-float.reject.json": "ConstParameter.examples",
+      "litmus-packages/constants/parameter-places.accept.json": "ConstParameter.places",
+      "litmus-packages/constants/parameter-types.accept.json": "ConstParameter.examples",
+      "litmus-packages/constants/proof-as-parameter.reject.json": "ConstParameter.nonzero"
+    }
+  },
+  "types.param.const.value": {
+    "complete": "The environment maps each resolved const binder to a value of its own type. Runtime reads, logical observations and requests for a place share that environment. Specialization supplies the environment and ordinary model resolution supplies the model functions.",
+    "parts": [
+      {
+        "quote": "In its declaration a const parameter is a value of its type, the same at every use of its name.",
+        "scope": "All uses of a resolved identity select the same typed value, even with unrelated intervening store changes. Equal const parameter identities give the same runtime read.",
+        "exhaustive": "The binder, dependent value and model families, environment, stores and length and order of the sequence are arbitrary.",
+        "proofs": [
+          "ConstRead.reads",
+          "ConstRead.stable",
+          "ConstRead.trace",
+          "ConstRead.same_binder"
+        ]
+      },
+      {
+        "quote": "In runtime code the name gives a copy of the value.",
+        "scope": "The read returns a copy and preserves the store. For the usize parameter operand, the actual checker requires kernel typing of its symbolic snapshot. It returns that same named content and leaves both store and generator unchanged, including repeated reads. For a typing failure it returns core.check.const. This label is an implementation observation. The result composes with other operands in evaluation order.",
+        "exhaustive": "The semantic read works for every value type. A read leaves both the immutable substitution and any supplied mutable store available to later uses.",
+        "proofs": [
+          "ConstRead.reads",
+          "ConstRead.unchanged",
           "Parameter.kernel",
           "Parameter.result",
           "Parameter.accepts",
           "Parameter.errors",
           "Parameter.content",
           "Read.single"
-        ],
-        "quote": "In runtime code the name gives a copy of the value.",
-        "scope": "For the usize parameter operand, the actual checker requires kernel typing of its symbolic snapshot. It returns that same named content and leaves both store and generator unchanged, including repeated reads. For a typing failure it returns core.check.const. This label is an implementation observation. The result composes with other operands in evaluation order."
+        ]
       },
       {
+        "quote": "It is not a place.",
+        "scope": "Demanding a place rejects, including the assignment in set. A read sequence fails exactly when it contains such a demand.",
+        "exhaustive": "Both the single-use and arbitrary sequence decisions identify all and only requests for a place.",
         "proofs": [
-          "Parameter.index_model"
-        ],
+          "ConstRead.not_place",
+          "ConstRead.rejected",
+          "ConstRead.capacity"
+        ]
+      },
+      {
         "quote": "In logical code it is the value's model.",
-        "scope": "For the kernel adapter, applying its unsigned index model to this parameter snapshot and reading its numeral form yields exactly the variable naming the parameter."
+        "scope": "The result is the declared model applied to the runtime value. For the kernel adapter, applying its unsigned index model to this parameter snapshot and reading its numeral form yields exactly the variable naming the parameter.",
+        "exhaustive": "The equation applies to every runtime value and model function, with no requirement that the two result types coincide.",
+        "proofs": [
+          "ConstRead.reads",
+          "ConstRead.modeled",
+          "Parameter.index_model"
+        ]
+      },
+      {
+        "quote": "``` struct Ring<const N: usize> { buf: [u8; N], head: usize } trait Hash<const BITS: u32> { fn hash(&self) -> u64; } type Page<const N: usize> = [u8; N]; struct Flag<const ON: bool, const C: char> {} // accept struct Named<const NAME: Static<str>> {} // accept struct Scale<const F: f32> {} // reject: types.param.const (not `Structural`) fn capacity<const N: usize>(r: &Ring<N>) -> (c: usize) gives(@(c === N)) { N } // accept ```",
+        "scope": "The generic declarations cover usize, u32, bool, char and static text. Float lacks Structural. Capacity returns the supplied length and meets the exact model postcondition.",
+        "exhaustive": "The examples check the declaration and parameter uses at their resolved class profiles. The capacity contract is proved for every possible length and store.",
+        "proofs": [
+          "ConstParameter.examples",
+          "ConstParameter.places",
+          "ConstRead.capacity",
+          "ConstRead.capacity_checked",
+          "LogicalIndex.within"
+        ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus-packages/constants/parameter-assigned.reject.json": "ConstRead.not_place",
+      "litmus-packages/constants/parameter-places.accept.json": "ConstRead.capacity"
+    }
   },
   "types.param.copy": {
     "open": "Connect generic call admission to actual argument classes, source elaboration of by-value uses, declaration validation and erasure. Core move and assignment proofs cover whole, writable locals of abstract parameter type. General places and right-hand side checking remain open.",
@@ -3752,6 +3878,77 @@
           "CopyBound.independent",
           "CopyBound.declared_first",
           "CopyBound.function_scope"
+        ]
+      }
+    ]
+  },
+  "types.param.index": {
+    "complete": "On a resolved logical carrier, index formation preserves exactly an atomic argument. A separately bound computation requires a proof about the very binder that becomes the index.",
+    "parts": [
+      {
+        "quote": "A runtime struct, enum or union may take a logical parameter of any logical type, not only of an opaque one; this replaces the opaque-type clause of `types.param.logical` when built.",
+        "scope": "A logical domain of either opacity is admitted on structs, enums and unions. The returned identity is exactly that of the domain.",
+        "exhaustive": "Every owner and resolved domain is covered. The examples include an opaque key and a non-opaque natural number.",
+        "proofs": [
+          "LogicalIndex.declaration",
+          "LogicalIndex.key",
+          "LogicalIndex.pair"
+        ]
+      },
+      {
+        "quote": "A logical type argument is still a variable, a named constant or a literal, never another expression.",
+        "scope": "Variables, named constants and literals retain their identities. Direct expressions always fail, even when the same closed operation can form a const length.",
+        "exhaustive": "Both verdicts quantify over arbitrary literal values and expression syntax, with no expression evaluator or arithmetic assumption.",
+        "proofs": [
+          "LogicalIndex.forms",
+          "LogicalIndex.refused",
+          "LogicalIndex.expression",
+          "LogicalIndex.closed_operation"
+        ]
+      },
+      {
+        "quote": "An index that would be an expression is bound as a logical parameter or field, with a proof that it equals the expression.",
+        "scope": "An expression can be represented by a logical field or parameter whose value equals it. Formation then produces that variable reference. Pair uses the field k = 4 and the fact that k equals 3 + 1.",
+        "exhaustive": "A witness with the requested origin exists exactly for an equal value and that same returned binder, for all environments and computations.",
+        "proofs": [
+          "LogicalIndex.bound",
+          "LogicalIndex.pair"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/fn-result/key-of-own-type.accept.prvb": "LogicalIndex.key",
+      "litmus/perm-struct/index-bound-with-proof.accept.prvb": "LogicalIndex.pair",
+      "litmus/perm-struct/index-expression.reject.prvb": "LogicalIndex.expression"
+    }
+  },
+  "types.param.logical": {
+    "open": "Relate the runtime declarations and the resolved logical indices in the Ref and NodeId examples to their fields and proof contexts. Check logical type argument substitution across the older fixtures.",
+    "parts": [
+      {
+        "quote": "A runtime struct, enum or union may take a logical parameter only of an opaque type. A logical struct that is opaque by privacy qualifies.",
+        "scope": "RFC 0080 permits all logical types, including a struct opaque by privacy.",
+        "authority": {
+          "chapter": "spec/80-proposed-permissions-as-structs.md",
+          "rfc": "0080",
+          "passage": "A runtime struct, enum or union may take a logical parameter of any logical type, not only of an opaque one; this replaces the opaque-type clause of `types.param.logical` when built."
+        },
+        "proofs": [
+          "LogicalIndex.declaration"
+        ]
+      },
+      {
+        "quote": "A logical type argument is always a variable or a named constant, never an expression, so that deciding whether two types are equal never needs arithmetic.",
+        "scope": "The amended list includes literals. A computed index needs an explicit binding and equality proof. No evaluation is part of index formation.",
+        "authority": {
+          "chapter": "spec/80-proposed-permissions-as-structs.md",
+          "rfc": "0080",
+          "passage": "A logical type argument is still a variable, a named constant or a literal, never another expression. An index that would be an expression is bound as a logical parameter or field, with a proof that it equals the expression."
+        },
+        "proofs": [
+          "LogicalIndex.forms",
+          "LogicalIndex.refused",
+          "LogicalIndex.bound"
         ]
       }
     ]

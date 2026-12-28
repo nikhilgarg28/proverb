@@ -359,6 +359,14 @@
     "ArrayLayout": {
       "Proverb.CoreSpec.Run.lengthOf": ["observed_length"]
     },
+    "ConstRead": {
+      "Reference.Validity.ConstRead.read": ["capacity", "not_place"],
+      "decide Reference.Validity.ConstRead.read": ["same_binder"],
+      "List.mapM": ["rejected", "trace"],
+      "evidence": ["modeled", "stable", "unchanged"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ConstRead.read": ["reads"]
+    },
     "ConstOnce": {
       "Proverb.CoreSpec.Run.elementAt": ["read_zero"]
     },
@@ -451,6 +459,9 @@
       "Proverb.CoreSpec.Kernel.primBound": ["from_bound"],
       "Proverb.CoreSpec.Kernel.scalarProp": ["scalar"]
     },
+    "ConstRead": {
+      "evidence": ["capacity_checked"]
+    },
     "ConstOnce": {
       "Reference.Validity.ConstOnce.plan": ["accepted", "first", "fixtures", "head", "more", "once", "schedule"],
       "evidence": ["calls", "conditional", "dead_arm", "order", "reuse", "universal"],
@@ -524,6 +535,23 @@
       "stage": ["callStage", "stage"],
       "verdict Reference.Validity.ConstInference.infer": ["accepts"],
       "verdict Reference.Validity.ConstInference.solve": ["solved"]
+    },
+    "ConstParameter": {
+      "Reference.Validity.ConstParameter.admit": ["errors", "generic_rejected", "places", "proof_rejected"],
+      "decide Reference.Validity.ConstParameter.admit": ["nonzero"],
+      "List.mapM": ["examples", "group"],
+      "stage": ["argument", "stage"],
+      "verdict Reference.Validity.ConstParameter.admit": ["admitted"],
+      "verdict Reference.Validity.Stage.check": ["application"]
+    },
+    "LogicalIndex": {
+      "Reference.Validity.LogicalIndex.check": ["closed_operation", "key", "pair", "refused"],
+      "Reference.Validity.LogicalIndex.declare": ["within"],
+      "decide Reference.Validity.LogicalIndex.check": ["expression"],
+      "evidence": ["bound"],
+      "stage": ["declarationStage", "stage"],
+      "verdict Reference.Validity.LogicalIndex.check": ["forms"],
+      "verdict Reference.Validity.LogicalIndex.declare": ["declaration"]
     },
     "ConstIdentity": {
       "Reference.Validity.ConstApplication.agrees": ["joint"],
