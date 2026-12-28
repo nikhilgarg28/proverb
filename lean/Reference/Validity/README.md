@@ -548,6 +548,48 @@ with both runtime comparators and scalar equality. The strict comparison
 returns false for the reversed pair. Only the subsequent postcondition
 requiring true fails. Both directly attributed programs are linked.
 
+### Logical comparison and substitution
+
+[LogicalComparison](LogicalComparison.lean) resolves comparison operators
+on already typed operands. It records the chosen predicate and the order
+of its arguments in the result. A missing PartialEquiv blocks both
+`==` and `!=`. A missing PartialOrder blocks the four order operators.
+`===` always denotes identity. [LogicalScalar](LogicalScalar.lean)
+instantiates the relations for Nat, Int, Bool and both families of
+bounded integers. [LogicalCarrier](LogicalCarrier.lean) checks the order
+parents and member bodies, including the separate Equiv entry required
+by TotalOrder. The proofs quantify over all logical values.
+
+Only an identity supplies endpoints to the replacement step. The proof of
+that identity transports a fact or a dependent value. A biconditional
+supplies two implications. For an Equiv relation, preserving every
+predicate is equivalent to satisfying ExactEquiv. Even on an exact type,
+a proof of the identity is what justifies replacement. The judgment
+leaves individual strategy steps and proof search to their own rules.
+[LogicalCases](LogicalCases.lean) includes two sorted lists with the same
+members and different lengths, and the selected predicate for Flag that
+relates both variants. The ledger maps all 19 fixtures tagged
+`logic.eq.equiv` to their resolved comparison obligations.
+
+### Comparing floats
+
+[IeeeOrder](IeeeOrder.lean) separates the sign and magnitude of the
+encoding and collapses every NaN payload to one model. The sign of zero
+survives in that model. The order uses the signed magnitude as a key.
+It identifies both zeros in the relation and leaves NaN unrelated to
+every value, including itself. The equality theorem relates that model
+to the earlier snapshot predicate for all binary32 and binary64 pairs.
+The partial laws also hold after pulling the predicates back through any
+encoding function. The model here addresses comparisons. Arithmetic,
+general capture and the complete prelude encoding remain open.
+
+[IeeeMethod](IeeeMethod.lean) relates runtime comparisons to the same
+logical operators and rules out Eq and Ord. [IeeeClamp](IeeeClamp.lean)
+checks the branch results against the closed interval from zero to one.
+Omitting the self-disequality branch violates the contract exactly on
+NaNs. Adding that branch satisfies it for every binary32 input. The
+tests also cover the sign of zero and the clamped positive infinity.
+
 ### Aggregate order
 
 [OrderRelation](OrderRelation.lean) uses the hierarchy in

@@ -356,6 +356,16 @@
     }
   },
   "Execution": {
+    "IeeeOrder": {
+      "Reference.Validity.IeeeOrder.decode": ["bits", "nan", "signed_zeros"],
+      "Reference.Validity.IeeeOrder.rank": ["signed"]
+    },
+    "IeeeMethod": {
+      "Reference.Validity.IeeeMethod.compare": ["agrees"],
+      "Reference.Validity.IeeeMethod.method": ["runtime"],
+      "Reference.Validity.OrderScan.scan": ["later"],
+      "evidence": ["equality", "unavailable"]
+    },
     "SequenceOrder": {
       "Reference.Validity.SequenceOrder.probes": ["common"],
       "Reference.Validity.SequenceOrder.run": ["agreement", "by_length", "step"]
@@ -506,6 +516,23 @@
     }
   },
   "Proof obligations": {
+    "LogicalComparison": {
+      "Reference.Validity.LogicalComparison.asEquation": ["biconditional"],
+      "evidence": ["boundary", "meaning", "transport", "transport_type"],
+      "stage": ["equationStage"],
+      "verdict Reference.Validity.LogicalComparison.asEquation": ["equations"],
+      "verdict Reference.Validity.Stage.check": ["replacement"]
+    },
+    "IeeeClamp": {
+      "Reference.Validity.IeeeClamp.check": ["fails"],
+      "Reference.Validity.IeeeClamp.clamp": ["branches", "contract"],
+      "Reference.Validity.IeeeClamp.less": ["test"],
+      "Reference.Validity.IeeeOrder.decode": ["constants"],
+      "decide Reference.Validity.IeeeClamp.check": ["forgotten", "handled"],
+      "evidence": ["range", "self"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.IeeeClamp.check": ["checked"]
+    },
     "ProofConstant": {
       "Reference.Validity.ProofConstant.check": ["errors"],
       "Reference.Validity.ProofConstant.establish": ["nonzero"],
@@ -577,6 +604,18 @@
     }
   },
   "Source typing": {
+    "LogicalComparison": {
+      "Reference.Validity.LogicalComparison.resolve": ["fixed", "identity", "rejects", "selected"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.LogicalComparison.resolve": ["resolves"]
+    },
+    "LogicalCases": {
+      "Reference.Validity.LogicalComparison.resolve": ["flag", "from_parent", "options", "proposition", "record", "unbound"],
+      "evidence": ["distinct", "flagLaws", "key_laws", "sets"]
+    },
+    "LogicalScalar": {
+      "Reference.Validity.LogicalComparison.resolve": ["same"]
+    },
     "EqualityCall": {
       "stage": ["arguments", "prepareStage"],
       "verdict Reference.Validity.EqualityCall.prepare": ["prepared"]
@@ -727,6 +766,19 @@
       "evidence": ["install_iff"],
       "stage": ["callStage", "installStage", "pipeline"],
       "verdict Reference.Validity.EquivalenceStage.call": ["call_iff"]
+    },
+    "IeeeOrder": {
+      "evidence": ["encoded", "identified", "magnitude", "operators", "partial_only", "unordered", "weak", "zeros"]
+    },
+    "LogicalCarrier": {
+      "Reference.Validity.LogicalCarrier.promote": ["installed"],
+      "evidence": ["parents", "partial_possible", "pointwise", "supplied", "total_possible"],
+      "stage": ["partialStage", "totalStage"],
+      "verdict Reference.Validity.LogicalCarrier.admit": ["admitted"],
+      "verdict Reference.Validity.LogicalCarrier.promote": ["promoted"]
+    },
+    "LogicalScalar": {
+      "evidence": ["int_order", "integer", "laws", "nat_order", "natural", "wrong"]
     },
     "ModelOrder": {
       "evidence": ["comparison", "determined", "directions", "equal", "respects", "unique"]

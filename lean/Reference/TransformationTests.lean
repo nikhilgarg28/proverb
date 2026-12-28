@@ -306,13 +306,55 @@ example : RuleTask.apply (some (Transforms.OrderCall.pipeline
 
 end
 
+section
+open Validity.LogicalComparison Validity.LogicalCases Validity.LogicalScalar
+open Validity.IeeeClamp Validity.IeeeOrder
+
+example : RuleTask.apply (some (Transforms.LogicalComparison.stage
+    (.absent (r := Eq) (p := Eq)) True True .same)) .pending =
+    .advance (.filled (.identity True True)) := rfl
+example : RuleTask.apply (some (Transforms.LogicalComparison.stage
+    (.absent (r := Eq) (p := Eq)) True True .equiv)) .pending =
+    .reject .partialEquiv := rfl
+example : RuleTask.apply (some (Transforms.LogicalComparison.resolves
+    (.equivalence (p := Eq) flagLaws) .on .off .different)) .pending =
+    .advance (.filled (.neg (.related flagRel .on .off))) := rfl
+example : RuleTask.apply (some (Transforms.LogicalComparison.stage
+    (.equivalence (p := Eq) flagLaws) .on .off .lt)) .pending =
+    .reject .partialOrder := rfl
+example : RuleTask.apply (some (Transforms.LogicalComparison.replacement
+    (.equivalence (p := Eq) flagLaws) .on .off .equiv)) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.LogicalComparison.replacement
+    (.equivalence (p := Eq) flagLaws) .on .off .same)) .pending =
+    .advance (.filled (.on,.off)) := rfl
+example : RuleTask.apply (some (Transforms.LogicalComparison.equationStage Nat
+    (.iff True True))) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.LogicalCarrier.promoted Eq (fun x y : Nat => x ≤ y)
+    ⟨none,some ⟨Validity.OrderRelation.inherited natural⟩,.proved natural.total,
+      .proved natural.le_decidable⟩)) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.LogicalCarrier.partialStage
+    Validity.IeeeOrder.eq Validity.IeeeOrder.le
+    ⟨some ⟨(Validity.Equivalence.declarations ..).mpr weak.toPartialLaws⟩,
+      .proved weak.transitive,.proved weak.tie⟩)) .pending = .advance (.filled ⟨weak⟩) := rfl
+
+example : RuleTask.apply (some Transforms.IeeeClamp.forgotten) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.IeeeClamp.handled 0x7fc00000)) .pending =
+    .advance (.filled zero) := rfl
+example : RuleTask.apply (some (Transforms.IeeeClamp.stage (false,some (true,0)))) .pending =
+    .advance (.filled (some (true,0))) := rfl
+example : RuleTask.apply (some (Transforms.IeeeClamp.handled 0x7f800000)) .pending =
+    .advance (.filled one) := rfl
+
+end
+
 -- A general excluded-middle axiom would hide a missing component law.
 open Lean in
 run_cmd do
   for proof in [``Validity.ModelOrder.directions, ``Validity.OrderMember.call,
       ``Validity.OrderMember.key_cases, ``Validity.TupleOrder.all,
       ``Validity.SequenceOrder.cases_le, ``Validity.SequenceOrder.comparable,
-      ``Validity.VariantOrder.sum_total] do
+      ``Validity.VariantOrder.sum_total, ``Validity.LogicalScalar.laws,
+      ``Validity.LogicalCarrier.total_possible] do
     for ax in ← collectAxioms proof do
       unless #[``propext, ``Quot.sound].contains ax do
         throwError "{proof} must obtain comparison cases from the order, found {ax}"

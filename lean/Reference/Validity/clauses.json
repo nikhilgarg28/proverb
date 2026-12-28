@@ -2136,19 +2136,21 @@
     "parts": [
       {
         "quote": "| `PartialEq` | `Model`, with `ModelOf<Self>: PartialEquiv` | `eq(&self, other)` returns whether the models are equivalent: `r <==> self == other` | | `Eq` | `PartialEq`, with `ModelOf<Self>: Equiv` | Nothing more to run |",
-        "scope": "PartialEq requires model partial equivalence and a comparison agreeing with it. Eq supplies reflexivity. With the Structural law the common result is snapshot identity. Both grades supply the same comparison contract.",
+        "scope": "PartialEq requires model partial equivalence and a comparison agreeing with it. Eq supplies reflexivity. With the Structural law the common result is snapshot identity. Both grades supply the same comparison contract. Model equivalence is available under PartialEq, including for Option of a bounded word.",
         "proofs": [
           "Structural.comparison",
           "CheckedDerive.submitted",
           "CheckedDerive.possible",
           "CheckedDerive.failed",
           "Equality.method",
-          "Equality.inherited"
+          "Equality.inherited",
+          "LogicalCases.from_parent",
+          "LogicalCases.options"
         ]
       },
       {
         "quote": "| `Ord` | `Eq`, with `ModelOf<Self>: TotalOrder` | `cmp` agrees with the model's order, and is `Equal` exactly when the models are equivalent | | `PartialOrd` | `PartialEq` | `partial_cmp` agrees with a partial order on the model |",
-        "scope": "A total comparator is determined by its model order, reports Equal exactly on equivalent models and agrees with the Eq method. The boolean partial comparator always returns the total direction. Both levels use the corresponding equality parent. Neither direction means unordered. Agreement determines the result uniquely even across grades with the same model order. A total comparison cannot be unordered.",
+        "scope": "A total comparator is determined by its model order, reports Equal exactly on equivalent models and agrees with the Eq method. The boolean partial comparator always returns the total direction. Both levels use the corresponding equality parent. Neither direction means unordered. Agreement determines the result uniquely even across grades with the same model order. A total comparison cannot be unordered. An IEEE partial comparison agrees with the logical model. Neither Eq nor Ord is possible for this relation.",
         "proofs": [
           "ModelOrder.equal",
           "ModelOrder.comparison",
@@ -2168,7 +2170,10 @@
           "VariantOrder.result_agrees",
           "OrderCall.evaluated",
           "OrderCall.run",
-          "OrderCases.lawful"
+          "OrderCases.lawful",
+          "IeeeMethod.equality",
+          "IeeeMethod.runtime",
+          "IeeeMethod.unavailable"
         ]
       },
       {
@@ -2352,7 +2357,7 @@
         "quote": "`std::logical::ExactEquiv: Equiv` (lang item `logic.exact_equiv`) has one member, `logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b)`. Its body is a proof the kernel checks like any logic fn body; an implementation whose body does not prove it is rejected."
       },
       {
-        "scope": "Exactness converts a fact to equality. Reflexivity and substitution recover the relation from equality. Exactness on snapshots is compatible with non-exactness outside the model image. For an exact model the additional condition is injectivity.",
+        "scope": "Exactness converts a fact to equality. Reflexivity and substitution recover the relation from equality. Exactness on snapshots is compatible with non-exactness outside the model image. For an exact model the additional condition is injectivity. For an Equiv relation, preserving every predicate from the left operand to the right is equivalent to exactness.",
         "exhaustive": "The biconditional holds for every relation with these laws, independently of the shape or origin of its implementation.",
         "proofs": [
           "Equivalence.coincides",
@@ -2364,7 +2369,8 @@
           "EquivalenceModel.joint_model",
           "Structural.snapshot_laws",
           "Structural.faithful",
-          "StructuralCases.outside"
+          "StructuralCases.outside",
+          "LogicalComparison.boundary"
         ],
         "quote": "With `refl`, it makes `==` and `===` one relation on the type."
       },
@@ -2387,10 +2393,11 @@
         "quote": "`Nat`, `Int`, `bool` and the bounded integers implement it (the `Nat` and `Int` impls cover the models of the integer types and `char`); so do `()` and tuples of up to 12 components, `List<T>`, `ModelOf<Option<T>>` and `ModelOf<Result<T, E>>`, when their components' types, or the payloads' models, do."
       },
       {
-        "scope": "IEEE binary32 and binary64 have no std exact instance.",
+        "scope": "IEEE binary32 and binary64 have no std exact instance. The encoded snapshot equality relation used for the inexactness proof agrees with the decoded comparison for every binary32 and binary64 pair.",
         "exhaustive": "A concrete NaN bit pattern in each representation violates reflexivity, precluding every possible proof of exactness.",
         "proofs": [
-          "EquivalenceLibrary.ieee_inexact"
+          "EquivalenceLibrary.ieee_inexact",
+          "IeeeOrder.bits"
         ],
         "quote": "Float types do not."
       },
@@ -2478,12 +2485,17 @@
     "parts": [
       {
         "quote": "`f32` and `f64` implement `PartialEq` and `PartialOrd` by IEEE 754 comparison, `Copy`, `Clone`, the operator traits `Add`, `Sub`, `Mul`, `Div`, `Rem` and `Neg` with no bound, the class `Literal` (RFC 0052), and none of `Eq`, `Ord`, `Hash` or `Structural`.",
-        "scope": "The two IEEE precisions have unequal zero snapshots with equal values. Neither supports Structural. Literal membership is independent.",
+        "scope": "The two IEEE precisions have unequal zero snapshots with equal values. Neither supports Structural. Literal membership is independent. Both precisions use IEEE comparison with unordered NaNs and equivalent signed zeros. The model rules out Eq and Ord. Even this partial comparison can occur after a decisive first tuple component.",
         "proofs": [
           "StructuralCases.signed_zeros",
           "StructuralCases.raw_float",
           "StructuralCases.float_bound",
-          "StructuralCases.one_and_half"
+          "StructuralCases.one_and_half",
+          "IeeeMethod.agrees",
+          "IeeeMethod.equality",
+          "IeeeMethod.runtime",
+          "IeeeMethod.unavailable",
+          "IeeeMethod.later"
         ]
       },
       {
@@ -2496,11 +2508,23 @@
     ]
   },
   "gen.std.logical": {
-    "open": "Prove the complete logical relation interface for each level and all named carriers. The RFC 0179 placement is settled. Review the companion wording together with the rest of the chapter when closing the whole rule.",
+    "open": "Complete the audit of compound logical carriers and their visible declarations. Integrate the additional English clause from RFC 0179 on #951 in the reviewed partition when that text is present.",
     "parts": [
       {
+        "quote": "Relations on logical types are traits whose members are logic fns. | Trait | Members and laws | |---|---| | `PartialEquiv` | `equiv(a, b) -> Prop`; symmetric and transitive. It is what `==` means on the type | | `Equiv: PartialEquiv` | Reflexive as well |",
+        "scope": "PartialEquiv supplies a logical predicate with symmetry and transitivity. Equiv adds reflexivity. An ordered entry supplies that same parent predicate to logical equality. A runtime PartialEq bound projects the entry for its model.",
+        "proofs": [
+          "LogicalCarrier.parents",
+          "LogicalComparison.resolves",
+          "LogicalComparison.rejects",
+          "LogicalComparison.meaning",
+          "LogicalComparison.selected",
+          "LogicalCases.from_parent"
+        ]
+      },
+      {
         "quote": "| `TotalOrder: Equiv` | `le(a, b) -> Prop`; a total order whose two-way case is `equiv` |",
-        "scope": "The two-way case is equivalence and order respects equivalent representatives in both arguments. Directions are unique. Given totality, existence of a direction for every pair is equivalent to a case proof for each directed comparison. Under the owner decision recorded in RFC 0179 on #951, every TotalOrder entry supplies le_decidable. Installation checks this particular member separately from the other laws. A generic call yields the directed disjunction and leaves the surrounding runtime state unchanged. Key forwards the proof to Nat. All tuple arities obtain case proofs from their components, subject to library lookup. RFC 0060 adds PartialOrder over PartialEquiv and makes TotalOrder inherit it. Transitivity and the tie law hold on the whole model carrier. The proofs lift both levels to products, sequences and the two sums. They also exhibit a non-reflexive relation that cannot support a total order.",
+        "scope": "The two-way case is equivalence and order respects equivalent representatives in both arguments. Directions are unique. Given totality, existence of a direction for every pair is equivalent to a case proof for each directed comparison. Under the owner decision recorded in RFC 0179 on #951, every TotalOrder entry supplies le_decidable. Installation checks this particular member separately from the other laws. A generic call yields the directed disjunction and leaves the surrounding runtime state unchanged. Key forwards the proof to Nat. All tuple arities obtain case proofs from their components, subject to library lookup. RFC 0060 adds PartialOrder over PartialEquiv and makes TotalOrder inherit it. Transitivity and the tie law hold on the whole model carrier. The proofs lift both levels to products, sequences and the two sums. They also exhibit a non-reflexive relation that cannot support a total order. Each order level requires the applicable parent entries and proof bodies. IEEE comparison satisfies the partial laws but fails reflexivity and totality. Logical and runtime comparisons share those laws on the clamp example.",
         "proofs": [
           "ModelOrder.unique",
           "ModelOrder.directions",
@@ -2548,13 +2572,48 @@
           "VariantOrder.option_rel",
           "VariantOrder.option_laws",
           "OrderCall.unordered",
-          "OrderCases.observed"
+          "OrderCases.observed",
+          "LogicalCarrier.admitted",
+          "LogicalCarrier.supplied",
+          "LogicalCarrier.partial_possible",
+          "LogicalCarrier.promoted",
+          "LogicalCarrier.total_possible",
+          "LogicalCarrier.installed",
+          "IeeeOrder.weak",
+          "IeeeOrder.partial_only",
+          "IeeeOrder.bits",
+          "IeeeOrder.operators",
+          "IeeeOrder.encoded",
+          "IeeeClamp.self",
+          "IeeeClamp.contract",
+          "IeeeClamp.handled"
         ],
         "authority": {
           "rfc": "0060",
           "chapter": "spec/60-proposed-floats.md",
           "passage": "`gen.std.logical`, revised: the table gains a trait between `PartialEquiv` and `TotalOrder`. | Trait | Members and laws | |---|---| | `PartialOrder: PartialEquiv` | `le(a, b) -> Prop`; transitive; `le(a, b) && le(b, a)` exactly when `equiv(a, b)`. `a < b` is `le(a, b) && !equiv(a, b)` | | `TotalOrder: Equiv + PartialOrder` | `le` is total |"
         }
+      },
+      {
+        "quote": "The laws hold of every value of the logical type, not only of models that some runtime value has. `Int`, `Nat`, `Bool` and the bounded integers implement them with `equiv` as `===`.",
+        "scope": "All the named carriers provide total orders including the proof by cases and have exact equivalence. Declarations quantify over the whole logical carrier with no premise about representability.",
+        "proofs": [
+          "LogicalScalar.natural",
+          "LogicalScalar.integer",
+          "LogicalScalar.laws",
+          "LogicalScalar.same",
+          "LogicalScalar.nat_order",
+          "LogicalScalar.int_order",
+          "LogicalCarrier.partial_possible",
+          "LogicalCarrier.total_possible"
+        ]
+      },
+      {
+        "quote": "A compound logical type lifts its components' relations where it implements them: two `Seq`s are equivalent when they have one length and equivalent elements.",
+        "scope": "Seq equivalence holds exactly when lengths agree and the element relation holds at each position.",
+        "proofs": [
+          "LogicalCarrier.pointwise"
+        ]
       }
     ]
   },
@@ -2562,7 +2621,7 @@
     "complete": "Pass 1 covers the whole law declaration over an arbitrary resolved logical carrier and predicate. Written, generated and library members all require proofs of the same propositions.",
     "parts": [
       {
-        "scope": "The named trait owns equiv, symm and trans. Admission requires the submitted relation and both proofs with the argument directions in their signatures. Sequence and sum relations preserve symmetry and transitivity without assuming reflexivity.",
+        "scope": "The named trait owns equiv, symm and trans. Admission requires the submitted relation and both proofs with the argument directions in their signatures. Sequence and sum relations preserve symmetry and transitivity without assuming reflexivity. Law admission agrees with the parent of a partial order. A constant predicate and key-only record projection provide symmetric, transitive examples.",
         "exhaustive": "The admission equivalence quantifies over every declaration, including an absent relation or member, and characterizes all and only the admitted evidence.",
         "proofs": [
           "Equivalence.partial_admission",
@@ -2575,7 +2634,11 @@
           "EquivalenceSource.missing_name",
           "Equality.elements_partial",
           "Equality.optional_partial",
-          "Equality.outcome_partial"
+          "Equality.outcome_partial",
+          "LogicalCarrier.parents",
+          "LogicalCases.flagLaws",
+          "LogicalCases.key_laws",
+          "LogicalCases.record"
         ],
         "quote": "`PartialEquiv` has, beside `equiv`, the members `logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a)` and `logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c)`, which every implementation defines, with no default."
       },
@@ -2631,7 +2694,7 @@
     "complete": "Pass 1 covers every submitted Equiv member and each builtin carrier class named by the rule. The inputs are resolved relations and member proof evidence.",
     "parts": [
       {
-        "scope": "Equiv inherits PartialEquiv and requires one new proof, reflexivity for every value. An equality between two values suffices to relate them. Reflexivity discharges the reverse implication of the Structural law. For each sum type the extra Eq law follows by reflexivity on the active payload.",
+        "scope": "Equiv inherits PartialEquiv and requires one new proof, reflexivity for every value. An equality between two values suffices to relate them. Reflexivity discharges the reverse implication of the Structural law. For each sum type the extra Eq law follows by reflexivity on the active payload. Total order admission checks the Equiv parent even though totality also forces reflexivity.",
         "exhaustive": "Admission is an equivalence on arbitrary inherited declarations and submitted bodies. Reflexivity is checked for the entire logical carrier.",
         "proofs": [
           "Equivalence.named_laws",
@@ -2656,18 +2719,21 @@
           "EquivalenceModel.universal_promotion_inconsistent",
           "Structural.models",
           "Equality.optional_needs",
-          "Equality.outcome_needs"
+          "Equality.outcome_needs",
+          "LogicalCarrier.parents",
+          "LogicalCarrier.total_possible"
         ],
         "quote": "`Equiv` has one member, `logic fn refl(a: Self) -> @(a == a)`, which every implementation defines. It names the reflexivity that `gen.std.logical` states for `Equiv`; its body is a proof the kernel checks."
       },
       {
-        "scope": "The builtin declaration supplies checked members for pointwise sequences, extensional sets and signed or unsigned bounded integers at the resolved width.",
+        "scope": "The builtin declaration supplies checked members for pointwise sequences, extensional sets and signed or unsigned bounded integers at the resolved width. The Seq relation characterizes length and every corresponding position.",
         "exhaustive": "The builtin cases construct declarations. The sequence case uses element reflexivity and list induction. The set argument ranges over membership observations, and the integer proof uses sameness.",
         "proofs": [
           "EquivalenceLibrary.builtin_member",
           "EquivalenceLibrary.elements_refl",
           "EquivalenceLibrary.elements_equiv",
-          "EquivalenceLibrary.library_members"
+          "EquivalenceLibrary.library_members",
+          "LogicalCarrier.pointwise"
         ],
         "quote": "Builtin carriers without source (`Seq`, `Set`, the bounded integers) get `refl` from their builtin declaration."
       },
@@ -2787,13 +2853,14 @@
       },
       {
         "quote": "An unordered component not reached does not invalidate an earlier decisive result.",
-        "scope": "Appending an arbitrary suffix after a decisive prefix leaves both the result and number of inspections unchanged.",
+        "scope": "Appending an arbitrary suffix after a decisive prefix leaves both the result and number of inspections unchanged. The suffix proof applies to the actual binary64 comparison for every pair of input bit patterns.",
         "exhaustive": "A suffix can contain any number of unordered comparisons. The prefix may end in any of the three stopping outcomes. The two-field case admits an arbitrary second type and method.",
         "proofs": [
           "OrderScan.unchanged",
           "OrderScan.first",
           "TupleComparison.two",
-          "OrderCases.unreached"
+          "OrderCases.unreached",
+          "IeeeMethod.later"
         ]
       },
       {
@@ -2866,7 +2933,7 @@
     "parts": [
       {
         "quote": "A trait may declare laws. A law is a member that is a logic fn returning a proof. An implementation must define it, which means proving it. Generic code uses a law by calling it: `T::trans(a, b, c, ab, bc)`.",
-        "scope": "For the TotalOrder example the le_decidable member is required even when the relation admits such a proof independently of the submitted body. Its checked proof is available under the ordinary trait bound. Both Key examples in RFC 0179 use the same relation and other law evidence.",
+        "scope": "For the TotalOrder example the le_decidable member is required even when the relation admits such a proof independently of the submitted body. Its checked proof is available under the ordinary trait bound. Both Key examples in RFC 0179 use the same relation and other law evidence. With the other laws present, the combined judgment accepts exactly the bodies accepted by the individual comparison case member.",
         "proofs": [
           "OrderMember.installs",
           "OrderMember.errors",
@@ -2875,7 +2942,8 @@
           "OrderMember.keyBase",
           "OrderMember.key_cases",
           "OrderMember.forwarded",
-          "OrderMember.absent"
+          "OrderMember.absent",
+          "LogicalCarrier.installed"
         ]
       }
     ]
@@ -2898,23 +2966,183 @@
       }
     ]
   },
-  "logic.eq.equiv": {
-    "open": "Cover logical operator resolution, the absence of general substitution, all builtin scalar carriers and remaining comparison operators.",
+  "logic.eq": {
+    "complete": "The equality judgment starts at a pair of values of the same logical type. The governing text of RFC 0120 retains only identity as the basis for substitution. The mechanisms that request individual substitutions have separate rules.",
     "parts": [
       {
-        "quote": "On `Int`, `Nat`, `Bool` and the bounded integers `==` is `===`. `!=` is its negation. The comparisons `<`, `<=`, `>`, `>=` on a logical type are its order, from `TotalOrder`; on `Int` and `Nat` they are built in.",
-        "scope": "Bool equivalence is logical identity. The strict comparison uses forward order and excludes reverse order. Under RFC 0060 a strict comparison is the forward direction without equivalence. The partial case also admits neither direction.",
+        "quote": "`a === b` is sameness of logical values.",
+        "scope": "The head is logical identity. Its truth is sameness of the two values under the interpretation of the carrier.",
+        "exhaustive": "Quantification over arbitrary carriers and inputs covers propositions and values without any relation entry as well as types with a user implementation.",
         "proofs": [
+          "LogicalComparison.fixed",
+          "LogicalCases.proposition",
+          "LogicalCases.unbound"
+        ]
+      },
+      {
+        "quote": "It cannot be overloaded, and it is the only relation that permits substitution: `rewrite` takes `===` or `<==>` and nothing else.",
+        "scope": "No implementation changes the identity operation. Only an identity yields substitution endpoints. Transport holds for facts and dependent values. An iff supplies two implications.",
+        "exhaustive": "The equation stage handles every proposition head of the comparison judgment, including the biconditional. Substitution preserves arbitrary predicates and yields the same value at the substituted type. A counterexample shows why an arbitrary user equivalence does not suffice.",
+        "authority": {
+          "rfc": "0120",
+          "chapter": "spec/120-proposed-without-rewrite.md",
+          "passage": "`logic.eq`: \"it is the only relation that permits substitution: `rewrite` takes `===` or `<==>` and nothing else\" becomes \"it is the only relation that permits substitution (`logic.eq.replace`)\"."
+        },
+        "proofs": [
+          "LogicalComparison.resolves",
+          "LogicalComparison.identity",
+          "LogicalComparison.equations",
+          "LogicalComparison.replacement",
+          "LogicalComparison.transport",
+          "LogicalComparison.transport_type",
+          "LogicalComparison.biconditional",
+          "LogicalCases.distinct",
+          "LogicalCases.sets"
+        ]
+      }
+    ]
+  },
+  "logic.eq.equiv": {
+    "complete": "The judgments take logical values and the visible relation entries after typing. Their outputs retain the actual relation and operand order. Substitution is the separate step that consumes an identity. Discovery of the entries and search for proofs of the resulting propositions belong to other rules.",
+    "parts": [
+      {
+        "quote": "`a == b` in logical code is the type's own equivalence, the relation of `PartialEquiv` ([gen.std.logical](07-generics.md)).",
+        "scope": "A resolved PartialEquiv entry supplies the predicate. A PartialOrder entry includes the same predicate. Without either, equality and its negation fail to resolve even when the values themselves can be compared for identity.",
+        "exhaustive": "Both success and rejection are proved for every operator, pair of values and availability level. The selected predicate is a parameter and may identify different representations. A runtime PartialEq bound suffices for the corresponding model.",
+        "proofs": [
+          "LogicalComparison.resolves",
+          "LogicalComparison.rejects",
+          "LogicalComparison.selected",
+          "LogicalComparison.meaning",
+          "LogicalCases.unbound",
+          "LogicalCases.proposition",
+          "LogicalCases.from_parent",
+          "LogicalCases.options",
+          "LogicalCases.flagLaws",
+          "LogicalCases.flag",
+          "LogicalCases.key_laws",
+          "LogicalCases.record"
+        ]
+      },
+      {
+        "quote": "It need not be sameness: two sets kept as sorted lists may be equivalent without being the same value.",
+        "scope": "Membership equivalence identifies two nondecreasing lists representing the same set with different multiplicities. A second example uses the constant relation on two flags.",
+        "exhaustive": "The set relation satisfies all equivalence laws. The two lists are distinct and are distinguished by a predicate on their lengths. The flag counterexample refutes general conversion to identity.",
+        "proofs": [
+          "LogicalCases.sets",
+          "LogicalCases.distinct"
+        ]
+      },
+      {
+        "quote": "It permits no substitution.",
+        "scope": "A relation application cannot serve as an equation. Given Equiv, unrestricted semantic transport across that relation is possible exactly when it also satisfies ExactEquiv. A caller must obtain an identity to perform the substitution.",
+        "exhaustive": "The composed decision covers every operator and pair of endpoints. The converse transport theorem quantifies over all predicates and obtains identity by choosing the predicate of being the original value.",
+        "proofs": [
+          "LogicalComparison.identity",
+          "LogicalComparison.fixed",
+          "LogicalComparison.equations",
+          "LogicalComparison.replacement",
+          "LogicalComparison.transport",
+          "LogicalComparison.boundary"
+        ]
+      },
+      {
+        "quote": "On `Int`, `Nat`, `Bool` and the bounded integers `==` is `===`.",
+        "scope": "The carrier table includes all signed and unsigned widths. Every one of the named carriers uses identity for equivalence and the usual total order.",
+        "exhaustive": "Both identity and its negation are proved for every pair in each family. The converse misuse of a positive equality proof as a disequality has a diagonal counterexample on each inhabited carrier.",
+        "proofs": [
+          "LogicalScalar.natural",
+          "LogicalScalar.integer",
+          "LogicalScalar.laws",
+          "LogicalScalar.same",
+          "LogicalScalar.wrong",
           "BooleanOrder.ordered",
-          "BooleanOrder.agreement",
-          "BooleanOrder.less_iff",
-          "OrderRelation.directions"
-        ],
+          "BooleanOrder.agreement"
+        ]
+      },
+      {
+        "quote": "`!=` is its negation.",
+        "scope": "Negation applies to the selected equivalence even if that relation is nonreflexive.",
+        "exhaustive": "Every available level supplies exactly this negation. With no entry the operator is unavailable. For the IEEE relation a self-disequality characterizes NaN.",
+        "proofs": [
+          "LogicalComparison.selected",
+          "LogicalComparison.meaning",
+          "LogicalComparison.rejects",
+          "LogicalCases.flag",
+          "IeeeClamp.self",
+          "IeeeOrder.identified"
+        ]
+      },
+      {
+        "quote": "The comparisons `<`, `<=`, `>`, `>=` on a logical type are its order, from `TotalOrder`; on `Int` and `Nat` they are built in.",
+        "scope": "RFC 0060 replaces the TotalOrder premise with PartialOrder. Reverse the operands for greater and greater-or-equal. Strict order excludes equivalence, and unordered operands satisfy neither direction. Nat and Int have built-in comparisons. The two clamp examples compare against zero and one and differ on the NaN branch.",
+        "exhaustive": "The operand and evidence quantifiers include incomparable pairs. All four order operators agree with the primitive interpretations on arbitrary integers and naturals. The result contract holds on every binary32 input exactly when its NaN case is handled or the input is ordered.",
         "authority": {
           "rfc": "0060",
           "chapter": "spec/60-proposed-floats.md",
           "passage": "`logic.eq.equiv`, revised: as before, except its last sentence: the comparisons `<`, `<=`, `>`, `>=` on a logical type are its order, from `PartialOrder` (`gen.std.logical`); on `Int` and `Nat` they are built in."
-        }
+        },
+        "proofs": [
+          "LogicalComparison.resolves",
+          "LogicalComparison.rejects",
+          "LogicalComparison.meaning",
+          "LogicalScalar.nat_order",
+          "LogicalScalar.int_order",
+          "BooleanOrder.less_iff",
+          "OrderRelation.directions",
+          "IeeeOrder.weak",
+          "IeeeOrder.zeros",
+          "IeeeOrder.operators",
+          "IeeeOrder.unordered",
+          "IeeeOrder.signed_zeros",
+          "IeeeMethod.runtime",
+          "IeeeClamp.constants",
+          "IeeeClamp.test",
+          "IeeeClamp.branches",
+          "IeeeClamp.range",
+          "IeeeClamp.contract",
+          "IeeeClamp.checked",
+          "IeeeClamp.fails",
+          "IeeeClamp.handled",
+          "IeeeClamp.forgotten"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/logic-eq/equivalence-builtin-scalars-variant-10.reject.prvb": "LogicalScalar.wrong",
+      "litmus/logic-eq/equivalence-builtin-scalars-variant-2.reject.prvb": "LogicalCases.unbound",
+      "litmus/logic-eq/equivalence-builtin-scalars-variant-3.reject.prvb": "LogicalCases.unbound",
+      "litmus/logic-eq/equivalence-builtin-scalars-variant-4.reject.prvb": "LogicalCases.unbound",
+      "litmus/logic-eq/equivalence-builtin-scalars-variant-5.reject.prvb": "LogicalScalar.wrong",
+      "litmus/logic-eq/equivalence-builtin-scalars-variant-6.accept.prvb": "LogicalScalar.same",
+      "litmus/logic-eq/equivalence-builtin-scalars-variant-7.accept.prvb": "LogicalScalar.same",
+      "litmus/logic-eq/equivalence-builtin-scalars-variant-8.reject.prvb": "LogicalScalar.wrong",
+      "litmus/logic-eq/equivalence-builtin-scalars-variant-9.reject.prvb": "LogicalCases.unbound",
+      "litmus/logic-eq/equivalence-builtin-scalars.accept.prvb": "LogicalScalar.same",
+      "litmus/logic-eq/equivalence-not-sameness-variant-2.reject.prvb": "LogicalCases.proposition",
+      "litmus/logic-eq/equivalence-not-sameness.accept.prvb": "LogicalCases.proposition",
+      "litmus/logic-eq/equivalence-partial-eq-model-variant-2.reject.prvb": "LogicalCases.unbound",
+      "litmus/logic-eq/equivalence-partial-eq-model.accept.prvb": "LogicalCases.from_parent",
+      "litmus/logic-eq/equivalence-selected-relation-variant-2.reject.prvb": "LogicalCases.distinct",
+      "litmus/logic-eq/equivalence-selected-relation.accept.prvb": "LogicalCases.flag",
+      "litmus/logic-eq/equivalence-structural-model.accept.prvb": "LogicalCases.record",
+      "litmus-packages/floats/clamp-nan-handled.accept.json": "IeeeClamp.handled",
+      "litmus-packages/floats/clamp-nan-forgotten.reject.json": "IeeeClamp.forgotten"
+    }
+  },
+  "logic.eq.replace": {
+    "open": "Prove the individual strategy, hole, call and transport steps, their locality and the block examples.",
+    "parts": [
+      {
+        "quote": "Only `===` is replaced along. A fact `p <==> q` is used by its two halves, `p ==> q` and `q ==> p`.",
+        "scope": "A replacement requires an actual identity. Elimination transports arbitrary facts and dependent values. The two implications are available for an iff, which is never a substitution equation.",
+        "proofs": [
+          "LogicalComparison.equations",
+          "LogicalComparison.replacement",
+          "LogicalComparison.transport",
+          "LogicalComparison.biconditional",
+          "LogicalComparison.transport_type"
+        ]
       }
     ]
   },
@@ -4580,6 +4808,55 @@
       "litmus/types-class/structural-written-eq.accept.prvb": "StructuralCases.written_eq",
       "litmus/types-class/structural-written-model.reject.prvb": "StructuralCases.written_model"
     }
+  },
+  "types.float.model": {
+    "open": "Prove the complete capture and bounded snapshot interface and the prelude encode/decode laws for every operation, including arithmetic and non-normalized models. The ordering key records sign and magnitude for comparison only.",
+    "parts": [
+      {
+        "quote": "Every NaN has the model `Nan`. std implements `Model` for each float type by decoding the bits.",
+        "scope": "Decode the sign and magnitude, collapse all NaN encodings, and recover the equality relation on snapshots. The order laws also pull back through any encoding function.",
+        "proofs": [
+          "IeeeOrder.nan",
+          "IeeeOrder.magnitude",
+          "IeeeOrder.signed",
+          "IeeeOrder.bits",
+          "IeeeOrder.encoded"
+        ]
+      },
+      {
+        "quote": "A float named in logical code is its model (`logic.capture`), so `a === b` there compares models: it holds for any two NaNs, and not for `0.0` and `-0.0`.",
+        "scope": "At the level of decoded models, two self-unrelated operands are identical. The distinct sign bits of zero remain visible to identity.",
+        "proofs": [
+          "IeeeOrder.identified",
+          "IeeeOrder.signed_zeros",
+          "IeeeOrder.zeros"
+        ]
+      },
+      {
+        "quote": "In contracts, `x == y` on floats is the model's relation, IEEE equality, under which `Nan` equals nothing and the two zeros are equal; `x < y` and `x <= y` are IEEE's order, false when either side is `Nan` (`logic.eq.equiv`). ``` fn same(a: f32, b: f32) needs(@(!(a == a) && !(b == b))) gives(@(a === b)) {} // accept: both models are Nan fn clamp01(x: f32) -> (r: f32) gives(@(0.0 <= r && r <= 1.0)) { if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x } } // reject: types.float.model (when x is NaN, r is x and 0.0 <= r is false) ```",
+        "scope": "For all sign and magnitude keys and the single NaN, order and equality lift through logical resolution. The runtime comparison describes the same partial order. A variant of clamp01 that handles NaN satisfies the range for all inputs. Omitting that branch fails exactly on NaN.",
+        "proofs": [
+          "IeeeOrder.weak",
+          "IeeeOrder.partial_only",
+          "IeeeOrder.zeros",
+          "IeeeOrder.operators",
+          "IeeeOrder.unordered",
+          "IeeeOrder.identified",
+          "IeeeMethod.agrees",
+          "IeeeMethod.equality",
+          "IeeeClamp.constants",
+          "IeeeClamp.test",
+          "IeeeClamp.self",
+          "IeeeClamp.branches",
+          "IeeeClamp.range",
+          "IeeeClamp.contract",
+          "IeeeClamp.checked",
+          "IeeeClamp.fails",
+          "IeeeClamp.handled",
+          "IeeeClamp.forgotten"
+        ]
+      }
+    ]
   },
   "types.literal.range": {
     "open": "Prove parsing, literal collection and type resolution, and that the reporting site reaches every out-of-range literal.",

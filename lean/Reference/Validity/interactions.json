@@ -1852,5 +1852,101 @@
         "scope": "After successful lookup the selected order ties exactly when equality returns true."
       }
     ]
+  },
+  "Which logical comparisons supply an equation": {
+    "rules": [
+      "gen.std",
+      "gen.std.exact-equiv",
+      "gen.std.float",
+      "gen.std.logical",
+      "gen.std.logical.laws",
+      "gen.std.logical.refl",
+      "gen.trait.laws",
+      "logic.eq",
+      "logic.eq.equiv",
+      "logic.eq.replace",
+      "types.float.model"
+    ],
+    "open": "Connect the resolved propositions to general proof strategies and dependent substitution sites. Prove the remaining model operations and evidence lookup in one environment.",
+    "evidence": [
+      {
+        "proof": "LogicalComparison.replacement",
+        "rules": [
+          "logic.eq",
+          "logic.eq.equiv",
+          "logic.eq.replace"
+        ],
+        "scope": "Only logical identity gives substitution endpoints, for all resolved comparison entries."
+      },
+      {
+        "proof": "LogicalComparison.biconditional",
+        "rules": [
+          "logic.eq",
+          "logic.eq.replace"
+        ],
+        "scope": "An iff produces the two directions of implication and fails as a substitution equation."
+      },
+      {
+        "proof": "LogicalComparison.boundary",
+        "rules": [
+          "logic.eq.equiv",
+          "gen.std.exact-equiv"
+        ],
+        "scope": "An Equiv relation transports arbitrary predicates just when it is exact."
+      },
+      {
+        "proof": "LogicalCarrier.parents",
+        "rules": [
+          "gen.std.logical",
+          "gen.std.logical.laws",
+          "gen.std.logical.refl"
+        ],
+        "scope": "The equivalence declarations and the parents required by logical comparisons have the same law obligations."
+      },
+      {
+        "proof": "LogicalCarrier.installed",
+        "rules": [
+          "gen.std.logical",
+          "gen.trait.laws"
+        ],
+        "scope": "With the other prerequisites present, the full TotalOrder judgment agrees with the case proof judgment."
+      },
+      {
+        "proof": "LogicalCases.from_parent",
+        "rules": [
+          "gen.std.logical",
+          "logic.eq.equiv",
+          "gen.std"
+        ],
+        "scope": "A runtime PartialEq entry suffices to resolve logical equality at its model."
+      },
+      {
+        "proof": "IeeeOrder.bits",
+        "rules": [
+          "gen.std.logical",
+          "types.float.model",
+          "gen.std.exact-equiv"
+        ],
+        "scope": "Decoded comparison yields the same equivalence as the relation on snapshot bits used for the exactness decision."
+      },
+      {
+        "proof": "IeeeMethod.runtime",
+        "rules": [
+          "gen.std.float",
+          "gen.std",
+          "logic.eq.equiv"
+        ],
+        "scope": "The runtime direction and boolean implement the logical predicates on decoded models."
+      },
+      {
+        "proof": "IeeeClamp.contract",
+        "rules": [
+          "types.float.model",
+          "gen.std.logical",
+          "logic.eq.equiv"
+        ],
+        "scope": "The range is provable on every non-NaN and on NaN precisely for the handled branch."
+      }
+    ]
   }
 }
