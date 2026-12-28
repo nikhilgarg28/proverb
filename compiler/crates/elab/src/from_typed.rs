@@ -281,6 +281,10 @@ pub struct Env {
     #[serde(default)]
     byte_fits: Option<String>,
     #[serde(default)]
+    reads_bytes: Option<String>,
+    #[serde(default)]
+    slice_reads_bytes: Option<String>,
+    #[serde(default)]
     value_size: Option<String>,
     #[serde(default)]
     layout_align: Option<String>,
@@ -1544,6 +1548,8 @@ impl Env {
             decidable_eq: None,
             list_get: None,
             byte_fits: None,
+            reads_bytes: None,
+            slice_reads_bytes: None,
             value_size: None,
             layout_align: None,
             funext_fn: None,
@@ -1774,7 +1780,7 @@ impl Env {
                     {
                         env.prelude_fns.insert(path.clone(), name.to_string());
                     }
-                    if f.attrs.lang.as_deref() == Some("lifetime.reads_model") {
+                    if byte_logic(f.attrs.lang.as_deref()) {
                         env.byte_views.insert(path.clone());
                     }
                     if f.attrs.lang.as_deref() == Some(POW) {
@@ -1783,6 +1789,10 @@ impl Env {
                         env.list_get = Some(path.clone());
                     } else if f.attrs.lang.as_deref() == Some("bytes.fits") {
                         env.byte_fits = Some(path.clone());
+                    } else if f.attrs.lang.as_deref() == Some("bytes.reads_bytes") {
+                        env.reads_bytes = Some(path.clone());
+                    } else if f.attrs.lang.as_deref() == Some("bytes.slice_reads_bytes") {
+                        env.slice_reads_bytes = Some(path.clone());
                     } else if f.attrs.lang.as_deref() == Some("bytes.value_size") {
                         env.value_size = Some(path.clone());
                     } else if f.attrs.lang.as_deref() == Some("layout.align") {
@@ -4224,6 +4234,20 @@ const RECEIVER_FITS: &str = "$receiver_fits";
 /// For a byte writer the size of the receiver's value may also
 /// depend on its snapshot, for example the length of a slice.
 const RECEIVER_SIZE: &str = "$receiver_size";
+
+// These logic functions, like a view, quantify over unsized receivers.
+fn byte_logic(item: Option<&str>) -> bool {
+    matches!(
+        item,
+        Some(
+            "lifetime.reads_model"
+                | "bytes.len"
+                | "bytes.reads_bytes"
+                | "bytes.bytes_read"
+                | "bytes.there_and_back"
+        )
+    )
+}
 
 fn receiver_layout_size(width: u32, name: &str) -> c::TmTree {
     use c::tree as tr;
@@ -8786,7 +8810,7 @@ impl Types<'_> {
 
     fn byte_view(&self) -> bool {
         if let t::DeclKind::LogicFn(f) = &self.d.kind {
-            return f.attrs.lang.as_deref() == Some("lifetime.reads_model");
+            return byte_logic(f.attrs.lang.as_deref());
         }
         let t::DeclKind::Fn(f) = &self.d.kind else {
             return false;

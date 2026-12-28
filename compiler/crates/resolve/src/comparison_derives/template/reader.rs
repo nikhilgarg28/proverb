@@ -6,21 +6,136 @@ use super::{Declaration, K, Tokens, fields, join, quote};
 /// same field order. Each byte range denotes a part of the original
 /// slice. Padding is never an input to a field's reader.
 pub(crate) struct Reader<'a> {
+    pub writes: bool,
     pub logical: &'a Tokens,
     pub mem: &'a Tokens,
     pub public: &'a Tokens,
     pub prefix: &'a str,
     pub goal: &'a Tokens,
-    pub check: &'a Tokens,
 }
 
 struct Field {
     ty: Tokens,
     name: Tokens,
     offset: Tokens,
+    read_offset: Tokens,
     width: Tokens,
     tail: bool,
     projection: Tokens,
+}
+
+fn field_size(parts: &[Field]) -> Tokens {
+    join(parts.iter().map(|f| quote!([f.width])), quote!("+"))
+}
+
+impl Reader<'_> {
+    pub(super) fn meaning(&self, receiver: &Tokens, proof: &Tokens) -> Tokens {
+        let (l, m, g) = (self.logical, self.mem, self.goal);
+        let repr = quote!("<"[receiver]" as "[m]"::ByteRepresentation>::represents");
+        let read = quote!("<Self as "[m]"::TryFromBytes>::reads");
+        let represents = quote!("<Self as "[m]"::ByteRepresentation>::represents");
+        let law = if self.writes {
+            quote!([proof])
+        } else {
+            quote!("prove!(_) by |g:"[g]"| g.open(names!("[repr]")).check()")
+        };
+        quote!("logic fn meaning(b:"[l]"::List<"[l]"::Snap<u8>>,x:"[l]"::Snap<Self>) -> @("[read]"(b,x) <==> "[represents]"(b,x)) {"[law]"}")
+    }
+
+    /// The writer joins a field to the bytes of all later fields.
+    /// The reader checks the same split, including empty fields.
+    fn record_meaning(
+        &self,
+        receiver: &Tokens,
+        parts: &[Field],
+        reads: &Tokens,
+        fits: &Tokens,
+        generic_repeat: bool,
+    ) -> Tokens {
+        if !self.writes {
+            return self.meaning(receiver, &Tokens::default());
+        }
+        let (l, m, g) = (self.logical, self.mem, self.goal);
+        let repr = quote!("<"[receiver]" as "[m]"::ByteRepresentation>::represents");
+        let read = quote!("<"[receiver]" as "[m]"::TryFromBytes>::reads");
+        let bytes = quote!("<"[receiver]" as "[m]"::IntoBytes>::bytes");
+        let close =
+            quote!("prove!(_) by |g:"[g]"| g.open(names!("[repr]","[read]","[bytes]")).check()");
+        if parts.is_empty() {
+            return self.meaning(receiver,&quote!("let _empty: @("[fits]" ==> b === "[l]"::List::Nil) = |_fit| "[l]"::len_zero(b,_);"[close]));
+        }
+        if parts.last().is_some_and(|f| f.tail) {
+            let Field { ty, name, .. } = &parts[parts.len() - 1];
+            return self.meaning(receiver,&quote!(
+                "let _p: @("[reads]" ==> ("[fits]" && b === <"[ty]" as "[m]"::IntoBytes>::bytes(x."[name]"))) = |_r| {
+                    let _meaning = <"[ty]" as "[m]"::TryFromBytes>::meaning(b,x."[name]");
+                    let _out = <"[ty]" as "[m]"::IntoBytes>::encoded(b,x."[name]",_);
+                    _
+                };
+                let _q: @("[fits]" && b === <"[ty]" as "[m]"::IntoBytes>::bytes(x."[name]") ==> ("[reads]")) = |_h| {
+                    let e: @(b === <"[ty]" as "[m]"::IntoBytes>::bytes(x."[name]")) = _;
+                    let ok = "[l]"::subst(e,|bs:"[l]"::List<"[l]"::Snap<u8>>| "[m]"::fits<"[ty]">("[l]"::len(bs)),_);
+                    let _image = <"[ty]" as "[m]"::IntoBytes>::encode(x."[name]",ok);
+                    let _meaning = <"[ty]" as "[m]"::TryFromBytes>::meaning(<"[ty]" as "[m]"::IntoBytes>::bytes(x."[name]"),x."[name]");
+                    "[l]"::subst("[l]"::sym(e),|bs:"[l]"::List<"[l]"::Snap<u8>>| <"[ty]" as "[m]"::TryFromBytes>::reads(bs,x."[name]"),_)
+                };"
+                [close]
+            ));
+        }
+        let mut facts = Tokens::default();
+        let mut lengths = Tokens::default();
+        let mut tail = Tokens::default();
+        for (i, f) in parts.iter().enumerate().rev() {
+            let Field {
+                ty,
+                read_offset: offset,
+                name,
+                ..
+            } = f;
+            let step = Tokens::ident(format!("_split{i}"));
+            let field = quote!("<"[ty]" as "[m]"::IntoBytes>::bytes(x."[name]")");
+            let count = Tokens::ident(format!("_count{i}"));
+            lengths.splice(
+                &quote!("let "[count]" = <"[ty]" as "[m]"::IntoBytes>::bytes_count(x."[name]");"),
+            );
+            if tail.is_empty() {
+                facts.splice(&quote!("let "[step]" = "[m]"::read_suffix<"[ty]">(b,"[offset]",x."[name]",_);"));
+                tail = field;
+            } else {
+                let next = &parts[i + 1].read_offset;
+                let behind = Tokens::ident(format!("_split{}", i + 1));
+                let head = Tokens::ident(format!("_head{i}"));
+                facts.splice(&quote!("let "[head]" = "[m]"::next_field<"[ty]">(b,"[offset]","[next]",x."[name]","[tail]",_,_);
+                    let "[step]" = "[m]"::join_reads("[head]","[behind]");"));
+                let joined = Tokens::ident(format!("_joined{i}"));
+                lengths.splice(&quote!("let "[joined]" = "[l]"::len_append("[field]","[tail]");"));
+                tail = quote!([l]"::append("[field]","[tail]")");
+            }
+        }
+        let first = &parts[0].read_offset;
+        let size = quote!([m]"::layout_size<"[receiver]">()");
+        let proof = quote!([facts][m]"::start_reads(b,"[first]","[tail]",_,_split0)");
+        let steps = if parts.len() == 1 {
+            quote!("let _parts: @("[fits]" ==> (b === "[tail]" <==> ("[reads]"))) = |_fit| {"[proof]"};
+                    let _all = "[m]"::record_one(b,"[tail]","[size]",_parts);")
+        } else {
+            let total = field_size(parts);
+            let shape = if generic_repeat {
+                let n = Tokens::integer(parts.len() as u128);
+                let ty = &parts[0].ty;
+                quote!("let _shape: @("[size]" === 0 || "[size]" === "[total]") = if decide!("[size]" === 0) { _ } else {
+                    let _product = "[m]"::nonempty_array<"[ty]","[n]">(_); _
+                };")
+            } else {
+                quote!("let _shape: @("[size]" === 0 || "[size]" === "[total]") = _;")
+            };
+            quote!([lengths][shape]
+                "let _count: @("[l]"::len("[tail]") === "[total]") = prove!(_) by |g:"[g]"| g.substitute().check();
+                let _parts: @("[fits]" ==> "[size]" === "[total]" ==> (b === "[tail]" <==> ("[reads]"))) = |_fit, _full| {"[proof]"};
+                let _all = "[m]"::record_reads(b,"[tail]","[size]","[total]",_count,_shape,_parts);")
+        };
+        self.meaning(receiver, &quote!([steps][close]))
+    }
 }
 
 impl Declaration<'_> {
@@ -39,6 +154,11 @@ impl Declaration<'_> {
                 .filter(|n| n.kind() == K::Attr)
                 .flat_map(|a| a.children())
                 .any(|t| matches!(t.text(self.text), "C" | "transparent"));
+        // Equal stored fields in a C record occupy consecutive strides.
+        // Use the array form in reads, including when a parent has no
+        // layout but the field type is itself syntactically generic.
+        let repeated =
+            cx.writes && self.generic() && self.joins_fields() && self.uniform_field().is_some();
         let parts: Vec<_> = fields(self.decl)
             .enumerate()
             .filter_map(|(i, f)| {
@@ -59,7 +179,14 @@ impl Declaration<'_> {
                     "i8" | "i16" | "i32" | "i64" | "i128" | "isize" => quote!(".as_int()"),
                     _ => Tokens::default(),
                 };
+                let read_offset = if repeated {
+                    let index = Tokens::integer(i as u128);
+                    quote!([index]" * "[width])
+                } else {
+                    quote!([offset])
+                };
                 Some(Field {
+                    read_offset,
                     projection,
                     ty,
                     name,
@@ -136,7 +263,7 @@ impl Declaration<'_> {
                 ty, offset, width, ..
             } = f;
             let bound = Tokens::ident(format!("_bound{i}"));
-            quote!("let "[bound]": @("[m]"::layout_fits<"[ty]">() && "[offset]"+"[width]" <= "[m]"::layout_size<"[receiver]">()) = prove!(_) by "[cx.check]";")
+            quote!("let "[bound]": @("[m]"::layout_fits<"[ty]">() && "[offset]"+"[width]" <= "[m]"::layout_size<"[receiver]">()) = prove!(_) by foundation::proof::check;")
         };
         if from {
             let mut facts = Tokens::default();
@@ -168,16 +295,31 @@ impl Declaration<'_> {
             }");
         }
 
+        let read_input = |f: &Field| {
+            if f.tail {
+                quote!([b])
+            } else {
+                quote!([m]"::part("[b]","[f.read_offset]","[f.width]")")
+            }
+        };
         let read_fields = |x: &Tokens| {
-            conjunction(
-                parts
-                    .iter()
-                    .map(|f| {
-                        let Field { ty, name, .. } = f;
-                        quote!("<"[ty]" as "[read]">::reads("[input(&b,f)]","[x]"."[name]")")
-                    })
-                    .collect(),
-            )
+            parts
+                .iter()
+                .rev()
+                .map(|f| {
+                    let Field { ty, name, .. } = f;
+                    quote!("<"[ty]" as "[read]">::reads("[read_input(f)]","[x]"."[name]")")
+                })
+                .reduce(|tail, head| quote!([head]" && ("[tail]")"))
+                .unwrap_or_else(|| quote!("0 === 0"))
+        };
+        let joined = cx.writes && parts.len() > 1 && !unsized_tail;
+        let single = cx.writes && parts.len() == 1;
+        let generic_repeat = repeated && joined;
+        let guard = if joined {
+            quote!([m]"::layout_size<"[receiver]">() === "[field_size(&parts)])
+        } else {
+            quote!([repr])
         };
         let reads = read_fields(&quote!("x"));
         // A read determines each stored field. Open both hypotheses
@@ -186,6 +328,11 @@ impl Declaration<'_> {
         // fields are irrelevant and never read from the byte stream.
         let mut equal = Tokens::default();
         if !parts.is_empty() {
+            if generic_repeat {
+                let ty = &parts[0].ty;
+                let n = Tokens::integer(parts.len() as u128);
+                equal.splice(&quote!("let _array = "[m]"::array_size<"[ty]","[n]">(_);"));
+            }
             for (subject, proof) in [("x", "_p"), ("y", "_q")] {
                 let var = |name: &str| Tokens::ident(format!("_{name}_{subject}"));
                 let x = Tokens::ident(subject);
@@ -196,11 +343,11 @@ impl Declaration<'_> {
                     "let "[expand]" = prove!(" [p]" ==> unfold!(" [p]")) by |g:"[g]"| g.open(names!(" [reader]"::reads)).check();"
                     "let "[facts]" = "[expand]"("[h]");"
                 ));
-                if !unsized_tail {
+                if !unsized_tail && !single {
                     let (at, fields) = (var("at"), var("fields"));
                     equal.splice(&quote!(
-                        "let "[at]": @("[repr]" ==> ("[read_fields(&x)]")) = _;"
-                        "let "[fields]" = "[at]"(_fits);"
+                        "let "[at]": @("[guard]" ==> ("[read_fields(&x)]")) = _;"
+                        "let "[fields]" = "[at]"(_);"
                     ));
                 }
             }
@@ -211,7 +358,7 @@ impl Declaration<'_> {
                     equal.splice(&bounds(i, f));
                 }
                 equal.splice(&quote!(
-                    "let "[eq]" = "[m]"::reads_one<"[ty]">("[input(&b,f)]",x."[name]",y."[name]",_,_,_);"
+                    "let "[eq]" = "[m]"::reads_one<"[ty]">("[read_input(f)]",x."[name]",y."[name]",_,_,_);"
                 ));
             }
         }
@@ -293,6 +440,13 @@ impl Declaration<'_> {
                 quote!([fits]" && ("[repr]" ==> ("[terms]"))")
             }
         };
+        let read_body = if joined {
+            quote!([fits]" && ("[guard]" ==> ("[reads]"))")
+        } else if single && !unsized_tail {
+            quote!([fits]" && ("[reads]")")
+        } else {
+            body(&reads)
+        };
         let length_check = if unsized_tail {
             Tokens::default()
         } else {
@@ -337,8 +491,9 @@ impl Declaration<'_> {
         quote!(
             "impl"[generics][read]" for "[receiver][constraints]"{
                 logic fn valid(b:"[list]") -> Prop {"[body(&values)]"}
-                logic fn reads(b:"[list]", x: "[l]"::Snap<Self>) -> Prop {"[body(&reads)]"}"
+                logic fn reads(b:"[list]", x: "[l]"::Snap<Self>) -> Prop {"[read_body]"}"
                 [one]
+                [cx.record_meaning(receiver, &parts, &reads, &fits, generic_repeat)]
                 "fn check(b: &[u8]) -> (ok: bool)
                     gives(@("[m]"::layout_fits<Self>() ==> (ok <==> <Self as "[read]">::valid("[bytes]"))))
                 {

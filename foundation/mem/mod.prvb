@@ -423,11 +423,162 @@ derive impl<T: ?Discard> Coerce for T {
 
 // The classes of values and their representations (RFC 0111).
 // Deriving one is a promise about every field, including empty fields.
+// The common relation lets two independent bounds refer to the
+// same representation, even where the implementation is unknown.
+pub trait ByteRepresentation {
+    logic fn represents(b: List<Snap<u8>>, x: Snap<Self>) -> Prop;
+}
+
+impl ByteRepresentation for u8 {
+    logic fn represents(b: List<Snap<u8>>, x: Snap<u8>) -> Prop {
+        b === <u8 as IntoBytes>::bytes(x)
+    }
+}
+
+impl ByteRepresentation for u16 {
+    logic fn represents(b: List<Snap<u8>>, x: Snap<u16>) -> Prop {
+        b === <u16 as IntoBytes>::bytes(x)
+    }
+}
+
+impl ByteRepresentation for u32 {
+    logic fn represents(b: List<Snap<u8>>, x: Snap<u32>) -> Prop {
+        b === <u32 as IntoBytes>::bytes(x)
+    }
+}
+
+impl ByteRepresentation for u64 {
+    logic fn represents(b: List<Snap<u8>>, x: Snap<u64>) -> Prop {
+        b === <u64 as IntoBytes>::bytes(x)
+    }
+}
+
+impl ByteRepresentation for u128 {
+    logic fn represents(b: List<Snap<u8>>, x: Snap<u128>) -> Prop {
+        b === <u128 as IntoBytes>::bytes(x)
+    }
+}
+
+impl ByteRepresentation for usize {
+    logic fn represents(b: List<Snap<u8>>, x: Snap<usize>) -> Prop {
+        b === <usize as IntoBytes>::bytes(x)
+    }
+}
+
+impl ByteRepresentation for i8 {
+    logic fn represents(b: List<Snap<u8>>, x: Snap<i8>) -> Prop {
+        b === <i8 as IntoBytes>::bytes(x)
+    }
+}
+
+impl ByteRepresentation for i16 {
+    logic fn represents(b: List<Snap<u8>>, x: Snap<i16>) -> Prop {
+        b === <i16 as IntoBytes>::bytes(x)
+    }
+}
+
+impl ByteRepresentation for i32 {
+    logic fn represents(b: List<Snap<u8>>, x: Snap<i32>) -> Prop {
+        b === <i32 as IntoBytes>::bytes(x)
+    }
+}
+
+impl ByteRepresentation for i64 {
+    logic fn represents(b: List<Snap<u8>>, x: Snap<i64>) -> Prop {
+        b === <i64 as IntoBytes>::bytes(x)
+    }
+}
+
+impl ByteRepresentation for i128 {
+    logic fn represents(b: List<Snap<u8>>, x: Snap<i128>) -> Prop {
+        b === <i128 as IntoBytes>::bytes(x)
+    }
+}
+
+impl ByteRepresentation for isize {
+    logic fn represents(b: List<Snap<u8>>, x: Snap<isize>) -> Prop {
+        b === <isize as IntoBytes>::bytes(x)
+    }
+}
+
+impl ByteRepresentation for f32 {
+    logic fn represents(b: List<Snap<u8>>, x: Snap<f32>) -> Prop {
+        b === <f32 as IntoBytes>::bytes(x)
+    }
+}
+
+impl ByteRepresentation for f64 {
+    logic fn represents(b: List<Snap<u8>>, x: Snap<f64>) -> Prop {
+        b === <f64 as IntoBytes>::bytes(x)
+    }
+}
+
+impl ByteRepresentation for () {
+    logic fn represents(b: List<Snap<u8>>, x: Snap<()>) -> Prop {
+        b === <() as IntoBytes>::bytes(x)
+    }
+}
+
+impl ByteRepresentation for bool {
+    logic fn represents(b: List<Snap<u8>>, x: Snap<bool>) -> Prop {
+        b === <bool as IntoBytes>::bytes(x)
+    }
+}
+
+impl ByteRepresentation for char {
+    logic fn represents(b: List<Snap<u8>>, x: Snap<char>) -> Prop {
+        b === <char as IntoBytes>::bytes(x)
+    }
+}
+
+impl ByteRepresentation for str {
+    logic fn represents(b: List<Snap<u8>>, x: Snap<str>) -> Prop {
+        b === <str as IntoBytes>::bytes(x)
+    }
+}
+
+impl<T: ByteRepresentation, const N: usize> ByteRepresentation for [T; N] {
+    logic fn represents(b: List<Snap<u8>>, x: Snap<[T; N]>) -> Prop {
+        fits<[T; N]>(len(b))
+            && (
+                layout_size<[T; N]>() === N * layout_size<T>()
+                    ==> forall |j: Nat|
+                        forall |h: @(j < N)|
+                            T::represents(
+                                part(b, j * layout_size<T>(), layout_size<T>()),
+                                array_at<T, N>(x, j, h),
+                            )
+            )
+    }
+}
+
+impl<T: ByteRepresentation> ByteRepresentation for [T] {
+    logic fn represents(b: List<Snap<u8>>, x: Snap<[T]>) -> Prop {
+        fits<[T]>(len(b)) && length(snapshots(x)) === len(b) / layout_size<T>()
+            && (
+                forall |j: Nat|
+                    forall |h: @(j < length(snapshots(x)))|
+                        T::represents(
+                            part(b, j * layout_size<T>(), layout_size<T>()),
+                            read_at(snapshots(x), j, h),
+                        )
+            )
+    }
+}
+
 #[attr(Lang { item: "bytes.into" })]
-pub trait IntoBytes {
+pub trait IntoBytes: ByteRepresentation {
     logic fn bytes(x: Snap<Self>) -> List<Snap<u8>>;
 
     logic fn bytes_count(x: Snap<Self>) -> @(len(Self::bytes(x)) === value_size<Self>(x));
+
+    logic fn encode(x: Snap<Self>, f: @(fits<Self>(len(Self::bytes(x))))) -> @(
+        Self::represents(Self::bytes(x), x)
+    );
+
+    logic fn encoded(b: List<Snap<u8>>, x: Snap<Self>, r: @(Self::represents(b, x))) -> @(
+        b === Self::bytes(x) && fits<Self>(len(b))
+    );
 
     fn transmute<B: TryFromBytes>(self) -> (b: B)
         needs(
@@ -493,15 +644,22 @@ pub trait IntoBytes {
 
 }
 
-pub logic fn bytes_len<T: IntoBytes>(x: Snap<T>) -> @(len(T::bytes(x)) === value_size<T>(x)) {
+#[attr(Lang { item: "bytes.len" })]
+pub logic fn bytes_len<T: ?Discard + IntoBytes>(x: Snap<T>) -> @(
+    len(T::bytes(x)) === value_size<T>(x)
+) {
     T::bytes_count(x)
 }
 
 #[attr(Lang { item: "bytes.try" })]
-pub trait TryFromBytes {
+pub trait TryFromBytes: ByteRepresentation {
     logic fn valid(b: List<Snap<u8>>) -> Prop;
 
     logic fn reads(b: List<Snap<u8>>, x: Snap<Self>) -> Prop;
+
+    logic fn meaning(b: List<Snap<u8>>, x: Snap<Self>) -> @(
+        Self::reads(b, x) <==> Self::represents(b, x)
+    );
 
     fn check(b: &[u8]) -> (ok: bool)
         gives(
@@ -617,6 +775,29 @@ impl IntoBytes for u8 {
     logic fn bytes_count(x: Snap<u8>) -> @(len(<u8 as IntoBytes>::bytes(x)) === value_size<u8>(x)) {
         prove!(_) by |g: Goal| g.open(names!(<u8 as IntoBytes>::bytes)).check()
     }
+
+    logic fn encode(x: Snap<u8>, _f: @(fits<u8>(len(<u8 as IntoBytes>::bytes(x))))) -> @(
+        <u8 as ByteRepresentation>::represents(<u8 as IntoBytes>::bytes(x), x)
+    ) {
+        prove!(_) by |g: Goal| g.open(names!(<u8 as ByteRepresentation>::represents)).check()
+    }
+
+    logic fn encoded(
+        b: List<Snap<u8>>,
+        x: Snap<u8>,
+        r: @(<u8 as ByteRepresentation>::represents(b, x)),
+    ) -> @(b === <u8 as IntoBytes>::bytes(x) && fits<u8>(len(b))) {
+        let expand = prove!(
+            <u8 as ByteRepresentation>::represents(b, x) ==> b === <u8 as IntoBytes>::bytes(x)
+        )
+            by |g: Goal| g.open(names!(<u8 as ByteRepresentation>::represents)).check();
+        let _bytes = expand(r);
+        let _n = <u8 as IntoBytes>::bytes_count(x);
+        let _fits: @(fits<u8>(len(<u8 as IntoBytes>::bytes(x)))) = _;
+        let _b: @(fits<u8>(len(b))) =
+            subst(logical::sym(_bytes), |c: List<Snap<u8>>| fits<u8>(len(c)), _fits);
+        _
+    }
 }
 
 impl IntoBytes for u16 {
@@ -628,6 +809,29 @@ impl IntoBytes for u16 {
         len(<u16 as IntoBytes>::bytes(x)) === value_size<u16>(x)
     ) {
         prove!(_) by |g: Goal| g.open(names!(<u16 as IntoBytes>::bytes)).check()
+    }
+
+    logic fn encode(x: Snap<u16>, _f: @(fits<u16>(len(<u16 as IntoBytes>::bytes(x))))) -> @(
+        <u16 as ByteRepresentation>::represents(<u16 as IntoBytes>::bytes(x), x)
+    ) {
+        prove!(_) by |g: Goal| g.open(names!(<u16 as ByteRepresentation>::represents)).check()
+    }
+
+    logic fn encoded(
+        b: List<Snap<u8>>,
+        x: Snap<u16>,
+        r: @(<u16 as ByteRepresentation>::represents(b, x)),
+    ) -> @(b === <u16 as IntoBytes>::bytes(x) && fits<u16>(len(b))) {
+        let expand = prove!(
+            <u16 as ByteRepresentation>::represents(b, x) ==> b === <u16 as IntoBytes>::bytes(x)
+        )
+            by |g: Goal| g.open(names!(<u16 as ByteRepresentation>::represents)).check();
+        let _bytes = expand(r);
+        let _n = <u16 as IntoBytes>::bytes_count(x);
+        let _fits: @(fits<u16>(len(<u16 as IntoBytes>::bytes(x)))) = _;
+        let _b: @(fits<u16>(len(b))) =
+            subst(logical::sym(_bytes), |c: List<Snap<u8>>| fits<u16>(len(c)), _fits);
+        _
     }
 }
 
@@ -641,6 +845,29 @@ impl IntoBytes for u32 {
     ) {
         prove!(_) by |g: Goal| g.open(names!(<u32 as IntoBytes>::bytes)).check()
     }
+
+    logic fn encode(x: Snap<u32>, _f: @(fits<u32>(len(<u32 as IntoBytes>::bytes(x))))) -> @(
+        <u32 as ByteRepresentation>::represents(<u32 as IntoBytes>::bytes(x), x)
+    ) {
+        prove!(_) by |g: Goal| g.open(names!(<u32 as ByteRepresentation>::represents)).check()
+    }
+
+    logic fn encoded(
+        b: List<Snap<u8>>,
+        x: Snap<u32>,
+        r: @(<u32 as ByteRepresentation>::represents(b, x)),
+    ) -> @(b === <u32 as IntoBytes>::bytes(x) && fits<u32>(len(b))) {
+        let expand = prove!(
+            <u32 as ByteRepresentation>::represents(b, x) ==> b === <u32 as IntoBytes>::bytes(x)
+        )
+            by |g: Goal| g.open(names!(<u32 as ByteRepresentation>::represents)).check();
+        let _bytes = expand(r);
+        let _n = <u32 as IntoBytes>::bytes_count(x);
+        let _fits: @(fits<u32>(len(<u32 as IntoBytes>::bytes(x)))) = _;
+        let _b: @(fits<u32>(len(b))) =
+            subst(logical::sym(_bytes), |c: List<Snap<u8>>| fits<u32>(len(c)), _fits);
+        _
+    }
 }
 
 impl IntoBytes for u64 {
@@ -652,6 +879,29 @@ impl IntoBytes for u64 {
         len(<u64 as IntoBytes>::bytes(x)) === value_size<u64>(x)
     ) {
         prove!(_) by |g: Goal| g.open(names!(<u64 as IntoBytes>::bytes)).check()
+    }
+
+    logic fn encode(x: Snap<u64>, _f: @(fits<u64>(len(<u64 as IntoBytes>::bytes(x))))) -> @(
+        <u64 as ByteRepresentation>::represents(<u64 as IntoBytes>::bytes(x), x)
+    ) {
+        prove!(_) by |g: Goal| g.open(names!(<u64 as ByteRepresentation>::represents)).check()
+    }
+
+    logic fn encoded(
+        b: List<Snap<u8>>,
+        x: Snap<u64>,
+        r: @(<u64 as ByteRepresentation>::represents(b, x)),
+    ) -> @(b === <u64 as IntoBytes>::bytes(x) && fits<u64>(len(b))) {
+        let expand = prove!(
+            <u64 as ByteRepresentation>::represents(b, x) ==> b === <u64 as IntoBytes>::bytes(x)
+        )
+            by |g: Goal| g.open(names!(<u64 as ByteRepresentation>::represents)).check();
+        let _bytes = expand(r);
+        let _n = <u64 as IntoBytes>::bytes_count(x);
+        let _fits: @(fits<u64>(len(<u64 as IntoBytes>::bytes(x)))) = _;
+        let _b: @(fits<u64>(len(b))) =
+            subst(logical::sym(_bytes), |c: List<Snap<u8>>| fits<u64>(len(c)), _fits);
+        _
     }
 }
 
@@ -665,6 +915,29 @@ impl IntoBytes for u128 {
     ) {
         prove!(_) by |g: Goal| g.open(names!(<u128 as IntoBytes>::bytes)).check()
     }
+
+    logic fn encode(x: Snap<u128>, _f: @(fits<u128>(len(<u128 as IntoBytes>::bytes(x))))) -> @(
+        <u128 as ByteRepresentation>::represents(<u128 as IntoBytes>::bytes(x), x)
+    ) {
+        prove!(_) by |g: Goal| g.open(names!(<u128 as ByteRepresentation>::represents)).check()
+    }
+
+    logic fn encoded(
+        b: List<Snap<u8>>,
+        x: Snap<u128>,
+        r: @(<u128 as ByteRepresentation>::represents(b, x)),
+    ) -> @(b === <u128 as IntoBytes>::bytes(x) && fits<u128>(len(b))) {
+        let expand = prove!(
+            <u128 as ByteRepresentation>::represents(b, x) ==> b === <u128 as IntoBytes>::bytes(x)
+        )
+            by |g: Goal| g.open(names!(<u128 as ByteRepresentation>::represents)).check();
+        let _bytes = expand(r);
+        let _n = <u128 as IntoBytes>::bytes_count(x);
+        let _fits: @(fits<u128>(len(<u128 as IntoBytes>::bytes(x)))) = _;
+        let _b: @(fits<u128>(len(b))) =
+            subst(logical::sym(_bytes), |c: List<Snap<u8>>| fits<u128>(len(c)), _fits);
+        _
+    }
 }
 
 impl IntoBytes for usize {
@@ -677,6 +950,29 @@ impl IntoBytes for usize {
     ) {
         prove!(_) by |g: Goal| g.open(names!(<usize as IntoBytes>::bytes)).check()
     }
+
+    logic fn encode(x: Snap<usize>, _f: @(fits<usize>(len(<usize as IntoBytes>::bytes(x))))) -> @(
+        <usize as ByteRepresentation>::represents(<usize as IntoBytes>::bytes(x), x)
+    ) {
+        prove!(_) by |g: Goal| g.open(names!(<usize as ByteRepresentation>::represents)).check()
+    }
+
+    logic fn encoded(
+        b: List<Snap<u8>>,
+        x: Snap<usize>,
+        r: @(<usize as ByteRepresentation>::represents(b, x)),
+    ) -> @(b === <usize as IntoBytes>::bytes(x) && fits<usize>(len(b))) {
+        let expand = prove!(
+            <usize as ByteRepresentation>::represents(b, x) ==> b === <usize as IntoBytes>::bytes(x)
+        )
+            by |g: Goal| g.open(names!(<usize as ByteRepresentation>::represents)).check();
+        let _bytes = expand(r);
+        let _n = <usize as IntoBytes>::bytes_count(x);
+        let _fits: @(fits<usize>(len(<usize as IntoBytes>::bytes(x)))) = _;
+        let _b: @(fits<usize>(len(b))) =
+            subst(logical::sym(_bytes), |c: List<Snap<u8>>| fits<usize>(len(c)), _fits);
+        _
+    }
 }
 
 impl IntoBytes for i8 {
@@ -686,6 +982,29 @@ impl IntoBytes for i8 {
 
     logic fn bytes_count(x: Snap<i8>) -> @(len(<i8 as IntoBytes>::bytes(x)) === value_size<i8>(x)) {
         prove!(_) by |g: Goal| g.open(names!(<i8 as IntoBytes>::bytes)).check()
+    }
+
+    logic fn encode(x: Snap<i8>, _f: @(fits<i8>(len(<i8 as IntoBytes>::bytes(x))))) -> @(
+        <i8 as ByteRepresentation>::represents(<i8 as IntoBytes>::bytes(x), x)
+    ) {
+        prove!(_) by |g: Goal| g.open(names!(<i8 as ByteRepresentation>::represents)).check()
+    }
+
+    logic fn encoded(
+        b: List<Snap<u8>>,
+        x: Snap<i8>,
+        r: @(<i8 as ByteRepresentation>::represents(b, x)),
+    ) -> @(b === <i8 as IntoBytes>::bytes(x) && fits<i8>(len(b))) {
+        let expand = prove!(
+            <i8 as ByteRepresentation>::represents(b, x) ==> b === <i8 as IntoBytes>::bytes(x)
+        )
+            by |g: Goal| g.open(names!(<i8 as ByteRepresentation>::represents)).check();
+        let _bytes = expand(r);
+        let _n = <i8 as IntoBytes>::bytes_count(x);
+        let _fits: @(fits<i8>(len(<i8 as IntoBytes>::bytes(x)))) = _;
+        let _b: @(fits<i8>(len(b))) =
+            subst(logical::sym(_bytes), |c: List<Snap<u8>>| fits<i8>(len(c)), _fits);
+        _
     }
 }
 
@@ -699,6 +1018,29 @@ impl IntoBytes for i16 {
     ) {
         prove!(_) by |g: Goal| g.open(names!(<i16 as IntoBytes>::bytes)).check()
     }
+
+    logic fn encode(x: Snap<i16>, _f: @(fits<i16>(len(<i16 as IntoBytes>::bytes(x))))) -> @(
+        <i16 as ByteRepresentation>::represents(<i16 as IntoBytes>::bytes(x), x)
+    ) {
+        prove!(_) by |g: Goal| g.open(names!(<i16 as ByteRepresentation>::represents)).check()
+    }
+
+    logic fn encoded(
+        b: List<Snap<u8>>,
+        x: Snap<i16>,
+        r: @(<i16 as ByteRepresentation>::represents(b, x)),
+    ) -> @(b === <i16 as IntoBytes>::bytes(x) && fits<i16>(len(b))) {
+        let expand = prove!(
+            <i16 as ByteRepresentation>::represents(b, x) ==> b === <i16 as IntoBytes>::bytes(x)
+        )
+            by |g: Goal| g.open(names!(<i16 as ByteRepresentation>::represents)).check();
+        let _bytes = expand(r);
+        let _n = <i16 as IntoBytes>::bytes_count(x);
+        let _fits: @(fits<i16>(len(<i16 as IntoBytes>::bytes(x)))) = _;
+        let _b: @(fits<i16>(len(b))) =
+            subst(logical::sym(_bytes), |c: List<Snap<u8>>| fits<i16>(len(c)), _fits);
+        _
+    }
 }
 
 impl IntoBytes for i32 {
@@ -710,6 +1052,29 @@ impl IntoBytes for i32 {
         len(<i32 as IntoBytes>::bytes(x)) === value_size<i32>(x)
     ) {
         prove!(_) by |g: Goal| g.open(names!(<i32 as IntoBytes>::bytes)).check()
+    }
+
+    logic fn encode(x: Snap<i32>, _f: @(fits<i32>(len(<i32 as IntoBytes>::bytes(x))))) -> @(
+        <i32 as ByteRepresentation>::represents(<i32 as IntoBytes>::bytes(x), x)
+    ) {
+        prove!(_) by |g: Goal| g.open(names!(<i32 as ByteRepresentation>::represents)).check()
+    }
+
+    logic fn encoded(
+        b: List<Snap<u8>>,
+        x: Snap<i32>,
+        r: @(<i32 as ByteRepresentation>::represents(b, x)),
+    ) -> @(b === <i32 as IntoBytes>::bytes(x) && fits<i32>(len(b))) {
+        let expand = prove!(
+            <i32 as ByteRepresentation>::represents(b, x) ==> b === <i32 as IntoBytes>::bytes(x)
+        )
+            by |g: Goal| g.open(names!(<i32 as ByteRepresentation>::represents)).check();
+        let _bytes = expand(r);
+        let _n = <i32 as IntoBytes>::bytes_count(x);
+        let _fits: @(fits<i32>(len(<i32 as IntoBytes>::bytes(x)))) = _;
+        let _b: @(fits<i32>(len(b))) =
+            subst(logical::sym(_bytes), |c: List<Snap<u8>>| fits<i32>(len(c)), _fits);
+        _
     }
 }
 
@@ -723,6 +1088,29 @@ impl IntoBytes for i64 {
     ) {
         prove!(_) by |g: Goal| g.open(names!(<i64 as IntoBytes>::bytes)).check()
     }
+
+    logic fn encode(x: Snap<i64>, _f: @(fits<i64>(len(<i64 as IntoBytes>::bytes(x))))) -> @(
+        <i64 as ByteRepresentation>::represents(<i64 as IntoBytes>::bytes(x), x)
+    ) {
+        prove!(_) by |g: Goal| g.open(names!(<i64 as ByteRepresentation>::represents)).check()
+    }
+
+    logic fn encoded(
+        b: List<Snap<u8>>,
+        x: Snap<i64>,
+        r: @(<i64 as ByteRepresentation>::represents(b, x)),
+    ) -> @(b === <i64 as IntoBytes>::bytes(x) && fits<i64>(len(b))) {
+        let expand = prove!(
+            <i64 as ByteRepresentation>::represents(b, x) ==> b === <i64 as IntoBytes>::bytes(x)
+        )
+            by |g: Goal| g.open(names!(<i64 as ByteRepresentation>::represents)).check();
+        let _bytes = expand(r);
+        let _n = <i64 as IntoBytes>::bytes_count(x);
+        let _fits: @(fits<i64>(len(<i64 as IntoBytes>::bytes(x)))) = _;
+        let _b: @(fits<i64>(len(b))) =
+            subst(logical::sym(_bytes), |c: List<Snap<u8>>| fits<i64>(len(c)), _fits);
+        _
+    }
 }
 
 impl IntoBytes for i128 {
@@ -734,6 +1122,29 @@ impl IntoBytes for i128 {
         len(<i128 as IntoBytes>::bytes(x)) === value_size<i128>(x)
     ) {
         prove!(_) by |g: Goal| g.open(names!(<i128 as IntoBytes>::bytes)).check()
+    }
+
+    logic fn encode(x: Snap<i128>, _f: @(fits<i128>(len(<i128 as IntoBytes>::bytes(x))))) -> @(
+        <i128 as ByteRepresentation>::represents(<i128 as IntoBytes>::bytes(x), x)
+    ) {
+        prove!(_) by |g: Goal| g.open(names!(<i128 as ByteRepresentation>::represents)).check()
+    }
+
+    logic fn encoded(
+        b: List<Snap<u8>>,
+        x: Snap<i128>,
+        r: @(<i128 as ByteRepresentation>::represents(b, x)),
+    ) -> @(b === <i128 as IntoBytes>::bytes(x) && fits<i128>(len(b))) {
+        let expand = prove!(
+            <i128 as ByteRepresentation>::represents(b, x) ==> b === <i128 as IntoBytes>::bytes(x)
+        )
+            by |g: Goal| g.open(names!(<i128 as ByteRepresentation>::represents)).check();
+        let _bytes = expand(r);
+        let _n = <i128 as IntoBytes>::bytes_count(x);
+        let _fits: @(fits<i128>(len(<i128 as IntoBytes>::bytes(x)))) = _;
+        let _b: @(fits<i128>(len(b))) =
+            subst(logical::sym(_bytes), |c: List<Snap<u8>>| fits<i128>(len(c)), _fits);
+        _
     }
 }
 
@@ -750,6 +1161,29 @@ impl IntoBytes for isize {
     ) {
         prove!(_) by |g: Goal| g.open(names!(<isize as IntoBytes>::bytes)).check()
     }
+
+    logic fn encode(x: Snap<isize>, _f: @(fits<isize>(len(<isize as IntoBytes>::bytes(x))))) -> @(
+        <isize as ByteRepresentation>::represents(<isize as IntoBytes>::bytes(x), x)
+    ) {
+        prove!(_) by |g: Goal| g.open(names!(<isize as ByteRepresentation>::represents)).check()
+    }
+
+    logic fn encoded(
+        b: List<Snap<u8>>,
+        x: Snap<isize>,
+        r: @(<isize as ByteRepresentation>::represents(b, x)),
+    ) -> @(b === <isize as IntoBytes>::bytes(x) && fits<isize>(len(b))) {
+        let expand = prove!(
+            <isize as ByteRepresentation>::represents(b, x) ==> b === <isize as IntoBytes>::bytes(x)
+        )
+            by |g: Goal| g.open(names!(<isize as ByteRepresentation>::represents)).check();
+        let _bytes = expand(r);
+        let _n = <isize as IntoBytes>::bytes_count(x);
+        let _fits: @(fits<isize>(len(<isize as IntoBytes>::bytes(x)))) = _;
+        let _b: @(fits<isize>(len(b))) =
+            subst(logical::sym(_bytes), |c: List<Snap<u8>>| fits<isize>(len(c)), _fits);
+        _
+    }
 }
 
 impl IntoBytes for f32 {
@@ -761,6 +1195,29 @@ impl IntoBytes for f32 {
         len(<f32 as IntoBytes>::bytes(x)) === value_size<f32>(x)
     ) {
         prove!(_) by |g: Goal| g.open(names!(<f32 as IntoBytes>::bytes)).check()
+    }
+
+    logic fn encode(x: Snap<f32>, _f: @(fits<f32>(len(<f32 as IntoBytes>::bytes(x))))) -> @(
+        <f32 as ByteRepresentation>::represents(<f32 as IntoBytes>::bytes(x), x)
+    ) {
+        prove!(_) by |g: Goal| g.open(names!(<f32 as ByteRepresentation>::represents)).check()
+    }
+
+    logic fn encoded(
+        b: List<Snap<u8>>,
+        x: Snap<f32>,
+        r: @(<f32 as ByteRepresentation>::represents(b, x)),
+    ) -> @(b === <f32 as IntoBytes>::bytes(x) && fits<f32>(len(b))) {
+        let expand = prove!(
+            <f32 as ByteRepresentation>::represents(b, x) ==> b === <f32 as IntoBytes>::bytes(x)
+        )
+            by |g: Goal| g.open(names!(<f32 as ByteRepresentation>::represents)).check();
+        let _bytes = expand(r);
+        let _n = <f32 as IntoBytes>::bytes_count(x);
+        let _fits: @(fits<f32>(len(<f32 as IntoBytes>::bytes(x)))) = _;
+        let _b: @(fits<f32>(len(b))) =
+            subst(logical::sym(_bytes), |c: List<Snap<u8>>| fits<f32>(len(c)), _fits);
+        _
     }
 }
 
@@ -774,6 +1231,29 @@ impl IntoBytes for f64 {
     ) {
         prove!(_) by |g: Goal| g.open(names!(<f64 as IntoBytes>::bytes)).check()
     }
+
+    logic fn encode(x: Snap<f64>, _f: @(fits<f64>(len(<f64 as IntoBytes>::bytes(x))))) -> @(
+        <f64 as ByteRepresentation>::represents(<f64 as IntoBytes>::bytes(x), x)
+    ) {
+        prove!(_) by |g: Goal| g.open(names!(<f64 as ByteRepresentation>::represents)).check()
+    }
+
+    logic fn encoded(
+        b: List<Snap<u8>>,
+        x: Snap<f64>,
+        r: @(<f64 as ByteRepresentation>::represents(b, x)),
+    ) -> @(b === <f64 as IntoBytes>::bytes(x) && fits<f64>(len(b))) {
+        let expand = prove!(
+            <f64 as ByteRepresentation>::represents(b, x) ==> b === <f64 as IntoBytes>::bytes(x)
+        )
+            by |g: Goal| g.open(names!(<f64 as ByteRepresentation>::represents)).check();
+        let _bytes = expand(r);
+        let _n = <f64 as IntoBytes>::bytes_count(x);
+        let _fits: @(fits<f64>(len(<f64 as IntoBytes>::bytes(x)))) = _;
+        let _b: @(fits<f64>(len(b))) =
+            subst(logical::sym(_bytes), |c: List<Snap<u8>>| fits<f64>(len(c)), _fits);
+        _
+    }
 }
 
 impl IntoBytes for () {
@@ -783,6 +1263,29 @@ impl IntoBytes for () {
 
     logic fn bytes_count(x: Snap<()>) -> @(len(<() as IntoBytes>::bytes(x)) === value_size<()>(x)) {
         prove!(_) by |g: Goal| g.open(names!(<() as IntoBytes>::bytes)).check()
+    }
+
+    logic fn encode(x: Snap<()>, _f: @(fits<()>(len(<() as IntoBytes>::bytes(x))))) -> @(
+        <() as ByteRepresentation>::represents(<() as IntoBytes>::bytes(x), x)
+    ) {
+        prove!(_) by |g: Goal| g.open(names!(<() as ByteRepresentation>::represents)).check()
+    }
+
+    logic fn encoded(
+        b: List<Snap<u8>>,
+        x: Snap<()>,
+        r: @(<() as ByteRepresentation>::represents(b, x)),
+    ) -> @(b === <() as IntoBytes>::bytes(x) && fits<()>(len(b))) {
+        let expand = prove!(
+            <() as ByteRepresentation>::represents(b, x) ==> b === <() as IntoBytes>::bytes(x)
+        )
+            by |g: Goal| g.open(names!(<() as ByteRepresentation>::represents)).check();
+        let _bytes = expand(r);
+        let _n = <() as IntoBytes>::bytes_count(x);
+        let _fits: @(fits<()>(len(<() as IntoBytes>::bytes(x)))) = _;
+        let _b: @(fits<()>(len(b))) =
+            subst(logical::sym(_bytes), |c: List<Snap<u8>>| fits<()>(len(c)), _fits);
+        _
     }
 }
 
@@ -804,6 +1307,29 @@ impl IntoBytes for bool {
             prove!(_) by |g: Goal| g.open(names!(<bool as IntoBytes>::bytes)).check()
         }
     }
+
+    logic fn encode(x: Snap<bool>, _f: @(fits<bool>(len(<bool as IntoBytes>::bytes(x))))) -> @(
+        <bool as ByteRepresentation>::represents(<bool as IntoBytes>::bytes(x), x)
+    ) {
+        prove!(_) by |g: Goal| g.open(names!(<bool as ByteRepresentation>::represents)).check()
+    }
+
+    logic fn encoded(
+        b: List<Snap<u8>>,
+        x: Snap<bool>,
+        r: @(<bool as ByteRepresentation>::represents(b, x)),
+    ) -> @(b === <bool as IntoBytes>::bytes(x) && fits<bool>(len(b))) {
+        let expand = prove!(
+            <bool as ByteRepresentation>::represents(b, x) ==> b === <bool as IntoBytes>::bytes(x)
+        )
+            by |g: Goal| g.open(names!(<bool as ByteRepresentation>::represents)).check();
+        let _bytes = expand(r);
+        let _n = <bool as IntoBytes>::bytes_count(x);
+        let _fits: @(fits<bool>(len(<bool as IntoBytes>::bytes(x)))) = _;
+        let _b: @(fits<bool>(len(b))) =
+            subst(logical::sym(_bytes), |c: List<Snap<u8>>| fits<bool>(len(c)), _fits);
+        _
+    }
 }
 
 impl IntoBytes for char {
@@ -816,6 +1342,29 @@ impl IntoBytes for char {
     ) {
         prove!(_) by |g: Goal| g.open(names!(<char as IntoBytes>::bytes)).check()
     }
+
+    logic fn encode(x: Snap<char>, _f: @(fits<char>(len(<char as IntoBytes>::bytes(x))))) -> @(
+        <char as ByteRepresentation>::represents(<char as IntoBytes>::bytes(x), x)
+    ) {
+        prove!(_) by |g: Goal| g.open(names!(<char as ByteRepresentation>::represents)).check()
+    }
+
+    logic fn encoded(
+        b: List<Snap<u8>>,
+        x: Snap<char>,
+        r: @(<char as ByteRepresentation>::represents(b, x)),
+    ) -> @(b === <char as IntoBytes>::bytes(x) && fits<char>(len(b))) {
+        let expand = prove!(
+            <char as ByteRepresentation>::represents(b, x) ==> b === <char as IntoBytes>::bytes(x)
+        )
+            by |g: Goal| g.open(names!(<char as ByteRepresentation>::represents)).check();
+        let _bytes = expand(r);
+        let _n = <char as IntoBytes>::bytes_count(x);
+        let _fits: @(fits<char>(len(<char as IntoBytes>::bytes(x)))) = _;
+        let _b: @(fits<char>(len(b))) =
+            subst(logical::sym(_bytes), |c: List<Snap<u8>>| fits<char>(len(c)), _fits);
+        _
+    }
 }
 
 impl IntoBytes for str {
@@ -827,6 +1376,29 @@ impl IntoBytes for str {
         len(<str as IntoBytes>::bytes(x)) === value_size<str>(x)
     ) {
         prove!(_) by |g: Goal| g.open(names!(<str as IntoBytes>::bytes)).check()
+    }
+
+    logic fn encode(x: Snap<str>, _f: @(fits<str>(len(<str as IntoBytes>::bytes(x))))) -> @(
+        <str as ByteRepresentation>::represents(<str as IntoBytes>::bytes(x), x)
+    ) {
+        prove!(_) by |g: Goal| g.open(names!(<str as ByteRepresentation>::represents)).check()
+    }
+
+    logic fn encoded(
+        b: List<Snap<u8>>,
+        x: Snap<str>,
+        r: @(<str as ByteRepresentation>::represents(b, x)),
+    ) -> @(b === <str as IntoBytes>::bytes(x) && fits<str>(len(b))) {
+        let expand = prove!(
+            <str as ByteRepresentation>::represents(b, x) ==> b === <str as IntoBytes>::bytes(x)
+        )
+            by |g: Goal| g.open(names!(<str as ByteRepresentation>::represents)).check();
+        let _bytes = expand(r);
+        let _n = <str as IntoBytes>::bytes_count(x);
+        let _fits: @(fits<str>(len(<str as IntoBytes>::bytes(x)))) = _;
+        let _b: @(fits<str>(len(b))) =
+            subst(logical::sym(_bytes), |c: List<Snap<u8>>| fits<str>(len(c)), _fits);
+        _
     }
 }
 
@@ -937,6 +1509,131 @@ impl<T: IntoBytes, const N: usize> IntoBytes for [T; N] {
             prove!(_) by |g: Goal| g.substitute().check()
         }
     }
+
+    logic fn encode(
+        x: Snap<[T; N]>,
+        _f: @(fits<[T; N]>(len(<[T; N] as IntoBytes>::bytes(x)))),
+    ) -> @(<[T; N] as ByteRepresentation>::represents(<[T; N] as IntoBytes>::bytes(x), x)) {
+        let _count = element_count<T, N>(x);
+        let _length = length_is_len(elements<T, N>(x));
+        let _len = <[T; N] as IntoBytes>::bytes_count(x);
+        let _parts: @(
+            layout_size<[T; N]>() === N * layout_size<T>()
+                ==> forall |j: Nat|
+                    forall |h: @(j < N)|
+                        T::represents(
+                            part(
+                                <[T; N] as IntoBytes>::bytes(x),
+                                j * layout_size<T>(),
+                                layout_size<T>(),
+                            ),
+                            array_at<T, N>(x, j, h),
+                        )
+        ) =
+            |_extent, j: Nat, h| {
+                let _step = array_sequence<T, N>(x, _extent);
+                let at: @(
+                    part(sequence<T>(elements<T, N>(x)), j * layout_size<T>(), layout_size<T>())
+                        === T::bytes(x[j])
+                ) =
+                    sequence_part<T>(elements<T, N>(x), j)(_);
+                let whole: @(
+                    part(<[T; N] as IntoBytes>::bytes(x), j * layout_size<T>(), layout_size<T>())
+                        === T::bytes(x[j])
+                ) =
+                    subst(
+                        logical::sym(_step),
+                        |q: List<Snap<u8>>| part(q, j * layout_size<T>(), layout_size<T>())
+                            === T::bytes(x[j]),
+                        at,
+                    );
+                let image: @(
+                    T::represents(
+                        part(
+                            <[T; N] as IntoBytes>::bytes(x),
+                            j * layout_size<T>(),
+                            layout_size<T>(),
+                        ),
+                        x[j],
+                    )
+                ) =
+                    subst(
+                        logical::sym(whole),
+                        |q: List<Snap<u8>>| T::represents(q, x[j]),
+                        T::encode(x[j], T::bytes_count(x[j])),
+                    );
+                let item: @(array_at<T, N>(x, j, h) === x[j]) = prove!(
+                    array_at<T, N>(x, j, h) === unfold!(array_at<T, N>(x, j, h))
+                );
+                subst(
+                    logical::sym(item),
+                    |z: Snap<T>| T::represents(
+                        part(
+                            <[T; N] as IntoBytes>::bytes(x),
+                            j * layout_size<T>(),
+                            layout_size<T>(),
+                        ),
+                        z,
+                    ),
+                    image,
+                )
+            };
+        prove!(_) by |g: Goal| g.open(names!(<[T; N] as ByteRepresentation>::represents)).check()
+    }
+
+    logic fn encoded(
+        b: List<Snap<u8>>,
+        x: Snap<[T; N]>,
+        r: @(<[T; N] as ByteRepresentation>::represents(b, x)),
+    ) -> @(b === <[T; N] as IntoBytes>::bytes(x) && fits<[T; N]>(len(b))) {
+        let expand = prove!(
+            <[T; N] as ByteRepresentation>::represents(b, x)
+                ==> unfold!(<[T; N] as ByteRepresentation>::represents(b, x))
+        )
+            by |g: Goal| g.open(names!(<[T; N] as ByteRepresentation>::represents)).check();
+        let _open = expand(r);
+        let items: @(
+            layout_size<[T; N]>() === N * layout_size<T>()
+                ==> forall |j: Nat|
+                    forall |h: @(j < N)|
+                        T::represents(
+                            part(b, j * layout_size<T>(), layout_size<T>()),
+                            array_at<T, N>(x, j, h),
+                        )
+        ) = _;
+        let _count = element_count<T, N>(x);
+        let _length = length_is_len(elements<T, N>(x));
+        if decide!(layout_size<[T; N]>() === 0) {
+            let _len = <[T; N] as IntoBytes>::bytes_count(x);
+            let _a = len_zero(b, _);
+            let _c = len_zero(<[T; N] as IntoBytes>::bytes(x), _);
+            _
+        } else {
+            let extent = nonempty_array<T, N>(_);
+            let _n = logical::congr(logical::trans(_length, _count), |k: Nat| k * layout_size<T>());
+            let image = array_sequence<T, N>(x, extent);
+            let all =
+                whole_sequence<T>(elements<T, N>(x))(
+                    b,
+                    _,
+                    |j: Nat, _h| {
+                        let h: @(j < N) = _;
+                        let _read =
+                            T::encoded(
+                                part(b, j * layout_size<T>(), layout_size<T>()),
+                                array_at<T, N>(x, j, h),
+                                items(extent, j, h),
+                            );
+                        let _item: @(array_at<T, N>(x, j, h) === x[j]) = prove!(
+                            array_at<T, N>(x, j, h) === unfold!(array_at<T, N>(x, j, h))
+                        );
+                        prove!(_) by |g: Goal| g.substitute().check()
+                    },
+                );
+            let _all = logical::trans(all, logical::sym(image));
+            _
+        }
+    }
 }
 
 impl<T: IntoBytes> IntoBytes for [T] {
@@ -949,6 +1646,115 @@ impl<T: IntoBytes> IntoBytes for [T] {
     ) {
         let _parts = sequence_size<T>(snapshots<T>(x));
         prove!(_) by |g: Goal| g.open(names!(<[T] as IntoBytes>::bytes)).check()
+    }
+
+    logic fn encode(x: Snap<[T]>, _f: @(fits<[T]>(len(<[T] as IntoBytes>::bytes(x))))) -> @(
+        <[T] as ByteRepresentation>::represents(<[T] as IntoBytes>::bytes(x), x)
+    ) {
+        let _length = length_is_len(snapshots(x));
+        let _len = <[T] as IntoBytes>::bytes_count(x);
+        let _pos = prove!(0 < layout_size<T>());
+        let _size = prove!(
+            len(<[T] as IntoBytes>::bytes(x)) === length(snapshots(x)) * layout_size<T>()
+        );
+        let _count = stride_count(length(snapshots(x)), layout_size<T>(), _pos);
+        let _mul = prove!(
+            length(snapshots(x)) * layout_size<T>() / layout_size<T>() === length(snapshots(x))
+        );
+        let _quot: @(
+            len(<[T] as IntoBytes>::bytes(x)) / layout_size<T>() === length(snapshots(x))
+        ) =
+            subst(
+                logical::sym(_size),
+                |k: Nat| k / layout_size<T>() === length(snapshots(x)),
+                _mul,
+            );
+        let _limit = prove!(length(snapshots(x)) <= USIZE_MAX);
+        let _mod: @(len(<[T] as IntoBytes>::bytes(x)) % layout_size<T>() === 0) =
+            subst(logical::sym(_size), |k: Nat| k % layout_size<T>() === 0, _);
+        let _fits = prove!(fits<[T]>(len(<[T] as IntoBytes>::bytes(x))));
+        let _parts: @(
+            forall |j: Nat|
+                forall |h: @(j < length(snapshots(x)))|
+                    T::represents(
+                        part(<[T] as IntoBytes>::bytes(x), j * layout_size<T>(), layout_size<T>()),
+                        read_at(snapshots(x), j, h),
+                    )
+        ) =
+            |j: Nat, h| {
+                let _step = sequence_bytes<T>(x);
+                let at: @(
+                    part(sequence<T>(snapshots(x)), j * layout_size<T>(), layout_size<T>())
+                        === T::bytes(x[j])
+                ) =
+                    sequence_part<T>(snapshots(x), j)(_);
+                let whole: @(
+                    part(<[T] as IntoBytes>::bytes(x), j * layout_size<T>(), layout_size<T>())
+                        === T::bytes(x[j])
+                ) =
+                    subst(
+                        logical::sym(_step),
+                        |q: List<Snap<u8>>| part(q, j * layout_size<T>(), layout_size<T>())
+                            === T::bytes(x[j]),
+                        at,
+                    );
+                let image: @(
+                    T::represents(
+                        part(<[T] as IntoBytes>::bytes(x), j * layout_size<T>(), layout_size<T>()),
+                        x[j],
+                    )
+                ) =
+                    subst(
+                        logical::sym(whole),
+                        |q: List<Snap<u8>>| T::represents(q, x[j]),
+                        T::encode(x[j], T::bytes_count(x[j])),
+                    );
+                image
+            };
+        prove!(_) by |g: Goal| g.open(names!(<[T] as ByteRepresentation>::represents)).check()
+    }
+
+    logic fn encoded(
+        b: List<Snap<u8>>,
+        x: Snap<[T]>,
+        r: @(<[T] as ByteRepresentation>::represents(b, x)),
+    ) -> @(b === <[T] as IntoBytes>::bytes(x) && fits<[T]>(len(b))) {
+        let expand = prove!(
+            <[T] as ByteRepresentation>::represents(b, x)
+                ==> unfold!(<[T] as ByteRepresentation>::represents(b, x))
+        )
+            by |g: Goal| g.open(names!(<[T] as ByteRepresentation>::represents)).check();
+        let _open = expand(r);
+        let items: @(
+            forall |j: Nat|
+                forall |h: @(j < length(snapshots(x)))|
+                    T::represents(
+                        part(b, j * layout_size<T>(), layout_size<T>()),
+                        read_at(snapshots(x), j, h),
+                    )
+        ) = _;
+        let _length = length_is_len(snapshots(x));
+        let _pos = prove!(0 < layout_size<T>());
+        let _exact = prove!(len(b) % layout_size<T>() === 0);
+        let _size = prove!(len(b) / layout_size<T>() * layout_size<T>() === len(b));
+        let _eq = prove!(length(snapshots(x)) === len(b) / layout_size<T>());
+        let _n = logical::congr(_eq, |k: Nat| k * layout_size<T>());
+        let all =
+            whole_sequence<T>(snapshots(x))(
+                b,
+                _,
+                |j: Nat, h| {
+                    let _at =
+                        T::encoded(
+                            part(b, j * layout_size<T>(), layout_size<T>()),
+                            read_at(snapshots(x), j, h),
+                            items(j, h),
+                        );
+                    _
+                },
+            );
+        let _all = logical::trans(all, logical::sym(sequence_bytes<T>(x)));
+        _
     }
 }
 
@@ -1065,6 +1871,15 @@ impl TryFromBytes for u8 {
     ) -> @(x === y) {
         unique_u8(b, x, y, p, q)
     }
+
+    logic fn meaning(b: List<Snap<u8>>, x: Snap<u8>) -> @(
+        <u8 as TryFromBytes>::reads(b, x) <==> <u8 as ByteRepresentation>::represents(b, x)
+    ) {
+        prove!(_)
+            by |g: Goal| g
+                .open(names!(<u8 as TryFromBytes>::reads, <u8 as ByteRepresentation>::represents))
+                .check()
+    }
 }
 
 impl FromBytes for u8 {
@@ -1111,6 +1926,15 @@ impl TryFromBytes for u16 {
         _f: @(layout_fits<u16>()),
     ) -> @(x === y) {
         same_u16(x, y, logical::trans(read_u16_code(b, x, p), logical::sym(read_u16_code(b, y, q))))
+    }
+
+    logic fn meaning(b: List<Snap<u8>>, x: Snap<u16>) -> @(
+        <u16 as TryFromBytes>::reads(b, x) <==> <u16 as ByteRepresentation>::represents(b, x)
+    ) {
+        prove!(_)
+            by |g: Goal| g
+                .open(names!(<u16 as TryFromBytes>::reads, <u16 as ByteRepresentation>::represents))
+                .check()
     }
 }
 
@@ -1159,6 +1983,15 @@ impl TryFromBytes for u32 {
     ) -> @(x === y) {
         unique_u32(b, x, y, p, q)
     }
+
+    logic fn meaning(b: List<Snap<u8>>, x: Snap<u32>) -> @(
+        <u32 as TryFromBytes>::reads(b, x) <==> <u32 as ByteRepresentation>::represents(b, x)
+    ) {
+        prove!(_)
+            by |g: Goal| g
+                .open(names!(<u32 as TryFromBytes>::reads, <u32 as ByteRepresentation>::represents))
+                .check()
+    }
 }
 
 impl FromBytes for u32 {
@@ -1205,6 +2038,15 @@ impl TryFromBytes for u64 {
         _f: @(layout_fits<u64>()),
     ) -> @(x === y) {
         same_u64(x, y, logical::trans(read_u64_code(b, x, p), logical::sym(read_u64_code(b, y, q))))
+    }
+
+    logic fn meaning(b: List<Snap<u8>>, x: Snap<u64>) -> @(
+        <u64 as TryFromBytes>::reads(b, x) <==> <u64 as ByteRepresentation>::represents(b, x)
+    ) {
+        prove!(_)
+            by |g: Goal| g
+                .open(names!(<u64 as TryFromBytes>::reads, <u64 as ByteRepresentation>::represents))
+                .check()
     }
 }
 
@@ -1258,6 +2100,17 @@ impl TryFromBytes for u128 {
             y,
             logical::trans(read_u128_code(b, x, p), logical::sym(read_u128_code(b, y, q))),
         )
+    }
+
+    logic fn meaning(b: List<Snap<u8>>, x: Snap<u128>) -> @(
+        <u128 as TryFromBytes>::reads(b, x) <==> <u128 as ByteRepresentation>::represents(b, x)
+    ) {
+        prove!(_)
+            by |g: Goal| g
+                .open(
+                    names!(<u128 as TryFromBytes>::reads, <u128 as ByteRepresentation>::represents),
+                )
+                .check()
     }
 }
 
@@ -1314,6 +2167,20 @@ impl TryFromBytes for usize {
             logical::trans(read_usize_code(b, x, p), logical::sym(read_usize_code(b, y, q))),
         )
     }
+
+    logic fn meaning(b: List<Snap<u8>>, x: Snap<usize>) -> @(
+        <usize as TryFromBytes>::reads(b, x) <==> <usize as ByteRepresentation>::represents(b, x)
+    ) {
+        prove!(_)
+            by |g: Goal| g
+                .open(
+                    names!(
+                        <usize as TryFromBytes>::reads,
+                        <usize as ByteRepresentation>::represents
+                    ),
+                )
+                .check()
+    }
 }
 
 impl FromBytes for usize {
@@ -1363,6 +2230,15 @@ impl TryFromBytes for i8 {
     ) -> @(x === y) {
         same_i8(x, y, logical::trans(read_i8_code(b, x, p), logical::sym(read_i8_code(b, y, q))))
     }
+
+    logic fn meaning(b: List<Snap<u8>>, x: Snap<i8>) -> @(
+        <i8 as TryFromBytes>::reads(b, x) <==> <i8 as ByteRepresentation>::represents(b, x)
+    ) {
+        prove!(_)
+            by |g: Goal| g
+                .open(names!(<i8 as TryFromBytes>::reads, <i8 as ByteRepresentation>::represents))
+                .check()
+    }
 }
 
 impl FromBytes for i8 {
@@ -1409,6 +2285,15 @@ impl TryFromBytes for i16 {
         _f: @(layout_fits<i16>()),
     ) -> @(x === y) {
         same_i16(x, y, logical::trans(read_i16_code(b, x, p), logical::sym(read_i16_code(b, y, q))))
+    }
+
+    logic fn meaning(b: List<Snap<u8>>, x: Snap<i16>) -> @(
+        <i16 as TryFromBytes>::reads(b, x) <==> <i16 as ByteRepresentation>::represents(b, x)
+    ) {
+        prove!(_)
+            by |g: Goal| g
+                .open(names!(<i16 as TryFromBytes>::reads, <i16 as ByteRepresentation>::represents))
+                .check()
     }
 }
 
@@ -1457,6 +2342,15 @@ impl TryFromBytes for i32 {
     ) -> @(x === y) {
         same_i32(x, y, logical::trans(read_i32_code(b, x, p), logical::sym(read_i32_code(b, y, q))))
     }
+
+    logic fn meaning(b: List<Snap<u8>>, x: Snap<i32>) -> @(
+        <i32 as TryFromBytes>::reads(b, x) <==> <i32 as ByteRepresentation>::represents(b, x)
+    ) {
+        prove!(_)
+            by |g: Goal| g
+                .open(names!(<i32 as TryFromBytes>::reads, <i32 as ByteRepresentation>::represents))
+                .check()
+    }
 }
 
 impl FromBytes for i32 {
@@ -1503,6 +2397,15 @@ impl TryFromBytes for i64 {
         _f: @(layout_fits<i64>()),
     ) -> @(x === y) {
         same_i64(x, y, logical::trans(read_i64_code(b, x, p), logical::sym(read_i64_code(b, y, q))))
+    }
+
+    logic fn meaning(b: List<Snap<u8>>, x: Snap<i64>) -> @(
+        <i64 as TryFromBytes>::reads(b, x) <==> <i64 as ByteRepresentation>::represents(b, x)
+    ) {
+        prove!(_)
+            by |g: Goal| g
+                .open(names!(<i64 as TryFromBytes>::reads, <i64 as ByteRepresentation>::represents))
+                .check()
     }
 }
 
@@ -1556,6 +2459,17 @@ impl TryFromBytes for i128 {
             y,
             logical::trans(read_i128_code(b, x, p), logical::sym(read_i128_code(b, y, q))),
         )
+    }
+
+    logic fn meaning(b: List<Snap<u8>>, x: Snap<i128>) -> @(
+        <i128 as TryFromBytes>::reads(b, x) <==> <i128 as ByteRepresentation>::represents(b, x)
+    ) {
+        prove!(_)
+            by |g: Goal| g
+                .open(
+                    names!(<i128 as TryFromBytes>::reads, <i128 as ByteRepresentation>::represents),
+                )
+                .check()
     }
 }
 
@@ -1612,6 +2526,20 @@ impl TryFromBytes for isize {
             logical::trans(read_isize_code(b, x, p), logical::sym(read_isize_code(b, y, q))),
         )
     }
+
+    logic fn meaning(b: List<Snap<u8>>, x: Snap<isize>) -> @(
+        <isize as TryFromBytes>::reads(b, x) <==> <isize as ByteRepresentation>::represents(b, x)
+    ) {
+        prove!(_)
+            by |g: Goal| g
+                .open(
+                    names!(
+                        <isize as TryFromBytes>::reads,
+                        <isize as ByteRepresentation>::represents
+                    ),
+                )
+                .check()
+    }
 }
 
 impl FromBytes for isize {
@@ -1661,6 +2589,15 @@ impl TryFromBytes for f32 {
     ) -> @(x === y) {
         same_f32(x, y, logical::trans(read_f32_code(b, x, p), logical::sym(read_f32_code(b, y, q))))
     }
+
+    logic fn meaning(b: List<Snap<u8>>, x: Snap<f32>) -> @(
+        <f32 as TryFromBytes>::reads(b, x) <==> <f32 as ByteRepresentation>::represents(b, x)
+    ) {
+        prove!(_)
+            by |g: Goal| g
+                .open(names!(<f32 as TryFromBytes>::reads, <f32 as ByteRepresentation>::represents))
+                .check()
+    }
 }
 
 impl FromBytes for f32 {
@@ -1708,6 +2645,15 @@ impl TryFromBytes for f64 {
     ) -> @(x === y) {
         same_f64(x, y, logical::trans(read_f64_code(b, x, p), logical::sym(read_f64_code(b, y, q))))
     }
+
+    logic fn meaning(b: List<Snap<u8>>, x: Snap<f64>) -> @(
+        <f64 as TryFromBytes>::reads(b, x) <==> <f64 as ByteRepresentation>::represents(b, x)
+    ) {
+        prove!(_)
+            by |g: Goal| g
+                .open(names!(<f64 as TryFromBytes>::reads, <f64 as ByteRepresentation>::represents))
+                .check()
+    }
 }
 
 impl FromBytes for f64 {
@@ -1754,6 +2700,15 @@ impl TryFromBytes for () {
         _f: @(layout_fits<()>()),
     ) -> @(x === y) {
         _
+    }
+
+    logic fn meaning(b: List<Snap<u8>>, x: Snap<()>) -> @(
+        <() as TryFromBytes>::reads(b, x) <==> <() as ByteRepresentation>::represents(b, x)
+    ) {
+        prove!(_)
+            by |g: Goal| g
+                .open(names!(<() as TryFromBytes>::reads, <() as ByteRepresentation>::represents))
+                .check()
     }
 }
 
@@ -1821,6 +2776,17 @@ impl TryFromBytes for bool {
         } else {
             _
         }
+    }
+
+    logic fn meaning(b: List<Snap<u8>>, x: Snap<bool>) -> @(
+        <bool as TryFromBytes>::reads(b, x) <==> <bool as ByteRepresentation>::represents(b, x)
+    ) {
+        prove!(_)
+            by |g: Goal| g
+                .open(
+                    names!(<bool as TryFromBytes>::reads, <bool as ByteRepresentation>::represents),
+                )
+                .check()
     }
 }
 
@@ -1945,6 +2911,17 @@ impl TryFromBytes for char {
             y,
             logical::trans(read_char_code(b, x, p), logical::sym(read_char_code(b, y, q))),
         )
+    }
+
+    logic fn meaning(b: List<Snap<u8>>, x: Snap<char>) -> @(
+        <char as TryFromBytes>::reads(b, x) <==> <char as ByteRepresentation>::represents(b, x)
+    ) {
+        prove!(_)
+            by |g: Goal| g
+                .open(
+                    names!(<char as TryFromBytes>::reads, <char as ByteRepresentation>::represents),
+                )
+                .check()
     }
 }
 
@@ -2142,7 +3119,7 @@ pub logic fn slice_part<T: IntoBytes>(x: Snap<[T]>, i: Nat, h: @(i < len(snapsho
 // empty, too. Overflow is excluded by the layout premise.
 logic fn array_sequence<T: IntoBytes, const N: usize>(
     x: Snap<[T; N]>,
-    f: @(layout_fits<[T; N]>()),
+    _size: @(layout_size<[T; N]>() === N * layout_size<T>()),
 ) -> @(<[T; N] as IntoBytes>::bytes(x) === sequence<T>(elements<T, N>(x))) {
     let expanded: @(
         <[T; N] as IntoBytes>::bytes(x)
@@ -2153,7 +3130,7 @@ logic fn array_sequence<T: IntoBytes, const N: usize>(
             }
     ) = prove!(<[T; N] as IntoBytes>::bytes(x) === unfold!(<[T; N] as IntoBytes>::bytes(x)));
     if decide!(layout_size<[T; N]>() === 0) {
-        let _size = array_size<T, N>(f);
+
         let _parts = sequence_size<T>(elements<T, N>(x));
         let _whole: @(len(sequence<T>(elements<T, N>(x))) === N * layout_size<T>()) =
             subst(
@@ -2199,12 +3176,13 @@ pub logic fn array_part<T: IntoBytes, const N: usize>(
     part(<[T; N] as IntoBytes>::bytes(x), i * layout_size<T>(), layout_size<T>()) === T::bytes(x[i])
 ) {
     let xs = elements<T, N>(x);
+    let _size = array_size<T, N>(f);
     let at: @(length(xs) === N) = logical::trans(length_is_len(xs), element_count<T, N>(x));
     let bound: @(i < length(xs)) = subst(logical::sym(at), |n: Nat| i < n, h);
     let item: @(part(sequence<T>(xs), i * layout_size<T>(), layout_size<T>()) === T::bytes(x[i])) =
         sequence_part<T>(xs, i)(bound);
     subst(
-        logical::sym(array_sequence<T, N>(x, f)),
+        logical::sym(array_sequence<T, N>(x, _)),
         |b: List<Snap<u8>>| part(b, i * layout_size<T>(), layout_size<T>()) === T::bytes(x[i]),
         item,
     )
@@ -2394,7 +3372,7 @@ impl<T: TryFromBytes, const N: usize> TryFromBytes for [T; N] {
     logic fn valid(b: List<Snap<u8>>) -> Prop {
         fits<[T; N]>(len(b))
             && (
-                layout_fits<[T; N]>()
+                layout_size<[T; N]>() === N * layout_size<T>()
                     ==> forall |j: Nat|
                         j < N ==> T::valid(part(b, j * layout_size<T>(), layout_size<T>()))
             )
@@ -2403,7 +3381,7 @@ impl<T: TryFromBytes, const N: usize> TryFromBytes for [T; N] {
     logic fn reads(b: List<Snap<u8>>, x: Snap<[T; N]>) -> Prop {
         fits<[T; N]>(len(b))
             && (
-                layout_fits<[T; N]>()
+                layout_size<[T; N]>() === N * layout_size<T>()
                     ==> forall |j: Nat|
                         forall |h: @(j < N)|
                             T::reads(
@@ -2487,6 +3465,94 @@ impl<T: TryFromBytes, const N: usize> TryFromBytes for [T; N] {
         let all = same_items<T, N>(b, x, y, p, q, _f, unique);
         same_array<T, N>(x, y, all)
     }
+
+    logic fn meaning(b: List<Snap<u8>>, x: Snap<[T; N]>) -> @(
+        <[T; N] as TryFromBytes>::reads(b, x) <==> <[T; N] as ByteRepresentation>::represents(b, x)
+    ) {
+        let _forward: @(
+            unfold!(<[T; N] as TryFromBytes>::reads(b, x))
+                ==> unfold!(<[T; N] as ByteRepresentation>::represents(b, x))
+        ) =
+            |_p| {
+                let fields: @(
+                    layout_size<[T; N]>() === N * layout_size<T>()
+                        ==> forall |j: Nat|
+                            forall |h: @(j < N)|
+                                T::reads(
+                                    part(b, j * layout_size<T>(), layout_size<T>()),
+                                    array_at<T, N>(x, j, h),
+                                )
+                ) = _;
+                let _items: @(
+                    layout_size<[T; N]>() === N * layout_size<T>()
+                        ==> forall |j: Nat|
+                            forall |h: @(j < N)|
+                                T::represents(
+                                    part(b, j * layout_size<T>(), layout_size<T>()),
+                                    array_at<T, N>(x, j, h),
+                                )
+                ) =
+                    |_fits| {
+                        let source = fields(_fits);
+                        |j: Nat, h| {
+                            let _seen = source(j, h);
+                            let _step =
+                                T::meaning(
+                                    part(b, j * layout_size<T>(), layout_size<T>()),
+                                    array_at<T, N>(x, j, h),
+                                );
+                            _
+                        }
+                    };
+                _
+            };
+        let _backward: @(
+            unfold!(<[T; N] as ByteRepresentation>::represents(b, x))
+                ==> unfold!(<[T; N] as TryFromBytes>::reads(b, x))
+        ) =
+            |_p| {
+                let fields: @(
+                    layout_size<[T; N]>() === N * layout_size<T>()
+                        ==> forall |j: Nat|
+                            forall |h: @(j < N)|
+                                T::represents(
+                                    part(b, j * layout_size<T>(), layout_size<T>()),
+                                    array_at<T, N>(x, j, h),
+                                )
+                ) = _;
+                let _items: @(
+                    layout_size<[T; N]>() === N * layout_size<T>()
+                        ==> forall |j: Nat|
+                            forall |h: @(j < N)|
+                                T::reads(
+                                    part(b, j * layout_size<T>(), layout_size<T>()),
+                                    array_at<T, N>(x, j, h),
+                                )
+                ) =
+                    |_fits| {
+                        let source = fields(_fits);
+                        |j: Nat, h| {
+                            let _seen = source(j, h);
+                            let _step =
+                                T::meaning(
+                                    part(b, j * layout_size<T>(), layout_size<T>()),
+                                    array_at<T, N>(x, j, h),
+                                );
+                            _
+                        }
+                    };
+                _
+            };
+        prove!(_)
+            by |g: Goal| g
+                .open(
+                    names!(
+                        <[T; N] as TryFromBytes>::reads,
+                        <[T; N] as ByteRepresentation>::represents
+                    ),
+                )
+                .check()
+    }
 }
 
 impl<T: FromBytes, const N: usize> FromBytes for [T; N] {
@@ -2494,12 +3560,12 @@ impl<T: FromBytes, const N: usize> FromBytes for [T; N] {
         <[T; N] as TryFromBytes>::valid(b)
     ) {
         let all: @(
-            layout_fits<[T; N]>()
+            layout_size<[T; N]>() === N * layout_size<T>()
                 ==> forall |j: Nat|
                     j < N ==> T::valid(part(b, j * layout_size<T>(), layout_size<T>()))
         ) =
-            |f, j, _h| {
-                let _size = array_size<T, N>(f);
+            |_size, j, _h| {
+
                 let _extent = prove!(layout_size<[T; N]>() === N * layout_size<T>());
                 let _top = mul_le(j + 1, N, layout_size<T>(), _);
                 let _step = succ_mul(j, layout_size<T>());
@@ -2637,14 +3703,94 @@ impl<T: TryFromBytes> TryFromBytes for [T] {
     ) -> @(x === y) {
         let open_x = prove!(
             <[T] as TryFromBytes>::reads(b, x) ==> unfold!(<[T] as TryFromBytes>::reads(b, x))
-        ) by |g: Goal| g.open(names!(<[T] as TryFromBytes>::reads)).check();
+        )
+            by |g: Goal| g.open(names!(<[T] as TryFromBytes>::reads)).check();
         let _x = open_x(p);
         let open_y = prove!(
             <[T] as TryFromBytes>::reads(b, y) ==> unfold!(<[T] as TryFromBytes>::reads(b, y))
-        ) by |g: Goal| g.open(names!(<[T] as TryFromBytes>::reads)).check();
+        )
+            by |g: Goal| g.open(names!(<[T] as TryFromBytes>::reads)).check();
         let _y = open_y(q);
         let eq = unique_sequence<T>(b, snapshots(x), snapshots(y), _x, _y, _);
         same_slice<T>(x, y, eq)
+    }
+
+    logic fn meaning(b: List<Snap<u8>>, x: Snap<[T]>) -> @(
+        <[T] as TryFromBytes>::reads(b, x) <==> <[T] as ByteRepresentation>::represents(b, x)
+    ) {
+        let _read = prove!(
+            <[T] as TryFromBytes>::reads(b, x) <==> unfold!(reads_sequence<T>(b, snapshots(x)))
+        )
+            by |g: Goal| g.open(names!(<[T] as TryFromBytes>::reads, reads_sequence)).check();
+        let _forward: @(
+            unfold!(reads_sequence<T>(b, snapshots(x)))
+                ==> unfold!(<[T] as ByteRepresentation>::represents(b, x))
+        ) =
+            |_p| {
+                let fields: @(
+                    forall |j: Nat|
+                        forall |h: @(j < length(snapshots(x)))|
+                            T::reads(
+                                part(b, j * layout_size<T>(), layout_size<T>()),
+                                read_at(snapshots(x), j, h),
+                            )
+                ) = _;
+                let _items: @(
+                    forall |j: Nat|
+                        forall |h: @(j < length(snapshots(x)))|
+                            T::represents(
+                                part(b, j * layout_size<T>(), layout_size<T>()),
+                                read_at(snapshots(x), j, h),
+                            )
+                ) = {
+                    let source = fields;
+                    |j: Nat, h| {
+                        let _seen = source(j, h);
+                        let _step =
+                            T::meaning(
+                                part(b, j * layout_size<T>(), layout_size<T>()),
+                                read_at(snapshots(x), j, h),
+                            );
+                        _
+                    }
+                };
+                _
+            };
+        let _backward: @(
+            unfold!(<[T] as ByteRepresentation>::represents(b, x))
+                ==> unfold!(reads_sequence<T>(b, snapshots(x)))
+        ) =
+            |_p| {
+                let fields: @(
+                    forall |j: Nat|
+                        forall |h: @(j < length(snapshots(x)))|
+                            T::represents(
+                                part(b, j * layout_size<T>(), layout_size<T>()),
+                                read_at(snapshots(x), j, h),
+                            )
+                ) = _;
+                let _items: @(
+                    forall |j: Nat|
+                        forall |h: @(j < length(snapshots(x)))|
+                            T::reads(
+                                part(b, j * layout_size<T>(), layout_size<T>()),
+                                read_at(snapshots(x), j, h),
+                            )
+                ) = {
+                    let source = fields;
+                    |j: Nat, h| {
+                        let _seen = source(j, h);
+                        let _step =
+                            T::meaning(
+                                part(b, j * layout_size<T>(), layout_size<T>()),
+                                read_at(snapshots(x), j, h),
+                            );
+                        _
+                    }
+                };
+                _
+            };
+        prove!(_) by |g: Goal| g.open(names!(<[T] as ByteRepresentation>::represents)).check()
     }
 }
 
@@ -2993,9 +4139,13 @@ impl TryFromBytes for str {
         q: @(<str as TryFromBytes>::reads(b, y)),
         _f: @(layout_fits<str>()),
     ) -> @(x === y) {
-        let open_x = prove!(<str as TryFromBytes>::reads(b,x) ==> b === <str as IntoBytes>::bytes(x))
+        let open_x = prove!(
+            <str as TryFromBytes>::reads(b, x) ==> b === <str as IntoBytes>::bytes(x)
+        )
             by |g: Goal| g.open(names!(<str as TryFromBytes>::reads)).check();
-        let open_y = prove!(<str as TryFromBytes>::reads(b,y) ==> b === <str as IntoBytes>::bytes(y))
+        let open_y = prove!(
+            <str as TryFromBytes>::reads(b, y) ==> b === <str as IntoBytes>::bytes(y)
+        )
             by |g: Goal| g.open(names!(<str as TryFromBytes>::reads)).check();
         let _x = open_x(p);
         let _y = open_y(q);
@@ -3003,6 +4153,15 @@ impl TryFromBytes for str {
         let _b = prove!(<str as IntoBytes>::bytes(y) === unfold!(<str as IntoBytes>::bytes(y)));
         let _same = logical::trans(logical::sym(_x), logical::trans(_y, _b));
         same_text(x, y, logical::trans(logical::sym(_a), _same))
+    }
+
+    logic fn meaning(b: List<Snap<u8>>, x: Snap<str>) -> @(
+        <str as TryFromBytes>::reads(b, x) <==> <str as ByteRepresentation>::represents(b, x)
+    ) {
+        prove!(_)
+            by |g: Goal| g
+                .open(names!(<str as TryFromBytes>::reads, <str as ByteRepresentation>::represents))
+                .check()
     }
 }
 
@@ -3701,7 +4860,7 @@ logic fn same_items<T: TryFromBytes, const N: usize>(
     let ax = openx(r);
     let ay = openy(s);
     let a: @(
-        layout_fits<[T; N]>()
+        layout_size<[T; N]>() === N * layout_size<T>()
             ==> forall |i: Nat|
                 forall |h: @(i < N)|
                     T::reads(
@@ -3710,7 +4869,7 @@ logic fn same_items<T: TryFromBytes, const N: usize>(
                     )
     ) = _;
     let d: @(
-        layout_fits<[T; N]>()
+        layout_size<[T; N]>() === N * layout_size<T>()
             ==> forall |i: Nat|
                 forall |h: @(i < N)|
                     T::reads(
@@ -3718,14 +4877,16 @@ logic fn same_items<T: TryFromBytes, const N: usize>(
                         array_at<T, N>(y, i, h),
                     )
     ) = _;
+    let _size = array_size<T, N>(fits);
+    let extent = prove!(layout_size<[T; N]>() === N * layout_size<T>());
     |i: Nat, h| {
         let valid =
             one(
                 part(b, i * layout_size<T>(), layout_size<T>()),
                 array_at<T, N>(x, i, h),
                 array_at<T, N>(y, i, h),
-                a(fits, i, h),
-                d(fits, i, h),
+                a(extent, i, h),
+                d(extent, i, h),
             );
         let _x: @(array_at<T, N>(x, i, h) === x[i]) = prove!(
             array_at<T, N>(x, i, h) === unfold!(array_at<T, N>(x, i, h))
@@ -3763,13 +4924,11 @@ logic fn unique_sequence<T: TryFromBytes>(
     q: @(reads_sequence<T>(b, ys)),
     f: @(layout_fits<T>()),
 ) -> @(xs === ys) {
-    let open_x = prove!(
-        reads_sequence<T>(b, xs) ==> unfold!(reads_sequence<T>(b, xs))
-    ) by |g: Goal| g.open(names!(reads_sequence)).check();
+    let open_x = prove!(reads_sequence<T>(b, xs) ==> unfold!(reads_sequence<T>(b, xs)))
+        by |g: Goal| g.open(names!(reads_sequence)).check();
     let _x = open_x(p);
-    let open_y = prove!(
-        reads_sequence<T>(b, ys) ==> unfold!(reads_sequence<T>(b, ys))
-    ) by |g: Goal| g.open(names!(reads_sequence)).check();
+    let open_y = prove!(reads_sequence<T>(b, ys) ==> unfold!(reads_sequence<T>(b, ys)))
+        by |g: Goal| g.open(names!(reads_sequence)).check();
     let _y = open_y(q);
     let _lx = length_is_len(xs);
     let _ly = length_is_len(ys);
@@ -5501,12 +6660,13 @@ logic fn common_count<U: ?Discard>(u: Snap<U>, o: Nat, n: Nat) -> @(
     let _copies = logical::repeat_spec(n, snap!(0u8));
     let _count: @(len(logical::repeat(n, snap!(0u8))) === n) = _;
     let _total = logical::len_append(common_storage<U>(u, o, n), logical::repeat(n, snap!(0u8)));
-    let _size = part_size(
-        logical::append(common_storage<U>(u, o, n), logical::repeat(n, snap!(0u8))),
-        0,
-        n,
-        _,
-    );
+    let _size =
+        part_size(
+            logical::append(common_storage<U>(u, o, n), logical::repeat(n, snap!(0u8))),
+            0,
+            n,
+            _,
+        );
     prove!(_) by |g: Goal| g.open(names!(common_bytes)).check()
 }
 
@@ -5530,9 +6690,499 @@ pub trait Common {
 derive impl<U: ?Discard> Common for U {
     #[attr(Lang { item: "mem.common" })]
     fn common<B: TryFromBytes>(&self, o: usize) -> (b: B)
-        needs(
-            @(common_at<U, B>(o)),
-            @(B::valid(common_bytes<U>(snap!(self), o, layout_size<B>()))),
-        )
+        needs(@(common_at<U, B>(o)), @(B::valid(common_bytes<U>(snap!(self), o, layout_size<B>()))))
         gives(@(B::reads(common_bytes<U>(snap!(self), o, layout_size<B>()), snap!(b))));
+}
+
+// Equal parts determine the stream even when the stride is zero.
+logic fn whole_sequence<T: IntoBytes>(xs: List<Snap<T>>) -> @(
+    forall |b: List<Snap<u8>>|
+        len(b) === length(xs) * layout_size<T>()
+            ==> (
+                forall |i: Nat|
+                    forall |h: @(i < length(xs))|
+                        part(b, i * layout_size<T>(), layout_size<T>())
+                            === T::bytes(read_at(xs, i, h))
+            )
+                ==> b === sequence<T>(xs)
+) {
+    match xs {
+        List::Nil => |b: List<Snap<u8>>, _size, _parts| {
+            let _zero = logical::zero_mul(layout_size<T>());
+            let _empty = len_zero(b, _);
+            prove!(_) by |g: Goal| g.open(names!(sequence)).check()
+        },
+        List::Cons(x, rest) => |b: List<Snap<u8>>, _size, parts| {
+            let _len: @(length(List::Cons(x, rest)) === length(rest) + 1) = _;
+            let _inc = logical::succ_mul(length(rest), layout_size<T>());
+            let _bytes = logical::congr(_len, |k: Nat| k * layout_size<T>());
+            let a = logical::take(b, layout_size<T>());
+            let _a = logical::len_take(b, layout_size<T>(), _);
+            let _b = len_skip(b, layout_size<T>(), _);
+            let _join = logical::take_skip(b, layout_size<T>());
+            let _p = first_part(a, skip(b, layout_size<T>()), layout_size<T>(), _);
+            let _pa: @(part(b, 0, layout_size<T>()) === a) =
+                subst(_join, |bs: List<Snap<u8>>| part(bs, 0, layout_size<T>()) === a, _p);
+            let _zero = logical::zero_mul(layout_size<T>());
+            let _first = parts(0, _);
+            let _p0: @(part(b, 0, layout_size<T>()) === T::bytes(x)) =
+                subst(_zero, |k: Nat| part(b, k, layout_size<T>()) === T::bytes(x), _first);
+            let _head: @(logical::take(b, layout_size<T>()) === T::bytes(x)) =
+                logical::trans(logical::sym(_pa), _p0);
+            let _rest: @(skip(b, layout_size<T>()) === sequence<T>(rest)) =
+                whole_sequence<T>(rest)(
+                    skip(b, layout_size<T>()),
+                    _,
+                    |j: Nat, _h| {
+                        let _next = parts(j + 1, _);
+                        let _step = logical::succ_mul(j, layout_size<T>());
+                        let _at =
+                            later_part(
+                                a,
+                                skip(b, layout_size<T>()),
+                                j * layout_size<T>(),
+                                layout_size<T>(),
+                                _,
+                            );
+                        let _pb: @(
+                            part(b, j * layout_size<T>() + layout_size<T>(), layout_size<T>())
+                                === part(
+                                    skip(b, layout_size<T>()),
+                                    j * layout_size<T>(),
+                                    layout_size<T>(),
+                                )
+                        ) =
+                            subst(
+                                _join,
+                                |bs: List<Snap<u8>>| part(
+                                    bs,
+                                    j * layout_size<T>() + layout_size<T>(),
+                                    layout_size<T>(),
+                                )
+                                    === part(
+                                        skip(b, layout_size<T>()),
+                                        j * layout_size<T>(),
+                                        layout_size<T>(),
+                                    ),
+                                _at,
+                            );
+                        let _ns: @(
+                            part(b, j * layout_size<T>() + layout_size<T>(), layout_size<T>())
+                                === T::bytes(read_at(rest, j, _h))
+                        ) =
+                            subst(
+                                _step,
+                                |k: Nat| part(b, k, layout_size<T>())
+                                    === T::bytes(read_at(rest, j, _h)),
+                                _next,
+                            );
+                        logical::trans(logical::sym(_pb), _ns)
+                    },
+                );
+            let _unfolded = prove!(sequence<T>(rest) === unfold!(sequence<T>(rest)));
+            let finish = prove!(
+                sequence<T>(List::Cons(x, rest)) === logical::append(T::bytes(x), sequence<T>(rest))
+            )
+                by |g: Goal| g.open(names!(sequence)).check();
+            let full: @(logical::append(T::bytes(x), skip(b, layout_size<T>())) === b) =
+                subst(
+                    _head,
+                    |q: List<Snap<u8>>| logical::append(q, skip(b, layout_size<T>())) === b,
+                    _join,
+                );
+            let all: @(logical::append(T::bytes(x), sequence<T>(rest)) === b) =
+                subst(_rest, |q: List<Snap<u8>>| logical::append(T::bytes(x), q) === b, full);
+            logical::sym(logical::trans(finish, all))
+        },
+    }
+}
+
+#[attr(Lang { item: "bytes.reads_bytes" })]
+pub logic fn reads_bytes<T: ?Discard + IntoBytes + TryFromBytes>(
+    x: Snap<T>,
+    f: @(fits<T>(value_size<T>(x))),
+) -> @(T::reads(T::bytes(x), x)) {
+    let _count = T::bytes_count(x);
+    let _image = T::encode(x, subst(logical::sym(_count), |n: Nat| fits<T>(n), f));
+    let _meaning = T::meaning(T::bytes(x), x);
+    _
+}
+
+// For a slice the premise fits(value_size(x)) reduces to a positive
+// stride. Recover the full count condition for the generic writer.
+#[attr(Lang { item: "bytes.slice_reads_bytes" })]
+logic fn slice_reads_bytes<T: IntoBytes + TryFromBytes>(
+    x: Snap<[T]>,
+    h: @(0 < layout_size<T>()),
+) -> @(<[T] as TryFromBytes>::reads(<[T] as IntoBytes>::bytes(x), x)) {
+    let _length = length_is_len(snapshots(x));
+    let _len = <[T] as IntoBytes>::bytes_count(x);
+    let _size = prove!(
+        len(<[T] as IntoBytes>::bytes(x)) === length(snapshots(x)) * layout_size<T>()
+    );
+    let _limit = prove!(length(snapshots(x)) <= USIZE_MAX);
+    let _count = stride_count(length(snapshots(x)), layout_size<T>(), h);
+    let _fits = prove!(fits<[T]>(length(snapshots(x)) * layout_size<T>()));
+    let ready: @(fits<[T]>(len(<[T] as IntoBytes>::bytes(x)))) =
+        subst(logical::sym(_size), |k: Nat| fits<[T]>(k), _fits);
+    let _image = <[T] as IntoBytes>::encode(x, ready);
+    let _meaning = <[T] as TryFromBytes>::meaning(<[T] as IntoBytes>::bytes(x), x);
+    _
+}
+
+#[attr(Lang { item: "bytes.bytes_read" })]
+pub logic fn bytes_read<T: ?Discard + IntoBytes + TryFromBytes>(
+    b: List<Snap<u8>>,
+    x: Snap<T>,
+    _r: @(T::reads(b, x)),
+) -> @(T::bytes(x) === b) {
+    let _meaning = T::meaning(b, x);
+    let _read = T::encoded(b, x, _);
+    _
+}
+
+// Recover the element count from the length without a division rule
+// for symbolic products. A different quotient is at least one stride off.
+logic fn stride_count(n: Nat, s: Nat, _positive: @(0 < s)) -> @(
+    n * s / s === n && n * s % s === 0
+) {
+    let _eq = prove!(n * s === n * s / s * s + n * s % s);
+    let _lt = prove!(n * s % s < s);
+    if decide!(n < n * s / s) {
+        let _le = mul_le(n + 1, n * s / s, s, _);
+        let _add = succ_mul(n, s);
+        let _absurd: @(False) = _;
+        _
+    } else if decide!(n * s / s < n) {
+        let _le = mul_le(n * s / s + 1, n, s, _);
+        let _add = succ_mul(n * s / s, s);
+        let _absurd: @(False) = _;
+        _
+    } else {
+        let same = prove!(n * s / s === n);
+        let _mul = logical::congr(same, |k: Nat| k * s);
+        _
+    }
+}
+
+#[attr(Lang { item: "bytes.there_and_back" })]
+pub logic fn there_and_back<
+    A: ?Discard + IntoBytes + TryFromBytes,
+    B: ?Discard + IntoBytes + TryFromBytes,
+>(
+    x: Snap<A>,
+    y: Snap<B>,
+    z: Snap<A>,
+    r: @(B::reads(A::bytes(x), y)),
+    q: @(A::reads(B::bytes(y), z)),
+    f: @(layout_fits<A>()),
+) -> @(z === x) {
+    let eq = bytes_read<B>(A::bytes(x), y, r);
+    let back: @(A::reads(A::bytes(x), z)) = subst(eq, |b: List<Snap<u8>>| A::reads(b, z), q);
+    let _meaning = A::meaning(A::bytes(x), z);
+    let _bytes = A::encoded(A::bytes(x), z, _);
+    let _length = A::bytes_count(x);
+    let size: @(fits<A>(value_size<A>(x))) = subst(_length, |n: Nat| fits<A>(n), _);
+    reads_one<A>(A::bytes(x), z, x, back, reads_bytes<A>(x, size), f)
+}
+
+// A field occupies the front of the bytes remaining at its offset.
+logic fn skip_twice(b: List<Snap<u8>>, i: Nat, n: Nat) -> @(
+    skip(b, i + n) === skip(skip(b, i), n)
+) {
+    match b {
+        List::Nil => {
+            let _a = logical::skip_nil<Snap<u8>>(i + n);
+            let _b = logical::skip_nil<Snap<u8>>(i);
+            let _c = logical::skip_nil<Snap<u8>>(n);
+            prove!(_) by |g: Goal| g.substitute().check()
+        },
+        List::Cons(x, r) => logical::index_cases(
+            |j: Nat| skip(List::Cons(x, r), j + n) === skip(skip(List::Cons(x, r), j), n),
+            i,
+            {
+                let _zero = logical::skip_start(List::Cons(x, r));
+                prove!(_) by |g: Goal| g.substitute().check()
+            },
+            |k| {
+                let _step = logical::skip_cons_succ(x, r, k);
+                let _next = logical::skip_cons_succ(x, r, k + n);
+                let _sum = prove!(k + 1 + n === k + n + 1);
+                let _ih = skip_twice(r, k, n);
+                prove!(_) by |g: Goal| g.substitute().check()
+            },
+        ),
+    }
+}
+
+logic fn at_offset(b: List<Snap<u8>>, i: Nat, n: Nat, _bound: @(i + n <= len(b))) -> @(
+    part(b, i, n) === logical::take(skip(b, i), n)
+) {
+    let xs = logical::take(b, i);
+    let ys = skip(b, i);
+    let p: @(logical::append(xs, ys) === b) = logical::take_skip(b, i);
+    let _len: @(len(xs) === i) = logical::len_take(b, i, _);
+    let _length = length_is_len(xs);
+    let step = skip_prefix(xs, ys, 0, n);
+    let end = prove!(length(xs) === i);
+    let e: @(
+        drop_list(0 + i, take_list(n + i, logical::append(xs, ys)))
+            === drop_list(0, take_list(n, ys))
+    ) =
+        subst(
+            end,
+            |k: Nat| drop_list(0 + k, take_list(n + k, logical::append(xs, ys)))
+                === drop_list(0, take_list(n, ys)),
+            step,
+        );
+    let _i = prove!(0 + i === i);
+    let _n = prove!(n === 0 + n);
+    let _end = prove!(n + i === i + n);
+    let e0: @(
+        drop_list(i, take_list(n + i, logical::append(xs, ys))) === drop_list(0, take_list(n, ys))
+    ) =
+        subst(
+            _i,
+            |k: Nat| drop_list(k, take_list(n + i, logical::append(xs, ys)))
+                === drop_list(0, take_list(n, ys)),
+            e,
+        );
+    let e3: @(
+        drop_list(i, take_list(i + n, logical::append(xs, ys))) === drop_list(0, take_list(n, ys))
+    ) =
+        subst(
+            _end,
+            |k: Nat| drop_list(i, take_list(k, logical::append(xs, ys)))
+                === drop_list(0, take_list(n, ys)),
+            e0,
+        );
+    let _e4: @(
+        drop_list(i, take_list(i + n, logical::append(xs, ys)))
+            === drop_list(0, take_list(0 + n, ys))
+    ) =
+        subst(
+            _n,
+            |k: Nat| drop_list(i, take_list(i + n, logical::append(xs, ys)))
+                === drop_list(0, take_list(k, ys)),
+            e3,
+        );
+    let e1: @(part(logical::append(xs, ys), i, n) === part(ys, 0, n)) = prove!(_)
+        by |g: Goal| g.open(names!(part)).check();
+    let e2: @(part(b, i, n) === part(ys, 0, n)) =
+        subst(p, |bs: List<Snap<u8>>| part(bs, i, n) === part(ys, 0, n), e1);
+    let _size: @(len(ys) + i === len(b)) = len_skip(b, i, _);
+    let _a = logical::len_take(ys, n, _);
+    let j = logical::take_skip(ys, n);
+    let first = first_part(logical::take(ys, n), skip(ys, n), n, _);
+    let h: @(part(ys, 0, n) === logical::take(ys, n)) =
+        subst(j, |bs: List<Snap<u8>>| part(bs, 0, n) === logical::take(ys, n), first);
+    logical::trans<List<Snap<u8>>>(e2, h)
+}
+
+logic fn split_at_field(
+    xs: List<Snap<u8>>,
+    ys: List<Snap<u8>>,
+    zs: List<Snap<u8>>,
+    n: Nat,
+    _size: @(len(ys) === n),
+) -> @(xs === logical::append(ys, zs) <==> (logical::take(xs, n) === ys && skip(xs, n) === zs)) {
+    let _front = logical::take_front(ys, zs);
+    let _back = logical::skip_front(ys, zs);
+    let _all = logical::take_skip(xs, n);
+    let _forward: @(
+        xs === logical::append(ys, zs) ==> (logical::take(xs, n) === ys && skip(xs, n) === zs)
+    ) =
+        |h| {
+            let a: @(logical::take(xs, len(ys)) === ys) =
+                subst(
+                    logical::sym(h),
+                    |bs: List<Snap<u8>>| logical::take(bs, len(ys)) === ys,
+                    _front,
+                );
+            let c: @(skip(xs, len(ys)) === zs) =
+                subst(logical::sym(h), |bs: List<Snap<u8>>| skip(bs, len(ys)) === zs, _back);
+            subst(_size, |k: Nat| logical::take(xs, k) === ys && skip(xs, k) === zs, _)
+        };
+    let _backward: @(
+        logical::take(xs, n) === ys && skip(xs, n) === zs ==> xs === logical::append(ys, zs)
+    ) =
+        |_h| {
+            let a: @(logical::take(xs, n) === ys) = _;
+            let c: @(skip(xs, n) === zs) = _;
+            let h: @(logical::append(ys, skip(xs, n)) === xs) =
+                subst(a, |bs: List<Snap<u8>>| logical::append(bs, skip(xs, n)) === xs, _all);
+            let _done: @(logical::append(ys, zs) === xs) =
+                subst(c, |bs: List<Snap<u8>>| logical::append(ys, bs) === xs, h);
+            _
+        };
+    _
+}
+
+logic fn field_read<T: IntoBytes + TryFromBytes>(b: List<Snap<u8>>, x: Snap<T>) -> @(
+    b === T::bytes(x) <==> T::reads(b, x)
+) {
+    let _p: @(T::reads(b, x) ==> b === T::bytes(x)) = |h| logical::sym(bytes_read<T>(b, x, h));
+    let r = reads_bytes<T>(x, _);
+    let _q: @(b === T::bytes(x) ==> T::reads(b, x)) =
+        |h| subst(logical::sym(h), |bs: List<Snap<u8>>| T::reads(bs, x), r);
+    _
+}
+
+// The rest of the record starts immediately after this field.
+pub logic fn read_prefix<T: IntoBytes + TryFromBytes>(
+    b: List<Snap<u8>>,
+    i: Nat,
+    x: Snap<T>,
+    tail: List<Snap<u8>>,
+    bound: @(i + layout_size<T>() <= len(b)),
+) -> @(
+    skip(b, i) === logical::append(T::bytes(x), tail)
+        <==> (T::reads(part(b, i, layout_size<T>()), x) && skip(b, i + layout_size<T>()) === tail)
+) {
+    let _part = at_offset(b, i, layout_size<T>(), bound);
+    let _rest = skip_twice(b, i, layout_size<T>());
+    let _count = T::bytes_count(x);
+    let _split = split_at_field(skip(b, i), T::bytes(x), tail, layout_size<T>(), _);
+    let _read = field_read<T>(part(b, i, layout_size<T>()), x);
+    _
+}
+
+pub logic fn read_suffix<T: IntoBytes + TryFromBytes>(
+    b: List<Snap<u8>>,
+    i: Nat,
+    x: Snap<T>,
+    _size: @(i + layout_size<T>() === len(b)),
+) -> @(skip(b, i) === T::bytes(x) <==> T::reads(part(b, i, layout_size<T>()), x)) {
+    let _rest = len_skip(b, i + layout_size<T>(), _);
+    let _end = len_zero(skip(b, i + layout_size<T>()), _);
+    let _last = read_prefix<T>(b, i, x, List::Nil, _);
+    let _empty = append_empty(T::bytes(x));
+    let p: @(
+        skip(b, i) === logical::append(T::bytes(x), List::Nil)
+            <==> T::reads(part(b, i, layout_size<T>()), x)
+    ) = _;
+    subst(
+        _empty,
+        |bs: List<Snap<u8>>| skip(b, i) === bs <==> T::reads(part(b, i, layout_size<T>()), x),
+        p,
+    )
+}
+
+pub logic fn equal_tags<T: IntoBytes + TryFromBytes>(
+    b: List<Snap<u8>>,
+    x: Snap<T>,
+    y: Snap<T>,
+    _a: @(b === T::bytes(x)),
+    _c: @(b === T::bytes(y)),
+    f: @(layout_fits<T>()),
+) -> @(x === y) {
+    let _p = field_read<T>(b, x);
+    let _q = field_read<T>(b, y);
+    reads_one<T>(b, x, y, _, _, f)
+}
+
+// Supply the following offset explicitly. An offset_of! and the
+// preceding offset plus the field width agree by layout, not by syntax.
+pub logic fn next_field<T: IntoBytes + TryFromBytes>(
+    b: List<Snap<u8>>,
+    i: Nat,
+    j: Nat,
+    x: Snap<T>,
+    tail: List<Snap<u8>>,
+    bound: @(i + layout_size<T>() <= len(b)),
+    step: @(i + layout_size<T>() === j),
+) -> @(
+    skip(b, i) === logical::append(T::bytes(x), tail)
+        <==> (T::reads(part(b, i, layout_size<T>()), x) && skip(b, j) === tail)
+) {
+    let first = read_prefix<T>(b, i, x, tail, bound);
+    subst(
+        step,
+        |k: Nat| skip(b, i) === logical::append(T::bytes(x), tail)
+            <==> (T::reads(part(b, i, layout_size<T>()), x) && skip(b, k) === tail),
+        first,
+    )
+}
+
+pub logic fn join_reads<p: Prop, q: Prop, r: Prop, s: Prop>(
+    _a: @(p <==> (q && r)),
+    _c: @(r <==> s),
+) -> @(p <==> (q && s)) {
+    let _forward: @(p ==> (q && s)) =
+        |_h| {
+            let _qr: @(q && r) = _;
+            let _s: @(s) = _;
+            _
+        };
+    let _back: @(q && s ==> p) =
+        |_h| {
+            let _r: @(r) = _;
+            _
+        };
+    _
+}
+
+pub logic fn start_reads<p: Prop>(
+    b: List<Snap<u8>>,
+    i: Nat,
+    a: List<Snap<u8>>,
+    zero: @(i === 0),
+    h: @(skip(b, i) === a <==> p),
+) -> @(b === a <==> p) {
+    let start: @(skip(b, i) === b) =
+        subst(logical::sym(zero), |k: Nat| skip(b, k) === b, logical::skip_start(b));
+    subst(start, |bs: List<Snap<u8>>| bs === a <==> p, h)
+}
+
+pub logic fn record_reads<p: Prop>(
+    b: List<Snap<u8>>,
+    fields: List<Snap<u8>>,
+    n: Nat,
+    total: Nat,
+    _count: @(len(fields) === total),
+    _shape: @(n === 0 || n === total),
+    parts: @(len(b) === n ==> n === total ==> (b === fields <==> p)),
+) -> @(
+    (len(b) === n && (n === total ==> p))
+        <==> (
+            len(b) === n
+                && b
+                    === if decide!(n === 0) {
+                        List::Nil
+                    } else {
+                        fields
+                    }
+        )
+) {
+    if decide!(len(b) === n) {
+        if decide!(n === total) {
+            let _parts = parts(_, _);
+            if decide!(n === 0) {
+                let _same = len_zero(fields, _);
+                _
+            } else {
+                _
+            }
+        } else {
+            let _zero: @(n === 0) = _;
+            let _empty = len_zero(b, _);
+            _
+        }
+    } else {
+        _
+    }
+}
+
+pub logic fn record_one<p: Prop>(
+    b: List<Snap<u8>>,
+    fields: List<Snap<u8>>,
+    n: Nat,
+    parts: @(len(b) === n ==> (b === fields <==> p)),
+) -> @((len(b) === n && p) <==> (len(b) === n && b === fields)) {
+    if decide!(len(b) === n) {
+        let _parts = parts(_);
+        _
+    } else {
+        _
+    }
 }

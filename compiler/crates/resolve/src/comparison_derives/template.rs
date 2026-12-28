@@ -49,8 +49,37 @@ impl<'a> Declaration<'a> {
         (generics, constraints)
     }
 
+    fn uniform_field(&self) -> Option<Node<'a>> {
+        let mut types =
+            fields(self.decl).filter_map(|f| f.children().find(|n| n.kind().is_type_node()));
+        let first = types.next()?;
+        types
+            .all(|t| t.text(self.text) == first.text(self.text))
+            .then_some(first)
+    }
+
     pub(super) fn joins_fields(&self) -> bool {
         self.decl.kind() != K::EnumItem && fields(self.decl).nth(1).is_some()
+    }
+
+    /// Writer and reader bounds can be passed separately. Use the same
+    /// relation in their supertrait, even under a generic parameter.
+    pub(super) fn byte_representation(
+        &self,
+        receiver: &Tokens,
+        l: &Tokens,
+        m: &Tokens,
+        writes: bool,
+    ) -> Tokens {
+        let (generics, constraints) = self.byte_head();
+        let body = if writes {
+            quote!([m]"::fits<Self>("[l]"::len(b)) && b === <Self as "[m]"::IntoBytes>::bytes(x)")
+        } else {
+            quote!("<Self as "[m]"::TryFromBytes>::reads(b,x)")
+        };
+        quote!("impl"[generics][m]"::ByteRepresentation for "[receiver][constraints]"{
+            logic fn represents(b:"[l]"::List<"[l]"::Snap<u8>>,x:"[l]"::Snap<Self>) -> Prop {"[body]"}
+        }")
     }
 
     pub(super) fn byte_class(
@@ -71,8 +100,21 @@ impl<'a> Declaration<'a> {
                 self.field_bytes(path, logical, &value_size)
             };
             let proof = self.writer_length(path, receiver, logical, mem, goal);
+            let relation = quote!("<"[receiver]" as "[mem]"::ByteRepresentation>::represents");
+            let bytes = quote!("<Self as "[path]">::bytes(x)");
+            let represents = quote!("<Self as "[mem]"::ByteRepresentation>::represents");
+            let open = quote!("prove!(_) by |g:"[goal]"| g.open(names!("[relation]")).check()");
             quote!("logic fn bytes(x: "[logical]"::Snap<Self>) -> "[logical]"::List<"[logical]"::Snap<u8>> {"[writer]"}
-                    logic fn bytes_count(x: "[logical]"::Snap<Self>) -> @("[logical]"::len(<Self as "[path]">::bytes(x)) === "[value_size]"<Self>(x)) {"[proof]"}")
+                    logic fn bytes_count(x: "[logical]"::Snap<Self>) -> @("[logical]"::len(<Self as "[path]">::bytes(x)) === "[value_size]"<Self>(x)) {"[proof]"}
+                logic fn encode(x:"[logical]"::Snap<Self>, _f:@("[mem]"::fits<Self>("[logical]"::len("[bytes]")))) -> @("[represents]"("[bytes]",x)) {
+                    "[open]"
+                }
+                logic fn encoded(b:"[logical]"::List<"[logical]"::Snap<u8>>,x:"[logical]"::Snap<Self>,r:@("[represents]"(b,x))) ->
+                    @(b === "[bytes]" && "[mem]"::fits<Self>("[logical]"::len(b))) {
+                    let expand = prove!("[relation]"(b,x) ==> unfold!("[relation]"(b,x))) by |g:"[goal]"| g.open(names!("[relation]")).check();
+                    let _facts = expand(r);
+                    _
+                }")
         } else {
             Tokens::default()
         };
@@ -139,12 +181,7 @@ impl<'a> Declaration<'a> {
             return quote!([facts][close]);
         }
         if self.generic()
-            && let Some(t) = parts[0].1.children().find(|n| n.kind().is_type_node())
-            && parts.iter().all(|(_, f)| {
-                f.children()
-                    .find(|n| n.kind().is_type_node())
-                    .is_some_and(|u| u.text(self.text) == t.text(self.text))
-            })
+            && let Some(t) = self.uniform_field()
         {
             let n = Tokens::integer(parts.len() as u128);
             let ty = Tokens::capture(t, self.text);

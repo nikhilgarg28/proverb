@@ -214,6 +214,25 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
             bytes.push(("bytes.try", path, id, at));
         }
         let byte_site = bytes.first().map(|b| b.3);
+        let writes = bytes.iter().any(|b| b.0 == "bytes.into");
+        if let Some(at) = bytes
+            .iter()
+            .find(|b| matches!(b.0, "bytes.into" | "bytes.try"))
+            .map(|b| b.3)
+        {
+            let representation = input.byte_representation(
+                &receiver,
+                &std_name("LogicalModule"),
+                &std_name("MemModule"),
+                writes,
+            );
+            generate(
+                &mut suffix,
+                representation,
+                at,
+                format!("the byte representation of `{name}`"),
+            );
+        }
         let source_file = id;
         for (key, path, id, at) in bytes {
             let what = format!(
@@ -257,16 +276,9 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
             } else if key == "bytes.into" || (decl.kind() == K::EnumItem && key == "bytes.from") {
                 input.byte_class(key, &path, &receiver, &logical, &mem, &goal)
             } else {
-                let check = std_name("Check");
                 imports.insert("logical", quote!("use foundation::logical as "[logical]";"));
                 imports.insert("mem", quote!("use foundation::mem as "[mem]";"));
                 imports.insert("goal", quote!("use foundation::proof::Goal as "[goal]";"));
-                if decl.kind() != K::EnumItem {
-                    imports.insert(
-                        "check",
-                        quote!("use foundation::proof::check as "[check]";"),
-                    );
-                }
                 // The law is available exactly where the declaration and
                 // all its fields (including proofs) can be named.
                 let public = std::iter::once(decl)
@@ -281,12 +293,12 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
                     .map(|n| Tokens::capture(n, text))
                     .unwrap_or_default();
                 let ctx = template::Reader {
+                    writes,
                     public: &public,
                     prefix: &prefix,
                     logical: &logical,
                     mem: &mem,
                     goal: &goal,
-                    check: &check,
                 };
                 if decl.kind() == K::EnumItem {
                     input.tag_reader(&ctx, &receiver).unwrap_or_else(|| {

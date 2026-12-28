@@ -135,6 +135,8 @@ said! {
         decidable_eq,
         list_get,
         byte_fits,
+        reads_bytes,
+        slice_reads_bytes,
         slice_bound,
         value_size,
         layout_align,

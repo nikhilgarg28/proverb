@@ -96,6 +96,37 @@ fn main() {}"#;
 }
 
 #[test]
+fn read_write_laws_keep_the_slice_stride_and_the_supertrait() {
+    let program = r#"use foundation::logical::{List, Snap};
+use foundation::mem::{
+    IntoBytes, TryFromBytes, FromBytes, layout_fits, layout_size, reads_bytes, bytes_read, there_and_back,
+};
+
+logic fn back<A: ?Discard + IntoBytes + TryFromBytes, B: IntoBytes + FromBytes>(
+    x: Snap<A>, y: Snap<B>, z: Snap<A>,
+    r: @(B::reads(A::bytes(x), y)), q: @(A::reads(B::bytes(y), z)), f: @(layout_fits<A>())
+) -> @(z === x) {
+    there_and_back<A, B>(x, y, z, r, q, f)
+}
+
+logic fn write<T: IntoBytes + TryFromBytes>(x: Snap<[T]>, h: @(0 < layout_size<T>())) -> @(
+    <[T] as TryFromBytes>::reads(<[T] as IntoBytes>::bytes(x), x)
+) {
+    reads_bytes<[T]>(x, _)
+}
+
+logic fn read<T: IntoBytes + FromBytes>(
+    b: List<Snap<u8>>, x: Snap<[T]>, r: @(<[T] as TryFromBytes>::reads(b, x))
+) -> @(<[T] as IntoBytes>::bytes(x) === b) {
+    bytes_read<[T]>(b, x, r)
+}
+fn main() {}"#;
+    accepted(program);
+    let missing = program.replace(", h: @(0 < layout_size<T>())", "");
+    refused(&missing, "P0312", "proves");
+}
+
+#[test]
 fn fits_uses_the_count_limit_and_stride_of_the_original_type() {
     accepted(
         "use foundation::logical::{Nat, Snap};

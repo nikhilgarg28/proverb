@@ -9440,6 +9440,35 @@ impl Types<'_> {
             s.recursive = true;
             return self.recursive_call(e, args, needs, s);
         }
+        // The source premise fits<[T]>(value_size<[T]>(x)) reduces to
+        // a positive stride. A generic fits function sees only a number
+        // and loses that reduction. Instantiate the checked slice proof
+        // with the element dictionaries used to build the slice's.
+        // Both directions inherit ByteRepresentation. Pass it once,
+        // between the writer and reader as in the bound list.
+        let element_call;
+        let (path, callee) = if self.env.reads_bytes.as_deref() == Some(path)
+            && let Some(slice) = self.env.slice_reads_bytes.as_deref()
+            && let [ty] = callee.types.as_slice()
+            && let t::Ty::Slice(elem) = self.d.ty(*ty)
+            && let [
+                t::ImplRef::Impl { impls: writer, .. },
+                t::ImplRef::Impl { impls: shared, .. },
+                t::ImplRef::Impl { impls: reader, .. },
+            ] = callee.impls.as_slice()
+            && let [write, _] = writer.as_slice()
+            && let [representation] = shared.as_slice()
+            && let [read, _] = reader.as_slice()
+        {
+            element_call = t::Callee {
+                types: vec![*elem],
+                impls: vec![write.clone(), representation.clone(), read.clone()],
+                ..callee.clone()
+            };
+            (slice, &element_call)
+        } else {
+            (path, callee)
+        };
         let generic: Vec<c::TmTree> = self
             .generic_args(e.node, path, callee, s.interface.as_deref())?
             .into_iter()
@@ -9826,7 +9855,7 @@ impl Types<'_> {
                         if runtime_name {
                             if passes_extent {
                                 for (n, u) in iface.assocs.iter().zip(&assocs) {
-                                    if n == super::RECEIVER_SIZE {
+                                    if n == super::RECEIVER_SIZE || n == super::RECEIVER_FITS {
                                         out.push(u.clone());
                                     }
                                 }
@@ -9846,7 +9875,9 @@ impl Types<'_> {
                         let assocs = args.split_off(1 + by.args.len());
                         if runtime_name {
                             for (n, u) in iface.assocs.iter().zip(assocs) {
-                                if passes_extent && n == super::RECEIVER_SIZE {
+                                if passes_extent
+                                    && (n == super::RECEIVER_SIZE || n == super::RECEIVER_FITS)
+                                {
                                     out.push(u);
                                     continue;
                                 }
@@ -9982,15 +10013,17 @@ impl Types<'_> {
                         continue;
                     }
                     if let Some(extent) = self.extent_binding(&q.name, n) {
-                        // A logic function has no run-time type parameter
-                        // scope. Bind the size function before its dictionary.
-                        if n == super::RECEIVER_SIZE
-                            && matches!(self.d.kind, t::DeclKind::LogicFn(_))
-                        {
-                            out.push((
-                                format!("{}::value_size", q.name),
-                                t_::pi(t_::var(&q.name), t_::c("Nat", &[])),
-                            ));
+                        // A logic function has no run-time parameter scope.
+                        // Bind both measures before the byte dictionary,
+                        // in the same order as the caller supplies them.
+                        if matches!(self.d.kind, t::DeclKind::LogicFn(_)) {
+                            let nat = t_::c("Nat", &[]);
+                            let (name, ty) = if n == super::RECEIVER_SIZE {
+                                ("value_size", t_::pi(t_::var(&q.name), nat))
+                            } else {
+                                ("fits_bytes", t_::pi(nat, c::TmTree::Sort { u: 0 }))
+                            };
+                            out.push((format!("{}::{name}", q.name), ty));
                         }
                         args.push(extent);
                         continue;

@@ -49,6 +49,12 @@ impl Declaration<'_> {
         let subst = quote!("prove!(_) by |g:"[g]"| g.substitute().check()");
         let mut equal = Tokens::default();
         let mut arms = Tokens::default();
+        let mut cases = Tokens::default();
+        let literal = |n: i128| {
+            let k = Tokens::integer(n.unsigned_abs());
+            if n < 0 { quote!("-"[k]) } else { k }
+        };
+        let tag_bytes = quote!("<"[tag_ty]" as "[m]"::IntoBytes>::bytes");
         let mut steps = Tokens::default();
         let mut found: Option<(Tokens, Tokens, Tokens)> = None;
         for (i, (variant, tag)) in tags.iter().enumerate() {
@@ -172,11 +178,28 @@ impl Declaration<'_> {
             } else {
                 quote!("("[join(pattern.into_iter(),quote!(","))]")")
             };
+            if cx.writes {
+                reads = quote!("b === "[tag_bytes]"("[literal(*tag)]")");
+                cases.splice(&quote!([name]"::"[case]"=> prove!(_) by |g:"[g]"| g.open(names!("
+                        [reader]"::reads, <"[receiver]" as "[m]"::ByteRepresentation>::represents, <"[receiver]" as "[m]"::IntoBytes>::bytes)).check(),"));
+            }
             arms.splice(&quote!([name]"::"[case][bindings]"=>"[reads]","));
             // The tag rules out every different variant. In the
             // matching branch each field reads the same part.
             let other = if tags.len() == 1 {
                 Tokens::default()
+            } else if cx.writes {
+                let mut others = Tokens::default();
+                for (v, n) in tags.iter().filter(|(_, n)| n != tag) {
+                    let id = Tokens::capture(v.child(K::Ident)?, self.text);
+                    others.splice(&quote!(
+                        [name]"::"[id]"=> |_r,_s| {
+                            let _same = "[m]"::equal_tags<"[tag_ty]">(b,"[literal(*tag)]","[literal(*n)]",_,_,_);
+                            _
+                        },"
+                    ));
+                }
+                others
             } else if suffix == "_word" && tags.iter().any(|(_, v)| *v < 0) {
                 // Unlike literal tags, these depend on the target. Name
                 // both equations so linear arithmetic can compare them.
@@ -254,6 +277,7 @@ impl Declaration<'_> {
                 logic fn reads(b:"[list]", x:"[l]"::Snap<Self>) -> Prop {
                     "[fits]" && (match x {"[arms]"})
                 }
+                "[cx.meaning(receiver, &quote!("match x {"[cases]"}"))]"
                 logic fn one(b:"[list]",x:"[l]"::Snap<Self>,y:"[l]"::Snap<Self>,
                     p:@(<Self as "[read]">::reads(b,x)), q:@(<Self as "[read]">::reads(b,y)),
                     _fits:@("[m]"::layout_fits<Self>())) -> @(x === y) {

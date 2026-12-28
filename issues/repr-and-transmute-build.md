@@ -1655,3 +1655,24 @@ accepting the library (4,832 definitions, 348 inductive types and
 12,488 judgements, with the existing 13 unfinished declarations).
 The two intentionally wrong definitions were rejected. No time limit
 or exception changed.
+
+### Reading and writing the same bytes
+
+IntoBytes and TryFromBytes now share the relation between a byte list
+and a snapshot. Each writer proves both directions of its equation
+with that relation and each reader proves that reads expresses it.
+This gives reads_bytes and bytes_read at an abstract type. Combining
+the two with reads_one gives there_and_back, with the layout premise
+on the original type. A reader alone can still ignore padding.
+
+For a slice, fits at its own byte count reduces to a positive stride.
+The checked slice lemma recovers the count by division and proves the
+remainder is zero. The compiler passes the element dictionaries to
+that proof, including the common supertrait once. For repeated generic
+fields a derive uses the same multiples of the stride as an array.
+
+The decided round trip now checks and the over-limit example reports
+P0312 at the intended call. The new client test uses FromBytes through
+its supertrait and checks a generic slice in both directions. Removing
+the positive-stride premise gives P0312. The generic reader test and
+the four typed inventories passed, as did workspace Clippy.
