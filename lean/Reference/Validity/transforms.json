@@ -1,5 +1,34 @@
 {
   "Coherence": {
+    "ConstAlias": {
+      "Proverb.GenericHead.overlap": ["conflict"],
+      "Reference.Validity.ConstAlias.append": ["appended"],
+      "Reference.Validity.ConstAlias.expand": ["structure_preserved", "trace_iff"],
+      "Reference.Validity.ConstPattern.admit": ["admission", "spellings"],
+      "Reference.Validity.ConstPattern.candidates": ["mark"],
+      "Reference.Validity.ConstPattern.prepare": ["both"]
+    },
+    "ConstApplication": {
+      "Reference.Validity.ConstApplication.agrees": ["agrees_iff", "consistent", "distinct", "twice"],
+      "Reference.Validity.ConstApplication.applyRow": ["failures"],
+      "Reference.Validity.ConstApplication.assignment": ["forced"],
+      "decide Reference.Validity.ConstApplication.applyRow": ["no_retry"],
+      "evidence": ["same_row"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ConstApplication.applyRow": ["applies"]
+    },
+    "ConstDispatch": {
+      "Reference.Validity.ConstDispatch.binders": ["owns"],
+      "Reference.Validity.ConstDispatch.occurrence": ["occurrence_iff"],
+      "Reference.Validity.ConstDispatch.references": ["references_iff"],
+      "Reference.Types.headCountSites": ["nested_site"],
+      "Reference.Types.writtenCounts": ["nominal_slots"],
+      "decide Reference.Validity.ConstDispatch.sourceCheck": ["nonparameter", "ordinary_function", "qualified"],
+      "evidence": ["freshness", "instantiate", "matches_congr", "names_in_order", "repeated", "zip_slots"],
+      "stage": ["sourceStage", "stage"],
+      "verdict Reference.Validity.ConstDispatch.check": ["check_iff"],
+      "verdict Reference.Validity.ConstDispatch.sourceCheck": ["source_iff"]
+    },
     "ConstHead": {
       "Reference.Types.constArguments": ["array", "complete", "layer", "occurrences"],
       "Reference.Types.constGroupErrors": ["declaration", "source"],
@@ -8,6 +37,24 @@
       "Reference.Types.writtenConstGroups": ["root_inputs"],
       "evidence": ["collect", "parameters", "sound"],
       "stage": ["sourceStage", "stage"]
+    },
+    "ConstPattern": {
+      "Proverb.GenericHead.overlap": ["match_iff", "overlap_iff", "overlap_invariant"],
+      "Reference.Validity.ConstPattern.admit": ["examples", "scheduled"],
+      "Reference.Validity.ConstPattern.candidates": ["array_query", "at_most_one", "unchanged"],
+      "Reference.Validity.ConstPattern.clear": ["clear_iff"],
+      "Reference.Validity.ConstPattern.ordinary": ["erases", "project", "projection"],
+      "stage": ["preparationStage", "registryStage", "stage"],
+      "verdict Reference.Validity.ConstPattern.admit": ["admit_iff"],
+      "verdict Reference.Validity.ConstPattern.prepare": ["prepare_iff"],
+      "verdict Reference.Validity.ConstPattern.register": ["register_iff"]
+    },
+    "ConstUses": {
+      "Reference.Validity.ConstApplication.agrees": ["pairwise"],
+      "Reference.Validity.ConstUses.dispatch": ["mismatch"],
+      "Reference.Validity.ConstUses.keys": ["realizes", "substitution"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ConstUses.dispatch": ["success"]
     },
     "CountSource": {
       "Reference.Types.constArguments": ["array_literal"],
@@ -419,6 +466,15 @@
     }
   },
   "Source typing": {
+    "ConstIdentity": {
+      "Reference.Validity.ConstApplication.agrees": ["joint"],
+      "Reference.Validity.ConstIdentity.compareArgs": ["proof_irrelevant"],
+      "Reference.Validity.ConstIdentity.key": ["identity", "key_iff"],
+      "decide Reference.Validity.ConstIdentity.compareArgs": ["proof_cannot_fix"],
+      "evidence": ["block", "block_fixture", "closed", "evaluated", "literals", "opaque_application", "parameter", "refinement", "text"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ConstIdentity.compareArgs": ["comparison"]
+    },
     "CountEval": {
       "Reference.Types.countBinary": ["operation"],
       "Reference.Types.countValue": ["checked", "diagnostic"],

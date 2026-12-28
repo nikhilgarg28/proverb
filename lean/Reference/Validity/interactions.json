@@ -851,6 +851,30 @@
         ],
         "proof": "ConstHead.fresh_lengths",
         "scope": "Two array lengths pass the declaration check exactly when both name parameters fresh after checking the element. Their actual source coherence patterns then agree regardless of those parameter identities."
+      },
+      {
+        "proof": "ConstPattern.register_iff",
+        "rules": [
+          "gen.impl.const",
+          "gen.impl.coherence"
+        ],
+        "scope": "Registration checks both written and expanded const uses and exactly the disjointness of ordinary head instances."
+      },
+      {
+        "proof": "ConstPattern.at_most_one",
+        "rules": [
+          "gen.impl.const",
+          "gen.impl.coherence"
+        ],
+        "scope": "Each ground query has at most one structural candidate in any registered family for a trait."
+      },
+      {
+        "proof": "ConstAlias.conflict",
+        "rules": [
+          "gen.impl.const",
+          "gen.impl.coherence"
+        ],
+        "scope": "An equality between the two dimensions cannot make the general grid and square implementations disjoint."
       }
     ]
   },
@@ -1061,6 +1085,40 @@
           "gen.std.exact-equiv.helper"
         ],
         "scope": "For a requested Equiv derive with no visible parent, early helper failure and derive failure agree on rejection. They have different error origins, so a contract requiring the fixed pipeline's choice of origin cannot admit both paths."
+      }
+    ]
+  },
+  "Const arguments at method application": {
+    "rules": [
+      "types.arg.const.same",
+      "gen.impl.const",
+      "mod.method.clash"
+    ],
+    "open": "Connect receiver and method discovery, inference of actual argument identities and production diagnostic attribution for each use.",
+    "evidence": [
+      {
+        "proof": "ConstIdentity.joint",
+        "rules": [
+          "types.arg.const.same",
+          "gen.impl.const"
+        ],
+        "scope": "A repeated position accepts precisely two arguments with a shared const identity, including opaque applications."
+      },
+      {
+        "proof": "ConstUses.success",
+        "rules": [
+          "types.arg.const.same",
+          "gen.impl.const"
+        ],
+        "scope": "For all occurrence sequences a successful use is exactly a unique structural match with equal const identities at every pair of positions sharing a binder."
+      },
+      {
+        "proof": "ConstApplication.no_retry",
+        "rules": [
+          "mod.method.clash",
+          "gen.impl.const"
+        ],
+        "scope": "An inconsistent substitution for the unique accessible inherent method fails after method selection even with applicable trait alternatives."
       }
     ]
   }

@@ -262,7 +262,7 @@ def current_authority(anchor):
 
 
 def semantic_witnesses(records):
-    """Collect directly attributed, decided single-source fixtures for reviewed mappings."""
+    """Collect directly attributed, decided source and package fixtures for reviewed mappings."""
     cases = {key: set() for key, record in records.items() if 'witnesses' in record}
     if cases:
         for path in (ROOT / 'litmus').rglob('*.prvb'):
@@ -272,6 +272,12 @@ def semantic_witnesses(records):
                 for key in map(str.strip, line.split(',')):
                     if key in cases:
                         cases[key].add(str(path.relative_to(ROOT)))
+        for path in (ROOT / 'litmus-packages').rglob('*.json'):
+            if not path.name.endswith(('.accept.json', '.reject.json')):
+                continue
+            for key in json.loads(path.read_text())['spec']:
+                if key in cases:
+                    cases[key].add(str(path.relative_to(ROOT)))
     return cases
 
 

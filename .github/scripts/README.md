@@ -92,8 +92,9 @@ The scope job checks the proposed tree even on design-only changes.
   illustration. The audit checks the chapter's link to the named accepted
   RFC and the exact passage. A change makes the affected rule stale.
 * A reviewed rule can carry a `witnesses` map from decided files in
-  `litmus/` to its cited semantic theorems. The audit requires an entry
-  for every accept or reject file directly tagged with that rule. Review
+  `litmus/` and `litmus-packages/` to its cited semantic theorems. The
+  audit requires an entry for every accept or reject file directly tagged
+  with that rule, including packages awaiting parser support. Review
   the translation when a program changes. Executing a program against
   the checker is tracked separately.
 * The model job adds the output of `cargo xtask rfcs --rules-json` via

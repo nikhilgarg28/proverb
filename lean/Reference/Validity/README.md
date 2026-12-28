@@ -489,9 +489,50 @@ to a number reaches the implementation's diagnostic location. This also
 holds for a direct const argument of a trait. Its slot is determined by
 the resolved trait declaration, even when ordinary type arguments occur
 on either side. The type stage preserves formation errors such as P0294
-when a length computes with a generic. The remaining
-formation cases include nominal const arguments, type aliases and associated
-constants. Core agreement and member selection remain open.
+when a length computes with a generic.
+
+### Const identity and implementation heads
+
+[ConstIdentity](ConstIdentity.lean) covers every clause of
+`types.arg.const.same` at the boundary of well-typed arguments. A closed
+argument has its structural value as key. Text compares byte for byte.
+An open parameter keeps its declaration identity. An open application
+keeps the declaration and resolved arguments until its value is known.
+Adding propositional hypotheses cannot change any answer. Supplying more
+evaluation results preserves every equality already established. The four
+[package examples](../../../litmus-packages/constants) have semantic witnesses
+in the clause index, including the two examples awaiting grammar support.
+
+[ConstDispatch](ConstDispatch.lean) relates written sites to const binders
+of this implementation. A qualified path such as `Self::HALF` fails
+regardless of its value. Ordinary functions bypass the gate. The original
+RFC 0138 checker above additionally requires distinct binders. The
+[companion amendment](https://github.com/nikhilgarg28/proverb/pull/951)
+allows repetitions and checks equality after selection. Its proposed
+behavior is modeled separately from the original checker.
+
+1. [ConstAlias](ConstAlias.lean) substitutes resolved arguments and proves
+   that expansion preserves ordinary structure and the ordered occurrence
+   trace. [ConstPattern](ConstPattern.lean) checks both the written and
+   expanded heads. A literal fails even when an alias drops or introduces
+   it. Both `Square<N>` and `Grid<N, N>` give the same two occurrences.
+2. Registration checks pairwise disjointness on the ordinary projections.
+   A ground query can match at most one registered declaration. Changing
+   const or logical arguments leaves the ordered candidates unchanged.
+   A general grid implementation overlaps a square one.
+3. [ConstApplication](ConstApplication.lean) binds each parameter at its
+   first occurrence. [ConstUses](ConstUses.lean) proves this is equivalent
+   to comparing every pair of occurrences by const identity, for any
+   number of binders with possibly different types. Distinct binders
+   accept any well-typed tuple. A disagreement rejects the use, including
+   when an accessible inherent method has hidden a trait method.
+
+The model takes resolved, kinded heads and typed arguments at each use.
+Deriving all such inputs from source, including omitted arguments, aliases
+and separate value-index suffixes, and proving correspondence for Core
+remain open. [Source tests](../ConstDispatchTests.lean) parse and resolve
+the array package examples and check actual binder identities and overlap.
+
 The earlier [array chapter](../../../spec/array.md#const-lengths-in-implementation-heads)
 distinguishes fixed array types and discusses overlap with a fixed length.
 For source declarations, [RFC 0138](../../../spec/138-proposed-constants.md#const-parameters)

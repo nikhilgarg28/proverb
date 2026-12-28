@@ -12,6 +12,12 @@ import Reference.Validity.Configuration
 import Reference.Validity.Constant
 import Reference.Validity.Conversion
 import Reference.Validity.CoreOverlap
+import Reference.Validity.ConstAlias
+import Reference.Validity.ConstApplication
+import Reference.Validity.ConstDispatch
+import Reference.Validity.ConstIdentity
+import Reference.Validity.ConstPattern
+import Reference.Validity.ConstUses
 import Reference.Validity.ConstHead
 import Reference.Validity.Copy
 import Reference.Validity.CopyBound

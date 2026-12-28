@@ -265,6 +265,23 @@ throw (CoreSpec.err rule "detail")
         with self.assertRaisesRegex(ValueError, 'differ from attributed litmus'):
             audit.attach_clauses(index, rows, {'a.b': rec}, {})
 
+    def test_package_witnesses_include_decided_examples_even_before_parser_support(self):
+        cases = {'a.b': {'witnesses': {}}}
+        yes = self.put('litmus-packages/demo/one.accept.json', '{"spec": ["x.other", "a.b"]}')
+        no = self.put('litmus-packages/demo/two.reject.json', '{"spec": ["a.b"], "unparsed": {}}')
+        self.put('litmus-packages/demo/three.open.json', '{"spec": ["a.b"]}')
+        self.put('litmus-packages/demo/four.accept.json', '{"spec": ["x.other"]}')
+        self.assertEqual(audit.semantic_witnesses(cases), {'a.b': {yes, no}})
+        rows = {audit.VALIDITY + 'Demo.lean': [dict(kind='theorem', name='go', rules=['a.b'])]}
+        rec = dict(parts=[dict(quote='A.', scope='A.', proofs=['Demo.go'])],
+                   open='Further clauses.', witnesses={yes: 'Demo.go'})
+        index = {'a.b': dict(english='A.')}
+        with self.assertRaisesRegex(ValueError, 'differ from attributed litmus'):
+            audit.attach_clauses(index, rows, {'a.b': rec}, {})
+        rec['witnesses'][no] = 'Demo.go'
+        audit.attach_clauses(index, rows, {'a.b': rec}, {})
+        self.assertEqual(index['a.b']['witnesses'], rec['witnesses'])
+
     def test_replaced_claim_is_audited_separately(self):
         path = audit.VALIDITY + 'Demo.lean'
         rows = {path: [{'kind': 'theorem', 'name': 'go', 'rules': ['a.b']}]}

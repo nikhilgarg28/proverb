@@ -1,3 +1,4 @@
+import Reference.ConstDispatchTests
 import Reference.Transformations
 import PartialTypingTests
 
@@ -11,6 +12,32 @@ example : RuleTask.apply (some (ConstHead.stage [] [.parameter 7, .parameter 7])
     .reject () := by rfl
 example : RuleTask.apply (some (ConstHead.stage [] [.literal 0])) (.filled [1]) = .blocked := rfl
 example : RuleTask.apply (none : Option (RuleTask Bool String)) .pending = .blocked := rfl
+
+-- In the proposed extension, acceptance of the declaration is separate
+-- from the equality obligation of its selected use. Exercise the generated
+-- binding with an actual query and a named square implementation.
+-- spec: gen.impl.const types.arg.const.same
+private def gridUse (r c : Nat) : RuleTask String Validity.ConstApplication.Fault :=
+  Transforms.ConstUses.stage (V := fun _ => Nat) (A := Nat) (fun _ _ _ => none)
+    (slots := fun _ => [7,7]) (fun _ => Validity.ConstAlias.square 7) ["Mark"]
+    (fun _ _ => .cons (.closed 1 r) (.cons (.closed 2 c) .nil))
+    (Validity.ConstAlias.grid (.other r) (.other c))
+
+run_cmd do
+  let .advance (.filled "Mark") := RuleTask.apply (some (gridUse 3 3)) .pending
+    | throwError "square use failed"
+  let .reject .disagreement := RuleTask.apply (some (gridUse 3 4)) .pending
+    | throwError "rectangle should fail the equality check after selection"
+
+-- The last occurrence, rather than an adjacent pair, supplies the conflict.
+example : (Transforms.ConstApplication.stage (V := fun _ => Nat) (binders := fun _ => [1,2,1,2])
+    (fun _ => .cons 3 (.cons 5 (.cons 3 (.cons 6 .nil)))) ["member"]).run () =
+      .error .disagreement := rfl
+
+example : (Transforms.ConstIdentity.stage (V := Nat) (A := Nat) (fun _ _ => none)
+    [True] (.application 1 [2], .application 1 [3])).run () = .error () := rfl
+example : (Transforms.ConstIdentity.stage (V := Nat) (A := Nat) (fun _ _ => some 16)
+    [] (.application 1 [2], .closed 3 16)).run () = .ok (.value 16) := rfl
 
 -- Using a proved law produces evidence with the original indices.
 example (r : α → α → Prop) (law : Validity.Equivalence.ExactLaws r) (eqv : r x y) : x = y := by

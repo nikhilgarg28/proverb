@@ -1677,7 +1677,7 @@
       },
       {
         "quote": "Implementations of one trait may not have overlapping receiver and ordinary trait-argument patterns, ignoring logical indices.",
-        "scope": "Once the trait parameter kinds and syntax arguments are known, the actual frontend declaration extractor consumes exactly one argument per parameter and reads only ordinary type arguments. Its receiver and all ordinary arguments must produce structural patterns in order. Arbitrarily changing const or logical arguments cannot affect the answer. In coherence an array's length cannot select its head; ordinary applicability still reads the length. For any source world, the recursive reader on an array returns precisely the element's pattern wrapped as an array. For a known nominal declaration it returns its name and precisely the fields allowed by the same judgment, at any nesting depth. Two extracted declarations with the same trait, receiver pattern and ordinary argument patterns cause the actual source report at the later location even when all their constant and logical arguments differ.",
+        "scope": "Once the trait parameter kinds and syntax arguments are known, the actual frontend declaration extractor consumes exactly one argument per parameter and reads only ordinary type arguments. Its receiver and all ordinary arguments must produce structural patterns in order. Arbitrarily changing const or logical arguments cannot affect the answer. In coherence an array's length cannot select its head; ordinary applicability still reads the length. For any source world, the recursive reader on an array returns precisely the element's pattern wrapped as an array. For a known nominal declaration it returns its name and precisely the fields allowed by the same judgment, at any nesting depth. Two extracted declarations with the same trait, receiver pattern and ordinary argument patterns cause the actual source report at the later location even when all their constant and logical arguments differ. The registered declarations of one trait have disjoint ordinary instances after projecting away their logical and const arguments. Transparent substitution commutes with this projection. Ground lookup cannot yield two declarations, including a square and a general grid.",
         "proofs": [
           "SourceHead.arguments",
           "SourceHead.declaration",
@@ -1687,7 +1687,19 @@
           "SourceHead.nominal_fields",
           "SourceHead.argument_map",
           "SourceHead.reports",
-          "ConstHead.fresh_lengths"
+          "ConstHead.fresh_lengths",
+          "ConstPattern.project",
+          "ConstPattern.projection",
+          "ConstPattern.admit_iff",
+          "ConstPattern.erases",
+          "ConstPattern.overlap_iff",
+          "ConstPattern.overlap_invariant",
+          "ConstPattern.match_iff",
+          "ConstPattern.clear_iff",
+          "ConstPattern.register_iff",
+          "ConstPattern.at_most_one",
+          "ConstAlias.structure_preserved",
+          "ConstAlias.conflict"
         ]
       },
       {
@@ -1702,11 +1714,11 @@
     ]
   },
   "gen.impl.const": {
-    "open": "Ground nominal slots and type aliases in their written forms, the construction of the enclosing generic scope, and parameterized associated constants. Connect independent Core admission and member selection. Ordinary functions with a fixed parameter type are outside the head restriction.",
+    "open": "RFC 0138 admits distinct binders. The model also covers the owner’s proposed amendment to allow repeated bare parameters with equality after selection. Review the amended wording and examples together on adoption. Source extraction through aliases, omitted arguments and separate value-index suffixes and correspondence with Core remain open.",
     "parts": [
       {
-        "quote": "In the head of an `impl`, every const argument is a const parameter of the `impl`, and each is written there once.",
-        "scope": "A derivation over the resolved receiver and argument types enumerates every array length and nominal const slot in written order, preserving repetitions through every type constructor. On positions resolved to literals or parameter identities, the production declaration check succeeds exactly for a derivation using fresh parameters throughout. Its final state is the reversed list of identities followed by the initial history. The source stage and its rejection locations are checked. Zero is treated like every other literal. A lone parameter carries the in-scope identity selected by its resolved token. For a source array at a receiver or trait-argument root, a finite derivation of a closed usize length implies that the declaration reports that component. The result holds for every element type and preceding component. For an ill-formed written array length, the type stage retains the position and the evaluator’s source diagnostic. Direct const positions correspond to the same numbered declared usize parameter and written trait argument. A closed usize expression in a direct trait const position likewise rejects at the trait head.",
+        "quote": "In the head of an `impl`, every const argument is a const parameter of the `impl`",
+        "scope": "The original checker uses one freshness history across receiver and trait arguments and reports literals and repeated binders. Length formation errors retain their location. On resolved source sites the bare-parameter gate requires an implementation-local declaration token, rejecting even qualified paths. Nominal arguments with matching arity and no value-index suffix contribute the declared const positions in order. On the distinct fragment its result agrees with the freshness derivation. The more general gate checks both the supplied written and expanded heads. Alias substitution preserves the exact trace, so a fixed argument fails even when dropped or introduced by expansion. Repetition through Square and explicit Grid yields the same two binder occurrences.",
         "proofs": [
           "ConstHead.layer",
           "ConstHead.sound",
@@ -1737,12 +1749,61 @@
           "CountSource.problems",
           "CountSource.invalid_length",
           "CountSource.trait_slot",
-          "CountSource.rejected_trait_argument"
+          "CountSource.rejected_trait_argument",
+          "ConstDispatch.owns",
+          "ConstDispatch.references_iff",
+          "ConstDispatch.check_iff",
+          "ConstDispatch.freshness",
+          "ConstDispatch.occurrence_iff",
+          "ConstDispatch.names_in_order",
+          "ConstDispatch.source_iff",
+          "ConstDispatch.nonparameter",
+          "ConstDispatch.qualified",
+          "ConstDispatch.zip_slots",
+          "ConstDispatch.nominal_slots",
+          "ConstDispatch.nested_site",
+          "ConstPattern.project",
+          "ConstPattern.projection",
+          "ConstPattern.admit_iff",
+          "ConstPattern.scheduled",
+          "ConstPattern.prepare_iff",
+          "ConstAlias.appended",
+          "ConstAlias.trace_iff",
+          "ConstAlias.admission",
+          "ConstAlias.spellings",
+          "ConstAlias.both"
         ]
       },
       {
-        "quote": "it ignores const arguments, as it ignores logical ones.",
-        "scope": "All parameter positions of the actual trait-argument extractor count for arity. Only ordinary types are read. Renaming, replacing or failing to read an erased value cannot change its result. The array head omits the length when checking coherence. These claims concern overlap and do not validate a head's const uses at its declaration. For any source world, the recursive reader on an array returns precisely the element's pattern wrapped as an array. For a known nominal declaration it returns its name and precisely the fields allowed by the same judgment, at any nesting depth. Two extracted declarations with the same trait, receiver pattern and ordinary argument patterns cause the actual source report at the later location even when all their constant and logical arguments differ.",
+        "quote": "value never chooses an implementation or a member.",
+        "scope": "Varying any const or logical positions preserves the ordered ordinary matches. Applying the selected row requires a consistent substitution for every occurrence, with potentially different value types per binder. Distinct binders always admit one. A repeated binder checks equality by const identity after selection. Different successful uses select the same row. Missing, ambiguous and inconsistent uses have disjoint errors. An accessible inherent method with inconsistent arguments fails even when a trait method is also in scope. For any sequence of typed occurrences, including interleaved repeats, checking against the first binding succeeds exactly when every pair at the same binder shares an identity.",
+        "proofs": [
+          "ConstDispatch.matches_congr",
+          "ConstDispatch.instantiate",
+          "ConstDispatch.repeated",
+          "ConstPattern.unchanged",
+          "ConstPattern.match_iff",
+          "ConstApplication.forced",
+          "ConstApplication.agrees_iff",
+          "ConstApplication.consistent",
+          "ConstApplication.distinct",
+          "ConstApplication.twice",
+          "ConstApplication.applies",
+          "ConstApplication.failures",
+          "ConstApplication.same_row",
+          "ConstApplication.no_retry",
+          "ConstIdentity.joint",
+          "ConstAlias.mark",
+          "ConstUses.realizes",
+          "ConstUses.substitution",
+          "ConstUses.pairwise",
+          "ConstUses.success",
+          "ConstUses.mismatch"
+        ]
+      },
+      {
+        "quote": "ignores const arguments, as it ignores logical ones.",
+        "scope": "All parameter positions of the actual trait-argument extractor count for arity. Only ordinary types are read. Renaming, replacing or failing to read an erased value cannot change its result. The array head omits the length when checking coherence. These claims concern overlap and do not validate a head's const uses at its declaration. For any source world, the recursive reader on an array returns precisely the element's pattern wrapped as an array. For a known nominal declaration it returns its name and precisely the fields allowed by the same judgment, at any nesting depth. Two extracted declarations with the same trait, receiver pattern and ordinary argument patterns cause the actual source report at the later location even when all their constant and logical arguments differ. For arbitrary resolved head forests, alias substitution commutes with projection. Registration combines declaration admission with pairwise ordinary disjointness. A ground query has at most one matching occurrence. A repeated parameter cannot separate square and general grid declarations.",
         "proofs": [
           "SourceHead.arguments",
           "SourceHead.declaration",
@@ -1751,7 +1812,30 @@
           "SourceHead.array_pattern",
           "SourceHead.nominal_fields",
           "SourceHead.reports",
-          "ConstHead.fresh_lengths"
+          "ConstHead.fresh_lengths",
+          "ConstPattern.erases",
+          "ConstPattern.overlap_iff",
+          "ConstPattern.overlap_invariant",
+          "ConstPattern.clear_iff",
+          "ConstPattern.register_iff",
+          "ConstPattern.at_most_one",
+          "ConstAlias.structure_preserved",
+          "ConstAlias.conflict"
+        ]
+      },
+      {
+        "quote": "impl<const N: usize> Name for [u8; N] { .. } // accept impl Name for [u16; 4] { .. } // reject: gen.impl.const impl Tag<1> { fn one(&self) {} } // reject: gen.impl.const",
+        "scope": "A declared length passes, both literal declarations fail, and the u8 implementation is selected at every length in the two-array example.",
+        "proofs": [
+          "ConstPattern.examples",
+          "ConstPattern.array_query"
+        ]
+      },
+      {
+        "quote": "fn one(t: &Tag<1>) {} // accept: a function may be for one value",
+        "scope": "Every ordinary function bypasses the impl-head gate for every supplied list of const sites. Formation and typing of its signature belong to their own rules.",
+        "proofs": [
+          "ConstDispatch.ordinary_function"
         ]
       }
     ]
@@ -2098,10 +2182,11 @@
     "parts": [
       {
         "proofs": [
-          "Resolution.methods"
+          "Resolution.methods",
+          "ConstApplication.no_retry"
         ],
         "quote": "At a given applicable receiver candidate, an accessible inherent method takes precedence over trait methods.",
-        "scope": "An accessible inherent candidate suppresses all trait candidates. The result is characterized by membership."
+        "scope": "An accessible inherent candidate suppresses all trait candidates. The result is characterized by membership. For a unique accessible inherent method, a failed substitution rejects the use regardless of other trait candidates and their order."
       }
     ]
   },
@@ -2962,6 +3047,73 @@
         ]
       }
     ]
+  },
+  "types.arg.const.same": {
+    "complete": "The input is a pair of well-typed arguments at a common declared type. Evaluation supplies structural values, including byte sequences for text. Resolved binder and application identities include their scope and actual argument identities. Evaluation, substitution and the typing of surrounding functions are separate judgments. Every argument pair has a unique shared key or a justified rejection.",
+    "parts": [
+      {
+        "quote": "Two const arguments without generic parameters are the same when their values are equal, which for text compares the bytes.",
+        "scope": "Closed sources and evaluated applications compare by structural value. Text identity requires exactly the same bytes at every index, including the end.",
+        "exhaustive": "Quantifies over both source locations, all values at the declared type and all finite byte lists. The decision returns exactly the common denotation.",
+        "proofs": [
+          "ConstIdentity.key_iff",
+          "ConstIdentity.identity",
+          "ConstIdentity.closed",
+          "ConstIdentity.text",
+          "ConstIdentity.evaluated",
+          "ConstIdentity.comparison"
+        ]
+      },
+      {
+        "quote": "A const parameter is the same only as itself.",
+        "scope": "The binder token must be identical.",
+        "exhaustive": "The other argument ranges over every form including evaluated and unevaluated applications.",
+        "proofs": [
+          "ConstIdentity.parameter"
+        ]
+      },
+      {
+        "quote": "A constant that names a generic parameter is the same only as the same constant with the same arguments, until the arguments are known and it has a value.",
+        "scope": "An open application compares by declaration and ordered argument identities. A resolved application compares by value. Learning new values preserves previously established equalities.",
+        "exhaustive": "The two evaluation cases cover every entry of any consistent partial value table. An open application is compared to an arbitrary argument.",
+        "proofs": [
+          "ConstIdentity.opaque_application",
+          "ConstIdentity.evaluated",
+          "ConstIdentity.refinement"
+        ]
+      },
+      {
+        "quote": "What a proof knows makes no two arguments the same.",
+        "scope": "Changing the proof context changes neither the verdict nor the returned key. Repeated positions in a selected implementation check the same mathematical identity. For any sequence of typed occurrences, including interleaved repeats, checking against the first binding succeeds exactly when every pair at the same binder shares an identity.",
+        "exhaustive": "Both contexts are arbitrary lists of propositions. Both arguments range over all forms.",
+        "proofs": [
+          "ConstIdentity.proof_irrelevant",
+          "ConstIdentity.joint",
+          "ConstUses.realizes",
+          "ConstUses.substitution",
+          "ConstUses.pairwise",
+          "ConstUses.success",
+          "ConstUses.mismatch"
+        ]
+      },
+      {
+        "quote": "``` const FOUR: usize = 2 + 2; fn a(x: [u8; 4]) -> [u8; FOUR] { x } // accept fn b<const N: usize>(x: [u8; N]) -> [u8; 4] needs(@(N == 4)) { x } // reject: types.arg.const.same fn pad<C: Cipher>(b: [u8; C::BLOCK]) -> [u8; C::BLOCK] { b } // accept fn aes(b: [u8; 16]) -> [u8; 16] { pad<Aes>(b) } // accept: Aes::BLOCK is 16 fn mix<C: Cipher>(b: [u8; C::BLOCK]) -> [u8; 16] { b } // reject: types.arg.const.same ```",
+        "scope": "Four equals two plus two, a generic binder differs from four under any precondition, an open block length equals itself and differs from sixteen, and the Aes length equals sixteen.",
+        "exhaustive": "All five comparisons have witnesses. A concrete partial table realizes the open and evaluated application premises simultaneously.",
+        "proofs": [
+          "ConstIdentity.literals",
+          "ConstIdentity.proof_cannot_fix",
+          "ConstIdentity.block",
+          "ConstIdentity.block_fixture"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/constants/argument-same.accept.json": "ConstIdentity.literals",
+      "litmus-packages/constants/argument-proved-equal.reject.json": "ConstIdentity.proof_cannot_fix",
+      "litmus-packages/constants/trait-constant-length.accept.json": "ConstIdentity.block_fixture",
+      "litmus-packages/constants/trait-constant-length-fixed.reject.json": "ConstIdentity.block_fixture"
+    }
   },
   "types.class.copy": {
     "open": "Validate declaration admission under the all-parameters-Copy hypothesis, permissions, the source-to-Core distinction between own and derived Drop at non-Copy arguments, and Discard where an instance is Copy. These obligations follow the accepted amendments in Chapter 162. Establish reachability from source uses.",
