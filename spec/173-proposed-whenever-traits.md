@@ -1,7 +1,8 @@
 # 173. `whenever` traits
 
 The owner accepted [RFC 0173](../design/rfcs/0173-whenever-traits.md) on
-2026-12-27. These rules extend chapters 7, 16 and 17. The syntax is in
+2026-12-27 and [RFC 0178](../design/rfcs/0178-compiler-checked-bounds.md)
+on 2026-12-28. These rules extend chapters 7, 16 and 17. The syntax is in
 [chapter 30](30-proposed-surface-grammar.md).
 
 ## Declarations
@@ -22,11 +23,18 @@ retain `gen.trait.super`.
 r[gen.whenever.guard]
 The *guard* after `whenever` is a nonempty conjunction of bounds on
 `Self` or a declared type parameter. Each bound names one or more
-ordinary traits joined by `+`, each taking only its receiver. Exclude
-class tests, negation, projections as subjects, associated bindings,
+traits joined by `+`, each taking only its receiver. Permit ordinary
+traits and the compiler-checked bounds `Copy`, `Discard`, `Logical`, `Phantom`, `Literal` and
+`Closed`. Resolve names as in a type parameter bound. A compiler-checked
+bound cannot serve as the anchor. Exclude conditional traits as guards,
+relaxations, negation, projections as subjects, associated bindings,
 logical and constant parameters and arbitrary propositions. C may
 declare runtime and logical functions, including laws and defaults.
 It declares no associated types in this version.
+Compare the written parameter declarations before adding the guards.
+Inside C and at uses of C, a guard requiring `Discard` or implying it
+replaces the anchor’s `?Discard` relaxation on the guarded parameter.
+The ordinary prohibition on writing `T: Copy + ?Discard` still applies.
 
 r[gen.whenever.acyclic]
 For `core.check.trait.acyclic`, C requires A and each trait named in
@@ -85,7 +93,9 @@ Start one per anchor implementation, with its declared bounds and
 class requirements. Apply its substitution to the guard. In the
 following steps retain the same substitution throughout a region.
 
-1. For a guard on a fixed outer constructor, branch over matching
+1. Add compiler-checked guards to the region as class requirements on
+   the substituted subjects. Reduce them with the other requirements.
+   For an ordinary guard on a fixed outer constructor, branch over matching
    implementation heads. Unify with fresh parameters and an occurs
    check, respecting ordinary head identity. Apply the substitution to
    the entire region, adding the selected implementation's requirements.
@@ -145,5 +155,7 @@ evidence. Treat receiver guards as ordinary supertrait requirements
 and guards on other parameters as bounds on those parameters when
 using C. Thus `fn f<Q: R, K: C<Q>>` can use `K: A<Q> + P` and
 `Q: R`. There is no new projection from K's dictionary to a bound
-on Q. Calls carry ordinary checked implementation or bound evidence.
+on Q. In particular, `T: CopyClone` supplies `T: Copy` when `Self: Copy`
+is the guard. The reverse direction still requires an explicit bound.
+Calls carry ordinary checked implementation or bound evidence.
 There is no runtime guard test or fallback. Proofs erase as usual.

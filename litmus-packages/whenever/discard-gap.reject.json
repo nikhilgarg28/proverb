@@ -1,0 +1,19 @@
+{
+  "question": "Can a provider assume Copy from a Discard guard?",
+  "spec": [
+    "gen.whenever.regions"
+  ],
+  "rfc": "0178",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Base<Q: ?Discard> {}\ntrait Extra<Q: ?Discard>: Base<Q> whenever Q: Discard {}\nstruct Bag<T: ?Discard> { x: T }\nimpl<T: ?Discard> Base<T> for Bag<T> {}\nimpl<T: Copy> Extra<T> for Bag<T> {}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "The whenever clause awaits parser support."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "Copy"
+  }
+}

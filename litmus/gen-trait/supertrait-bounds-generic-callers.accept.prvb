@@ -1,0 +1,9 @@
+//~ question: Can a generic caller use Copy through a supertrait?
+//~ spec: gen.trait.super, core.check.generic
+//~ rfc: 0178
+
+trait RequiresCopy: Copy {}
+trait Via: RequiresCopy {}
+impl RequiresCopy for u32 {}
+impl Via for u32 {}
+fn twice<T: Via>(x: T) -> (T, T) { (x, x) }

@@ -1,0 +1,17 @@
+{
+  "question": "Can a caller use Copy through a single conditional bound?",
+  "spec": [
+    "gen.whenever.guard",
+    "gen.whenever.regions",
+    "gen.whenever.use"
+  ],
+  "rfc": "0178",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Cloning {}\ntrait CopyClone: Cloning whenever Self: Copy {}\nimpl Cloning for u32 {}\nimpl CopyClone for u32 {}\nfn twice<T: CopyClone>(x: T) -> (T, T) { (x, x) }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "The whenever clause awaits parser support."
+  }
+}

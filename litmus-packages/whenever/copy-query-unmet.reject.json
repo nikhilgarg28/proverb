@@ -1,0 +1,19 @@
+{
+  "question": "Must a provider prove the class on the query separately?",
+  "spec": [
+    "gen.whenever.guard"
+  ],
+  "rfc": "0178",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Base<Q> {}\ntrait Extra<Q>: Base<Q> whenever Q: Copy {}\nstruct Handle { id: u32 }\nimpl Base<Handle> for u32 {}\nimpl Extra<Handle> for u32 {}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "The whenever clause awaits parser support."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "Handle: Copy"
+  }
+}

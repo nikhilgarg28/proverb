@@ -25,7 +25,11 @@ and associated types inherit the trait's visibility under
 r[gen.trait.super]
 A trait may build on others: `trait Eq: PartialEq`. A type that
 implements it must implement those, and a bound by it gives their members.
-A bound may name several traits: `I: Net + Sleep`.
+A bound may name several traits: `I: Net + Sleep`. A supertrait may
+also be a positive compiler-checked bound on types, such as `Copy`.
+Check it at every implementation, even an unused one. A bound by the
+trait supplies that requirement transitively, with all the restrictions
+of the same bound written directly.
 
 r[gen.trait.assoc-bound]
 A trait that builds on another may bound that trait's associated
