@@ -14,6 +14,21 @@ def address (base : Base w) : Option Loc → BitVec w
   | none => 0
   | some p => base p.addr.blk + BitVec.ofNat w p.addr.off
 
+/-- The first cell of a nonempty grant fits its block. The allocator
+    aligns the block base, and wrapping an address to a machine word
+    preserves every supported alignment. An empty grant has no first
+    cell and supplies no such fact. -/
+theorem grants_aligned {V : Values} {b : Block V} {t : V.Ty} {p : Loc}
+    (base : Base w) (al : b.align ∣ (base p.addr.blk).toNat)
+    (word : V.align t ∣ 2 ^ w)
+    {n : Nat} (run : ∀ i < n, fits b t (p.addr.off + i * V.size t)) (pos : 0 < n) :
+    (address base (some p)).toNat % V.align t = 0 := by
+  have fit : fits b t p.addr.off := by simpa using run 0 pos
+  rw [address, BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_mod_of_dvd _ word,
+      Nat.add_mod, Nat.mod_mod_of_dvd _ word, fit.2.1,
+      Nat.mod_eq_zero_of_dvd (Nat.dvd_trans fit.2.2 al)]
+  simp
+
 def clear (mask n : BitVec w) : Prop := n &&& mask = 0
 
 def inside (mask n : BitVec w) : Prop := n &&& mask = n

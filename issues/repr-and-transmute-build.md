@@ -1530,3 +1530,20 @@ it through the original.
 The original tag examples pass, including P0312 for an oversized tag.
 All four tag driver tests and workspace Clippy passed. Checked the
 typed inventories, 258 rejection marks and 175 positive programs.
+
+### Low bits from a grant
+
+Machine.Tagged.grants_aligned proves that alignment of the allocation
+base, the first cell's offset and the machine word modulus suffice.
+Grants::aligned borrows the run and requires the same location and a
+positive count, at any fraction. The private machine operation erases.
+Both Core checkers reject an ordinary runtime argument in place of
+the borrowed permission.
+
+The empty run test reports P0312. The live program uses the grant for
+the low two bits without inspecting the address. A separate helper
+worked with an inferred tag bound. In the full allocation branch the
+direct call needed an explicit proof that 2 < 4. With that proof it
+passed the driver test and returned 42 on C, LLVM and Cranelift in dev
+and release. The four typed inventories passed, with 259 rejection
+marks across the ten affected groups and no new positive gaps.

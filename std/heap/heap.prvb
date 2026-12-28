@@ -747,6 +747,10 @@ impl<T: ?Discard, a: Loc, n: Nat, f: Frac> Grants<T, a, n, f> {
 
     pub fn counted(&self) -> @(len(self.slots()) === n);
 
+    // Empty runs may start at a dangling pointer.
+    pub fn aligned(&self, p: Ptr<T>) -> @(p.addr() % layout_align<T>() === 0)
+        needs(@(0 < n && p.loc() === a));
+
     // Cell `i` of the run, read or changed in place without splitting the
     // run (RFC 0090 `heap.grants`).
     pub fn get(&self, p: Ptr<T>, i: usize) -> (e: &T)

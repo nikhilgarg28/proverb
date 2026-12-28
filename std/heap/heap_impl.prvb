@@ -2394,6 +2394,14 @@ impl<T: ?Discard, a: Loc, n: Nat, f: Frac> Grants<T, a, n, f> {
         _
     }
 
+    fn aligned(&self, p: Ptr<T>) -> @(p.addr() % layout_align<T>() === 0)
+        needs(@(0 < n && p.loc() === a))
+    {
+        grant_alignment<T, a, n, f>(&self);
+        let fact: @(forall |q: Ptr<T>| q.loc() === a ==> q.addr() % layout_align<T>() === 0) = _;
+        fact(p)(prove!(p.loc() === a))
+    }
+
     fn counted(&self) -> @(len(self.slots()) === n) {
         let inv =
             corp::valid<
@@ -14062,6 +14070,14 @@ fn coerce_cells<T: ?Discard, U: ?Discard, a: Loc, n: Nat>(p: Ptr<T>, g: Grants<T
     let g2 = change_cells<T, U, a, n>(g);
     (q, g2)
 }
+
+// Machine.Tagged.grants_aligned uses the first cell and the alignment
+// of its block. The borrow erases.
+#[attr(Erase)]
+#[attr(Lang { item: "mem.grants_aligned" })]
+fn grant_alignment<T: ?Discard, a: Loc, n: Nat, f: Frac>(g: &Grants<T, a, n, f>)
+    needs(@(0 < n))
+    gives(@(forall |p: Ptr<T>| p.loc() === a ==> p.addr() % layout_align<T>() === 0));
 
 // Machine.OwnedCast.coerce_full changes the exact type in each full
 // record while preserving its parts, including the erased holdings.

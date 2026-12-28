@@ -298,6 +298,13 @@ fn a_tagged_pointer_retains_access_to_the_allocation() {
 }
 
 #[test]
+fn a_nonempty_grant_proves_the_low_bits_are_clear() {
+    runs(include_str!(
+        "../../../../litmus/transmute/tagged-grants.accept.prvb"
+    ));
+}
+
+#[test]
 fn a_tagged_null_pointer_is_one_word() {
     runs(include_str!(
         "../../../../litmus/transmute/tagged-null.accept.prvb"

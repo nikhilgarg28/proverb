@@ -1562,6 +1562,8 @@ pub enum MemOp {
     /// Erased changes of full cell permissions (RFC 0111).
     CoerceCells,
     Recast,
+    /// The first cell of a nonempty borrowed grant is aligned.
+    GrantsAligned,
     /// Reborrow the same region, retaining its mode.
     View,
     ViewMut,

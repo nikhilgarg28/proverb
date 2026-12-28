@@ -6245,6 +6245,13 @@ fn mem_op_ok(
         matches!(&sig.ret, FnResult::Places { components }
             if matches!(components.as_slice(), [(m, r)] if *m == mutable && is_param(r, t)))
     };
+    if op == M::GrantsAligned {
+        return sig.erased
+            && !sig.c_abi
+            && tps.len() == 1
+            && unit
+            && matches!(ps.as_slice(), [(Mode::Shr, g)] if phantom(g));
+    }
     // Owned casts change the records only. The recast also transfers the
     // permission recording the carve. Neither may touch a runtime value.
     if matches!(op, M::CoerceCells | M::Recast) {

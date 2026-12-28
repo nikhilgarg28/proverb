@@ -57,6 +57,9 @@ def memSig (op : MemOp) : Sg :=
       params := [("x", if op == .view || op == .coerceRef then .shr else .mut, T)]
       ret := .places [(op == .viewMut || op == .coerceMut, .param "U")]
       intrinsic := some (.mem op) }
+  | .grantsAligned =>
+    { typeParams := [{ name := "T" }], erased := true, params := [("g", .shr, permission)]
+      ret := .owned unit, intrinsic := some (.mem op) }
   | .coerceCells | .recast =>
     let carve := op == .recast
     { typeParams := [{ name := "T" }, { name := "U" }], erased := true
@@ -94,6 +97,10 @@ example : memOpOk .tagSet (memSig .tagSet) (fun _ => false) = true := by decide
 example : memOpOk .tagClear (memSig .tagClear) (fun _ => false) = true := by decide
 example : memOpOk .tagBits (memSig .tagBits) (fun _ => false) = true := by decide
 example : memOpOk .tagSet (memSig .tagClear) (fun _ => false) = false := by decide
+
+example : memOpOk .grantsAligned (memSig .grantsAligned)
+    (fun t => t matches .named "Permission" ..) = true := by decide
+example : memOpOk .grantsAligned (memSig .grantsAligned) (fun _ => false) = false := by decide
 
 -- The casts move only permissions. Neither an ordinary call nor a
 -- recast without the carve has the signature of this operation.

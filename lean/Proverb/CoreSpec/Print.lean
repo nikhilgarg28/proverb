@@ -369,6 +369,7 @@ def intrinsic : CoreSpec.Intrinsic → String
       | .ptrCast => "ptr_cast" | .ptrAddress => "ptr_address"
       | .tagSet => "tag_set" | .tagClear => "tag_clear" | .tagBits => "tag_bits"
       | .transmute => "transmute"
+      | .grantsAligned => "grants_aligned"
       | .coerceCells => "coerce_cells" | .recast => "recast"
       | .coerce => "coerce" | .coerceRef => "coerce_ref" | .coerceMut => "coerce_mut"
       | .view => "view" | .viewMut => "view_mut"

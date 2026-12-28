@@ -1189,6 +1189,7 @@ transmute/generic-some-bytes.reject.prvb:10 P0312: reported
 transmute/recast-vec-alignment.reject.prvb:10 P0312: reported
 transmute/signed-to-bool.reject.prvb:10 P0312: reported
 transmute/sizes-differ.reject.prvb:8 P0312: reported
+transmute/tagged-empty-run.reject.prvb:8 P0312: reported
 transmute/tagged-pointer-too-large.reject.prvb:10 P0312: reported
 transmute/target-not-fixed.reject.prvb:8 P0201: reported
 transmute/try-sizes-differ.reject.prvb:8 P0312: reported

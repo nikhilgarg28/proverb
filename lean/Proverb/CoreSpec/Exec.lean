@@ -394,6 +394,12 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
     | .tuple ts _ =>
       ts.any (· matches .ptr _) && (ts.filter fun t => !phantom t).length == 1
     | _ => false
+  if op == .grantsAligned then
+    sig.erased && !sig.cAbi && sig.typeParams.length == 1 && unit sig.ret &&
+    match ps with
+    | [(.shr, g)] => phantom g
+    | _ => false
+  else
   -- A change of records has no run-time arguments or result. Recasting
   -- also takes and returns the description of the carve.
   if op == .coerceCells || op == .recast then

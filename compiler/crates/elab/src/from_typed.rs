@@ -9419,6 +9419,7 @@ fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
         "mem.tag_clear" => c::MemOp::TagClear,
         "mem.tag_bits" => c::MemOp::TagBits,
         "mem.ptr_address" | "mem.slice_address" => c::MemOp::PtrAddress,
+        "mem.grants_aligned" => c::MemOp::GrantsAligned,
         "mem.coerce_cells" => c::MemOp::CoerceCells,
         "mem.recast" => c::MemOp::Recast,
         "mem.ptr_cast" => c::MemOp::PtrCast,
