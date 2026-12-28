@@ -11540,6 +11540,50 @@ fn logical_reads_observe_exclusive_reborrows() {
 }
 
 #[test]
+fn infer_logic_arguments_from_both_fields_of_a_stated_equality() {
+    let w = Workspace::new();
+    let args = ["check", "main.prvb"];
+    let source = r#"use std::logical::{Equiv, ExactEquiv, exact};
+struct Pair<T: Copy> { x: T, y: T }
+logic fn from_fields(p: Pair<Nat>, h: @(p.x == p.y)) -> @(p.x === p.y) {
+    exact(h)
+}
+logic fn generic<T: Copy + ExactEquiv>(p: Pair<T>, h: @(p.x == p.y)) -> @(p.x === p.y) {
+    exact(h)
+}
+"#;
+    w.write("main.prvb", source);
+    success(w.run(&args));
+
+    // The selected type comes from the fields. It does not let the
+    // requested result choose a different order or a different receiver.
+    for wrong in [
+        source.replacen("p.x === p.y", "p.y === p.x", 1),
+        source
+            .replace("p: Pair<Nat>,", "p: Pair<Nat>, q: Pair<Nat>,")
+            .replacen("p.x === p.y", "q.x === q.y", 1),
+    ] {
+        w.write("main.prvb", wrong);
+        let out = w.run(&args);
+        let errors = text(&out);
+        assert!(
+            !out.status.success() && errors.contains("P0312"),
+            "{errors}"
+        );
+    }
+    w.write(
+        "main.prvb",
+        source.replace("Copy + ExactEquiv", "Copy + Equiv"),
+    );
+    let out = w.run(&args);
+    let errors = text(&out);
+    assert!(
+        !out.status.success() && errors.contains("P0225") && errors.contains("ExactEquiv"),
+        "{errors}"
+    );
+}
+
+#[test]
 fn infer_logic_arguments_from_bare_and_parenthesized_local_propositions() {
     let w = Workspace::new();
     let args = ["check", "main.prvb"];

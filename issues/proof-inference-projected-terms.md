@@ -1,7 +1,8 @@
 # Infer a type when both equality operands are projections
 
 - **Kind:** task
-- **Status:** open
+- **Status:** closed
+- **Closed by:** PR #973
 - **Blocks:** using generic equality lemmas on fields of a logical value
 - **Rules:** `logic.call.infer.proposition`, `logic.call.infer`
 
@@ -32,3 +33,17 @@ ordinary type and trait checks. This is independent of
 
 Reproduced with `proverb check` on `6537054ed` while testing the
 [proof argument inference proposal](../design/rfcs/0088-proof-argument-inference.md).
+
+### 2026-12-28, PR #973
+
+The type checker saves the type of each logical field selection in the
+current function. A stated proof such as `h: @(p.x == p.y)` uses the
+saved type when choosing the implementation for `exact(h)`. No field
+selection or proof search is repeated. Both concrete and generic pairs
+check. Swapping the fields or requesting equality on another receiver
+gives P0312. A generic type with only `Equiv` still gives P0225.
+
+The regression is
+`infer_logic_arguments_from_both_fields_of_a_stated_equality` in
+`compiler/crates/driver/tests/build_commands.rs`. Passing a proof field
+directly remains [a separate task](proof-inference-proof-fields.md).

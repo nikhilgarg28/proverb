@@ -819,6 +819,9 @@ struct Fcx<'c, 'r> {
     /// The `@(..)` written for a proof local of this body, by its
     /// declaring token: its stated proposition (`logic.call.infer.proposition`).
     stated: FastMap<u32, u32>,
+    /// Field types already checked in logical code. A later proof argument
+    /// can use these even when we aren't retaining the whole typed body.
+    logical_fields: FastMap<u32, Ty>,
     loops: Vec<LoopCx<'r>>,
     /// The carriers of the try blocks around, innermost last: where a `?`
     /// goes (`ops.try.control`).
@@ -1261,6 +1264,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             ignored: Vec::new(),
             closure_initializers: FastMap::default(),
             stated: FastMap::default(),
+            logical_fields: FastMap::default(),
             loops: Vec::new(),
             try_targets: Vec::new(),
             diags: Vec::new(),
@@ -8193,7 +8197,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             K::CallExpr => self.call(n),
             K::MethodCall => self.method_call(n),
-            K::FieldExpr => self.field(n),
+            K::FieldExpr => {
+                let ty = self.field(n);
+                if self.logic {
+                    self.logical_fields.insert(n.index(), ty);
+                }
+                ty
+            }
             K::IndexExpr => self.index(n),
             K::BinExpr => self.binary(n),
             K::ChainExpr => self.chain(n),
@@ -11363,10 +11373,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
         Some(self.cx.reader.node(self.file, at))
     }
 
-    /// The type of a term written in this body, where it is a name: a
-    /// local, or a logical generic of this fn.
+    /// The type of a name or checked projection in a stated proposition.
+    /// Reuse the field selection, including its receiver's type arguments.
     fn term_type(&self, at: Node<'r>) -> Option<Ty> {
         let at = unparen(at);
+        if at.kind() == K::FieldExpr {
+            return self.logical_fields.get(&at.index()).copied();
+        }
         if at.kind() != K::PathExpr {
             return None;
         }
