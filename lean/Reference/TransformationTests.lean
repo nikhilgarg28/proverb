@@ -2815,6 +2815,55 @@ example :
       .pending = .advance (.filled (Validity.CharterInstall.encode o laws)) := rfl
 end
 
+section
+open Validity.DetermineCases (simple noHoles cell readOne lookup single)
+open Validity.DetermineReader (project)
+open Validity.DetermineTypes (double twice drain)
+
+example :
+    RuleTask.apply (some (Transforms.DetermineSignature.stage noHoles
+        (readOne none (some 4)))) .pending =
+      .advance (.filled ⟨[cell (.logical 0,4)],[]⟩) := rfl
+
+example :
+    RuleTask.apply (some (Transforms.DetermineSignature.stage noHoles
+        (readOne (some 1) (some 2)))) .pending = .reject () := rfl
+
+example :
+    RuleTask.apply (some (Transforms.DetermineSignature.stage noHoles
+        (double none (some 0)))) .pending = .advance (.filled (twice 0)) := rfl
+
+example :
+    RuleTask.apply (some (Transforms.DetermineSignature.stage noHoles
+        (drain none))) .pending = .reject () := rfl
+
+example :
+    RuleTask.apply (some (Transforms.DeterminePlan.stage noHoles lookup
+        ⟨readOne none none,some (.fixed 2),single,[]⟩)) .pending = .reject () := rfl
+
+example :
+    RuleTask.apply (some (Transforms.DetermineAgreement.stage noHoles
+        (project ⟨2,none,⟨2,0,7⟩⟩) (.logical 0))) .pending = .advance (.filled 0) := rfl
+
+example :
+    RuleTask.apply (some (Transforms.DetermineAgreement.stage noHoles
+        (project ⟨2,some (1,7),⟨2,0,7⟩⟩) (.logical 0))) .pending = .reject () := rfl
+
+example :
+    RuleTask.apply (some (Transforms.DetermineSubstitute.stage noHoles
+        (readOne none (some 4)) (.hidden (.operator 3) (.generic (.logical 0))))) .pending =
+      .advance (.filled (.hidden (.operator 3) (.generic (.logical 0,4)))) := rfl
+
+open Validity.ContractScopeCases (ticket validState emptyScope owned validAt)
+
+example :
+    RuleTask.apply (some (Transforms.DetermineScope.stage emptyScope noHoles
+      ⟨⟨[],[ticket 1],[],[validState 2 1],.rigid 1⟩,
+        simple [] [.omitted (.fixed 6)] [.ref (.slot 0)]⟩)) .pending =
+      .advance (.filled ⟨⟨[owned],[validAt 0],.rigid 1⟩,⟨[.fixed 6],[.ref (.slot 0)]⟩⟩) := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -3214,7 +3263,13 @@ run_cmd do
         `Reference.Validity.StakeBoundary, `Reference.Validity.StakeDeclaration,
         `Reference.Validity.CharterLaws, `Reference.Validity.CharterInstall,
         `Reference.Validity.CharterSurface, `Reference.Validity.CharterMeaning,
-        `Reference.Validity.CharterAdmission, `Reference.Validity.CharterReader].any
+        `Reference.Validity.CharterAdmission, `Reference.Validity.CharterReader,
+        `Reference.Validity.DetermineTree, `Reference.Validity.DetermineInputs,
+        `Reference.Validity.DetermineAgreement, `Reference.Validity.DetermineChoice,
+        `Reference.Validity.DetermineSubstitute, `Reference.Validity.DetermineSignature,
+        `Reference.Validity.DetermineScope, `Reference.Validity.DeterminePlan,
+        `Reference.Validity.DetermineCases, `Reference.Validity.DetermineTypes,
+        `Reference.Validity.DetermineGives, `Reference.Validity.DetermineReader].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

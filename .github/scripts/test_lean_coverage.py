@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -569,6 +570,47 @@ throw (CoreSpec.err rule "detail")
         for name in ('a.accept', 'b.accept', 'c.open'):
             self.put(f'litmus/{name}.prvb', '//~ spec: a.b\nfn f() {}')
         self.assertEqual(list(audit.single_file_conflicts()), [])
+
+    def test_decided_examples_require_reviewed_sources_and_current_record(self):
+        yes = self.put('litmus/demo/yes.accept.prvb', '//~ spec: a.b')
+        no = 'litmus/demo/no.reject.prvb'
+        new = '//~ spec: a.b\nfn explicit() {}'
+        rows = {audit.VALIDITY + 'Demo.lean': [dict(kind='theorem', name='go', rules=['a.b'])]}
+        part = dict(quote='Same.', scope='Both variants.', proofs=['Demo.go'], exhaustive='All inputs.')
+        extra = dict(decision='both-cases', part=0, witnesses={no: 'Demo.go'},
+                     sha256={no: hashlib.sha256(new.encode()).hexdigest()})
+        rec = dict(parts=[part], complete='Reviewed.', witnesses={yes: 'Demo.go'}, companion=extra)
+
+        def check():
+            row = dict(english='Same.')
+            audit.attach_clauses({'a.b': row}, rows, {'a.b': rec}, {audit.CLAUSES: '{}'})
+            return row['witnesses']
+
+        self.put(no, '//~ spec: a.c\nfn inferred() {}')
+        self.assertEqual(check(), {yes: 'Demo.go'})
+        self.put(no, new)
+        with self.assertRaisesRegex(ValueError, 'differ from attributed'):
+            check()
+        path = 'design/decisions/both-cases.md'
+        text = (f'# Both\n- **Rules or area:** `a.b`\n- **Source:** owner\n'
+                f'- **Recorded in:** [explicit](../../{no})\n')
+        for stale in (text.replace('Both', 'PROVISIONAL (agent): Both'),
+                      text + '- **Superseded by:** later.md\n', text.replace('a.b', 'a.bc')):
+            self.put(path, stale)
+            with self.assertRaisesRegex(ValueError, 'must be current'):
+                check()
+        self.put(path, text.replace(no, yes))
+        with self.assertRaisesRegex(ValueError, 'reviewed example'):
+            check()
+        self.put(path, text)
+        self.assertEqual(check(), {yes: 'Demo.go', no: 'Demo.go'})
+        self.assertEqual(rec['witnesses'], {yes: 'Demo.go'})
+        self.put(no, new.replace('explicit', 'inferred'))
+        with self.assertRaisesRegex(ValueError, 'reviewed example'):
+            check()
+        extra['witnesses'][no] = 'Demo.unrelated'
+        with self.assertRaisesRegex(ValueError, 'must cite this clause'):
+            check()
 
     def test_companion_review_moves_text_and_witnesses_together(self):
         yes = self.put('litmus/demo/yes.accept.prvb', '//~ spec: a.b')

@@ -6315,22 +6315,106 @@
     ]
   },
   "fn.contract.determined": {
-    "open": "Derive parameter classification and readable occurrences from ordinary and passed argument types. Discharge the agreement holes, specialize the signature and review all examples.",
+    "complete": "At a typed call with aligned ordinary arguments and explicit entries, classify all parameters in both blocks, determine their values and substitute throughout. The input identifies already matched subterms, defaults in their declaration context and the discharge report for logical equality. The rule neither selects a proof procedure nor grants new default declarations.",
     "parts": [
       {
-        "quote": "The type of every entry of a `needs` or `gives` block is determined by what a call writes, and by nothing in scope. A generic parameter, logical or type, that occurs in an entry's type is one of two kinds. - It is *determined* if it also occurs in the type of an ordinary parameter, outside any associated type and any operator. The argument's type then says what it is.",
-        "scope": "A Reader call supplies one written borrow of Share. Its full carrier and indices are fixed before looking for the requirement on the stake. A second creation leaves the first share valid. A conflicting explicit stake also fails. Naming that second asset on the original borrow fails.",
+        "quote": "The type of every entry of a `needs` or `gives` block is determined by what a call writes, and by nothing in scope. A generic parameter, logical or type, that occurs in an entry's type is one of two kinds.",
+        "scope": "Collect occurrences before specialization. Reconstruct the complete ordered pair of blocks, retaining hidden operands and dependent references. Search can fail without feeding back into choice.",
+        "exhaustive": "Induction over terms and both lists gives existence precisely for consistent readings of every mentioned parameter and exact equality of any two successes, including across different proofs.",
+        "proofs": [
+          "DetermineSubstitute.filled",
+          "DetermineSubstitute.shape",
+          "DetermineSubstitute.references",
+          "DetermineSubstitute.bound",
+          "DetermineSubstitute.exists_iff",
+          "DetermineSubstitute.unique",
+          "DetermineSignature.ran",
+          "DetermineSignature.covers",
+          "DetermineSignature.possible",
+          "DetermineSignature.missing",
+          "DetermineSignature.fixed_rows",
+          "DetermineSignature.unique",
+          "DetermineSignature.used",
+          "DetermineSignature.across_blocks",
+          "DeterminePlan.ran",
+          "DeterminePlan.independent",
+          "DeterminePlan.before_search",
+          "DeterminePlan.expected",
+          "DetermineTree.names",
+          "DetermineTree.positions",
+          "DetermineInputs.occurrence",
+          "DetermineGives.header"
+        ]
+      },
+      {
+        "quote": "- It is *determined* if it also occurs in the type of an ordinary parameter, outside any associated type and any operator. The argument's type then says what it is.",
+        "scope": "Read a type or logical argument from any visible occurrence in an ordinary input. A written borrow fixes both Reader indices independently of spare shares.",
+        "exhaustive": "Both directions of visibility follow by induction on the annotated tree. Only application edges propagate visibility. Ordinary operands range over arbitrary lists, including the empty list.",
         "proofs": [
           "CharterReader.inspected",
           "CharterReader.inferred",
           "CharterReader.mismatch",
           "CharterReader.changed_stake",
-          "CharterReader.spare"
+          "CharterReader.spare",
+          "DetermineTree.shown",
+          "DetermineTree.visible",
+          "DetermineInputs.arguments",
+          "DetermineInputs.classified",
+          "DetermineInputs.fixed",
+          "DetermineCases.from_reference",
+          "DetermineCases.permission",
+          "DetermineCases.ordinary_lifetime",
+          "DetermineCases.ordinary_fraction",
+          "DetermineTypes.allocator",
+          "DetermineReader.exact_reading",
+          "DetermineReader.contract",
+          "DetermineReader.spare",
+          "DetermineReader.mismatch"
         ]
       },
       {
-        "quote": "- Otherwise it is *explicit*. A call fixes it in one of two ways: by writing it as a generic argument, or by passing with `#` an entry in whose type it occurs, outside any associated type and any operator, as an ordinary argument's type would determine it. Where a call does both, or passes two such entries, that they agree is an obligation at the call, discharged as a hole, as for the indices of a passed permission ([perm.index-eq](08-permissions.md)). Where it does neither and the declaration gives a default, the parameter is the default. It is never taken from what the call does not write: not from a permission found in scope, and not from an expected type. A call that fixes no value for an explicit parameter that has no default is rejected.",
-        "scope": "At the explicit inputs read from the call, retain all contributions for agreement. Use a default only if none were supplied. Reject a missing input before looking in scope. For fixed specialization, prove scope independence of the requests.",
+        "quote": "- Otherwise it is *explicit*. A call fixes it in one of two ways: by writing it as a generic argument, or by passing with `#` an entry in whose type it occurs, outside any associated type and any operator, as an ordinary argument's type would determine it.",
+        "scope": "The complementary class has no ordinary reading. Written arguments have precedence, followed by all visible readings in passed entries.",
+        "exhaustive": "The sparse entry filter includes exactly passed operands. Each visible occurrence supplies a reading. No occurrence below either barrier supplies one.",
+        "proofs": [
+          "DetermineInputs.passed",
+          "DetermineInputs.entries",
+          "DetermineInputs.explicit_iff",
+          "DetermineInputs.explicit_slot",
+          "DetermineChoice.written",
+          "DetermineChoice.first",
+          "DetermineChoice.passed",
+          "DetermineCases.entry",
+          "DetermineCases.fraction",
+          "DetermineCases.lifetime",
+          "DetermineTypes.tape",
+          "DetermineTypes.hidden",
+          "DetermineTypes.assurance"
+        ]
+      },
+      {
+        "quote": "Where a call does both, or passes two such entries, that they agree is an obligation at the call, discharged as a hole, as for the indices of a passed permission ([perm.index-eq](08-permissions.md)).",
+        "scope": "Check every additional reading against the chosen one. Logical terms admit a discharged equality. Normalized type identities must unify directly.",
+        "exhaustive": "The agreement relation quantifies over the complete remaining list, including two passed entries and mixed sources. For any sound discharge report all logical readings have equal denotations.",
+        "proofs": [
+          "DetermineAgreement.agreed",
+          "DetermineAgreement.chosen",
+          "DetermineAgreement.same",
+          "DetermineAgreement.every",
+          "DetermineAgreement.type_fixed",
+          "DetermineAgreement.semantic",
+          "DetermineChoice.two_entries",
+          "DetermineChoice.two_channels",
+          "DetermineTypes.conflict",
+          "DetermineTypes.unification",
+          "DetermineCases.disagree",
+          "DetermineCases.proof"
+        ]
+      },
+      {
+        "quote": "Where it does neither and the declaration gives a default, the parameter is the default. It is never taken from what the call does not write: not from a permission found in scope, and not from an expected type. A call that fixes no value for an explicit parameter that has no default is rejected.",
+        "scope": "Use the instantiated declaration default only in the absence of other contributions. Without a default a missing argument fails before search. An expected type supplies nothing.",
+        "exhaustive": "The empty and nonempty source cases exhaust the choices. Vary the expected result, place inventory, permissions and prior reservations arbitrarily for a fixed call.",
         "proofs": [
           "PermissionInput.collected",
           "PermissionInput.all_passed",
@@ -6341,10 +6425,123 @@
           "PermissionInput.cannot_infer",
           "PermissionInput.independent",
           "PermissionInput.same_requests",
-          "PermissionInput.same_types"
+          "PermissionInput.same_types",
+          "DetermineChoice.fallback",
+          "DetermineChoice.absent",
+          "DetermineCases.no_fraction",
+          "DetermineCases.no_lifetime",
+          "DetermineTypes.no_source",
+          "DetermineTypes.defaults",
+          "DetermineTypes.missing",
+          "DetermineGives.absent",
+          "DetermineGives.expected",
+          "DeterminePlan.expected",
+          "DeterminePlan.independent",
+          "DeterminePlan.before_search",
+          "DetermineSignature.missing"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus-packages/fn-determined/default-taken.accept.json": "DetermineTypes.defaults",
+      "litmus-packages/fn-determined/entry-passed-disagrees.reject.json": "DetermineCases.disagree",
+      "litmus-packages/fn-determined/entry-passed.accept.json": "DetermineCases.entry",
+      "litmus-packages/fn-determined/fraction-as-parameter.accept.json": "DetermineCases.ordinary_fraction",
+      "litmus-packages/fn-determined/fraction-not-written.reject.json": "DetermineCases.no_fraction",
+      "litmus-packages/fn-determined/fraction-written.accept.json": "DetermineCases.fraction",
+      "litmus-packages/fn-determined/gives-parameter-not-written.reject.json": "DetermineGives.absent",
+      "litmus-packages/fn-determined/lifetime-as-parameter.accept.json": "DetermineCases.ordinary_lifetime",
+      "litmus-packages/fn-determined/lifetime-from-reference.accept.json": "DetermineCases.from_reference",
+      "litmus-packages/fn-determined/lifetime-not-written.reject.json": "DetermineCases.no_lifetime",
+      "litmus-packages/fn-determined/lifetime-written.accept.json": "DetermineCases.lifetime",
+      "litmus-packages/fn-determined/permission-as-parameter.accept.json": "DetermineCases.permission",
+      "litmus-packages/fn-determined/type-parameter-not-written.reject.json": "DetermineTypes.no_source",
+      "litmus-packages/fn-determined/type-parameter-written.accept.json": "DetermineTypes.tape",
+      "litmus-packages/mem-heap/generic-states-the-need.accept.json": "DetermineTypes.allocator",
+      "litmus-packages/ops-assurance/assurance-not-written.reject.json": "DetermineTypes.missing",
+      "litmus-packages/ops-assurance/generic-over-assurance.accept.json": "DetermineTypes.assurance"
+    },
+    "companion": {
+      "decision": "charter-spare-examples",
+      "part": 1,
+      "witnesses": {
+        "litmus/perm-charter/inherent-charter-spare.accept.prvb": "DetermineReader.spare",
+        "litmus/perm-charter/inherent-charter-contract-variant-3.reject.prvb": "DetermineReader.mismatch"
+      },
+      "sha256": {
+        "litmus/perm-charter/inherent-charter-spare.accept.prvb": "c4c0ebe238fe91c392220f5c80e34ea507506d9671b00e50af8fdc620b10c27e",
+        "litmus/perm-charter/inherent-charter-contract-variant-3.reject.prvb": "e21a1253071f5b76e16fba210528453af3bee9aead6144e3f5a33ada9172caa4"
+      }
+    }
+  },
+  "fn.contract.determined.gives": {
+    "complete": "Link binding and specialization at every row through the ordered free slot occurrences. A result value may provide a reference. A generic must already have a value at specialization, regardless of any result context.",
+    "parts": [
+      {
+        "quote": "A `gives` entry may refer to the values supplied by the function's named results, including its logical results, and to named `needs` entries.",
+        "scope": "A reference in a specialized output row resolves to an earlier declaration, including a named logical or ordinary result or a named need.",
+        "exhaustive": "For every row and reference, lookup after the full input and result lists and the earlier gives prefix is necessary and sufficient. Resolution preserves slot identity for all binder kinds.",
+        "proofs": [
+          "DetermineScope.ran",
+          "DetermineScope.unchanged",
+          "DetermineScope.row",
+          "DetermineScope.gives",
+          "DetermineGives.logical_result",
+          "DetermineGives.earlier",
+          "DetermineGives.header"
+        ]
+      },
+      {
+        "quote": "A generic argument already appears in the instantiated signature before the call. If its only ordinary occurrence is in the result type, that occurrence cannot fix it from an expected type. The call fixes it under `fn.contract.determined`.",
+        "scope": "All generics in either block have one consistent choice at the call. Result bindings and expected result types supply no candidates.",
+        "exhaustive": "Every generic occurrence in the two templates is covered. Missing evidence rejects before any implicit lookup. The expected result may be replaced arbitrarily without affecting the outcome.",
+        "proofs": [
+          "DetermineTree.names",
+          "DetermineTree.positions",
+          "DetermineInputs.occurrence",
+          "DetermineChoice.fallback",
+          "DetermineChoice.absent",
+          "DetermineSubstitute.filled",
+          "DetermineSubstitute.shape",
+          "DetermineSubstitute.references",
+          "DetermineSubstitute.bound",
+          "DetermineSubstitute.exists_iff",
+          "DetermineSubstitute.unique",
+          "DetermineSignature.ran",
+          "DetermineSignature.covers",
+          "DetermineSignature.possible",
+          "DetermineSignature.missing",
+          "DetermineSignature.fixed_rows",
+          "DetermineSignature.unique",
+          "DetermineSignature.used",
+          "DetermineSignature.across_blocks",
+          "DeterminePlan.ran",
+          "DeterminePlan.independent",
+          "DeterminePlan.before_search",
+          "DeterminePlan.expected",
+          "DetermineGives.absent",
+          "DetermineGives.expected"
+        ]
+      },
+      {
+        "quote": "In either block an entry may mention an entry written before it.",
+        "scope": "Both prefixes include previous entries of their block and exclude self and later entries.",
+        "exhaustive": "The exact reference theorem ranges over every valid offset. The alignment check compares every free reference in order and specialization neither captures nor removes one.",
+        "proofs": [
+          "DetermineScope.needs",
+          "DetermineScope.gives",
+          "DetermineGives.earlier",
+          "DetermineGives.forward",
+          "DetermineGives.capture"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/fn-determined/expected-result-does-not-fix.reject.json": "DetermineGives.expected",
+      "litmus-packages/fn-determined/gives-mentions-needs.accept.json": "DetermineGives.header",
+      "litmus-packages/fn-determined/gives-parameter-not-written.reject.json": "DetermineGives.absent",
+      "litmus-packages/fn-determined/result-determines.accept.json": "DetermineGives.logical_result"
+    }
   },
   "fn.contract.discharge": {
     "open": "Establish the ordinary proof and permission judgments for all entry forms, including tuple and Merged parts, then check the full set of example interactions.",
@@ -6668,7 +6865,15 @@
           "ClosureNeedCases.may_abort",
           "ClosureNeedCases.missing",
           "ClosureNeedCases.consumed",
-          "ClosureNeedCases.revoked"
+          "ClosureNeedCases.revoked",
+          "DeterminePlan.ran",
+          "DeterminePlan.independent",
+          "DeterminePlan.before_search",
+          "DetermineCases.no_fraction",
+          "DetermineCases.no_lifetime",
+          "DetermineCases.lifetime",
+          "DetermineCases.ordinary_fraction",
+          "DetermineCases.ordinary_lifetime"
         ]
       }
     ]
@@ -6891,7 +7096,15 @@
           "ContractVisibility.gives",
           "ContractVisibility.body",
           "ContractScopeCases.incoming",
-          "ContractScopeCases.both_lists"
+          "ContractScopeCases.both_lists",
+          "DetermineScope.ran",
+          "DetermineScope.unchanged",
+          "DetermineScope.row",
+          "DetermineScope.gives",
+          "DetermineGives.logical_result",
+          "DetermineGives.earlier",
+          "DetermineGives.header",
+          "DetermineScope.needs"
         ]
       },
       {
@@ -6906,7 +7119,11 @@
           "SignatureConcat.declared",
           "SignatureConcat.later",
           "ContractScopeCases.outgoing",
-          "ContractScopeCases.both_lists"
+          "ContractScopeCases.both_lists",
+          "DetermineScope.gives",
+          "DetermineGives.earlier",
+          "DetermineGives.forward",
+          "DetermineGives.capture"
         ]
       },
       {
@@ -7244,7 +7461,10 @@
           "ContractScopeCases.result_in_body",
           "ContractScopeCases.both_lists",
           "ContractScopeCases.outer_body",
-          "TupleBoundary.following"
+          "TupleBoundary.following",
+          "DetermineScope.gives",
+          "DetermineGives.logical_result",
+          "DetermineGives.earlier"
         ]
       }
     ]
@@ -17931,7 +18151,11 @@
           "CharterReader.other",
           "CharterReader.preserved",
           "CharterReader.spare",
-          "StakeAsset.formed"
+          "StakeAsset.formed",
+          "DetermineReader.exact_reading",
+          "DetermineReader.contract",
+          "DetermineReader.spare",
+          "DetermineReader.mismatch"
         ]
       },
       {
@@ -18074,7 +18298,9 @@
           "PermissionInput.cannot_infer",
           "PermissionInput.independent",
           "PermissionInput.same_requests",
-          "PermissionInput.same_types"
+          "PermissionInput.same_types",
+          "DeterminePlan.independent",
+          "DeterminePlan.before_search"
         ]
       }
     ]

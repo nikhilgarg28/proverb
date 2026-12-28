@@ -1496,6 +1496,12 @@
     }
   },
   "Proof obligations": {
+    "DetermineAgreement": {
+      "Reference.Validity.DetermineAgreement.agrees": ["agreed"],
+      "evidence": ["every", "same", "semantic", "type_fixed"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.DetermineAgreement.choose": ["chosen"]
+    },
     "CharterAdmission": {
       "evidence": ["possible", "safe", "unique"],
       "stage": ["decision"],
@@ -4124,6 +4130,59 @@
     }
   },
   "Source typing": {
+    "DetermineReader": {
+      "Reference.Validity.Stage.check": ["contract", "spare"],
+      "evidence": ["exact_reading", "mismatch"]
+    },
+    "DetermineGives": {
+      "Reference.Validity.DeterminePlan.run": ["expected"],
+      "Reference.Validity.Stage.check": ["absent", "capture", "earlier", "forward", "header", "logical_result"]
+    },
+    "DetermineTypes": {
+      "Reference.Validity.Stage.check": ["allocator", "assurance", "conflict", "defaults", "hidden", "missing", "no_source", "tape", "unification"]
+    },
+    "DetermineCases": {
+      "Reference.Validity.DetermineAgreement.choose": ["permission"],
+      "Reference.Validity.DeterminePlan.run": ["lifetime", "no_fraction", "no_lifetime", "ordinary_fraction", "ordinary_lifetime"],
+      "Reference.Validity.Stage.check": ["disagree", "entry", "fraction", "from_reference", "proof"]
+    },
+    "DeterminePlan": {
+      "Reference.Validity.DeterminePlan.run": ["before_search", "expected"],
+      "evidence": ["independent"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.DeterminePlan.run": ["ran"]
+    },
+    "DetermineScope": {
+      "evidence": ["gives", "needs", "row", "unchanged"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.DetermineScope.run": ["ran"]
+    },
+    "DetermineSignature": {
+      "Reference.Validity.Stage.check": ["missing"],
+      "evidence": ["across_blocks", "covers", "fixed_rows", "possible", "unique", "used"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.DetermineSignature.run": ["ran"]
+    },
+    "DetermineSubstitute": {
+      "evidence": ["bound", "exists_iff", "references", "shape", "unique"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.DetermineSubstitute.fill": ["filled"]
+    },
+    "DetermineChoice": {
+      "Reference.Validity.Stage.check": ["absent", "two_channels", "two_entries"],
+      "evidence": ["fallback", "first", "passed", "written"]
+    },
+    "DetermineInputs": {
+      "Reference.Validity.DetermineInputs.explicitTypes": ["passed"],
+      "Reference.Validity.DetermineInputs.fromHash": ["entries"],
+      "Reference.Validity.DetermineInputs.ordinary": ["arguments"],
+      "Reference.Validity.DetermineInputs.relevant": ["occurrence"],
+      "evidence": ["classified", "explicit_iff", "explicit_slot", "fixed"]
+    },
+    "DetermineTree": {
+      "Reference.Validity.DetermineTree.read": ["shown"],
+      "evidence": ["names", "positions", "visible"]
+    },
     "CharterReader": {
       "Reference.Validity.Stage.check": ["changed_stake", "inferred", "mismatch", "other"],
       "evidence": ["preserved", "spare"],

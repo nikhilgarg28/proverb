@@ -733,6 +733,47 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Determining contract entries at a call
+
+[DetermineTree](DetermineTree.lean) separates occurrences that need a
+substitution from those that can supply one. A rigid application like
+`Ref<k, T>` exposes both parameters. A projection like `S::Item` hides
+`S` on the way in, but still needs its value during specialization.
+The input is a typed occurrence tree. Ordinary matching has identified
+the corresponding argument subterms. Interned identities stand for
+unified types and logical terms. The judgment for this rule starts
+after matching rigid constructors and aligning the sparse `#` entries.
+
+[DetermineInputs](DetermineInputs.lean) and
+[DetermineChoice](DetermineChoice.lean) retain all readings in signature
+order. [DetermineAgreement](DetermineAgreement.lean) compares type identities
+directly and takes the discharge of a logical equality hole as an input.
+For every sound discharge report the readings of a logical parameter
+have equal denotations. [DetermineSignature](DetermineSignature.lean)
+proves existence exactly when every parameter in the two blocks has a
+consistent reading. The full successful trees agree even if the discharge
+reports differ. [DeterminePlan](DeterminePlan.lean) composes the result
+with permission lookup. No candidate, reservation or expected type
+can change that signature.
+
+[DetermineScope](DetermineScope.lean) connects the two projections by
+checking every free slot occurrence in order. Specialization preserves
+the earlier bindings in both blocks, including named logical results.
+[DetermineGives](DetermineGives.lean) contrasts a function making a
+lifetime with one taking a generic lifetime that occurs in a result.
+[DetermineCases](DetermineCases.lean) and [DetermineTypes](DetermineTypes.lean)
+cover written arguments, ordinary values, defaults, conflicting entries,
+projections and operators. These are rule-level projections of decided
+examples. They do not exercise the parser or the production checker.
+
+[DetermineReader](DetermineReader.lean) proves that the charter client's
+check on the borrowed share coincides with general argument agreement
+and receiver matching. The unchanged borrow succeeds with a spare
+share. An explicit request for the other asset fails. The ledger adds
+the two fixture links when the companion decision is present. The audit
+checks their exact source because the older negative used the same path
+for a different call. The English rule is unchanged.
+
 ### Charter declarations and explicit asset arguments
 
 [CharterSurface](CharterSurface.lean) checks the logical bound and all

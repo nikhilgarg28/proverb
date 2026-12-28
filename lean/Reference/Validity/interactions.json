@@ -7969,5 +7969,80 @@
         "scope": "After a second creation the original borrow still validates at its inferred key. Explicitly requesting the new key on that borrow fails."
       }
     ]
+  },
+  "Determining the contract at a call": {
+    "rules": [
+      "fn.contract.determined",
+      "fn.contract.determined.gives",
+      "fn.contract.find",
+      "fn.contract.scope",
+      "fn.result.named",
+      "perm.charter",
+      "perm.find"
+    ],
+    "open": "Extend the full call relation through the independent ordinary operand and proof search rules.",
+    "evidence": [
+      {
+        "proof": "DetermineSignature.possible",
+        "rules": [
+          "fn.contract.determined",
+          "fn.contract.determined.gives"
+        ],
+        "scope": "Every mention in either contract block has a consistent reading exactly when the full specialization exists."
+      },
+      {
+        "proof": "DetermineSignature.across_blocks",
+        "rules": [
+          "fn.contract.determined",
+          "fn.contract.determined.gives"
+        ],
+        "scope": "A shared parameter is substituted by exactly the same term in both blocks."
+      },
+      {
+        "proof": "DeterminePlan.independent",
+        "rules": [
+          "fn.contract.determined",
+          "fn.contract.determined.gives",
+          "fn.contract.find",
+          "perm.find"
+        ],
+        "scope": "A change to proof evidence, expected result or search inventory cannot alter a successful signature or its requests."
+      },
+      {
+        "proof": "DeterminePlan.before_search",
+        "rules": [
+          "fn.contract.determined",
+          "fn.contract.determined.gives",
+          "fn.contract.find",
+          "perm.find"
+        ],
+        "scope": "A failed determination preempts search even when an available candidate would fix the missing value."
+      },
+      {
+        "proof": "DetermineScope.gives",
+        "rules": [
+          "fn.contract.determined.gives",
+          "fn.contract.scope",
+          "fn.result.named"
+        ],
+        "scope": "A specialized postcondition sees exactly its resolved prefix, including named logical results and incoming permissions."
+      },
+      {
+        "proof": "DetermineScope.needs",
+        "rules": [
+          "fn.contract.determined.gives",
+          "fn.contract.scope"
+        ],
+        "scope": "Each incoming row preserves its earlier bindings across generic substitution."
+      },
+      {
+        "proof": "DetermineReader.exact_reading",
+        "rules": [
+          "perm.charter",
+          "fn.contract.determined"
+        ],
+        "scope": "Generic agreement for the written borrow plus receiver matching is equivalent to the charter client judgment."
+      }
+    ]
   }
 }

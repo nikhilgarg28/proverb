@@ -1,6 +1,7 @@
 """Audit the joins between rules, Lean declarations, witnesses and stage runs."""
 import argparse
 from collections import Counter
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -411,6 +412,37 @@ def current_authority(anchor, revisions=None):
             and bool(re.search(r'^- \*\*Status:\*\* accepted\s*$', rfc.read_text(), re.M)))
 
 
+def decided_examples(key, other):
+    """A decision may add examples without changing the rule's English.
+
+    Require the exact reviewed inputs. A negative test may have existed
+    under the same path with different source before the design change.
+    """
+    slug = other['decision']
+    files = other['sha256']
+    require(isinstance(slug, str) and re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', slug)
+            and isinstance(files, dict) and files.keys() == other['witnesses'].keys()
+            and all(re.fullmatch(r'litmus/(?:[\w-]+/)*[\w-]+\.(?:accept|reject)\.prvb', name)
+                    and isinstance(digest, str) and re.fullmatch(r'[0-9a-f]{64}', digest)
+                    for name, digest in files.items()),
+            f'{key}: invalid companion example list')
+    decision = ROOT / 'design/decisions' / (slug + '.md')
+    if not decision.exists():
+        return False
+    text = decision.read_text()
+    fields = dict(re.findall(r'^- \*\*([^*]+):\*\* (.+)$', text, re.M))
+    require(text.startswith('# ') and 'PROVISIONAL' not in text.splitlines()[0]
+            and 'Superseded by' not in fields and fields.get('Source', '').strip()
+            and f'`{key}`' in fields.get('Rules or area', ''),
+            f'{key}: companion decision must be current and name this rule')
+    for name, digest in files.items():
+        path = ROOT / name
+        require(f'(../../{name})' in fields.get('Recorded in', '') and path.is_file()
+                and hashlib.sha256(path.read_bytes()).hexdigest() == digest,
+                f'{key}: companion decision must cite the reviewed example {name}')
+    return True
+
+
 def active_review(key, record):
     """Keep a shared proof set across a design PR and its implementation.
 
@@ -421,10 +453,11 @@ def active_review(key, record):
     if 'companion' not in record:
         return record
     other = record['companion']
-    require(isinstance(other, dict) and other.keys() == {'rfc', 'part', 'quote', 'witnesses'}
+    examples = isinstance(other, dict) and other.keys() == {'decision', 'part', 'sha256', 'witnesses'}
+    require(isinstance(other, dict) and (examples or other.keys() == {'rfc', 'part', 'quote', 'witnesses'})
             and 'complete' in record and isinstance(record.get('witnesses'), dict)
             and type(other['part']) is int and 0 <= other['part'] < len(record.get('parts', []))
-            and isinstance(other['quote'], str) and other['quote'].strip(),
+            and (examples or isinstance(other['quote'], str) and other['quote'].strip()),
             f'{key}: invalid companion review')
     part = record['parts'][other['part']]
     extra = other['witnesses']
@@ -432,6 +465,10 @@ def active_review(key, record):
             and set(extra.values()) <= set(part['proofs']) and 'rfc' not in part,
             f'{key}: companion witnesses must cite this clause and extend the base set')
     review = {k: v for k, v in record.items() if k != 'companion'}
+    if examples:
+        if decided_examples(key, other):
+            review['witnesses'] = {**record['witnesses'], **extra}
+        return review
     number = other['rfc']
     if not accepted_design(number, key):
         require(not list((ROOT / 'design/rfcs').glob(f'{number}-*.md')),
