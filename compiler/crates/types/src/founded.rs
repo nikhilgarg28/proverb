@@ -5,6 +5,7 @@
 //! lead back to it (`core.check.trait.acyclic`). These checks are all the
 //! search for implementations needs to end; no other analysis runs.
 
+pub(crate) mod markers;
 pub(crate) mod whenever;
 
 use crate::codes;
@@ -716,9 +717,60 @@ fn bound_at(
 /// what they require, or by other implementations.
 pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = Vec::new();
+    for i in sigs.pending_ids() {
+        let f = &sigs.fns[i];
+        if f.bounds.is_empty() {
+            continue;
+        }
+        let _row = sigs.report_reads.note(Row::Function(i));
+        markers::check_arguments(
+            reader,
+            sigs,
+            (f.file, &f.generics, &f.bounds),
+            f.name_span,
+            &mut out,
+        );
+    }
+    for id in sigs.pending_adts() {
+        let _row = sigs.report_reads.note(Row::Adt(id));
+        let a = &sigs.adts[&id];
+        if a.bounds.iter().any(|b| !b.arguments.is_empty()) {
+            markers::check_arguments(
+                reader,
+                sigs,
+                (a.file, &a.generics, &a.bounds),
+                reader.node(a.file, reader.item(id).node).span(),
+                &mut out,
+            );
+        }
+    }
+    for id in sigs.pending_traits() {
+        let _row = sigs.report_reads.note(Row::Trait(id));
+        let t = &sigs.traits[&id];
+        if t.bounds.iter().any(|b| !b.arguments.is_empty()) {
+            let mut scope = tr_scope(t);
+            crate::items::inherit_classes(reader, id, &mut Vec::new(), &mut scope[0]);
+            markers::check_arguments(
+                reader,
+                sigs,
+                (t.file, &scope, &t.bounds),
+                header(reader, t.file, t.node),
+                &mut out,
+            );
+        }
+    }
     for i in sigs.pending_impls() {
         let _row = sigs.report_reads.note(Row::Impl(i));
         let imp = &sigs.impls[i];
+        if imp.bounds.iter().any(|b| !b.arguments.is_empty()) {
+            markers::check_arguments(
+                reader,
+                sigs,
+                (imp.file, &imp.generics, &imp.bounds),
+                header(reader, imp.file, imp.node),
+                &mut out,
+            );
+        }
         let Some(app) = imp.application() else {
             continue;
         };
@@ -735,7 +787,7 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
                     .flat_map(|a| a.bounds.iter().map(move |r| (r, Some(a)))),
             )
             .peekable();
-        if (requirements.peek().is_none() && tr.equalities.is_empty())
+        if (requirements.peek().is_none() && tr.equalities.is_empty() && tr.classes.is_empty())
             || tr.generics.len() != app.arguments.len()
         {
             continue;
@@ -744,6 +796,25 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
         let head: Vec<Ty> = std::iter::once(app.receiver)
             .chain(app.arguments.iter().copied())
             .collect();
+        for &(slot, c) in &tr.classes {
+            let t = head[slot];
+            if !c.holds(
+                reader,
+                sigs,
+                &mut store,
+                (imp.file, &imp.generics, &imp.bounds),
+                t,
+            ) {
+                let ty = crate::show_in(reader, &store, &imp.generics, t);
+                let name = &reader.item(app.interface).name;
+                out.push((imp.file, Diagnostic::new(
+                    codes::GENERIC_REQUIREMENT,
+                    format!("this implementation of `{name}` requires `{ty}: {c:?}`"),
+                    header(reader, imp.file, imp.node),
+                    format!("the implementation does not establish `{ty}: {c:?}`"))
+                    .help(format!("use a type with `{c:?}` evidence or add the bound to the implementation's parameter"))));
+            }
+        }
         let mut solver = Solver::new(sigs, Some(crate::items::ImplId(i as u32)));
         solver.assume(&mut store, &imp.bounds);
         // An associated bound has the projection as its receiver.

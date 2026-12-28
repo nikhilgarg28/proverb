@@ -3737,6 +3737,7 @@ fn elaborate_with_reads(
                 })
                 .unwrap_or_default();
             let trait_decl = c::TraitDecl {
+                param_classes: tr.param_classes.clone(),
                 assoc_bounds,
                 supers,
                 super_dicts,

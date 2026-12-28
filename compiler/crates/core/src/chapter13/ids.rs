@@ -295,6 +295,7 @@ impl TraitDecl {
             indices,
             assocs: _,
             maybe_linear_assocs: _,
+            param_classes: _,
             copy_assocs: _,
             assoc_bounds,
             supers,

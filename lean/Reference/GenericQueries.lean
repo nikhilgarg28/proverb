@@ -132,7 +132,8 @@ def parameters (w : World) (fi : Nat) (gs : Array Generic) : Except String (List
       | some (.builtin _ "Discard") | some (.planned _ "Discard") =>
         if f.has b "Question" then discard := false
       | _ => pure ()
-    return {name := parameter false i,copy := copy || g.copyClass,discard := discard && !g.maybeLinear}
+    return {name := parameter false i,copy := copy || g.copyClass,discard :=
+      (discard && !g.maybeLinear) || g.classes.any (["Discard","Copy","Literal"].contains ·)}
 
 /-- Every written requirement is represented or stops the affected component.
 An unsupported candidate is never dropped so that another candidate can win.
@@ -184,6 +185,8 @@ private def whereBounds (w : World) (sc : TyScope) (decl : Nat)
     if f.kind p != "WherePred" then continue
     let some r := (f.nodes p).find? (fun c => isType (f.kind c)) | throw "unrepresented where predicate"
     let nodes := (((f.child p "Bounds").map f.nodes).getD #[]).filter (f.kind · == "Bound")
+    let nodes := if clause == "WheneverClause" then
+        nodes.filter (fun b => (typeClass? w sc.file b).isNone) else nodes
     for b in nodes do
       let name := ((f.child b "PathType").bind (fun p => (segments f p).1.back?)).bind (fun t => tf.names[t]?)
       match name with
@@ -222,7 +225,7 @@ private def binders (w : World) (fi : Nat) (gs : Array Generic) (traitScope := f
     if g.kind == .logical then some (parameter traitScope i) else none
   let ps := (ps.zip slots.toList).map fun (p,g,i) =>
     -- Self has no implicit Discard, but an explicit class bound holds.
-    let discard := if traitScope && i == 0 then g.boundNodes.any fun b =>
+    let discard := if traitScope && i == 0 then g.classes.any (["Copy","Discard","Literal"].contains ·) || g.boundNodes.any fun b =>
       let f := w.files[fi]!.src
       let tok := (f.child b "PathType").bind fun path => (segments f path).1.back?
       !f.has b "Question" && (tok.bind (fun t => w.files[fi]!.names[t]?)).any
@@ -284,6 +287,9 @@ private def readTrait (w : World) (key : String) : Build Unit := do
   let mut logicalSelf := false
   let mut supers := #[]
   for b in (((f.child n "Bounds").map f.nodes).getD #[]) do
+    if let some c := typeClass? w fi b then
+      if c == "Logical" then logicalSelf := true
+      continue
     let path := f.child b "PathType"
     let name := (path.bind (fun p => (segments f p).1.back?)).bind (fun t => tf.names[t]?)
     match name with

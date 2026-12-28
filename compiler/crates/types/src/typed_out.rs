@@ -314,20 +314,14 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
     let tr = &sigs.traits[&id];
     let decl = resolved.world.file(tr.file).parsed.tree.node(tr.node);
     let empty = Body::default();
-    let mut scope = vec![crate::items::Generic {
-        decl: u32::MAX,
-        name: "Self".into(),
-        kind: GenericKind::Type,
-        opaque_index: None,
-        maybe_linear: true,
-        copy: false,
-        logical: false,
-        bound_nodes: Vec::new(),
-        default: None,
-        in_contract: false,
-        closed: false,
-        counts: false,
-    }];
+    let mut receiver = crate::items::self_generic();
+    crate::items::inherit_classes(
+        &crate::items::Reader::new(resolved),
+        id,
+        &mut Vec::new(),
+        &mut receiver,
+    );
+    let mut scope = vec![receiver];
     scope.extend(tr.generics.iter().cloned());
     if tr.generics.iter().any(|g| g.kind == GenericKind::Const) {
         return unsupported(decl, "a trait with a const parameter");
@@ -397,7 +391,24 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
         members.push((name, e.path(fn_path(resolved, sigs, m))));
     }
     let locals = std::mem::take(&mut e.locals);
+    // Self has no implicit Discard. Ordinary type arguments have it
+    // unless relaxed. Preserve changes to either default in Core.
+    let param_classes = scope
+        .iter()
+        .enumerate()
+        .filter_map(|(slot, g)| {
+            (g.kind == GenericKind::Type
+                && (g.copy
+                    || g.maybe_linear != (slot == 0)
+                    || tr
+                        .classes
+                        .iter()
+                        .any(|&(i, c)| i == slot && c == crate::founded::markers::Marker::Discard)))
+            .then(|| (g.name.clone(), (g.copy, !g.maybe_linear)))
+        })
+        .collect();
     let kind = t::DeclKind::Trait(t::TraitDecl {
+        param_classes,
         type_params,
         indices,
         locals,

@@ -458,6 +458,9 @@ pub struct PermDecl {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TraitDecl {
+    /// Receiver and type parameter ownership requirements (Copy, Discard).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub param_classes: Vec<(String, (bool, bool))>,
     pub type_params: Vec<TyParam>,
     /// Its opaque index parameters (`trait Tagged<by: AllocId>`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -1,5 +1,6 @@
 //! RFC 0173. Check the obligation at declaration time, independently of
 //! call resolution. Only an actual implementation can supply evidence.
+use super::markers::Marker;
 use super::{BOUND_LIMIT, SIZE_LIMIT, Solver, fixed, header, show_goal_in, tr_scope};
 use crate::{
     codes,
@@ -64,7 +65,7 @@ fn declaration(
 ) -> Result<Rule, String> {
     let decl = reader.node(tr.file, tr.node);
     let text = reader.text(tr.file);
-    let scope = tr_scope(tr);
+    let mut scope = tr_scope(tr);
     let resolve = |b: Node<'_>| {
         let path = b.child(K::PathType)?;
         let Def::Item(id) = reader.def(tr.file, last_segment(path)?.index())? else {
@@ -114,8 +115,11 @@ fn declaration(
             .and_then(|p| scope.iter().position(|g| g.name == p.text(text)))
             .ok_or("a guard must test `Self` or a type parameter")?;
         for b in bounds(pred) {
-            let (id, guard) =
-                resolve(b).ok_or("a guard must name a trait, without a class test")?;
+            if Marker::of(reader, tr.file, b).is_some() {
+                continue;
+            }
+            let (id, guard) = resolve(b)
+                .ok_or("a guard must name a required trait or compiler-checked type bound")?;
             if !guard.generics.is_empty() || b.child(K::PathType).and_then(last_args).is_some() {
                 return Err("this guard trait takes arguments or binds associated types".into());
             }
@@ -132,26 +136,45 @@ fn declaration(
             guards.push((slot, id));
         }
     }
-    // A class test in a where clause does not lower to a trait
-    // application. Never let it silently narrow the permitted cases.
+    // Check class restatements against the original prerequisites only.
     if let Some(w) = decl.child(K::WhereClause) {
+        crate::items::inherit_classes(reader, anchor, &mut Vec::new(), &mut scope[0]);
+        for &(i, id) in &guards {
+            crate::items::inherit_classes(reader, id, &mut Vec::new(), &mut scope[i]);
+        }
+        for &(i, c) in &tr.classes {
+            c.apply(&mut scope[i]);
+        }
         for pred in w.children().filter(|p| p.kind() == K::WherePred) {
-            if bounds(pred).any(|b| resolve(b).is_none() || b.child(K::Question).is_some()) {
+            let subject = pred
+                .child(K::PathType)
+                .and_then(|p| scope.iter().find(|g| g.name == p.text(text)));
+            if bounds(pred).any(|b| {
+                if let Some(c) = Marker::of(reader, tr.file, b) {
+                    return !subject.is_some_and(|g| c.given(g));
+                }
+                resolve(b).is_none() || b.child(K::Question).is_some()
+            }) {
                 return Err("a `where` clause may only restate implied trait bounds".into());
             }
         }
     }
-    if guards.is_empty() {
+    if guards.is_empty() && tr.classes.is_empty() {
         return Err("give at least one trait after `whenever`".into());
     }
     // Compare declared parameter bounds before adding guards. Compare
     // resolved applications so renaming a parameter or import is harmless.
-    for (a, b) in tr.generics.iter().zip(&parent.generics) {
+    let written = |t: &TraitSig| {
+        crate::items::declared_generics(reader, t.file, reader.node(t.file, t.node), &[])
+    };
+    for (a, b) in written(tr).iter().zip(&written(parent)) {
         if a.kind != GenericKind::Type
             || a.kind != b.kind
             || a.maybe_linear != b.maybe_linear
             || a.copy != b.copy
             || a.logical != b.logical
+            || a.literal != b.literal
+            || a.phantom != b.phantom
             || a.closed != b.closed
             || a.default.is_some() != b.default.is_some()
             || sigs.default_of(tr.file, a) != sigs.default_of(parent.file, b)
@@ -274,7 +297,7 @@ fn at(store: &mut Types<'_>, g: &Goal, s: &[Ty]) -> Goal {
     }
 }
 
-fn parts(store: &Types<'_>, t: Ty) -> Vec<Ty> {
+pub(super) fn parts(store: &Types<'_>, t: Ty) -> Vec<Ty> {
     match store.kind(t) {
         Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => store.list(l).to_vec(),
         Kind::Associated(_, _, l, own) => [store.list(l), store.list(own)].concat(),
@@ -335,7 +358,8 @@ fn uniform(sigs: &Sigs, store: &Types<'_>, imp: &ImplSig) -> Result<(), String> 
             ));
         }
         let mentions = |t| mentions_param(store, t, i as u32);
-        if imp.bounds.iter().flat_map(head).any(mentions)
+        if g.closed
+            || imp.bounds.iter().flat_map(head).any(mentions)
             || imp
                 .equalities
                 .iter()
@@ -363,6 +387,7 @@ struct Region {
     conditions: Vec<Goal>,
     equalities: Vec<(Ty, Ty)>,
     classes: Vec<(Ty, bool, bool)>,
+    markers: Vec<(Ty, Marker)>,
 }
 
 const LIMIT: &str = "the conditions are too large to check for complete coverage";
@@ -396,6 +421,11 @@ impl Region {
 
     fn assume(&mut self, store: &mut Types<'_>, imp: &ImplSig, args: &[Ty]) {
         for (g, &arg) in imp.generics.iter().zip(args) {
+            for c in Marker::OTHER {
+                if c.given(g) {
+                    self.markers.push((arg, c));
+                }
+            }
             if g.kind == GenericKind::Type && (g.copy || !g.maybe_linear) {
                 self.classes.push((arg, g.copy, !g.maybe_linear));
             }
@@ -654,6 +684,15 @@ impl Search<'_, '_> {
         if original.len() != self.sigs.traits[&self.id].generics.len() + 1 {
             return Err("the anchor does not supply every type argument".into());
         }
+        // Class guards share all substitutions with ordinary guards. They
+        // have no witness list, even on a concrete receiver.
+        for &(slot, c) in &self.sigs.traits[&self.id].classes {
+            let t = original[slot];
+            match c {
+                Marker::Copy | Marker::Discard => first.classes.push((t, c == Marker::Copy, true)),
+                _ => first.markers.push((t, c)),
+            }
+        }
         let mut todo = vec![(first, rule.guards.clone())];
         let mut budget = BOUND_LIMIT;
         while let Some((mut region, mut guards)) = todo.pop() {
@@ -788,6 +827,19 @@ impl Search<'_, '_> {
         scope: &mut [Generic],
         facts: &[Goal],
     ) -> Result<bool, String> {
+        for &(arg, c) in &region.markers {
+            let arg = store.subst(arg, &region.subst);
+            let t = Solver::new(self.sigs, None).resolve(store, arg, 0);
+            let Some(ns) = c.parameters(self.sigs, store, t)? else {
+                if super::names_associated(store, t) {
+                    continue;
+                }
+                return Ok(false);
+            };
+            for n in ns {
+                c.apply(&mut scope[n]);
+            }
+        }
         for &(arg, copy, discard) in &region.classes {
             let arg = store.subst(arg, &region.subst);
             let t = Solver::new(self.sigs, None).resolve(store, arg, 0);
@@ -899,6 +951,16 @@ impl Search<'_, '_> {
             for (g, &t) in imp.generics.iter().zip(&args) {
                 if g.kind != GenericKind::Type {
                     continue;
+                }
+                for c in Marker::OTHER {
+                    if c.given(g)
+                        && !c.holds(self.reader, self.sigs, store, (file, &scope, &facts), t)
+                    {
+                        return Err(format!(
+                            "covering `{needed}` would also need `{}: {c:?}`",
+                            show(store, t)
+                        ));
+                    }
                 }
                 let missing = if let Kind::Param(i) = store.kind(t) {
                     let p = &scope[i as usize];

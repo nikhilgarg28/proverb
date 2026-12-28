@@ -342,6 +342,7 @@ structure Generic where
   closed : Bool := false
   /-- a hidden type taken apart (`gen.any.destructure`): its bound's
   classes, which it has no bound nodes to write -/
+  classes : List String := []
   copyClass : Bool := false
   maybeLinear : Bool := false
   deriving Inhabited
@@ -845,22 +846,65 @@ def hasClass (w : World) (fi n : Nat) (name : String) : Bool :=
     !(f.has b "Bang") && !(f.has b "Question") &&
     (f.nodes b).any fun p => ((segments f p).1.back?.bind (fun t => tf.names[t]?)) == some (.builtin "marker" name)).getD false
 
-/-- Whether trait `key` has `Logical` among its supertraits, directly or
-through another trait. -/
-partial def traitLogical (w : World) (key : String) (seen : List String := []) : Bool :=
-  if seen.contains key || w.kinds[key]? != some "TraitItem" then false else
-  match w.locate key with
-  | none => false
-  | some (fi, decl) =>
-    let tf := w.files[fi]!
-    let f := tf.src
-    ((f.child decl "Bounds").map fun bs => (f.nodes bs).any fun b =>
-      f.kind b == "Bound" && !(f.has b "Bang") &&
-      ((f.child b "PathType").bind (fun p => (segments f p).1.back?)).any fun tok =>
-        match (tf.names[tok]? : Option RDef) with
-        | some (RDef.item k) => traitLogical w k (key :: seen)
-        | some (RDef.builtin _ "Logical") | some (RDef.planned _ "Logical") => true
-        | _ => false).getD false
+/-- Only a resolved compiler marker may supply a built-in prerequisite.
+Local traits with the same spelling retain their ordinary identity. -/
+def typeClass? (w : World) (fi b : Nat) : Option String := do
+  let tf := w.files[fi]!
+  let f := tf.src
+  let p ← f.child b "PathType"
+  let (names,args) := segments f p
+  guard (!f.has b "Question" && !f.has b "Bang" && args.isNone && !f.has p "ValueArgs")
+  match tf.names[← names.back?]? with
+  | some (.builtin "marker" name) | some (.planned "marker" name) =>
+    guard (["Copy","Discard","Logical","Closed","Phantom","Literal"].contains name)
+    return name
+  | _ => none
+
+def guardNodes (f : SFile) (decl : Nat) (name : String) : Array Nat := Id.run do
+  let mut out := #[]
+  for pred in ((f.child decl "WheneverClause").map f.nodes).getD #[] do
+    if (f.child pred "PathType").map f.text != some name then continue
+    out := out ++ ((f.child pred "Bounds").map f.nodes).getD #[]
+  return out
+
+/-- Follow receiver prerequisites only. A guard on Q cannot grant
+the receiver any of Q's classes. -/
+partial def inheritedClasses (w : World) (fi : Nat) (nodes : Array Nat)
+    (seen : List String := []) : List String := Id.run do
+  let tf := w.files[fi]!
+  let mut out := []
+  for b in nodes do
+    if let some c := typeClass? w fi b then
+      out := c :: out
+      continue
+    let some p := tf.src.child b "PathType" | continue
+    let some (.item key) := (segments tf.src p).1.back?.bind (tf.names[·]?) | continue
+    if seen.contains key || w.kinds[key]? != some "TraitItem" then continue
+    let some (file, d) := w.locate key | continue
+    let f := w.files[file]!.src
+    let bs := ((f.child d "Bounds").map f.nodes).getD #[] ++ guardNodes f d "Self"
+    out := inheritedClasses w file bs (key :: seen) ++ out
+  return out.eraseDups
+
+def receiverClasses (w : World) (key : String) : List String := Id.run do
+  let some (fi, d) := w.locate key | return []
+  let f := w.files[fi]!.src
+  return inheritedClasses w fi (((f.child d "Bounds").map f.nodes).getD #[] ++ guardNodes f d "Self") [key]
+
+def traitLogical (w : World) (key : String) : Bool :=
+  (receiverClasses w key).contains "Logical"
+
+def Generic.withClasses (g : Generic) (cs : List String) : Generic :=
+  { g with classes := cs, copyClass := g.copyClass || cs.contains "Copy",
+           logical := g.logical || cs.contains "Logical", closed := g.closed || cs.contains "Closed" }
+
+def classGiven (g : Generic) (c : String) : Bool :=
+  g.classes.contains c || match c with
+  | "Copy" => g.copyClass
+  | "Discard" => !g.maybeLinear || g.copyClass || g.classes.contains "Literal"
+  | "Closed" => g.closed
+  | "Logical" | "Phantom" => g.logical
+  | _ => false
 
 /-- Whether a type parameter, declared in file `fi`, is `Logical`, by a
 bound or through a trait's supertraits: its snapshot is itself
@@ -924,7 +968,7 @@ def logicalMember (w : World) (fi : Nat) (n : Nat) (name : String) : Bool :=
       f.kind c == "TypeItem" && (f.child c "Ident").map f.text == some name &&
         hasClass w fi c "Logical").getD false
 
-def genericsOf (w : World) (fi : Nat) (n : Nat) : Array Generic :=
+def declaredGenerics (w : World) (fi : Nat) (n : Nat) : Array Generic :=
   let tf := w.files[fi]!
   let f := tf.src
   let old := genericsIn f n
@@ -953,6 +997,12 @@ def genericsOf (w : World) (fi : Nat) (n : Nat) : Array Generic :=
     { generic with kind := if generic.kind == .const then (if isUsize then .const else .other)
                            else if logical then .logical else .type,
                    closed }
+
+def genericsOf (w : World) (fi : Nat) (n : Nat) : Array Generic :=
+  let f := w.files[fi]!.src
+  (declaredGenerics w fi n).map fun g =>
+    let guards := if f.kind n == "TraitItem" then guardNodes f n g.name else #[]
+    g.withClasses (inheritedClasses w fi (g.boundNodes ++ guards))
 
 /-- Why a written const argument gives no number: another expression is
 wanted there (the error's code), or this reference does not work it out. -/
@@ -1369,6 +1419,10 @@ where
       let d := ((segments f path).1.back?.bind (tf.names[·]?)).getD .unresolved
       if logicalStdDef d || logicalBound w d (w.kinds.size + 1) then
         return .hiddenValue (readTy w sc path busy)
+      if let .item key := d then
+        let classes := receiverClasses w key
+        if classes.contains "Copy" then flags := flags ||| hiddenCopy
+        if classes.contains "Logical" then flags := flags ||| hiddenLogical
       match d with
       | .builtin _ "Copy" | .planned _ "Copy" => flags := flags ||| hiddenCopy
       | .builtin _ "Discard" | .planned _ "Discard" =>
@@ -1656,7 +1710,10 @@ partial def typeErrors (w : World) (fi : Nat) (n : Nat) (scope : Option TyScope 
       -- projection (`gen.any.type`)
       if let some sc := inner then
         for p in params do
-          let keys := (((f.child p "Bounds").map f.nodes).getD #[]).filterMap fun b => do
+          let bs := ((f.child p "Bounds").map f.nodes).getD #[]
+          for b in bs do
+            if (inheritedClasses w fi #[b]).contains "Closed" then acc := acc.push ("P0225", b)
+          let keys := bs.filterMap fun b => do
             let path ← f.child b "PathType"
             let .item key ← (segments f path).1.back?.bind (tf.names[·]?) | none
             guard (w.kinds[key]? == some "TraitItem")
@@ -2181,7 +2238,7 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
       | "TraitItem" =>
         let key := keyOf tf n
         let selfParam : Generic :=
-          {decl := f.elems.size, name := "Self", kind := .type, logical := traitLogical w key}
+          ({decl := f.elems.size, name := "Self", kind := .type} : Generic).withClasses (receiverClasses w key)
         let outer := #[selfParam] ++ genericsOf w fi n
         let selfBound : TraitApplication := {
           key := key

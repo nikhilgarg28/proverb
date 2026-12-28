@@ -5,6 +5,7 @@
 
 use crate::codes;
 use crate::count::NoCount;
+use crate::founded::markers::Marker;
 use crate::replay::{Reuse, Revisions, SourceCache};
 use crate::revise::{Pending, ReportReads};
 use crate::ty::{
@@ -44,6 +45,11 @@ pub enum GenericKind {
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Generic {
+    /// Explicit or inherited compiler-checked type bounds.
+    #[serde(default)]
+    pub phantom: bool,
+    #[serde(default)]
+    pub literal: bool,
     /// the token that declares it
     pub decl: u32,
     pub name: String,
@@ -283,6 +289,9 @@ pub struct ArmSig {
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct TraitSig {
+    /// Compiler-checked prerequisites, with Self in slot zero.
+    #[serde(default)]
+    pub(crate) classes: Vec<(usize, Marker)>,
     pub file: FileId,
     pub node: u32,
     pub generics: Vec<Generic>,
@@ -1710,11 +1719,29 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 let t = self.ty(path);
                 return self.mk(Kind::HiddenValue(t));
             }
-            match std_name(def).map(|(name, _, _)| name) {
-                Some("Copy") => flags |= HIDDEN_COPY,
-                Some("Discard") if bound.child(K::Question).is_some() => flags |= HIDDEN_LINEAR,
-                Some("Logical") => flags |= HIDDEN_LOGICAL,
-                _ => {}
+            let mut marker = self_generic();
+            inherit_bound(self.reader, self.file, bound, &mut Vec::new(), &mut marker);
+            if marker.closed {
+                self.error(
+                    Diagnostic::new(
+                        codes::GENERIC_REQUIREMENT,
+                        "a hidden binder cannot require `Closed`",
+                        bound.span(),
+                        "the hidden type is open here",
+                    )
+                    .help("remove the bound that requires `Closed`"),
+                );
+            }
+            if marker.copy {
+                flags |= HIDDEN_COPY;
+            }
+            if marker.logical {
+                flags |= HIDDEN_LOGICAL;
+            }
+            if matches!(std_name(def), Some(("Discard", _, _)))
+                && bound.child(K::Question).is_some()
+            {
+                flags |= HIDDEN_LINEAR;
             }
         }
         let receiver = self.mk(Kind::BoundVar(0, i));
@@ -3214,28 +3241,47 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     }
 }
 
-/// Whether trait `id` has `Logical` among its supertraits, directly or
-/// through another trait: its `Self` and a parameter it bounds are then
-/// `Logical` (`types.logical.snapshot`).
-pub(crate) fn trait_logical(reader: &Reader<'_>, id: ItemId, seen: &mut Vec<ItemId>) -> bool {
+/// Follow ordinary receiver bounds and Self guards only. Use the
+/// declaration reader so edits to an inherited bound invalidate users.
+pub(crate) fn inherit_classes(
+    reader: &Reader<'_>,
+    id: ItemId,
+    seen: &mut Vec<ItemId>,
+    g: &mut Generic,
+) {
     let item = reader.item(id);
     if item.kind != ItemKind::Interface || seen.contains(&id) {
-        return false;
+        return;
     }
     seen.push(id);
     let decl = reader.node(item.file, item.node);
-    let Some(bounds) = decl.child(K::Bounds) else {
-        return false;
-    };
-    bounds
-        .children()
-        .filter(|b| b.kind() == K::Bound && b.child(K::Bang).is_none())
-        .filter_map(|b| b.child(K::PathType).and_then(last_segment))
-        .filter_map(|t| reader.def(item.file, t.index()))
-        .any(|d| match d {
-            Def::Item(t) => trait_logical(reader, t, seen),
-            d => std_name(Some(d)).is_some_and(|(name, _, _)| name == "Logical"),
-        })
+    let supers = decl
+        .child(K::Bounds)
+        .into_iter()
+        .flat_map(|b| b.children())
+        .filter(|b| b.kind() == K::Bound);
+    let guards = guard_nodes(decl, reader.text(item.file), "Self");
+    for b in supers.chain(guards.into_iter().map(|n| reader.node(item.file, n))) {
+        inherit_bound(reader, item.file, b, seen, g);
+    }
+}
+
+fn inherit_bound(
+    reader: &Reader<'_>,
+    file: FileId,
+    b: Node<'_>,
+    seen: &mut Vec<ItemId>,
+    g: &mut Generic,
+) {
+    if let Some(c) = Marker::of(reader, file, b) {
+        c.apply(g)
+    } else if let Some(Def::Item(id)) = b
+        .child(K::PathType)
+        .and_then(last_segment)
+        .and_then(|t| reader.def(file, t.index()))
+    {
+        inherit_classes(reader, id, seen, g);
+    }
 }
 
 fn logical_bound(reader: &Reader<'_>, mut def: Def) -> bool {
@@ -3487,6 +3533,27 @@ pub(crate) fn read_generics(
     decl: Node<'_>,
     outer: &[Generic],
 ) -> Vec<Generic> {
+    let mut out = declared_generics(reader, file, decl, outer);
+    if decl.kind() == K::TraitItem && decl.child(K::WheneverClause).is_some() {
+        for g in &mut out[outer.len()..] {
+            for n in guard_nodes(decl, reader.text(file), &g.name) {
+                let b = reader.node(file, n);
+                inherit_bound(reader, file, b, &mut Vec::new(), g);
+                if Marker::of(reader, file, b).is_none() {
+                    g.bound_nodes.push(n);
+                }
+            }
+        }
+    }
+    out
+}
+
+pub(crate) fn declared_generics(
+    reader: &Reader<'_>,
+    file: FileId,
+    decl: Node<'_>,
+    outer: &[Generic],
+) -> Vec<Generic> {
     let text = reader.text(file);
     let mut out = outer.to_vec();
     let Some(g) = decl.child(K::Generics) else {
@@ -3518,6 +3585,8 @@ pub(crate) fn read_generics(
             default: generic_default(p).map(|d| d.index()),
             in_contract: false,
             closed: false,
+            phantom: false,
+            literal: false,
             counts: p.kind() == K::ConstParam
                 && p.child(K::PathType)
                     .and_then(last_segment)
@@ -3553,10 +3622,14 @@ pub(crate) fn read_generics(
                             generic.logical = true;
                         } else if std == "Closed" {
                             generic.closed = true;
+                        } else if std == "Phantom" {
+                            generic.phantom = true;
+                        } else if std == "Literal" {
+                            generic.literal = true;
                         }
                     }
-                    Some(Def::Item(t)) if trait_logical(reader, t, &mut Vec::new()) => {
-                        generic.logical = true;
+                    Some(Def::Item(t)) if reader.item(t).kind == ItemKind::Interface => {
+                        inherit_classes(reader, t, &mut Vec::new(), &mut generic);
                     }
                     Some(d) if logical_bound(reader, d) => {
                         generic.kind = GenericKind::Logical;
@@ -3590,13 +3663,6 @@ pub(crate) fn read_generics(
                     }
                 }
             }
-        }
-        // Parameter guards are ordinary parameter bounds at use sites.
-        // Keep them separate in the syntax for declaration and coverage checks.
-        if decl.kind() == K::TraitItem {
-            generic
-                .bound_nodes
-                .extend(guard_nodes(decl, text, &generic.name));
         }
         out.push(generic);
     }
@@ -3651,6 +3717,8 @@ pub(crate) fn self_generic() -> Generic {
         default: None,
         in_contract: false,
         closed: false,
+        phantom: false,
+        literal: false,
         counts: false,
     }
 }
@@ -4913,20 +4981,9 @@ fn interface(
     }
     let decl = reader.node(item.file, item.node);
     let generics = read_generics(reader, item.file, decl, &[]);
-    let mut outer = vec![Generic {
-        decl: u32::MAX,
-        name: "Self".into(),
-        kind: GenericKind::Type,
-        opaque_index: None,
-        maybe_linear: true,
-        copy: false,
-        logical: trait_logical(reader, id, &mut Vec::new()),
-        bound_nodes: vec![],
-        default: None,
-        in_contract: false,
-        closed: false,
-        counts: false,
-    }];
+    let mut receiver = self_generic();
+    inherit_classes(reader, id, &mut Vec::new(), &mut receiver);
+    let mut outer = vec![receiver];
     outer.extend(generics.clone());
     let self_ty = sigs.interner.mk(Kind::Param(0));
     let arguments = (0..generics.len())
@@ -5039,7 +5096,23 @@ fn interface(
             .equalities
             .extend(equalities.iter().copied());
     }
+    let mut classes = Vec::new();
+    for &n in inherited.iter().chain(&guards) {
+        if let Some(c) = Marker::of(reader, item.file, reader.node(item.file, n)) {
+            classes.push((0, c));
+        }
+    }
+    if decl.child(K::WheneverClause).is_some() {
+        for (i, g) in generics.iter().enumerate() {
+            for n in guard_nodes(decl, reader.text(item.file), &g.name) {
+                if let Some(c) = Marker::of(reader, item.file, reader.node(item.file, n)) {
+                    classes.push((i + 1, c));
+                }
+            }
+        }
+    }
     let declaration = TraitSig {
+        classes,
         file: item.file,
         node: item.node,
         generics,
@@ -5769,7 +5842,7 @@ fn implementation(
             .filter(|(name, _, _)| {
                 matches!(
                     *name,
-                    "Copy" | "Discard" | "Logical" | "Ambient" | "Literal"
+                    "Copy" | "Discard" | "Logical" | "Ambient" | "Literal" | "Phantom" | "Closed"
                 )
             })
     {

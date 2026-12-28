@@ -367,8 +367,7 @@ pub fn lead_at(t: &super::TraitDecl, indices: Vec<Tm>) -> Vec<TyParam> {
             indices,
             bindings: vec![],
         }],
-        // Any type may implement a trait, linear ones included: a default
-        // body never drops a `Self` value.
+        // Self may be linear unless the receiver is explicitly restricted.
         maybe_linear: true,
         copy: false,
         phantom: false,
@@ -381,6 +380,13 @@ pub fn lead_at(t: &super::TraitDecl, indices: Vec<Tm>) -> Vec<TyParam> {
         copy: false,
         phantom: false,
     }))
+    .map(|mut p| {
+        if let Some(&(copy, discard)) = lookup(&t.param_classes, p.name.as_str()) {
+            p.copy = copy;
+            p.maybe_linear = !discard;
+        }
+        p
+    })
     .collect()
 }
 

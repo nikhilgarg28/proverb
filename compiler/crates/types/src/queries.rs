@@ -6,6 +6,7 @@ mod environment;
 mod matching;
 mod model;
 mod substitute;
+use crate::founded::markers::Marker;
 use crate::items::{
     AdtKind, FnSig, Generic, GenericKind, ImplId, ImplSig, Reader, Sigs, TraitApplication,
     last_segment, std_name,
@@ -1226,17 +1227,25 @@ pub fn unsupported_supertrait(
 ) -> Option<proverb_syntax::Span> {
     let reader = Reader::new(resolved);
     let bounds = reader.node(tr.file, tr.node).child(K::Bounds)?;
-    bounds.children().filter(|node| node.kind() == K::Bound).find_map(|bound| {
-        let path = bound.child(K::PathType);
-        let target = path.and_then(last_segment).and_then(|n| reader.def(tr.file, n.index()));
-        let supported = matches!(target, Some(Def::Item(id)) if resolved.world.item(id).kind == ItemKind::Interface)
-            || (logical_interface
-                && matches!(target, Some(Def::Builtin(i)) if proverb_resolve::names::BUILTIN[i as usize].0 == "Logical"));
-        let represented = supported
-            && bound.child(K::Question).is_none() && bound.child(K::Bang).is_none()
-            && path.is_some_and(|path| path.child(K::ValueArgs).is_none());
-        (!represented).then(|| bound.span())
-    })
+    bounds
+        .children()
+        .filter(|node| node.kind() == K::Bound)
+        .find_map(|bound| {
+            let path = bound.child(K::PathType);
+            let target = path
+                .and_then(last_segment)
+                .and_then(|n| reader.def(tr.file, n.index()));
+            let supported = match target {
+                Some(Def::Item(id)) => resolved.world.item(id).kind == ItemKind::Interface,
+                _ => Marker::of(&reader, tr.file, bound)
+                    .is_some_and(|c| c != Marker::Logical || logical_interface),
+            };
+            let represented = supported
+                && bound.child(K::Question).is_none()
+                && bound.child(K::Bang).is_none()
+                && path.is_some_and(|path| path.child(K::ValueArgs).is_none());
+            (!represented).then(|| bound.span())
+        })
 }
 
 /// Extend the short lookup candidates with the applications implied by their

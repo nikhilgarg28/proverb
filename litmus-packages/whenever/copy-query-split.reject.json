@@ -9,9 +9,6 @@
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "trait Base<Q: ?Discard> {}\ntrait Extra<Q: ?Discard>: Base<Q> whenever Q: Copy {}\nfn use_query<Q, K: Extra<Q>>(x: Q) -> Q { x }\n"
   },
-  "unparsed": {
-    "app/src/lib.prvb": "The whenever clause awaits parser support."
-  },
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "Q: Copy"

@@ -1421,6 +1421,9 @@ structure TraitDecl where
   interface : KTm
   /-- The trait's type parameters after the receiver. -/
   params : List String := []
+  /-- Explicit ownership bounds on Self and the trait parameters.
+  Each entry names its subject and its Copy and Discard requirements. -/
+  paramClasses : List (String × Bool × Bool) := []
   /-- The trait's logical indices, with their types, which may mention
   `Self` and `params` (`gen.trait.logical`). A member's signature, the
   interface and the supertraits may mention them by name. -/
@@ -1460,13 +1463,16 @@ def boundIndices (n : Nat) : List KTm := (List.range n).reverse.map .bound
 
 /-- The type parameters a trait's member signatures are written over:
 `Self`, bounded by the trait at its own parameters, then those parameters.
-`Self` may be linear: any type may implement a trait, so a default body
-never drops a `Self` value. -/
+`Self` may be linear unless the trait requires Discard or Copy. -/
 def TraitDecl.lead (t : TraitDecl) : List TyParam :=
-  { name := "Self",
-    bounds := [{ trait := t.name, args := t.params.map .param, indices := t.indices.map (.var ·.1) }],
-    maybeLinear := true } ::
-    t.params.map ({ name := · })
+  let ps : List TyParam :=
+    { name := "Self",
+      bounds := [{ trait := t.name, args := t.params.map .param, indices := t.indices.map (.var ·.1) }],
+      maybeLinear := true } ::
+      t.params.map ({ name := · })
+  ps.map fun p => match t.paramClasses.lookup p.name with
+    | none => p
+    | some (copy, discard) => { p with copy, maybeLinear := !discard }
 
 /-- An implementation: the closed term it gives for the trait's family at
 the type's model type. -/
@@ -5539,6 +5545,9 @@ def Program.implsOk (P : Program) : Chk Unit := do
   for t in P.traits do
     unless t.maybeLinearAssocs.all (t.assocs.contains ·) do
       throw (err "core.check.trait" s!"unknown associated type marked ?Discard in {t.name}")
+    unless (t.paramClasses.map Prod.fst).eraseDups.length == t.paramClasses.length &&
+        t.paramClasses.all (fun (n,c,d) => (n == "Self" || t.params.contains n) && (!c || d)) do
+      throw (err "core.check.trait" s!"invalid parameter class requirement in {t.name}")
     unless t.copyAssocs.all (t.assocs.contains ·) do
       throw (err "core.check.trait" s!"unknown associated type marked Copy in {t.name}")
     for (m, f) in t.defaults do
@@ -5633,6 +5642,14 @@ def Program.implsOk (P : Program) : Chk Unit := do
           throw (err "core.check.evidence" s!"the evidence of the implementation of {i.trait} does not prove its supertrait {S.trait}")
       if i.args.length != t.params.length then
         throw (err "core.check.trait" s!"the implementation of {i.trait} gives the wrong number of arguments")
+      for (name,copy,discard) in t.paramClasses do
+        let some value := (("Self",i.ty) :: t.params.zip i.args).lookup name
+          | throw (err "core.check.trait" s!"unknown parameter {name} in {t.name}")
+        let under := { P with scope := i.typeParams }
+        unless !copy || isCopyF under 64 value do
+          throw (err "core.check.trait" s!"the implementation of {i.trait} requires {name}: Copy")
+        unless !discard || isDiscardF under 64 value do
+          throw (err "core.check.trait" s!"the implementation of {i.trait} requires {name}: Discard")
       for N in t.assocs do
         let some value := i.assocTys.lookup N
           | throw (err "core.check.trait" s!"the implementation of {i.trait} gives no type {N}")

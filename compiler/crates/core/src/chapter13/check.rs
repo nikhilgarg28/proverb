@@ -5451,6 +5451,16 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
         "unknown associated type marked ?Discard in {}",
         t.name
     );
+    for (i, (name, (copy, discard))) in t.param_classes.iter().enumerate() {
+        need!(
+            (name == "Self" || t.params.contains(name))
+                && (!*copy || *discard)
+                && !t.param_classes[..i].iter().any(|(n, _)| n == name),
+            Rule::CheckTrait,
+            "invalid parameter class requirement in {}",
+            t.name
+        );
+    }
     need!(
         t.copy_assocs.iter().all(|n| t.assocs.contains(n)),
         Rule::CheckTrait,
@@ -5718,6 +5728,31 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
             )
         }
         let under = k.scoped(i.type_params.clone());
+        // The default body sees the same classes that this check
+        // establishes at each implementation, even an unused one.
+        for (name, (copy, discard)) in &t.param_classes {
+            let value = if name == "Self" {
+                &i.ty
+            } else if let Some(j) = t.params.iter().position(|n| n == name) {
+                &i.args[j]
+            } else {
+                fail!(Rule::CheckTrait, "unknown parameter {} in {}", name, t.name)
+            };
+            need!(
+                !*copy || under.copy(st, value),
+                Rule::CheckTrait,
+                "the implementation of {} requires {}: Copy",
+                i.r#trait,
+                name
+            );
+            need!(
+                !*discard || under.discard(st, 64, value),
+                Rule::CheckTrait,
+                "the implementation of {} requires {}: Discard",
+                i.r#trait,
+                name
+            );
+        }
         for n in &t.assocs {
             let Some(value) = lookup(&i.assoc_tys, n.as_str()) else {
                 fail!(

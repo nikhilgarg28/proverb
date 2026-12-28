@@ -342,7 +342,7 @@ gen-trait/required-member-no-default.reject.prvb:4 P0225: reported
 gen-trait/runtime-body-uses-trait-law-variant-2.reject.prvb:11 P0312: reported
 gen-trait/supertrait-bounds-generic-callers-variant-2.reject.prvb:4 P0103: reported
 gen-trait/supertrait-bounds-generic-callers-variant-3.reject.prvb:4 P0103: reported
-gen-trait/supertrait-bounds-generic-callers.reject.prvb:4 P0225: reported
+gen-trait/supertrait-bounds-generic-callers.reject.prvb:7 P0225: reported
 gen-trait/supertrait-type-from-its-impl.reject.prvb:15 P0200: reported
 gen-trait/supertrait-type-keeps-parameters-apart.reject.prvb:16 P0312: reported
 gen-trait/unused-false-law.reject.prvb:4 P0312: reported

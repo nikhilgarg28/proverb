@@ -14388,6 +14388,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     default: None,
                     in_contract: false,
                     closed: false,
+                    phantom: false,
+                    literal: false,
                     counts: false,
                 });
                 let Some(entries) = entries else { continue };
@@ -15571,6 +15573,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 default: None,
                 in_contract: false,
                 closed: false,
+                phantom: false,
+                literal: false,
                 counts: false,
             });
             self.opened.push(Opened {

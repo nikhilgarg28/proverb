@@ -1793,6 +1793,10 @@ pub struct OwnModel {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TraitDecl {
+    /// Explicit ownership requirements on Self or a trait argument.
+    /// Each pair gives the Copy and Discard requirements in that order.
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub param_classes: Vec<(String, (bool, bool))>,
     pub name: String,
     pub interface: Tm,
     /// The trait's type parameters after the receiver.

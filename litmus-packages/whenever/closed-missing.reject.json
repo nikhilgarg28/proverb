@@ -9,9 +9,6 @@
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "trait Cloning {}\ntrait CopyClone: Cloning whenever Self: Closed {}\nimpl Cloning for u32 {}\n"
   },
-  "unparsed": {
-    "app/src/lib.prvb": "The whenever clause awaits parser support."
-  },
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "CopyClone for u32"

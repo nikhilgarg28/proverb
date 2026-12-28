@@ -510,6 +510,21 @@ def main : IO UInt32 := do
     let ok := rule == (if ps == [2] then "ok" else "types.tuple.dependent")
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} unused dependent tuple {ps}: {rule}"
+  -- RFC 0178. The class is a requirement even without a default method
+  -- or a caller. Mutate the receiver independently of its associated value.
+  let some family := dropCases.find? (·.name == "an associated value declared Copy that is Copy")
+    | throw (IO.userError "missing Family class control")
+  for (ty,requireCopy,expect) in [(Ty.bool,true,"ok"), (.named "Ticket" [] [] [],false,"ok"),
+      (.named "Ticket" [] [] [],true,"core.check.trait")] do
+    let test := {family with
+      traits := family.traits.map fun t => { t with paramClasses := [("Self",requireCopy,true)] }
+      impls := family.impls.map fun i => if i.trait == "Family" then {i with ty} else i }
+    let rule := match (traitProgram P test).check with
+      | .ok _ => "ok"
+      | .error e => e.rule
+    if rule != expect then
+      bad := bad + 1
+      IO.println s!"FAIL receiver class, expected {expect}, got {rule}"
   for t in traitCases do
     let (got, rule) := match (traitProgram P t).check with
       | .ok _ => ("ok", "ok")

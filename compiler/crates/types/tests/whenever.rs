@@ -22,7 +22,7 @@ fn guard_shape_and_parameter_identity() {
     for (tail, fragment) in [
         ("trait C<X,Y>: A<Y,X> whenever X: P {}", "carry X"),
         ("trait C<X,Y>: A<X,X> whenever X: P {}", "carry Y"),
-        ("trait C<X,Y>: A<X,Y> whenever Self: Copy {}", "guard"),
+        ("trait C<X,Y>: A<X,Y> whenever Self: ?Discard {}", "guard"),
         ("trait C<X,Y>: A<X,Y> whenever bool: P {}", "type parameter"),
         (
             "trait C<X,Y>: A<X,Y> whenever X: P { type Output; }",
@@ -150,4 +150,47 @@ fn many_anchors() {
             eprintln!("{n} anchors {clause} {:?}", start.elapsed());
         }
     }
+}
+
+#[test]
+fn marker_prerequisites_are_checked_in_both_directions() {
+    let base = "trait A {} trait C: A whenever Self: Copy {}";
+    verify(&format!("{base} impl A for u32 {{}}"), Some("C for u32"));
+    verify(
+        &format!("{base} struct R {{}} impl A for R {{}} impl C for R {{}}"),
+        Some("R: Copy"),
+    );
+    verify(
+        "trait A {} trait C: A whenever Self: Copy where Self: Discard {}",
+        None,
+    );
+    verify(
+        "trait A {} trait C: A whenever Self: Discard where Self: Copy {}",
+        Some("restate"),
+    );
+    verify(
+        "trait A {} trait C: A whenever Self: Closed {} trait Visit { fn go<T: C>(); }",
+        Some("cannot be bounded `Closed`"),
+    );
+    verify(
+        "trait A {} trait C: A whenever Self: Copy {} struct R {} impl Copy for R {}",
+        Some("derived"),
+    );
+}
+
+#[test]
+fn changing_a_field_bound_changes_coverage() {
+    let src = "trait A {} trait C: A whenever Self: Copy {}
+        #[derive(Copy)] struct Bag<T: ?Discard> { x: T }
+        impl<T: ?Discard> A for Bag<T> {}
+        impl<T: Copy> C for Bag<T> {}";
+    verify(src, None);
+    verify(
+        &src.replace("impl<T: Copy>", "impl<T>"),
+        Some("Bag<T>: Copy"),
+    );
+    verify(
+        &src.replace("impl<T: Copy> C for Bag<T> {}", ""),
+        Some("C for Bag<T>"),
+    );
 }
