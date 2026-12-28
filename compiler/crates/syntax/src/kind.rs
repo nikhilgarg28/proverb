@@ -5,7 +5,8 @@ macro_rules! kinds {
         tokens { $($tok:ident $tok_text:literal,)* }
         keywords { $($kw:ident $kw_text:literal,)* }
         nodes { $($node:ident,)* }
-        selected { $($made:ident $made_text:literal,)* }
+        trailing_tokens { $($tail:ident $tail_text:literal,)* }
+        trailing_nodes { $($extra:ident,)* }
     ) => {
         #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
         #[repr(u16)]
@@ -13,8 +14,8 @@ macro_rules! kinds {
             $($tok,)*
             $($kw,)*
             $($node,)*
-            // tokens that no text has: configuration selection makes them
-            $($made,)*
+            $($tail,)*
+            $($extra,)*
         }
 
         impl Kind {
@@ -32,7 +33,7 @@ macro_rules! kinds {
 
             /// All token and node kinds in tag order, including recovery kinds.
             pub const ALL: &[Kind] = &[$(Kind::$tok,)* $(Kind::$kw,)* $(Kind::$node,)*
-                $(Kind::$made,)*];
+                $(Kind::$tail,)* $(Kind::$extra,)*];
 
             /// The kind's place among all of them.
             pub fn tag(self) -> [u8; 2] {
@@ -56,7 +57,7 @@ macro_rules! kinds {
             }
 
             pub fn is_token(self) -> bool {
-                matches!(self, $(Kind::$tok)|* | $(Kind::$kw)|* | $(Kind::$made)|*)
+                matches!(self, $(Kind::$tok)|* | $(Kind::$kw)|* | $(Kind::$tail)|*)
             }
 
             /// How a token of this kind is named in a message: its text in
@@ -65,7 +66,7 @@ macro_rules! kinds {
                 match self {
                     $(Kind::$tok => $tok_text,)*
                     $(Kind::$kw => concat!("`", $kw_text, "`"),)*
-                    $(Kind::$made => $made_text,)*
+                    $(Kind::$tail => $tail_text,)*
                     _ => "syntax",
                 }
             }
@@ -76,7 +77,8 @@ macro_rules! kinds {
                     $(Kind::$tok => stringify!($tok),)*
                     $(Kind::$kw => stringify!($kw),)*
                     $(Kind::$node => stringify!($node),)*
-                    $(Kind::$made => stringify!($made),)*
+                    $(Kind::$tail => stringify!($tail),)*
+                    $(Kind::$extra => stringify!($extra),)*
                 }
             }
         }
@@ -142,11 +144,6 @@ kinds! {
         Question "`?`",
         At "`@`",
         Hash "`#`",
-        // the backquotes around a template (`macro.template`)
-        TemplateOpen "a backquote",
-        TemplateClose "a closing backquote",
-        // before a splice in a template (`macro.template.splice`)
-        Dollar "`$`",
         // text the lexer could make nothing of; it has been reported
         Unknown "text that is not Proverb",
         Eof "the end of the file",
@@ -379,6 +376,21 @@ kinds! {
         Args,
         NamedPerms,
         PermEntry,
+        CaptureList,
+        Capture,
+    }
+    // Syntax tags participate in declaration identities. Append to the
+    // existing sequence so a new token leaves ordinary impl paths intact.
+    trailing_tokens {
+        // the text of a branch that an `if cfg!(..)` leaves out (`cfg.helpers`)
+        LeftOut "code that the configuration leaves out",
+        // the backquotes around a template (`macro.template`)
+        TemplateOpen "a backquote",
+        TemplateClose "a closing backquote",
+        // before a splice in a template (`macro.template.splice`)
+        Dollar "`$`",
+    }
+    trailing_nodes {
         // `macro fn name(..) -> R { .. }` (`macro.fn`): a `MacroWord`, then
         // the children of a `FnItem`
         MacroItem,
@@ -388,12 +400,6 @@ kinds! {
         TemplateExpr,
         // `$name` or `$( e )` in a template (`macro.template.splice`)
         Splice,
-        CaptureList,
-        Capture,
-    }
-    selected {
-        // the text of a branch that an `if cfg!(..)` leaves out (`cfg.helpers`)
-        LeftOut "code that the configuration leaves out",
     }
 }
 
