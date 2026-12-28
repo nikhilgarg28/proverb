@@ -691,6 +691,55 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### What a proof strategy sees
+
+[StrategyGoal](StrategyGoal.lean) starts with the context of a hole.
+Its goal has the proposition due there and the same whole facts, newest
+first. Each fact keeps its identity. The [chapter 120 amendment](../../../spec/120-proposed-without-rewrite.md)
+removed the old sentence about statement rewrites. A substitution inside
+a strategy still changes only its own goal.
+
+[StrategyTerm](StrategyTerm.lean) describes the evaluated syntax behind
+`want` and `says`. References use the nearest enclosing binder, counting
+an implication even though it binds no named variable. Free references
+keep their resolved identities. Comparing two descriptions tests their
+syntax. For instance, commuting a conjunction can change its description
+while preserving its meaning.
+
+[TermArms](TermArms.lean) uses an unlisted form to prove the need for
+an unguarded rest arm. Listing every public tag leaves that form
+uncovered. [StrategyAccess](StrategyAccess.lean) checks the private type
+boundary. Seeing a function's symbol grants no opening permission.
+The only way a strategy description yields evidence is through proof
+reconstruction and a kernel check at the actual goal.
+[TermCases](TermCases.lean) includes a description that passes the
+example kernel at one goal and fails at another. The general law
+assumes a sound kernel and makes no assumption about the strategy.
+
+### Rewriting a goal or a fact
+
+[StrategyFind](StrategyFind.lean) characterizes the first result by
+preorder, with absence exactly when every part fails.
+[StrategySwap](StrategySwap.lean) visits the original goal once,
+replacing all occurrences of the chosen left side. If the replacement
+contains that same side, it stays intact. The proof uses congruence at
+all surrounding binders and assumes resolved, capture-free identities.
+
+[StrategyOpen](StrategyOpen.lean) repeats this operation once per name
+in the given order. [StrategyEncoding](StrategyEncoding.lean) connects
+real subterms to the equation matcher below. The conversion back succeeds
+exactly on complete encodings. A partial application of a function is a
+term. Half of the internal encoding of an `if` is not a term.
+
+[StrategyFacts](StrategyFacts.lean) applies identity facts from newest
+to oldest, keeping the original fact list. A separate operation rewrites
+a fact and adds the result alongside the original. [StrategyCases](StrategyCases.lean)
+checks the two orders of substitution, repeated occurrences, opening
+`max` inside an inequality, and the known and unknown list arguments of
+`append`. The list match is one of the forms without a public tag.
+Full simplification, learning, splitting and strategy execution remain
+separate obligations.
+
 ### Finding an equation for a name
 
 [EquationPattern](EquationPattern.lean) matches a resolved left side
@@ -717,8 +766,7 @@ Without that fact the step gives no equation, and `a = 10` witnesses
 why the unconditional equation would be false.
 
 [EquationCases](EquationCases.lean) covers the lookup step in the
-remaining RFC 0101 fixtures. Ordered traversal, simplification and
-kernel proof reconstruction are separate obligations. In `dot`, two
+remaining RFC 0101 equation fixtures. In `dot`, two
 parameters decrease on every call. If both have the same constructor
 status, either termination witness gives the identical lookup. For
 `dot(xs, Nil)` with unknown `xs`, the two choices disagree. The
@@ -756,8 +804,8 @@ also needs a known constructor. Expansion leaves recursive calls intact.
 A stated decision agrees with the opened body when a body decision is
 available. Otherwise the call stays opaque. [OpeningCases](OpeningCases.lean)
 distinguishes one opening from two and checks what the facts available
-at each step actually imply. Choosing occurrences and executing the
-whole ordered strategy remain open.
+at each step actually imply. Ordered selection for `open` is covered
+above. Executing the whole strategy remains open.
 
 [KnownIdentity](KnownIdentity.lean) compares numeric and boolean values
 and reduces library and derived constructor comparisons. Distinct tags

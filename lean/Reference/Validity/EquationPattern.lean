@@ -14,6 +14,8 @@ inductive Atom where
   | localId (id : Nat)
   | number (value : Int)
   | form (id : Nat)
+  | typeName (id : Nat)
+  | unlisted (id : Nat)
   deriving DecidableEq
 
 -- spec: logic.strategy.equation

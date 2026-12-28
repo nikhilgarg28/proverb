@@ -831,6 +831,37 @@ example : RuleTask.apply (some (Transforms.StrategyEquation.stage (goal 1) repea
 
 end
 
+section
+open Validity.StrategyCases Validity.StrategyTerm Validity.StrategyGoal
+open Validity.TermCases (kernel)
+
+example : RuleTask.apply (some (Transforms.StrategyTerm.stage [none,some 0] x))
+    .pending = .advance (.filled (.leaf (.bound 1))) := rfl
+example : RuleTask.apply (some (Transforms.TermArms.stage Validity.TermArms.listed))
+    .pending = .reject .otherForms := rfl
+example : RuleTask.apply (some (Transforms.TermArms.stage [⟨.binding 0,false⟩]))
+    .pending = .advance (.filled ()) := rfl
+example : RuleTask.apply (some (Transforms.StrategyGoal.stage ⟨x,[xy,yz]⟩))
+    .pending = .advance (.filled ⟨x,[yz,xy]⟩) := rfl
+example : RuleTask.apply (some (Transforms.StrategyAccess.stage kernel ⟨x,[]⟩ 2
+    (.openWith (.symbol (.fn 8))))) .pending = .reject .expectedName := rfl
+example : RuleTask.apply (some (Transforms.StrategyAccess.stage kernel ⟨x,[]⟩ 2
+    (.directly (.fact xy)))) .pending = .reject .description := rfl
+example : RuleTask.apply (some (Transforms.StrategyAccess.stage kernel ⟨x,[]⟩ 2
+    (.fields .goal))) .pending = .reject (.privateFields .goal) := rfl
+example : RuleTask.apply (some (Transforms.StrategyAccess.stage kernel ⟨y,[]⟩ 2
+    (.proveBy (some 1)))) .pending = .advance (.filled (.proof 1)) := rfl
+example : RuleTask.apply (some (Transforms.StrategyFind.stage maximum
+    (.pair .same (call 8 x y) (call 8 x z)))) .pending =
+    .advance (.filled (some ⟨call 8 x y,body x y⟩)) := rfl
+example : RuleTask.apply (some (Transforms.StrategySwap.stage ⟨x,y⟩ ⟨.pair .same x x,[xy]⟩))
+    .pending = .advance (.filled ⟨.pair .same y y,[xy]⟩) := rfl
+example : RuleTask.apply (some (Transforms.StrategyOpen.stage [rename 12 8,maximum]
+    ⟨call 12 x y,[xy]⟩)) .pending = .advance (.filled ⟨body x y,[xy]⟩) := rfl
+example : RuleTask.apply (some (Transforms.StrategyFacts.stage ⟨px x,[xy,yz]⟩))
+    .pending = .advance (.filled ⟨px z,[xy,yz]⟩) := rfl
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -873,7 +904,13 @@ run_cmd do
         `Reference.Validity.OpeningCases, `Reference.Validity.KnownIdentity,
         `Reference.Validity.KnownValues, `Reference.Validity.EquationPattern,
         `Reference.Validity.StrategyEquation, `Reference.Validity.EquationLaw,
-        `Reference.Validity.EquationCases, `Reference.Validity.EquationPremise].any
+        `Reference.Validity.EquationCases, `Reference.Validity.EquationPremise,
+        `Reference.Validity.StrategyTerm, `Reference.Validity.TermArms,
+        `Reference.Validity.StrategyGoal, `Reference.Validity.StrategyAccess,
+        `Reference.Validity.TermCases, `Reference.Validity.StrategyFind,
+        `Reference.Validity.StrategySwap, `Reference.Validity.StrategyOpen,
+        `Reference.Validity.StrategyEncoding, `Reference.Validity.StrategyFacts,
+        `Reference.Validity.StrategyCases].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

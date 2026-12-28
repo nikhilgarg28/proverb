@@ -75,6 +75,17 @@ import Reference.Validity.StrategyEquation
 import Reference.Validity.EquationLaw
 import Reference.Validity.EquationCases
 import Reference.Validity.EquationPremise
+import Reference.Validity.StrategyTerm
+import Reference.Validity.TermArms
+import Reference.Validity.StrategyGoal
+import Reference.Validity.StrategyAccess
+import Reference.Validity.TermCases
+import Reference.Validity.StrategyFind
+import Reference.Validity.StrategySwap
+import Reference.Validity.StrategyOpen
+import Reference.Validity.StrategyEncoding
+import Reference.Validity.StrategyFacts
+import Reference.Validity.StrategyCases
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases

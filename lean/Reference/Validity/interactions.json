@@ -2787,7 +2787,7 @@
       "logic.strategy.equation",
       "logic.strategy.steps"
     ],
-    "open": "Resolve the multiple-position case in strategy-structural-position and compose lookup with the ordered strategy operations and ordinary goal checking.",
+    "open": "Resolve the multiple-position case in strategy-structural-position and supply ordinary goal checking.",
     "evidence": [
       {
         "proof": "StrategyEquation.shared",
@@ -2828,6 +2828,122 @@
           "logic.fn.total.nested"
         ],
         "scope": "The common decreasing list can contain two positions with different constructor evidence. The position matters for availability."
+      }
+    ]
+  },
+  "The visible goal and private strategy values": {
+    "rules": [
+      "logic.strategy.equation",
+      "logic.strategy.goal",
+      "logic.strategy.term",
+      "ops.match.exhaustive"
+    ],
+    "open": "Compose ordinary fact collection and evaluation with presentation and the full proof reconstruction pipeline.",
+    "evidence": [
+      {
+        "proof": "StrategyGoal.wanted",
+        "rules": [
+          "logic.strategy.goal",
+          "logic.strategy.term"
+        ],
+        "scope": "The goal view describes the exact proposition due at the hole."
+      },
+      {
+        "proof": "StrategyGoal.stated",
+        "rules": [
+          "logic.strategy.goal",
+          "logic.strategy.term"
+        ],
+        "scope": "A fact is read through the same description judgment."
+      },
+      {
+        "proof": "StrategyGoal.whole",
+        "rules": [
+          "logic.strategy.goal",
+          "logic.strategy.term"
+        ],
+        "scope": "A conjunction is one captured fact with a Both view."
+      },
+      {
+        "proof": "TermArms.exhaustive",
+        "rules": [
+          "logic.strategy.term",
+          "ops.match.exhaustive"
+        ],
+        "scope": "Full coverage of the term type requires and follows from a rest arm."
+      },
+      {
+        "proof": "StrategyAccess.unchanged",
+        "rules": [
+          "logic.strategy.goal",
+          "logic.strategy.term",
+          "logic.strategy.equation"
+        ],
+        "scope": "Observation of a symbol cannot grant permission to open a definition."
+      }
+    ]
+  },
+  "Selecting and applying one strategy equation": {
+    "rules": [
+      "logic.eq.replace",
+      "logic.strategy.equation",
+      "logic.strategy.goal",
+      "logic.strategy.steps",
+      "logic.strategy.term"
+    ],
+    "open": "Extend congruence and lookup through complete execution, including simplification, learning and conditional steps.",
+    "evidence": [
+      {
+        "proof": "StrategyOpen.named",
+        "rules": [
+          "logic.strategy.equation",
+          "logic.strategy.steps",
+          "logic.eq.replace"
+        ],
+        "scope": "A checked lemma or definition with a compatible denotation supplies a lawful lookup."
+      },
+      {
+        "proof": "StrategyOpen.proof",
+        "rules": [
+          "logic.strategy.steps",
+          "logic.eq.replace"
+        ],
+        "scope": "A proof after a sequence of named openings transports back over every step."
+      },
+      {
+        "proof": "StrategySwap.proof",
+        "rules": [
+          "logic.strategy.steps",
+          "logic.eq.replace"
+        ],
+        "scope": "The original goal follows from its replacement along an actual identity."
+      },
+      {
+        "proof": "StrategyFacts.preserved",
+        "rules": [
+          "logic.strategy.steps",
+          "logic.eq.replace",
+          "logic.strategy.goal"
+        ],
+        "scope": "Substitution preserves the entire context shown to a strategy."
+      },
+      {
+        "proof": "StrategyCases.rewritten_fact",
+        "rules": [
+          "logic.strategy.steps",
+          "logic.eq.replace",
+          "logic.strategy.goal"
+        ],
+        "scope": "The most recent equation rewrites an older fact and the result is added without removing either original."
+      },
+      {
+        "proof": "StrategyCases.list_body",
+        "rules": [
+          "logic.strategy.steps",
+          "logic.strategy.equation",
+          "logic.strategy.term"
+        ],
+        "scope": "A known constructor opens append to an unlisted match form. An unknown constructor leaves its call alone."
       }
     ]
   }

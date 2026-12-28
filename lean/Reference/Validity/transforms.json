@@ -524,6 +524,83 @@
     }
   },
   "Proof obligations": {
+    "StrategyCases": {
+      "Reference.Validity.StrategyCases.maximum": ["max_iff"],
+      "Reference.Validity.StrategyEncoding.readBack": ["partial_operator"],
+      "Reference.Validity.StrategyFacts.add": ["rewritten_fact"],
+      "Reference.Validity.StrategyFacts.substitute": ["implication_pair", "newest_first"],
+      "Reference.Validity.StrategyFind.seek": ["one_equation", "priority"],
+      "Reference.Validity.StrategyOpen.applyName": ["duplicates"],
+      "Reference.Validity.StrategyOpen.openNames": ["no_step", "steps"],
+      "Reference.Validity.StrategyOpen.run": ["list_body", "ordered_names"]
+    },
+    "StrategyFacts": {
+      "Reference.Validity.StrategyFacts.add": ["added"],
+      "Reference.Validity.StrategyFacts.equation": ["extracted", "no_equation"],
+      "Reference.Validity.StrategyFacts.substitute": ["preserved"],
+      "Reference.Validity.StrategyFacts.useFact": ["used"],
+      "Reference.Validity.StrategyFacts.withEq": ["with_iff"],
+      "evidence": ["along", "carried", "proof"],
+      "stage": ["stage"]
+    },
+    "StrategyEncoding": {
+      "Reference.Validity.StrategyEncoding.encode": ["distinct"],
+      "Reference.Validity.StrategyEncoding.parse": ["parsed", "represents"],
+      "Reference.Validity.StrategyEncoding.readBack": ["inverse"],
+      "evidence": ["pushed"]
+    },
+    "StrategyOpen": {
+      "Reference.Validity.StrategyOpen.applyName": ["once"],
+      "Reference.Validity.StrategyOpen.lookup": ["offered"],
+      "Reference.Validity.StrategyOpen.openNames": ["opened"],
+      "Reference.Validity.StrategyOpen.run": ["ordered"],
+      "evidence": ["named", "preserves", "proof"],
+      "stage": ["stage"]
+    },
+    "StrategySwap": {
+      "Reference.Validity.StrategySwap.replace": ["absent", "hit", "replaced"],
+      "Reference.Validity.StrategySwap.swap": ["swapped"],
+      "evidence": ["proof", "sound"],
+      "stage": ["stage"]
+    },
+    "StrategyFind": {
+      "Reference.Validity.StrategyFind.seek": ["first", "found", "none_iff"],
+      "evidence": ["append", "origin", "root", "unique"],
+      "stage": ["stage"]
+    },
+    "TermCases": {
+      "Reference.Validity.StrategyAccess.admit": ["check_goal"],
+      "Reference.Validity.StrategyGoal.want": ["at_three", "on_left"],
+      "Reference.Validity.StrategyTerm.describe": ["nested"],
+      "Reference.Validity.StrategyTerm.same": ["equivalent", "unequal"],
+      "Reference.Validity.TermCases.chooseStep": ["by_form"]
+    },
+    "StrategyAccess": {
+      "Reference.Validity.StrategyAccess.admit": ["describes", "rejected", "sealed", "symbol"],
+      "evidence": ["sound", "unchanged"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.StrategyAccess.admit": ["accepted"]
+    },
+    "StrategyGoal": {
+      "Reference.Validity.StrategyGoal.present": ["loop", "membership", "newest", "presented", "whole"],
+      "Reference.Validity.StrategyGoal.says": ["stated"],
+      "Reference.Validity.StrategyGoal.want": ["wanted"],
+      "evidence": ["order"],
+      "stage": ["stage"]
+    },
+    "TermArms": {
+      "Reference.Validity.TermArms.check": ["all_tags", "rejects"],
+      "Reference.Validity.TermArms.rest": ["universal"],
+      "evidence": ["exhaustive", "fallback"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.TermArms.check": ["accepts"]
+    },
+    "StrategyTerm": {
+      "Reference.Validity.StrategyTerm.describe": ["curried", "described", "implication"],
+      "Reference.Validity.StrategyTerm.index": ["distance", "free_iff", "indexed"],
+      "Reference.Validity.StrategyTerm.same": ["alike"],
+      "stage": ["stage"]
+    },
     "EquationPremise": {
       "Reference.Validity.StrategyEquation.equation": ["available", "second", "without"],
       "evidence": ["discharge", "law", "of_both"]

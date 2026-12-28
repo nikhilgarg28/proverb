@@ -4356,6 +4356,45 @@
     "open": "Prove the individual strategy, hole, call and transport steps, their locality and the block examples.",
     "parts": [
       {
+        "quote": "- **In what is to be proved**, by a step of a strategy (`logic.strategy.steps`): `g.substitute()` along the facts that are equations, `g.swap(e)` along one equation, and `g.open(names!(f))` along the definition `f`, or along the lemma `f` when its result is an equation.",
+        "scope": "Goal-only replacement by the named, single and fact-list steps on resolved trees.",
+        "exhaustive": "Arbitrary lawful lookups, equations and ordered fact lists give the specified result and transport the goal proof.",
+        "proofs": [
+          "StrategySwap.hit",
+          "StrategySwap.replaced",
+          "StrategySwap.absent",
+          "StrategySwap.swapped",
+          "StrategySwap.sound",
+          "StrategySwap.proof",
+          "StrategyOpen.once",
+          "StrategyOpen.ordered",
+          "StrategyOpen.opened",
+          "StrategyOpen.preserves",
+          "StrategyOpen.proof",
+          "StrategyOpen.named",
+          "StrategyFacts.used",
+          "StrategyFacts.along",
+          "StrategyFacts.preserved",
+          "StrategyFacts.proof",
+          "StrategyCases.steps",
+          "StrategyCases.duplicates",
+          "StrategyCases.no_step",
+          "StrategyCases.ordered_names",
+          "StrategyCases.newest_first"
+        ]
+      },
+      {
+        "quote": "- **In a fact**, by a step that adds what comes out as another fact: `g.learn(names!(f))` along definitions and lemmas, and `g.have(f.with(e))` along one equation. `g.substitute()` leaves the facts as they are. `g.search(names!(..))` does both.",
+        "scope": "A rewritten fact can be added while retaining the old facts. Substitution alone preserves them exactly.",
+        "proofs": [
+          "StrategyFacts.with_iff",
+          "StrategyFacts.added",
+          "StrategyFacts.preserved",
+          "StrategyFacts.carried",
+          "StrategyCases.rewritten_fact"
+        ]
+      },
+      {
         "quote": "- **In the type of a value**, by `t by h` (`logic.transport`).",
         "scope": "At selected positions, each step uses one proof of identity and preserves the denotations of all arguments. A proof of a directed inequality cannot serve as a replacement.",
         "proofs": [
@@ -4369,13 +4408,16 @@
       },
       {
         "quote": "Only `===` is replaced along. A fact `p <==> q` is used by its two halves, `p ==> q` and `q ==> p`.",
-        "scope": "A replacement requires an actual identity. Elimination transports arbitrary facts and dependent values. The two implications are available for an iff, which is never a substitution equation.",
+        "scope": "A replacement requires an actual identity. Elimination transports arbitrary facts and dependent values. The two implications are available for an iff, which is never a substitution equation. The two implications cannot be extracted as an identity fact.",
         "proofs": [
           "LogicalComparison.equations",
           "LogicalComparison.replacement",
           "LogicalComparison.transport",
           "LogicalComparison.biconditional",
-          "LogicalComparison.transport_type"
+          "LogicalComparison.transport_type",
+          "StrategyFacts.extracted",
+          "StrategyFacts.no_equation",
+          "StrategyCases.implication_pair"
         ]
       }
     ]
@@ -4965,7 +5007,7 @@
     "parts": [
       {
         "quote": "A name gives equations. A definition `f` gives `f(xs) === body` for one opening of a call, as `unfold!` does.",
-        "scope": "Instantiate a definition at a resolved call by substituting in its body once. Retain nested calls and require the same owner and argument tuple.",
+        "scope": "Instantiate a definition at a resolved call by substituting in its body once. Retain nested calls and require the same owner and argument tuple. For an authorized name, the curried encoding of each resolved subterm has a unique inverse. Returned terms pass through this same representation when a strategy opens the name.",
         "exhaustive": "Any arity including zero gives a full spine. Matching it recovers each actual argument uniquely. The successful equation has the queried term on the left and precisely the instantiated body on the right.",
         "proofs": [
           "DecisionOpening.permission",
@@ -4984,7 +5026,19 @@
           "EquationCases.one",
           "EquationCases.generic",
           "EquationLaw.sound",
-          "EquationLaw.transport"
+          "EquationLaw.transport",
+          "StrategyAccess.unchanged",
+          "StrategyOpen.offered",
+          "StrategyOpen.named",
+          "StrategyEncoding.parsed",
+          "StrategyEncoding.pushed",
+          "StrategyEncoding.represents",
+          "StrategyEncoding.inverse",
+          "StrategyEncoding.distinct",
+          "StrategyCases.max_iff",
+          "StrategyCases.steps",
+          "StrategyCases.list_body",
+          "StrategyCases.partial_operator"
         ]
       },
       {
@@ -5065,21 +5119,104 @@
       "litmus-packages/proof-strategies/unknown-argument.reject.json": "EquationCases.unknown"
     }
   },
+  "logic.strategy.goal": {
+    "complete": "The starting context is exactly that of the hole, with saved fact identities and evaluated propositions. The rule governs the projection of that context and the private type boundary. Ordinary context formation, the strategy run, proof reconstruction and the kernel are separately governed inputs. RFC 0120 removed the reference to an active rewrite.",
+    "parts": [
+      {
+        "quote": "A `Goal` describes a proposition to prove and the facts for it. The goal a strategy is given has the facts that a hole at the same place has (`logic.hole.fact`), each as it is written and not its parts. An active `rewrite` changes the proposition and not the facts.",
+        "scope": "Show the proposition due and precisely the facts supplied to the hole. Keep each compound proposition as a single fact. The deleted active rewrite sentence contributes no transformation.",
+        "exhaustive": "For every ordered hole context, presentation transports every original fact with its identity and syntactic structure. No fact can be inserted, split or dropped. There is no statement rewrite parameter.",
+        "authority": {
+          "rfc": "0120",
+          "chapter": "spec/120-proposed-without-rewrite.md",
+          "passage": "`logic.strategy.goal`: \"An active `rewrite` changes the proposition and not the facts\" goes."
+        },
+        "proofs": [
+          "StrategyGoal.presented",
+          "StrategyGoal.membership",
+          "StrategyGoal.whole",
+          "StrategyGoal.loop",
+          "StrategyFacts.preserved"
+        ]
+      },
+      {
+        "quote": "`g.want()` is the proposition and `g.facts()` the list of facts, the newest first; `f.says()` is what a fact `f` states.",
+        "scope": "Read the goal and each fact in the same term language. Facts are newest first, including ties in what two facts say.",
+        "exhaustive": "The order relation is equivalent to reversing the entire chronological context. The most recent two facts remain in order even with an arbitrary older prefix.",
+        "proofs": [
+          "StrategyGoal.order",
+          "StrategyGoal.wanted",
+          "StrategyGoal.stated",
+          "StrategyGoal.newest",
+          "TermCases.by_form",
+          "TermCases.on_left",
+          "TermCases.at_three",
+          "StrategyFacts.added",
+          "StrategyCases.rewritten_fact"
+        ]
+      },
+      {
+        "quote": "`Goal`, `Fact`, `Equation`, `Proof`, `Name` and `Symbol` are logical types of `std::proof` with private fields, so only `names!` and the steps of `logic.strategy.steps` make a value of one.",
+        "scope": "User field construction is forbidden for all six private logical types. Legitimate values enter as already authorized names and results of the typed goal and step interfaces.",
+        "exhaustive": "The check quantifies over every private type and distinguishes every possible access request. A symbol never confers a name.",
+        "proofs": [
+          "StrategyAccess.sealed",
+          "StrategyAccess.accepted",
+          "StrategyAccess.rejected",
+          "StrategyAccess.symbol",
+          "StrategyAccess.unchanged",
+          "StrategyGoal.presented",
+          "StrategyFacts.added"
+        ]
+      },
+      {
+        "quote": "A `Proof` or a `Fact` describes a proof and is none: it has no type `@(P)`, and no expression turns one into a proof except `prove!` with `by`.",
+        "scope": "Neither description is proof evidence. At a prove-by site a returned description must rebuild into evidence accepted by the kernel for this goal.",
+        "exhaustive": "Both directions of the boundary judgment distinguish a missing result, failed reconstruction, kernel rejection and the exact evidence returned. Soundness requires only the kernel law, independently of what the strategy returned.",
+        "proofs": [
+          "StrategyAccess.describes",
+          "StrategyAccess.accepted",
+          "StrategyAccess.rejected",
+          "StrategyAccess.sound",
+          "TermCases.check_goal"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/proof-strategies/fact-at-a-value.accept.json": "TermCases.at_three",
+      "litmus-packages/proof-strategies/fact-rewritten.accept.json": "StrategyCases.rewritten_fact",
+      "litmus-packages/proof-strategies/in-a-loop.accept.json": "StrategyGoal.loop",
+      "litmus-packages/proof-strategies/reads-the-goal.accept.json": "TermCases.by_form",
+      "litmus-packages/proof-strategies/builds-a-goal.reject.json": "StrategyAccess.sealed",
+      "litmus-packages/proof-strategies/strategy-as-a-proof.reject.json": "StrategyAccess.describes"
+    }
+  },
   "logic.strategy.steps": {
-    "open": "Cover ordered traversal of available equations over arbitrary goals, proof reconstruction and the remaining strategy operations.",
+    "open": "Cover simplifying and learning, decisions from facts, specialization, conditional splitting, proof construction, the remaining operations and their built-in declaration rules. The proofs of rewriting start with resolved capture-free syntax and lawful equations.",
     "parts": [
       {
         "quote": "| `g.open(names)` | For each name in order, rewrites the goal once, by the first equation of that name that applies |",
-        "scope": "For one applicable definition at one occurrence, retain the exact one-step body and leave recursive calls intact.",
+        "scope": "For one applicable definition at one occurrence, retain the exact one-step body and leave recursive calls intact. For every ordered list of resolved lookups, one traversal per name selects the first applicable equation. It rewrites every matching occurrence, including duplicates, and preserves the original facts. Later names see earlier results.",
         "proofs": [
           "DecisionOpening.rewritten",
           "OpeningCases.one_step",
-          "OpeningCases.two_steps"
+          "OpeningCases.two_steps",
+          "StrategyOpen.once",
+          "StrategyOpen.ordered",
+          "StrategyOpen.opened",
+          "StrategyOpen.preserves",
+          "StrategyOpen.proof",
+          "StrategyOpen.offered",
+          "StrategyOpen.named",
+          "StrategyCases.steps",
+          "StrategyCases.no_step",
+          "StrategyCases.ordered_names",
+          "StrategyCases.list_body"
         ]
       },
       {
         "quote": "| `g.equation(name: Name, t: Term)` | The equation of `name` whose left side is `t`, or `None` |",
-        "scope": "For an authorized name and a resolved recursion position, lookup returns the exact matching equation or none. Valid declarations and sound premise checks suffice to transport a proof of the rewritten semantic goal.",
+        "scope": "For an authorized name and a resolved recursion position, lookup returns the exact matching equation or none. Valid declarations and sound premise checks suffice to transport a proof of the rewritten semantic goal. The curried representation of a named equation is converted back to its precise tree. The traversal never exposes the partial encoding of an operator as a real call.",
         "proofs": [
           "StrategyEquation.gives",
           "StrategyEquation.missing",
@@ -5087,10 +5224,201 @@
           "EquationLaw.transport",
           "EquationCases.one",
           "EquationPremise.available",
-          "EquationPremise.of_both"
+          "EquationPremise.of_both",
+          "StrategyEncoding.parsed",
+          "StrategyEncoding.pushed",
+          "StrategyEncoding.represents",
+          "StrategyEncoding.inverse",
+          "StrategyEncoding.distinct",
+          "StrategyCases.max_iff",
+          "StrategyCases.partial_operator"
+        ]
+      },
+      {
+        "quote": "| `g.substitute()` | Rewrites the goal once, left to right, by each fact that is an equation, the newest first |",
+        "scope": "Apply identity facts only, in their existing newest-first order, to the goal alone.",
+        "exhaustive": "Induction over arbitrary fact lists gives both directions, all intermediate goals and proof transport under facts that hold.",
+        "proofs": [
+          "StrategyFacts.used",
+          "StrategyFacts.along",
+          "StrategyFacts.preserved",
+          "StrategyFacts.proof",
+          "StrategyCases.newest_first",
+          "StrategyCases.implication_pair"
+        ]
+      },
+      {
+        "quote": "| `g.swap(e: Equation)` | Rewrites the goal by `e` |",
+        "scope": "Replace every original occurrence of the left side by the right side in the goal.",
+        "exhaustive": "The exact tree relation covers every resolved node and leaves both the inserted term and fact list untouched. Congruent interpretations preserve the goal.",
+        "proofs": [
+          "StrategySwap.hit",
+          "StrategySwap.replaced",
+          "StrategySwap.absent",
+          "StrategySwap.swapped",
+          "StrategySwap.sound",
+          "StrategySwap.proof",
+          "StrategyCases.duplicates"
+        ]
+      },
+      {
+        "quote": "| `g.have(f: Fact)` | Adds the fact `f` |",
+        "scope": "Add the supplied fact as the newest fact.",
+        "exhaustive": "Every input fact and goal have exactly one result with that head, unchanged goal and old tail.",
+        "proofs": [
+          "StrategyFacts.added",
+          "StrategyCases.rewritten_fact"
+        ]
+      },
+      {
+        "quote": "| `f.equation()` | The fact `f` as an equation, or `None` |",
+        "scope": "Only an identity fact yields an equation. Both sides stay in the written order.",
+        "exhaustive": "Extraction and absence are both characterized for every proposition tree.",
+        "proofs": [
+          "StrategyFacts.extracted",
+          "StrategyFacts.no_equation",
+          "StrategyCases.implication_pair"
+        ]
+      },
+      {
+        "quote": "| `f.with(e: Equation)` | The fact `f` rewritten by `e` |",
+        "scope": "Produce a separate fact with a rewritten proposition.",
+        "exhaustive": "All resolved terms and supplied output identities. Congruence transports the original proof to the result.",
+        "proofs": [
+          "StrategyFacts.with_iff",
+          "StrategyFacts.carried",
+          "StrategyCases.rewritten_fact"
+        ]
+      },
+      {
+        "quote": "| `find(t: Term, f: Term -> Option<Equation>)` | The first equation that `f` gives for a part of `t` |",
+        "scope": "Return the first successful result of the callback on the term or one of its parts.",
+        "exhaustive": "For every tree and callback the result agrees with preorder. None is equivalent to failure on every part.",
+        "proofs": [
+          "StrategyFind.append",
+          "StrategyFind.root",
+          "StrategyFind.unique",
+          "StrategyFind.first",
+          "StrategyFind.found",
+          "StrategyFind.none_iff",
+          "StrategyFind.origin",
+          "StrategyCases.one_equation",
+          "StrategyCases.priority"
+        ]
+      },
+      {
+        "quote": "The first match is the outermost, then the leftmost. A rewrite replaces every occurrence of the equation's left side.",
+        "scope": "Outermost occurrence first, then leftmost. Replace all occurrences of the chosen left side in the original tree.",
+        "exhaustive": "Preorder is unique. A hit never searches the inserted expression. A miss descends into all children.",
+        "proofs": [
+          "StrategyFind.append",
+          "StrategyFind.root",
+          "StrategyFind.unique",
+          "StrategyFind.first",
+          "StrategyFind.found",
+          "StrategyFind.none_iff",
+          "StrategyFind.origin",
+          "StrategySwap.hit",
+          "StrategySwap.replaced",
+          "StrategySwap.absent",
+          "StrategyCases.duplicates",
+          "StrategyCases.priority"
         ]
       }
     ]
+  },
+  "logic.strategy.term": {
+    "complete": "Term observation begins after evaluation. Local and symbol identities have already been resolved. Unlisted syntax has an opaque normalized identity. The observation stage, pattern exhaustiveness and name permission are checked separately.",
+    "parts": [
+      {
+        "quote": "`g.want()` and `f.says()` are values of the logical enum `std::proof::Term`, which describes how a proposition or value is written, after evaluation: | Form | Describes | |---|---|",
+        "scope": "Read the evaluated proposition of a goal or fact through the same description relation.",
+        "exhaustive": "Every input tree has exactly the description given by its syntax and current enclosing binders.",
+        "proofs": [
+          "StrategyGoal.wanted",
+          "StrategyGoal.stated",
+          "StrategyGoal.whole",
+          "StrategyTerm.described"
+        ]
+      },
+      {
+        "quote": "| `Term::Local(n)` | A variable or a named fact of the context | | `Term::Bound(n)` | The variable of the `n`th `Term::Forall` around it, counted outwards from 0. One that stands for `a ==> p` counts too |",
+        "scope": "A free reference identifies a variable or named fact. A bound reference uses the distance to its closest enclosing binder, counting an implication as a binder too.",
+        "exhaustive": "The index is absent exactly for a free reference. A successful index is exactly the length of a prefix containing no closer occurrence. This covers every depth and shadowing.",
+        "proofs": [
+          "StrategyTerm.indexed",
+          "StrategyTerm.free_iff",
+          "StrategyTerm.distance",
+          "StrategyTerm.implication",
+          "StrategyTerm.described",
+          "TermCases.nested",
+          "TermCases.at_three"
+        ]
+      },
+      {
+        "quote": "| `Term::Number(n)` | A numeral | | `Term::Name(s)` | A fn, constructor or type, by its `Symbol` | | `Term::Call(f, a)` | `f` applied to one argument; `f(a, b)` is `Call(Call(f, a), b)` |",
+        "scope": "Numerals retain their value. Function, constructor and type symbols stay distinct. Each application adds a call around the head and earlier arguments.",
+        "exhaustive": "All numeral values and symbol identities are arbitrary. Structural induction preserves every argument at any arity.",
+        "proofs": [
+          "StrategyTerm.described",
+          "StrategyTerm.curried",
+          "TermCases.at_three"
+        ]
+      },
+      {
+        "quote": "| `Term::Same(a, b)` | `a === b` | | `Term::If(c, a, b)` | `if c { a } else { b }` | | `Term::Both(p, q)` | `p && q` | | `Term::Forall(a, p)` | `forall |x: a| p`, and `a ==> p` |",
+        "scope": "Keep all children in order for identity, if and conjunction. Expose one universal form for both a quantifier and an implication.",
+        "exhaustive": "Both directions cover all four forms and precisely the body of a binder extends the scope.",
+        "proofs": [
+          "StrategyTerm.described",
+          "StrategyTerm.implication",
+          "TermCases.by_form",
+          "TermCases.on_left",
+          "TermCases.nested"
+        ]
+      },
+      {
+        "quote": "There are forms with no name of their own. A `match` on a `Term` therefore needs an arm for the rest, `_` or a name, even when it has an arm for each form above.",
+        "scope": "An unlisted form has no public tag. Only an unguarded wildcard or binding can finish covering the type.",
+        "exhaustive": "The unlisted witness defeats any sequence of guarded or named patterns, with arbitrary payload tests. An unguarded rest arm covers every term.",
+        "proofs": [
+          "TermArms.universal",
+          "TermArms.fallback",
+          "TermArms.exhaustive",
+          "TermArms.accepts",
+          "TermArms.rejects",
+          "TermArms.all_tags",
+          "StrategyCases.list_body"
+        ]
+      },
+      {
+        "quote": "`same(a, b)` says whether two terms are written alike. Propositions that are equivalent, and values that are equal, may have different descriptions.",
+        "scope": "Compare the syntax of the two descriptions. Equal interpretations or equivalent propositions alone cannot identify distinct descriptions.",
+        "exhaustive": "The bit is true exactly for a shared description, for arbitrary scopes and input trees.",
+        "proofs": [
+          "StrategyTerm.alike",
+          "TermCases.unequal",
+          "TermCases.equivalent"
+        ]
+      },
+      {
+        "quote": "A `Symbol` is not a `Name`: finding a fn in the goal does not allow a strategy to open it.",
+        "scope": "A symbol read from the goal cannot become an opening permission.",
+        "exhaustive": "Only an existing authorized name can be returned. Every symbol, including the one just observed, fails the name check.",
+        "proofs": [
+          "StrategyAccess.accepted",
+          "StrategyAccess.rejected",
+          "StrategyAccess.symbol",
+          "StrategyAccess.unchanged"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/proof-strategies/reads-the-goal.accept.json": "TermCases.by_form",
+      "litmus-packages/proof-strategies/by-cases.accept.json": "TermCases.on_left",
+      "litmus-packages/proof-strategies/forms-without-a-rest.reject.json": "TermArms.all_tags",
+      "litmus-packages/proof-strategies/symbol-as-a-name.reject.json": "StrategyAccess.symbol"
+    }
   },
   "logic.transport": {
     "open": "The proofs start at resolved positions and terms. Close the repeated-position question on #951, issues/transport-repeated-arguments.md. Relate position selection, argument matching and equality proof elaboration to these steps. Review the combined move and erasure behavior for surrounding contexts.",
@@ -5843,6 +6171,28 @@
         ],
         "quote": "overflowing pairs the wrapping result with whether `x` does not fit",
         "scope": "The addition flag is set precisely on mathematical overflow."
+      }
+    ]
+  },
+  "ops.match.exhaustive": {
+    "open": "Cover other scrutinee types, payload coverage, nested pattern matrices, ranges and the general missing-case diagnostic.",
+    "parts": [
+      {
+        "quote": "The arms of a `match` cover every value of the scrutinee's type, as their patterns alone say: an arm with a guard covers nothing, and facts are not used. A `match` that leaves a value uncovered is an error that names one such value.",
+        "scope": "For Term, guarding an arm prevents it from establishing coverage. An unlisted witness is always missing without a rest arm.",
+        "authority": {
+          "rfc": "0101",
+          "chapter": "spec/101-proposed-proof-strategies.md",
+          "passage": "`ops.match.exhaustive`: after its list of types, it says: \"A `match` on `std::proof::Term` covers it only with `_` or a binding, since the type has forms that are not listed (`logic.strategy.term`).\""
+        },
+        "proofs": [
+          "TermArms.universal",
+          "TermArms.fallback",
+          "TermArms.exhaustive",
+          "TermArms.accepts",
+          "TermArms.rejects",
+          "TermArms.all_tags"
+        ]
       }
     ]
   },
