@@ -257,6 +257,9 @@ stage output to the actual second-stage input.
    build checks for unbound scoped theorems, unregistered stage decisions,
    mismatched observations and axiom dependencies. The Python check
    verifies both directions of the index and its source links.
+   Register every definition that builds a stage. Lean-generated field
+   projections only retrieve stages supplied as inputs, as in
+   `CheckedBody.Rules`, so the registry excludes those projections.
 
 ```sh
 python3 .github/scripts/transform_index.py --rule gen.impl.const
@@ -701,6 +704,44 @@ Equivalence supplies neither fact.
 The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
+
+### Requiring checked logical definitions
+
+`logic.unfold.checked` starts at a resolved source declaration. Its
+component supplies ordinary typing and totality judgments, the graph
+of resolved dependencies and the results of earlier evidence checks.
+A bodyless trusted declaration contributes no equation. Runtime code,
+permission steps and incomplete definitions also fail at this boundary.
+
+* `EvidenceOrder` distinguishes ordinary dependencies from demands for
+  an earlier body, proof, name or strategy result. Rank cannot increase
+  along a dependency and must decrease along each such demand. Counting
+  reachable sources, including duplicates, constructs a rank whenever
+  no path leads back across a strict edge. This accounts for arbitrary
+  helper chains. `EvidenceGraph` relates this order to the signature,
+  strategy and proof dependency graphs.
+* `EvidencePrior` requires all reachable strict prerequisites to have
+  passed their earlier checks. `CheckedBody` also requires successful
+  typing and totality of the actual declaration. A cycle of ordinary
+  calls alone passes the ordering test. `CheckedRecursion` instantiates
+  the separate totality test for self-recursion and recovers the
+  well-founded call relation under the existing projection condition.
+* `CheckedUse` checks the ordinary application and access. `CheckedReplay`
+  recovers the arguments from the full application and reconstructs
+  the equation from the unique checked definition. Two successful
+  derivations for the same application agree on the entire receipt.
+  Altering the right side fails even with the current revision number.
+* `CheckedEquation` checks every leaf used in written conversion. It
+  proves the resulting equality using congruence and substitution into
+  checked sources. Named definitions and generic openings share the
+  same reconstruction judgment.
+
+`CheckedCases` and `EvidenceCases` cover the opening, computation and
+cycle decisions of the eleven linked fixtures. The computation examples
+isolate fact visibility, opacity and the indicated arithmetic results.
+Full source elaboration and execution remain separate. In particular,
+`core.check.generic-logic` still needs graph construction from dispatch,
+including inherited defaults, and the ordinary checking judgments.
 
 ### Opening generic members and trait defaults
 

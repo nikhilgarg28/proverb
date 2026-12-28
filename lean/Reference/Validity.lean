@@ -208,6 +208,16 @@ import Reference.Validity.GenericBody
 import Reference.Validity.GenericAccess
 import Reference.Validity.DefaultCases
 import Reference.Validity.GenericCases
+import Reference.Validity.EvidenceOrder
+import Reference.Validity.EvidenceGraph
+import Reference.Validity.EvidencePrior
+import Reference.Validity.CheckedBody
+import Reference.Validity.CheckedReplay
+import Reference.Validity.CheckedUse
+import Reference.Validity.CheckedRecursion
+import Reference.Validity.CheckedCases
+import Reference.Validity.EvidenceCases
+import Reference.Validity.CheckedEquation
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases

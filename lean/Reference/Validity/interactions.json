@@ -3945,5 +3945,102 @@
         "scope": "Two applications sharing the outer constructor have distinct left operands, even when their results coincide."
       }
     ]
+  },
+  "Checked sources and evidence order": {
+    "rules": [
+      "core.check.generic-logic",
+      "logic.fn.total",
+      "logic.strategy.names",
+      "logic.unfold.application",
+      "logic.unfold.checked",
+      "logic.unfold.dependencies",
+      "logic.unfold.generic",
+      "logic.unfold.open",
+      "logic.unfold.signature"
+    ],
+    "open": "Derive the complete dependency graph and application judgments from source, and instantiate the ordinary kernel and group totality interfaces.",
+    "evidence": [
+      {
+        "proof": "EvidenceOrder.feasible",
+        "rules": [
+          "logic.unfold.checked",
+          "core.check.generic-logic"
+        ],
+        "scope": "No rank assignment can hide a strict dependency cycle. Every cycle-free evidence order admits a constructive rank."
+      },
+      {
+        "proof": "EvidencePrior.safe",
+        "rules": [
+          "logic.unfold.checked",
+          "core.check.generic-logic"
+        ],
+        "scope": "Accepted evidence predates the current obligation and has no path back to it."
+      },
+      {
+        "proof": "EvidenceGraph.signature",
+        "rules": [
+          "logic.unfold.checked",
+          "logic.unfold.signature"
+        ],
+        "scope": "The signature check agrees with existence of a shared rank on the projected graph."
+      },
+      {
+        "proof": "EvidenceGraph.uses",
+        "rules": [
+          "logic.unfold.checked",
+          "logic.unfold.dependencies"
+        ],
+        "scope": "Recorded body dependencies have strictly earlier rank."
+      },
+      {
+        "proof": "EvidenceGraph.strategy",
+        "rules": [
+          "logic.unfold.checked",
+          "logic.strategy.names"
+        ],
+        "scope": "Permitted graphs cannot contain a name or run cycle."
+      },
+      {
+        "proof": "CheckedUse.obligation",
+        "rules": [
+          "logic.unfold.checked",
+          "logic.unfold.application"
+        ],
+        "scope": "An unsatisfied application cannot obtain a checked opening."
+      },
+      {
+        "proof": "CheckedReplay.generic",
+        "rules": [
+          "logic.unfold.checked",
+          "logic.unfold.generic"
+        ],
+        "scope": "Resolution from a checked generic table yields a reconstructible equation."
+      },
+      {
+        "proof": "CheckedEquation.named",
+        "rules": [
+          "logic.unfold.checked",
+          "logic.strategy.names"
+        ],
+        "scope": "Strategy applications instantiate only their actual checked source."
+      },
+      {
+        "proof": "CheckedEquation.conversion",
+        "rules": [
+          "logic.unfold.checked",
+          "logic.unfold.open"
+        ],
+        "scope": "Every equation used to establish written conversion has both a permitted site and a checked source."
+      },
+      {
+        "proof": "CheckedRecursion.terminating",
+        "rules": [
+          "logic.unfold.checked",
+          "core.check.generic-logic",
+          "logic.fn.total"
+        ],
+        "scope": "Opening a self-recursive definition preserves the ordinary termination judgment."
+      }
+    ]
   }
 }

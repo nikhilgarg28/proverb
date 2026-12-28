@@ -462,6 +462,51 @@
       }
     ]
   },
+  "core.check.generic-logic": {
+    "open": "Derive the graph from default, override, helper, supertrait and witness resolution. Cover ordinary kernel checking, groups, finite runtime instantiation and the complete fixture set.",
+    "parts": [
+      {
+        "quote": "An implementation's law cannot be assumed already proved to justify a non-well-founded cycle through dispatch, a default or a helper.",
+        "scope": "A strict edge cannot return through any resolved path, including helper and dispatch chains.",
+        "proofs": [
+          "EvidenceOrder.reached",
+          "EvidenceOrder.earlier",
+          "EvidenceOrder.impossible",
+          "EvidenceOrder.subset",
+          "EvidenceOrder.ranked",
+          "EvidenceOrder.feasible",
+          "EvidenceOrder.marked",
+          "EvidenceOrder.detected",
+          "EvidenceGraph.through_helper",
+          "EvidenceGraph.calls"
+        ]
+      },
+      {
+        "quote": "Checked structural/measure recursion retains `logic.fn.total`.",
+        "scope": "Preserve the structural or declared termination check for a self-recursive logical definition.",
+        "proofs": [
+          "CheckedRecursion.verified",
+          "CheckedRecursion.required",
+          "CheckedRecursion.terminating"
+        ]
+      },
+      {
+        "quote": "Proof checking follows these dependencies rather than treating a witness still being checked as an already proved assumption.",
+        "scope": "Resolved evidence needs earlier valid results and cannot include the current obligation.",
+        "proofs": [
+          "EvidencePrior.membership",
+          "EvidencePrior.precedes",
+          "EvidencePrior.ready",
+          "EvidencePrior.safe",
+          "EvidencePrior.dependency",
+          "EvidencePrior.closed",
+          "CheckedBody.checks",
+          "CheckedBody.prior",
+          "CheckedBody.blocked"
+        ]
+      }
+    ]
+  },
   "core.check.hold": {
     "open": "Verify hold construction, name binding, mode selection, index freezing, changes through aliases and release. Show how open establishes the recorded access.",
     "parts": [
@@ -4641,7 +4686,7 @@
     "parts": [
       {
         "quote": "Every recursive call of a logic fn is on a structurally smaller part of a parameter, exposed by a `match`, or it decreases a measure declared with `#[decreases(e)]`, where `e` is a `Nat` or an `Int`.",
-        "scope": "For a single function the measure and structural judgments share the same invocation relation. Given the actual projections, a well-founded interpretation exists and its equations have a unique solution. Applications introduced by a decision in a body and in a proof have separately decreasing invocation relations.",
+        "scope": "For a single function the measure and structural judgments share the same invocation relation. Given the actual projections, a well-founded interpretation exists and its equations have a unique solution. Applications introduced by a decision in a body and in a proof have separately decreasing invocation relations. Using a recursive definition in an opening preserves every call obligation and its well-foundedness argument.",
         "proofs": [
           "CallTree.terminating",
           "CallTree.equation",
@@ -4655,7 +4700,10 @@
           "DecisionRecursion.terminates",
           "DecisionEquation.separate",
           "SelfCases.foundation",
-          "SelfCases.by_measure"
+          "SelfCases.by_measure",
+          "CheckedRecursion.verified",
+          "CheckedRecursion.required",
+          "CheckedRecursion.terminating"
         ]
       },
       {
@@ -6000,7 +6048,7 @@
       },
       {
         "quote": "- a **definition** otherwise. It may be named only where `unfold!` may open a call of it: the access rules are those of chapter 22 (`logic.unfold.lookup`, `logic.unfold.helpers`, `logic.unfold.defaults`, `logic.unfold.generic` and `logic.unfold.checked`), and so is what is recorded (`logic.unfold.dependencies`).",
-        "scope": "Admit a callable definition with a supplied checked body only within the authorized module subtree and receiver context. Retain its exact version and instantiate it on use. The body list also agrees with the proof dependency record. Each equation received for a definition is a valid explicit opening at that instance. Granting a path requires both ordinary permissions and name eligibility. Learning any sequence of facts preserves this decision.",
+        "scope": "Admit a callable definition with a supplied checked body only within the authorized module subtree and receiver context. Retain its exact version and instantiate it on use. The body list also agrees with the proof dependency record. Each equation received for a definition is a valid explicit opening at that instance. Granting a path requires both ordinary permissions and name eligibility. Learning any sequence of facts preserves this decision. Equation generation for a named checked definition admits independent reconstruction.",
         "exhaustive": "Ancestry is equality of unit and prefix of resolved module path. Matching receivers, free functions and all excluded origins are covered. Body membership and successful instantiation are equivalences for arbitrary checked templates.",
         "proofs": [
           "OpeningAccess.prefix_iff",
@@ -6022,7 +6070,8 @@
           "OpeningRecord.named",
           "ProofInputs.named",
           "OpeningScope.grant_iff",
-          "OpeningScope.no_grants"
+          "OpeningScope.no_grants",
+          "CheckedEquation.named"
         ]
       },
       {
@@ -6049,7 +6098,7 @@
       },
       {
         "quote": "A declaration depends on what it calls, opens and names, and on the strategies it runs. One that depends on itself, where at least one step of the way is a name or a run, is an error, whether or not a run gets there. Recursion by calls alone is as before.",
-        "scope": "Project uses from resolved declarations, including both alternatives. Reject a cycle involving a name or run before evaluation. Leave cycles of ordinary calls to totality.",
+        "scope": "Project uses from resolved declarations, including both alternatives. Reject a cycle involving a name or run before evaluation. Leave cycles of ordinary calls to totality. The order on the full graph excludes each strategy name or run cycle.",
         "exhaustive": "Projection covers every occurrence and only those occurrences. Bounded search agrees with an arbitrary return walk. The combined site rejects precisely these cycles after name admission, even for an unforced use.",
         "proofs": [
           "StrategyCycle.fewer",
@@ -6076,7 +6125,8 @@
           "NameSite.circular",
           "NameSite.receives",
           "NameCases.self",
-          "NameCases.circle"
+          "NameCases.circle",
+          "EvidenceGraph.strategy"
         ]
       }
     ],
@@ -6839,8 +6889,122 @@
           "SignatureCases.body_cycle",
           "SignatureExamples.nested"
         ]
+      },
+      {
+        "quote": "It first checks the call's ordinary argument types, bounds, needs and other declared obligations; context access discharges none of them.",
+        "scope": "A failed ordinary application prevents a receipt for any caller, even in the defining context.",
+        "proofs": [
+          "CheckedUse.obligation"
+        ]
       }
     ]
+  },
+  "logic.unfold.checked": {
+    "complete": "RFC 0046 retains the purity and evidence conditions of RFC 0008. The input is one resolved declaration in a component with its full dependency graph and independent judgments for typing, logical totality and earlier evidence. The claim concerns admission and use of the equation. It does not decide ordinary typing, discover dispatch edges or require every well-typed call to open.",
+    "parts": [
+      {
+        "quote": "Only a supplied, already checked pure logical definition can be opened.",
+        "scope": "Only the actual source body of a checked pure logical declaration is eligible. Combining this judgment with application and access yields exactly the authorized receipt.",
+        "exhaustive": "Success and refusal are complementary for all sources and all resolved use sites, including applications with unsatisfied obligations.",
+        "proofs": [
+          "CheckedBody.accepted",
+          "CheckedBody.denied",
+          "CheckedUse.opened",
+          "CheckedUse.rejected",
+          "CheckedUse.generated",
+          "CheckedUse.obligation",
+          "CheckedCases.checked",
+          "CheckedCases.obligation",
+          "CheckedCases.computation",
+          "CheckedCases.supplied",
+          "CheckedCases.unopened",
+          "CheckedCases.wrong_sum"
+        ]
+      },
+      {
+        "quote": "Runtime functions, permission steps, bodyless trusted declarations and incomplete bodies cannot be opened.",
+        "scope": "There is no fallback from missing, incomplete, trusted-only, runtime or permission definitions to an equation.",
+        "exhaustive": "Each ineligible source form fails independently of all checking results, and a failed supply prevents any use.",
+        "proofs": [
+          "CheckedBody.nonsources",
+          "CheckedUse.unavailable",
+          "CheckedCases.missing"
+        ]
+      },
+      {
+        "quote": "Definition typing, existing logical totality and all evidence dependencies are checked before its equation is available; neither a law nor a witness may assume itself through an opening, helper or dependency cycle.",
+        "scope": "Both ordinary checks must succeed. Strict evidence dependencies, including those reached through helpers, need earlier checks. An order exists exactly when no cycle contains a strict edge.",
+        "exhaustive": "For every finite graph the number of reachable sources gives a rank when feasible. The result covers paths of arbitrary length, including direct and mixed cycles. Every reachable evidence prerequisite is checked and cannot depend back on the item.",
+        "proofs": [
+          "CheckedBody.checks",
+          "CheckedBody.prior",
+          "CheckedBody.blocked",
+          "EvidenceOrder.reached",
+          "EvidenceOrder.earlier",
+          "EvidenceOrder.impossible",
+          "EvidenceOrder.subset",
+          "EvidenceOrder.ranked",
+          "EvidenceOrder.feasible",
+          "EvidenceOrder.marked",
+          "EvidenceOrder.detected",
+          "EvidenceGraph.signature_path",
+          "EvidenceGraph.signature_cycle",
+          "EvidenceGraph.signature",
+          "EvidenceGraph.uses",
+          "EvidenceGraph.strategy",
+          "EvidenceGraph.through_helper",
+          "EvidenceGraph.calls",
+          "EvidencePrior.membership",
+          "EvidencePrior.precedes",
+          "EvidencePrior.ready",
+          "EvidencePrior.safe",
+          "EvidencePrior.dependency",
+          "EvidencePrior.closed",
+          "EvidenceCases.self",
+          "EvidenceCases.evidence",
+          "EvidenceCases.signature",
+          "EvidenceCases.strategy",
+          "EvidenceCases.pending"
+        ]
+      },
+      {
+        "quote": "An opening equation is derived from the checked definition, never trusted as an assertion.",
+        "scope": "Rebuild the application by matching all captured arguments and substituting into the unique checked body. Validate every equation leaf used by written conversion and derive the equality by congruence and source substitution. Named and generic uses yield the same provenance.",
+        "exhaustive": "Both operands, identity and revision are forced for any fixed source and application. Even a current revision cannot justify a forged right side. The conversion proof assumes no individual equation.",
+        "proofs": [
+          "CheckedReplay.replayed",
+          "CheckedReplay.unique",
+          "CheckedReplay.generic",
+          "CheckedEquation.authenticated",
+          "CheckedEquation.conversion",
+          "CheckedEquation.named",
+          "CheckedCases.changed"
+        ]
+      },
+      {
+        "quote": "Existing permitted logical recursion retains its totality obligations.",
+        "scope": "Call-only recursion passes the evidence-order test without relaxing the totality premise. Instantiate that premise with the ordinary single-definition recursion judgment.",
+        "exhaustive": "Every admission requires the entire independent totality judgment, including for groups. The single-function instance rejects missing descent and gives well-foundedness under the ordinary structural projection hypothesis.",
+        "proofs": [
+          "CheckedRecursion.verified",
+          "CheckedRecursion.required",
+          "CheckedRecursion.terminating"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/logical-unfolding/call-obligation.reject.json": "CheckedCases.obligation",
+      "litmus-packages/logical-unfolding/changed-opened-body.reject.json": "CheckedCases.changed",
+      "litmus-packages/logical-unfolding/checked-definition.accept.json": "CheckedCases.checked",
+      "litmus-packages/logical-unfolding/runtime-body.reject.json": "CheckedCases.missing",
+      "litmus-packages/logical-unfolding/self-evidence-cycle.reject.json": "EvidenceCases.evidence",
+      "litmus-packages/unfold-term/body-self-open.reject.json": "EvidenceCases.self",
+      "litmus-packages/unfold-term/signature-self-cycle.reject.json": "EvidenceCases.signature",
+      "litmus/unfold-term/computation-opened-definitions-variant-2.reject.prvb": "CheckedCases.supplied",
+      "litmus/unfold-term/computation-opened-definitions-variant-3.reject.prvb": "CheckedCases.unopened",
+      "litmus/unfold-term/computation-opened-definitions-variant-4.reject.prvb": "CheckedCases.wrong_sum",
+      "litmus/unfold-term/computation-opened-definitions.accept.prvb": "CheckedCases.computation"
+    }
   },
   "logic.unfold.context": {
     "complete": "Context formation consumes a resolved home, the instantiated receiver including aliases, and the ordinary placement verdict. RFC 0046 retains this access rule. Permission at the resulting context is distinct from establishment of the ordinary call.",
@@ -7003,7 +7167,7 @@
     "parts": [
       {
         "quote": "An explicit opening records a proof dependency on the exact supplied definition and its checked instantiated equation.",
-        "scope": "Record the supplied identity, version and instantiated equation. A named definition records the version even if no equation is demanded. Every successful match agrees with explicit instantiation. Conversion uses precisely the ordered concatenation of the two lists of written occurrences.",
+        "scope": "Record the supplied identity, version and instantiated equation. A named definition records the version even if no equation is demanded. Every successful match agrees with explicit instantiation. Conversion uses precisely the ordered concatenation of the two lists of written occurrences. A direct dependency on a logical body is strictly earlier and has no return path.",
         "exhaustive": "For any arity, acceptance fixes both sides of the equation, with unique captured arguments. A statement contributes no body version. For every ordered list of grants, static versions agree with the name judgment.",
         "authority": {
           "rfc": "0101",
@@ -7035,7 +7199,8 @@
           "ProofInputs.needed",
           "ProofInputs.exact_body",
           "DependencyCases.checked",
-          "WrittenEquation.exact_sites"
+          "WrittenEquation.exact_sites",
+          "EvidenceGraph.uses"
         ]
       },
       {
@@ -7157,7 +7322,7 @@
       },
       {
         "quote": "A logical body may be opened only when its supplied declaration and applicable implementation can be selected in that abstract environment.",
-        "scope": "Retain exactly one applicable, supplied and already checked declaration in the abstract environment. Require ordinary application, coherence, visibility and body access before obtaining its equation.",
+        "scope": "Retain exactly one applicable, supplied and already checked declaration in the abstract environment. Require ordinary application, coherence, visibility and body access before obtaining its equation. Applications from an authenticated candidate table reproduce the checked body instance.",
         "exhaustive": "Every source and candidate list, including missing and ambiguous supplies, has exactly the permitted outcome. Mapping to body requests preserves every ordinary slot.",
         "proofs": [
           "DefaultAccess.supplied",
@@ -7167,7 +7332,8 @@
           "GenericAccess.accepted",
           "GenericAccess.rejected",
           "GenericAccess.ambiguity",
-          "GenericCases.generic"
+          "GenericCases.generic",
+          "CheckedReplay.generic"
         ]
       },
       {
@@ -7438,7 +7604,7 @@
       },
       {
         "quote": "The kernel checks the result: in the chapter 13 core the two types are definitionally equal, so it accepts the proof by conversion; where bodies are sealed, elaboration inserts a rewrite along the definition's equation. The access rule is enforced before the kernel, by type checking and elaboration.",
-        "scope": "Emit conversion for transparent proofs and an explicit equation derivation for sealed ones. Preserve the source access gate in both cases.",
+        "scope": "Emit conversion for transparent proofs and an explicit equation derivation for sealed ones. Preserve the source access gate in both cases. Written conversion succeeds with authenticated leaves only when the shared congruence derives the equality from checked definitions.",
         "exhaustive": "The concrete script relates the two expanded endpoints using exactly the checked equations. For every congruence validating those instances the endpoints agree. The resulting transport preserves truth under every compositional interpretation. The two modes give the same source verdict, expanded types and dependencies.",
         "proofs": [
           "WrittenEquation.leaves",
@@ -7460,7 +7626,9 @@
           "WrittenCases.discard",
           "WrittenCases.identity",
           "WrittenCases.field",
-          "WrittenCases.opaque_proof"
+          "WrittenCases.opaque_proof",
+          "CheckedEquation.authenticated",
+          "CheckedEquation.conversion"
         ]
       },
       {
@@ -8000,7 +8168,7 @@
       },
       {
         "quote": "Declarations are checked in an order where each signature follows the bodies it opens and each body follows the signatures of the declarations it uses; a cycle in that order is an error at the `unfold!` that closes it.",
-        "scope": "Derive dependencies from all written sites and all body uses. Reject at an opening that closes a path. Schedule every acyclic input by enabled jobs. The same ready-job schedule checks default declarations at most once and yields a unique successful table.",
+        "scope": "Derive dependencies from all written sites and all body uses. Reject at an opening that closes a path. Schedule every acyclic input by enabled jobs. The same ready-job schedule checks default declarations at most once and yields a unique successful table. Projection to the shared graph gives exactly the same feasibility judgment as signature ordering.",
         "exhaustive": "An order exists exactly when there is no closing opening. Every step respects pending prerequisites and decreases remaining work. Every schedule terminates and all terminal results agree on the entire successful table or on failure. A rejection names a job and is justified by its stage.",
         "proofs": [
           "SignatureOrder.reached",
@@ -8051,7 +8219,10 @@
           "DefaultSchedule.recorded",
           "DefaultSchedule.once",
           "DefaultSchedule.finishes",
-          "DefaultSchedule.agree"
+          "DefaultSchedule.agree",
+          "EvidenceGraph.signature_path",
+          "EvidenceGraph.signature_cycle",
+          "EvidenceGraph.signature"
         ]
       }
     ],

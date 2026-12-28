@@ -1179,6 +1179,33 @@ example : RuleTask.apply (some (Transforms.GenericAccess.stage member (.release 
 
 end
 
+section
+open Validity.CheckedCases (rules query)
+open Validity.DependencyCases (property callerAt before)
+open Validity.NameCases (root)
+open Validity.SignatureExamples (closed)
+open Validity.WrittenCases (fact record)
+
+example : RuleTask.apply (some (Transforms.EvidenceOrder.stage [⟨3,3,.opening⟩]))
+    .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.EvidencePrior.stage rules.prior [⟨3,3,.call⟩] 3))
+    .pending = .advance (.filled true) := rfl
+example : RuleTask.apply (some (Transforms.CheckedBody.stage rules ⟨3,.trustedSignature⟩))
+    .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.CheckedUse.stage rules (callerAt root)
+    (query (property false)))) .pending = .advance (.filled before) := rfl
+example : RuleTask.apply (some (Transforms.CheckedEquation.stage rules
+    (fun k => ⟨k,.logical ⟨0,1,.direct,
+      Validity.EquationCases.binary 3 (.slot 0) (.leaf (.number 10))⟩⟩)
+    Validity.SignatureCases.member fact)) .pending =
+      .advance (.filled ⟨.plain closed,.opened record [],closed⟩) := rfl
+example : RuleTask.apply (some (Transforms.CheckedEquation.stage rules
+    (fun k => ⟨k,.logical ⟨0,1,.direct,
+      Validity.EquationCases.binary 3 (.slot 0) (.leaf (.number 11))⟩⟩)
+    Validity.SignatureCases.member fact)) .pending = .reject () := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -1291,7 +1318,12 @@ run_cmd do
         `Reference.Validity.DefaultBody, `Reference.Validity.DefaultSchedule,
         `Reference.Validity.DefaultAccess, `Reference.Validity.GenericBody,
         `Reference.Validity.GenericAccess, `Reference.Validity.DefaultCases,
-        `Reference.Validity.GenericCases].any
+        `Reference.Validity.GenericCases,
+        `Reference.Validity.EvidenceOrder, `Reference.Validity.EvidenceGraph,
+        `Reference.Validity.EvidencePrior, `Reference.Validity.CheckedBody,
+        `Reference.Validity.CheckedReplay, `Reference.Validity.CheckedUse,
+        `Reference.Validity.CheckedRecursion, `Reference.Validity.CheckedCases,
+        `Reference.Validity.EvidenceCases, `Reference.Validity.CheckedEquation].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

@@ -536,6 +536,66 @@
     }
   },
   "Proof obligations": {
+    "CheckedEquation": {
+      "Reference.Validity.CheckedReplay.replay": ["named"],
+      "evidence": ["conversion"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.CheckedEquation.authenticate": ["authenticated"]
+    },
+    "EvidenceCases": {
+      "Reference.Validity.EvidenceCases.supply": ["evidence", "self", "strategy"],
+      "Reference.Validity.EvidenceOrder.circular": ["pending"],
+      "Reference.Validity.SignatureCycles.inspect": ["signature"]
+    },
+    "CheckedCases": {
+      "Reference.Validity.CheckedReplay.replay": ["changed"],
+      "Reference.Validity.CheckedUse.openAt": ["checked", "computation", "missing", "obligation", "wrong_sum"],
+      "Reference.Validity.ScopeReduction.reduce": ["unopened"],
+      "Reference.Validity.ScopeSearch.visible": ["supplied"],
+      "stage": ["gate"]
+    },
+    "CheckedRecursion": {
+      "Reference.Validity.CheckedBody.release": ["required"],
+      "Reference.Validity.CheckedRecursion.verify": ["verified"],
+      "evidence": ["terminating"],
+      "stage": ["stage"]
+    },
+    "CheckedUse": {
+      "Reference.Validity.CheckedReplay.replay": ["generated"],
+      "Reference.Validity.CheckedUse.openAt": ["obligation", "rejected", "unavailable"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.CheckedUse.openAt": ["opened"]
+    },
+    "CheckedReplay": {
+      "Reference.Validity.CheckedReplay.replay": ["generic", "replayed"],
+      "evidence": ["unique"]
+    },
+    "CheckedBody": {
+      "Reference.Validity.CheckedBody.passed": ["checks"],
+      "Reference.Validity.CheckedBody.release": ["blocked", "denied", "nonsources"],
+      "evidence": ["prior"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.CheckedBody.release": ["accepted"]
+    },
+    "EvidencePrior": {
+      "Reference.Validity.EvidencePrior.complete": ["closed", "ready"],
+      "Reference.Validity.EvidencePrior.required": ["membership"],
+      "evidence": ["dependency", "precedes", "safe"],
+      "stage": ["stage"]
+    },
+    "EvidenceGraph": {
+      "Reference.Validity.EvidenceOrder.circular": ["calls", "through_helper"],
+      "Reference.Validity.SignatureCycles.inspect": ["signature"],
+      "Reference.Validity.StrategyCycle.cyclic": ["strategy"],
+      "evidence": ["signature_cycle", "signature_path", "uses"]
+    },
+    "EvidenceOrder": {
+      "Reference.Validity.EvidenceOrder.circular": ["detected"],
+      "Reference.Validity.EvidenceOrder.reaches": ["reached"],
+      "Reference.Validity.EvidenceOrder.strict": ["marked"],
+      "evidence": ["earlier", "feasible", "impossible", "ranked", "subset"],
+      "stage": ["stage"]
+    },
     "GenericCases": {
       "Reference.Validity.GenericAccess.check": ["bound_only", "concrete_only", "distinct", "entry", "generic"]
     },

@@ -122,6 +122,9 @@ elab "register_transforms " entries:term " covering " clauses:term : command => 
       if required.contains key then
         if info matches .thmInfo _ then decls := decls.insert key info
       else if info matches .defnInfo _ then
+        -- A generated field projection only retrieves an input stage.
+        -- Register the definitions that construct or compose stages.
+        if env.isProjectionFn n then continue
         if ← forallTelescope info.type fun _ t => pure (t.isAppOfArity ``Stage 3) then
           required := required.insert key
           decls := decls.insert key info
