@@ -496,6 +496,20 @@
     }
   },
   "Erasure": {
+    "MergedPassing": {
+      "Reference.Validity.MergedPassing.weave": ["exact_stream"],
+      "evidence": ["aliasable", "produces", "split"],
+      "stage": ["pipeline", "stage"],
+      "verdict Reference.Validity.MergedPassing.assemble": ["assembled"],
+      "verdict Reference.Validity.Stage.check": ["lowered"]
+    },
+    "MergedRuntime": {
+      "Reference.Validity.MergedRuntime.implicitSlots": ["omitted_keys"],
+      "Reference.Validity.MergedRuntime.lower": ["duplicate", "implicit_order", "left_first", "live", "lowered", "no_parts", "ordered"],
+      "Reference.Validity.MergedRuntime.written": ["explicit_keys", "projected"],
+      "evidence": ["count", "no_promise", "same_arity"],
+      "stage": ["stage"]
+    },
     "PayloadEffects": {
       "Reference.Validity.PayloadEffects.emit": ["erased"],
       "Reference.Validity.PayloadEffects.lower": ["lowered", "observable"],
@@ -780,6 +794,11 @@
     }
   },
   "Name resolution": {
+    "MergedExport": {
+      "Reference.Validity.MergedExport.resolve": ["borrow", "no_prelude", "reexport"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.MergedExport.resolve": ["resolved"]
+    },
     "OpeningAudience": {
       "Reference.Validity.OpeningAudience.Visibility.covers": ["comparable", "covers"],
       "Reference.Validity.OpeningAudience.Visibility.intersect": ["intersection"],
@@ -1966,6 +1985,65 @@
     }
   },
   "Source checking": {
+    "MergedExamples": {
+      "Reference.Validity.BorrowCases.run": ["allocator", "closure", "competing", "derived", "partial_overlap", "recursive", "two_journals", "vectors"],
+      "Reference.Validity.MergedExamples.trial": ["nested_conflict", "nested_fallback", "nested_relend", "read_together", "reserved", "shared_blocked"],
+      "Reference.Validity.MergedOperand.reduce": ["written"],
+      "Reference.Validity.MergedRuntime.lower": ["phantom"],
+      "Reference.Validity.MergedUse.check": ["abstract_value", "by_value", "field", "generic", "inferred"],
+      "Reference.Validity.Stage.check": ["mixed_frame", "parameter"],
+      "evidence": ["deep_tuple"]
+    },
+    "MergedFrame": {
+      "Reference.Validity.MergedRuntime.written": ["written_keys"],
+      "evidence": ["complete", "installed", "ready"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.MergedFrame.prepare": ["prepared"],
+      "verdict Reference.Validity.MergedFrame.run": ["valid"]
+    },
+    "MergedOrigin": {
+      "evidence": ["formed", "from_side", "gathered", "protected_call", "scan_source", "sealed_side", "single", "sourced", "stacked"]
+    },
+    "MergedShape": {
+      "evidence": ["collected_reads", "no_write", "opened", "projected", "read_only"],
+      "stage": ["pipeline", "stage"],
+      "verdict Reference.Validity.Stage.check": ["scope"]
+    },
+    "MergedScope": {
+      "Reference.Validity.MergedScope.available": ["eligibility"],
+      "Reference.Validity.MergedScope.gather": ["collected", "newest"],
+      "Reference.Validity.MergedScope.project": ["exclusive", "shared", "tuple_boundary"],
+      "Reference.Validity.Stage.check": ["nested", "plain"],
+      "evidence": ["exact_place", "indexed"]
+    },
+    "MergedLookup": {
+      "Reference.Validity.MergedLookup.coherent": ["compatible"],
+      "Reference.Validity.MergedLookup.emit": ["blocked"],
+      "Reference.Validity.MergedLookup.slots": ["runtime"],
+      "evidence": ["in_order", "safe", "visibility"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.MergedLookup.emit": ["emitted"],
+      "verdict Reference.Validity.MergedLookup.solve": ["solved"]
+    },
+    "MergedSide": {
+      "Reference.Validity.BorrowSource.eligible": ["offered"],
+      "Reference.Validity.MergedSide.attempt": ["failed", "ordinary"],
+      "Reference.Validity.MergedSide.choose": ["agree"],
+      "Reference.Validity.Stage.check": ["impossible"],
+      "evidence": ["different_sides", "found_request", "received"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.MergedSide.attempt": ["attempted"],
+      "verdict Reference.Validity.MergedSide.choose": ["chosen"]
+    },
+    "MergedOperand": {
+      "Reference.Validity.BorrowWritten.lend": ["lend_group"],
+      "Reference.Validity.MergedOperand.canGroup": ["groupable"],
+      "Reference.Validity.MergedOperand.reduce": ["reuse"],
+      "Reference.Validity.Stage.check": ["channels"],
+      "evidence": ["alternatives", "layout"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.MergedOperand.reduce": ["reduced"]
+    },
     "BorrowExamples": {
       "Reference.Validity.BorrowBlock.run": ["held_side", "reserved"],
       "Reference.Validity.BorrowCases.run": ["abstract_part", "unmarked"],
@@ -2555,6 +2633,21 @@
     }
   },
   "Source typing": {
+    "MergedUse": {
+      "Reference.Validity.MergedUse.check": ["channels", "errors", "no_value", "only_borrowed", "p0263", "unknown_need"],
+      "Reference.Validity.MergedUse.needsSize": ["restriction"],
+      "stage": ["pipeline", "stage"],
+      "verdict Reference.Validity.MergedUse.check": ["valid"],
+      "verdict Reference.Validity.Stage.check": ["specialized"]
+    },
+    "MergedKind": {
+      "Reference.Validity.MergedKind.eligible": ["eligible_iff"],
+      "Reference.Validity.MergedKind.sized": ["sized_iff"],
+      "Reference.Validity.Stage.check": ["unique_class"],
+      "evidence": ["component"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.MergedKind.derive": ["derived"]
+    },
     "ContractRequest": {
       "evidence": ["distinct", "local_id", "origin", "positions"],
       "stage": ["stage"],

@@ -2576,6 +2576,20 @@
           "LogicalField.position",
           "LogicalField.repeated"
         ]
+      },
+      {
+        "quote": "A reference to a `Phantom` value passed as a parameter or a `needs` entry erases too",
+        "scope": "For borrowed permission arguments, remove the occurrences whose part types are Phantom. Keep all non-Phantom addresses in order, even repeated addresses.",
+        "proofs": [
+          "MergedRuntime.lowered",
+          "MergedRuntime.count",
+          "MergedRuntime.same_arity",
+          "MergedRuntime.ordered",
+          "MergedRuntime.no_parts",
+          "MergedPassing.lowered",
+          "MergedExamples.phantom",
+          "MergedExamples.mixed_frame"
+        ]
       }
     ]
   },
@@ -2989,6 +3003,26 @@
           "ContractFrame.no_alias",
           "UnitCases.overlap",
           "UnitCases.alias"
+        ]
+      }
+    ]
+  },
+  "fn.contract.sugar": {
+    "open": "Cover the entire extended parameter and result lists, omitted argument rules, visibility and sources of permissions and proofs.",
+    "parts": [
+      {
+        "quote": "The language treats an entry of `needs` as it treats a parameter that comes after the last one, and an entry of `gives` as it treats a result that comes after the last one, with the entry's name, mode and type. A rule about parameters or results holds for entries.",
+        "scope": "Parameter and entry channels agree on legality of a borrowed Merged type. At an omitted entry discharge the side requests using RFC 0049. Preserve the original positions of the explicit arguments.",
+        "authority": [
+          {
+            "chapter": "spec/49-proposed-drop-contracts.md",
+            "passage": "| `fn.contract.sugar` | One more place where an entry differs from a parameter: a `Merged` that is left out is found side by side |",
+            "rfc": "0049"
+          }
+        ],
+        "proofs": [
+          "MergedUse.channels",
+          "MergedFrame.complete"
         ]
       }
     ]
@@ -5928,7 +5962,7 @@
     }
   },
   "gen.trait.perm.modes": {
-    "open": "Extend the resolved Drop case to multiple methods, common entries, body permissions, unsized restrictions, Iterator and the other required library traits and compositions.",
+    "open": "Extend the resolved Drop case to other methods, common entries, body permissions, Iterator and the other required library traits and compositions.",
     "parts": [
       {
         "quote": "A trait whose method borrows permissions that each implementation chooses declares two associated types, `Needs` and `NeedsMut`, and the method has `needs(&Needs, &mut NeedsMut)`, beside what it asks of every implementation. So does each such method if there are more. An implementation defines both, writing `()` for one that it does not use. Its method restates the entries as [gen.trait.contract](07-generics.md) requires, by those names or with its own definitions in their place, and leaves none out.",
@@ -5945,6 +5979,21 @@
           "DropMethodCases.omitted_gives",
           "DropMethodCases.exact_unit",
           "PermissionCases.expanded_signature"
+        ]
+      },
+      {
+        "quote": "Either type may be unsized, as the `Target` of `Deref` may ([ops.deref.trait](148-proposed-deref.md)). So where generic code does not know which type `T::NeedsMut` is, it may lend a permission of it, name it in an entry, a tuple or a `Merged`, and nothing else. It is an error to move one, to take or give one by value, or to give the type for a type parameter (P0263).",
+        "scope": "A need known only to satisfy Fungible lacks a size guarantee. It can be loaned and named in a tuple or Merged. Check a known specialized type only after reduction.",
+        "exhaustive": "The site classification exhausts the permitted positions. No storage or move is possible and no written or inferred ordinary type argument can name the unsized projection.",
+        "proofs": [
+          "MergedUse.valid",
+          "MergedUse.errors",
+          "MergedUse.specialized",
+          "MergedUse.p0263",
+          "MergedUse.no_value",
+          "MergedUse.unknown_need",
+          "MergedExamples.inferred",
+          "MergedExamples.abstract_value"
         ]
       }
     ]
@@ -11583,6 +11632,26 @@
       }
     ]
   },
+  "mod.prelude": {
+    "open": "Ground all other names in the inventory, changes in binding status and module hiding.",
+    "parts": [
+      {
+        "quote": "A fixed set of standard names is usable in every file without an import.",
+        "scope": "The Merged constructor is available in the two library export tables and absent from the implicit imports as required by RFC 0049.",
+        "authority": [
+          {
+            "chapter": "spec/49-proposed-drop-contracts.md",
+            "passage": "| `mod.prelude` | `Drop` stays where it is listed. `Merged` is not in the prelude |",
+            "rfc": "0049"
+          }
+        ],
+        "proofs": [
+          "MergedExport.resolved",
+          "MergedExport.no_prelude"
+        ]
+      }
+    ]
+  },
   "mod.signature": {
     "open": "Cover the remaining declaration, export, ordering and artifact rules. Reconcile the earlier bare opening in the module opacity example.",
     "parts": [
@@ -12355,7 +12424,7 @@
     "parts": [
       {
         "quote": "When a call needs a permission whose type is an associated type of a known implementation, that type is reduced to the implementation's definition before the context is searched.",
-        "scope": "Resolve known members throughout the requested type before lookup. Definitions can be extended with references to already reduced members. Rigid occurrences stay fixed. Reduction before caller lookup and body exposure yields identical ordered part identities.",
+        "scope": "Resolve known members throughout the requested type before lookup. Definitions can be extended with references to already reduced members. Rigid occurrences stay fixed. Reduction before caller lookup and body exposure yields identical ordered part identities. The same reduction precedes unsized placement checks and body scope installation.",
         "exhaustive": "Structural induction covers rigid and known leaves, tuples of any arity and Merged sides. Successful and failed searches both use the reduced type. The same interpretation yields the ordered parts and the exact comparison of reified signatures.",
         "proofs": [
           "PermissionType.sound",
@@ -12373,17 +12442,31 @@
           "PermissionChoice.found",
           "PermissionChoice.needed",
           "PermissionPlanCases.different",
-          "BorrowExamples.agreement"
+          "BorrowExamples.agreement",
+          "MergedUse.specialized",
+          "MergedShape.scope"
         ]
       }
     ]
   },
   "perm.merged": {
-    "open": "Derive the ordered source scopes from declarations and ordinary place rights. Prove all unsized, generic, class and library export restrictions, construction of typed written operands and preservation through actual backend lowering.",
     "parts": [
       {
+        "quote": "`foundation::perm::Merged<A, B>`, which `std::perm` gives too, is the type of a borrowed entry that asks for `A` and for `B`, though not for both at once.",
+        "scope": "Lookup in the foundation and std export tables gives one type. Both eligible sides are required. A mutable body cannot rely on simultaneous access.",
+        "exhaustive": "Both public paths, the exact arity and type arguments, the absence of a prelude entry, and the condition for borrowing that type agree for every query in the library tables.",
+        "proofs": [
+          "MergedExport.resolved",
+          "MergedExport.reexport",
+          "MergedExport.no_prelude",
+          "MergedExport.borrow",
+          "BorrowCases.no_common_side",
+          "MergedExamples.nested_conflict"
+        ]
+      },
+      {
         "quote": "Its *sides* are `A` and `B`. A side that is a `Merged` itself is its own sides in place. Each side is a type that an entry may have.",
-        "scope": "Preserve side edges and flatten consecutive side choices when grouping the requests. A tuple stops a run of directly nested sides.",
+        "scope": "Preserve side edges and flatten consecutive side choices when grouping the requests. A tuple stops a run of directly nested sides. Build the entire body from the same normalized type as the call. Each leaf has an ordinary Fungible judgment.",
         "proofs": [
           "BorrowParts.visits",
           "BorrowParts.expanded",
@@ -12395,12 +12478,21 @@
           "BorrowFields.exposed",
           "BorrowFields.same_parts",
           "BorrowExamples.agreement",
-          "BorrowCases.relend"
-        ]
+          "BorrowCases.relend",
+          "MergedScope.indexed",
+          "MergedScope.exclusive",
+          "MergedScope.tuple_boundary",
+          "MergedShape.opened",
+          "MergedShape.projected",
+          "MergedShape.scope",
+          "MergedKind.eligible_iff",
+          "MergedFrame.installed"
+        ],
+        "exhaustive": "Induction covers an arbitrary tuple of arbitrary shapes and both modes of a nested owner. Direct sides append in order. A tuple, including an empty one, yields exactly one side when nested in another owner."
       },
       {
         "quote": "- *At a call*, an entry `&mut Merged<A, B>` is discharged once for each side, each time as if the other sides were not there. So one permission may serve a part of several sides. It serves at most one part of each, and no other entry of the call. A side without parts asks for nothing.",
-        "scope": "At the resolved argument boundary, each exclusive side can reuse a place on another side. Neither may conflict with an outside argument. The source choice relation exempts only opposite sides in one entry. The final frame theorem covers explicit reservations, omitted ordinary arguments and indirect projections.",
+        "scope": "At the resolved argument boundary, each exclusive side can reuse a place on another side. Neither may conflict with an outside argument. The source choice relation exempts only opposite sides in one entry. The final frame theorem covers explicit reservations, omitted ordinary arguments and indirect projections. Install fresh scopes under all explicit reservations. Carry the proof of eligibility for every returned loan through every level of the owner tree.",
         "proofs": [
           "MergedLoan.across",
           "MergedLoan.pair",
@@ -12448,12 +12540,35 @@
           "BorrowCases.same_side",
           "BorrowCases.absent",
           "BorrowCases.empty_side",
-          "BorrowExamples.held_side"
-        ]
+          "BorrowExamples.held_side",
+          "MergedOrigin.scan_source",
+          "MergedOrigin.stacked",
+          "MergedOrigin.gathered",
+          "MergedOrigin.from_side",
+          "MergedOrigin.sourced",
+          "MergedOrigin.sealed_side",
+          "MergedOrigin.single",
+          "MergedOrigin.formed",
+          "MergedOrigin.protected_call",
+          "MergedFrame.ready",
+          "MergedFrame.valid",
+          "MergedFrame.complete",
+          "MergedLookup.compatible",
+          "MergedLookup.safe",
+          "MergedExamples.allocator",
+          "MergedExamples.vectors",
+          "MergedExamples.derived",
+          "MergedExamples.partial_overlap",
+          "MergedExamples.recursive",
+          "MergedExamples.closure",
+          "MergedExamples.competing",
+          "MergedExamples.reserved"
+        ],
+        "exhaustive": "Any complete declaration block has a unique verdict. Every returned occurrence has the required position, and the source path of each implicit loan is available against every written operand. Different calls may reuse a permission. Within a call its exclusive reuse requires an opposing side of the same entry."
       },
       {
         "quote": "- *In a body*, an entry of a call is looked for outside every `Merged` first. If it is not there, it is looked for in the permission `m` that came into scope last among those that were borrowed as a `&mut Merged<A, B>` and have it in one of their sides. All that one call takes from `m` comes from one side, the first that has all of it. A call for which no side has all of it is rejected. One case is different: if all that the call takes from `m` is for one `Merged` entry, each side of that entry is looked up by itself, and two of them may come from different sides of `m`.",
-        "scope": "With resolved ordinary scopes and ordered mutable owners, look outside first and commit to the newest owner offering each missing part. Select the first side covering the whole ordered group. Only for a single exclusive Merged demand at that owner may distinct requested sides be served independently.",
+        "scope": "With resolved ordinary scopes and ordered mutable owners, look outside first and commit to the newest owner offering each missing part. Select the first side covering the whole ordered group. Only for a single exclusive Merged demand at that owner may distinct requested sides be served independently. A tuple side can contain its own owners. Test the entire group recursively on that side. An offer is enough to commit to an owner, even when no complete solution exists there. The nonrecursive decision agrees with the ordinary side search.",
         "exhaustive": "The two-stage relation fixes all origins before testing groups, so a failed group cannot retry an older owner. Group membership determines the exact same award at every corresponding position. Failure at an assigned position means no side supplies its group. Arguments, including repeats, are restored in original order.",
         "proofs": [
           "BorrowSource.offers",
@@ -12498,12 +12613,36 @@
           "BorrowCases.mixed",
           "BorrowCases.outside_does_not_mix",
           "BorrowCases.newest_owner",
-          "BorrowCases.committed"
+          "BorrowCases.committed",
+          "MergedSide.impossible",
+          "MergedSide.attempted",
+          "MergedSide.failed",
+          "MergedSide.received",
+          "MergedSide.ordinary",
+          "MergedSide.offered",
+          "MergedSide.chosen",
+          "MergedSide.agree",
+          "MergedSide.different_sides",
+          "MergedSide.found_request",
+          "MergedLookup.emitted",
+          "MergedLookup.blocked",
+          "MergedLookup.solved",
+          "MergedLookup.in_order",
+          "MergedLookup.visibility",
+          "MergedScope.newest",
+          "MergedScope.collected",
+          "MergedScope.eligibility",
+          "MergedScope.exact_place",
+          "MergedScope.plain",
+          "MergedScope.nested",
+          "MergedExamples.nested_conflict",
+          "MergedExamples.nested_relend",
+          "MergedExamples.nested_fallback"
         ]
       },
       {
         "quote": "- *Written out*, the sides are the places `m.left`, of type `A`, and `m.right`, of type `B`. To write to one side, or to lend it with `&mut`, is to write to all of `m`, or to lend all of it. Nothing is then known of the state of the other side, and at a join or a loop all of `m` counts as written.",
-        "scope": "Resolved side projections, exclusive effects, change accounting and sibling knowledge across calls and joins.",
+        "scope": "Resolved side projections, exclusive effects, change accounting and sibling knowledge across calls and joins. An intervening shared read preserves the observed side.",
         "exhaustive": "At any depth, the projections have their declared types, overlap, count as one written root and admit arbitrary sibling observations after the write. At a boundary both sides refresh.",
         "proofs": [
           "MergedPlace.permitted",
@@ -12518,29 +12657,147 @@
           "MergedCases.simultaneous",
           "MergedCases.joined",
           "MergedCases.lost",
-          "MergedCases.keep_other_field"
+          "MergedCases.keep_other_field",
+          "MergedCases.kept"
         ]
       },
       {
         "quote": "- *Borrowed shared*, an entry `&Merged<A, B>` asks for what `&(A, B)` asks for, and its body may read both sides at once.",
-        "scope": "A shared use is compatible with a simultaneous shared read even across the two sides. For arbitrary component types the entire shared request expansion is identical to expansion for the corresponding pair.",
+        "scope": "A shared use is compatible with a simultaneous shared read even across the two sides. For arbitrary component types the entire shared request expansion is identical to expansion for the corresponding pair. Open both sides at their physical projection paths under shared rights.",
         "proofs": [
           "MergedCases.kept",
           "MergedCases.shared",
           "BorrowParts.shared_pair",
-          "BorrowCases.read_both"
+          "BorrowCases.read_both",
+          "MergedScope.shared",
+          "MergedShape.collected_reads",
+          "MergedShape.read_only",
+          "MergedShape.no_write",
+          "MergedExamples.read_together",
+          "MergedExamples.shared_blocked"
+        ],
+        "exhaustive": "Arbitrary shared nesting creates zero exclusive owners. All the exposed paths are readable under ordinary eligibility and none can satisfy an exclusive request. The call judgment is identical to the shared pair judgment."
+      },
+      {
+        "quote": "No value of the type `Merged<A, B>` is ever made. It is an unsized type, as `str` is, and so is a tuple with a component of an unsized type. A parameter may borrow it, as an entry may ([fn.contract.sugar](135-proposed-contracts-as-parameters.md)). It is not the type of a field, a local or a result, or of a parameter or an entry taken by value. It is not given for a type parameter ([types.static](52-proposed-static-data.md), P0263), except for one of `Merged` itself. It is `Fungible` if `A` and `B` are, and has no other class.",
+        "scope": "Propagate unsizedness through tuples. For a permission type distinguish the two borrowed channels, tuple components, Merged parameters, ordinary written and inferred arguments, and all by-value storage, construction and movement sites. Check the sole available class.",
+        "exhaustive": "For every normalized type, a site accepts exactly a permitted type and either an open position or a sized type. Unknown associated needs lack a size guarantee. Merged has no size derivation. Both written and inferred ordinary generic arguments receive the unsized error, P0263. Only Fungible is derivable for a Merged, exactly when its sides qualify.",
+        "proofs": [
+          "MergedKind.sized_iff",
+          "MergedKind.component",
+          "MergedKind.derived",
+          "MergedKind.unique_class",
+          "MergedUse.restriction",
+          "MergedUse.valid",
+          "MergedUse.errors",
+          "MergedUse.specialized",
+          "MergedUse.only_borrowed",
+          "MergedUse.channels",
+          "MergedUse.p0263",
+          "MergedUse.no_value",
+          "MergedUse.unknown_need",
+          "MergedExamples.generic",
+          "MergedExamples.by_value",
+          "MergedExamples.field",
+          "MergedExamples.deep_tuple",
+          "MergedExamples.inferred",
+          "MergedExamples.abstract_value"
         ]
       },
       {
         "quote": "Its argument, in parentheses or in a `#` list, is `Merged(a, b)`, with an argument for `A` and one for `B`, which may be the same place, or one place that the body holds as a `Merged` of that type.",
-        "scope": "An explicit pair preserves both operands in its plan. Read final values from one post-state.",
+        "scope": "An explicit pair preserves both operands in its plan. Read final values from one post-state. At either syntactic channel, reduce an argument node whose children have already been checked. Keep the roots for reservation and the individual slots for lowering.",
         "proofs": [
           "MergedCases.parameter",
           "MergedReturn.twice",
-          "MergedReturn.restored"
+          "MergedReturn.restored",
+          "MergedOperand.groupable",
+          "MergedOperand.reduced",
+          "MergedOperand.channels",
+          "MergedOperand.reuse",
+          "MergedOperand.lend_group",
+          "MergedOperand.alternatives",
+          "MergedOperand.layout",
+          "MergedFrame.prepared",
+          "MergedFrame.written_keys",
+          "MergedExamples.parameter",
+          "MergedExamples.written"
+        ],
+        "exhaustive": "The alternatives for nonempty Merged are a whole place with the exact header or two arguments at the required modes and types. The empty group is available for a request with no parts. Every recursively formed operand has exactly the ordered slots required by its type."
+      },
+      {
+        "quote": "At run time the sides are lent as a tuple of places is, first those of `A`, then those of `B`. So the same address may be passed twice, and the backends do not promise that these addresses differ.",
+        "scope": "From a successful call, interleave written roots and implicit bindings in entry order. Project the physical paths of a whole operand. Pass every surviving occurrence in left-to-right order, omitting references to Phantom parts as required by RFC 0080.",
+        "exhaustive": "Every valid frame admits exactly one stream before erasure. Every position consumes exactly its own bindings or its own written slots. For any address function, every kept slot becomes a possibly aliasing pointer to that address. No empty side passes a slot. Equal addresses survive with full multiplicity.",
+        "proofs": [
+          "MergedRuntime.lowered",
+          "MergedRuntime.no_promise",
+          "MergedRuntime.count",
+          "MergedRuntime.live",
+          "MergedRuntime.explicit_keys",
+          "MergedRuntime.omitted_keys",
+          "MergedRuntime.same_arity",
+          "MergedRuntime.ordered",
+          "MergedRuntime.left_first",
+          "MergedRuntime.projected",
+          "MergedRuntime.implicit_order",
+          "MergedRuntime.no_parts",
+          "MergedRuntime.duplicate",
+          "MergedPassing.split",
+          "MergedPassing.produces",
+          "MergedPassing.exact_stream",
+          "MergedPassing.assembled",
+          "MergedPassing.lowered",
+          "MergedPassing.aliasable",
+          "MergedLookup.runtime",
+          "MergedExamples.phantom",
+          "MergedExamples.mixed_frame"
+        ]
+      },
+      {
+        "quote": "``` fn both(..) needs(&mut (Journal, Journal)) // two journals fn either(..) needs(&mut Merged<Journal, Journal>) // one is enough ```",
+        "scope": "For two mutable journals, compare a tuple and a Merged under the same single eligible journal.",
+        "exhaustive": "The tuple needs two different places. One slot suffices for two opposite sides of a single Merged. The same two occurrences within one side fail.",
+        "proofs": [
+          "BorrowCases.repeated",
+          "BorrowCases.same_side",
+          "MergedExamples.two_journals"
         ]
       }
-    ]
+    ],
+    "complete": "RFC 0049 on permission types after ordinary name resolution, with stable logical place identities, valid leaf judgments, normal eligibility and class facts. Both library exports, every normalized type shape, all storage and borrowing sites, explicit and omitted calls, nested scope installation and lookup, effects, and the backend pointer stream are covered. The runtime judgment takes a physical address map and the ordinary Phantom classification. It imposes no injectivity premise. The thirty linked witnesses start at their permission obligations, after any library specialization or derivation.",
+    "witnesses": {
+      "litmus-packages/drop-contracts/allocator-and-its-source-in-one-vector.accept.json": "MergedExamples.allocator",
+      "litmus-packages/drop-contracts/arena-vectors-in-a-vector.accept.json": "MergedExamples.vectors",
+      "litmus-packages/drop-contracts/derive-other-type-fields.accept.json": "MergedExamples.derived",
+      "litmus-packages/drop-contracts/derive-part-of-the-others-needs.accept.json": "MergedExamples.partial_overlap",
+      "litmus-packages/drop-contracts/recursive-written-drop.accept.json": "MergedExamples.recursive",
+      "litmus-packages/permission-modes/adapter-parts-share.accept.json": "BorrowCases.repeated",
+      "litmus-packages/permission-modes/closure-reads-what-the-iterator-changes.accept.json": "MergedExamples.closure",
+      "litmus-packages/permission-modes/closure-shares-what-the-iterator-changes.reject.json": "MergedExamples.competing",
+      "litmus-packages/permission-modes/merged-as-type-argument.reject.json": "MergedExamples.generic",
+      "litmus-packages/permission-modes/merged-both-needed.reject.json": "BorrowCases.absent",
+      "litmus-packages/permission-modes/merged-both-sides-at-once.reject.json": "BorrowCases.no_common_side",
+      "litmus-packages/permission-modes/merged-by-value.reject.json": "MergedExamples.by_value",
+      "litmus-packages/permission-modes/merged-fact-kept.accept.json": "MergedCases.kept",
+      "litmus-packages/permission-modes/merged-fact-lost-at-a-join.reject.json": "MergedCases.joined",
+      "litmus-packages/permission-modes/merged-fact-lost.reject.json": "MergedCases.lost",
+      "litmus-packages/permission-modes/merged-field.reject.json": "MergedExamples.field",
+      "litmus-packages/permission-modes/merged-first-side-lacks-a-part.accept.json": "BorrowCases.later_side",
+      "litmus-packages/permission-modes/merged-held-outside-too.accept.json": "BorrowCases.outside_first",
+      "litmus-packages/permission-modes/merged-lent-on.accept.json": "BorrowCases.relend",
+      "litmus-packages/permission-modes/merged-one-for-two.accept.json": "BorrowCases.repeated",
+      "litmus-packages/permission-modes/merged-one-side-at-a-time.accept.json": "MergedCases.sequential",
+      "litmus-packages/permission-modes/merged-parameter.accept.json": "MergedExamples.parameter",
+      "litmus-packages/permission-modes/merged-parts-of-one-side.accept.json": "BorrowCases.first_side",
+      "litmus-packages/permission-modes/merged-serves-one-other-entry.reject.json": "BorrowCases.unavailable_elsewhere",
+      "litmus-packages/permission-modes/merged-shared-both.accept.json": "MergedExamples.read_together",
+      "litmus-packages/permission-modes/merged-two-of-one-side.reject.json": "BorrowCases.same_side",
+      "litmus-packages/permission-modes/merged-with-nothing.accept.json": "BorrowCases.empty_side",
+      "litmus-packages/permission-modes/merged-written-out.accept.json": "MergedExamples.written",
+      "litmus-packages/permission-modes/needs-mut-as-type-argument.reject.json": "MergedExamples.inferred",
+      "litmus-packages/permission-modes/needs-mut-by-value.reject.json": "MergedExamples.abstract_value"
+    }
   },
   "perm.tuple": {
     "open": "Prove the owned tuple scope entry and component exit rules, including ordinary ownership of the component bindings.",
@@ -12665,7 +12922,7 @@
       },
       {
         "quote": "Over all the entries of one call, shared ones included, a permission that discharges a `&mut` part discharges nothing else. The one exception is the sides of a `Merged`; a part of that type is discharged as `perm.merged` says.",
-        "scope": "Check disjointness among written components, against explicit reservations, and between implicit selections. Only a side difference in the same entry allows reuse involving exclusive access.",
+        "scope": "Check disjointness among written components, against explicit reservations, and between implicit selections. Only a side difference in the same entry allows reuse involving exclusive access. The nested call decision enforces every written root against every selected ordinary or nested projection. The two-journal example needs two slots when the requests are in one tuple.",
         "exhaustive": "For every admitted block, the three exclusion theorems cover all pairs of explicit and implicit operands, including two projections of an owner and both directions of mixed-mode collision. The composed stage rejects unmatched entries, including partially satisfiable groups.",
         "proofs": [
           "BorrowSearch.different",
@@ -12695,7 +12952,10 @@
           "BorrowCases.mixed_modes",
           "BorrowExamples.separate",
           "BorrowExamples.reserved",
-          "BorrowExamples.held_side"
+          "BorrowExamples.held_side",
+          "MergedOrigin.protected_call",
+          "MergedFrame.complete",
+          "MergedExamples.two_journals"
         ]
       },
       {
@@ -12724,7 +12984,7 @@
       },
       {
         "quote": "Its argument there is a group of places in parentheses, one for each part in order, or one place of the tuple type ([values.place.tuple](03-values-and-places.md)). For an entry without parts the group is `()`.",
-        "scope": "Accept a whole place with the original type and mode, or a group whose ordered typed operands are precisely the components. The group of a zero-part entry is empty.",
+        "scope": "Accept a whole place with the original type and mode, or a group whose ordered typed operands are precisely the components. The group of a zero-part entry is empty. Combine recursively checked children at a tuple node. Require pairwise separation and agreement with the typed component list. Flattening the nested plans preserves every key.",
         "exhaustive": "The whole and group constructors exhaust the syntactic forms. Equality of header lists checks arity, modes, order and full type identity. The empty group is accepted exactly on an empty demand.",
         "proofs": [
           "BorrowWritten.exact_signature",
@@ -12735,7 +12995,11 @@
           "BorrowExamples.whole",
           "BorrowExamples.group",
           "BorrowExamples.reordered",
-          "BorrowFields.nothing"
+          "BorrowFields.nothing",
+          "MergedOperand.groupable",
+          "MergedOperand.reduced",
+          "MergedOperand.lend_group",
+          "MergedOperand.layout"
         ]
       },
       {
@@ -14445,6 +14709,28 @@
       }
     ]
   },
+  "types.param.type": {
+    "open": "Ground the general type domain, the meaning of user bounds, and the other declarations with exceptions for unsized arguments.",
+    "parts": [
+      {
+        "quote": "A type parameter ranges over types and may be bounded by traits (chapter 7).",
+        "scope": "For permission types, exclude Merged from ordinary type arguments and accept an unsized permission in either Merged argument as amended by RFC 0049.",
+        "authority": [
+          {
+            "chapter": "spec/49-proposed-drop-contracts.md",
+            "passage": "| `types.static`, `types.param.type` | `Merged` is an unsized type (`perm.merged`). `Merged` is a third declaration whose own parameters may stand for one |",
+            "rfc": "0049"
+          }
+        ],
+        "proofs": [
+          "MergedKind.sized_iff",
+          "MergedUse.valid",
+          "MergedUse.only_borrowed",
+          "MergedUse.p0263"
+        ]
+      }
+    ]
+  },
   "types.primitive": {
     "open": "Prove the selected target is supplied, all other primitive types, inference and suffix handling.",
     "parts": [
@@ -14545,6 +14831,26 @@
   "types.static": {
     "open": "Connect handle formation and storage to unsized targets, visibility, prelude, ordinary traits, address erasure and Core representation.",
     "parts": [
+      {
+        "quote": "A type parameter of any other declaration stands only for a sized type: giving it `str` or `[U]` is rejected (P0263), whether the argument is written or inferred.",
+        "scope": "RFC 0049 adds Merged as an unsized type and permits unsized permission arguments at either of its own parameter positions. Propagate the unsized restriction through tuples. Ordinary generic calls still require size.",
+        "authority": [
+          {
+            "chapter": "spec/49-proposed-drop-contracts.md",
+            "passage": "| `types.static`, `types.param.type` | `Merged` is an unsized type (`perm.merged`). `Merged` is a third declaration whose own parameters may stand for one |",
+            "rfc": "0049"
+          }
+        ],
+        "proofs": [
+          "MergedKind.sized_iff",
+          "MergedKind.component",
+          "MergedUse.restriction",
+          "MergedUse.valid",
+          "MergedUse.errors",
+          "MergedUse.only_borrowed",
+          "MergedUse.p0263"
+        ]
+      },
       {
         "quote": "and it is `Structural` when `T` is. Its model is the model of the value it refers to.",
         "scope": "The model and snapshot are those of the referenced value. A Structural entry is conditional on the target and compares by that value independently of the address.",

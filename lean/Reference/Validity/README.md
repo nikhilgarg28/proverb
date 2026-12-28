@@ -733,6 +733,49 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Merged declarations and runtime arguments
+
+The [rule index](TRANSFORMATIONS.md#r-perm-merged) follows a borrowed
+permission through the source, Core and erasure judgments. The examples
+below start with the declarations in scope and the normalized types at
+one call. The model takes ordinary name and place resolution, eligibility
+and leaf class facts as inputs.
+
+[The two public paths](MergedExport.lean) select the same binary type.
+[MergedKind](MergedKind.lean) separates the Fungible judgment from
+sizedness. A tuple with a single unsized component is unsized, even
+when it requires zero slots. [Placement](MergedUse.lean) checks the
+result of reducing known projections. A still opaque associated need
+without a size guarantee may appear in a borrow, tuple or another
+`Merged`. Both written and inferred ordinary generic arguments must
+be sized.
+
+[Scope construction](MergedShape.lean) distinguishes two kinds of
+nesting. In `Merged<Merged<J, C>, A>` the alternatives are J, C and A.
+In `Merged<(Merged<J, C>, A), B>` the outer choice is between a tuple
+and B. The tuple contains a second choice. For that second type the
+following calls exercise [recursive lookup](MergedLookup.lean).
+
+| Mutable requests | Result |
+| --- | --- |
+| J and C | Neither outer side can supply the whole group. |
+| `Merged<J, C>` and A | The tuple supplies both. The inner request can use J and C in turn. |
+| J and C, with B specialized to `(J, C)` | The right side wins. The left contains both types but cannot lend them simultaneously. |
+
+[MergedOperand](MergedOperand.lean) keeps a written place's reservation
+root separate from its projected slots. [The origin proof](MergedOrigin.lean)
+follows an omitted loan through nested owners to an eligible path that
+respects every explicit reservation. [The frame](MergedFrame.lean)
+checks this for the whole list.
+
+[Passing](MergedPassing.lean) restores entry order and maps each logical
+place to its physical address. [Erasure](MergedRuntime.lean) removes
+references to Phantom parts. Every surviving occurrence yields one
+pointer with no distinctness guarantee. In the [mixed call](MergedExamples.lean)
+the addresses are 19, 10, 10, 18, 11. The Phantom reference at 18
+disappears and both occurrences of 10 remain. The stream is the contract
+for backend lowering. Machine code correspondence is a separate check.
+
 ### Borrowed tuple and Merged lookup
 
 [The tuple rule](../../../spec/49-proposed-drop-contracts.md) separates
@@ -786,8 +829,8 @@ failure where switching to an older owner would have supplied both parts.
 
 The input gives the resolved scopes in order, including the available
 slots of each side, ordinary place rights and typed explicit operands.
-Constructing these scopes from declarations, integrating by-value and proof
-entries, checking unsized uses and lowering addresses remain separate work.
+The recursive model above builds those scopes and lowers the addresses.
+Integration with by-value and proof entries remains open.
 
 ### Core Merged permissions
 
@@ -817,8 +860,8 @@ transition, so a fact about the old value remains a fact about that value.
 address to be visited next. Each visit removes one occurrence and preserves
 the exact result, including the order and multiplicity of the final tree.
 The [eight Core examples](MergedCases.lean) begin after source lookup.
-The source selection above precedes these cases. Linking it to actual
-backend addresses remains a separate obligation.
+The source selection above precedes these cases. The runtime judgment
+uses the address map provided by ordinary place resolution.
 
 ### Contract argument lists and empty entries
 

@@ -1875,6 +1875,40 @@ example : RuleTask.apply (some (Transforms.BorrowBlock.stage atPlace
 
 end
 
+section
+open Validity.MergedExamples Validity.BorrowCases
+open Validity.MergedOperand
+
+example : RuleTask.apply (some (Transforms.MergedUse.stage facts (.generic .inferred)
+    (.merged journal journal))) .pending = .reject .unsized := by
+  rw [RuleTask.reject_iff]
+  change (Validity.MergedUse.stage _ _).check _ = _
+  exact generic
+
+example : RuleTask.apply (some (Transforms.MergedExport.stage facts
+    (["std","perm","Merged"],[journal,cache]))) .pending =
+    .advance (.filled (.merged journal cache)) := by
+  rw [RuleTask.advance_iff]
+  change (Validity.MergedExport.stage _).check _ = _
+  rw [Stage.accepts]
+  exact Validity.MergedExport.Resolves.exportOf .standard (.leaf rfl) (.leaf rfl)
+
+example : RuleTask.apply (some (Transforms.MergedRuntime.stage (fun n => decide (n = 2))
+    [(4,1),(7,2),(4,1)])) .pending =
+    .advance (.filled [.mayAlias 4,.mayAlias 4]) := rfl
+
+example : RuleTask.apply (some (Transforms.MergedFrame.stage env
+    [((.exclusive,.merged inner small),[])] Validity.MergedExamples.both))
+    .pending = .reject () := by
+  rw [RuleTask.reject_iff]
+  change (Validity.MergedFrame.stage _ _).check _ = _
+  have h := nested_conflict
+  unfold trial at h
+  simp only [Validity.MergedFrame.stage,Stage.ofDecision]
+  cases e : Validity.MergedFrame.run _ _ _ <;> rw [e] at h <;> first | rfl | contradiction | cases h
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -2096,7 +2130,14 @@ run_cmd do
         `Reference.Validity.BorrowSafety, `Reference.Validity.BorrowCases,
         `Reference.Validity.BorrowFields, `Reference.Validity.BorrowWritten,
         `Reference.Validity.BorrowReserve, `Reference.Validity.BorrowBlock,
-        `Reference.Validity.BorrowExamples].any
+        `Reference.Validity.BorrowExamples,
+        `Reference.Validity.MergedKind, `Reference.Validity.MergedUse,
+        `Reference.Validity.MergedExport, `Reference.Validity.MergedOperand,
+        `Reference.Validity.MergedRuntime, `Reference.Validity.MergedSide,
+        `Reference.Validity.MergedLookup, `Reference.Validity.MergedScope,
+        `Reference.Validity.MergedShape, `Reference.Validity.MergedOrigin,
+        `Reference.Validity.MergedFrame, `Reference.Validity.MergedPassing,
+        `Reference.Validity.MergedExamples].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

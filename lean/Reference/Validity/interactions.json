@@ -5704,7 +5704,7 @@
       "perm.merged",
       "perm.tuple.parts"
     ],
-    "open": "Link ordinary operand formation, evidence for overlapping array paths, source-side selection, boundary path discovery, postconditions and runtime lowering to the same resolved places.",
+    "open": "Connect ordinary evidence for overlapping array paths, boundary path discovery and postconditions to the same resolved places as the source and runtime judgments.",
     "evidence": [
       {
         "proof": "MergedPlace.opposite",
@@ -5792,7 +5792,7 @@
       "perm.tuple",
       "perm.tuple.parts"
     ],
-    "open": "Connect eligibility to the full ordinary place and scope judgments, combine with the by-value and proof channels, and derive runtime address order from the checked source frame.",
+    "open": "Connect eligibility to the full ordinary place and scope judgments and combine with by-value and proof channels.",
     "evidence": [
       {
         "proof": "BorrowExamples.agreement",
@@ -5873,6 +5873,100 @@
           "fn.contract.find.choice"
         ],
         "scope": "A successful mixed block respects both earlier and later written arguments when finding each omitted part."
+      }
+    ]
+  },
+  "Merged type formation, borrowing and passing": {
+    "rules": [
+      "erase.phantom",
+      "fn.contract.sugar",
+      "gen.trait.perm.modes",
+      "mod.prelude",
+      "perm.lookup.normalize",
+      "perm.merged",
+      "perm.tuple.parts",
+      "types.param.type",
+      "types.static"
+    ],
+    "open": "Relate the type and export facts to arbitrary module, type and trait declarations. Compose with full method signatures and call frames containing proof and by-value entries. Ground the ordinary address map, Phantom classification and the platform calling conventions.",
+    "evidence": [
+      {
+        "proof": "MergedExport.resolved",
+        "rules": [
+          "perm.merged",
+          "mod.prelude"
+        ],
+        "scope": "Both library paths and the prelude use one decision about the resolved constructor."
+      },
+      {
+        "proof": "MergedUse.valid",
+        "rules": [
+          "perm.merged",
+          "types.static",
+          "types.param.type",
+          "gen.trait.perm.modes"
+        ],
+        "scope": "The same site predicate governs Merged and opaque needs, including possible unsized projections."
+      },
+      {
+        "proof": "MergedUse.p0263",
+        "rules": [
+          "perm.merged",
+          "types.param.type",
+          "gen.trait.perm.modes",
+          "types.static"
+        ],
+        "scope": "An ordinary type argument is rejected for the same reason whether inferred or written."
+      },
+      {
+        "proof": "MergedUse.specialized",
+        "rules": [
+          "perm.merged",
+          "perm.lookup.normalize",
+          "gen.trait.perm.modes"
+        ],
+        "scope": "The placement judgment checks the normalized target of each known projection."
+      },
+      {
+        "proof": "MergedFrame.complete",
+        "rules": [
+          "perm.merged",
+          "fn.contract.sugar",
+          "perm.tuple.parts"
+        ],
+        "scope": "Every entry in the assembled borrowed call respects written reservations. Every omitted part is returned in its original position."
+      },
+      {
+        "proof": "MergedOrigin.protected_call",
+        "rules": [
+          "perm.merged",
+          "perm.tuple.parts"
+        ],
+        "scope": "Even across nested scopes, every implicit source path is free to lend against all written operands."
+      },
+      {
+        "proof": "MergedOperand.layout",
+        "rules": [
+          "perm.merged",
+          "perm.tuple.parts"
+        ],
+        "scope": "Every recursively written operand yields one typed slot per part, in order."
+      },
+      {
+        "proof": "MergedPassing.lowered",
+        "rules": [
+          "perm.merged",
+          "erase.phantom"
+        ],
+        "scope": "One judgment reconstructs the checked call and passes each surviving occurrence as a potentially aliasing pointer."
+      },
+      {
+        "proof": "MergedExamples.mixed_frame",
+        "rules": [
+          "perm.merged",
+          "erase.phantom"
+        ],
+        "scope": "A written place, two implicit occurrences of the same journal, an erased reference and another implicit argument share one lowering witness."
       }
     ]
   }
