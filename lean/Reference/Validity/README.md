@@ -733,6 +733,44 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Generic Drop and Discard
+
+[Admission](DropBound.lean) and [use](DropUse.lean) are separate decisions.
+An unmarked type or associated type must be Discard. A bare `?Discard`
+allows a linear argument, so the generic body can transfer the value to a
+lawful destination but cannot silently lose it. Even a caller passing a
+number cannot change that body check. A `Drop` bound supplies a dictionary.
+The [generic obligation](DropGeneric.lean) checks every admitted contract,
+including when other independent constraints narrow the substitutions.
+The [member check](DropMember.lean) rejects conflicting Copy and
+`?Discard` marks at declaration and checks selected outputs separately.
+It preserves the surrounding context, including any Try information.
+
+[Header checking](DropHeader.lean) assumes resolved, individually valid
+bounds. It checks the type slots, receiver and every bound added or omitted.
+The only additions are Drop and the unit result restriction on a marked
+parameter. All other requirements, including equalities on either kind of
+need, are compared by normalized identity. The [instance decision](DropInstance.lean)
+uses just these extra obligations once the owner type is well formed.
+[Ending a value](WrittenEnd.lean) then distinguishes two failures.
+
+* An inapplicable written method leaves a linear parent. An otherwise
+  authorized consuming pattern can transfer its fields. A later
+  specialization cannot revoke that permission.
+* Where a method applies, losing a required permission blocks its call.
+  It still prevents taking the value apart.
+
+[Container examples](DropCases.lean) include a Socket with only plain
+fields, generic `first` with an arbitrary allocator identity and both
+outcomes of taking a Shelf apart. [Member and parameter examples](MemberCases.lean)
+isolate the class obligations. The earlier `VecIn` example illustrates
+element transfer. The current Vec permits linear elements and the old
+unmarked-Vec error no longer follows. The unmarked Maybe example already
+fails at instantiation. These proofs distinguish those boundaries and
+leave the decided fixtures intact. The [migration log](https://github.com/nikhilgarg28/proverb/blob/grounding-design/issues/assurance-arithmetic.md#2026-12-28-checking-generic-discard-obligations-for-pr-933)
+records the differences. The correspondence passes still need to establish
+resolution, access, effects and diagnostic sites from actual programs.
+
 ### Declaring and invoking Drop
 
 [Chapter 49](../../../spec/49-proposed-drop-contracts.md) changes how

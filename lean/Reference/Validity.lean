@@ -357,6 +357,15 @@ import Reference.Validity.DropAgreement
 import Reference.Validity.DropTransfer
 import Reference.Validity.DropExamples
 import Reference.Validity.DropDischarge
+import Reference.Validity.DropBound
+import Reference.Validity.DropHeader
+import Reference.Validity.DropInstance
+import Reference.Validity.WrittenEnd
+import Reference.Validity.DropUse
+import Reference.Validity.DropGeneric
+import Reference.Validity.DropMember
+import Reference.Validity.DropCases
+import Reference.Validity.MemberCases
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases

@@ -5308,5 +5308,138 @@
         "scope": "Without Globals the same written body cannot finish."
       }
     ]
+  },
+  "Generic Drop and Discard": {
+    "rules": [
+      "core.check.drop-def",
+      "gen.assoc.discard",
+      "types.param.discard",
+      "values.drop.call",
+      "values.drop.contract",
+      "values.drop.discard",
+      "values.drop.param",
+      "values.open.owned"
+    ],
+    "open": "Relate the resolved bounds to the full projection and substitution judgments. Compose actual permission search, returns and any remaining Gives obligations with each call site.",
+    "evidence": [
+      {
+        "proof": "DropBound.unmarked",
+        "rules": [
+          "types.param.discard",
+          "gen.assoc.discard",
+          "values.drop.param",
+          "values.drop.discard"
+        ],
+        "scope": "The default at an ordinary or associated binder admits exactly the unconditional contracts."
+      },
+      {
+        "proof": "DropBound.accepts_free",
+        "rules": [
+          "types.param.discard",
+          "gen.assoc.discard",
+          "values.drop.param"
+        ],
+        "scope": "Every Discard argument satisfies all three Drop requirements."
+      },
+      {
+        "proof": "DropHeader.fixed",
+        "rules": [
+          "values.drop.param",
+          "core.check.drop-def"
+        ],
+        "scope": "A legal header cannot add or omit any constraint other than the marked Drop exceptions."
+      },
+      {
+        "proof": "DropInstance.from_header",
+        "rules": [
+          "values.drop.param",
+          "core.check.drop-def",
+          "values.drop.discard"
+        ],
+        "scope": "Applicability implies the original parameter constraints. All Discard arguments of a well-formed application suffice."
+      },
+      {
+        "proof": "DropInstance.inapplicable",
+        "rules": [
+          "values.drop.param",
+          "values.drop.discard",
+          "values.open.owned"
+        ],
+        "scope": "Failure to select a written method creates an enclosing linear obligation even without linear fields."
+      },
+      {
+        "proof": "DropUse.must_transfer",
+        "rules": [
+          "types.param.discard",
+          "gen.assoc.discard",
+          "values.drop.param"
+        ],
+        "scope": "Even a concrete Discard instance cannot license loss inside a generic body with an unbounded marker."
+      },
+      {
+        "proof": "DropGeneric.bounded",
+        "rules": [
+          "types.param.discard",
+          "gen.assoc.discard",
+          "values.drop.param",
+          "values.drop.call"
+        ],
+        "scope": "Generic release requires the permission judgment for every dictionary satisfying the bound."
+      },
+      {
+        "proof": "DropUse.default_call",
+        "rules": [
+          "types.param.discard",
+          "gen.assoc.discard",
+          "values.drop.param",
+          "values.drop.discard"
+        ],
+        "scope": "The default binder selects the empty interface and never assumes arbitrary permission availability."
+      },
+      {
+        "proof": "MemberCases.conditional",
+        "rules": [
+          "types.param.discard",
+          "gen.assoc.discard",
+          "values.drop.param"
+        ],
+        "scope": "The same conditional associated value can be overwritten when its mutable need is covered and must be kept otherwise."
+      },
+      {
+        "proof": "WrittenEnd.implicit_call",
+        "rules": [
+          "values.drop.contract",
+          "values.drop.call",
+          "values.drop.param"
+        ],
+        "scope": "Implicit release is equivalent to both applicability and permission for that written method."
+      },
+      {
+        "proof": "WrittenEnd.exclusive",
+        "rules": [
+          "values.drop.contract",
+          "values.open.owned",
+          "values.drop.param"
+        ],
+        "scope": "Transferring all fields is the only other way to end the same occurrence outside the method."
+      },
+      {
+        "proof": "WrittenEnd.specializes",
+        "rules": [
+          "values.drop.contract",
+          "values.drop.param"
+        ],
+        "scope": "A later specialization cannot invalidate a consuming pattern accepted in the generic context."
+      },
+      {
+        "proof": "DropCases.no_fallback",
+        "rules": [
+          "values.drop.contract",
+          "values.drop.call",
+          "values.drop.param"
+        ],
+        "scope": "A missing permission blocks both actions where a written method applies."
+      }
+    ]
   }
 }

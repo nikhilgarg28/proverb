@@ -596,8 +596,32 @@
     }
   },
   "core.check.drop-def": {
-    "open": "Check the declaration binders and special bounds. Resolve issues/drop-final-state.md before fixing the final Core receiver test, including whole enum payloads and the distinction between emitted calls and work left to return.",
+    "open": "Resolve issues/drop-final-state.md before certifying final Core residual states, including whole enum payloads and the distinction between emitted calls and work left to return.",
     "parts": [
+      {
+        "quote": "The `drop` method of a `Drop` implementation is written with `&mut self` for the type at its own type parameters, each with the bounds the type declares and no others, and checked as a function that takes `self` by value.",
+        "scope": "A header uses the consecutive slots of the owner declaration after renaming. It preserves all declared bounds with only the two marked Drop exceptions. The mutable receiver becomes owned in the body.",
+        "exhaustive": "Pointwise retention and the exact type head determine the output binders. Examples cover same, added, omitted, concrete, permuted and specially permitted bounds.",
+        "authority": {
+          "chapter": "spec/49-proposed-drop-contracts.md",
+          "rfc": "0049",
+          "passage": "| `core.check.drop-def` | Each field that is dropped at a return is a checked call, and the type parameters of a `drop` may have the bound that `values.drop.param` allows beside those that the type declares |"
+        },
+        "proofs": [
+          "DropHeader.permitted",
+          "DropHeader.inherited",
+          "DropHeader.retained",
+          "DropHeader.aligned",
+          "DropHeader.checked",
+          "DropHeader.fixed",
+          "DropInstance.original",
+          "DropInstance.unchanged",
+          "DropInstance.from_header",
+          "DropCases.shelf_header",
+          "DropCases.unchanged_header",
+          "DropCases.reordered"
+        ]
+      },
       {
         "quote": "At each return the place `self` is open or whole; elaboration then drops every field that is still whole, in declaration order, and a field of a linear type must already be moved-out. The return rule for `&mut` parameters does not apply to `self` here.",
         "scope": "At the elaboration boundary only, check the remaining fields of self, with no outer destructor call or ordinary mutable restoration test. A linear field must already have moved even in a whole receiver.",
@@ -2375,11 +2399,17 @@
     ]
   },
   "gen.assoc.discard": {
-    "open": "Prove transfer from the source declaration to the Core header, projection selection and normalization, and consumption or lawful transfer at every generic use. Relate the operational test on implementation outputs to semantic linearity.",
+    "complete": "The class and use rules act on a resolved associated declaration and the candidate output at each index. Copy evidence is supplied by the class rules. The checks extend the prior abstract projection results with a semantic admission and use judgment. Existing checker observations remain scoped evidence. Source translation and checker correspondence are separate.",
     "parts": [
       {
         "quote": "An associated type is Discard unless declared `type N: ?Discard`.",
-        "scope": "For a selected trait and a projection that remains abstract, the actual Discard query is true exactly when the associated name is declared and absent from its ?Discard list. The same projection’s Copy query depends on its Copy mark. The independent source judgment requires a bound resolving to the built-in or planned class. The actual query returns Copy exactly when some such bound names Copy, and Discard exactly when no bound names Discard with a question mark. Duplicate bounds, ordering and unrelated resolved names are covered. In every accepted Core program, all names in both class lists of every original trait refer to its declared associated types. Preparation preserves the traits. Every accepted original trait has disjoint marks. Its class annotations admit one common assignment of generic guarantees over all its members. The actual source member check selects the name with both marks, and the compatibility obtained at Core admission suffices for the class implication in admitted struct, enum and function scopes. A known binding on a parameter receiver whose selected output normalizes to a scalar, logical, pointer or function type passes both Copy and Discard. When no equality matches, both class queries use the declared member, even when the original arguments normalize to different types. If the accessible bounds never bind that member, changing the whole implementation table and the supplied evidence preserves both actual decisions.",
+        "scope": "Every member gets an independent marker and Copy requirement. Reject the conflict at declaration, before checking any output. Discard is the default. For a selected trait and a projection that remains abstract, the actual Discard query is true exactly when the associated name is declared and absent from its ?Discard list. The same projection’s Copy query depends on its Copy mark. The independent source judgment requires a bound resolving to the built-in or planned class. The actual query returns Copy exactly when some such bound names Copy, and Discard exactly when no bound names Discard with a question mark. Duplicate bounds, ordering and unrelated resolved names are covered. In every accepted Core program, all names in both class lists of every original trait refer to its declared associated types. Preparation preserves the traits. Every accepted original trait has disjoint marks. Its class annotations admit one common assignment of generic guarantees over all its members. The actual source member check selects the name with both marks, and the compatibility obtained at Core admission suffices for the class implication in admitted struct, enum and function scopes. A known binding on a parameter receiver whose selected output normalizes to a scalar, logical, pointer or function type passes both Copy and Discard. When no equality matches, both class queries use the declared member, even when the original arguments normalize to different types. If the accessible bounds never bind that member, changing the whole implementation table and the supplied evidence preserves both actual decisions.",
+        "exhaustive": "For all declarations the header and output stages enforce the default and the Copy implication separately. Any member can be checked under the same rules regardless of its siblings.",
+        "authority": {
+          "chapter": "spec/49-proposed-drop-contracts.md",
+          "rfc": "0049",
+          "passage": "| `types.param.discard`, `gen.assoc.discard` | An unmarked parameter or associated type cannot be instantiated with a type that is not `Discard` (`values.drop.discard`), linear or not. A marked one bounded by `Drop` may be let go where its needs are in scope (`values.drop.param`) |"
+        },
         "proofs": [
           "CopyDiscard.projection",
           "CopyDiscard.projection_law",
@@ -2405,20 +2435,94 @@
           "AssociatedBounds.conflict",
           "ProjectionBinding.known_atomic",
           "ProjectionBinding.abstract_classes",
-          "ProjectionBinding.implementations"
+          "ProjectionBinding.implementations",
+          "DropMember.declared",
+          "DropBound.satisfied",
+          "DropBound.total_bound",
+          "DropBound.allowed",
+          "DropBound.admitted",
+          "DropBound.unmarked",
+          "DropBound.accepts_free",
+          "DropUse.dictionary",
+          "DropUse.default_call",
+          "DropGeneric.defaulted",
+          "MemberCases.copied",
+          "MemberCases.family"
+        ]
+      },
+      {
+        "quote": "The marker permits linear instantiations and requires generic uses to consume, return or lawfully transfer such values, never abandon or overwrite them.",
+        "scope": "A marked output permits linear values. Its generic use must account for the whole obligation, including exposed fields, and either transfer it or have and satisfy the Drop bound.",
+        "exhaustive": "Every admitted output inherits any uniform generic use. Unbounded generic success requires a lawful transfer. RFC 0049 adds exactly the permission-checked release case, including on replacement.",
+        "authority": {
+          "chapter": "spec/49-proposed-drop-contracts.md",
+          "rfc": "0049",
+          "passage": "| `types.param.discard`, `gen.assoc.discard` | An unmarked parameter or associated type cannot be instantiated with a type that is not `Discard` (`values.drop.discard`), linear or not. A marked one bounded by `Drop` may be let go where its needs are in scope (`values.drop.param`) |"
+        },
+        "proofs": [
+          "DropBound.marked",
+          "DropBound.unrestricted",
+          "DropBound.bounded",
+          "DropBound.gives",
+          "DropBound.only_marked",
+          "DropUse.used",
+          "DropUse.composed",
+          "DropUse.must_transfer",
+          "DropUse.release",
+          "DropUse.nested",
+          "DropGeneric.transferable",
+          "DropGeneric.unbounded",
+          "DropGeneric.bounded",
+          "DropGeneric.restricted",
+          "DropGeneric.nested_result",
+          "DropMember.generic_use",
+          "MemberCases.mint",
+          "MemberCases.abandon",
+          "MemberCases.conditional"
         ]
       },
       {
         "quote": "An unmarked associated type cannot be implemented by a linear type.",
-        "scope": "For every original implementation in any accepted Core program, the selected trait has a supplied type for each member. The actual Copy and Discard queries in the prepared program, with the implementation’s own parameters in scope, accept that type whenever the trait requires the respective class. The guarantees concern prepared Core types and their class queries. Source lowering, bounds other than these classes and their semantic interpretation remain open. This uses the implementation pass required by the whole program’s definition checks.",
+        "scope": "Require Discard of the selected output. A conditional implementation alone does not suffice. Earlier observations, specific to the executable checker, have a narrower scope. For every original implementation in any accepted Core program, the selected trait has a supplied type for each member. The actual Copy and Discard queries in the prepared program, with the implementation’s own parameters in scope, accept that type whenever the trait requires the respective class. The guarantees concern prepared Core types and their class queries. Source lowering, bounds other than these classes and their semantic interpretation remain open. This uses the implementation pass required by the whole program’s definition checks.",
+        "exhaustive": "Successful composition implies semantic Discard for every unmarked declaration, and the exact characterization includes both Copy and the remaining Drop bound.",
+        "authority": {
+          "chapter": "spec/49-proposed-drop-contracts.md",
+          "rfc": "0049",
+          "passage": "| `types.param.discard`, `gen.assoc.discard` | An unmarked parameter or associated type cannot be instantiated with a type that is not `Discard` (`values.drop.discard`), linear or not. A marked one bounded by `Drop` may be let go where its needs are in scope (`values.drop.param`) |"
+        },
         "proofs": [
           "AssociatedAdmission.environment",
           "AssociatedAdmission.outputs",
           "AssociatedAdmission.program_outputs",
-          "AssociatedAdmission.checked_impls"
+          "AssociatedAdmission.checked_impls",
+          "DropMember.checked",
+          "DropMember.supplied",
+          "DropMember.unmarked_output",
+          "MemberCases.undeclared"
+        ]
+      },
+      {
+        "quote": "This rule introduces neither type-parameterized associated types nor Try semantics.",
+        "scope": "Allow logical binders only and leave the enclosing context, including any Try semantics, unchanged.",
+        "exhaustive": "Every type binder fails at declaration. The exact accepted result preserves any surrounding state. The judgment neither consumes nor generates evidence for Try.",
+        "proofs": [
+          "DropMember.logical_only",
+          "DropMember.frame",
+          "MemberCases.slot"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus-packages/generic-core/associated-abandon.reject.json": "MemberCases.abandon",
+      "litmus-packages/try-blocks/associated-discard.reject.json": "MemberCases.slot",
+      "litmus-packages/try-blocks/associated-linear.accept.json": "MemberCases.slot",
+      "litmus/gen-assoc/assoc-copy-and-discard-evidence-variant-2.reject.prvb": "MemberCases.abandon",
+      "litmus/gen-assoc/assoc-copy-and-discard-evidence.accept.prvb": "MemberCases.copied",
+      "litmus/gen-assoc/conflicting-class-bounds.reject.prvb": "MemberCases.family",
+      "litmus/gen-assoc/independent-class-bounds.accept.prvb": "MemberCases.family",
+      "litmus/gen-assoc/linear-item-declared.accept.prvb": "MemberCases.mint",
+      "litmus/gen-assoc/linear-item-undeclared.reject.prvb": "MemberCases.undeclared"
+    }
   },
   "gen.compile": {
     "open": "Extend from the comparison interface with a fixed instance to arbitrary generic declarations and layouts. Include instance reachability, const and hidden-type specialization under RFC 0138, explicit proof-body dependencies and visibility, and the concrete ABI and adapter obligations.",
@@ -12851,6 +12955,92 @@
       }
     ]
   },
+  "types.param.discard": {
+    "complete": "Check the Discard contribution to a resolved binder, its instantiation and use of each occupied slot. RFC 0049 permits a marked Drop bound and excludes conditional types at unmarked slots. The old VecIn fragment illustrates transfer versus release. It makes no API promise about the current Vec. The negative vector fixture has a stale diagnosis and the Maybe fixture fails earlier, as recorded in the design companion.",
+    "parts": [
+      {
+        "quote": "A type parameter is `Discard` unless it is marked `T: ?Discard`.",
+        "scope": "The default guarantee is Discard. An abstract unmarked value uses the unconditional dictionary.",
+        "exhaustive": "For all three extra bounds the default admits exactly Discard, with the empty dictionary interface at uses.",
+        "authority": {
+          "chapter": "spec/49-proposed-drop-contracts.md",
+          "rfc": "0049",
+          "passage": "| `types.param.discard`, `gen.assoc.discard` | An unmarked parameter or associated type cannot be instantiated with a type that is not `Discard` (`values.drop.discard`), linear or not. A marked one bounded by `Drop` may be let go where its needs are in scope (`values.drop.param`) |"
+        },
+        "proofs": [
+          "DropBound.satisfied",
+          "DropBound.total_bound",
+          "DropBound.allowed",
+          "DropBound.admitted",
+          "DropBound.unmarked",
+          "DropBound.accepts_free",
+          "DropUse.dictionary",
+          "DropUse.default_call",
+          "DropGeneric.defaulted"
+        ]
+      },
+      {
+        "quote": "A marked parameter may be instantiated with a linear type, and the code it scopes over must treat every value of it as linear: it cannot let one go out of scope, overwrite one, or ignore a result that contains one.",
+        "scope": "Permit linear instantiations without extra bounds. Return, pass to a consumer or otherwise transfer to an authorized destination. Every loss of the old occupant, including replacement, ignoring a result or ending its scope, requires an available dictionary and its checked call.",
+        "exhaustive": "Under a bare marker success for every substitution is equivalent to transfer. A concrete argument cannot authorize dropping an unbounded abstract slot. A linear obligation blocks plans through arbitrarily nested exposed fields. With a Drop bound, every admitted substitution must meet the call judgment.",
+        "authority": {
+          "chapter": "spec/49-proposed-drop-contracts.md",
+          "rfc": "0049",
+          "passage": "| `types.param.discard`, `gen.assoc.discard` | An unmarked parameter or associated type cannot be instantiated with a type that is not `Discard` (`values.drop.discard`), linear or not. A marked one bounded by `Drop` may be let go where its needs are in scope (`values.drop.param`) |"
+        },
+        "proofs": [
+          "DropBound.marked",
+          "DropBound.unrestricted",
+          "DropBound.bounded",
+          "DropBound.gives",
+          "DropBound.only_marked",
+          "DropUse.used",
+          "DropUse.composed",
+          "DropUse.must_transfer",
+          "DropUse.release",
+          "DropUse.nested",
+          "DropGeneric.transferable",
+          "DropGeneric.unbounded",
+          "DropGeneric.bounded",
+          "DropGeneric.restricted",
+          "DropGeneric.nested_result",
+          "MemberCases.abandon",
+          "MemberCases.conditional",
+          "MemberCases.maybe"
+        ]
+      },
+      {
+        "quote": "An unmarked parameter cannot be instantiated with a linear type.",
+        "scope": "Exclude linear and conditionally droppable arguments. Keep the marker on the actual Vec element distinct from an unmarked local wrapper.",
+        "exhaustive": "The iff covers all three classes. The original vector permits the element, then lacks a destructor. The unmarked Maybe rejects the argument before any operation on the body.",
+        "authority": {
+          "chapter": "spec/49-proposed-drop-contracts.md",
+          "rfc": "0049",
+          "passage": "| `types.param.discard`, `gen.assoc.discard` | An unmarked parameter or associated type cannot be instantiated with a type that is not `Discard` (`values.drop.discard`), linear or not. A marked one bounded by `Drop` may be let go where its needs are in scope (`values.drop.param`) |"
+        },
+        "proofs": [
+          "DropBound.unmarked",
+          "MemberCases.vector",
+          "MemberCases.maybe"
+        ]
+      },
+      {
+        "quote": "``` impl<a: AllocId, T: ?Discard> VecIn<a, T> { fn pop(&mut self) -> Option<T>; // hands the element to the caller } impl<a: AllocId, T> VecIn<a, T> { fn clear(&mut self); // lets elements go: T is Discard here } ```",
+        "scope": "The signatures illustrate handing out an element from a possibly linear collection and releasing elements under a Discard guarantee.",
+        "exhaustive": "Returning and forwarding a linear ticket conserve it until the authorized consumer. For every slot the illustrative clear operation accepts exactly the unmarked Discard domain. The current allocator API is specified separately by mem.containers.drop.",
+        "proofs": [
+          "MemberCases.pop",
+          "MemberCases.clear"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/core-case-consume/linear-payload-not-dropped.reject.prvb": "MemberCases.maybe",
+      "litmus/types-param/generic-discards-param.reject.prvb": "MemberCases.abandon",
+      "litmus/types-param/linear-elements-consumed.accept.prvb": "MemberCases.pop",
+      "litmus/types-param/linear-in-unmarked-param.reject.prvb": "MemberCases.vector"
+    }
+  },
   "types.param.index": {
     "complete": "On a resolved logical carrier, index formation preserves exactly an atomic argument. A separately bound computation requires a proof about the very binder that becomes the index.",
     "parts": [
@@ -13143,7 +13333,7 @@
     "parts": [
       {
         "quote": "Wherever a value whose type implements `Drop` is dropped ([values.drop](03-values-and-places.md)), the call of its `drop` is checked as a call written at that point: its `needs` entries are discharged from what is in scope there, and what it gives enters scope there, unnamed.",
-        "scope": "Given the ordinary call stages, visit the ordered sites in the environment left by the preceding call. Any required call rejected there defeats the sequence. The ordered derivation is equivalent to the Core primitive sequence on the same dictionaries. An explicit example distinguishes an available permission from a missing one.",
+        "scope": "Given the ordinary call stages, visit the ordered sites in the environment left by the preceding call. Any required call rejected there defeats the sequence. The ordered derivation is equivalent to the Core primitive sequence on the same dictionaries. An explicit example distinguishes an available permission from a missing one. At each generic loss site first select a dictionary from the declared bounds. The pointwise call must succeed under every admitted substitution. An absent permission does not authorize splitting the value.",
         "proofs": [
           "CleanupRun.stepped",
           "CleanupRun.split_order",
@@ -13162,7 +13352,18 @@
           "DropExamples.borrowed",
           "DropExamples.covered",
           "DropExamples.uncovered",
-          "DropExamples.recursive"
+          "DropExamples.recursive",
+          "DropInstance.written",
+          "WrittenEnd.finished",
+          "WrittenEnd.implicit_call",
+          "DropUse.used",
+          "DropUse.release",
+          "DropGeneric.restricted",
+          "DropGeneric.bounded",
+          "DropCases.let_go",
+          "DropCases.missing",
+          "DropCases.no_fallback",
+          "DropCases.first"
         ]
       },
       {
@@ -13176,18 +13377,42 @@
       }
     ]
   },
+  "values.drop.contract": {
+    "open": "Check declarations of the three associated types and the signature including Suspend, exact restatement, use by name, std::mem::drop and supplied implementations.",
+    "parts": [
+      {
+        "quote": "Whether a type has a `drop` of its own is asked at the types as they are where the code is checked. Under a parameter marked `T: ?Discard` without a bound `Drop`, the `drop` of `Vec<T, A>` does not apply. There a function of `Vec`'s module may take the vector apart, and it may do so whatever `T` is at a call. That is how `deinit` and `into_parts` end a container without its `drop`.",
+        "scope": "For a written method, decide applicability from the arguments in scope at definition. Later evidence cannot undo an authorized split. If the method already applies, lack of its permissions cannot license a split.",
+        "proofs": [
+          "WrittenEnd.finished",
+          "WrittenEnd.implicit_call",
+          "WrittenEnd.split_iff",
+          "WrittenEnd.exclusive",
+          "WrittenEnd.specializes",
+          "DropCases.into_item",
+          "DropCases.no_fallback"
+        ]
+      }
+    ]
+  },
   "values.drop.discard": {
     "open": "Classify structural products, captures, trait values, unions, ordinary records, instantiations and static admission. Derive unconditional dictionary evidence from every Discard classification.",
     "parts": [
       {
         "quote": "- a struct or enum with a `drop` of its own or a derived one is `Discard` when its `Needs` and `NeedsMut` have no parts and its `Gives` is `()`. An instance that its own `drop` does not apply to (`values.drop.param`) is linear, as if it were declared `!Discard`, whatever its fields are. One that a derived `drop` does not apply to is linear because of a field, and moving that field out ends it;",
-        "scope": "Resolve written and derived cases by applicability and the exact contract at the arguments. The enclosing linear obligation differs when a written or a derived implementation is inapplicable.",
+        "scope": "Resolve written and derived cases by applicability and the exact contract at the arguments. The enclosing linear obligation differs when a written or a derived implementation is inapplicable. Derive applicability from the instantiated bounds, including a concrete Socket whose fields are all plain.",
         "proofs": [
           "DropStatus.classified",
           "DropStatus.iff_free",
           "DropStatus.no_implicit",
           "DropStatus.emptied",
-          "DropExamples.undeclared"
+          "DropExamples.undeclared",
+          "DropInstance.selected",
+          "DropInstance.from_header",
+          "DropInstance.inapplicable",
+          "DropInstance.written",
+          "DropCases.ticket",
+          "DropCases.socket"
         ]
       },
       {
@@ -13200,9 +13425,13 @@
       },
       {
         "quote": "So generic code drops a value of an unmarked type parameter without listing anything.",
-        "scope": "An unmarked dictionary has no permission parts and returns unit.",
+        "scope": "An unmarked dictionary has no permission parts and returns unit. Every unmarked type or associated argument satisfies Discard, including exact unit Gives and the absence of any permission parts. Prove uniform discharge relative to the default dictionary.",
         "proofs": [
-          "CoreDrop.default_needs"
+          "CoreDrop.default_needs",
+          "DropBound.total_bound",
+          "DropBound.unmarked",
+          "DropUse.default_call",
+          "DropGeneric.defaulted"
         ]
       }
     ]
@@ -13392,19 +13621,121 @@
     }
   },
   "values.drop.param": {
-    "open": "Prove instantiation and additional implementation bound restrictions, generic applicability and permission checks at uses.",
+    "complete": "The input is a resolved, individually well-formed header and a well-formed application of the owner type. The original constraints outside Drop are discharged by ordinary typing. Contract parts describe the facts visible at the checking point. A permitted transfer changes the home of a value. Ending an occurrence must account for the written method or its fields. The ordinary permission judgment supplies the state after a call.",
     "parts": [
       {
+        "quote": "A type parameter or associated type marked `?Discard` and bounded by `Drop` may be instantiated with any type that implements `Drop` or is `Discard`.",
+        "scope": "The marked Drop bound admits any visible method, including the default for Discard. Adding Gives = () requires exact unit.",
+        "exhaustive": "The admission stage returns exactly the argument supplied. For each marked case, an independent characterization checks arbitrary contracts or their absence.",
+        "proofs": [
+          "DropBound.satisfied",
+          "DropBound.total_bound",
+          "DropBound.allowed",
+          "DropBound.admitted",
+          "DropBound.unmarked",
+          "DropBound.marked",
+          "DropBound.unrestricted",
+          "DropBound.bounded",
+          "DropBound.gives",
+          "DropBound.accepts_free",
+          "DropBound.only_marked",
+          "DropCases.gives_required"
+        ]
+      },
+      {
         "quote": "Code that it scopes over may let a value of it go where its needs are in scope, by `values.drop.call`, and otherwise treats the value as linear ([types.param.discard](02-types.md)).",
-        "scope": "A marked parameter with a resolved bound selects the supplied dictionary and uses its call decision. An unbounded marked parameter has no such route.",
+        "scope": "A marked parameter with a resolved bound selects the supplied dictionary and uses its call decision. An unbounded marked parameter has no such route. The generic use must be valid at every admitted substitution, including where additional requirements narrow the domain. The subject may move, or the dictionary must accept this call in the available state.",
+        "exhaustive": "Composition with instantiation distinguishes lack of evidence from rejection of the call. A single missing mutable permission refutes the universal obligation. Borrowing the projected entries suffices in the example for every allocator identity.",
         "proofs": [
           "CoreDrop.selected",
           "CoreDrop.required",
           "CoreDrop.absent",
-          "DropTransfer.without"
+          "DropTransfer.without",
+          "DropUse.dictionary",
+          "DropUse.used",
+          "DropUse.composed",
+          "DropUse.must_transfer",
+          "DropUse.release",
+          "DropUse.default_call",
+          "DropGeneric.transferable",
+          "DropGeneric.unbounded",
+          "DropGeneric.restricted",
+          "DropGeneric.bounded",
+          "DropGeneric.defaulted",
+          "DropCases.let_go",
+          "DropCases.missing",
+          "DropCases.first",
+          "MemberCases.conditional"
+        ]
+      },
+      {
+        "quote": "An implementation of `Drop` for a generic type may bound by `Drop` a parameter that the type marks `?Discard`, and may constrain that parameter's `Gives` to `()`. It constrains neither `Needs` nor `NeedsMut`, and adds no other bound to what the type declares.",
+        "scope": "After alpha-renaming, compare all type slots in order, require the marker to agree and preserve all normalized requirements except the two permitted strengthenings on marked parameters.",
+        "exhaustive": "The binder relation checks exact length and each pointwise change. Membership in the fixed set agrees in both directions for every Needs and NeedsMut equality, other equality and ordinary bound. This covers omissions as well as additions.",
+        "proofs": [
+          "DropHeader.permitted",
+          "DropHeader.inherited",
+          "DropHeader.retained",
+          "DropHeader.aligned",
+          "DropHeader.checked",
+          "DropHeader.fixed",
+          "DropInstance.applicable",
+          "DropInstance.original",
+          "DropCases.shelf_header",
+          "DropCases.unchanged_header",
+          "DropCases.reordered"
+        ]
+      },
+      {
+        "quote": "Every `Discard` type meets such a bound.",
+        "scope": "A Discard dictionary satisfies all permitted additions. In a well-formed application, a legal implementation with all arguments Discard always applies.",
+        "exhaustive": "The first result handles every individual argument. Induction on retained parameters lifts it to the entire header and every list of arguments.",
+        "proofs": [
+          "DropBound.total_bound",
+          "DropBound.accepts_free",
+          "DropInstance.unchanged",
+          "DropInstance.from_header"
+        ]
+      },
+      {
+        "quote": "An instance to which the implementation does not apply is linear (`values.drop.discard`).",
+        "scope": "With no matching method the type has a linear parent even if all fields are plain.",
+        "exhaustive": "Selection covers both outcomes for arbitrary lists. Failure blocks implicit cleanup independently of fields, including the Socket case.",
+        "proofs": [
+          "DropInstance.selected",
+          "DropInstance.inapplicable",
+          "DropCases.ticket",
+          "DropCases.socket",
+          "MemberCases.vector"
+        ]
+      },
+      {
+        "quote": "So wherever a value is let go implicitly, the `drop` that its declaration writes is called. Only code that takes the value apart ends it without (`values.drop.contract`).",
+        "scope": "Ending the whole occurrence implicitly calls the selected written method exactly once, with the original value. Its effects must be available. Taking the value apart outside the body instead requires that this method be inapplicable at the checking point.",
+        "exhaustive": "The exhaustive end relation distinguishes the two actions and preserves the full call result or all transferred fields. Withholding permissions cannot enable taking apart. Later specialization does not invalidate authorized generic decomposition.",
+        "proofs": [
+          "DropInstance.written",
+          "WrittenEnd.finished",
+          "WrittenEnd.implicit_call",
+          "WrittenEnd.split_iff",
+          "WrittenEnd.exclusive",
+          "WrittenEnd.specializes",
+          "DropCases.into_item",
+          "DropCases.no_fallback"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus-packages/drop-contracts/conditional-impl-linear.reject.json": "DropCases.ticket",
+      "litmus-packages/drop-contracts/generic-drop-bound.accept.json": "DropCases.let_go",
+      "litmus-packages/drop-contracts/generic-without-needs.reject.json": "DropCases.missing",
+      "litmus-packages/drop-contracts/impl-adds-other-bound.reject.json": "DropCases.shelf_header",
+      "litmus-packages/drop-contracts/impl-bound-equality.reject.json": "DropCases.shelf_header",
+      "litmus-packages/drop-contracts/instance-passed-by-is-linear.reject.json": "DropCases.socket",
+      "litmus-packages/drop-contracts/not-taken-apart-where-the-drop-applies.reject.json": "DropCases.no_fallback",
+      "litmus-packages/drop-contracts/taken-apart-where-no-drop-applies.accept.json": "DropCases.into_item",
+      "litmus-packages/drop-contracts/vector-over-any-allocator.accept.json": "DropCases.first"
+    }
   },
   "values.modes.call-site": {
     "open": "Prove surface argument and dot-call treatment, parameter modes and the implicit value marker convention at all calls.",
@@ -13551,7 +13882,7 @@
       },
       {
         "quote": "If its type implements `Drop`, going out of scope is a use of the whole, and the place must be whole.",
-        "scope": "A written destructor requires one whole use even when surrendering the old value of an assignment during drop. The receiver exception is restricted to its own return. An inapplicable written destructor leaves an enclosing obligation. Inapplicable derived cleanup can finish when its fields have all moved.",
+        "scope": "A written destructor requires one whole use even when surrendering the old value of an assignment during drop. The receiver exception is restricted to its own return. An inapplicable written destructor leaves an enclosing obligation. Inapplicable derived cleanup can finish when its fields have all moved. For a generic written implementation, distinguish absent evidence, which permits an otherwise lawful consuming pattern, from absent permissions, which never do.",
         "exhaustive": "Closing a written destructor at a free parent is possible exactly in the absence of any missing field. In that case its reconstructed value is the sole call. The nested restriction still holds at Core end.",
         "authority": {
           "chapter": "spec/49-proposed-drop-contracts.md",
@@ -13568,7 +13899,10 @@
           "ExitExamples.put_back",
           "ExitExamples.lost_field",
           "DropStatus.call",
-          "DropStatus.emptied"
+          "DropStatus.emptied",
+          "DropInstance.inapplicable",
+          "WrittenEnd.split_iff",
+          "WrittenEnd.exclusive"
         ]
       },
       {

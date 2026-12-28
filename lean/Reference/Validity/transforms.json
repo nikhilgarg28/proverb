@@ -140,6 +140,14 @@
     }
   },
   "Core checking": {
+    "DropHeader": {
+      "Reference.Validity.DropHeader.compareParam": ["retained"],
+      "Reference.Validity.DropHeader.matchesAll": ["aligned"],
+      "Reference.Validity.DropHeader.permits": ["permitted"],
+      "evidence": ["fixed", "inherited"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.DropHeader.check": ["checked"]
+    },
     "DropTransfer": {
       "evidence": ["all_held", "only_move", "without"],
       "stage": ["stage"],
@@ -1921,6 +1929,56 @@
     }
   },
   "Source checking": {
+    "MemberCases": {
+      "Reference.Validity.DropBound.admit": ["maybe", "vector"],
+      "Reference.Validity.DropMember.inContext": ["slot"],
+      "Reference.Validity.Stage.check": ["conditional", "copied", "family", "mint", "pop", "undeclared"],
+      "evidence": ["abandon", "clear"]
+    },
+    "DropCases": {
+      "Reference.Validity.DropHeader.check": ["reordered", "shelf_header", "unchanged_header"],
+      "Reference.Validity.DropInstance.select": ["gives_required"],
+      "Reference.Validity.Stage.check": ["first"],
+      "Reference.Validity.WrittenEnd.finish": ["into_item", "no_fallback", "socket", "ticket"],
+      "evidence": ["let_go", "missing"]
+    },
+    "DropMember": {
+      "evidence": ["generic_use", "logical_only", "unmarked_output"],
+      "stage": ["contextual", "declaration", "implementation", "stage"],
+      "verdict Reference.Validity.DropMember.declare": ["declared"],
+      "verdict Reference.Validity.DropMember.inContext": ["frame"],
+      "verdict Reference.Validity.DropMember.supply": ["supplied"],
+      "verdict Reference.Validity.Stage.check": ["checked"]
+    },
+    "DropGeneric": {
+      "evidence": ["bounded", "defaulted", "nested_result", "restricted", "transferable", "unbounded"]
+    },
+    "DropUse": {
+      "evidence": ["default_call", "dictionary", "nested", "release"],
+      "stage": ["pipeline", "stage"],
+      "verdict Reference.Validity.DropUse.useAt": ["used"],
+      "verdict Reference.Validity.Stage.check": ["composed", "must_transfer"]
+    },
+    "WrittenEnd": {
+      "Reference.Validity.WrittenEnd.finish": ["split_iff"],
+      "evidence": ["exclusive", "implicit_call", "specializes"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.WrittenEnd.finish": ["finished"]
+    },
+    "DropInstance": {
+      "Reference.Validity.DropInstance.applies": ["applicable"],
+      "Reference.Validity.DropInstance.select": ["selected"],
+      "evidence": ["from_header", "inapplicable", "original", "unchanged", "written"],
+      "stage": ["stage"]
+    },
+    "DropBound": {
+      "Reference.Validity.DropBound.admit": ["accepts_free"],
+      "Reference.Validity.DropBound.allows": ["allowed"],
+      "Reference.Validity.DropBound.has": ["satisfied"],
+      "evidence": ["bounded", "gives", "marked", "only_marked", "total_bound", "unmarked", "unrestricted"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.DropBound.admit": ["admitted"]
+    },
     "DropDischarge": {
       "Reference.Validity.DropFields.finish": ["whole_or_open"],
       "evidence": ["cannot_plan", "paid"]

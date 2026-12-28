@@ -1658,6 +1658,48 @@ example : RuleTask.apply (some (Transforms.CoreDrop.stage invoke [0,1]
 
 end
 
+section
+open Validity.DropCases Validity.DropExamples
+
+example : RuleTask.apply (some (Transforms.DropHeader.stage (shelf unitParam))) .pending =
+    .advance (.filled ⟨[unitParam],.owned⟩) := rfl
+
+example : RuleTask.apply (some (Transforms.DropHeader.stage
+    (shelf {unitParam with fixed := [.needsMut 0]}))) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.DropBound.stage ⟨false,.unrestricted⟩
+    (some arena))) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.DropInstance.stage [unitParam] arena
+    [none])) .pending = .advance (.filled none) := rfl
+
+example : RuleTask.apply (some (Transforms.WrittenEnd.stage invoke [] 5 [7]
+    none .takeApart)) .pending = .advance (.filled (.apart [7] [])) := rfl
+
+example : RuleTask.apply (some (Transforms.WrittenEnd.stage invoke [] 5 [7]
+    (some arena) .takeApart)) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.DropUse.pipeline invoke [] 5 3
+    unitParam.base (.lose .exit) none)) .pending = .reject (.inl ()) := rfl
+
+example : RuleTask.apply (some (Transforms.DropUse.pipeline invoke [] 5 3
+    unitParam.base (.lose .exit) (some arena))) .pending = .reject (.inr ()) := rfl
+
+example : RuleTask.apply (some (Transforms.DropUse.pipeline invoke [2] 5 3
+    unitParam.base (.lose .exit) (some arena))) .pending =
+    .advance (.filled (.ended .exit ⟨.dictionary 3 arena,5,.moved,[2]⟩)) := rfl
+
+example : RuleTask.apply (some (Transforms.DropMember.stage Validity.MemberCases.ticket
+    Validity.MemberCases.item)) .pending = .advance (.filled Validity.MemberCases.ticket) := rfl
+
+example : RuleTask.apply (some (Transforms.DropMember.stage Validity.MemberCases.ticket
+    Validity.MemberCases.other)) .pending = .reject (.inr ()) := rfl
+
+example : RuleTask.apply (some (Transforms.DropMember.stage Validity.MemberCases.number
+    {Validity.MemberCases.item with needCopy := true})) .pending = .reject (.inl ()) := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -1849,7 +1891,12 @@ run_cmd do
         `Reference.Validity.DropDeclaration, `Reference.Validity.DropPayload,
         `Reference.Validity.DropStatus, `Reference.Validity.CoreDrop,
         `Reference.Validity.DropAgreement, `Reference.Validity.DropTransfer,
-        `Reference.Validity.DropExamples, `Reference.Validity.DropDischarge].any
+        `Reference.Validity.DropExamples, `Reference.Validity.DropDischarge,
+        `Reference.Validity.DropBound, `Reference.Validity.DropHeader,
+        `Reference.Validity.DropInstance, `Reference.Validity.WrittenEnd,
+        `Reference.Validity.DropUse, `Reference.Validity.DropGeneric,
+        `Reference.Validity.DropMember, `Reference.Validity.DropCases,
+        `Reference.Validity.MemberCases].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do
