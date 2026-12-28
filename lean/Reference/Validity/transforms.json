@@ -620,6 +620,14 @@
     }
   },
   "Trait evidence": {
+    "CheckedDerive": {
+      "Reference.Validity.Stage.check": ["failed", "uniform"],
+      "decide Reference.Validity.Stage.check": ["capacity"],
+      "evidence": ["delegates", "matching", "members", "omitted", "payload", "possible", "structural"],
+      "stage": ["checkStage", "stage"],
+      "verdict Reference.Validity.CheckedDerive.submit": ["submitted"],
+      "verdict Reference.Validity.EquivalenceStage.install": ["installed"]
+    },
     "DerivedRelation": {
       "evidence": ["derive_inputs", "equiv_members", "exact_members", "faithful", "generated_members", "generates_iff", "model_evidence", "no_structural_relation", "partial_members", "reflexive", "symmetric", "transitive"]
     },
@@ -650,6 +658,45 @@
       "evidence": ["install_iff"],
       "stage": ["callStage", "installStage", "pipeline"],
       "verdict Reference.Validity.EquivalenceStage.call": ["call_iff"]
+    },
+    "Structural": {
+      "Reference.Validity.ConstParameter.admit": ["const_domain"],
+      "Reference.Validity.Structural.install": ["denied"],
+      "evidence": ["comparison", "faithful", "forgotten", "models", "possible", "same_const", "snapshot_laws"],
+      "stage": ["callStage", "stage"],
+      "verdict Reference.Validity.Structural.compare": ["compared"],
+      "verdict Reference.Validity.Structural.install": ["installs"]
+    },
+    "StructuralCases": {
+      "Reference.Validity.Stage.check": ["level_case", "written_eq"],
+      "Reference.Validity.Structural.compare": ["float_bound", "one_and_half"],
+      "Reference.Validity.StructuralCases.both": ["both_code"],
+      "Reference.Validity.StructuralCases.levelEq": ["level_code"],
+      "Reference.Validity.StructuralRequest.derive": ["written_model"],
+      "decide Reference.Validity.Structural.install": ["callable"],
+      "evidence": ["bits", "outside", "point", "raw_float", "signed_zeros"]
+    },
+    "StructuralDerive": {
+      "Reference.Validity.StructuralDerive.project": ["projected"],
+      "evidence": ["agreement", "generated", "identical", "parent"]
+    },
+    "StructuralLibrary": {
+      "Reference.Validity.Stage.check": ["handle_entry", "sequence_entry"],
+      "Reference.Validity.StructuralLibrary.sameList": ["components"],
+      "decide Reference.Validity.StructuralLibrary.tupleEntry": ["too_wide"],
+      "evidence": ["address_irrelevant", "by_value", "fieldwise", "injective", "length", "lists_identical", "primitive", "product_parent", "sequence_law", "sequence_parent", "sequences", "tuple_law"],
+      "stage": ["tupleStage", "unaryStage"],
+      "verdict Reference.Validity.StructuralLibrary.liftEntry": ["lifted"],
+      "verdict Reference.Validity.StructuralLibrary.tupleEntry": ["tuple_iff"]
+    },
+    "StructuralRequest": {
+      "Reference.Validity.Stage.check": ["comparison_iff"],
+      "Reference.Validity.StructuralRequest.Field.ready": ["field_iff"],
+      "Reference.Validity.StructuralRequest.requirements": ["all_bounds", "used"],
+      "decide Reference.Validity.StructuralRequest.derive": ["manual"],
+      "stage": ["comparisonStage", "instanceStage", "stage"],
+      "verdict Reference.Validity.StructuralRequest.derive": ["derives"],
+      "verdict Reference.Validity.StructuralRequest.specialize": ["specializes"]
     }
   }
 }

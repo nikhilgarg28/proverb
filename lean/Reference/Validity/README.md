@@ -509,6 +509,44 @@ the resolved trait declaration, even when ordinary type arguments occur
 on either side. The type stage preserves formation errors such as P0294
 when a length computes with a generic.
 
+### Structural equality and checked derives
+
+[Structural](Structural.lean) separates runtime values, snapshots and
+model values. The ordinary equality method must agree with the model
+relation. The additional law says that related model images imply
+identical snapshots. Reflexivity gives the converse. Together these
+determine every call result and coincide with closed const identity.
+Exactness follows on snapshots. The model may still have distinct
+equivalent elements outside the image.
+
+[CheckedDerive](CheckedDerive.lean) routes written and generated
+implementations through the same stage. A structural model obtains
+its relations from the requested derives. A written model uses the
+implementations of its model type. For a vector whose model drops
+capacity, comparing every field fails the PartialEq contract. Comparing
+the payload alone satisfies Eq but cannot establish Structural.
+
+[StructuralDerive](StructuralDerive.lean) projects a single resolved
+schema into snapshots and models. The proof covers sums, products and
+finite recursive values. [StructuralRequest](StructuralRequest.lean)
+computes the bounds on parameters used by fields. A separate step
+resolves the bounds and installs the law. The composed comparison stage
+requires this even for a variant with no payload.
+[StructuralLibrary](StructuralLibrary.lean) proves the scalar, sequence,
+tuple and handle cases. The library tuple lookup stops at twelve and
+a handle comparison uses the referenced values.
+
+[StructuralCases](StructuralCases.lean) checks the four directly linked
+litmus obligations and the Point example. Tag can use a written comparison
+on a derived model. Giving it a faithful written model instead requires
+a written proof. The f64 witness compares 1.5 equal to itself and still
+fails the generic bound because the signed zeros preclude the law.
+
+These are judgments on resolved operations, fields, trait evidence and
+submitted proof bodies. Translation from the source files is manual.
+The proofs leave source resolution, proof search and production checker
+correspondence to their separate obligations.
+
 ### Literal types and proofs in constants
 
 [LiteralClass](LiteralClass.lean) checks derive requests and then the

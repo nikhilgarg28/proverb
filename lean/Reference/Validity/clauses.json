@@ -1689,6 +1689,56 @@
       "litmus-packages/constants/checked-once-unstated.reject.json": "ConstOnce.fixtures"
     }
   },
+  "gen.derive.checked": {
+    "complete": "At the expanded implementation boundary any ordinary checking stage applies unchanged to both origins. PartialEq specializes the principle to its model law and comparison method. Derive expansion and discovery of evidence have their own judgments.",
+    "parts": [
+      {
+        "quote": "A derived implementation is checked like a written one.",
+        "scope": "Origin preserves the ordinary verdict, accepted outputs and justified rejections. In particular the Structural derive supplies the ordinary member and superclass.",
+        "exhaustive": "The wrapper is parametric over any implementation contract, input, output and error. No validity premise can be skipped by choosing the generated origin.",
+        "proofs": [
+          "CheckedDerive.uniform",
+          "CheckedDerive.members",
+          "StructuralDerive.generated",
+          "StructuralRequest.specializes"
+        ]
+      },
+      {
+        "quote": "A derived `PartialEq` must meet `PartialEq`'s contract against the type's model.",
+        "scope": "Both origins need the model partial equivalence laws and agreement for every pair of operands.",
+        "exhaustive": "A successful submission exists exactly for the full contract. Missing and invalid proofs fail for both origins.",
+        "proofs": [
+          "CheckedDerive.submitted",
+          "CheckedDerive.possible",
+          "CheckedDerive.failed"
+        ]
+      },
+      {
+        "quote": "It does when the model and its relation are derived too, since all three follow the same shape.",
+        "scope": "A fieldwise comparison satisfies the model contract when both projections preserve shape and all component contracts hold. The converse also holds.",
+        "exhaustive": "The structural induction handles every constructor and finite recursive unfolding, even with partial relations. The examples exercise both generated and written methods.",
+        "proofs": [
+          "StructuralDerive.projected",
+          "StructuralDerive.agreement",
+          "StructuralDerive.parent",
+          "CheckedDerive.matching",
+          "StructuralCases.level_code",
+          "StructuralCases.both_code",
+          "StructuralCases.point",
+          "StructuralCases.written_eq"
+        ]
+      },
+      {
+        "quote": "With a hand-written model it may not, and the derive is then rejected: a derived `==` on a vector's fields would compare capacity, which its model does not have.",
+        "scope": "Comparing capacity contradicts a model that forgets it. Comparing just the payload satisfies Eq but still leaves distinct snapshots with equal models.",
+        "exhaustive": "No body can justify the fieldwise comparison on this vector. The replacement contract holds on all payloads and capacities.",
+        "proofs": [
+          "CheckedDerive.capacity",
+          "CheckedDerive.payload"
+        ]
+      }
+    ]
+  },
   "gen.derive.exact-equiv": {
     "complete": "Pass 1 covers both derive sites, all three requested relation levels, every compared component and structural self recursion. Resolved inputs distinguish mutual recursion and custom relations from structural generation.",
     "parts": [
@@ -1736,7 +1786,7 @@
         "quote": "The derive writes each implementation with its `symm`, `trans`, `refl` and `exact` proofs, which are checked like written ones."
       },
       {
-        "scope": "Every compared leaf needs visible exact evidence for this derive.",
+        "scope": "Every compared leaf needs visible exact evidence for this derive. Structural derivation uses exactness of the field relations pulled back to snapshots.",
         "exhaustive": "The schema accounts for all compared field indices. A single missing component witnesses failure even if other bounds hold.",
         "proofs": [
           "DerivedRelation.generates_iff",
@@ -1749,16 +1799,21 @@
           "EquivalenceOrder.field_summary",
           "EquivalenceOrder.initial_spec",
           "EquivalenceOrder.initial_fork",
-          "EquivalenceOrder.premature_rejection_inconsistent"
+          "EquivalenceOrder.premature_rejection_inconsistent",
+          "StructuralDerive.identical"
         ],
         "quote": "`ExactEquiv` requires it of every compared component's type."
       },
       {
-        "scope": "Structural models obtain the relation by request. Hand-written models delegate to the existing implementation at the selected model type.",
+        "scope": "Structural models obtain the relation by request. Hand-written models delegate to the existing implementation at the selected model type. The model-site installation verdict is equivalent to the request and ordinary model evidence at the returned level.",
         "exhaustive": "The two model origins are exhaustive. An absent request rules out structural relation generation, independent of available component evidence.",
         "proofs": [
           "DerivedRelation.model_evidence",
-          "DerivedRelation.no_structural_relation"
+          "DerivedRelation.no_structural_relation",
+          "CheckedDerive.structural",
+          "CheckedDerive.omitted",
+          "CheckedDerive.delegates",
+          "CheckedDerive.installed"
         ],
         "quote": "Without a derive the structural model has no `==`. A type with a hand-written model uses the implementations its model type already has."
       },
@@ -1777,6 +1832,43 @@
       "litmus/gen-exact-equiv/derive-inexact-field.reject.prvb": "EquivalenceCases.outer_rejects",
       "litmus/gen-exact-equiv/struct-derive.accept.prvb": "EquivalenceCases.point_transport"
     }
+  },
+  "gen.derive.model.relations": {
+    "complete": "The model implementation site is resolved. The judgment separates explicit derive requests from existing evidence on a hand-written model. The generated comparison follows the same fields as both projections.",
+    "parts": [
+      {
+        "quote": "`#[model(derive(PartialEquiv, Equiv))]` asks for those implementations on the structural model. Without it the structural model has no `==`.",
+        "scope": "Install the requested model relations with their required parents and components. No request for PartialEquiv leaves the structural model without equality.",
+        "exhaustive": "The decision fixes the exact installed level for every resolved request, component evidence map and parent map. It produces ordinary declared members for each available level. Omission cannot fall back to a manual entry.",
+        "proofs": [
+          "CheckedDerive.structural",
+          "CheckedDerive.omitted",
+          "CheckedDerive.members",
+          "CheckedDerive.installed"
+        ]
+      },
+      {
+        "quote": "A type with a hand-written model uses the implementations its model type already has.",
+        "scope": "On a written model lookup delegates to the existing implementations of its model type.",
+        "exhaustive": "The equivalence is independent of all structural requests and covers every level of the relation hierarchy.",
+        "proofs": [
+          "CheckedDerive.delegates"
+        ]
+      },
+      {
+        "quote": "``` #[derive(Model, PartialEq, Eq, Clone)] #[model(derive(PartialEquiv, Equiv))] struct Point { x: u32, y: u32 } // ModelOf<Point> is a logical struct { x: Nat, y: Nat } with field-wise ==. // Point's derived eq compares field by field, and is checked to agree with it. ```",
+        "scope": "Point maps both u32 fields into Nat. Its generated comparison is checked against the fieldwise relation on those same two model fields.",
+        "exhaustive": "The example computes the model for arbitrary coordinates and checks the comparison contract universally. The shared-shape proof also covers arbitrary aggregate declarations.",
+        "proofs": [
+          "StructuralDerive.projected",
+          "StructuralDerive.agreement",
+          "StructuralDerive.parent",
+          "StructuralCases.both_code",
+          "StructuralCases.point",
+          "CheckedDerive.matching"
+        ]
+      }
+    ]
   },
   "gen.impl.coherence": {
     "open": "Ground source declaration eligibility, including exclusion of ordinary projections and the structural ModelOf exception, the status of omitted trait defaults, and agreement with Core beyond the nominal fragment. Prove ownership, applicability, index erasure and the remaining admission conditions.",
@@ -2036,6 +2128,37 @@
       }
     ]
   },
+  "gen.std": {
+    "open": "Cover the other runtime contracts and prove model law reuse across ordinary method calls and trait lookup.",
+    "parts": [
+      {
+        "quote": "| `PartialEq` | `Model`, with `ModelOf<Self>: PartialEquiv` | `eq(&self, other)` returns whether the models are equivalent: `r <==> self == other` | | `Eq` | `PartialEq`, with `ModelOf<Self>: Equiv` | Nothing more to run |",
+        "scope": "PartialEq requires model partial equivalence and a comparison agreeing with it. Eq supplies reflexivity. With the Structural law the common result is snapshot identity.",
+        "proofs": [
+          "Structural.comparison",
+          "CheckedDerive.submitted",
+          "CheckedDerive.possible",
+          "CheckedDerive.failed"
+        ]
+      }
+    ]
+  },
+  "gen.std.equality": {
+    "open": "Cover variant discriminants, all nominal component bounds, user implementations, and borrowing at comparison calls.",
+    "parts": [
+      {
+        "quote": "Equality compares corresponding components and, for slices, length;",
+        "scope": "Array and slice comparison requires equal length and pointwise agreement. Product comparison checks each position using its own relation.",
+        "proofs": [
+          "StructuralLibrary.components",
+          "StructuralLibrary.length",
+          "StructuralLibrary.sequence_parent",
+          "StructuralLibrary.fieldwise",
+          "StructuralLibrary.product_parent"
+        ]
+      }
+    ]
+  },
   "gen.std.exact-equiv": {
     "complete": "Pass 1 covers the member, supertrait, both directions of coincidence, and all named primitive and conditional standard instances. Lookup of resolved type identities and checking source bodies belong to the checker pass.",
     "parts": [
@@ -2058,7 +2181,7 @@
         "quote": "`std::logical::ExactEquiv: Equiv` (lang item `logic.exact_equiv`) has one member, `logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b)`. Its body is a proof the kernel checks like any logic fn body; an implementation whose body does not prove it is rejected."
       },
       {
-        "scope": "Exactness converts a fact to equality. Reflexivity and substitution recover the relation from equality.",
+        "scope": "Exactness converts a fact to equality. Reflexivity and substitution recover the relation from equality. Exactness on snapshots is compatible with non-exactness outside the model image. For an exact model the additional condition is injectivity.",
         "exhaustive": "The biconditional holds for every relation with these laws, independently of the shape or origin of its implementation.",
         "proofs": [
           "Equivalence.coincides",
@@ -2067,7 +2190,10 @@
           "EquivalenceCases.derived_transport",
           "EquivalenceStage.pipeline_accepts",
           "EquivalenceModel.satisfies_all",
-          "EquivalenceModel.joint_model"
+          "EquivalenceModel.joint_model",
+          "Structural.snapshot_laws",
+          "Structural.faithful",
+          "StructuralCases.outside"
         ],
         "quote": "With `refl`, it makes `==` and `===` one relation on the type."
       },
@@ -2176,6 +2302,28 @@
       "litmus/gen-exact-equiv/rewrite-helper.accept.prvb": "Equivalence.replace_in_fact"
     }
   },
+  "gen.std.float": {
+    "open": "Account for every operator, comparison and trait, including NaN behavior, total ordering, layout, cloning, and the Total wrapper.",
+    "parts": [
+      {
+        "quote": "`f32` and `f64` implement `PartialEq` and `PartialOrd` by IEEE 754 comparison, `Copy`, `Clone`, the operator traits `Add`, `Sub`, `Mul`, `Div`, `Rem` and `Neg` with no bound, the class `Literal` (RFC 0052), and none of `Eq`, `Ord`, `Hash` or `Structural`.",
+        "scope": "The two IEEE precisions have unequal zero snapshots with equal values. Neither supports Structural. Literal membership is independent.",
+        "proofs": [
+          "StructuralCases.signed_zeros",
+          "StructuralCases.raw_float",
+          "StructuralCases.float_bound",
+          "StructuralCases.one_and_half"
+        ]
+      },
+      {
+        "quote": "Its model is the logical type `TotalBits<W>`, the bits, whose `Equiv` is `===` and whose `TotalOrder` is the prelude's `Float.total_le_bits`; it implements `PartialEq`, `Eq`, `PartialOrd`, `Ord`, `Hash` and `Structural` by `totalOrder`.",
+        "scope": "Using the bits as the model and comparing them by identity admits Structural at both widths.",
+        "proofs": [
+          "StructuralCases.bits"
+        ]
+      }
+    ]
+  },
   "gen.std.logical.laws": {
     "complete": "Pass 1 covers the whole law declaration over an arbitrary resolved logical carrier and predicate. Written, generated and library members all require proofs of the same propositions.",
     "parts": [
@@ -2246,7 +2394,7 @@
     "complete": "Pass 1 covers every submitted Equiv member and each builtin carrier class named by the rule. The inputs are resolved relations and member proof evidence.",
     "parts": [
       {
-        "scope": "Equiv inherits PartialEquiv and requires one new proof, reflexivity for every value. An equality between two values suffices to relate them.",
+        "scope": "Equiv inherits PartialEquiv and requires one new proof, reflexivity for every value. An equality between two values suffices to relate them. Reflexivity discharges the reverse implication of the Structural law.",
         "exhaustive": "Admission is an equivalence on arbitrary inherited declarations and submitted bodies. Reflexivity is checked for the entire logical carrier.",
         "proofs": [
           "Equivalence.named_laws",
@@ -2268,7 +2416,8 @@
           "EquivalenceModel.distinguishes_levels",
           "EquivalenceModel.partial_without_refl",
           "EquivalenceModel.joint_model",
-          "EquivalenceModel.universal_promotion_inconsistent"
+          "EquivalenceModel.universal_promotion_inconsistent",
+          "Structural.models"
         ],
         "quote": "`Equiv` has one member, `logic fn refl(a: Self) -> @(a == a)`, which every implementation defines. It names the reflexivity that `gen.std.logical` states for `Equiv`; its body is a proof the kernel checks."
       },
@@ -2305,6 +2454,22 @@
       "litmus/gen-exact-equiv/refl-missing.reject.prvb": "EquivalenceCases.missing_refl",
       "litmus/gen-exact-equiv/refl-written.accept.prvb": "EquivalenceCases.key_members"
     }
+  },
+  "gen.std.tuple-impl": {
+    "open": "Prove library availability separately at each comparison level, including order and its lexicographic behavior, wide tuple exclusions and ordinary library installation.",
+    "parts": [
+      {
+        "quote": "The standard library implements `PartialEq`, `Eq`, `PartialOrd` and `Ord` for `()` and for tuples of 1 to 12 components, each under the same bound on every component: equality component-wise, order lexicographic.",
+        "scope": "At the equality component of the tuple contract, compare each position, lift parent evidence and limit Structural lookup to unit or products of at most twelve components.",
+        "proofs": [
+          "StructuralLibrary.fieldwise",
+          "StructuralLibrary.product_parent",
+          "StructuralLibrary.tuple_law",
+          "StructuralLibrary.tuple_iff",
+          "StructuralLibrary.too_wide"
+        ]
+      }
+    ]
   },
   "gen.trait.logical": {
     "open": "After implementation selection, connect the requested logical index to the equality obligation for the selected identity and its evidence.",
@@ -3425,7 +3590,7 @@
     "parts": [
       {
         "quote": "Two const arguments without generic parameters are the same when their values are equal, which for text compares the bytes.",
-        "scope": "Closed sources and evaluated applications compare by structural value. Text identity requires exactly the same bytes at every index, including the end.",
+        "scope": "Closed sources and evaluated applications compare by structural value. Text identity requires exactly the same bytes at every index, including the end. For Structural values the runtime comparison gives the same answer as closed snapshot identity.",
         "exhaustive": "Quantifies over both source locations, all values at the declared type and all finite byte lists. The decision returns exactly the common denotation.",
         "proofs": [
           "ConstIdentity.key_iff",
@@ -3433,7 +3598,8 @@
           "ConstIdentity.closed",
           "ConstIdentity.text",
           "ConstIdentity.evaluated",
-          "ConstIdentity.comparison"
+          "ConstIdentity.comparison",
+          "Structural.same_const"
         ]
       },
       {
@@ -3714,7 +3880,7 @@
     "parts": [
       {
         "quote": "`Literal` is the class of types whose values can be written out in full when the program is compiled, so that a value can be placed in the compiled program and read there. These types have it:",
-        "scope": "An admitted type has a structural image. Writing out the value preserves every tag, position and leaf when the respective primitive and bound encodings round trip.",
+        "scope": "An admitted type has a structural image. Writing out the value preserves every tag, position and leaf when the respective primitive and bound encodings round trip. Literal participates independently in the decision on a const domain.",
         "exhaustive": "Induction covers every allowed type constructor and arbitrary finite value trees using its reachable leaves. The result includes the whole value after reading the exact image produced.",
         "proofs": [
           "LiteralClass.membership",
@@ -3722,15 +3888,17 @@
           "LiteralImage.terminal",
           "LiteralImage.placement",
           "LiteralImage.readable",
-          "LiteralImage.round_trip"
+          "LiteralImage.round_trip",
+          "Structural.const_domain"
         ]
       },
       {
         "quote": "- the integer types, `bool`, `char`, the float types and `()`;",
-        "scope": "The primitive whitelist includes each integer and float type, booleans, characters and unit.",
+        "scope": "The primitive whitelist includes each integer and float type, booleans, characters and unit. Raw floats remain Literal when Structural evidence is impossible.",
         "exhaustive": "The shape abstracts over widths. No primitive requires class evidence from a child.",
         "proofs": [
-          "LiteralClass.membership"
+          "LiteralClass.membership",
+          "StructuralCases.float_bound"
         ]
       },
       {
@@ -3762,7 +3930,7 @@
       },
       {
         "quote": "- a struct or enum that declares it with `#[derive(Literal)]`.",
-        "scope": "A derive request is required for a struct, enum or union. RFC 0128 extends the same declaration and instantiation rules to all union payloads.",
+        "scope": "A derive request is required for a struct, enum or union. RFC 0128 extends the same declaration and instantiation rules to all union payloads. Level derives both classes. A separate manual implementation of Structural need not declare Literal.",
         "exhaustive": "The kind includes all three aggregate forms. The undeclared case cannot acquire evidence from qualifying fields alone.",
         "authority": {
           "revision": "A union may declare `Literal` as a struct or enum does: every payload has it. \"a union\" leaves the list of types without it.",
@@ -3771,7 +3939,9 @@
         "proofs": [
           "LiteralClass.membership",
           "LiteralClass.exclusions",
-          "LiteralClass.instance_iff"
+          "LiteralClass.instance_iff",
+          "StructuralCases.level_case",
+          "StructuralCases.written_model"
         ]
       },
       {
@@ -3856,6 +4026,132 @@
       "litmus/types-class/literal-with-drop.reject.prvb": "LiteralClass.invalid"
     }
   },
+  "types.class.structural": {
+    "complete": "The inputs are resolved runtime, snapshot and model operations, visible equality and field implementations, and the declaration shape after field resolution. Admission, generic requirements, instantiation and bounded use have separate decisions. The law ranges over all snapshots, including those never observed in any call.",
+    "parts": [
+      {
+        "quote": "`Structural` is the trait of types for which three things coincide: `==` when the program runs, `==` of the models, and `===` of the snapshots. Two values are equal exactly when they are the same value, part for part. `PartialEq` already ties the first to the second (`r <==> self == other`); `Structural` adds the third as a law ([gen.trait.laws](07-generics.md)): ``` trait Structural: Eq { logic fn identical(a: Snap<Self>, b: Snap<Self>, h: @(Self::model(a) == Self::model(b))) -> @(a === b); } ```",
+        "scope": "The superclass provides model equivalence and the runtime agreement contract. The new member makes equality on model images imply snapshot identity. This induces exact equality on snapshots even if model values outside that image are equivalent and distinct.",
+        "exhaustive": "The two directions hold for arbitrary snapshot and runtime pairs and arbitrary model relations satisfying the superclass. When the relation is exact on its carrier, the additional condition amounts to injectivity.",
+        "proofs": [
+          "Structural.models",
+          "Structural.comparison",
+          "Structural.snapshot_laws",
+          "Structural.faithful",
+          "StructuralCases.outside"
+        ]
+      },
+      {
+        "quote": "The other direction is the reflexivity `Eq` has. An implementation proves the law once, where it is written; nothing is proved where the type is used.",
+        "scope": "Check the Eq entry and the supplied proof once. A call uses the existing bound and executes the comparison. Closed const arguments of this type agree precisely on equal snapshots.",
+        "exhaustive": "Installation succeeds exactly for checked implementations. It fails on every absent parent, missing proof or invalid proof. The call judgment fixes the unique boolean for all operands and requires visible evidence.",
+        "proofs": [
+          "Structural.installs",
+          "Structural.denied",
+          "Structural.possible",
+          "Structural.compared",
+          "Structural.same_const"
+        ]
+      },
+      {
+        "quote": "The standard library implements `Structural` for the integer types, `bool`, `char` and `()`; for a tuple of 1 to 12 components and an array whose element types implement it (a tuple of more than 12 components has no `Eq`, so it has no `Structural` either, [gen.std.tuple-impl](07-generics.md)); for `str`, and `[T]` when `T` implements it; and for `Static<T>` when `T` does ([types.static](#the-type-static)).",
+        "scope": "Integer and character models preserve values, as do bool and unit. Tuples require all entries and arity at most twelve. Array, slice and byte string comparisons preserve lengths and components. A Static handle compares referenced values independently of address.",
+        "exhaustive": "The proofs cover arbitrary widths, valid scalar values, heterogeneous products of every arity, all sequence lengths including zero, arbitrary length restrictions and every handle address. Sequence and handle admission still require element evidence.",
+        "proofs": [
+          "StructuralLibrary.injective",
+          "StructuralLibrary.primitive",
+          "StructuralLibrary.components",
+          "StructuralLibrary.length",
+          "StructuralLibrary.lists_identical",
+          "StructuralLibrary.sequence_parent",
+          "StructuralLibrary.sequence_law",
+          "StructuralLibrary.sequences",
+          "StructuralLibrary.by_value",
+          "StructuralLibrary.address_irrelevant",
+          "StructuralLibrary.lifted",
+          "StructuralLibrary.sequence_entry",
+          "StructuralLibrary.handle_entry",
+          "StructuralLibrary.fieldwise",
+          "StructuralLibrary.product_parent",
+          "StructuralLibrary.tuple_law",
+          "StructuralLibrary.tuple_iff",
+          "StructuralLibrary.too_wide"
+        ]
+      },
+      {
+        "quote": "`#[derive(Structural)]` on a struct or enum writes the implementation and its proof from the laws of the fields. It applies when the type implements `Eq`, the type of every field implements `Structural` or is a type parameter of the declaration, and the type's model is the structural model ([types.logical.model.structural](02-types.md)) with its relations derived ([gen.derive.model.relations](07-generics.md)).",
+        "scope": "Derivation requires a struct or enum with Eq, the structural model and derived relations, and structural or parameter fields. Project the same shape into snapshots and models and use the law at each field to synthesize the ordinary implementation.",
+        "exhaustive": "All header combinations are decided. The projection proof covers every finite value of sums, products and recursive shapes. A hand-written comparison satisfying the contract works as well.",
+        "proofs": [
+          "StructuralDerive.projected",
+          "StructuralDerive.agreement",
+          "StructuralDerive.parent",
+          "StructuralDerive.identical",
+          "StructuralDerive.generated",
+          "StructuralRequest.field_iff",
+          "StructuralRequest.derives",
+          "StructuralCases.level_code",
+          "StructuralCases.both_code",
+          "StructuralCases.written_eq"
+        ]
+      },
+      {
+        "quote": "For a generic type the derived implementation is bounded by `Structural` on each parameter used in a field.",
+        "scope": "Each directly used parameter or parameter used inside a resolved field contributes its bound once. Instantiation checks the requirements before installing the proof. Comparison then returns exactly snapshot equality.",
+        "exhaustive": "The bound list is determined by first occurrence, including repeated uses. Membership is equivalent to use in some field and satisfaction is equivalent to visibility for all uses. The composed stage covers every resolved context and both boolean results.",
+        "proofs": [
+          "StructuralRequest.used",
+          "StructuralRequest.all_bounds",
+          "StructuralRequest.specializes",
+          "StructuralRequest.comparison_iff"
+        ]
+      },
+      {
+        "quote": "A type the derive does not apply to, such as one with a hand-written model, may implement `Structural` by writing the proof. The law cannot be proved for a type whose model leaves a part out, nor for a float type, where `0.0 == -0.0` and the snapshots differ. A function pointer and a closure have no `Eq`.",
+        "scope": "Written models require a written proof. Distinct snapshots with the same model refute the law. This includes the vector with hidden capacity. Both IEEE widths equate different zero snapshots. A model using bit identity admits the law. Neither callable kind has the required Eq entry.",
+        "exhaustive": "The manual witness preserves both fields. The impossibility proof quantifies over all forgotten distinctions. IEEE signed zeros are concrete counterexamples for both precisions and both callable cases reject every proposed proof.",
+        "proofs": [
+          "StructuralRequest.manual",
+          "Structural.forgotten",
+          "Structural.possible",
+          "CheckedDerive.capacity",
+          "CheckedDerive.payload",
+          "StructuralCases.written_model",
+          "StructuralCases.signed_zeros",
+          "StructuralCases.raw_float",
+          "StructuralCases.bits",
+          "StructuralCases.callable"
+        ]
+      },
+      {
+        "quote": "`Structural` may be written as a bound. It is independent of `Literal`: neither implies the other.",
+        "scope": "A visible bound suffices to call equality. Raw floats are Literal without Structural, and a faithful manual implementation can lack a Literal declaration. Const parameter formation requires both classes.",
+        "exhaustive": "Both failed implications have witnesses. The const decision also checks for proof components and generic uses independently of either class.",
+        "proofs": [
+          "Structural.compared",
+          "Structural.const_domain",
+          "StructuralCases.float_bound",
+          "StructuralCases.written_model"
+        ]
+      },
+      {
+        "quote": "``` #[derive(Model, PartialEq, Eq, Literal, Structural)] #[model(derive(PartialEquiv, Equiv))] enum Level { Off, On(u8) } // accept fn same<T: Structural>(a: &T, b: &T) -> bool { a == b } // same(&x, &y) with x, y: f64 // reject: `f64` is not `Structural` ```",
+        "scope": "Level has both bounds, compares equal On values successfully and distinguishes Off. The float comparison cannot use the generic bound even for equal arguments.",
+        "exhaustive": "The enum witness computes both calls from the resolved header through the derived implementation. The rejected call covers all operands at either precision, with a concrete f64 instance comparing 1.5 to itself.",
+        "proofs": [
+          "StructuralCases.level_case",
+          "StructuralCases.float_bound",
+          "StructuralCases.one_and_half"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/types-class/structural-bound-float.reject.prvb": "StructuralCases.one_and_half",
+      "litmus/types-class/structural-enum.accept.prvb": "StructuralCases.level_case",
+      "litmus/types-class/structural-written-eq.accept.prvb": "StructuralCases.written_eq",
+      "litmus/types-class/structural-written-model.reject.prvb": "StructuralCases.written_model"
+    }
+  },
   "types.literal.range": {
     "open": "Prove parsing, literal collection and type resolution, and that the reporting site reaches every out-of-range literal.",
     "parts": [
@@ -3935,7 +4231,7 @@
     "parts": [
       {
         "quote": "A const parameter is an integer.",
-        "scope": "All nine generic declaration kinds admit a const binder exactly for a closed Literal and Structural type with no proof component. They also permit logical parameters, including a non-opaque type on a trait. Literal evidence comes from the recursive class judgment. A proof component disqualifies a parameter even when the refined type can initialize a constant.",
+        "scope": "All nine generic declaration kinds admit a const binder exactly for a closed Literal and Structural type with no proof component. They also permit logical parameters, including a non-opaque type on a trait. Literal evidence comes from the recursive class judgment. A proof component disqualifies a parameter even when the refined type can initialize a constant. The Structural component is a visible implementation with a checked law.",
         "exhaustive": "The success and fault judgments cover every class combination and any nested proof and generic occurrences. List traversal preserves declared types and order for any number of parameters. The accepted amendment supplies both the const and logical parameter clauses.",
         "authority": {
           "chapter": "spec/138-proposed-constants.md",
@@ -3955,7 +4251,8 @@
           "LogicalIndex.within",
           "ConstRead.capacity",
           "LiteralClass.parameter",
-          "ProofConstant.nonzero"
+          "ProofConstant.nonzero",
+          "Structural.const_domain"
         ]
       },
       {
@@ -4176,6 +4473,20 @@
         ],
         "quote": "`usize` and `isize` have the selected compilation target's pointer width, never the compiler host's width. Fixed-width primitive types keep their written widths.",
         "scope": "The supplied pointer width controls both target-sized names and leaves fixed widths unchanged. The corresponding Core annotations distinguish fixed and target-sized integers on 32- and 64-bit targets."
+      }
+    ]
+  },
+  "types.static": {
+    "open": "Connect handle formation and storage to unsized targets, visibility, prelude, ordinary traits, address erasure and Core representation.",
+    "parts": [
+      {
+        "quote": "and it is `Structural` when `T` is. Its model is the model of the value it refers to.",
+        "scope": "The model and snapshot are those of the referenced value. A Structural entry is conditional on the target and compares by that value independently of the address.",
+        "proofs": [
+          "StructuralLibrary.by_value",
+          "StructuralLibrary.address_irrelevant",
+          "StructuralLibrary.handle_entry"
+        ]
       }
     ]
   },

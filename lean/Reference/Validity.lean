@@ -9,6 +9,7 @@ import Reference.Validity.AssociatedClassStage
 import Reference.Validity.BoundReach
 import Reference.Validity.CastSlot
 import Reference.Validity.Character
+import Reference.Validity.CheckedDerive
 import Reference.Validity.Configuration
 import Reference.Validity.Constant
 import Reference.Validity.Conversion
@@ -81,6 +82,11 @@ import Reference.Validity.Signature
 import Reference.Validity.SourceHead
 import Reference.Validity.Stage
 import Reference.Validity.Storage
+import Reference.Validity.Structural
+import Reference.Validity.StructuralCases
+import Reference.Validity.StructuralDerive
+import Reference.Validity.StructuralLibrary
+import Reference.Validity.StructuralRequest
 import Reference.Validity.Subscript
 import Reference.Validity.Symbolic
 import Reference.Validity.Testing

@@ -1418,5 +1418,175 @@
         "scope": "One passes the proof check and zero fails. The proof-bearing type remains excluded as a const parameter in either case."
       }
     ]
+  },
+  "Structural comparisons, library evidence and const identity": {
+    "rules": [
+      "gen.std",
+      "gen.std.equality",
+      "gen.std.exact-equiv",
+      "gen.std.float",
+      "gen.std.logical.refl",
+      "gen.std.tuple-impl",
+      "types.arg.const.same",
+      "types.class.literal",
+      "types.class.structural",
+      "types.param.const",
+      "types.static"
+    ],
+    "open": "Connect resolved library instances and callable exclusions to general trait resolution. Relate runtime snapshots to the full execution model, including stored handles and concrete const evaluation.",
+    "evidence": [
+      {
+        "proof": "Structural.models",
+        "rules": [
+          "types.class.structural",
+          "gen.std.logical.refl"
+        ],
+        "scope": "Reflexivity of model equivalence proves the reverse snapshot law."
+      },
+      {
+        "proof": "Structural.snapshot_laws",
+        "rules": [
+          "types.class.structural",
+          "gen.std.exact-equiv"
+        ],
+        "scope": "Exactness of the relation on snapshots characterizes the law once Eq is given."
+      },
+      {
+        "proof": "Structural.comparison",
+        "rules": [
+          "types.class.structural",
+          "gen.std"
+        ],
+        "scope": "The runtime Eq method returns exactly snapshot equality."
+      },
+      {
+        "proof": "Structural.const_domain",
+        "rules": [
+          "types.class.structural",
+          "types.class.literal",
+          "types.param.const"
+        ],
+        "scope": "Parameter admission needs a visible Structural law and independent Literal evidence."
+      },
+      {
+        "proof": "Structural.same_const",
+        "rules": [
+          "types.class.structural",
+          "types.arg.const.same"
+        ],
+        "scope": "Agreement of closed arguments is witnessed by the runtime boolean for Structural values."
+      },
+      {
+        "proof": "StructuralCases.float_bound",
+        "rules": [
+          "types.class.structural",
+          "types.class.literal",
+          "gen.std.float"
+        ],
+        "scope": "Raw floats belong to Literal but cannot satisfy the Structural bound."
+      },
+      {
+        "proof": "StructuralLibrary.by_value",
+        "rules": [
+          "types.class.structural",
+          "types.static"
+        ],
+        "scope": "Different addresses cannot change the comparison result on identical referenced snapshots."
+      },
+      {
+        "proof": "StructuralLibrary.product_parent",
+        "rules": [
+          "types.class.structural",
+          "gen.std.equality",
+          "gen.std.tuple-impl"
+        ],
+        "scope": "Pointwise Eq gives the product method its required model relation."
+      },
+      {
+        "proof": "StructuralLibrary.tuple_iff",
+        "rules": [
+          "types.class.structural",
+          "gen.std.tuple-impl"
+        ],
+        "scope": "A tuple requires all component entries and the library arity bound."
+      }
+    ]
+  },
+  "Checking derived model relations and runtime equality": {
+    "rules": [
+      "gen.derive.checked",
+      "gen.derive.exact-equiv",
+      "gen.derive.model.relations",
+      "gen.std",
+      "types.class.structural"
+    ],
+    "open": "Connect resolved schema construction, visibility of the generated implementations and general implementation checking to the same source declaration.",
+    "evidence": [
+      {
+        "proof": "CheckedDerive.installed",
+        "rules": [
+          "gen.derive.model.relations",
+          "gen.derive.exact-equiv"
+        ],
+        "scope": "Explicit model requests produce exactly the requested relation level, with checked members."
+      },
+      {
+        "proof": "CheckedDerive.members",
+        "rules": [
+          "gen.derive.model.relations",
+          "gen.derive.checked"
+        ],
+        "scope": "Generated relations supply ordinary implementation evidence."
+      },
+      {
+        "proof": "CheckedDerive.possible",
+        "rules": [
+          "gen.derive.checked",
+          "gen.std"
+        ],
+        "scope": "Both origins require the full PartialEq obligation."
+      },
+      {
+        "proof": "CheckedDerive.matching",
+        "rules": [
+          "gen.derive.model.relations",
+          "gen.derive.checked"
+        ],
+        "scope": "All fields satisfying their contracts suffice for the derived comparison and characterize the comparisons accepted on the same structural model."
+      },
+      {
+        "proof": "StructuralDerive.agreement",
+        "rules": [
+          "types.class.structural",
+          "gen.derive.model.relations",
+          "gen.derive.checked"
+        ],
+        "scope": "The runtime comparison and model relation share the same shape and variant tags."
+      },
+      {
+        "proof": "StructuralDerive.identical",
+        "rules": [
+          "types.class.structural",
+          "gen.derive.exact-equiv"
+        ],
+        "scope": "The exactness derivation applies to field relations induced on snapshots."
+      },
+      {
+        "proof": "StructuralRequest.specializes",
+        "rules": [
+          "types.class.structural",
+          "gen.derive.checked"
+        ],
+        "scope": "The ordinary implementation passes after successful derivation and specialization."
+      },
+      {
+        "proof": "CheckedDerive.payload",
+        "rules": [
+          "types.class.structural",
+          "gen.derive.checked"
+        ],
+        "scope": "The payload-only method satisfies Eq while hiding capacity precludes the stronger snapshot law."
+      }
+    ]
   }
 }

@@ -179,6 +179,42 @@ example : RuleTask.apply (some (Transforms.Testing.slot_iff true false)) .pendin
 
 example : RuleTask.apply (some (Transforms.Testing.slotStage (false, false))) .pending = .reject .badPlacement := rfl
 
+-- These use the generated tasks, including installation before the call.
+open Validity.StructuralCases in
+example : RuleTask.apply (some (Transforms.StructuralRequest.comparisonStage
+    level byte levelEq (.right (.field 2)) (.left .unit) levelContext)) .pending =
+      .advance (.filled false) := rfl
+
+open Validity.StructuralCases in
+example : RuleTask.apply (some (Transforms.StructuralRequest.stage pair
+    {tag.header with field := fun _ => .resolved true [7,3,7]})) .pending =
+      .advance (.filled [7,3]) := rfl
+
+open Validity.StructuralCases in
+example : RuleTask.apply (some (Transforms.StructuralRequest.stage pair
+    {tag.header with model := .writtenModel})) .pending = .reject () := rfl
+
+open Validity.StructuralCases in
+example : RuleTask.apply (some (Transforms.StructuralRequest.comparisonStage
+    level byte levelEq (.left .unit) (.left .unit)
+    {levelContext with
+      header := {levelContext.header with field := fun _ => .parameter 4}
+      parent := fun _ _ => Validity.StructuralDerive.parent byte level levelEq
+        (fun _ => (Validity.StructuralLibrary.primitive 8).1.toParent) level_code
+      fields := fun _ _ _ => (Validity.StructuralLibrary.primitive 8).1})) .pending =
+        .reject (.inl ()) := rfl
+
+example : RuleTask.apply (some (Transforms.StructuralLibrary.tupleStage
+    (fun _ : Fin 13 => Validity.StructuralCases.byte ())
+    (fun _ => some ⟨(Validity.StructuralLibrary.primitive 8).1⟩))) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.StructuralLibrary.unaryStage
+    (fun law => Validity.StructuralLibrary.sequence_law
+      (Validity.StructuralCases.byte ()) law (· = 0)) none)) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.CheckedDerive.checkStage
+    (Validity.CheckedDerive.vector true) (.generated,.invalid))) .pending = .reject () := rfl
+
 open Lean in
 run_cmd do
   let env ← getEnv
