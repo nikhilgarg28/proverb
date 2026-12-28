@@ -179,23 +179,6 @@ fn expand(output: &mut [u8], start: usize, distance: usize, count: usize)
     () # (_, _history, _all)
 }
 
-fn match_size(extra: usize) -> (size: Option<usize>)
-    gives(
-        @(
-            match size {
-                Some(n) => n === extra + 4,
-                None => true,
-            }
-        ),
-    )
-{
-    let (count, overflow) = extra.overflowing_add(4);
-    if overflow {
-        return None;
-    }
-    Some(count)
-}
-
 fn tail_required(count: usize) -> (n: usize) gives(@(5 <= n), @(12 <= count + n)) {
     if count < 7 {
         12 - count
@@ -452,11 +435,10 @@ pub fn decode(input: &[u8], output: &mut [u8]) -> (size: Option<usize>)
             Some(n) => n,
             None => return None,
         };
-        let count = match match_size(extra) {
-            Some(n) => n,
-            None => return None,
-        };
-        if count > output.len() - written {
+        // Keep the overflow flag here. Returning Option from a separate
+        // helper prevented LLVM from unrolling the hot copy loop (see diary).
+        let (count, overflow) = extra.overflowing_add(4);
+        if overflow || count > output.len() - written {
             return None;
         }
         let amount: @RunLength(bytes, mid + 2, pos, low, extra) = _;
