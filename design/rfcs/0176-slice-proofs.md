@@ -117,20 +117,65 @@ model would make exact copies harder to specify. Forwarding arbitrary
 methods would make future imports affect snapshot lookup. Use a fixed
 logical surface and review additions alongside the list API.
 
-A logical `Range` could group a list, start and length. It would still
-need a relation between two such values. The evidence for that relation
-is the natural receiver for `moved.compose(joined)`,
-`kept.join(restored)` and `restored.at(inside)`. Today a proof type
-cannot be an inherent implementation receiver. Start with single-word
-functions in `std::logical::range_eq`. A later method lookup rule could
-pass the proof as the first argument to exactly these functions. It
-would need to specify visibility and ambiguity before adding syntax.
+A logical `Range` could group a list, start and length. Methods on that
+value could calculate its end or read an element. A claim that two
+ranges agree still needs a relation. Its proof carries exactly the
+information needed by `compose`, `join` and `at`.
 
 Keep `s[i]` for reading an element. An equality proof relates two
 elements and `at` returns their equality. The runtime `Index` trait
 borrows its result and tracks permissions. A logical indexing trait
 could be useful across more collections, but these projections need
 neither a loan nor general trait search.
+
+### Possible follow-up: methods on evidence
+
+This sketch parses today. Checking the proof receiver is unsupported
+(P0300). It is an alternative for a future language change, outside the
+two rules proposed here. Write the proof type once in the `impl` header.
+The first method delegates to the free lemma above. The second shows
+how to write a proof directly.
+
+```proverb-loose
+impl<X: Logical + Copy, a: List<X>, u: Nat, b: List<X>, w: Nat, n: Nat>
+    @(RangeEq(a, u, b, w, n))
+{
+    pub logic fn compose<c: List<X>, z: Nat>(
+        self, next: @(RangeEq(b, w, c, z, n)),
+    ) -> @(RangeEq(a, u, c, z, n)) {
+        compose(self, next)
+    }
+
+    pub logic fn at<j: Nat>(self, inside: @(j < n))
+        -> @(read_at(a, u + j, _) === read_at(b, w + j, _))
+        needs(@(u + j < length(a)), @(w + j < length(b)))
+    {
+        let RangeEq::ByIndex @ (_, _, cells) = self;
+        cells(j, inside)
+    }
+}
+```
+
+Given `moved: @(RangeEq(before, cut, right, 0, n))`, the receiver
+fixes the first two lists, their starts, the count and the element
+type. In `moved.compose(joined)`, only the final list and its start
+remain to infer from `joined`. A call like `moved.compose(joined).at(inside)`
+can use the instantiated result of `compose`. All the same agreement,
+adjacency and read obligations apply as for the free lemmas.
+
+I would index methods by the resolved `prop` declaration and method
+name. Allow one definition per name in the proposition's defining
+crate, with normal visibility. Look at the receiver's stated proposition
+before erasing proofs. A client with just `h: @p` for an abstract
+`p: Prop` has no such declaration to look up. Do not unfold predicates,
+search for an equivalent proposition or dispatch by proof constructor.
+The checker can then treat the receiver as the first proof argument
+under the existing inference rules. No runtime dispatch is needed.
+
+Allowing a free `logic fn` with `self: @(RangeEq(...))` would instead
+require rules for which imported functions count as methods. An
+`impl` header keeps method ownership and lookup close to RFC 0006 and
+avoids repeating six parameters on every method.
 
 ## Prior art
 

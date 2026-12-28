@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** common range proofs and snapshot receiver notation
-- **Rules:** `logic.snapshot.sequence`, `std.logical.ranges`, `types.logical.snapshot.closed`, `logic.index.list`
+- **Rules:** `logic.snapshot.sequence`, `std.logical.ranges`, `types.logical.snapshot.closed`, `logic.index.list`, `fn.method`, `mod.impl.package`, `mod.method.own`, `mod.method.clash`
 
 ## Question
 
@@ -27,6 +27,15 @@ permissions. Defer a general logical indexing trait until another
 collection needs the same dispatch. This leaves closed snapshots and
 the existing list and runtime indexing decisions intact.
 
+If we pursue proof receivers, should we start with inherent methods on
+proofs of named propositions? I recommend the [explicit proof impl
+sketch](../design/rfcs/0176-slice-proofs.md#possible-follow-up-methods-on-evidence).
+It would extend the set of allowed impl targets while keeping the
+defining-crate, visibility and duplicate-name rules from RFCs 0006 and
+0073. Treating all imported lemmas as methods would need new lookup and
+collision rules. Deferring proof methods keeps the library usable with
+ordinary calls. This decision is independent of accepting the slice API.
+
 ## Log
 
 ### 2026-12-28, review of PR #952
@@ -40,3 +49,10 @@ Replaced the separate copy, fill and frame helpers with a single bounded
 range equality. All three lemmas take two proofs. A caller supplies no
 list, offset, length or index twice. Adjacency and physical read bounds
 remain explicit in the contracts.
+
+### 2026-12-28, proof receiver experiment
+
+A logical structure representing a single span can already have a
+checked method. The explicit `impl<...> @(RangeEq(...))` form parses
+but checking it stops at P0300. Wrapping evidence in a structure runs
+into the compiler's current limitation on reading a proof field.
