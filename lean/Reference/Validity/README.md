@@ -691,6 +691,40 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Finding an equation for a name
+
+[EquationPattern](EquationPattern.lean) matches a resolved left side
+against one subterm. The match reads the first occurrence of each slot
+and substitutes those arguments back into the entire tree. This second
+check rejects a repeated slot that would need two different terms.
+Every non-proof parameter must occur, even one used only on the right.
+The proof gives uniqueness of all recovered arguments at once.
+
+[StrategyEquation](StrategyEquation.lean) supplies a stage for
+`g.equation(name, term)`. It returns the exact equation or `None`.
+Absence lets a strategy try another name. Definitions give one
+instantiated body and lemmas use only their result and premises.
+Each premise, including a proof parameter, must pass the original
+goal's check. Names are already authorized and specialized. Scope,
+fresh local identities, ordinary application checks, constructor
+knowledge and the goal check are inputs.
+
+[EquationLaw](EquationLaw.lean) proves that a valid declaration and
+a sound premise check suffice to transport a proof of a semantic
+goal back through this equation. [EquationPremise](EquationPremise.lean)
+uses `a < 5` to rewrite `at_most(a, 9)` inside any function on naturals.
+Without that fact the step gives no equation, and `a = 10` witnesses
+why the unconditional equation would be false.
+
+[EquationCases](EquationCases.lean) covers the lookup step in the
+remaining RFC 0101 fixtures. Ordered traversal, simplification and
+kernel proof reconstruction are separate obligations. In `dot`, two
+parameters decrease on every call. If both have the same constructor
+status, either termination witness gives the identical lookup. For
+`dot(xs, Nil)` with unknown `xs`, the two choices disagree. The
+[position question](https://github.com/nikhilgarg28/proverb/blob/8f5c644b8baf8d27d8688e743db28ba292f92a20/issues/strategy-structural-position.md)
+keeps the equation rule partial.
+
 ### Generating and opening recursive decisions
 
 [GeneratedBody](GeneratedBody.lean) identifies self calls by resolved

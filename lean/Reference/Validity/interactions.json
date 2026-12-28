@@ -2779,5 +2779,56 @@
         "scope": "The evaluator agrees with generated equality when all component tests reduce."
       }
     ]
+  },
+  "A name at one subterm": {
+    "rules": [
+      "logic.decide.known",
+      "logic.fn.total.nested",
+      "logic.strategy.equation",
+      "logic.strategy.steps"
+    ],
+    "open": "Resolve the multiple-position case in strategy-structural-position and compose lookup with the ordered strategy operations and ordinary goal checking.",
+    "evidence": [
+      {
+        "proof": "StrategyEquation.shared",
+        "rules": [
+          "logic.strategy.equation",
+          "logic.decide.known"
+        ],
+        "scope": "A definition and its decision agree on the constructor requirement at a resolved position."
+      },
+      {
+        "proof": "StrategyEquation.gives",
+        "rules": [
+          "logic.strategy.equation",
+          "logic.strategy.steps"
+        ],
+        "scope": "The returned equation for a name has exactly the required left side, substitution and checked premises."
+      },
+      {
+        "proof": "EquationLaw.transport",
+        "rules": [
+          "logic.strategy.equation",
+          "logic.strategy.steps"
+        ],
+        "scope": "The proof after an authorized equation transports back to the original semantic goal."
+      },
+      {
+        "proof": "EquationPremise.of_both",
+        "rules": [
+          "logic.strategy.equation",
+          "logic.strategy.steps"
+        ],
+        "scope": "The bound a < 5 suffices for a checked application inside an arbitrary natural-valued function."
+      },
+      {
+        "proof": "EquationCases.two_positions",
+        "rules": [
+          "logic.strategy.equation",
+          "logic.fn.total.nested"
+        ],
+        "scope": "The common decreasing list can contain two positions with different constructor evidence. The position matters for availability."
+      }
+    ]
   }
 }

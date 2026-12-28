@@ -813,6 +813,24 @@ example : RuleTask.apply (some (Transforms.KnownIdentity.stage
 
 end
 
+section
+open Validity.EquationCases Validity.EquationPremise
+
+example : RuleTask.apply (some (Transforms.StrategyEquation.stage bounded within
+    (call 3 x nine))) .pending = .advance (.filled (some ⟨call 3 x nine,x⟩)) := rfl
+example : RuleTask.apply (some (Transforms.StrategyEquation.stage (goal 2) within
+    (call 3 x nine))) .pending = .advance (.filled none) := rfl
+example : RuleTask.apply (some (Transforms.StrategyEquation.stage (goal 2) (append 7)
+    (call 7 nil x))) .pending = .advance (.filled (some ⟨call 7 nil x,opened 7 nil x⟩)) := rfl
+example : RuleTask.apply (some (Transforms.StrategyEquation.stage (goal 2) (append 7)
+    (call 7 x nil))) .pending = .advance (.filled none) := rfl
+example : RuleTask.apply (some (Transforms.StrategyEquation.stage (goal 1) repeated
+    (call 7 x y))) .pending = .advance (.filled none) := rfl
+example : RuleTask.apply (some (Transforms.StrategyEquation.stage (goal 1) repeated
+    (call 7 x x))) .pending = .advance (.filled (some ⟨call 7 x x,x⟩)) := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -853,7 +871,9 @@ run_cmd do
         `Reference.Validity.GeneratedList, `Reference.Validity.GeneratedBranches,
         `Reference.Validity.DecisionOpening,
         `Reference.Validity.OpeningCases, `Reference.Validity.KnownIdentity,
-        `Reference.Validity.KnownValues].any
+        `Reference.Validity.KnownValues, `Reference.Validity.EquationPattern,
+        `Reference.Validity.StrategyEquation, `Reference.Validity.EquationLaw,
+        `Reference.Validity.EquationCases, `Reference.Validity.EquationPremise].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

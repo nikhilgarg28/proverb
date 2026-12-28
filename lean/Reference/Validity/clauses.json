@@ -4043,7 +4043,7 @@
       },
       {
         "quote": "`decide!(f(args))` opens where `f(args)` does, and is then `decide!` of the body.",
-        "scope": "An authorized opening with an available body decision yields the one-step plan. The generated or stated method agrees with that decision. A stated proof alone cannot manufacture a missing decision for the body.",
+        "scope": "An authorized opening with an available body decision yields the one-step plan. The generated or stated method agrees with that decision. A stated proof alone cannot manufacture a missing decision for the body. The same constructor condition at the resolved recursion position governs strategy lookup and the decision of an opened predicate.",
         "exhaustive": "The output preserves the captured instance. Definition names respect structural constructor knowledge and declared measures. A call without an opening stays closed. The proof of the equation includes the named-proof case without exposing the helper.",
         "proofs": [
           "NamedDecision.opening",
@@ -4067,7 +4067,8 @@
           "OpeningCases.stated_method",
           "OpeningCases.stated_equation",
           "OpeningCases.singleton",
-          "OpeningCases.no_search"
+          "OpeningCases.no_search",
+          "StrategyEquation.shared"
         ]
       },
       {
@@ -4466,7 +4467,7 @@
     "parts": [
       {
         "quote": "In [logic.fn.total](05-logic.md), a recursive call is structural when its argument, at one parameter that is the same for every recursive call, is a variable bound by a `match` on that parameter, at any depth of nested patterns, at a field of a constructor of the parameter's type whose declared type, before instantiation, is that type itself.",
-        "scope": "Check direct nominal self fields before substitution through every match in the origin. A single position must work at all calls. Both eligible parameters of dot identify the same well-founded invocation relation. Folding over both actual tails gives 6, rules out 14 and reads the new head at each call.",
+        "scope": "Check direct nominal self fields before substitution through every match in the origin. A single position must work at all calls. Both eligible parameters of dot identify the same well-founded invocation relation. Folding over both actual tails gives 6, rules out 14 and reads the new head at each call. Two valid termination positions for the same call give different one-step openings when only the second constructor is known.",
         "proofs": [
           "Smaller.direct_iff",
           "Smaller.smaller",
@@ -4494,7 +4495,8 @@
           "NestedCases.folded",
           "NestedCases.empty",
           "NestedCases.dot",
-          "NestedCases.own_head"
+          "NestedCases.own_head",
+          "EquationCases.two_positions"
         ]
       },
       {
@@ -4959,20 +4961,109 @@
     }
   },
   "logic.strategy.equation": {
-    "open": "Cover arbitrary definitions, lemma equation extraction, parameter occurrence and checked lemma application.",
+    "open": "The one-step definition judgment takes a resolved recursion position. The accepted text leaves a choice when several positions decrease at all calls but only some constructors are known. See strategy-structural-position on the companion design PR. Ordinary typed applications, fresh binder identities, in-scope names and the goal check are inputs.",
     "parts": [
       {
-        "quote": "A name gives equations. A definition `f` gives `f(xs) === body` for one opening of a call, as `unfold!` does. When `f` recurses on a parameter, it gives one only for a call whose argument there is a known constructor. When `f` recurses by `#[decreases]`, it gives one for any call, so `g.open` suits it and `g.simplify` may stop only at its limit.",
-        "scope": "For a resolved predicate decision and an authorized definition name, a structural call requires a known constructor. A measured call permits one equation on any argument.",
+        "quote": "A name gives equations. A definition `f` gives `f(xs) === body` for one opening of a call, as `unfold!` does.",
+        "scope": "Instantiate a definition at a resolved call by substituting in its body once. Retain nested calls and require the same owner and argument tuple.",
+        "exhaustive": "Any arity including zero gives a full spine. Matching it recovers each actual argument uniquely. The successful equation has the queried term on the left and precisely the instantiated body on the right.",
         "proofs": [
           "DecisionOpening.permission",
           "DecisionOpening.generated",
           "OpeningCases.direct",
           "OpeningCases.down",
-          "OpeningCases.structural"
+          "OpeningCases.structural",
+          "EquationPattern.in_spine",
+          "EquationPattern.full",
+          "EquationPattern.solved",
+          "EquationPattern.unique",
+          "StrategyEquation.definition",
+          "StrategyEquation.instantiated",
+          "StrategyEquation.gives",
+          "StrategyEquation.missing",
+          "EquationCases.one",
+          "EquationCases.generic",
+          "EquationLaw.sound",
+          "EquationLaw.transport"
+        ]
+      },
+      {
+        "quote": "When `f` recurses on a parameter, it gives one only for a call whose argument there is a known constructor.",
+        "scope": "At a chosen structural parameter require a known constructor. If all possible positions agree then any choice gives the identical equation or absence. The two-position example exhibits different answers when they disagree.",
+        "proofs": [
+          "StrategyEquation.allowed",
+          "StrategyEquation.shared",
+          "StrategyEquation.definition",
+          "EquationLaw.closed",
+          "EquationLaw.unanimous",
+          "EquationCases.induction",
+          "EquationCases.unknown",
+          "EquationCases.two_positions"
+        ]
+      },
+      {
+        "quote": "When `f` recurses by `#[decreases]`, it gives one for any call, so `g.open` suits it and `g.simplify` may stop only at its limit.",
+        "scope": "No constructor test is needed for a measured call. A recursive invocation in the substituted body stays intact.",
+        "exhaustive": "The law is universal in the measured body and in the typed arguments. It exposes one equation without iterating. The simplification budget belongs to the separate steps rule.",
+        "proofs": [
+          "StrategyEquation.definition",
+          "StrategyEquation.allowed",
+          "StrategyEquation.shared",
+          "EquationCases.measured",
+          "EquationCases.zero"
+        ]
+      },
+      {
+        "quote": "A lemma gives an equation when its result is one, `l === r`, and every parameter that is not a proof occurs in `l`.",
+        "scope": "Only a proof of identity yields a lemma equation. Each ordinary parameter must occur in the left pattern. Proof obligations become premises instead of slots.",
+        "exhaustive": "Induction covers every occurrence, including function positions and nested terms. A missing parameter forbids every equation. A result other than identity yields no candidate.",
+        "proofs": [
+          "EquationPattern.seen",
+          "EquationPattern.covered",
+          "StrategyEquation.gives",
+          "StrategyEquation.missing",
+          "StrategyEquation.lemma",
+          "EquationLaw.absent",
+          "EquationCases.skipped",
+          "EquationCases.twice"
+        ]
+      },
+      {
+        "quote": "The equation applies to a term that is `l` for some arguments, when `g.check()` would prove each proposition the lemma needs at them.",
+        "scope": "Matching and premise discharge jointly determine the instance. All checks use the original goal and the same recovered arguments.",
+        "exhaustive": "For every resolved left tree, a candidate exists exactly when a typed substitution reconstructs it and every required check passes. Repeated slots must agree. Under a sound check and valid declaration the result preserves truth in any semantic goal context.",
+        "proofs": [
+          "EquationPattern.recover",
+          "EquationPattern.solved",
+          "EquationPattern.unique",
+          "StrategyEquation.checked",
+          "StrategyEquation.instantiated",
+          "StrategyEquation.lemma",
+          "StrategyEquation.gives",
+          "StrategyEquation.missing",
+          "EquationLaw.needs_all",
+          "EquationLaw.sound",
+          "EquationLaw.transport",
+          "EquationCases.consistent",
+          "EquationPremise.law",
+          "EquationPremise.discharge",
+          "EquationPremise.available",
+          "EquationPremise.of_both",
+          "EquationPremise.without",
+          "EquationPremise.second"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus-packages/proof-strategies/a-strategy-of-ones-own.accept.json": "EquationCases.induction",
+      "litmus-packages/proof-strategies/generic-definition.accept.json": "EquationCases.generic",
+      "litmus-packages/proof-strategies/lemma-by-name.accept.json": "EquationCases.twice",
+      "litmus-packages/proof-strategies/lemma-with-a-premise.accept.json": "EquationPremise.of_both",
+      "litmus-packages/proof-strategies/lemma-with-a-premise.reject.json": "EquationPremise.without",
+      "litmus-packages/proof-strategies/one-equation.accept.json": "EquationCases.one",
+      "litmus-packages/proof-strategies/opens-a-measured-fn.accept.json": "EquationCases.zero",
+      "litmus-packages/proof-strategies/unknown-argument.reject.json": "EquationCases.unknown"
+    }
   },
   "logic.strategy.steps": {
     "open": "Cover ordered traversal of available equations over arbitrary goals, proof reconstruction and the remaining strategy operations.",
@@ -4984,6 +5075,19 @@
           "DecisionOpening.rewritten",
           "OpeningCases.one_step",
           "OpeningCases.two_steps"
+        ]
+      },
+      {
+        "quote": "| `g.equation(name: Name, t: Term)` | The equation of `name` whose left side is `t`, or `None` |",
+        "scope": "For an authorized name and a resolved recursion position, lookup returns the exact matching equation or none. Valid declarations and sound premise checks suffice to transport a proof of the rewritten semantic goal.",
+        "proofs": [
+          "StrategyEquation.gives",
+          "StrategyEquation.missing",
+          "EquationLaw.sound",
+          "EquationLaw.transport",
+          "EquationCases.one",
+          "EquationPremise.available",
+          "EquationPremise.of_both"
         ]
       }
     ]

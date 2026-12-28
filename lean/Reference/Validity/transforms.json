@@ -524,6 +524,32 @@
     }
   },
   "Proof obligations": {
+    "EquationPremise": {
+      "Reference.Validity.StrategyEquation.equation": ["available", "second", "without"],
+      "evidence": ["discharge", "law", "of_both"]
+    },
+    "EquationCases": {
+      "Reference.Validity.StrategyEquation.equation": ["consistent", "generic", "induction", "measured", "one", "skipped", "twice", "two_positions", "unknown", "zero"]
+    },
+    "EquationLaw": {
+      "Reference.Validity.StrategyEquation.equation": ["absent", "closed", "needs_all", "unanimous"],
+      "evidence": ["sound", "transport"]
+    },
+    "StrategyEquation": {
+      "Reference.Validity.DecisionOpening.eligible": ["shared"],
+      "Reference.Validity.StrategyEquation.canOpen": ["allowed"],
+      "Reference.Validity.StrategyEquation.equation": ["definition", "gives", "lemma", "missing"],
+      "Reference.Validity.StrategyEquation.instanceOf": ["instantiated"],
+      "Reference.Validity.StrategyEquation.premises": ["checked"],
+      "stage": ["stage"]
+    },
+    "EquationPattern": {
+      "Reference.Validity.EquationPattern.completeLeft": ["covered"],
+      "Reference.Validity.EquationPattern.occurs": ["seen"],
+      "Reference.Validity.EquationPattern.readArg": ["recover"],
+      "Reference.Validity.EquationPattern.solve": ["solved"],
+      "evidence": ["full", "in_spine", "unique"]
+    },
     "GeneratedBranches": {
       "evidence": ["computes", "generated_all", "half"]
     },

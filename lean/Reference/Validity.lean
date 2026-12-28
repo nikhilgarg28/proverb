@@ -70,6 +70,11 @@ import Reference.Validity.KnownValues
 import Reference.Validity.DecisionOpening
 import Reference.Validity.OpeningCases
 import Reference.Validity.GeneratedBranches
+import Reference.Validity.EquationPattern
+import Reference.Validity.StrategyEquation
+import Reference.Validity.EquationLaw
+import Reference.Validity.EquationCases
+import Reference.Validity.EquationPremise
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases
