@@ -3603,7 +3603,7 @@
       },
       {
         "quote": "and, in a tuple result, on earlier components. `|p: Ptr<T>, c: Cell<T>(p.addr)| -> (R, Cell<T>(p.addr))`",
-        "scope": "Extend the scope in tuple order. Each result component can read input slots and earlier components only. Its ordinary checking obligation uses precisely those actual values.",
+        "scope": "Extend the scope in tuple order. Each result component can read input slots and earlier components only. Its ordinary checking obligation uses precisely those actual values. The closure result environment agrees with the ordinary tuple component environment at the same parameter prefix.",
         "exhaustive": "Every local read is either a parameter or an earlier result. Sequential substitution agrees with substituting the completed tuple, even after the ordinary judgment returns evidence or rejects. Reversing a proof dependency rejects the signature.",
         "proofs": [
           "SignatureRows.earlier",
@@ -3636,7 +3636,8 @@
           "CallbackUses.returned",
           "CallbackUses.complete_output",
           "CallbackCases.result_dependency",
-          "CallbackCases.with_cell"
+          "CallbackCases.with_cell",
+          "TupleBoundary.callback"
         ]
       }
     ]
@@ -4186,12 +4187,98 @@
       }
     ]
   },
+  "fn.contract.scope": {
+    "complete": "Resolve names at a declaration boundary with the incoming scope of parameters and needs and the outgoing scope of results and gives from RFC 0135. Input outer names have declaration identities and no local slots. The free occurrences of body expressions include explicit return values and proof or permission operands. Ordinary declaration legality, typing, availability of implicit providers and proof validity are checked separately.",
+    "parts": [
+      {
+        "quote": "A named `needs` entry is in scope in subsequent entries of that clause, in `gives`, and in the body.",
+        "scope": "Append needs after ordinary parameters. Extend the inputs left to right. Later entries, the body and the output list all use the resulting bindings.",
+        "exhaustive": "Each incoming occurrence resolves exactly against the preceding prefix. The body starts with the complete incoming scope. The outgoing scope begins there too, including the input names still in scope after the named results.",
+        "proofs": [
+          "SignatureConcat.append",
+          "SignatureConcat.split",
+          "SignatureConcat.later",
+          "SignatureConcat.occurrence",
+          "ContractScope.joined",
+          "ContractScope.checked",
+          "ContractVisibility.needs",
+          "ContractVisibility.gives",
+          "ContractVisibility.body",
+          "ContractScopeCases.incoming",
+          "ContractScopeCases.both_lists"
+        ]
+      },
+      {
+        "quote": "A named `gives` entry is in scope only in subsequent entries of that clause.",
+        "scope": "Extend the scope after each outgoing entry. No earlier declaration or body site can read that new slot.",
+        "exhaustive": "For any output occurrence the prefix contains only earlier rows. Incoming and body lookups are invariant under changes to the outgoing lists.",
+        "proofs": [
+          "ContractVisibility.gives",
+          "ContractVisibility.results",
+          "ContractVisibility.no_output",
+          "ContractVisibility.inputs_only",
+          "SignatureConcat.declared",
+          "SignatureConcat.later",
+          "ContractScopeCases.outgoing",
+          "ContractScopeCases.both_lists"
+        ]
+      },
+      {
+        "quote": "Neither binds its name in its own type.",
+        "scope": "Resolve the type before extending the scope with that entry. Preserve any existing outer lookup in its own type.",
+        "exhaustive": "Every free occurrence uses the scope before the entry. Both incoming and outgoing examples reject a self reference without an outer binding.",
+        "proofs": [
+          "SignatureConcat.declared",
+          "SignatureConcat.occurrence",
+          "ContractVisibility.needs",
+          "ContractVisibility.gives",
+          "ContractScopeCases.own"
+        ]
+      },
+      {
+        "quote": "Result and `gives` names introduce no implicit body locals: the body must supply outgoing values, proofs and permissions independently of their contract names.",
+        "scope": "The body and its outgoing operands must resolve using their own free names in the input scope. Implicit result and gives bindings supply nothing to it.",
+        "exhaustive": "Every body slot is an input. A missing input name rejects even when the corresponding output is declared. An existing outer name still denotes the outer value. Resolving the body first and splitting the contract lists produces the same success or rejection.",
+        "proofs": [
+          "ContractVisibility.body",
+          "ContractVisibility.no_output",
+          "ContractVisibility.unavailable",
+          "ContractVisibility.inputs_only",
+          "SignatureConcat.body_bound",
+          "ContractScopeCases.incoming",
+          "ContractScopeCases.outgoing",
+          "ContractScopeCases.result_in_body",
+          "ContractScopeCases.outer_body",
+          "ContractScope.agree",
+          "ContractScope.separated"
+        ]
+      },
+      {
+        "quote": "Named results retain the later-result scope of `fn.result.logical` as well as their scope in `gives`.",
+        "scope": "Earlier results are in scope for later result types. All results are in the initial scope of gives.",
+        "exhaustive": "The result prefix and each gives prefix have exact occurrence characterizations, with the same result scope as the named result grammar.",
+        "proofs": [
+          "ContractVisibility.named",
+          "ContractVisibility.results",
+          "ContractVisibility.gives",
+          "ContractScope.joined",
+          "ContractScope.checked",
+          "ContractScopeCases.both_lists"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/name-binding/contract-input.accept.prvb": "ContractScopeCases.incoming",
+      "litmus/name-binding/contract-output.reject.prvb": "ContractScopeCases.outgoing",
+      "litmus/name-binding/named-result-body.reject.prvb": "ContractScopeCases.result_in_body"
+    }
+  },
   "fn.contract.sugar": {
     "open": "Cover the entire extended parameter and result lists, omitted argument rules, visibility and sources of permissions and proofs.",
     "parts": [
       {
         "quote": "The language treats an entry of `needs` as it treats a parameter that comes after the last one, and an entry of `gives` as it treats a result that comes after the last one, with the entry's name, mode and type. A rule about parameters or results holds for entries.",
-        "scope": "Parameter and entry channels agree on legality of a borrowed Merged type. At an omitted entry discharge the side requests using RFC 0049. Preserve the original positions of the explicit arguments. Ordinary closure arguments contribute their loans before omitted entries of the receiving call.",
+        "scope": "Parameter and entry channels agree on legality of a borrowed Merged type. At an omitted entry discharge the side requests using RFC 0049. Preserve the original positions of the explicit arguments. Ordinary closure arguments contribute their loans before omitted entries of the receiving call. At name resolution the two input channels and two output channels act as concatenated lists, even when the body is resolved first.",
         "authority": [
           {
             "chapter": "spec/49-proposed-drop-contracts.md",
@@ -4202,7 +4289,17 @@
         "proofs": [
           "MergedUse.channels",
           "MergedFrame.complete",
-          "ClosureLifetime.through_return"
+          "ClosureLifetime.through_return",
+          "SignatureConcat.append",
+          "SignatureConcat.split",
+          "SignatureConcat.later",
+          "ContractScope.joined",
+          "ContractScope.checked",
+          "ContractScope.separated",
+          "ContractScope.agree",
+          "ContractVisibility.needs",
+          "ContractVisibility.gives",
+          "ContractScopeCases.both_lists"
         ]
       }
     ]
@@ -4362,7 +4459,7 @@
     "parts": [
       {
         "quote": "An ordinary parameter's type may mention earlier parameters, but not later parameters or its own new binding.",
-        "scope": "Resolve each free occurrence in the environment before its own declaration. Extend only after that type succeeds. A successful slot read must have a smaller index, counting anonymous slots too.",
+        "scope": "Resolve each free occurrence in the environment before its own declaration. Extend only after that type succeeds. A successful slot read must have a smaller index, counting anonymous slots too. Splitting after the ordinary parameter list gives precisely the lookup used by needs. The input scope is independent of the list of results and gives.",
         "exhaustive": "Existence of a complete output is equivalent to successful lookup for every occurrence at every prefix. No later parameter or current binder can supply a slot. Both earlier and forward proof-parameter litmus judgments and the wrong order of a tuple result are checked.",
         "proofs": [
           "SignatureRefs.fresh",
@@ -4388,7 +4485,15 @@
           "CallbackUses.complete_input",
           "CallbackCases.earlier",
           "CallbackCases.later",
-          "CallbackCases.result_dependency"
+          "CallbackCases.result_dependency",
+          "SignatureConcat.append",
+          "SignatureConcat.split",
+          "SignatureConcat.occurrence",
+          "SignatureConcat.declared",
+          "ContractScope.joined",
+          "ContractScope.checked",
+          "ContractVisibility.needs",
+          "ContractVisibility.inputs_only"
         ]
       },
       {
@@ -4409,6 +4514,54 @@
       "litmus/name-binding/parameter-earlier.accept.prvb": "CallbackCases.earlier",
       "litmus/name-binding/parameter-later.reject.prvb": "CallbackCases.later"
     }
+  },
+  "fn.result.named": {
+    "complete": "The syntax.fn result-list production at the signature scope boundary. Ordinary name legality and duplicate declaration checks apply separately. Lookup concerns free references after accounting for binders inside each type or body.",
+    "parts": [
+      {
+        "quote": "A result may be named, as `-> (r: T)` or `-> (q: u32, rem: u32)`.",
+        "scope": "Permit one or more named results and retain every result position in order.",
+        "exhaustive": "The list parser retains all labels and the ordered scope stage accepts exactly the well-scoped rows with labels at every position for the named production. Both spellings in chapter four have concrete outputs.",
+        "proofs": [
+          "TupleBoundary.labels",
+          "TupleBoundary.bound",
+          "TupleBoundary.parsed",
+          "TupleBoundary.shared",
+          "TupleBoundary.following",
+          "ContractScopeCases.single",
+          "ContractScopeCases.several",
+          "ContractVisibility.results",
+          "ContractVisibility.named"
+        ]
+      },
+      {
+        "quote": "The names are in scope in the `gives` block.",
+        "scope": "Use every result binding when resolving the gives block, extended at each entry by the preceding entries of that block. No result appears as an implicit body local.",
+        "exhaustive": "The exact origin theorem covers all free occurrences in gives. Last binding and fallback equations determine lookup at every prefix. Two evaluation orders agree including failures and shadowed outer names.",
+        "proofs": [
+          "SignatureConcat.append",
+          "SignatureConcat.split",
+          "SignatureConcat.later",
+          "SignatureConcat.occurrence",
+          "SignatureConcat.declared",
+          "SignatureConcat.body_bound",
+          "ContractScope.joined",
+          "ContractScope.checked",
+          "ContractScope.separated",
+          "ContractScope.agree",
+          "ContractVisibility.gives",
+          "ContractVisibility.results",
+          "ContractVisibility.named",
+          "ContractVisibility.body",
+          "ContractVisibility.no_output",
+          "ContractScopeCases.incoming",
+          "ContractScopeCases.result_in_body",
+          "ContractScopeCases.both_lists",
+          "ContractScopeCases.outer_body",
+          "TupleBoundary.following"
+        ]
+      }
+    ]
   },
   "gen.assoc": {
     "open": "Formalize the full equivalence with implicit trait parameters and the subsequent sentences on indices, argument identity, selection, equalities and bounds.",
@@ -14991,8 +15144,76 @@
           "BarCases.bang",
           "BarCases.incomplete"
         ]
+      },
+      {
+        "quote": "| `(` list(type) `)`",
+        "scope": "Check the revised parenthesized and tuple arm under syntax.type.tuple.dependent in accepted RFC 0081.",
+        "proofs": [
+          "TupleSyntax.formed",
+          "TupleSyntax.parsed",
+          "TupleSyntaxCases.paren"
+        ]
       }
     ]
+  },
+  "syntax.type.tuple.dependent": {
+    "complete": "RFC 0081 replaces the tuple arm of syntax.type. The interface takes comma-delimited items, the trailing comma bit and ordinary type subtrees, retaining missing tokens in each item. The enclosing production distinguishes a named function result list from an ordinary type.",
+    "parts": [
+      {
+        "quote": "A tuple type's components may be named. This replaces the tuple line of `syntax.type`: ``` type1 = .. | `(` list(component) `)` component = (name `:`)? type ```",
+        "scope": "Accept optional name and colon pairs and a required type at each position. Admit the empty tuple and either spelling of a nonempty component list with optional trailing comma. Preserve all names and the ordinary subtrees.",
+        "exhaustive": "The component relation excludes missing tokens. Every list of components has a round trip, including arbitrary mixtures of named and unnamed parts. The generic argument and maximum annotation both feed the anonymous record stage.",
+        "proofs": [
+          "TupleSyntax.component",
+          "TupleSyntax.formed",
+          "TupleSyntax.parsed",
+          "TupleSyntax.written",
+          "TupleSyntax.roundtrip",
+          "TupleSyntaxCases.malformed",
+          "TupleSyntaxCases.inside_option",
+          "TupleSyntaxCases.max_join",
+          "TupleSyntaxCases.renamed",
+          "TupleFields.source"
+        ]
+      },
+      {
+        "quote": "As for unnamed components, `(T)` is a parenthesized type and `(T,)` a tuple of one; `(r: T,)` is a tuple of one named component.",
+        "scope": "Group only a single unnamed type without a comma. One unnamed type with a comma and one named component with a comma are both tuples.",
+        "exhaustive": "The exact grouping criterion is independent of the subtree, including a logical function. A named component cannot be parsed as a grouped type because a name and colon alone cannot prefix an ordinary grouped type.",
+        "proofs": [
+          "TupleSyntax.formed",
+          "TupleSyntax.parsed",
+          "TupleSyntax.grouping",
+          "TupleSyntaxCases.paren_fn",
+          "TupleSyntaxCases.paren",
+          "TupleSyntaxCases.named",
+          "TupleBoundary.local_only",
+          "TupleBoundary.callback"
+        ]
+      },
+      {
+        "quote": "A result list `-> (r: T, ..)` keeps its meaning (`fn.result.logical`).",
+        "scope": "Pass the ordinary list of named results on to later results and gives. A name in a tuple type at an ordinary type site never extends that site.",
+        "exhaustive": "The same rows yield the same ordered fields. The named result list keeps its result environment, including for the one-result form. The two result examples have exact environments.",
+        "proofs": [
+          "TupleBoundary.labels",
+          "TupleBoundary.bound",
+          "TupleBoundary.parsed",
+          "TupleBoundary.shared",
+          "TupleBoundary.local_only",
+          "TupleBoundary.following",
+          "ContractVisibility.named",
+          "ContractScopeCases.single",
+          "ContractScopeCases.several"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/types-tuple-dependent/in-option.accept.json": "TupleSyntaxCases.inside_option",
+      "litmus-packages/types-tuple-dependent/max-join.accept.json": "TupleSyntaxCases.max_join",
+      "litmus/types-logical/paren-fn-return.accept.prvb": "TupleSyntaxCases.paren_fn",
+      "litmus/types-logical/paren-type-is-not-a-tuple.accept.prvb": "TupleSyntaxCases.paren"
+    }
   },
   "test.declaration": {
     "open": "Supply checked shape, nominal trait evidence, concrete result and any permitted roots. Prove all tests are enumerated.",
@@ -16790,6 +17011,68 @@
         "scope": "The ordinary record uses the selected implementation plan without a C representation promise.",
         "proofs": [
           "TargetLayout.ordinary"
+        ]
+      }
+    ]
+  },
+  "types.tuple": {
+    "complete": "The representation of any tuple as a record, at arbitrary arity and field type. Local binder spellings in a dependent tuple have no role as field names. Field typing, ownership, layout and model computation are separate judgments.",
+    "parts": [
+      {
+        "quote": "Tuples are anonymous structs with positional fields.",
+        "scope": "Represent a tuple as a struct without a declaration identity, with keys from zero in component order. Read fields by position alone.",
+        "exhaustive": "The image is exactly the anonymous records with those successive keys. Projection at every index agrees with optional list indexing. No named key works and the representation is injective. Resolution before packing preserves this result for every capture-avoiding change of component names.",
+        "proofs": [
+          "TupleAlpha.canonical",
+          "TupleAlpha.identical",
+          "TupleFields.indexed",
+          "TupleFields.packed",
+          "TupleFields.read",
+          "TupleFields.positional",
+          "TupleFields.lossless",
+          "TupleFields.source",
+          "TupleFields.canonical",
+          "TupleSyntaxCases.inside_option",
+          "TupleSyntaxCases.max_join",
+          "TupleSyntaxCases.renamed",
+          "TupleSyntaxCases.captured"
+        ]
+      }
+    ]
+  },
+  "types.tuple.dependent": {
+    "open": "Cover admissible outer and mutable references, RFC 0135 result exceptions, construction with earlier values, proof obligations, model projection and the shared dependent-field rules.",
+    "parts": [
+      {
+        "quote": "A tuple type may name its components, `(r: T, @(P(r)))`, and a component's type may mention earlier components of the same type, logical names, parameters and immutable locals, under the rules for a struct's dependent fields (`types.struct.dependent`, `values.open.dependent`).",
+        "scope": "Bind typed component rows after the earlier fields. Outer identities are supplied by ordinary lookup. Slot origins describe the dependencies without yet deciding if all of those reads are legal.",
+        "proofs": [
+          "TupleSyntax.written",
+          "TupleSyntax.roundtrip",
+          "TupleBoundary.bound",
+          "TupleBoundary.parsed",
+          "TupleBoundary.shared",
+          "TupleBoundary.local_only",
+          "TupleBoundary.callback",
+          "TupleFields.source",
+          "TupleSyntaxCases.inside_option",
+          "TupleSyntaxCases.max_join"
+        ]
+      },
+      {
+        "quote": "A name scopes over the later components of its type only, and two tuple types that differ only in names are the same type.",
+        "scope": "Stop extending at the closing parenthesis. Compare rigid constructors, modes, classifications and the binding of each free occurrence under corresponding prefixes. Any consistent change of local spelling leaves the canonical positional record unchanged.",
+        "exhaustive": "At arbitrary arity and nesting of free occurrences the paired renaming judgment holds exactly for common positional output. The outer environment is unchanged and a capture with different reference identity fails the renaming test.",
+        "proofs": [
+          "TupleAlpha.reads",
+          "TupleAlpha.canonical",
+          "TupleAlpha.identical",
+          "TupleAlpha.capture",
+          "TupleBoundary.local_only",
+          "TupleFields.positional",
+          "TupleFields.canonical",
+          "TupleSyntaxCases.renamed",
+          "TupleSyntaxCases.captured"
         ]
       }
     ]

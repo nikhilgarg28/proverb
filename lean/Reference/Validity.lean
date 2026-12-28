@@ -505,6 +505,15 @@ import Reference.Validity.CallbackUses
 import Reference.Validity.CallbackPass
 import Reference.Validity.CallbackCheck
 import Reference.Validity.CallbackCases
+import Reference.Validity.TupleSyntax
+import Reference.Validity.TupleBoundary
+import Reference.Validity.TupleAlpha
+import Reference.Validity.TupleFields
+import Reference.Validity.TupleSyntaxCases
+import Reference.Validity.SignatureConcat
+import Reference.Validity.ContractScope
+import Reference.Validity.ContractVisibility
+import Reference.Validity.ContractScopeCases
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases

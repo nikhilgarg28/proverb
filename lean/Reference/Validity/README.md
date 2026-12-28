@@ -733,6 +733,32 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Tuple fields and contract scope
+
+[The component parser](TupleSyntax.lean) distinguishes grouping from tuple
+formation at a delimited list of type subtrees. A single unnamed type needs
+a comma to form a tuple. A named component is already unambiguous at a
+type site. [The named result production](TupleBoundary.lean) additionally
+passes its names to `gives`. The surrounding grammar selects that production.
+
+[Changing binder names](TupleAlpha.lean) preserves the type exactly when
+the corresponding occurrences still designate the same external declarations
+or earlier slots, with the same rigid syntax, modes and kinds. [Packing](TupleFields.lean)
+produces an anonymous record. Fields can be read only by position, and the
+position always gives the corresponding input. [Examples](TupleSyntaxCases.lean)
+include parenthesized function types, the argument of `Option`, a maximum
+with two proofs, and a renaming that accidentally captures an outer value.
+The construction and model clauses of `types.tuple.dependent` remain separate.
+
+[Contract scope](ContractScope.lean) compares resolving the concatenated
+input and output lists with resolving the body first and then the four
+separate lists. Both orders yield the same resolved program or both fail.
+[Occurrence proofs](ContractVisibility.lean) show which name each site
+can see. Only the inputs and the outer scope supply free references in the
+body. [The examples](ContractScopeCases.lean) reject a result name and an
+outgoing proof used as body locals. This is a name-resolution judgment.
+The type and evidence checks on the named operands are separate.
+
 ### Closure types and dependent calls
 
 [The bar grammar](BarSyntax.lean) parses the same delimited subtrees for

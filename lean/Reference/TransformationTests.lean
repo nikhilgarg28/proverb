@@ -2169,6 +2169,45 @@ example : RuleTask.apply (some (Transforms.CallbackScope.pipeline ctx
 
 end
 
+section
+open Validity.TupleSyntaxCases (arrow u32 optionArg outer fact)
+open Validity.ContractScopeCases (emptyScope exampleOf num pos value)
+open Validity.TupleFields (pack)
+
+example : RuleTask.apply (some (Transforms.TupleSyntax.stage
+    ⟨[(.absent,some arrow)],false⟩)) .pending =
+      .advance (.filled (.grouped arrow)) := by
+  rw [RuleTask.advance_iff]
+  exact Validity.TupleSyntaxCases.paren_fn
+
+example : RuleTask.apply (some (Transforms.TupleSyntax.stage
+    ⟨[(.named 7,none)],true⟩)) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.TupleFields.pipeline outer 0 optionArg))
+    .pending = .advance (.filled (pack [num,fact 3 (.slot 0) (.outer 0)])) := by
+  rw [RuleTask.advance_iff]
+  exact Validity.TupleSyntaxCases.inside_option
+
+example : RuleTask.apply (some (Transforms.TupleBoundary.pipeline .resultList emptyScope 0
+    ⟨[(.named 2,some u32)],false⟩)) .pending =
+      .advance (.filled ⟨[num],Validity.SignatureRefs.extend emptyScope (some 2) 0⟩) := by
+  rw [RuleTask.advance_iff]
+  exact Validity.ContractScopeCases.single
+
+example : RuleTask.apply (some (Transforms.ContractScope.stage emptyScope (exampleOf 1)))
+    .pending = .advance (.filled
+      ⟨[num,pos 0],[num,pos 2],.app (.ref (.slot 0)) (.ref (.slot 1))⟩) := by
+  rw [RuleTask.advance_iff]
+  exact Validity.ContractScopeCases.incoming
+
+example : RuleTask.apply (some (Transforms.ContractScope.stage emptyScope (exampleOf 3)))
+    .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.ContractScope.stage emptyScope
+    ⟨[value 0],[],[value 2],[],.ref 2⟩)) .pending = .reject () := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -2438,7 +2477,12 @@ run_cmd do
         `Reference.Validity.CallbackScope, `Reference.Validity.SignatureValues,
         `Reference.Validity.CallbackSpecialize, `Reference.Validity.CallbackUses,
         `Reference.Validity.CallbackPass, `Reference.Validity.CallbackCheck,
-        `Reference.Validity.CallbackCases].any
+        `Reference.Validity.CallbackCases,
+        `Reference.Validity.TupleSyntax, `Reference.Validity.TupleBoundary,
+        `Reference.Validity.TupleAlpha, `Reference.Validity.TupleFields,
+        `Reference.Validity.TupleSyntaxCases, `Reference.Validity.SignatureConcat,
+        `Reference.Validity.ContractScope, `Reference.Validity.ContractVisibility,
+        `Reference.Validity.ContractScopeCases].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

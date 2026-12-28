@@ -6577,5 +6577,100 @@
         "scope": "The enclosing loans are fixed by the passing site and independent of every invocation value."
       }
     ]
+  },
+  "Tuple components, named results and the scope of contract names": {
+    "rules": [
+      "fn.closure.result",
+      "fn.contract.scope",
+      "fn.contract.sugar",
+      "fn.param.scope",
+      "fn.result.named",
+      "syntax.type",
+      "syntax.type.tuple.dependent",
+      "types.tuple",
+      "types.tuple.dependent"
+    ],
+    "open": "Connect to complete ordinary type checking, tuple construction and proof discharge as those rules are formalized. These decisions concern the grammar, free occurrences, binder positions and anonymous record representation.",
+    "evidence": [
+      {
+        "proof": "TupleFields.source",
+        "rules": [
+          "types.tuple",
+          "types.tuple.dependent",
+          "syntax.type.tuple.dependent"
+        ],
+        "scope": "Every accepted component list reaches its unique anonymous record through the same binding and packing judgments."
+      },
+      {
+        "proof": "TupleFields.canonical",
+        "rules": [
+          "types.tuple",
+          "types.tuple.dependent"
+        ],
+        "scope": "Capture-avoiding renaming preserves the exact record and all positional projections."
+      },
+      {
+        "proof": "TupleBoundary.callback",
+        "rules": [
+          "fn.closure.result",
+          "syntax.type.tuple.dependent",
+          "types.tuple.dependent"
+        ],
+        "scope": "The tuple part of a closure result is scoped exactly like a type with the complete parameter prefix."
+      },
+      {
+        "proof": "TupleSyntax.formed",
+        "rules": [
+          "syntax.type",
+          "syntax.type.tuple.dependent"
+        ],
+        "scope": "Grouping and tuple formation are disjoint for every input list and trailing comma choice."
+      },
+      {
+        "proof": "TupleBoundary.shared",
+        "rules": [
+          "fn.result.named",
+          "syntax.type.tuple.dependent",
+          "types.tuple.dependent"
+        ],
+        "scope": "Both sites resolve the same fields and the named result production preserves the environment for gives."
+      },
+      {
+        "proof": "ContractVisibility.named",
+        "rules": [
+          "fn.result.named",
+          "fn.contract.scope",
+          "syntax.type.tuple.dependent"
+        ],
+        "scope": "A named result list supplies exactly the initial environment of gives."
+      },
+      {
+        "proof": "ContractScope.joined",
+        "rules": [
+          "fn.contract.sugar",
+          "fn.contract.scope",
+          "fn.result.named",
+          "fn.param.scope"
+        ],
+        "scope": "Ordered parameter and result scopes are invariant under splitting at the contract marker."
+      },
+      {
+        "proof": "ContractScope.agree",
+        "rules": [
+          "fn.contract.scope",
+          "fn.result.named",
+          "fn.contract.sugar"
+        ],
+        "scope": "Building the body first and resolving the separate lists yields the same normalized occurrences or failure."
+      },
+      {
+        "proof": "ContractVisibility.no_output",
+        "rules": [
+          "fn.contract.scope",
+          "fn.result.named"
+        ],
+        "scope": "In every accepted header each body read refers to an outer binding or to an input position."
+      }
+    ]
   }
 }

@@ -794,6 +794,31 @@
     }
   },
   "Name resolution": {
+    "ContractScopeCases": {
+      "Reference.Validity.Stage.check": ["both_lists", "incoming", "outer_body", "outgoing", "own", "result_in_body", "several", "single"]
+    },
+    "ContractVisibility": {
+      "Reference.Validity.Stage.check": ["unavailable"],
+      "evidence": ["body", "gives", "inputs_only", "named", "needs", "no_output", "results"]
+    },
+    "ContractScope": {
+      "Reference.Validity.ContractScope.check": ["agree"],
+      "evidence": ["joined"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ContractScope.bodyFirst": ["separated"],
+      "verdict Reference.Validity.ContractScope.check": ["checked"]
+    },
+    "SignatureConcat": {
+      "Reference.Validity.SignatureRows.after": ["later"],
+      "evidence": ["append", "body_bound", "declared", "occurrence", "split"]
+    },
+    "TupleBoundary": {
+      "Reference.Validity.TupleBoundary.accepts": ["labels"],
+      "evidence": ["callback", "following", "local_only", "shared"],
+      "stage": ["pipeline", "stage"],
+      "verdict Reference.Validity.Stage.check": ["parsed"],
+      "verdict Reference.Validity.TupleBoundary.bind": ["bound"]
+    },
     "SignatureRows": {
       "Reference.Validity.SignatureRows.after": ["fallback", "latest"],
       "evidence": ["arity", "before", "domain", "earlier", "position"],
@@ -913,6 +938,14 @@
     }
   },
   "Parsing": {
+    "TupleSyntax": {
+      "Reference.Validity.Stage.check": ["roundtrip"],
+      "evidence": ["grouping", "written"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.TupleSyntax.finish": ["formed"],
+      "verdict Reference.Validity.TupleSyntax.parse": ["parsed"],
+      "verdict Reference.Validity.TupleSyntax.read": ["component"]
+    },
     "BarSyntax": {
       "Reference.Validity.Stage.check": ["no_blocks"],
       "stage": ["stage"],
@@ -3018,6 +3051,21 @@
     }
   },
   "Source typing": {
+    "TupleSyntaxCases": {
+      "Reference.Validity.Stage.check": ["captured", "inside_option", "malformed", "max_join", "named", "paren", "paren_fn", "renamed"]
+    },
+    "TupleFields": {
+      "Reference.Validity.TupleFields.fields": ["indexed"],
+      "Reference.Validity.TupleFields.get": ["read"],
+      "Reference.Validity.TupleFields.pack": ["packed"],
+      "evidence": ["canonical", "lossless", "positional"],
+      "stage": ["pipeline", "projection", "stage"],
+      "verdict Reference.Validity.Stage.check": ["source"]
+    },
+    "TupleAlpha": {
+      "Reference.Validity.SignatureRows.bindRows": ["identical"],
+      "evidence": ["canonical", "capture", "reads"]
+    },
     "CallbackUses": {
       "evidence": ["argument", "chosen", "complete_input", "complete_output", "paired", "returned"]
     },
