@@ -623,6 +623,23 @@ fn record_checks_read_values_and_stop_before_an_invalid_index() {
 }
 
 #[test]
+fn float_bytes_depend_on_the_snapshot_including_the_nan_payload() {
+    for ty in ["f32", "f64"] {
+        let law = |premise: &str| {
+            format!(
+                "use foundation::mem::IntoBytes;
+             fn same(a: {ty}, b: {ty}) needs(@({premise})) {{
+                 prove!({ty}::bytes(snap!(a)) === {ty}::bytes(snap!(b)));
+             }}
+             fn main() {{}}"
+            )
+        };
+        accepted(&law("snap!(a) === snap!(b)"));
+        refused(&law("a === b"), "P0312", "cannot prove");
+    }
+}
+
+#[test]
 fn consuming_a_word_as_float_preserves_its_nan_payload() {
     runs::runs(
         "use foundation::mem::{IntoBytes, bytes_len, FromBytes};

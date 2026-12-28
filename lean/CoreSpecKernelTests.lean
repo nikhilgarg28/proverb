@@ -418,6 +418,21 @@ private def partsChecks (base : Program) : Bool := Id.run do
   let dom := image P word
   return K.partsEntry false false none [] σ (.ty (.pi dom q)) == .ty (.pi dom (c "True"))
 
+-- Logical equality collapses NaNs but retains signed zero and the
+-- distinction between NaN and infinity. The snapshot keeps every bit.
+private def floatChecks (P : Program) (width inf : Nat) : Bool := Id.run do
+  let snap (bits : Nat) := intConst bits width false
+  let model (bits : Nat) := KTm.app (modelFn P (.float width)) (snap bits)
+  let sign := 2 ^ (width - 1)
+  let nan := inf + 1
+  let other := sign + inf + 17
+  let agrees (a b : KTm) := (sameIn P [] a b).isOk
+  let .ok (ty, _) := typeOfIn P [] (model nan) | return false
+  return agrees ty (intTy width false) && agrees (model nan) (model other) &&
+    !agrees (snap nan) (snap other) && !agrees (model 0) (model sign) &&
+    !agrees (model inf) (model nan) && agrees (model inf) (snap inf) &&
+    agrees (model (inf + sign)) (snap (inf + sign))
+
 def main : IO UInt32 := do
   let env ← Proverb.ProofKernel.initial
   let base := Exact.withExactTypes (Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters (Shares.withTypeIds { env }))))))
@@ -425,6 +440,9 @@ def main : IO UInt32 := do
   -- for functions checked on their own, without `Program.check`
   let snapped := P.withSnapshots
   let mut bad := 0
+  unless floatChecks base 32 0x7f800000 && floatChecks base 64 0x7ff0000000000000 do
+    IO.println "FAIL floating snapshot or logical model"
+    bad := bad + 1
   unless partsChecks base do
     IO.println "FAIL parts comparison or slice bound"
     bad := bad + 1

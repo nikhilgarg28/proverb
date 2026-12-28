@@ -710,6 +710,19 @@ def scalarProp (n : KTm) : KTm :=
 
 def charRange : KTm := .lam (c "Nat") (scalarProp (.bound 0))
 def charTy : KTm := apps (c "PSigma" [1, 0]) [c "Nat", charRange]
+/-- Encode the equality classes of the IEEE model in the existing
+    bounded word. Each non-NaN is its own code, including both signed
+    zeros. Above infinity in magnitude, every payload and sign maps to
+    the same NaN code. Snapshots still use the original word. -/
+def floatModel (w : Nat) (x : KTm) : KTm :=
+  let (domain, range) := intParts w false
+  let bits := apps (c "PSigma.fst" [1, 0]) [embed domain, embed range, x]
+  let magnitude := apps (c "Nat.mod") [bits, .nat (2 ^ (w - 1))]
+  let inf := if w == 32 then 0x7f800000 else 0x7ff0000000000000
+  let nan := apps (c "Nat.ble") [.nat (inf + 1), magnitude]
+  apps (c "Bool.rec" [1]) [.lam (c "Bool") (intTy w false), x,
+    intConst (Int.ofNat (2 ^ w - 1)) w false, nan]
+
 def charModel (x : KTm) : KTm := apps (c "PSigma.fst" [1, 0]) [c "Nat", charRange, x]
 def charSnap (x h : KTm) : KTm := apps (c "PSigma.mk" [1, 0]) [c "Nat", charRange, x, h]
 
@@ -3251,6 +3264,7 @@ partial def modelFnWith (P : Program) (shape : Ty → Option Shape) (model : Ty 
     | _, _ => .lam (imageWith P shape T) xs
   match normTy P T with
   | .char => .lam charTy (charModel (.bound 0))
+  | .float w => .lam (intTy w false) (floatModel w (.bound 0))
   | .param a => .var (modelFnName a)
   | .assoc I N (.param a :: args) is _ => apps (.var (modelFnName (assocName a (boundKey P a I args) N))) is
   | .array U n => seq U (arrayList (imageWith P shape U) (lenTm n) (.bound 0))

@@ -48,7 +48,7 @@ bytes-class/payload-proof.reject.prvb:8 P0297: reported
 bytes-class/pointer-field.reject.prvb:8 P0297: reported
 bytes-class/proof-field.reject.prvb:8 P0297: reported
 bytes-class/round-trip-over-limit.reject.prvb:11 P0312: wrong: reports P0225
-bytes-class/same-model-same-bytes.reject.prvb:10 P0312: not yet: a logical value of this type
+bytes-class/same-model-same-bytes.reject.prvb:10 P0312: reported
 bytes-class/slice-too-long.reject.prvb:10 P0312: reported
 bytes-class/without-derive.reject.prvb:14 P0225: reported
 bytes-class/without-repr.reject.prvb:7 P0297: reported

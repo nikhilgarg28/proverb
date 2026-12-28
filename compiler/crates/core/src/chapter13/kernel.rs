@@ -6848,6 +6848,16 @@ impl<'p> Kernel<'p> {
             mk::lam(st, domain, body)
         };
         match self.norm_ty(st, t) {
+            Ty::Float { width } => {
+                use super::tree as tr;
+                return tr::id(
+                    st,
+                    &tr::lam(
+                        tr::int_ty(width, false),
+                        tr::float_model(width, super::TmTree::Bound { i: 0 }),
+                    ),
+                );
+            }
             Ty::Char => {
                 use super::tree as tr;
                 return tr::id(

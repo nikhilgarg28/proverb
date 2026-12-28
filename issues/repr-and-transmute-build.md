@@ -1601,3 +1601,20 @@ For a P0901 mark it now runs erasure, keeping the statement origin to
 check the line as well as the code. All seven such marks report the
 expected error at their exact line, including line 11 of the align
 parameter example.
+
+### Float equality and the representation
+
+Logical capture maps the two signs and all payloads of a NaN to one
+code, preserving the other bit patterns including signed zero. A
+snapshot retains all the bits. This implements the strict equality
+needed for bytes.value. It leaves arithmetic and IEEE comparison
+outside this change.
+
+Checked f32 and f64 with distinct NaN payloads, both zeros and both
+infinities in Lean. The driver proves byte equality from snapshot
+equality, rejects the same claim from model equality with P0312 and
+preserves the NaN payload in all six runtime configurations. Both
+driver tests and workspace Clippy passed. Of 261 marks in the affected
+directories, only the float example changed from the preceding check.
+The remaining RFC 0111 diagnostic gap is the generic round trip over
+the size limit.

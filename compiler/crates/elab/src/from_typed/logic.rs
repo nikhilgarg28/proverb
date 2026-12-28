@@ -1170,7 +1170,7 @@ impl Types<'_> {
             t::Ty::Param(_) | t::Ty::Snap(_) | t::Ty::Arrow { .. } | t::Ty::Ptr(_) => {
                 Sort::Other(ty)
             }
-            t::Ty::Tuple(_) => Sort::Other(ty),
+            t::Ty::Tuple(_) | t::Ty::Float { .. } => Sort::Other(ty),
             t::Ty::Assoc { args, .. }
                 if matches!(args.first().map(|a| self.d.ty(*a)), Some(t::Ty::Param(_)))
                     || args.first().is_some_and(|a| self.bound_param(*a).is_some()) =>
@@ -1258,6 +1258,7 @@ impl Types<'_> {
                     s: Arc::new(t_::positional("()", parts)),
                 })
             }
+            t::Ty::Float { .. } => self.model_type(node, ty),
             t::Ty::Snap(u) => self.snapshot_type(node, *u),
             t::Ty::Ptr(_) => self.snapshot_type(node, ty),
             t::Ty::Arrow { .. } => self.arrow_component(node, ty, None),
@@ -6717,6 +6718,10 @@ impl Types<'_> {
     fn own_part(&self, node: t::NodeId, u: &c::Ty, of: &ParamsAt) -> Option<OwnPart> {
         let sub: Vec<_> = of.shapes.iter().map(|(x, s)| (x.as_str(), s)).collect();
         match u {
+            c::Ty::Float { width } => Some(OwnPart::Reader(t_::lam(
+                t_::int_ty(*width, false),
+                t_::float_model(*width, t_::bound(0)),
+            ))),
             c::Ty::Param { name } => {
                 let reader = k::model_fn_name(name);
                 let found = of.terms.iter().find(|(x, _)| *x == reader)?;
@@ -7505,6 +7510,7 @@ impl Types<'_> {
             });
         }
         match u {
+            c::Ty::Float { width } => Some(t_::float_model(*width, at)),
             c::Ty::Param { name } => {
                 let reader = k::model_fn_name(name);
                 let (_, f) = terms.iter().find(|(x, _)| *x == reader)?;
@@ -7550,7 +7556,7 @@ impl Types<'_> {
     /// `Self::needs_conversion` of a field's Core type.
     fn core_needs_conversion(&self, u: &c::Ty) -> bool {
         match u {
-            c::Ty::Param { .. } | c::Ty::Assoc { .. } => true,
+            c::Ty::Param { .. } | c::Ty::Assoc { .. } | c::Ty::Float { .. } => true,
             c::Ty::Named { name, args, .. } => {
                 self.env.declares_own(name) || args.iter().any(|a| self.core_needs_conversion(a))
             }
@@ -7605,7 +7611,7 @@ impl Types<'_> {
     /// gives it unchanged.
     fn is_its_model(&self, ty: t::TyId) -> bool {
         match self.d.ty(ty) {
-            t::Ty::Bool | t::Ty::Float { .. } | t::Ty::Ptr(_) | t::Ty::Snap(_) => true,
+            t::Ty::Bool | t::Ty::Ptr(_) | t::Ty::Snap(_) => true,
             t::Ty::Adt { path, .. } => self.env.logical_adts.contains_key(self.d.path_of(*path)),
             t::Ty::Param(a) if self.logic_generic(a) => true,
             t::Ty::Tuple(ts) => ts.iter().all(|&u| self.is_its_model(u)),
@@ -7662,7 +7668,8 @@ impl Types<'_> {
             {
                 at
             }
-            t::Ty::Bool | t::Ty::Float { .. } => at,
+            t::Ty::Bool => at,
+            t::Ty::Float { width } => t_::float_model(*width, at),
             // a pointer has no model: proofs see it by its snapshot
             // (`Kernel::model_of_ty`, `mach.model`)
             t::Ty::Ptr(_) => at,
@@ -12106,6 +12113,13 @@ impl Types<'_> {
                     && matches!(common, Sort::Other(ty) if matches!(self.d.ty(ty), t::Ty::Ptr(_)))
                 {
                     return unsupported(node, "a comparison of pointers' addresses in a proof");
+                }
+                // IEEE equality has different rules for zeros and NaNs.
+                // Only strict equality tests equality of the models.
+                if matches!(op, O::Eq | O::Ne)
+                    && matches!(common, Sort::Other(ty) if matches!(self.d.ty(ty), t::Ty::Float { .. }))
+                {
+                    return unsupported(node, "IEEE equality in a proof");
                 }
                 let (a, b) = two(s, common)?;
                 let ty = match common {
