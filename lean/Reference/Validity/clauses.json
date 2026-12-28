@@ -5718,7 +5718,7 @@
       },
       {
         "quote": "- a **definition** otherwise. It may be named only where `unfold!` may open a call of it: the access rules are those of chapter 22 (`logic.unfold.lookup`, `logic.unfold.helpers`, `logic.unfold.defaults`, `logic.unfold.generic` and `logic.unfold.checked`), and so is what is recorded (`logic.unfold.dependencies`).",
-        "scope": "Admit a callable definition with a supplied checked body only within the authorized module subtree and receiver context. Retain its exact version and instantiate it on use. The body list also agrees with the proof dependency record. Each equation received for a definition is a valid explicit opening at that instance.",
+        "scope": "Admit a callable definition with a supplied checked body only within the authorized module subtree and receiver context. Retain its exact version and instantiate it on use. The body list also agrees with the proof dependency record. Each equation received for a definition is a valid explicit opening at that instance. Granting a path requires both ordinary permissions and name eligibility. Learning any sequence of facts preserves this decision.",
         "exhaustive": "Ancestry is equality of unit and prefix of resolved module path. Matching receivers, free functions and all excluded origins are covered. Body membership and successful instantiation are equivalences for arbitrary checked templates.",
         "proofs": [
           "OpeningAccess.prefix_iff",
@@ -5738,7 +5738,9 @@
           "NameCases.closed",
           "NameExamples.generic",
           "OpeningRecord.named",
-          "ProofInputs.named"
+          "ProofInputs.named",
+          "OpeningScope.grant_iff",
+          "OpeningScope.no_grants"
         ]
       },
       {
@@ -6521,13 +6523,16 @@
     "parts": [
       {
         "quote": "`unfold!(f(args))` is a built-in logical expression. Its type is `f`'s result type at `args`, and its value is one instantiated outer layer of the selected definition: the body with `args` substituted, in which calls stay calls.",
-        "scope": "For a resolved checked supply and ordinary application judgment, check access and retain the equation with exactly the captured arguments substituted once. Erasing the certificate keeps the remaining program.",
+        "scope": "For a resolved checked supply and ordinary application judgment, check access and retain the equation with exactly the captured arguments substituted once. Erasing the certificate keeps the remaining program. Substitution preserves the origin of every atom. Caller identity cannot change the resulting equation.",
         "proofs": [
           "OpeningRecord.recorded",
           "OpeningRecord.rejected",
           "OpeningRecord.external",
           "OpeningRecord.captured",
-          "OpeningErasure.certified"
+          "OpeningErasure.certified",
+          "OpeningIdentity.origin",
+          "OpeningIdentity.preserved",
+          "OpeningIdentity.same"
         ]
       }
     ]
@@ -6669,31 +6674,134 @@
     }
   },
   "logic.unfold.privacy": {
-    "open": "Show definition-site identity preservation, visibility of written paths and exported signatures after expansion, and lack of new authority through retained facts.",
+    "complete": "Check the original binding identities on resolved templates with fresh binders and captured arguments. Ordinary path accessibility and the effective audience after re-exports and semantic exposure are supplied by module resolution. Check every referenced atom of the expansion against that audience, and preserve written access and opening authority across all acquisitions of equations and exported statements.",
     "parts": [
       {
+        "quote": "An opening preserves all identities resolved at the body's definition site; it neither captures caller names nor grants access to private declarations or fields in written source.",
+        "scope": "Retain definition-site and argument identities at substitution and prevent new private uses.",
+        "exhaustive": "Every atom of an instance is either a fixed atom of the checked body or supplied at an occurring slot, in both directions. Two successful callers receive identical equations. Written access is invariant under all traces.",
+        "proofs": [
+          "OpeningIdentity.both",
+          "OpeningIdentity.origin",
+          "OpeningIdentity.preserved",
+          "OpeningIdentity.same",
+          "OpeningScope.no_widening"
+        ]
+      },
+      {
         "quote": "The body of a visible member may expose logical facts inside authorized same-module or descendant contexts, but inaccessible names within it cannot be named by the caller or opened as additional helpers.",
-        "scope": "Opening authority in a strategy requires the caller context and ordinary callability. A hidden helper stays unavailable to a descendant.",
+        "scope": "A visible body may contribute a fact while calls inside it stay subject to their own access checks.",
+        "exhaustive": "The fact transition requires the resolved path and authorized opening or an accessible lemma. Hidden names remain unusable for explicit opening and through strategy grants, including after arbitrarily many facts.",
         "proofs": [
           "OpeningAccess.allowed",
-          "NameCases.closed"
+          "NameCases.closed",
+          "PrivateAccess.free",
+          "PrivateAccess.direction",
+          "PrivateAccess.own",
+          "PrivateAccess.le",
+          "PrivateAccess.sealed_body",
+          "PrivateAccess.helper_equation",
+          "OpeningScope.obtained",
+          "OpeningScope.learned",
+          "OpeningScope.hidden",
+          "OpeningScope.grant_iff",
+          "OpeningScope.no_grants"
+        ]
+      },
+      {
+        "quote": "An opening never widens the ordinary visibility of a field, method or helper; this rule does not prescribe whether the language uses a private-by-default module rule or how visibility is spelled.",
+        "scope": "Keep ordinary path, field and member checks independent of every learned fact.",
+        "exhaustive": "All use positions require a reachable path and access to both container and member. The policy and caller are unchanged for every trace. No visibility spelling is assumed.",
+        "proofs": [
+          "OpeningScope.written",
+          "OpeningScope.unchanged",
+          "OpeningScope.no_widening",
+          "OpeningScope.no_authority",
+          "OpeningAudience.granted",
+          "OpeningAudience.accessible",
+          "PrivacyCases.local_field",
+          "PrivacyCases.outside",
+          "PrivacyCases.container"
+        ]
+      },
+      {
+        "quote": "Exporting a lemma about an opened definition requires its entire signature to satisfy ordinary visibility; clients may use the lemma without gaining body access.",
+        "scope": "Check a complete statement against every region of the effective audience. A client may use its statement with no opening grant.",
+        "exhaustive": "Region containment is equivalent to pointwise visibility over all module trees, including disjoint and universal regions. Every atom is checked and receipt of the statement confers no additional access.",
+        "proofs": [
+          "OpeningAudience.granted",
+          "OpeningAudience.covers",
+          "OpeningAudience.comparable",
+          "OpeningAudience.intersection",
+          "OpeningAudience.accessible",
+          "OpeningAudience.effective_iff",
+          "OpeningAudience.throughout",
+          "VisibleOpening.visible",
+          "VisibleOpening.exposed",
+          "VisibleOpening.field_type",
+          "OpeningScope.exported",
+          "OpeningScope.no_authority",
+          "PrivacyCases.statement",
+          "PrivacyCases.client"
+        ]
+      },
+      {
+        "quote": "This includes a signature that writes `unfold!` (`logic.unfold.signature`): its expansion must satisfy ordinary visibility where the declaration is visible, and a body that names a private field or helper cannot be exported that way.",
+        "scope": "Check the published expansion, rejecting any private occurrence inaccessible to even one audience member.",
+        "exhaustive": "Acceptance and rejection are exact for any expanded tree and audience. Equal expansions receive the same decision and visible interface, independently of opening records.",
+        "proofs": [
+          "VisibleOpening.visible",
+          "VisibleOpening.exposed",
+          "VisibleOpening.denied",
+          "VisibleOpening.private_name",
+          "VisibleOpening.same_interface",
+          "VisibleOpening.field_type",
+          "PrivacyCases.private_field",
+          "PrivacyCases.other_crate"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus-packages/logical-unfolding/direct-private-field-control.accept.json": "PrivacyCases.local_field",
+      "litmus-packages/logical-unfolding/free-helper-another-file.accept.json": "PrivateAccess.free",
+      "litmus-packages/logical-unfolding/hidden-helper-equation.accept.json": "PrivateAccess.helper_equation",
+      "litmus-packages/logical-unfolding/private-field-other-file.reject.json": "PrivacyCases.outside",
+      "litmus-packages/logical-unfolding/private-member.reject.json": "PrivacyCases.outside",
+      "litmus-packages/unfold-term/signature-caller-sees-body.accept.json": "PrivacyCases.other_crate",
+      "litmus-packages/unfold-term/signature-private-field.reject.json": "PrivacyCases.private_field",
+      "litmus/gen-trait/defaults-reuse-proof-across-files.accept.prvb": "PrivacyCases.statement",
+      "litmus/unfold-term/clients-use-laws-without-opening.reject.prvb": "PrivacyCases.client",
+      "litmus/unfold-term/impl-laws-open-own-operations.accept.prvb": "PrivateAccess.le",
+      "litmus/unfold-term/opening-permission-directional-variant-2.reject.prvb": "PrivateAccess.direction",
+      "litmus/unfold-term/opening-permission-directional-variant-3.accept.prvb": "PrivateAccess.free",
+      "litmus/unfold-term/opening-permission-directional-variant-4.accept.prvb": "PrivateAccess.free",
+      "litmus/unfold-term/opening-permission-directional-variant-5.reject.prvb": "PrivateAccess.direction",
+      "litmus/unfold-term/opening-permission-directional-variant-6.reject.prvb": "PrivateAccess.own",
+      "litmus/unfold-term/opening-permission-directional-variant-7.reject.prvb": "PrivateAccess.direction",
+      "litmus/unfold-term/opening-permission-directional.accept.prvb": "PrivateAccess.own",
+      "litmus/unfold-term/trait-logic-bodies-opaque.reject.prvb": "PrivateAccess.sealed_body"
+    }
   },
   "logic.unfold.signature": {
     "open": "Cover signature positions, scoped obligations, trait contexts and declaration ordering with cycle localization.",
     "parts": [
       {
         "quote": "The expanded signature, with no `unfold!` left in it, is the declaration's signature for every other use: callers, the restate comparison, other modules and other packages. A caller thereby sees the opened body without access to open it itself. Calls inside an expanded body stay calls unless the signature opens them with a nested `unfold!`.",
-        "scope": "The checked expansion is the structural interface seen on every use. The separate record contains the opened bodies, including checked argument openings.",
+        "scope": "The checked expansion is the structural interface seen on every use. The separate record contains the opened bodies, including checked argument openings. The published expansion passes exactly when every referenced identity is visible throughout the effective audience.",
         "proofs": [
           "PublishedOpening.expanded",
           "PublishedOpening.published",
           "PublishedOpening.fingerprint",
           "PublishedOpening.all_users",
           "DependencyCases.imported",
-          "DependencyCases.same_interface"
+          "DependencyCases.same_interface",
+          "VisibleOpening.exposed",
+          "VisibleOpening.denied",
+          "VisibleOpening.private_name",
+          "VisibleOpening.same_interface",
+          "OpeningScope.exported",
+          "PrivacyCases.private_field",
+          "PrivacyCases.other_crate"
         ]
       }
     ]
@@ -6970,6 +7078,38 @@
       }
     ]
   },
+  "mod.vis.fields": {
+    "open": "The earlier struct-field-hidden example uses pub(mod), forbidden by the accepted module rules before field checking. See litmus-field-other-file on the companion design PR. Reconcile the source witness before whole-rule review.",
+    "parts": [
+      {
+        "quote": "A field may declare wider visibility than its containing struct. Access requires both access to the struct and the field; `pub` on a field does not publish its struct. A struct literal and a pattern that names a field need that field to be visible.",
+        "scope": "At resolved paths, field use in expressions, literals and patterns requires access to both the struct and its member. A wider field declaration does not widen its container.",
+        "proofs": [
+          "OpeningAudience.granted",
+          "OpeningAudience.accessible",
+          "OpeningScope.written",
+          "OpeningScope.no_widening",
+          "PrivacyCases.local_field",
+          "PrivacyCases.outside",
+          "PrivacyCases.container"
+        ]
+      },
+      {
+        "quote": "Signature exposure is checked at the resulting effective visibility, not at a field's visibility in isolation from its container.",
+        "scope": "Check the field type against the intersection of member and container audiences.",
+        "exhaustive": "For any pair of resolved regions, including disjoint regions, the computed intersection contains precisely their common sites. Every identity in the field type must be available at those sites.",
+        "proofs": [
+          "OpeningAudience.covers",
+          "OpeningAudience.comparable",
+          "OpeningAudience.intersection",
+          "OpeningAudience.effective_iff",
+          "OpeningAudience.throughout",
+          "VisibleOpening.field_type",
+          "PrivacyCases.container"
+        ]
+      }
+    ]
+  },
   "mod.vis.local": {
     "open": "Prove visibility is enforced at every path segment and exported access cannot grant field access. Prove rejection of alias cycles.",
     "parts": [
@@ -6995,6 +7135,43 @@
         ],
         "quote": "Re-exports add paths to the same declaration identity",
         "scope": "For any audience and source binding a named re-export preserves identity and namespace. Access at the re-export site and audience inclusion are necessary and sufficient for success, even for sites outside the current build."
+      }
+    ]
+  },
+  "mod.vis.signature": {
+    "open": "Compute the audience from containment, re-exports and semantic exposure, and relate the resolved signature tree to all surface declaration kinds. Separate reachable and writable paths for inferred public types.",
+    "parts": [
+      {
+        "quote": "An exposed signature or contract may name only declarations whose declared visibility permits use throughout that API's effective audience.",
+        "scope": "For a given effective audience and identity policy, check the entire expanded tree and deliver the visible interface without opening authority.",
+        "proofs": [
+          "OpeningAudience.covers",
+          "OpeningAudience.comparable",
+          "OpeningAudience.intersection",
+          "OpeningAudience.effective_iff",
+          "OpeningAudience.throughout",
+          "OpeningIdentity.both",
+          "VisibleOpening.visible",
+          "VisibleOpening.exposed",
+          "VisibleOpening.denied",
+          "VisibleOpening.private_name",
+          "VisibleOpening.field_type",
+          "OpeningScope.exported",
+          "PrivacyCases.container",
+          "PrivacyCases.private_field"
+        ]
+      },
+      {
+        "quote": "Each field, method and associated declaration is checked at its effective visibility, including its container. An externally accessible public field may not expose a private type, predicate or inaccessible sibling in its type; a private field of a public struct may keep a private representation.",
+        "scope": "Compute field-type obligations over the common audience of the container and member, including visible public fields of restricted containers.",
+        "proofs": [
+          "OpeningAudience.comparable",
+          "OpeningAudience.intersection",
+          "OpeningAudience.effective_iff",
+          "OpeningAudience.throughout",
+          "VisibleOpening.field_type",
+          "PrivacyCases.container"
+        ]
       }
     ]
   },

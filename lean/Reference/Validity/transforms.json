@@ -512,6 +512,14 @@
     }
   },
   "Name resolution": {
+    "OpeningAudience": {
+      "Reference.Validity.OpeningAudience.Visibility.covers": ["comparable", "covers"],
+      "Reference.Validity.OpeningAudience.Visibility.intersect": ["intersection"],
+      "Reference.Validity.OpeningAudience.Visibility.permits": ["granted"],
+      "Reference.Validity.OpeningAudience.access": ["accessible"],
+      "Reference.Validity.OpeningAudience.effective": ["effective_iff"],
+      "Reference.Validity.OpeningAudience.exposes": ["throughout"]
+    },
     "Resolution": {
       "Reference.Organization.Visibility.covers": ["comparable", "covers_iff"],
       "Reference.Organization.Visibility.intersect": ["intersection"],
@@ -528,6 +536,26 @@
     }
   },
   "Proof obligations": {
+    "PrivateAccess": {
+      "Reference.Validity.NameGrant.issue": ["le"],
+      "Reference.Validity.OpeningScope.acquire": ["helper_equation"],
+      "Reference.Validity.OpeningScope.obtainFact": ["own", "sealed_body"],
+      "Reference.Validity.PrivateAccess.allowed": ["direction", "free"]
+    },
+    "OpeningScope": {
+      "Reference.Validity.OpeningScope.acquire": ["exported"],
+      "Reference.Validity.OpeningScope.canWrite": ["no_widening", "written"],
+      "Reference.Validity.OpeningScope.grant": ["grant_iff", "no_grants"],
+      "Reference.Validity.OpeningScope.obtainFact": ["hidden", "no_authority"],
+      "evidence": ["unchanged"],
+      "stage": ["stage", "writtenStage"],
+      "verdict Reference.Validity.OpeningScope.acquire": ["learned"],
+      "verdict Reference.Validity.OpeningScope.obtainFact": ["obtained"]
+    },
+    "OpeningIdentity": {
+      "Reference.Validity.EquationPattern.fill": ["origin"],
+      "evidence": ["both", "preserved", "same"]
+    },
     "OpeningRecord": {
       "Reference.Validity.OpeningRecord.issue": ["external", "rejected"],
       "evidence": ["captured", "named"],
@@ -1272,6 +1300,18 @@
     }
   },
   "Source checking": {
+    "PrivacyCases": {
+      "Reference.Validity.OpeningAudience.access": ["container"],
+      "Reference.Validity.OpeningScope.canWrite": ["local_field", "outside"],
+      "Reference.Validity.OpeningScope.obtainFact": ["client"],
+      "Reference.Validity.VisibleOpening.inspect": ["other_crate", "private_field", "statement"]
+    },
+    "VisibleOpening": {
+      "Reference.Validity.VisibleOpening.inspect": ["denied", "private_name", "same_interface"],
+      "Reference.Validity.VisibleOpening.safe": ["field_type", "visible"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.VisibleOpening.inspect": ["exposed"]
+    },
     "DeclarationInputs": {
       "Reference.Validity.DeclarationInputs.assemble": ["present", "self"],
       "Reference.Validity.DeclarationInputs.plan": ["exact_plan", "module_cycle"],

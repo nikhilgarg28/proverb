@@ -3470,5 +3470,77 @@
         "scope": "Recording an authorized equation and its application leaves the runtime structure unchanged."
       }
     ]
+  },
+  "Visibility of opened terms and public equations": {
+    "rules": [
+      "logic.strategy.names",
+      "logic.unfold.application",
+      "logic.unfold.privacy",
+      "logic.unfold.signature",
+      "mod.vis.fields",
+      "mod.vis.signature"
+    ],
+    "open": "Derive the audience and reachable paths from module resolution, instantiate the policy for every signature form and prove freshness when lowering binders.",
+    "evidence": [
+      {
+        "proof": "OpeningIdentity.preserved",
+        "rules": [
+          "logic.unfold.privacy",
+          "logic.unfold.application"
+        ],
+        "scope": "The checked equation contains exactly the original body identities and the identities from arguments actually substituted."
+      },
+      {
+        "proof": "OpeningScope.no_grants",
+        "rules": [
+          "logic.unfold.privacy",
+          "logic.strategy.names"
+        ],
+        "scope": "Repeated successful acquisitions of facts never make a new strategy grant possible."
+      },
+      {
+        "proof": "OpeningScope.no_widening",
+        "rules": [
+          "logic.unfold.privacy",
+          "mod.vis.fields"
+        ],
+        "scope": "The same traces leave written permission for every field position unchanged."
+      },
+      {
+        "proof": "VisibleOpening.field_type",
+        "rules": [
+          "logic.unfold.privacy",
+          "mod.vis.fields",
+          "mod.vis.signature"
+        ],
+        "scope": "Checking a field type after expansion is exactly visibility at every site admitted by both field and container."
+      },
+      {
+        "proof": "VisibleOpening.exposed",
+        "rules": [
+          "logic.unfold.privacy",
+          "logic.unfold.signature",
+          "mod.vis.signature"
+        ],
+        "scope": "The only successfully exported interface is the expansion seen by every member of its audience."
+      },
+      {
+        "proof": "OpeningScope.exported",
+        "rules": [
+          "logic.unfold.privacy",
+          "logic.unfold.signature",
+          "mod.vis.signature"
+        ],
+        "scope": "Importing a published statement supplies a fact and its visible referenced identities."
+      },
+      {
+        "proof": "PrivacyCases.other_crate",
+        "rules": [
+          "logic.unfold.privacy",
+          "logic.unfold.signature"
+        ],
+        "scope": "A foreign client receives the visible equation while direct opening still fails."
+      }
+    ]
   }
 }

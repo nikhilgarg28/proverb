@@ -1044,6 +1044,25 @@ example : RuleTask.apply (some (Transforms.DeclarationInputs.stage [.signature 1
     Validity.DeclarationInputs.mutualCalls)) .pending =
     .advance (.filled [.signature 1,.runtime 1,.runtime 2]) := rfl
 
+section
+open Validity.NameCases (root child)
+open Validity.PrivacyCases (contextAt hide)
+open Validity.PrivateAccess (wrapper localScope retained)
+open Validity.DependencyCases (callerAt)
+open Validity.OpeningScope (extend)
+
+example : RuleTask.apply (some (Transforms.OpeningScope.writtenStage (contextAt root child)
+    ⟨.pattern,6,true⟩)) .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.OpeningScope.writtenStage (contextAt child root)
+    ⟨.literal,6,true⟩)) .pending = .advance (.filled 6) := rfl
+example : RuleTask.apply (some (Transforms.OpeningScope.stage (localScope (callerAt root))
+    (.definition true wrapper))) .pending =
+    .advance (.filled (extend (localScope (callerAt root)) (.equation retained))) := rfl
+example : RuleTask.apply (some (Transforms.VisibleOpening.stage (hide root) [.everywhere]
+    Validity.DependencyCases.exported)) .pending = .reject () := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -1127,7 +1146,10 @@ run_cmd do
         `Reference.Validity.ProofRecheck, `Reference.Validity.PublishedOpening,
         `Reference.Validity.ProofUpdate, `Reference.Validity.OpeningErasure,
         `Reference.Validity.DependencyCases,
-        `Reference.Validity.DeclarationInputs].any
+        `Reference.Validity.DeclarationInputs,
+        `Reference.Validity.OpeningAudience, `Reference.Validity.OpeningIdentity,
+        `Reference.Validity.VisibleOpening, `Reference.Validity.OpeningScope,
+        `Reference.Validity.PrivacyCases, `Reference.Validity.PrivateAccess].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

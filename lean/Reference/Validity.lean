@@ -152,6 +152,12 @@ import Reference.Validity.ProofUpdate
 import Reference.Validity.OpeningErasure
 import Reference.Validity.DependencyCases
 import Reference.Validity.DeclarationInputs
+import Reference.Validity.OpeningAudience
+import Reference.Validity.OpeningIdentity
+import Reference.Validity.VisibleOpening
+import Reference.Validity.OpeningScope
+import Reference.Validity.PrivacyCases
+import Reference.Validity.PrivateAccess
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases

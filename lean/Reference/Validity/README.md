@@ -691,6 +691,36 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Privacy after opening a definition
+
+[OpeningIdentity](OpeningIdentity.lean) works on resolved identities
+and fresh binders. Every atom in the instantiated body came from the
+definition or from an argument substituted at an occurring slot.
+Changing the caller cannot change a successful equation.
+
+[OpeningScope](OpeningScope.lean) checks written paths against the
+caller, the member and its container. Each successful acquisition
+retains all earlier facts and adds one equation or statement. No
+sequence of acquisitions changes a written permission or eligibility
+for a strategy name. In particular, a visible wrapper may reveal a
+fact about a helper that the caller cannot open independently.
+
+[OpeningAudience](OpeningAudience.lean) represents an effective
+audience by a union of regions over resolved module identities.
+Containment of regions agrees with inclusion at every possible site.
+[VisibleOpening](VisibleOpening.lean) checks every occurrence in the
+expanded signature, including fields and helpers inside a definition.
+A restricted container can narrow the audience of a public field.
+The calculation of reachable paths and effective audiences through
+re-exports and semantic exposure remains a module-resolution obligation.
+
+[PrivacyCases](PrivacyCases.lean) and [PrivateAccess](PrivateAccess.lean)
+cover the privacy judgments in all 18 attributed fixtures. The client
+example that lacks an `Abort` value witnesses access to declared laws
+only. Its later diagnostic belongs to a separate rule. Two older
+field fixtures need reconciliation with RFC 0006 as recorded in
+[the field issue](../../../issues/litmus-field-other-file.md).
+
 ### Rechecking after an opening
 
 [OpeningRecord](OpeningRecord.lean) takes a checked supply, its
