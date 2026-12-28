@@ -733,6 +733,50 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Permission lookup and Drop signatures
+
+[PermissionInput](PermissionInput.lean) collects the written generic, the
+values visible in passed entries, or a default. A missing explicit
+parameter fails before looking in scope. Agreement proofs and analysis
+of which occurrences are readable remain separate obligations. The
+existing [relay example](../../../issues/generics-from-contract-entries.md)
+assumes inference from scope and cannot witness this decision.
+
+[PermissionType](PermissionType.lean) expands known members of a selected
+implementation. [PermissionParts](PermissionParts.lean) projects the
+ordered occurrences. [PermissionNotation](PermissionNotation.lean)
+preserves enough structure to distinguish `()` from `((), ())` in a
+signature even when both have no parts. Merged-side boundaries survive
+in that structure. Their borrowing exceptions and the formation of
+written tuple groups still need their own judgments.
+
+[PermissionChoice](PermissionChoice.lean) searches eligible occurrences
+of the exact type, newest unnamed first, then newest named.
+[PermissionPlan](PermissionPlan.lean) reserves checked explicit arguments
+and fills the omissions in order. Each chosen place restricts the next
+search under the ordinary compatibility rule supplied by the caller.
+The [call examples](PermissionPlanCases.lean) use whole places. Consider
+an older read-only permission and a newer writable one of the same type.
+
+| Call requesting a read then a write | Outcome |
+| --- | --- |
+| Both omitted | Reading the newer one blocks the write. No retry. |
+| Only the write is explicit, using the newer one | The read gets the older one and the write succeeds. |
+
+Three fixtures tagged for choice concern logical name resolution.
+Their links cover propagation of an earlier error or an empty list of
+requests. They supply no evidence for the priority order.
+
+[DropSignature](DropSignature.lean) checks all three definitions and
+compares the method through the ordinary override judgment.
+[DropHelper](DropHelper.lean) rejects a direct call of the method.
+The by-value library function ends its argument via the dictionary and
+preserves the selected output type. [DropSupply](DropSupply.lean)
+connects a supplied method to its exact sequence of field calls.
+[The examples](DropSupplyCases.lean) include a partly moved table.
+Returning its name leaves the rows behind. Their destructor needs
+the arena even when Malloc is available.
+
 ### Generic Drop and Discard
 
 [Admission](DropBound.lean) and [use](DropUse.lean) are separate decisions.

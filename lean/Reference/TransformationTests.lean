@@ -1700,6 +1700,72 @@ example : RuleTask.apply (some (Transforms.DropMember.stage Validity.MemberCases
 
 end
 
+section
+open Validity.PermissionType Validity.DropMethodCases Validity.DropExamples
+
+example : RuleTask.apply (some (Transforms.PermissionParts.pipeline Validity.PermissionCases.nested
+    (.atom (.associated 8)))) .pending = .advance (.filled [5,5]) := by
+  rw [RuleTask.advance_iff]
+  exact Validity.PermissionCases.twice
+
+example : RuleTask.apply (some (Transforms.DropSignature.stage context
+    ⟨some unit,some unit,none⟩)) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.DropSignature.stage context
+    ⟨some unit,some (.merged (permission 2) (permission 2)),some unit⟩)) .pending =
+    .advance (.filled ⟨unit,.merged (permission 2) (permission 2),unit⟩) := rfl
+
+example : RuleTask.apply (some (Transforms.DropSignature.stage context
+    ⟨some unit,some unit,some (.merged unit unit)⟩)) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.DropHelper.stage invoke [] 0 7 .method
+    (some ⟨unit,unit,unit⟩))) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.DropHelper.stage invoke [] 0 7 .helper
+    none)) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.DropSupply.stage invoke (fun _ => file)
+    (fun _ => .concrete file) .matched [])) .pending = .advance (.filled []) := by
+  rw [RuleTask.advance_iff]
+  change (Validity.DropSupply.stage invoke (fun _ => file) (fun _ => .concrete file) .matched).check [] = _
+  rw [Stage.accepts]
+  exact ⟨[],⟨[],rfl,rfl,by simp⟩,.done⟩
+
+end
+
+section
+open Validity.PermissionPlan Validity.PermissionPlanCases
+
+example : RuleTask.apply (some (Transforms.PermissionPlan.stage pair []
+    [need .take,need .take])) .pending =
+    .advance (.filled [⟨2,.take⟩,⟨1,.take⟩]) := by
+  rw [RuleTask.advance_iff]
+  exact spent.2.2
+
+example : RuleTask.apply (some (Transforms.PermissionPlan.stage limited []
+    [need .read,need .write])) .pending = .reject () := by
+  rw [RuleTask.reject_iff]
+  exact competing.1
+
+example : RuleTask.apply (some (Transforms.PermissionPlan.stage limited []
+    [need .read,.passed ⟨2,.write⟩])) .pending =
+    .advance (.filled [⟨1,.read⟩,⟨2,.write⟩]) := by
+  rw [RuleTask.advance_iff]
+  exact Validity.PermissionPlanCases.reserved
+
+example : RuleTask.apply (some (Transforms.PermissionInput.stage
+    [⟨none,[7],some 9⟩,⟨some 3,[4],none⟩,⟨none,[],some 8⟩])) .pending =
+    .advance (.filled [[7],[3,4],[8]]) := rfl
+
+example (specialize : Stage (List (List Nat)) (List Entry) Unit) :
+    RuleTask.apply (some (Transforms.PermissionInput.plan specialize [] pair
+      [⟨some 1,[],none⟩,⟨none,[],none⟩])) .pending = .reject (.inl (.inl ())) := by
+  rw [RuleTask.reject_iff]
+  exact Validity.PermissionInput.cannot_infer specialize [] pair
+    [⟨some 1,[],none⟩,⟨none,[],none⟩] (by simp)
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -1896,7 +1962,14 @@ run_cmd do
         `Reference.Validity.DropInstance, `Reference.Validity.WrittenEnd,
         `Reference.Validity.DropUse, `Reference.Validity.DropGeneric,
         `Reference.Validity.DropMember, `Reference.Validity.DropCases,
-        `Reference.Validity.MemberCases].any
+        `Reference.Validity.MemberCases,
+        `Reference.Validity.PermissionType, `Reference.Validity.PermissionParts,
+        `Reference.Validity.PermissionNotation, `Reference.Validity.DropSignature,
+        `Reference.Validity.DropHelper, `Reference.Validity.DropSupply,
+        `Reference.Validity.DropMethodCases, `Reference.Validity.DropSupplyCases,
+        `Reference.Validity.PermissionCases, `Reference.Validity.PermissionChoice,
+        `Reference.Validity.PermissionPlan, `Reference.Validity.PermissionPlanCases,
+        `Reference.Validity.PermissionInput].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

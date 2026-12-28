@@ -1929,6 +1929,69 @@
     }
   },
   "Source checking": {
+    "PermissionInput": {
+      "Reference.Validity.PermissionInput.collect": ["single_entry", "use_default", "written_and_passed"],
+      "Reference.Validity.Stage.check": ["cannot_infer"],
+      "evidence": ["all_passed", "independent", "same_requests", "same_types"],
+      "stage": ["plan", "stage"],
+      "verdict Reference.Validity.PermissionInput.collect": ["collected"],
+      "verdict Reference.Validity.Stage.check": ["planned"]
+    },
+    "PermissionPlanCases": {
+      "Reference.Validity.Stage.check": ["competing", "different", "earlier", "held", "latest", "no_requests", "priority", "reserved", "shared", "spent", "unnamed"]
+    },
+    "PermissionPlan": {
+      "Reference.Validity.PermissionPlan.fill": ["no_retry"],
+      "evidence": ["eligible", "explicit_first", "possible", "preserves_slots", "reserved_iff", "respects"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.PermissionPlan.fill": ["filled"],
+      "verdict Reference.Validity.PermissionPlan.pick": ["picked"]
+    },
+    "PermissionChoice": {
+      "Reference.Validity.PermissionChoice.choose": ["chosen", "unavailable"],
+      "Reference.Validity.PermissionChoice.search": ["rejected"],
+      "Reference.Validity.PermissionChoice.test": ["exact_type"],
+      "evidence": ["first", "needed", "occurrence", "taken", "unnamed"],
+      "stage": ["pipeline", "stage"],
+      "verdict Reference.Validity.PermissionChoice.search": ["selected"],
+      "verdict Reference.Validity.Stage.check": ["found"]
+    },
+    "PermissionCases": {
+      "Reference.Validity.DropMethodCases.checkMethod": ["expanded_signature"],
+      "Reference.Validity.Stage.check": ["lookup_result", "twice", "unequal", "unknown"]
+    },
+    "DropSupplyCases": {
+      "Reference.Validity.CoreDrop.execute": ["exactly_two"],
+      "Reference.Validity.DropInstance.select": ["vector"],
+      "Reference.Validity.DropSupply.run": ["supplied"],
+      "evidence": ["missing_arena"]
+    },
+    "DropMethodCases": {
+      "Reference.Validity.DropHelper.call": ["tmp"],
+      "Reference.Validity.DropMethodCases.checkMethod": ["all_entries", "exact_unit", "file_exit", "journal", "omitted_gives", "suspend", "written"],
+      "Reference.Validity.WrittenEnd.finish": ["log"]
+    },
+    "DropSupply": {
+      "Reference.Validity.CoreDrop.execute": ["whole"],
+      "Reference.Validity.DropPayload.transfer": ["arm"],
+      "Reference.Validity.DropSupply.found": ["dictionary", "eligible", "own"],
+      "evidence": ["one_result", "open_fields", "ordinary"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.DropSupply.run": ["ran"],
+      "verdict Reference.Validity.LinearHome.destruct": ["destruct"]
+    },
+    "DropHelper": {
+      "Reference.Validity.DropHelper.call": ["absent", "by_name", "forwards"],
+      "evidence": ["borrows"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.DropHelper.call": ["called"]
+    },
+    "PermissionParts": {
+      "Reference.Validity.PermissionParts.parts": ["empty", "projected", "unmarked", "visits"],
+      "evidence": ["no_obligations"],
+      "stage": ["pipeline", "stage"],
+      "verdict Reference.Validity.Stage.check": ["normalized"]
+    },
     "MemberCases": {
       "Reference.Validity.DropBound.admit": ["maybe", "vector"],
       "Reference.Validity.DropMember.inContext": ["slot"],
@@ -2310,6 +2373,28 @@
     }
   },
   "Source typing": {
+    "DropSignature": {
+      "Reference.Validity.DropSignature.check": ["required"],
+      "Reference.Validity.Stage.check": ["relaxed"],
+      "evidence": ["same_types"],
+      "stage": ["comparison", "pipeline", "stage"],
+      "verdict Reference.Validity.DropSignature.check": ["checked"],
+      "verdict Reference.Validity.DropSignature.restate": ["restated"],
+      "verdict Reference.Validity.OverrideContract.agree": ["exact_signature"],
+      "verdict Reference.Validity.Stage.check": ["accepted"]
+    },
+    "PermissionNotation": {
+      "evidence": ["faithful", "nested", "spine_injective", "units"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.PermissionNotation.compare": ["compared"]
+    },
+    "PermissionType": {
+      "Reference.Validity.PermissionType.resolve": ["resolved", "sound"],
+      "Reference.Validity.Stage.check": ["before", "rejection"],
+      "evidence": ["expanded"],
+      "stage": ["lookup", "stage"],
+      "verdict Reference.Validity.Stage.check": ["searched"]
+    },
     "ForeignCases": {
       "Reference.Validity.ForeignDeclaration.signature": ["borrow", "identity", "ordinary", "pair"],
       "Reference.Validity.ForeignDeclaration.validate": ["alias_rejected", "enumeration", "inner", "linear", "private_nested", "union"],

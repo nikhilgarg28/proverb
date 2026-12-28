@@ -5441,5 +5441,133 @@
         "scope": "A missing permission blocks both actions where a written method applies."
       }
     ]
+  },
+  "Permission lookup and Drop signatures": {
+    "rules": [
+      "drop.waits",
+      "fn.contract.determined",
+      "fn.contract.find",
+      "fn.contract.find.choice",
+      "gen.assoc.discard",
+      "gen.trait.contract",
+      "gen.trait.perm.modes",
+      "perm.find",
+      "perm.lookup.normalize",
+      "perm.tuple.parts",
+      "values.drop.call",
+      "values.drop.contract",
+      "values.drop.derive",
+      "values.drop.discard",
+      "values.drop.param",
+      "values.open.owned"
+    ],
+    "open": "Connect the ordinary place and call judgments for tuple and Merged arguments, the complete signature inference rules, and the synthesis and checking of derived contracts.",
+    "evidence": [
+      {
+        "proof": "PermissionParts.normalized",
+        "rules": [
+          "perm.lookup.normalize",
+          "perm.tuple.parts"
+        ],
+        "scope": "Known members reduce before collecting occurrences."
+      },
+      {
+        "proof": "PermissionCases.expanded_signature",
+        "rules": [
+          "gen.trait.perm.modes",
+          "values.drop.contract",
+          "gen.trait.contract",
+          "perm.lookup.normalize"
+        ],
+        "scope": "Concrete and projected restatements agree precisely at equal member definitions."
+      },
+      {
+        "proof": "DropSignature.relaxed",
+        "rules": [
+          "values.drop.contract",
+          "gen.assoc.discard"
+        ],
+        "scope": "All member declarations use the relaxed associated bound."
+      },
+      {
+        "proof": "DropMethodCases.suspend",
+        "rules": [
+          "values.drop.contract",
+          "drop.waits"
+        ],
+        "scope": "Suspend is a legal mutable requirement and affects helper availability."
+      },
+      {
+        "proof": "DropSupply.whole",
+        "rules": [
+          "values.drop.contract",
+          "values.drop.call",
+          "values.drop.derive"
+        ],
+        "scope": "A single supplied call runs precisely the field sequence."
+      },
+      {
+        "proof": "DropSupply.destruct",
+        "rules": [
+          "values.drop.contract",
+          "values.open.owned"
+        ],
+        "scope": "Written method applicability and the ordinary place judgment jointly determine access."
+      },
+      {
+        "proof": "DropHelper.forwards",
+        "rules": [
+          "values.drop.contract",
+          "values.drop.call",
+          "values.drop.param"
+        ],
+        "scope": "One dictionary call under the marked bound determines the helper result and state."
+      },
+      {
+        "proof": "PermissionParts.no_obligations",
+        "rules": [
+          "values.drop.contract",
+          "perm.tuple.parts",
+          "values.drop.discard"
+        ],
+        "scope": "Both need projections must be empty and the result must equal unit."
+      },
+      {
+        "proof": "PermissionChoice.found",
+        "rules": [
+          "perm.lookup.normalize",
+          "perm.find",
+          "fn.contract.find",
+          "fn.contract.find.choice"
+        ],
+        "scope": "Selection acts on the definition of a known projection."
+      },
+      {
+        "proof": "PermissionPlan.explicit_first",
+        "rules": [
+          "fn.contract.find.choice",
+          "fn.contract.find"
+        ],
+        "scope": "All omitted selections respect later written arguments."
+      },
+      {
+        "proof": "PermissionInput.cannot_infer",
+        "rules": [
+          "perm.find",
+          "fn.contract.find",
+          "fn.contract.determined"
+        ],
+        "scope": "An absent required argument prevents reaching lookup even in a scope with available candidates."
+      },
+      {
+        "proof": "PermissionInput.same_types",
+        "rules": [
+          "perm.find",
+          "fn.contract.find",
+          "fn.contract.determined"
+        ],
+        "scope": "With fixed declarations and the same written inputs, two successful calls use one list of entries with the same specialized types."
+      }
+    ]
   }
 }

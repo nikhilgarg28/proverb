@@ -2279,6 +2279,18 @@
       }
     ]
   },
+  "drop.waits": {
+    "open": "Connect Suspend availability to the full wait and lock rules, cancellation and shielding, and formalize the library obligations.",
+    "parts": [
+      {
+        "quote": "A `drop` may list `&mut Suspend` in its `NeedsMut` (RFC 0049). A value with such a `drop` cannot go out of scope where its function cannot wait, a lock block included.",
+        "scope": "A written Drop may borrow Suspend mutably. Its dictionary call succeeds with that permission and fails when it is unavailable.",
+        "proofs": [
+          "DropMethodCases.suspend"
+        ]
+      }
+    ]
+  },
   "elab.hole": {
     "open": "Prove all three search steps, insertion, scoping and failure with the required context for actual holes.",
     "parts": [
@@ -2309,6 +2321,158 @@
         ]
       }
     ]
+  },
+  "fn.contract.determined": {
+    "open": "Derive parameter classification and readable occurrences from ordinary and passed argument types. Discharge the agreement holes, specialize the signature and review all examples.",
+    "parts": [
+      {
+        "quote": "- Otherwise it is *explicit*. A call fixes it in one of two ways: by writing it as a generic argument, or by passing with `#` an entry in whose type it occurs, outside any associated type and any operator, as an ordinary argument's type would determine it. Where a call does both, or passes two such entries, that they agree is an obligation at the call, discharged as a hole, as for the indices of a passed permission ([perm.index-eq](08-permissions.md)). Where it does neither and the declaration gives a default, the parameter is the default. It is never taken from what the call does not write: not from a permission found in scope, and not from an expected type. A call that fixes no value for an explicit parameter that has no default is rejected.",
+        "scope": "At the explicit inputs read from the call, retain all contributions for agreement. Use a default only if none were supplied. Reject a missing input before looking in scope. For fixed specialization, prove scope independence of the requests.",
+        "proofs": [
+          "PermissionInput.collected",
+          "PermissionInput.all_passed",
+          "PermissionInput.single_entry",
+          "PermissionInput.written_and_passed",
+          "PermissionInput.use_default",
+          "PermissionInput.planned",
+          "PermissionInput.cannot_infer",
+          "PermissionInput.independent",
+          "PermissionInput.same_requests",
+          "PermissionInput.same_types"
+        ]
+      }
+    ]
+  },
+  "fn.contract.find": {
+    "open": "Complete argument analysis and return formation. Reconcile the stale implicit relay example in issues/generics-from-contract-entries.md and review all linked calls.",
+    "parts": [
+      {
+        "quote": "A permission entry that is not passed explicitly is found among the permissions in scope by exactly its type, which the call's ordinary arguments, generic arguments and passed entries give. A call or a return with no permission of that type in scope is rejected. Otherwise one is taken, however many there are.",
+        "scope": "Given the contributions visible from passed entries and specialized signatures, require a match for each omitted permission at calls and returns. Choose deterministically among any number of eligible matches.",
+        "proofs": [
+          "PermissionChoice.exact_type",
+          "PermissionChoice.first",
+          "PermissionChoice.occurrence",
+          "PermissionChoice.unnamed",
+          "PermissionChoice.chosen",
+          "PermissionChoice.taken",
+          "PermissionChoice.unavailable",
+          "PermissionChoice.selected",
+          "PermissionChoice.rejected",
+          "PermissionChoice.found",
+          "PermissionChoice.needed",
+          "PermissionPlan.reserved_iff",
+          "PermissionPlan.eligible",
+          "PermissionPlan.picked",
+          "PermissionPlan.possible",
+          "PermissionPlan.filled",
+          "PermissionPlan.no_retry",
+          "PermissionPlan.preserves_slots",
+          "PermissionPlan.respects",
+          "PermissionPlan.explicit_first",
+          "PermissionPlanCases.latest",
+          "PermissionPlanCases.unnamed",
+          "PermissionPlanCases.priority",
+          "PermissionPlanCases.held",
+          "PermissionPlanCases.reserved",
+          "PermissionPlanCases.shared",
+          "PermissionPlanCases.competing",
+          "PermissionPlanCases.spent",
+          "PermissionPlanCases.different",
+          "PermissionPlanCases.no_requests",
+          "PermissionPlanCases.earlier",
+          "PermissionInput.collected",
+          "PermissionInput.all_passed",
+          "PermissionInput.single_entry",
+          "PermissionInput.written_and_passed",
+          "PermissionInput.use_default",
+          "PermissionInput.planned",
+          "PermissionInput.cannot_infer",
+          "PermissionInput.independent",
+          "PermissionInput.same_requests",
+          "PermissionInput.same_types"
+        ]
+      }
+    ]
+  },
+  "fn.contract.find.choice": {
+    "complete": "The ordered scope lists the most recent binding first. The ordinary place rules supply availability by mode, compatibility with previous uses and the checked explicit operands. Each entry is a written use or an omitted permission with its required mode. The proofs apply to any such inputs. Three examples about logical member resolution have no lookup decision. Their links certify only empty requests or preservation of a prior failure.",
+    "parts": [
+      {
+        "quote": "Among eligible permissions in scope of the exact type, the one taken is the unnamed one that came into scope last, or, where every eligible permission has a name, the named one that came into scope last.",
+        "scope": "Choose the first available exact unnamed match, falling back to the first named match only in its absence.",
+        "exhaustive": "Induction characterizes the first eligible occurrence including duplicate types. Failure excludes every eligible occurrence. Distinct identities fail even with an unnamed candidate.",
+        "proofs": [
+          "PermissionChoice.exact_type",
+          "PermissionChoice.first",
+          "PermissionChoice.occurrence",
+          "PermissionChoice.unnamed",
+          "PermissionChoice.chosen",
+          "PermissionChoice.taken",
+          "PermissionChoice.unavailable",
+          "PermissionChoice.selected",
+          "PermissionChoice.rejected",
+          "PermissionChoice.found",
+          "PermissionChoice.needed",
+          "PermissionPlanCases.latest",
+          "PermissionPlanCases.unnamed",
+          "PermissionPlanCases.priority",
+          "PermissionPlanCases.different"
+        ]
+      },
+      {
+        "quote": "Eligibility includes availability and the requested mode under the ordinary call rules.",
+        "scope": "Check current availability for the requested mode and compatibility with every reservation or earlier choice.",
+        "exhaustive": "The criterion is necessary and sufficient at any position. A held place is skipped. A taken place cannot satisfy a later conflicting use.",
+        "proofs": [
+          "PermissionPlan.eligible",
+          "PermissionPlan.picked",
+          "PermissionPlan.possible",
+          "PermissionPlanCases.held",
+          "PermissionPlanCases.spent"
+        ]
+      },
+      {
+        "quote": "At a call, the places used by explicitly written arguments are reserved before choosing omitted permissions in declaration order.",
+        "scope": "Reserve every written argument before processing any omissions. Fill the remaining positions in order and keep the written uses in place.",
+        "exhaustive": "The initial reservations contain exactly the explicit uses in addition to prior restrictions. The independent derivation preserves arity and extends the reservations with each implicit choice. The position proof includes two shared reads of the same place. Earlier call errors propagate unchanged.",
+        "proofs": [
+          "PermissionPlan.reserved_iff",
+          "PermissionPlan.filled",
+          "PermissionPlan.preserves_slots",
+          "PermissionPlan.respects",
+          "PermissionPlan.explicit_first",
+          "PermissionPlanCases.reserved",
+          "PermissionPlanCases.shared",
+          "PermissionPlanCases.no_requests",
+          "PermissionPlanCases.earlier"
+        ]
+      },
+      {
+        "quote": "Earlier selections affect the eligibility of later places. The checker rejects an unmet requirement without retrying earlier choices.",
+        "scope": "Every later selection sees the preceding choices. Failure after a chosen prefix rejects without retrying.",
+        "exhaustive": "The inductive call judgment is equivalent to the whole decision. A failed suffix under the chosen occurrence cannot succeed even if another combination could work. Reading first can block either a write or a move.",
+        "proofs": [
+          "PermissionPlan.filled",
+          "PermissionPlan.no_retry",
+          "PermissionPlanCases.competing"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/closure-lists/borrowed-value-skipped.accept.json": "PermissionPlanCases.held",
+      "litmus-packages/fn-find/competing-implicit.reject.json": "PermissionPlanCases.competing",
+      "litmus-packages/fn-find/latest-taken.accept.json": "PermissionPlanCases.latest",
+      "litmus-packages/fn-find/reserved-explicit.accept.json": "PermissionPlanCases.reserved",
+      "litmus-packages/fn-find/taken-then-named.reject.json": "PermissionPlanCases.spent",
+      "litmus-packages/fn-find/unnamed-before-named.accept.json": "PermissionPlanCases.unnamed",
+      "litmus/fn-contract/contract-lookup-order-variant-2.accept.prvb": "PermissionPlanCases.priority",
+      "litmus/fn-contract/contract-lookup-order-variant-3.reject.prvb": "PermissionPlanCases.competing",
+      "litmus/fn-contract/contract-lookup-order.accept.prvb": "PermissionPlanCases.priority",
+      "litmus/fn-contract/logical-context-own-candidates.reject.prvb": "PermissionPlanCases.earlier",
+      "litmus/fn-contract/logical-context-runtime-candidates-variant-2.reject.prvb": "PermissionPlanCases.earlier",
+      "litmus/fn-contract/logical-context-runtime-candidates.accept.prvb": "PermissionPlanCases.no_requests"
+    }
   },
   "gen.assoc": {
     "open": "Formalize the full equivalence with implicit trait parameters and the subsequent sentences on indices, argument identity, selection, equalities and bounds.",
@@ -2452,7 +2616,7 @@
       },
       {
         "quote": "The marker permits linear instantiations and requires generic uses to consume, return or lawfully transfer such values, never abandon or overwrite them.",
-        "scope": "A marked output permits linear values. Its generic use must account for the whole obligation, including exposed fields, and either transfer it or have and satisfy the Drop bound.",
+        "scope": "A marked output permits linear values. Its generic use must account for the whole obligation, including exposed fields, and either transfer it or have and satisfy the Drop bound. Each marked Drop member is admissible without a Discard guarantee.",
         "exhaustive": "Every admitted output inherits any uniform generic use. Unbounded generic success requires a lawful transfer. RFC 0049 adds exactly the permission-checked release case, including on replacement.",
         "authority": {
           "chapter": "spec/49-proposed-drop-contracts.md",
@@ -2478,7 +2642,8 @@
           "DropMember.generic_use",
           "MemberCases.mint",
           "MemberCases.abandon",
-          "MemberCases.conditional"
+          "MemberCases.conditional",
+          "DropSignature.relaxed"
         ]
       },
       {
@@ -4370,7 +4535,7 @@
       },
       {
         "quote": "An implementation matches its parameter/result types, modes, generic bounds, `needs` and `gives` exactly after Self/associated substitution and consistent parameter renaming, and its body is checked against that contract.",
-        "scope": "Align Self, projected applications and independently renamed parameters throughout both signatures. Check the header and every positioned field in order, allowing the restatements of chapter 41. RFC 0049 retains the exact comparison for the shared Needs and mutable NeedsMut entries after substitution. Both positions must be present even for unit. Submit precisely this goal to the ordinary body judgment.",
+        "scope": "Align Self, projected applications and independently renamed parameters throughout both signatures. Check the header and every positioned field in order, allowing the restatements of chapter 41. RFC 0049 retains the exact comparison for the shared Needs and mutable NeedsMut entries after substitution. Both positions must be present even for unit. Submit precisely this goal to the ordinary body judgment. Resolved Drop signatures use the same agreement test, including every substituted need and result.",
         "exhaustive": "Induction covers every term, substitution and binding position. Injective renamings preserve the entire result, including all errors. The success equivalence requires agreement and a valid body and reconstructs the exact output from these two premises.",
         "proofs": [
           "OverrideContract.matched",
@@ -4421,7 +4586,14 @@
           "ContractExamples.supertrait",
           "ContractExamples.factory",
           "ContractExamples.models",
-          "ContractExamples.predicate"
+          "ContractExamples.predicate",
+          "PermissionNotation.faithful",
+          "DropSignature.same_types",
+          "DropSignature.exact_signature",
+          "DropSignature.restated",
+          "DropSignature.accepted",
+          "DropMethodCases.omitted_gives",
+          "PermissionCases.expanded_signature"
         ],
         "authority": [
           {
@@ -5090,6 +5262,28 @@
       "litmus/types-logical/model-observers-fixed-variant-4.reject.prvb": "IndexViews.observers",
       "litmus/types-logical/model-observers-fixed.reject.prvb": "IndexViews.observers"
     }
+  },
+  "gen.trait.perm.modes": {
+    "open": "Extend the resolved Drop case to multiple methods, common entries, body permissions, unsized restrictions, Iterator and the other required library traits and compositions.",
+    "parts": [
+      {
+        "quote": "A trait whose method borrows permissions that each implementation chooses declares two associated types, `Needs` and `NeedsMut`, and the method has `needs(&Needs, &mut NeedsMut)`, beside what it asks of every implementation. So does each such method if there are more. An implementation defines both, writing `()` for one that it does not use. Its method restates the entries as [gen.trait.contract](07-generics.md) requires, by those names or with its own definitions in their place, and leaves none out.",
+        "scope": "For Drop, compare the two borrowed types in their specified modes after projection and require every restated entry.",
+        "proofs": [
+          "DropSignature.checked",
+          "DropSignature.required",
+          "DropSignature.same_types",
+          "DropSignature.exact_signature",
+          "DropSignature.restated",
+          "DropSignature.accepted",
+          "DropMethodCases.written",
+          "DropMethodCases.all_entries",
+          "DropMethodCases.omitted_gives",
+          "DropMethodCases.exact_unit",
+          "PermissionCases.expanded_signature"
+        ]
+      }
+    ]
   },
   "heap.grants": {
     "open": "Derive the stakes and permissions of a range, slots, splitting, joining, byte alignment, carving and conversion. This part concerns the locations of cells only.",
@@ -11450,6 +11644,100 @@
       }
     ]
   },
+  "perm.find": {
+    "complete": "At an omitted position, use the evaluated identities fixed by the call. The separate parameter and place judgments supply visible contributions, agreement, specialization, ordinary rights and compatibility. RFC 0003 allows multiple matches and fixes explicit parameters only from written inputs or defaults.",
+    "parts": [
+      {
+        "quote": "Where a call needs a permission that is not passed explicitly, the checker looks for one of exactly that type among the permissions in scope ([fn.contract.discharge](04-functions.md)). The search does no arithmetic.",
+        "scope": "A visible parameter of a passed entry contributes its value before selection. An absent explicit value without a default rejects in every scope. Search requires exact type equality and eligibility. No arithmetic or uniqueness test participates.",
+        "exhaustive": "The parameter stage retains every written contribution. For fixed definitions and argument analysis, changing the permissions cannot change the request. A successful pick exists exactly for a compatible eligible occurrence with equal resolved type. Injectivity reduces syntactic equality to equality of the representation. Any number of eligible occurrences is allowed.",
+        "authority": {
+          "chapter": "spec/18-proposed-fungible-contracts.md",
+          "passage": "| `fn.contract.discharge`, `fn.contract.return`, `perm.find`, `elab.perm-search`, and the row of `elab.table` for a call with a `needs` block | \"Exactly one must match\" is replaced by `fn.contract.find` and `fn.contract.find.choice`. Types are still compared syntactically after evaluation, and the search still does no arithmetic. A permission passed with `#` fixes an explicit parameter that its type shows; a permission found in scope never does |",
+          "rfc": "0003"
+        },
+        "proofs": [
+          "PermissionChoice.exact_type",
+          "PermissionChoice.first",
+          "PermissionChoice.occurrence",
+          "PermissionChoice.unnamed",
+          "PermissionChoice.chosen",
+          "PermissionChoice.taken",
+          "PermissionChoice.unavailable",
+          "PermissionChoice.selected",
+          "PermissionChoice.rejected",
+          "PermissionChoice.found",
+          "PermissionChoice.needed",
+          "PermissionPlan.eligible",
+          "PermissionPlan.picked",
+          "PermissionPlan.possible",
+          "PermissionPlanCases.different",
+          "PermissionInput.collected",
+          "PermissionInput.all_passed",
+          "PermissionInput.single_entry",
+          "PermissionInput.written_and_passed",
+          "PermissionInput.use_default",
+          "PermissionInput.planned",
+          "PermissionInput.cannot_infer",
+          "PermissionInput.independent",
+          "PermissionInput.same_requests",
+          "PermissionInput.same_types"
+        ]
+      }
+    ]
+  },
+  "perm.lookup.normalize": {
+    "complete": "The input is a permission request after trait selection. Each known projection has a specialized definition, and unresolved ones have rigid identities. The proof quantifies over the following lookup stage, including its error relation.",
+    "parts": [
+      {
+        "quote": "When a call needs a permission whose type is an associated type of a known implementation, that type is reduced to the implementation's definition before the context is searched.",
+        "scope": "Resolve known members throughout the requested type before lookup. Definitions can be extended with references to already reduced members. Rigid occurrences stay fixed.",
+        "exhaustive": "Structural induction covers rigid and known leaves, tuples of any arity and Merged sides. Successful and failed searches both use the reduced type. The same interpretation yields the ordered parts and the exact comparison of reified signatures.",
+        "proofs": [
+          "PermissionType.sound",
+          "PermissionType.resolved",
+          "PermissionType.expanded",
+          "PermissionType.searched",
+          "PermissionType.before",
+          "PermissionType.rejection",
+          "PermissionParts.normalized",
+          "PermissionCases.expanded_signature",
+          "PermissionCases.twice",
+          "PermissionCases.unknown",
+          "PermissionCases.lookup_result",
+          "PermissionCases.unequal",
+          "PermissionChoice.found",
+          "PermissionChoice.needed",
+          "PermissionPlanCases.different"
+        ]
+      }
+    ]
+  },
+  "perm.tuple.parts": {
+    "open": "Prove discharge and exclusion across entries including Merged sides, formation of written groups or whole tuple places and separation of parts in the body.",
+    "parts": [
+      {
+        "quote": "A `needs` entry whose type is a tuple stands for the *parts* of the tuple. A tuple inside a tuple is its components in place, and `()` is no part. The parts are those that the type has once associated types of known implementations are reduced ([perm.lookup.normalize](08-permissions.md)). A type *has no parts* if it is `()`, or a tuple or a `Merged` (`perm.merged`) of types that have none. The `Needs` and `NeedsMut` that a type parameter or an associated type has for `Drop` have none unless it is marked `?Discard` (`values.drop.discard`). This is about what an entry asks for and not about which types are the same: `((), ())` and `()` stay two types, and so do `(A, (B, C))` and `(A, B, C)`.",
+        "scope": "Resolve before projecting leaves. Preserve order and repetitions, characterize empty requests including unmarked Drop projections, and distinguish original type equality from equality of demands.",
+        "proofs": [
+          "PermissionParts.visits",
+          "PermissionParts.projected",
+          "PermissionParts.normalized",
+          "PermissionParts.empty",
+          "PermissionParts.unmarked",
+          "PermissionParts.no_obligations",
+          "PermissionNotation.spine_injective",
+          "PermissionNotation.faithful",
+          "PermissionNotation.compared",
+          "PermissionNotation.nested",
+          "PermissionNotation.units",
+          "PermissionCases.twice",
+          "PermissionCases.unknown",
+          "PermissionCases.unequal"
+        ]
+      }
+    ]
+  },
   "ptr.offset": {
     "complete": "After obtaining the stake and target element size, check a supplied containment proof. A location retains the run origin, absolute slot and machine coordinates. Non-null placement is a representation obligation in an actual admitted world. The offset judgment neither decides an arbitrary proposition nor authorizes a read.",
     "parts": [
@@ -13333,7 +13621,7 @@
     "parts": [
       {
         "quote": "Wherever a value whose type implements `Drop` is dropped ([values.drop](03-values-and-places.md)), the call of its `drop` is checked as a call written at that point: its `needs` entries are discharged from what is in scope there, and what it gives enters scope there, unnamed.",
-        "scope": "Given the ordinary call stages, visit the ordered sites in the environment left by the preceding call. Any required call rejected there defeats the sequence. The ordered derivation is equivalent to the Core primitive sequence on the same dictionaries. An explicit example distinguishes an available permission from a missing one. At each generic loss site first select a dictionary from the declared bounds. The pointwise call must succeed under every admitted substitution. An absent permission does not authorize splitting the value.",
+        "scope": "Given the ordinary call stages, visit the ordered sites in the environment left by the preceding call. Any required call rejected there defeats the sequence. The ordered derivation is equivalent to the Core primitive sequence on the same dictionaries. An explicit example distinguishes an available permission from a missing one. At each generic loss site first select a dictionary from the declared bounds. The pointwise call must succeed under every admitted substitution. An absent permission does not authorize splitting the value. Check the by-value helper via the dictionary and the written calls via their own specialized interfaces.",
         "proofs": [
           "CleanupRun.stepped",
           "CleanupRun.split_order",
@@ -13363,26 +13651,130 @@
           "DropCases.let_go",
           "DropCases.missing",
           "DropCases.no_fallback",
-          "DropCases.first"
+          "DropCases.first",
+          "DropHelper.called",
+          "DropHelper.forwards",
+          "DropMethodCases.file_exit",
+          "DropMethodCases.journal"
         ]
       },
       {
         "quote": "A whole value with a supplied `drop` is checked as one call too, and not as one for each field.",
-        "scope": "A whole supplied value generates a single checked site. Its opened remainder instead exposes its fields individually.",
+        "scope": "A whole supplied value generates a single checked site. Its opened remainder instead exposes its fields individually. An intact supplied method invokes its ordered body once. Opening the receiver exposes the remaining field calls directly.",
         "proofs": [
           "FieldCleanup.planned",
           "ExitExamples.old_value",
-          "ExitExamples.repeated"
+          "ExitExamples.repeated",
+          "DropSupply.eligible",
+          "DropSupply.ran",
+          "DropSupply.whole",
+          "DropSupply.open_fields",
+          "DropSupply.one_result",
+          "DropSupplyCases.supplied",
+          "DropSupplyCases.missing_arena",
+          "DropSupplyCases.exactly_two"
         ]
       }
     ]
   },
   "values.drop.contract": {
-    "open": "Check declarations of the three associated types and the signature including Suspend, exact restatement, use by name, std::mem::drop and supplied implementations.",
+    "complete": "The input is a resolved Drop declaration or use at the current arguments. Ordinary type formation provides Fungible and by-value formation. An applicable dictionary retains the complete resolved types. The call judgment supplies the effects at the dictionary key. Derive synthesis, permission discharge and the bodies of user methods have separate rules.",
     "parts": [
+      {
+        "quote": "`Drop` has three associated types: what its method borrows shared, what it borrows mutably, and what it gives. ``` trait Drop { type Needs: ?Discard + Fungible; type NeedsMut: ?Discard + Fungible; type Gives: ?Discard + Fungible; fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives); } ```",
+        "scope": "Check the shared, mutable and output slots as ?Discard + Fungible. Only the output must be available by value. A mutable Suspend is legal and its absence at a use can prevent release.",
+        "exhaustive": "All combinations of missing members and class tests are decided. The associated declaration admits any Drop status. Empty demands and literal unit output characterize the obligation-free signature.",
+        "authority": {
+          "chapter": "spec/150-proposed-waiting-and-fibers.md",
+          "passage": "| `values.drop.contract` (RFC 0049) | `Suspend` may be among what a `drop` borrows |",
+          "rfc": "0150"
+        },
+        "proofs": [
+          "PermissionParts.no_obligations",
+          "DropSignature.relaxed",
+          "DropSignature.checked",
+          "DropMethodCases.suspend"
+        ]
+      },
+      {
+        "quote": "An implementation defines all three, writing `()` for one that it does not use, and restates the contract as `gen.trait.perm.modes` says.",
+        "scope": "Require all three definitions including unused positions. Check runtime mode, mutable self, the shared and mutable needs and by-value result against the declared types after resolving the references.",
+        "exhaustive": "The compared header and ordered signature view are necessary and sufficient. Injective encoding distinguishes all types, even when flattening gives the same obligations. Empty positions written with unit still require the corresponding binding.",
+        "proofs": [
+          "PermissionNotation.spine_injective",
+          "PermissionNotation.faithful",
+          "PermissionNotation.compared",
+          "DropSignature.relaxed",
+          "DropSignature.checked",
+          "DropSignature.required",
+          "DropSignature.same_types",
+          "DropSignature.exact_signature",
+          "DropSignature.restated",
+          "DropSignature.accepted",
+          "PermissionCases.expanded_signature",
+          "DropMethodCases.written",
+          "DropMethodCases.all_entries",
+          "DropMethodCases.omitted_gives",
+          "DropMethodCases.exact_unit"
+        ]
+      },
+      {
+        "quote": "`drop` is not called by name. `std::mem::drop` takes a value and lets it go: `fn drop<T: ?Discard + Drop>(x: T) needs(&T::Needs, &mut T::NeedsMut) gives(T::Gives) {}`.",
+        "scope": "Reject direct invocation. The library helper consumes one value under ?Discard + Drop, borrows precisely the selected needs and returns the associated output with the state left by that dictionary.",
+        "exhaustive": "The exact success judgment has only a helper case. It needs one dictionary call, records the moved argument and preserves the full member triple. Missing dictionary, failed call and direct reference all preclude success.",
+        "proofs": [
+          "DropHelper.borrows",
+          "DropHelper.called",
+          "DropHelper.by_name",
+          "DropHelper.forwards",
+          "DropHelper.absent",
+          "DropMethodCases.tmp",
+          "DropMethodCases.file_exit",
+          "DropMethodCases.journal"
+        ]
+      },
+      {
+        "quote": "An implementation that a program writes is the type's *own* `drop`. It takes the whole value, so such a value is not taken apart ([values.open.owned](03-values-and-places.md)).",
+        "scope": "An applicable written method needs the whole receiver. Taking it apart fails even with ordinary access.",
+        "exhaustive": "Both the place judgment for arbitrary access flags and the transfer of variant payloads enforce the same written-method test.",
+        "proofs": [
+          "DropSupply.own",
+          "DropSupply.destruct",
+          "DropSupply.arm",
+          "DropMethodCases.log"
+        ]
+      },
+      {
+        "quote": "Every other implementation is *supplied* by the compiler (`values.drop.discard`, `values.drop.derive`). It says what it takes to drop the fields one by one, and adds nothing to that. A value whose type has a supplied one is opened, matched and destructured like any other, and what is left of it is dropped field by field, each by `values.drop.call`.",
+        "scope": "A supplied method permits ordinary access. An intact value has one supplied call whose body releases the fields. An opened value releases only the remaining fields, using the same call semantics.",
+        "exhaustive": "The body relation requires precisely the ordered plan and its sequence of calls. Both starting states factor through that relation for arbitrary fields and permission states. The final state is unique.",
+        "proofs": [
+          "DropSupply.ordinary",
+          "DropSupply.destruct",
+          "DropSupply.arm",
+          "DropSupply.ran",
+          "DropSupply.whole",
+          "DropSupply.open_fields",
+          "DropSupply.one_result",
+          "DropSupplyCases.supplied",
+          "DropSupplyCases.missing_arena",
+          "DropSupplyCases.exactly_two"
+        ]
+      },
+      {
+        "quote": "A rule with a condition on whether a type implements `Drop` means its own `drop`. The exceptions are the bound `Drop` and the question whether a value may be let go.",
+        "scope": "Choose the own-method test for ordinary restrictions. Bounds and eligibility for release may also use supplied methods.",
+        "exhaustive": "For each purpose the decision agrees with the corresponding independent judgment over both origins and all optional contracts. Release also needs a successful invocation.",
+        "proofs": [
+          "DropSupply.own",
+          "DropSupply.dictionary",
+          "DropSupply.eligible"
+        ]
+      },
       {
         "quote": "Whether a type has a `drop` of its own is asked at the types as they are where the code is checked. Under a parameter marked `T: ?Discard` without a bound `Drop`, the `drop` of `Vec<T, A>` does not apply. There a function of `Vec`'s module may take the vector apart, and it may do so whatever `T` is at a call. That is how `deinit` and `into_parts` end a container without its `drop`.",
         "scope": "For a written method, decide applicability from the arguments in scope at definition. Later evidence cannot undo an authorized split. If the method already applies, lack of its permissions cannot license a split.",
+        "exhaustive": "The check uses applicability at definition. The specialization theorem allows any later dictionary when the parent has already been consumed by a permitted split. Both outcomes are exhibited at different bounds on a generic container.",
         "proofs": [
           "WrittenEnd.finished",
           "WrittenEnd.implicit_call",
@@ -13390,7 +13782,34 @@
           "WrittenEnd.exclusive",
           "WrittenEnd.specializes",
           "DropCases.into_item",
-          "DropCases.no_fallback"
+          "DropCases.no_fallback",
+          "DropSupplyCases.vector"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/drop-contracts/drop-by-name.reject.json": "DropMethodCases.tmp",
+      "litmus-packages/drop-contracts/file-dropped.accept.json": "DropMethodCases.file_exit",
+      "litmus-packages/drop-contracts/gives-not-restated.reject.json": "DropMethodCases.omitted_gives",
+      "litmus-packages/drop-contracts/mut-need-held.accept.json": "DropMethodCases.journal",
+      "litmus-packages/drop-contracts/not-taken-apart-where-the-drop-applies.reject.json": "DropCases.no_fallback",
+      "litmus-packages/drop-contracts/own-drop-taken-apart.reject.json": "DropMethodCases.log",
+      "litmus-packages/drop-contracts/rest-of-an-open-value.reject.json": "DropSupplyCases.missing_arena",
+      "litmus-packages/drop-contracts/supplied-drop-taken-apart.accept.json": "DropSupplyCases.supplied",
+      "litmus-packages/drop-contracts/taken-apart-where-no-drop-applies.accept.json": "DropCases.into_item"
+    }
+  },
+  "values.drop.derive": {
+    "open": "Derive the three types from declarations, variants and recursive dependencies. Check specialization and admission of the resulting body.",
+    "parts": [
+      {
+        "quote": "`#[derive(Drop)]` on a struct or enum asks the compiler to supply its `drop`, as `#[derive(Copy)]` asks for a class. This `drop` lets the fields go in the order of [values.drop](03-values-and-places.md) and does nothing else.",
+        "scope": "The supplied body has exactly the ordered field calls and their final state.",
+        "proofs": [
+          "DropSupply.ran",
+          "DropSupply.whole",
+          "DropSupply.one_result",
+          "DropSupplyCases.exactly_two"
         ]
       }
     ]
@@ -13400,7 +13819,7 @@
     "parts": [
       {
         "quote": "- a struct or enum with a `drop` of its own or a derived one is `Discard` when its `Needs` and `NeedsMut` have no parts and its `Gives` is `()`. An instance that its own `drop` does not apply to (`values.drop.param`) is linear, as if it were declared `!Discard`, whatever its fields are. One that a derived `drop` does not apply to is linear because of a field, and moving that field out ends it;",
-        "scope": "Resolve written and derived cases by applicability and the exact contract at the arguments. The enclosing linear obligation differs when a written or a derived implementation is inapplicable. Derive applicability from the instantiated bounds, including a concrete Socket whose fields are all plain.",
+        "scope": "Resolve written and derived cases by applicability and the exact contract at the arguments. The enclosing linear obligation differs when a written or a derived implementation is inapplicable. Derive applicability from the instantiated bounds, including a concrete Socket whose fields are all plain. Reducing the two need types to empty parts still requires exact unit Gives.",
         "proofs": [
           "DropStatus.classified",
           "DropStatus.iff_free",
@@ -13412,7 +13831,9 @@
           "DropInstance.inapplicable",
           "DropInstance.written",
           "DropCases.ticket",
-          "DropCases.socket"
+          "DropCases.socket",
+          "PermissionParts.no_obligations",
+          "PermissionNotation.units"
         ]
       },
       {
@@ -13425,13 +13846,14 @@
       },
       {
         "quote": "So generic code drops a value of an unmarked type parameter without listing anything.",
-        "scope": "An unmarked dictionary has no permission parts and returns unit. Every unmarked type or associated argument satisfies Discard, including exact unit Gives and the absence of any permission parts. Prove uniform discharge relative to the default dictionary.",
+        "scope": "An unmarked dictionary has no permission parts and returns unit. Every unmarked type or associated argument satisfies Discard, including exact unit Gives and the absence of any permission parts. Prove uniform discharge relative to the default dictionary. An opaque need may have no parts while retaining a distinct identity.",
         "proofs": [
           "CoreDrop.default_needs",
           "DropBound.total_bound",
           "DropBound.unmarked",
           "DropUse.default_call",
-          "DropGeneric.defaulted"
+          "DropGeneric.defaulted",
+          "PermissionParts.unmarked"
         ]
       }
     ]
@@ -13625,7 +14047,7 @@
     "parts": [
       {
         "quote": "A type parameter or associated type marked `?Discard` and bounded by `Drop` may be instantiated with any type that implements `Drop` or is `Discard`.",
-        "scope": "The marked Drop bound admits any visible method, including the default for Discard. Adding Gives = () requires exact unit.",
+        "scope": "The marked Drop bound admits any visible method, including the default for Discard. Adding Gives = () requires exact unit. The helper uses the marked bound and accepts either origin. Taking a value apart also depends on applicability in the checking context.",
         "exhaustive": "The admission stage returns exactly the argument supplied. For each marked case, an independent characterization checks arbitrary contracts or their absence.",
         "proofs": [
           "DropBound.satisfied",
@@ -13639,7 +14061,13 @@
           "DropBound.gives",
           "DropBound.accepts_free",
           "DropBound.only_marked",
-          "DropCases.gives_required"
+          "DropCases.gives_required",
+          "DropHelper.called",
+          "DropHelper.forwards",
+          "DropHelper.absent",
+          "DropSupply.own",
+          "DropSupply.dictionary",
+          "DropSupplyCases.vector"
         ]
       },
       {
@@ -13882,7 +14310,7 @@
       },
       {
         "quote": "If its type implements `Drop`, going out of scope is a use of the whole, and the place must be whole.",
-        "scope": "A written destructor requires one whole use even when surrendering the old value of an assignment during drop. The receiver exception is restricted to its own return. An inapplicable written destructor leaves an enclosing obligation. Inapplicable derived cleanup can finish when its fields have all moved. For a generic written implementation, distinguish absent evidence, which permits an otherwise lawful consuming pattern, from absent permissions, which never do.",
+        "scope": "A written destructor requires one whole use even when surrendering the old value of an assignment during drop. The receiver exception is restricted to its own return. An inapplicable written destructor leaves an enclosing obligation. Inapplicable derived cleanup can finish when its fields have all moved. For a generic written implementation, distinguish absent evidence, which permits an otherwise lawful consuming pattern, from absent permissions, which never do. Opening and payload transfer preserve ordinary permissions for supplied methods and forbid the same split with an applicable written method.",
         "exhaustive": "Closing a written destructor at a free parent is possible exactly in the absence of any missing field. In that case its reconstructed value is the sole call. The nested restriction still holds at Core end.",
         "authority": {
           "chapter": "spec/49-proposed-drop-contracts.md",
@@ -13902,7 +14330,12 @@
           "DropStatus.emptied",
           "DropInstance.inapplicable",
           "WrittenEnd.split_iff",
-          "WrittenEnd.exclusive"
+          "WrittenEnd.exclusive",
+          "DropSupply.ordinary",
+          "DropSupply.destruct",
+          "DropSupply.arm",
+          "DropSupply.open_fields",
+          "DropMethodCases.log"
         ]
       },
       {
