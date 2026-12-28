@@ -1,0 +1,113 @@
+// Reference program for RFC 0181. These are local definitions. The
+// client uses the current explicit projections and a typed intermediate.
+use std::logical::{List, length, read_at, trans};
+
+pub prop RangeEq<X: Logical + Copy>(a: List<X>, u: Nat, b: List<X>, w: Nat, n: Nat) {
+    ByIndex => {
+        u + n <= length(a) && w + n <= length(b)
+            && forall |i: Nat|
+                i < n ==> read_at(a, u + i, _) === read_at(b, w + i, _)
+    }
+}
+
+pub logic fn compose<
+    X: Logical + Copy,
+    a: List<X>, u: Nat,
+    b: List<X>, w: Nat,
+    c: List<X>, z: Nat, n: Nat
+>(
+    ab: @(RangeEq(a, u, b, w, n)),
+    bc: @(RangeEq(b, w, c, z, n)),
+) -> @(RangeEq(a, u, c, z, n)) {
+    let RangeEq::ByIndex @ (a_fits, _, left) = ab;
+    let RangeEq::ByIndex @ (_, c_fits, right) = bc;
+    RangeEq::ByIndex @ (a_fits, c_fits, |i: Nat, h: @(i < n)| {
+        let ab_i: @(read_at(a, u + i, _) === read_at(b, w + i, _)) = left(i, h);
+        let bc_i: @(read_at(b, w + i, _) === read_at(c, z + i, _)) = right(i, h);
+        trans(ab_i, bc_i)
+    })
+}
+
+pub logic fn join<
+    X: Logical + Copy,
+    a: List<X>, u: Nat, b: List<X>, w: Nat, m: Nat, p: Nat, q: Nat, n: Nat
+>(
+    left: @(RangeEq(a, u, b, w, m)),
+    right: @(RangeEq(a, p, b, q, n)),
+) -> @(RangeEq(a, u, b, w, m + n)) needs(@(u + m === p), @(w + m === q)) {
+    let RangeEq::ByIndex @ (_, _, first) = left;
+    let RangeEq::ByIndex @ (_, _, second) = right;
+    RangeEq::ByIndex @ (_, _, |i, _p| {
+        if decide!(i < m) {
+            first(i, _)
+        } else {
+            let j: Nat = i - m;
+            let _ix: @(p + j === u + i) = _;
+            let _iy: @(q + j === w + i) = _;
+            let _same = second(j, _);
+            prove!(_) by |g: std::proof::Goal| g.search(names!())
+        }
+    })
+}
+
+pub logic fn at<
+    X: Logical + Copy,
+    a: List<X>, u: Nat,
+    b: List<X>, w: Nat, n: Nat, j: Nat
+>(
+    same: @(RangeEq(a, u, b, w, n)),
+    inside: @(j < n),
+) -> @(read_at(a, u + j, _) === read_at(b, w + j, _))
+    needs(@(u + j < length(a)), @(w + j < length(b)))
+{
+    let RangeEq::ByIndex @ (_, _, cells) = same;
+    cells(j, inside)
+}
+
+logic fn empty<a: List<Nat>, b: List<Nat>>()
+    -> @(RangeEq(a, length(a), b, length(b), 0))
+{
+    RangeEq::ByIndex @ (_, _, |_i, _h| unreachable(_))
+}
+
+logic fn chain<
+    a: List<Nat>, b: List<Nat>, c: List<Nat>, n: Nat
+>(
+    ab: @(RangeEq(a, 0, b, 0, n)), bc: @(RangeEq(b, 0, c, 0, n)),
+) -> @(RangeEq(a, 0, c, 0, n)) {
+    compose(ab, bc)
+}
+
+logic fn adjacent<
+    a: List<Nat>, b: List<Nat>, m: Nat, n: Nat
+>(
+    first: @(RangeEq(a, 0, b, 0, m)), next: @(RangeEq(a, m, b, m, n)),
+) -> @(RangeEq(a, 0, b, 0, m + n)) {
+    join(first, next)
+}
+
+logic fn lookup<
+    a: List<Nat>, b: List<Nat>, n: Nat, i: Nat
+>(
+    same: @(RangeEq(a, 0, b, 0, n)), inside: @(i < n),
+    l: @(0 + i < length(a)), r: @(0 + i < length(b)),
+) -> @(read_at(a, 0 + i, l) === read_at(b, 0 + i, r)) {
+    at(same, inside)
+}
+
+logic fn reassembled<
+    before: List<Snap<u32>>, right: List<Snap<u32>>, after: List<Snap<u32>>, cut: Nat
+>(
+    moved: @(RangeEq(before, cut, right, 0, length(right))),
+    kept: @(RangeEq(before, 0, after, 0, cut)),
+    joined: @(RangeEq(right, 0, after, cut, length(right))),
+) -> @(RangeEq(before, 0, after, 0, cut + length(right))) {
+    let suffix: @(RangeEq(before, cut, after, cut, length(right))) = compose(moved, joined);
+    join(kept, suffix)
+}
+
+logic fn byte<s: Snap<[u8]>, i: Nat>(
+    bound: @(i < length(std::logical::snapshots<u8>(s))),
+) -> Snap<u8> {
+    read_at(std::logical::snapshots<u8>(s), i, bound)
+}
