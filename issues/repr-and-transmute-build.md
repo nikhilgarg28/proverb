@@ -1824,3 +1824,16 @@ The same caller checked a Rust slice sum (rustc 1.101.0, -Copt-level=3,
 instructions in each Proverb function and 13,325,614 in Rust. These
 counts include filling the buffer. The two Proverb functions agree
 also on the instructions of the sum itself.
+
+### The Rust suite on f2fc96e1
+
+Of 1,980 tests run, 1,978 passed and two failed. Six were skipped.
+Both round-trip examples now resolve the helper they import from
+foundation::mem. Remove their two obsolete entries from the resolver
+list. The over-limit case still has to fail later, in proof checking.
+The other failure was W0003 in the library. Pass the proof of the
+index bound to sequence_part, where it is required.
+
+The standard-library check passed locally. Both affected programs
+resolved without a diagnostic, and all 140 rows of the updated list
+match the output of the full resolver run in CI.

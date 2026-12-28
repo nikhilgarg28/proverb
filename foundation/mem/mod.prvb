@@ -1689,7 +1689,7 @@ impl<T: IntoBytes> IntoBytes for [T] {
                     part(sequence<T>(snapshots(x)), j * layout_size<T>(), layout_size<T>())
                         === T::bytes(x[j])
                 ) =
-                    sequence_part<T>(snapshots(x), j)(_);
+                    sequence_part<T>(snapshots(x), j)(h);
                 let whole: @(
                     part(<[T] as IntoBytes>::bytes(x), j * layout_size<T>(), layout_size<T>())
                         === T::bytes(x[j])
