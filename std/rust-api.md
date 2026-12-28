@@ -170,22 +170,23 @@ satisfy those generic bounds by reading through the handle.
 
 ### Where conditional laws help
 
-A [conditional trait](../spec/173-proposed-whenever-traits.md) adds an
-obligation to each implementation of its anchor when the guard holds.
-Callers still name the conditional trait explicitly. It helps when two
-independently defined operations must agree. A fact already derivable
-from either operation's signature needs no extra trait.
+A [guarded method](../spec/183-guarded-methods.md) can require that two
+operations agree. The trait defines the method. Each implementation
+repeats its conditions, unless they are provably impossible and the
+implementation omits that method. Callers use the method on the original
+trait with the stated bounds. For example, equality lookup needs only
+`K: Borrow<Q> + Eq` and `Q: Eq`.
 
 | Contract | Recommendation |
 |---|---|
-| `PartialEq`, `Eq` | Keep both. The first decides model equivalence. The second supplies reflexivity, which IEEE NaN lacks. A guard on `ModelOf<Self>` is outside the current guard language. |
+| `PartialEq`, `Eq` | Keep both. The first decides model equivalence. The second supplies reflexivity, which IEEE NaN lacks. |
 | `Clone` with `Eq` | Use `r === self` and reflexivity to prove `r == self`. The client above checks that derivation generically. A snapshot identity guarantee would also constrain storage. |
 | `PartialOrd` with `Ord` | Highest priority gap. Give `partial_cmp` a model relation and tie its four outcomes to that relation first. When both orders exist, require agreement with `cmp`, including that the result is never `None`. A conditional law can connect the relations if they remain independent. If both use the same relation, prove agreement directly. |
 | `Hash` with `Eq` | Keep `same_trace` on `Hash` while `Hash: Eq`. A conditional law would only add value if hashing were independently available without `Eq`. |
-| `BorrowEq`, `BorrowHash`, `BorrowOrd` | Keep the distinct guards. An equality lookup should require neither hashing nor ordering. Consider extending preservation and reflection to `PartialEq` pairs if partial comparisons become a use case. That would impose new proofs on existing implementations. |
+| `Borrow` | Keep the distinct equality, hash and ordering conditions. Consider extending preservation and reflection to `PartialEq` pairs if partial comparisons become a use case. That would impose new proofs on existing implementations. |
 | `BorrowMut`, `ToOwned` | Keep the final-view and round-trip laws in their signatures. Both apply unconditionally. |
-| `AsRef` and `Borrow` | A cheap projection need not identify a key. A guard such as `Self: Borrow<Q>` is also outside the current guard language. |
-| `From` and `Into` | The free `into` and `try_into` functions already derive the reverse operation. A conditional trait cannot swap the anchor's receiver and type argument or generate a reverse implementation. |
+| `AsRef` and `Borrow` | A cheap projection need not identify a key. Only add an agreement law if both operations promise the same view. |
+| `From` and `Into` | The free `into` and `try_into` functions already derive the reverse operation. A method condition does not generate a reverse implementation. |
 
 ## Conversions and hashing
 
