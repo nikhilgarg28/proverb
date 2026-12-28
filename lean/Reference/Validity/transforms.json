@@ -645,9 +645,6 @@
     "BooleanOrder": {
       "evidence": ["cases_le", "implementations", "ordered", "total"]
     },
-    "ModelOrder": {
-      "evidence": ["comparison", "determined", "directions", "equal", "respects", "unique"]
-    },
     "CheckedDerive": {
       "Reference.Validity.Stage.check": ["failed", "uniform"],
       "decide Reference.Validity.Stage.check": ["capacity"],
@@ -700,6 +697,17 @@
       "stage": ["callStage", "installStage", "pipeline"],
       "verdict Reference.Validity.EquivalenceStage.call": ["call_iff"]
     },
+    "ModelOrder": {
+      "evidence": ["comparison", "determined", "directions", "equal", "respects", "unique"]
+    },
+    "OrderMember": {
+      "Reference.Validity.OrderMember.install": ["errors"],
+      "Reference.Validity.OrderMember.invoke": ["erased"],
+      "decide Reference.Validity.OrderMember.install": ["absent", "forwarded", "omitted"],
+      "evidence": ["call", "classified", "keyBase", "key_cases"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.OrderMember.install": ["installs"]
+    },
     "Structural": {
       "Reference.Validity.ConstParameter.admit": ["const_domain"],
       "Reference.Validity.Structural.install": ["denied"],
@@ -738,6 +746,12 @@
       "stage": ["comparisonStage", "instanceStage", "stage"],
       "verdict Reference.Validity.StructuralRequest.derive": ["derives"],
       "verdict Reference.Validity.StructuralRequest.specialize": ["specializes"]
+    },
+    "TupleOrder": {
+      "Reference.Validity.TupleOrder.select": ["missing"],
+      "evidence": ["all", "comparable", "compare_cases", "pair", "pull"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.TupleOrder.select": ["selected"]
     }
   }
 }

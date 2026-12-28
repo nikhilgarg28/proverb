@@ -1711,5 +1711,63 @@
         "scope": "The returned strict comparison agrees with the direction of the model order."
       }
     ]
+  },
+  "The comparison case proof belongs to TotalOrder": {
+    "rules": [
+      "gen.std.logical",
+      "gen.std.tuple-impl",
+      "gen.trait.laws"
+    ],
+    "open": "Link the abstract checked body to elaboration of each implementation. Relate the component bounds to public library lookup and order methods.",
+    "evidence": [
+      {
+        "proof": "OrderMember.installs",
+        "rules": [
+          "gen.trait.laws",
+          "gen.std.logical"
+        ],
+        "scope": "The required member is checked at implementation time even when all other order laws are supplied."
+      },
+      {
+        "proof": "OrderMember.call",
+        "rules": [
+          "gen.trait.laws",
+          "gen.std.logical"
+        ],
+        "scope": "The usual bound alone projects the checked proof of the directed disjunction for every pair."
+      },
+      {
+        "proof": "OrderMember.absent",
+        "rules": [
+          "gen.trait.laws",
+          "gen.std.logical"
+        ],
+        "scope": "Key without the proof is rejected even though an appropriate proof exists."
+      },
+      {
+        "proof": "TupleOrder.comparable",
+        "rules": [
+          "gen.std.logical",
+          "gen.std.tuple-impl"
+        ],
+        "scope": "The proof at the first component distinguishes a tie from a strict ordering in the lexicographic totality proof."
+      },
+      {
+        "proof": "TupleOrder.all",
+        "rules": [
+          "gen.std.logical",
+          "gen.std.tuple-impl"
+        ],
+        "scope": "Induction on arity supplies the comparison case member and all order laws, with pointwise equivalence as the tie condition."
+      },
+      {
+        "proof": "TupleOrder.selected",
+        "rules": [
+          "gen.std.logical",
+          "gen.std.tuple-impl"
+        ],
+        "scope": "Only arities up to twelve with all required component entries install a library order."
+      }
+    ]
   }
 }

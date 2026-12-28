@@ -69,6 +69,7 @@ import Reference.Validity.NominalCopy
 import Reference.Validity.NominalDepth
 import Reference.Validity.Obligation
 import Reference.Validity.Operands
+import Reference.Validity.OrderMember
 import Reference.Validity.Orphan
 import Reference.Validity.Override
 import Reference.Validity.Parameter
@@ -98,6 +99,7 @@ import Reference.Validity.Symbolic
 import Reference.Validity.Testing
 import Reference.Validity.Transform
 import Reference.Validity.Traversal
+import Reference.Validity.TupleOrder
 import Reference.Validity.Write
 
 /-!

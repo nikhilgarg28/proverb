@@ -13,17 +13,18 @@ def view := scalar (id : Bool → Bool)
 def before (a b : Bool) : Prop := a = true → b = true
 
 -- spec: gen.std.bool gen.std.logical
+theorem cases_le : Cases before := by
+  intro a b
+  cases a <;> cases b <;> simp [before]
+
+-- spec: gen.std.bool gen.std.logical
 theorem total : Total view.rel before where
+  le_decidable := cases_le
   toEquivLaws := (primitive 1).2.2.2.1.relation
   reflexive _ := id
   transitive _ _ _ ab bc := fun h => bc (ab h)
   total a b := by cases a <;> cases b <;> simp [before]
   tie a b := by cases a <;> cases b <;> simp [before,view,scalar]
-
--- spec: gen.std.bool gen.std.logical
-theorem cases_le : Cases before := by
-  intro a b
-  cases a <;> cases b <;> simp [before]
 
 -- spec: gen.std.bool
 def cmp (a b : Bool) : Ordering :=

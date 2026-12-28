@@ -253,6 +253,31 @@ example : RuleTask.apply (some (Transforms.BooleanOrder.pipeline (true,false))) 
 example : RuleTask.apply (some (Transforms.BooleanOrder.pipeline (true,true))) .pending =
     .reject (.inr ()) := rfl
 
+-- The same resolved Key order is checked in all three cases.
+open Validity.OrderMember in
+example : RuleTask.apply (some (Transforms.OrderMember.stage keyBase .missing)) .pending =
+    .reject .missing := rfl
+open Validity.OrderMember in
+example : RuleTask.apply (some (Transforms.OrderMember.stage keyBase .invalid)) .pending =
+    .reject .invalid := rfl
+open Validity.OrderMember in
+example : RuleTask.apply (some (Transforms.OrderMember.stage keyBase (.proved key_cases))) .pending =
+    .advance (.filled ⟨⟨keyBase,key_cases⟩⟩) := rfl
+
+open Validity.BooleanOrder in
+example : RuleTask.apply (some (Transforms.TupleOrder.stage
+    (fun _ : Fin 13 => view.rel) (fun _ => before) (fun _ => some ⟨total⟩))) .pending =
+    .reject () := rfl
+
+-- A general excluded-middle axiom would hide a missing component law.
+open Lean in
+run_cmd do
+  for proof in [``Validity.ModelOrder.directions, ``Validity.OrderMember.call,
+      ``Validity.OrderMember.key_cases, ``Validity.TupleOrder.all] do
+    for ax in ← collectAxioms proof do
+      unless #[``propext, ``Quot.sound].contains ax do
+        throwError "{proof} must obtain comparison cases from the order, found {ax}"
+
 open Lean in
 run_cmd do
   let env ← getEnv

@@ -1,14 +1,15 @@
 import Reference.Validity.EqualityCall
 
-/-! Total order up to model equivalence. Distinguishing a tie from
-strict order is kept as an explicit proof input to case analysis. -/
+/-! Total order up to model equivalence. RFC 0179 keeps the
+proof by cases on the trait. Separate its other laws so we can state
+precisely what this additional member supplies. -/
 namespace Reference.Validity.ModelOrder
 open Reference.Validity.Equivalence Structural Equality
 
 variable {M R S : Type} {rel le : M → M → Prop}
 
 -- spec: gen.std.logical
-structure Total (rel le : M → M → Prop) : Prop extends EquivLaws rel where
+structure Base (rel le : M → M → Prop) : Prop extends EquivLaws rel where
   reflexive : ∀ a, le a a
   transitive : ∀ a b c, le a b → le b c → le a c
   total : ∀ a b, le a b ∨ le b a
@@ -16,6 +17,10 @@ structure Total (rel le : M → M → Prop) : Prop extends EquivLaws rel where
 
 -- spec: gen.std.logical
 def Cases (le : M → M → Prop) : Prop := ∀ a b, le a b ∨ ¬ le a b
+
+-- spec: gen.std.logical
+structure Total (rel le : M → M → Prop) : Prop extends Base rel le where
+  le_decidable : Cases le
 
 -- spec: gen.std gen.std.logical
 def Describes (le : M → M → Prop) (a b : M) : Ordering → Prop
@@ -29,7 +34,7 @@ theorem unique {a b : M} {x y : Ordering}
   cases x <;> cases y <;> simp [Describes] at * <;> grind
 
 -- spec: gen.std.logical
-theorem directions (law : Total rel le) :
+theorem directions (law : Base rel le) :
     Cases le ↔ ∀ a b, ∃ d, Describes le a b d := by
   constructor
   · intro dec a b

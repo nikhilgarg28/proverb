@@ -2476,11 +2476,11 @@
     ]
   },
   "gen.std.logical": {
-    "open": "Connect every logical relation level and named carrier to its implementations and resolve placement of the case proof tracked in issues/logical-order-cases.md.",
+    "open": "Prove the complete logical relation interface for each level and all named carriers. The RFC 0179 placement is settled. Review the companion wording together with the rest of the chapter when closing the whole rule.",
     "parts": [
       {
         "quote": "| `TotalOrder: Equiv` | `le(a, b) -> Prop`; a total order whose two-way case is `equiv` |",
-        "scope": "The two-way case is equivalence and order respects equivalent representatives in both arguments. Directions are unique. Given totality, existence of a direction for every pair is equivalent to a case proof for each directed comparison.",
+        "scope": "The two-way case is equivalence and order respects equivalent representatives in both arguments. Directions are unique. Given totality, existence of a direction for every pair is equivalent to a case proof for each directed comparison. Under the owner decision recorded in RFC 0179 on #951, every TotalOrder entry supplies le_decidable. Installation checks this particular member separately from the other laws. A generic call yields the directed disjunction and leaves the surrounding runtime state unchanged. Key forwards the proof to Nat. All tuple arities obtain case proofs from their components, subject to library lookup.",
         "proofs": [
           "ModelOrder.unique",
           "ModelOrder.directions",
@@ -2488,7 +2488,24 @@
           "ModelOrder.respects",
           "ModelOrder.comparison",
           "BooleanOrder.total",
-          "BooleanOrder.cases_le"
+          "BooleanOrder.cases_le",
+          "OrderMember.installs",
+          "OrderMember.errors",
+          "OrderMember.omitted",
+          "OrderMember.call",
+          "OrderMember.keyBase",
+          "OrderMember.key_cases",
+          "OrderMember.forwarded",
+          "OrderMember.absent",
+          "OrderMember.classified",
+          "OrderMember.erased",
+          "TupleOrder.compare_cases",
+          "TupleOrder.comparable",
+          "TupleOrder.pair",
+          "TupleOrder.pull",
+          "TupleOrder.all",
+          "TupleOrder.selected",
+          "TupleOrder.missing"
         ]
       }
     ]
@@ -2630,7 +2647,7 @@
     }
   },
   "gen.std.tuple-impl": {
-    "open": "Cover ordering and the corresponding logical trait installations, the absence of order on wide tuples and the full ordinary library checking model.",
+    "open": "Prove ordinary library installation for the remaining relation levels, runtime order and its correspondence with logical order, wide tuple exclusions and general compilation.",
     "parts": [
       {
         "quote": "The standard library implements `PartialEq`, `Eq`, `PartialOrd` and `Ord` for `()` and for tuples of 1 to 12 components, each under the same bound on every component: equality component-wise, order lexicographic.",
@@ -2647,6 +2664,38 @@
           "EqualityCases.singleton",
           "EqualityCases.thirteen",
           "EqualityCases.unit_result"
+        ]
+      },
+      {
+        "quote": "It also implements `PartialEquiv`, `Equiv` and `TotalOrder` for the models of those tuples, component-wise, which the comparison traits require of the model.",
+        "scope": "The logical order uses the prefix and last element. Its ties are exactly pointwise equivalence. Each implementation supplies a proof by cases. The available tuple entries require all component TotalOrder implementations and at most twelve positions.",
+        "proofs": [
+          "TupleOrder.compare_cases",
+          "TupleOrder.comparable",
+          "TupleOrder.pair",
+          "TupleOrder.pull",
+          "TupleOrder.all",
+          "TupleOrder.selected",
+          "TupleOrder.missing"
+        ]
+      }
+    ]
+  },
+  "gen.trait.laws": {
+    "open": "Generalize this law-member judgment to all trait signatures and dependent proof contexts. Connect the full set of example laws, supertraits and generic calls to the same declaration environment.",
+    "parts": [
+      {
+        "quote": "A trait may declare laws. A law is a member that is a logic fn returning a proof. An implementation must define it, which means proving it. Generic code uses a law by calling it: `T::trans(a, b, c, ab, bc)`.",
+        "scope": "For the TotalOrder example the le_decidable member is required even when the relation admits such a proof independently of the submitted body. Its checked proof is available under the ordinary trait bound. Both Key examples in RFC 0179 use the same relation and other law evidence.",
+        "proofs": [
+          "OrderMember.installs",
+          "OrderMember.errors",
+          "OrderMember.omitted",
+          "OrderMember.call",
+          "OrderMember.keyBase",
+          "OrderMember.key_cases",
+          "OrderMember.forwarded",
+          "OrderMember.absent"
         ]
       }
     ]

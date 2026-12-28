@@ -517,11 +517,30 @@ argument by an equivalent representative preserves the order. A total
 runtime comparator agreeing with that order is unique and gives the
 same equality answer as the ordinary method.
 
-The proof of [comparison cases](../../../issues/logical-order-cases.md)
-is a separate premise here. Given totality, deciding each directed
-comparison by cases is equivalent to proving that every pair has a
-direction. This equivalence does not place a new obligation on a public
-trait.
+[RFC 0179](https://github.com/nikhilgarg28/proverb/blob/grounding-design/design/rfcs/0179-comparison-cases-on-total-order.md)
+settles the comparison cases decision. The public `Total` entry includes
+`le_decidable`. The internal `Base` record isolates the other laws for
+checking a submission. Given those other laws, the case proof is
+equivalent to proving that every pair has a comparison direction.
+
+[OrderMember](OrderMember.lean) checks the required member and exposes it
+through that same bound. A missing proof fails even on a relation that
+admits a valid implementation. The proof is erased in the local model.
+These are the resolved obligations of the
+[three companion examples](https://github.com/nikhilgarg28/proverb/tree/grounding-design/litmus-packages/logical-order).
+
+| Design example | Lean obligation |
+| --- | --- |
+| `cases.accept` | `OrderMember.call` projects the proof from the bound |
+| `member.accept` | `OrderMember.forwarded` uses the order of Key’s Nat field |
+| `member.reject` | `OrderMember.absent` rejects the same declaration without that proof |
+
+[TupleOrder](TupleOrder.lean) constructs all the order laws by extending
+the prefix with one last component. Ties coincide with pointwise
+equivalence. The proof works at every arity. Library lookup still
+requires all component entries and stops at twelve. The axiom audit in
+[TransformationTests](../TransformationTests.lean) excludes classical
+choice from the proof of cases, their projection and tuple lifting.
 
 [BooleanOrder](BooleanOrder.lean) supplies that premise constructively.
 Boolean implication defines the model order. All four operand pairs agree
