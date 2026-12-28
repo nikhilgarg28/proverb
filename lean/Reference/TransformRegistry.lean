@@ -125,7 +125,10 @@ elab "register_transforms " entries:term " covering " clauses:term : command => 
         -- A generated field projection only retrieves an input stage.
         -- Register the definitions that construct or compose stages.
         if env.isProjectionFn n then continue
-        if ← forallTelescope info.type fun _ t => pure (t.isAppOfArity ``Stage 3) then
+        -- Use the same reducible result type as makeSite. A return type
+        -- abbreviated by the module still requires a registered stage.
+        if ← forallTelescope info.type fun _ t => do
+            return (← whnfR t).isAppOfArity ``Stage 3 then
           required := required.insert key
           decls := decls.insert key info
     let mut covered : Std.HashSet String := {}

@@ -1,4 +1,22 @@
 {
+  "asm.instr.needs": {
+    "open": "Resolve actual registers, aliases and flags by type, check availability and connect instruction calls to operand handling.",
+    "parts": [
+      {
+        "quote": "A list after `#` passes over these entries.",
+        "scope": "The list consumes no positions for resolved fixed registers or flags. Retain each as an implicit requirement.",
+        "proofs": [
+          "ContractList.positioned",
+          "ContractList.in_order",
+          "ContractList.arity",
+          "ContractList.skipped",
+          "ContractColumns.hidden",
+          "SparseCases.registers",
+          "SparseCases.flags"
+        ]
+      }
+    ]
+  },
   "asm.mem.address": {
     "open": "Resolve places and subplaces, aliases, storage, alignment, closure restrictions, concrete addressing forms and updates. The signature test here assumes an otherwise eligible part.",
     "parts": [
@@ -2343,6 +2361,231 @@
       }
     ]
   },
+  "fn.contract.discharge": {
+    "open": "Establish the ordinary proof and permission judgments for all entry forms, including tuple and Merged parts, then check the full set of example interactions.",
+    "parts": [
+      {
+        "quote": "At a call, each proof in `needs` is discharged as a hole ([logic.hole](05-logic.md)). Each permission is found among the permissions in scope by exact type. If none or more than one matches, the call is rejected and the permission must be passed explicitly.",
+        "scope": "After specialization, send missing proofs to the proof judgment and permissions to the ordinary discharge judgment. Instantiate the latter for one-part permissions with ordered choice among multiple matches.",
+        "authority": {
+          "chapter": "spec/18-proposed-fungible-contracts.md",
+          "passage": "| `fn.contract.discharge`, `fn.contract.return`, `perm.find`, `elab.perm-search`, and the row of `elab.table` for a call with a `needs` block | \"Exactly one must match\" is replaced by `fn.contract.find` and `fn.contract.find.choice`. Types are still compared syntactically after evaluation, and the search still does no arithmetic. A permission passed with `#` fixes an explicit parameter that its type shows; a permission found in scope never does |",
+          "rfc": "0003"
+        },
+        "proofs": [
+          "ContractRequest.sent",
+          "ContractRequest.made",
+          "ContractFrame.checked",
+          "ContractFrame.proof_required",
+          "ContractFrame.requests_required",
+          "ContractCall.prepared",
+          "ContractCall.called",
+          "ContractCall.fixed_before",
+          "ContractPlan.converted",
+          "ContractPlan.entries",
+          "ContractPlan.supplied",
+          "ContractPlan.reserved_prior",
+          "UnitCases.requirement",
+          "UnitCases.unsatisfied",
+          "SparseCases.tick_call",
+          "ContractBoundary.proof_error"
+        ]
+      }
+    ]
+  },
+  "fn.contract.explicit": {
+    "open": "Handle the outermost operation, result binding and nested operations, including the block and branch amendment in RFC 0135.",
+    "parts": [
+      {
+        "quote": "`f(x) # (h, share)` passes `needs` entries explicitly, in order. `f(x) # {own: share}` passes them by name. `let y # share = f(x);` binds `gives` entries; `let y # (a, b) = f(x);` binds several.",
+        "scope": "Align both input and result lists at a selected call. Account for sparse labels and fixed instruction requirements.",
+        "exhaustive": "At an identified call, mapping the result list back yields the exact public signature and matching column for each argument.",
+        "authority": [
+          {
+            "chapter": "spec/18-proposed-fungible-contracts.md",
+            "passage": "| `fn.contract.explicit` | Allow sparse named input and output lists as specified by `fn.contract.explicit.named` |",
+            "rfc": "0003"
+          },
+          {
+            "rfc": "0121",
+            "chapter": "spec/121-proposed-asm-code.md",
+            "passage": "`fn.contract.explicit.named`: the entries of `asm.instr.needs`, registers and flags, join the permissions in the `needs` of an instruction. They are found by type too, in the places that `asm.instr.needs` lists, and a list after `#` leaves them out."
+          }
+        ],
+        "proofs": [
+          "ContractList.positioned",
+          "ContractList.in_order",
+          "ContractList.arity",
+          "ContractList.read_iff",
+          "ContractList.aligned",
+          "ContractList.length",
+          "ContractList.names",
+          "ContractList.skipped",
+          "ContractColumns.bound",
+          "ContractColumns.public_names",
+          "ContractColumns.hidden",
+          "ContractColumns.at_name",
+          "ContractColumns.applied",
+          "ContractColumns.dispatch_independent",
+          "SparseCases.kept",
+          "SparseCases.later",
+          "SparseCases.mixed",
+          "SparseCases.missing_input",
+          "SparseCases.repeated_input",
+          "SparseCases.missing_output",
+          "SparseCases.repeated_output",
+          "SparseCases.concrete",
+          "SparseCases.registers",
+          "SparseCases.flags",
+          "SparseCases.instruction_fact",
+          "ContractBoundary.pair_named"
+        ]
+      },
+      {
+        "quote": "Entries not bound by name enter the scope unnamed: proofs become known facts, and permissions become available for later calls to find.",
+        "scope": "Record proof and permission outputs in scope even when the caller omits their names.",
+        "proofs": [
+          "ContractOutputs.entered",
+          "ContractOutputs.returned",
+          "ContractOutputs.present",
+          "ContractOutputs.facts",
+          "ContractOutputs.available",
+          "ContractOutputs.unnamed",
+          "ContractOutputs.all_unnamed"
+        ]
+      }
+    ]
+  },
+  "fn.contract.explicit.named": {
+    "complete": "The input is a resolved declaration with unique public labels and its fixed instruction entries identified. Argument expressions and binding identities have been resolved. The rule decides their correspondence with the declaration. Ordinary specialization, argument typing, evidence and place access have their own judgments. The two Deed examples exercise an ordinary proof argument. Their links cover preservation of the preceding judgment only.",
+    "parts": [
+      {
+        "quote": "A positional `#` list supplies every contract entry in declaration order.",
+        "scope": "Consume one argument per exposed slot in declaration order. Skip fixed registers and flags of an instruction without deleting their requirements.",
+        "exhaustive": "Induction gives a successful positional binding exactly at the exposed arity. Filtering the present positions recovers the input sequence and projecting the complete list recovers every declared entry. Fixed slots always contain an omission.",
+        "authority": {
+          "rfc": "0121",
+          "chapter": "spec/121-proposed-asm-code.md",
+          "passage": "`fn.contract.explicit.named`: the entries of `asm.instr.needs`, registers and flags, join the permissions in the `needs` of an instruction. They are found by type too, in the places that `asm.instr.needs` lists, and a list after `#` leaves them out."
+        },
+        "proofs": [
+          "ContractList.positioned",
+          "ContractList.arity",
+          "ContractList.in_order",
+          "ContractList.skipped",
+          "ContractColumns.bound",
+          "ContractColumns.hidden",
+          "SparseCases.registers",
+          "SparseCases.flags",
+          "SparseCases.instruction_fact"
+        ]
+      },
+      {
+        "quote": "A named `#` list may supply a subset of the named entries, each at most once.",
+        "scope": "Allow any subset of declared names. Reject a repeated or unknown key. Preserve omissions for entries without a matching name.",
+        "exhaustive": "The success equivalence checks precisely distinct keys and membership, with the result at each named slot characterized by presence of its key and value. Unknown names cannot be supplied even if used in the implementation.",
+        "proofs": [
+          "ContractList.read_iff",
+          "ContractList.aligned",
+          "ContractList.length",
+          "ContractList.names",
+          "ContractColumns.at_name",
+          "UnitCases.sparse",
+          "UnitCases.duplicate",
+          "UnitCases.unknown",
+          "SparseCases.missing_input",
+          "SparseCases.repeated_input",
+          "ContractTrial.bad_arguments"
+        ]
+      },
+      {
+        "quote": "The other entries follow ordinary proof discharge or permission lookup after the call fixes their types.",
+        "scope": "After fixing the types, route each omission to proof discharge, automatic supply for an empty demand, or ordinary permission lookup, preserving explicit reservations.",
+        "exhaustive": "Every position has a task. A frame requires successful proof and permission decisions and valid reservations. Stage composition precludes lookup after failed specialization. For scalar permissions the concrete instance uses the ordered lookup judgment.",
+        "proofs": [
+          "ContractRequest.sent",
+          "ContractRequest.made",
+          "ContractFrame.checked",
+          "ContractFrame.proof_required",
+          "ContractFrame.requests_required",
+          "ContractCall.prepared",
+          "ContractCall.called",
+          "ContractCall.same_frame",
+          "ContractCall.no_position_lost",
+          "ContractCall.fixed_before",
+          "ContractPlan.converted",
+          "ContractPlan.entries",
+          "ContractPlan.supplied",
+          "ContractPlan.reserved_prior",
+          "ContractColumns.applied",
+          "ContractTrial.result",
+          "UnitCases.overlap",
+          "SparseCases.tick_call",
+          "ContractBoundary.prior_check",
+          "ContractBoundary.ordinary",
+          "ContractBoundary.pair_named"
+        ]
+      },
+      {
+        "quote": "A caller may bind all outgoing entries positionally or a subset by name.",
+        "scope": "Use the same list rules for returned entries. Each outgoing value keeps its identity and takes the binder at its own position, if any.",
+        "exhaustive": "The alignment theorem is polymorphic in actuals, hence also covers positional and sparse binders. Ordered introduction defines the entire resulting environment.",
+        "proofs": [
+          "ContractList.positioned",
+          "ContractList.aligned",
+          "ContractColumns.bound",
+          "ContractOutputs.entered",
+          "ContractOutputs.returned",
+          "SparseCases.kept",
+          "SparseCases.missing_output",
+          "SparseCases.repeated_output"
+        ]
+      },
+      {
+        "quote": "Unbound outgoing entries enter scope under the ordinary rules for unnamed proofs and permissions.",
+        "scope": "Retain every unbound fact and permission in the new environment, including the result of a call with no written bindings.",
+        "exhaustive": "Membership in the resulting environment is equivalent to old or newly introduced membership. Projection onto the candidate list keeps each place, exact type and anonymity. An earlier unnamed output wins over a newer named one.",
+        "proofs": [
+          "ContractOutputs.present",
+          "ContractOutputs.facts",
+          "ContractOutputs.available",
+          "ContractOutputs.unnamed",
+          "ContractOutputs.all_unnamed",
+          "SparseCases.later",
+          "SparseCases.mixed"
+        ]
+      },
+      {
+        "quote": "Named labels come from the selected public declaration, including at a concrete call of a trait member. An implementation's binder names do not change them.",
+        "scope": "At direct and concrete member calls, use only the public labels of the selected surface.",
+        "exhaustive": "Changing implementation names leaves the complete downstream decision unchanged, including all failures, for any continuation.",
+        "proofs": [
+          "ContractColumns.public_names",
+          "ContractColumns.dispatch_independent",
+          "ContractColumns.at_name",
+          "SparseCases.concrete"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/asm-code/instruction-names-its-fact.accept.json": "SparseCases.instruction_fact",
+      "litmus-packages/asm-code/register-in-a-proof-list.reject.json": "SparseCases.registers",
+      "litmus-packages/fn-contract-entries/duplicate-name.reject.json": "SparseCases.repeated_input",
+      "litmus-packages/fn-contract-entries/sparse-input.accept.json": "SparseCases.tick_call",
+      "litmus-packages/fn-contract-entries/sparse-output.accept.json": "SparseCases.kept",
+      "litmus/fn-contract/sparse-named-inputs-outputs-variant-2.reject.prvb": "SparseCases.missing_output",
+      "litmus/fn-contract/sparse-named-inputs-outputs-variant-3.reject.prvb": "SparseCases.repeated_input",
+      "litmus/fn-contract/sparse-named-inputs-outputs-variant-4.reject.prvb": "SparseCases.missing_input",
+      "litmus/fn-contract/sparse-named-inputs-outputs-variant-5.reject.prvb": "SparseCases.repeated_output",
+      "litmus/fn-contract/sparse-named-inputs-outputs.accept.prvb": "ContractBoundary.pair_named",
+      "litmus/fn-contract/sparse-unit-arguments-variant-2.reject.prvb": "UnitCases.duplicate",
+      "litmus/fn-contract/sparse-unit-arguments-variant-3.reject.prvb": "UnitCases.unknown",
+      "litmus/fn-contract/sparse-unit-arguments-variant-4.reject.prvb": "UnitCases.overlap",
+      "litmus/fn-contract/sparse-unit-arguments.accept.prvb": "UnitCases.sparse",
+      "litmus/perm-deed/deed-call-named-proof-argument-variant-2.reject.prvb": "ContractBoundary.prior_check",
+      "litmus/perm-deed/deed-call-named-proof-argument.accept.prvb": "ContractBoundary.ordinary"
+    }
+  },
   "fn.contract.find": {
     "open": "Complete argument analysis and return formation. Reconcile the stale implicit relay example in issues/generics-from-contract-entries.md and review all linked calls.",
     "parts": [
@@ -2400,7 +2643,7 @@
     "parts": [
       {
         "quote": "Among eligible permissions in scope of the exact type, the one taken is the unnamed one that came into scope last, or, where every eligible permission has a name, the named one that came into scope last.",
-        "scope": "Choose the first available exact unnamed match, falling back to the first named match only in its absence.",
+        "scope": "Choose the first available exact unnamed match, falling back to the first named match only in its absence. Unbound results keep their anonymity when introduced alongside named results. Subsequent lookup uses the same priority.",
         "exhaustive": "Induction characterizes the first eligible occurrence including duplicate types. Failure excludes every eligible occurrence. Distinct identities fail even with an unnamed candidate.",
         "proofs": [
           "PermissionChoice.exact_type",
@@ -2417,7 +2660,10 @@
           "PermissionPlanCases.latest",
           "PermissionPlanCases.unnamed",
           "PermissionPlanCases.priority",
-          "PermissionPlanCases.different"
+          "PermissionPlanCases.different",
+          "ContractOutputs.available",
+          "ContractOutputs.unnamed",
+          "SparseCases.later"
         ]
       },
       {
@@ -2434,7 +2680,7 @@
       },
       {
         "quote": "At a call, the places used by explicitly written arguments are reserved before choosing omitted permissions in declaration order.",
-        "scope": "Reserve every written argument before processing any omissions. Fill the remaining positions in order and keep the written uses in place.",
+        "scope": "Reserve every written argument before processing any omissions. Fill the remaining positions in order and keep the written uses in place. The scalar instance reserves both supplied entries and previously checked caller places. It validates the two sets together before filling any omission.",
         "exhaustive": "The initial reservations contain exactly the explicit uses in addition to prior restrictions. The independent derivation preserves arity and extends the reservations with each implicit choice. The position proof includes two shared reads of the same place. Earlier call errors propagate unchanged.",
         "proofs": [
           "PermissionPlan.reserved_iff",
@@ -2445,7 +2691,12 @@
           "PermissionPlanCases.reserved",
           "PermissionPlanCases.shared",
           "PermissionPlanCases.no_requests",
-          "PermissionPlanCases.earlier"
+          "PermissionPlanCases.earlier",
+          "ContractPlan.converted",
+          "ContractPlan.entries",
+          "ContractPlan.supplied",
+          "ContractPlan.reserved_prior",
+          "SparseCases.tick_call"
         ]
       },
       {
@@ -2472,6 +2723,166 @@
       "litmus/fn-contract/logical-context-own-candidates.reject.prvb": "PermissionPlanCases.earlier",
       "litmus/fn-contract/logical-context-runtime-candidates-variant-2.reject.prvb": "PermissionPlanCases.earlier",
       "litmus/fn-contract/logical-context-runtime-candidates.accept.prvb": "PermissionPlanCases.no_requests"
+    }
+  },
+  "fn.contract.modes": {
+    "open": "Extend to arbitrary permission types, transfer and restoration of caller rights after the call, and the amendment for place results.",
+    "parts": [
+      {
+        "quote": "A permission in `needs` has a mode with the same meaning as for data: unmarked is consumed, `&` is read-only use, `&mut` is exclusive use.",
+        "scope": "The empty-entry decision checks the requested mode and the caller rights, including the pairwise exclusion test for mutable arguments.",
+        "proofs": [
+          "UnitOperand.prepared",
+          "ContractFrame.permitted",
+          "ContractFrame.no_alias",
+          "UnitCases.overlap",
+          "UnitCases.alias"
+        ]
+      }
+    ]
+  },
+  "fn.contract.unit": {
+    "complete": "At a well-formed specialized signature, use the resolved argument forms, caller place rights and ordinary proof and permission judgments. For every type with no parts the frame retains the declared type and supplies an initialized empty payload. A temporary is a call-local binding. This makes no runtime layout claim. The fixtures about empty contracts or ordinary Fungible arguments alone witness preservation of preceding checks, independently of proof search.",
+    "parts": [
+      {
+        "quote": "An entry whose type is `()` remains in the contract and occupies its position in a full positional `#` list.",
+        "scope": "Keep every empty entry in the signature and in full positional argument lists. Apply the same rule to all entries without parts under RFC 0049.",
+        "exhaustive": "The empty predicate characterizes the absence of parts exactly. The decision runs on every specialized position. Alignment cannot drop an empty position and the final frame has the declaration length.",
+        "authority": {
+          "chapter": "spec/49-proposed-drop-contracts.md",
+          "passage": "| `fn.contract.unit` | Holds for every entry without parts |",
+          "rfc": "0049"
+        },
+        "proofs": [
+          "ContractList.positioned",
+          "ContractList.in_order",
+          "ContractList.arity",
+          "ContractList.length",
+          "ContractColumns.bound",
+          "ContractColumns.applied",
+          "ContractRequest.routed",
+          "ContractRequest.made",
+          "ContractRequest.positions",
+          "ContractCall.called",
+          "ContractCall.no_position_lost",
+          "UnitCases.missing",
+          "UnitCases.nested",
+          "ContractTrial.bad_arguments"
+        ]
+      },
+      {
+        "quote": "An explicit argument supplies a value or borrows a place according to the entry's mode.",
+        "scope": "Check the exact type and mode of a supplied value or place, including the ordinary access restrictions on shared and exclusive use. A resolved empty group supplies zero parts.",
+        "exhaustive": "The operand judgment covers all well-formed modes and all argument constructors. A caller borrow contributes its actual place. Availability and compatibility are necessary at every pair of positions. The permission search must also respect those reservations.",
+        "proofs": [
+          "UnitOperand.prepared",
+          "UnitOperand.checked",
+          "ContractFrame.permitted",
+          "ContractFrame.checked",
+          "ContractFrame.no_alias",
+          "ContractPlan.supplied",
+          "ContractPlan.reserved_prior",
+          "UnitCases.positional",
+          "UnitCases.sparse",
+          "UnitCases.duplicate",
+          "UnitCases.unknown",
+          "UnitCases.overlap",
+          "UnitCases.alias",
+          "ContractBoundary.marker",
+          "ContractBoundary.wrong_mode"
+        ]
+      },
+      {
+        "quote": "For an omitted argument the call supplies `()` by value, or borrows a fresh initialized unit temporary in the requested mode.",
+        "scope": "Produce the empty value for by-value use, or the initialized temporary of the requested type in shared or mutable mode.",
+        "exhaustive": "All three modes are determined, with no lookup for any type whose demand has no parts. A borrow uses the position even when preceding entries were supplied explicitly.",
+        "proofs": [
+          "UnitOperand.provided",
+          "UnitOperand.automatic",
+          "ContractRequest.routed",
+          "ContractRequest.sent",
+          "ContractLifetime.required",
+          "UnitCases.implicit_call",
+          "ContractBoundary.three"
+        ]
+      },
+      {
+        "quote": "The temporary lasts through the call.",
+        "scope": "Retain the binding during every step of this activation and remove it on return.",
+        "exhaustive": "Induction on arbitrary finite prefixes of body transitions preserves the complete binding list in live states. The return state has no local slots and permits no further body transition.",
+        "proofs": [
+          "ContractLifetime.persists",
+          "ContractLifetime.through_return",
+          "ContractLifetime.ends",
+          "ContractCall.through_call"
+        ]
+      },
+      {
+        "quote": "Each omitted borrow has its own place.",
+        "scope": "Two different positions cannot borrow the same fresh slot. Caller identities and activation-local positions are separate constructors.",
+        "exhaustive": "The allocating position is recoverable from each temporary identity. The frame theorem applies to any two positions in a successful call, independent of type, mode and intervening entries.",
+        "proofs": [
+          "UnitOperand.fresh",
+          "ContractRequest.origin",
+          "ContractRequest.local_id",
+          "ContractRequest.distinct",
+          "ContractCall.separate"
+        ]
+      },
+      {
+        "quote": "This rule applies to syntax-generated calls too.",
+        "scope": "Use the same frame decision for source and generated calls.",
+        "exhaustive": "Decisions are equal in both cases for arbitrary arguments, and any valid derivations give exactly one frame.",
+        "proofs": [
+          "ContractCall.generated",
+          "ContractCall.same_frame",
+          "ContractBoundary.generated_call"
+        ]
+      },
+      {
+        "quote": "The argument is checked before erasure.",
+        "scope": "Erasure follows the entire operand, proof, reservation and lookup check. Preserve rejection of an earlier ordinary argument or proof even for an empty contract.",
+        "exhaustive": "Even the continuation that discards the entire frame succeeds precisely when a valid frame exists. Any earlier error propagates through every continuation.",
+        "proofs": [
+          "ContractCall.prepared",
+          "ContractCall.fixed_before",
+          "ContractCall.before_erasure",
+          "ContractCall.prior_error",
+          "ContractFrame.checked",
+          "ContractFrame.proof_required",
+          "ContractFrame.requests_required",
+          "ContractTrial.result",
+          "UnitCases.requirement",
+          "UnitCases.unsatisfied",
+          "ContractBoundary.bad_before_erasure",
+          "ContractBoundary.prior_check",
+          "ContractBoundary.ordinary",
+          "ContractBoundary.proof_error"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/fn-contract-entries/aliased-explicit-unit.reject.json": "UnitCases.alias",
+      "litmus-packages/fn-contract-entries/implicit-unit.accept.json": "ContractBoundary.three",
+      "litmus-packages/fn-contract-entries/missing-positional-unit.reject.json": "UnitCases.missing",
+      "litmus-packages/fn-contract-entries/positional-unit.accept.json": "ContractBoundary.marker",
+      "litmus/fn-contract/sparse-unit-arguments-variant-2.reject.prvb": "UnitCases.duplicate",
+      "litmus/fn-contract/sparse-unit-arguments-variant-3.reject.prvb": "UnitCases.unknown",
+      "litmus/fn-contract/sparse-unit-arguments-variant-4.reject.prvb": "UnitCases.overlap",
+      "litmus/fn-contract/sparse-unit-arguments.accept.prvb": "UnitCases.sparse",
+      "litmus/fn-contract/unit-arguments-requirements-variant-2.reject.prvb": "UnitCases.unsatisfied",
+      "litmus/fn-contract/unit-arguments-requirements.accept.prvb": "UnitCases.requirement",
+      "litmus/fn-contract/unit-empty-contracts-variant-2.reject.prvb": "ContractBoundary.prior_check",
+      "litmus/fn-contract/unit-empty-contracts-variant-3.accept.prvb": "ContractBoundary.ordinary",
+      "litmus/fn-contract/unit-empty-contracts-variant-4.accept.prvb": "ContractBoundary.ordinary",
+      "litmus/fn-contract/unit-empty-contracts-variant-5.reject.prvb": "ContractBoundary.prior_check",
+      "litmus/fn-contract/unit-empty-contracts-variant-6.reject.prvb": "ContractBoundary.prior_check",
+      "litmus/fn-contract/unit-empty-contracts-variant-7.reject.prvb": "ContractBoundary.prior_check",
+      "litmus/fn-contract/unit-empty-contracts.accept.prvb": "ContractBoundary.ordinary",
+      "litmus/fn-contract/unit-inputs-before-erasure-variant-2.reject.prvb": "ContractBoundary.bad_before_erasure",
+      "litmus/fn-contract/unit-inputs-before-erasure.accept.prvb": "UnitCases.positional",
+      "litmus/perm-fungible/unit-fungible-witness-variant-2.reject.prvb": "ContractBoundary.prior_check",
+      "litmus/perm-fungible/unit-fungible-witness.accept.prvb": "ContractBoundary.ordinary"
     }
   },
   "gen.assoc": {
@@ -11718,7 +12129,7 @@
     "parts": [
       {
         "quote": "A `needs` entry whose type is a tuple stands for the *parts* of the tuple. A tuple inside a tuple is its components in place, and `()` is no part. The parts are those that the type has once associated types of known implementations are reduced ([perm.lookup.normalize](08-permissions.md)). A type *has no parts* if it is `()`, or a tuple or a `Merged` (`perm.merged`) of types that have none. The `Needs` and `NeedsMut` that a type parameter or an associated type has for `Drop` have none unless it is marked `?Discard` (`values.drop.discard`). This is about what an entry asks for and not about which types are the same: `((), ())` and `()` stay two types, and so do `(A, (B, C))` and `(A, B, C)`.",
-        "scope": "Resolve before projecting leaves. Preserve order and repetitions, characterize empty requests including unmarked Drop projections, and distinguish original type equality from equality of demands.",
+        "scope": "Resolve before projecting leaves. Preserve order and repetitions, characterize empty requests including unmarked Drop projections, and distinguish original type equality from equality of demands. A call checks each empty demand at its exact declared type. A tuple of two units and a unit have distinct operand types.",
         "proofs": [
           "PermissionParts.visits",
           "PermissionParts.projected",
@@ -11733,7 +12144,10 @@
           "PermissionNotation.units",
           "PermissionCases.twice",
           "PermissionCases.unknown",
-          "PermissionCases.unequal"
+          "PermissionCases.unequal",
+          "UnitOperand.checked",
+          "ContractRequest.routed",
+          "UnitCases.nested"
         ]
       }
     ]

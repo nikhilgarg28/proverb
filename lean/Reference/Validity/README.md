@@ -733,6 +733,52 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Contract argument lists and empty entries
+
+[ContractList](ContractList.lean) decides full positional lists and sparse
+named lists. [ContractColumns](ContractColumns.lean) aligns the result with
+the selected public declaration. Implementation binders may differ.
+Both positional and named lists skip fixed instruction registers and
+flags under [RFC 0121](../../../spec/121-proposed-asm-code.md). Their
+requirements remain in the aligned list. [ContractOutputs](ContractOutputs.lean)
+places all results in the caller's scope, including returned facts and
+permissions left unnamed. [SparseCases](SparseCases.lean) checks that
+ordinary lookup can select that unnamed result.
+
+Given a type with no parts, [UnitOperand](UnitOperand.lean) supplies an
+operand of the declared type. A supplied borrow keeps its caller place.
+A generated borrow has a fresh position in this activation and an
+initialized empty payload. The positions in this example are zero-based.
+
+| Public declaration | Input after `# {right: &mut actual, value: ()}` |
+| --- | --- |
+| `value: ()` | The written value |
+| `read: &()` | Shared temporary at position 1 |
+| `left: &mut ()` | Exclusive temporary at position 2 |
+| `right: &mut ()` | The caller's place `actual` |
+
+[ContractRequest](ContractRequest.lean) proves distinctness by recovering
+the generating position from each fresh identity. [ContractLifetime](ContractLifetime.lean)
+shows that the frame keeps these bindings during any number of body
+steps and releases them on return. This describes logical places. It
+does not require runtime storage for zero-sized values. RFC 0049 extends
+the rule to all well-formed entries without parts. [UnitCases](UnitCases.lean)
+checks that a nested pair of units still differs in type from a unit.
+
+[The frame judgment](ContractFrame.lean) checks ordinary caller rights
+and the entire list of proof and permission obligations. [ContractPlan](ContractPlan.lean)
+instantiates the latter for single permission parts, including the
+reservations from explicit empty operands. Full tuple grouping and
+Merged borrowing remain open. [ContractCall](ContractCall.lean) uses the
+same decision for generated and written calls. Even a continuation that
+erases every operand requires a valid frame.
+
+[Boundary examples](ContractBoundary.lean) distinguish failures of an
+earlier ordinary proof or expression judgment from errors in `#`
+arguments. Some fixtures tagged for empty contracts have no such arguments.
+For these, the ledger links only the preservation of prior checks. The
+proof does not claim a source run or certify ordinary proof search.
+
 ### Permission lookup and Drop signatures
 
 [PermissionInput](PermissionInput.lean) collects the written generic, the

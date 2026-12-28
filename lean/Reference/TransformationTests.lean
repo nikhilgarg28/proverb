@@ -1766,6 +1766,56 @@ example (specialize : Stage (List (List Nat)) (List Entry) Unit) :
 
 end
 
+section
+open Validity.ContractList Validity.ContractTrial Validity.UnitOperand Validity.ContractRequest
+
+-- The declaration uses ContractPlan.Written, a reducible alias for Stage.
+example : RuleTask.apply (some (Transforms.ContractTrial.written (write,edit))) .pending =
+    .advance (.filled ⟨2,.write⟩) := rfl
+
+example : RuleTask.apply (some (Transforms.ContractList.stage
+    [.fixed,.exposed (some 2),.exposed none] (.positional [3,4]))) .pending =
+    .advance (.filled [none,some 3,some 4]) := rfl
+
+example : RuleTask.apply (some (Transforms.ContractList.stage
+    [.exposed (some 2),.fixed] (.named [(2,3),(2,4)]))) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.ContractColumns.stage Validity.SparseCases.tick
+    (.member [some 8,some 9]) (.named [(9,4)]))) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.ContractOutputs.pipeline Validity.SparseCases.results
+    .direct [] (.named [(1,12)]))) .pending =
+    .advance (.filled [(.permission 8 scalar,some 12),(.permission 7 scalar,none)]) := rfl
+
+example : RuleTask.apply (some (Transforms.UnitOperand.stage 3 ⟨unit,.write⟩ none)) .pending =
+    .advance (.filled (.borrow unit .exclusive (.localSlot 3 ()))) := by
+  rw [RuleTask.advance_iff]
+  change (Validity.UnitOperand.stage _ _).check _ = _
+  rw [Stage.accepts]
+  exact ⟨(Validity.PermissionParts.empty _).mp (by simp [unit,Validity.PermissionParts.parts]),
+    .omitted .exclusive⟩
+
+example : RuleTask.apply (some (Transforms.ContractCall.stage ctx .written
+    Validity.UnitCases.full .direct (.named [(3,actual .exclusive 9),(2,actual .exclusive 9)])))
+    .pending = .reject (.inr (.inr ())) := by
+  rw [RuleTask.reject_iff]
+  exact Validity.UnitCases.overlap
+
+example : RuleTask.apply (some (Transforms.ContractCall.through ctx .generated
+    Validity.UnitCases.full .direct Validity.ContractCall.erase (.named []))) .pending =
+    .advance (.filled ()) := by
+  rw [RuleTask.advance_iff]
+  exact Validity.ContractBoundary.generated_call
+
+example : RuleTask.apply (some (Transforms.ContractCall.stage ctx .written
+    Validity.SparseCases.tick .direct (.named [(1,.permission edit)]))) .pending =
+    .advance (.filled ⟨[.permission ⟨scalar,.read⟩ none,.permission write (some edit)],
+      (),[⟨1,.read⟩,⟨2,.write⟩]⟩) := by
+  rw [RuleTask.advance_iff]
+  exact Validity.SparseCases.tick_call
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -1969,7 +2019,14 @@ run_cmd do
         `Reference.Validity.DropMethodCases, `Reference.Validity.DropSupplyCases,
         `Reference.Validity.PermissionCases, `Reference.Validity.PermissionChoice,
         `Reference.Validity.PermissionPlan, `Reference.Validity.PermissionPlanCases,
-        `Reference.Validity.PermissionInput].any
+        `Reference.Validity.PermissionInput,
+        `Reference.Validity.ContractList, `Reference.Validity.ContractColumns,
+        `Reference.Validity.ContractOutputs, `Reference.Validity.UnitOperand,
+        `Reference.Validity.ContractRequest, `Reference.Validity.ContractFrame,
+        `Reference.Validity.ContractCall, `Reference.Validity.ContractLifetime,
+        `Reference.Validity.ContractPlan, `Reference.Validity.ContractTrial,
+        `Reference.Validity.UnitCases, `Reference.Validity.SparseCases,
+        `Reference.Validity.ContractBoundary].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

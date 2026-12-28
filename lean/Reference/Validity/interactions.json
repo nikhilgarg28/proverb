@@ -5569,5 +5569,125 @@
         "scope": "With fixed declarations and the same written inputs, two successful calls use one list of entries with the same specialized types."
       }
     ]
+  },
+  "Contract arguments and empty entries": {
+    "rules": [
+      "asm.instr.needs",
+      "fn.contract.discharge",
+      "fn.contract.explicit",
+      "fn.contract.explicit.named",
+      "fn.contract.find.choice",
+      "fn.contract.modes",
+      "fn.contract.unit",
+      "perm.tuple.parts"
+    ],
+    "open": "Connect structured tuple and Merged borrowing, full argument formation and the restoration of ordinary place rights. Integrate proof search, control flow for outgoing bindings and instruction register lookup.",
+    "evidence": [
+      {
+        "proof": "ContractList.positioned",
+        "rules": [
+          "fn.contract.explicit",
+          "fn.contract.explicit.named",
+          "fn.contract.unit",
+          "asm.instr.needs"
+        ],
+        "scope": "Full lists preserve every unit slot, while only fixed instruction requirements skip their arguments."
+      },
+      {
+        "proof": "ContractColumns.hidden",
+        "rules": [
+          "fn.contract.explicit",
+          "fn.contract.explicit.named",
+          "asm.instr.needs"
+        ],
+        "scope": "A register entry retained in the interface is always implicit."
+      },
+      {
+        "proof": "ContractColumns.dispatch_independent",
+        "rules": [
+          "fn.contract.explicit",
+          "fn.contract.explicit.named"
+        ],
+        "scope": "An implementation binder rename cannot change downstream checking."
+      },
+      {
+        "proof": "ContractOutputs.available",
+        "rules": [
+          "fn.contract.explicit",
+          "fn.contract.explicit.named",
+          "fn.contract.find.choice"
+        ],
+        "scope": "All outgoing permissions keep their types and places for the next search."
+      },
+      {
+        "proof": "SparseCases.later",
+        "rules": [
+          "fn.contract.explicit",
+          "fn.contract.explicit.named",
+          "fn.contract.find.choice"
+        ],
+        "scope": "The next lookup chooses the earlier unnamed permission over a named result of the same type."
+      },
+      {
+        "proof": "UnitOperand.checked",
+        "rules": [
+          "fn.contract.unit",
+          "perm.tuple.parts"
+        ],
+        "scope": "A type with no parts admits exactly its legal explicit or generated operand."
+      },
+      {
+        "proof": "ContractRequest.routed",
+        "rules": [
+          "fn.contract.unit",
+          "perm.tuple.parts"
+        ],
+        "scope": "All entries without parts are handled locally. Only a nonempty demand goes to ordinary lookup."
+      },
+      {
+        "proof": "ContractCall.fixed_before",
+        "rules": [
+          "fn.contract.explicit.named",
+          "fn.contract.unit",
+          "fn.contract.discharge"
+        ],
+        "scope": "The call requires a specialized argument list before checking the corresponding frame."
+      },
+      {
+        "proof": "ContractFrame.no_alias",
+        "rules": [
+          "fn.contract.unit",
+          "fn.contract.modes"
+        ],
+        "scope": "An overlapping exclusive use fails even when both arguments erase."
+      },
+      {
+        "proof": "ContractPlan.reserved_prior",
+        "rules": [
+          "fn.contract.explicit.named",
+          "fn.contract.unit",
+          "fn.contract.find.choice",
+          "fn.contract.discharge"
+        ],
+        "scope": "An ordinary implicit lookup respects the places borrowed explicitly by zero-part arguments."
+      },
+      {
+        "proof": "SparseCases.tick_call",
+        "rules": [
+          "fn.contract.explicit.named",
+          "fn.contract.find.choice",
+          "fn.contract.discharge"
+        ],
+        "scope": "An explicitly named write reserves the newer place before the omitted read."
+      },
+      {
+        "proof": "ContractBoundary.proof_error",
+        "rules": [
+          "fn.contract.unit",
+          "fn.contract.discharge"
+        ],
+        "scope": "A generated call with two fresh borrows and a failed proof cannot be erased."
+      }
+    ]
   }
 }

@@ -1929,6 +1929,53 @@
     }
   },
   "Source checking": {
+    "ContractBoundary": {
+      "Reference.Validity.ContractTrial.verify": ["marker", "pair_named", "three"],
+      "Reference.Validity.Stage.check": ["bad_before_erasure", "generated_call", "ordinary", "prior_check", "proof_error"],
+      "Reference.Validity.UnitOperand.check": ["wrong_mode"]
+    },
+    "SparseCases": {
+      "Reference.Validity.ContractColumns.bind": ["concrete", "flags", "registers"],
+      "Reference.Validity.ContractTrial.verify": ["missing_input", "repeated_input", "tick_call"],
+      "Reference.Validity.PermissionChoice.search": ["later"],
+      "Reference.Validity.Stage.check": ["instruction_fact", "kept", "missing_output", "mixed", "repeated_output"]
+    },
+    "UnitCases": {
+      "Reference.Validity.ContractTrial.verify": ["alias", "duplicate", "implicit_call", "missing", "overlap", "positional", "requirement", "sparse", "unknown", "unsatisfied"],
+      "Reference.Validity.UnitOperand.check": ["nested"]
+    },
+    "ContractTrial": {
+      "Reference.Validity.ContractTrial.verify": ["bad_arguments", "result"],
+      "stage": ["goals", "written"]
+    },
+    "ContractPlan": {
+      "evidence": ["entries", "reserved_prior"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ContractPlan.convert": ["converted"],
+      "verdict Reference.Validity.ContractPlan.supply": ["supplied"]
+    },
+    "ContractLifetime": {
+      "evidence": ["ends", "persists", "required", "through_return"]
+    },
+    "ContractCall": {
+      "Reference.Validity.Stage.check": ["before_erasure", "generated", "prior_error"],
+      "evidence": ["no_position_lost", "same_frame", "separate"],
+      "stage": ["erase", "prepare", "specialize", "stage", "through"],
+      "verdict Reference.Validity.Stage.check": ["called", "fixed_before", "prepared", "through_call"]
+    },
+    "ContractFrame": {
+      "Reference.Validity.ContractFrame.check": ["no_alias", "proof_required", "requests_required"],
+      "evidence": ["permitted"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ContractFrame.check": ["checked"]
+    },
+    "ContractOutputs": {
+      "Reference.Validity.Stage.check": ["all_unnamed"],
+      "evidence": ["available", "facts", "present", "unnamed"],
+      "stage": ["pipeline", "stage"],
+      "verdict Reference.Validity.ContractOutputs.enter": ["entered"],
+      "verdict Reference.Validity.Stage.check": ["returned"]
+    },
     "PermissionInput": {
       "Reference.Validity.PermissionInput.collect": ["single_entry", "use_default", "written_and_passed"],
       "Reference.Validity.Stage.check": ["cannot_infer"],
@@ -2373,6 +2420,34 @@
     }
   },
   "Source typing": {
+    "ContractRequest": {
+      "evidence": ["distinct", "local_id", "origin", "positions"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ContractRequest.make": ["made"],
+      "verdict Reference.Validity.ContractRequest.route": ["routed"],
+      "verdict Reference.Validity.ContractRequest.send": ["sent"]
+    },
+    "UnitOperand": {
+      "Reference.Validity.UnitOperand.check": ["automatic"],
+      "evidence": ["fresh", "provided"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.UnitOperand.check": ["checked"],
+      "verdict Reference.Validity.UnitOperand.prepare": ["prepared"]
+    },
+    "ContractColumns": {
+      "Reference.Validity.ContractColumns.bind": ["public_names"],
+      "Reference.Validity.Stage.check": ["dispatch_independent"],
+      "evidence": ["at_name", "hidden"],
+      "stage": ["pipeline", "stage"],
+      "verdict Reference.Validity.ContractColumns.bind": ["bound"],
+      "verdict Reference.Validity.Stage.check": ["applied"]
+    },
+    "ContractList": {
+      "evidence": ["arity", "in_order", "length", "names", "read_iff", "skipped"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ContractList.align": ["aligned"],
+      "verdict Reference.Validity.ContractList.positional": ["positioned"]
+    },
     "DropSignature": {
       "Reference.Validity.DropSignature.check": ["required"],
       "Reference.Validity.Stage.check": ["relaxed"],
