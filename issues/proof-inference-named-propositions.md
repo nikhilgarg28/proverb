@@ -1,7 +1,8 @@
 # Infer a proposition parameter through the bare proof spelling
 
 - **Kind:** task
-- **Status:** open
+- **Status:** closed
+- **Closed by:** PR #973 (00c8aed21)
 - **Blocks:** generic helpers that take evidence of an arbitrary proposition
 - **Rules:** `logic.call.infer.proposition`, `logic.call.infer`
 
@@ -28,3 +29,8 @@ No unfolding or new syntax is needed.
 
 Reproduced with `proverb check` on `6537054ed` while testing the
 [proof argument inference proposal](../design/rfcs/0088-proof-argument-inference.md).
+
+### 2026-12-28, PR #973
+
+The four combinations of bare and parenthesized local names checked,
+including a shadowing case. A hole by itself still gave P0281.

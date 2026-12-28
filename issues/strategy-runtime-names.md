@@ -34,3 +34,10 @@ JSON, with a positive control where the strategy succeeds.
 ### 2026-12-28, PR #952
 
 Found while writing the [five examples](https://github.com/nikhilgarg28/proverb/pull/952) with the driver from `6537054ed`.
+
+### 2026-12-28, PR #973
+
+The allocator failure retained both names in text and JSON. The
+output buffer test passed too. Names are deduplicated in encounter
+order. Keep this issue open for quantified names and facts absent
+from the written goal.

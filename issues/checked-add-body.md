@@ -1,7 +1,8 @@
 # Make a checked addition usable in an executable
 
 - **Kind:** task
-- **Status:** open
+- **Status:** closed
+- **Closed by:** PR #973 (b2b0fc5e6)
 - **Blocks:** checked arithmetic in the LZ4 decoder
 - **Rules:** `ops.int.variants`
 
@@ -31,3 +32,8 @@ checking a declaration and linking a reachable body.
 ### 2026-12-28, PR #952
 
 Found while writing the [five examples](https://github.com/nikhilgarg28/proverb/pull/952) with the driver from `6537054ed`.
+
+### 2026-12-28, PR #973
+
+Signed and unsigned sums and overflow passed on C, Cranelift and LLVM.
+The two pending-body checks still exercise reachability via checked_sub.

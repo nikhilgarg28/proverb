@@ -1,7 +1,8 @@
 # Lower an array repetition instantiated at length zero
 
 - **Kind:** task
-- **Status:** open
+- **Status:** closed
+- **Closed by:** PR #973 (971787adb)
 - **Blocks:** the zero-capacity generic map
 - **Rules:** `types.array`
 
@@ -30,3 +31,8 @@ Preserve the runtime verifier and the element copy rules.
 ### 2026-12-28, PR #952
 
 Found while writing the [five examples](https://github.com/nikhilgarg28/proverb/pull/952) with the driver from `6537054ed`.
+
+### 2026-12-28, PR #973
+
+The zero and nonzero specializations ran together on C, Cranelift and
+LLVM. The initializer ran once per expression.

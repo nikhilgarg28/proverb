@@ -1,7 +1,8 @@
 # Keep the index fact through a generic method call with question mark
 
 - **Kind:** task
-- **Status:** open
+- **Status:** closed
+- **Closed by:** PR #973 (73a768244)
 - **Blocks:** idiomatic early return in the map
 - **Rules:** `ops.try`, `ops.try.fact`
 
@@ -35,3 +36,9 @@ indexing must still require a proof. No change to residual conversion.
 ### 2026-12-28, PR #952
 
 Found while writing the [five examples](https://github.com/nikhilgarg28/proverb/pull/952) with the driver from `6537054ed`.
+
+### 2026-12-28, PR #973
+
+A generic client ran the hit and miss cases. Removing the returned
+bound still failed at the index. The only fallback checks both
+projections independently of the unsupported bounds.
