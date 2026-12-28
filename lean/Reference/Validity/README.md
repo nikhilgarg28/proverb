@@ -733,6 +733,42 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Charter clients and proof scope
+
+[CharterClients.realizable](CharterClients.lean) characterizes the existence
+of a successful report for any carrier, resolved header table and interpretation.
+It requires the exact signatures and the five laws. A valid implementation
+then permits creation with the empty stake in the initial state and preserves
+the invariant. A predicate that is always false fails this test for every
+report.
+
+The linked examples exercise several independent obligations.
+
+* [CharterRecord](CharterRecord.lean) connects the asset carrier and dependent
+  share field to the ordinary argument judgment. [CharterAccess](CharterAccess.lean)
+  checks receiver identity, call context and passing mode. A second tag
+  cannot substitute for the share's own asset.
+* [CharterPaths](CharterPaths.lean) uses the ownership of an incoming
+  place required again after a branch or on a loop back edge. A terminal
+  path can move the share. A path reaching the next use must restore its
+  shape. [CharterCapture](CharterCapture.lean) distinguishes returning a
+  proof from merely having a local proof in one arm.
+* [CharterResults](CharterResults.lean) proves which facts become available
+  through any successful output binding. [CharterReplay](CharterReplay.lean)
+  and [CharterConfirm](CharterConfirm.lean) check proof arguments, including
+  unnamed facts and out-of-order labels. The fact lookup model starts
+  after other hole strategies have run. [CharterCount](CharterCount.lean)
+  checks both sides of a contract over a shared record.
+
+The clause ledger checks the projection of each decided fixture on its
+relevant obligations. It separately records the earlier missing import
+of `exercise_charter`. On the implementation branch the old negative
+Reader fixture contradicts the call judgment, so `perm.charter` stays
+open. The audit reports it under `disputedExamples`. The companion
+decision replaces that fixture and adds a positive one. A whole review
+requires the exact corrected files, the current decision, every witness
+link and the same exhaustive proofs for both clauses.
+
 ### Determining contract entries at a call
 
 [DetermineTree](DetermineTree.lean) separates occurrences that need a

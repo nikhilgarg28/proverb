@@ -768,6 +768,16 @@ import Reference.Validity.DetermineCases
 import Reference.Validity.DetermineTypes
 import Reference.Validity.DetermineGives
 import Reference.Validity.DetermineReader
+import Reference.Validity.CharterResults
+import Reference.Validity.CharterReplay
+import Reference.Validity.CharterPaths
+import Reference.Validity.CharterCapture
+import Reference.Validity.CharterRecord
+import Reference.Validity.CharterAccess
+import Reference.Validity.CharterExamples
+import Reference.Validity.CharterCount
+import Reference.Validity.CharterClients
+import Reference.Validity.CharterConfirm
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases

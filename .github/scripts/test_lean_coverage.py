@@ -612,6 +612,48 @@ throw (CoreSpec.err rule "detail")
         with self.assertRaisesRegex(ValueError, 'must cite this clause'):
             check()
 
+    def test_replacement_only_closes_on_corrected_decided_examples(self):
+        yes = self.put('litmus/demo/yes.accept.prvb', '//~ spec: a.b')
+        old = '//~ spec: a.b\nfn inferred() {}'
+        new = '//~ spec: a.b\nfn explicit() {}'
+        no = self.put('litmus/demo/no.reject.prvb', old)
+        path = 'design/decisions/changed-sample.md'
+        decision = (f'# Correct example\n- **Rules or area:** `a.b`\n- **Source:** owner\n'
+                    f'- **Recorded in:** [test](../../{no})\n')
+        rows = {audit.VALIDITY + 'Example.lean': [dict(kind='theorem', name='test', rules=['a.b'])]}
+        part = dict(quote='Rule.', scope='All cases.', proofs=['Example.test'], exhaustive='Every case.')
+        companion = dict(decision='changed-sample', part=0, witnesses={no: 'Example.test'},
+                         replaces={no: hashlib.sha256(old.encode()).hexdigest()},
+                         sha256={no: hashlib.sha256(new.encode()).hexdigest()}, complete='Both reviewed.')
+        rec = dict(parts=[part], open='Old example contradicts rule.',
+                   witnesses={yes: 'Example.test'}, companion=companion)
+
+        def check():
+            row = dict(english='Rule.')
+            audit.attach_clauses({'a.b': row}, rows, {'a.b': rec}, {audit.CLAUSES: '{}'})
+            return row
+
+        base = check()
+        self.assertNotIn('complete', base)
+        self.assertNotIn(no, base['witnesses'])
+        self.assertEqual(base['disputedExamples'], [no])
+        self.put(no, new)
+        with self.assertRaisesRegex(ValueError, 'changed without its decision'):
+            check()
+        self.put(path, decision)
+        self.put(no, old)
+        with self.assertRaisesRegex(ValueError, 'reviewed example'):
+            check()
+        self.put(no, new)
+        current = check()
+        self.assertIn('complete', current)
+        self.assertNotIn('disputedExamples', current)
+        self.assertEqual(current['witnesses'][no], 'Example.test')
+        self.assertIn('open', rec)
+        companion['replaces'] = dict(companion['sha256'])
+        with self.assertRaisesRegex(ValueError, 'invalid replacement'):
+            check()
+
     def test_companion_review_moves_text_and_witnesses_together(self):
         yes = self.put('litmus/demo/yes.accept.prvb', '//~ spec: a.b')
         no = 'litmus-packages/demo/no.reject.json'

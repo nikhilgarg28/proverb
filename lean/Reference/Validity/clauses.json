@@ -6369,7 +6369,10 @@
           "DetermineReader.exact_reading",
           "DetermineReader.contract",
           "DetermineReader.spare",
-          "DetermineReader.mismatch"
+          "DetermineReader.mismatch",
+          "CharterRecord.agreement",
+          "CharterClients.borrowed",
+          "CharterClients.relay"
         ]
       },
       {
@@ -6620,7 +6623,13 @@
           "SparseCases.registers",
           "SparseCases.flags",
           "SparseCases.instruction_fact",
-          "ContractBoundary.pair_named"
+          "ContractBoundary.pair_named",
+          "CharterConfirm.ran",
+          "CharterConfirm.positional",
+          "CharterConfirm.named",
+          "CharterConfirm.relayed",
+          "CharterConfirm.omitted",
+          "CharterConfirm.disagrees"
         ]
       },
       {
@@ -6633,7 +6642,16 @@
           "ContractOutputs.facts",
           "ContractOutputs.available",
           "ContractOutputs.unnamed",
-          "ContractOutputs.all_unnamed"
+          "ContractOutputs.all_unnamed",
+          "CharterResults.learned",
+          "CharterResults.replay",
+          "CharterReplay.available",
+          "CharterReplay.explicit",
+          "CharterReplay.wildcard",
+          "CharterReplay.sparse",
+          "CharterReplay.twice",
+          "CharterReplay.wrong",
+          "CharterReplay.block"
         ]
       }
     ]
@@ -6659,7 +6677,9 @@
           "ContractColumns.hidden",
           "SparseCases.registers",
           "SparseCases.flags",
-          "SparseCases.instruction_fact"
+          "SparseCases.instruction_fact",
+          "CharterConfirm.positional",
+          "CharterReplay.wildcard"
         ]
       },
       {
@@ -6681,7 +6701,9 @@
           "ClosureInvocation.bound",
           "ClosureLocals.same_position",
           "ClosureNeedCases.written",
-          "ClosureNeedCases.two"
+          "ClosureNeedCases.two",
+          "CharterConfirm.named",
+          "CharterConfirm.ran"
         ]
       },
       {
@@ -6709,7 +6731,10 @@
           "SparseCases.tick_call",
           "ContractBoundary.prior_check",
           "ContractBoundary.ordinary",
-          "ContractBoundary.pair_named"
+          "ContractBoundary.pair_named",
+          "CharterConfirm.omitted",
+          "CharterConfirm.relayed",
+          "CharterConfirm.disagrees"
         ]
       },
       {
@@ -6724,7 +6749,11 @@
           "ContractOutputs.returned",
           "SparseCases.kept",
           "SparseCases.missing_output",
-          "SparseCases.repeated_output"
+          "SparseCases.repeated_output",
+          "CharterReplay.explicit",
+          "CharterReplay.sparse",
+          "CharterReplay.twice",
+          "CharterReplay.wrong"
         ]
       },
       {
@@ -6738,7 +6767,11 @@
           "ContractOutputs.unnamed",
           "ContractOutputs.all_unnamed",
           "SparseCases.later",
-          "SparseCases.mixed"
+          "SparseCases.mixed",
+          "CharterResults.learned",
+          "CharterResults.replay",
+          "CharterReplay.available",
+          "CharterReplay.block"
         ]
       },
       {
@@ -10281,7 +10314,10 @@
           "CharterMeaning.agrees",
           "CharterMeaning.complete",
           "CharterAdmission.possible",
-          "CharterLaws.agreement"
+          "CharterLaws.agreement",
+          "CharterClients.realizable",
+          "CharterClients.lawful",
+          "CharterClients.invalid"
         ]
       },
       {
@@ -18114,7 +18150,11 @@
           "StakeAsset.unchanged",
           "StakeAsset.mismatch",
           "StakeRename.overlap",
-          "StakeRename.wrap"
+          "StakeRename.wrap",
+          "CharterRecord.agreement",
+          "CharterRecord.indices",
+          "CharterClients.created",
+          "CharterClients.relay"
         ]
       }
     ],
@@ -18133,11 +18173,11 @@
     }
   },
   "perm.charter": {
-    "open": "Review the remaining charter examples, including callers involving local scope, contract outputs and moves. The Reader example on this base has the stale negative program. The owner chose both cases on #951. The two judgments below cover the corrected pair.",
+    "open": "The old negative Reader program repeats the same inferred borrow. CharterReader.spare proves that this borrow still succeeds. The owner chose a positive example and an explicit mismatch together on #951. The base review therefore remains open until the corrected sources and the decision are present.",
     "parts": [
       {
         "quote": "A charter is a type that says how permissions over one kind of thing combine. ``` trait Charter: Logical { logic fn join(a: Self, b: Self) -> Self; logic fn valid(a: Self) -> Prop; logic fn empty() -> Self;",
-        "scope": "Check the logical bound and the exact eight specialized member headers. The three data operations have types R × R → R, R → Prop and R. A client may infer the original asset from a written borrow after another share is created. Naming the second asset explicitly disagrees with that borrow.",
+        "scope": "Check the logical bound and the exact eight specialized member headers. The three data operations have types R × R → R, R → Prop and R. A client may infer the original asset from a written borrow after another share is created. Naming the second asset explicitly disagrees with that borrow. Validate carrier and index agreement at a wrapper, distinguish a borrowed place from a moved one and retain the resulting proof only in its scope. At a join check each path that reaches a later use.",
         "proofs": [
           "CharterSurface.listed",
           "CharterSurface.checked",
@@ -18155,12 +18195,90 @@
           "DetermineReader.exact_reading",
           "DetermineReader.contract",
           "DetermineReader.spare",
-          "DetermineReader.mismatch"
-        ]
+          "DetermineReader.mismatch",
+          "CharterResults.learned",
+          "CharterResults.known",
+          "CharterResults.checked",
+          "CharterResults.replay",
+          "CharterResults.mismatch",
+          "CharterReplay.available",
+          "CharterReplay.explicit",
+          "CharterReplay.wildcard",
+          "CharterReplay.sparse",
+          "CharterReplay.twice",
+          "CharterReplay.wrong",
+          "CharterReplay.block",
+          "CharterPaths.stepped",
+          "CharterPaths.checked",
+          "CharterPaths.survives",
+          "CharterPaths.returns",
+          "CharterPaths.shared",
+          "CharterPaths.differing",
+          "CharterPaths.loop",
+          "CharterPaths.record",
+          "CharterPaths.forwarded",
+          "CharterCapture.exported",
+          "CharterCapture.exited",
+          "CharterCapture.visible",
+          "CharterCapture.both",
+          "CharterCapture.sibling",
+          "CharterCapture.no_export",
+          "CharterCapture.local_only",
+          "CharterCapture.frozen",
+          "CharterCapture.snapshots",
+          "CharterRecord.asset",
+          "CharterRecord.packed",
+          "CharterRecord.agreement",
+          "CharterRecord.indices",
+          "CharterRecord.wrong_key",
+          "CharterAccess.passed",
+          "CharterAccess.reborrow",
+          "CharterAccess.logical",
+          "CharterAccess.by_value",
+          "CharterAccess.wrong_owner",
+          "CharterExamples.formed",
+          "CharterExamples.made",
+          "CharterExamples.generic",
+          "CharterExamples.absent",
+          "CharterExamples.different_carrier",
+          "CharterExamples.fresh",
+          "CharterExamples.packet",
+          "CharterExamples.peer",
+          "CharterExamples.snapshot",
+          "CharterExamples.owner",
+          "CharterCount.ran",
+          "CharterCount.carried",
+          "CharterCount.field",
+          "CharterCount.pre",
+          "CharterCount.post",
+          "CharterCount.written",
+          "CharterCount.required",
+          "CharterCount.impossible",
+          "CharterCount.chosen",
+          "CharterCount.arms",
+          "CharterClients.borrowed",
+          "CharterClients.relay",
+          "CharterClients.wrong_kind",
+          "CharterConfirm.ran",
+          "CharterConfirm.positional",
+          "CharterConfirm.named",
+          "CharterConfirm.relayed",
+          "CharterConfirm.omitted",
+          "CharterConfirm.disagrees",
+          "StakeAsset.preserved",
+          "StakeAsset.mismatch",
+          "ScopeTupleCharter.forward",
+          "ScopeTupleCharter.fabricate",
+          "ScopeTupleCharter.eight",
+          "ScopeTupleCharter.other",
+          "StakeProof.wrong_witness",
+          "StakeProof.constant_body"
+        ],
+        "exhaustive": "The finite slot enumeration covers the three data operations and five laws. Admission checks all specialized headers, including the Logical bound, modes, exact arities and dependent references. Existing trait rules govern additional declarations. Client examples are projected at their first relevant obligation."
       },
       {
         "quote": "logic fn comm(a: Self, b: Self) -> @(join(a, b) === join(b, a)); logic fn assoc(a: Self, b: Self, c: Self) -> @(join(join(a, b), c) === join(a, join(b, c))); logic fn unit(a: Self) -> @(join(a, empty()) === a); logic fn valid_part(a: Self, b: Self, v: @(valid(join(a, b)))) -> @(valid(a)); logic fn valid_empty() -> @(valid(empty())); } ```",
-        "scope": "Read earlier parameters at their exact positions. Interpret all five dependent results through the generic law judgment and prove equivalence to the semantic charter laws. For every supplied report, either a header or proof is missing or wrong, or installation gives the unique dictionary and a safe share history.",
+        "scope": "Read earlier parameters at their exact positions. Interpret all five dependent results through the generic law judgment and prove equivalence to the semantic charter laws. For every supplied report, either a header or proof is missing or wrong, or installation gives the unique dictionary and a safe share history. Applying the resulting dictionary to the empty stake gives a legal creation and a safe store.",
         "proofs": [
           "StakeEmpty.extends_iff",
           "StakeEmpty.unique",
@@ -18186,10 +18304,116 @@
           "CharterAdmission.admitted",
           "CharterAdmission.possible",
           "CharterAdmission.unique",
-          "CharterAdmission.safe"
-        ]
+          "CharterAdmission.safe",
+          "CharterClients.realizable",
+          "CharterClients.lawful",
+          "CharterClients.invalid",
+          "CharterClients.created"
+        ],
+        "exhaustive": "For an arbitrary carrier, signature and interpretation, existence of a successful admission report is equivalent to matching every header and satisfying all five law telescopes. Any two successes give the identical dictionary. Check each instantiated law, including its premise, against the ordinary generic call relation."
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus/perm-charter/charter-assets-carrier-variant-2.reject.prvb": "StakeAsset.mismatch",
+      "litmus/perm-charter/charter-assets-carrier.accept.prvb": "StakeAsset.preserved",
+      "litmus/perm-charter/charter-calls-before-erasure-variant-2.reject.prvb": "CharterPaths.forwarded",
+      "litmus/perm-charter/charter-calls-before-erasure-variant-3.reject.prvb": "CharterClients.relay",
+      "litmus/perm-charter/charter-calls-before-erasure-variant-4.reject.prvb": "CharterClients.wrong_kind",
+      "litmus/perm-charter/charter-calls-before-erasure.accept.prvb": "CharterPaths.forwarded",
+      "litmus/perm-charter/charter-creation-proof-variant-2.reject.prvb": "StakeProof.constant_body",
+      "litmus/perm-charter/charter-creation-proof-variant-3.reject.prvb": "StakeProof.wrong_witness",
+      "litmus/perm-charter/charter-creation-proof.accept.prvb": "CharterCapture.frozen",
+      "litmus/perm-charter/charter-laws-variant-2.reject.prvb": "CharterClients.invalid",
+      "litmus/perm-charter/charter-laws.accept.prvb": "CharterClients.lawful",
+      "litmus/perm-charter/charter-member-trait-index.reject.prvb": "CharterClients.relay",
+      "litmus/perm-charter/charter-member.accept.prvb": "CharterClients.borrowed",
+      "litmus/perm-charter/charter-proofs-branch-bindings-variant-2.reject.prvb": "CharterCapture.sibling",
+      "litmus/perm-charter/charter-proofs-branch-bindings-variant-3.accept.prvb": "CharterCapture.local_only",
+      "litmus/perm-charter/charter-proofs-branch-bindings-variant-4.reject.prvb": "CharterCapture.frozen",
+      "litmus/perm-charter/charter-proofs-branch-bindings.accept.prvb": "CharterCapture.both",
+      "litmus/perm-charter/charter-relay.accept.prvb": "CharterClients.borrowed",
+      "litmus/perm-charter/charter-result-tuples-variant-2.reject.prvb": "ScopeTupleCharter.fabricate",
+      "litmus/perm-charter/charter-result-tuples-variant-3.reject.prvb": "ScopeTupleCharter.eight",
+      "litmus/perm-charter/charter-result-tuples-variant-4.reject.prvb": "ScopeTupleCharter.other",
+      "litmus/perm-charter/charter-result-tuples.accept.prvb": "ScopeTupleCharter.forward",
+      "litmus/perm-charter/charter-results-scope-variant-2.reject.prvb": "CharterPaths.differing",
+      "litmus/perm-charter/charter-results-scope-variant-3.reject.prvb": "CharterCapture.no_export",
+      "litmus/perm-charter/charter-results-scope-variant-4.reject.prvb": "CharterPaths.loop",
+      "litmus/perm-charter/charter-results-scope-variant-5.reject.prvb": "CharterCapture.sibling",
+      "litmus/perm-charter/charter-results-scope-variant-6.reject.prvb": "CharterCapture.local_only",
+      "litmus/perm-charter/charter-results-scope-variant-7.accept.prvb": "CharterPaths.shared",
+      "litmus/perm-charter/charter-results-scope.accept.prvb": "CharterPaths.returns",
+      "litmus/perm-charter/charter-steps-borrow-records-variant-2.accept.prvb": "CharterAccess.reborrow",
+      "litmus/perm-charter/charter-steps-borrow-records-variant-3.reject.prvb": "CharterAccess.logical",
+      "litmus/perm-charter/charter-steps-borrow-records-variant-4.reject.prvb": "CharterAccess.by_value",
+      "litmus/perm-charter/charter-steps-borrow-records-variant-5.reject.prvb": "CharterAccess.logical",
+      "litmus/perm-charter/charter-steps-borrow-records.accept.prvb": "CharterExamples.packet",
+      "litmus/perm-charter/charter-steps-construct-records-variant-2.reject.prvb": "CharterExamples.fresh",
+      "litmus/perm-charter/charter-steps-construct-records.accept.prvb": "CharterExamples.made",
+      "litmus/perm-charter/charter-steps-proof-requirements-variant-2.reject.prvb": "CharterConfirm.omitted",
+      "litmus/perm-charter/charter-steps-proof-requirements-variant-3.reject.prvb": "CharterConfirm.disagrees",
+      "litmus/perm-charter/charter-steps-proof-requirements-variant-4.accept.prvb": "CharterConfirm.named",
+      "litmus/perm-charter/charter-steps-proof-requirements.accept.prvb": "CharterConfirm.positional",
+      "litmus/perm-charter/charter-steps-proof-results-variant-2.reject.prvb": "CharterCount.impossible",
+      "litmus/perm-charter/charter-steps-proof-results-variant-3.accept.prvb": "CharterReplay.wildcard",
+      "litmus/perm-charter/charter-steps-proof-results-variant-4.reject.prvb": "CharterReplay.block",
+      "litmus/perm-charter/charter-steps-proof-results-variant-5.accept.prvb": "CharterReplay.twice",
+      "litmus/perm-charter/charter-steps-proof-results-variant-6.accept.prvb": "CharterReplay.sparse",
+      "litmus/perm-charter/charter-steps-proof-results-variant-7.accept.prvb": "CharterReplay.block",
+      "litmus/perm-charter/charter-steps-proof-results-variant-8.reject.prvb": "CharterReplay.wrong",
+      "litmus/perm-charter/charter-steps-proof-results.accept.prvb": "CharterReplay.explicit",
+      "litmus/perm-charter/charter-steps-shared-state-variant-2.reject.prvb": "CharterCount.post",
+      "litmus/perm-charter/charter-steps-shared-state-variant-3.accept.prvb": "CharterCount.carried",
+      "litmus/perm-charter/charter-steps-shared-state-variant-4.reject.prvb": "CharterCount.pre",
+      "litmus/perm-charter/charter-steps-shared-state-variant-5.accept.prvb": "CharterCount.field",
+      "litmus/perm-charter/charter-steps-shared-state.accept.prvb": "CharterCount.carried",
+      "litmus/perm-charter/charter-steps-transfer-records-variant-2.reject.prvb": "CharterPaths.record",
+      "litmus/perm-charter/charter-steps-transfer-records-variant-3.reject.prvb": "CharterExamples.owner",
+      "litmus/perm-charter/charter-steps-transfer-records-variant-4.accept.prvb": "CharterAccess.reborrow",
+      "litmus/perm-charter/charter-steps-transfer-records.accept.prvb": "CharterExamples.packet",
+      "litmus/perm-charter/create-checks-charter.accept.prvb": "CharterClients.created",
+      "litmus/perm-charter/erased-charter-snapshots-variant-2.reject.prvb": "CharterCount.impossible",
+      "litmus/perm-charter/erased-charter-snapshots.accept.prvb": "CharterExamples.snapshot",
+      "litmus/perm-charter/generic-charter-records-variant-2.reject.prvb": "CharterExamples.fresh",
+      "litmus/perm-charter/generic-charter-records-variant-3.reject.prvb": "CharterExamples.absent",
+      "litmus/perm-charter/generic-charter-records-variant-4.reject.prvb": "CharterExamples.different_carrier",
+      "litmus/perm-charter/generic-charter-records.accept.prvb": "CharterExamples.generic",
+      "litmus/perm-charter/inherent-charter-contract-variant-2.reject.prvb": "CharterCount.impossible",
+      "litmus/perm-charter/inherent-charter-contract-variant-4.reject.prvb": "CharterReader.other",
+      "litmus/perm-charter/inherent-charter-contract.accept.prvb": "DetermineReader.spare",
+      "litmus/perm-charter/inherent-charter-owner-index-variant-2.accept.prvb": "CharterExamples.packet",
+      "litmus/perm-charter/inherent-charter-owner-index-variant-3.reject.prvb": "CharterExamples.peer",
+      "litmus/perm-charter/inherent-charter-owner-index.accept.prvb": "CharterExamples.packet",
+      "litmus/perm-charter/methods-charter-impl-bound-variant-2.reject.prvb": "CharterPaths.forwarded",
+      "litmus/perm-charter/methods-charter-impl-bound-variant-3.reject.prvb": "CharterPaths.forwarded",
+      "litmus/perm-charter/methods-charter-impl-bound-variant-4.accept.prvb": "CharterPaths.forwarded",
+      "litmus/perm-charter/methods-charter-impl-bound.accept.prvb": "CharterPaths.forwarded",
+      "litmus/perm-charter/snapshots-with-charter-actions-variant-2.reject.prvb": "CharterCapture.snapshots",
+      "litmus/perm-charter/snapshots-with-charter-actions-variant-3.reject.prvb": "CharterPaths.forwarded",
+      "litmus/perm-charter/snapshots-with-charter-actions.accept.prvb": "CharterCapture.snapshots",
+      "litmus/perm-charter/terminal-conditional-charter-arms-variant-2.reject.prvb": "CharterCount.arms",
+      "litmus/perm-charter/terminal-conditional-charter-arms.accept.prvb": "CharterCount.arms",
+      "litmus/perm-record/charter-bounded-permission.accept.prvb": "CharterExamples.formed"
+    },
+    "resolutionRejections": {
+      "litmus/life-alive/lifetime-charter-same-asset.reject.prvb": "error[P0100]: the module `std::lifetime` declares no `exercise_charter`"
+    },
+    "companion": {
+      "decision": "charter-spare-examples",
+      "part": 0,
+      "witnesses": {
+        "litmus/perm-charter/inherent-charter-spare.accept.prvb": "DetermineReader.spare",
+        "litmus/perm-charter/inherent-charter-contract-variant-3.reject.prvb": "DetermineReader.mismatch"
+      },
+      "sha256": {
+        "litmus/perm-charter/inherent-charter-spare.accept.prvb": "c4c0ebe238fe91c392220f5c80e34ea507506d9671b00e50af8fdc620b10c27e",
+        "litmus/perm-charter/inherent-charter-contract-variant-3.reject.prvb": "e21a1253071f5b76e16fba210528453af3bee9aead6144e3f5a33ada9172caa4"
+      },
+      "replaces": {
+        "litmus/perm-charter/inherent-charter-contract-variant-3.reject.prvb": "c0aada93266dd53af2e31728b9bb8096b3e01e0036ac46dd405779cc44c7eb94"
+      },
+      "complete": "The charter interface at resolved member headers, the laws of any admissible interpretation and their availability to clients are fully covered. Decided examples project the corresponding obligations at typed calls, dependent fields, proof positions and control flow. A missing import is tracked separately."
+    }
   },
   "perm.charter.empty": {
     "complete": "The judgment takes the logical carrier, operations and the other four laws as inputs. Existence of an extension, presentation of a witness, the empty pool, construction of values and actual issue of shares are separate judgments. Both direct examples instantiate the same one-element algebra.",
@@ -18213,7 +18437,8 @@
           "StakeEmpty.trivial_charter",
           "StakeEmpty.impossible",
           "CharterLaws.empty",
-          "CharterInstall.history"
+          "CharterInstall.history",
+          "CharterClients.invalid"
         ]
       },
       {
@@ -18607,7 +18832,8 @@
           "StakeHistory.operations",
           "StakeBoundary.wrong_split",
           "StakeBoundary.all_frames",
-          "StakeBoundary.missing_proof"
+          "StakeBoundary.missing_proof",
+          "CharterClients.created"
         ]
       },
       {
@@ -19126,7 +19352,9 @@
           "StakeHistory.empty",
           "StakeBoundary.carrier",
           "StakeBoundary.missing_proof",
-          "StakeRename.runtime"
+          "StakeRename.runtime",
+          "CharterCapture.frozen",
+          "CharterClients.created"
         ]
       },
       {

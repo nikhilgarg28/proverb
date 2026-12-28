@@ -453,9 +453,11 @@ def active_review(key, record):
     if 'companion' not in record:
         return record
     other = record['companion']
-    examples = isinstance(other, dict) and other.keys() == {'decision', 'part', 'sha256', 'witnesses'}
+    fields = {'decision', 'part', 'sha256', 'witnesses'}
+    replaces = isinstance(other, dict) and other.keys() == fields | {'replaces', 'complete'}
+    examples = replaces or isinstance(other, dict) and other.keys() == fields
     require(isinstance(other, dict) and (examples or other.keys() == {'rfc', 'part', 'quote', 'witnesses'})
-            and 'complete' in record and isinstance(record.get('witnesses'), dict)
+            and ('open' if replaces else 'complete') in record and isinstance(record.get('witnesses'), dict)
             and type(other['part']) is int and 0 <= other['part'] < len(record.get('parts', []))
             and (examples or isinstance(other['quote'], str) and other['quote'].strip()),
             f'{key}: invalid companion review')
@@ -466,7 +468,26 @@ def active_review(key, record):
             f'{key}: companion witnesses must cite this clause and extend the base set')
     review = {k: v for k, v in record.items() if k != 'companion'}
     if examples:
-        if decided_examples(key, other):
+        decided = decided_examples(key, other)
+        if replaces:
+            # A corrected fixture can close an open review only on the
+            # companion revision. Never credit its proof to the old source.
+            old = other['replaces']
+            require('complete' not in record and isinstance(other['complete'], str)
+                    and other['complete'].strip() and isinstance(old, dict) and old
+                    and old.keys() <= extra.keys() and old.keys().isdisjoint(record.get('resolutionRejections', {}))
+                    and all(isinstance(d, str) and re.fullmatch(r'[0-9a-f]{64}', d)
+                            and d != other['sha256'][p] for p, d in old.items()),
+                    f'{key}: invalid replacement review')
+            if decided:
+                del review['open']
+                review['complete'] = other['complete']
+            else:
+                for path, digest in old.items():
+                    source = ROOT / path
+                    require(source.is_file() and hashlib.sha256(source.read_bytes()).hexdigest() == digest,
+                            f'{key}: disputed example changed without its decision: {path}')
+        if decided:
             review['witnesses'] = {**record['witnesses'], **extra}
         return review
     number = other['rfc']
@@ -550,10 +571,12 @@ def attach_clauses(index, audit, records, changed):
         for key in keys:
             conflicts.setdefault(key, []).append(pair)
     for key, row in index.items():
+        record = active_review(key, records.get(key, {}))
         row.pop('conflictingExamples', None)
+        row.pop('disputedExamples', None)
         if key in conflicts:
             row['conflictingExamples'] = conflicts[key]
-            require('complete' not in records.get(key, {}),
+            require('complete' not in record,
                     f'{key}: opposite verdicts for identical source in {conflicts[key]}')
         body = ' '.join(row['english'].split())
         revisions = amendments.get(key, [])
@@ -566,7 +589,6 @@ def attach_clauses(index, audit, records, changed):
         row['unmapped'] = [body]
         if key not in records:
             continue
-        record = active_review(key, records[key])
         unchanged = CLAUSES not in changed or previous.get(key) == records[key]
         review = 'complete' if 'complete' in record else 'open'
         require(record.keys() - {'witnesses', 'resolutionRejections'} == {'parts', review}
@@ -577,8 +599,13 @@ def attach_clauses(index, audit, records, changed):
                 f'{key}: resolution rejections require a semantic witness map')
         if key in witnesses:
             mapped = record['witnesses']
+            disputed = set()
+            if review == 'open' and 'companion' in records[key]:
+                disputed = set(records[key]['companion'].get('replaces', {}))
+                if disputed:
+                    row['disputedExamples'] = sorted(disputed)
             require(isinstance(mapped, dict) and mapped and set(mapped).isdisjoint(early)
-                    and set(mapped) | set(early) == witnesses[key],
+                    and set(mapped) | set(early) | disputed == witnesses[key],
                     f'{key}: semantic witnesses differ from attributed litmus cases')
             # Files with only an earlier resolution error cannot witness
             # typing or execution. Pin the exact expected error to the file.
@@ -942,6 +969,9 @@ def main():
                      f"{joint['unassessed']} await assessment.")
     for yes, no in sorted({pair for row in index.values() for pair in row.get('conflictingExamples', [])}):
         lines.append(f'Opposite verdicts on the same single-file source in {yes} and {no}.')
+    for key, row in sorted(index.items()):
+        for path in row.get('disputedExamples', []):
+            lines.append(f'Whole-rule review of {key} remains open for the disputed example {path}.')
     if args.runs:
         lines += dashboard(index)
     if args.surrounding:

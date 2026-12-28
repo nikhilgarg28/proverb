@@ -80,7 +80,7 @@ theorem formed (c : Nat) :
     (stage env).check (.type c) = .ok (.logical c) ↔ Eligible env c := by
   rw [Stage.accepts]; exact ⟨fun h => by cases h; assumption,.type⟩
 
--- spec: perm.asset
+-- spec: perm.asset perm.charter
 theorem preserved (ok : Eligible env v.carrier) :
     (stage env).check (.pass v.carrier v) = .ok (.asset v) := by
   cases v; exact (Stage.accepts ..).mpr (.pass ok)
@@ -91,7 +91,7 @@ theorem unchanged (h : Valid env req (.asset a)) :
   cases h with
   | pass ok => exact ⟨rfl,ok⟩
 
--- spec: perm.asset
+-- spec: perm.asset perm.charter
 theorem mismatch (a : Asset) (bad : c ≠ a.carrier) :
     (stage env).check (.pass c a) = .error () := by
   rw [Stage.errors]; rintro ⟨_,h⟩; cases h; exact bad rfl

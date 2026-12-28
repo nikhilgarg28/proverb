@@ -1496,6 +1496,35 @@
     }
   },
   "Proof obligations": {
+    "CharterConfirm": {
+      "Reference.Validity.CharterConfirm.run": ["disagrees", "named", "omitted", "positional", "relayed"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.CharterConfirm.run": ["ran"]
+    },
+    "CharterCount": {
+      "Reference.Validity.CharterCount.choose": ["arms"],
+      "Reference.Validity.CharterCount.run": ["carried", "pre"],
+      "Reference.Validity.CharterResults.check": ["impossible", "required"],
+      "Reference.Validity.Stage.check": ["field", "post"],
+      "Reference.Validity.StakeProof.supply": ["written"],
+      "stage": ["branch", "stage"],
+      "verdict Reference.Validity.CharterCount.choose": ["chosen"],
+      "verdict Reference.Validity.CharterCount.run": ["ran"]
+    },
+    "CharterCapture": {
+      "Reference.Validity.CharterCapture.exitScope": ["both", "local_only", "no_export", "sibling"],
+      "Reference.Validity.CharterCapture.exports": ["exported"],
+      "Reference.Validity.Stage.check": ["frozen"],
+      "evidence": ["snapshots", "visible"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.CharterCapture.exitScope": ["exited"]
+    },
+    "CharterResults": {
+      "Reference.Validity.Stage.check": ["mismatch"],
+      "evidence": ["known", "learned", "replay"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.CharterResults.check": ["checked"]
+    },
     "DetermineAgreement": {
       "Reference.Validity.DetermineAgreement.agrees": ["agreed"],
       "evidence": ["every", "same", "semantic", "type_fixed"],
@@ -4130,6 +4159,43 @@
     }
   },
   "Source typing": {
+    "CharterClients": {
+      "Reference.Validity.CharterResults.check": ["wrong_kind"],
+      "Reference.Validity.Stage.check": ["invalid", "relay"],
+      "evidence": ["borrowed", "created", "lawful", "realizable"]
+    },
+    "CharterExamples": {
+      "Reference.Validity.CharterAccess.pass": ["packet", "peer", "snapshot"],
+      "Reference.Validity.CharterRecord.pack": ["absent", "different_carrier", "fresh", "generic", "made"],
+      "Reference.Validity.Stage.check": ["owner"],
+      "evidence": ["formed"]
+    },
+    "CharterAccess": {
+      "Reference.Validity.CharterAccess.pass": ["logical", "reborrow"],
+      "Reference.Validity.Stage.check": ["by_value", "wrong_owner"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.CharterAccess.pass": ["passed"]
+    },
+    "CharterRecord": {
+      "Reference.Validity.Stage.check": ["wrong_key"],
+      "evidence": ["agreement", "indices"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.CharterRecord.pack": ["packed"],
+      "verdict Reference.Validity.StakeAsset.check": ["asset"]
+    },
+    "CharterPaths": {
+      "Reference.Validity.CharterPaths.check": ["differing", "record", "returns", "shared"],
+      "Reference.Validity.CharterPaths.step": ["loop"],
+      "Reference.Validity.EntryStore.run": ["forwarded"],
+      "evidence": ["survives"],
+      "stage": ["branches", "stage"],
+      "verdict Reference.Validity.CharterPaths.check": ["checked"],
+      "verdict Reference.Validity.CharterPaths.step": ["stepped"]
+    },
+    "CharterReplay": {
+      "Reference.Validity.CharterReplay.replay": ["available", "explicit", "sparse", "twice", "wildcard", "wrong"],
+      "evidence": ["block"]
+    },
     "DetermineReader": {
       "Reference.Validity.Stage.check": ["contract", "spare"],
       "evidence": ["exact_reading", "mismatch"]

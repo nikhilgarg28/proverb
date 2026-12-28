@@ -8044,5 +8044,83 @@
         "scope": "Generic agreement for the written borrow plus receiver matching is equivalent to the charter client judgment."
       }
     ]
+  },
+  "Charter clients and contract evidence": {
+    "rules": [
+      "fn.contract.determined",
+      "fn.contract.explicit",
+      "fn.contract.explicit.named",
+      "gen.trait.laws",
+      "perm.asset",
+      "perm.charter",
+      "perm.charter.empty",
+      "perm.invariant",
+      "perm.rules"
+    ],
+    "open": "Extend the corresponding general judgments to every contract boundary, including nested calls and explicit proof construction.",
+    "evidence": [
+      {
+        "proof": "CharterClients.realizable",
+        "rules": [
+          "perm.charter",
+          "gen.trait.laws"
+        ],
+        "scope": "A realizable declaration is exactly a matching signature with the five ordinary laws."
+      },
+      {
+        "proof": "CharterClients.invalid",
+        "rules": [
+          "perm.charter",
+          "gen.trait.laws",
+          "perm.charter.empty"
+        ],
+        "scope": "A false validity predicate refutes the required empty law in every possible report."
+      },
+      {
+        "proof": "CharterClients.created",
+        "rules": [
+          "perm.charter",
+          "perm.asset",
+          "perm.invariant",
+          "perm.rules"
+        ],
+        "scope": "An admitted dictionary supplies the empty stake of a fresh legal share and the invariant at the new state."
+      },
+      {
+        "proof": "CharterCapture.frozen",
+        "rules": [
+          "perm.charter",
+          "perm.rules"
+        ],
+        "scope": "An explicit proof of validity for the original snapshot cannot certify a different version without transport."
+      },
+      {
+        "proof": "CharterRecord.agreement",
+        "rules": [
+          "perm.charter",
+          "perm.asset",
+          "fn.contract.determined"
+        ],
+        "scope": "Packing checks the carrier and both generic arguments of a dependent share field after transport."
+      },
+      {
+        "proof": "CharterResults.replay",
+        "rules": [
+          "perm.charter",
+          "fn.contract.explicit",
+          "fn.contract.explicit.named"
+        ],
+        "scope": "Known facts at replay are exactly those previously available or supplied by the called declaration, regardless of output names."
+      },
+      {
+        "proof": "CharterConfirm.ran",
+        "rules": [
+          "perm.charter",
+          "fn.contract.explicit",
+          "fn.contract.explicit.named"
+        ],
+        "scope": "Positional and named calls check the same evidence after alignment, including an omitted argument at a named position."
+      }
+    ]
   }
 }

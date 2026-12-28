@@ -94,14 +94,14 @@ theorem frozen (old now : Nat) (changed : old ≠ now) :
     (stage (.valid (.frozen now))).check saved = .error () :=
   ⟨(Stage.accepts ..).mpr ⟨rfl,rfl⟩,reject (by simp [changed])⟩
 
--- spec: perm.rules
+-- spec: perm.rules perm.charter
 theorem constant_body (old now : Nat) (diff : old ≠ now) (v : R) (ok : valid v) :
     let s : Values R := ⟨fun _ => v,fun _ => v⟩
     Means s (.valid (.frozen old)) ∧ Means s (.valid (.frozen now)) ∧
       (stage (.valid (.frozen now))).check (.valid (.frozen old)) = .error () :=
   ⟨ok,ok,(frozen old now diff).2⟩
 
--- spec: perm.asset perm.rules
+-- spec: perm.asset perm.rules perm.charter
 theorem wrong_witness (v : Term) (n m : Nat) :
     (stage (.valid v)).check (.numeric n m) = .error () :=
   reject (by intro h; cases h)

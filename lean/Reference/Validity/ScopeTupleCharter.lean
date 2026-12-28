@@ -28,11 +28,11 @@ theorem indices (w : World) (asset number deed stake proof : Nat) :
       asset = deed ∧ w.initial 0 = stake ∧ number = proof ∧ proof = 7 := by
   simp [Carries,share,fixed,prior,expected,VersionRead.subst,TupleValues.read,observed]
 
--- spec: perm.tuple
+-- spec: perm.tuple perm.charter
 theorem forward (w : World) (a : Nat) : Carries w a 7 a (w.initial 0) 7 :=
   (indices ..).mpr ⟨rfl,rfl,rfl,rfl⟩
 
--- spec: perm.tuple
+-- spec: perm.tuple perm.charter
 theorem fabricate (rules : TupleOperand.Rules) (w : World) (a : Nat) :
     let g := TupleOperand.Goal.mk (prior a 7) (expected w (prior a 7) share)
     (TupleOperand.stage rules g).check .hole = .error () := by
@@ -42,12 +42,12 @@ theorem fabricate (rules : TupleOperand.Rules) (w : World) (a : Nat) :
   have bad := ((TupleOperand.obligation ..).mp h).1
   cases bad
 
--- spec: perm.tuple
+-- spec: perm.tuple perm.charter
 theorem eight (w : World) (a : Nat) : ¬ Carries w a 8 a (w.initial 0) 7 := by
   rw [indices]
   exact fun h => (by decide : (8 : Nat) ≠ 7) h.2.2.1
 
--- spec: perm.tuple
+-- spec: perm.tuple perm.charter
 theorem other (w : World) (different : original ≠ saved) :
     ¬ Carries w original 7 saved (w.initial 0) 7 :=
   fun h => different ((indices ..).mp h).1

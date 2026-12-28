@@ -2864,6 +2864,56 @@ example :
 
 end
 
+section
+open Validity.CharterExamples (wrap eligible)
+open Validity.CharterPaths (held)
+open Validity.CharterCapture (localProof)
+
+example :
+    RuleTask.apply (some (Transforms.CharterRecord.stage eligible (wrap 1 5 42))) .pending =
+      .advance (.filled (wrap 1 5 42)) := rfl
+
+example :
+    RuleTask.apply (some (Transforms.CharterRecord.stage eligible
+      { wrap 1 5 42 with owned := ⟨1,6,0⟩ })) .pending = .reject () := rfl
+
+example :
+    let x := wrap 1 5 42
+    RuleTask.apply (some (Transforms.CharterAccess.stage eligible
+      ⟨.erased,x.declared,.shared,.shared,x⟩)) .pending =
+        .advance (.filled (some x)) := rfl
+
+example :
+    RuleTask.apply (some (Transforms.CharterCount.stage
+      ⟨wrap 1 5 42,some 41,42⟩)) .pending = .reject () := rfl
+
+example :
+    RuleTask.apply (some (Transforms.CharterCount.branch (.flag false))) .pending =
+        .advance (.filled false) := rfl
+
+example :
+    RuleTask.apply (some (Transforms.CharterPaths.stage held
+      ⟨[.give],.back⟩)) .pending = .reject () := rfl
+
+example :
+    RuleTask.apply (some (Transforms.CharterPaths.branches held
+      [⟨[.give],.terminal⟩,⟨[.borrow],.later⟩])) .pending =
+        .advance (.filled [none,held]) := rfl
+
+example :
+    RuleTask.apply (some (Transforms.CharterCapture.stage [] (some 0)
+      [localProof 0,⟨[],.implicitProof⟩])) .pending = .reject () := rfl
+
+example :
+    RuleTask.apply (some (Transforms.CharterResults.stage [(.fact 0,none)] 0
+      .implicitProof)) .pending = .advance (.filled 0) := rfl
+
+example :
+    RuleTask.apply (some (Transforms.CharterConfirm.stage [] 42
+      (.named [(2,.value),(1,.written 42)]))) .pending = .advance (.filled 42) := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -3269,7 +3319,12 @@ run_cmd do
         `Reference.Validity.DetermineSubstitute, `Reference.Validity.DetermineSignature,
         `Reference.Validity.DetermineScope, `Reference.Validity.DeterminePlan,
         `Reference.Validity.DetermineCases, `Reference.Validity.DetermineTypes,
-        `Reference.Validity.DetermineGives, `Reference.Validity.DetermineReader].any
+        `Reference.Validity.DetermineGives, `Reference.Validity.DetermineReader,
+        `Reference.Validity.CharterResults, `Reference.Validity.CharterReplay,
+        `Reference.Validity.CharterPaths, `Reference.Validity.CharterCapture,
+        `Reference.Validity.CharterRecord, `Reference.Validity.CharterAccess,
+        `Reference.Validity.CharterExamples, `Reference.Validity.CharterCount,
+        `Reference.Validity.CharterClients, `Reference.Validity.CharterConfirm].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do
