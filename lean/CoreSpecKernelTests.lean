@@ -514,7 +514,7 @@ def main : IO UInt32 := do
   -- or a caller. Mutate the receiver independently of its associated value.
   let some family := dropCases.find? (·.name == "an associated value declared Copy that is Copy")
     | throw (IO.userError "missing Family class control")
-  for (ty,requireCopy,expect) in [(Ty.bool,true,"ok"), (.named "Ticket" [] [] [],false,"ok"),
+  for (ty,requireCopy,expect) in [((.bool : Ty),true,"ok"), (.named "Ticket" [] [] [],false,"ok"),
       (.named "Ticket" [] [] [],true,"core.check.trait")] do
     let test := {family with
       traits := family.traits.map fun t => { t with paramClasses := [("Self",requireCopy,true)] }
