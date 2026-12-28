@@ -702,6 +702,46 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Opening generic members and trait defaults
+
+[`logic.unfold.defaults` and `logic.unfold.generic`](../../../spec/22-logical-unfolding.md)
+govern two different ways to use a member. A default can rely on the
+declared contract and laws of another member. Opening a body also
+requires a concrete source declaration available in the environment
+where the call was checked.
+
+[DefaultBody](DefaultBody.lean) checks the declaration interface at
+a fresh, rigid Self. Replacing all the member bodies leaves the input
+to the default check unchanged. [DefaultSchedule](DefaultSchedule.lean)
+labels paths of the signature scheduler with the actual jobs fired.
+Every successful path checks each requested declaration key exactly
+once, even when that key occurs repeatedly. A failed path identifies
+a rejection by the ordinary abstract body judgment. The latter is a
+stage parameter. These results cover every finite batch with a
+feasible dependency order.
+
+[DefaultAccess](DefaultAccess.lean) separates the instantiated
+interface from the optional body owner. An explicit override uses
+its own implementation context. Inherited and bound-only slots
+supply no body. [GenericBody](GenericBody.lean) checks the assigned
+head at the declaration's abstract parameters and requires every
+residual evidence assumption to come from the declared bounds.
+[GenericAccess](GenericAccess.lean) retains every ordinary candidate
+slot through lookup. Dropping one because it has no body could make
+an ambiguous request appear unique. Every successful receipt fixes
+the full argument vector. Development and release decisions agree
+even on the exact equation.
+
+[DefaultCases](DefaultCases.lean) and [GenericCases](GenericCases.lean)
+exercise the relevant subjudgments of six default and four generic
+fixtures. They include a nested inherited call, an explicit override,
+a trait signature, a captured model argument and a concrete-only
+implementation at abstract and concrete receivers. These judgments
+consume resolved candidate lists, declared assumptions, normalized
+types and the residual obligations of ordinary entailment. They do
+not perform inference, discharge the obligations of the original
+body or prove correspondence with either compiler.
+
 ### Who can open a logical body
 
 An alias of `Wrap<u32>` and `Wrap<bool>` can share a receiver

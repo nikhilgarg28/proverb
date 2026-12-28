@@ -6876,7 +6876,7 @@
       },
       {
         "quote": "Aliases preserve the underlying constructor; equal models, layouts, short names or erased indices never merge unrelated constructors or modules. Built-in constructors retain their distinct identities (including tuple arity).",
-        "scope": "Resolve through each alias. The named key includes the declaring unit. Distinct built-in tags remain distinct and tuple arity is part of identity. Captured arguments remain in the equation even when the outer constructor is shared.",
+        "scope": "Resolve through each alias. The named key includes the declaring unit. Distinct built-in tags remain distinct and tuple arity is part of identity. Captured arguments remain in the equation even when the outer constructor is shared. Applications at two types can pass the same access check and retain different equation operands.",
         "exhaustive": "The exact key result covers every constructor form and arbitrary arguments independent of representation, spelling and model. Equality of the resulting left applications implies equality of the complete argument vector.",
         "proofs": [
           "BodyContext.canonical",
@@ -6886,7 +6886,8 @@
           "BodyLookup.distinct",
           "BodyCases.identities",
           "BodyCases.instances",
-          "BodyCases.other"
+          "BodyCases.other",
+          "GenericCases.distinct"
         ]
       },
       {
@@ -6917,6 +6918,84 @@
       "litmus-packages/logical-unfolding/separate-inherent-blocks.accept.json": "BodyCases.blocks",
       "litmus-packages/logical-unfolding/sibling-implementation.reject.json": "BodyCases.direction",
       "litmus-packages/logical-unfolding/trait-to-inherent.accept.json": "BodyCases.blocks"
+    }
+  },
+  "logic.unfold.defaults": {
+    "complete": "RFC 0046 retains the default access policy. The unit is a resolved default declaration with its abstract Self binder, member interfaces and a keyed body job. Repeated references share that job. Ordinary checking of the resulting body is a stage parameter.",
+    "parts": [
+      {
+        "quote": "A trait default is checked once with Self abstract and has no implementation context.",
+        "scope": "Each default job takes the original body and bounds at a fresh Self identity and has no implementation receiver. The scheduler selects a declaration key once, independently of how often it occurs.",
+        "exhaustive": "Every derivation has a trace without repeated sites. Every successful final table contains a valid result for each requested declaration and the trace visits each exactly once. Finite acyclic schedules finish and agree, and any rejection is a rejection of the abstract job.",
+        "proofs": [
+          "DefaultBody.prepared",
+          "DefaultBody.no_receiver",
+          "DefaultSchedule.requested",
+          "DefaultSchedule.recorded",
+          "DefaultSchedule.once",
+          "DefaultSchedule.checked",
+          "DefaultSchedule.failed_job",
+          "DefaultSchedule.finishes",
+          "DefaultSchedule.agree",
+          "DefaultCases.repeated"
+        ]
+      },
+      {
+        "quote": "Calls to trait members there use their declared contracts and laws, not default bodies.",
+        "scope": "Every member contributes exactly its declared contract and laws instantiated at the abstract Self. Another implementation body cannot change this job or supply permission to the trait.",
+        "exhaustive": "The proof covers every list of signatures and any reassignment of bodies. No member-only request in that context can return a receipt, even when an override is visible.",
+        "proofs": [
+          "DefaultBody.visible",
+          "DefaultBody.opaque_calls",
+          "DefaultBody.prepared",
+          "DefaultAccess.trait_site",
+          "GenericAccess.abstract_self",
+          "DefaultCases.contract",
+          "DefaultCases.abstract_default",
+          "DefaultCases.trait_signature"
+        ]
+      },
+      {
+        "quote": "An inherited default retains this status in each implementation, even if no override is present or the trait is in an otherwise authorized module.",
+        "scope": "An inherited member has only its interface. No caller, attached code, current implementation or specialization can expose its body. A candidate lacking an available body still counts for ambiguity.",
+        "exhaustive": "For all candidate lists, the presence of a slot for inherited or evidence-only dispatch precludes a successful opening. This includes singletons and mixed selections.",
+        "proofs": [
+          "DefaultAccess.supplied",
+          "DefaultAccess.inherited",
+          "GenericBody.resolved",
+          "GenericBody.unavailable",
+          "GenericBody.hidden",
+          "GenericAccess.unique",
+          "GenericAccess.accepted",
+          "GenericAccess.rejected",
+          "GenericAccess.opaque_slot",
+          "GenericAccess.no_default",
+          "GenericAccess.ambiguity",
+          "DefaultCases.inheritance",
+          "GenericCases.bound_only"
+        ]
+      },
+      {
+        "quote": "An explicitly supplied override has its own implementation context; opening a wrapper does not open any inherited default it calls.",
+        "scope": "The override supplies its own declaring context subject to ordinary placement and lookup. One expansion of a wrapper retains the nested call with no authority to open an inherited body.",
+        "exhaustive": "For every checked override the permission test is equivalent to placement, ancestry and receiver equality. Every exposed call still needs its own authorized lookup.",
+        "proofs": [
+          "DefaultAccess.override_at",
+          "GenericAccess.wrapper",
+          "GenericAccess.accepted",
+          "DefaultCases.inheritance",
+          "DefaultCases.wrapper",
+          "DefaultCases.proof_body"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/logical-unfolding/abstract-default.reject.json": "DefaultCases.abstract_default",
+      "litmus-packages/logical-unfolding/inherited-default.reject.json": "DefaultCases.inheritance",
+      "litmus-packages/logical-unfolding/supplied-override.accept.json": "DefaultCases.inheritance",
+      "litmus-packages/logical-unfolding/wrapper-keeps-default-opaque.reject.json": "DefaultCases.wrapper",
+      "litmus-packages/unfold-term/trait-signature-unfold.reject.json": "DefaultCases.trait_signature",
+      "litmus/unfold-term/proof-bodies-alias-equations.accept.prvb": "DefaultCases.proof_body"
     }
   },
   "logic.unfold.dependencies": {
@@ -7061,6 +7140,78 @@
       "litmus-packages/unfold-term/signature-caller-sees-body.accept.json": "DependencyCases.imported"
     }
   },
+  "logic.unfold.generic": {
+    "complete": "At an ordinary resolved generic application, the environment contains the head at rigid declaration parameters and the declared evidence. Ordinary checking supplies the full assignments, residual parameter hypotheses after entailment and applicable candidate slots. Opening verifies the resulting abstract instance and cannot use later specialization to change it.",
+    "parts": [
+      {
+        "quote": "A generic implementation is checked with its parameters abstract and only its declared bounds.",
+        "scope": "Compare the instantiated candidate head to the normalized abstract application. Every residual hypothesis of the derivation must be declared. Apply this to the complete instance, including captured argument versions.",
+        "exhaustive": "For every assignment and finite hypothesis list the test is exact. Missing a single needed bound excludes this request, and the resulting left application uniquely determines all arguments.",
+        "proofs": [
+          "GenericBody.established",
+          "GenericBody.missing_bound",
+          "GenericAccess.arguments",
+          "GenericCases.entry",
+          "GenericCases.generic"
+        ]
+      },
+      {
+        "quote": "A logical body may be opened only when its supplied declaration and applicable implementation can be selected in that abstract environment.",
+        "scope": "Retain exactly one applicable, supplied and already checked declaration in the abstract environment. Require ordinary application, coherence, visibility and body access before obtaining its equation.",
+        "exhaustive": "Every source and candidate list, including missing and ambiguous supplies, has exactly the permitted outcome. Mapping to body requests preserves every ordinary slot.",
+        "proofs": [
+          "DefaultAccess.supplied",
+          "GenericBody.resolved",
+          "GenericBody.unavailable",
+          "GenericAccess.unique",
+          "GenericAccess.accepted",
+          "GenericAccess.rejected",
+          "GenericAccess.ambiguity",
+          "GenericCases.generic"
+        ]
+      },
+      {
+        "quote": "A call available solely through a parameter's trait evidence remains opaque.",
+        "scope": "Evidence suffices for an ordinary contract but provides no definition. A call constrained to a member in a default also has no opening authority.",
+        "exhaustive": "The absence proof holds for every call containing an evidence-only slot and every potential body.",
+        "proofs": [
+          "GenericBody.hidden",
+          "GenericAccess.opaque_slot",
+          "GenericAccess.no_default",
+          "GenericAccess.abstract_self",
+          "GenericCases.bound_only"
+        ]
+      },
+      {
+        "quote": "Opening a member of Wrap<T> does not use an implementation specific to Wrap<u32> unless ordinary type checking already establishes that application.",
+        "scope": "A concrete-only implementation cannot be opened at a different abstract head. Sharing an outer constructor leaves the exact call operands distinct.",
+        "exhaustive": "Every mismatched instance head excludes a request. At an established concrete instance the same selection test applies and retains all arguments.",
+        "proofs": [
+          "GenericBody.specialized",
+          "GenericAccess.arguments",
+          "GenericCases.concrete_only",
+          "GenericCases.distinct"
+        ]
+      },
+      {
+        "quote": "Development and release builds admit exactly the same openings.",
+        "scope": "Release specialization retains exactly the declaration-site decision.",
+        "exhaustive": "Equality is of the entire result for all places, calls and release receiver choices, including rejection and the exact checked receipt.",
+        "proofs": [
+          "GenericAccess.same",
+          "GenericCases.generic",
+          "GenericCases.concrete_only",
+          "GenericCases.bound_only"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/logical-unfolding/bound-only-dispatch.reject.json": "GenericCases.bound_only",
+      "litmus-packages/logical-unfolding/generic-receiver.accept.json": "GenericCases.generic",
+      "litmus-packages/logical-unfolding/same-constructor-distinct-applications.reject.json": "GenericCases.distinct",
+      "litmus/unfold-term/openings-generic-entry-captures.accept.prvb": "GenericCases.entry"
+    }
+  },
   "logic.unfold.helpers": {
     "complete": "RFC 0046 keeps access to checked free pure logical bodies directional. These judgments consume the effective name visibility, ordinarily selected body, resolved owner and instantiated arguments. The returned equation contains exactly one expansion.",
     "parts": [
@@ -7111,14 +7262,15 @@
       },
       {
         "quote": "Helper calls inside an opened body remain opaque until separately opened under their own access rules.",
-        "scope": "An opening supplies only the substituted outer body. An introduced call remains an ordinary opaque application. An explicit further request needs its own permission and must reach that call.",
+        "scope": "An opening supplies only the substituted outer body. An introduced call remains an ordinary opaque application. An explicit further request needs its own permission and must reach that call. A nested inherited default remains unavailable after any successful wrapper expansion.",
         "exhaustive": "For every successful output, substitution fixes the entire right side. Any call at a resolved redex stays stuck under ordinary reduction and each named body grant requires the corresponding access test.",
         "proofs": [
           "BodySite.one_layer",
           "BodyLookup.found",
           "BodyLookup.named",
           "HelperCases.ordered",
-          "HelperCases.nested"
+          "HelperCases.nested",
+          "GenericAccess.wrapper"
         ]
       }
     ],
@@ -7144,7 +7296,7 @@
     "parts": [
       {
         "quote": "To open an implementation member's logical body, the current definition must itself be an implementation member with the same canonical receiver constructor, and its module must be the callee definition's module or a descendant in the same resolved module tree. The callee must also be visible and resolve to one explicitly supplied member of a unique applicable implementation.",
-        "scope": "A visible, uniquely selected, explicitly supplied implementation member requires a caller with the same canonical receiver in the same or a descendant module. The same criterion governs checked bodies requested by name and in signatures.",
+        "scope": "A visible, uniquely selected, explicitly supplied implementation member requires a caller with the same canonical receiver in the same or a descendant module. The same criterion governs checked bodies requested by name and in signatures. A supplied override uses its implementation home and actual receiver.",
         "exhaustive": "On every candidate list the lookup stage either returns precisely the checked receipt or proves no valid receipt exists. Inherited, indirect and abstract targets have no permission.",
         "proofs": [
           "BodyDirection.member",
@@ -7159,7 +7311,9 @@
           "BodyCases.blocks",
           "BodyCases.other",
           "HelperCases.outside",
-          "HelperCases.nested"
+          "HelperCases.nested",
+          "DefaultAccess.override_at",
+          "GenericAccess.accepted"
         ]
       },
       {
@@ -7179,7 +7333,7 @@
       },
       {
         "quote": "All ordinary bounds, type and logical arguments, index equality, and coherence checks precede this permission check. A matching context does not select an implementation or equate different applications.",
-        "scope": "The selector requires visibility, coherence, one applicable candidate with a supply, and successful ordinary obligations for the full argument vector. It has no caller access input. Permission cannot repair failure, resolve ambiguity or conflate applications.",
+        "scope": "The selector requires visibility, coherence, one applicable candidate with a supply, and successful ordinary obligations for the full argument vector. It has no caller access input. Permission cannot repair failure, resolve ambiguity or conflate applications. The abstract application test preserves slot multiplicity and captured arguments.",
         "exhaustive": "Every ordinary failure rules out success for every context. Two successful contexts return the same receipt. Changing any argument changes the left application.",
         "proofs": [
           "BodyLookup.selected",
@@ -7187,12 +7341,14 @@
           "BodyLookup.independent",
           "BodyLookup.distinct",
           "BodyCases.instances",
-          "BodyCases.earlier_checks"
+          "BodyCases.earlier_checks",
+          "GenericAccess.unique",
+          "GenericAccess.arguments"
         ]
       },
       {
         "quote": "No context is gained by a free function, caller, alias, nested named helper, trait default or release specialization; a separately checked helper uses its own declaration context. Lexical proof blocks retain their enclosing definition's context.",
-        "scope": "Free definitions, nested named helpers and trait defaults have no receiver. Caller or release information never replaces the declaration context. Lexical proof blocks preserve it.",
+        "scope": "Free definitions, nested named helpers and trait defaults have no receiver. Caller or release information never replaces the declaration context. Lexical proof blocks preserve it. Default checking and release specialization cannot confer an implementation context.",
         "exhaustive": "Induction on all nesting, calling and specialization forms gives the declaration context exactly. A receiverless site cannot open any member even at the same home.",
         "proofs": [
           "BodySite.declared",
@@ -7200,7 +7356,9 @@
           "BodySite.unchanged",
           "BodySite.helper",
           "BodyCases.helper",
-          "BodyCases.blocks"
+          "BodyCases.blocks",
+          "DefaultBody.no_receiver",
+          "GenericAccess.same"
         ]
       }
     ],
@@ -7796,12 +7954,14 @@
       },
       {
         "quote": "A trait's own member signatures have no implementation context (`logic.unfold.defaults`), so they cannot open an implementation's member.",
-        "scope": "Trait members have no implementation receiver, even when a supplier exists.",
+        "scope": "Trait members have no implementation receiver, even when a supplier exists. Trait signature checking cannot assume an implementation receiver for an abstract member.",
         "exhaustive": "For every member origin, trait signature opening fails regardless of the application, access policy and earlier facts. A missing supply also fails.",
         "proofs": [
           "SignatureCall.abstract_member",
           "SignatureCall.contexts",
-          "SignatureCases.trait_member"
+          "SignatureCases.trait_member",
+          "DefaultAccess.trait_site",
+          "DefaultCases.trait_signature"
         ]
       },
       {
@@ -7840,7 +8000,7 @@
       },
       {
         "quote": "Declarations are checked in an order where each signature follows the bodies it opens and each body follows the signatures of the declarations it uses; a cycle in that order is an error at the `unfold!` that closes it.",
-        "scope": "Derive dependencies from all written sites and all body uses. Reject at an opening that closes a path. Schedule every acyclic input by enabled jobs.",
+        "scope": "Derive dependencies from all written sites and all body uses. Reject at an opening that closes a path. Schedule every acyclic input by enabled jobs. The same ready-job schedule checks default declarations at most once and yields a unique successful table.",
         "exhaustive": "An order exists exactly when there is no closing opening. Every step respects pending prerequisites and decreases remaining work. Every schedule terminates and all terminal results agree on the entire successful table or on failure. A rejection names a job and is justified by its stage.",
         "proofs": [
           "SignatureOrder.reached",
@@ -7887,7 +8047,11 @@
           "SignatureBatch.failure",
           "SignatureCases.cycle",
           "SignatureCases.recursion",
-          "SignatureCases.body_cycle"
+          "SignatureCases.body_cycle",
+          "DefaultSchedule.recorded",
+          "DefaultSchedule.once",
+          "DefaultSchedule.finishes",
+          "DefaultSchedule.agree"
         ]
       }
     ],

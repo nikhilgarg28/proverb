@@ -3874,5 +3874,76 @@
         "scope": "Two permitted free names can open a nested call only in an order that reaches it."
       }
     ]
+  },
+  "Default declarations and generic body use": {
+    "rules": [
+      "logic.unfold.context",
+      "logic.unfold.defaults",
+      "logic.unfold.generic",
+      "logic.unfold.helpers",
+      "logic.unfold.lookup",
+      "logic.unfold.signature"
+    ],
+    "open": "Supply the environment from full trait resolution and the body results from the complete typing, totality and evidence stages.",
+    "evidence": [
+      {
+        "proof": "DefaultSchedule.once",
+        "rules": [
+          "logic.unfold.defaults",
+          "logic.unfold.signature"
+        ],
+        "scope": "Every labeled prefix of the shared scheduler checks each declaration at most once."
+      },
+      {
+        "proof": "DefaultAccess.override_at",
+        "rules": [
+          "logic.unfold.defaults",
+          "logic.unfold.lookup"
+        ],
+        "scope": "An explicitly supplied override has the ordinary member permission of its own declaration."
+      },
+      {
+        "proof": "GenericAccess.unique",
+        "rules": [
+          "logic.unfold.defaults",
+          "logic.unfold.generic",
+          "logic.unfold.lookup"
+        ],
+        "scope": "Unavailable defaults and bound-only members cannot disappear from an ambiguous candidate list."
+      },
+      {
+        "proof": "GenericAccess.accepted",
+        "rules": [
+          "logic.unfold.defaults",
+          "logic.unfold.generic",
+          "logic.unfold.lookup"
+        ],
+        "scope": "Generic dispatch succeeds exactly with an abstractly established ordinary lookup and body permission."
+      },
+      {
+        "proof": "GenericAccess.no_default",
+        "rules": [
+          "logic.unfold.defaults",
+          "logic.unfold.generic"
+        ],
+        "scope": "No concrete receiver, checked template or placement can make an inherited or bound-only member openable."
+      },
+      {
+        "proof": "GenericAccess.wrapper",
+        "rules": [
+          "logic.unfold.defaults",
+          "logic.unfold.helpers"
+        ],
+        "scope": "The ordinary nested-call rule and inherited-default policy together keep the newly exposed call opaque."
+      },
+      {
+        "proof": "GenericCases.distinct",
+        "rules": [
+          "logic.unfold.generic",
+          "logic.unfold.context"
+        ],
+        "scope": "Two applications sharing the outer constructor have distinct left operands, even when their results coincide."
+      }
+    ]
   }
 }

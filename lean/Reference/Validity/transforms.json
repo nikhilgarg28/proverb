@@ -536,6 +536,44 @@
     }
   },
   "Proof obligations": {
+    "GenericCases": {
+      "Reference.Validity.GenericAccess.check": ["bound_only", "concrete_only", "distinct", "entry", "generic"]
+    },
+    "DefaultCases": {
+      "Reference.Validity.DefaultBody.prepare": ["contract"],
+      "Reference.Validity.GenericAccess.check": ["abstract_default", "inheritance", "proof_body", "wrapper"],
+      "Reference.Validity.SignatureCall.openAt": ["trait_signature"],
+      "Reference.Validity.SignatureSchedule.fire": ["repeated"]
+    },
+    "GenericAccess": {
+      "Reference.Validity.GenericAccess.check": ["abstract_self", "ambiguity", "no_default", "opaque_slot", "rejected", "same", "wrapper"],
+      "Reference.Validity.GenericAccess.input": ["unique"],
+      "evidence": ["arguments"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.GenericAccess.check": ["accepted"]
+    },
+    "GenericBody": {
+      "Reference.Validity.GenericBody.matchesHead": ["established"],
+      "Reference.Validity.GenericBody.resolve": ["hidden", "missing_bound", "resolved", "specialized", "unavailable"],
+      "stage": ["stage"]
+    },
+    "DefaultAccess": {
+      "Reference.Validity.DefaultAccess.owner": ["supplied"],
+      "Reference.Validity.DefaultAccess.view": ["inherited"],
+      "Reference.Validity.SignatureCall.openAt": ["trait_site"],
+      "evidence": ["override_at"],
+      "stage": ["stage"]
+    },
+    "DefaultSchedule": {
+      "Reference.Validity.DefaultSchedule.start": ["requested"],
+      "evidence": ["agree", "checked", "failed_job", "finishes", "once", "recorded"]
+    },
+    "DefaultBody": {
+      "Reference.Validity.DefaultBody.prepare": ["opaque_calls", "prepared"],
+      "Reference.Validity.OpeningAccess.permits": ["no_receiver"],
+      "evidence": ["visible"],
+      "stage": ["stage"]
+    },
     "HelperCases": {
       "Reference.Validity.BodySite.atPath": ["outside", "published"],
       "Reference.Validity.WrittenStrategy.run": ["nested", "ordered"]
