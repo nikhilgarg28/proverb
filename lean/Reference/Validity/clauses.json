@@ -512,6 +512,58 @@
       }
     ]
   },
+  "core.check.destruct": {
+    "complete": "This is the Core destruct judgment on a resolved place. The inputs record ownership, struct kind, permission to take fields apart and the complete field projections supplied by unpack. Field metadata can carry original terms and dependent types. Resolving that permission and projecting the fields are separate judgments.",
+    "parts": [
+      {
+        "quote": "`destruct p` requires a whole owned struct and permission to take apart its fields.",
+        "scope": "Require a whole owned struct with the taking-apart permission. Moved and already opened places fail.",
+        "exhaustive": "The successful output is specified in both directions for all inputs and access facts. Other cases reject.",
+        "proofs": [
+          "LinearHome.destroyed",
+          "EmptyTicket.permission"
+        ]
+      },
+      {
+        "quote": "It opens the fields as",
+        "scope": "Transfer the identical field list into the opened place with the enclosing obligation consumed. Field holdings are unchanged, even for an empty representation.",
+        "exhaustive": "The output preserves the complete fields including their metadata and obligations. In the inventory only the parent transfers to the consumed history.",
+        "proofs": [
+          "LinearHome.retains",
+          "HomeHistory.consumed",
+          "EmptyTicket.redeem",
+          "EmptyTicket.envelope",
+          "EmptyTicket.permission"
+        ]
+      },
+      {
+        "quote": "`unpack` does and consumes the enclosing struct's explicit `!Discard` obligation. Each field's obligation remains. `unpack`, including opening for a field mutation, never consumes that enclosing obligation.",
+        "scope": "Ordinary opening retains both parent and fields. An outstanding linear parent blocks completion regardless of its fields.",
+        "exhaustive": "Opening preserves the full bundle for any field list, including empty and fully moved field projections.",
+        "proofs": [
+          "LinearHome.retains",
+          "EmptyTicket.linear"
+        ]
+      },
+      {
+        "quote": "Reassembling consumed fields constructs a new value with its own enclosing obligation.",
+        "scope": "Reassembly after consumption introduces a new enclosing duty if required by the type. Its occurrence is fresh among all current and consumed duties.",
+        "exhaustive": "For every successfully destructured bundle and valid surrounding inventory, construction chooses a fresh name and preserves distinctness. No retired obligation is reactivated.",
+        "proofs": [
+          "LinearHome.restored",
+          "HomeHistory.unique",
+          "HomeHistory.reissued",
+          "HomeHistory.new_parent",
+          "Reassembly.bound",
+          "Reassembly.fresh",
+          "Reassembly.complete"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/core-semantics/empty-linear-consume.accept.prvb": "EmptyTicket.redeem"
+    }
+  },
   "core.check.element": {
     "open": "Connect kernel typing of bounds evidence to its truth, elaborate indices from source and handle proof holes, arbitrary index operands, subsequences, syntactic coverage and place restrictions. Establish reflexivity of Core type comparison for range bounds. The executable range checker tests the endpoint width against usize. PlaceOk.range omits this premise. The checker theorem records the width guard explicitly.",
     "parts": [
@@ -550,6 +602,21 @@
         ],
         "quote": "Its whole changes only by [core.check.call.part](#checking-statements) or [core.check.replace](#checking-statements).",
         "scope": "The type-only element traversal used for writes finds exactly the element types in the logic's array and slice relation. This does not establish which statements authorize updates."
+      }
+    ]
+  },
+  "core.check.end": {
+    "open": "Derive the rest of the end premises including holds, plainness, all remaining fields, and the restriction on open Drop types at every depth.",
+    "parts": [
+      {
+        "quote": "An outstanding enclosing linear obligation always rejects.",
+        "scope": "The enclosing guard rejects exactly the presence of a linear parent. Success merely discharges this one premise.",
+        "exhaustive": "Whole and open places with a linear parent both fail, regardless of their fields. Moved-out places have none.",
+        "proofs": [
+          "EmptyTicket.finished",
+          "EmptyTicket.linear",
+          "EmptyTicket.lost"
+        ]
       }
     ]
   },
@@ -1614,6 +1681,82 @@
         "scope": "Reads from a just-freed block are stuck. The write precondition rules out every freed identifier."
       }
     ]
+  },
+  "core.ghost.linear": {
+    "complete": "The ghost projection enumerates every home and every obligation occurrence, with distinct labels for move-only, linear and permission tokens. Its history relation records the conservation effects of already authorized transfers, destruction and creation of enclosing duties. It cannot authorize an operation. Rules for the underlying places and changes to permission stakes are separate.",
+    "parts": [
+      {
+        "quote": "The extended semantics also accounts for every move-only and linear obligation, including a declared `!Discard` value with no permission or payload.",
+        "scope": "An enclosing duty exists independently of permission fields or bytes. Its presence is checked even when every field was consumed.",
+        "exhaustive": "The enclosing guard tests arbitrary places. A fieldless linear ticket still blocks implicit completion. Empty payload erasure leaves arbitrary held duties intact.",
+        "proofs": [
+          "EmptyTicket.finished",
+          "EmptyTicket.linear",
+          "EmptyTicket.redeem",
+          "EmptyTicket.lost",
+          "EmptyTicket.permission",
+          "EmptyProgram.checked"
+        ]
+      },
+      {
+        "quote": "A move transfers its obligation; explicit destruction consumes the enclosing obligation and transfers its fields' obligations.",
+        "scope": "A whole move transfers the entire bundle to the result home and leaves the old one empty. Explicit destruction consumes the enclosing duty while retaining all field obligations.",
+        "exhaustive": "The output of each transition is exact. The inventory equations hold in every surrounding frame. An aggregate can be moved and opened with its nested obligation intact.",
+        "proofs": [
+          "LinearHome.destroyed",
+          "LinearHome.retains",
+          "LinearHome.moved",
+          "LinearHome.once",
+          "LinearHome.restored",
+          "HomeHistory.sent",
+          "HomeHistory.consumed",
+          "EmptyTicket.envelope"
+        ]
+      },
+      {
+        "quote": "No obligation is duplicated.",
+        "scope": "Reordering homes preserves all tokens. Consumed duties enter the archive. Reassembly introduces a fresh duty. A token cannot be duplicated or be both active and consumed.",
+        "exhaustive": "Induction over every finite history from a valid inventory proves uniqueness, disjointness and continued accounting for every original token. Reassembly is possible for arbitrary finite inventories.",
+        "proofs": [
+          "HomeHistory.unique",
+          "HomeHistory.history",
+          "HomeHistory.permission",
+          "HomeHistory.accounted",
+          "HomeHistory.reissued",
+          "HomeHistory.new_parent",
+          "Reassembly.bound",
+          "Reassembly.fresh",
+          "Reassembly.complete"
+        ]
+      },
+      {
+        "quote": "Snapshots and stale storage contents grant no ownership.",
+        "scope": "A snapshot and any residual storage cannot supply a second owner at a moved-out place.",
+        "exhaustive": "Reading the transfer judgment through arbitrary snapshots and storage contents always fails once the home is moved out.",
+        "proofs": [
+          "LinearHome.once",
+          "LinearHome.stale",
+          "EmptyTicket.twice"
+        ]
+      },
+      {
+        "quote": "This accounting belongs to checking and the soundness model and introduces no runtime ownership flags.",
+        "scope": "Runtime emission is independent of the obligation state and introduces no ownership flags. A payload-free transfer writes no bytes.",
+        "exhaustive": "For any two checking states the emitted payload operations are identical. The erased instruction grammar retains only byte writes and program effects.",
+        "proofs": [
+          "PayloadEffects.lowered",
+          "PayloadEffects.erased",
+          "PayloadEffects.checked_move",
+          "EmptyProgram.checked"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/core-semantics/empty-linear-consume.accept.prvb": "EmptyTicket.redeem",
+      "litmus/core-semantics/empty-linear-discard.reject.prvb": "EmptyTicket.lost",
+      "litmus/core-semantics/linear-double-move.reject.prvb": "EmptyTicket.twice",
+      "litmus/core-semantics/linear-return-aggregate.accept.prvb": "EmptyTicket.envelope"
+    }
   },
   "core.rval.addr": {
     "complete": "The input is a resolved place name or value, or a source that did not qualify. A register file records its Set words. Source name eligibility is a premise of lowering and is checked separately. The written result and all untouched state are part of the judgment.",
@@ -9787,13 +9930,14 @@
     "parts": [
       {
         "quote": "An array of `n` elements takes `n` times the element's size and has its alignment, or 1 where the size is 0.",
-        "scope": "The reported element size determines the product. A zero product has alignment one. The build decision separately checks whether all parts fit.",
+        "scope": "The reported element size determines the product. A zero product has alignment one. The build decision separately checks whether all parts fit. Applied to zero-byte elements, even very long arrays build with alignment one.",
         "exhaustive": "Every array length and supplied element layout is covered, including nested overflows and zero dimensions.",
         "proofs": [
           "ArrayLayout.array",
           "ArrayLayout.zero",
           "ArrayLayout.calculated",
-          "ArrayLayout.request_iff"
+          "ArrayLayout.request_iff",
+          "EmptyLayout.empty_array"
         ]
       },
       {
@@ -9827,6 +9971,23 @@
         "scope": "The immediate optional data pointer has exactly the pointer size and alignment supplied by the target. This projection covers no other enum.",
         "proofs": [
           "PointerABI.single"
+        ]
+      },
+      {
+        "quote": "A struct and a tuple place their run-time fields in turn, each at the next multiple of its alignment.",
+        "scope": "For already computed field layouts, the record calculation places fields in order at their least aligned offsets and rounds the total extent. This includes the empty payload criterion. The oversize fallback for general records is separate.",
+        "proofs": [
+          "RecordLayout.rounded",
+          "RecordLayout.alignment_pos",
+          "RecordLayout.placed",
+          "RecordLayout.packed",
+          "RecordLayout.footprint",
+          "EmptyLayout.zero_iff",
+          "EmptyLayout.alignment",
+          "EmptyLayout.aggregate_zero",
+          "EmptyLayout.exactly",
+          "EmptyLayout.no_payload",
+          "ForeignCases.padding"
         ]
       }
     ]
@@ -9923,7 +10084,7 @@
       },
       {
         "quote": "Distinct cells, including adjacent zero-sized cells, have distinct identities even when their byte addresses are equal.",
-        "scope": "A slot appends its absolute index to the region path. Equality of selected identities is equivalent to equal regions and equal absolute indices. Stepping within a run advances that index. A later fresh creation cannot reuse an earlier origin. Different slots with stride zero have one byte address but cannot be interchanged. Offset zero preserves the cell, steps compose, and the typed machine projection reflects identity within a region. Retirement can invalidate an old pointer while a new block has the same address.",
+        "scope": "A slot appends its absolute index to the region path. Equality of selected identities is equivalent to equal regions and equal absolute indices. Stepping within a run advances that index. A later fresh creation cannot reuse an earlier origin. Different slots with stride zero have one byte address but cannot be interchanged. Offset zero preserves the cell, steps compose, and the typed machine projection reflects identity within a region. Retirement can invalidate an old pointer while a new block has the same address. For every no-payload record the complete layout-to-index pipeline still distinguishes the slots.",
         "exhaustive": "The slot proof uses arbitrary depths, strides and indices and agrees with the existing ghost model. The freshness proof covers arbitrary creation histories satisfying the issuance premises.",
         "proofs": [
           "PointerSpace.slot",
@@ -9940,7 +10101,9 @@
           "RunPosition.distinct",
           "RunPosition.machine",
           "RunPosition.exact",
-          "RunPosition.same_result"
+          "RunPosition.same_result",
+          "CellLayout.slots",
+          "EmptyProgram.positions"
         ]
       },
       {
@@ -9969,6 +10132,81 @@
         ]
       }
     ]
+  },
+  "mem.layout": {
+    "complete": "Size and alignment are observed after type and target selection. The ordinary plan is an implementation input. The Core and machine rules separately determine build limits and program admission. A cell span records the exact start, logical slot and byte count, independent of permission to access it.",
+    "parts": [
+      {
+        "quote": "`size_of<T>()` and `align_of<T>()` are constants fixed by the target representation of `T`.",
+        "scope": "The two constants are the size and alignment of the selected representation for this instantiation.",
+        "exhaustive": "Every derivation for that resolved target and type gives the same pair. It agrees with the recursively computed field layout.",
+        "proofs": [
+          "TargetLayout.constants",
+          "TargetLayout.fixed",
+          "ForeignRecord.sizes"
+        ]
+      },
+      {
+        "quote": "They follow C's layout rules for admitted extern types and otherwise follow the implementation's layout.",
+        "scope": "Admitted extern values use the recursive C layout. Ordinary types use the implementation plan. Special cases retain their specified representation.",
+        "exhaustive": "The selection test covers every representation source. Every record plan obeys the independent position and final padding judgments.",
+        "proofs": [
+          "TargetLayout.chosen",
+          "TargetLayout.ordinary",
+          "TargetLayout.option",
+          "ForeignRecord.record",
+          "RecordLayout.rounded",
+          "RecordLayout.alignment_pos",
+          "RecordLayout.placed",
+          "RecordLayout.packed",
+          "RecordLayout.footprint",
+          "ForeignCases.pair",
+          "ForeignCases.padding"
+        ]
+      },
+      {
+        "quote": "Cell `i` of type `T` from base `a` occupies the `size_of<T>()` bytes starting at offset `i * size_of<T>()` from `a`.",
+        "scope": "Index from the original allocation offset. The occupied bytes are exactly the element size many consecutive addresses from the computed start.",
+        "exhaustive": "The byte characterization is bidirectional with an index bounded by the size. The live-block check agrees on the exact end position for every size, base and index.",
+        "proofs": [
+          "CellLayout.indexed",
+          "CellLayout.bytes",
+          "CellLayout.end_bound",
+          "CellLayout.observed"
+        ]
+      },
+      {
+        "quote": "Unit and empty runtime structs have size zero and alignment one ([types.zero-size](02-types.md)); an array of such values has no element payload bytes.",
+        "scope": "Empty runtime records, unit, nested empty fields and arrays thereof require zero payload bytes. Their alignment is one.",
+        "exhaustive": "The zero-size criterion is necessary and sufficient over all fields. Layout observation and array build agree at all lengths, even for limit zero.",
+        "proofs": [
+          "EmptyLayout.zero_iff",
+          "EmptyLayout.alignment",
+          "EmptyLayout.aggregate_zero",
+          "EmptyLayout.exactly",
+          "EmptyLayout.erase",
+          "EmptyLayout.no_payload",
+          "EmptyLayout.empty_array",
+          "EmptyLayout.nested",
+          "EmptyProgram.zero",
+          "EmptyProgram.observed",
+          "EmptyProgram.arrays",
+          "CellLayout.outer"
+        ]
+      },
+      {
+        "quote": "Its logical cells still have distinct slot identities.",
+        "scope": "The run index distinguishes slots even when both byte spans are empty and both addresses coincide.",
+        "exhaustive": "The result holds for all distinct indices, at every base, for every unit or payload-free record and every fixed target.",
+        "proofs": [
+          "CellLayout.slots",
+          "EmptyProgram.positions"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/core-semantics/zero-sized-layout.accept.prvb": "CellLayout.outer"
+    }
   },
   "mem.model": {
     "complete": "Addresses are opaque to the program and modeled internally by machine coordinates, with a disjoint null. Bounds concern a live block in the selected memory. Placement is a parameter of execution. Backend agreement is a requirement on the encoded words, independent of which instructions implement it.",
@@ -10932,7 +11170,7 @@
       },
       {
         "quote": "It needs a proof that, in every memory `K`'s books accept with `c`'s stake, the bytes of that cell lie inside one live block of `K`.",
-        "scope": "The proof quantifies over all accepted memories and remaining stakes. It covers the whole cell. Containment in a nonempty run is equivalent to containment of all its elements.",
+        "scope": "The proof quantifies over all accepted memories and remaining stakes. It covers the whole cell. Containment in a nonempty run is equivalent to containment of all its elements. The indexed span selected by layout gives exactly the live end bound used at offset submission.",
         "exhaustive": "Proof existence is equivalent to the universal condition for any books. Specializing to any machine Corp recovers exactly its view and join. The global invariant supplies the compatible remainder including stored stakes. One shorter accepted memory defeats a proof even when another fits.",
         "proofs": [
           "ClaimOffset.required",
@@ -10953,7 +11191,9 @@
           "OffsetRun.no_live",
           "BlockHistory.extent",
           "BlockHistory.too_far",
-          "AddressExamples.slice"
+          "AddressExamples.slice",
+          "CellLayout.indexed",
+          "CellLayout.end_bound"
         ]
       }
     ],
@@ -11122,17 +11362,204 @@
       }
     ]
   },
-  "trust.abi.values": {
-    "open": "Cover other excluded types and prove structural admission for the remaining parameters, fields and results of defined extern signatures.",
+  "trust.abi.type": {
+    "complete": "Type annotations are checked over the whole declaration list, prior to filtering by reachability or publication. Inputs are finite resolved declaration and field trees. An alias preserves its target qualification. The decision here does not check C header visibility.",
     "parts": [
       {
-        "quote": "Empty structs, unit parameters or fields, enums, unions, arrays, pointers, function pointers, borrows, and types with logical parameters are not admitted by this first rule.",
-        "scope": "An array is excluded as a defined extern value for every layout and length.",
+        "quote": "`extern` may annotate any type declaration, including a struct, enum, union or type alias. It requests a supported C representation and is checked even for a private or unused declaration.",
+        "scope": "The annotation can be requested on records, aliases, enums, unions and unsupported forms. Validate every marked declaration, retaining the entire list unchanged.",
+        "exhaustive": "For every list, validation succeeds exactly when all marked declarations qualify. One failure anywhere suffices including a private or unused item.",
         "proofs": [
-          "ArrayLayout.extern_rejected"
+          "ForeignDeclaration.checked",
+          "ForeignDeclaration.validated",
+          "ForeignDeclaration.mandatory",
+          "ForeignCases.private_nested",
+          "ForeignCases.enumeration",
+          "ForeignCases.union"
+        ]
+      },
+      {
+        "quote": "It is an error when that representation is unsupported or the type does not satisfy `trust.abi.values`; the annotation never silently erases logical components to make a type eligible.",
+        "scope": "Unsupported representations and ineligible targets fail. An erased logical field is still present at qualification.",
+        "exhaustive": "The success judgment is exhaustive over resolved kinds, with a refusal theorem for any one bad field.",
+        "proofs": [
+          "ForeignValue.forbidden",
+          "ForeignValue.admitted",
+          "ForeignDeclaration.nested",
+          "ForeignRecord.lowered",
+          "ForeignCases.logical",
+          "ForeignCases.linear"
+        ]
+      },
+      {
+        "quote": "The admitted arithmetic scalars qualify intrinsically.",
+        "scope": "A compatible integer, boolean or float qualifies without a declaration marker.",
+        "exhaustive": "The scalar constructors cover every permitted primitive and every passing role.",
+        "proofs": [
+          "ForeignValue.recognized",
+          "ForeignCases.pair"
+        ]
+      },
+      {
+        "quote": "A transparent alias inherits its target's qualification; declaring it `extern` validates that target and cannot qualify an ordinary target.",
+        "scope": "Aliasing or checking an extern alias never changes qualification or layout.",
+        "exhaustive": "The alias equations apply at every depth for all targets, visibility choices and roles.",
+        "proofs": [
+          "ForeignValue.transparent",
+          "ForeignDeclaration.alias_target",
+          "ForeignRecord.alias",
+          "ForeignCases.alias_rejected"
+        ]
+      },
+      {
+        "quote": "Every nested user-defined field type must itself be explicitly qualified, directly or through such an alias.",
+        "scope": "The explicit marker on each nested nominal record is checked before laying it out. No outer declaration can qualify an ordinary inner type.",
+        "exhaustive": "A record can pass only when each field passes the recursive field judgment. The characterization holds also through aliases.",
+        "proofs": [
+          "ForeignDeclaration.fields",
+          "ForeignRecord.record",
+          "ForeignCases.inner",
+          "ForeignCases.ordinary"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus/conservative-extern/alias-target.reject.prvb": "ForeignCases.alias_rejected",
+      "litmus/conservative-extern/extern-enum.reject.prvb": "ForeignCases.enumeration",
+      "litmus/conservative-extern/extern-union.reject.prvb": "ForeignCases.union",
+      "litmus/conservative-extern/nested-extern.accept.prvb": "ForeignCases.private_nested",
+      "litmus/conservative-extern/nested-opt-in.reject.prvb": "ForeignCases.inner",
+      "litmus/conservative-extern/ordinary-type.reject.prvb": "ForeignCases.ordinary",
+      "litmus/conservative-extern/plain-struct.accept.prvb": "ForeignCases.pair"
+    }
+  },
+  "trust.abi.values": {
+    "complete": "This judgment concerns the complete resolved value types of defined C signatures. It takes integer compatibility on the selected target and the kind, Copy and Discard results of the type system as inputs. Logical arguments, including erased ones, are classified before field erasure. Definition-level contracts, imports and publication have separate rules.",
+    "parts": [
+      {
+        "quote": "The conservative value types for defined extern signatures are C-compatible runtime integers, `bool`, floats, and explicitly `extern` nonempty runtime structs that are `Copy` and `Discard` and whose fields recursively have conservative extern value types.",
+        "scope": "Classify scalar, alias and aggregate types recursively. Every input and field must pass by value. A record must be explicitly qualified, runtime, nonempty, Copy and Discard, with every field eligible.",
+        "exhaustive": "The independent derivation and executable classification are equivalent for every finite type tree and each passing role. The signature judgment quantifies over every input and fixes the result convention.",
+        "proofs": [
+          "ForeignValue.recognized",
+          "ForeignValue.admitted",
+          "ForeignValue.transparent",
+          "ForeignDeclaration.fields",
+          "ForeignDeclaration.nested",
+          "ForeignDeclaration.boundary",
+          "ForeignRecord.lowered",
+          "ForeignRecord.value_bytes",
+          "ForeignCases.identity",
+          "ForeignCases.pair",
+          "ForeignCases.linear"
+        ]
+      },
+      {
+        "quote": "The result may also be unit, represented by C `void`.",
+        "scope": "Only the result role permits unit. It passes as void, including through an alias. Every ordinary admitted C value has positive size.",
+        "exhaustive": "All roles and both passing conventions are covered. For every successful layout zero bytes is equivalent to a void result.",
+        "proofs": [
+          "ForeignValue.unit_result",
+          "ForeignRecord.payload",
+          "TargetLayout.field_value"
+        ]
+      },
+      {
+        "quote": "Empty structs, unit parameters or fields, enums, unions, arrays, pointers, function pointers, borrows, and types with logical parameters are not admitted by this first rule.",
+        "scope": "Reject empty records in every position, non-result unit, logical or unsupported types, borrows and every other excluded class. Ineligible nested fields invalidate the enclosing record.",
+        "exhaustive": "The exact acceptance relation has no such constructors. The array decision agrees for all element layouts, target limits and lengths.",
+        "proofs": [
+          "ForeignValue.empty",
+          "ForeignValue.forbidden",
+          "ForeignValue.array",
+          "ForeignValue.admitted",
+          "ForeignDeclaration.nested",
+          "ForeignCases.borrow",
+          "ForeignCases.logical",
+          "ArrayLayout.extern_rejected"
+        ]
+      },
+      {
+        "quote": "An implementation of a smaller core fragment may support only the corresponding subset of these types.",
+        "scope": "An implementation may restrict support to any subset of value signatures.",
+        "exhaustive": "Intersecting the judgment with any support predicate can only remove successes. The verdict and result convention of every retained signature remain unchanged.",
+        "proofs": [
+          "ForeignDeclaration.subset"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/conservative-extern/borrow.reject.prvb": "ForeignCases.borrow",
+      "litmus/conservative-extern/linear-value.reject.prvb": "ForeignCases.linear",
+      "litmus/conservative-extern/nested-logical.reject.prvb": "ForeignCases.logical",
+      "litmus/conservative-extern/plain-public.accept.prvb": "ForeignCases.identity",
+      "litmus/conservative-extern/plain-struct.accept.prvb": "ForeignCases.pair"
+    }
+  },
+  "trust.layout": {
+    "complete": "Work at a fixed target with its positive arithmetic scalar layouts, C pointer layout, already header-checked import plans and specified primitive plans. The C record rule uses the alignment and padding convention of chapter 82. Calculations describe representable layouts. Build limits and checking the foreign header itself are distinct judgments.",
+    "parts": [
+      {
+        "quote": "An admitted `extern` type has the target C representation.",
+        "scope": "Defined C types must qualify before receiving the C representation. The selected layout agrees with the qualification and distinguishes void from every admitted value.",
+        "exhaustive": "Every success for a defined extern value yields the target plan for its complete type. The declaration role rules out void.",
+        "proofs": [
+          "ForeignRecord.value_bytes",
+          "ForeignRecord.lowered",
+          "ForeignRecord.payload",
+          "ForeignRecord.alias",
+          "TargetLayout.chosen",
+          "TargetLayout.field_value"
+        ]
+      },
+      {
+        "quote": "An admitted extern struct has C's layout for its fields in declaration order, including padding and alignment.",
+        "scope": "Lay out qualified records recursively. Put each field at the least aligned position after its predecessor and pad the end to the largest alignment. Keep the list of field offsets in declaration order.",
+        "exhaustive": "The ordered relation determines the entire plan, including all offsets, total size and alignment. The recursive field and outer layout projections agree for every qualified type.",
+        "proofs": [
+          "RecordLayout.rounded",
+          "RecordLayout.alignment_pos",
+          "RecordLayout.placed",
+          "RecordLayout.packed",
+          "RecordLayout.footprint",
+          "ForeignRecord.sizes",
+          "ForeignRecord.record",
+          "ForeignCases.pair",
+          "ForeignCases.padding"
+        ]
+      },
+      {
+        "quote": "Ordinary user-defined types have implementation-defined layout and no promised C ABI.",
+        "scope": "The implementation supplies the ordinary plan. Matching a C layout gives no foreign qualification.",
+        "exhaustive": "An ordinary result has implementation authority for any chosen plan, even if its offsets and sizes match those of a C type.",
+        "proofs": [
+          "TargetLayout.ordinary",
+          "TargetLayout.fixed"
+        ]
+      },
+      {
+        "quote": "Imported types retain the explicit representations checked against their headers; primitive representations explicitly specified by the language are unchanged.",
+        "scope": "A checked import retains its plan and authority. A language-specified primitive keeps the supplied specification layout.",
+        "exhaustive": "Both cases are exact equalities of complete plans. The size and alignment projection and cell indexing agree with that choice.",
+        "proofs": [
+          "TargetLayout.chosen",
+          "TargetLayout.constants",
+          "CellLayout.observed"
+        ]
+      },
+      {
+        "quote": "`Option<Ptr<T>>` is represented as a nullable C pointer.",
+        "scope": "Use one C pointer for the direct option. Absence is zero and every present image is the pointer word.",
+        "exhaustive": "For any pointee and any representable image the size and alignment match the target pointer, with no extra tag. The zero test is an equivalence.",
+        "proofs": [
+          "TargetLayout.option",
+          "TargetLayout.chosen"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/conservative-extern/plain-struct.accept.prvb": "ForeignCases.pair"
+    }
   },
   "types.arg.const": {
     "complete": "At the boundary of resolved and typed constant expressions, the argument rule decides type agreement, dependency shape, spelling and signature placement. Name lookup, expression typing and evaluation have their own rules. The earlier source proofs cover a subset of that upstream work.",
@@ -11458,7 +11885,7 @@
       },
       {
         "quote": "Its layout is implementation-defined unless a supported extern representation is specified.",
-        "scope": "The accepted machine layout uses the element alignment and product of sizes, with alignment one at zero size and a bounded proof layout. The current defined extern ABI excludes arrays.",
+        "scope": "The accepted machine layout uses the element alignment and product of sizes, with alignment one at zero size and a bounded proof layout. The current defined extern ABI excludes arrays. The recursive defined-extern check and the array-specific check both reject array values.",
         "exhaustive": "All dimensions and element layouts are covered for proof observations, ordinary uses, referents of borrows and pointers, and defined extern values.",
         "authority": {
           "chapter": "spec/82-proposed-machine-model.md",
@@ -11470,7 +11897,8 @@
           "ArrayLayout.zero",
           "ArrayLayout.calculated",
           "ArrayLayout.request_iff",
-          "ArrayLayout.extern_rejected"
+          "ArrayLayout.extern_rejected",
+          "ForeignValue.array"
         ]
       }
     ],
@@ -12343,7 +12771,7 @@
       },
       {
         "quote": "`Option<Ptr<T>>` has the layout of a nullable C pointer.",
-        "scope": "The direct option uses one C pointer of the same size and alignment. Zero represents absence and a present pointer has its address as the entire image.",
+        "scope": "The direct option uses one C pointer of the same size and alignment. Zero represents absence and a present pointer has its address as the entire image. The general target layout judgment agrees with the option encoding.",
         "exhaustive": "Encode succeeds exactly on the single prescribed target word. The width test is necessary and sufficient. Size and alignment are independent of the pointee and presence.",
         "proofs": [
           "PointerABI.single",
@@ -12352,7 +12780,8 @@
           "PointerABI.nullable",
           "PointerABI.native",
           "PlacedOrder.too_wide",
-          "OperandCases.nullable"
+          "OperandCases.nullable",
+          "TargetLayout.option"
         ]
       },
       {
@@ -12391,6 +12820,104 @@
         ]
       }
     ]
+  },
+  "types.struct": {
+    "open": "Cover the full declaration and visibility rules and link the named fields to the resolved target record.",
+    "parts": [
+      {
+        "quote": "Logical fields occupy no space.",
+        "scope": "Removing an erased field from any record leaves the same layout.",
+        "proofs": [
+          "EmptyLayout.erase",
+          "EmptyLayout.aggregate_zero"
+        ]
+      },
+      {
+        "quote": "an ordinary struct has implementation-defined layout ([trust.layout](11-trust-and-c.md)).",
+        "scope": "The ordinary record uses the selected implementation plan without a C representation promise.",
+        "proofs": [
+          "TargetLayout.ordinary"
+        ]
+      }
+    ]
+  },
+  "types.zero-size": {
+    "complete": "Take already resolved field layouts and checked access, ownership and effect inputs. This rule constrains what a zero-byte representation can erase. The ghost inventory models obligations across homes, and the operational projection compares full effect traces for arbitrary state and error handlers.",
+    "parts": [
+      {
+        "quote": "Unit and a runtime struct with no runtime payload have size zero and alignment one, including a struct whose fields all erase or themselves have size zero.",
+        "scope": "Unit and runtime records containing only erased or zero-byte fields have size zero and alignment one. A zero-sized runtime field retains its position and an erased field contributes no layout.",
+        "exhaustive": "The structural condition is equivalent to the exact empty layout for all field lists, including nested applications. The observed target constants agree.",
+        "proofs": [
+          "EmptyLayout.zero_iff",
+          "EmptyLayout.alignment",
+          "EmptyLayout.aggregate_zero",
+          "EmptyLayout.exactly",
+          "EmptyLayout.erase",
+          "EmptyLayout.no_payload",
+          "EmptyProgram.zero",
+          "EmptyProgram.observed",
+          "CellLayout.outer"
+        ]
+      },
+      {
+        "quote": "Their fields and array elements require no payload bytes.",
+        "scope": "Fields and elements need no payload bytes. Individual array positions retain their logical identity.",
+        "exhaustive": "Arbitrary array lengths and distinct indices are covered. Every such element span covers no byte.",
+        "proofs": [
+          "EmptyLayout.empty_array",
+          "EmptyLayout.nested",
+          "CellLayout.indexed",
+          "CellLayout.slots",
+          "EmptyProgram.arrays",
+          "EmptyProgram.positions"
+        ]
+      },
+      {
+        "quote": "Zero size does not remove linear obligations, permissions or the effects of construction, destruction and calls.",
+        "scope": "Moving, destroying and ending use the original obligations. An empty payload does not discharge a ticket or remove a permission. Removing empty writes preserves effect order and all state or failure outcomes.",
+        "exhaustive": "The checking and storage results are related for every payload-free shape and bundle. The history theorem covers arbitrary finite obligation traces and the erasure theorem covers all finite sequences of writes, calls, constructors and destructors, including failures.",
+        "proofs": [
+          "LinearHome.retains",
+          "LinearHome.moved",
+          "LinearHome.once",
+          "LinearHome.stale",
+          "HomeHistory.history",
+          "HomeHistory.permission",
+          "HomeHistory.sent",
+          "HomeHistory.consumed",
+          "PayloadEffects.lowered",
+          "PayloadEffects.execution",
+          "PayloadEffects.observable",
+          "PayloadEffects.erased",
+          "PayloadEffects.checked_move",
+          "EmptyTicket.finished",
+          "EmptyTicket.redeem",
+          "EmptyTicket.lost",
+          "EmptyTicket.twice",
+          "EmptyTicket.envelope",
+          "EmptyTicket.permission",
+          "EmptyProgram.checked"
+        ]
+      },
+      {
+        "quote": "The foreign-interface eligibility rules still apply.",
+        "scope": "The same classification applies before erasure. Empty structs and logical components do not qualify. Only a unit result can be void.",
+        "exhaustive": "Every admitted non-void C value is strictly positive in size. The converse for void and all three unit roles are checked.",
+        "proofs": [
+          "ForeignValue.unit_result",
+          "ForeignValue.empty",
+          "ForeignRecord.value_bytes",
+          "ForeignRecord.payload",
+          "ForeignCases.logical"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/core-semantics/empty-linear-consume.accept.prvb": "EmptyTicket.redeem",
+      "litmus/core-semantics/empty-linear-discard.reject.prvb": "EmptyTicket.lost",
+      "litmus/core-semantics/zero-sized-layout.accept.prvb": "CellLayout.outer"
+    }
   },
   "values.modes.call-site": {
     "open": "Prove surface argument and dot-call treatment, parameter modes and the implicit value marker convention at all calls.",
@@ -12432,6 +12959,24 @@
         ],
         "quote": "leaves the field moved-out.",
         "scope": "For a local already open in Core, successful operand checking returns its old field value, preserves the generator and marks that field moved. The local retains its original type, access and opening obligation."
+      }
+    ]
+  },
+  "values.open.owned": {
+    "open": "Check field cleanup, whole Drop requirements and the complete scope exit sequence.",
+    "parts": [
+      {
+        "quote": "A place declared `!Discard` still has its enclosing obligation: opening it does not consume it, even when all fields are plain, moved out or absent. Explicit by-value destructuring where its fields are visible consumes that obligation; each field retains its own obligations. Moving or returning the whole transfers the obligation.",
+        "scope": "Explicit opening for destruction consumes the enclosing duty. Unpack retains it. Whole moves and returns transfer it to the result home.",
+        "proofs": [
+          "LinearHome.destroyed",
+          "LinearHome.retains",
+          "LinearHome.moved",
+          "EmptyTicket.finished",
+          "EmptyTicket.linear",
+          "EmptyTicket.redeem",
+          "EmptyTicket.lost"
+        ]
       }
     ]
   },

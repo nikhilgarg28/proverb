@@ -713,6 +713,58 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Zero-sized values and foreign layouts
+
+One useful test is an empty `Ticket` declared `!Discard`. Its size is
+zero, its alignment is one, and it still has to be consumed. A C entry
+point cannot take it as a parameter. A function returning unit can use
+a C `void` result. Those decisions use different information.
+
+* [ForeignValue](ForeignValue.lean) and
+  [ForeignDeclaration](ForeignDeclaration.lean) check `trust.abi.values`
+  and `trust.abi.type` on the resolved field tree **before erasure**.
+  They take integer compatibility, runtime kind and the class judgments
+  as inputs. Qualification checks private fields and unused declarations.
+  An alias cannot qualify its target. The signature test covers value
+  types. Checking contracts and publishing names are separate operations.
+* [RecordLayout](RecordLayout.lean) characterizes the complete sequence
+  of offsets by the least aligned position at each field and a final
+  rounding step. [ForeignRecord](ForeignRecord.lean) specializes this
+  calculation to qualified records and rules out zero-byte C values
+  other than the void convention. [ForeignCases](ForeignCases.lean)
+  includes the two-field litmus record and a record with both internal
+  and trailing padding. [TargetLayout](TargetLayout.lean) relates
+  `trust.layout` to `mem.layout` for a fixed target. Imports arrive
+  with checked header layouts. The primitive table, target C layout
+  inputs and ordinary implementation plans are explicit parameters.
+* [EmptyLayout](EmptyLayout.lean) gives the exact zero-payload test for
+  a record. [CellLayout](CellLayout.lean) places a cell and specifies
+  every byte it covers. [EmptyProgram](EmptyProgram.lean) carries
+  `types.zero-size` through target selection, indexing, transfer and
+  erasure. Two distinct zero-sized slots have distinct identities
+  and cover no bytes. A proof-facing size of zero due to overflow
+  remains subject to the separate machine buildability check.
+* [LinearHome](LinearHome.lean) checks `core.check.destruct` on the
+  resolved whole place, taking the authority to open and the field
+  projections from the place judgment. Ordinary unpack keeps the
+  enclosing obligation. Explicit destruction transfers every field
+  and consumes the enclosing duty. [HomeHistory](HomeHistory.lean)
+  proves conservation and uniqueness for the `core.ghost.linear`
+  inventory through any finite sequence of these changes.
+  [Reassembly](Reassembly.lean) constructs a new duty distinct from
+  the active and retired ones. The inventory constrains a checked
+  operation. Permission to perform it comes from the place rules.
+* [EmptyTicket](EmptyTicket.lean) checks moves, destruction and the
+  enclosing obligation premise of scope exit. Full exit still needs
+  holds, field cleanup and open `Drop` checks. [PayloadEffects](PayloadEffects.lean)
+  removes empty writes from a checked sequence while preserving the
+  result or error for any state, byte writer and effect handler.
+  Constructor, destructor and call effects stay in order.
+
+These proofs concern the specification. The concrete compiler's type
+resolution, target ABI tables and generated code need their own
+correspondence checks.
+
 ### Blocks and pointer representations
 
 For `mem.model`, [BlockMemory](BlockMemory.lean) relates the internal

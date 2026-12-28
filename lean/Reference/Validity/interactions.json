@@ -4855,5 +4855,168 @@
         "scope": "Every admitted return names the pointer it recovers and leaves the original state intact."
       }
     ]
+  },
+  "Defined foreign values, layout and zero-sized execution": {
+    "rules": [
+      "core.check.destruct",
+      "core.check.end",
+      "core.ghost.linear",
+      "mach.value.size",
+      "mem.cell.identity",
+      "mem.layout",
+      "ptr.offset",
+      "trust.abi.type",
+      "trust.abi.values",
+      "trust.layout",
+      "types.array",
+      "types.ptr",
+      "types.struct",
+      "types.zero-size",
+      "values.open.owned"
+    ],
+    "open": "Connect the selected representation to header checking, publication, general machine layout and complete instruction lowering. Extend the enclosing guard to the full end judgment.",
+    "evidence": [
+      {
+        "proof": "ForeignDeclaration.fields",
+        "rules": [
+          "trust.abi.values",
+          "trust.abi.type"
+        ],
+        "scope": "Each field of a qualified declaration has a value derivation at the field boundary."
+      },
+      {
+        "proof": "ForeignCases.logical",
+        "rules": [
+          "types.zero-size",
+          "trust.abi.values",
+          "trust.abi.type"
+        ],
+        "scope": "A logical field which would erase still disqualifies the record."
+      },
+      {
+        "proof": "ForeignRecord.record",
+        "rules": [
+          "trust.abi.type",
+          "mem.layout",
+          "trust.layout"
+        ],
+        "scope": "The same eligibility conditions support the unique aligned field plan."
+      },
+      {
+        "proof": "ForeignRecord.payload",
+        "rules": [
+          "trust.abi.values",
+          "trust.layout",
+          "types.zero-size"
+        ],
+        "scope": "An accepted C representation is empty precisely for void."
+      },
+      {
+        "proof": "ForeignValue.array",
+        "rules": [
+          "trust.abi.values",
+          "types.array"
+        ],
+        "scope": "Admission of arrays agrees between type and layout checks."
+      },
+      {
+        "proof": "TargetLayout.option",
+        "rules": [
+          "trust.layout",
+          "mem.layout",
+          "types.ptr"
+        ],
+        "scope": "The option layout and value encoding agree on target width, alignment and null."
+      },
+      {
+        "proof": "TargetLayout.ordinary",
+        "rules": [
+          "trust.layout",
+          "mem.layout",
+          "types.struct"
+        ],
+        "scope": "Ordinary representations retain their implementation authority."
+      },
+      {
+        "proof": "EmptyLayout.erase",
+        "rules": [
+          "mem.layout",
+          "types.zero-size",
+          "types.struct"
+        ],
+        "scope": "Erased fields change no aggregate layout."
+      },
+      {
+        "proof": "RecordLayout.packed",
+        "rules": [
+          "mach.value.size",
+          "mem.layout",
+          "trust.layout"
+        ],
+        "scope": "One ordered plan fixes offsets and tail padding."
+      },
+      {
+        "proof": "CellLayout.end_bound",
+        "rules": [
+          "mem.layout",
+          "ptr.offset"
+        ],
+        "scope": "An indexed span and a pointer offset have exactly the same live bounds."
+      },
+      {
+        "proof": "EmptyProgram.positions",
+        "rules": [
+          "types.zero-size",
+          "mem.layout",
+          "mem.cell.identity"
+        ],
+        "scope": "The selected representation gives distinct logical slots and no occupied bytes."
+      },
+      {
+        "proof": "EmptyProgram.checked",
+        "rules": [
+          "types.zero-size",
+          "core.ghost.linear"
+        ],
+        "scope": "Zero representation and a transfer of all obligations hold for the same value."
+      },
+      {
+        "proof": "EmptyTicket.linear",
+        "rules": [
+          "core.check.destruct",
+          "core.check.end",
+          "values.open.owned",
+          "core.ghost.linear"
+        ],
+        "scope": "Unpack preserves an outstanding duty and the end guard rejects it for every field list."
+      },
+      {
+        "proof": "EmptyTicket.redeem",
+        "rules": [
+          "core.check.destruct",
+          "values.open.owned",
+          "types.zero-size",
+          "core.ghost.linear"
+        ],
+        "scope": "Explicit destruction accounts for even a fieldless ticket."
+      },
+      {
+        "proof": "EmptyTicket.permission",
+        "rules": [
+          "core.check.destruct",
+          "types.zero-size",
+          "core.ghost.linear"
+        ],
+        "scope": "Opening a zero-payload struct retains a permission in its erased field."
+      },
+      {
+        "proof": "Reassembly.complete",
+        "rules": [
+          "core.check.destruct",
+          "core.ghost.linear"
+        ],
+        "scope": "Reassembly after explicit destruction introduces a distinct fresh duty while all previous duties remain accounted for."
+      }
+    ]
   }
 }

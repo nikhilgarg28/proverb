@@ -140,6 +140,28 @@
     }
   },
   "Core checking": {
+    "Reassembly": {
+      "Reference.Validity.Reassembly.build": ["complete"],
+      "evidence": ["bound", "fresh"]
+    },
+    "EmptyTicket": {
+      "Reference.Validity.EmptyTicket.finish": ["linear", "lost"],
+      "Reference.Validity.LinearHome.destruct": ["permission"],
+      "Reference.Validity.LinearHome.move": ["envelope", "twice"],
+      "Reference.Validity.Stage.check": ["redeem"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.EmptyTicket.finish": ["finished"]
+    },
+    "HomeHistory": {
+      "evidence": ["accounted", "consumed", "history", "new_parent", "permission", "reissued", "sent", "unique"]
+    },
+    "LinearHome": {
+      "Reference.Validity.LinearHome.fromStore": ["stale"],
+      "evidence": ["once", "restored", "retains"],
+      "stage": ["stage", "transfer"],
+      "verdict Reference.Validity.LinearHome.destruct": ["destroyed"],
+      "verdict Reference.Validity.LinearHome.move": ["moved"]
+    },
     "PointerOperand": {
       "Reference.Validity.PointerOperand.adapt": ["denied"],
       "Reference.Validity.Stage.check": ["inherited"],
@@ -393,6 +415,13 @@
     }
   },
   "Erasure": {
+    "PayloadEffects": {
+      "Reference.Validity.PayloadEffects.emit": ["erased"],
+      "Reference.Validity.PayloadEffects.lower": ["lowered", "observable"],
+      "Reference.Validity.PayloadEffects.run": ["execution"],
+      "evidence": ["checked_move"],
+      "stage": ["stage"]
+    },
     "LibraryProgram": {
       "Reference.Validity.LibraryLink.link": ["strategies"],
       "evidence": ["independent", "possible", "unchanged"],
@@ -607,6 +636,41 @@
     }
   },
   "Layout": {
+    "EmptyProgram": {
+      "Reference.Validity.EmptyProgram.resolve": ["zero"],
+      "evidence": ["arrays", "checked", "positions"],
+      "verdict Reference.Validity.Stage.check": ["observed"]
+    },
+    "CellLayout": {
+      "Reference.Validity.CellLayout.cell": ["indexed"],
+      "evidence": ["bytes", "end_bound", "outer", "slots"],
+      "stage": ["pipeline", "stage"],
+      "verdict Reference.Validity.Stage.check": ["observed"]
+    },
+    "TargetLayout": {
+      "Reference.Validity.TargetLayout.choose": ["option", "ordinary"],
+      "evidence": ["field_value", "fixed"],
+      "stage": ["observe", "pipeline", "stage"],
+      "verdict Reference.Validity.Stage.check": ["constants"],
+      "verdict Reference.Validity.TargetLayout.choose": ["chosen"]
+    },
+    "ForeignRecord": {
+      "Reference.Validity.ForeignRecord.lower": ["alias"],
+      "evidence": ["payload", "sizes", "value_bytes"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ForeignRecord.lower": ["lowered", "record"]
+    },
+    "EmptyLayout": {
+      "Reference.Validity.EmptyLayout.aggregate": ["erase", "no_payload"],
+      "evidence": ["aggregate_zero", "alignment", "empty_array", "exactly", "nested", "zero_iff"]
+    },
+    "RecordLayout": {
+      "Reference.Validity.RecordLayout.pack": ["packed"],
+      "Reference.Validity.RecordLayout.place": ["placed"],
+      "Reference.Validity.RecordLayout.roundUp": ["rounded"],
+      "evidence": ["alignment_pos", "footprint"],
+      "stage": ["stage"]
+    },
     "PointerABI": {
       "evidence": ["fits", "native", "nullable", "single"],
       "stage": ["stage"],
@@ -2074,6 +2138,28 @@
     }
   },
   "Source typing": {
+    "ForeignCases": {
+      "Reference.Validity.ForeignDeclaration.signature": ["borrow", "identity", "ordinary", "pair"],
+      "Reference.Validity.ForeignDeclaration.validate": ["alias_rejected", "enumeration", "inner", "linear", "private_nested", "union"],
+      "Reference.Validity.ForeignValue.admit": ["logical"],
+      "Reference.Validity.RecordLayout.pack": ["padding"]
+    },
+    "ForeignDeclaration": {
+      "Reference.Validity.ForeignDeclaration.check": ["alias_target", "checked"],
+      "Reference.Validity.ForeignDeclaration.validate": ["mandatory"],
+      "Reference.Validity.ForeignValue.admit": ["nested"],
+      "stage": ["signatureStage", "stage"],
+      "verdict Reference.Validity.ForeignDeclaration.fragment": ["subset"],
+      "verdict Reference.Validity.ForeignDeclaration.signature": ["boundary"],
+      "verdict Reference.Validity.ForeignDeclaration.validate": ["validated"],
+      "verdict Reference.Validity.ForeignValue.admit": ["fields"]
+    },
+    "ForeignValue": {
+      "Reference.Validity.ForeignValue.admit": ["array", "empty", "forbidden", "transparent", "unit_result"],
+      "Reference.Validity.ForeignValue.classify": ["recognized"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ForeignValue.admit": ["admitted"]
+    },
     "PointerValue": {
       "Reference.Validity.PointerValue.request": ["missing"],
       "evidence": ["copies", "direct", "named_only", "no_gain", "no_proof"],

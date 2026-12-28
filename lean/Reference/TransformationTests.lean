@@ -1526,6 +1526,74 @@ example : Validity.PointerSpace.elem (Validity.PointerSpace.elem root 0 3) 0 4 =
 
 end
 
+section
+open Validity.ForeignCases Validity.EmptyTicket
+
+example : RuleTask.apply (some (Transforms.ForeignValue.stage .result .unit)) .pending =
+    .advance (.filled .void) := by
+  rw [RuleTask.advance_iff]
+  change (Validity.ForeignValue.stage .result).check .unit = _
+  simp [Validity.ForeignValue.stage,Stage.ofDecision,Except.mapError,
+    Validity.ForeignValue.unit_result.1]
+
+example : RuleTask.apply (some (Transforms.ForeignValue.stage .field .unit)) .pending =
+    .reject () := by
+  rw [RuleTask.reject_iff]
+  change (Validity.ForeignValue.stage .field).check .unit = _
+  simp [Validity.ForeignValue.stage,Stage.ofDecision,Except.mapError,
+    Validity.ForeignValue.unit_result.2.1]
+
+example : RuleTask.apply (some (Transforms.ForeignDeclaration.stage
+    [⟨true,false,false,.union⟩])) .pending = .reject () := by
+  rw [RuleTask.reject_iff]
+  change (Validity.ForeignDeclaration.stage).check [⟨true,false,false,.union⟩] = _
+  simp [Validity.ForeignDeclaration.stage,Stage.ofDecision,Except.mapError,
+    Validity.ForeignCases.union]
+
+example : RuleTask.apply (some (Transforms.ForeignDeclaration.signatureStage
+    ⟨[.record qualified [u32,boolean]],u32⟩)) .pending = .advance (.filled .value) := by
+  rw [RuleTask.advance_iff]
+  change (Validity.ForeignDeclaration.signatureStage).check ⟨[.record qualified [u32,boolean]],u32⟩ = _
+  simp [Validity.ForeignDeclaration.signatureStage,Stage.ofDecision,Except.mapError,
+    Validity.ForeignCases.pair.1]
+
+example : RuleTask.apply (some (Transforms.RecordLayout.stage
+    [c.scalar .boolean,c.scalar (.integer 32 true),c.scalar .boolean])) .pending =
+    .advance (.filled ⟨[0,4,8],⟨12,4⟩⟩) := rfl
+
+example : RuleTask.apply (some (Transforms.ForeignRecord.stage c .parameter
+    (.alias localPair))) .pending = .reject () := by
+  rw [RuleTask.reject_iff]
+  change (Validity.ForeignRecord.stage c .parameter).check (.alias localPair) = _
+  simp [Validity.ForeignRecord.stage,Stage.ofDecision,Except.mapError,
+    Validity.ForeignRecord.lower,Validity.ForeignValue.admit,localPair,
+    Validity.ForeignValue.classify,Bind.bind,Except.bind]
+
+example : RuleTask.apply (some (Transforms.TargetLayout.pipeline c ⟨4,4,by decide⟩
+    (.nullable 99))) .pending = .advance (.filled ⟨4,4⟩) := rfl
+
+example : RuleTask.apply (some (Transforms.CellLayout.pipeline ⟨⟨0,0⟩,⟨4,[]⟩,0⟩ 3 c
+    ⟨8,8,by decide⟩ (.ordinary ⟨[],⟨0,1⟩⟩))) .pending =
+    .advance (.filled ⟨⟨⟨0,0⟩,⟨4,[]⟩,3⟩,0⟩) := rfl
+
+example : RuleTask.apply (some (Transforms.LinearHome.stage Unit visible
+    (.whole (ticket 0)))) .pending = .advance (.filled (.opened ⟨none,[]⟩)) := rfl
+
+example : RuleTask.apply (some (Transforms.LinearHome.stage Unit
+    {visible with owned := false} (.whole (ticket 0)))) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.LinearHome.transfer Unit .moved)) .pending =
+    .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.EmptyTicket.stage Unit
+    (.opened (ticket 3)))) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.PayloadEffects.stage
+    [.effect .construct 0,.write 0 [],.effect .call 1,.write 2 [],.effect .destroy 3]))
+    .pending = .advance (.filled [.effect .construct 0,.effect .call 1,.effect .destroy 3]) := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -1700,7 +1768,14 @@ run_cmd do
         `Reference.Validity.CoreAddress, `Reference.Validity.PointerOperand,
         `Reference.Validity.PointerValue, `Reference.Validity.AddressExamples,
         `Reference.Validity.OperandCases,
-        `Reference.Validity.RunPosition, `Reference.Validity.CorpOffset].any
+        `Reference.Validity.RunPosition, `Reference.Validity.CorpOffset,
+        `Reference.Validity.ForeignValue, `Reference.Validity.ForeignDeclaration,
+        `Reference.Validity.RecordLayout, `Reference.Validity.EmptyLayout,
+        `Reference.Validity.ForeignRecord, `Reference.Validity.TargetLayout,
+        `Reference.Validity.ForeignCases, `Reference.Validity.CellLayout,
+        `Reference.Validity.LinearHome, `Reference.Validity.HomeHistory,
+        `Reference.Validity.PayloadEffects, `Reference.Validity.EmptyTicket,
+        `Reference.Validity.EmptyProgram, `Reference.Validity.Reassembly].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do
