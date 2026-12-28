@@ -1,15 +1,16 @@
 # What should the second Reader call test?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** [owner decision to cover both cases](../design/decisions/charter-spare-examples.md)
 - **Blocks:** reconciling the inherent charter contract examples with written argument inference
 - **Rules:** `perm.charter`, `fn.contract`, `fn.contract.determined`
 
 ## Question
 
-The [acceptance](../litmus/perm-charter/inherent-charter-contract.accept.prvb)
+At the time of review the [acceptance](../litmus/perm-charter/inherent-charter-contract.accept.prvb)
 calls `Reader<Piece>::inspect(&held)` twice. The
-[rejection](../litmus/perm-charter/inherent-charter-contract-variant-3.reject.prvb)
+[rejection](https://github.com/nikhilgarg28/proverb/blob/80af3056ab5216deeb3f263de4e4bbdb69de2ed3/litmus/perm-charter/inherent-charter-contract-variant-3.reject.prvb)
 adds only this statement between those calls.
 
 ```proverb-loose
@@ -42,3 +43,11 @@ any particular checker issues this diagnostic.
 During the review of `perm.charter`, the Lean model on #933 showed that
 two successive creations leave the first share valid. An explicit request
 for the second key fails on the first share. The owner decision is open.
+
+### 2026-12-28, PR #951, owner decision
+
+Keep both tests. The [new acceptance](../litmus/perm-charter/inherent-charter-spare.accept.prvb)
+retains the unchanged call after creating the spare share. The
+[rejection](../litmus/perm-charter/inherent-charter-contract-variant-3.reject.prvb)
+now names the spare key while borrowing the original share. Its expected
+P0200 is unchanged. No language rule changes.

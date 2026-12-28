@@ -1,5 +1,5 @@
-//~ question: Does an inherent charter function check its selected contract (a program with `Piece`, `unique`, `join`)?
-//~ spec: perm.charter, fn.contract
+//~ question: Can a call request the spare asset while borrowing a share of the original asset?
+//~ spec: perm.charter, fn.contract, fn.contract.determined
 //~ rfc: 0080
 
 use std::proof::Goal;
@@ -56,7 +56,8 @@ fn main() -> u32 {
     let proven = Reader<Piece>::inspect(&held);
     prove(Piece::valid(Piece::empty())) by proven;
     let (different, spare) = Share::create(Piece::empty(), Piece::valid_empty());
-    let written = Reader<Piece>::inspect(&held); //~ error[P0200]: the permission does not have the required type
+    let e: Piece = Piece::empty();
+    let written = Reader<Piece>::inspect<different, e>(&held); //~ error[P0200]: the permission does not have the required type
     prove(Piece::valid(Piece::empty())) by written;
     42
 }
