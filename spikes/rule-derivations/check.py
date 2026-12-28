@@ -197,7 +197,7 @@ def main():
     require(args.write_index or path.read_text() == table,
             'rule, scope or location changed. Review Rules.md before regenerating.')
     run(['lake', 'build', 'Reference.Organization.Packages', 'Reference.Organization.Builtins',
-         'Reference.Check', 'Reference.Parse.Grammar', 'Reference.Resolve', 'Proverb.CoreSpec.IRRun'], LEAN)
+         'Reference.TransformRegistry', 'Reference.Check', 'Reference.Parse.Grammar', 'Reference.Resolve', 'Proverb.CoreSpec.IRRun'], LEAN)
     with tempfile.TemporaryDirectory(dir=HERE) as folder:
         tmp = Path(folder)
         paths = run(['lake', 'env', 'printenv', 'LEAN_PATH'], LEAN).strip()
@@ -212,6 +212,7 @@ def main():
             if output.strip():
                 print(output)
             print(f'{file}: {time.monotonic() - start:.2f}s', flush=True)
+        run(['lean', '-DwarningAsError=true', 'Transformations.lean'], HERE, env)
         audit(tmp, env, rows)
         print(run(['lean', '--run', 'Widths.lean'], HERE, env), end='')
         if args.scale:

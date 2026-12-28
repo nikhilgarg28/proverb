@@ -1,4 +1,4 @@
-import Reference.Validity.Stage
+import Reference.Validity.Transform
 
 /-! A typing-stage contract exercised on a small resolved expression language.
 The single callee has signature (Bool) → Bool. A byte literal has an explicit
@@ -294,5 +294,132 @@ example :
   exact ⟨.next (.report (.left (.range (by decide)))) .refl,
     .next (.refine (.right (.arg (.byte (by decide)))))
       (.next (.report (.right (.mismatch (by decide)))) .refl)⟩
+
+/-- An address is independent of the current partial annotations. A stale
+address or an unfinished child blocks the attempted application. -/
+inductive Site where
+  | root | arg (atArg : Site) | left (atLeft : Site) | right (atRight : Site)
+
+-- schedule: Source typing | node address (root, argument, left, right)
+-- spec: types.primitive types.literal.range types.tuple fn.decl
+def applySite : Site → Work → Change Work Code
+  -- site-case: flag | types.primitive
+  | .root, .lit (.flag b) => .advance (.done (.lit (.flag b) .bool))
+  -- site-case: byte | types.primitive types.literal.range
+  | .root, .lit (.byte n) =>
+    if n < 256 then .advance (.done (.lit (.byte n) .u8)) else .reject .P0207
+  -- site-case: call | fn.decl
+  | .root, .call (.done t) =>
+    if t.root = .bool then .advance (.done (.call t .bool)) else .reject .P0200
+  -- site-case: pair | types.tuple
+  | .root, .pair (.done a) (.done b) => .advance (.done (.pair a b (.pair a.root b.root)))
+  | .arg p, .call x => (applySite p x).map Work.call
+  | .left p, .pair l r => (applySite p l).map (fun x => .pair x r)
+  | .right p, .pair l r => (applySite p r).map (fun x => .pair l x)
+  | _, _ => .blocked
+
+private def Legal (w : Work) : Change Work Code → Prop
+  | .advance t => Refine w t
+  | .reject e => Fault w e
+  | .blocked => True
+
+private theorem liftLegal (h : Legal x delta)
+    (step : ∀ {y}, Refine x y → Refine (f x) (f y))
+    (err : ∀ {e}, Fault x e → Fault (f x) e) : Legal (f x) (delta.map f) := by
+  cases delta with
+  | blocked => trivial
+  | advance _ => exact step h
+  | reject _ => exact err h
+
+theorem site_legal (pos : Site) (w : Work) : Legal w (applySite pos w) := by
+  induction pos generalizing w with
+  | root =>
+    cases w with
+    | done _ => trivial
+    | lit l =>
+      cases l with
+      | flag _ => exact Refine.flag
+      | byte n =>
+        by_cases h : n < 256 <;> simp [applySite, Legal, h]
+        · exact .byte h
+        · exact .range (Nat.le_of_not_lt h)
+    | call x =>
+      cases x <;> try trivial
+      rename_i t
+      by_cases h : t.root = .bool <;> simp [applySite, Legal, h]
+      · exact .call h
+      · exact .mismatch h
+    | pair l r => cases l <;> cases r <;> first | trivial | exact Refine.pair
+  | arg p ih => cases w <;> first | trivial | exact liftLegal (ih _) Refine.arg Fault.arg
+  | left p ih => cases w <;> first | trivial | exact liftLegal (ih _) Refine.left Fault.left
+  | right p ih => cases w <;> first | trivial | exact liftLegal (ih _) Refine.right Fault.right
+
+theorem refine_site (h : Refine w v) : ∃ p, applySite p w = .advance v := by
+  induction h with
+  | flag => exact ⟨.root, rfl⟩
+  | byte h => exact ⟨.root, by simp [applySite, h]⟩
+  | call h => exact ⟨.root, by simp [applySite, h]⟩
+  | pair => exact ⟨.root, rfl⟩
+  | arg _ ih => obtain ⟨p, h⟩ := ih; exact ⟨.arg p, by simp [applySite, h, Change.map]⟩
+  | left _ ih => obtain ⟨p, h⟩ := ih; exact ⟨.left p, by simp [applySite, h, Change.map]⟩
+  | right _ ih => obtain ⟨p, h⟩ := ih; exact ⟨.right p, by simp [applySite, h, Change.map]⟩
+
+theorem fault_site (h : Fault w e) : ∃ p, applySite p w = .reject e := by
+  induction h with
+  | range h => exact ⟨.root, by simp [applySite, Nat.not_lt.mpr h]⟩
+  | mismatch h => exact ⟨.root, by simp [applySite, h]⟩
+  | arg _ ih => obtain ⟨p, h⟩ := ih; exact ⟨.arg p, by simp [applySite, h, Change.map]⟩
+  | left _ ih => obtain ⟨p, h⟩ := ih; exact ⟨.left p, by simp [applySite, h, Change.map]⟩
+  | right _ ih => obtain ⟨p, h⟩ := ih; exact ⟨.right p, by simp [applySite, h, Change.map]⟩
+
+theorem fires_iff (s t : State) : Fires applySite s t ↔ Step s t := by
+  constructor
+  · cases s with
+    | error _ => exact False.elim
+    | ok w =>
+      rintro ⟨p, edge⟩
+      have valid := site_legal p w
+      cases h : applySite p w <;> rw [h] at valid edge <;> cases edge
+      · exact .refine valid
+      · exact .report valid
+  · intro step
+    cases step with
+    | refine h => obtain ⟨p, eq⟩ := refine_site h; exact ⟨p, by simp [eq, Change.next]⟩
+    | report h => obtain ⟨p, eq⟩ := fault_site h; exact ⟨p, by simp [eq, Change.next]⟩
+
+def system : ScheduledRules Site Work (Tree Ty) Code where
+  apply := applySite
+  finish := fun | .done tree => some tree | _ => none
+  meaning := meaning
+  fault := hasFault
+  rank := holes
+  advance := by
+    intro site s t h
+    have valid := site_legal site s
+    rw [h] at valid
+    exact ⟨refine_preserves valid, by rw [fills_one valid]; omega, keeps_fault valid⟩
+  reject := by
+    intro site s e h
+    have valid := site_legal site s
+    rw [h] at valid
+    exact ⟨fault_rejects valid, fault_witness valid⟩
+  finished := by
+    intro s o h
+    cases s <;> cases h
+    exact ⟨rfl, fun site => by cases site <;> rfl⟩
+  progress := by
+    intro s openSlot
+    rcases progress s with ⟨_,rfl⟩ | ⟨_,step⟩ | ⟨_,err⟩
+    · cases openSlot
+    · obtain ⟨p,eq⟩ := refine_site step; exact ⟨p,by simp [eq]⟩
+    · obtain ⟨p,eq⟩ := fault_site err; exact ⟨p,by simp [eq]⟩
+
+theorem scheduled_accepts :
+    Steps (Fires applySite) (.ok (seed src)) (.ok (.done t)) ↔ Typed src t :=
+  ⟨fun path => accepts_iff_typed.mp (path.mono (fun h => (fires_iff ..).mp h)),
+   fun valid => (accepts_iff_typed.mpr valid).mono (fun h => (fires_iff ..).mpr h)⟩
+
+theorem scheduled_diagnostic (path : Steps (Fires applySite) (.ok (seed src)) (.error code)) :
+    hasFault (seed src) code := system.reported path
 
 end PartialTypingTests

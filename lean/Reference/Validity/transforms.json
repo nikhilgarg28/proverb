@@ -1,0 +1,487 @@
+{
+  "Coherence": {
+    "ConstHead": {
+      "Reference.Types.constArguments": ["array", "complete", "layer", "occurrences"],
+      "Reference.Types.constGroupErrors": ["declaration", "source"],
+      "Reference.Types.constHeadErrors": ["reported"],
+      "Reference.Types.scanConsts": ["append", "fixed_length", "fresh_lengths", "groups", "scan"],
+      "Reference.Types.writtenConstGroups": ["root_inputs"],
+      "evidence": ["collect", "parameters", "sound"],
+      "stage": ["sourceStage", "stage"]
+    },
+    "CountSource": {
+      "Reference.Types.constArguments": ["array_literal"],
+      "Reference.Types.constHeadErrors": ["rejected", "rejected_trait_argument"],
+      "Reference.Types.scanConsts": ["array_parameter", "literal_fails"]
+    },
+    "HeadInstance": {
+      "Proverb.GenericHead.propagate": ["eliminate", "propagated"],
+      "Proverb.GenericHead.renameArgs": ["rename_forest", "rename_length", "renamed"],
+      "Proverb.GenericHead.replace": ["replace_tree"],
+      "Proverb.GenericHead.substitute": ["substitute_tree"],
+      "Proverb.GenericHead.substituteArgs": ["sub_length", "substitute_forest"],
+      "evidence": ["arguments", "cyclic", "decompose", "occurs_bound", "occurs_bound_args", "repeated", "unchanged", "unchanged_args"]
+    },
+    "HeadUnification": {
+      "Proverb.GenericHead.bindVariable": ["bind_decreases", "bind_step"],
+      "Proverb.GenericHead.overlap": ["overlap_iff"],
+      "Proverb.GenericHead.propagate": ["bind_scope", "propagated_work"],
+      "Proverb.GenericHead.reduce": ["decreasing", "transition"],
+      "Proverb.GenericHead.solve": ["solved"],
+      "Proverb.GenericHead.solve?": ["decides", "decides_scoped"],
+      "Proverb.GenericHead.substitute": ["subst_tokens"],
+      "Proverb.GenericHead.substituteArgs": ["subst_arg_tokens"],
+      "Proverb.Generics.checkRegistry": ["register"],
+      "Reference.Types.coherenceErrors": ["source_reports"],
+      "decide Proverb.Generics.checkRegistry": ["first_clash"],
+      "evidence": ["clear", "coherent_iff", "nodes_iff", "orient", "query_registry", "scoped_head", "swap", "token_occurs", "token_occurs_args", "work_append", "zip_work"],
+      "stage": ["registryStage"]
+    },
+    "NoSpecialization": {
+      "Proverb.Generics.select": ["reorder"],
+      "Reference.Types.coherenceErrors": ["source"],
+      "decide Proverb.Generics.select": ["ambiguous"],
+      "evidence": ["admitted", "counted"],
+      "stage": ["stage"],
+      "verdict Proverb.Generics.select": ["selects", "singleton"]
+    },
+    "NominalOverlap": {
+      "Proverb.CoreSpec.Kernel.Impl.overlaps": ["agreement", "kernel"],
+      "Proverb.CoreSpec.Kernel.Program.check": ["rejects"],
+      "Proverb.CoreSpec.Kernel.unifyTy": ["unifies"],
+      "evidence": ["ground", "ground_args", "stable", "stable_args", "stable_map", "unifies_args"]
+    },
+    "Orphan": {
+      "Reference.Organization.orphanCheck": ["orphan"],
+      "evidence": ["anchor"],
+      "stage": ["orphanStage"]
+    },
+    "SourceHead": {
+      "Proverb.GenericHead.overlap": ["model_overlap"],
+      "Reference.Types.coherenceErrors": ["reports", "source_diagnostics"],
+      "Reference.Types.declarationPatterns": ["declaration"],
+      "Reference.Types.headArguments": ["argument_map", "arguments", "ignored"],
+      "Reference.Types.headPatternFor": ["array_pattern", "model_pattern", "nominal_fields"],
+      "Reference.Types.implementationHeads": ["order", "registered", "skipped"],
+      "Reference.Types.writtenImplHead": ["row"],
+      "evidence": ["array", "site"]
+    }
+  },
+  "Configuration": {
+    "Configuration": {
+      "Reference.Organization.Attribute.gates": ["gates_iff"],
+      "evidence": ["children", "contract_iff", "flag_iff", "signature_iff", "written_iff"],
+      "stage": ["predicate", "stage"],
+      "verdict Reference.Organization.discoverTest": ["discover_iff"],
+      "verdict Reference.Organization.evaluate": ["evaluate_iff"],
+      "verdict Reference.Organization.expand": ["expand_iff"],
+      "verdict Reference.Organization.selectAttributes": ["select_iff"],
+      "verdict Reference.Organization.selectForm": ["selected_iff"]
+    },
+    "Testing": {
+      "Reference.Organization.selectSlot": ["slot_error"],
+      "Reference.Organization.targetFamilyOptions": ["family_iff"],
+      "stage": ["slotStage"],
+      "verdict Reference.Organization.selectSlot": ["slot_iff"]
+    }
+  },
+  "Core checking": {
+    "Access": {
+      "Proverb.CoreSpec.canRead": ["read"],
+      "Proverb.CoreSpec.canWrite": ["read_only", "write"],
+      "Proverb.CoreSpec.overlaps": ["overlap"],
+      "Proverb.CoreSpec.pathSep": ["path_complete"],
+      "Proverb.CoreSpec.placeSep": ["separation"],
+      "evidence": ["path_sound", "root", "shared", "yielded"]
+    },
+    "Apart": {
+      "Reference.Validity.Apart.check": ["errors"],
+      "StateT.run": ["complete", "explicit", "from_complete", "from_sound", "proved_pair", "sound"],
+      "decide StateT.run": ["no_values"],
+      "evidence": ["lift", "unchanged"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.Apart.check": ["accepts"]
+    },
+    "AssociatedAdmission": {
+      "Proverb.CoreSpec.Kernel.Program.check": ["conflict_rejects"],
+      "Proverb.CoreSpec.Kernel.Program.prepareTypes": ["environment", "program_outputs"],
+      "Proverb.CoreSpec.Kernel.isCopy": ["copy_classes"],
+      "evidence": ["admitted_members", "checked_impls", "compatible", "declarations", "definitions", "headers", "outputs", "prepared", "program"]
+    },
+    "AssociatedClassStage": {
+      "Proverb.CoreSpec.Kernel.TraitDecl.checkAssociatedClasses": ["accepts", "errors", "verdict"],
+      "evidence": ["model"],
+      "stage": ["stage"]
+    },
+    "BoundReach": {
+      "Proverb.CoreSpec.Kernel.Program.closureAt": ["bare_complete", "complete_iff", "ranked", "ranked_names", "root_mem"],
+      "Proverb.CoreSpec.Kernel.walkBounds": ["closes", "retains"],
+      "evidence": ["bare_path", "binding", "declared", "parent_path", "sound", "walk", "witnessed"],
+      "stage": ["stage"]
+    },
+    "Character": {
+      "Proverb.CoreSpec.Run.constCells": ["constant_snapshot"],
+      "evidence": ["constant", "snapshot"]
+    },
+    "Constant": {
+      "Proverb.CoreSpec.constTy": ["classify", "observe", "result"],
+      "Reference.Validity.Constant.check": ["agrees", "errors"],
+      "decide Proverb.CoreSpec.constTy": ["payload"],
+      "evidence": ["declarative", "sized"],
+      "stage": ["stage"],
+      "verdict Proverb.CoreSpec.constTy": ["payload_iff"],
+      "verdict Reference.Validity.Constant.check": ["accepts"]
+    },
+    "Copy": {
+      "Proverb.CoreSpec.Kernel.isCopy": ["kernel", "whole_local"],
+      "Reference.Validity.Operands.one": ["checked"],
+      "decide Reference.Validity.Operands.one": ["class_error", "lookup_error"],
+      "evidence": ["derivation"]
+    },
+    "CopyBound": {
+      "Proverb.CoreSpec.Kernel.checkFn": ["function_scope"],
+      "Proverb.CoreSpec.Kernel.isCopy": ["abstract", "independent", "parameter"],
+      "Reference.Validity.Operands.many": ["repeat_reads"],
+      "Reference.Validity.Operands.one": ["local_copy", "witnesses"],
+      "decide Reference.Validity.Operands.one": ["no_bound"],
+      "evidence": ["declared_first", "lookup"],
+      "stage": ["stage"]
+    },
+    "CopyDeclaration": {
+      "Proverb.CoreSpec.Kernel.Program.check": ["incompatible"],
+      "evidence": ["copy_record", "copy_variants", "data_preserved", "drops", "flags", "program"]
+    },
+    "CopyDepth": {
+      "Proverb.CoreSpec.Kernel.isCopy": ["all_depths", "array_copy", "atomic", "atomic_aggregate", "copy", "tuple_copy"],
+      "Proverb.CoreSpec.Kernel.isDiscardF": ["copy_discard", "discard"],
+      "Proverb.CoreSpec.Kernel.isPlain": ["plain"],
+      "Proverb.CoreSpec.Kernel.normTy": ["normalized"],
+      "Proverb.CoreSpec.Kernel.structuralClass": ["components"],
+      "evidence": ["every_depth"]
+    },
+    "CopyDiscard": {
+      "Proverb.CoreSpec.Kernel.isCopy": ["header", "no_abstract_copy", "projection", "projection_law"],
+      "Proverb.CoreSpec.Kernel.isDiscardF": ["at_depth"],
+      "evidence": ["opened"]
+    },
+    "CopyParameters": {
+      "Proverb.CoreSpec.Kernel.Program.check": ["conflict_rejects"],
+      "Proverb.CoreSpec.Kernel.checkCopyParameters": ["accepts", "declarations", "errors", "singleton"],
+      "Proverb.CoreSpec.Kernel.isCopy": ["aggregate", "checked_aggregate"],
+      "Proverb.CoreSpec.Kernel.isDiscardF": ["admitted", "in_scope"],
+      "evidence": ["checked_program", "compatible", "headers", "prepared", "snapshots"],
+      "stage": ["aggregateStage", "stage"]
+    },
+    "CopyPlain": {
+      "Proverb.CoreSpec.Kernel.isCopy": ["accepted", "whole"],
+      "Proverb.CoreSpec.Kernel.isPlain": ["parameter"],
+      "Proverb.CoreSpec.Kernel.structuralClass": ["structural"],
+      "evidence": ["at_depth"]
+    },
+    "CoreOverlap": {
+      "Proverb.CoreSpec.Kernel.Impl.overlaps": ["monomorphic", "overlap_iff"],
+      "Proverb.CoreSpec.Kernel.Program.check": ["conflict"],
+      "Proverb.CoreSpec.Kernel.overlapSuffix": ["fresh", "injective_names", "scopes"],
+      "Proverb.CoreSpec.Kernel.unifyTy": ["array", "atoms", "external", "function", "logical", "nominal", "pointers", "tuple"],
+      "Proverb.CoreSpec.Kernel.unifyTys": ["sequence"],
+      "evidence": ["arity", "identity_binders", "identity_bounds", "identity_form", "identity_forms", "identity_list", "identity_type", "length_bound", "length_identity", "same_arity"]
+    },
+    "FieldArguments": {
+      "Proverb.CoreSpec.Kernel.Program.partTyAt": ["array", "leaves", "obligations", "parameter", "scalar", "tuple"],
+      "Proverb.CoreSpec.Kernel.isCopy": ["instance_copy", "optional", "witnesses"],
+      "Proverb.CoreSpec.Kernel.isCopyF": ["decision"],
+      "Reference.Validity.Operands.one": ["local_move", "local_read"],
+      "evidence": ["lookup", "weaken"]
+    },
+    "FieldMove": {
+      "Proverb.CoreSpec.State.lookup": ["move", "store"],
+      "Proverb.CoreSpec.State.payloadUnder": ["outside_payload"],
+      "evidence": ["replaced", "updated_fields"]
+    },
+    "LogicalField": {
+      "Proverb.CoreSpec.Kernel.Program.partTyAt": ["instantiated", "position"],
+      "Proverb.CoreSpec.Kernel.isCopy": ["field", "logical", "same_argument", "unbounded"],
+      "Proverb.CoreSpec.Kernel.isDiscardF": ["logical_isDiscardF=logical"],
+      "Proverb.CoreSpec.Kernel.isPlain": ["logical_isPlain=logical"],
+      "Reference.Validity.Operands.many": ["repeated"]
+    },
+    "NominalCopy": {
+      "Proverb.CoreSpec.Kernel.isCopy": ["empty", "kernel", "union_witness", "unmarked"],
+      "Proverb.CoreSpec.Kernel.isCopyF": ["declaration", "field_copy"],
+      "evidence": ["unique"],
+      "stage": ["stage"]
+    },
+    "NominalDepth": {
+      "Proverb.CoreSpec.Kernel.isCopyF": ["sufficient", "wrap"],
+      "Proverb.CoreSpec.Kernel.normTy": ["normalized"],
+      "evidence": ["derivable"]
+    },
+    "Operands": {
+      "Reference.Validity.Operands.many": ["accepts", "errors"],
+      "Reference.Validity.Operands.one": ["cons"],
+      "evidence": ["bind_error", "constants"],
+      "stage": ["stage"]
+    },
+    "Parameter": {
+      "Reference.Validity.Operands.one": ["accepts", "errors", "result"],
+      "evidence": ["content", "index_model", "kernel"]
+    },
+    "ParameterMove": {
+      "Proverb.CoreSpec.Kernel.isCopy": ["move_local"],
+      "Reference.Validity.Operands.one": ["after_move", "choice", "empty_local", "restored_move"],
+      "StateT.run": ["reinitialize"],
+      "decide Proverb.CoreSpec.writes": ["root_write"],
+      "decide Reference.Validity.Operands.one": ["unbounded_move"]
+    },
+    "Place": {
+      "evidence": ["localName", "root", "staticName"]
+    },
+    "Projection": {
+      "evidence": ["field", "payload", "resolves", "variant"]
+    },
+    "ProjectionBinding": {
+      "Proverb.CoreSpec.Kernel.Program.closureAt": ["closure_traits", "direct_closure"],
+      "Proverb.CoreSpec.Kernel.fixedBy": ["direct_member", "equality", "established", "unresolved"],
+      "Proverb.CoreSpec.Kernel.isCopy": ["abstract_classes", "implementations", "known_atomic", "known_parameter"],
+      "Proverb.CoreSpec.Kernel.normTy": ["parameter"],
+      "Reference.Validity.ProjectionBinding.available": ["known_equality", "no_equality"],
+      "evidence": ["arguments", "candidate", "direct_consistent", "first", "first_member"],
+      "stage": ["stage"]
+    },
+    "ProjectionRead": {
+      "Proverb.CoreSpec.Kernel.checkFn": ["function_body"],
+      "Reference.Validity.Operands.one": ["operand"],
+      "Reference.Validity.ProjectionBinding.available": ["scope"]
+    },
+    "Read": {
+      "Reference.Validity.Operands.one": ["copy_accepts", "copy_errors", "copy_run", "move_accepts", "move_errors", "move_run"],
+      "Reference.Validity.Read.copyResult": ["copy_fault"],
+      "Reference.Validity.Read.moveResult": ["move_fault"],
+      "decide Reference.Validity.Operands.one": ["static_move"],
+      "evidence": ["kernelContext", "logical", "single", "unsized"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.Read.copyResult": ["copy_ok"],
+      "verdict Reference.Validity.Read.moveResult": ["move_ok"]
+    },
+    "Retention": {
+      "Proverb.CoreSpec.RPlace.mayLead": ["affects"],
+      "Proverb.CoreSpec.State.payloadTerm": ["payload_source"],
+      "Proverb.CoreSpec.State.payloadUnder": ["absent", "selected"],
+      "Proverb.CoreSpec.mayLead": ["reach"],
+      "evidence": ["indexed", "known", "payload", "under_iff", "write"]
+    },
+    "Signature": {
+      "Proverb.CoreSpec.intrinsicOk": ["binary", "cast", "from_char", "negation", "to_char"]
+    },
+    "Subscript": {
+      "StateT.run": ["bound", "element", "parent", "range"],
+      "evidence": ["goals"]
+    },
+    "Symbolic": {
+      "Proverb.CoreSpec.State.lookup": ["moved", "root_effect", "update"],
+      "Proverb.CoreSpec.State.payloadUnder": ["no_payload"],
+      "Reference.Validity.Operands.one": ["reuse_labels"],
+      "evidence": ["all_logic", "cannot_reuse", "logic", "logic_here"]
+    },
+    "Write": {
+      "Proverb.CoreSpec.replace": ["obstruction"],
+      "Proverb.CoreSpec.writes": ["one_error"],
+      "Proverb.CoreSpec.writesAll": ["first_error"],
+      "Proverb.CoreSpec.writesHere": ["root_error"],
+      "decide Proverb.CoreSpec.replace": ["replace_complete"],
+      "evidence": ["elements", "kernelContext", "payload", "replace_sound", "through_complete", "through_sound", "uniqueName"],
+      "stage": ["stage"],
+      "verdict Proverb.CoreSpec.writes": ["one"],
+      "verdict Proverb.CoreSpec.writesAll": ["all"],
+      "verdict Proverb.CoreSpec.writesHere": ["here"]
+    }
+  },
+  "Erasure": {
+    "LogicalField": {
+      "Proverb.CoreSpec.Erase.rty": ["field_erasure=field", "logical_erasure=logical", "repeated_erasure=repeated", "same_argument_erasure=same_argument"]
+    }
+  },
+  "Execution": {
+    "Arithmetic": {
+      "Proverb.CoreSpec.Prim.arith": ["addAbort", "divRem", "elide", "flag", "remainder"],
+      "Proverb.CoreSpec.Prim.byMode": ["wrapping"],
+      "Proverb.CoreSpec.Prim.cmp": ["compare"],
+      "Proverb.CoreSpec.Prim.convert": ["convert", "truncate", "truncate_exact"],
+      "Proverb.CoreSpec.Prim.fits": ["fitsRange"],
+      "Proverb.CoreSpec.Prim.wrap": ["wrap_iff", "wrap_preserves"],
+      "evidence": ["divFact_iff", "double", "mod_fits", "truncation"]
+    },
+    "Character": {
+      "Proverb.CoreSpec.Kernel.primValue": ["code_snapshot", "from_snapshot"],
+      "Proverb.CoreSpec.Run.prim": ["roundtrip"]
+    },
+    "Conversion": {
+      "Proverb.CoreSpec.Run.prim": ["explicit_cast", "implicit_cast"],
+      "evidence": ["castFact_iff", "narrow_iff", "powMono"]
+    },
+    "Index": {
+      "Proverb.CoreSpec.Run.elementAt": ["element"],
+      "Proverb.CoreSpec.Run.lengthOf": ["length", "str_length"],
+      "Proverb.CoreSpec.Run.rangeAt": ["projection_iff", "range"]
+    },
+    "Literal": {
+      "Proverb.CoreSpec.Run.constCells": ["cells"]
+    },
+    "Primitive": {
+      "Proverb.CoreSpec.Run.prim": ["arithmetic_run=arithmetic"]
+    },
+    "Runtime": {
+      "Proverb.CoreSpec.Prim.byMode": ["dispatch"],
+      "Proverb.CoreSpec.Prim.fits": ["different"],
+      "Proverb.CoreSpec.Run.prim": ["boolean_result", "cast_value", "char_code", "comparison", "division", "executes", "execution_iff", "proved_result"],
+      "evidence": ["inhabited"]
+    },
+    "Shift": {
+      "Proverb.CoreSpec.Prim.byMode": ["left_limit", "left_prim"],
+      "Proverb.CoreSpec.Run.prim": ["left_proved", "left_step", "right_step"],
+      "evidence": ["bounds", "left_far", "left_iff", "right_far", "right_fits"]
+    },
+    "Storage": {
+      "Proverb.CoreSpec.Run.alloc": ["allocate", "empty_local"],
+      "Proverb.CoreSpec.Run.free": ["read_after_free", "release"],
+      "Proverb.CoreSpec.Run.readCells": ["read_storage"],
+      "Proverb.CoreSpec.Run.writeCells": ["invalid_write", "read_after_write", "store", "write_iff"],
+      "evidence": ["overwrite", "span"]
+    }
+  },
+  "Name resolution": {
+    "Resolution": {
+      "Reference.Organization.Visibility.covers": ["comparable", "covers_iff"],
+      "Reference.Organization.Visibility.intersect": ["intersection"],
+      "Reference.Organization.Visibility.permits": ["permits", "privateReach"],
+      "Reference.Organization.flattenImports": ["requests"],
+      "Reference.Organization.hasGlob": ["glob"],
+      "Reference.Organization.importRoot": ["root"],
+      "Reference.Organization.lookupAt": ["lookupAt_iff"],
+      "Reference.Organization.lookupLexical": ["nearest"],
+      "Reference.Organization.namedReexport": ["named_iff", "reexport"],
+      "Reference.Organization.qualifiedReceiverMatches": ["receiver"],
+      "Reference.Organization.restrict": ["restricted"],
+      "Reference.Organization.selectMethods": ["methods"]
+    }
+  },
+  "Proof obligations": {
+    "CastSlot": {
+      "Reference.Types.narrows": ["narrows_iff", "portable"],
+      "evidence": ["atTarget", "limits"]
+    },
+    "Character": {
+      "Proverb.CoreSpec.Kernel.primBound": ["from_bound"],
+      "Proverb.CoreSpec.Kernel.scalarProp": ["scalar"]
+    },
+    "Formula": {
+      "Proverb.CoreSpec.Kernel.intLit": ["integer"],
+      "Proverb.CoreSpec.Kernel.intModel": ["read_int", "read_nat"],
+      "evidence": ["holds_iff", "int_unique", "nat_unique", "unique"]
+    },
+    "Index": {
+      "evidence": ["bounds_model", "endpoints_iff", "overlap", "overlap_witnesses", "projected_length"]
+    },
+    "Obligation": {
+      "Proverb.CoreSpec.Run.prim": ["admitted_step"],
+      "evidence": ["obligation_iff"]
+    },
+    "Primitive": {
+      "Proverb.CoreSpec.Kernel.primBound": ["generated_arithmetic", "generated_division", "generated_shift"],
+      "Proverb.CoreSpec.Run.prim": ["arithmetic", "conversion", "division_and_remainder", "shift"],
+      "Reference.Validity.Formula.castBound": ["generated_conversion", "present"],
+      "evidence": ["generated_iff", "signedRange", "upper"]
+    }
+  },
+  "Source checking": {
+    "AssociatedBounds": {
+      "Reference.Types.Queries.associatedClass": ["compatible", "loop", "query"],
+      "Reference.Types.associatedClassConflict": ["conflict"],
+      "Reference.Types.declaresCopyPart": ["member_lookup"],
+      "evidence": ["all_bounds", "marked", "transition"],
+      "stage": ["stage"]
+    },
+    "CountSource": {
+      "Reference.Types.constGroupErrors": ["literal_report"],
+      "Reference.Types.countName": ["name"],
+      "Reference.Types.headCountProblems": ["invalid_length", "problems"],
+      "Reference.Types.readCount": ["evaluated", "number", "parameter"],
+      "Reference.Types.readTy": ["array_type"],
+      "evidence": ["binary", "formed", "generic_operand", "named_value", "numeral", "selected", "trait_slot", "unwrap", "wrapper"]
+    },
+    "HeadAdmission": {
+      "Reference.Types.Founded.checkHead": ["admits", "error", "rejects_at"],
+      "Reference.Types.Founded.checkInstance": ["instance_error"],
+      "Reference.Types.Founded.prepare": ["forbidden_position", "reported"],
+      "Reference.Types.headPatternFor": ["admitted_pattern"],
+      "evidence": ["all_positions", "layer", "nominal", "ordinary", "replaced_head", "replacement", "structural"],
+      "stage": ["stage"]
+    }
+  },
+  "Source typing": {
+    "CountEval": {
+      "Reference.Types.countBinary": ["operation"],
+      "Reference.Types.countValue": ["checked", "diagnostic"],
+      "Reference.Types.evalCount": ["runs"],
+      "evidence": ["bounded", "derives", "in_range"]
+    },
+    "EquivalenceSource": {
+      "Reference.Types.missingMember": ["source_members"],
+      "Reference.Validity.EquivalenceSource.methodName": ["named_iff"],
+      "Reference.Validity.Stage.check": ["missing_name"],
+      "stage": ["presenceStage"]
+    },
+    "Integer": {
+      "Reference.Types.literalFits": ["accepts", "correct"],
+      "Reference.Types.literalRangeError": ["rangeError"],
+      "evidence": ["layout", "names"],
+      "stage": ["stage"]
+    },
+    "Literal": {
+      "Reference.Types.literalFits": ["source"],
+      "Reference.Types.literalRangeError": ["range_error"],
+      "evidence": ["annotation", "fits"]
+    }
+  },
+  "Test harness": {
+    "Testing": {
+      "Reference.Organization.childOutcome": ["failure_detail", "failure_iff", "launch_error", "pass_iff", "transport_pass"],
+      "Reference.Organization.launchedTargets": ["launch_iff"],
+      "Reference.Organization.matchesTest": ["matches_iff"],
+      "Reference.Organization.numericReport": ["numeric_iff", "numeric_payload"]
+    }
+  },
+  "Trait evidence": {
+    "DerivedRelation": {
+      "evidence": ["derive_inputs", "equiv_members", "exact_members", "faithful", "generated_members", "generates_iff", "model_evidence", "no_structural_relation", "partial_members", "reflexive", "symmetric", "transitive"]
+    },
+    "Equivalence": {
+      "Reference.Validity.Equivalence.Body.diagnostic": ["body_verdict"],
+      "evidence": ["coincides", "declarations", "equality_laws", "equiv_admission", "equiv_laws", "exact_admission", "exact_laws", "helper_available", "helper_equality", "named_laws", "partial_admission", "partial_iff", "partial_laws", "replace_in_fact"]
+    },
+    "EquivalenceCases": {
+      "evidence": ["by_key", "derived_transport", "equal_implies_related", "equiv_cannot_transport", "equiv_only_helper", "inexact_field", "key_inexact", "key_members", "missing_refl", "missing_symm", "model_examples", "option_branch", "option_requires_exact", "order_not_symmetric", "outer_rejects", "point_transport", "shade_symm", "tuple_boundary"]
+    },
+    "EquivalenceLibrary": {
+      "evidence": ["builtin_member", "elements_equiv", "elements_refl", "from_coincidence", "ieee_inexact", "library_members", "list_laws", "option_laws", "result_laws", "tuple_laws"]
+    },
+    "EquivalenceModel": {
+      "Reference.Validity.Stage.check": ["reachable_outcomes"],
+      "evidence": ["distinguishes_levels", "joint_model", "partial_without_refl", "satisfies_all", "universal_promotion_inconsistent"]
+    },
+    "EquivalenceOrder": {
+      "Reference.Validity.EquivalenceOrder.meaning": ["check_preserves", "initial_spec"],
+      "Reference.Validity.EquivalenceOrder.merge": ["merge_assoc", "merge_comm", "take_any"],
+      "Reference.Validity.EquivalenceOrder.start": ["agrees_with_pipeline", "initial_fork", "outcomes_iff"],
+      "Reference.Validity.EquivalenceOrder.summary": ["field_summary"],
+      "evidence": ["joins", "premature_rejection_inconsistent"]
+    },
+    "EquivalenceStage": {
+      "Reference.Validity.EquivalenceStage.Query.checkRequest": ["eligible_iff"],
+      "Reference.Validity.Stage.check": ["pipeline_accepts", "pipeline_errors", "success_domain"],
+      "evidence": ["install_iff"],
+      "stage": ["callStage", "installStage", "pipeline"],
+      "verdict Reference.Validity.EquivalenceStage.call": ["call_iff"]
+    }
+  }
+}

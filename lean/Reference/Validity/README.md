@@ -180,6 +180,87 @@ rules on the shared stage state. For intentionally nondeterministic
 execution, such as scheduling concurrent threads, the contract instead
 describes permitted observations and the invariants common to them.
 
+## Applying a rule at a site
+
+[Look up a spec rule or a transformation](TRANSFORMATIONS.md). The index
+records the stage, all owning clauses, the kind of transition and its source.
+The entries for `gen.impl.const` include the source traversal, the freshness
+decision, and the steps that consume a literal or parameter. The index
+also distinguishes original spike proofs, superseded clauses and execution
+trace labels. The 20 historical [pipeline ports](../../../spikes/rule-derivations/Transformations.lean)
+show which adapters exist, which return a report, and which require a
+provider. Their whole-port proof obligations remain open. The IR validation
+port returns the very program for which it obtained a validity witness,
+so the native build port can consume its output. A trace label records code that ran.
+
+The shared [interface](Transform.lean) returns `blocked`, `advance state`
+or `reject code`. A blocked attempt contributes no step to a path. An
+atomic site takes its inputs and proof prerequisites, runs on a pending
+slot and fills that slot exactly once. A shared-state rule can instead
+advance the actual tree, environment or remaining work. A site with a
+`Unit` rejection in its original contract still certifies only rejection.
+
+| Kind | What the consumer gets |
+| --- | --- |
+| Stage decision | The original stage output or diagnostic. The two directions of `Stage.advance_iff` and `Stage.reject_iff` recover the original judgments on exactly their original input domains. |
+| Verdict decision | The original checker supplies its output. A success iff covering every possible output justifies rejection with `Unit`. A separate error proof is needed to certify a particular code. |
+| Exact decision | The computed output or error from a checker operation and the theorem specifying its exact outcome under the supplied premises. |
+| Observation | The computed value and the scoped theorem as a postcondition on that value. An interpreter stop, harness failure, or nested checker result can itself be the value. |
+| Proof | A typed proof of the original proposition after supplying its premises. A universal trait law can be passed on to the next operation as evidence. |
+| Scheduled | A specific site changes a shared state. The typing, derive/helper, and const-head models prove correspondence and termination for their permitted schedules. |
+
+For example, `Transforms.ConstHead.stage [] [.parameter 7, .parameter 3]`
+returns a task that advances to `[3, 7]`. Repeating 7 rejects. The
+[incremental version](../ConstHeadSites.lean) exposes the individual checks
+and proves that reachable outputs are exactly those admitted by `ConstHead.Valid`.
+The selection-slot stage combines `slot_iff` and `slot_error` to preserve
+the native `badPlacement` diagnostic as well as the selected Boolean.
+For transformations sharing a source, `ScheduledRules` asks each site to
+preserve the stage meaning, decrease remaining work and transport later
+diagnostic witnesses back to its input. The stage supplies progress and
+its final result. These premises establish order independence and justify
+reported errors on the original input. `handoff` carries a valid first
+stage output to the actual second-stage input.
+
+### Adding or reviewing a binding
+
+1. Record the scoped theorem and its English clause in [the ledger](clauses.json).
+2. In [the registry](transforms.json), place the theorem under its stage
+   and the fully qualified operation that should be observed. The elaborator
+   abstracts that operation's first matching closed application in the
+   theorem conclusion. It checks that the postcondition mentions the
+   result and typechecks the original proof against it. An output variable
+   used only in the postcondition remains universally quantified. Use
+   `evidence` for a pure proof, `decide <operation>` for a specified
+   checker success or failure, `verdict <operation>` for an exhaustive success
+   characterization, or `stage` for an existing stage contract.
+   Use `siteName=theoremName` to expose a second operation in the same
+   theorem, including in another phase. For example, `LogicalField.logical`
+   computes a Copy decision and `LogicalField.logical_erasure` computes its
+   erased type. Both retain the joint theorem.
+3. For a rule whose scheduling matters, implement its site on the shared
+   state. Prove which original steps it admits. Register its stage and rule
+   owners at the dispatcher and individual clauses. The three current
+   dispatchers are linked from the index.
+4. Regenerate the index and build `Reference.TransformationTests`. The
+   build checks for unbound scoped theorems, unregistered stage decisions,
+   mismatched observations and axiom dependencies. The Python check
+   verifies both directions of the index and its source links.
+
+```sh
+python3 .github/scripts/transform_index.py --rule gen.impl.const
+python3 .github/scripts/transform_index.py --transform ConstHeadSites.applySite.parameter
+python3 .github/scripts/transform_index.py --operation Proverb.CoreSpec.Erase.rty
+python3 .github/scripts/transform_index.py --write
+(cd lean && lake build Reference.TransformationTests)
+```
+
+These bindings preserve the scope of the existing proofs. A computed
+observation or a logical consequence alone supplies neither whole-stage
+progress nor a proof that its premises hold on every source program. The
+open clauses in the ledger and the missing whole-pipeline joins still
+require those proofs. The historical spike remains independently buildable.
+
 ## What constitutes evidence
 
 1. Identify a clause and write the judgment in terms a reviewer can

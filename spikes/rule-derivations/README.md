@@ -10,6 +10,12 @@ model or CI depends on it. The [earlier verified-stages spike](../verified-stage
 tested implementing lookup in Proverb and exporting it. Here we use Lean
 directly to ask how to state, compose and audit the rules.
 
+[Transformations](Transformations.lean) binds all 55 indexed claims and
+the seven concrete stage decisions to the shared site interface. Its
+result adapter keeps an unsupported pipeline port blocked. The compiler
+and the current validity models have no dependency on the spike.
+`check.py` builds and checks these bindings with the rest of the experiment.
+
 ## What was tried
 
 [The review index](Rules.md) links **54 different English rules** to 55

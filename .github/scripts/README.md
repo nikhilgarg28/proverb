@@ -186,3 +186,12 @@ The one computed argument in the initial inventory is the label forwarded
 by the local `bad` function in the implementation-foundedness checker.
 The literal arguments to that wrapper are listed separately. No proposed
 mapping above changes an emitted code or establishes the meaning of a rule.
+
+### Rule transformation lookup
+
+`transform_index.py --rule ID` lists the sites for one English rule across
+stages. `--transform ID` returns the owning rules, `--operation LEAN_NAME`
+finds every registered view of one computation, and `--stage NAME` lists a
+stage. Queries accept `--json`. Use `--write` to update the
+[browsable index](../../lean/Reference/Validity/TRANSFORMATIONS.md) and
+`--check` to verify the committed copy.

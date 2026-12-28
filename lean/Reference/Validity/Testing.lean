@@ -1,4 +1,5 @@
 import Reference.Organization.Source
+import Reference.Validity.Stage
 
 /-! Selection over a supplied target and parsed syntax, filtering of discovered
 tests, and decisions over completed child/target observations. The host supplies
@@ -30,6 +31,19 @@ theorem slot_error (optional present : Bool) :
     selectSlot optional present = .error .badPlacement ↔
     optional = false ∧ present = false := by
   cases optional <;> cases present <;> simp [selectSlot]
+
+/-- Join the existing success and error claims into one diagnostic-producing
+site. Other selection errors belong to different checks. -/
+-- spec: cfg.placement
+def slotStage : Stage (Bool × Bool) Bool SelectionError where
+  check i := selectSlot i.1 i.2
+  valid i output := output = i.2 ∧ (i.1 = false → i.2 = true)
+  rejects i e := e = .badPlacement ∧ i.1 = false ∧ i.2 = false
+  accepts i output := slot_iff i.1 i.2 output
+  errors i e := by
+    cases e with
+    | badPlacement => simpa using slot_error i.1 i.2
+    | _ => simp [selectSlot]; split <;> simp
 
 -- spec: test.selection
 def Included (ignored : Bool) : IgnoreMode → Prop
