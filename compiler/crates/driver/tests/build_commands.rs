@@ -1081,6 +1081,29 @@ fn selected_target_reaches_source_checks_and_emitted_artifacts() {
         assert!(text(&rejected).contains("P0207"), "{}", text(&rejected));
         success(w.run(&[stage, "wide.prvb", "--pointer-width", "64"]));
     }
+    // The two outer runs reach the ends of an isize on a 32-bit
+    // target. The same premise admits other values on a 64-bit target.
+    w.write(
+        "limits.prvb",
+        "use foundation::mem::{TryFromBytes, IntoBytes};
+         #[repr(isize)]
+         #[derive(TryFromBytes)]
+         enum Distance { Start = -2147483648, Next, End = 2147483646, Last }
+         fn distance(n: isize) -> Distance
+             needs(@(n <= -2147483647 || 2147483646 <= n))
+         { n.transmute() }
+         #[repr(usize)]
+         #[derive(TryFromBytes)]
+         enum Length { Start = 4294967294, End }
+         fn length(n: usize) -> Length needs(@(4294967294 <= n)) { n.transmute() }",
+    );
+    success(w.run(&["check", "limits.prvb", "--pointer-width", "32"]));
+    let rejected = w.run(&["check", "limits.prvb", "--pointer-width", "64"]);
+    assert!(
+        !rejected.status.success() && text(&rejected).contains("P0312"),
+        "{}",
+        text(&rejected)
+    );
     w.write("fixed.prvb", "fn size(x: usize) -> usize { x }");
     let args = [
         "build",

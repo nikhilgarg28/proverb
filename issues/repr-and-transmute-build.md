@@ -2074,3 +2074,24 @@ The new resolver test compares the two answers for every name in a
 trait declaration, a default method with a measure and a function
 with a contract. It passed. In a temporary copy, leaving out the
 attribute check made the test fail at decreases.
+
+### Numeric tags and fields without bytes
+
+For an integer tag, construct the intervals in the source type's
+model, including an interval through −1 and 0. Split a disjunction
+from the right and transport each equality to the stored bits. The
+endpoints of a word depend on the target. The two extreme runs for
+isize and the upper run for usize passed with i686 as the target.
+With 64-bit words the same signed condition fails at the conversion.
+
+The proof of valid uses each field's validity on its own part.
+Even a field of size zero needs FromBytes. A unit, an empty struct
+and a zero-length array passed. Replacing the empty struct's
+FromBytes by TryFromBytes failed with P0312, as did the existing
+example with an impossible proof field.
+
+Both new runtime programs returned 42 on C, Cranelift and LLVM in
+dev and release. Widening the first, middle or last signed interval
+by one, or the unsigned interval ending at 255 by one, made the
+corresponding conversion fail with P0312. The five focused reader
+tests, the four stage snapshots and the marks test passed.

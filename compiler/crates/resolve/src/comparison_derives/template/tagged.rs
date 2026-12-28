@@ -47,15 +47,12 @@ impl Declaration<'_> {
             |data: &Tokens, v: i128| quote!([m]"::"[code]"("[data]") === "[value(v,false)]);
         let bytes = quote!("<[u8] as "[m]"::IntoBytes>::bytes(snap!(b))");
         let mut alternatives = Vec::new();
+        let mut payloads = Tokens::default();
         let subst = quote!("prove!(_) by |g:"[g]"| g.substitute().check()");
         let mut equal = Tokens::default();
         let mut sound = Tokens::default();
         let mut arms = Tokens::default();
         let mut cases = Tokens::default();
-        let literal = |n: i128| {
-            let k = Tokens::integer(n.unsigned_abs());
-            if n < 0 { quote!("-"[k]) } else { k }
-        };
         let tag_bytes = quote!("<"[tag_ty]" as "[m]"::IntoBytes>::bytes");
         let mut steps = Tokens::default();
         let mut found: Option<(Tokens, Tokens, Tokens)> = None;
@@ -155,6 +152,14 @@ impl Declaration<'_> {
                     |data: &Tokens, pos: &Tokens| quote!([m]"::part("[data]","[pos]","[width]")");
                 let accepts = |data: &Tokens, pos: &Tokens| quote!("<"[ty]" as "[read]">::valid("[part(data,pos)]")");
                 let q = quote!("q");
+                // An integer representation alone permits fields with
+                // no storage. The numeric rule must still account for
+                // every field, even one in a different variant.
+                if !c_layout {
+                    let input = quote!("<"[tag_ty]" as "[m]"::IntoBytes>::bytes(x)");
+                    let premise = id("field");
+                    payloads.splice(&quote!(", "[premise]": @("[accepts(&input,&offset)]")"));
+                }
                 test = quote!("("[test]" && "[accepts(&xs,&offset)]")");
                 valid = quote!("("[valid]" && "[accepts(&b,&offset)]")");
                 reads = quote!("("[reads]" && <"[ty]" as "[read]">::reads("[part(&b,&offset)]","[x]"))");
@@ -269,22 +274,22 @@ impl Declaration<'_> {
             });
         }
         let (yes, tests, seen) = found?;
-        let law = if !c_layout
-            && !self.generic()
-            && matches!(tag.text(self.text), "u8" | "u16" | "u32" | "u64")
-            && tags
-                .iter()
-                .all(|(v, n)| v.child(K::TupleType).is_none() && (0..(1i128 << bits)).contains(n))
-        {
-            tag_law(
-                cx,
-                receiver,
-                bits,
-                tags.iter().map(|(_, n)| *n as u128).collect(),
-            )
-        } else {
-            Tokens::default()
-        };
+        let signed = tag.text(self.text).starts_with('i');
+        let min = if signed { -(1i128 << (bits - 1)) } else { 0 };
+        let max = min + (1i128 << bits) - 1;
+        let law =
+            if !c_layout && !self.generic() && tags.iter().all(|(_, n)| (min..=max).contains(n)) {
+                tag_law(
+                    cx,
+                    receiver,
+                    tag.text(self.text),
+                    (min, max),
+                    &payloads,
+                    tags.iter().map(|(_, n)| *n).collect(),
+                )
+            } else {
+                Tokens::default()
+            };
         let choices = join(alternatives.into_iter(), quote!("||"));
         let open = quote!("prove!(_) by |g:"[g]"| g.open(names!(" [reader]"::valid)).check()");
         let fits = quote!([m]"::fits<"[receiver]">("[l]"::len(b))");
@@ -343,19 +348,39 @@ impl Declaration<'_> {
     }
 }
 
+fn literal(n: i128) -> Tokens {
+    let k = Tokens::integer(n.unsigned_abs());
+    if n < 0 { quote!("-"[k]) } else { k }
+}
+
 /// The caller proves a disjunction of intervals. Inside the derive,
 /// split each interval into its individual tags, so the public rule
 /// never has to expose the definition of valid to proof search.
-fn tag_law(cx: &Reader<'_>, receiver: &Tokens, width: u32, mut tags: Vec<u128>) -> Tokens {
+fn tag_law(
+    cx: &Reader<'_>,
+    receiver: &Tokens,
+    tag: &str,
+    (min, max): (i128, i128),
+    payloads: &Tokens,
+    mut tags: Vec<i128>,
+) -> Tokens {
     let (l, m, g) = (cx.logical, cx.mem, cx.goal);
     let law = Tokens::ident(format!("{}ValidTag", cx.prefix));
-    let int = Tokens::ident(format!("u{width}"));
-    let code = Tokens::ident(format!("code{width}"));
-    let inverse = Tokens::ident(format!("code_of_u{width}"));
-    let value = quote!([m]"::"[code]"(y)");
+    let signed = min < 0;
+    let word = tag.ends_with("size");
+    let suffix = if word { "_word" } else { &tag[1..] };
+    let int = Tokens::ident(tag);
+    let code = Tokens::ident(format!("code{suffix}"));
+    let inverse = Tokens::ident(format!("code_of_{tag}"));
+    // Adjacency is in the model of the tag, so -1 and 0 belong to
+    // one run. Convert to an unsigned byte code only at a leaf.
+    let number = if signed {
+        quote!("x.as_int()")
+    } else {
+        quote!("x.as_nat()")
+    };
     let reader = quote!("<"[receiver]" as "[m]"::TryFromBytes>");
     let writer = quote!("<"[int]" as "[m]"::IntoBytes>::bytes(x)");
-    let max = (1u128 << width) - 1;
     tags.sort_unstable();
     let mut runs = Vec::new();
     for n in tags {
@@ -364,59 +389,109 @@ fn tag_law(cx: &Reader<'_>, receiver: &Tokens, width: u32, mut tags: Vec<u128>) 
             _ => runs.push((n, n)),
         }
     }
-    let interval = |n: &Tokens, (lo, hi): (u128, u128)| {
-        let a = Tokens::integer(lo);
-        let b = Tokens::integer(hi);
-        match (lo, hi) {
+    let word_max = if signed {
+        i128::from(i32::MAX)
+    } else {
+        i128::from(u32::MAX)
+    };
+    let interval = |(lo, hi): (i128, i128)| {
+        let n = &number;
+        let a = literal(lo);
+        let b = literal(hi);
+        let range = match (lo, hi) {
             _ if lo == hi => quote!([n]" === "[a]),
-            (0, _) => quote!([n]" < "[Tokens::integer(hi+1)]),
+            (0, _) if !signed => quote!([n]" < "[literal(hi+1)]),
+            _ if lo == min => quote!([n]" <= "[b]),
             _ if hi == max => quote!([a]" <= "[n]),
             _ => quote!("("[a]" <= "[n]" && "[n]" <= "[b]")"),
+        };
+        // Expansion precedes target arithmetic. A run may reach
+        // the end of a 32-bit word but not that of a 64-bit word.
+        // State the shorter premise only on the former. Recover the
+        // full interval before splitting its tags by linear arithmetic.
+        let short = if word && lo < hi && signed && lo == i128::from(i32::MIN) {
+            quote!([n]" <= "[b])
+        } else if word && lo < hi && hi == word_max {
+            quote!([a]" <= "[n])
+        } else {
+            return (range, Tokens::default());
+        };
+        (
+            quote!("(if decide!("[m]"::USIZE_MAX === 4294967295) {"[short]"} else {"[range]"})"),
+            quote!("let _bounds: @("[range]") = _;"),
+        )
+    };
+    let leaf = |n: i128| {
+        let tag_eq =
+            quote!("let _tag = prove!("[number]" === "[literal(n)]") by |g:"[g]"|g.linear();");
+        if !signed {
+            return quote!([tag_eq]
+                "let _stored: @("[m]"::"[code]"(y) === "[literal(n)]") = "
+                [l]"::trans("[l]"::sym(_code), _tag); _");
+        }
+        // A word's modulus depends on the compilation target. Keep the
+        // literal at that width when transporting the equality, then
+        // reduce its encoding in the target's arithmetic.
+        let (tag_eq, modulus) = if word {
+            (
+                quote!("let v: "[l]"::Snap<isize> = "[literal(n)]";"
+                    "let _tag = prove!("[number]" === v.as_int()) by |g:"[g]"|g.linear();"),
+                quote!("("[m]"::USIZE_MAX / 2 + 1) + ("[m]"::USIZE_MAX / 2 + 1)"),
+            )
+        } else {
+            (tag_eq, Tokens::integer((max - min + 1) as u128))
+        };
+        let convert = quote!([tag_eq]
+            "let _bits = "[l]"::congr(_tag, |i:"[l]"::Int| "[l]"::integer_bits("[modulus]",i));"
+            "let _decoded = "[l]"::trans("[l]"::sym(_code), _bits);");
+        if word {
+            let bits = if n < 0 {
+                quote!("("[m]"::USIZE_MAX - "[Tokens::integer(n.unsigned_abs()-1)]")")
+            } else {
+                literal(n)
+            };
+            quote!([convert]"let _stored: @("[m]"::"[code]"(y) === "[bits]") = _; _")
+        } else {
+            quote!([convert]"_")
         }
     };
-    let condition = |n: &Tokens| join(runs.iter().map(|&r| interval(n, r)), quote!("||"));
     let mut proof = Tokens::default();
-    for (i, &(lo, hi)) in runs.iter().enumerate().rev() {
-        let mut inside = Tokens::default();
-        if lo != hi {
-            for n in (lo..=hi).rev() {
-                let eq = quote!("let _tag = prove!("[value]" === "[Tokens::integer(n)]") by |g:"[g]"|g.linear(); _");
-                inside = if n == hi {
-                    eq
-                } else {
-                    quote!("if decide!("[value]" < "[Tokens::integer(n+1)]") {"[eq]"} else {"[inside]"}")
-                };
-            }
-        } else {
-            inside.splice(&quote!("_"));
+    // The premise associates to the left. Split off its rightmost
+    // run first. Each negative branch can then rule out exactly one
+    // side of a disjunction (logic.hole.ruled-out).
+    for (i, &(lo, hi)) in runs.iter().enumerate() {
+        let mut inside = leaf(hi);
+        for n in (lo..hi).rev() {
+            inside =
+                quote!("if decide!("[number]" < "[literal(n+1)]") {"[leaf(n)]"} else {"[inside]"}");
         }
-        let cond = interval(&value, (lo, hi));
-        if i + 1 != runs.len() {
+        let (cond, bounds) = interval((lo, hi));
+        let inside = quote!([bounds][inside]);
+        if i != 0 {
             proof = quote!("if decide!("[cond]") {"[inside]"} else {"[proof]"}");
-        } else if i != 0 {
-            proof = quote!("let _last: @("[cond]") = _;"[inside]);
+        } else if runs.len() > 1 {
+            proof = quote!("let _first: @("[cond]") = _;"[inside]);
         } else {
             proof = inside;
         }
     }
-    let range = condition(&quote!("x.as_nat()"));
-    let hypothesis = if runs == [(0, max)] {
+    let range = join(runs.iter().map(|&r| interval(r).0), quote!("||"));
+    let hypothesis = if runs == [(min, max)] {
         quote!("let _h = prove!("[range]");")
     } else {
         Tokens::default()
     };
-    let premise = if runs == [(0, max)] {
+    let premise = if runs == [(min, max)] {
         Tokens::default()
     } else {
         quote!(", _h: @("[range]")")
     };
     quote!(
-        "logic fn "[law]"(x:"[l]"::Snap<"[int]">"[premise]") -> @("[reader]"::valid("[writer]")) {"
+        "logic fn "[law]"(x:"[l]"::Snap<"[int]">"[payloads][premise]") -> @("[reader]"::valid("[writer]")) {"
             [hypothesis]
             "let _length = "[m]"::bytes_len<"[int]">(x);
             let y:"[l]"::List<"[l]"::Snap<u8>> = "[writer]";
             let _code = "[m]"::"[inverse]"(x);
-            let _range: @("[condition(&value)]") = "[l]"::subst(_code,|n:"[l]"::Nat|"[condition(&quote!("n"))]",_h);
             let _tags: @(unfold!(" [reader]"::valid(y))) = {"[proof]"};
             prove!(_) by |g:"[g]"| g.open(names!(" [reader]"::valid)).check()
         }"

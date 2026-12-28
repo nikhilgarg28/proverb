@@ -265,24 +265,42 @@ pub(crate) fn validity(
                 let Some((ty, _)) = k.type_of(st, l, &call) else {
                     continue;
                 };
-                if let Some((condition, body)) = pi(st, ty) {
-                    if let Some(result) = super::unshift(st, body, 1)
-                        && k.same(st, l, &result, &goal)
-                    {
-                        // Use the ordinary hole solver on the numeric
-                        // premise. An indexed value may be known only
-                        // through a conjunct of the caller's precondition.
-                        let proof = super::super::search::solve(
+                let (premises, result) = super::pis(st, ty);
+                let Some(result) = super::unshift(st, result, premises.len() as u32) else {
+                    continue;
+                };
+                if !k.same(st, l, &result, &goal) {
+                    continue;
+                }
+                let mut proof = call;
+                for (i, &premise) in premises.iter().enumerate() {
+                    let condition = super::unshift(st, premise, i as u32)?;
+                    let evidence = if head_const(st, condition).is_some_and(|name| {
+                        name.ends_with("::valid") || name.strip_suffix(".rec") == Some(TRY)
+                    }) {
+                        let (_, bytes) = Operation::read(&known, st, condition, TRY)?;
+                        // A payload of zero bytes still needs FromBytes.
+                        // The field premise is about a part, so it can
+                        // only use the size rule, never a numeric law.
+                        if head_const(st, bytes) != Some(PART) {
+                            return None;
+                        }
+                        validity(k, st, l, condition)?
+                    } else {
+                        // Only the final numeric premise uses proof search.
+                        if i + 1 != premises.len() {
+                            return None;
+                        }
+                        super::super::search::solve(
                             k,
                             st,
                             l,
                             &super::super::search::prop(condition),
-                        )?;
-                        return Some(mk::app(st, call, proof));
-                    }
-                } else if k.same(st, l, &ty, &goal) {
-                    return Some(call);
+                        )?
+                    };
+                    proof = mk::app(st, proof, evidence);
                 }
+                return Some(proof);
             }
         }
         return None;

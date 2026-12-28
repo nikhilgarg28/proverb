@@ -540,6 +540,9 @@ fn a_signed_tag_is_read_at_its_declared_width() {
          #[repr(isize)]
          #[derive(IntoBytes, TryFromBytes)]
          enum Code { Cold = -2, Warm, Hot = 0x1f }
+         fn read(n: isize) -> Code needs(@(-2 <= n && n <= -1 || n === 31)) {
+             n.transmute()
+         }
          fn main() -> u32 {
              let short = [255u8];
              if Code::check(&short[..]) { return 1; }\n",
@@ -559,7 +562,7 @@ fn a_signed_tag_is_read_at_its_declared_width() {
         )
         .unwrap();
     }
-    source.push_str("42\n}");
+    source.push_str("match read(-1) { Code::Warm => 42, _ => 1 }\n}");
     runs::runs(&source);
 }
 
@@ -619,6 +622,29 @@ fn the_reader_proves_bounds_only_in_generated_code() {
          fn main() {}",
         "P0312",
         "no fact",
+    );
+}
+
+#[test]
+fn a_numeric_tag_requires_every_zero_byte_field_to_accept_all_bytes() {
+    let source = "use foundation::mem::{IntoBytes, TryFromBytes, FromBytes};
+        #[repr(C)]
+        #[derive(FromBytes)]
+        struct Empty {}
+        #[repr(u8)]
+        #[derive(TryFromBytes)]
+        enum Tag { None, A(()), B(Empty), C([u32; 0]) }
+        fn read(n: u8) -> Tag needs(@(n < 4)) { n.transmute() }
+        fn main() {}";
+    accepted(source);
+    let restricted = source
+        .replace("TryFromBytes, FromBytes", "TryFromBytes")
+        .replace("derive(FromBytes)", "derive(TryFromBytes)");
+    refused(&restricted, "P0312", "cannot prove");
+    refused(
+        include_str!("../../../../litmus/bytes-class/guard-in-a-variant.reject.prvb"),
+        "P0312",
+        "cannot prove",
     );
 }
 
@@ -852,6 +878,36 @@ fn tag_intervals_follow_the_numbers_including_gaps() {
              match kind(5) { Kind::Ack => 1, Kind::Data => 0, Kind::Reset => if c == 40 {42} else {3} }
          }",
     );
+}
+
+#[test]
+fn tag_intervals_use_the_sources_sign_and_implicit_bounds() {
+    let source = "use foundation::mem::{TryFromBytes, IntoBytes};
+        #[repr(i8)]
+        #[derive(TryFromBytes)]
+        enum Signed { A = -128, B, C = -1, D, E, F = 126, G }
+        fn signed(n: i8) -> Signed
+            needs(@(n <= -127 || -1 <= n && n <= 1 || 126 <= n))
+        { n.transmute() }
+        #[repr(u8)]
+        #[derive(TryFromBytes)]
+        enum Top { A = 254, B }
+        fn top(n: u8) -> Top needs(@(254 <= n)) { n.transmute() }
+        fn main() -> u32 {
+            match signed(-1) {
+                Signed::C => match top(255) { Top::A => 1, Top::B => 42 },
+                _ => 2,
+            }
+        }";
+    runs::runs(source);
+    for (bound, wider) in [
+        ("n <= -127", "n <= -126"),
+        ("-1 <= n", "-2 <= n"),
+        ("126 <= n", "125 <= n"),
+        ("254 <= n", "253 <= n"),
+    ] {
+        refused(&source.replace(bound, wider), "P0312", "cannot prove");
+    }
 }
 
 #[test]
