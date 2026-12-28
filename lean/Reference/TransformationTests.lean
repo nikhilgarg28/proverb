@@ -1333,6 +1333,22 @@ example : RuleTask.apply (some (Transforms.ContractBody.stage env
 
 end
 
+section
+open Validity.IndexCases (slot owner)
+
+example : RuleTask.apply (some (Transforms.IndexCases.ask 4 [slot 4])) .pending =
+    .advance (.filled ⟨⟨17,[owner 4]⟩,[owner 4]⟩) := rfl
+example : RuleTask.apply (some (Transforms.IndexCases.ask 4 [slot 6])) .pending =
+    .reject (.inr (.inr ())) := rfl
+example : RuleTask.apply (some (Transforms.IndexCases.ask 4
+    [{slot 4 with arg := .expression 4}])) .pending = .reject (.inl ()) := rfl
+example : RuleTask.apply (some (Transforms.IndexViews.empty []
+    ⟨.argument 0,[]⟩)) .pending = .reject (.inl ()) := rfl
+example : RuleTask.apply (some (Transforms.IndexViews.empty [12,32]
+    ⟨.argument 1,[]⟩)) .pending = .advance (.filled ⟨⟨32,[]⟩,[]⟩) := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -1476,7 +1492,11 @@ run_cmd do
         `Reference.Validity.ContractPair, `Reference.Validity.ContractCheck,
         `Reference.Validity.ContractBody, `Reference.Validity.ContractExamples,
         `Reference.Validity.ContractRequirements, `Reference.Validity.RestateExamples,
-        `Reference.Validity.RestateLaws, `Reference.Validity.RestateGuards].any
+        `Reference.Validity.RestateLaws, `Reference.Validity.RestateGuards,
+        `Reference.Validity.IndexProof, `Reference.Validity.IndexUse,
+        `Reference.Validity.IndexRoute, `Reference.Validity.IndexRequest,
+        `Reference.Validity.IndexNormal, `Reference.Validity.IndexCases,
+        `Reference.Validity.IndexViews].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

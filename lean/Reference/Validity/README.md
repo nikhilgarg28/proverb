@@ -705,6 +705,44 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Logical arguments after trait selection
+
+In `impl<a: AllocId> Tagged<a> for Owned<a>`, applying the bound
+`Tagged<b>` to `Owned<a>` leaves an obligation about `a` and `b`.
+The ordinary head has already determined the implementation.
+[Chapter 44](../../../spec/44-proposed-impl-termination.md#sizes)
+specifies this ordering. [Chapter 138](../../../spec/138-proposed-constants.md#const-parameters)
+allows all logical domains. The allocator in the original chapter 7
+example illustrates the identity parameter. The current allocator
+interface is specified separately by the memory rules.
+
+[IndexRequest](IndexRequest.lean) checks declared and actual domains
+and preserves every typed variable, named constant or literal.
+[IndexProof](IndexProof.lean) requires a proof at each corresponding
+position, including repeated occurrences. The proof judgment is a
+parameter. Logical values need no general equality algorithm.
+[IndexUse](IndexUse.lean) composes the ordinary selection judgment
+with those obligations. Success preserves the witness, its original
+substitution and the actual requested terms. Changing the request or
+the available proofs cannot select another implementation. Any sound
+interpretation must equate the two lists of values on success.
+
+[IndexRoute](IndexRoute.lean) follows written evidence through its
+specialized dictionaries. Substituting the path and using the caller's
+evidence commute even on errors. [IndexNormal](IndexNormal.lean) gives
+the exact normal-form instance for the Core comparison. It assumes
+already normalized inputs or a supplied normalization function.
+Constructing the table of well-formed evidence and deriving the
+normalization belong to the surrounding rules.
+
+Of 25 attributed fixtures, two test `Tagged` directly and one tests
+a non-opaque parameter. [IndexCases](IndexCases.lean) covers these.
+The other 22 use logical members, models or observer expressions.
+[IndexViews](IndexViews.lean) isolates those distinctions, including
+two receivers modeled by `Nat`. These examples give no extra evidence
+about nonempty trait indices. The nullary member applied to `7` fails
+arity. Its current translation diagnostic P0300 is outside this claim.
+
 ### Aligning trait signatures
 
 A trait and its implementation can give their parameters different

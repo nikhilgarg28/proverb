@@ -2212,6 +2212,53 @@
     }
   },
   "Trait evidence": {
+    "IndexViews": {
+      "Reference.Validity.ContractExamples.accepted": ["concrete"],
+      "Reference.Validity.EquationPattern.solve": ["arity"],
+      "Reference.Validity.IndexNormal.check": ["observers"],
+      "Reference.Validity.IndexViews.atSlot": ["mixed", "preserves", "waiting"],
+      "Reference.Validity.IndexViews.output": ["family"],
+      "Reference.Validity.IndexViews.receiverFact": ["interleaved", "own"],
+      "stage": ["empty"]
+    },
+    "IndexCases": {
+      "Reference.Validity.IndexRequest.arguments": ["places"],
+      "Reference.Validity.Stage.check": ["crossing", "evidence", "tagged"],
+      "stage": ["ask", "owned"]
+    },
+    "IndexNormal": {
+      "Reference.Validity.IndexProof.check": ["exact_terms"],
+      "evidence": ["normalized"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.IndexNormal.check": ["checked"],
+      "verdict Reference.Validity.Stage.check": ["explicit_evidence"]
+    },
+    "IndexRequest": {
+      "Reference.Validity.Stage.check": ["failed"],
+      "stage": ["after", "application", "stage"],
+      "verdict Reference.Validity.IndexRequest.arguments": ["prepared"],
+      "verdict Reference.Validity.IndexRequest.read": ["admitted"],
+      "verdict Reference.Validity.Stage.check": ["accepted"]
+    },
+    "IndexRoute": {
+      "Reference.Validity.Stage.check": ["absent", "substitute_call"],
+      "stage": ["stage", "useStage"],
+      "verdict Reference.Validity.IndexRoute.read": ["supplied"],
+      "verdict Reference.Validity.Stage.check": ["bound"]
+    },
+    "IndexUse": {
+      "Reference.Validity.Stage.check": ["impossible", "mismatch", "missing"],
+      "evidence": ["identity", "stable"],
+      "stage": ["obligation", "stage"],
+      "verdict Reference.Validity.IndexUse.compare": ["compared"],
+      "verdict Reference.Validity.Stage.check": ["accepted"]
+    },
+    "IndexProof": {
+      "Reference.Validity.IndexProof.check": ["refused", "same"],
+      "evidence": ["meaning", "position"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.IndexProof.check": ["checked"]
+    },
     "LawTarget": {
       "Reference.Validity.LawTarget.dispatch": ["dispatched", "through_helper"],
       "Reference.Validity.LawTarget.select": ["required", "supplied"],

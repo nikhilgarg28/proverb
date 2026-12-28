@@ -4349,5 +4349,59 @@
         "scope": "Every substituted body uses a checked opening of the precise authorized application."
       }
     ]
+  },
+  "Logical arguments after trait selection": {
+    "rules": [
+      "core.check.evidence",
+      "gen.impl.coherence",
+      "gen.trait.logical",
+      "types.param.index",
+      "types.param.logical"
+    ],
+    "open": "Connect full ordinary head resolution and well-formed evidence formation, including every requirement and projection, to the normalized argument vectors and the available equality proofs.",
+    "evidence": [
+      {
+        "proof": "IndexRequest.accepted",
+        "rules": [
+          "gen.trait.logical",
+          "gen.impl.coherence",
+          "types.param.index"
+        ],
+        "scope": "The only admitted request contains the exact typed atoms in source order, a selected witness and a proof for every logical position."
+      },
+      {
+        "proof": "IndexUse.stable",
+        "rules": [
+          "gen.trait.logical",
+          "gen.impl.coherence"
+        ],
+        "scope": "Varying the requested indices or the available proofs cannot change the successful ordinary choice or its substitution."
+      },
+      {
+        "proof": "IndexRoute.substitute_call",
+        "rules": [
+          "gen.trait.logical",
+          "core.check.evidence"
+        ],
+        "scope": "The caller and the substituted route agree on success and on either failure, including an unsatisfied equation."
+      },
+      {
+        "proof": "IndexNormal.explicit_evidence",
+        "rules": [
+          "gen.trait.logical",
+          "core.check.evidence"
+        ],
+        "scope": "The exact written evidence fixes the offered indices. All normal forms must coincide."
+      },
+      {
+        "proof": "IndexRequest.admitted",
+        "rules": [
+          "gen.trait.logical",
+          "types.param.logical",
+          "types.param.index"
+        ],
+        "scope": "The amended logical argument forms and trait declaration rule agree at every typed slot."
+      }
+    ]
   }
 }

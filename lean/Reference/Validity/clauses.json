@@ -467,7 +467,7 @@
     "parts": [
       {
         "quote": "A substitution for type parameters gives each its type and the evidence of its bounds, `a := (T, e..)`. Substituted into `bound a I .. via p` it gives the evidence for `a` followed along `p`, through the supertrait evidence the implementation it names carries",
-        "scope": "Follow requirement slots and supertrait paths through a well-formed symbolic evidence table. Calling a helper under the actual dictionaries or substituting the selected path first gives the same result.",
+        "scope": "Follow requirement slots and supertrait paths through a well-formed symbolic evidence table. Calling a helper under the actual dictionaries or substituting the selected path first gives the same result. Specializing the evidence environment and following the substituted path first give identical index obligations and outcomes. A missing slot cannot supply a witness.",
         "proofs": [
           "WitnessRoute.followed",
           "WitnessRoute.composed",
@@ -480,7 +480,22 @@
           "LawTarget.through_helper",
           "ProjectedCases.parent",
           "ProjectedCases.associated",
-          "ProjectedCases.slots"
+          "ProjectedCases.slots",
+          "IndexRoute.substitute_call",
+          "IndexRoute.absent",
+          "IndexViews.preserves"
+        ]
+      },
+      {
+        "quote": "Types and terms are compared by Core's equality after normalizing associated types by their evidence.",
+        "scope": "For typed logical indices with normalization supplied, require pointwise identical normal forms at the resolved dictionary. The table gives already formed evidence. Deriving the normalization and checking ordinary types remain open.",
+        "proofs": [
+          "IndexRoute.supplied",
+          "IndexRoute.bound",
+          "IndexNormal.checked",
+          "IndexNormal.normalized",
+          "IndexNormal.exact_terms",
+          "IndexNormal.explicit_evidence"
         ]
       }
     ]
@@ -2174,7 +2189,7 @@
     ]
   },
   "gen.impl.coherence": {
-    "open": "Ground source declaration eligibility, including exclusion of ordinary projections and the structural ModelOf exception, the status of omitted trait defaults, and agreement with Core beyond the nominal fragment. Prove ownership, applicability, index erasure and the remaining admission conditions.",
+    "open": "Ground source declaration eligibility, including exclusion of ordinary projections and the structural ModelOf exception, the status of omitted trait defaults, and agreement with Core beyond the nominal fragment. Prove ownership, applicability, index erasure and the remaining admission conditions, including satisfaction of the ordinary requirements before the final index check.",
     "parts": [
       {
         "quote": "The frontend diagnoses overlap across the selected build graph before bodies are checked, and the core checks it independently even without a use.",
@@ -2239,6 +2254,26 @@
         "proofs": [
           "HeadAdmission.admitted_pattern",
           "SourceHead.model_overlap"
+        ]
+      },
+      {
+        "quote": "Applying the unique candidate still requires all bounds and logical- index constraints.",
+        "scope": "Apply the complete logical-index vector to a witness that meets ordinary selection and bound requirements. Mismatched positions, length or a missing equation cannot change the witness. Formation and resolution of the ordinary requirements remain separate.",
+        "proofs": [
+          "IndexProof.checked",
+          "IndexProof.refused",
+          "IndexProof.meaning",
+          "IndexUse.compared",
+          "IndexUse.accepted",
+          "IndexUse.missing",
+          "IndexUse.mismatch",
+          "IndexUse.stable",
+          "IndexUse.impossible",
+          "IndexRequest.accepted",
+          "IndexRequest.failed",
+          "IndexCases.tagged",
+          "IndexCases.crossing",
+          "IndexCases.evidence"
         ]
       }
     ]
@@ -3823,22 +3858,94 @@
     ]
   },
   "gen.trait.logical": {
-    "open": "After implementation selection, connect the requested logical index to the equality obligation for the selected identity and its evidence.",
+    "complete": "Accepted RFC 0138 allows every logical type. Chapter 44 places the equality obligation after selection. The example uses the chapter 7 identity-indexed interface, exercised by Tagged and Owned in the fixtures. It does not prescribe the later std allocator API. Terms are individually typed and ordinary head selection supplies a unique specialized witness with all other requirements. Proof availability is a stage parameter. The comparison requires no decision procedure for equality on arbitrary logical values.",
     "parts": [
       {
         "quote": "A trait may take a logical parameter of an opaque type, as a struct may.",
-        "scope": "RFC 0138 admits every logical domain on traits. The Within example uses the non-opaque natural numbers.",
+        "scope": "Read the declared logical domain, check the actual domain and preserve each permitted typed atom in order. This includes opaque identities and ordinary logical types such as Nat.",
+        "exhaustive": "The declaration theorem covers every domain and opacity flag. The argument derivation examines every slot. Open computations and mismatched domains fail formation.",
+        "proofs": [
+          "LogicalIndex.declaration",
+          "LogicalIndex.within",
+          "IndexRequest.admitted",
+          "IndexRequest.prepared",
+          "IndexCases.places"
+        ],
         "authority": {
           "chapter": "spec/138-proposed-constants.md",
           "rfc": "0138",
           "passage": "`types.param.const`, revised: A const parameter is declared `const N: T` in the generic parameters of a function, method, struct, enum, union, trait, implementation, logic fn or type alias. `T` is `Literal` and `Structural`, holds no proof, and names no generic parameter. A logical parameter `n: T` may be declared in the same places, a trait among them with a parameter of any logical type (`gen.trait.logical` is revised, which allows only an opaque one)."
-        },
+        }
+      },
+      {
+        "quote": "`trait Allocator<by: AllocId>` is implemented by an allocator for its own identity, and a bound `A: Allocator<a>` asks for an allocator of identity `a`.",
+        "scope": "After ordinary selection require a proof for each corresponding pair of offered and requested indices. Keep the specialized witness intact. Zero-index examples attributed to this rule also exercise evidence order, associated results, member arguments and observer distinctions.",
+        "exhaustive": "For every list length, success is equivalent to a valid ordinary choice and satisfaction of all index obligations. Errors distinguish malformed arguments, ordinary selection failure and mismatch. Sound equality evidence gives the requested denotations. A countermodel excludes success. Substitution commutes with the index check on written evidence.",
         "proofs": [
-          "LogicalIndex.declaration",
-          "LogicalIndex.within"
+          "IndexProof.checked",
+          "IndexProof.refused",
+          "IndexProof.position",
+          "IndexProof.meaning",
+          "IndexProof.same",
+          "IndexUse.compared",
+          "IndexUse.accepted",
+          "IndexUse.missing",
+          "IndexUse.mismatch",
+          "IndexUse.stable",
+          "IndexUse.identity",
+          "IndexUse.impossible",
+          "IndexRoute.supplied",
+          "IndexRoute.bound",
+          "IndexRoute.substitute_call",
+          "IndexRoute.absent",
+          "IndexRequest.accepted",
+          "IndexRequest.failed",
+          "IndexNormal.checked",
+          "IndexNormal.normalized",
+          "IndexNormal.exact_terms",
+          "IndexNormal.explicit_evidence",
+          "IndexCases.tagged",
+          "IndexCases.crossing",
+          "IndexCases.evidence",
+          "IndexViews.preserves",
+          "IndexViews.waiting",
+          "IndexViews.mixed",
+          "IndexViews.interleaved",
+          "IndexViews.own",
+          "IndexViews.concrete",
+          "IndexViews.family",
+          "IndexViews.arity",
+          "IndexViews.observers"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus-packages/constants/parameter-places.accept.json": "IndexCases.places",
+      "litmus/fn-contract/call-certificates-witnesses-variant-2.accept.prvb": "IndexViews.waiting",
+      "litmus/fn-contract/call-certificates-witnesses.accept.prvb": "IndexViews.waiting",
+      "litmus/gen-assoc/logical-assoc-outputs-variant-2.reject.prvb": "IndexViews.family",
+      "litmus/gen-assoc/logical-assoc-outputs-variant-3.reject.prvb": "IndexViews.family",
+      "litmus/gen-assoc/logical-assoc-outputs-variant-4.reject.prvb": "IndexViews.family",
+      "litmus/gen-assoc/logical-assoc-outputs.accept.prvb": "IndexViews.family",
+      "litmus/gen-impl/identity-differs.reject.prvb": "IndexCases.crossing",
+      "litmus/gen-impl/identity-matches.accept.prvb": "IndexCases.tagged",
+      "litmus/gen-trait/concrete-model-in-trait.accept.prvb": "IndexViews.concrete",
+      "litmus/gen-trait/evidence-binder-order.accept.prvb": "IndexViews.mixed",
+      "litmus/gen-trait/interleaved-models-receivers-variant-2.reject.prvb": "IndexViews.interleaved",
+      "litmus/gen-trait/interleaved-models-receivers-variant-3.reject.prvb": "IndexViews.interleaved",
+      "litmus/gen-trait/interleaved-models-receivers.accept.prvb": "IndexViews.interleaved",
+      "litmus/gen-trait/member-contracts-own-declarations-variant-2.accept.prvb": "IndexViews.own",
+      "litmus/gen-trait/member-contracts-own-declarations-variant-3.accept.prvb": "IndexViews.own",
+      "litmus/gen-trait/member-contracts-own-declarations-variant-4.accept.prvb": "IndexViews.own",
+      "litmus/gen-trait/member-contracts-own-declarations.accept.prvb": "IndexViews.own",
+      "litmus/gen-trait/member-type-indices.reject.prvb": "IndexViews.arity",
+      "litmus/gen-trait/runtime-predicate-logical-witness.accept.prvb": "IndexViews.own",
+      "litmus/gen-trait/two-witness-positions.accept.prvb": "IndexViews.mixed",
+      "litmus/types-logical/model-observers-fixed-variant-2.reject.prvb": "IndexViews.observers",
+      "litmus/types-logical/model-observers-fixed-variant-3.reject.prvb": "IndexViews.observers",
+      "litmus/types-logical/model-observers-fixed-variant-4.reject.prvb": "IndexViews.observers",
+      "litmus/types-logical/model-observers-fixed.reject.prvb": "IndexViews.observers"
+    }
   },
   "logic.classical": {
     "complete": "Separates denotation under the one stated assumption from logic-only formation, facts, failed evaluation on demand and static exclusion from decider bodies. The semantic model has a witness in classical Lean.",
@@ -11084,13 +11191,18 @@
       },
       {
         "quote": "A logical type argument is still a variable, a named constant or a literal, never another expression.",
-        "scope": "Variables, named constants and literals retain their identities. Direct expressions always fail, even when the same closed operation can form a const length.",
+        "scope": "Variables, named constants and literals retain their identities. Direct expressions always fail, even when the same closed operation can form a const length. Checking typed trait arguments preserves the complete sequence of atoms and compares only after formation. A runtime domain, mismatched type or unevaluated expression fails before proof checking.",
         "exhaustive": "Both verdicts quantify over arbitrary literal values and expression syntax, with no expression evaluator or arithmetic assumption.",
         "proofs": [
           "LogicalIndex.forms",
           "LogicalIndex.refused",
           "LogicalIndex.expression",
-          "LogicalIndex.closed_operation"
+          "LogicalIndex.closed_operation",
+          "IndexRequest.admitted",
+          "IndexRequest.prepared",
+          "IndexRequest.accepted",
+          "IndexRequest.failed",
+          "IndexCases.places"
         ]
       },
       {
@@ -11126,7 +11238,7 @@
       },
       {
         "quote": "A logical type argument is always a variable or a named constant, never an expression, so that deciding whether two types are equal never needs arithmetic.",
-        "scope": "The amended list includes literals. A computed index needs an explicit binding and equality proof. No evaluation is part of index formation.",
+        "scope": "The amended list includes literals. A computed index needs an explicit binding and equality proof. No evaluation is part of index formation. The revised argument syntax applies at a trait slot. The declared logical domain must agree with the actual one.",
         "authority": {
           "chapter": "spec/80-proposed-permissions-as-structs.md",
           "rfc": "0080",
@@ -11135,7 +11247,9 @@
         "proofs": [
           "LogicalIndex.forms",
           "LogicalIndex.refused",
-          "LogicalIndex.bound"
+          "LogicalIndex.bound",
+          "IndexRequest.admitted",
+          "IndexRequest.prepared"
         ]
       }
     ]

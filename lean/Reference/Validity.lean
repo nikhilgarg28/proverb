@@ -268,6 +268,13 @@ import Reference.Validity.ContractRequirements
 import Reference.Validity.RestateExamples
 import Reference.Validity.RestateLaws
 import Reference.Validity.RestateGuards
+import Reference.Validity.IndexProof
+import Reference.Validity.IndexUse
+import Reference.Validity.IndexRoute
+import Reference.Validity.IndexRequest
+import Reference.Validity.IndexNormal
+import Reference.Validity.IndexCases
+import Reference.Validity.IndexViews
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases
