@@ -1990,21 +1990,6 @@ impl<'w> R<'w> {
             item.name,
             self.w.visibility_written(vis, self.id)
         ));
-        let d = if let Some(Owner::Item(id)) = self.signature_owner
-            && vis == Vis::Public
-            && self
-                .w
-                .file(self.w.item(id).file)
-                .parsed
-                .tree
-                .node(self.w.item(id).node)
-                .child(Kind::WheneverClause)
-                .is_some()
-        {
-            d.note("a public conditional trait needs a public path to every guard")
-        } else {
-            d
-        };
         self.error(d);
     }
 

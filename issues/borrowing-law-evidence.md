@@ -6,6 +6,14 @@
 - **Blocks:** generic calls of equality compatibility laws in std borrowing
 - **Rules:** `gen.trait.laws`, `core.check.trait`, `elab.evidence`
 
+## Current API
+
+[RFC 0183](../design/rfcs/0183-guarded-methods.md) puts the five laws on
+`Borrow` itself. For example, `K: Borrow<Q> + Hash` and `Q: Hash` suffice to call
+`<K as Borrow<Q>>::preserves_trace(x)`. An implementation repeats each
+method's conditions. The examples below record the former API and the
+original compiler limitation.
+
 ## Reproduction
 
 Save this ordinary trait example as `law.prvb` and run `proverb check law.prvb`.

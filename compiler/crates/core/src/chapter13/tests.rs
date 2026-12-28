@@ -1831,6 +1831,44 @@ fn stored_integer_types_match_the_tree_at_every_width() {
 }
 
 #[test]
+fn receiver_classes_are_checked_even_without_a_default_or_a_call() {
+    let file = corpus().join("drops-an-associated-value-declared-copy-that-is-copy.accept.json");
+    let ticket = serde_json::json!({"named":{"name":"Ticket","args":[],"indices":[]}});
+    for (ty, copy, ok) in [
+        (serde_json::json!("bool"), true, true),
+        (ticket.clone(), false, true),
+        (ticket, true, false),
+    ] {
+        let mut json = read(&file);
+        let program = &mut json["program"];
+        let field = |entry: &serde_json::Value, key: &str| entry[key] == "Family";
+        let decl = program["traits"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|t| field(t, "name"))
+            .unwrap();
+        decl["paramClasses"] = serde_json::json!([["Self", [copy, true]]]);
+        let imp = program["impls"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|i| field(i, "trait"))
+            .unwrap();
+        imp["ty"] = ty;
+        let mut st = super::new_store();
+        let fixture: Fixture = from_json(&mut st, json);
+        let p = fixture.program.complete_after(&mut st, super::prelude());
+        let result = super::check::check_program(&mut st, &p);
+        if ok {
+            result.unwrap();
+        } else {
+            assert!(result.unwrap_err().detail.contains("requires Self: Copy"));
+        }
+    }
+}
+
+#[test]
 fn bound_dictionary_uses_fixed_models_in_declaration_order() {
     use super::{
         Bound, LogicalTy, TraitDecl, Ty, TyParam,
@@ -1847,6 +1885,8 @@ fn bound_dictionary_uses_fixed_models_in_declaration_order() {
         params: vec![],
         indices: vec![],
         maybe_linear_assocs: vec![],
+        member_bounds: vec![],
+        param_classes: vec![],
         copy_assocs: vec![],
         assoc_bounds: vec![],
         supers: vec![],
@@ -1917,6 +1957,8 @@ fn a_dictionary_names_a_supertraits_associated_type() {
         params: vec![],
         indices: vec![],
         maybe_linear_assocs: vec![],
+        member_bounds: vec![],
+        param_classes: vec![],
         copy_assocs: vec![],
         assoc_bounds: vec![],
         supers,

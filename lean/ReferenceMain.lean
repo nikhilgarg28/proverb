@@ -114,10 +114,7 @@ def typesCase (kinds : Array String) (tokens : Array Bool) (foundation std : SPa
   let files := all.flatMap fun p => p.files.map fun f =>
     ({ pkg := p.name, path := f.path, standard := p.standard, src := f,
        names := nameOf s!"{p.name}/{f.path}", unresolved := unresolved.contains s!"{p.name}/{f.path}" } : Types.TFile)
-  let dependencies ← match c.getObjVal? "dependencies" with
-    | .ok edges => fromJson? edges
-    | .error _ => pure #[]
-  let (results, unsupported) := Types.checkAll files alone pointerBits dependencies
+  let (results, unsupported) := Types.checkAll files alone pointerBits
   let files := results.map fun r => Json.mkObj
     [("package", jstr r.pkg), ("path", jstr r.path),
      ("uses", Json.arr (r.uses.map fun (t, d) => Json.arr #[toJson t, jstr d])),

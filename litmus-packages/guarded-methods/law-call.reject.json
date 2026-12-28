@@ -1,0 +1,17 @@
+{
+  "question": "Can this caller prove both conditions?",
+  "spec": [
+    "gen.trait.condition",
+    "gen.trait.laws"
+  ],
+  "rfc": "0183",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Key {}\ntrait View<Q> {\n    logic fn same(x: Nat) -> @(x === x) where Self: Key, Q: Key;\n}\nlogic fn use_law<Q, T: View<Q> + Key>(x: Nat) -> @(x === x) { <T as View<Q>>::same(x) }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "Key"
+  }
+}

@@ -81,6 +81,7 @@ impl Restated {
 /// A trait's member, by its declaration.
 #[derive(Clone, PartialEq)]
 pub(super) struct Declared {
+    lead: Vec<c::TyParam>,
     /// with the receiver `Self` and the trait's parameters left free
     pub sig: c::FnSig,
     /// Whether it has a body: that body is the trait's default, a function
@@ -203,7 +204,7 @@ impl Declared {
         if sig.type_params.len() < m.trait_arity {
             return unsupported(d.node, "a trait member without its trait's types");
         }
-        sig.type_params.drain(..m.trait_arity);
+        let lead = sig.type_params.drain(..m.trait_arity).collect();
         // the trait's indices are the trait's binders, not the member's
         // (`core.check.trait`)
         if sig.generic.len() < m.trait_indices {
@@ -211,6 +212,7 @@ impl Declared {
         }
         sig.generic.drain(..m.trait_indices);
         Ok(Declared {
+            lead,
             sig,
             default: f.body.is_some(),
         })
@@ -229,7 +231,20 @@ pub(super) fn join(
     debug_assert_eq!(row.name, d.path_of(d.path));
     for (name, path) in &tr.members {
         let path = d.path_of(*path);
-        if let Some(Declared { sig, default }) = member(path) {
+        if let Some(Declared { sig, default, lead }) = member(path) {
+            if !default
+                && lead
+                    .iter()
+                    .zip(c::kernel::lead_at(row, vec![]))
+                    .any(|(p, q)| {
+                        p.copy != q.copy
+                            || p.maybe_linear != q.maybe_linear
+                            || p.phantom != q.phantom
+                            || p.bounds.len() > q.bounds.len()
+                    })
+            {
+                row.member_bounds.push((name.clone(), lead));
+            }
             row.members.push((name.clone(), sig));
             if default {
                 row.defaults.push((name.clone(), path.to_owned()));

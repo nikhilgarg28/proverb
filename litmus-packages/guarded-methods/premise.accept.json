@@ -1,0 +1,13 @@
+{
+  "question": "Can this method use the exact query evidence?",
+  "spec": [
+    "core.check.evidence",
+    "core.check.trait"
+  ],
+  "rfc": "0183",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Mark { fn number(&self) -> u32; }\ntrait Base<Q> {\n    fn code(&self, q: &Q) -> u32 where Q: Mark { q.number() }\n}\n"
+  }
+}

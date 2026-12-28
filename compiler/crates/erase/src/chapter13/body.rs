@@ -2355,8 +2355,40 @@ pub(crate) fn member_fn(
             .collect();
         let own = c::kernel::lookup(&decl.members, m)
             .map_or(&[][..], |sig| c::member_evidence(&evs, &sig.type_params));
-        let evs = reqs.iter().chain(own).cloned().collect();
-        return Ok((g.clone(), all, evs));
+        let mut passed = vec![];
+        if let Some(lead) = c::kernel::lookup(&decl.member_bounds, m) {
+            // Interleave the selected implementation's evidence and the
+            // caller's method-only evidence in parameter declaration order.
+            let by_impl = c::kernel::evidence_for(&i.type_params, reqs);
+            let by_member = c::kernel::evidence_for(lead, &evs);
+            for p in &i.type_params {
+                passed.extend(
+                    c::kernel::lookup(&by_impl, &p.name)
+                        .into_iter()
+                        .flatten()
+                        .cloned(),
+                );
+                for (j, (q, u)) in lead
+                    .iter()
+                    .zip(std::iter::once(&i.ty).chain(&i.args))
+                    .enumerate()
+                {
+                    if matches!(u,Ty::Param{name} if *name==p.name) {
+                        passed.extend(
+                            c::kernel::lookup(&by_member, &q.name)
+                                .into_iter()
+                                .flatten()
+                                .skip(usize::from(j == 0))
+                                .cloned(),
+                        );
+                    }
+                }
+            }
+        } else {
+            passed.extend(reqs.iter().cloned());
+        }
+        passed.extend(own.iter().cloned());
+        return Ok((g.clone(), all, passed));
     }
     let g = c::kernel::lookup(&decl.defaults, m)
         .ok_or_else(|| unsupported("a member its implementation does not name"))?;
