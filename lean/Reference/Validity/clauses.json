@@ -1232,7 +1232,7 @@
       },
       {
         "quote": "They are not apart, whatever `A` and `B` are.",
-        "scope": "Separation descends a common path. Only distinct ordinary slots prove disjointness. Two reads need no separation.",
+        "scope": "Separation descends a common path. Only distinct ordinary slots prove disjointness. Two reads need no separation. Paths distinguished by a Merged side for caller reuse cannot witness disjointness for ordinary borrows in the body.",
         "exhaustive": "Induction on paths covers any prefix and suffix. The failure at a side divergence is independent of both component types.",
         "proofs": [
           "MergedPlace.separated",
@@ -1241,7 +1241,8 @@
           "MergedPlace.opposite",
           "MergedEffect.within",
           "MergedCases.simultaneous",
-          "MergedCases.shared"
+          "MergedCases.shared",
+          "BorrowSearch.conflicts_in_body"
         ]
       },
       {
@@ -1331,13 +1332,14 @@
       },
       {
         "quote": "`none` is an argument for a parameter `&T` or `&mut T` where `T` has no parts (`perm.tuple.parts`), a type parameter's `Needs` included. It borrows nothing.",
-        "scope": "Check both borrow modes with the structural no-parts judgment. The empty plan has no caller addresses.",
+        "scope": "Check both borrow modes with the structural no-parts judgment. The empty plan has no caller addresses. The same criterion determines when source expansion yields no requests.",
         "exhaustive": "The exact condition works for all normalized permission types including empty projections, tuples and Merged. No outside reservation can change it and a nonempty opaque demand fails.",
         "proofs": [
           "MergedLoan.formed",
           "MergedLoan.nothing",
           "MergedLoan.temporary",
-          "MergedCases.needs"
+          "MergedCases.needs",
+          "BorrowParts.placeholder"
         ]
       }
     ],
@@ -2828,7 +2830,7 @@
     "parts": [
       {
         "quote": "A permission entry that is not passed explicitly is found among the permissions in scope by exactly its type, which the call's ordinary arguments, generic arguments and passed entries give. A call or a return with no permission of that type in scope is rejected. Otherwise one is taken, however many there are.",
-        "scope": "Given the contributions visible from passed entries and specialized signatures, require a match for each omitted permission at calls and returns. Choose deterministically among any number of eligible matches.",
+        "scope": "Given the contributions visible from passed entries and specialized signatures, require a match for each omitted permission at calls and returns. Choose deterministically among any number of eligible matches. The same exact candidate test applies to each specialized part of a borrowed requirement.",
         "proofs": [
           "PermissionChoice.exact_type",
           "PermissionChoice.first",
@@ -2870,7 +2872,8 @@
           "PermissionInput.cannot_infer",
           "PermissionInput.independent",
           "PermissionInput.same_requests",
-          "PermissionInput.same_types"
+          "PermissionInput.same_types",
+          "BorrowSearch.fits"
         ]
       }
     ]
@@ -2880,7 +2883,7 @@
     "parts": [
       {
         "quote": "Among eligible permissions in scope of the exact type, the one taken is the unnamed one that came into scope last, or, where every eligible permission has a name, the named one that came into scope last.",
-        "scope": "Choose the first available exact unnamed match, falling back to the first named match only in its absence. Unbound results keep their anonymity when introduced alongside named results. Subsequent lookup uses the same priority.",
+        "scope": "Choose the first available exact unnamed match, falling back to the first named match only in its absence. Unbound results keep their anonymity when introduced alongside named results. Subsequent lookup uses the same priority. A part uses precisely the ordinary choice of place on its eligible scope.",
         "exhaustive": "Induction characterizes the first eligible occurrence including duplicate types. Failure excludes every eligible occurrence. Distinct identities fail even with an unnamed candidate.",
         "proofs": [
           "PermissionChoice.exact_type",
@@ -2900,24 +2903,30 @@
           "PermissionPlanCases.different",
           "ContractOutputs.available",
           "ContractOutputs.unnamed",
-          "SparseCases.later"
+          "SparseCases.later",
+          "BorrowSearch.equivalent",
+          "BorrowSearch.ordinary",
+          "BorrowSearch.picked"
         ]
       },
       {
         "quote": "Eligibility includes availability and the requested mode under the ordinary call rules.",
-        "scope": "Check current availability for the requested mode and compatibility with every reservation or earlier choice.",
+        "scope": "Check current availability for the requested mode and compatibility with every reservation or earlier choice. Only the absence of any eligible ordinary candidate can defer a part to Merged lookup.",
         "exhaustive": "The criterion is necessary and sufficient at any position. A held place is skipped. A taken place cannot satisfy a later conflicting use.",
         "proofs": [
           "PermissionPlan.eligible",
           "PermissionPlan.picked",
           "PermissionPlan.possible",
           "PermissionPlanCases.held",
-          "PermissionPlanCases.spent"
+          "PermissionPlanCases.spent",
+          "BorrowSearch.fits",
+          "BorrowSearch.taken_part",
+          "BorrowSearch.missing"
         ]
       },
       {
         "quote": "At a call, the places used by explicitly written arguments are reserved before choosing omitted permissions in declaration order.",
-        "scope": "Reserve every written argument before processing any omissions. Fill the remaining positions in order and keep the written uses in place. The scalar instance reserves both supplied entries and previously checked caller places. It validates the two sets together before filling any omission.",
+        "scope": "Reserve every written argument before processing any omissions. Fill the remaining positions in order and keep the written uses in place. The scalar instance reserves both supplied entries and previously checked caller places. It validates the two sets together before filling any omission. Every explicit position reserves places against all omitted requests including indirect projections.",
         "exhaustive": "The initial reservations contain exactly the explicit uses in addition to prior restrictions. The independent derivation preserves arity and extends the reservations with each implicit choice. The position proof includes two shared reads of the same place. Earlier call errors propagate unchanged.",
         "proofs": [
           "PermissionPlan.reserved_iff",
@@ -2933,17 +2942,23 @@
           "ContractPlan.entries",
           "ContractPlan.supplied",
           "ContractPlan.reserved_prior",
-          "SparseCases.tick_call"
+          "SparseCases.tick_call",
+          "BorrowReserve.prior",
+          "BorrowReserve.protected_call",
+          "BorrowBlock.exclusive"
         ]
       },
       {
         "quote": "Earlier selections affect the eligibility of later places. The checker rejects an unmet requirement without retrying earlier choices.",
-        "scope": "Every later selection sees the preceding choices. Failure after a chosen prefix rejects without retrying.",
+        "scope": "Every later selection sees the preceding choices. Failure after a chosen prefix rejects without retrying. The scan fixes each previous choice and preserves the original order through side selection.",
         "exhaustive": "The inductive call judgment is equivalent to the whole decision. A failed suffix under the chosen occurrence cannot succeed even if another combination could work. Reading first can block either a write or a move.",
         "proofs": [
           "PermissionPlan.filled",
           "PermissionPlan.no_retry",
-          "PermissionPlanCases.competing"
+          "PermissionPlanCases.competing",
+          "BorrowSequence.scanned",
+          "BorrowSequence.coexist",
+          "BorrowCall.checked"
         ]
       }
     ],
@@ -12340,7 +12355,7 @@
     "parts": [
       {
         "quote": "When a call needs a permission whose type is an associated type of a known implementation, that type is reduced to the implementation's definition before the context is searched.",
-        "scope": "Resolve known members throughout the requested type before lookup. Definitions can be extended with references to already reduced members. Rigid occurrences stay fixed.",
+        "scope": "Resolve known members throughout the requested type before lookup. Definitions can be extended with references to already reduced members. Rigid occurrences stay fixed. Reduction before caller lookup and body exposure yields identical ordered part identities.",
         "exhaustive": "Structural induction covers rigid and known leaves, tuples of any arity and Merged sides. Successful and failed searches both use the reduced type. The same interpretation yields the ordered parts and the exact comparison of reified signatures.",
         "proofs": [
           "PermissionType.sound",
@@ -12357,17 +12372,35 @@
           "PermissionCases.unequal",
           "PermissionChoice.found",
           "PermissionChoice.needed",
-          "PermissionPlanCases.different"
+          "PermissionPlanCases.different",
+          "BorrowExamples.agreement"
         ]
       }
     ]
   },
   "perm.merged": {
-    "open": "Prove source-side eligibility, discharge within each side, priority among candidates and the exception for a single Merged demand. Cover shared lookup, unsized types, class and generic restrictions, public exports, source argument formation and lowering to actual backend operands.",
+    "open": "Derive the ordered source scopes from declarations and ordinary place rights. Prove all unsized, generic, class and library export restrictions, construction of typed written operands and preservation through actual backend lowering.",
     "parts": [
       {
+        "quote": "Its *sides* are `A` and `B`. A side that is a `Merged` itself is its own sides in place. Each side is a type that an entry may have.",
+        "scope": "Preserve side edges and flatten consecutive side choices when grouping the requests. A tuple stops a run of directly nested sides.",
+        "proofs": [
+          "BorrowParts.visits",
+          "BorrowParts.expanded",
+          "BorrowParts.field_keys",
+          "BorrowParts.keys",
+          "BorrowParts.placeholder",
+          "BorrowParts.one_entry",
+          "BorrowFields.visits",
+          "BorrowFields.exposed",
+          "BorrowFields.same_parts",
+          "BorrowExamples.agreement",
+          "BorrowCases.relend"
+        ]
+      },
+      {
         "quote": "- *At a call*, an entry `&mut Merged<A, B>` is discharged once for each side, each time as if the other sides were not there. So one permission may serve a part of several sides. It serves at most one part of each, and no other entry of the call. A side without parts asks for nothing.",
-        "scope": "At the resolved argument boundary, each exclusive side can reuse a place on another side. Neither may conflict with an outside argument.",
+        "scope": "At the resolved argument boundary, each exclusive side can reuse a place on another side. Neither may conflict with an outside argument. The source choice relation exempts only opposite sides in one entry. The final frame theorem covers explicit reservations, omitted ordinary arguments and indirect projections.",
         "proofs": [
           "MergedLoan.across",
           "MergedLoan.pair",
@@ -12375,7 +12408,97 @@
           "MergedCases.lent",
           "MergedCases.reused",
           "MergedCases.third",
-          "MergedReturn.restored"
+          "MergedReturn.restored",
+          "BorrowSearch.different",
+          "BorrowSearch.conflicts_in_body",
+          "BorrowSearch.allowed",
+          "BorrowSearch.exclusive",
+          "BorrowSearch.fits",
+          "BorrowSearch.equivalent",
+          "BorrowSearch.ordinary",
+          "BorrowSearch.picked",
+          "BorrowSearch.taken_part",
+          "BorrowSearch.missing",
+          "BorrowSequence.scanned",
+          "BorrowSequence.ordered",
+          "BorrowSequence.respects",
+          "BorrowSequence.coexist",
+          "BorrowSequence.collected",
+          "BorrowSequence.retained",
+          "BorrowSequence.supplied",
+          "BorrowSequence.all_parts",
+          "BorrowPaths.children",
+          "BorrowPaths.distinct",
+          "BorrowPaths.disjoint_arm",
+          "BorrowPaths.different_paths",
+          "BorrowPaths.entry",
+          "BorrowPaths.block_order",
+          "BorrowSafety.reverse",
+          "BorrowSafety.reuse",
+          "BorrowSafety.prior",
+          "BorrowSafety.outside",
+          "BorrowSafety.originates",
+          "BorrowSafety.safe",
+          "BorrowSafety.exclusive_call",
+          "BorrowReserve.protected_call",
+          "BorrowBlock.exclusive",
+          "BorrowCases.complete",
+          "BorrowCases.repeated",
+          "BorrowCases.unavailable_elsewhere",
+          "BorrowCases.same_side",
+          "BorrowCases.absent",
+          "BorrowCases.empty_side",
+          "BorrowExamples.held_side"
+        ]
+      },
+      {
+        "quote": "- *In a body*, an entry of a call is looked for outside every `Merged` first. If it is not there, it is looked for in the permission `m` that came into scope last among those that were borrowed as a `&mut Merged<A, B>` and have it in one of their sides. All that one call takes from `m` comes from one side, the first that has all of it. A call for which no side has all of it is rejected. One case is different: if all that the call takes from `m` is for one `Merged` entry, each side of that entry is looked up by itself, and two of them may come from different sides of `m`.",
+        "scope": "With resolved ordinary scopes and ordered mutable owners, look outside first and commit to the newest owner offering each missing part. Select the first side covering the whole ordered group. Only for a single exclusive Merged demand at that owner may distinct requested sides be served independently.",
+        "exhaustive": "The two-stage relation fixes all origins before testing groups, so a failed group cannot retry an older owner. Group membership determines the exact same award at every corresponding position. Failure at an assigned position means no side supplies its group. Arguments, including repeats, are restored in original order.",
+        "proofs": [
+          "BorrowSource.offers",
+          "BorrowSource.has_side",
+          "BorrowSource.newest",
+          "BorrowSource.routed",
+          "BorrowSource.aligned",
+          "BorrowSource.preserves",
+          "BorrowSource.selected",
+          "BorrowSource.order",
+          "BorrowGroup.assigned",
+          "BorrowGroup.single_iff",
+          "BorrowGroup.grouped",
+          "BorrowGroup.member",
+          "BorrowGroup.same",
+          "BorrowGroup.mixed",
+          "BorrowGroup.includes_self",
+          "BorrowGroup.only_sides",
+          "BorrowDispatch.impossible",
+          "BorrowDispatch.attempted",
+          "BorrowDispatch.failed",
+          "BorrowDispatch.received",
+          "BorrowDispatch.chosen",
+          "BorrowDispatch.agree",
+          "BorrowDispatch.different_sides",
+          "BorrowDispatch.found_request",
+          "BorrowCall.reads",
+          "BorrowCall.emitted",
+          "BorrowCall.present",
+          "BorrowCall.blocked",
+          "BorrowCall.assigned",
+          "BorrowCall.checked",
+          "BorrowCall.in_order",
+          "BorrowCall.entry_keys",
+          "BorrowSafety.safe",
+          "BorrowSafety.exclusive_call",
+          "BorrowCases.later_side",
+          "BorrowCases.first_side",
+          "BorrowCases.outside_first",
+          "BorrowCases.no_common_side",
+          "BorrowCases.relend",
+          "BorrowCases.mixed",
+          "BorrowCases.outside_does_not_mix",
+          "BorrowCases.newest_owner",
+          "BorrowCases.committed"
         ]
       },
       {
@@ -12399,11 +12522,13 @@
         ]
       },
       {
-        "quote": "its body may read both sides at once.",
-        "scope": "A shared use is compatible with a simultaneous shared read even across the two sides.",
+        "quote": "- *Borrowed shared*, an entry `&Merged<A, B>` asks for what `&(A, B)` asks for, and its body may read both sides at once.",
+        "scope": "A shared use is compatible with a simultaneous shared read even across the two sides. For arbitrary component types the entire shared request expansion is identical to expansion for the corresponding pair.",
         "proofs": [
           "MergedCases.kept",
-          "MergedCases.shared"
+          "MergedCases.shared",
+          "BorrowParts.shared_pair",
+          "BorrowCases.read_both"
         ]
       },
       {
@@ -12417,37 +12542,239 @@
       }
     ]
   },
-  "perm.tuple.parts": {
-    "open": "Prove discharge and exclusion across entries including Merged sides, formation of written groups or whole tuple places and separation of parts in the body.",
+  "perm.tuple": {
+    "open": "Prove the owned tuple scope entry and component exit rules, including ordinary ownership of the component bindings.",
     "parts": [
       {
-        "quote": "A `needs` entry whose type is a tuple stands for the *parts* of the tuple. A tuple inside a tuple is its components in place, and `()` is no part. The parts are those that the type has once associated types of known implementations are reduced ([perm.lookup.normalize](08-permissions.md)). A type *has no parts* if it is `()`, or a tuple or a `Merged` (`perm.merged`) of types that have none. The `Needs` and `NeedsMut` that a type parameter or an associated type has for `Drop` have none unless it is marked `?Discard` (`values.drop.discard`). This is about what an entry asks for and not about which types are the same: `((), ())` and `()` stay two types, and so do `(A, (B, C))` and `(A, B, C)`.",
-        "scope": "Resolve before projecting leaves. Preserve order and repetitions, characterize empty requests including unmarked Drop projections, and distinguish original type equality from equality of demands. A call checks each empty demand at its exact declared type. A tuple of two units and a unit have distinct operand types. The Core placeholder is admissible exactly for types without parts in either borrow mode.",
+        "quote": "Permission types form tuples. `&(A, B)` is satisfied by `&A` and `&B`, and a borrowed `&(A, B)` may be used as `&A` and as `&B`. `()` is the empty tuple and is always satisfied. One shared permission may satisfy several positions of a tuple.",
+        "scope": "One shared permission may serve several positions. Shared Merged requests have the same ordered decomposition as shared tuples. RFC 0049 removed the old restriction on mutable tuples and replaced the intervening whole-only rule with perm.tuple.parts.",
+        "authority": [
+          {
+            "chapter": "spec/18-proposed-fungible-contracts.md",
+            "passage": "| `perm.tuple` | Keep `()` as a checked argument and require a whole tuple place for an exclusive borrow, as specified by `fn.contract.unit` and `perm.tuple.mut`. Existing nonempty shared tuple decomposition continues to apply |",
+            "rfc": "0003"
+          },
+          {
+            "chapter": "spec/49-proposed-drop-contracts.md",
+            "passage": "| `perm.tuple` | \"Any other tuple of permissions is needed shared only\" is removed |",
+            "rfc": "0049"
+          }
+        ],
+        "proofs": [
+          "BorrowParts.shared_pair",
+          "BorrowSearch.allowed",
+          "BorrowCases.read_both",
+          "BorrowCases.readers"
+        ]
+      }
+    ]
+  },
+  "perm.tuple.parts": {
+    "complete": "RFC 0049 replaces the whole-place-only rule for mutable permission tuples. Work at specialized entry types with ordinary place judgments and complete, ordered scopes of eligible permissions. Nested Merged components keep their own borrow judgment. Identity of resolved slots, mode availability and validity of the supplied operands are ordinary place premises. The decisions here establish decomposition, ordered choice, sharing, grouping, position and body exposure. All nine linked examples have witnesses at these boundaries.",
+    "parts": [
+      {
+        "quote": "A `needs` entry whose type is a tuple stands for the *parts* of the tuple. A tuple inside a tuple is its components in place, and `()` is no part. The parts are those that the type has once associated types of known implementations are reduced ([perm.lookup.normalize](08-permissions.md)).",
+        "scope": "Reduce known members before enumerating tuple positions in order. Recurse into subtuples and record Merged side edges. Preserve entry indices and every repeated occurrence.",
+        "exhaustive": "The expansion relation numbers fields by list index. For arbitrary shapes its projection agrees exactly with the ordered part judgment. Every two occurrences first differ at a field or side, including inside repeated and empty tuples.",
         "proofs": [
           "PermissionParts.visits",
           "PermissionParts.projected",
           "PermissionParts.normalized",
+          "PermissionCases.twice",
+          "PermissionCases.unknown",
+          "BorrowParts.numbered",
+          "BorrowParts.visits",
+          "BorrowParts.expanded",
+          "BorrowParts.field_keys",
+          "BorrowParts.keys",
+          "BorrowParts.one_entry",
+          "BorrowPaths.children",
+          "BorrowPaths.field",
+          "BorrowPaths.distinct_fields",
+          "BorrowPaths.distinct",
+          "BorrowPaths.different_paths",
+          "BorrowPaths.entry",
+          "BorrowPaths.block_order",
+          "BorrowExamples.agreement"
+        ]
+      },
+      {
+        "quote": "A type *has no parts* if it is `()`, or a tuple or a `Merged` (`perm.merged`) of types that have none. The `Needs` and `NeedsMut` that a type parameter or an associated type has for `Drop` have none unless it is marked `?Discard` (`values.drop.discard`).",
+        "scope": "Characterize the empty demand structurally after resolving Drop members. Keep an unmarked need empty and the marked abstract identity opaque.",
+        "exhaustive": "Emptiness coincides with zero body components, zero effective requests and admissibility of the Core placeholder. Empty caller borrows follow the existing temporary rule.",
+        "proofs": [
           "PermissionParts.empty",
           "PermissionParts.unmarked",
           "PermissionParts.no_obligations",
-          "PermissionNotation.spine_injective",
-          "PermissionNotation.faithful",
-          "PermissionNotation.compared",
-          "PermissionNotation.nested",
-          "PermissionNotation.units",
-          "PermissionCases.twice",
-          "PermissionCases.unknown",
-          "PermissionCases.unequal",
           "UnitOperand.checked",
           "ContractRequest.routed",
           "UnitCases.nested",
           "MergedLoan.formed",
           "MergedLoan.nothing",
           "MergedLoan.temporary",
-          "MergedCases.needs"
+          "MergedCases.needs",
+          "BorrowParts.placeholder",
+          "BorrowFields.nothing",
+          "BorrowCases.empty",
+          "BorrowCases.empty_side",
+          "BorrowExamples.unmarked"
+        ]
+      },
+      {
+        "quote": "This is about what an entry asks for and not about which types are the same: `((), ())` and `()` stay two types, and so do `(A, (B, C))` and `(A, B, C)`.",
+        "scope": "Type identity preserves tuple nesting and empty occurrences, even if two types impose identical requirements.",
+        "exhaustive": "The signature encoding is injective for all normalized types. Both equality and failure of identity are independent of leaf enumeration.",
+        "proofs": [
+          "PermissionNotation.spine_injective",
+          "PermissionNotation.faithful",
+          "PermissionNotation.compared",
+          "PermissionNotation.nested",
+          "PermissionNotation.units",
+          "PermissionCases.unequal",
+          "BorrowExamples.nested_type",
+          "BorrowExamples.other_type"
+        ]
+      },
+      {
+        "quote": "An entry `&mut (A, B)` is discharged part by part. Each part is found by its type, as a `&mut` entry written at that place would be ([fn.contract.find](18-proposed-fungible-contracts.md)). An entry without parts asks for nothing.",
+        "scope": "Require exact types, borrow rights and compatibility with all prior reservations. Reuse ordinary unnamed and named priority. Keep remaining demands in declaration order and require each to be filled.",
+        "exhaustive": "At a fixed scope the part test is equivalent to ordinary exact lookup. The full stage succeeds exactly for the aligned explicit arguments and completed implicit requests in order. An empty list needs no selections.",
+        "proofs": [
+          "BorrowSearch.fits",
+          "BorrowSearch.equivalent",
+          "BorrowSearch.ordinary",
+          "BorrowSearch.picked",
+          "BorrowSearch.taken_part",
+          "BorrowSearch.missing",
+          "BorrowSequence.scanned",
+          "BorrowSequence.ordered",
+          "BorrowSequence.collected",
+          "BorrowSequence.retained",
+          "BorrowSequence.supplied",
+          "BorrowSequence.all_parts",
+          "BorrowSource.selected",
+          "BorrowSource.order",
+          "BorrowCall.checked",
+          "BorrowCall.in_order",
+          "BorrowCall.entry_keys",
+          "BorrowCases.complete",
+          "BorrowCases.distinct",
+          "BorrowCases.readers",
+          "BorrowBlock.valid"
+        ]
+      },
+      {
+        "quote": "Over all the entries of one call, shared ones included, a permission that discharges a `&mut` part discharges nothing else. The one exception is the sides of a `Merged`; a part of that type is discharged as `perm.merged` says.",
+        "scope": "Check disjointness among written components, against explicit reservations, and between implicit selections. Only a side difference in the same entry allows reuse involving exclusive access.",
+        "exhaustive": "For every admitted block, the three exclusion theorems cover all pairs of explicit and implicit operands, including two projections of an owner and both directions of mixed-mode collision. The composed stage rejects unmatched entries, including partially satisfiable groups.",
+        "proofs": [
+          "BorrowSearch.different",
+          "BorrowSearch.conflicts_in_body",
+          "BorrowSearch.allowed",
+          "BorrowSearch.exclusive",
+          "BorrowSequence.respects",
+          "BorrowSequence.coexist",
+          "BorrowDispatch.received",
+          "BorrowPaths.disjoint_arm",
+          "BorrowSafety.reverse",
+          "BorrowSafety.reuse",
+          "BorrowSafety.prior",
+          "BorrowSafety.outside",
+          "BorrowSafety.originates",
+          "BorrowSafety.safe",
+          "BorrowSafety.exclusive_call",
+          "BorrowReserve.free_iff",
+          "BorrowReserve.checked",
+          "BorrowReserve.prior",
+          "BorrowReserve.protected_call",
+          "BorrowBlock.exclusive",
+          "BorrowCases.one_for_two",
+          "BorrowCases.repeated",
+          "BorrowCases.unavailable_elsewhere",
+          "BorrowCases.same_side",
+          "BorrowCases.mixed_modes",
+          "BorrowExamples.separate",
+          "BorrowExamples.reserved",
+          "BorrowExamples.held_side"
+        ]
+      },
+      {
+        "quote": "A part whose type is not known, such as `T::NeedsMut` of a type parameter marked `?Discard`, is found like any other: by exactly that type.",
+        "scope": "Use the same exact candidate test on an opaque key. No special decomposition or inference is available for the unknown identity.",
+        "exhaustive": "Every opaque identity is a single request. The exact-type theorem quantifies over arbitrary keys and eligibility.",
+        "proofs": [
+          "BorrowSearch.fits",
+          "BorrowSearch.equivalent",
+          "BorrowSearch.taken_part",
+          "BorrowExamples.abstract_part",
+          "PermissionParts.unmarked"
+        ]
+      },
+      {
+        "quote": "The entry stays one entry of the block and one position of a positional `#` list.",
+        "scope": "Consume one full argument list position. Keep the corresponding entry and all implicit part requests at their original indices.",
+        "exhaustive": "The positional tail is unchanged for any supplied argument. The number of positions and the order of all omitted requests are fixed in every successful frame.",
+        "proofs": [
+          "BorrowWritten.position",
+          "BorrowBlock.prepared",
+          "BorrowBlock.skip",
+          "BorrowBlock.positions",
+          "BorrowParts.one_entry"
+        ]
+      },
+      {
+        "quote": "Its argument there is a group of places in parentheses, one for each part in order, or one place of the tuple type ([values.place.tuple](03-values-and-places.md)). For an entry without parts the group is `()`.",
+        "scope": "Accept a whole place with the original type and mode, or a group whose ordered typed operands are precisely the components. The group of a zero-part entry is empty.",
+        "exhaustive": "The whole and group constructors exhaust the syntactic forms. Equality of header lists checks arity, modes, order and full type identity. The empty group is accepted exactly on an empty demand.",
+        "proofs": [
+          "BorrowWritten.exact_signature",
+          "BorrowWritten.exact_list",
+          "BorrowWritten.lent",
+          "BorrowWritten.zero",
+          "BorrowWritten.whole_type",
+          "BorrowExamples.whole",
+          "BorrowExamples.group",
+          "BorrowExamples.reordered",
+          "BorrowFields.nothing"
+        ]
+      },
+      {
+        "quote": "A place of the tuple type is lent whole only by such a written argument; lookup finds parts.",
+        "scope": "Only the written whole form may supply a tuple as one place. Omitted search sees atomic identities, never the tuple as a candidate for its own parts.",
+        "exhaustive": "A tuple cannot match any required atomic key. The explicit whole branch retains its original place and generates no part requests.",
+        "proofs": [
+          "BorrowSearch.fits",
+          "BorrowSearch.equivalent",
+          "BorrowBlock.skip",
+          "BorrowCases.whole_implicit",
+          "BorrowExamples.whole"
+        ]
+      },
+      {
+        "quote": "In the body of the function the parts are separate permissions.",
+        "scope": "Expose separate permissions by component position, leaving a nonempty Merged component grouped. Keep every occurrence of a repeated type.",
+        "exhaustive": "Every normalized type has exactly one component list. Expanding the body components recovers exactly the original ordered call demands, including after associated member reduction.",
+        "proofs": [
+          "BorrowFields.visits",
+          "BorrowFields.exposed",
+          "BorrowFields.same_parts",
+          "BorrowFields.lookup_order",
+          "BorrowExamples.parts_in_body",
+          "BorrowExamples.agreement"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus-packages/drop-contracts/unmarked-parameter-needs-nothing.accept.json": "BorrowExamples.unmarked",
+      "litmus-packages/permission-modes/adapter-parts-collide.reject.json": "BorrowCases.one_for_two",
+      "litmus-packages/permission-modes/mut-tuple-abstract-forwarded.accept.json": "BorrowExamples.abstract_part",
+      "litmus-packages/permission-modes/mut-tuple-from-parts.accept.json": "BorrowCases.distinct",
+      "litmus-packages/permission-modes/mut-tuple-one-for-two.reject.json": "BorrowCases.one_for_two",
+      "litmus-packages/permission-modes/nested-empty-tuple-asks-nothing.accept.json": "BorrowCases.empty",
+      "litmus-packages/permission-modes/nested-empty-tuple-is-not-unit.reject.json": "BorrowExamples.nested_type",
+      "litmus-packages/permission-modes/shared-and-mut-collide.reject.json": "BorrowCases.mixed_modes",
+      "litmus-packages/permission-modes/tuples-of-other-parts.reject.json": "BorrowExamples.other_type"
+    }
   },
   "ptr.offset": {
     "complete": "After obtaining the stake and target element size, check a supplied containment proof. A location retains the run origin, absolute slot and machine coordinates. Non-null placement is a representation obligation in an actual admitted world. The offset judgment neither decides an arbitrary proposition nor authorizes a read.",

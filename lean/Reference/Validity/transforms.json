@@ -1966,6 +1966,104 @@
     }
   },
   "Source checking": {
+    "BorrowExamples": {
+      "Reference.Validity.BorrowBlock.run": ["held_side", "reserved"],
+      "Reference.Validity.BorrowCases.run": ["abstract_part", "unmarked"],
+      "Reference.Validity.BorrowReserve.check": ["separate"],
+      "Reference.Validity.BorrowWritten.lend": ["group", "reordered", "whole"],
+      "Reference.Validity.Stage.check": ["parts_in_body"],
+      "evidence": ["agreement", "nested_type", "other_type"]
+    },
+    "BorrowBlock": {
+      "Reference.Validity.BorrowPaths.block": ["skip"],
+      "evidence": ["exclusive", "positions"],
+      "stage": ["lookup", "stage"],
+      "verdict Reference.Validity.BorrowBlock.prepare": ["prepared"],
+      "verdict Reference.Validity.BorrowBlock.run": ["valid"]
+    },
+    "BorrowReserve": {
+      "Reference.Validity.BorrowReserve.check": ["checked"],
+      "Reference.Validity.BorrowReserve.free": ["free_iff"],
+      "evidence": ["prior", "protected_call"]
+    },
+    "BorrowWritten": {
+      "Reference.Validity.BorrowWritten.lend": ["zero"],
+      "Reference.Validity.BorrowWritten.signature": ["exact_signature"],
+      "Reference.Validity.ContractList.positional": ["position"],
+      "evidence": ["exact_list", "whole_type"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.BorrowWritten.lend": ["lent"]
+    },
+    "BorrowFields": {
+      "Reference.Validity.BorrowFields.components": ["exposed", "lookup_order", "nothing", "same_parts"],
+      "evidence": ["visits"],
+      "stage": ["body", "stage"]
+    },
+    "BorrowCases": {
+      "Reference.Validity.BorrowCases.run": ["absent", "committed", "distinct", "empty", "empty_side", "first_side", "later_side", "mixed", "mixed_modes", "newest_owner", "no_common_side", "one_for_two", "outside_does_not_mix", "outside_first", "read_both", "readers", "relend", "repeated", "same_side", "unavailable_elsewhere", "whole_implicit"],
+      "verdict Reference.Validity.BorrowCases.run": ["complete"]
+    },
+    "BorrowSafety": {
+      "evidence": ["exclusive_call", "originates", "outside", "prior", "reuse", "reverse", "safe"]
+    },
+    "BorrowPaths": {
+      "Reference.Validity.BorrowParts.requests": ["entry"],
+      "Reference.Validity.BorrowPaths.block": ["block_order"],
+      "evidence": ["children", "different_paths", "disjoint_arm", "distinct", "distinct_fields", "field"]
+    },
+    "BorrowCall": {
+      "Reference.Validity.BorrowCall.emit": ["blocked"],
+      "evidence": ["entry_keys", "in_order", "present"],
+      "stage": ["call", "stage"],
+      "verdict Reference.Validity.BorrowCall.assign": ["assigned"],
+      "verdict Reference.Validity.BorrowCall.emit": ["emitted"],
+      "verdict Reference.Validity.BorrowCall.read": ["reads"],
+      "verdict Reference.Validity.Stage.check": ["checked"]
+    },
+    "BorrowDispatch": {
+      "Reference.Validity.BorrowDispatch.attempt": ["failed"],
+      "Reference.Validity.BorrowDispatch.choose": ["agree"],
+      "Reference.Validity.BorrowSequence.supply": ["impossible"],
+      "evidence": ["different_sides", "found_request", "received"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.BorrowDispatch.attempt": ["attempted"],
+      "verdict Reference.Validity.BorrowDispatch.choose": ["chosen"]
+    },
+    "BorrowGroup": {
+      "Reference.Validity.BorrowGroup.bundle": ["grouped", "member", "mixed", "same"],
+      "Reference.Validity.BorrowGroup.demands": ["assigned"],
+      "Reference.Validity.BorrowGroup.single": ["single_iff"],
+      "evidence": ["includes_self", "only_sides"],
+      "stage": ["stage"]
+    },
+    "BorrowSource": {
+      "Reference.Validity.BorrowSource.eligible": ["has_side"],
+      "evidence": ["aligned", "newest", "offers", "order", "preserves"],
+      "stage": ["pipeline", "stage"],
+      "verdict Reference.Validity.BorrowSource.route": ["routed"],
+      "verdict Reference.Validity.Stage.check": ["selected"]
+    },
+    "BorrowSequence": {
+      "Reference.Validity.BorrowSequence.scan": ["scanned"],
+      "Reference.Validity.BorrowSequence.used": ["retained"],
+      "evidence": ["all_parts", "coexist", "ordered", "respects"],
+      "stage": ["complete", "stage"],
+      "verdict Reference.Validity.BorrowSequence.collect": ["collected"],
+      "verdict Reference.Validity.BorrowSequence.supply": ["supplied"]
+    },
+    "BorrowSearch": {
+      "Reference.Validity.BorrowSearch.across": ["different"],
+      "Reference.Validity.BorrowSearch.allow": ["allowed"],
+      "Reference.Validity.BorrowSearch.pick": ["missing", "ordinary", "picked"],
+      "evidence": ["conflicts_in_body", "equivalent", "exclusive", "fits", "taken_part"]
+    },
+    "BorrowParts": {
+      "Reference.Validity.BorrowParts.expand": ["expanded", "placeholder", "shared_pair"],
+      "Reference.Validity.BorrowParts.fields": ["numbered"],
+      "Reference.Validity.BorrowParts.requests": ["one_entry"],
+      "evidence": ["field_keys", "keys", "visits"],
+      "stage": ["pipeline", "stage"]
+    },
     "ContractBoundary": {
       "Reference.Validity.ContractTrial.verify": ["marker", "pair_named", "three"],
       "Reference.Validity.Stage.check": ["bad_before_erasure", "generated_call", "ordinary", "prior_check", "proof_error"],

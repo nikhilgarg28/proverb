@@ -5781,5 +5781,99 @@
         "scope": "The composed call succeeds precisely when an admitted plan passes external separation and a schedule produces the required store and final argument."
       }
     ]
+  },
+  "Borrowed tuple and Merged lookup": {
+    "rules": [
+      "core.check.merged",
+      "fn.contract.find",
+      "fn.contract.find.choice",
+      "perm.lookup.normalize",
+      "perm.merged",
+      "perm.tuple",
+      "perm.tuple.parts"
+    ],
+    "open": "Connect eligibility to the full ordinary place and scope judgments, combine with the by-value and proof channels, and derive runtime address order from the checked source frame.",
+    "evidence": [
+      {
+        "proof": "BorrowExamples.agreement",
+        "rules": [
+          "perm.merged",
+          "perm.tuple.parts",
+          "perm.lookup.normalize"
+        ],
+        "scope": "Body exposure and call expansion after the same associated projection reduction agree on all part identities."
+      },
+      {
+        "proof": "BorrowParts.placeholder",
+        "rules": [
+          "perm.merged",
+          "perm.tuple.parts",
+          "core.check.merged"
+        ],
+        "scope": "The expansion is empty exactly when Core accepts its empty placeholder, regardless of other arguments."
+      },
+      {
+        "proof": "BorrowParts.shared_pair",
+        "rules": [
+          "perm.merged",
+          "perm.tuple"
+        ],
+        "scope": "Both shared shapes ask for identical positions."
+      },
+      {
+        "proof": "BorrowSearch.conflicts_in_body",
+        "rules": [
+          "perm.merged",
+          "perm.tuple.parts",
+          "core.check.merged"
+        ],
+        "scope": "The side boundary permitting reuse for a caller forbids disjointness of the corresponding ordinary body loans."
+      },
+      {
+        "proof": "BorrowSearch.fits",
+        "rules": [
+          "perm.merged",
+          "perm.tuple.parts",
+          "fn.contract.find",
+          "fn.contract.find.choice"
+        ],
+        "scope": "The available and compatible candidates have exactly the required normalized type."
+      },
+      {
+        "proof": "BorrowSearch.ordinary",
+        "rules": [
+          "perm.merged",
+          "perm.tuple.parts",
+          "fn.contract.find.choice"
+        ],
+        "scope": "Projected part lookup preserves the same named and unnamed priorities as ordinary permission search."
+      },
+      {
+        "proof": "BorrowCall.checked",
+        "rules": [
+          "perm.merged",
+          "perm.tuple.parts",
+          "fn.contract.find.choice"
+        ],
+        "scope": "A single outcome satisfies both ordinary selection and the first complete side judgment."
+      },
+      {
+        "proof": "BorrowSafety.exclusive_call",
+        "rules": [
+          "perm.merged",
+          "perm.tuple.parts"
+        ],
+        "scope": "For any entry block, every overlapping pair in the output has a permitted reason for reuse."
+      },
+      {
+        "proof": "BorrowBlock.exclusive",
+        "rules": [
+          "perm.merged",
+          "perm.tuple.parts",
+          "fn.contract.find.choice"
+        ],
+        "scope": "A successful mixed block respects both earlier and later written arguments when finding each omitted part."
+      }
+    ]
   }
 }

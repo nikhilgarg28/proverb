@@ -1844,6 +1844,37 @@ example : RuleTask.apply (some (Transforms.MergedReturn.call initial
 
 end
 
+section
+open Validity.BorrowCases Validity.BorrowParts Validity.BorrowCall Validity.BorrowExamples
+
+example : RuleTask.apply (some (Transforms.BorrowCall.call
+    (owner [] [[(1,journal)],[(2,cache)]])
+    [⟨0,.exclusive,[],1⟩,⟨1,.exclusive,[],2⟩])) .pending = .reject (.inr ()) := rfl
+
+example : RuleTask.apply (some (Transforms.BorrowCall.call
+    (owner [] [[(1,journal)],[(2,journal),(3,cache)]])
+    [⟨0,.exclusive,[],1⟩,⟨1,.exclusive,[],2⟩])) .pending =
+    .advance (.filled [(⟨0,.exclusive,[],1⟩,.projection 9 1 2),
+      (⟨1,.exclusive,[],2⟩,.projection 9 1 3)]) := rfl
+
+example : RuleTask.apply (some (Transforms.BorrowWritten.stage pair
+    (.whole pair (atPlace 3)))) .pending = .advance (.filled [⟨pair,[atPlace 3]⟩]) := by
+  rw [RuleTask.advance_iff]
+  change (Validity.BorrowWritten.stage _).check _ = _
+  rw [Stage.accepts]
+  exact Validity.BorrowWritten.Lends.whole
+
+example : RuleTask.apply (some (Transforms.BorrowBlock.stage atPlace
+    (direct [(2,journal),(1,journal)])
+    [((.exclusive,journal),none),((.exclusive,journal),some (.whole (.exclusive,journal) (atPlace 2)))]))
+    .pending = .advance (.filled ⟨[none,some [actual journal 2]],[(⟨0,.exclusive,[],1⟩,.ordinary 1)]⟩) := by
+  rw [RuleTask.advance_iff]
+  change (Validity.BorrowBlock.stage _ _).check _ = _
+  rw [Stage.accepts]
+  exact (Validity.BorrowBlock.valid ..).mp reserved
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -2057,7 +2088,15 @@ run_cmd do
         `Reference.Validity.ContractBoundary,
         `Reference.Validity.MergedPlace, `Reference.Validity.MergedEffect,
         `Reference.Validity.MergedLoan, `Reference.Validity.MergedReturn,
-        `Reference.Validity.MergedSchedule, `Reference.Validity.MergedCases].any
+        `Reference.Validity.MergedSchedule, `Reference.Validity.MergedCases,
+        `Reference.Validity.BorrowParts, `Reference.Validity.BorrowSearch,
+        `Reference.Validity.BorrowSequence, `Reference.Validity.BorrowSource,
+        `Reference.Validity.BorrowGroup, `Reference.Validity.BorrowDispatch,
+        `Reference.Validity.BorrowCall, `Reference.Validity.BorrowPaths,
+        `Reference.Validity.BorrowSafety, `Reference.Validity.BorrowCases,
+        `Reference.Validity.BorrowFields, `Reference.Validity.BorrowWritten,
+        `Reference.Validity.BorrowReserve, `Reference.Validity.BorrowBlock,
+        `Reference.Validity.BorrowExamples].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

@@ -733,6 +733,62 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Borrowed tuple and Merged lookup
+
+[The tuple rule](../../../spec/49-proposed-drop-contracts.md) separates
+the type, the contract position and the permissions needed to fill it.
+For example, `&mut (Journal, (Cache, ()))` occupies one position. A caller
+can write one place of that exact type or a group containing journal and
+cache places in order. Omitting the argument asks for those two permissions
+individually. In the body they have separate positions.
+
+[BorrowFields](BorrowFields.lean) exposes the components in the body.
+[BorrowParts](BorrowParts.lean) gives each request an entry number and a
+path. The validity judgment numbers tuple fields independently with
+`zipIdx`. A repeated permission type has distinct occurrences. An exclusive
+`Merged` adds side edges, while a shared one has the requests of a pair.
+[BorrowExamples.agreement](BorrowExamples.lean) proves that expanding
+the exposed components gives the same ordered identities as expanding
+the original request, including after associated types are reduced.
+
+[BorrowWritten](BorrowWritten.lean) checks the whole or grouped spelling.
+[BorrowReserve](BorrowReserve.lean) reserves every checked explicit place,
+including those in later entries. [BorrowBlock](BorrowBlock.lean) applies
+the following decisions to the remaining positions.
+
+1. [BorrowSearch](BorrowSearch.lean) agrees with ordinary permission choice
+   at an exact type. [BorrowSequence](BorrowSequence.lean) processes requests
+   in order. A successful selection stays fixed.
+2. [BorrowSource](BorrowSource.lean) routes each remaining request to the
+   newest mutable owner with an eligible occurrence on some side.
+3. [BorrowGroup](BorrowGroup.lean) collects each owner's requests. If they
+   all come from a single exclusive `Merged` entry, each requested side
+   forms its own group. Otherwise the owner must cover them together.
+4. [BorrowDispatch](BorrowDispatch.lean) picks the first side satisfying
+   each entire group. [BorrowCall](BorrowCall.lean) reads the selected
+   places in call order. Two positions in one group have exactly the
+   same decision, including every slot of the chosen side.
+
+| Available in the body | Requested by the call | Outcome |
+| --- | --- | --- |
+| `&mut Merged<J, (J, C)>` | `&mut J, &mut C` | Both come from the right. |
+| `&mut Merged<J, C>` | `&mut J, &mut C` | Neither side supplies both. |
+| `&mut Merged<J, C>` | `&mut Merged<C, Merged<J, C>>` | Right, left, right. |
+| `&mut J, &mut Merged<J, C>` | `&mut J, &mut C` | The outside journal wins. The cache comes from the right. |
+
+[BorrowPaths](BorrowPaths.lean) proves that requests of one entry diverge
+at a tuple field or a side. [BorrowSafety](BorrowSafety.lean) uses this to
+prove exclusion over the entire result. If selected sites overlap, both
+are shared or they belong to opposing sides of one entry. The frame proof
+also checks written arguments against each other and against every
+implicitly selected place. [BorrowCases](BorrowCases.lean) includes a
+failure where switching to an older owner would have supplied both parts.
+
+The input gives the resolved scopes in order, including the available
+slots of each side, ordinary place rights and typed explicit operands.
+Constructing these scopes from declarations, integrating by-value and proof
+entries, checking unsized uses and lowering addresses remain separate work.
+
 ### Core Merged permissions
 
 [The Core rule](../../../spec/49-proposed-drop-contracts.md) starts
@@ -761,8 +817,8 @@ transition, so a fact about the old value remains a fact about that value.
 address to be visited next. Each visit removes one occurrence and preserves
 the exact result, including the order and multiplicity of the final tree.
 The [eight Core examples](MergedCases.lean) begin after source lookup.
-Choosing one side for a group of implicit demands and lowering the actual
-addresses to a backend remain separate obligations.
+The source selection above precedes these cases. Linking it to actual
+backend addresses remains a separate obligation.
 
 ### Contract argument lists and empty entries
 
@@ -799,8 +855,8 @@ checks that a nested pair of units still differs in type from a unit.
 [The frame judgment](ContractFrame.lean) checks ordinary caller rights
 and the entire list of proof and permission obligations. [ContractPlan](ContractPlan.lean)
 instantiates the latter for single permission parts, including the
-reservations from explicit empty operands. Full tuple grouping and implicit
-Merged lookup remain open. [ContractCall](ContractCall.lean) uses the
+reservations from explicit empty operands. The borrowed block above extends this
+to tuple groups and Merged lookup. [ContractCall](ContractCall.lean) uses the
 same decision for generated and written calls. Even a continuation that
 erases every operand requires a valid frame.
 
@@ -824,8 +880,8 @@ implementation. [PermissionParts](PermissionParts.lean) projects the
 ordered occurrences. [PermissionNotation](PermissionNotation.lean)
 preserves enough structure to distinguish `()` from `((), ())` in a
 signature even when both have no parts. Merged-side boundaries survive
-in that structure. Their borrowing exceptions and the formation of
-written tuple groups still need their own judgments.
+in that structure. The [borrowed block](#borrowed-tuple-and-merged-lookup)
+uses these boundaries during selection.
 
 [PermissionChoice](PermissionChoice.lean) searches eligible occurrences
 of the exact type, newest unnamed first, then newest named.
