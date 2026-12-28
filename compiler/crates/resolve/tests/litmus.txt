@@ -1,5 +1,4 @@
 allocator/no-global-allocator.reject.prvb: std::alloc
-bytes-class/byte-order.accept.prvb: P0101
 bytes-class/written-by-hand.reject.prvb: P0105
 const-item/const-static-text.accept.prvb: Static
 core-semantics/charter-no-valid-value.reject.prvb: P0105 P0105 P0105 P0105 P0105 False P0105 P0105 join P0105 P0105 P0105 P0105 empty P0105 P0105 valid

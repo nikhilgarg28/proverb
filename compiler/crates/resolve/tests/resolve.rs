@@ -111,11 +111,29 @@ fn litmus() -> Vec<PathBuf> {
 /// is completed; none should join it.
 #[test]
 fn the_litmus_programs_resolve_as_recorded() {
+    // Select the declarations for this target before collecting names.
+    // Two definitions for opposite byte orders never coexist in a build.
+    let configuration = proverb_resolve::organization::standard_configuration(false);
+    let library = proverb_resolve::StdPrefix::new(proverb_target::Target::host(), 0);
     let mut out = String::new();
     for path in litmus() {
         // a program of several files marks each with `// file:`
         let text = fs::read_to_string(&path).unwrap();
-        let resolved = resolve(PackageSource::from_example(&text));
+        let sources = PackageSource::from_example(&text);
+        let parsed = proverb_resolve::parse_all(&sources, 1)
+            .into_iter()
+            .zip(sources.iter().flat_map(|p| &p.files))
+            .map(|(mut file, (_, source))| {
+                // This inventory covers the parser and resolver. Attribute
+                // validation is checked with the complete pipeline in testkit.
+                let syntax = std::mem::take(&mut file.diags);
+                let mut selected =
+                    proverb_syntax::configuration::select(file, source, &configuration);
+                selected.diags = syntax;
+                selected
+            })
+            .collect();
+        let resolved = proverb_resolve::resolve_beside(&library, sources, parsed, 1);
         let mut found: Vec<String> = Vec::new();
         for d in resolved.files.iter().flat_map(|f| &f.diags) {
             found.push(if d.code == codes::UNRESOLVED {

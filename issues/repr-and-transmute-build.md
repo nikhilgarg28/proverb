@@ -1934,3 +1934,21 @@ and stopping before elaboration if either stage failed. The driver
 test checks this case and a program whose only error is exposure.
 It passed. Typecheck, check and build all refused the original with
 P0223 on line 12 as well as the signature errors.
+
+### Choose a byte order before collecting names
+
+The resolver inventory used to see both target definitions of one in
+bytes-class/byte-order.accept.prvb together and record P0101. Select
+the host target's declarations first, keeping the parser's diagnostics.
+As before, validation of the attributes themselves belongs to the full
+pipeline tests. Resolve the library once and each client beside it, as
+the type and testkit suites do. The complete resolver inventory passed
+in 24.56 seconds. That one P0101 left the list.
+
+No RFC 0111 acceptance is left in the name or type error inventories.
+There is one resolution record for a rejection and 35 type error records
+for rejections. They test the actual errors at those stages. All 84
+rejection marks in litmus_marks.txt are reported, the passing status
+that litmus/README.md specifies and cargo xtask coverage counts. Keep
+those passing entries. Removing them would fail the stage comparisons
+and leave the marks out of coverage.
