@@ -923,7 +923,7 @@ fn run(
         Some(old)
     };
     let unchecked = parent.and_then(|_| prior?.unchecked.as_ref());
-    let replay_export = |index: usize| {
+    let replay_body = |index: usize| {
         let Job::Function(i) = jobs[index] else {
             return None;
         };
@@ -1604,18 +1604,18 @@ fn run(
             .collect();
         let found = proverb_resolve::in_parallel(indices.len(), threads, |k| {
             let (index, _) = indices[k];
-            replay_export(index).unwrap_or_else(|| compute(index, false, None, &templates))
+            replay_body(index).unwrap_or_else(|| compute(index, false, None, &templates))
         });
         for ((index, i), result) in indices.into_iter().zip(found) {
             templates.insert(resolved, &sigs, i, result.tree.as_ref());
             prepared.insert(index, std::sync::Mutex::new(Some(result)));
         }
     }
-    let replay_ready = |index| {
+    let replay_export = |index| {
         if !prepared.is_empty() && prepared.contains_key(&index) {
             return None;
         }
-        replay_export(index)
+        replay_body(index)
     };
     let work = |index: usize| {
         if !prepared.is_empty()
@@ -1762,7 +1762,7 @@ fn run(
             } else {
                 None
             },
-            replay_ready,
+            replay_export,
             || || &work,
             |index, found: Found| {
                 let Found {

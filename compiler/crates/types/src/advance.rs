@@ -231,13 +231,13 @@ impl ResidentBodies {
         resolved: &Resolved,
         is_generated: IsGenerated,
     ) -> Option<Unchecked> {
-        let world = &resolved.world;
-        let edit = source.declarations_since(&base.source)?;
         // Until a placed caller carries the template's transitive reads,
         // replay declarations normally. Body-only edits still use enter.
         if !saved.sigs.macro_fns.is_empty() {
             return None;
         }
+        let world = &resolved.world;
+        let edit = source.declarations_since(&base.source)?;
         let sigs = Arc::get_mut(&mut saved.sigs)?;
         // One owner, so that the tables change in place.
         base.incremental.revisions = Arc::default();
