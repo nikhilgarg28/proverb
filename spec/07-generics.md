@@ -66,7 +66,10 @@ A trait member's signature is the signature every caller sees, including
 concrete calls. An implementation matches its parameter/result types,
 modes, generic bounds, `needs` and `gives` exactly after Self/associated
 substitution and consistent parameter renaming, and its body is checked
-against that contract. A stronger public guarantee or weaker public
+against that contract. Each supplied method repeats its declared
+method conditions after substitution, even if the implementation
+already implies them. Omission, addition and strengthening of conditions
+are errors. A stronger public guarantee or weaker public
 requirement belongs to a separate ordinary method. Elaboration does not
 adapt a differing source contract into the trait contract.
 

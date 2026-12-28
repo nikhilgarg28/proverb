@@ -27,6 +27,11 @@ An unknown result, including exhaustion of the search budget, requires a
 body. An absent body supplies no evidence and cannot be selected. The
 rules for associated types and inherited bodies are unchanged.
 
+For example, the implementation of `Borrow<T> for (T,)` repeats
+`where Self: Eq, T: Eq` on each equality law. A concrete implementation
+for `u32` borrowing `u32` repeats `where Self: Eq, u32: Eq`. Do not
+promote either condition to the implementation header.
+
 Within the method a positive condition implying Discard strengthens
 a parameter declared with `?Discard` in the enclosing scope. The
 relaxation remains effective outside the method. The conflict between

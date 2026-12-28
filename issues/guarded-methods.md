@@ -1,7 +1,8 @@
 # How does an implementation spell a method's conditions?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** Owner decision in RFC 0183 on 2026-12-28
 - **Blocks:** Matching implementations of conditional methods, including the singleton tuple borrowing laws
 - **Rules:** `gen.trait.contract`, `core.check.impl`, `gen.trait.laws`
 
@@ -31,3 +32,7 @@ The owner requested replacing the separate obligations in RFCs 0173 and
 0178 with required methods using method-level `where`. Preserve ordinary
 compiler-checked supertraits. The earlier explicit-bounds decision applied
 to the headers of separate implementations that this change retires.
+
+### 2026-12-28, PR #920, decision
+
+The owner chose option 2, “Require every impl to repeat the conditions”.
