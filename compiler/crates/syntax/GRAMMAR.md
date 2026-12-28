@@ -54,7 +54,7 @@ prefix. An alias applies to one entry in an explicit module import.
 
 ```
 file        = shebang? frontmatter? item*
-item        = attr* vis? ( use | function | trait | impl | const | static | module
+item        = attr* vis? ( use | function | macro | trait | impl | const | static | module
                          | `extern`? (struct | enum | type-item | prop) )
 attr        = `#` `[` `derive` `(` list(derive-entry) `)` `]`   -- at most one
             | `#` `[` tokens `]`
@@ -76,6 +76,7 @@ foreign     = `use` string `{` (item | `..`)* `}`           -- either mode
 function    = (`trusted` string)? (`logic` | `extern`)? `fn` name generics?
               `(` list(param) `)` (`->` result)? (where | needs | gives)*
               ( block | `;` )
+macro       = `macro` function                -- `macro` is a word only before `fn`
 param       = attr* (`&` `mut`? `self` | `self` (`:` type)? | `mut`? name `:` type)
                                          -- `= ..` after it is an error: no default
 result      = type | `(` list(name `:` type) `)`
@@ -229,13 +230,27 @@ atom        = literal | `_` | path | `<` type `as` type `>` `::` path
             | `prove` `!`? `(` expr `)` (`by` expr)?
             | `unfold` `!` `(` expr `)`
             | name `!` `(` bang-args `)`                -- a built-in form
+            | name `!` `(` list(expr) `)`               -- a use of a macro
+            | template | splice
             | format
 captures    = `[` list(`&`? `mut`? (name | `self`)) `]`    -- manifest builds only, move in loose sources only
+template    = `` ` `` template-code `` ` ``
+template-code = expr       -- in a function whose written result
+                           -- is `Expr<..>`
+              | (token | splice | template)*    -- anywhere else, for now
+splice      = `$` name | `$` `(` expr `)`       -- only inside a template
 format      = `f"` ( text | `{` expr (`:` format-spec)? `}` )* `"`
 format-spec = ([fill] (`<` | `^` | `>`))? `+`? `#`? `0`? digits? (`.` digits)?
               (`?` | `x` | `X` | `b` | `e`)?
 path        = (name | `self` | `Self`) generic-args? (`::` (name | `Self`) generic-args?)*
 ```
+
+A backquote opens a template, and the next backquote that is not inside
+a splice's parentheses closes it; so a template holds another only inside
+a splice. What a template holds is read from the type written where it
+stands, by that type's name (`macro.template`). `$` is a token only
+inside a template. A name before `!` that is not a form of chapter 20 is
+the name of a macro.
 
 The built-in forms of chapter 20 and what each takes between its
 parentheses:
@@ -364,6 +379,18 @@ use "math.h" {
     extern fn abs(x: i32) -> i32;
 
     extern fn strlen(s: const Ptr<u8>) -> usize;
+}
+```
+
+### Expression templates
+
+```proverb
+macro fn twice(x: Expr<u32>) -> Expr<u32> {
+    `$x + $(x)`
+}
+
+fn example() -> u32 {
+    twice!(1u32)
 }
 ```
 

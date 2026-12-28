@@ -2048,7 +2048,7 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
            equalities := declarationEqualities w sc n }
 
 def itemKinds : List String :=
-  ["FnItem", "StructItem", "EnumItem", "UnionItem", "TraitItem", "TypeItem",
+  ["FnItem", "MacroItem", "StructItem", "EnumItem", "UnionItem", "TraitItem", "TypeItem",
    "ConstItem", "StaticItem", "PropItem", "PermItem", "ImplItem"]
 
 /-- Named functions inside lexical blocks, independently collected before bodies. -/
@@ -2175,6 +2175,16 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
       | "FnItem" =>
         w := { w with fnOf := w.fnOf.insert (keyOf tf n) w.fns.size,
                       fns := w.fns.push (collectFn w fi n #[] none) }
+      | "MacroItem" =>
+        -- `Expr<T>` in a macro's signature is code of type `T`
+        -- (`macro.template.opaque`); anything else is not built yet
+        let code (t : Ty) : Ty := match t with
+          | .adt key [x] => if w.lang["macros.expr"]? == some key then x else .unknown
+          | _ => .unknown
+        let s := collectFn w fi n #[] none
+        let s := { s with ret := code s.ret,
+                          params := s.params.map fun p => { p with ty := code p.ty } }
+        w := { w with fnOf := w.fnOf.insert (keyOf tf n) w.fns.size, fns := w.fns.push s }
       | "TraitItem" =>
         let key := keyOf tf n
         let selfParam : Generic :=

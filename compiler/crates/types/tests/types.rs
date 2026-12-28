@@ -155,6 +155,306 @@ fn after_prefix(
     (resolved, checked)
 }
 
+/// Use the real embedded library. A lookalike user type named Expr cannot
+/// grant its caller access to the compiler's expression type.
+#[test]
+fn fixed_expression_macros_check_both_sides_of_the_boundary() {
+    let cases = [
+        (
+            "macro fn keep(x: Expr<u32>) -> Expr<u32> { `$x` }\nfn f() -> u32 { keep!(1u32) }",
+            &[][..],
+        ),
+        (
+            "macro fn keep<T>(x: Expr<T>) -> Expr<T> { `$(x)` }\nfn f() -> u64 { keep!(4) }",
+            &[],
+        ),
+        (
+            "macro fn keep(x: Expr<u32>) -> Expr<u32> { `{ let x = $x; x }` }",
+            &[],
+        ),
+        (
+            "macro fn twice(x: Expr<u32>) -> Expr<u32> { `$x + $x` }\nfn f() -> u32 { twice!(twice!(3u32)) }",
+            &[],
+        ),
+        (
+            "macro fn keep(x: Expr<u32>) -> Expr<u32> { `$x` }\nfn f() -> u32 { keep!(true) }",
+            &[codes::MISMATCH],
+        ),
+        (
+            "macro fn keep(x: Expr<u32>) -> Expr<u32> { `$x` }\nfn f() -> u32 { keep!(1, 2) }",
+            &[codes::WRONG_COUNT],
+        ),
+        (
+            "macro fn keep(x: Expr<u32>) -> Expr<u32> { `$x` }\nfn f() -> u32 { keep!() }",
+            &[codes::WRONG_COUNT],
+        ),
+        (
+            "macro fn bad(x: Expr<u32>) -> Expr<u32> { `true` }\nfn a() -> u32 { bad!(1) }\nfn b() -> u32 { bad!(2) }",
+            &[codes::MISMATCH],
+        ),
+        (
+            "macro fn bad(x: Expr<u32>) -> Expr<u32> { `x` }",
+            &[codes::MACRO_STAGE],
+        ),
+        (
+            "macro fn bad(x: Expr<u32>) -> Expr<u32> { `return $x` }",
+            &[codes::MACRO_EXIT],
+        ),
+        (
+            "macro fn bad() -> Expr<u32> { `break` }",
+            &[codes::MACRO_EXIT],
+        ),
+        (
+            "macro fn bad() -> Expr<u32> { `continue` }",
+            &[codes::MACRO_EXIT],
+        ),
+        (
+            "macro fn bad(x: Expr<u32>) -> Expr<u32> { `$x?` }",
+            &[codes::MACRO_EXIT],
+        ),
+        (
+            "macro fn bad() -> Expr<u32> { 3u32 }",
+            &[codes::MACRO_UNSUPPORTED],
+        ),
+        (
+            "macro fn bad(x: Expr<u32>) -> Expr<u32> { `$(x + 1)` }",
+            &[codes::MACRO_UNSUPPORTED],
+        ),
+        (
+            "macro fn bad() -> Expr<u32> { `` }",
+            &[codes::MACRO_UNSUPPORTED],
+        ),
+        (
+            "macro fn keep(x: Expr<u32>) -> Expr<u32> { `$x` }\nfn f() -> u32 { keep(1u32) }",
+            &[codes::MACRO_USE],
+        ),
+        (
+            "fn plain(x: u32) -> u32 { x }\nfn f() -> u32 { plain!(1u32) }",
+            &[codes::MACRO_USE],
+        ),
+        (
+            "macro fn bad() -> u32 { `1u32` }",
+            &[codes::MACRO_UNSUPPORTED],
+        ),
+        (
+            "macro fn bad() -> (&u32, &u32) { `1u32` }",
+            &[codes::MACRO_UNSUPPORTED],
+        ),
+        ("fn f() -> u32 { `3u32` }", &[codes::MACRO_STAGE]),
+        ("fn f() { let _x = Expr {}; }", &[codes::MACRO_STAGE]),
+        ("fn f(x: Expr<u32>) {}", &[codes::MACRO_STAGE]),
+    ];
+    for (source, expected) in cases {
+        let text = format!("use std::macros::Expr;\n{source}");
+        let (resolved, checked) = after_prefix(PackageSource::from_example(&text));
+        assert_eq!(resolved.errors(), 0, "{text}\n{}", resolved.render());
+        let errors: Vec<_> = checked
+            .files
+            .iter()
+            .flat_map(|f| &f.diags)
+            .filter(|d| !d.is_warning())
+            .map(|d| d.code)
+            .collect();
+        assert_eq!(errors, expected, "{text}\n{}", checked.render(&resolved));
+    }
+    let (resolved, checked) = after_prefix(PackageSource::from_example(
+        "struct Expr<T> {}\nmacro fn fake() -> Expr<u32> { `1u32` }",
+    ));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    assert_eq!(checked.errors(), 1, "{}", checked.render(&resolved));
+    assert!(checked.render(&resolved).contains("P0272"));
+}
+
+#[test]
+fn fixed_expression_macro_uses_its_packages_private_helper() {
+    let src = r#"// file: dep/lib.prvb
+use std::macros::Expr;
+fn clamp(n: u32) -> u32 { n }
+pub macro fn checked(e: Expr<u32>) -> Expr<u32> { `clamp($e)` }
+// file: app/main.prvb
+use dep::checked;
+fn clamp(n: bool) -> bool { n }
+fn f(e: u32) -> u32 { checked!(e) }
+"#;
+    let (resolved, checked) = after_prefix(PackageSource::from_example(src));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+}
+
+#[test]
+fn fixed_expression_template_reaches_typed_placement() {
+    use proverb_typed::{DeclKind, ExprKind as K, place::place_macros};
+    use proverb_types::{items::FnId, typed_out::emit_fn};
+
+    let src = r#"// file: dep/lib.prvb
+use std::macros::Expr;
+fn combine(a: u32, b: u32) -> u32 { a + b }
+pub macro fn twice(e: Expr<u32>) -> Expr<u32> { `combine($e, $e)` }
+pub macro fn keep<T>(e: Expr<T>) -> Expr<T> { `$e` }
+pub macro fn square(e: Expr<u32>) -> Expr<u32> { `$e * $e` }
+// file: app/main.prvb
+use dep::twice;
+use dep::keep;
+use dep::square;
+fn combine(a: bool) -> bool { a }
+fn side(x: u32) -> u32 { x }
+fn f(x: u32) -> u32 { twice!(keep!(side(x))) }
+fn g(x: u32) -> u32 { square!(side(x)) }
+"#;
+    let (std, prefix) = prefix();
+    let sources = PackageSource::from_example(src);
+    let parsed = parse_all(&sources, 1);
+    let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
+    let checked = proverb_types::check_beside_prefix(
+        prefix,
+        &resolved,
+        1,
+        true,
+        proverb_target::Target::host(),
+    );
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let tree = |name: &str| {
+        let i = checked
+            .sigs
+            .fns
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.name == name)
+            .map(|(i, _)| i)
+            .max()
+            .unwrap();
+        let body = checked.bodies[i].as_ref().unwrap();
+        emit_fn(&resolved, &checked.sigs, body, FnId(i as u32)).unwrap()
+    };
+    let expected = proverb_types::typed_out::emit_all(&resolved, &checked);
+    let runtime = expected
+        .iter()
+        .map(|(_, t)| t.as_ref().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        runtime.len(),
+        5,
+        "macro definitions escaped into runtime exports"
+    );
+    let target = proverb_target::Target::host();
+    let mut cache = Memory(Default::default(), Some(Default::default()));
+    for (threads, verify) in [(1, false), (4, false), (2, true)] {
+        let observed = std::sync::Mutex::new(Vec::new());
+        let stream = proverb_types::ExportRequests {
+            priorities: None,
+            indexed: None,
+            ready: &|slot, decl| {
+                let mut calls = observed.lock().unwrap();
+                assert!(runtime.contains(&decl), "published raw tree {decl:?}");
+                calls.push(slot.index);
+            },
+        };
+        let (client, reuse) =
+            stream.check(prefix, &resolved, threads, target, Some((&cache, verify)));
+        assert_eq!(client.errors(), 0, "{}", client.render(&resolved));
+        assert!(reuse.differs.is_empty());
+        let mut calls = observed.into_inner().unwrap();
+        assert_eq!(calls.len(), runtime.len());
+        calls.sort_unstable();
+        calls.dedup();
+        assert_eq!(calls.len(), runtime.len());
+        assert_eq!(
+            proverb_types::typed_out::emit_all(&resolved, &client),
+            expected
+        );
+        assert_eq!(
+            proverb_types::typed_out::into_trees(&resolved, client),
+            expected
+        );
+        cache.1 = reuse.resident;
+    }
+    let macros = [tree("twice"), tree("keep"), tree("square")];
+    let find = |path: &str| macros.iter().find(|m| m.path_of(m.path) == path);
+    for (name, expected) in [("f", 2), ("g", 1)] {
+        let mut d = tree(name);
+        assert_eq!(place_macros(&mut d, 100, &find), Ok(expected), "{d:#?}");
+        assert!(runtime.contains(&&d));
+        let DeclKind::Fn(f) = &d.kind else {
+            panic!("expected function")
+        };
+        let tail = f.body.as_ref().unwrap().tail.as_ref().unwrap();
+        let args = match &tail.kind {
+            K::Call { callee, args, .. } if name == "f" => {
+                assert_eq!(d.path_of(callee.item), "dep::combine");
+                args
+            }
+            K::Prim { args, .. } if name == "g" => args,
+            other => panic!("unexpected body of {name}: {other:?}"),
+        };
+        assert_eq!(args.len(), 2);
+        assert_eq!(args[0], args[1]);
+        let K::Call { callee, .. } = &args[0].kind else {
+            panic!("argument lost")
+        };
+        assert_eq!(d.path_of(callee.item), "app::side");
+        assert_ne!(tail.node, args[0].node);
+    }
+}
+
+#[test]
+fn fixed_expression_replay_places_the_current_transitive_template() {
+    use proverb_typed::{DeclKind, ExprKind, Lit};
+    use proverb_types::{check_for_export, typed_out};
+
+    let target = proverb_target::Target::host();
+    let (std, types) = prefix();
+    for resident in [false, true] {
+        let mut memory = Memory(Default::default(), resident.then(Default::default));
+        for (value, leaf) in [
+            ("1u32", "0"),
+            ("1u32", "2"),
+            ("9u32", "2"),
+            ("false", "2"),
+            ("7u32", "2"),
+            ("1u32", "0"),
+        ] {
+            // One change to the inner template never changes either signature,
+            // the outer template, or the text of the caller.
+            let src = format!(
+                "use std::macros::Expr;\n\
+                macro fn inner() -> Expr<u32> {{ `{value}` }}\n\
+                macro fn outer() -> Expr<u32> {{ `inner!()` }}\n\
+                fn f() -> u32 {{ outer!() }}\n\
+                fn leaf() -> u32 {{ {leaf}u32 }}"
+            );
+            let sources = PackageSource::from_example(&src);
+            let parsed = parse_all(&sources, 1);
+            let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
+            assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+            let (warm, reuse) =
+                check_for_export(types, &resolved, 2, target, Some((&memory, false)));
+            let (fresh, _) = check_for_export(types, &resolved, 1, target, None);
+            assert_eq!(warm.render(&resolved), fresh.render(&resolved), "{src}");
+            let got = typed_out::into_trees(&resolved, warm);
+            assert_eq!(got, typed_out::into_trees(&resolved, fresh), "{src}");
+            if value == "false" {
+                assert!(got.is_empty(), "rejected source exported a tree");
+            } else {
+                assert_eq!(got.len(), 2, "{src}");
+                let d = got[0].1.as_ref().unwrap();
+                let DeclKind::Fn(f) = &d.kind else {
+                    panic!("expected function")
+                };
+                let tail = f.body.as_ref().unwrap().tail.as_ref().unwrap();
+                assert_eq!(
+                    tail.kind,
+                    ExprKind::Lit(Lit::Int(value.trim_end_matches("u32").into())),
+                    "{src}"
+                );
+            }
+            if resident {
+                memory.1 = reuse.resident;
+            }
+        }
+    }
+}
+
 /// Resolution and type checking at `threads` threads, written out in full:
 /// every error, every use, every signature, and every type found in every
 /// body. Two runs agree exactly when the texts are byte-identical.
@@ -1367,6 +1667,62 @@ fn decoded_file_signatures_follow_numbering_and_external_aliases() {
             "extra={extra} id={}",
             id.0
         );
+    }
+}
+
+#[test]
+fn fixed_expression_macro_replay_tracks_arguments_and_definition() {
+    let (std, types) = prefix();
+    let target = proverb_target::Target::host();
+    for resident in [false, true] {
+        let mut cache = Memory(Default::default(), resident.then(Default::default));
+        // The last edit restores the original program. The cache holds old
+        // entries so that rejection must never depend on the previous run.
+        for (template, arg, leaf, hits, errors) in [
+            ("$x", "1u32", "0u32", 0, 0),
+            ("$x", "1u32", "0u32", 4, 0),
+            ("$x", "1u32", "222u32", 3, 0),
+            ("$x", "false", "222u32", 3, 1),
+            ("$x", "2u32", "222u32", 3, 0),
+            ("true", "2u32", "222u32", 2, 1),
+            ("$x + 1u32", "2u32", "222u32", 2, 0),
+            ("$x", "1u32", "0u32", 4, 0),
+        ] {
+            let text = format!(
+                "use std::macros::Expr;\n\
+                macro fn take(x: Expr<u32>) -> Expr<u32> {{ `{template}` }}\n\
+                fn caller() -> u32 {{ take!({arg}) }}\n\
+                fn leaf() -> u32 {{ {leaf} }}\n\
+                fn still() -> u32 {{ 19u32 }}"
+            );
+            let sources = PackageSource::from_example(&text);
+            let parsed = parse_all(&sources, 1);
+            let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
+            assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+            let (checked, reuse) =
+                proverb_types::check_for_export(types, &resolved, 2, target, Some((&cache, true)));
+            let shown = checked.render(&resolved);
+            assert_eq!(checked.errors(), errors, "{text}\n{shown}");
+            if errors > 0 {
+                assert!(shown.contains("P0200"), "{shown}");
+            }
+            assert!(
+                reuse.differs.is_empty() && reuse.signatures_differ.is_empty(),
+                "{text}\n{shown}"
+            );
+            assert_eq!(
+                reuse.bodies.reused, hits,
+                "resident {resident}\n{text}\n{shown}"
+            );
+            assert_eq!(reuse.bodies.recomputed, 4 - hits, "{text}");
+            if resident {
+                cache.1 = reuse.resident;
+                let saved = cache.1.as_ref().unwrap();
+                if template == "$x" && leaf == "222u32" {
+                    assert!(saved.hits >= 1, "no resident hits: {text}");
+                }
+            }
+        }
     }
 }
 

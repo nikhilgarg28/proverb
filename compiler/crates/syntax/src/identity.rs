@@ -14,6 +14,7 @@ pub fn is_declaration(kind: Kind) -> bool {
         kind,
         Kind::ModItem
             | Kind::FnItem
+            | Kind::MacroItem
             | Kind::StructItem
             | Kind::EnumItem
             | Kind::UnionItem
