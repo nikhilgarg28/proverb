@@ -733,6 +733,45 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Shares through a complete history
+
+A quota of one allows a stake of zero or one. Can a holder replace zero
+by one? A second holder could already own one. The update would turn a
+valid total into two. [StakeBoundary](StakeBoundary.lean) proves that this
+update is unavailable even in a pool that happens to contain only zero.
+The proof obligation quantifies over every compatible frame.
+
+[StakeDeclaration](StakeDeclaration.lean) connects the five charter laws
+to the [ledger](../../Proverb/Ledger.lean). Given the first four laws, a
+proof for the identity exists exactly when some stake is valid. Admission
+requires evidence. The resulting dictionary validates every empty pool
+and every intermediate pool of any accepted history, including after a
+last share is discarded. An uninitialized byte can have a live owner.
+
+[StakePlan](StakePlan.lean) takes operands already bound to live
+occurrences. A position is local to the current store. Joining requires
+two occurrences, even for equal stakes. Two borrows can select the same
+occurrence. [StakeCertificate](StakeCertificate.lean) characterizes when
+there is evidence for a plan and proves uniqueness of its output.
+[StakeCheck](StakeCheck.lean) judges the supplied evidence, so failure
+of that application leaves the mathematical goal open.
+[StakeProof](StakeProof.lean) checks normalized proof indices, including
+frozen snapshots. The general proof language has its own obligations.
+
+[StakeTrace](StakeTrace.lean) uses a private counter per charter so that
+discard never makes a key available for reuse. Each owned operation refines
+the [cell origin model](../../Proverb/Identity.lean). Even if a new pointer
+has the same address and path, a fresh origin in that charter gives a
+different cell. [StakeRename](StakeRename.lean)
+proves the observations available to clients commute with every injective
+renaming of those keys. [StakeHistory](StakeHistory.lean) works through
+split, borrowed observations, join, update and validation with arbitrary
+other shares in the pool. [StakeGhost](StakeGhost.lean) erases the ledger
+events from interleaved runtime traces. As in the trust model, the
+defining module must restrict changes to the six operations and affine
+discard. The correspondence of concrete modules and Core programs with
+these judgments remains separate.
+
 ### One tuple place or several calls
 
 The [bound judgment](ScopeTupleDerive.lean) checks a tuple at every

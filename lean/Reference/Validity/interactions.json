@@ -7788,5 +7788,120 @@
         "scope": "A backing law plus an exclusive state stake yield agreement of the composite snapshot without relating successive states."
       }
     ]
+  },
+  "Share issuance and the all-assets invariant": {
+    "rules": [
+      "core.ghost",
+      "gen.trait.laws",
+      "mem.cell.identity",
+      "perm.asset",
+      "perm.charter",
+      "perm.charter.empty",
+      "perm.invariant",
+      "perm.rules",
+      "perm.rules.validate-two.borrowed"
+    ],
+    "open": "Link the remaining declaration and module checks to the trusted interface and instantiate erasure on complete Core programs.",
+    "evidence": [
+      {
+        "proof": "StakeDeclaration.laws",
+        "rules": [
+          "perm.charter",
+          "perm.charter.empty",
+          "gen.trait.laws"
+        ],
+        "scope": "Admitting the final proof completes exactly the law family required by the trait."
+      },
+      {
+        "proof": "StakeDeclaration.history",
+        "rules": [
+          "perm.charter",
+          "perm.charter.empty",
+          "perm.invariant"
+        ],
+        "scope": "Every admitted charter gives a safe initial state and safe intermediate states under the same dictionary."
+      },
+      {
+        "proof": "StakeHistory.both",
+        "rules": [
+          "perm.invariant",
+          "perm.rules",
+          "perm.rules.validate-two.borrowed"
+        ],
+        "scope": "Two borrowed observations with different stakes prove joint validity in the current ledger."
+      },
+      {
+        "proof": "StakeTrace.fresh_cell",
+        "rules": [
+          "mem.cell.identity",
+          "perm.asset",
+          "perm.rules",
+          "perm.invariant"
+        ],
+        "scope": "Even when pointer addresses and paths coincide, a fresh origin in a history with discards implies distinct cells."
+      },
+      {
+        "proof": "StakePreserve.world_step",
+        "rules": [
+          "perm.invariant",
+          "perm.rules",
+          "perm.asset"
+        ],
+        "scope": "Each owned action refines an issuance-aware step of the pointer origin model. Borrowed observations preserve its world."
+      },
+      {
+        "proof": "StakeTrace.never_reused",
+        "rules": [
+          "perm.asset",
+          "perm.invariant",
+          "perm.rules"
+        ],
+        "scope": "Creation in any history excludes old keys even when those pools are now empty."
+      },
+      {
+        "proof": "StakeTrace.invariant",
+        "rules": [
+          "perm.invariant",
+          "perm.rules"
+        ],
+        "scope": "Every successful prefix preserves the ledger and justifies all observations."
+      },
+      {
+        "proof": "StakeGhost.erasure",
+        "rules": [
+          "perm.invariant",
+          "core.ghost"
+        ],
+        "scope": "Removing the logical steps preserves the visible run and safety of the final pool."
+      },
+      {
+        "proof": "StakeGhost.uninitialized",
+        "rules": [
+          "perm.invariant",
+          "perm.charter.empty"
+        ],
+        "scope": "An uninitialized byte remains independent of whether the last share has been discarded."
+      },
+      {
+        "proof": "StakeCertificate.create",
+        "rules": [
+          "perm.charter.empty",
+          "perm.invariant",
+          "perm.rules",
+          "perm.asset"
+        ],
+        "scope": "A fresh share can be issued exactly at a valid stake, including empty."
+      },
+      {
+        "proof": "StakeStore.last",
+        "rules": [
+          "perm.charter.empty",
+          "perm.invariant",
+          "perm.rules",
+          "perm.asset"
+        ],
+        "scope": "Discard of the last share restores the empty pool without releasing the key for reuse."
+      }
+    ]
   }
 }

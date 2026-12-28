@@ -342,7 +342,7 @@ def Registry (previous : List RegisteredHead) : List Proverb.ImplDecl → Prop
 private theorem clear (previous : List RegisteredHead) (traitName : String) (h : List Pattern) :
     (previous.find? fun old => old.1 == traitName && overlap old.2.2 h) = none ↔
       ∀ entry ∈ previous, entry.1 = traitName → ¬ Common entry.2.2 h := by
-  simp [List.find?_eq_none, overlap_iff, and_imp]
+  simp [List.find?_eq_none, overlap_iff]
 
 -- spec: gen.impl.coherence gen.impl.no-specialization
 theorem register (previous : List RegisteredHead) (impls : List Proverb.ImplDecl) :
@@ -415,4 +415,3 @@ theorem query_registry (w : Reference.Types.World) (types : List Reference.Types
   exact (coherent_iff result.1.impls).mp registered
 
 end Reference.Validity.HeadUnification
-

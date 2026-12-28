@@ -958,6 +958,9 @@
     }
   },
   "Erasure": {
+    "StakeGhost": {
+      "evidence": ["aggregate", "erasure", "no_ledger", "no_write", "preparation", "uninitialized"]
+    },
     "RestErase": {
       "Reference.Validity.RestErase.erase": ["erased", "invisible"],
       "evidence": ["complete", "simulate"],
@@ -1020,6 +1023,30 @@
     }
   },
   "Execution": {
+    "StakeHistory": {
+      "evidence": ["both", "empty", "inspect", "operations"]
+    },
+    "StakeTrace": {
+      "evidence": ["exact_program", "fresh_cell", "increasing", "initial_run", "invariant", "never_reused"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.StakeTrace.run": ["ran"]
+    },
+    "StakeEvent": {
+      "Reference.Validity.Stage.check": ["no_term"],
+      "evidence": ["clock", "preserves"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.StakeEvent.applyEvent": ["applied"]
+    },
+    "StakePreserve": {
+      "Reference.Validity.Stage.check": ["alias", "precise_join"],
+      "evidence": ["action", "receives", "refines", "safe", "world_step"]
+    },
+    "StakeStore": {
+      "evidence": ["accounted", "advance", "created", "discard_world", "drop", "issue_world", "issued", "known", "last", "local_change", "no_owner", "start", "stays"]
+    },
+    "StakeOccurrence": {
+      "evidence": ["after", "extract", "pair", "precisely", "singleton", "skip"]
+    },
     "OperandCases": {
       "Reference.Validity.Stage.check": ["cross", "half", "localValue", "nullable", "refused", "unavailable"],
       "evidence": ["copy_snapshot", "no_right", "ordered", "pointer"],
@@ -1469,6 +1496,42 @@
     }
   },
   "Proof obligations": {
+    "StakeDeclaration": {
+      "Reference.Validity.Stage.check": ["missing", "none_valid"],
+      "evidence": ["dictionary", "history", "laws", "possible", "trivial_valid"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.StakeDeclaration.install": ["installed"]
+    },
+    "StakeBoundary": {
+      "Reference.Validity.EntryStore.run": ["spent"],
+      "Reference.Validity.Stage.check": ["absent", "carrier", "missing_proof", "unrelated"],
+      "evidence": ["all_frames", "wrong_split"]
+    },
+    "StakeProof": {
+      "Reference.Validity.Stage.check": ["constant_body", "frozen", "no_frame", "reject", "wrong_pair", "wrong_result", "wrong_update", "wrong_witness"],
+      "evidence": ["certify", "exact_goal"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.StakeProof.supply": ["supplied"]
+    },
+    "StakeCertificate": {
+      "Reference.Validity.Stage.check": ["composition"],
+      "evidence": ["create", "possible", "safe", "supplied", "unique"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.StakeCertificate.finish": ["finished"]
+    },
+    "StakeCheck": {
+      "Reference.Validity.StakeCheck.paid": ["paid_iff"],
+      "evidence": ["progress", "sound"],
+      "stage": ["planStage", "stage"],
+      "verdict Reference.Validity.StakeCheck.run": ["ran"],
+      "verdict Reference.Validity.StakePlan.prepare": ["prepared"]
+    },
+    "StakePlan": {
+      "verdict Reference.Validity.StakePlan.read": ["found"]
+    },
+    "StakeEmpty": {
+      "evidence": ["base", "every_asset", "extends_iff", "identity", "impossible", "inhabited", "neutral", "proper_part", "singleton", "trivial_charter", "unique"]
+    },
     "ScopeTupleAgreement": {
       "evidence": ["arena", "circular", "cycle", "dependencies", "loop", "wrapper"]
     },
@@ -4043,6 +4106,17 @@
     }
   },
   "Source typing": {
+    "StakeRename": {
+      "Reference.Validity.Stage.check": ["distinct", "missing", "runtime", "wrap"],
+      "Reference.Validity.StakeAsset.check": ["opaque_key"],
+      "evidence": ["cannot_swap", "overlap", "twice"]
+    },
+    "StakeAsset": {
+      "Reference.Validity.Stage.check": ["formed", "mismatch", "preserved", "sealed"],
+      "evidence": ["unchanged"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.StakeAsset.check": ["checked"]
+    },
     "ScopeTupleEntries": {
       "Reference.Validity.ScopeTupleEntries.passes": ["admitted"],
       "Reference.Validity.Stage.check": ["denied", "label", "lone", "ordinary", "projection", "state", "unbounded", "usable"],

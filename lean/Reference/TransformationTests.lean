@@ -2723,6 +2723,51 @@ example : RuleTask.apply (some (Transforms.ScopeTupleJoined.stage (.distinctStak
     (.equality 0 0))) .pending = .reject () := rfl
 end
 
+section
+open Validity.StakeStore (initial issue delete)
+open Validity.ScopeTupleExclusive (quota)
+open Validity.StakeEmpty (nullary)
+
+example : RuleTask.apply (some (Transforms.StakeDeclaration.stage (nullary True) none))
+    .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.StakeAsset.stage ⟨fun _ => true,fun _ => true⟩
+    (.pass 1 ⟨2,0⟩))) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.StakeProof.stage (.valid (.frozen 7))
+    (.valid (.frozen 42)))) .pending = .reject () := rfl
+
+example :
+    letI := quota 1
+    let s := issue initial (1 : Nat)
+    RuleTask.apply (some (Transforms.StakeCheck.planStage s
+      (.join ⟨0,0⟩ ⟨0,0⟩))) .pending = .reject () := rfl
+
+example :
+    letI := quota 1
+    let s := issue initial (1 : Nat)
+    RuleTask.apply (some (Transforms.StakeCheck.stage s (fun _ => none)
+      (.oneOrTwo ⟨0,0⟩ ⟨0,0⟩))) .pending = .advance (.filled ⟨s,.alternatives 1 1⟩) := rfl
+
+example :
+    letI := quota 1
+    let s := issue initial (1 : Nat)
+    RuleTask.apply (some (Transforms.StakeTrace.stage s
+      [.discard ⟨0,0⟩,.invoke .ordinary (fun _ => none) (.validate ⟨0,0⟩)]))
+      .pending = .reject () := rfl
+
+example :
+    letI := quota 1
+    let s := issue initial (1 : Nat)
+    let t := delete s 0 0
+    let report : Validity.StakeCheck.Evidence Nat := fun
+      | .valid 1 => some ⟨Nat.le_refl 1⟩
+      | _ => none
+    RuleTask.apply (some (Transforms.StakeTrace.stage s
+      [.discard ⟨0,0⟩,.invoke .erased report (.create 1)]))
+      .pending = .advance (.filled [⟨t,none⟩,⟨issue t 1,some (.created 1 1)⟩]) := rfl
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -3111,7 +3156,15 @@ run_cmd do
         `Reference.Validity.ScopeTupleCoexists, `Reference.Validity.ScopeTupleShares,
         `Reference.Validity.ScopeTupleExclusive, `Reference.Validity.ScopeTupleJoined,
         `Reference.Validity.ScopeTupleEntries, `Reference.Validity.ScopeTupleRecords,
-        `Reference.Validity.ScopeTupleAgreement].any
+        `Reference.Validity.ScopeTupleAgreement,
+        `Reference.Validity.StakeEmpty, `Reference.Validity.StakeOccurrence,
+        `Reference.Validity.StakeStore, `Reference.Validity.StakePlan,
+        `Reference.Validity.StakeCheck, `Reference.Validity.StakePreserve,
+        `Reference.Validity.StakeEvent, `Reference.Validity.StakeTrace,
+        `Reference.Validity.StakeCertificate, `Reference.Validity.StakeGhost,
+        `Reference.Validity.StakeAsset, `Reference.Validity.StakeRename,
+        `Reference.Validity.StakeProof, `Reference.Validity.StakeHistory,
+        `Reference.Validity.StakeBoundary, `Reference.Validity.StakeDeclaration].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

@@ -3711,6 +3711,25 @@
       }
     ]
   },
+  "core.ghost": {
+    "open": "Compose the trusted module and logical ledger with concrete Core states and the full erasure judgment.",
+    "parts": [
+      {
+        "quote": "To state soundness the semantics is extended with a ledger that maps each asset to the join of all share values that exist for it. The share rules of [perm.rules](08-permissions.md) are its only transitions. The ledger is not part of the run-time state.",
+        "scope": "RFC 0080 moves the ghost ledger to the trust model. A ledger stores live occurrences with their order-independent balance. Erasing any interleaving preserves exactly its runtime transitions.",
+        "authority": {
+          "revision": "the ledger moves to TRUST.md",
+          "rfc": "0080"
+        },
+        "proofs": [
+          "StakeGhost.erasure",
+          "StakeGhost.no_ledger",
+          "StakeGhost.aggregate",
+          "StakeGhost.no_write"
+        ]
+      }
+    ]
+  },
   "core.ghost.linear": {
     "complete": "The ghost projection enumerates every home and every obligation occurrence, with distinct labels for move-only, linear and permission tokens. Its history relation records the conservation effects of already authorized transfers, destruction and creation of enclosing duties. It cannot authorize an operation. Rules for the underlying places and changes to permission stakes are separate.",
     "parts": [
@@ -9995,7 +10014,7 @@
       },
       {
         "quote": "An implementation must define it, which means proving it.",
-        "scope": "Check the written contract and body or use an already proved default for an omission. Every law slot participates before any call, including those on unused implementations. Permission examples project the logical Charter obligations and distinguish the separate Copy requirement of the runtime implementation.",
+        "scope": "Check the written contract and body or use an already proved default for an omission. Every law slot participates before any call, including those on unused implementations. Permission examples project the logical Charter obligations and distinguish the separate Copy requirement of the runtime implementation. Charter completion supplies precisely the five-law predicate when the first four laws are given.",
         "exhaustive": "A proof term is indexed by the full signature. Every supplied, missing and invalid body and every default choice has a unique outcome. The list judgment accounts for every slot of the resolved input. One falsifying application suffices to reject the entire list.",
         "proofs": [
           "LawInstall.verified",
@@ -10022,7 +10041,8 @@
           "LawUses.invalid_empty",
           "LawUses.ledger",
           "LawUses.right",
-          "LawUses.no_copy"
+          "LawUses.no_copy",
+          "StakeDeclaration.laws"
         ]
       },
       {
@@ -15876,7 +15896,7 @@
       },
       {
         "quote": "Distinct cells, including adjacent zero-sized cells, have distinct identities even when their byte addresses are equal.",
-        "scope": "A slot appends its absolute index to the region path. Equality of selected identities is equivalent to equal regions and equal absolute indices. Stepping within a run advances that index. A later fresh creation cannot reuse an earlier origin. Different slots with stride zero have one byte address but cannot be interchanged. Offset zero preserves the cell, steps compose, and the typed machine projection reflects identity within a region. Retirement can invalidate an old pointer while a new block has the same address. For every no-payload record the complete layout-to-index pipeline still distinguishes the slots.",
+        "scope": "A slot appends its absolute index to the region path. Equality of selected identities is equivalent to equal regions and equal absolute indices. Stepping within a run advances that index. A later fresh creation cannot reuse an earlier origin. Different slots with stride zero have one byte address but cannot be interchanged. Offset zero preserves the cell, steps compose, and the typed machine projection reflects identity within a region. Retirement can invalidate an old pointer while a new block has the same address. For every no-payload record the complete layout-to-index pipeline still distinguishes the slots. For any trace within the origin charter, even with affine discards, a newly issued origin distinguishes a cell from every previously issued origin.",
         "exhaustive": "The slot proof uses arbitrary depths, strides and indices and agrees with the existing ghost model. The freshness proof covers arbitrary creation histories satisfying the issuance premises.",
         "proofs": [
           "PointerSpace.slot",
@@ -15895,7 +15915,8 @@
           "RunPosition.exact",
           "RunPosition.same_result",
           "CellLayout.slots",
-          "EmptyProgram.positions"
+          "EmptyProgram.positions",
+          "StakeTrace.fresh_cell"
         ]
       },
       {
@@ -17805,6 +17826,153 @@
       "litmus-packages/using-period/begin-by-hand.reject.json": "PeriodOnly.hand"
     }
   },
+  "perm.asset": {
+    "complete": "Observations of resolved Asset values outside the trusted defining module. A private key is local to its charter. All eleven direct examples project to formation, passing through wrappers, freshness and the evidence for creation.",
+    "parts": [
+      {
+        "quote": "`Asset<C>` is an opaque logical type: an asset governed by the charter `C`.",
+        "scope": "Require a logical charter and expose only passage of opaque values and equality at one carrier. Issue private fresh keys with valid shares.",
+        "exhaustive": "All requests commute with every injective renaming per carrier, including rejections. No request can inspect or invent a representation. Successful creation histories have distinct keys even after discard.",
+        "proofs": [
+          "StakeStore.known",
+          "StakeStore.accounted",
+          "StakeStore.issue_world",
+          "StakeStore.discard_world",
+          "StakeStore.issued",
+          "StakeStore.advance",
+          "StakeStore.last",
+          "StakePreserve.world_step",
+          "StakeEvent.clock",
+          "StakeTrace.increasing",
+          "StakeTrace.never_reused",
+          "StakeTrace.fresh_cell",
+          "StakeCertificate.create",
+          "StakeAsset.checked",
+          "StakeAsset.formed",
+          "StakeAsset.sealed",
+          "StakeRename.opaque_key",
+          "StakeRename.missing",
+          "StakeRename.runtime",
+          "StakeRename.twice",
+          "StakeRename.distinct",
+          "StakeRename.cannot_swap",
+          "StakeProof.wrong_witness",
+          "StakeBoundary.carrier"
+        ]
+      },
+      {
+        "quote": "An asset's charter is fixed.",
+        "scope": "A passed value retains its full carrier identity, including across a wrapper.",
+        "exhaustive": "Every successful asset-valued observation preserves the input. A different carrier fails for every key, even with equal local numbers or a change of names.",
+        "proofs": [
+          "StakeAsset.preserved",
+          "StakeAsset.unchanged",
+          "StakeAsset.mismatch",
+          "StakeRename.overlap",
+          "StakeRename.wrap"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/perm-charter/charter-assets-carrier-variant-2.reject.prvb": "StakeAsset.mismatch",
+      "litmus/perm-charter/charter-assets-carrier.accept.prvb": "StakeAsset.preserved",
+      "litmus/perm-charter/opaque-keys-asset-variant-2.reject.prvb": "StakeRename.distinct",
+      "litmus/perm-charter/opaque-keys-asset-variant-3.reject.prvb": "StakeRename.missing",
+      "litmus/perm-charter/opaque-keys-asset-variant-4.reject.prvb": "StakeAsset.mismatch",
+      "litmus/perm-charter/opaque-keys-asset.accept.prvb": "StakeRename.wrap",
+      "litmus/perm-deed/deed-create-fresh-asset-variant-2.reject.prvb": "StakeRename.cannot_swap",
+      "litmus/perm-deed/deed-create-fresh-asset-variant-3.accept.prvb": "StakeCertificate.create",
+      "litmus/perm-deed/deed-create-fresh-asset-variant-4.reject.prvb": "StakeProof.wrong_witness",
+      "litmus/perm-deed/deed-create-fresh-asset-variant-5.reject.prvb": "StakeRename.runtime",
+      "litmus/perm-deed/deed-create-fresh-asset.accept.prvb": "StakeRename.twice"
+    }
+  },
+  "perm.charter": {
+    "open": "Connect formation of the remaining members and carrier to the law interface and project the full charter example family.",
+    "parts": [
+      {
+        "quote": "A charter is a type that says how permissions over one kind of thing combine. ``` trait Charter: Logical { logic fn join(a: Self, b: Self) -> Self; logic fn valid(a: Self) -> Prop; logic fn empty() -> Self; logic fn comm(a: Self, b: Self) -> @(join(a, b) === join(b, a)); logic fn assoc(a: Self, b: Self, c: Self) -> @(join(join(a, b), c) === join(a, join(b, c))); logic fn unit(a: Self) -> @(join(a, empty()) === a); logic fn valid_part(a: Self, b: Self, v: @(valid(join(a, b)))) -> @(valid(a)); logic fn valid_empty() -> @(valid(empty())); } ```",
+        "scope": "Given a logical carrier, its three operations and the first four laws, completion to a charter is equivalent to the five-law predicate and supplies the ledger dictionary.",
+        "proofs": [
+          "StakeEmpty.extends_iff",
+          "StakeEmpty.unique",
+          "StakeAsset.formed",
+          "StakeDeclaration.dictionary",
+          "StakeDeclaration.possible",
+          "StakeDeclaration.laws",
+          "StakeDeclaration.history"
+        ]
+      }
+    ]
+  },
+  "perm.charter.empty": {
+    "complete": "The judgment takes the logical carrier, operations and the other four laws as inputs. Existence of an extension, presentation of a witness, the empty pool, construction of values and actual issue of shares are separate judgments. Both direct examples instantiate the same one-element algebra.",
+    "parts": [
+      {
+        "quote": "Every implementation of `Charter` proves `valid(empty())`.",
+        "scope": "Admit exactly the dictionary completing the supplied algebra with evidence of validity at the identity. Missing evidence fails even for an extendible algebra.",
+        "exhaustive": "For arbitrary operations satisfying the other laws, an extension exists exactly when some stake is valid. Its data are unique. Constant true and constant false validity agree on all four other laws and give opposite verdicts here.",
+        "proofs": [
+          "StakeDeclaration.installed",
+          "StakeDeclaration.missing",
+          "StakeDeclaration.dictionary",
+          "StakeDeclaration.possible",
+          "StakeDeclaration.laws",
+          "StakeDeclaration.history",
+          "StakeDeclaration.trivial_valid",
+          "StakeDeclaration.none_valid",
+          "StakeEmpty.extends_iff",
+          "StakeEmpty.unique",
+          "StakeEmpty.inhabited",
+          "StakeEmpty.trivial_charter",
+          "StakeEmpty.impossible"
+        ]
+      },
+      {
+        "quote": "Here `empty` is the identity for combining stakes: it describes no ownership.",
+        "scope": "The empty stake contributes no ownership. An empty pool at any asset has this aggregate.",
+        "exhaustive": "Both orders of composition are identities. Inserting empty anywhere preserves the sum and an arbitrary prefix of a valid list remains valid. The empty initial pool satisfies the invariant at every key.",
+        "proofs": [
+          "StakeEmpty.base",
+          "StakeEmpty.every_asset",
+          "StakeEmpty.identity",
+          "StakeEmpty.neutral",
+          "StakeEmpty.singleton",
+          "StakeEmpty.proper_part",
+          "StakeStore.start",
+          "StakeStore.no_owner"
+        ]
+      },
+      {
+        "quote": "It does not describe an object whose storage is uninitialized.",
+        "scope": "Separate the aggregate from memory contents. Removing the last occurrence leaves no ownership while the byte can remain uninitialized throughout.",
+        "exhaustive": "Every admitted ledger operation acts independently of the memory. A concrete uninitialized byte is compatible with both an owned unit and an empty pool after discard.",
+        "proofs": [
+          "StakeGhost.uninitialized",
+          "StakeGhost.no_write",
+          "StakeStore.drop",
+          "StakeStore.last"
+        ]
+      },
+      {
+        "quote": "A stake may be prepared before a share is created; Create requires the validity of the stake the share receives.",
+        "scope": "Stake construction does not issue shares. The issuing step needs evidence at the value actually received.",
+        "exhaustive": "Any stake can be considered. Issue is possible exactly at valid stakes. At quota one the value two exists and cannot be issued. The identity can be issued and validated. Omitting evidence for a valid value still rejects that application.",
+        "proofs": [
+          "StakeStore.created",
+          "StakeCheck.sound",
+          "StakeCertificate.create",
+          "StakeGhost.preparation",
+          "StakeHistory.empty",
+          "StakeBoundary.missing_proof"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/core-semantics/charter-empty.accept.prvb": "StakeDeclaration.trivial_valid",
+      "litmus/core-semantics/charter-no-valid-value.reject.prvb": "StakeDeclaration.none_valid"
+    }
+  },
   "perm.find": {
     "complete": "At an omitted position, use the evaluated identities fixed by the call. The separate parameter and place judgments supply visible contributions, agreement, specialization, ordinary rights and compatibility. RFC 0003 allows multiple matches and fixes explicit parameters only from written inputs or defaults.",
     "parts": [
@@ -18096,6 +18264,92 @@
         ]
       }
     ]
+  },
+  "perm.invariant": {
+    "complete": "All assets in a charter instance, including unused keys and those whose last share was discarded. The trusted module follows the six share operations and affine discard of RFC 0080. Each carrier has its own pool. Runtime transitions act on a separate state.",
+    "parts": [
+      {
+        "quote": "The system maintains one invariant: for every asset, the join of the stakes of all shares that exist for it is valid.",
+        "scope": "Represent each live share by one occurrence, including repeated equal values. The sum is independent of enumeration. Check every intermediate store and the facts returned by each operation.",
+        "exhaustive": "For every charter, any safe pool, all finite histories and all prefixes, each accepted action refines a preserving ledger step or an unchanged store. Discard removes exactly one occurrence. The visible component of any interleaving keeps its behavior. The history proof also covers borrowed aliasing and composed split, join, update and validation.",
+        "proofs": [
+          "StakeOccurrence.extract",
+          "StakeOccurrence.skip",
+          "StakeOccurrence.after",
+          "StakeOccurrence.pair",
+          "StakeOccurrence.precisely",
+          "StakeOccurrence.singleton",
+          "StakeStore.known",
+          "StakeStore.accounted",
+          "StakeStore.issue_world",
+          "StakeStore.discard_world",
+          "StakeStore.issued",
+          "StakeStore.advance",
+          "StakeStore.stays",
+          "StakeStore.local_change",
+          "StakeStore.created",
+          "StakeStore.drop",
+          "StakePreserve.world_step",
+          "StakePreserve.refines",
+          "StakePreserve.safe",
+          "StakePreserve.receives",
+          "StakePreserve.action",
+          "StakePreserve.precise_join",
+          "StakePreserve.alias",
+          "StakeEvent.applied",
+          "StakeEvent.preserves",
+          "StakeEvent.clock",
+          "StakeTrace.ran",
+          "StakeTrace.invariant",
+          "StakeTrace.increasing",
+          "StakeTrace.never_reused",
+          "StakeTrace.fresh_cell",
+          "StakeTrace.exact_program",
+          "StakeTrace.initial_run",
+          "StakeCertificate.safe",
+          "StakeCertificate.create",
+          "StakeGhost.erasure",
+          "StakeGhost.aggregate",
+          "StakeGhost.no_write",
+          "StakeGhost.preparation",
+          "StakeHistory.inspect",
+          "StakeHistory.both",
+          "StakeHistory.operations",
+          "StakeBoundary.wrong_split",
+          "StakeBoundary.all_frames",
+          "StakeBoundary.missing_proof"
+        ]
+      },
+      {
+        "quote": "With no shares the join is `empty()`, whose validity is a law of `Charter` (`perm.charter.empty`).",
+        "scope": "At every key with no occurrences, the sum is the valid identity. Link charter admission to the initial pool and every successful history from it.",
+        "exhaustive": "All accepted dictionaries supply the empty proof. This covers initialization, the removal of the last occurrence, and a present share of empty stake. A carrier with no valid value cannot start such a history.",
+        "proofs": [
+          "StakeEmpty.trivial_charter",
+          "StakeEmpty.impossible",
+          "StakeEmpty.base",
+          "StakeEmpty.every_asset",
+          "StakeEmpty.neutral",
+          "StakeEmpty.singleton",
+          "StakeEmpty.proper_part",
+          "StakeDeclaration.installed",
+          "StakeDeclaration.missing",
+          "StakeDeclaration.dictionary",
+          "StakeDeclaration.history",
+          "StakeDeclaration.trivial_valid",
+          "StakeDeclaration.none_valid",
+          "StakeStore.start",
+          "StakeStore.no_owner",
+          "StakeStore.last",
+          "StakeHistory.empty",
+          "StakeGhost.uninitialized"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/core-semantics/charter-empty.accept.prvb": "StakeDeclaration.trivial_valid",
+      "litmus/core-semantics/charter-no-valid-value.reject.prvb": "StakeDeclaration.none_valid"
+    }
   },
   "perm.lookup.normalize": {
     "complete": "The input is a permission request after trait selection. Each known projection has a specialized definition, and unresolved ones have rigid identities. The proof quantifies over the following lookup stage, including its error relation.",
@@ -18496,6 +18750,178 @@
       "litmus-packages/permission-modes/needs-mut-by-value.reject.json": "MergedExamples.abstract_value"
     }
   },
+  "perm.rules": {
+    "complete": "The interface starts with live occurrences selected by ownership checking, resolved carriers and normalized proof indices. It covers the six calls, including One-or-two, in arbitrary surrounding pools. RFC 0080 makes the split equality and join result explicit and permits ordinary affine discard. Proof reports describe actual evidence. The model does not decide arbitrary predicates or perform proof search. All 26 direct examples have projections.",
+    "parts": [
+      {
+        "quote": "These permission steps, with One-or-two below, ([logic.fn.kinds](05-logic.md)) are the whole trusted interface to shares.",
+        "scope": "Classify the six trusted operations. Plan all operands and goals, check supplied evidence, then publish the exact outcome. One-or-two takes two borrows at the same asset, possibly of the same occurrence.",
+        "exhaustive": "Every plan has its exact declarative meaning. There exists an accepting certificate precisely for the permitted results. For a fixed evidence report, checking succeeds exactly on the evidenced derivations. All successes agree, including different witnesses. No operation needs a decision procedure for equality on stakes.",
+        "proofs": [
+          "StakePlan.found",
+          "StakeCheck.prepared",
+          "StakeCheck.paid_iff",
+          "StakeCheck.sound",
+          "StakeCheck.ran",
+          "StakeCheck.progress",
+          "StakeCertificate.finished",
+          "StakeCertificate.possible",
+          "StakeCertificate.composition",
+          "StakeCertificate.supplied",
+          "StakeCertificate.unique",
+          "StakeProof.supplied",
+          "StakeProof.exact_goal",
+          "StakeProof.certify",
+          "StakeProof.reject",
+          "StakePreserve.receives",
+          "StakeHistory.both",
+          "StakeProof.wrong_pair"
+        ]
+      },
+      {
+        "quote": "Each preserves `perm.invariant`.",
+        "scope": "Refine checked calls to preserving changes or unchanged pools. Affine weakening releases an occurrence without producing any new share or proof.",
+        "exhaustive": "For every safe starting pool and every history, all intermediate stores are safe and every reported fact holds. Successful runs have exactly one sequence of results.",
+        "proofs": [
+          "StakePreserve.refines",
+          "StakePreserve.safe",
+          "StakePreserve.action",
+          "StakeCertificate.safe",
+          "StakeStore.stays",
+          "StakeStore.local_change",
+          "StakeEvent.applied",
+          "StakeEvent.preserves",
+          "StakeTrace.ran",
+          "StakeTrace.invariant",
+          "StakeTrace.exact_program",
+          "StakeTrace.initial_run"
+        ]
+      },
+      {
+        "quote": "None is a term: Create in particular yields a different asset every time it is called. | Rule | Takes | Gives | Condition | |---|---|---|---|",
+        "scope": "Admit invocations as actions outside terms. Allocate a new asset on each successful Create.",
+        "exhaustive": "All six invocations fail in term position. The store refines the cell model's issuance history and discard retains every issued key. Every history has distinct creation keys, above any already issued key even after discarding the last share.",
+        "proofs": [
+          "StakeEvent.no_term",
+          "StakeEvent.clock",
+          "StakeTrace.increasing",
+          "StakeTrace.never_reused",
+          "StakeStore.issued",
+          "StakeStore.advance",
+          "StakeStore.last",
+          "StakeStore.known",
+          "StakeStore.accounted",
+          "StakeStore.issue_world",
+          "StakeStore.discard_world",
+          "StakePreserve.world_step",
+          "StakeTrace.fresh_cell",
+          "StakeRename.twice",
+          "StakeRename.distinct",
+          "StakeRename.cannot_swap"
+        ]
+      },
+      {
+        "quote": "| Create | nothing | a fresh `asset` and `Share<C>(asset, v)` | `valid(v)` |",
+        "scope": "Require the validity of the actual stake and return its fresh asset with exactly that share.",
+        "exhaustive": "Both directions hold for any stake. Evidence at a different frozen index does not suffice even for a constant predicate. A missing proof rejects that call without disproving the goal.",
+        "proofs": [
+          "StakeStore.created",
+          "StakeCertificate.create",
+          "StakeGhost.preparation",
+          "StakeProof.frozen",
+          "StakeProof.constant_body",
+          "StakeProof.wrong_witness",
+          "StakeHistory.empty",
+          "StakeBoundary.carrier",
+          "StakeBoundary.missing_proof",
+          "StakeRename.runtime"
+        ]
+      },
+      {
+        "quote": "| Split | `Share<C>(asset, join(a, b))` | `Share<C>(asset, a)` and `Share<C>(asset, b)` | none |",
+        "scope": "Consume one occurrence with the joined stake and replace it by the specified ordered pair at that asset. The equality certifies the input index.",
+        "exhaustive": "The selected occurrence can be anywhere and all other occurrences remain. Decomposing a unit as zero and one succeeds, as two units fails.",
+        "proofs": [
+          "StakeOccurrence.extract",
+          "StakeHistory.operations",
+          "StakeBoundary.wrong_split",
+          "StakeCheck.prepared",
+          "StakeProof.exact_goal"
+        ]
+      },
+      {
+        "quote": "| Join | `Share<C>(asset, a)` and `Share<C>(asset, b)` | `Share<C>(asset, join(a, b))` | none |",
+        "scope": "Consume two distinct occurrences at one asset. Return the joined share with its equality.",
+        "exhaustive": "The residual pool removes exactly those positions in either order, including equal stakes. Borrowing one position twice is permitted for One-or-two and impossible for Join. Different asset keys fail for both.",
+        "proofs": [
+          "StakeOccurrence.extract",
+          "StakeOccurrence.skip",
+          "StakeOccurrence.after",
+          "StakeOccurrence.pair",
+          "StakeOccurrence.precisely",
+          "StakeOccurrence.singleton",
+          "StakePreserve.precise_join",
+          "StakePreserve.alias",
+          "StakePreserve.receives",
+          "StakeBoundary.unrelated",
+          "StakeHistory.operations"
+        ]
+      },
+      {
+        "quote": "| Validate | `&Share<C>(asset, a)` | `@(valid(a))` | none |",
+        "scope": "Read a live occurrence without consuming it and obtain validity at its own stake.",
+        "exhaustive": "Any position in a safe pool suffices. A missing occurrence rejects. A proof cannot be silently reindexed to another stake or result.",
+        "proofs": [
+          "StakeHistory.inspect",
+          "StakePreserve.receives",
+          "StakeBoundary.absent",
+          "StakeProof.wrong_result",
+          "StakeProof.wrong_update"
+        ]
+      },
+      {
+        "quote": "| Update | `Share<C>(asset, a)` | `Share<C>(asset, b)` | `forall \\|f: R\\| valid(join(a, f)) ==> valid(join(b, f))` |",
+        "scope": "Exchange one occurrence for its replacement at that key given preservation under every frame.",
+        "exhaustive": "Arbitrary preceding splits, joins and borrows leave the same frame available. The moved binding is consumed. Even a valid new stake can fail at another compatible frame. Neither single-stake evidence nor an unrelated equality suffices.",
+        "proofs": [
+          "StakeHistory.operations",
+          "StakeBoundary.spent",
+          "StakeBoundary.all_frames",
+          "StakeProof.no_frame",
+          "StakeProof.exact_goal",
+          "StakePreserve.refines"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/perm-charter/charter-creation-proof-variant-2.reject.prvb": "StakeProof.constant_body",
+      "litmus/perm-charter/charter-creation-proof-variant-3.reject.prvb": "StakeProof.wrong_witness",
+      "litmus/perm-charter/charter-creation-proof.accept.prvb": "StakeProof.frozen",
+      "litmus/perm-charter/charter-update-validation-variant-2.reject.prvb": "StakeProof.no_frame",
+      "litmus/perm-charter/charter-update-validation-variant-3.reject.prvb": "StakeProof.wrong_pair",
+      "litmus/perm-charter/charter-update-validation.accept.prvb": "StakeHistory.operations",
+      "litmus/perm-charter/charter-validation-snapshot-variant-2.reject.prvb": "StakeProof.frozen",
+      "litmus/perm-charter/charter-validation-snapshot.accept.prvb": "StakeProof.constant_body",
+      "litmus/perm-charter/create-checks-charter.accept.prvb": "StakeBoundary.carrier",
+      "litmus/perm-deed/deed-create-fresh-asset-variant-2.reject.prvb": "StakeRename.cannot_swap",
+      "litmus/perm-deed/deed-create-fresh-asset-variant-3.accept.prvb": "StakeCertificate.create",
+      "litmus/perm-deed/deed-create-fresh-asset-variant-4.reject.prvb": "StakeProof.wrong_witness",
+      "litmus/perm-deed/deed-create-fresh-asset-variant-5.reject.prvb": "StakeRename.runtime",
+      "litmus/perm-deed/deed-create-fresh-asset.accept.prvb": "StakeRename.twice",
+      "litmus/perm-deed/deed-primitives-stake-variant-10.reject.prvb": "StakeProof.wrong_update",
+      "litmus/perm-deed/deed-primitives-stake-variant-2.reject.prvb": "StakeBoundary.wrong_split",
+      "litmus/perm-deed/deed-primitives-stake-variant-3.reject.prvb": "StakePreserve.alias",
+      "litmus/perm-deed/deed-primitives-stake-variant-4.reject.prvb": "StakeBoundary.unrelated",
+      "litmus/perm-deed/deed-primitives-stake-variant-5.reject.prvb": "StakeBoundary.spent",
+      "litmus/perm-deed/deed-primitives-stake-variant-6.reject.prvb": "StakeProof.wrong_result",
+      "litmus/perm-deed/deed-primitives-stake-variant-7.reject.prvb": "StakeProof.no_frame",
+      "litmus/perm-deed/deed-primitives-stake-variant-8.reject.prvb": "StakeBoundary.unrelated",
+      "litmus/perm-deed/deed-primitives-stake-variant-9.reject.prvb": "StakeProof.wrong_pair",
+      "litmus/perm-deed/deed-primitives-stake.accept.prvb": "StakeHistory.operations",
+      "litmus/perm-deed/deed-validation-proof-variant-2.reject.prvb": "StakeProof.wrong_result",
+      "litmus/perm-deed/deed-validation-proof.accept.prvb": "StakeHistory.empty"
+    }
+  },
   "perm.rules.validate-two": {
     "complete": "The judgment starts from two owned Share occurrences of a single asset. Their order and any other outstanding stakes are arbitrary. The examples use the derived borrowed operation and also test the exact proof supplied for subsequent calls.",
     "parts": [
@@ -18538,13 +18964,15 @@
     "parts": [
       {
         "quote": "A sixth trusted step says what two borrowed shares show. | Rule | Takes | Gives | Condition | |---|---|---|---| | One-or-two | `&Share<C>(asset, a)` and `&Share<C>(asset, b)` | `@(a === b \\|\\| valid(join(a, b)))` | none |",
-        "scope": "Project one-or-two to the ordered pair of stakes. A checked proof for an asset leaves both borrows and the ledger intact.",
+        "scope": "Project one-or-two to the ordered pair of stakes. A checked proof for an asset leaves both borrows and the ledger intact. Matching a single occurrence twice is valid for this observation and rejected for an owned join.",
         "exhaustive": "The successful judgment is exact for every pair of keys and all stakes. It has no inequality premise. Distinct assets cannot be combined.",
         "proofs": [
           "ScopeTupleShares.proposed",
           "ScopeTupleShares.sound",
           "ScopeTupleShares.mismatch",
-          "ScopeTupleShares.alternatives"
+          "ScopeTupleShares.alternatives",
+          "StakePreserve.receives",
+          "StakePreserve.alias"
         ]
       },
       {
@@ -18572,11 +19000,12 @@
       },
       {
         "quote": "Validate-two for borrowed shares follows: with a proof of `a !== b` it gives `@(valid(join(a, b)))`.",
-        "scope": "Derive the old borrowed rule from one-or-two and inequality.",
+        "scope": "Derive the old borrowed rule from one-or-two and inequality. On live positions, unequal stakes select the joined-validity branch.",
         "exhaustive": "Unequal stakes exclude the first alternative and force two occurrences. The same result follows by merging and validating those two occurrences.",
         "proofs": [
           "ScopeTupleShares.validate",
-          "ScopeTupleJoined.distinct"
+          "ScopeTupleJoined.distinct",
+          "StakeHistory.both"
         ]
       },
       {
