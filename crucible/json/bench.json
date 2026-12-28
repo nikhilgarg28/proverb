@@ -1,0 +1,6 @@
+{
+  "workload": "parse a 73-byte object, project row, compact and checksum the result",
+  "input": 42,
+  "expected": [4190048593, 2078758224, 4262435151, 1789211992],
+  "calls": 65536
+}
