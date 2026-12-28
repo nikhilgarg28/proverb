@@ -6488,5 +6488,94 @@
         "scope": "Every type capture has a distinct anonymous position with no provider name in the body."
       }
     ]
+  },
+  "Closure types, ordered dependent signatures and ordinary arguments": {
+    "rules": [
+      "fn.closure.generic",
+      "fn.closure.generics",
+      "fn.closure.needs.lent",
+      "fn.closure.result",
+      "fn.closure.type",
+      "fn.param.scope",
+      "syntax.any.type",
+      "syntax.type"
+    ],
+    "open": "The signature judgments take ordinary classifications of type subtrees, outer lookup and whole-frame operand checks as parameters. Connect to the general grammar and semantic judgments including gen.any.type as those develop.",
+    "evidence": [
+      {
+        "proof": "BarResolve.parsed",
+        "rules": [
+          "syntax.any.type",
+          "fn.closure.type",
+          "syntax.type"
+        ],
+        "scope": "One parse admits precisely the callback entries required outside the prelude Any constructor."
+      },
+      {
+        "proof": "CallbackScope.source",
+        "rules": [
+          "syntax.any.type",
+          "fn.closure.type",
+          "fn.closure.generic",
+          "fn.closure.result"
+        ],
+        "scope": "The resolved bar form feeds the ordered signature with every parameter in scope before the first result."
+      },
+      {
+        "proof": "SignatureRows.position",
+        "rules": [
+          "fn.param.scope",
+          "fn.closure.type",
+          "fn.closure.generic",
+          "fn.closure.result"
+        ],
+        "scope": "Every successful slot retains the incoming mode, kind and references resolved at its prefix."
+      },
+      {
+        "proof": "SignatureValues.batch",
+        "rules": [
+          "fn.param.scope",
+          "fn.closure.type",
+          "fn.closure.generic",
+          "fn.closure.result"
+        ],
+        "scope": "Sequential specialization gives exactly the same typed operands as simultaneous substitution of all caller values."
+      },
+      {
+        "proof": "CallbackUses.chosen",
+        "rules": [
+          "fn.closure.generic",
+          "fn.closure.result"
+        ],
+        "scope": "Changing a caller value read by a result changes its specialized syntax at that occurrence."
+      },
+      {
+        "proof": "CallbackCheck.identical",
+        "rules": [
+          "fn.closure.type",
+          "fn.closure.generic",
+          "fn.closure.result"
+        ],
+        "scope": "Both orders give identical successful frames and identical decisions for any supplied ordinary judgment."
+      },
+      {
+        "proof": "CallbackPass.logical_slots",
+        "rules": [
+          "fn.closure.generics",
+          "fn.closure.generic",
+          "fn.closure.type"
+        ],
+        "scope": "Every call supplies each logical slot, even though method angle binders are refused on the type."
+      },
+      {
+        "proof": "CallbackPass.fixed",
+        "rules": [
+          "fn.closure.type",
+          "fn.closure.generic",
+          "fn.closure.needs.lent"
+        ],
+        "scope": "The enclosing loans are fixed by the passing site and independent of every invocation value."
+      }
+    ]
   }
 }

@@ -3059,6 +3059,65 @@
       "litmus-packages/closure-lists/proof-about-older-value.reject.json": "CaptureFactCases.older"
     }
   },
+  "fn.closure.generic": {
+    "complete": "Logical parameters written inside a closure type, after ordinary classification and logical admissibility. The value identity is supplied by each caller. Angle names of a trait method are a different production in RFC 0134. No assumption about inferring a missing generic value is needed.",
+    "parts": [
+      {
+        "quote": "A closure type may take a logical generic parameter: `|k: Lifetime, r: Ref<k, T>, alive: &Alive(k)| -> R`.",
+        "scope": "Permit a logical slot and let later parameters and results depend on it. Keep the ordinary mode and classification in the signature. The Lifetime example includes Ref and a shared Alive permission.",
+        "exhaustive": "The ordering judgment treats the logical parameter as a full position. The example is proved for every caller key. Angle binders targeting a closure type remain rejected.",
+        "proofs": [
+          "SignatureRows.position",
+          "SignatureRows.before",
+          "SignatureRows.arity",
+          "CallbackScope.checked",
+          "CallbackScope.source",
+          "CallbackScope.sizes",
+          "CallbackScope.parameter",
+          "CallbackScope.previous",
+          "CallbackPass.logical_slots",
+          "CallbackCases.lifetime",
+          "CallbackCases.absent"
+        ]
+      },
+      {
+        "quote": "The caller of the closure chooses the value.",
+        "scope": "Supply the logical value independently at each invocation. Specialize all dependent obligations from that invocation and discharge them under the ordinary operand rules.",
+        "exhaustive": "Every argument in the frame is the caller value in the corresponding position. Changing a value read by a result changes its instantiated syntax. Two different keys share one activation, and supplying the wrong Alive key fails. Both specialization orders agree for every well-scoped signature and every ordinary frame check.",
+        "proofs": [
+          "SignatureValues.total",
+          "SignatureValues.stable",
+          "SignatureValues.relevant",
+          "SignatureValues.applied",
+          "SignatureValues.supplied",
+          "SignatureValues.batch",
+          "CallbackSpecialize.called",
+          "CallbackSpecialize.computed",
+          "CallbackSpecialize.agree",
+          "CallbackSpecialize.arity",
+          "CallbackSpecialize.caller",
+          "CallbackSpecialize.from_source",
+          "CallbackUses.paired",
+          "CallbackUses.argument",
+          "CallbackUses.complete_input",
+          "CallbackUses.complete_output",
+          "CallbackUses.chosen",
+          "CallbackPass.executed",
+          "CallbackPass.passed",
+          "CallbackPass.fixed",
+          "CallbackPass.repeated",
+          "CallbackPass.logical_slots",
+          "CallbackCheck.checked",
+          "CallbackCheck.identical",
+          "CallbackCheck.from_source",
+          "CallbackCheck.every",
+          "CallbackCheck.failed",
+          "CallbackCases.different_keys",
+          "CallbackCases.wrong_key"
+        ]
+      }
+    ]
+  },
   "fn.closure.generics": {
     "complete": "RFC 0134 at expression start after delimiting subforms. The judgment decides priority and presence of the capture list, joins that choice to resolved angle binders and specializes each invocation separately. The inputs supply the subgrammar results, distinct name identities, alpha-aligned kinds and bounds, and ordinary judgments on actual type and logical arguments. The scope and call projections concern exactly the data affected by these binders.",
     "parts": [
@@ -3082,7 +3141,7 @@
       },
       {
         "quote": "There are as many names as the method has parameters, in the same order, and each has the kind and the bounds that the method states. A bound may be written too, and is then the method's. The body may use the names, and so may the types of the closure's parameters and the entries of its `needs`. Where no bound says which trait the closure implements, such names are an error, as they are in a closure type.",
-        "scope": "Check exact arity in order. Inherit each kind and bounds and check any restatement. Require a trait method target. Introduce names in the body, parameter types and needs.",
+        "scope": "Check exact arity in order. Inherit each kind and bounds and check any restatement. Require a trait method target. Introduce names in the body, parameter types and needs. An angle list remains illegal for a closure type, while a logical slot inside the bars receives its caller value independently at each invocation.",
         "exhaustive": "The correspondence is positional and total for both lists. Only a method reached through a trait is a valid target. Every optional bound is absent or identical after alignment. Every successful header extends precisely the three use sites by the written identities.",
         "proofs": [
           "ClosureBinders.aligned",
@@ -3094,7 +3153,8 @@
           "ClosureHeader.scope",
           "ClosureCallers.method_name",
           "ClosureScopeCases.too_many",
-          "ClosureScopeCases.bad_context"
+          "ClosureScopeCases.bad_context",
+          "CallbackPass.logical_slots"
         ]
       },
       {
@@ -3346,7 +3406,7 @@
       },
       {
         "quote": "The function that receives the closure calls it without them.",
-        "scope": "Invoke as often as desired, passing no additional entries at the invocation. Release at return.",
+        "scope": "Invoke as often as desired, passing no additional entries at the invocation. Release at return. Explicit ordinary arguments vary by invocation. The same loans stay active through every call without extra invocation operands.",
         "exhaustive": "The transition relation accepts precisely internal events, resolved invocations without new operands and the final return. Every prefix preserves the activation. There are no steps from the returned state.",
         "proofs": [
           "ClosureLifetime.stepped",
@@ -3355,7 +3415,12 @@
           "ClosureLifetime.retained",
           "ClosureLifetime.ends",
           "ClosureCases.both",
-          "ClosureCases.negative"
+          "ClosureCases.negative",
+          "CallbackPass.executed",
+          "CallbackPass.passed",
+          "CallbackPass.fixed",
+          "CallbackPass.repeated",
+          "CallbackCases.different_keys"
         ]
       },
       {
@@ -3509,6 +3574,163 @@
       "litmus-packages/closure-needs/through-a-handle.accept.json": "ClosureTraitCases.alive",
       "litmus-packages/closure-needs/two-entries.accept.json": "ClosureTraitCases.tuple"
     }
+  },
+  "fn.closure.result": {
+    "complete": "At the free references of a closure result and each direct tuple component. The usual type grammar supplies nested trees at their own binder boundaries. Admissible observations of a place, proof checking, and type conversion stay with the ordinary judgments. Actual values here are logical values or identities of the corresponding observations.",
+    "parts": [
+      {
+        "quote": "A closure's result type may depend on its parameters",
+        "scope": "Bind the result after the complete parameter list and apply the caller substitution to every occurrence. Keep field paths and application structure, including the Cell index in the example.",
+        "exhaustive": "Every read has an actual value. Variation at a referenced parameter changes that occurrence in the specialized tree. The Cell argument and result use the same address projection for every pointer.",
+        "proofs": [
+          "CallbackScope.source",
+          "CallbackScope.checked",
+          "CallbackScope.visible",
+          "CallbackScope.component",
+          "CallbackScope.sizes",
+          "SignatureRefs.extended",
+          "SignatureRefs.resolved",
+          "SignatureRefs.defined",
+          "SignatureRefs.origins",
+          "SignatureRefs.past",
+          "CallbackUses.paired",
+          "CallbackUses.argument",
+          "CallbackUses.returned",
+          "CallbackUses.complete_output",
+          "CallbackUses.chosen",
+          "CallbackCases.with_cell"
+        ]
+      },
+      {
+        "quote": "and, in a tuple result, on earlier components. `|p: Ptr<T>, c: Cell<T>(p.addr)| -> (R, Cell<T>(p.addr))`",
+        "scope": "Extend the scope in tuple order. Each result component can read input slots and earlier components only. Its ordinary checking obligation uses precisely those actual values.",
+        "exhaustive": "Every local read is either a parameter or an earlier result. Sequential substitution agrees with substituting the completed tuple, even after the ordinary judgment returns evidence or rejects. Reversing a proof dependency rejects the signature.",
+        "proofs": [
+          "SignatureRows.earlier",
+          "SignatureRows.fallback",
+          "SignatureRows.latest",
+          "SignatureRows.bound",
+          "SignatureRows.position",
+          "SignatureRows.before",
+          "SignatureRows.arity",
+          "SignatureRows.domain",
+          "SignatureValues.total",
+          "SignatureValues.stable",
+          "SignatureValues.relevant",
+          "SignatureValues.applied",
+          "SignatureValues.supplied",
+          "SignatureValues.batch",
+          "CallbackSpecialize.called",
+          "CallbackSpecialize.computed",
+          "CallbackSpecialize.agree",
+          "CallbackSpecialize.arity",
+          "CallbackSpecialize.caller",
+          "CallbackSpecialize.from_source",
+          "CallbackCheck.checked",
+          "CallbackCheck.identical",
+          "CallbackCheck.from_source",
+          "CallbackCheck.every",
+          "CallbackCheck.failed",
+          "CallbackScope.previous",
+          "CallbackScope.component",
+          "CallbackUses.returned",
+          "CallbackUses.complete_output",
+          "CallbackCases.result_dependency",
+          "CallbackCases.with_cell"
+        ]
+      }
+    ]
+  },
+  "fn.closure.type": {
+    "complete": "The callback type boundary in chapter 4, read with the accepted grammar in RFC 0057 and the argument extension in RFC 0133. Ordinary type judgments classify the type nodes, including permissions and modes. The surrounding call supplies all other argument, place and evidence checks.",
+    "parts": [
+      {
+        "quote": "A closure type is written `|A, &B, &mut C| -> R`.",
+        "scope": "Resolve the bar type into its ordinary list of named or unnamed parameters with preserved value, read or write modes and a separate result shape.",
+        "exhaustive": "Every parameter becomes one slot at its original index with its own mode and classification. An omitted result, a single value and a tuple have distinct representations.",
+        "proofs": [
+          "BarSyntax.ended",
+          "BarSyntax.accepted",
+          "BarResolve.parameter",
+          "BarResolve.declared",
+          "BarResolve.parsed",
+          "BarCases.closure",
+          "BarCases.bounds",
+          "BarCases.bang",
+          "SignatureRows.position",
+          "SignatureRows.arity",
+          "CallbackScope.checked",
+          "CallbackScope.source",
+          "CallbackScope.sizes",
+          "CallbackScope.parameter",
+          "CallbackScope.component",
+          "CallbackCases.modes"
+        ]
+      },
+      {
+        "quote": "It carries no contract blocks.",
+        "scope": "Refuse either contract block on the type itself. An actual argument may still have borrowed entries. Resolve these once in the receiving call, separately from the ordinary inputs to each invocation.",
+        "exhaustive": "Both contract suffixes fail at the grammar boundary. At the call boundary the target declares no entries. All actual loans are found jointly with the other arguments and survive every invocation without a new operand.",
+        "authority": [
+          {
+            "chapter": "spec/133-proposed-closure-needs.md",
+            "passage": "| `fn.closure.type` (chapter 4) | A closure type still has no contract blocks. An argument for one may have entries, by `fn.closure.needs.lent`. |",
+            "rfc": "0133"
+          }
+        ],
+        "proofs": [
+          "BarSyntax.no_blocks",
+          "CallbackPass.executed",
+          "CallbackPass.passed",
+          "CallbackPass.fixed",
+          "CallbackPass.repeated",
+          "CallbackPass.logical_slots",
+          "CallbackCases.contracts",
+          "CallbackCases.different_keys"
+        ]
+      },
+      {
+        "quote": "A permission a closure needs is an ordinary parameter of it,",
+        "scope": "Retain every ordinary input position, including each permission. Require an argument there and send its mode and specialized type to the usual whole-frame check.",
+        "exhaustive": "Every call supplies exactly the input arity. Every slot gets the corresponding actual and instantiated type. Missing or ill-typed explicit permissions cannot be rescued by receiving-call loans.",
+        "proofs": [
+          "SignatureValues.applied",
+          "SignatureValues.supplied",
+          "SignatureValues.batch",
+          "CallbackSpecialize.called",
+          "CallbackSpecialize.computed",
+          "CallbackSpecialize.arity",
+          "CallbackSpecialize.caller",
+          "CallbackSpecialize.from_source",
+          "CallbackCheck.checked",
+          "CallbackCheck.identical",
+          "CallbackCheck.from_source",
+          "CallbackCheck.every",
+          "CallbackCheck.failed",
+          "CallbackUses.paired",
+          "CallbackUses.argument",
+          "CallbackUses.complete_input",
+          "CallbackCases.lifetime",
+          "CallbackCases.absent",
+          "CallbackCases.wrong_key"
+        ]
+      },
+      {
+        "quote": "and a permission it gives back is part of its result.",
+        "scope": "A returned permission has a result position and retains its type dependencies, alongside the other values.",
+        "exhaustive": "The actual result list has exactly the declared arity. Every position, including the returned Cell in the chapter example, is handed to the ordinary judgment and a failed result operand prevents acceptance.",
+        "proofs": [
+          "CallbackScope.component",
+          "CallbackScope.sizes",
+          "CallbackUses.returned",
+          "CallbackCases.with_cell",
+          "CallbackSpecialize.caller",
+          "CallbackSpecialize.arity",
+          "CallbackCheck.every",
+          "CallbackCheck.failed"
+        ]
+      }
+    ]
   },
   "fn.contract.determined": {
     "open": "Derive parameter classification and readable occurrences from ordinary and passed argument types. Discharge the agreement holes, specialize the signature and review all examples.",
@@ -4133,6 +4355,59 @@
       "litmus/fn-contract/unit-inputs-before-erasure.accept.prvb": "UnitCases.positional",
       "litmus/perm-fungible/unit-fungible-witness-variant-2.reject.prvb": "ContractBoundary.prior_check",
       "litmus/perm-fungible/unit-fungible-witness.accept.prvb": "ContractBoundary.ordinary"
+    }
+  },
+  "fn.param.scope": {
+    "complete": "Ordinary parameter binding at a single signature boundary. Ordinary outer lookup, free name occurrences in each type and the independent binder legality checks are inputs. Reuse the same ordered judgment for direct result components after all parameters.",
+    "parts": [
+      {
+        "quote": "An ordinary parameter's type may mention earlier parameters, but not later parameters or its own new binding.",
+        "scope": "Resolve each free occurrence in the environment before its own declaration. Extend only after that type succeeds. A successful slot read must have a smaller index, counting anonymous slots too.",
+        "exhaustive": "Existence of a complete output is equivalent to successful lookup for every occurrence at every prefix. No later parameter or current binder can supply a slot. Both earlier and forward proof-parameter litmus judgments and the wrong order of a tuple result are checked.",
+        "proofs": [
+          "SignatureRefs.fresh",
+          "SignatureRefs.extended",
+          "SignatureRefs.resolved",
+          "SignatureRefs.defined",
+          "SignatureRefs.origins",
+          "SignatureRefs.past",
+          "SignatureRows.earlier",
+          "SignatureRows.bound",
+          "SignatureRows.position",
+          "SignatureRows.before",
+          "SignatureRows.arity",
+          "SignatureRows.domain",
+          "CallbackScope.checked",
+          "CallbackScope.parameter",
+          "CallbackScope.visible",
+          "SignatureValues.total",
+          "SignatureValues.stable",
+          "SignatureValues.batch",
+          "CallbackSpecialize.computed",
+          "CallbackSpecialize.agree",
+          "CallbackUses.complete_input",
+          "CallbackCases.earlier",
+          "CallbackCases.later",
+          "CallbackCases.result_dependency"
+        ]
+      },
+      {
+        "quote": "An existing outer name remains subject to ordinary lookup.",
+        "scope": "When no earlier declaration supplies the spelling, keep the incoming lookup. The last earlier matching declaration shadows that lookup from its following position onward.",
+        "exhaustive": "The fallback and last-match equations apply at every prefix. The same name can designate an outer value in its own declaration and the new slot in the next type.",
+        "proofs": [
+          "SignatureRows.fallback",
+          "SignatureRows.latest",
+          "CallbackCases.shadow",
+          "SignatureRefs.fresh",
+          "SignatureRefs.resolved",
+          "SignatureRefs.origins"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/name-binding/parameter-earlier.accept.prvb": "CallbackCases.earlier",
+      "litmus/name-binding/parameter-later.reject.prvb": "CallbackCases.later"
     }
   },
   "gen.assoc": {
@@ -14480,6 +14755,111 @@
       "litmus/machine/offset-past-run.reject.prvb": "BlockHistory.too_far"
     }
   },
+  "syntax.any.type": {
+    "complete": "RFC 0057 at each application of a resolved path to explicit generic arguments, in type or expression position. The enclosing grammar supplies list separators, delimited type nodes, bound paths and their associated bindings, with a distinct missing or terminal bang case. The lexical environment supplies prelude identity. Admissibility of particular bound types, hidden witnesses and body occurrences belongs to gen.any.type.",
+    "parts": [
+      {
+        "quote": "A trait value type is written `Any<|S: B| -> Body>`: the one type argument of `Any` has the form of a closure's type with a result. The production of a closure's type in `syntax.type` becomes: ``` type1 = .. | `|` list((name `:`)? bounds) `|` (`->` type)? ```",
+        "scope": "Parse a bar list with an optional named prefix on each bounds entry and an optional arrow result. Retain the distinction between no arrow and an incomplete arrow. A trailing comma requires an entry.",
+        "exhaustive": "The parser relation covers every header, preserves entry order and retains the result exactly. The final argument shape for Any requires a nonempty list and an arrow body.",
+        "proofs": [
+          "BarSyntax.ended",
+          "BarSyntax.accepted",
+          "BarSyntax.no_blocks",
+          "BarCases.trailing",
+          "BarCases.incomplete"
+        ]
+      },
+      {
+        "quote": "An entry takes no attribute. It is read as bounds (`syntax.generics`), whose paths may end with bindings; a `!` followed by `,` or `|` is the type `!`.",
+        "scope": "Exclude attributes and missing bounds. Preserve associated bindings and modifiers. Interpret a terminal bare bang as the never type.",
+        "exhaustive": "Every successful raw entry ends in a bound or in the unmodified never type, with the original bounds before it. Attribute and empty cases fail before name resolution.",
+        "proofs": [
+          "BarSyntax.parsed",
+          "BarCases.binding",
+          "BarCases.attributed",
+          "BarCases.bang",
+          "BarCases.incomplete"
+        ]
+      },
+      {
+        "quote": "The type arguments that follow a name in an expression (`syntax.expr.generic-args`) are read the same way. The parser does not tell a trait value type's argument from a closure's type. Name resolution does, by what the path before the `<` resolves to:",
+        "scope": "Use the same parse on both paths of the grammar, in an explicit constructor argument list and in nested generic arguments. Dispatch on resolved identity only after that parse.",
+        "exhaustive": "The complete decision is identical for type and expression sites at fixed path identity. The same input can yield different, disjoint meanings at different identities. A nesting step validates both nodes and keeps both outputs.",
+        "proofs": [
+          "BarArguments.converted",
+          "BarArguments.interpreted",
+          "BarArguments.applied",
+          "BarArguments.same",
+          "BarArguments.disjoint",
+          "BarArguments.enclosed",
+          "BarArguments.combined",
+          "BarCases.constructor",
+          "BarCases.expression",
+          "BarCases.nested",
+          "BarCases.same_text"
+        ]
+      },
+      {
+        "quote": "- the prelude's `Any`, written as a type or as a constructor with type arguments. It has exactly one argument, which has this form with a result. Each entry is a binder of `gen.any.type`: a name, `:` and at least one bound. There is at least one entry. The names are in scope in the bounds and in the result, which is the body. Anything else is rejected: no argument, several, an argument of another form, no result, no entry, an entry without a name.",
+        "scope": "At prelude Any require a single bar argument, a body, one or more binders, and a name and nonempty bounds at every position. Give all bounds and the body the entire binder scope.",
+        "exhaustive": "Only the one-argument constructor of the resolution judgment is available. The name scope at every bound and in the result contains exactly the names in the binder list. The tests include a missing argument and an empty binder list as separate failures.",
+        "proofs": [
+          "BarResolve.simultaneous",
+          "BarResolve.bound",
+          "BarResolve.hidden",
+          "BarArguments.shape",
+          "BarArguments.applied",
+          "BarCases.arrow",
+          "BarCases.binding",
+          "BarCases.several",
+          "BarCases.trailing",
+          "BarCases.plain",
+          "BarCases.constructor_plain",
+          "BarCases.no_name",
+          "BarCases.empty",
+          "BarCases.no_result",
+          "BarCases.two",
+          "BarCases.none_given"
+        ]
+      },
+      {
+        "quote": "- anything else. The form is a closure's type, and each entry is one type: an entry with a second bound, with `?` or `!` before a type, or with a binding is rejected.",
+        "scope": "Resolve every other bar form as a callback. Each entry must be one plain type with no associated binding. Keep any names, positional order and the optional result.",
+        "exhaustive": "The single ordinary type constructor excludes every additional bound, modifier and binding. A bare never type succeeds. The callback then feeds the ordered signature judgment.",
+        "proofs": [
+          "BarResolve.parameter",
+          "BarResolve.declared",
+          "BarResolve.parsed",
+          "BarCases.closure",
+          "BarCases.bounds",
+          "BarCases.bang",
+          "BarCases.binding",
+          "BarCases.same_text",
+          "BarCases.none_given",
+          "CallbackScope.source"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/trait-value-syntax/any-with-plain-argument.reject.json": "BarCases.plain",
+      "litmus-packages/trait-value-syntax/arrow-form.accept.json": "BarCases.arrow",
+      "litmus-packages/trait-value-syntax/attribute-on-binder.reject.json": "BarCases.attributed",
+      "litmus-packages/trait-value-syntax/binding-in-bound.accept.json": "BarCases.binding",
+      "litmus-packages/trait-value-syntax/bounds-in-closure-type.reject.json": "BarCases.bounds",
+      "litmus-packages/trait-value-syntax/closure-type-argument.accept.json": "BarCases.closure",
+      "litmus-packages/trait-value-syntax/constructor-plain-argument.reject.json": "BarCases.constructor_plain",
+      "litmus-packages/trait-value-syntax/constructor-with-type.accept.json": "BarCases.constructor",
+      "litmus-packages/trait-value-syntax/entry-without-name.reject.json": "BarCases.no_name",
+      "litmus-packages/trait-value-syntax/in-expression-arguments.accept.json": "BarCases.expression",
+      "litmus-packages/trait-value-syntax/nested-in-argument.accept.json": "BarCases.nested",
+      "litmus-packages/trait-value-syntax/no-binders.reject.json": "BarCases.empty",
+      "litmus-packages/trait-value-syntax/no-result.reject.json": "BarCases.no_result",
+      "litmus-packages/trait-value-syntax/several-binders.accept.json": "BarCases.several",
+      "litmus-packages/trait-value-syntax/trailing-comma.accept.json": "BarCases.trailing",
+      "litmus-packages/trait-value-syntax/two-arguments.reject.json": "BarCases.two"
+    }
+  },
   "syntax.capture.entry": {
     "complete": "RFC 0123 runtime capture production at expression start. The input abstracts the existing delimiter, name, parameter-list and type subgrammars by their parsed subtrees or failure. The later angle-list case uses the RFC 0134 priority rule. No implicit catch-all is admitted.",
     "parts": [
@@ -14588,6 +14968,31 @@
       "litmus-packages/closure-needs/needs-is-a-name.accept.json": "ClosureParseCases.name",
       "litmus-packages/closure-needs/through-a-handle.accept.json": "ClosureParseCases.handle"
     }
+  },
+  "syntax.type": {
+    "open": "Cover the other type productions including pointers with contracts under RFC 0135, arrays, paths, generics, projections and their remaining fixtures.",
+    "parts": [
+      {
+        "quote": "| `|` list((name `:`)? bounds) `|` (`->` type)? -- a closure's type; syntax.any.type",
+        "scope": "At delimited type nodes parse the closure production and check its interpretation after path resolution under RFC 0057.",
+        "authority": [
+          {
+            "revision": "The closure type's production is `\\|` list((name `:`)? bounds) `\\|` (`->` type)?, with the entries checked by name resolution as `syntax.any.type` says.",
+            "rfc": "0057"
+          }
+        ],
+        "proofs": [
+          "BarSyntax.accepted",
+          "BarSyntax.no_blocks",
+          "BarResolve.declared",
+          "BarResolve.parsed",
+          "BarCases.several",
+          "BarCases.bounds",
+          "BarCases.bang",
+          "BarCases.incomplete"
+        ]
+      }
+    ]
   },
   "test.declaration": {
     "open": "Supply checked shape, nominal trait evidence, concrete result and any permitted roots. Prove all tests are enumerated.",

@@ -2122,6 +2122,53 @@ example : RuleTask.apply (some (Transforms.CaptureCombined.pipeline
 
 end
 
+section
+open Validity.BarCases (one packageOf showBound)
+open Validity.CallbackCases (emptyScope value positive ctx loan request frame site)
+open Validity.ClosureCases (received)
+
+example : RuleTask.apply (some (Transforms.BarArguments.pipeline .expression .preludeAny
+    [.bars one])) .pending = .advance (.filled (packageOf [(0,[showBound])])) := by
+  rw [RuleTask.advance_iff]
+  exact Validity.BarCases.constructor
+
+example : RuleTask.apply (some (Transforms.BarArguments.pipeline .type (.other 0)
+    [.bars one])) .pending =
+      .advance (.filled (.args [.bars ⟨[(some 0,.node 1)],some (.node 3)⟩])) := by
+  rw [RuleTask.advance_iff]
+  exact Validity.BarCases.same_text.1
+
+example : RuleTask.apply (some (Transforms.BarArguments.pipeline .type .preludeAny
+    [.bars {one with ending := .none}])) .pending = .reject (.inr ()) := rfl
+
+example : RuleTask.apply (some (Transforms.SignatureRows.stage emptyScope 0
+    [positive,value])) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.CallbackScope.pipeline ctx
+    ⟨[],false,.needs⟩)) .pending = .reject (.inl (.inl ())) := rfl
+
+example (k : Nat) : RuleTask.apply (some (Transforms.CallbackSpecialize.pipeline id ctx
+    (request k) loan)) .pending = .advance (.filled (frame k)) := by
+  rw [RuleTask.advance_iff]
+  exact Validity.CallbackCases.lifetime k
+
+example : RuleTask.apply (some (Transforms.CallbackPass.pipeline ctx site id
+    [request 20,request 21] loan)) .pending =
+      .advance (.filled ⟨received,[frame 20,frame 21]⟩) := by
+  rw [RuleTask.advance_iff]
+  exact Validity.CallbackCases.different_keys
+
+example : RuleTask.apply (some (Transforms.CallbackCheck.pipeline
+    (Validity.CallbackCheck.pointwise (Validity.CallbackCases.fits 21)) id ctx
+    (request 20) loan)) .pending = .reject (.inr ()) := by
+  rw [RuleTask.reject_iff]
+  exact Validity.CallbackCases.wrong_key.1
+
+example : RuleTask.apply (some (Transforms.CallbackScope.pipeline ctx
+    ⟨[],false,.arrow (.node 9)⟩)) .pending = .reject (.inr ()) := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -2384,7 +2431,14 @@ run_cmd do
         `Reference.Validity.CaptureData, `Reference.Validity.CaptureParts,
         `Reference.Validity.CaptureAcquire, `Reference.Validity.CaptureRights,
         `Reference.Validity.CaptureInside, `Reference.Validity.CaptureLive,
-        `Reference.Validity.CaptureCombined, `Reference.Validity.CaptureCases].any
+        `Reference.Validity.CaptureCombined, `Reference.Validity.CaptureCases,
+        `Reference.Validity.BarSyntax, `Reference.Validity.BarResolve,
+        `Reference.Validity.BarArguments, `Reference.Validity.BarCases,
+        `Reference.Validity.SignatureRefs, `Reference.Validity.SignatureRows,
+        `Reference.Validity.CallbackScope, `Reference.Validity.SignatureValues,
+        `Reference.Validity.CallbackSpecialize, `Reference.Validity.CallbackUses,
+        `Reference.Validity.CallbackPass, `Reference.Validity.CallbackCheck,
+        `Reference.Validity.CallbackCases].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

@@ -794,6 +794,38 @@
     }
   },
   "Name resolution": {
+    "SignatureRows": {
+      "Reference.Validity.SignatureRows.after": ["fallback", "latest"],
+      "evidence": ["arity", "before", "domain", "earlier", "position"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.SignatureRows.bindRows": ["bound"]
+    },
+    "SignatureRefs": {
+      "evidence": ["defined", "extended", "fresh", "origins", "past"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.SignatureRefs.resolve": ["resolved"]
+    },
+    "BarCases": {
+      "Reference.Validity.Stage.check": ["arrow", "attributed", "bang", "binding", "bounds", "closure", "constructor", "constructor_plain", "empty", "expression", "incomplete", "nested", "no_name", "no_result", "none_given", "plain", "same_text", "several", "trailing", "two"]
+    },
+    "BarArguments": {
+      "Reference.Validity.Stage.check": ["same"],
+      "evidence": ["disjoint", "shape"],
+      "stage": ["nested", "parse", "pipeline", "stage"],
+      "verdict Reference.Validity.BarArguments.convert": ["converted"],
+      "verdict Reference.Validity.BarArguments.enclose": ["enclosed"],
+      "verdict Reference.Validity.BarArguments.interpret": ["interpreted"],
+      "verdict Reference.Validity.Stage.check": ["applied", "combined"]
+    },
+    "BarResolve": {
+      "evidence": ["simultaneous"],
+      "stage": ["pipeline", "stage"],
+      "verdict Reference.Validity.BarResolve.binder": ["bound"],
+      "verdict Reference.Validity.BarResolve.callback": ["declared"],
+      "verdict Reference.Validity.BarResolve.hide": ["hidden"],
+      "verdict Reference.Validity.BarResolve.param": ["parameter"],
+      "verdict Reference.Validity.Stage.check": ["parsed"]
+    },
     "CaptureScopeCases": {
       "Reference.Validity.Stage.check": ["amended", "logical", "missing_fact", "missing_permission", "nested", "proved_here", "skipped"]
     },
@@ -881,6 +913,13 @@
     }
   },
   "Parsing": {
+    "BarSyntax": {
+      "Reference.Validity.Stage.check": ["no_blocks"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.BarSyntax.finish": ["ended"],
+      "verdict Reference.Validity.BarSyntax.parse": ["parsed"],
+      "verdict Reference.Validity.BarSyntax.read": ["accepted"]
+    },
     "ClosureParseCases": {
       "Reference.Validity.ClosureBody.parse": ["incomplete", "nested"],
       "Reference.Validity.Stage.check": ["annotations", "fact", "handle", "match_on_closure", "mutable_type", "name", "receiver", "scope_permission", "shadow", "typo", "unbraced"]
@@ -2109,6 +2148,24 @@
     }
   },
   "Source checking": {
+    "CallbackCases": {
+      "Reference.Validity.SignatureRows.bindRows": ["earlier", "later", "shadow"],
+      "Reference.Validity.Stage.check": ["absent", "contracts", "different_keys", "lifetime", "modes", "result_dependency", "with_cell", "wrong_key"]
+    },
+    "CallbackCheck": {
+      "Reference.Validity.Stage.check": ["failed", "identical"],
+      "stage": ["pipeline", "pointwise", "stage"],
+      "verdict Reference.Validity.CallbackCheck.all": ["every"],
+      "verdict Reference.Validity.Stage.check": ["checked", "from_source"]
+    },
+    "CallbackPass": {
+      "Reference.Validity.ClosureBinders.bind": ["logical_slots"],
+      "Reference.Validity.ClosureLifetime.run": ["repeated"],
+      "evidence": ["fixed"],
+      "stage": ["pipeline", "stage"],
+      "verdict Reference.Validity.CallbackPass.run": ["executed"],
+      "verdict Reference.Validity.Stage.check": ["passed"]
+    },
     "CaptureCases": {
       "Reference.Validity.CaptureCases.after": ["owned"],
       "Reference.Validity.CaptureCases.chosen": ["grouped", "order"],
@@ -2961,6 +3018,29 @@
     }
   },
   "Source typing": {
+    "CallbackUses": {
+      "evidence": ["argument", "chosen", "complete_input", "complete_output", "paired", "returned"]
+    },
+    "CallbackSpecialize": {
+      "Reference.Validity.CallbackSpecialize.call": ["agree"],
+      "evidence": ["arity", "caller"],
+      "stage": ["pipeline", "stage"],
+      "verdict Reference.Validity.CallbackSpecialize.call": ["called"],
+      "verdict Reference.Validity.CallbackSpecialize.together": ["computed"],
+      "verdict Reference.Validity.Stage.check": ["from_source"]
+    },
+    "SignatureValues": {
+      "Reference.Validity.SignatureValues.specialize": ["stable"],
+      "evidence": ["batch", "relevant", "supplied", "total"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.SignatureValues.applyRows": ["applied"]
+    },
+    "CallbackScope": {
+      "evidence": ["component", "parameter", "previous", "sizes", "visible"],
+      "stage": ["pipeline", "stage"],
+      "verdict Reference.Validity.CallbackScope.check": ["checked"],
+      "verdict Reference.Validity.Stage.check": ["source"]
+    },
     "CaptureParts": {
       "Reference.Validity.CaptureParts.block": ["borrowed"],
       "Reference.Validity.CaptureParts.select": ["as_call"],

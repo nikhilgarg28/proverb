@@ -733,6 +733,28 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Closure types and dependent calls
+
+[The bar grammar](BarSyntax.lean) parses the same delimited subtrees for
+closure types and the binders of prelude `Any`. [Path resolution](BarArguments.lean)
+separates the two interpretations, also in expression arguments. [The cases](BarCases.lean)
+cover all sixteen linked litmus programs. The semantic restrictions on the
+hidden types and their witnesses belong to `gen.any.type`.
+
+[Ordered signatures](SignatureRows.lean) resolve a type before introducing its
+own parameter. [Closure results](CallbackScope.lean) start with all parameters
+and extend that scope one tuple component at a time. [Substitution](SignatureValues.lean)
+uses slot numbers, so even shadowing an outer value leaves the earlier reads intact.
+[The two orders](CallbackCheck.lean) of specialization give identical evidence or
+errors for every supplied whole-frame judgment. Ordinary type, place and proof
+checking are parameters of this result.
+
+[Repeated calls](CallbackPass.lean) may choose new logical values on every
+invocation under one shared set of loans. [Examples](CallbackCases.lean)
+instantiate a lifetime twice, reject a missing or mismatched `Alive`, check
+a returned `Cell` against its input pointer and reverse a tuple proof dependency.
+See the [rule index](TRANSFORMATIONS.md) for both directions of the links.
+
 ### Permissions captured by type
 
 [Type admission](CaptureData.lean) separates ordinary type entries from
