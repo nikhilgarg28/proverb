@@ -1935,6 +1935,92 @@
     }
   },
   "Source typing": {
+    "RestateGuards": {
+      "Reference.Validity.ContractExamples.accepted": ["hidden", "measured", "step"],
+      "Reference.Validity.RestateGuards.views": ["clients"]
+    },
+    "RestateLaws": {
+      "Reference.Validity.ContractExamples.accepted": ["nested"],
+      "Reference.Validity.ContractExamples.result": ["arithmetic", "changed", "kinds", "other_method", "stronger"]
+    },
+    "RestateExamples": {
+      "Reference.Validity.ContractExamples.accepted": ["mixed", "operator", "permitted"],
+      "Reference.Validity.ContractExamples.result": ["foreign"]
+    },
+    "ContractRequirements": {
+      "Reference.Validity.ContractExamples.accepted": ["independent", "receiver", "renamed", "witness"],
+      "Reference.Validity.ContractExamples.result": ["body", "requests"]
+    },
+    "ContractExamples": {
+      "Reference.Validity.ContractExamples.accepted": ["factory", "header", "models", "predicate", "renamed_result", "supertrait"]
+    },
+    "ContractBody": {
+      "Reference.Validity.OverrideMember.check": ["regular"],
+      "Reference.Validity.Stage.check": ["body_error", "checked", "invariant", "no_adapter"],
+      "stage": ["body", "stage"]
+    },
+    "ContractCheck": {
+      "Reference.Validity.ContractCheck.check": ["rejected", "renamed"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ContractCheck.check": ["accepted"]
+    },
+    "ContractPair": {
+      "Reference.Validity.ContractPair.check": ["as_declared", "denied"],
+      "Reference.Validity.ContractPair.strip": ["stripped"],
+      "Reference.Validity.OverrideContract.agree": ["agreement"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ContractPair.check": ["matched"]
+    },
+    "ContractPublish": {
+      "Reference.Validity.ContractPublish.publish": ["failure"],
+      "Reference.Validity.SignatureFields.scan": ["client"],
+      "Reference.Validity.Stage.check": ["consistent", "ready"],
+      "evidence": ["visible"],
+      "stage": ["emission", "stage"],
+      "verdict Reference.Validity.ContractPublish.publish": ["published"]
+    },
+    "RestateFields": {
+      "Reference.Validity.RestateFields.check": ["denied", "exact"],
+      "evidence": ["positions"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.RestateFields.check": ["checked"]
+    },
+    "RestateTerm": {
+      "Reference.Validity.RestateTerm.alternatives": ["choices"],
+      "Reference.Validity.RestateTerm.compare": ["denied"],
+      "Reference.Validity.RestateTerm.variants": ["generated", "unchanged"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.RestateTerm.compare": ["compared"]
+    },
+    "RestateAccess": {
+      "Reference.Validity.RestateAccess.eligible": ["allowed"],
+      "Reference.Validity.RestateAccess.expand": ["expanded"],
+      "Reference.Validity.RestateAccess.lookup": ["found", "unrelated"]
+    },
+    "ContractRename": {
+      "Reference.Validity.ContractSyntax.prepare": ["independent", "unchanged"],
+      "Reference.Validity.ContractSyntax.read": ["at_field"],
+      "evidence": ["unique"]
+    },
+    "ContractSyntax": {
+      "stage": ["stage"],
+      "verdict Reference.Validity.ContractSyntax.field": ["positioned"],
+      "verdict Reference.Validity.ContractSyntax.prepare": ["prepared"],
+      "verdict Reference.Validity.ContractSyntax.read": ["reads"]
+    },
+    "ContractNames": {
+      "Reference.Validity.ContractAlign.lower": ["consistent", "missing", "rigid"],
+      "evidence": ["different", "index"]
+    },
+    "ContractAlign": {
+      "Reference.Validity.ContractAlign.localAt": ["distinct"],
+      "Reference.Validity.ContractAlign.protect": ["separated"],
+      "evidence": ["at_name", "position"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ContractAlign.locate": ["located"],
+      "verdict Reference.Validity.ContractAlign.lower": ["aligned"],
+      "verdict Reference.Validity.ContractAlign.need": ["needed"]
+    },
     "MemberExamples": {
       "Reference.Validity.MemberKnowledge.inspect": ["cannot", "forwards", "from_inherent", "from_trait", "unconstrained", "wrong_fact"]
     },

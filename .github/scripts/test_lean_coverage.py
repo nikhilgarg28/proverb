@@ -344,6 +344,38 @@ throw (CoreSpec.err rule "detail")
         with self.assertRaisesRegex(ValueError, 'invalid governing passage'):
             audit.current_authority(dict(anchor, chapter='../elsewhere.md'))
 
+    def test_revision_table_layouts(self):
+        self.put('design/rfcs/0001-example.md', """- **Status:** accepted
+## Revised rules
+| Rule | Revision |
+|---|---|
+| `a.b` | Write `forall |j: Nat| ..`. |
+## Accepted rules that change
+| Rule | From | Change |
+|---|---|---|
+| `a.c`, `a.b` | `x.y` | Revised `z.w`. |
+
+| Rule | Change |
+| --- | --- |
+| Unmarked | Also changed. |
+
+| Rule | Revision | Examples |
+|:---|---|---:|
+| `a.d` | Use `x\\|y`. | `z.w` |
+""")
+        self.assertEqual([(ids, anchor['revision']) for _, _, ids, anchor in audit.revision_rows()],
+                         [(['a.b'], 'Write `forall |j: Nat| ..`.'),
+                          (['a.c', 'a.b'], 'Revised `z.w`.'),
+                          ([], 'Also changed.'), (['a.d'], 'Use `x\\|y`.')])
+
+    def test_only_accepted_amendment_tables_confer_authority(self):
+        self.put('design/rfcs/0001-open.md', '- **Status:** proposed\n'
+                 '| Rule | Change |\n|---|---|\n| `a.b` | Pending. |')
+        self.put('design/rfcs/0002-example.md', '- **Status:** accepted\n'
+                 '| Rule | Examples |\n|---|---|\n| `a.b` | Sample. |\n'
+                 '| Rule | What changed | Decision |\n|---|---|---|\n| `a.b` | Maybe. | Open. |')
+        self.assertEqual(list(audit.revision_rows()), [])
+
     def test_accepted_amendments_only_attach_to_the_rule_column(self):
         text = ('- **Status:** accepted\n## Rules revised when built\n'
                 '| Rule | Revision |\n|---|---|\n'

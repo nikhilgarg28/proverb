@@ -705,6 +705,52 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Aligning trait signatures
+
+A trait and its implementation can give their parameters different
+names. The selected implementation may also spell out a logic member
+where the trait invokes it. [RFC 0041](../../../design/rfcs/0041-range-loops.md#revised-rules)
+changes both the comparison and the contract seen at a concrete call.
+[RFC 0148](../../../design/rfcs/0148-deref.md#accepted-rules-that-change)
+adds the implementations of the receiver's supertraits. The coverage
+audit reads the Rule and Revision or Change columns by name. This
+keeps amendments distinct from example lists and decision logs.
+
+[ContractAlign](ContractAlign.lean) takes resolved binder identities
+in order on each side and gives each occurrence its position. Free
+locals have a disjoint representation. Self has a fixed substitution.
+Projection lookup takes the associated member and the full aligned
+application. The names in the two signatures can change independently
+by any injective renaming. [ContractBody.invariant](ContractBody.lean)
+proves that the entire result stays the same, including any error.
+
+[RestateTerm](RestateTerm.lean) gives two definitions of an authorized
+spelling. The inductive judgment permits a single layer at each original
+application. A finite search enumerates these spellings and compares
+the submission against them. Lean proves each direction. Newly inserted
+bodies are never searched. Arguments already present in the declaration
+can have their own expansions. A provider must be the selected
+implementation or a selected supertrait implementation for the full
+receiver. The ordinary opening check still applies.
+
+[ContractCheck](ContractCheck.lean) retains both published signatures
+and constructs the exact body goal. [ContractBody](ContractBody.lean)
+submits the original body under this goal to any ordinary body stage.
+An invalid signature prevents that call. A concrete caller sees the goal,
+while a bound exposes the original. [ContractPublish](ContractPublish.lean)
+shows that each published binding is visible throughout its audience
+and importing it requires no local opening evidence. Resolution, type
+formation, choice of provider and ordinary checking of the body itself
+are inputs to this comparison.
+
+The 61 attributed fixtures include five that fail during resolution.
+The ledger pins their diagnostics separately. The other 56 map to
+semantic examples, including a written-out `DerefMut` guarantee and
+the equivalent `unfold!` in [RestateExamples](RestateExamples.lean).
+Changing the receiver, substituting the old value for the final value
+or using an unrelated provider fails. [RestateLaws](RestateLaws.lean)
+also rejects taking a second step inside a newly inserted body.
+
 ### What a method call reveals
 
 The [legacy contract rule](../../../spec/07-generics.md) names a

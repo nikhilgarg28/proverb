@@ -5,8 +5,7 @@
     },
     "authority": {
       "rfc": "0041",
-      "chapter": "spec/41-proposed-range-loops.md",
-      "passage": "`ops.for`: removed. Its loop is `ops.for.iter` over the `Range` of `ops.range`, and its fact comes from `gen.std.iter.within`."
+      "revision": "Removed. `for i in a..b` is `ops.for.iter` over the `Range` that `a..b` builds (`ops.range`); its fact comes from `gen.std.iter.within`. In `litmus/ops-for/for-range-fact.accept.prvb` the index `a[i]` is proved by those rules; its `total += a[i]` owes an overflow proof under RFC 0003, independently of this RFC, so that example's outcome is RFC 0003's to settle."
     }
   },
   {

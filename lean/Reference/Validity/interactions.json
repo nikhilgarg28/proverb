@@ -4296,5 +4296,58 @@
         "scope": "A call solely through evidence remains opaque under release specialization."
       }
     ]
+  },
+  "Comparing and publishing method contracts": {
+    "rules": [
+      "gen.trait.contract",
+      "gen.trait.contract.restate",
+      "gen.trait.default.override",
+      "logic.unfold.privacy",
+      "logic.unfold.signature"
+    ],
+    "open": "Compose ordinary source formation, trait selection and all body judgments with these resolved signatures. Track the two views through later call elaboration.",
+    "evidence": [
+      {
+        "proof": "ContractBody.regular",
+        "rules": [
+          "gen.trait.contract",
+          "gen.trait.contract.restate",
+          "gen.trait.default.override"
+        ],
+        "scope": "A supplied body accepted after comparison satisfies ordinary override checking. Its goal is the concrete call surface. Bound dispatch preserves the declaration."
+      },
+      {
+        "proof": "ContractCheck.accepted",
+        "rules": [
+          "gen.trait.contract",
+          "gen.trait.contract.restate"
+        ],
+        "scope": "Only a pair of correctly published, matching signatures can supply the body goal, which records the exact permitted implementation spelling."
+      },
+      {
+        "proof": "ContractCheck.rejected",
+        "rules": [
+          "gen.trait.contract",
+          "gen.trait.contract.restate"
+        ],
+        "scope": "Distinguish declaration failure, implementation failure and structural mismatch on the same inputs."
+      },
+      {
+        "proof": "ContractPublish.visible",
+        "rules": [
+          "gen.trait.contract.restate",
+          "logic.unfold.privacy"
+        ],
+        "scope": "A one-layer spelling cannot introduce a name outside the interface audience."
+      },
+      {
+        "proof": "RestateAccess.expanded",
+        "rules": [
+          "gen.trait.contract.restate",
+          "logic.unfold.signature"
+        ],
+        "scope": "Every substituted body uses a checked opening of the precise authorized application."
+      }
+    ]
   }
 }

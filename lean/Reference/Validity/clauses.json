@@ -3329,32 +3329,206 @@
     }
   },
   "gen.trait.contract": {
-    "open": "Reconcile client spelling with the accepted RFC 0041 revision to the first two sentences. Construct aligned and specialized signatures including renaming and the authorized one-layer openings from source. Check the full fixture set.",
+    "complete": "RFC 0041 changes the first sentence and qualifies the second. The input consists of two ordinarily resolved signatures at one substitution, with scoped binder identities, selected evidence, well-formed frames and a body judgment. The comparison handles arbitrary such inputs. Name resolution, formation of each type, selection of evidence and typing each kind of body have their own judgments.",
     "parts": [
       {
+        "quote": "A trait member's signature is the signature every caller sees, including concrete calls.",
+        "scope": "Select the checked implementation surface for concrete dispatch and the original declaration through a bound, as revised by RFC 0041.",
+        "exhaustive": "For every successful body and every inherited or required slot it replaces, both views are fixed. The concrete facts equal the body goal, and the abstract facts depend solely on the trait.",
+        "proofs": [
+          "OverrideContract.clients",
+          "ContractPair.agreement",
+          "ContractBody.regular",
+          "ContractRequirements.requests",
+          "ContractRequirements.witness",
+          "ContractRequirements.receiver"
+        ],
+        "authority": {
+          "rfc": "0041",
+          "revision": "Its first sentence reads \"A trait member's signature is the signature every call through a bound sees; a call that selects an implementation sees the implementation's, which may restate it (`gen.trait.contract.restate`).\" Its second sentence adds \"or as `gen.trait.contract.restate` allows\"."
+        }
+      },
+      {
         "quote": "An implementation matches its parameter/result types, modes, generic bounds, `needs` and `gives` exactly after Self/associated substitution and consistent parameter renaming, and its body is checked against that contract.",
-        "scope": "With the RFC 0041 restatement exception, compare every header and positioned field in aligned order and check the actual body against that goal.",
+        "scope": "Align Self, projected applications and independently renamed parameters throughout both signatures. Check the header and every positioned field in order, allowing the restatements of chapter 41. Submit precisely this goal to the ordinary body judgment.",
+        "exhaustive": "Induction covers every term, substitution and binding position. Injective renamings preserve the entire result, including all errors. The success equivalence requires agreement and a valid body and reconstructs the exact output from these two premises.",
         "proofs": [
           "OverrideContract.matched",
           "OverrideContract.mismatch",
           "OverrideContract.wrong_kind",
-          "OverrideContract.clients",
           "OverrideMember.supplied",
           "OverrideMember.accepted",
           "OverrideMember.rejected",
           "OverrideMember.consistent",
           "OverrideCases.invalid",
-          "OverrideCases.exact_fields"
+          "OverrideCases.exact_fields",
+          "ContractAlign.separated",
+          "ContractAlign.distinct",
+          "ContractAlign.needed",
+          "ContractAlign.position",
+          "ContractAlign.at_name",
+          "ContractAlign.located",
+          "ContractAlign.aligned",
+          "ContractNames.index",
+          "ContractNames.consistent",
+          "ContractNames.different",
+          "ContractNames.missing",
+          "ContractNames.rigid",
+          "ContractSyntax.reads",
+          "ContractSyntax.positioned",
+          "ContractSyntax.prepared",
+          "ContractRename.unique",
+          "ContractRename.at_field",
+          "ContractRename.unchanged",
+          "ContractRename.independent",
+          "RestateFields.checked",
+          "RestateFields.exact",
+          "RestateFields.positions",
+          "RestateFields.denied",
+          "ContractPublish.published",
+          "ContractPublish.failure",
+          "ContractPublish.ready",
+          "ContractPublish.consistent",
+          "ContractPair.stripped",
+          "ContractPair.matched",
+          "ContractPair.denied",
+          "ContractPair.as_declared",
+          "ContractCheck.accepted",
+          "ContractCheck.renamed",
+          "ContractBody.checked",
+          "ContractBody.invariant",
+          "ContractExamples.header",
+          "ContractExamples.supertrait",
+          "ContractExamples.factory",
+          "ContractExamples.models",
+          "ContractExamples.predicate"
+        ],
+        "authority": {
+          "rfc": "0041",
+          "revision": "Its first sentence reads \"A trait member's signature is the signature every call through a bound sees; a call that selects an implementation sees the implementation's, which may restate it (`gen.trait.contract.restate`).\" Its second sentence adds \"or as `gen.trait.contract.restate` allows\"."
+        }
+      },
+      {
+        "quote": "A stronger public guarantee or weaker public requirement belongs to a separate ordinary method.",
+        "scope": "An independent method may have its own contract. A differing clause cannot replace the trait slot by implication, even with a stronger result or a weaker requirement.",
+        "exhaustive": "Every contract compared with itself agrees. At a trait slot the same structural criterion applies in both directions of refinement. Extra, dropped, reordered and changed facts have no rule of subsumption.",
+        "proofs": [
+          "RestateLaws.stronger",
+          "ContractRequirements.renamed",
+          "ContractRequirements.independent",
+          "ContractExamples.renamed_result"
+        ]
+      },
+      {
+        "quote": "Elaboration does not adapt a differing source contract into the trait contract.",
+        "scope": "Separate the first signature error from failure while checking the submitted body. No contract adaptation is available.",
+        "exhaustive": "The two error characterizations are exhaustive. A signature mismatch prevents any body result, even if the body judgment would always succeed.",
+        "proofs": [
+          "ContractBody.no_adapter",
+          "ContractBody.body_error",
+          "ContractCheck.rejected",
+          "ContractRequirements.body"
         ]
       }
-    ]
+    ],
+    "resolutionRejections": {
+      "litmus/gen-impl/std-member-contracts-variant-2.reject.prvb": "error[P0103]: the module `std` has no module `boards` inside it",
+      "litmus/gen-impl/std-member-contracts.reject.prvb": "error[P0103]: the module `std` has no module `boards` inside it",
+      "litmus/gen-trait/bound-equality-contract-variant-2.reject.prvb": "error[P0112]: the trait declares no member `equivalent`",
+      "litmus/gen-trait/bound-equality-contract-variant-3.reject.prvb": "error[P0112]: the trait declares no member `equivalent`",
+      "litmus/gen-trait/bound-equality-contract.reject.prvb": "error[P0112]: the trait declares no member `equivalent`"
+    },
+    "witnesses": {
+      "litmus-packages/generic-core/signature-renamed.accept.json": "ContractExamples.renamed_result",
+      "litmus-packages/generic-core/signature-strengthened.reject.json": "ContractExamples.renamed_result",
+      "litmus/gen-assoc/associated-outputs-use-selected-impl.accept.prvb": "ContractExamples.factory",
+      "litmus/gen-impl/impl-private-evidence.accept.prvb": "ContractRequirements.independent",
+      "litmus/gen-trait/call-requirements-trait-witness-variant-2.reject.prvb": "ContractRequirements.witness",
+      "litmus/gen-trait/call-requirements-trait-witness.accept.prvb": "ContractRequirements.witness",
+      "litmus/gen-trait/member-contracts-own-declarations-variant-2.accept.prvb": "ContractRequirements.independent",
+      "litmus/gen-trait/member-contracts-own-declarations-variant-3.accept.prvb": "ContractRequirements.independent",
+      "litmus/gen-trait/member-contracts-own-declarations-variant-4.accept.prvb": "ContractRequirements.independent",
+      "litmus/gen-trait/member-contracts-own-declarations.accept.prvb": "ContractRequirements.independent",
+      "litmus/gen-trait/member-contracts-predicate-variant-2.accept.prvb": "ContractExamples.predicate",
+      "litmus/gen-trait/member-contracts-predicate.accept.prvb": "ContractExamples.predicate",
+      "litmus/gen-trait/members-typed-requirements-variant-10.reject.prvb": "ContractRequirements.renamed",
+      "litmus/gen-trait/members-typed-requirements-variant-2.reject.prvb": "ContractRequirements.requests",
+      "litmus/gen-trait/members-typed-requirements-variant-3.accept.prvb": "ContractRequirements.renamed",
+      "litmus/gen-trait/members-typed-requirements-variant-4.reject.prvb": "ContractRequirements.body",
+      "litmus/gen-trait/members-typed-requirements-variant-5.reject.prvb": "ContractRequirements.renamed",
+      "litmus/gen-trait/members-typed-requirements-variant-6.reject.prvb": "ContractRequirements.renamed",
+      "litmus/gen-trait/members-typed-requirements-variant-7.reject.prvb": "ContractRequirements.requests",
+      "litmus/gen-trait/members-typed-requirements-variant-8.reject.prvb": "ContractRequirements.requests",
+      "litmus/gen-trait/members-typed-requirements-variant-9.accept.prvb": "ContractRequirements.renamed",
+      "litmus/gen-trait/members-typed-requirements.accept.prvb": "ContractRequirements.renamed",
+      "litmus/gen-trait/mutable-member-typed-guarantee.accept.prvb": "ContractExamples.predicate",
+      "litmus/gen-trait/receiver-contracts-dispatch-variant-2.reject.prvb": "ContractRequirements.receiver",
+      "litmus/gen-trait/receiver-contracts-dispatch-variant-3.reject.prvb": "ContractRequirements.body",
+      "litmus/gen-trait/receiver-contracts-dispatch.accept.prvb": "ContractExamples.predicate",
+      "litmus/gen-trait/supertrait-type-from-its-impl.reject.prvb": "ContractExamples.supertrait",
+      "litmus/gen-trait/trait-models-follow-each-parameter.accept.prvb": "ContractExamples.models"
+    }
   },
   "gen.trait.contract.restate": {
-    "open": "Derive the aligned expected side from the resolved trait, member selection and ordinary substitution. Cover handwritten bodies, visibility and the remaining restatement cases across all member kinds.",
+    "complete": "Restatement acts on resolved signatures, including every ordinary member kind and binding position. The catalog identifies supplied definitions and the implementations selected for supertraits of this receiver under RFC 0148. Ordinary name and trait selection and validation of proof bodies remain premises of this rule. RFC 0046 permits explicit expansion and retains signature visibility.",
     "parts": [
       {
+        "quote": "An implementation may restate a member's signature with its own logic members written out: where the trait's signature applies one of the implementation's logic members, the implementation may write that member's body at those arguments, one layer.",
+        "scope": "At any original occurrence preserve the call or substitute a single authorized logical body at the actual arguments. Include selected supertrait providers for the same type.",
+        "exhaustive": "Induction in both directions characterizes the finite choices. Each inserted body terminates traversal at that site. Original argument subterms retain their own choices. An unrelated provider or different full self type cannot issue permission.",
+        "proofs": [
+          "RestateAccess.allowed",
+          "RestateAccess.found",
+          "RestateAccess.expanded",
+          "RestateAccess.unrelated",
+          "RestateTerm.choices",
+          "RestateTerm.generated",
+          "RestateTerm.unchanged",
+          "RestateTerm.compared",
+          "RestateTerm.denied",
+          "RestateExamples.permitted",
+          "RestateExamples.foreign",
+          "RestateExamples.mixed",
+          "RestateExamples.operator",
+          "RestateLaws.nested"
+        ],
+        "authority": {
+          "rfc": "0148",
+          "revision": "An implementation may write out the logic members of the implementations that meet its trait's supertraits, and not only its own"
+        }
+      },
+      {
+        "quote": "The two signatures must be equal once those applications are opened; the implementation checks this, opening its own members (`logic.unfold.lookup`).",
+        "scope": "Compare the actual pair of published signatures. Check every position against the declaration under the implementation frame, preserving preceding bindings and the written body goal.",
+        "exhaustive": "The success and error equivalences cover all field lengths, positions, kinds and term shapes. Structural equality admits no arithmetic normalization, replacement by a different method or appended proof.",
+        "proofs": [
+          "RestateFields.checked",
+          "RestateFields.exact",
+          "RestateFields.positions",
+          "RestateFields.denied",
+          "ContractPublish.published",
+          "ContractPublish.failure",
+          "ContractPublish.ready",
+          "ContractPair.stripped",
+          "ContractPair.matched",
+          "ContractPair.denied",
+          "ContractPair.as_declared",
+          "ContractCheck.accepted",
+          "ContractCheck.rejected",
+          "ContractBody.checked",
+          "ContractRequirements.body",
+          "ContractRequirements.independent",
+          "RestateLaws.changed",
+          "RestateLaws.stronger",
+          "RestateLaws.arithmetic",
+          "RestateLaws.other_method",
+          "RestateLaws.kinds"
+        ]
+      },
+      {
         "quote": "A call that selects the implementation at concrete types sees the signature as the implementation wrote it; a call through a bound sees the trait's (`logic.unfold.generic`).",
-        "scope": "Given the checked concrete and abstract signatures, return exactly the selected view. After aligned expansion an accepted implementation retains its concrete view while a bound retains the original. Changing from runtime to logical or back fails before a body can be accepted. Ordinary calls erase opening receipts. Concrete replacements return the checked contract. Parameter evidence retains the original.",
+        "scope": "A selected call sees the expanded implementation spelling. Through evidence the declaration remains the only available signature.",
+        "exhaustive": "Selection has these two cases. Both are proved for every successful override, including the unchanged spelling. The range case distinguishes the returned facts.",
         "proofs": [
           "SignatureView.clients",
           "SignatureExamples.countdown",
@@ -3365,22 +3539,70 @@
           "OverrideCases.change_to_runtime",
           "MemberKnowledge.views",
           "MemberAccess.replacement",
-          "MemberExamples.forwards"
+          "MemberExamples.forwards",
+          "RestateGuards.clients",
+          "ContractPair.agreement",
+          "ContractBody.regular"
         ]
       },
       {
         "quote": "Under RFC 0046 (accepted) the implementation may write `unfold!` of the application instead of the body (`logic.unfold.signature`); the comparison uses the expansion.",
-        "scope": "Compare the checked expansion in the restated signature against the aligned expected expansion at the trait arguments. Compare actual bindings and ignore the checking receipts.",
+        "scope": "Read explicit openings inside signatures, then compare the published expansion using the same relation as a handwritten body.",
+        "exhaustive": "Induction covers arbitrary occurrence depth. The explicit expansion is checked in its declaration context. Its local checking evidence never enters equality or the body goal. The iterator example uses the final receiver in the step relation.",
         "proofs": [
           "SignatureView.accepted",
           "SignatureView.rejected",
           "SignatureView.clients",
           "SignatureExamples.equation",
           "SignatureExamples.countdown",
-          "SignatureExamples.wrong"
+          "SignatureExamples.wrong",
+          "ContractSyntax.reads",
+          "RestateGuards.measured",
+          "RestateGuards.step",
+          "RestateExamples.permitted"
+        ]
+      },
+      {
+        "quote": "A restated signature is interface like any signature: it names only what is visible wherever the member is, and no body is opened for a caller. ``` impl Iterator for Range<u32> { .. fn next(&mut self) -> (item: Option<u32>) needs(&()) gives(@(if decide!(self.start < self.end) { item === Some(self.start) && final!(self).start === self.start + 1 && final!(self).end === self.end } else { item === None && final!(self) === self })) { .. } } fn first() -> u32 { let mut r = 0u32..5u32; let x = r.next(); prove!(x === Some(0u32)); // accept: the restated `gives` .. } ```",
+        "scope": "A published binding is visible throughout the interface audience and import uses no body access.",
+        "exhaustive": "For every published field and any calling frame the exported term is visible and its re-import yields the identical binding with no opening receipt. A hidden name fails before comparison.",
+        "proofs": [
+          "ContractPublish.visible",
+          "ContractPublish.client",
+          "RestateGuards.hidden"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus-packages/deref/own-type-written-other.reject.json": "RestateExamples.permitted",
+      "litmus-packages/deref/own-type-written.accept.json": "RestateExamples.permitted",
+      "litmus-packages/range-loops/body-other-package.reject.json": "RestateGuards.clients",
+      "litmus-packages/range-loops/restated-other-package.accept.json": "RestateGuards.clients",
+      "litmus/gen-impl/impl-cannot-change-contract-variant-2.reject.prvb": "RestateLaws.changed",
+      "litmus/gen-impl/impl-cannot-change-contract-variant-3.reject.prvb": "ContractRequirements.body",
+      "litmus/gen-impl/impl-cannot-change-contract.reject.prvb": "RestateLaws.changed",
+      "litmus/gen-impl/impl-signature-trait-contract.reject.prvb": "RestateLaws.arithmetic",
+      "litmus/gen-impl/member-contract-matching-variant-2.reject.prvb": "RestateLaws.arithmetic",
+      "litmus/gen-impl/member-contract-matching-variant-3.reject.prvb": "RestateLaws.other_method",
+      "litmus/gen-impl/member-contract-matching.reject.prvb": "RestateLaws.other_method",
+      "litmus/gen-impl/member-contracts-boundaries-variant-2.reject.prvb": "RestateLaws.stronger",
+      "litmus/gen-impl/member-contracts-boundaries-variant-3.reject.prvb": "RestateLaws.stronger",
+      "litmus/gen-impl/member-contracts-boundaries.reject.prvb": "RestateLaws.stronger",
+      "litmus/gen-impl/member-guarantees-structure-variant-2.reject.prvb": "ContractRequirements.independent",
+      "litmus/gen-impl/member-guarantees-structure-variant-3.reject.prvb": "ContractRequirements.independent",
+      "litmus/gen-impl/member-guarantees-structure.reject.prvb": "ContractRequirements.independent",
+      "litmus/gen-impl/overrides-agree-variant-2.reject.prvb": "RestateLaws.kinds",
+      "litmus/gen-impl/overrides-agree.reject.prvb": "RestateLaws.kinds",
+      "litmus/gen-impl/trait-signatures-structural.reject.prvb": "RestateLaws.arithmetic",
+      "litmus/ops-try/own-carrier.accept.prvb": "RestateExamples.operator",
+      "litmus/range-loops/not-restated.reject.prvb": "RestateGuards.clients",
+      "litmus/range-loops/restated-concrete.accept.prvb": "RestateGuards.clients",
+      "litmus/range-loops/restated-generic.reject.prvb": "RestateGuards.clients",
+      "litmus/range-loops/restated-stronger.reject.prvb": "RestateGuards.step",
+      "litmus/unfold-term/restate-wrong-application.reject.prvb": "RestateGuards.step",
+      "litmus/unfold-term/signature-restated-equation.accept.prvb": "RestateGuards.measured",
+      "litmus/unfold-term/signature-restated.accept.prvb": "RestateGuards.step"
+    }
   },
   "gen.trait.default": {
     "complete": "At the resolved declaration boundary the rule is uniform in the ordinary body judgment. The source slot may have no default or a runtime or logical definition. The once-only schedule, exact specialization and original checking environment are proved for arbitrary receiver populations, including an empty population. Both treatments of unused function values preserve these results. Choosing the dependency policy remains a separate question for core.check.generic-logic. The three free-function type-parameter fixtures project to zero methods and provide no positive evidence about defaults.",
@@ -3549,7 +3771,7 @@
       },
       {
         "quote": "Its definition is checked against the declared contract, as for any method.",
-        "scope": "Compare the aligned header, types, proofs, requirements and guarantees under the applicable restatement. Check the written body against the resulting declared contract. Following a checked replacement at a concrete call returns precisely the ordinary body goal.",
+        "scope": "Compare the aligned header, types, proofs, requirements and guarantees under the applicable restatement. Check the written body against the resulting declared contract. Following a checked replacement at a concrete call returns precisely the ordinary body goal. Derive the body goal from both resolved signatures and the selected catalog. The same resulting ordinary judgment checks required members and overrides without changing the submitted body.",
         "exhaustive": "For every ordinary judgment and declaration the exact acceptance and rejection relations are proved in both directions. Mismatches cannot be adapted. Body errors are preserved and a failed definition never takes the inherited path.",
         "proofs": [
           "OverrideContract.matched",
@@ -3564,7 +3786,12 @@
           "OverrideCases.change_to_runtime",
           "OverrideCases.invalid",
           "OverrideCases.exact_fields",
-          "MemberAccess.replacement"
+          "MemberAccess.replacement",
+          "ContractPair.agreement",
+          "ContractBody.checked",
+          "ContractBody.no_adapter",
+          "ContractBody.body_error",
+          "ContractBody.regular"
         ]
       }
     ],
@@ -8262,7 +8489,7 @@
       },
       {
         "quote": "This includes a signature that writes `unfold!` (`logic.unfold.signature`): its expansion must satisfy ordinary visibility where the declaration is visible, and a body that names a private field or helper cannot be exported that way.",
-        "scope": "Check the published expansion, rejecting any private occurrence inaccessible to even one audience member. Every signature entry uses this same visibility decision. Its expanded type may be imported with no grants or opening records.",
+        "scope": "Check the published expansion, rejecting any private occurrence inaccessible to even one audience member. Every signature entry uses this same visibility decision. Its expanded type may be imported with no grants or opening records. Every binding of a restated signature is visible to its audience. Hidden names in a body expansion are rejected before any comparison.",
         "exhaustive": "Acceptance and rejection are exact for any expanded tree and audience. Equal expansions receive the same decision and visible interface, independently of opening records.",
         "proofs": [
           "VisibleOpening.visible",
@@ -8276,7 +8503,9 @@
           "SignatureEntry.accepted",
           "SignatureEntry.rejected",
           "SignatureView.reuse",
-          "SignatureCases.private_field"
+          "SignatureCases.private_field",
+          "ContractPublish.visible",
+          "RestateGuards.hidden"
         ]
       }
     ],
@@ -8577,7 +8806,7 @@
       },
       {
         "quote": "It is checked with the access rules in the declaration's own context, with the declaration's earlier parameters and `needs` in scope for the opened call's obligations, and expanded once there.",
-        "scope": "Use only the declaration context and the earlier expanded parameters and requirements to discharge ordinary obligations. Check nested operands before substitution. For each signature position, conversion sees precisely its checked prefix and reconstructs the same type and opening records. For fully instantiated sites the declaration lookup decision agrees exactly with signature opening, including failure. The signature diagnostic has exactly the ordinary signature-site access condition.",
+        "scope": "Use only the declaration context and the earlier expanded parameters and requirements to discharge ordinary obligations. Check nested operands before substitution. For each signature position, conversion sees precisely its checked prefix and reconstructs the same type and opening records. For fully instantiated sites the declaration lookup decision agrees exactly with signature opening, including failure. The signature diagnostic has exactly the ordinary signature-site access condition. Check explicit openings and handwritten expansions at declaration time, at each positioned binding. Compare only the permitted single layer.",
         "exhaustive": "Every cut of a successful signature has exactly the checked prefix in scope. Positions introducing no binding cannot supply an assumption. All written sites are checked once, even inside discarded arguments. Exports check the expanded references.",
         "proofs": [
           "SignatureCall.issued",
@@ -8598,7 +8827,12 @@
           "WrittenCheck.prior_only",
           "BodySite.signature",
           "HelperCases.outside",
-          "ReportedUse.signature"
+          "ReportedUse.signature",
+          "RestateAccess.expanded",
+          "ContractPublish.published",
+          "ContractPublish.failure",
+          "RestateLaws.nested",
+          "RestateGuards.measured"
         ]
       },
       {
@@ -8615,7 +8849,7 @@
       },
       {
         "quote": "The expanded signature, with no `unfold!` left in it, is the declaration's signature for every other use: callers, the restate comparison, other modules and other packages. A caller thereby sees the opened body without access to open it itself. Calls inside an expanded body stay calls unless the signature opens them with a nested `unfold!`.",
-        "scope": "Expose precisely the expanded interface to callers and restatement, including foreign clients. Preserve only written equations for local dependency checking. An imported binding reads as a plain type for U2.",
+        "scope": "Expose precisely the expanded interface to callers and restatement, including foreign clients. Preserve only written equations for local dependency checking. An imported binding reads as a plain type for U2. Reimport every published restatement from any caller without acquiring a body receipt.",
         "exhaustive": "For any client, rechecking the projected signature at the original audience produces identical bindings with no receipts. Restatement compares the two resolved expansions. Nested calls survive and the comparison distinguishes changes to captured arguments when they affect the body.",
         "proofs": [
           "PublishedOpening.expanded",
@@ -8644,7 +8878,8 @@
           "SignatureExamples.wrong",
           "SignatureCases.lemma",
           "SignatureCases.foreign_use",
-          "WrittenCheck.external"
+          "WrittenCheck.external",
+          "ContractPublish.client"
         ]
       },
       {

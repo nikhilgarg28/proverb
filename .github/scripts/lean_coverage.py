@@ -308,17 +308,29 @@ def revision_rows():
         text = path.read_text()
         if not re.search(r'^- \*\*Status:\*\* accepted\s*$', text, re.M):
             continue
-        active = False
-        for line, raw in enumerate(text.splitlines(), 1):
-            if raw.startswith('## '):
-                active = raw.strip() == '## Rules revised when built'
-            if not active or not raw.startswith('|') or not raw.endswith('|'):
+        divider = re.compile(r'\|(?:\s*:?-+:?\s*\|)+')
+        column = None
+        lines = text.splitlines()
+        for line, raw in enumerate(lines, 1):
+            row = raw.strip()
+            if not (row.startswith('|') and row.endswith('|')):
+                column = None
                 continue
-            labels, sep, revision = raw[1:-1].partition('|')
-            if not sep or '`' not in labels:
+            # The heading varies by RFC. Match the amendment column, excluding
+            # example tables, decision logs and the optional attribution column.
+            # Some chapters have unescaped pipes inside inline code.
+            cells = [c.strip() for c in re.split(r'(?<!\\)\|(?=(?:[^`]*`[^`]*`)*[^`]*$)', row[1:-1])]
+            if line < len(lines) and divider.fullmatch(lines[line].strip()):
+                column = None
+                if cells[0] == 'Rule':
+                    column = next((i for i, label in enumerate(cells)
+                                   if label in ('Revision', 'Change')), None)
                 continue
-            ids = re.findall(r'`([a-z0-9-]+(?:\.[a-z0-9-]+)+)`', labels)
-            anchor = dict(rfc=path.name[:4], revision=' '.join(revision.split()))
+            if column is None or divider.fullmatch(row):
+                continue
+            require(column < len(cells) and cells[column], f'{path}:{line}: missing amendment')
+            ids = re.findall(r'`([a-z0-9-]+(?:\.[a-z0-9-]+)+)`', cells[0])
+            anchor = dict(rfc=path.name[:4], revision=' '.join(cells[column].split()))
             yield f'{path.relative_to(ROOT)}:{line}', raw, ids, anchor
 
 

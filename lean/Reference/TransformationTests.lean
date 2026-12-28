@@ -1302,6 +1302,37 @@ example : RuleTask.apply (some (Transforms.MemberKnowledge.stage member
 
 end
 
+section
+open Validity.ContractExamples (env ty)
+open Validity.OverrideCases (runtime ordinaryBody)
+
+example : RuleTask.apply (some (Transforms.ContractAlign.stage env.context [3,8] (.bound 8)))
+    .pending = .advance (.filled (Validity.ContractAlign.localAt 1)) := rfl
+example : RuleTask.apply (some (Transforms.ContractAlign.stage env.context [3,8] (.bound 0)))
+    .pending = .reject () := rfl
+example : RuleTask.apply (some (Transforms.ContractAlign.stage env.context []
+    (.projection 7 (.projection 5 .self)))) .pending = .advance (.filled (.leaf (.typeName 1))) := rfl
+example : RuleTask.apply (some (Transforms.RestateTerm.stage (Validity.ContractPair.catalog env)
+    env.implementation.frame (.leaf (.name 9)) (.leaf (.name 8)))) .pending = .reject () := rfl
+
+-- spec: gen.trait.contract
+private def resultOnly (n : Nat) : Validity.ContractSyntax.Schema :=
+  ⟨.runtime,[],[],[],[],[⟨.output 0,.part (ty n)⟩]⟩
+
+example : RuleTask.apply (some (Transforms.ContractCheck.stage env
+    ⟨resultOnly 32,resultOnly 1⟩)) .pending = .reject .mismatch := rfl
+example : RuleTask.apply (some (Transforms.ContractBody.stage env
+    (ordinaryBody runtime 7) (Validity.LawCases.job 3 1) 7 ⟨resultOnly 32,resultOnly 32⟩))
+    .pending = .advance (.filled (⟨⟨runtime,runtime⟩,runtime⟩,())) := rfl
+example : RuleTask.apply (some (Transforms.ContractBody.stage env
+    (ordinaryBody runtime 7) (Validity.LawCases.job 3 1) 8 ⟨resultOnly 32,resultOnly 32⟩))
+    .pending = .reject (.inr ()) := rfl
+example : RuleTask.apply (some (Transforms.ContractBody.stage env
+    (ordinaryBody runtime 7) (Validity.LawCases.job 3 1) 8 ⟨resultOnly 32,resultOnly 1⟩))
+    .pending = .reject (.inl .mismatch) := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -1437,7 +1468,15 @@ run_cmd do
         `Reference.Validity.MethodInstance, `Reference.Validity.MethodReuse,
         `Reference.Validity.MethodCases, `Reference.Validity.MethodDependencies,
         `Reference.Validity.MemberKnowledge, `Reference.Validity.MemberAccess,
-        `Reference.Validity.MemberExamples].any
+        `Reference.Validity.MemberExamples,
+        `Reference.Validity.ContractAlign, `Reference.Validity.ContractNames,
+        `Reference.Validity.ContractSyntax, `Reference.Validity.ContractRename,
+        `Reference.Validity.RestateAccess, `Reference.Validity.RestateTerm,
+        `Reference.Validity.RestateFields, `Reference.Validity.ContractPublish,
+        `Reference.Validity.ContractPair, `Reference.Validity.ContractCheck,
+        `Reference.Validity.ContractBody, `Reference.Validity.ContractExamples,
+        `Reference.Validity.ContractRequirements, `Reference.Validity.RestateExamples,
+        `Reference.Validity.RestateLaws, `Reference.Validity.RestateGuards].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do
