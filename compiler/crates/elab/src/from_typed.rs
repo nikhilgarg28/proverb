@@ -3450,6 +3450,7 @@ fn elaborate_with_reads(
                             bounds: body.bounds,
                             ranges: body.ranges,
                             strategies: body.strategies,
+                            proof_inputs: body.proof_inputs,
                             returned: body.returned,
                             guarantees: body.guarantees,
                         },
@@ -9294,6 +9295,25 @@ pub struct Origin {
     pub children: Vec<Vec<Origin>>,
 }
 
+/// The written part of a proof binding that an error in the lowered
+/// statement would otherwise report at its pattern. Keep source identities,
+/// never a copy of the term or byte positions from a previous revision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProofInput {
+    Hole {
+        id: u32,
+        at: t::NodeId,
+        goal: t::NodeId,
+        left: Option<t::NodeId>,
+    },
+    Application {
+        binding: t::NodeId,
+        at: t::NodeId,
+        goal: t::NodeId,
+        given: t::NodeId,
+    },
+}
+
 /// The origins of a body: one per statement of its chain.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Origins {
@@ -9304,6 +9324,7 @@ pub struct Origins {
     pub ranges: Vec<t::NodeId>,
     /// Where the strategy that fills a hole is written.
     pub strategies: BTreeMap<u32, t::NodeId>,
+    pub(crate) proof_inputs: Vec<ProofInput>,
     /// The holes of written proofs a return compares with the declared
     /// result along the rewrites in force (`logic.rewrite.compare`).
     pub returned: BTreeSet<u32>,
@@ -10485,6 +10506,7 @@ struct Body<'a> {
     ranges: Vec<t::NodeId>,
     /// Where the strategy that fills a hole is written.
     strategies: BTreeMap<u32, t::NodeId>,
+    proof_inputs: Vec<ProofInput>,
     /// The written-proof holes a return compares with the result.
     returned: BTreeSet<u32>,
     /// The holes of the `gives` proved at the exits of a try block.
@@ -11327,6 +11349,7 @@ impl<'a> Body<'a> {
             bounds: BTreeMap::new(),
             ranges: vec![],
             strategies: BTreeMap::new(),
+            proof_inputs: Vec::new(),
             returned: BTreeSet::new(),
             guarantees: BTreeSet::new(),
             aliases: BTreeMap::new(),
@@ -18320,6 +18343,33 @@ impl<'a> Body<'a> {
         {
             let prop = self.logic_term(self.tys.d.term(*p))?;
             let hole = self.hole_for(e.node, Some(&prop))?;
+            if let c::TmTree::Hole { id } = &hole {
+                let goal = self.tys.d.term(*p);
+                // For an equality about an immutable local, show where the
+                // value came from. Never label an earlier version as current.
+                let left = match &goal.kind {
+                    t::ExprKind::LogicOp {
+                        op: t::LogicOp::StrictEq | t::LogicOp::Eq,
+                        args,
+                    } => args.first(),
+                    _ => None,
+                }
+                .and_then(|e| {
+                    logic::named_local(match &e.kind {
+                        t::ExprKind::Model(v) | t::ExprKind::Snap(v) => v,
+                        _ => e,
+                    })
+                })
+                .map(|x| &self.locals[x.0 as usize])
+                .filter(|l| !l.mutable)
+                .map(|l| l.node);
+                self.proof_inputs.push(ProofInput::Hole {
+                    id: *id,
+                    at: e.node,
+                    goal: goal.node,
+                    left,
+                });
+            }
             self.let_fact(x, &prop, &hole);
             return Ok(());
         }
@@ -18329,6 +18379,33 @@ impl<'a> Body<'a> {
         {
             let prop = self.logic_term(self.tys.d.term(*p))?;
             let value = self.logic_with_goal(e, Some(prop.clone()))?.0;
+            // For a single forwarded proof there is just one application to
+            // check. With statements or branches, don't guess which failed.
+            let mut tail = e;
+            loop {
+                tail = match &tail.kind {
+                    t::ExprKind::Lambda { body, .. } => body,
+                    t::ExprKind::Block(t::Block {
+                        stmts,
+                        tail: Some(tail),
+                        ..
+                    }) if stmts.is_empty() => tail,
+                    _ => break,
+                };
+            }
+            if let t::ExprKind::ApplyProof { proof, .. } = &tail.kind
+                && let Some(local) = logic::named_local(proof)
+                && let t::Ty::Proof(q) = self.tys.d.ty(self.f_local_ty(local))
+                && !matches!(self.tys.d.term(*q).kind, t::ExprKind::Hole)
+                && !matches!(self.tys.d.term(*p).kind, t::ExprKind::Hole)
+            {
+                self.proof_inputs.push(ProofInput::Application {
+                    binding: self.at,
+                    at: tail.node,
+                    goal: self.tys.d.term(*p).node,
+                    given: self.tys.d.term(*q).node,
+                });
+            }
             self.let_fact(x, &prop, &value);
             return Ok(());
         }

@@ -235,7 +235,63 @@ pub fn rejection<'a>(
         Some(Cause::Hole(id)) => f.origins.guarantees.contains(id),
         _ => false,
     };
+    // A failed hole retains its own identity even inside generated joins.
+    // Only inspect the notes of this declaration, once on rejection.
+    use crate::from_typed::ProofInput;
+    if let Some(Cause::Hole(id)) = &e.cause
+        && !guarantee
+        && let Some((at, goal, left)) = f.origins.proof_inputs.iter().find_map(|site| match site {
+            ProofInput::Hole {
+                id: hole,
+                at,
+                goal,
+                left,
+            } if hole == id => Some((tree.node(at.0), tree.node(goal.0), *left)),
+            _ => None,
+        })
+    {
+        failure.message = format!("cannot prove `{}`", goal.text(text));
+        let mut d = failure
+            .render(at)
+            .also(goal.span(), "required by this annotation");
+        if let Some(left) = left {
+            let site = tree.node(left.0);
+            if matches!(site.kind(), Kind::IdentPat | Kind::Ident) {
+                d = d.also(site.span(), "the left side is bound here");
+            }
+        }
+        return Ok((f.file, d));
+    }
     let node = f.origins.node_at(&e.path).unwrap_or(f.decl);
+    if matches!(e.cause, Some(Cause::BindingType))
+        && let Some((at, goal, given)) = f.origins.proof_inputs.iter().find_map(|site| match site {
+            ProofInput::Application {
+                binding,
+                at,
+                goal,
+                given,
+            } if *binding == node => Some((tree.node(at.0), tree.node(goal.0), tree.node(given.0))),
+            _ => None,
+        })
+    {
+        let mut d = Diagnostic::new(
+            Code(failure.code),
+            "this application does not establish the stated proposition",
+            at.span(),
+            "proof applied here",
+        )
+        .also(goal.span(), "expected by this binding")
+        .also(given.span(), "proposition of the proof being applied");
+        // A multi-line label shows only the first line in text mode.
+        for (what, claim) in [("expected", goal), ("given", given)] {
+            if claim.text(text).contains('\n') {
+                let lines = claim.text(text).lines().map(str::trim).collect::<Vec<_>>();
+                d = d.note(format!("{what} `{}`", lines.join(" ")));
+            }
+        }
+        let d = d.help("Check the premises at these arguments and compare the result with the required proposition.");
+        return Ok((f.file, d));
+    }
     let at = tree.node(node.0);
     // The call producing the returned value may have no preconditions.
     // The obligation here belongs to the enclosing function.

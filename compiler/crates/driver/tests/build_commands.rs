@@ -15030,3 +15030,88 @@ fn main() {}
     }
     assert_eq!(shown.matches("\"warning\"").count(), 4, "{shown}");
 }
+
+#[test]
+fn proof_inputs_keep_their_site_and_annotation_after_an_edit() {
+    let w = Workspace::new();
+    for (source, code, input, line, column, claims, repaired) in [
+        (
+            r#"fn demo(n: usize) {
+    let prior: @(forall |j: Nat| j < n ==> j < n) = |_j, p| p;
+    let _prev: @(forall |j: Nat| j < n ==> j + 1 < n) =
+        |j, p| {
+            prior(j, p)
+        };
+}"#,
+            "P0200",
+            "prior(j, p)",
+            5,
+            13,
+            &["j + 1 < n", "j < n ==> j < n"][..],
+            ("j + 1 < n", "j < n"),
+        ),
+        (
+            r#"fn decode(token: u8) {
+    let low = token & 7;
+    let _lo: @(low === (token & 15)) = _;
+}"#,
+            "P0312",
+            "_",
+            3,
+            40,
+            &["low === (token & 15)", "low"][..],
+            ("token & 7", "token & 15"),
+        ),
+    ] {
+        for shift in [0, 1] {
+            let edited = format!("{}{}", "// moved\n".repeat(shift), source);
+            w.write("main.prvb", &edited);
+            let out = w.run(&["check", "main.prvb"]);
+            let errors = text(&out);
+            assert_eq!(out.status.code(), Some(1), "{errors}");
+            assert!(
+                errors.contains(&format!("main.prvb:{}:{column}", line + shift)),
+                "{errors}"
+            );
+            let out = w.run(&["check", "main.prvb", "--json"]);
+            assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+            let d: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(d["code"], code, "{d}");
+            let start = edited.rfind(input).unwrap();
+            assert_eq!(d["primary"]["start"], start, "{d}");
+            assert_eq!(d["primary"]["end"], start + input.len(), "{d}");
+            assert_eq!(d["primary"]["line"], line + shift, "{d}");
+            assert_eq!(d["primary"]["column"], column, "{d}");
+            if code == "P0312" {
+                assert!(errors.contains("let low = token & 7;"), "{errors}");
+            }
+            for (site, claim) in claims.iter().enumerate() {
+                let span = &d["secondary"][site];
+                let index = |key: &str| span[key].as_u64().unwrap() as usize;
+                let shown = &edited[index("start")..index("end")];
+                assert!(
+                    shown.contains(claim) && errors.contains(claim),
+                    "{d}\n{errors}"
+                );
+            }
+        }
+        w.write("main.prvb", source.replace(repaired.0, repaired.1));
+        success(w.run(&["check", "main.prvb", "--verify-incremental"]));
+    }
+
+    // A binding before a write is not the value the failed claim read.
+    w.write(
+        "main.prvb",
+        r#"fn changed(x: u8) {
+    let mut low = 0u8;
+    low = x;
+    let _lo: @(low === 0) = _;
+}"#,
+    );
+    let out = w.run(&["check", "main.prvb"]);
+    let errors = text(&out);
+    assert!(
+        errors.contains("P0312") && !errors.contains("bound here"),
+        "{errors}"
+    );
+}

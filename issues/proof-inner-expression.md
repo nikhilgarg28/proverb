@@ -1,7 +1,8 @@
 # Point at the first failing step inside a proof
 
 - **Kind:** task
-- **Status:** open
+- **Status:** closed
+- **Closed by:** PR #973
 - **Blocks:** repairing quantified scanner and decoder invariants
 - **Rules:** `logic.prove`, `logic.hole`
 
@@ -25,3 +26,18 @@ Keep the enclosing obligation as context. Do not change the verdict.
 ### 2026-12-28, PR #952
 
 Found while writing the [five examples](https://github.com/nikhilgarg28/proverb/pull/952) with the driver from `6537054ed`.
+
+### 2026-12-28, PR #973
+
+Keep the node of the written hole by its proof ID, and the direct
+application in a proof closure together with the declared propositions
+of its input and output. The B+ tree error moved from `prev` to
+`prior(j, p, q)` at 259:13. The decoder error moved from `decode` to
+the hole at 433:39 and shows the immutable binding `token & 7` alongside
+the required `low === (t & 15)`.
+
+The driver test `proof_inputs_keep_their_site_and_annotation_after_an_edit`
+checks both renderings after a line shift, both repairs, and a mutable
+local whose initial value must not be reported as its current one.
+The checker makes no extra proof attempt. A closure with multiple
+possible failing statements keeps the enclosing site.
