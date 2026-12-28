@@ -1,0 +1,123 @@
+// A nibble of 15 always has at least one extension byte, even for length 15.
+fn length(input: &[u8], pos: &mut usize, nibble: u8) -> Option<usize>
+    needs(@(pos <= input.len()))
+    gives(@(final!(pos) <= input.len()))
+{
+    let mut n = nibble as usize;
+    if nibble < 15 {
+        return Some(n);
+    }
+    let mut inside: @(pos <= input.len()) = _;
+    loop {
+        if pos >= input.len() {
+            return None;
+        }
+        let extra = input[pos];
+        pos += 1;
+        inside = _;
+        let (next, overflow) = n.overflowing_add(extra as usize);
+        if overflow {
+            return None;
+        }
+        n = next;
+        if extra != 255 {
+            return Some(n);
+        }
+    }
+}
+
+// Copy forwards. When count > distance, each new byte becomes part of the
+// history for this very match.
+fn expand(output: &mut [u8], start: usize, distance: usize, count: usize)
+    needs(@(0 < distance), @(distance <= start), @(start + count <= output.len()))
+    gives(@(final!(output).len() === output.len()))
+{
+    let capacity = output.len();
+    let mut i = 0usize;
+    let mut same: @(capacity === output.len()) = _;
+    while i < count {
+        let byte = output[start + i - distance];
+        output[start + i] = byte;
+        same = _;
+        i += 1;
+    }
+}
+
+// Decode one independent raw LZ4 block. On success the first n bytes of
+// output are the result. On failure the caller must discard the output.
+pub fn decode(input: &[u8], output: &mut [u8]) -> (size: Option<usize>)
+    gives(
+        @(final!(output).len() === output.len()),
+        @(
+            match size {
+                Some(n) => n <= output.len(),
+                None => true,
+            }
+        ),
+    )
+{
+    let mut pos = 0usize;
+    let mut written = 0usize;
+    let mut min_tail = 0usize;
+    let capacity = output.len();
+    let mut same: @(capacity === output.len()) = _;
+    let mut fits: @(written <= capacity) = _;
+    loop {
+        if pos >= input.len() {
+            return None;
+        }
+        let token = input[pos];
+        pos += 1;
+        let literals = match length(&input, &mut pos, token >> 4) {
+            Some(n) => n,
+            None => return None,
+        };
+        if literals > input.len() - pos {
+            return None;
+        }
+        if literals > capacity - written {
+            return None;
+        }
+        let mut i = 0usize;
+        while i < literals {
+            output[written + i] = input[pos + i];
+            same = _;
+            i += 1;
+        }
+        pos += literals;
+        written += literals;
+        if pos == input.len() {
+            if literals < min_tail {
+                return None;
+            }
+            return Some(written);
+        }
+        if input.len() - pos < 2 {
+            return None;
+        }
+        let distance = (input[pos] as usize) | ((input[pos + 1] as usize) << 8);
+        pos += 2;
+        if distance == 0 || distance > written {
+            return None;
+        }
+        let extra = match length(&input, &mut pos, token & 15) {
+            Some(n) => n,
+            None => return None,
+        };
+        let (count, overflow) = extra.overflowing_add(4);
+        if overflow || count > output.len() - written {
+            return None;
+        }
+        expand(&mut output, written, distance, count);
+        written += count;
+        same = _;
+        fits = _;
+        // At least five final literals, and the last match must start
+        // at least twelve bytes before the end of the decoded block.
+        min_tail = if count < 7 {
+            12 - count
+        } else {
+            5
+        };
+    }
+}

@@ -1,0 +1,135 @@
+# Crucible
+
+Crucible is a collection of working programs for testing Proverb. Each program
+poses a question about the language, has an independent way to tell whether
+it works, and supplies the same source for compile-time and runtime measurements.
+
+Start with **[01 · LZ4](lz4/)**. Next up are JSON and a generic map. Work down
+the list one program at a time. If a compiler or library gap blocks one,
+save the smallest reproducer, link it here and take the next independent item.
+The numbers stay with the programs even when priorities change.
+
+## Run a benchmark
+
+From the repository root on Linux x86-64 with Python 3.9+, a C compiler and
+the pinned Rust toolchain installed, run
+
+```sh
+(cd compiler && cargo build --locked --release -p proverb-driver)
+export "$(bash .github/scripts/llvm23.sh)"
+python3 crucible/bench.py lz4
+python3 crucible/bench.py lz4 --samples 10 --json > lz4-results.json
+```
+
+The runner tests the package first. It measures `check`, development and
+release executable builds in separate driver processes with one compiler
+worker and a warm standard library. Each starts with a fresh copy of the
+sources and an empty package cache. The `rebuild` measurement repeats the
+development build with its cache intact. Each executable must run successfully.
+The compiler's `total_ms` includes linking for builds. The JSON retains
+individual stages, profiles and backends from `--timings-json`.
+
+For runtime the runner links a separate release object to the
+[existing harness](../perf/runtime/harness.c). The harness checks four
+inputs before timing, cycles through them and checks the sum of all results.
+Only the batch of calls is timed. Compare medians on the same machine with
+the same workload. A change to the inputs or the work per call starts a new
+series. See [perf](../perf/README.md) for incremental edits and compiler
+stage benchmarks.
+
+## The 50 programs
+
+Only linked entries have code. Each row names a first useful implementation
+and a repeatable task for the benchmark. No program needs a live service.
+The host can supply bytes, clock ticks, device replies and failure schedules.
+
+### Libraries and data structures
+
+| ID | Program | First workload | Check against |
+|---|---|---|---|
+| [01](lz4/) | LZ4 block decoder | Expand overlapping matches into a caller's page | liblz4 and malformed block tests |
+| 02 | JSON reader and writer | Parse a nested document, select fields and serialize | JSONTestSuite and Python's json |
+| 03 | Generic hash map | Grow, remove and reinsert colliding keys | A linear list of pairs |
+| 04 | B+ tree | Split and merge nodes, then scan a key range | A sorted vector |
+| 05 | Allocator suite | Replay mixed-size allocations through a pool and a buddy allocator | A bitmap of live bytes |
+| 06 | Graph library | Find shortest paths over several vertex and weight types | Bellman–Ford on small graphs |
+| 07 | Regular expression engine | Compile a pattern to an NFA and search a byte buffer | Rust regex on the shared syntax |
+| 08 | Protocol Buffers | Decode and encode a bounded message with unknown fields | Protobuf conformance vectors |
+| 09 | DEFLATE | Inflate stored, fixed and dynamic blocks | zlib |
+| 10 | UTF-8 and Unicode normalization | Decode chunks split inside code points and normalize to NFC | Unicode NormalizationTest |
+
+### Embedded systems, storage and networking
+
+| ID | Program | First workload | Check against |
+|---|---|---|---|
+| 11 | Peripheral drivers | Drive GPIO and SPI with exclusive ownership and no heap | Recorded bus traces and rejected double loans |
+| 12 | Real-time scheduler | Step priority queues, timers and wakeups on a virtual clock | A tick-by-tick scheduler |
+| 13 | Flash filesystem | Commit a directory update on simulated flash and replay power cuts | Allowed pre- and post-commit states |
+| 14 | USB device core | Enumerate endpoints and process control transfers | Descriptor fixtures and request transcripts |
+| 15 | CAN transport | Segment and reassemble ISO-TP messages with flow control | Known frame traces |
+| 16 | TCP/IP stack | Replay loss, reordering and retransmissions through an in-memory link | Scripted packet and state traces |
+| 17 | HTTP/1.1 parser | Feed fragmented requests through a streaming parser | httparse for the common grammar |
+| 18 | Reverse proxy router | Compile location rules and match paths and headers | Nginx routing fixtures |
+| 19 | SSTable reader and builder | Prefix-compress keys, seek and iterate a block | LevelDB block fixtures |
+| 20 | RV32I emulator | Execute an integer instruction trace over bounded RAM | Architectural tests and Spike |
+
+### Graphics, numeric computing and simulation
+
+| ID | Program | First workload | Check against |
+|---|---|---|---|
+| 21 | QOI image codec | Encode and decode RGBA tiles | QOI reference images |
+| 22 | PNG decoder | Unfilter scanlines and expand palettes | PNGSuite and libpng |
+| 23 | TrueType rasterizer | Read glyph outlines and rasterize a fixed alphabet | FreeType outlines and coverage fixtures |
+| 24 | Software rasterizer | Clip and depth-test triangles into a framebuffer | Small pixel-exact scenes |
+| 25 | Rigid-body simulator | Advance a stack of boxes a fixed number of steps | Analytic collisions and bounded energy drift |
+| 26 | Entity-component store | Join component sets while recycling entity handles | A map per component and stale-handle tests |
+| 27 | Linear algebra | Multiply matrices of several static shapes | A scalar triple loop and rejected shape mismatches |
+| 28 | Sparse solver | Solve a banded system in compressed row storage | Residual bounds and a dense solve |
+| 29 | Signal processing | Run a fixed-point FFT over a window of samples | Direct DFT with a stated error bound |
+| 30 | Neural network inference | Evaluate quantized layers in a preallocated arena | A scalar reference and peak live storage |
+| 31 | Robot state estimation | Replay noisy observations through a Kalman filter | A double-precision reference trace |
+| 32 | Spatial index | Insert bounding boxes and query intersections in an R-tree | Exhaustive search |
+
+### Tools, languages and applications
+
+| ID | Program | First workload | Check against |
+|---|---|---|---|
+| 33 | Chess move generator | Count legal positions after a fixed number of plies | Published perft counts |
+| 34 | Lox interpreter | Execute closures, recursion and lexical scope | Crafting Interpreters tests |
+| 35 | SAT solver | Propagate watched literals and backtrack | Exhaustive assignments for small formulas |
+| 36 | Text editor core | Apply edits across rope boundaries and undo them | A flat byte buffer |
+| 37 | Diff and patch | Compute shortest edits and apply a patch | Dynamic programming and round trips |
+| 38 | Markdown renderer | Parse nested lists, emphasis and links | CommonMark examples |
+| 39 | Package resolver | Select versions and explain conflicts | Exhaustive solutions of small dependency graphs |
+| 40 | Build planner | Invalidate and reschedule a dependency graph after an edit | Full rebuilds |
+| 41 | Limit order book | Replay placements, partial fills and cancellations | A price-time ordered list |
+| 42 | Double-entry ledger | Post and reverse batches with exact amounts | Balanced accounts and replayed journals |
+| 43 | Columnar query engine | Filter nullable columns and aggregate by group | A row-wise scan |
+| 44 | Replicated text | Deliver concurrent edits in different orders | Convergence and idempotence tests |
+| 45 | WebAssembly interpreter | Validate and run integer modules on a typed stack | WebAssembly spec tests for the subset |
+
+### Larger systems built from earlier packages
+
+| ID | Program | First workload | Check against |
+|---|---|---|---|
+| 46 | Redis-compatible store | Replay RESP commands, transactions and logical expiry | Redis replies and scripted clock tests |
+| 47 | SQL database | Plan joins, update indexed rows and roll back | SQLite and sqllogictest |
+| 48 | Raft key-value store | Deliver messages, partition nodes and restart a leader | Log agreement and a sequential store |
+| 49 | Embedded UI toolkit | Lay out widgets, dispatch events and repaint dirty regions | Full redraws and event traces |
+| 50 | Proverb frontend | Tokenize and parse repository sources, including rejected inputs | The Rust frontend's tokens, spans and diagnostics |
+
+## Adding a program
+
+1. Give it a package named after its directory. Keep the implementation in
+   `src/lib.prvb`, the benchmark and a self-checking entry point in
+   `src/main.prvb`, and independent client tests in `tests/`.
+2. Document the supported subset, the guarantees in its signatures, and
+   what only the tests check. Include boundary cases and a deliberate
+   mistake that the compiler or test suite catches.
+3. Export `pub extern fn bench(seed: u32) -> u32`. Derive the input from the
+   seed and consume the result. Record the workload, starting seed, four
+   expected answers for descending seeds and a positive multiple of four
+   calls in [bench.json](lz4/bench.json). Keep setup costs explicit.
+4. Run the tests and both benchmarks, record the initial measurements with
+   their environment, and link the program in the table. Keep a reduced
+   regression case for each compiler failure.

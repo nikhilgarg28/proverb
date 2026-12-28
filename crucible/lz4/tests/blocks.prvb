@@ -1,0 +1,104 @@
+use lz4::decode;
+
+fn check(block: &[u8], expected: &[u8]) needs(&Abort) {
+    let mut bytes = [0xa5u8; 64];
+    let result = decode(&block, &mut bytes[..]);
+    let size = match result {
+        Some(n) => n,
+        None => return assert(false),
+    };
+    assert(size == expected.len());
+    let mut i = 0usize;
+    while i < expected.len() {
+        assert(i < 64);
+        assert(bytes[i] == expected[i]);
+        i += 1;
+    }
+    if size < 64 {
+        assert(bytes[size] == 0xa5);
+    }
+}
+
+fn reject(block: &[u8]) needs(&Abort) {
+    let mut bytes = [0u8; 64];
+    if let Some(_) = decode(&block, &mut bytes[..]) {
+        assert(false);
+    }
+}
+
+#[test]
+fn empty_block() needs(Abort) {
+    let block = [0u8];
+    let mut empty: [u8; 0] = [];
+    assert(decode(&block[..], &mut empty[..]).is_some());
+    reject(&empty[..]);
+}
+
+#[test]
+fn literal_extension_zero() needs(Abort) {
+    let block = [0xf0u8, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+    let expected = [1u8, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+    check(&block[..], &expected[..]);
+    let mut short = [0u8; 14];
+    assert(decode(&block[..], &mut short[..]).is_none());
+}
+
+#[test]
+fn overlapping_match_and_exact_fit() needs(Abort) {
+    let block = [0x23u8, 97, 98, 2, 0, 0x50, 1, 2, 3, 4, 5];
+    let expected = [97u8, 98, 97, 98, 97, 98, 97, 98, 97, 1, 2, 3, 4, 5];
+    check(&block[..], &expected[..]);
+    let mut exact = [0u8; 14];
+    assert(decode(&block[..], &mut exact[..]).is_some());
+    let mut short = [0u8; 8];
+    assert(decode(&block[..], &mut short[..]).is_none());
+}
+
+#[test]
+fn extended_match() needs(Abort) {
+    let block = [0x1fu8, 42, 1, 0, 255, 1, 0x50, 1, 2, 3, 4, 5];
+    let mut bytes = [0u8; 281];
+    let result = decode(&block[..], &mut bytes[..]);
+    assert(
+        match result {
+            Some(n) => n == 281,
+            None => false,
+        },
+    );
+    let mut i = 0usize;
+    while i < 276 {
+        assert(bytes[i] == 42);
+        i += 1;
+    }
+    assert(bytes[276] == 1 && bytes[280] == 5);
+}
+
+#[test]
+fn truncated_input() needs(Abort) {
+    let literals = [0x30u8, 1, 2];
+    let extension = [0xf0u8, 255];
+    let offset = [0x10u8, 1, 1];
+    let count = [0x1fu8, 1, 1, 0, 255];
+    reject(&literals[..]);
+    reject(&extension[..]);
+    reject(&offset[..]);
+    reject(&count[..]);
+}
+
+#[test]
+fn invalid_distances() needs(Abort) {
+    let zero = [0x13u8, 7, 0, 0, 0x50, 1, 2, 3, 4, 5];
+    let far = [0x13u8, 7, 2, 0, 0x50, 1, 2, 3, 4, 5];
+    reject(&zero[..]);
+    reject(&far[..]);
+}
+
+#[test]
+fn terminal_restrictions() needs(Abort) {
+    let missing = [0x13u8, 7, 1, 0];
+    let short = [0x18u8, 7, 1, 0, 0x40, 1, 2, 3, 4];
+    let late = [0x10u8, 7, 1, 0, 0x50, 1, 2, 3, 4, 5];
+    reject(&missing[..]);
+    reject(&short[..]);
+    reject(&late[..]);
+}
