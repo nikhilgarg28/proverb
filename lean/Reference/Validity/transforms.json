@@ -140,6 +140,19 @@
     }
   },
   "Core checking": {
+    "PointerReturn": {
+      "Reference.Validity.PointerReturn.allowed": ["eligible"],
+      "evidence": ["only_named", "unchanged"],
+      "stage": ["execution", "stage"],
+      "verdict Reference.Validity.PointerReturn.admit": ["admitted"],
+      "verdict Reference.Validity.PointerReturn.after": ["result"]
+    },
+    "AddressWitness": {
+      "Reference.Validity.Stage.check": ["not_loaded", "other", "unnamed"],
+      "evidence": ["far", "first", "optional", "same_elements"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.AddressWitness.recover": ["recovered"]
+    },
     "LawReview": {
       "Reference.Validity.LawReview.review": ["failure", "incomplete", "success"],
       "evidence": ["untouched"],
@@ -395,6 +408,29 @@
     }
   },
   "Execution": {
+    "ReturnCases": {
+      "Reference.Validity.PointerReturn.admit": ["null", "unproved"],
+      "Reference.Validity.PointerReturn.after": ["named", "not_original", "round_trip"],
+      "evidence": ["erased"]
+    },
+    "PointerCases": {
+      "Reference.Validity.PointerOrder.cmp": ["across_runs", "reuse"],
+      "Reference.Validity.Stage.check": ["cross", "without_rights"],
+      "evidence": ["boundary", "identity_fails"]
+    },
+    "PointerCall": {
+      "Reference.Validity.PointerCall.invoke": ["invoked"],
+      "Reference.Validity.PointerCall.select": ["excluded"],
+      "Reference.Validity.Stage.check": ["refused"],
+      "evidence": ["callable", "unchanged"],
+      "stage": ["execution", "pipeline", "stage"],
+      "verdict Reference.Validity.PointerCall.select": ["selected"],
+      "verdict Reference.Validity.Stage.check": ["accepted"]
+    },
+    "PointerOrder": {
+      "Reference.Validity.PointerOrder.cmp": ["addresses"],
+      "evidence": ["methods", "ordered", "total"]
+    },
     "LibraryCases": {
       "Reference.Validity.LibraryCases.execute": ["early"],
       "Reference.Validity.LibraryLink.link": ["erased"],
@@ -578,6 +614,20 @@
     }
   },
   "Proof obligations": {
+    "PointerIdentity": {
+      "Reference.Validity.PointerIdentity.access": ["no_right"],
+      "Reference.Validity.PointerIdentity.copy": ["copied"],
+      "Reference.Validity.PointerIdentity.erase": ["erased", "runtime"],
+      "evidence": ["cannot_substitute", "fresh", "identity", "no_gain"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.PointerIdentity.access": ["exact_right"]
+    },
+    "PointerSpace": {
+      "Reference.Validity.PointerSpace.addr": ["formula", "same_block"],
+      "Reference.Validity.PointerSpace.bits": ["nullable"],
+      "Reference.Validity.PointerSpace.elem": ["slot", "slots", "zero_size"],
+      "evidence": ["element"]
+    },
     "MethodDependencies": {
       "Reference.Validity.LawReview.review": ["components", "inherited"],
       "Reference.Validity.MethodDependencies.recursion": ["descent"],
@@ -1963,6 +2013,13 @@
     }
   },
   "Source typing": {
+    "AddressUse": {
+      "Reference.Validity.AddressUse.positive": ["grant"],
+      "Reference.Validity.AddressUse.resolve": ["no_cast"],
+      "evidence": ["in_logic", "inputs", "sound", "unbacked"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.AddressUse.resolve": ["resolved"]
+    },
     "RestateGuards": {
       "Reference.Validity.ContractExamples.accepted": ["hidden", "measured", "step"],
       "Reference.Validity.RestateGuards.views": ["clients"]

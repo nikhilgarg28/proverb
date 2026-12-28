@@ -713,6 +713,56 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Pointer comparisons and logical identity
+
+[PointerSpace](PointerSpace.lean) uses the existing
+[ghost model](../../Proverb/Identity.lean) for a cell's origin and path.
+A location also carries a block and a byte offset. In one execution,
+each block has a base word. Add the offset modulo 2⁶⁴ to obtain the
+observable address from chapter 149. A pointer has a positive address.
+A bare logical location can have address zero. This interpretation also
+covers zero-sized elements and old allocations whose storage has since
+been reused.
+
+[PointerOrder](PointerOrder.lean) gives the four comparison entries
+of `gen.std.pointer` and proves the model laws on all pointers in that
+execution. [PointerCall](PointerCall.lean) admits same-type data pointer
+operands and borrows the pointers. No pointee operation or permission
+is required. [PointerCases](PointerCases.lean) compares two different
+allocations, exhibits equal addresses at a block boundary with different
+bounds and reverses the order by changing only the placement.
+
+[PointerIdentity](PointerIdentity.lean) covers `mem.cell.identity`.
+A copy retains the full location. Distinct slot paths survive even at
+stride zero. The issuance history prevents a fresh origin from colliding
+with a previous one. Transport cannot substitute one cell for a different
+cell that compares equal. Access here tests an exact location against
+the rights already available for the requested type and operation.
+Erasure commutes with any encoding of the underlying block addresses.
+The proof preserves list length and arbitrary surrounding state.
+
+[AddressUse](AddressUse.lean) checks the contexts for `mem.addr` after
+method resolution. A block address is logical. The word of a pointer or
+nullable pointer can also be an asm input outside a closure. The fact
+that a location has a positive address comes directly from a grant at
+that location. This leaves ordinary reasoning by equality available.
+
+[AddressWitness](AddressWitness.lean) and [PointerReturn](PointerReturn.lean)
+give the exact outcome of `core.rval.ptr` at a resolved exit. The input
+includes the register's word, class and readability for a copy, the
+requested and supplied snapshot types, and the result of checking the
+address proof. An unnamed value cannot be recovered even when some
+pointer has those bits. [ReturnCases](ReturnCases.lean) proves that
+returning a named pointer leaves the word and caller state unchanged.
+If the word came from one pointer and the program names a second pointer
+at that address, the returned value is the second one.
+
+The fixture witnesses cover these projections of the programs. Claims
+about entering asm, correct grant creation, memory instructions, optimizer
+constraints and physical layout remain with their respective rules.
+The numeric comparison and register results here are semantic judgments.
+The endpoints that prove agreement with emitted code remain open.
+
 ### Compiling tuple comparisons
 
 [TupleCatalog](TupleCatalog.lean) describes the comparison declarations of

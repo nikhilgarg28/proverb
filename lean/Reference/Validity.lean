@@ -302,6 +302,15 @@ import Reference.Validity.TupleLinks
 import Reference.Validity.LibraryProgram
 import Reference.Validity.TupleCode
 import Reference.Validity.LibraryCases
+import Reference.Validity.PointerSpace
+import Reference.Validity.PointerOrder
+import Reference.Validity.PointerCall
+import Reference.Validity.PointerIdentity
+import Reference.Validity.PointerCases
+import Reference.Validity.AddressUse
+import Reference.Validity.AddressWitness
+import Reference.Validity.PointerReturn
+import Reference.Validity.ReturnCases
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases

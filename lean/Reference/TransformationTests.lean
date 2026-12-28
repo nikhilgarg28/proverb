@@ -1435,6 +1435,39 @@ example (mode : Mode) :
 
 end
 
+section
+open Validity.PointerCases
+
+example : RuleTask.apply (some (Transforms.PointerCall.stage
+    (.compare (.data 1) (.data 2) .ord))) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.PointerCall.pipeline
+    (args (cell 1 5) (cell 2 6) []) (.compare (.data 3) (.data 3) .eq))) .pending =
+    .advance (.filled (.inl true,[])) := rfl
+
+example : RuleTask.apply (some (Transforms.PointerIdentity.stage
+    [(cell 1 5).val] (cell 2 6).val)) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.AddressUse.stage reused .input
+    (.nullable none))) .pending = .advance (.filled (.inl 0)) := rfl
+
+example : RuleTask.apply (some (Transforms.AddressUse.stage reused .input
+    (.pointerBlock (cell 1 5)))) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.AddressWitness.stage reused 8192
+    .missing)) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.PointerReturn.execution reused 8192
+    (Validity.ReturnCases.exit ⟨8,false⟩) [(cell 1 5).val]
+    (.named (some (cell 2 6)) rfl))) .pending =
+    .advance (.filled (some (cell 2 6),[(cell 1 5).val])) := rfl
+
+example : RuleTask.apply (some (Transforms.PointerReturn.stage reused 8192
+    { Validity.ReturnCases.exit ⟨8,false⟩ with position := .operand }
+    (.named (some (cell 2 6)) rfl))) .pending = .reject () := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -1597,7 +1630,12 @@ run_cmd do
         `Reference.Validity.LibraryUse, `Reference.Validity.LibraryCode,
         `Reference.Validity.LibraryLink, `Reference.Validity.TupleLinks,
         `Reference.Validity.LibraryProgram, `Reference.Validity.TupleCode,
-        `Reference.Validity.LibraryCases].any
+        `Reference.Validity.LibraryCases,
+        `Reference.Validity.PointerSpace, `Reference.Validity.PointerOrder,
+        `Reference.Validity.PointerCall, `Reference.Validity.PointerIdentity,
+        `Reference.Validity.PointerCases, `Reference.Validity.AddressUse,
+        `Reference.Validity.AddressWitness, `Reference.Validity.PointerReturn,
+        `Reference.Validity.ReturnCases].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

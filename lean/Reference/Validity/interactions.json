@@ -4625,5 +4625,104 @@
         "scope": "Both implementations preserve the lexicographic result and exact number of component calls."
       }
     ]
+  },
+  "Pointer comparisons, logical identity and placed words": {
+    "rules": [
+      "asm.mem.wrap",
+      "core.rval.ptr",
+      "gen.std",
+      "gen.std.logical",
+      "gen.std.pointer",
+      "mem.addr",
+      "mem.cell.identity",
+      "mem.model"
+    ],
+    "open": "Connect the location and permission projections to allocation, typed memory, the full asm program and target representation.",
+    "evidence": [
+      {
+        "proof": "PointerOrder.total",
+        "rules": [
+          "gen.std.pointer",
+          "gen.std.logical"
+        ],
+        "scope": "Every placement induces the required logical total order up to equivalence."
+      },
+      {
+        "proof": "PointerOrder.ordered",
+        "rules": [
+          "gen.std.pointer",
+          "gen.std"
+        ],
+        "scope": "A word comparison is a lawful runtime Ord for that model."
+      },
+      {
+        "proof": "PointerSpace.zero_size",
+        "rules": [
+          "gen.std.pointer",
+          "mem.cell.identity",
+          "mem.model"
+        ],
+        "scope": "Zero-sized slots may compare equal and still have different identities."
+      },
+      {
+        "proof": "PointerSpace.same_block",
+        "rules": [
+          "gen.std.pointer",
+          "mem.addr"
+        ],
+        "scope": "Equal allocation and offset suffice for equality of the compared words."
+      },
+      {
+        "proof": "PointerSpace.element",
+        "rules": [
+          "mem.addr",
+          "asm.mem.wrap"
+        ],
+        "scope": "Element addresses and the base formula use the same modular arithmetic."
+      },
+      {
+        "proof": "PointerIdentity.no_gain",
+        "rules": [
+          "gen.std.pointer",
+          "mem.cell.identity"
+        ],
+        "scope": "A comparison preserves access outcomes even when the compared words are identical."
+      },
+      {
+        "proof": "PointerCases.reuse",
+        "rules": [
+          "gen.std.pointer",
+          "mem.addr",
+          "mem.cell.identity",
+          "mem.model"
+        ],
+        "scope": "One placement separates allocation, ghost identity and address equality."
+      },
+      {
+        "proof": "PointerReturn.only_named",
+        "rules": [
+          "core.rval.ptr",
+          "mem.model"
+        ],
+        "scope": "Only an exit with a named snapshot can recover a pointer from a number."
+      },
+      {
+        "proof": "PointerReturn.unchanged",
+        "rules": [
+          "mem.cell.identity",
+          "core.rval.ptr"
+        ],
+        "scope": "This exit confers no access rights."
+      },
+      {
+        "proof": "ReturnCases.not_original",
+        "rules": [
+          "gen.std.pointer",
+          "mem.addr",
+          "core.rval.ptr"
+        ],
+        "scope": "A second pointer with the same bits survives the register round trip as the named result."
+      }
+    ]
   }
 }

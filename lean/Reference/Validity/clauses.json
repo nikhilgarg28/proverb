@@ -1,4 +1,18 @@
 {
+  "asm.mem.wrap": {
+    "open": "Prove the stronger bound for an element backed by its own Grant and distinguish it from the base Grant alone. Account for all listed restrictions on what is built and subsequent amendments.",
+    "parts": [
+      {
+        "quote": "This changes `asm.mem.right`: `l.elem<T>(i).addr()` is `(l.addr() + i * size_of<T>()) mod 2^64`.",
+        "scope": "At arbitrary locations, the element address is modular even when a mathematical stride times index is a complete multiple of the address space.",
+        "proofs": [
+          "PointerSpace.element",
+          "AddressWitness.same_elements",
+          "AddressWitness.far"
+        ]
+      }
+    ]
+  },
   "cfg.helpers": {
     "open": "Check placement of all supplied attributes, including disabled attributes. Prove source boundaries, normal checks of both branches and downstream use.",
     "parts": [
@@ -1524,6 +1538,69 @@
       }
     ]
   },
+  "core.rval.ptr": {
+    "complete": "Chapter 158 at a resolved candidate for returning a pointer from a word. The register value, register class, copy permission, term type and checked address proof are supplied by their own judgments. Missing, invalid or absent evidence supplies no equality. Selection of the actual machine instruction belongs to core.asm.ptr.code.",
+    "parts": [
+      {
+        "quote": "``` rv ::= .. | ptr Q p as q # h the pointer whose address the register p holds ``` It is a value of the pointer type `Q`, and its content is `q`.",
+        "scope": "An accepted result has the specified pointer type and the exact named snapshot. A non-optional result cannot be null.",
+        "exhaustive": "The characterization is necessary and sufficient over both forms of pointer, every pointee identity, all words and every supplied evidence value.",
+        "proofs": [
+          "PointerReturn.admitted",
+          "AddressWitness.recovered",
+          "ReturnCases.null"
+        ]
+      },
+      {
+        "quote": "- `p` is what a general register holds, a `u64` `t`, and may be read as for a copy of it. - `q` is a logical term of the snapshot type of `Q`, and `h : @(t === q.addr())`. It is erased.",
+        "scope": "Require a readable general register, a logical term at the requested snapshot type and a checked proof that the word is its address. Erasure projects the result to the unchanged register word.",
+        "exhaustive": "Copyability, register class, type equality and proof validity are separately required. A missing proof fails for every word even when equality would hold.",
+        "proofs": [
+          "PointerReturn.eligible",
+          "PointerReturn.admitted",
+          "ReturnCases.unproved",
+          "ReturnCases.erased"
+        ]
+      },
+      {
+        "quote": "The statement stands outside asm code, so a block's register is read after its `end asm`. It changes nothing. In source it is `r.ptr(q)`, as a value that leaves a block.",
+        "scope": "The source result leaves the block. Its Core operation occurs after the block and acts as an identity on the entire store.",
+        "exhaustive": "The only admitted position is a block exit, excluding an instruction operand and a logical read. This operation preserves arbitrary state.",
+        "proofs": [
+          "PointerReturn.result",
+          "PointerReturn.only_named",
+          "ReturnCases.round_trip"
+        ]
+      },
+      {
+        "quote": "No other form of the core gives a pointer for a number. The value gives no right to memory, as no `Ptr` does.",
+        "scope": "No ordinary cast or untyped read is admitted. The right to use the pointed-to memory is unchanged.",
+        "exhaustive": "An output requires the named form with a proof. The frame theorem covers any projection of the caller state to rights.",
+        "proofs": [
+          "PointerReturn.only_named",
+          "PointerReturn.unchanged",
+          "AddressWitness.unnamed"
+        ]
+      },
+      {
+        "quote": "Many pointers may have one address, and `h` does not say that `q` is the one that was loaded. So a proof about the result speaks of the `q` that the program named, and of the address alone where it asks which pointer some other place holds.",
+        "scope": "No identity of the original pointer is inferred. A second named pointer of the same address is the result, even if its origin differs from that of the loaded pointer.",
+        "exhaustive": "Every pair with a common word can be used in this way. The reuse witness refutes the stronger identity claim.",
+        "proofs": [
+          "AddressWitness.other",
+          "AddressWitness.not_loaded",
+          "ReturnCases.named",
+          "ReturnCases.not_original"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/asm-code/number-as-pointer.reject.json": "ReturnCases.unproved",
+      "litmus-packages/asm-code/one-address-is-not-one-pointer.reject.json": "ReturnCases.not_original",
+      "litmus-packages/asm-code/pointer-through-a-register.accept.json": "ReturnCases.round_trip",
+      "litmus-packages/asm-code/two-pointers-of-one-address.accept.json": "ReturnCases.named"
+    }
+  },
   "core.syntax.decls": {
     "open": "Show that admission guarantees unique lookup, validate each declaration family and admission order, and justify library reuse. The kernel context proof explicitly requires unique enum and union names.",
     "parts": [
@@ -2559,7 +2636,7 @@
       },
       {
         "quote": "| `Ord` | `Eq`, with `ModelOf<Self>: TotalOrder` | `cmp` agrees with the model's order, and is `Equal` exactly when the models are equivalent | | `PartialOrd` | `PartialEq` | `partial_cmp` agrees with a partial order on the model |",
-        "scope": "A total comparator is determined by its model order, reports Equal exactly on equivalent models and agrees with the Eq method. The boolean partial comparator always returns the total direction. Both levels use the corresponding equality parent. Neither direction means unordered. Agreement determines the result uniquely even across grades with the same model order. A total comparison cannot be unordered. An IEEE partial comparison agrees with the logical model. Neither Eq nor Ord is possible for this relation.",
+        "scope": "A total comparator is determined by its model order, reports Equal exactly on equivalent models and agrees with the Eq method. The boolean partial comparator always returns the total direction. Both levels use the corresponding equality parent. Neither direction means unordered. Agreement determines the result uniquely even across grades with the same model order. A total comparison cannot be unordered. An IEEE partial comparison agrees with the logical model. Neither Eq nor Ord is possible for this relation. For pointers, all four entries agree with one comparison of words. Their effects preserve the state and the partial comparison is always ordered.",
         "proofs": [
           "ModelOrder.equal",
           "ModelOrder.comparison",
@@ -2582,7 +2659,10 @@
           "OrderCases.lawful",
           "IeeeMethod.equality",
           "IeeeMethod.runtime",
-          "IeeeMethod.unavailable"
+          "IeeeMethod.unavailable",
+          "PointerOrder.ordered",
+          "PointerOrder.methods",
+          "PointerCall.invoked"
         ]
       },
       {
@@ -3042,7 +3122,7 @@
       },
       {
         "quote": "| `TotalOrder: Equiv` | `le(a, b) -> Prop`; a total order whose two-way case is `equiv` |",
-        "scope": "The two-way case is equivalence and order respects equivalent representatives in both arguments. Directions are unique. Given totality, existence of a direction for every pair is equivalent to a case proof for each directed comparison. Under the owner decision recorded in RFC 0179 on #951, every TotalOrder entry supplies le_decidable. Installation checks this particular member separately from the other laws. A generic call yields the directed disjunction and leaves the surrounding runtime state unchanged. Key forwards the proof to Nat. All tuple arities obtain case proofs from their components, subject to library lookup. RFC 0060 adds PartialOrder over PartialEquiv and makes TotalOrder inherit it. Transitivity and the tie law hold on the whole model carrier. The proofs lift both levels to products, sequences and the two sums. They also exhibit a non-reflexive relation that cannot support a total order. Each order level requires the applicable parent entries and proof bodies. IEEE comparison satisfies the partial laws but fails reflexivity and totality. Logical and runtime comparisons share those laws on the clamp example. Given Equiv, the full set of logical proof signatures is equivalent to the order judgment. Both runtime comparison guarantees follow from that same model and the comparison contract. A selected implementation satisfies precisely the logical member requirements for its level. All successful paths through the hierarchy produce the same comparison term. The aggregate of the required member proofs is equivalent to the existence of a complete declaration.",
+        "scope": "The two-way case is equivalence and order respects equivalent representatives in both arguments. Directions are unique. Given totality, existence of a direction for every pair is equivalent to a case proof for each directed comparison. Under the owner decision recorded in RFC 0179 on #951, every TotalOrder entry supplies le_decidable. Installation checks this particular member separately from the other laws. A generic call yields the directed disjunction and leaves the surrounding runtime state unchanged. Key forwards the proof to Nat. All tuple arities obtain case proofs from their components, subject to library lookup. RFC 0060 adds PartialOrder over PartialEquiv and makes TotalOrder inherit it. Transitivity and the tie law hold on the whole model carrier. The proofs lift both levels to products, sequences and the two sums. They also exhibit a non-reflexive relation that cannot support a total order. Each order level requires the applicable parent entries and proof bodies. IEEE comparison satisfies the partial laws but fails reflexivity and totality. Logical and runtime comparisons share those laws on the clamp example. Given Equiv, the full set of logical proof signatures is equivalent to the order judgment. Both runtime comparison guarantees follow from that same model and the comparison contract. A selected implementation satisfies precisely the logical member requirements for its level. All successful paths through the hierarchy produce the same comparison term. The aggregate of the required member proofs is equivalent to the existence of a complete declaration. The pointer instance uses the same order laws over every pointer at the selected placement, with a direct proof by cases on the words.",
         "proofs": [
           "ModelOrder.unique",
           "ModelOrder.directions",
@@ -3119,7 +3199,8 @@
           "LogicalMembers.possible",
           "LogicalUse.exact_term",
           "LogicalUse.coherent",
-          "LogicalUse.before"
+          "LogicalUse.before",
+          "PointerOrder.total"
         ],
         "authority": {
           "rfc": "0060",
@@ -3469,6 +3550,86 @@
         ]
       }
     ]
+  },
+  "gen.std.pointer": {
+    "complete": "The inputs are resolved pointee type identities and readable pointer operands in one execution. Comparison sees their words and preserves the entire caller state. A change of placement can reverse the result. The register rule of chapter 158 is separate from an integer cast.",
+    "parts": [
+      {
+        "quote": "`Ptr<T>` implements `PartialEq`, `Eq`, `PartialOrd` and `Ord` for same-type pointers by their runtime addresses, including unrelated allocations.",
+        "scope": "A checked selection requires same-type data pointers. All four entries use the same address equivalence and total order. The result and unchanged caller state characterize every successful call.",
+        "exhaustive": "The equivalence, order and result proofs are uniform in the placement, type identities, method grade and operands. Any other operand shape fails at selection.",
+        "proofs": [
+          "PointerOrder.ordered",
+          "PointerOrder.methods",
+          "PointerOrder.addresses",
+          "PointerCall.selected",
+          "PointerCall.callable",
+          "PointerCall.invoked",
+          "PointerCall.accepted",
+          "PointerCall.refused",
+          "PointerCases.cross"
+        ]
+      },
+      {
+        "quote": "It requires neither a bound on `T` nor permission to read it.",
+        "scope": "No component operation is needed for any pointee identity. Both operands are shared and the call preserves arbitrary permission state. The empty list works.",
+        "exhaustive": "The entry judgment has no premise on the pointee. The state is universally quantified, including empty rights, with no access to either referent.",
+        "proofs": [
+          "PointerCall.unchanged",
+          "PointerCases.without_rights",
+          "PointerIdentity.no_gain"
+        ]
+      },
+      {
+        "quote": "The model's relation is address equivalence/order, retaining distinct erased cell identities.",
+        "scope": "The full pointer survives copying. Address equivalence and the two-way case of the order agree. Runtime comparison factors through placement alone, including zero-sized cells.",
+        "exhaustive": "The total-order laws including comparison by cases hold on the whole pointer carrier. Observations forget ghost identity for any list of pointers.",
+        "proofs": [
+          "PointerOrder.total",
+          "PointerSpace.same_block",
+          "PointerSpace.zero_size",
+          "PointerIdentity.copied",
+          "PointerIdentity.runtime"
+        ]
+      },
+      {
+        "quote": "Equal addresses do not prove logical sameness, a shared allocation, bounds or access authority.",
+        "scope": "Neither logical identity, a common block, bounds nor permission follows from equal words. Distinct cells cannot be substituted by any chain of checked replacements. Even a named register result may denote another pointer.",
+        "exhaustive": "The countermodels separate each proposed consequence. The negative substitution result quantifies over all permitted transport sequences.",
+        "proofs": [
+          "PointerIdentity.cannot_substitute",
+          "PointerIdentity.no_right",
+          "PointerCases.reuse",
+          "PointerCases.identity_fails",
+          "PointerCases.boundary",
+          "AddressWitness.not_loaded",
+          "ReturnCases.not_original"
+        ]
+      },
+      {
+        "quote": "The order belongs to that execution, not a promised order across runs.",
+        "scope": "Two placements give opposite answers at the same logical locations.",
+        "exhaustive": "This refutes a fixed inter-execution order. The per-execution ordering proof allows any choice of block bases.",
+        "proofs": [
+          "PointerCases.across_runs"
+        ]
+      },
+      {
+        "quote": "This admits neither function-pointer comparisons nor pointer/integer casts.",
+        "scope": "No function pointer comparison or pointer and integer cast is licensed by the comparison judgment.",
+        "exhaustive": "The type selection characterization excludes every other request, including same-signature functions and both directions of conversion.",
+        "proofs": [
+          "PointerCall.excluded",
+          "PointerCall.callable"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/type-numeric/pointer-identity.accept.prvb": "PointerIdentity.copied",
+      "litmus/type-numeric/pointer-identity.reject.prvb": "PointerCases.identity_fails",
+      "litmus/type-numeric/pointer-order.accept.prvb": "PointerCases.without_rights",
+      "litmus/type-numeric/pointer-order.reject.prvb": "PointerCases.cross"
+    }
   },
   "gen.std.tuple-impl": {
     "parts": [
@@ -9515,14 +9676,150 @@
       }
     ]
   },
-  "mem.cell.identity": {
-    "open": "Prove the creation and preservation of origins and paths, their relation to authority and the erasure of the logical description.",
+  "mem.addr": {
+    "complete": "Chapter 149 at the resolved address operations. A placement maps block names to arbitrary 64-bit bases. The input context has already checked register and target restrictions. Positivity records facts supplied directly by this rule. Additional facts can follow from ordinary proofs.",
     "parts": [
       {
-        "quote": "Distinct cells, including adjacent zero-sized cells, have distinct identities even when their byte addresses are equal.",
-        "scope": "For any logical description carrying a cell identity, transport cannot identify indices of different cells even at the same address.",
+        "quote": "`q.addr()`, for a `Ptr` `q`, is its virtual address, a `u64` above 0. It exists in logic, and at run time in the inputs of an asm block. For an `Option<Ptr<T>>` it is the address in `Some`, and 0 for `None`.",
+        "scope": "Every pointer has a positive 64-bit word. Logical and permitted asm input queries return the same address. Runtime uses elsewhere, including inside closures, fail. None alone has the zero representation.",
+        "exhaustive": "The success judgment covers each context and receiver. It accounts for every pointer and nullable value, and positivity is part of admitting a pointer.",
         "proofs": [
+          "PointerSpace.nullable",
+          "AddressUse.resolved",
+          "AddressUse.in_logic",
+          "AddressUse.inputs",
+          "AddressUse.no_cast",
+          "AddressUse.sound",
+          "AddressWitness.optional",
+          "AddressWitness.first",
+          "ReturnCases.round_trip",
+          "ReturnCases.null",
+          "ReturnCases.erased"
+        ]
+      },
+      {
+        "quote": "`q.block_addr()` is the allocation that `q` points into and the byte within it, a `BlockAddr`, and exists in logic only. A `Loc` has the same two functions. They are related by q.addr() === (base(q.block_addr().blk) + q.block_addr().off) mod 2^64 where nothing is known of the logic function `base`.",
+        "scope": "The logical projection keeps the allocation and byte offset. A location has both logical projections. The number uses modular addition, with no order or uniqueness assumption on bases.",
+        "exhaustive": "Every base map and offset is allowed. Projection to a block address has no runtime case. The element equation includes arbitrary sizes, indices and wraparound.",
+        "proofs": [
+          "PointerSpace.formula",
+          "PointerSpace.element",
+          "AddressUse.resolved",
+          "AddressUse.inputs",
+          "AddressWitness.same_elements",
+          "AddressWitness.far"
+        ]
+      },
+      {
+        "quote": "So pointers with equal `block_addr` have equal addresses, and equal addresses say nothing about pointers: an address may be used again after a free, and the end of one allocation may be the start of another.",
+        "scope": "A common allocation and offset imply equal words. Reused addresses and adjacent allocations show that equality in reverse is invalid. A proof with a named snapshot recovers that name alone.",
+        "exhaustive": "The implication holds at arbitrary locations and placements. Separate witnesses invalidate the converse, including after a register read.",
+        "proofs": [
+          "PointerSpace.same_block",
+          "PointerCases.reuse",
+          "PointerCases.identity_fails",
+          "PointerCases.boundary",
+          "AddressWitness.recovered",
+          "AddressWitness.unnamed",
+          "AddressWitness.other",
+          "AddressWitness.not_loaded",
+          "ReturnCases.named",
+          "ReturnCases.not_original"
+        ]
+      },
+      {
+        "quote": "No proof gets \"above 0\" for a `Loc`, which need not be where any pointer points, except for the cell of a `Grant` in scope (`asm.mem.right`). For a `Ptr` it is a trusted fact, as that a `Ptr` is never null is today.",
+        "scope": "For a bare location the immediate positivity fact is present exactly at the cell of an in-scope grant. An unbacked location may have address zero. Every pointer carries its own nonzero proof.",
+        "exhaustive": "The trigger is exact for any set of visible grant locations. Its soundness needs only their promised positive addresses. No nonzero premise is imposed on other locations.",
+        "proofs": [
+          "AddressUse.grant",
+          "AddressUse.sound",
+          "AddressUse.unbacked"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/asm-code/address-as-pointer.reject.json": "AddressWitness.unnamed",
+      "litmus-packages/asm-code/element-address-may-wrap.reject.json": "AddressWitness.far",
+      "litmus-packages/asm-code/equal-locations-equal-addresses.accept.json": "AddressWitness.same_elements",
+      "litmus-packages/asm-code/one-address-is-not-one-pointer.reject.json": "ReturnCases.not_original",
+      "litmus-packages/asm-code/pointer-or-null-from-memory.accept.json": "AddressWitness.optional",
+      "litmus-packages/asm-code/two-pointers-of-one-address.accept.json": "ReturnCases.named",
+      "litmus-packages/asm-code/usize-from-memory.accept.json": "AddressWitness.first"
+    }
+  },
+  "mem.cell.identity": {
+    "complete": "Model a cell by its issued origin and path using Proverb.CellId. The right set is the projection of already checked access permissions for one type and operation. Creation, fraction accounting, memory safety and target layout have separate rules.",
+    "parts": [
+      {
+        "quote": "A pointer's logical description also carries a cell identity: an opaque origin and a slot or path within that origin. A pointer copy preserves it.",
+        "scope": "The pointer snapshot carries a cell identified exactly by its origin and path. A copy retains both and the caller state.",
+        "exhaustive": "The identity projection is characterized in both directions for arbitrary origins and paths. Copying also preserves the word at every placement.",
+        "proofs": [
+          "PointerIdentity.identity",
+          "PointerIdentity.copied"
+        ]
+      },
+      {
+        "quote": "Distinct cells, including adjacent zero-sized cells, have distinct identities even when their byte addresses are equal.",
+        "scope": "A slot appends its index to the path. Equality of child identities is equivalent to equal parent identities and indices. A later fresh creation cannot reuse an earlier origin. Different slots with stride zero have one byte address but cannot be interchanged.",
+        "exhaustive": "The slot proof uses arbitrary depths, strides and indices and agrees with the existing ghost model. The freshness proof covers arbitrary creation histories satisfying the issuance premises.",
+        "proofs": [
+          "PointerSpace.slot",
+          "PointerSpace.slots",
+          "PointerSpace.zero_size",
+          "PointerIdentity.fresh",
+          "PointerIdentity.cannot_substitute",
+          "PointerCases.identity_fails",
           "TransportCases.no_address_cast"
+        ]
+      },
+      {
+        "quote": "Cell identity, ownership and physical address are separate: neither address equality nor a newly chosen identity grants authority to access a cell.",
+        "scope": "Access at this boundary requires an exact right to the location. Neither comparing pointers nor obtaining a pointer by name from a register changes the rights. An unheld identity fails even at the same address.",
+        "exhaustive": "Every supplied list of usable rights is covered. For any observation of rights in caller state, both pointer operations preserve it.",
+        "proofs": [
+          "PointerIdentity.exact_right",
+          "PointerIdentity.no_right",
+          "PointerIdentity.no_gain",
+          "PointerCall.unchanged",
+          "PointerCases.reuse",
+          "PointerReturn.unchanged"
+        ]
+      },
+      {
+        "quote": "Origins and paths erase; they add no pointer word, payload byte or runtime counter.",
+        "scope": "Erasing any list gives precisely the list of encoded block addresses, with one word per pointer and the entire surrounding state unchanged.",
+        "exhaustive": "Equality to the underlying encoder on the projection excludes an extra field, payload bytes or counter changes for all lengths and encoders.",
+        "proofs": [
+          "PointerIdentity.erased",
+          "PointerIdentity.runtime"
+        ]
+      }
+    ]
+  },
+  "mem.model": {
+    "open": "Formalize the allocation world and arithmetic, the null address, and the agreement obligation for target execution. Complete the amendments in chapters 121 and 158 on number and pointer use.",
+    "parts": [
+      {
+        "quote": "There are no casts between pointers and integers.",
+        "scope": "A number can supply a named pointer at a register exit with an address proof. The address observation has no ordinary runtime cast.",
+        "proofs": [
+          "AddressUse.no_cast",
+          "AddressWitness.recovered",
+          "AddressWitness.unnamed",
+          "PointerReturn.only_named"
+        ]
+      },
+      {
+        "quote": "Allocation assets and cell identities are distinct from their placement at observable target addresses. Distinct zero-sized cells, and old and new allocations after address reuse, may have equal runtime addresses without equal logical identities. Pointer comparison observes that placement; the model and backend must agree on its address equivalence and order without exposing an integer cast or using logical allocation order as physical address order.",
+        "scope": "At a fixed placement, runtime comparison depends only on the placed words. Cell identity may still distinguish slots with no bytes and allocations using the same address. Changing placement can reverse a comparison.",
+        "proofs": [
+          "PointerSpace.zero_size",
+          "PointerOrder.addresses",
+          "PointerIdentity.runtime",
+          "PointerCases.reuse",
+          "PointerCases.across_runs"
         ]
       }
     ]

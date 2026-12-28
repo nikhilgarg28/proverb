@@ -74,7 +74,14 @@ theorem required (qs : List (Request val)) (xs target ys : List I) :
   rw [← executed,requireType]
   cases run val qs xs with
   | error => simp
-  | ok actual => split <;> simp_all <;> grind
+  | ok actual =>
+    change (if actual = target then Except.ok actual else Except.error ()) = .ok ys ↔ _
+    split
+    · rename_i same
+      exact ⟨fun h => ⟨h,(Except.ok.inj h).symm.trans same⟩,fun h => h.1⟩
+    · rename_i different
+      exact iff_of_false (fun h => nomatch h)
+        (fun h => different ((Except.ok.inj h.1).trans h.2))
 
 -- spec: logic.transport
 def targetStage (qs : List (Request val)) (target : List I) : Stage (List I) (List I) Unit :=
