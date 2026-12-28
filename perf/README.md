@@ -1464,3 +1464,55 @@ expanded into full file arrays by bulk access. It excludes validation
 and individual node reads. A fresh projected edit must leave that count
 at zero. The syntax image test deliberately requests a bulk view after
 an edit and checks invalid rows even outside the accessed subtree.
+
+## Macro controls
+
+Use a Linux x86-64 release driver with Jitter, a C compiler (`cc`) and
+a prepared matching `PROVERB_SYSROOT`. Use an absolute path for the
+sysroot. From the repository root run
+
+```sh
+python3 perf/macro_build.py "$DRIVER" --functions 100 --uses 5 > fixed.jsonl
+python3 perf/macro_build.py "$DRIVER" --functions 100 --uses 9 --kind computed > computed.jsonl
+python3 perf/session.py "$DRIVER" --functions 1024 --beside plain --check-beside > live.jsonl
+python3 perf/session.py "$DRIVER" --functions 1024 --beside plain --check-beside --fresh > restart.jsonl
+```
+
+The default object builds spell out the expansion. The fixed template
+chooses the larger operand. The computed one alternates larger and smaller
+using a constant argument. Each places its inputs once, including a local
+that shadows a caller name. With a driver implementing that form, add
+`--paired` to alternate the expanded program with the macro version on the
+same driver. Match rows by kind, size, jobs and sample. Use 5 and 9 uses
+at 100, 1,000 and 10,000 functions and vary `--jobs` separately. Compare
+CPU per placement and the difference between the two arms. Record fixed
+costs separately before extrapolating to many uses.
+
+Every build gets a fresh project and cache. A hit in parsing, typed
+bodies or native functions fails the run. After timing, a C program links
+the object, calls every export on five inputs and compares it with its own
+loop. Each JSON row retains the driver's stages. Wall time covers the driver
+command. `child_cpu_ms` counts waited children, including their own waited
+children. Use this CPU measure with an in-process driver. A detached
+compiler requires separate CPU accounting. Pin to one core for single-core
+comparisons, and measure cold std generation separately.
+
+For the edit runs replace `plain` by `copy` to put `#[derive(Copy)]` on an
+unrelated struct, or compare `expanded` and `fixed` to put an unrelated
+function beside the edited leaf. The latter pair uses a hand expansion
+and a fixed macro respectively. The padding keeps the leaf byte offset
+equal within each pair. `fixed` needs a compiler with user macros.
+`--functions` counts the original leaf workload before adding the marker.
+
+The ordinary session result and execution-path checks still apply.
+`--check-beside` additionally bounds visited and rechecked bodies in each
+warm request. The live limit is one of each per target. The restart limits
+allow the reachable caller and test roots, up to five visited and four
+checked per target. Jitter must emit exactly one object. Use at least two
+sizes. Run `--verify-incremental` separately, without the work gate.
+
+On 6537054ed, `--beside copy --fresh` is a negative control. At 100
+functions the first edit visits 100 library and 102 test bodies, while
+`plain` visits two and five. Both Jitter runs emit one object. Remove
+`--check-beside` to collect the complete failing workload. Preserving
+checked components on restart should eventually make both cases pass.
