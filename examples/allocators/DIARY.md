@@ -162,6 +162,52 @@ proverb check --lib --deny-warnings --verify-incremental
 proverb test --json
 ```
 
+## Cost of spelling the bound
+
+The compact version of the client was surprisingly expensive to check.
+I varied only the repeat count within each program. The element value
+and index stay symbolic. Here are the two ends of the comparison.
+`xs` is `snapshots(snap!(s))` for a full slice of `[v; N]`.
+`N` stands for a numeral in the measured programs.
+
+```proverb
+forall |j: Nat| j < N ==> s[j] === v
+forall |j: Nat| j < length(xs) ==> u8::model(read_at(xs, j, _)) === v
+```
+
+The second form can pass the same bound to the read and to
+`repeated_at(N, snap!(v), j)`. The first form also needs to relate the
+numeral to the slice length and the logical index to the exact read.
+These are pointwise claims about the actual initializer. The second
+form does not separately assert the length. A caller who needs the
+length as well should account for its proof separately.
+
+| Claim | Elements | Correct byte, ms | Wrong byte, ms |
+|---|---:|---:|---:|
+| Snapshot equality | 64 | 128 | 114 |
+| Snapshot equality | 32,768 | 136 | 113 |
+| Snapshot equality | 262,144 | 133 | 116 |
+| Byte model via `read_at` | 64 | 124 | 117 |
+| Byte model via `read_at` | 32,768 | 135 | 121 |
+| Byte model via `read_at` | 262,144 | 127 | 128 |
+| Direct `s[j]` with literal bound | 64 | 231 | 202 |
+| Direct `s[j]` with literal bound | 32,768 | 2,251 | 1,995 |
+
+These are medians of five checks after a warmup, in child CPU milliseconds
+with the release driver at `5e9086755`, one thread and one pinned CPU.
+They include process startup. Each negative control changes only the claimed
+value to another parameter and must fail with P0200. The machine was shared.
+In a separate probe, even proving the list length alone got slower on
+`6537054ed` as the repeat grew. The measurements isolate a costly spelling.
+They do not identify which normalization step causes it.
+
+Run [the comparison](compare_repeats.py) on Linux from the repository root
+with the linked driver on `PATH`.
+
+```sh
+python3 -B examples/allocators/compare_repeats.py --samples 5
+```
+
 ## Measurements
 
 Five samples of `python3 examples/bench.py allocators --samples 5 --json`

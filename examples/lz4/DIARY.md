@@ -183,6 +183,24 @@ and 1.45 µs per page. All 40 compiler samples and ten batches succeeded.
 Unchanged rebuilds reused all nine typed bodies and still spent a median
 268 ms in the core checker.
 
+## Reading the failed round trip
+
+I replaced the proof block in `encode_then_decode` with `by search`
+on [#973 at `e0a30a909`](https://github.com/nikhilgarg28/proverb/commit/e0a30a909ab92c259d608a514c598b2a76b80bd7).
+The primary label now contains this goal in both text and JSON.
+
+```proverb
+forall |i: Nat| i < List::length(input) ==> out[i] === input[i]
+```
+
+That is enough to find the two buffer facts and instantiate them at
+the same index. Restoring the proof passed `check --lib --verify-incremental`.
+The driver test `strategy_errors_name_current_values_read_in_the_goal`
+also checks two binders, an `intro` step and a branch fact about a
+second result. I particularly wanted the mutation control. A post-call
+goal `n < 5` used to fail next to the apparently identical fact `n < 5`.
+The notes now distinguish `n (earlier) < 5` from the current `n < 15`.
+
 ## First pass at `86134d5af`
 
 I revisited the decoder at `7121e1c56`. I wanted to know whether a

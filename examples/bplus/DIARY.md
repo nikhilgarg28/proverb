@@ -95,6 +95,28 @@ after each of 1,200 operations. The small hand-built cases were worth
 keeping. They make it clear which update causes a split, redistribution,
 merge or capacity failure.
 
+## Carrying a bound through a branch
+
+I retested [the descent](src/index.prvb#L18) on
+[#973 at `e0a30a909`](https://github.com/nikhilgarg28/proverb/commit/e0a30a909ab92c259d608a514c598b2a76b80bd7).
+After the lower arm writes `lo = mid`, the useful comparison is
+`mid < hi`. After the upper arm writes `hi = mid`, it is `lo < mid`.
+The proof of `lo < hi && hi <= n` therefore uses different facts in
+each arm. The join compares the form of incoming facts about the current
+values. It does not search both contexts for a common consequence.
+
+Moving the assignment below the choice now gives P0312 at `bounds = _;`
+with a second label at the `if`. The help suggests moving that assignment
+to the end of each continuing arm. A local proof declared in the arm
+goes out of scope. Assigning to the outer `bounds` checks the intended
+statement and carries it to the next iteration.
+
+I also tried `lo = hi` in just one arm. That fails at the assignment
+inside the broken arm, with no placement hint. Restoring the original
+passed `check --lib --verify-incremental`. The driver test
+`explain_a_kept_proof_immediately_after_a_branch` checks both locations
+again after adding two lines.
+
 ## Measurements
 
 Five samples of `python3 examples/bench.py bplus --samples 5 --json` on
