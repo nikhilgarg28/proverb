@@ -467,7 +467,7 @@
     "parts": [
       {
         "quote": "A substitution for type parameters gives each its type and the evidence of its bounds, `a := (T, e..)`. Substituted into `bound a I .. via p` it gives the evidence for `a` followed along `p`, through the supertrait evidence the implementation it names carries",
-        "scope": "Follow requirement slots and supertrait paths through a well-formed symbolic evidence table. Calling a helper under the actual dictionaries or substituting the selected path first gives the same result. Specializing the evidence environment and following the substituted path first give identical index obligations and outcomes. A missing slot cannot supply a witness.",
+        "scope": "Follow requirement slots and supertrait paths through a well-formed symbolic evidence table. Calling a helper under the actual dictionaries or substituting the selected path first gives the same result. Specializing the evidence environment and following the substituted path first give identical index obligations and outcomes. A missing slot cannot supply a witness. When a route is used for a law call, lookup uses the exact resolved receiver and member, even between receivers sharing the same model. Substituting the caller evidence first gives the identical call judgment.",
         "proofs": [
           "WitnessRoute.followed",
           "WitnessRoute.composed",
@@ -483,7 +483,17 @@
           "ProjectedCases.slots",
           "IndexRoute.substitute_call",
           "IndexRoute.absent",
-          "IndexViews.preserves"
+          "IndexViews.preserves",
+          "LawSurface.chosen",
+          "LawSurface.specialized",
+          "LawInvoke.invoked",
+          "LawInvoke.unavailable",
+          "LawInvoke.substitute",
+          "LawProgram.selected",
+          "LawProgram.sound",
+          "LawApplications.bound",
+          "LawApplications.indirect",
+          "LawApplications.apart"
         ]
       },
       {
@@ -505,7 +515,7 @@
     "parts": [
       {
         "quote": "Logical trait members, laws, defaults and generic logical helpers obey the ordinary kernel and logical-totality rules.",
-        "scope": "Admission over every declaration in a prepared symbolic plan requires the ordinary kernel and totality judgments. The graph assessment has a separate outcome for incomplete proof inputs. Generic dispatch uses exactly the key retained by a checked explicit definition. The two required-member examples also pass member selection and contract checking. A saved body check can replace each repeated kernel check with exactly the same verdict. Both a missing entry and an empty cell stop the review.",
+        "scope": "Admission over every declaration in a prepared symbolic plan requires the ordinary kernel and totality judgments. The graph assessment has a separate outcome for incomplete proof inputs. Generic dispatch uses exactly the key retained by a checked explicit definition. The two required-member examples also pass member selection and contract checking. A saved body check can replace each repeated kernel check with exactly the same verdict. Both a missing entry and an empty cell stop the review. After ordinary proof and termination checking, the law dictionary requires each body to justify its full dependent signature. This includes every unused law and justifies every legal call.",
         "exhaustive": "For every prepared plan and both ordinary stages, success requires both judgments at every member, default and helper. The successful plan is identical. Failure is exactly nonexistence of a valid admission.",
         "proofs": [
           "LawAdmission.passes",
@@ -526,7 +536,16 @@
           "MethodReuse.equivalent",
           "MethodReuse.incomplete",
           "MethodReuse.preserves",
-          "MethodCases.wrapper"
+          "MethodCases.wrapper",
+          "LawDictionary.checked",
+          "LawDictionary.reviewed",
+          "LawDictionary.unused",
+          "LawDictionary.established",
+          "LawProgram.checked",
+          "LawProgram.sound",
+          "LawProgram.unused_law",
+          "LawExamples.direct",
+          "LawExamples.unused_false"
         ]
       },
       {
@@ -2975,7 +2994,7 @@
       },
       {
         "quote": "| `TotalOrder: Equiv` | `le(a, b) -> Prop`; a total order whose two-way case is `equiv` |",
-        "scope": "The two-way case is equivalence and order respects equivalent representatives in both arguments. Directions are unique. Given totality, existence of a direction for every pair is equivalent to a case proof for each directed comparison. Under the owner decision recorded in RFC 0179 on #951, every TotalOrder entry supplies le_decidable. Installation checks this particular member separately from the other laws. A generic call yields the directed disjunction and leaves the surrounding runtime state unchanged. Key forwards the proof to Nat. All tuple arities obtain case proofs from their components, subject to library lookup. RFC 0060 adds PartialOrder over PartialEquiv and makes TotalOrder inherit it. Transitivity and the tie law hold on the whole model carrier. The proofs lift both levels to products, sequences and the two sums. They also exhibit a non-reflexive relation that cannot support a total order. Each order level requires the applicable parent entries and proof bodies. IEEE comparison satisfies the partial laws but fails reflexivity and totality. Logical and runtime comparisons share those laws on the clamp example.",
+        "scope": "The two-way case is equivalence and order respects equivalent representatives in both arguments. Directions are unique. Given totality, existence of a direction for every pair is equivalent to a case proof for each directed comparison. Under the owner decision recorded in RFC 0179 on #951, every TotalOrder entry supplies le_decidable. Installation checks this particular member separately from the other laws. A generic call yields the directed disjunction and leaves the surrounding runtime state unchanged. Key forwards the proof to Nat. All tuple arities obtain case proofs from their components, subject to library lookup. RFC 0060 adds PartialOrder over PartialEquiv and makes TotalOrder inherit it. Transitivity and the tie law hold on the whole model carrier. The proofs lift both levels to products, sequences and the two sums. They also exhibit a non-reflexive relation that cannot support a total order. Each order level requires the applicable parent entries and proof bodies. IEEE comparison satisfies the partial laws but fails reflexivity and totality. Logical and runtime comparisons share those laws on the clamp example. Given Equiv, the full set of logical proof signatures is equivalent to the order judgment. Both runtime comparison guarantees follow from that same model and the comparison contract.",
         "proofs": [
           "ModelOrder.unique",
           "ModelOrder.directions",
@@ -3037,7 +3056,12 @@
           "IeeeOrder.encoded",
           "IeeeClamp.self",
           "IeeeClamp.contract",
-          "IeeeClamp.handled"
+          "IeeeClamp.handled",
+          "LawTotalOrder.order",
+          "LawTotalOrder.full_order",
+          "LawTotalOrder.runtime",
+          "LawTotalOrder.cases_required",
+          "LawTotalOrder.word"
         ],
         "authority": {
           "rfc": "0060",
@@ -3673,7 +3697,7 @@
       },
       {
         "quote": "An implementation may leave such a method out, and then has the body with `Self` as its type.",
-        "scope": "An omitted definition selects the previously checked default. Every Self slot in its interface and body is replaced by the receiver. Rigid terms stay fixed. A written override takes precedence.",
+        "scope": "An omitted definition selects the previously checked default. Every Self slot in its interface and body is replaced by the receiver. Rigid terms stay fixed. A written override takes precedence. A checked proof of the universal law transfers on omission. The dictionary retains the inherited key. No missing required law can use this path.",
         "exhaustive": "Every successful completed table supplies a single original certificate for all receiver types and evidence lists. Recursive substitution is exact in both directions, omission agrees with implementation dispatch and the inherited body stays opaque to callers.",
         "proofs": [
           "MethodInstance.replaces",
@@ -3690,7 +3714,12 @@
           "OverrideMember.accepted",
           "OverrideMember.rejected",
           "OverrideCases.required",
-          "OverrideCases.replace"
+          "OverrideCases.replace",
+          "LawInstall.installed",
+          "LawInstall.refused",
+          "LawInstall.proved",
+          "LawInstall.required",
+          "LawExamples.forwarded"
         ]
       },
       {
@@ -3822,7 +3851,7 @@
       },
       {
         "quote": "Its definition is checked against the declared contract, as for any method.",
-        "scope": "Compare the aligned header, types, proofs, requirements and guarantees under the applicable restatement. Check the written body against the resulting declared contract. Following a checked replacement at a concrete call returns precisely the ordinary body goal. Derive the body goal from both resolved signatures and the selected catalog. The same resulting ordinary judgment checks required members and overrides without changing the submitted body.",
+        "scope": "Compare the aligned header, types, proofs, requirements and guarantees under the applicable restatement. Check the written body against the resulting declared contract. Following a checked replacement at a concrete call returns precisely the ordinary body goal. Derive the body goal from both resolved signatures and the selected catalog. The same resulting ordinary judgment checks required members and overrides without changing the submitted body. A law override must establish the universal statement with a matching header and contract. A checked default cannot rescue a failed override.",
         "exhaustive": "For every ordinary judgment and declaration the exact acceptance and rejection relations are proved in both directions. Mismatches cannot be adapted. Body errors are preserved and a failed definition never takes the inherited path.",
         "proofs": [
           "OverrideContract.matched",
@@ -3842,7 +3871,12 @@
           "ContractBody.checked",
           "ContractBody.no_adapter",
           "ContractBody.body_error",
-          "ContractBody.regular"
+          "ContractBody.regular",
+          "LawInstall.verified",
+          "LawInstall.installed",
+          "LawInstall.refused",
+          "LawInstall.invalid",
+          "LawExamples.override_failures"
         ]
       }
     ],
@@ -3854,12 +3888,103 @@
     }
   },
   "gen.trait.laws": {
-    "open": "Generalize this law-member judgment to all trait signatures and dependent proof contexts. Connect the full set of example laws, supertraits and generic calls to the same declaration environment.",
+    "complete": "At resolved member signatures and proof judgments, check each declared law against its universal statement, then expose exactly that law at a typed application. Signature resolution, proof construction, ordinary totality, erasure and runtime permissions have their own rules. The order example is read with the full logical interface, including RFC 0179 on the companion branch.",
     "parts": [
       {
-        "quote": "A trait may declare laws. A law is a member that is a logic fn returning a proof. An implementation must define it, which means proving it. Generic code uses a law by calling it: `T::trans(a, b, c, ab, bc)`.",
-        "scope": "For the TotalOrder example the le_decidable member is required even when the relation admits such a proof independently of the submitted body. Its checked proof is available under the ordinary trait bound. Both Key examples in RFC 0179 use the same relation and other law evidence. With the other laws present, the combined judgment accepts exactly the bodies accepted by the individual comparison case member.",
+        "quote": "A trait may declare laws. A law is a member that is a logic fn returning a proof.",
+        "scope": "Optional declaration and law classification. A logic member returning Prop, a value or a runtime proof is outside this class.",
+        "exhaustive": "The empty list passes. Classification is an equivalence for every member kind, result and absent slot.",
         "proofs": [
+          "LawSurface.classified",
+          "LawExamples.no_laws",
+          "LawApplications.access"
+        ]
+      },
+      {
+        "quote": "An implementation must define it, which means proving it.",
+        "scope": "Check the written contract and body or use an already proved default for an omission. Every law slot participates before any call, including those on unused implementations. Permission examples project the logical Charter obligations and distinguish the separate Copy requirement of the runtime implementation.",
+        "exhaustive": "A proof term is indexed by the full signature. Every supplied, missing and invalid body and every default choice has a unique outcome. The list judgment accounts for every slot of the resolved input. One falsifying application suffices to reject the entire list.",
+        "proofs": [
+          "LawInstall.verified",
+          "LawInstall.installed",
+          "LawInstall.refused",
+          "LawInstall.proved",
+          "LawInstall.invalid",
+          "LawInstall.required",
+          "LawDictionary.checked",
+          "LawDictionary.reviewed",
+          "LawDictionary.unused",
+          "LawDictionary.established",
+          "LawDictionary.available",
+          "LawProgram.unused_law",
+          "LawExamples.term",
+          "LawExamples.override_failures",
+          "LawExamples.false_claim",
+          "LawExamples.unused_false",
+          "LawUses.wrap",
+          "LawUses.shifted_target",
+          "LawUses.shifted_call",
+          "LawUses.own_order",
+          "LawUses.piece",
+          "LawUses.invalid_empty",
+          "LawUses.ledger",
+          "LawUses.right",
+          "LawUses.no_copy"
+        ]
+      },
+      {
+        "quote": "Generic code uses a law by calling it: `T::trans(a, b, c, ab, bc)`.",
+        "scope": "Retrieve the selected member by its evidence path. Check each argument after substituting all preceding arguments. The output records the exact dictionary, member, argument vector and proposition. The client uses the instantiated proposition. A definition or another receiver is not supplied by this call.",
+        "exhaustive": "For arbitrary dependent telescopes, arities, argument stages and resolved tables, success and each rejection have converse judgments. Universal proof and justification of all legal applications are equivalent. Substitution of evidence commutes with invocation. Checked dictionaries establish every returned fact.",
+        "proofs": [
+          "LawApply.applied",
+          "LawApply.failed",
+          "LawMeaning.instantiate",
+          "LawMeaning.universal",
+          "LawMeaning.calls",
+          "LawMeaning.counterexample",
+          "LawSurface.chosen",
+          "LawSurface.specialized",
+          "LawInvoke.invoked",
+          "LawInvoke.unavailable",
+          "LawInvoke.rejected",
+          "LawInvoke.substitute",
+          "LawInvoke.justified",
+          "LawProgram.selected",
+          "LawProgram.checked",
+          "LawProgram.sound",
+          "LawApplications.bound",
+          "LawApplications.indirect",
+          "LawApplications.arity",
+          "LawApplications.dependent",
+          "LawApplications.separate",
+          "LawApplications.apart",
+          "LawExamples.direct",
+          "LawExamples.forwarded",
+          "LawUses.use_at",
+          "LawUses.identity",
+          "LawUses.forward",
+          "LawUses.related",
+          "LawUses.no_call",
+          "LawUses.maximum",
+          "LawUses.best",
+          "LawUses.weaken"
+        ]
+      },
+      {
+        "quote": "``` trait TotalOrder: Equiv { // implemented by logical types logic fn le(a: Self, b: Self) -> Prop; logic fn le_refl(a: Self) -> @(le(a, a)); logic fn le_trans(a: Self, b: Self, c: Self, ab: @(le(a, b)), bc: @(le(b, c))) -> @(le(a, c)); logic fn le_total(a: Self, b: Self) -> @(le(a, b) || le(b, a)); logic fn le_antisym(a: Self, b: Self, ab: @(le(a, b)), ba: @(le(b, a))) -> @(a == b); } trait Ord: Eq where ModelOf<Self>: TotalOrder { // implemented by runtime types fn cmp(&self, other: &Self) -> (o: Ordering) gives(@(o !== Greater <==> self <= other), @(o === Equal <==> self == other)); } impl Ord for u32 { fn cmp(&self, other: &u32) -> Ordering { .. } // no law to prove here: the laws are Nat's } ```",
+        "scope": "Interpret the example with the two-way equivalence condition from gen.std.logical. With the parent fixed, the six member signatures including comparison cases and the reverse direction from equivalence characterize Total. Both runtime comparison guarantees follow for arbitrary ordered models and hold on all u32 pairs.",
+        "exhaustive": "Quantification includes every value of the logical carrier and both dependent proofs of transitivity. The reverse implication reconstructs the shared order structure. Omitting the proof by cases fails even on a carrier where one exists. No extra runtime law is required.",
+        "proofs": [
+          "LawTotalOrder.all_values",
+          "LawTotalOrder.implies",
+          "LawTotalOrder.transitive",
+          "LawTotalOrder.apply_trans",
+          "LawTotalOrder.order",
+          "LawTotalOrder.full_order",
+          "LawTotalOrder.runtime",
+          "LawTotalOrder.cases_required",
+          "LawTotalOrder.word",
           "OrderMember.installs",
           "OrderMember.errors",
           "OrderMember.omitted",
@@ -3871,7 +3996,46 @@
           "LogicalCarrier.installed"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus/gen-impl/impl-laws-bound-evidence-variant-2.reject.prvb": "LawUses.shifted_target",
+      "litmus/gen-impl/impl-laws-bound-evidence-variant-3.reject.prvb": "LawUses.shifted_call",
+      "litmus/gen-impl/impl-laws-bound-evidence.accept.prvb": "LawUses.wrap",
+      "litmus/gen-impl/impl-laws-where-bound-member.accept.prvb": "LawUses.ledger",
+      "litmus/gen-impl/unused-false-implementation.reject.prvb": "LawExamples.unused_false",
+      "litmus/gen-trait/dependent-law-other-operation-variant-2.reject.prvb": "LawApplications.separate",
+      "litmus/gen-trait/dependent-law-other-operation.accept.prvb": "LawApplications.dependent",
+      "litmus/gen-trait/direct-trait-guarantees-variant-2.accept.prvb": "LawUses.forward",
+      "litmus/gen-trait/direct-trait-guarantees.accept.prvb": "LawUses.forward",
+      "litmus/gen-trait/logic-names-supertrait-type.accept.prvb": "LawUses.use_at",
+      "litmus/gen-trait/model-dependent-trait-evidence-variant-2.accept.prvb": "LawUses.identity",
+      "litmus/gen-trait/model-dependent-trait-evidence-variant-3.accept.prvb": "LawUses.identity",
+      "litmus/gen-trait/model-dependent-trait-evidence-variant-4.accept.prvb": "LawUses.maximum",
+      "litmus/gen-trait/model-dependent-trait-evidence-variant-5.accept.prvb": "LawUses.maximum",
+      "litmus/gen-trait/model-dependent-trait-evidence-variant-6.accept.prvb": "LawApplications.dependent",
+      "litmus/gen-trait/model-dependent-trait-evidence-variant-7.accept.prvb": "LawUses.weaken",
+      "litmus/gen-trait/model-dependent-trait-evidence.accept.prvb": "LawUses.maximum",
+      "litmus/gen-trait/runtime-body-uses-trait-law-variant-2.reject.prvb": "LawUses.no_call",
+      "litmus/gen-trait/runtime-body-uses-trait-law.accept.prvb": "LawUses.related",
+      "litmus/gen-trait/supertrait-type-keeps-parameters-apart.reject.prvb": "LawApplications.apart",
+      "litmus/gen-trait/supertrait-type-two-levels-below.accept.prvb": "LawUses.best",
+      "litmus/gen-trait/unused-false-law.reject.prvb": "LawExamples.false_claim",
+      "litmus/perm-charter/charter-laws-variant-2.reject.prvb": "LawUses.invalid_empty",
+      "litmus/perm-charter/charter-laws.accept.prvb": "LawUses.piece",
+      "litmus/perm-fungible/record-requirement-law-bounds-variant-2.reject.prvb": "LawUses.no_copy",
+      "litmus/perm-fungible/record-requirement-law-bounds.accept.prvb": "LawUses.right",
+      "litmus/unfold-term/clients-use-laws-without-opening.reject.prvb": "LawExamples.forwarded",
+      "litmus/unfold-term/impl-laws-open-own-operations.accept.prvb": "LawUses.own_order"
+    },
+    "companion": {
+      "rfc": "0179",
+      "part": 3,
+      "quote": "``` trait TotalOrder: Equiv { // implemented by logical types logic fn le(a: Self, b: Self) -> Prop; logic fn le_decidable(a: Self, b: Self) -> @(le(a, b) || !le(a, b)); logic fn le_refl(a: Self) -> @(le(a, a)); logic fn le_trans(a: Self, b: Self, c: Self, ab: @(le(a, b)), bc: @(le(b, c))) -> @(le(a, c)); logic fn le_total(a: Self, b: Self) -> @(le(a, b) || le(b, a)); logic fn le_antisym(a: Self, b: Self, ab: @(le(a, b)), ba: @(le(b, a))) -> @(a == b); logic fn le_of_equiv(a: Self, b: Self, eq: @(a == b)) -> @(le(a, b) && le(b, a)); } trait Ord: Eq where ModelOf<Self>: TotalOrder { // implemented by runtime types fn cmp(&self, other: &Self) -> (o: Ordering) gives(@(o !== Greater <==> self <= other), @(o === Equal <==> self == other)); } impl Ord for u32 { fn cmp(&self, other: &u32) -> Ordering { .. } // no law to prove here: the laws are Nat's } ```",
+      "witnesses": {
+        "litmus-packages/logical-order/member.accept.json": "OrderMember.forwarded",
+        "litmus-packages/logical-order/member.reject.json": "OrderMember.absent"
+      }
+    }
   },
   "gen.trait.logical": {
     "complete": "Accepted RFC 0138 allows every logical type. Chapter 44 places the equality obligation after selection. The example uses the chapter 7 identity-indexed interface, exercised by Tagged and Owned in the fixtures. It does not prescribe the later std allocator API. Terms are individually typed and ordinary head selection supplies a unique specialized witness with all other requirements. Proof availability is a stage parameter. The comparison requires no decision procedure for equality on arbitrary logical values.",

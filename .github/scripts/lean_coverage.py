@@ -359,6 +359,38 @@ def current_authority(anchor, revisions=()):
             and bool(re.search(r'^- \*\*Status:\*\* accepted\s*$', rfc.read_text(), re.M)))
 
 
+def active_review(key, record):
+    """Keep a shared proof set across a design PR and its implementation.
+
+    Only the cited English and additional examples can differ. Select the
+    revision by accepted authority, never by which quotation or examples
+    happen to match. Ordinary completeness checks still apply in full.
+    """
+    if 'companion' not in record:
+        return record
+    other = record['companion']
+    require(isinstance(other, dict) and other.keys() == {'rfc', 'part', 'quote', 'witnesses'}
+            and 'complete' in record and isinstance(record.get('witnesses'), dict)
+            and type(other['part']) is int and 0 <= other['part'] < len(record.get('parts', []))
+            and isinstance(other['quote'], str) and other['quote'].strip(),
+            f'{key}: invalid companion review')
+    part = record['parts'][other['part']]
+    extra = other['witnesses']
+    require(isinstance(extra, dict) and extra and set(extra).isdisjoint(record['witnesses'])
+            and set(extra.values()) <= set(part['proofs']) and 'rfc' not in part,
+            f'{key}: companion witnesses must cite this clause and extend the base set')
+    review = {k: v for k, v in record.items() if k != 'companion'}
+    number = other['rfc']
+    if not accepted_design(number, key):
+        require(not list((ROOT / 'design/rfcs').glob(f'{number}-*.md')),
+                f'{key}: companion RFC must be accepted and name this rule')
+        return review
+    review['parts'] = list(record['parts'])
+    review['parts'][other['part']] = dict(part, quote=other['quote'])
+    review['witnesses'] = {**record['witnesses'], **extra}
+    return review
+
+
 def semantic_witnesses(records):
     """Collect directly attributed, decided source and package fixtures for reviewed mappings."""
     cases = {key: set() for key, record in records.items() if 'witnesses' in record}
@@ -405,7 +437,8 @@ def attach_clauses(index, audit, records, changed):
         row['unmapped'] = [body]
         if key not in records:
             continue
-        record = records[key]
+        record = active_review(key, records[key])
+        unchanged = CLAUSES not in changed or previous.get(key) == records[key]
         review = 'complete' if 'complete' in record else 'open'
         require(record.keys() - {'witnesses', 'resolutionRejections'} == {'parts', review}
                 and record[review].strip() and record['parts'],
@@ -464,7 +497,7 @@ def attach_clauses(index, audit, records, changed):
             if not current or start < 0 or english.find(quote, start + 1) >= 0:
                 # Design-only edits may invalidate a citation before a build
                 # updates it. Keep the gap visible across subsequent runs.
-                require(CLAUSES not in changed or previous.get(key) == record,
+                require(unchanged,
                         f'{key}: quote missing or ambiguous, or governing passage changed: {quote}')
                 row['stale'] = True
             else:
@@ -473,7 +506,7 @@ def attach_clauses(index, audit, records, changed):
         # intact. A whole-rule review must explicitly account for that row.
         pending = row.get('unreviewedRevisions')
         if review == 'complete' and pending:
-            require(CLAUSES not in changed or previous.get(key) == record,
+            require(unchanged,
                     f'{key}: review accepted amendments before claiming coverage: {pending}')
             row['stale'] = True
         if row.get('stale'):

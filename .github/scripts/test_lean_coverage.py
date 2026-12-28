@@ -466,6 +466,40 @@ throw (CoreSpec.err rule "detail")
         with self.assertRaisesRegex(ValueError, 'differ from attributed litmus'):
             audit.attach_clauses(index, rows, {'a.b': rec}, {})
 
+    def test_companion_review_moves_text_and_witnesses_together(self):
+        yes = self.put('litmus/demo/yes.accept.prvb', '//~ spec: a.b')
+        no = 'litmus-packages/demo/no.reject.json'
+        rows = {audit.VALIDITY + 'Demo.lean': [dict(kind='theorem', name='go', rules=['a.b'])]}
+        part = dict(quote='Old.', scope='Both variants.', proofs=['Demo.go'], exhaustive='All inputs.')
+        extra = dict(rfc='0012', part=0, quote='New.', witnesses={no: 'Demo.go'})
+        rec = dict(parts=[part], complete='Reviewed.', witnesses={yes: 'Demo.go'}, companion=extra)
+
+        def check(text):
+            row = dict(english=text)
+            audit.attach_clauses({'a.b': row}, rows, {'a.b': rec}, {audit.CLAUSES: '{}'})
+            return row['witnesses']
+
+        self.assertEqual(check('Old.'), {yes: 'Demo.go'})
+        with self.assertRaisesRegex(ValueError, 'quote missing'):
+            check('New.')
+        path = 'design/rfcs/0012-demo.md'
+        body = '- **Status:** accepted\n## Design\nNew.\n## Rules\n| `a.b` | Example |\n'
+        for invalid in [body.replace('accepted', 'proposed'), body.replace('a.b', 'a.c')]:
+            self.put(path, invalid)
+            with self.assertRaisesRegex(ValueError, 'must be accepted'):
+                check('Old.')
+        self.put(path, body)
+        with self.assertRaisesRegex(ValueError, 'differ from attributed'):
+            check('New.')
+        self.put(no, json.dumps(dict(spec=['a.b'])))
+        with self.assertRaisesRegex(ValueError, 'quote missing'):
+            check('Old.')
+        self.assertEqual(check('New.'), {yes: 'Demo.go', no: 'Demo.go'})
+        self.assertEqual(part['quote'], 'Old.')
+        self.assertEqual(rec['witnesses'], {yes: 'Demo.go'})
+        with self.assertRaisesRegex(ValueError, 'cite this clause'):
+            audit.active_review('a.b', dict(rec, companion=dict(extra, witnesses={no: 'Demo.other'})))
+
     def test_resolution_rejections_never_count_as_semantic_witnesses(self):
         yes = self.put('litmus/demo/yes.accept.prvb', '//~ spec: a.b')
         error = 'error[P0112]: unknown member'

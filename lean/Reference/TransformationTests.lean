@@ -1349,6 +1349,23 @@ example : RuleTask.apply (some (Transforms.IndexViews.empty [12,32]
 
 end
 
+section
+open Validity.LawExamples Validity.LawApplications
+
+example : RuleTask.apply (some (Transforms.LawProgram.stage p 1 [7] noneAvailable [3]
+    Validity.LawCases.arg id [requiredLaw])) .pending =
+    .advance (.filled ([⟨3,1,reflexivity,.defined (Validity.LawCases.job 3 1) ()⟩],
+      ⟨3,1,[7],(7 : Nat) = 7⟩)) := rfl
+example : RuleTask.apply (some (Transforms.LawProgram.stage p 1 [7] noneAvailable []
+    Validity.LawCases.arg id [requiredLaw])) .pending = .reject (.inr (.inl ())) := rfl
+example : RuleTask.apply (some (Transforms.LawApply.stage check (trans 4) args)) .pending =
+    .advance (.filled (.rel 4 1 3)) := rfl
+example : RuleTask.apply (some (Transforms.LawApply.stage check (trans 9) args)) .pending =
+    .reject (.argument ()) := rfl
+example : RuleTask.apply (some (Transforms.LawApply.stage check (trans 4) (args.take 4))) .pending =
+    .reject .tooFew := rfl
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -1496,7 +1513,13 @@ run_cmd do
         `Reference.Validity.IndexProof, `Reference.Validity.IndexUse,
         `Reference.Validity.IndexRoute, `Reference.Validity.IndexRequest,
         `Reference.Validity.IndexNormal, `Reference.Validity.IndexCases,
-        `Reference.Validity.IndexViews].any
+        `Reference.Validity.IndexViews,
+        `Reference.Validity.LawApply, `Reference.Validity.LawMeaning,
+        `Reference.Validity.LawSurface, `Reference.Validity.LawInvoke,
+        `Reference.Validity.LawInstall, `Reference.Validity.LawDictionary,
+        `Reference.Validity.LawProgram, `Reference.Validity.LawTotalOrder,
+        `Reference.Validity.LawApplications, `Reference.Validity.LawExamples,
+        `Reference.Validity.LawUses].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

@@ -4403,5 +4403,68 @@
         "scope": "The amended logical argument forms and trait declaration rule agree at every typed slot."
       }
     ]
+  },
+  "Declaring and calling laws": {
+    "rules": [
+      "core.check.evidence",
+      "core.check.generic-logic",
+      "gen.std.logical",
+      "gen.trait.default",
+      "gen.trait.default.override",
+      "gen.trait.laws"
+    ],
+    "open": "Connect the typed argument, dictionary and proof judgments to the remaining rules for source elaboration, kernel proofs and permission evidence. The litmus links describe the law projection even when another rule supplies the actual rejection.",
+    "evidence": [
+      {
+        "proof": "LawInstall.installed",
+        "rules": [
+          "gen.trait.laws",
+          "gen.trait.default",
+          "gen.trait.default.override"
+        ],
+        "scope": "A submitted declaration must match and prove the law. Inheritance requires omission and a checked proof."
+      },
+      {
+        "proof": "LawProgram.sound",
+        "rules": [
+          "gen.trait.laws",
+          "core.check.evidence",
+          "core.check.generic-logic"
+        ],
+        "scope": "For any successful combined judgment the exact path identifies the source and the selected proposition holds at the supplied arguments."
+      },
+      {
+        "proof": "LawProgram.unused_law",
+        "rules": [
+          "gen.trait.laws",
+          "core.check.generic-logic"
+        ],
+        "scope": "A false universal law anywhere prevents success, independently of the chosen call."
+      },
+      {
+        "proof": "LawInvoke.substitute",
+        "rules": [
+          "gen.trait.laws",
+          "core.check.evidence"
+        ],
+        "scope": "Instantiating the evidence before lookup preserves the whole result, including failures."
+      },
+      {
+        "proof": "LawTotalOrder.full_order",
+        "rules": [
+          "gen.trait.laws",
+          "gen.std.logical"
+        ],
+        "scope": "For every equivalence and candidate relation the six signatures characterize the order on the whole carrier."
+      },
+      {
+        "proof": "LawTotalOrder.runtime",
+        "rules": [
+          "gen.trait.laws",
+          "gen.std.logical"
+        ],
+        "scope": "The ordered model establishes all proof signatures and the two advertised runtime guarantees at once."
+      }
+    ]
   }
 }

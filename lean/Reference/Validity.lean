@@ -275,6 +275,17 @@ import Reference.Validity.IndexRequest
 import Reference.Validity.IndexNormal
 import Reference.Validity.IndexCases
 import Reference.Validity.IndexViews
+import Reference.Validity.LawApply
+import Reference.Validity.LawMeaning
+import Reference.Validity.LawSurface
+import Reference.Validity.LawInvoke
+import Reference.Validity.LawInstall
+import Reference.Validity.LawDictionary
+import Reference.Validity.LawProgram
+import Reference.Validity.LawTotalOrder
+import Reference.Validity.LawApplications
+import Reference.Validity.LawExamples
+import Reference.Validity.LawUses
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases

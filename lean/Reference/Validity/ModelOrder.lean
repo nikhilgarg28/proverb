@@ -54,7 +54,10 @@ theorem directions (law : Base rel le) :
 theorem equal (law : Total rel le) {a b : M} {d : Ordering} (h : Describes le a b d) :
     d = .eq ↔ rel a b := by
   rw [← law.tie]
-  cases d <;> simp [Describes] at * <;> grind
+  cases d with
+  | lt => exact ⟨fun e => (nomatch e),fun k => False.elim (h.2 k.2)⟩
+  | eq => exact ⟨fun _ => h,fun _ => rfl⟩
+  | gt => exact ⟨fun e => (nomatch e),fun k => False.elim (h.2 k.1)⟩
 
 -- spec: gen.std.logical
 theorem respects (law : Total rel le) {a b x y : M} (ax : rel a x) (by' : rel b y) :
@@ -78,7 +81,10 @@ theorem comparison (h : Ordered v order cmp) (a b : R) :
     (cmp a b ≠ .gt ↔ order (v.model (v.snap a)) (v.model (v.snap b))) := by
   have good := h.agrees a b
   refine ⟨(equal h.model good).trans (h.parent.contract a b).symm,?_⟩
-  cases e : cmp a b <;> rw [e] at good <;> simp [Describes] at * <;> grind
+  cases e : cmp a b <;> rw [e] at good
+  · exact ⟨fun _ => good.1,fun _ h => nomatch h⟩
+  · exact ⟨fun _ => good.1,fun _ h => nomatch h⟩
+  · exact ⟨fun ne => False.elim (ne rfl),fun lt => False.elim (good.2 lt)⟩
 
 -- spec: gen.std
 theorem determined (h : Ordered v order cmp) (other : R → R → Ordering)

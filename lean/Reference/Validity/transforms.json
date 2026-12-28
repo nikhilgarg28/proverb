@@ -2212,6 +2212,64 @@
     }
   },
   "Trait evidence": {
+    "LawUses": {
+      "evidence": ["best", "forward", "identity", "invalid_empty", "ledger", "maximum", "no_call", "no_copy", "own_order", "piece", "related", "right", "shifted_call", "shifted_target", "use_at", "weaken", "wrap"]
+    },
+    "LawExamples": {
+      "Reference.Validity.LawDictionary.review": ["no_laws"],
+      "Reference.Validity.LawInstall.install": ["override_failures"],
+      "Reference.Validity.Stage.check": ["direct", "forwarded", "unused_false"],
+      "evidence": ["false_claim", "term"],
+      "stage": ["p"]
+    },
+    "LawApplications": {
+      "Reference.Validity.LawApply.call": ["apart", "arity", "dependent"],
+      "Reference.Validity.Stage.check": ["bound", "separate"],
+      "evidence": ["access", "indirect"],
+      "stage": ["check"]
+    },
+    "LawTotalOrder": {
+      "evidence": ["all_values", "apply_trans", "cases_required", "full_order", "implies", "order", "runtime", "transitive", "word"]
+    },
+    "LawProgram": {
+      "Reference.Validity.Stage.check": ["checked", "unused_law"],
+      "evidence": ["selected", "sound"],
+      "stage": ["stage", "useStage"]
+    },
+    "LawDictionary": {
+      "Reference.Validity.Stage.check": ["unused"],
+      "evidence": ["available", "established"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.LawDictionary.check": ["checked"],
+      "verdict Reference.Validity.LawDictionary.review": ["reviewed"]
+    },
+    "LawInstall": {
+      "Reference.Validity.LawInstall.install": ["invalid", "refused", "required"],
+      "evidence": ["proved"],
+      "stage": ["body", "stage"],
+      "verdict Reference.Validity.LawInstall.install": ["installed"],
+      "verdict Reference.Validity.LawInstall.verify": ["verified"]
+    },
+    "LawInvoke": {
+      "Reference.Validity.Stage.check": ["rejected", "substitute", "unavailable"],
+      "evidence": ["justified"],
+      "stage": ["applyAt", "stage"],
+      "verdict Reference.Validity.Stage.check": ["invoked"]
+    },
+    "LawSurface": {
+      "Reference.Validity.LawSurface.classify": ["classified"],
+      "Reference.Validity.LawSurface.lookup": ["specialized"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.LawSurface.lookup": ["chosen"]
+    },
+    "LawMeaning": {
+      "evidence": ["calls", "counterexample", "instantiate", "universal"]
+    },
+    "LawApply": {
+      "Reference.Validity.LawApply.call": ["failed"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.LawApply.call": ["applied"]
+    },
     "IndexViews": {
       "Reference.Validity.ContractExamples.accepted": ["concrete"],
       "Reference.Validity.EquationPattern.solve": ["arity"],

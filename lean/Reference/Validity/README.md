@@ -713,6 +713,46 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Declaring and calling laws
+
+For `gen.trait.laws`, start at [LawProgram](LawProgram.lean). Its input
+lists every resolved law slot of the implementations, including omitted
+definitions. Its successful output contains the checked declarations and
+the selected dictionary, member, arguments and exact fact. The proof of
+`sound` follows the same witness route as the invocation. The theorem
+`unused_law` rules out success if *any* declaration has a counterexample.
+
+* [LawSurface](LawSurface.lean) classifies the proof-returning logical
+  members. A trait may have none. The input to [LawInstall](LawInstall.lean)
+  is the aligned signature and the ordinary proof judgment. An omitted
+  definition can use a checked default. A failed override cannot.
+  [LawDictionary](LawDictionary.lean) checks the whole list before use.
+* [LawApply](LawApply.lean) describes a signature as a sequence of
+  binders. Each step substitutes the actual argument into the remaining
+  signature. [LawMeaning](LawMeaning.lean) proves that a universal proof
+  justifies every legal application and conversely. This works without
+  deciding the propositions. [LawInvoke](LawInvoke.lean) commutes with
+  evidence substitution, including when the call fails.
+* [LawTotalOrder](LawTotalOrder.lean) interprets the example over an
+  arbitrary carrier. Given the parent equivalence, the six proofs are
+  jointly equivalent to [Total](ModelOrder.lean). The two directions of
+  a tie use `le_antisym` and `le_of_equiv`. RFC 0179 requires the proof
+  by cases. Both `cmp` guarantees follow for ordered runtime types.
+  The `u32` instance also checks the concrete comparator at every pair.
+
+[LawApplications](LawApplications.lean), [LawExamples](LawExamples.lean)
+and [LawUses](LawUses.lean) isolate the law judgments of the 28 attributed
+fixtures. The companion review adds the two [OrderMember](OrderMember.lean)
+fixtures with the amended example when RFC 0179 is present and accepted.
+The same proofs are indexed in both trees. Where a fixture also exercises
+permission or runtime rules, the link covers the law portion only. For
+example, the client of a default law has valid forwarding even though an
+unrelated assertion needs `Abort`. The unused standalone false proof and
+the two weakening lemmas exercise universal proof obligations outside a
+trait. These judgments assume resolved, well-formed signatures, a coherent
+evidence environment, and the ordinary argument and proof judgments. They
+do not establish that the checker recovers these inputs from source.
+
 ### Logical arguments after trait selection
 
 In `impl<a: AllocId> Tagged<a> for Owned<a>`, applying the bound
