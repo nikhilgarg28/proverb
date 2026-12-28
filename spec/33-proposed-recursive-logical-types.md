@@ -8,6 +8,11 @@ chapter 5, and `core.decl.inductive` to chapter 13. Decisions R1 to R6 of
 [recursive-logical-types](../issues/recursive-logical-types.md) took the
 recommended options.
 
+The [owner’s decision of 2026-12-09](../design/decisions/rfcs-0028-0029-0031-0035-0036-0038-accepted.md)
+includes the [revisions at the end of this chapter](#existing-rules-this-chapter-would-revise).
+The note there awaiting a decision predates acceptance of RFC 0031.
+The original chapters keep their earlier wording until the changes are built.
+
 r[types.logical.recursive]
 A struct or enum declared `Logical` may mention itself in the declared
 types of its fields. Each such *self-reference* is the whole declared

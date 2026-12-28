@@ -8,6 +8,11 @@ on 2026-12-26. None is implemented yet.** With the build, `perm.tuple.parts` and
 `mem.containers.drop` to chapter 9 and `core.check.merged` to chapter 13. The existing rules listed at the end of
 this chapter are then revised as it says.
 
+The [owner’s decision of 2026-12-26](../design/decisions/rfc-0049-accepted.md)
+includes the [revisions at the end of this chapter](#existing-rules-this-chapter-would-revise).
+The note there awaiting a decision predates acceptance of RFC 0049.
+The original chapters keep their earlier wording until the changes are built.
+
 ## Borrowed permissions in two modes
 
 r[perm.tuple.parts]
