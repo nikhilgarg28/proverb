@@ -2208,6 +2208,70 @@ example : RuleTask.apply (some (Transforms.ContractScope.stage emptyScope
 
 end
 
+section
+open Validity.TupleSyntaxCases (optionArg maximum u32)
+open Validity.TupleJoinCases (context first arm values small lower)
+open Validity.TupleTimeCases (target setting results eqThree yielded nestedProof)
+
+example (n : Nat) (h : 0 < n) : RuleTask.apply
+    (some (Transforms.TupleProgram.pipeline context (first n) optionArg))
+    .pending = .advance (.filled [.runtime 0 0,.proof 0]) := by
+  rw [RuleTask.advance_iff]
+  exact Validity.TupleJoinCases.inside_option n h
+
+example (a b c d : Nat) (yes : a < b) (no : ¬ c < d) :
+    RuleTask.apply (some (Transforms.TupleProgram.join context [arm a b b,arm c d c] maximum))
+      .pending = .advance (.filled [values b,values c]) := by
+  rw [RuleTask.advance_iff]
+  exact Validity.TupleJoinCases.max_join a b c d yes no
+
+example (a b : Nat) (h : a < b) (other : Validity.TupleProgram.Arm) :
+    RuleTask.apply (some (Transforms.TupleProgram.join context [small a b,other] lower))
+      .pending = .reject (.inr ()) := by
+  rw [RuleTask.reject_iff]
+  exact Validity.TupleJoinCases.wrong_branch a b h other
+
+example (old : Nat) : RuleTask.apply (some (Transforms.TupleProgram.pipeline
+    target (setting old 3) (results u32 (eqThree .proof 0)))) .pending =
+      .advance (.filled [.runtime old old,.proof 0]) := by
+  rw [RuleTask.advance_iff]
+  exact Validity.TupleTimeCases.final_result old
+
+example : RuleTask.apply (some (Transforms.TupleProgram.declare
+    {context with classes := fun _ => .mutableLocal} optionArg))
+    .pending = .reject (.inr ()) := rfl
+
+example : RuleTask.apply (some (Transforms.TupleProgram.declare
+    {context with classes := fun _ => .mutableParam} optionArg))
+    .pending = .reject (.inr ()) := rfl
+
+example : RuleTask.apply (some (Transforms.TupleProgram.declare target
+    (results yielded nestedProof))) .pending = .reject (.inr ()) := rfl
+
+end
+
+section
+open Validity.FieldCases (rules world changed ring)
+open Validity.FieldFreeze (freeze)
+
+example : RuleTask.apply (some (Transforms.FieldRepack.stage rules world [.moved]))
+    .pending = .reject (.inl ()) := by
+  rw [RuleTask.reject_iff]
+  exact Validity.FieldCases.moved
+
+example : RuleTask.apply (some (Transforms.FieldRepack.stage rules world
+    ((changed 2 3).map (.whole .plain ·)))) .pending = .reject (.inr [3]) := by
+  rw [RuleTask.reject_iff]
+  exact Validity.FieldCases.stale_after_init
+
+example (n : Nat) : RuleTask.apply (some (Transforms.FieldRepack.stage rules world
+    ((freeze world (ring n)).map (.whole .plain ·)))) .pending =
+      .advance (.filled (ring n)) := by
+  rw [RuleTask.advance_iff]
+  exact Validity.FieldRepack.roundtrip ..
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -2482,7 +2546,17 @@ run_cmd do
         `Reference.Validity.TupleAlpha, `Reference.Validity.TupleFields,
         `Reference.Validity.TupleSyntaxCases, `Reference.Validity.SignatureConcat,
         `Reference.Validity.ContractScope, `Reference.Validity.ContractVisibility,
-        `Reference.Validity.ContractScopeCases].any
+        `Reference.Validity.ContractScopeCases,
+        `Reference.Validity.TupleReads, `Reference.Validity.TupleScope,
+        `Reference.Validity.TupleDeclaration, `Reference.Validity.TupleValues,
+        `Reference.Validity.TupleOperand, `Reference.Validity.TupleBuild,
+        `Reference.Validity.TupleModel, `Reference.Validity.TupleClass,
+        `Reference.Validity.TupleProgram, `Reference.Validity.TupleArithmetic,
+        `Reference.Validity.TupleJoinCases, `Reference.Validity.TupleTimeCases,
+        `Reference.Validity.FieldOpening, `Reference.Validity.FieldFreeze,
+        `Reference.Validity.FieldIndices, `Reference.Validity.FieldClose,
+        `Reference.Validity.FieldRepack, `Reference.Validity.FieldCases,
+        `Reference.Validity.FieldAgreement].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

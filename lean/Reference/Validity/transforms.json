@@ -2181,6 +2181,89 @@
     }
   },
   "Source checking": {
+    "FieldAgreement": {
+      "Reference.Validity.FieldClose.report": ["discharged", "obligation", "retained"],
+      "evidence": ["from_source", "same_types"]
+    },
+    "FieldCases": {
+      "Reference.Validity.FieldClose.close": ["drop_one", "repaired", "stale_field", "two_ranges"],
+      "Reference.Validity.FieldClose.report": ["different"],
+      "Reference.Validity.FieldFreeze.enter": ["triggered"],
+      "Reference.Validity.FieldIndices.holes": ["obligations"],
+      "Reference.Validity.FieldOpening.path": ["nested_stale"],
+      "Reference.Validity.Stage.check": ["moved", "stale_after_init"],
+      "stage": ["same"]
+    },
+    "FieldRepack": {
+      "Reference.Validity.FieldRepack.collect": ["whole"],
+      "Reference.Validity.ImplicitPack.close": ["agrees"],
+      "Reference.Validity.Stage.check": ["missing", "roundtrip", "stale"],
+      "evidence": ["present"],
+      "stage": ["initialized", "stage"],
+      "verdict Reference.Validity.FieldRepack.collect": ["collected"],
+      "verdict Reference.Validity.Stage.check": ["checked"]
+    },
+    "FieldClose": {
+      "Reference.Validity.FieldClose.bad": ["stale"],
+      "Reference.Validity.FieldClose.close": ["refused", "untouched"],
+      "Reference.Validity.FieldClose.report": ["precise", "ready"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.FieldClose.close": ["closed"]
+    },
+    "FieldIndices": {
+      "Reference.Validity.FieldIndices.fits": ["converts"],
+      "evidence": ["exact_pairs", "necessary", "reflexive"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.FieldIndices.compare": ["compared"],
+      "verdict Reference.Validity.FieldIndices.holes": ["generated"]
+    },
+    "FieldFreeze": {
+      "Reference.Validity.FieldFreeze.enter": ["entered"],
+      "Reference.Validity.FieldFreeze.freeze": ["frozen", "instant"],
+      "evidence": ["constructed", "fixed"],
+      "stage": ["stage"]
+    },
+    "FieldOpening": {
+      "Reference.Validity.FieldOpening.path": ["checked", "nested", "writes"],
+      "Reference.Validity.FieldOpening.required": ["opens"],
+      "Reference.Validity.FieldOpening.used": ["mentioned"],
+      "evidence": ["sibling"],
+      "stage": ["stage"]
+    },
+    "TupleTimeCases": {
+      "Reference.Validity.Stage.check": ["by_value", "entry", "final_result", "mutable_local", "nested", "ordinary", "permission", "released", "stable_names"]
+    },
+    "TupleJoinCases": {
+      "Reference.Validity.Stage.check": ["inside_option", "max_join", "omitted", "views", "wrong", "wrong_branch"],
+      "evidence": ["built"]
+    },
+    "TupleArithmetic": {
+      "Reference.Validity.Stage.check": ["false_fact"],
+      "evidence": ["hole"],
+      "verdict Reference.Validity.TupleArithmetic.data": ["typed"],
+      "verdict Reference.Validity.TupleArithmetic.decideFact": ["decided"]
+    },
+    "TupleProgram": {
+      "Reference.Validity.Stage.check": ["including", "one_bad"],
+      "stage": ["branches", "declare", "join", "pipeline", "stage", "view"],
+      "verdict Reference.Validity.Stage.check": ["joined", "projected", "source"],
+      "verdict Reference.Validity.TupleProgram.all": ["every"],
+      "verdict Reference.Validity.TupleProgram.construct": ["constructed"]
+    },
+    "TupleBuild": {
+      "Reference.Validity.Stage.check": ["arity"],
+      "evidence": ["discharged", "next", "position", "simultaneous", "sizes"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.Stage.check": ["agrees"],
+      "verdict Reference.Validity.TupleBuild.run": ["executed"]
+    },
+    "TupleOperand": {
+      "Reference.Validity.Stage.check": ["unsolved"],
+      "Reference.Validity.TupleOperand.agrees": ["same"],
+      "evidence": ["classified", "obligation"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.TupleOperand.check": ["checked"]
+    },
     "CallbackCases": {
       "Reference.Validity.SignatureRows.bindRows": ["earlier", "later", "shadow"],
       "Reference.Validity.Stage.check": ["absent", "contracts", "different_keys", "lifetime", "modes", "result_dependency", "with_cell", "wrong_key"]
@@ -3051,6 +3134,43 @@
     }
   },
   "Source typing": {
+    "TupleClass": {
+      "Reference.Validity.Stage.check": ["permission"],
+      "Reference.Validity.TupleClass.canCopy": ["proof"],
+      "evidence": ["copy", "discard"],
+      "stage": ["stage"]
+    },
+    "TupleModel": {
+      "Reference.Validity.TupleModel.model": ["omitted"],
+      "Reference.Validity.TupleModel.project": ["equality", "ordered", "projected", "proof"],
+      "evidence": ["image"],
+      "stage": ["stage"]
+    },
+    "TupleValues": {
+      "Reference.Validity.TupleValues.expected": ["ordinary", "stable", "unchanged"],
+      "Reference.Validity.TupleValues.read": ["data", "parameter", "place", "state"],
+      "evidence": ["complete"]
+    },
+    "TupleDeclaration": {
+      "Reference.Validity.Stage.check": ["packed"],
+      "Reference.Validity.TupleDeclaration.fields": ["ordinary"],
+      "evidence": ["forget", "resolved", "underlying"],
+      "stage": ["decorate", "pipeline"],
+      "verdict Reference.Validity.Stage.check": ["source"]
+    },
+    "TupleScope": {
+      "Reference.Validity.Stage.check": ["invalid"],
+      "Reference.Validity.TupleScope.test": ["tested"],
+      "evidence": ["earlier_only", "mutation", "part"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.TupleScope.check": ["checked"]
+    },
+    "TupleReads": {
+      "Reference.Validity.TupleReads.allows": ["allowed"],
+      "Reference.Validity.TupleReads.base": ["plain_base"],
+      "Reference.Validity.TupleReads.legal": ["permitted"],
+      "evidence": ["earlier", "roots"]
+    },
     "TupleSyntaxCases": {
       "Reference.Validity.Stage.check": ["captured", "inside_option", "malformed", "max_join", "named", "paren", "paren_fn", "renamed"]
     },

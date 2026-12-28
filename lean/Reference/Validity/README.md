@@ -733,6 +733,51 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Dependent tuples and stale fields
+
+[TupleDeclaration](TupleDeclaration.lean) takes the free occurrences of each
+component type, including the positions marked by `final!`. An ordinary tuple
+type cannot read a mutable local or mutable parameter. In a result list
+[RFC 0135](../../../spec/135-proposed-contracts-as-parameters.md) permits the
+parameter and limits `final!` to direct proof and permission parts.
+[TupleTimeCases](TupleTimeCases.lean) distinguishes entry and return for a
+parameter from receipt and release for a yielded place.
+
+[TupleBuild](TupleBuild.lean) proves two ways to check the components agree.
+The first substitutes earlier values as it goes. The second uses the
+completed tuple for substitution, keeping the same evidence prefix. Neither
+can use a later component. Each explicit proof hole has a witness in the
+ordinary proof judgment. [TupleProgram](TupleProgram.lean) checks every
+branch against one declared type. [TupleJoinCases](TupleJoinCases.lean)
+proves the maximum example under the respective branch premises and
+rejects a bad arm even when other arms succeed. [TupleModel](TupleModel.lean)
+keeps proofs in snapshots and omits them from the structural model.
+
+[FieldOpening](FieldOpening.lean) decides which records on a path to open.
+[FieldFreeze](FieldFreeze.lean) records their field types at that instant.
+[FieldRepack](FieldRepack.lean) first checks initialization, then uses
+[FieldIndices](FieldIndices.lean) to generate equalities for all mismatched
+indices. [FieldClose](FieldClose.lean) reports exactly the stale positions.
+In [the two-range example](FieldCases.lean) changing the length makes
+both ranges stale. Replacing one still leaves the other stale.
+[FieldAgreement](FieldAgreement.lean) proves that the types frozen at
+opening agree with the construction judgment at every position, and
+that opening and immediately closing a successful construction preserves it.
+
+These judgments start with classified fields, an ordinary operand checker,
+a proof judgment and an ordinary type view separating shape from indices.
+The examples instantiate those inputs for specific obligations. Named
+struct syntax, general proof search and whole-program execution have
+separate obligations.
+
+The coverage audit also looks for identical single-file litmus inputs with
+opposite decisions after stripping unquoted test annotations, trailing
+whitespace and empty lines. A match blocks completion of every rule tagged
+by either file. This limited check does not compare packages or decide
+semantic equivalence. The dependent snapshot pair affects
+`types.struct.dependent` and `logic.eq.replace`. See
+[the open decision on #951](https://github.com/nikhilgarg28/proverb/blob/grounding-design/issues/dependent-snapshot-verdict.md).
+
 ### Tuple fields and contract scope
 
 [The component parser](TupleSyntax.lean) distinguishes grouping from tuple

@@ -495,6 +495,19 @@
         ],
         "quote": "Facts stated before the call keep their meaning",
         "scope": "The writes alone leave the logical context unchanged, including writes through an arm's payload and sequences of updates. Proving the relation to the enclosing call and the meaning of terms remains open."
+      },
+      {
+        "quote": "Where, at any level of the path, the field the path goes through is mentioned by the type of a sibling field at that level, the part is not passed so: the struct at that level is opened first ([values.open.dependent](03-values-and-places.md)).",
+        "scope": "Check every enclosing record for a sibling mention before an exclusive borrow. The resulting list selects all required openings.",
+        "proofs": [
+          "FieldOpening.mentioned",
+          "FieldOpening.sibling",
+          "FieldOpening.opens",
+          "FieldOpening.checked",
+          "FieldOpening.nested",
+          "FieldCases.triggered",
+          "FieldCases.nested_stale"
+        ]
       }
     ]
   },
@@ -2599,6 +2612,35 @@
       }
     ]
   },
+  "fn.accessor.final": {
+    "open": "Connect the result-list proof to accessor execution, including the handoff and the value returned by the caller.",
+    "parts": [
+      {
+        "quote": "In the `gives` block of an accessor with result `-> (e: &mut T)`, `e` is the value in the yielded place when the caller receives it, and `final!(e)` is the value the caller leaves there.",
+        "scope": "Distinguish an earlier mutable place result from ordinary results. Its receipt and release need not agree with entry and return of a parameter.",
+        "authority": [
+          {
+            "chapter": "spec/135-proposed-contracts-as-parameters.md",
+            "passage": "| `fn.accessor.final`, `fn.accessor.yield` | Said of a proof in the result list as of an entry of `gives`. |",
+            "rfc": "0135"
+          }
+        ],
+        "proofs": [
+          "TupleReads.allowed",
+          "TupleReads.permitted",
+          "TupleScope.tested",
+          "TupleScope.checked",
+          "TupleScope.invalid",
+          "TupleScope.part",
+          "TupleDeclaration.source",
+          "TupleValues.place",
+          "TupleTimeCases.nested",
+          "TupleTimeCases.released",
+          "TupleTimeCases.by_value"
+        ]
+      }
+    ]
+  },
   "fn.capture.about": {
     "complete": "Applies to the entire ordered list of resolved runtime captures. The ordinary type environment supplies the resolved type or proposition, with all free local reads distinguished from rigid syntax, and unique names. The rules for borrowing, movement and proof search determine whether the resulting captures are otherwise admissible.",
     "parts": [
@@ -3603,7 +3645,7 @@
       },
       {
         "quote": "and, in a tuple result, on earlier components. `|p: Ptr<T>, c: Cell<T>(p.addr)| -> (R, Cell<T>(p.addr))`",
-        "scope": "Extend the scope in tuple order. Each result component can read input slots and earlier components only. Its ordinary checking obligation uses precisely those actual values. The closure result environment agrees with the ordinary tuple component environment at the same parameter prefix.",
+        "scope": "Extend the scope in tuple order. Each result component can read input slots and earlier components only. Its ordinary checking obligation uses precisely those actual values. The closure result environment agrees with the ordinary tuple component environment at the same parameter prefix. Specializing an ordinary tuple component with the earlier values agrees exactly with the closure result operation on their observations.",
         "exhaustive": "Every local read is either a parameter or an earlier result. Sequential substitution agrees with substituting the completed tuple, even after the ordinary judgment returns evidence or rejects. Reversing a proof dependency rejects the signature.",
         "proofs": [
           "SignatureRows.earlier",
@@ -3637,7 +3679,8 @@
           "CallbackUses.complete_output",
           "CallbackCases.result_dependency",
           "CallbackCases.with_cell",
-          "TupleBoundary.callback"
+          "TupleBoundary.callback",
+          "TupleValues.ordinary"
         ]
       }
     ]
@@ -3982,6 +4025,41 @@
       "litmus/perm-deed/deed-call-named-proof-argument-variant-2.reject.prvb": "ContractBoundary.prior_check",
       "litmus/perm-deed/deed-call-named-proof-argument.accept.prvb": "ContractBoundary.ordinary"
     }
+  },
+  "fn.contract.final": {
+    "open": "Connect free reads throughout a gives expression to its input environment and the complete function boundary, including the bump example.",
+    "parts": [
+      {
+        "quote": "In a `gives` block, `final!(x)` names the value that the `&mut` parameter `x` has when the function returns, and `x` alone names its value at entry.",
+        "scope": "Separate the two times on mutable parameters. Check occurrence legality by enclosing kind, including forbidden nested uses and the direct result exception.",
+        "authority": [
+          {
+            "chapter": "spec/135-proposed-contracts-as-parameters.md",
+            "passage": "| `fn.contract.final` | \"In a `gives` block\" becomes \"In a `gives` block, or in the type of a part of a result list that is itself a proof or a permission\". Inside any other part, `Option<@(..)>` included, `final!` is an error. In a parameter or a `needs` entry it stays one. |",
+            "rfc": "0135"
+          }
+        ],
+        "proofs": [
+          "TupleReads.allowed",
+          "TupleReads.permitted",
+          "TupleScope.tested",
+          "TupleScope.checked",
+          "TupleScope.invalid",
+          "TupleScope.mutation",
+          "TupleScope.part",
+          "TupleDeclaration.forget",
+          "TupleDeclaration.resolved",
+          "TupleDeclaration.source",
+          "TupleValues.parameter",
+          "TupleProgram.source",
+          "TupleTimeCases.final_result",
+          "TupleTimeCases.entry",
+          "TupleTimeCases.permission",
+          "TupleTimeCases.nested",
+          "TupleTimeCases.ordinary"
+        ]
+      }
+    ]
   },
   "fn.contract.find": {
     "open": "Complete argument analysis and return formation. Reconcile the stale implicit relay example in issues/generics-from-contract-entries.md and review all linked calls.",
@@ -14191,6 +14269,28 @@
       }
     ]
   },
+  "perm.index-eq": {
+    "open": "Cover the cast interface, the assignment example and all contexts that supply a known target permission type.",
+    "parts": [
+      {
+        "quote": "Where a named permission is checked against a known type (a field assignment, an explicit `#` argument, a return, a typed `let`) and the two types differ only in indices, each differing pair becomes an equality that must be discharged as a hole.",
+        "scope": "When checking held fields at closing, generate exactly one equality hole per differing pair. A failed comparison of non-index shapes cannot be repaired by index equalities.",
+        "proofs": [
+          "FieldIndices.compared",
+          "FieldIndices.exact_pairs",
+          "FieldIndices.generated",
+          "FieldIndices.converts",
+          "FieldIndices.reflexive",
+          "FieldIndices.necessary",
+          "FieldCases.obligations",
+          "FieldCases.different",
+          "FieldCases.two_ranges",
+          "FieldAgreement.obligation",
+          "FieldAgreement.discharged"
+        ]
+      }
+    ]
+  },
   "perm.lookup.normalize": {
     "complete": "The input is a permission request after trait selection. Each known projection has a specialized definition, and unresolved ones have rigid identities. The proof quantifies over the following lookup stage, including its error relation.",
     "parts": [
@@ -16078,7 +16178,7 @@
       },
       {
         "quote": "A field of a logical type, such as `ModelOf<T>`, `Snap<T>` or a proof, is `Copy` for every `T`. It holds nothing.",
-        "scope": "All Core logical types and forms preserve their logical constructor through substitution at any arguments. They are Copy, plain and Discard. Erasure yields no runtime component and insertion preserves the following tuple index. In particular the snapshot and model of an unbounded parameter satisfy Copy although the parameter itself does not. Source lowering, permission holdings and all uses of the runtime representation remain open.",
+        "scope": "All Core logical types and forms preserve their logical constructor through substitution at any arguments. They are Copy, plain and Discard. Erasure yields no runtime component and insertion preserves the following tuple index. In particular the snapshot and model of an unbounded parameter satisfy Copy although the parameter itself does not. Source lowering, permission holdings and all uses of the runtime representation remain open. Adding an arbitrary proof component preserves the decision for the remaining fields.",
         "proofs": [
           "LogicalField.logical",
           "LogicalField.instantiated",
@@ -16086,7 +16186,17 @@
           "LogicalField.same_argument",
           "LogicalField.unbounded",
           "LogicalField.position",
-          "LogicalField.repeated"
+          "LogicalField.repeated",
+          "TupleClass.copy",
+          "TupleClass.proof"
+        ]
+      },
+      {
+        "quote": "A permission never is, whether the declaration names it or an argument is one.",
+        "scope": "At the classified field boundary, every permission field precludes copying the tuple irrespective of the runtime classifier.",
+        "proofs": [
+          "TupleClass.copy",
+          "TupleClass.permission"
         ]
       }
     ]
@@ -16496,6 +16606,20 @@
           "HeadAdmission.nominal",
           "HeadAdmission.admitted_pattern"
         ]
+      },
+      {
+        "quote": "| A struct, tuple or enum | A logical struct, tuple or enum with the same field and variant names, each field its type's model. Proof fields are left out |",
+        "scope": "The tuple case. Keep the models of nonproof fields in order and omit proof fields at every position.",
+        "proofs": [
+          "TupleModel.omitted",
+          "TupleModel.image",
+          "TupleModel.projected",
+          "TupleModel.proof",
+          "TupleModel.equality",
+          "TupleModel.ordered",
+          "TupleProgram.projected",
+          "TupleJoinCases.views"
+        ]
       }
     ]
   },
@@ -16512,6 +16636,17 @@
         ],
         "quote": "a `char` to its scalar value with proof that it is at most `0x10FFFF` and outside `0xD800..=0xDFFF`",
         "scope": "The actual Core character predicate admits exactly scalars. Logical constants and both conversion snapshots use the scalar field. The proof variable for character construction is preserved."
+      },
+      {
+        "quote": "A struct, tuple or enum snapshots to its fields' snapshots, keeping variant tags and proof fields;",
+        "scope": "The tuple case. Project every supplied field snapshot in order, including proofs even when the model drops them.",
+        "proofs": [
+          "TupleModel.image",
+          "TupleModel.projected",
+          "TupleModel.proof",
+          "TupleProgram.projected",
+          "TupleJoinCases.views"
+        ]
       }
     ]
   },
@@ -17015,12 +17150,58 @@
       }
     ]
   },
+  "types.struct.dependent": {
+    "open": "Connect the struct declaration syntax and named field lookup to the ordered judgment. The two dependent snapshot litmus programs have opposite verdicts on identical inputs. See issues/dependent-snapshot-verdict.md on #951.",
+    "parts": [
+      {
+        "quote": "A field's type may mention fields declared before it in the same struct, as type indices. A runtime field appears there as its model. A field's type may also read the state of an earlier field that is a permission. See [values.open](03-values-and-places.md) for what assignment then means. ``` struct VecIn<a: AllocId, T> { buf: Ptr<T>, len: usize, cap: usize, block: Block(a, buf.addr, cap * size_of<T>()), init: Range<T>(buf.addr, 0, len, 1), spare: UninitRange<T>(buf.addr, len, cap), } ```",
+        "scope": "Ordered fields after name resolution. Runtime models and permission states supply the observations. The held types at opening agree with those used in construction.",
+        "proofs": [
+          "TupleReads.earlier",
+          "TupleScope.earlier_only",
+          "TupleDeclaration.underlying",
+          "TupleValues.data",
+          "TupleValues.state",
+          "TupleValues.ordinary",
+          "TupleValues.complete",
+          "TupleValues.stable",
+          "TupleBuild.executed",
+          "TupleBuild.sizes",
+          "TupleBuild.next",
+          "TupleBuild.simultaneous",
+          "TupleBuild.agrees",
+          "TupleBuild.position",
+          "FieldFreeze.constructed",
+          "FieldAgreement.same_types"
+        ]
+      }
+    ]
+  },
+  "types.struct.literal": {
+    "open": "Cover named field matching, ordinary transfer, visibility and erasure for struct literals.",
+    "parts": [
+      {
+        "quote": "An explicit `_` in a proof field is a checked proof obligation; omission does not insert a hole.",
+        "scope": "At ordered field inputs a hole requires proof evidence and cannot be inferred from an absent argument.",
+        "proofs": [
+          "TupleOperand.same",
+          "TupleOperand.checked",
+          "TupleOperand.obligation",
+          "TupleOperand.unsolved",
+          "TupleOperand.classified",
+          "TupleBuild.arity",
+          "TupleBuild.discharged",
+          "TupleJoinCases.omitted"
+        ]
+      }
+    ]
+  },
   "types.tuple": {
     "complete": "The representation of any tuple as a record, at arbitrary arity and field type. Local binder spellings in a dependent tuple have no role as field names. Field typing, ownership, layout and model computation are separate judgments.",
     "parts": [
       {
         "quote": "Tuples are anonymous structs with positional fields.",
-        "scope": "Represent a tuple as a struct without a declaration identity, with keys from zero in component order. Read fields by position alone.",
+        "scope": "Represent a tuple as a struct without a declaration identity, with keys from zero in component order. Read fields by position alone. The underlying record of a dependent tuple and its snapshot and model all use the same anonymous record judgment.",
         "exhaustive": "The image is exactly the anonymous records with those successive keys. Projection at every index agrees with optional list indexing. No named key works and the representation is injective. Resolution before packing preserves this result for every capture-avoiding change of component names.",
         "proofs": [
           "TupleAlpha.canonical",
@@ -17035,17 +17216,20 @@
           "TupleSyntaxCases.inside_option",
           "TupleSyntaxCases.max_join",
           "TupleSyntaxCases.renamed",
-          "TupleSyntaxCases.captured"
+          "TupleSyntaxCases.captured",
+          "TupleDeclaration.packed",
+          "TupleModel.projected"
         ]
       }
     ]
   },
   "types.tuple.dependent": {
-    "open": "Cover admissible outer and mutable references, RFC 0135 result exceptions, construction with earlier values, proof obligations, model projection and the shared dependent-field rules.",
+    "complete": "At tuple types and named result lists, given ordinary type subtrees with identified free occurrences and final! marks, the enclosing scope, operand typing and proof judgments, and field observations. Applies RFC 0135 to the result-list exception. Uses the same positional field and dependent opening judgments as records. Individual type constructors, the proof engine and operations on whole places have their own rules.",
     "parts": [
       {
         "quote": "A tuple type may name its components, `(r: T, @(P(r)))`, and a component's type may mention earlier components of the same type, logical names, parameters and immutable locals, under the rules for a struct's dependent fields (`types.struct.dependent`, `values.open.dependent`).",
-        "scope": "Bind typed component rows after the earlier fields. Outer identities are supplied by ordinary lookup. Slot origins describe the dependencies without yet deciding if all of those reads are legal.",
+        "scope": "Resolve components against earlier names and admissible outer identities, including logical names, ordinary parameters and immutable locals. Share the dependent type, opening and closing judgments on anonymous records.",
+        "exhaustive": "Every tree occurrence sees the preceding prefix. Marking preserves its binding. The position theorem identifies each field, value and held type at opening. Opening decisions inspect every enclosing level and untouched fields reassemble exactly.",
         "proofs": [
           "TupleSyntax.written",
           "TupleSyntax.roundtrip",
@@ -17056,13 +17240,49 @@
           "TupleBoundary.callback",
           "TupleFields.source",
           "TupleSyntaxCases.inside_option",
-          "TupleSyntaxCases.max_join"
+          "TupleSyntaxCases.max_join",
+          "TupleReads.plain_base",
+          "TupleReads.roots",
+          "TupleReads.earlier",
+          "TupleScope.earlier_only",
+          "TupleDeclaration.forget",
+          "TupleDeclaration.resolved",
+          "TupleDeclaration.ordinary",
+          "TupleDeclaration.source",
+          "TupleDeclaration.underlying",
+          "TupleDeclaration.packed",
+          "FieldOpening.mentioned",
+          "FieldOpening.sibling",
+          "FieldOpening.opens",
+          "FieldOpening.checked",
+          "FieldOpening.nested",
+          "FieldOpening.writes",
+          "FieldFreeze.frozen",
+          "FieldFreeze.instant",
+          "FieldFreeze.entered",
+          "FieldFreeze.fixed",
+          "FieldFreeze.constructed",
+          "FieldClose.stale",
+          "FieldClose.precise",
+          "FieldClose.ready",
+          "FieldClose.closed",
+          "FieldClose.refused",
+          "FieldClose.untouched",
+          "FieldRepack.collected",
+          "FieldRepack.checked",
+          "FieldRepack.agrees",
+          "FieldRepack.whole",
+          "FieldRepack.roundtrip",
+          "FieldAgreement.same_types",
+          "FieldAgreement.from_source",
+          "FieldAgreement.retained",
+          "TupleTimeCases.stable_names"
         ]
       },
       {
         "quote": "A name scopes over the later components of its type only, and two tuple types that differ only in names are the same type.",
-        "scope": "Stop extending at the closing parenthesis. Compare rigid constructors, modes, classifications and the binding of each free occurrence under corresponding prefixes. Any consistent change of local spelling leaves the canonical positional record unchanged.",
-        "exhaustive": "At arbitrary arity and nesting of free occurrences the paired renaming judgment holds exactly for common positional output. The outer environment is unchanged and a capture with different reference identity fails the renaming test.",
+        "scope": "Keep names local to the subsequent components. Compare canonical fields by positional references with the same marks on corresponding occurrences.",
+        "exhaustive": "The previous renaming criterion covers all type trees and prefixes. Annotating the same normalized fields with the same occurrence marks preserves literal equality, and forgetting marks recovers those fields.",
         "proofs": [
           "TupleAlpha.reads",
           "TupleAlpha.canonical",
@@ -17072,10 +17292,128 @@
           "TupleFields.positional",
           "TupleFields.canonical",
           "TupleSyntaxCases.renamed",
-          "TupleSyntaxCases.captured"
+          "TupleSyntaxCases.captured",
+          "TupleDeclaration.forget",
+          "TupleDeclaration.resolved",
+          "TupleDeclaration.underlying",
+          "TupleDeclaration.packed"
+        ]
+      },
+      {
+        "quote": "A tuple expression checked against such a type checks each component with the earlier components' values in place of their names;",
+        "scope": "Check the supplied components in order at their specialized types. Previous runtime data supplies its model, a permission its state. Each arm receives the same expected declaration with its own premises.",
+        "exhaustive": "For any arity and any well-scoped declaration, prefix substitution and substitution from the completed result admit exactly the same ordered values. The position theorem characterizes every supplied operand. A failed arm prevents a successful join at any position.",
+        "proofs": [
+          "TupleValues.parameter",
+          "TupleValues.place",
+          "TupleValues.data",
+          "TupleValues.state",
+          "TupleValues.ordinary",
+          "TupleValues.complete",
+          "TupleValues.stable",
+          "TupleValues.unchanged",
+          "TupleBuild.executed",
+          "TupleBuild.sizes",
+          "TupleBuild.arity",
+          "TupleBuild.next",
+          "TupleBuild.simultaneous",
+          "TupleBuild.agrees",
+          "TupleBuild.position",
+          "TupleBuild.discharged",
+          "TupleProgram.constructed",
+          "TupleProgram.source",
+          "TupleProgram.every",
+          "TupleProgram.joined",
+          "TupleProgram.one_bad",
+          "TupleProgram.including",
+          "TupleJoinCases.built",
+          "TupleJoinCases.max_join",
+          "TupleJoinCases.inside_option",
+          "TupleJoinCases.wrong",
+          "TupleJoinCases.wrong_branch"
+        ]
+      },
+      {
+        "quote": "`_` in a proof component is a checked obligation.",
+        "scope": "Require a proof at the instantiated goal. An absent operand, a nonproof hole or an unsolved hole cannot witness the judgment.",
+        "exhaustive": "Successful construction gives a witness for each hole in its exact prefix. The converse follows from the operand and construction equivalences. The arithmetic instance checks both inequalities of the maximum and rejects the wrong branch under the branch hypothesis.",
+        "proofs": [
+          "TupleOperand.same",
+          "TupleOperand.checked",
+          "TupleOperand.obligation",
+          "TupleOperand.unsolved",
+          "TupleOperand.classified",
+          "TupleArithmetic.decided",
+          "TupleArithmetic.typed",
+          "TupleArithmetic.hole",
+          "TupleArithmetic.false_fact",
+          "TupleBuild.arity",
+          "TupleBuild.discharged",
+          "TupleJoinCases.omitted",
+          "TupleJoinCases.wrong",
+          "TupleJoinCases.wrong_branch"
+        ]
+      },
+      {
+        "quote": "Mentioning a `mut` local or a `&mut` parameter in such a type is rejected.",
+        "scope": "Exclude mutable locals everywhere. Outside a result list exclude mutable parameters from tuple types. In a result list distinguish the entry observation from the return observation, and receipt from release for a yielded mutable place. Apply final! eligibility to the direct result part.",
+        "exhaustive": "The test is equivalent to the universal occurrence condition for every prefix. One bad use suffices for rejection. The four observation times may differ. Direct proof and permission parts qualify and a proof nested in an ordinary part does not.",
+        "authority": [
+          {
+            "chapter": "spec/135-proposed-contracts-as-parameters.md",
+            "passage": "| `types.tuple.dependent` | \"Mentioning a `mut` local or a `&mut` parameter in such a type is rejected\" gets \"except in a function's result list, where a `&mut` parameter stands for its value at entry and `final!` of it for its value on return\". |",
+            "rfc": "0135"
+          }
+        ],
+        "proofs": [
+          "TupleReads.allowed",
+          "TupleReads.permitted",
+          "TupleScope.tested",
+          "TupleScope.checked",
+          "TupleScope.invalid",
+          "TupleScope.mutation",
+          "TupleScope.part",
+          "TupleValues.parameter",
+          "TupleValues.place",
+          "TupleTimeCases.final_result",
+          "TupleTimeCases.entry",
+          "TupleTimeCases.permission",
+          "TupleTimeCases.nested",
+          "TupleTimeCases.released",
+          "TupleTimeCases.by_value",
+          "TupleTimeCases.mutable_local",
+          "TupleTimeCases.ordinary",
+          "TupleTimeCases.stable_names"
+        ]
+      },
+      {
+        "quote": "Proof components are left out of the tuple's model.",
+        "scope": "Keep the snapshot intact and drop exactly proof components from the structural model, retaining the order of the rest. Check the proof field's Copy and Discard consequences separately.",
+        "exhaustive": "Projection exactly characterizes both anonymous records for every value list. At any position adding a proof leaves the model and Copy test unchanged, preserves the proof in the snapshot and creates no cleanup obligation.",
+        "proofs": [
+          "TupleModel.omitted",
+          "TupleModel.image",
+          "TupleModel.projected",
+          "TupleModel.proof",
+          "TupleModel.equality",
+          "TupleModel.ordered",
+          "TupleClass.copy",
+          "TupleClass.proof",
+          "TupleClass.permission",
+          "TupleClass.discard",
+          "TupleProgram.projected",
+          "TupleJoinCases.views"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus-packages/contracts-as-parameters/final-in-result.accept.json": "TupleTimeCases.final_result",
+      "litmus-packages/contracts-as-parameters/final-inside-another-type.reject.json": "TupleTimeCases.nested",
+      "litmus-packages/types-tuple-dependent/in-option.accept.json": "TupleJoinCases.inside_option",
+      "litmus-packages/types-tuple-dependent/max-join.accept.json": "TupleJoinCases.max_join",
+      "litmus-packages/types-tuple-dependent/mut-local.reject.json": "TupleTimeCases.mutable_local",
+      "litmus-packages/types-tuple-dependent/wrong-branch.reject.json": "TupleJoinCases.wrong_branch"
+    }
   },
   "types.zero-size": {
     "complete": "Take already resolved field layouts and checked access, ownership and effect inputs. This rule constrains what a zero-byte representation can erase. The ghost inventory models obligations across homes, and the operational projection compares full effect traces for arbitrary state and error handlers.",
@@ -17788,7 +18126,7 @@
       },
       {
         "quote": "Closing is implicit and requires every field to be initialized.",
-        "scope": "A whole-use request succeeds precisely when no path ends at a moved field.",
+        "scope": "A whole-use request succeeds precisely when no path ends at a moved field. At each record boundary collect precisely the initialized children before checking their held types. Successful revalidation agrees with the general packing judgment.",
         "exhaustive": "The proof is bidirectional for any depth and arity, including empty records, equal field values and arbitrarily nested missing fields.",
         "proofs": [
           "ImplicitPack.initialized",
@@ -17797,7 +18135,18 @@
           "FieldVisits.total",
           "FieldVisits.mapped",
           "LoanRestore.ordinary_iff",
-          "FieldCleanup.restored_drop"
+          "FieldCleanup.restored_drop",
+          "FieldRepack.collected",
+          "FieldRepack.present",
+          "FieldRepack.checked",
+          "FieldRepack.missing",
+          "FieldRepack.stale",
+          "FieldRepack.agrees",
+          "FieldRepack.whole",
+          "FieldRepack.roundtrip",
+          "FieldCases.moved",
+          "FieldCases.stale_after_init",
+          "FieldAgreement.from_source"
         ]
       }
     ],
@@ -17805,6 +18154,114 @@
       "litmus/values-open/drop-type-made-whole.accept.prvb": "ExitExamples.put_back",
       "litmus/values-open/drop-type-pattern-copies.accept.prvb": "ExitExamples.copied",
       "litmus/values-open/open-and-restore.accept.prvb": "ExitExamples.push"
+    }
+  },
+  "values.open.dependent": {
+    "complete": "At a resolved record path and initialized field values. The field declarations, current typed replacements and the ordinary type view separating normalized shape from ordered indices are inputs. The equality judgment is the ordinary proof obligation stage. Each level uses the existing reconstruction judgment for its children.",
+    "parts": [
+      {
+        "quote": "For a struct with dependent fields, opening binds each field with its type fixed at that moment: indices that mention sibling fields refer to the values those fields had when the place opened.",
+        "scope": "Freeze every declared field type at opening by substituting the observations of the original siblings. Later replacement preserves the held types of other fields.",
+        "exhaustive": "Position and frame equations hold at arbitrary indices. Construction and freezing agree on the types of every field. Changes outside the referenced siblings cannot invalidate a held type.",
+        "proofs": [
+          "FieldFreeze.frozen",
+          "FieldFreeze.instant",
+          "FieldFreeze.entered",
+          "FieldFreeze.fixed",
+          "FieldFreeze.constructed",
+          "TupleValues.unchanged",
+          "FieldAgreement.same_types",
+          "FieldAgreement.retained"
+        ]
+      },
+      {
+        "quote": "Two things open such a place besides a move: assigning a field that another field's type mentions, and taking a `&mut` borrow of such a field.",
+        "scope": "Open on moves, and also on assignment and exclusive borrowing through any field mentioned by a sibling type. Test every enclosing record on the path.",
+        "exhaustive": "The path result is equivalent to a decision at every level. Each mention in a scoped record comes from a later sibling. Assignment and exclusive borrowing select identical levels. Shared reads introduce no dependent opening.",
+        "proofs": [
+          "FieldOpening.mentioned",
+          "FieldOpening.sibling",
+          "FieldOpening.opens",
+          "FieldOpening.checked",
+          "FieldOpening.nested",
+          "FieldOpening.writes",
+          "FieldFreeze.entered",
+          "FieldCases.triggered",
+          "FieldCases.nested_stale"
+        ]
+      },
+      {
+        "quote": "Closing checks each field against its declared type under the current values of its siblings.",
+        "scope": "Reconstruct initialized children and validate each held type under the current sibling observations. Rebuild the whole value in field order.",
+        "exhaustive": "Initialization is equivalent to the absence of any moved child. Success requires every current conversion and determines the reconstructed terms. Every unchanged opening closes and the result agrees with implicit reconstruction for every whole use.",
+        "proofs": [
+          "FieldRepack.collected",
+          "FieldRepack.present",
+          "FieldRepack.checked",
+          "FieldRepack.missing",
+          "FieldRepack.stale",
+          "FieldRepack.agrees",
+          "FieldRepack.whole",
+          "FieldRepack.roundtrip",
+          "FieldClose.stale",
+          "FieldClose.ready",
+          "FieldClose.closed",
+          "FieldClose.untouched",
+          "FieldAgreement.from_source",
+          "FieldAgreement.retained",
+          "FieldCases.moved",
+          "FieldCases.drop_one",
+          "FieldCases.repaired"
+        ]
+      },
+      {
+        "quote": "Index mismatches become equality obligations ([perm.index-eq](08-permissions.md)).",
+        "scope": "Compare the ordinary shape and generate equality obligations for all differing indices, in order. Require evidence for every one.",
+        "exhaustive": "The generated pairs are exactly the filtered zip at equal arity and matching shape. A missing proof at any unequal index precludes conversion. Discharging the full list suffices.",
+        "proofs": [
+          "FieldIndices.compared",
+          "FieldIndices.exact_pairs",
+          "FieldIndices.generated",
+          "FieldIndices.converts",
+          "FieldIndices.reflexive",
+          "FieldIndices.necessary",
+          "FieldAgreement.obligation",
+          "FieldAgreement.discharged",
+          "FieldCases.obligations",
+          "FieldCases.different"
+        ]
+      },
+      {
+        "quote": "A field that fails this check is reported as *stale*.",
+        "scope": "Report stale fields by declaration position. Keep this failure distinct from missing initialization.",
+        "exhaustive": "The report lists all and only failed conversions. Rejection after successful initialization has exactly that nonempty list. Inner writes can invalidate an ancestor's sibling.",
+        "proofs": [
+          "FieldClose.precise",
+          "FieldClose.refused",
+          "FieldClose.stale",
+          "FieldRepack.missing",
+          "FieldRepack.stale",
+          "FieldCases.stale_field",
+          "FieldCases.nested_stale",
+          "FieldCases.stale_after_init",
+          "FieldCases.different"
+        ]
+      },
+      {
+        "quote": "``` self.len = n + 1; // opens self: init and spare mention len self.init = grown; // checked against Range<T>(buf.addr, 0, len, 1) at the new len self.spare = rest; // self is whole again ```",
+        "scope": "Changing len invalidates both ranges. Replacing init repairs only that field. Replacing spare at the new length restores the record.",
+        "exhaustive": "The three concrete steps yield both positions, only the second position, then the exact updated record. The general report theorem handles every length and field count.",
+        "proofs": [
+          "FieldCases.two_ranges",
+          "FieldClose.precise",
+          "FieldClose.closed"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/values-open/dependent-fields-reassigned.accept.prvb": "FieldCases.drop_one",
+      "litmus/values-open/nested-stale-field.reject.prvb": "FieldCases.nested_stale",
+      "litmus/values-open/stale-field.reject.prvb": "FieldCases.stale_field"
     }
   },
   "values.open.move": {

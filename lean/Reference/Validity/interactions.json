@@ -6672,5 +6672,130 @@
         "scope": "In every accepted header each body read refers to an outer binding or to an input position."
       }
     ]
+  },
+  "Constructing and reopening dependent records": {
+    "rules": [
+      "core.check.call.part",
+      "fn.accessor.final",
+      "fn.closure.result",
+      "fn.contract.final",
+      "perm.index-eq",
+      "types.class.copy.param",
+      "types.logical.model.structural",
+      "types.logical.snapshot",
+      "types.struct.dependent",
+      "types.struct.literal",
+      "types.tuple",
+      "types.tuple.dependent",
+      "values.open.close",
+      "values.open.dependent"
+    ],
+    "open": "Connect ordinary expression typing, the index proof engine, accessor handoff and named struct source inputs. Reconcile the two opposing dependent snapshot verdicts before closing the corresponding rules.",
+    "evidence": [
+      {
+        "proof": "TupleDeclaration.packed",
+        "rules": [
+          "types.tuple",
+          "types.tuple.dependent"
+        ],
+        "scope": "The decorated declaration yields exactly the same anonymous fields after projecting to resolved roots."
+      },
+      {
+        "proof": "TupleValues.ordinary",
+        "rules": [
+          "types.tuple.dependent",
+          "types.struct.dependent",
+          "fn.closure.result"
+        ],
+        "scope": "The unmarked specialization of a dependent field agrees with the ordinary result judgment on every free occurrence."
+      },
+      {
+        "proof": "TupleScope.part",
+        "rules": [
+          "types.tuple.dependent",
+          "fn.contract.final",
+          "fn.accessor.final"
+        ],
+        "scope": "Every admissible final! occurrence has the required enclosing site and kind, independently of its depth."
+      },
+      {
+        "proof": "TupleModel.projected",
+        "rules": [
+          "types.tuple",
+          "types.tuple.dependent",
+          "types.logical.model.structural",
+          "types.logical.snapshot"
+        ],
+        "scope": "The same constructed fields have unique snapshot and model projections, with exactly the declared proof omissions."
+      },
+      {
+        "proof": "TupleClass.proof",
+        "rules": [
+          "types.tuple.dependent",
+          "types.class.copy.param"
+        ],
+        "scope": "At any ordinal a proof component leaves the other fields’ copyability unchanged."
+      },
+      {
+        "proof": "TupleBuild.discharged",
+        "rules": [
+          "types.tuple.dependent",
+          "types.struct.literal"
+        ],
+        "scope": "Explicit proof holes have witnesses at the precise earlier component prefix."
+      },
+      {
+        "proof": "FieldOpening.nested",
+        "rules": [
+          "types.tuple.dependent",
+          "values.open.dependent",
+          "core.check.call.part"
+        ],
+        "scope": "A mutable call opens precisely those enclosing records with a sibling dependency on the selected field."
+      },
+      {
+        "proof": "FieldAgreement.same_types",
+        "rules": [
+          "types.struct.dependent",
+          "types.tuple.dependent",
+          "values.open.dependent"
+        ],
+        "scope": "Every position of a constructed tuple has exactly the declared type frozen on opening."
+      },
+      {
+        "proof": "FieldAgreement.obligation",
+        "rules": [
+          "values.open.dependent",
+          "perm.index-eq"
+        ],
+        "scope": "A missing equality at any differing index makes the field stale."
+      },
+      {
+        "proof": "FieldAgreement.discharged",
+        "rules": [
+          "values.open.dependent",
+          "perm.index-eq"
+        ],
+        "scope": "Matching shape and discharge of every equality suffice to remove the field from the report."
+      },
+      {
+        "proof": "FieldAgreement.from_source",
+        "rules": [
+          "types.tuple.dependent",
+          "values.open.dependent",
+          "values.open.close"
+        ],
+        "scope": "Every successful source construction admits an unchanged opening and implicit closing."
+      },
+      {
+        "proof": "FieldRepack.agrees",
+        "rules": [
+          "types.tuple.dependent",
+          "values.open.dependent",
+          "values.open.close"
+        ],
+        "scope": "Any successful dependent close agrees with ordinary reconstruction for the same whole use."
+      }
+    ]
   }
 }

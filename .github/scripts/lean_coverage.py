@@ -442,6 +442,37 @@ def active_review(key, record):
     return review
 
 
+def single_file_conflicts():
+    """Find opposite verdicts for identical annotated single-file inputs.
+
+    This is a sufficient test, not a lexer. Leave possible quoted markers
+    intact. Strings are single-line in chapter 30. Package manifests and
+    target-dependent harnesses are outside this comparison.
+    """
+    programs = {}
+    for path in sorted((ROOT / 'litmus').rglob('*.prvb')):
+        if not path.name.endswith(('.accept.prvb', '.reject.prvb')):
+            continue
+        source = path.read_text()
+        lines = []
+        for line in source.split('\n'):
+            before, marker, _ = line.partition('//~')
+            if marker and '"' not in before and "'" not in before:
+                line = before
+            if line.rstrip():
+                lines.append(line.rstrip())
+        if not lines:
+            continue
+        rules = {key.strip() for line in re.findall(r'^//~ spec: (.*)$', source, re.M)
+                 for key in line.split(',')}
+        verdicts = programs.setdefault(tuple(lines), {'accept': [], 'reject': []})
+        verdicts[path.suffixes[-2][1:]].append((str(path.relative_to(ROOT)), rules))
+    for cases in programs.values():
+        for yes, accepted in cases['accept']:
+            for no, rejected in cases['reject']:
+                yield (yes, no), accepted | rejected
+
+
 def semantic_witnesses(records):
     """Collect directly attributed, decided source and package fixtures for reviewed mappings."""
     cases = {key: set() for key, record in records.items() if 'witnesses' in record}
@@ -476,7 +507,16 @@ def attach_clauses(index, audit, records, changed):
     unused = set(edges)
     previous = json.loads(changed.get(CLAUSES) or '{}')
     witnesses = semantic_witnesses(records)
+    conflicts = {}
+    for pair, keys in single_file_conflicts():
+        for key in keys:
+            conflicts.setdefault(key, []).append(pair)
     for key, row in index.items():
+        row.pop('conflictingExamples', None)
+        if key in conflicts:
+            row['conflictingExamples'] = conflicts[key]
+            require('complete' not in records.get(key, {}),
+                    f'{key}: opposite verdicts for identical source in {conflicts[key]}')
         body = ' '.join(row['english'].split())
         revisions = amendments.get(key, [])
         if revisions:
@@ -862,6 +902,8 @@ def main():
                      f"Joint consistency: {joint['scoped']} have scoped proofs, "
                      f"{joint['pending']} are assigned to open obligations without a joint proof, "
                      f"{joint['unassessed']} await assessment.")
+    for yes, no in sorted({pair for row in index.values() for pair in row.get('conflictingExamples', [])}):
+        lines.append(f'Opposite verdicts on the same single-file source in {yes} and {no}.')
     if args.runs:
         lines += dashboard(index)
     if args.surrounding:

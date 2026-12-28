@@ -537,6 +537,30 @@ throw (CoreSpec.err rule "detail")
         with self.assertRaisesRegex(ValueError, 'differ from attributed litmus'):
             audit.attach_clauses(index, rows, {'a.b': rec}, {})
 
+    def test_opposite_examples_block_completion_for_both_attributions(self):
+        yes = self.put('litmus/a.accept.prvb', '//~ spec: a.b\n\nfn f() { _ }\n')
+        no = self.put('litmus/b.reject.prvb', '//~ spec: b.c\nfn f() { _ } //~ error[P0312]: fact')
+        index = {key: dict(english='A.') for key in ['a.b', 'b.c', 'c.d']}
+        audit.attach_clauses(index, {}, {}, {})
+        self.assertNotIn('conflictingExamples', index['c.d'])
+        for key in ('a.b', 'b.c'):
+            self.assertEqual(index[key]['conflictingExamples'], [(yes, no)])
+            with self.assertRaisesRegex(ValueError, 'opposite verdicts'):
+                audit.attach_clauses(index, {}, {key: dict(complete='Reviewed.')}, {})
+        self.put(no, '//~ spec: b.c\nfn f() { missing } //~ error[P0100]: nothing named')
+        audit.attach_clauses(index, {}, {}, {})
+        self.assertFalse(any('conflictingExamples' in row for row in index.values()))
+
+    def test_quoted_annotation_marker_preserves_program_text(self):
+        self.put('litmus/yes.accept.prvb', '//~ spec: a.b\nfn f() { "//~ one" }')
+        self.put('litmus/no.reject.prvb', '//~ spec: a.b\nfn f() { "//~ two" }')
+        self.assertEqual(list(audit.single_file_conflicts()), [])
+
+    def test_same_outcomes_and_open_examples_do_not_conflict(self):
+        for name in ('a.accept', 'b.accept', 'c.open'):
+            self.put(f'litmus/{name}.prvb', '//~ spec: a.b\nfn f() {}')
+        self.assertEqual(list(audit.single_file_conflicts()), [])
+
     def test_companion_review_moves_text_and_witnesses_together(self):
         yes = self.put('litmus/demo/yes.accept.prvb', '//~ spec: a.b')
         no = 'litmus-packages/demo/no.reject.json'
