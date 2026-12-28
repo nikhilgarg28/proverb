@@ -362,11 +362,12 @@ fn compare_trees(
 ) -> Result<bool, Box<dyn std::error::Error>> {
     let mut all: Vec<(String, String)> = texts.to_vec();
     all.extend(mutants(texts, 2));
-    // Leave the existing random sequence intact. Exercise nested templates,
-    // splices and malformed delimiters with their own seed.
-    let mut generated = programs(6000);
-    generated.extend(macro_programs(400));
-    all.extend(mutants(&generated, 1));
+    let repository_mutants = all.len() - texts.len();
+    let generated = programs(6000);
+    // Empty generated programs have no tokens to mutate.
+    let grammar_mutants = mutants(&generated, 1);
+    let grammar_counts = (generated.len(), grammar_mutants.len());
+    all.extend(grammar_mutants);
     all.extend(generated);
     let input = dir.join("parse.in.json");
     let output = dir.join("parse.out.json");
@@ -435,10 +436,12 @@ fn compare_trees(
     println!(
         "parse: {trees} trees agree, {errors} rejections agree, {differ} differ, \
          {uncovered} left to the lexer ({} texts: {} the lexer's, {} one step from a repository \
-         text, and 6000 programs built from the grammar with one mutant each)",
+         text, {} programs built from the grammar and {} mutants)",
         all.len(),
         texts.len(),
-        all.len() - texts.len() - 12000
+        repository_mutants,
+        grammar_counts.0,
+        grammar_counts.1
     );
     Ok(differ == 0)
 }
@@ -1138,14 +1141,17 @@ impl Gen {
     }
 }
 
-fn programs(count: usize) -> Vec<(String, String)> {
+// Preserve the original grammar sequence. Add template cases from a
+// separate seed so a macro change never replaces an existing input.
+fn programs(ordinary: usize) -> Vec<(String, String)> {
     let mut g = Gen { seed: 7, depth: 0 };
-    (0..count)
+    (0..ordinary)
         .map(|i| {
             g.depth = 0;
             let items = g.list(4, |g| g.item());
             (format!("program #{i}"), items.join("\n"))
         })
+        .chain(macro_programs(400))
         .collect()
 }
 
