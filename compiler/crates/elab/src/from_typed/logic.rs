@@ -8155,6 +8155,28 @@ impl Types<'_> {
             }),
             // a borrowed place's content is its referent's
             K::Deref { base, via: None } => self.snapshot(base, s),
+            // A full slice keeps its base's current elements. An array
+            // additionally supplies the length and its usize bound, as
+            // in place_snapshot for a named loan of the whole array.
+            K::IndexRange {
+                base,
+                start: None,
+                end: None,
+                proof: None,
+            } => {
+                let at = self.snapshot(base, s)?;
+                match self.d.ty(base.ty) {
+                    t::Ty::Slice(_) => Ok(at),
+                    t::Ty::Array { elem, len } => {
+                        let width = self.env.pointer_width;
+                        let ty = self.snapshot_type(e.node, *elem)?;
+                        let [n, fits] = const_terms(width, &core_len(len));
+                        let hi = t_::usize_snap(width, n.clone(), fits);
+                        Ok(t_::whole_range(width, ty, n, at, hi))
+                    }
+                    _ => unsupported(e.node, "a range of this type"),
+                }
+            }
             // an element of a run-time array or slice, as a condition reads
             // it: its index is run-time code there, or what logic makes of it
             K::Index {

@@ -5900,6 +5900,47 @@ fn main() -> u32 {
 }
 
 #[test]
+fn snapshot_of_a_full_slice_reads_the_current_elements() {
+    let w = Workspace::new();
+    let source = r#"use std::logical::{snapshots, length};
+
+fn array<const N: usize>(a: &[u8; N]) {
+    prove!(length(snapshots(snap!(a[..]))) === N);
+}
+
+fn slice(s: &[u8]) {
+    prove!(snap!(s[..]) === snap!(s));
+}
+
+fn local() {
+    let mut a = [1u8];
+    let old = snap!(a[..]);
+    {
+        let named = &a[..];
+        prove!(snap!(named) === old);
+    }
+    a[0] = 2;
+    let named2 = &a[..];
+    prove!(snap!(named2) === snap!(a[..]));
+}
+"#;
+    let args = ["check", "main.prvb"];
+    w.write("main.prvb", source);
+    success(w.run(&args));
+
+    // The pre-write snapshot cannot stand in for the post-write one.
+    let stale = source.replace("snap!(named2) === snap!(a[..])", "snap!(named2) === old");
+    w.write("main.prvb", &stale);
+    let out = w.run(&args);
+    let errors = text(&out);
+    assert!(!out.status.success(), "{errors}");
+    assert!(
+        errors.contains("P0312") && errors.contains("named2"),
+        "{errors}"
+    );
+}
+
+#[test]
 fn chapter13_slice_ranges_check_the_written_bounds() {
     let w = Workspace::new();
     let args = ["check", "main.prvb"];
