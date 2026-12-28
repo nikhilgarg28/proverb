@@ -3445,7 +3445,7 @@
     "parts": [
       {
         "quote": "Where `decide!(P)` is `true`, `P` is known, and where it is `false`, `!P` is: in the branches of an `if`, and wherever a fact equates it with `true` or `false`. This holds for every decider, by its proof.",
-        "scope": "Any proved decision gives exactly the polarity of a known bit. Either orientation of a direct or aliased equation suffices. An alias with unknown bit licenses neither inference by this rule. An equality decision gives exactly identity and nonidentity in its two branches. A checked signature yields either signed fact at a resolved application without opening any body. A generated method supplies both polarities of the fact at the argument tuple given to the call. The recursive definition recovers the fact with either sign from the returned bit. A strategy split on the result of any certified decision provides the corresponding signed proposition.",
+        "scope": "Any proved decision gives exactly the polarity of a known bit. Either orientation of a direct or aliased equation suffices. An alias with unknown bit licenses neither inference by this rule. An equality decision gives exactly identity and nonidentity in its two branches. A checked signature yields either signed fact at a resolved application without opening any body. A generated method supplies both polarities of the fact at the argument tuple given to the call. The recursive definition recovers the fact with either sign from the returned bit. A strategy split on the result of any certified decision provides the corresponding signed proposition. Both possible strategy answers about a certified Boolean recover exactly its signed proposition.",
         "exhaustive": "Quantifies over every proposition and decider satisfying its proof, every alias, and absent, positive and negative observations. Covers ordinary facts and the two branch equations.",
         "proofs": [
           "DecisionFact.both",
@@ -3477,7 +3477,8 @@
           "GeneratedRun.signed",
           "GeneratedCases.measured",
           "BranchGoals.guard",
-          "BranchGoals.decision"
+          "BranchGoals.decision",
+          "DirectDecision.reflects"
         ]
       },
       {
@@ -4359,7 +4360,7 @@
     "parts": [
       {
         "quote": "- **In what is to be proved**, by a step of a strategy (`logic.strategy.steps`): `g.substitute()` along the facts that are equations, `g.swap(e)` along one equation, and `g.open(names!(f))` along the definition `f`, or along the lemma `f` when its result is an equation.",
-        "scope": "Goal-only replacement by the named, single and fact-list steps on resolved trees.",
+        "scope": "Goal-only replacement by the named, single and fact-list steps on resolved trees. Each bounded rewrite uses one matching identity throughout the current goal. A sequence preserves its truth whenever all selected equations hold.",
         "exhaustive": "Arbitrary lawful lookups, equations and ordered fact lists give the specified result and transport the goal proof.",
         "proofs": [
           "StrategySwap.hit",
@@ -4382,18 +4383,37 @@
           "StrategyCases.duplicates",
           "StrategyCases.no_step",
           "StrategyCases.ordered_names",
-          "StrategyCases.newest_first"
+          "StrategyCases.newest_first",
+          "StrategyDecided.swapped",
+          "SimplifyChoice.lawful",
+          "RewriteBudget.valid",
+          "RewriteBudget.forced",
+          "RewriteBudget.exact_run",
+          "RewriteBudget.truth",
+          "StrategySimplify.certified",
+          "StrategySimplify.simplified",
+          "StrategySimplify.sound",
+          "SimplifyCases.decided_swap",
+          "SimplifyCases.unchanged",
+          "SimplifyCases.copies"
         ]
       },
       {
         "quote": "- **In a fact**, by a step that adds what comes out as another fact: `g.learn(names!(f))` along definitions and lemmas, and `g.have(f.with(e))` along one equation. `g.substitute()` leaves the facts as they are. `g.search(names!(..))` does both.",
-        "scope": "A rewritten fact can be added while retaining the old facts. Substitution alone preserves them exactly.",
+        "scope": "A rewritten fact can be added while retaining the old facts. Substitution alone preserves them exactly. Every learned fact follows from the original context, including when a later premise can depend on an earlier result.",
         "proofs": [
           "StrategyFacts.with_iff",
           "StrategyFacts.added",
           "StrategyFacts.preserved",
           "StrategyFacts.carried",
-          "StrategyCases.rewritten_fact"
+          "StrategyCases.rewritten_fact",
+          "StrategyLearn.scanned",
+          "StrategyLearn.learned",
+          "LearnSound.justified",
+          "LearnSound.same_context",
+          "LearnSound.sound",
+          "LearnSound.combined",
+          "SimplifyCases.learned"
         ]
       },
       {
@@ -4683,7 +4703,7 @@
       },
       {
         "quote": "The branch taken knows its condition: the then branch has the fact `c === true`, the else branch `c === false`.",
-        "scope": "Each branch assumes the equation to its own bit. The extra named or unnamed fact for a decision or classical guard is precisely the proposition on true and its negation on false. The two generated facts in a strategy split have the same meaning as the branch contexts of an ordinary logical conditional.",
+        "scope": "Each branch assumes the equation to its own bit. The extra named or unnamed fact for a decision or classical guard is precisely the proposition on true and its negation on false. The two generated facts in a strategy split have the same meaning as the branch contexts of an ordinary logical conditional. After a split the new fact determines the same signed identity as a direct strategy decision. A decision can also reduce an if in a goal or fact.",
         "exhaustive": "Both polarities and all three forms of guard are quantified. The additional facts preserve the exact truth conditions of the branch equation.",
         "authority": {
           "rfc": "0113",
@@ -4701,7 +4721,19 @@
           "DecisionCases.named",
           "BranchGoals.formed",
           "BranchGoals.opposite",
-          "BranchGoals.guard"
+          "BranchGoals.guard",
+          "StrategyDecided.same_sign",
+          "StrategyDecided.equation",
+          "StrategyDecided.reduction",
+          "SimplifyChoice.lawful",
+          "StrategySimplify.certified",
+          "DirectDecision.correct",
+          "DirectDecision.branch_answer",
+          "DirectDecision.reflects",
+          "SimplifyCases.decided_swap",
+          "SimplifyCases.sides",
+          "SimplifyCases.competing",
+          "SimplifyCases.visibility"
         ]
       }
     ],
@@ -5012,7 +5044,7 @@
     "parts": [
       {
         "quote": "A name gives equations. A definition `f` gives `f(xs) === body` for one opening of a call, as `unfold!` does.",
-        "scope": "Instantiate a definition at a resolved call by substituting in its body once. Retain nested calls and require the same owner and argument tuple. For an authorized name, the curried encoding of each resolved subterm has a unique inverse. Returned terms pass through this same representation when a strategy opens the name.",
+        "scope": "Instantiate a definition at a resolved call by substituting in its body once. Retain nested calls and require the same owner and argument tuple. For an authorized name, the curried encoding of each resolved subterm has a unique inverse. Returned terms pass through this same representation when a strategy opens the name. Definition equations can simplify repeated occurrences in a fact while retaining the original.",
         "exhaustive": "Any arity including zero gives a full spine. Matching it recovers each actual argument uniquely. The successful equation has the queried term on the left and precisely the instantiated body on the right.",
         "proofs": [
           "DecisionOpening.permission",
@@ -5043,7 +5075,10 @@
           "StrategyCases.max_iff",
           "StrategyCases.steps",
           "StrategyCases.list_body",
-          "StrategyCases.partial_operator"
+          "StrategyCases.partial_operator",
+          "SimplifyCases.learned",
+          "SimplifyCases.unchanged",
+          "SimplifyCases.copies"
         ]
       },
       {
@@ -5074,7 +5109,7 @@
       },
       {
         "quote": "A lemma gives an equation when its result is one, `l === r`, and every parameter that is not a proof occurs in `l`.",
-        "scope": "Only a proof of identity yields a lemma equation. Each ordinary parameter must occur in the left pattern. Proof obligations become premises instead of slots.",
+        "scope": "Only a proof of identity yields a lemma equation. Each ordinary parameter must occur in the left pattern. Proof obligations become premises instead of slots. A lemma can compete with a decided branch at one occurrence. A reflexive conclusion can mask later candidates.",
         "exhaustive": "Induction covers every occurrence, including function positions and nested terms. A missing parameter forbids every equation. A result other than identity yields no candidate.",
         "proofs": [
           "EquationPattern.seen",
@@ -5084,7 +5119,9 @@
           "StrategyEquation.lemma",
           "EquationLaw.absent",
           "EquationCases.skipped",
-          "EquationCases.twice"
+          "EquationCases.twice",
+          "SimplifyCases.competing",
+          "BudgetCases.skip"
         ]
       },
       {
@@ -5146,7 +5183,7 @@
       },
       {
         "quote": "`g.want()` is the proposition and `g.facts()` the list of facts, the newest first; `f.says()` is what a fact `f` states.",
-        "scope": "Read the goal and each fact in the same term language. Facts are newest first, including ties in what two facts say. Introduction preserves the previous fact list for a universal and adds exactly one leading fact for an implication.",
+        "scope": "Read the goal and each fact in the same term language. Facts are newest first, including ties in what two facts say. Introduction preserves the previous fact list for a universal and adds exactly one leading fact for an implication. Learning prepends new facts, preserves all old facts in order, and never reuses an identity with a fresh starting key. The order within the new group is observable.",
         "exhaustive": "The order relation is equivalent to reversing the entire chronological context. The most recent two facts remain in order even with an arbitrary older prefix.",
         "proofs": [
           "StrategyGoal.order",
@@ -5158,7 +5195,17 @@
           "TermCases.at_three",
           "StrategyFacts.added",
           "StrategyCases.rewritten_fact",
-          "PartCases.introduce"
+          "PartCases.introduce",
+          "StrategyLearn.learned",
+          "StrategyLearn.retained",
+          "LearnSound.same_context",
+          "LearnSound.allocated",
+          "LearnSound.fresh",
+          "SimplifyCases.learned",
+          "SimplifyCases.order",
+          "SimplifyCases.visibility",
+          "BudgetCases.twenty",
+          "BudgetCases.cycle"
         ]
       },
       {
@@ -5198,7 +5245,7 @@
     }
   },
   "logic.strategy.steps": {
-    "open": "Cover simplification and learning, decisions from facts, specialization, remaining finishing and combinator steps, and built-in declaration rules. The current proofs assume resolved capture-free syntax, typed boolean tests and sound continuations. They characterize strategy answers independently of kernel proof reconstruction.",
+    "open": "Resolve competing simplifications, budget accounting and learned fact order, visibility and cycle handling. Extend direct decisions to the full fact judgment. Cover specialization, remaining finishing and combinator steps, and built-in declarations. Assumes resolved capture-free syntax, typed tests, fresh identities, sound equations and continuations. Kernel proof reconstruction is separate.",
     "parts": [
       {
         "quote": "| `g.by_cases(c: Term, yes: Try, no: Try)` | Proves the goal by `yes` where `c`, of type `bool`, holds, and by `no` where it does not. Each gets the goal with that as a new fact, and with every `if` on `c` replaced by the branch it takes |",
@@ -5301,6 +5348,75 @@
           "StrategyCases.no_step",
           "StrategyCases.ordered_names",
           "StrategyCases.list_body"
+        ]
+      },
+      {
+        "quote": "| `g.simplify(names)` | Rewrites the goal by these equations, and takes the branch of an `if` whose condition the facts decide, until nothing applies or 100 rewrites are made |",
+        "scope": "For each fixed priority and identity policy, rewrite all copies of the first match once per equation. Repeat on the new term until no eligible equation remains or 100 steps have run. Branch decisions use the current facts. Preserve the original context and proof obligation. The order among candidates and the unit charged are pending an owner decision.",
+        "proofs": [
+          "SimplifyChoice.eligible",
+          "SimplifyChoice.selected",
+          "SimplifyChoice.source",
+          "SimplifyChoice.missing",
+          "SimplifyChoice.agrees",
+          "SimplifyChoice.lawful",
+          "RewriteBudget.valid",
+          "RewriteBudget.forced",
+          "RewriteBudget.exact_run",
+          "RewriteBudget.truth",
+          "RewriteBudget.idle",
+          "RewriteBudget.exhausted",
+          "StrategyDecided.chooses",
+          "StrategyDecided.reduction",
+          "StrategySimplify.certified",
+          "StrategySimplify.simplified",
+          "StrategySimplify.sound",
+          "StrategySimplify.unchanged",
+          "SimplifyCases.sides",
+          "SimplifyCases.competing",
+          "SimplifyCases.unchanged",
+          "SimplifyCases.copies",
+          "BudgetCases.limit",
+          "BudgetCases.hundred",
+          "BudgetCases.skip",
+          "BudgetCases.cycle"
+        ]
+      },
+      {
+        "quote": "| `g.learn(names)` | Does the same to each fact, up to 20 rewrites each, and adds what results as a fact |",
+        "scope": "Each input fact gets up to 20 equation applications. Retain the old facts in order and the goal unchanged. Earlier results may be visible or hidden, with explicit policies for insertion order and cycles. In either case the new facts follow from the old and distinct supplied identities stay distinct.",
+        "proofs": [
+          "SimplifyChoice.eligible",
+          "SimplifyChoice.selected",
+          "SimplifyChoice.source",
+          "SimplifyChoice.missing",
+          "SimplifyChoice.agrees",
+          "SimplifyChoice.lawful",
+          "RewriteBudget.valid",
+          "RewriteBudget.forced",
+          "RewriteBudget.exact_run",
+          "RewriteBudget.truth",
+          "RewriteBudget.idle",
+          "RewriteBudget.exhausted",
+          "StrategyDecided.chooses",
+          "StrategyDecided.reduction",
+          "StrategyLearn.scanned",
+          "StrategyLearn.learned",
+          "StrategyLearn.retained",
+          "StrategyLearn.unchanged",
+          "LearnSound.justified",
+          "LearnSound.same_context",
+          "LearnSound.sound",
+          "LearnSound.combined",
+          "LearnSound.allocated",
+          "LearnSound.fresh",
+          "SimplifyCases.learned",
+          "SimplifyCases.arithmetic",
+          "SimplifyCases.order",
+          "SimplifyCases.visibility",
+          "SimplifyCases.unchanged",
+          "BudgetCases.twenty",
+          "BudgetCases.cycle"
         ]
       },
       {
@@ -5412,6 +5528,25 @@
           "StrategySwap.absent",
           "StrategyCases.duplicates",
           "StrategyCases.priority"
+        ]
+      },
+      {
+        "quote": "| `g.decided(c: Term)` | `c === true` or `c === false`, where the facts of `g` decide it, or `None` |",
+        "scope": "A supplied fact decision on a Boolean yields the corresponding identity, with absence for an undecided or non-Boolean term. Direct test facts and signed branch facts discharge this interface. The full fact decision procedure remains open.",
+        "proofs": [
+          "StrategyDecided.given",
+          "StrategyDecided.missing",
+          "StrategyDecided.same_sign",
+          "StrategyDecided.equation",
+          "StrategyDecided.swapped",
+          "StrategyDecided.chooses",
+          "StrategyDecided.reduction",
+          "DirectDecision.first",
+          "DirectDecision.correct",
+          "DirectDecision.branch_answer",
+          "DirectDecision.reflects",
+          "SimplifyCases.decided_swap",
+          "SimplifyCases.sides"
         ]
       }
     ]

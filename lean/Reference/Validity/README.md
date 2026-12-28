@@ -691,6 +691,43 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Simplifying goals and learning facts
+
+[StrategyDecided](StrategyDecided.lean) converts a decision from the
+current facts into a Boolean equation. [DirectDecision](DirectDecision.lean)
+proves this interface for a bare test and the two signed facts produced
+by a split. Other ways of deciding a test from facts remain open.
+
+[SimplifyChoice](SimplifyChoice.lean) uses ordinary preorder and resolves
+overlapping candidates at the same position. If eligible answers agree,
+their order makes no difference. The [open question on #951](https://github.com/nikhilgarg28/proverb/blob/e1174168da103c15b1e1c93f869e06d610666dc1/issues/strategy-simplification-order.md)
+concerns the remaining cases. For example, both a branch and a lemma
+can rewrite the same conditional, yielding different final terms.
+The priority and identity policies are inputs to the judgments.
+
+[RewriteBudget](RewriteBudget.lean) charges one step for applying an
+equation to all copies. For that interpretation, the permitted traces
+are exactly the paths that stay within budget and stop only at the
+bound or when no eligible match remains. [StrategySimplify](StrategySimplify.lean)
+uses 100 steps on the goal. [StrategyLearn](StrategyLearn.lean) processes
+each original fact once with its own 20 steps. New facts precede the
+originals. Their internal order, visibility while learning and treatment
+of a nonempty cycle are explicit parameters pending the same decision.
+
+[LearnSound](LearnSound.lean) proves that each new fact follows from
+the originals, even when earlier results can discharge later premises.
+The proof assumes sound equations in each context. It preserves unique
+fact keys given an unused range above the original keys. Learning and
+then simplifying preserves and reflects provability in every world of
+the introduction and split model.
+
+[SimplifyCases](SimplifyCases.lean) covers the strategy steps of
+`decided-by-a-fact`, `simplify-a-fact` and `step-that-does-not-apply`.
+Changing the priority, order or visibility can change the result.
+[BudgetCases](BudgetCases.lean) checks both limits and cycles, including
+a reflexive lemma that can use the entire budget. The counter exercises
+the limit without assuming numeric values are equal.
+
 ### Splitting a goal and composing proofs
 
 [SplitOrder](SplitOrder.lean) gives `split` its own search order.
@@ -767,8 +804,7 @@ a fact and adds the result alongside the original. [StrategyCases](StrategyCases
 checks the two orders of substitution, repeated occurrences, opening
 `max` inside an inequality, and the known and unknown list arguments of
 `append`. The list match is one of the forms without a public tag.
-Full simplification, learning and strategy execution remain
-separate obligations.
+Proof reconstruction and the complete strategy run remain open.
 
 ### Finding an equation for a name
 

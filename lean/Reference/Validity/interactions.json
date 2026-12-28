@@ -2992,5 +2992,72 @@
         "scope": "Removing a universal exposes the same reference as a free local in the child goal."
       }
     ]
+  },
+  "Bounded rewrites on goals and facts": {
+    "rules": [
+      "logic.decide.facts",
+      "logic.eq.replace",
+      "logic.if",
+      "logic.strategy.equation",
+      "logic.strategy.goal",
+      "logic.strategy.steps"
+    ],
+    "open": "Resolve the open choices in strategy-simplification-order. Connect the full decision and named premise checker to the sound engine interface and reconstruct the resulting proof.",
+    "evidence": [
+      {
+        "proof": "DirectDecision.reflects",
+        "rules": [
+          "logic.strategy.steps",
+          "logic.if",
+          "logic.decide.facts"
+        ],
+        "scope": "A Boolean answer known from facts has the corresponding logical sign for every certified predicate decision."
+      },
+      {
+        "proof": "StrategySimplify.certified",
+        "rules": [
+          "logic.strategy.steps",
+          "logic.eq.replace",
+          "logic.if"
+        ],
+        "scope": "Any priority among valid naming and conditional choices yields valid equations in the current context."
+      },
+      {
+        "proof": "LearnSound.same_context",
+        "rules": [
+          "logic.strategy.steps",
+          "logic.eq.replace",
+          "logic.strategy.goal"
+        ],
+        "scope": "Learning preserves and reflects all-facts truth under either policy for premise visibility."
+      },
+      {
+        "proof": "LearnSound.combined",
+        "rules": [
+          "logic.strategy.steps",
+          "logic.eq.replace"
+        ],
+        "scope": "Learning followed by goal simplification preserves and reflects provability in every assignment used for introduction."
+      },
+      {
+        "proof": "SimplifyCases.learned",
+        "rules": [
+          "logic.strategy.steps",
+          "logic.strategy.equation",
+          "logic.eq.replace",
+          "logic.strategy.goal"
+        ],
+        "scope": "The named small definition adds the strict inequality, retaining the original and the weaker goal."
+      },
+      {
+        "proof": "SimplifyCases.competing",
+        "rules": [
+          "logic.strategy.steps",
+          "logic.if",
+          "logic.strategy.equation"
+        ],
+        "scope": "At the same conditional occurrence the chosen arm and the result of a fold lemma give distinct final syntax under two policies."
+      }
+    ]
   }
 }

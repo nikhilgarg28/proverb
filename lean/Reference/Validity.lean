@@ -93,6 +93,15 @@ import Reference.Validity.StrategyParts
 import Reference.Validity.PartSound
 import Reference.Validity.SplitCases
 import Reference.Validity.PartCases
+import Reference.Validity.StrategyDecided
+import Reference.Validity.SimplifyChoice
+import Reference.Validity.RewriteBudget
+import Reference.Validity.StrategySimplify
+import Reference.Validity.StrategyLearn
+import Reference.Validity.LearnSound
+import Reference.Validity.DirectDecision
+import Reference.Validity.SimplifyCases
+import Reference.Validity.BudgetCases
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases

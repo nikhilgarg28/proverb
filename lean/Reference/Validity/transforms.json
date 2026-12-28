@@ -524,6 +524,55 @@
     }
   },
   "Proof obligations": {
+    "BudgetCases": {
+      "Reference.Validity.RewriteBudget.run": ["cycle", "limit"],
+      "Reference.Validity.StrategyLearn.learn": ["twenty"],
+      "Reference.Validity.StrategySimplify.simplify": ["hundred", "skip"]
+    },
+    "SimplifyCases": {
+      "Reference.Validity.RewriteBudget.run": ["copies"],
+      "Reference.Validity.StrategyDecided.decided": ["decided_swap"],
+      "Reference.Validity.StrategyFacts.substitute": ["unchanged"],
+      "Reference.Validity.StrategyLearn.learn": ["learned", "order", "visibility"],
+      "Reference.Validity.StrategySimplify.simplify": ["competing", "sides"],
+      "evidence": ["arithmetic"]
+    },
+    "DirectDecision": {
+      "Reference.Validity.DirectDecision.answers": ["first"],
+      "Reference.Validity.StrategyDecided.decided": ["branch_answer"],
+      "evidence": ["correct", "reflects"]
+    },
+    "LearnSound": {
+      "evidence": ["allocated", "combined", "fresh", "justified", "same_context", "sound"]
+    },
+    "StrategyLearn": {
+      "Reference.Validity.StrategyLearn.gather": ["scanned"],
+      "Reference.Validity.StrategyLearn.learn": ["learned", "unchanged"],
+      "evidence": ["retained"],
+      "stage": ["stage"]
+    },
+    "StrategySimplify": {
+      "Reference.Validity.StrategySimplify.simplify": ["simplified", "unchanged"],
+      "evidence": ["certified", "sound"],
+      "stage": ["stage"]
+    },
+    "RewriteBudget": {
+      "Reference.Validity.RewriteBudget.run": ["exact_run", "exhausted", "idle"],
+      "evidence": ["forced", "truth", "valid"],
+      "stage": ["stage"]
+    },
+    "SimplifyChoice": {
+      "Reference.Validity.SimplifyChoice.offer": ["eligible"],
+      "Reference.Validity.SimplifyChoice.select": ["agrees", "missing", "selected"],
+      "evidence": ["lawful", "source"]
+    },
+    "StrategyDecided": {
+      "Reference.Validity.BranchGoals.sign": ["same_sign"],
+      "Reference.Validity.StrategyDecided.conditional": ["chooses"],
+      "Reference.Validity.StrategyDecided.decided": ["given", "missing"],
+      "evidence": ["equation", "reduction", "swapped"],
+      "stage": ["stage"]
+    },
     "PartCases": {
       "Reference.Validity.StrategyParts.extend": ["released"],
       "Reference.Validity.StrategyParts.run": ["introduce", "one_missing", "parts"],
