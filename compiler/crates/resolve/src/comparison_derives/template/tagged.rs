@@ -277,19 +277,19 @@ impl Declaration<'_> {
         let signed = tag.text(self.text).starts_with('i');
         let min = if signed { -(1i128 << (bits - 1)) } else { 0 };
         let max = min + (1i128 << bits) - 1;
-        let law =
-            if !c_layout && !self.generic() && tags.iter().all(|(_, n)| (min..=max).contains(n)) {
-                tag_law(
-                    cx,
-                    receiver,
-                    tag.text(self.text),
-                    (min, max),
-                    &payloads,
-                    tags.iter().map(|(_, n)| *n).collect(),
-                )
-            } else {
-                Tokens::default()
-            };
+        let law = if !c_layout && tags.iter().all(|(_, n)| (min..=max).contains(n)) {
+            tag_law(
+                cx,
+                receiver,
+                (&generics, &constraints),
+                tag.text(self.text),
+                (min, max),
+                &payloads,
+                tags.iter().map(|(_, n)| *n).collect(),
+            )
+        } else {
+            Tokens::default()
+        };
         let choices = join(alternatives.into_iter(), quote!("||"));
         let open = quote!("prove!(_) by |g:"[g]"| g.open(names!(" [reader]"::valid)).check()");
         let fits = quote!([m]"::fits<"[receiver]">("[l]"::len(b))");
@@ -359,6 +359,7 @@ fn literal(n: i128) -> Tokens {
 fn tag_law(
     cx: &Reader<'_>,
     receiver: &Tokens,
+    (generics, constraints): (&Tokens, &Tokens),
     tag: &str,
     (min, max): (i128, i128),
     payloads: &Tokens,
@@ -487,7 +488,7 @@ fn tag_law(
         quote!(", _h: @("[range]")")
     };
     quote!(
-        "logic fn "[law]"(x:"[l]"::Snap<"[int]">"[payloads][premise]") -> @("[reader]"::valid("[writer]")) {"
+        "logic fn "[law][generics]"(x:"[l]"::Snap<"[int]">"[payloads][premise]") -> @("[reader]"::valid("[writer]")) "[constraints]" {"
             [hypothesis]
             "let _length = "[m]"::bytes_len<"[int]">(x);
             let y:"[l]"::List<"[l]"::Snap<u8>> = "[writer]";

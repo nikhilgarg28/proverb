@@ -626,6 +626,18 @@ fn the_reader_proves_bounds_only_in_generated_code() {
 }
 
 #[test]
+fn a_tag_proof_uses_the_parameters_of_the_reader() {
+    let source = "use foundation::mem::{IntoBytes, TryFromBytes, FromBytes};
+        #[repr(u8)]
+        #[derive(TryFromBytes)]
+        enum Token<T: FromBytes> { Start, End(()) }
+        fn read(n: u8) -> Token<u32> needs(@(n < 2)) { n.transmute() }
+        fn main() {}";
+    accepted(source);
+    refused(&source.replace("n < 2", "n < 3"), "P0312", "cannot prove");
+}
+
+#[test]
 fn a_numeric_tag_requires_every_zero_byte_field_to_accept_all_bytes() {
     let source = "use foundation::mem::{IntoBytes, TryFromBytes, FromBytes};
         #[repr(C)]

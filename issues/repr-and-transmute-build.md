@@ -2181,3 +2181,13 @@ read from the library. Rust and Lean agreed on 6,140 types and 18
 errors. Functions that the reference does not yet represent, such
 as those requiring unsupported trait evidence, were reported
 separately.
+
+### 2026-12-28, parameters on a numeric tag proof
+
+A fieldless enum may have a type parameter. Its reader had the
+parameter and its bounds but the numeric lemma was missing. Give
+the lemma the same parameters and constraints. The two-tag case
+passed for a fieldless enum and for one with a unit payload.
+Widening the condition from n < 2 to n < 3 failed with P0312.
+The target-selection driver test passed too, including the emitted
+big-endian code. Workspace Clippy passed with warnings denied.
