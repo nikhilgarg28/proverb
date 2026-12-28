@@ -1300,6 +1300,83 @@
     }
   },
   "Source checking": {
+    "SignatureExamples": {
+      "Reference.Validity.SignatureFields.scan": ["nested", "one_layer", "through_callee"],
+      "Reference.Validity.SignatureView.restate": ["countdown", "equation", "wrong"]
+    },
+    "SignatureCases": {
+      "Reference.Validity.SignatureFields.next": ["facts"],
+      "Reference.Validity.SignatureFields.scan": ["foreign_use", "lemma", "no_access", "private_field", "scope", "trait_member"],
+      "Reference.Validity.SignatureProgram.plan": ["body_cycle", "cycle", "recursion"]
+    },
+    "SignatureView": {
+      "Reference.Validity.SignatureFields.scan": ["reuse"],
+      "Reference.Validity.SignatureView.imported": ["no_openings"],
+      "Reference.Validity.SignatureView.restate": ["rejected"],
+      "Reference.Validity.SignatureView.select": ["clients"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.SignatureView.restate": ["accepted"]
+    },
+    "SignatureBatch": {
+      "Reference.Validity.SignatureBatch.check": ["rejected"],
+      "evidence": ["completes", "failure", "prerequisites", "success"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.SignatureBatch.check": ["accepted"]
+    },
+    "SignatureProgram": {
+      "Reference.Validity.SignatureProgram.frame": ["context"],
+      "Reference.Validity.SignatureProgram.graph": ["body_link", "signature_link"],
+      "Reference.Validity.SignatureProgram.plan": ["rejected"],
+      "evidence": ["ordered"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.SignatureProgram.plan": ["accepted"]
+    },
+    "SignatureFields": {
+      "Reference.Validity.SignatureFields.introduced": ["introduced_iff"],
+      "Reference.Validity.SignatureFields.scan": ["rejected"],
+      "evidence": ["cut", "ids"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.SignatureFields.scan": ["accepted"]
+    },
+    "SignatureEntry": {
+      "Reference.Validity.SignatureEntry.one": ["rejected"],
+      "Reference.Validity.SignatureTree.check": ["imported"],
+      "Reference.Validity.SignatureTree.sites": ["recorded"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.SignatureEntry.one": ["accepted"]
+    },
+    "SignatureTree": {
+      "Reference.Validity.SignatureTree.check": ["denied"],
+      "Reference.Validity.SignatureTree.sites": ["once"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.SignatureTree.check": ["checked"]
+    },
+    "SignatureCall": {
+      "Reference.Validity.SignatureCall.openAt": ["abstract_member", "opened"],
+      "Reference.Validity.SignatureCall.receiver": ["contexts"],
+      "evidence": ["application", "issued"]
+    },
+    "SignatureJobs": {
+      "evidence": ["agree", "complete_table", "finishes", "justified", "terminates"]
+    },
+    "SignatureSchedule": {
+      "Reference.Validity.SignatureSchedule.enabled": ["ready"],
+      "Reference.Validity.SignatureSchedule.fire": ["fires"],
+      "Reference.Validity.SignatureSchedule.meaning": ["stable"],
+      "evidence": ["advance", "failed", "least", "progress"]
+    },
+    "SignatureCycles": {
+      "Reference.Validity.SignatureCycles.closes": ["closes_iff"],
+      "Reference.Validity.SignatureCycles.inspect": ["ordinary", "rejected"],
+      "evidence": ["clear", "first", "located", "self"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.SignatureCycles.inspect": ["accepted"]
+    },
+    "SignatureOrder": {
+      "Reference.Validity.SignatureOrder.reaches": ["reached"],
+      "Reference.Validity.SignatureOrder.source": ["endpoints"],
+      "evidence": ["acyclic", "append", "earlier", "feasible", "obstructs", "ranked", "subset", "through_signature"]
+    },
     "PrivacyCases": {
       "Reference.Validity.OpeningAudience.access": ["container"],
       "Reference.Validity.OpeningScope.canWrite": ["local_field", "outside"],

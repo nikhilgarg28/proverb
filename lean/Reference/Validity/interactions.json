@@ -3542,5 +3542,60 @@
         "scope": "A foreign client receives the visible equation while direct opening still fails."
       }
     ]
+  },
+  "Opening in a declaration signature": {
+    "rules": [
+      "gen.trait.contract.restate",
+      "logic.unfold.application",
+      "logic.unfold.dependencies",
+      "logic.unfold.open",
+      "logic.unfold.privacy",
+      "logic.unfold.signature"
+    ],
+    "open": "Connect ordinary declaration formation and proof conversion to the resolved spine. Relate the input body uses to elaboration and derive trait-side opening selection for restatement.",
+    "evidence": [
+      {
+        "proof": "SignatureTree.once",
+        "rules": [
+          "logic.unfold.signature",
+          "logic.unfold.application",
+          "logic.unfold.dependencies"
+        ],
+        "scope": "All written opening identities survive exactly once, including operands erased by substitution."
+      },
+      {
+        "proof": "SignatureFields.ids",
+        "rules": [
+          "logic.unfold.signature",
+          "logic.unfold.dependencies"
+        ],
+        "scope": "Stable receipt order extends across a sequence of signature fields."
+      },
+      {
+        "proof": "SignatureView.reuse",
+        "rules": [
+          "logic.unfold.signature",
+          "logic.unfold.privacy",
+          "logic.unfold.open"
+        ],
+        "scope": "Every authorized export can be consumed in a different caller context with no opening records."
+      },
+      {
+        "proof": "SignatureView.clients",
+        "rules": [
+          "logic.unfold.signature",
+          "gen.trait.contract.restate"
+        ],
+        "scope": "After successful comparison a concrete call gets exactly the expected expansion and a bound call gets the original trait."
+      },
+      {
+        "proof": "SignatureCycles.located",
+        "rules": [
+          "logic.unfold.signature",
+          "logic.unfold.application"
+        ],
+        "scope": "An ordering failure points to a written opening with a path back to its source, precluding any legal schedule."
+      }
+    ]
   }
 }

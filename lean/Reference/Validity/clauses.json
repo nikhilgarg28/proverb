@@ -3117,6 +3117,31 @@
       "litmus-packages/type-numeric/tuple-past-twelve.reject.json": "EqualityCases.thirteen"
     }
   },
+  "gen.trait.contract.restate": {
+    "open": "Derive the aligned expected side from the resolved trait, member selection and ordinary substitution. Cover handwritten bodies, visibility and the remaining restatement cases across all member kinds.",
+    "parts": [
+      {
+        "quote": "A call that selects the implementation at concrete types sees the signature as the implementation wrote it; a call through a bound sees the trait's (`logic.unfold.generic`).",
+        "scope": "Given the checked concrete and abstract signatures, return exactly the selected view.",
+        "proofs": [
+          "SignatureView.clients",
+          "SignatureExamples.countdown"
+        ]
+      },
+      {
+        "quote": "Under RFC 0046 (accepted) the implementation may write `unfold!` of the application instead of the body (`logic.unfold.signature`); the comparison uses the expansion.",
+        "scope": "Compare the checked expansion in the restated signature against the aligned expected expansion at the trait arguments. Compare actual bindings and ignore the checking receipts.",
+        "proofs": [
+          "SignatureView.accepted",
+          "SignatureView.rejected",
+          "SignatureView.clients",
+          "SignatureExamples.equation",
+          "SignatureExamples.countdown",
+          "SignatureExamples.wrong"
+        ]
+      }
+    ]
+  },
   "gen.trait.laws": {
     "open": "Generalize this law-member judgment to all trait signatures and dependent proof contexts. Connect the full set of example laws, supertraits and generic calls to the same declaration environment.",
     "parts": [
@@ -6523,7 +6548,7 @@
     "parts": [
       {
         "quote": "`unfold!(f(args))` is a built-in logical expression. Its type is `f`'s result type at `args`, and its value is one instantiated outer layer of the selected definition: the body with `args` substituted, in which calls stay calls.",
-        "scope": "For a resolved checked supply and ordinary application judgment, check access and retain the equation with exactly the captured arguments substituted once. Erasing the certificate keeps the remaining program. Substitution preserves the origin of every atom. Caller identity cannot change the resulting equation.",
+        "scope": "For a resolved checked supply and ordinary application judgment, check access and retain the equation with exactly the captured arguments substituted once. Erasing the certificate keeps the remaining program. Substitution preserves the origin of every atom. Caller identity cannot change the resulting equation. In signatures every explicit call checks ordinary obligations against the expanded prefix. Opening edges retain exact sites and any path back to the opener prohibits a checking order.",
         "proofs": [
           "OpeningRecord.recorded",
           "OpeningRecord.rejected",
@@ -6532,7 +6557,23 @@
           "OpeningErasure.certified",
           "OpeningIdentity.origin",
           "OpeningIdentity.preserved",
-          "OpeningIdentity.same"
+          "OpeningIdentity.same",
+          "SignatureOrder.reached",
+          "SignatureOrder.obstructs",
+          "SignatureOrder.append",
+          "SignatureOrder.through_signature",
+          "SignatureOrder.endpoints",
+          "SignatureCycles.closes_iff",
+          "SignatureCycles.located",
+          "SignatureCycles.self",
+          "SignatureCall.issued",
+          "SignatureCall.opened",
+          "SignatureCall.application",
+          "SignatureTree.checked",
+          "SignatureTree.denied",
+          "SignatureTree.once",
+          "SignatureCases.body_cycle",
+          "SignatureExamples.nested"
         ]
       }
     ]
@@ -6614,7 +6655,7 @@
       },
       {
         "quote": "A signature that writes `unfold!` (`logic.unfold.signature`) is its expansion: the declaration depends on each opened body, its interface and fingerprint are those of the expanded signature, and a change to an opened body is a change to that signature for every user, in other packages too.",
-        "scope": "Publish the expanded signature with its structural fingerprint and retain the opening inputs separately. An edit reaches all users, including clients unable to open a body themselves.",
+        "scope": "Publish the expanded signature with its structural fingerprint and retain the opening inputs separately. An edit reaches all users, including clients unable to open a body themselves. The exact ordered identifiers of all checked sites survive across fields and nested openings, including discarded arguments.",
         "exhaustive": "Structural expansion of the checked fragments accounts for each opening and its argument records. Identical expansions give identical fingerprints even across edits. Each supplied body depends on its own signature. Every path to the published signature extends to each opened body independently of fingerprint equality.",
         "proofs": [
           "PublishedOpening.expanded",
@@ -6628,7 +6669,12 @@
           "DeclarationInputs.independent",
           "DeclarationInputs.exact_plan",
           "DependencyCases.imported",
-          "DependencyCases.same_interface"
+          "DependencyCases.same_interface",
+          "SignatureTree.once",
+          "SignatureEntry.recorded",
+          "SignatureFields.ids",
+          "SignatureCases.lemma",
+          "SignatureExamples.nested"
         ]
       },
       {
@@ -6672,6 +6718,23 @@
       "litmus-packages/proof-strategies/steps-in-order.accept.json": "DependencyCases.steps",
       "litmus-packages/unfold-term/signature-caller-sees-body.accept.json": "DependencyCases.imported"
     }
+  },
+  "logic.unfold.open": {
+    "open": "Define the full local opening and folding relation with ordinary reduction and derive its kernel evidence for both transparent and sealed bodies.",
+    "parts": [
+      {
+        "quote": "An expanded signature of another declaration carries no `unfold!` (`logic.unfold.signature`), so passing a proof to or from a callee opens nothing for the caller.",
+        "scope": "An imported expanded signature has no written openings. Rechecking the public form preserves bindings, always with empty opening records. A proof parameter written using an opening expects the expanded type.",
+        "proofs": [
+          "SignatureEntry.imported",
+          "SignatureView.no_openings",
+          "SignatureView.reuse",
+          "SignatureCases.foreign_use",
+          "SignatureExamples.through_callee",
+          "SignatureExamples.one_layer"
+        ]
+      }
+    ]
   },
   "logic.unfold.privacy": {
     "complete": "Check the original binding identities on resolved templates with fresh binders and captured arguments. Ordinary path accessibility and the effective audience after re-exports and semantic exposure are supplied by module resolution. Check every referenced atom of the expansion against that audience, and preserve written access and opening authority across all acquisitions of equations and exported statements.",
@@ -6747,7 +6810,7 @@
       },
       {
         "quote": "This includes a signature that writes `unfold!` (`logic.unfold.signature`): its expansion must satisfy ordinary visibility where the declaration is visible, and a body that names a private field or helper cannot be exported that way.",
-        "scope": "Check the published expansion, rejecting any private occurrence inaccessible to even one audience member.",
+        "scope": "Check the published expansion, rejecting any private occurrence inaccessible to even one audience member. Every signature entry uses this same visibility decision. Its expanded type may be imported with no grants or opening records.",
         "exhaustive": "Acceptance and rejection are exact for any expanded tree and audience. Equal expansions receive the same decision and visible interface, independently of opening records.",
         "proofs": [
           "VisibleOpening.visible",
@@ -6757,7 +6820,11 @@
           "VisibleOpening.same_interface",
           "VisibleOpening.field_type",
           "PrivacyCases.private_field",
-          "PrivacyCases.other_crate"
+          "PrivacyCases.other_crate",
+          "SignatureEntry.accepted",
+          "SignatureEntry.rejected",
+          "SignatureView.reuse",
+          "SignatureCases.private_field"
         ]
       }
     ],
@@ -6783,11 +6850,65 @@
     }
   },
   "logic.unfold.signature": {
-    "open": "Cover signature positions, scoped obligations, trait contexts and declaration ordering with cycle localization.",
+    "complete": "Start with the resolved declaration spine in ordinary binder order, unique checked supplies, ordinary application obligations as a function of captured arguments and preceding bindings, and the resolved audiences. The ordering judgment uses all local jobs and the body uses before substitution. Already checked imports are external prerequisites. The body judgment is parametric. The rule determines the expanded signature and ordering independently of which body stage is supplied.",
     "parts": [
       {
+        "quote": "An `unfold!` may be written in a declaration's signature: parameter types (proof parameters included), `needs`, `gives`, a logic fn's result type, and an implementation member's restated signature (`gen.trait.contract.restate`).",
+        "scope": "Check each field in turn, preserving its position and retaining the expansion with its receipts.",
+        "exhaustive": "The inductive spine covers parameter and proof types, needs, output binders, postconditions and logical results, including restated owners. The two decisions are exact on arbitrary lists and nested applications.",
+        "proofs": [
+          "SignatureEntry.accepted",
+          "SignatureEntry.rejected",
+          "SignatureEntry.recorded",
+          "SignatureEntry.imported",
+          "SignatureFields.accepted",
+          "SignatureFields.rejected",
+          "SignatureFields.cut",
+          "SignatureFields.ids",
+          "SignatureFields.introduced_iff",
+          "SignatureCases.lemma",
+          "SignatureCases.scope",
+          "SignatureCases.facts",
+          "SignatureExamples.equation",
+          "SignatureExamples.countdown"
+        ]
+      },
+      {
+        "quote": "It is checked with the access rules in the declaration's own context, with the declaration's earlier parameters and `needs` in scope for the opened call's obligations, and expanded once there.",
+        "scope": "Use only the declaration context and the earlier expanded parameters and requirements to discharge ordinary obligations. Check nested operands before substitution.",
+        "exhaustive": "Every cut of a successful signature has exactly the checked prefix in scope. Positions introducing no binding cannot supply an assumption. All written sites are checked once, even inside discarded arguments. Exports check the expanded references.",
+        "proofs": [
+          "SignatureCall.issued",
+          "SignatureCall.opened",
+          "SignatureCall.abstract_member",
+          "SignatureCall.application",
+          "SignatureCall.contexts",
+          "SignatureTree.checked",
+          "SignatureTree.denied",
+          "SignatureTree.once",
+          "SignatureFields.cut",
+          "SignatureFields.introduced_iff",
+          "SignatureProgram.context",
+          "SignatureCases.scope",
+          "SignatureCases.no_access",
+          "SignatureCases.private_field",
+          "SignatureExamples.nested"
+        ]
+      },
+      {
+        "quote": "A trait's own member signatures have no implementation context (`logic.unfold.defaults`), so they cannot open an implementation's member.",
+        "scope": "Trait members have no implementation receiver, even when a supplier exists.",
+        "exhaustive": "For every member origin, trait signature opening fails regardless of the application, access policy and earlier facts. A missing supply also fails.",
+        "proofs": [
+          "SignatureCall.abstract_member",
+          "SignatureCall.contexts",
+          "SignatureCases.trait_member"
+        ]
+      },
+      {
         "quote": "The expanded signature, with no `unfold!` left in it, is the declaration's signature for every other use: callers, the restate comparison, other modules and other packages. A caller thereby sees the opened body without access to open it itself. Calls inside an expanded body stay calls unless the signature opens them with a nested `unfold!`.",
-        "scope": "The checked expansion is the structural interface seen on every use. The separate record contains the opened bodies, including checked argument openings. The published expansion passes exactly when every referenced identity is visible throughout the effective audience.",
+        "scope": "Expose precisely the expanded interface to callers and restatement, including foreign clients. Preserve only written equations for local dependency checking.",
+        "exhaustive": "For any client, rechecking the projected signature at the original audience produces identical bindings with no receipts. Restatement compares the two resolved expansions. Nested calls survive and the comparison distinguishes changes to captured arguments when they affect the body.",
         "proofs": [
           "PublishedOpening.expanded",
           "PublishedOpening.published",
@@ -6801,10 +6922,88 @@
           "VisibleOpening.same_interface",
           "OpeningScope.exported",
           "PrivacyCases.private_field",
-          "PrivacyCases.other_crate"
+          "PrivacyCases.other_crate",
+          "SignatureView.no_openings",
+          "SignatureView.reuse",
+          "SignatureView.accepted",
+          "SignatureView.rejected",
+          "SignatureView.clients",
+          "SignatureExamples.through_callee",
+          "SignatureExamples.one_layer",
+          "SignatureExamples.nested",
+          "SignatureExamples.equation",
+          "SignatureExamples.countdown",
+          "SignatureExamples.wrong",
+          "SignatureCases.lemma",
+          "SignatureCases.foreign_use"
+        ]
+      },
+      {
+        "quote": "Declarations are checked in an order where each signature follows the bodies it opens and each body follows the signatures of the declarations it uses; a cycle in that order is an error at the `unfold!` that closes it.",
+        "scope": "Derive dependencies from all written sites and all body uses. Reject at an opening that closes a path. Schedule every acyclic input by enabled jobs.",
+        "exhaustive": "An order exists exactly when there is no closing opening. Every step respects pending prerequisites and decreases remaining work. Every schedule terminates and all terminal results agree on the entire successful table or on failure. A rejection names a job and is justified by its stage.",
+        "proofs": [
+          "SignatureOrder.reached",
+          "SignatureOrder.earlier",
+          "SignatureOrder.obstructs",
+          "SignatureOrder.append",
+          "SignatureOrder.through_signature",
+          "SignatureOrder.acyclic",
+          "SignatureOrder.subset",
+          "SignatureOrder.ranked",
+          "SignatureOrder.feasible",
+          "SignatureOrder.endpoints",
+          "SignatureCycles.closes_iff",
+          "SignatureCycles.clear",
+          "SignatureCycles.first",
+          "SignatureCycles.accepted",
+          "SignatureCycles.rejected",
+          "SignatureCycles.located",
+          "SignatureCycles.self",
+          "SignatureCycles.ordinary",
+          "SignatureSchedule.ready",
+          "SignatureSchedule.least",
+          "SignatureSchedule.progress",
+          "SignatureSchedule.fires",
+          "SignatureSchedule.stable",
+          "SignatureSchedule.advance",
+          "SignatureSchedule.failed",
+          "SignatureJobs.terminates",
+          "SignatureJobs.finishes",
+          "SignatureJobs.agree",
+          "SignatureJobs.justified",
+          "SignatureJobs.complete_table",
+          "SignatureProgram.signature_link",
+          "SignatureProgram.body_link",
+          "SignatureProgram.ordered",
+          "SignatureProgram.accepted",
+          "SignatureProgram.rejected",
+          "SignatureProgram.context",
+          "SignatureBatch.accepted",
+          "SignatureBatch.rejected",
+          "SignatureBatch.prerequisites",
+          "SignatureBatch.completes",
+          "SignatureBatch.success",
+          "SignatureBatch.failure",
+          "SignatureCases.cycle",
+          "SignatureCases.recursion",
+          "SignatureCases.body_cycle"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus-packages/unfold-term/signature-caller-sees-body.accept.json": "SignatureCases.foreign_use",
+      "litmus-packages/unfold-term/signature-no-access.reject.json": "SignatureCases.no_access",
+      "litmus-packages/unfold-term/signature-private-field.reject.json": "SignatureCases.private_field",
+      "litmus-packages/unfold-term/signature-self-cycle.reject.json": "SignatureCases.cycle",
+      "litmus-packages/unfold-term/trait-signature-unfold.reject.json": "SignatureCases.trait_member",
+      "litmus/unfold-term/open-through-callee.reject.prvb": "SignatureExamples.through_callee",
+      "litmus/unfold-term/restate-wrong-application.reject.prvb": "SignatureExamples.wrong",
+      "litmus/unfold-term/signature-lemma.accept.prvb": "SignatureCases.lemma",
+      "litmus/unfold-term/signature-one-layer.reject.prvb": "SignatureExamples.one_layer",
+      "litmus/unfold-term/signature-restated-equation.accept.prvb": "SignatureExamples.equation",
+      "litmus/unfold-term/signature-restated.accept.prvb": "SignatureExamples.countdown"
+    }
   },
   "mach.value.size": {
     "open": "Derive the supplied element layout and buildability from all machine types, including target primitives, records, variants and nullable pointers. Extend the limit check through those constructors and across whole programs.",

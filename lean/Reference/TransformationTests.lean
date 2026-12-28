@@ -1063,6 +1063,30 @@ example : RuleTask.apply (some (Transforms.VisibleOpening.stage (hide root) [.ev
 
 end
 
+section
+open Validity.SignatureCases (member foreignClient equation expanded law)
+open Validity.SignatureProgram (graph)
+open Validity.SignatureExamples (instanceAt after)
+open Validity.EquationCases (x)
+
+example : RuleTask.apply (some (Transforms.SignatureTree.stage member equation.term))
+    .pending = .advance (.filled Validity.DependencyCases.exported) := rfl
+example : RuleTask.apply (some (Transforms.SignatureEntry.stage [.everywhere] foreignClient
+    equation)) .pending = .reject (.opening 15) := rfl
+example : RuleTask.apply (some (Transforms.SignatureFields.stage [.everywhere] member
+    [equation])) .pending = .advance (.filled [expanded]) := rfl
+example : RuleTask.apply (some (Transforms.SignatureCycles.stage (graph (law true))))
+    .pending = .reject (.opens (.signature 2) 21 1) := rfl
+example : RuleTask.apply (some (Transforms.SignatureProgram.stage (law false)))
+    .pending = .advance (.filled (law false)) := rfl
+example (b : Stage ProofInputs.Item Unit Unit) :
+    RuleTask.apply (some (Transforms.SignatureBatch.stage (law false) b
+    (.signature 1))) .pending = .advance (.filled (.inl [])) := rfl
+example : RuleTask.apply (some (Transforms.SignatureView.stage (instanceAt after)
+    (instanceAt x))) .pending = .reject () := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -1149,7 +1173,14 @@ run_cmd do
         `Reference.Validity.DeclarationInputs,
         `Reference.Validity.OpeningAudience, `Reference.Validity.OpeningIdentity,
         `Reference.Validity.VisibleOpening, `Reference.Validity.OpeningScope,
-        `Reference.Validity.PrivacyCases, `Reference.Validity.PrivateAccess].any
+        `Reference.Validity.PrivacyCases, `Reference.Validity.PrivateAccess,
+        `Reference.Validity.SignatureOrder, `Reference.Validity.SignatureCycles,
+        `Reference.Validity.SignatureSchedule, `Reference.Validity.SignatureJobs,
+        `Reference.Validity.SignatureCall, `Reference.Validity.SignatureTree,
+        `Reference.Validity.SignatureEntry, `Reference.Validity.SignatureFields,
+        `Reference.Validity.SignatureProgram, `Reference.Validity.SignatureBatch,
+        `Reference.Validity.SignatureView, `Reference.Validity.SignatureCases,
+        `Reference.Validity.SignatureExamples].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

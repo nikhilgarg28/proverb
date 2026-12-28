@@ -691,6 +691,57 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Checking openings in signatures
+
+[`logic.unfold.signature`](../../../spec/22-logical-unfolding.md)
+has two separate obligations. First, a written opening in the signature
+must succeed in its declaration. Second, the declaration must be
+checkable without assuming its own result.
+
+[SignatureCall](SignatureCall.lean) matches a resolved application and
+checks the path, declaration context and ordinary call obligations.
+[SignatureTree](SignatureTree.lean) checks written children before
+substitution. An argument that disappears during substitution still
+contributes its receipt. A call inserted by substitution stays a call.
+[SignatureEntry](SignatureEntry.lean) checks the resulting type against
+the audience. [SignatureFields.cut](SignatureFields.lean) identifies
+the entire environment at any position in a successful signature.
+A proof parameter or earlier requirement may discharge an obligation.
+A later requirement or another postcondition cannot.
+
+[SignatureView](SignatureView.lean) exports only the expanded bindings.
+Any client can consume that view with no opening records. Restatement
+compares the resolved expansions at aligned binder identities. A concrete
+call selects the checked implementation signature and a call through a
+bound selects the original trait signature. Computing the aligned trait
+applications belongs to the broader restatement rule.
+
+[SignatureProgram](SignatureProgram.lean) derives ordering constraints
+from the local jobs, their written sites and their resolved body uses.
+A body waits for the signatures it uses, including its own. An opening
+waits for the body it names. [SignatureOrder](SignatureOrder.lean)
+constructs a rank from finite reachability and proves that a rank exists
+exactly when no opening closes a path. [SignatureCycles](SignatureCycles.lean)
+reports the first such occurrence in input order. Ordinary recursion by
+itself imposes no circular dependency.
+
+[SignatureSchedule](SignatureSchedule.lean) and
+[SignatureJobs](SignatureJobs.lean) allow any ready job to go first.
+Every schedule terminates and agrees on the exact result table or on
+failure. Each failure names an original job with a justified diagnostic.
+[SignatureBatch](SignatureBatch.lean) applies this to signature checking
+and any fixed body stage on the same resolved input. Already checked
+imports and the body supplies, ordinary binding order, audiences and
+call obligations come from their respective stages.
+
+[SignatureCases](SignatureCases.lean) and
+[SignatureExamples](SignatureExamples.lean) cover the signature
+judgments of all eleven attributed fixtures. For example, the countdown
+contract accepts `step(self, item, final!(self))` and rejects the version
+that passes `self` twice because the expanded after-state differs.
+These proofs concern the formal judgments. Running clients, type
+inference, proof search and the choice of diagnostic wording are separate.
+
 ### Privacy after opening a definition
 
 [OpeningIdentity](OpeningIdentity.lean) works on resolved identities
