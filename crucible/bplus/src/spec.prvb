@@ -1,0 +1,81 @@
+use super::Tree;
+pub use super::index::{new, leaves, insert, remove, contains};
+use std::logical::{List, Model, length, snapshots, read_at};
+
+pub type Page = List<Snap<u32>>;
+
+// A contiguous run of keys occurs in both pages, at possibly different offsets.
+pub prop Run(src: Page, a: Nat, dst: Page, b: Nat, n: Nat) {
+    Keys => {
+        a + n <= length(src) && b + n <= length(dst)
+            && forall |i: Nat|
+                i < n ==> u32::model(read_at(src, a + i, _)) === u32::model(read_at(dst, b + i, _))
+    }
+}
+
+// Keep [0, cut) in the original leaf. The parent stores the first right key.
+pub fn split(page: &[u32], cut: usize, right: &mut [u32]) -> (pivot: u32)
+    needs(@(0 < cut), @(cut < page.len()), @(cut + right.len() === page.len()))
+    gives(
+        @(final!(right).len() === right.len()),
+        @(cut + final!(right).len() === length(snapshots(snap!(page)))),
+        @(pivot === page[cut]),
+        @(pivot === final!(right)[0]),
+        @Run(snapshots(snap!(page)), cut, snapshots(snap!(final!(right))), 0, final!(right).len()),
+    );
+
+// The right page fits in the unused tail of the left page.
+pub fn merge(left: &mut [u32], used: usize, right: &[u32])
+    needs(@(used + right.len() <= left.len()))
+    gives(
+        @(final!(left).len() === left.len()),
+        @Run(snapshots(snap!(left)), 0, snapshots(snap!(final!(left))), 0, used),
+        @Run(snapshots(snap!(right)), 0, snapshots(snap!(final!(left))), used, right.len()),
+    );
+
+pub logic fn reassembled(
+    before: Page,
+    right: Page,
+    after: Page,
+    cut: Nat,
+    size: @(cut + length(right) === length(before)),
+    moved: @Run(before, cut, right, 0, length(right)),
+    kept: @Run(before, 0, after, 0, cut),
+    joined: @Run(right, 0, after, cut, length(right)),
+) -> @Run(before, 0, after, 0, length(before));
+
+// Scan [low, high) in key order, stopping when the buffer fills.
+// The proof covers the bounds of each result. The vector oracle checks
+// order, duplicates and missing keys across page boundaries.
+pub fn scan(tree: &Tree, low: u32, high: u32, out: &mut [u32]) -> (written: usize)
+    gives(
+        @(final!(out).len() === out.len()),
+        @(written <= out.len()),
+        @(forall |j: Nat| j < written ==> (low <= final!(out)[j] && final!(out)[j] < high)),
+    );
+
+// Scenario template. Proverb checks the completed copy in impl.prvb.
+#[cfg(false)]
+fn round_trip(leaf: &mut [u32], right: &mut [u32], cut: usize)
+    needs(@(0 < cut), @(cut < leaf.len()), @(cut + right.len() === leaf.len()))
+{
+    let before = snapshots(snap!(leaf));
+    let pivot = split(&leaf, cut, &mut right);
+    prove!(pivot === right[0]);
+    merge(&mut leaf, cut, &right);
+    prove!(Run(before, 0, snapshots(snap!(leaf)), 0, length(before)))
+        by {
+            todo
+        };
+}
+
+// Adjacent scans cannot return a key in common.
+#[cfg(false)]
+fn partition(tree: &Tree, pivot: u32, high: u32, left: &mut [u32], right: &mut [u32]) {
+    let n = scan(&tree, 0, pivot, &mut left);
+    let m = scan(&tree, pivot, high, &mut right);
+    prove!(forall |i: Nat| i < n ==> forall |j: Nat| j < m ==> left[i] < right[j])
+        by {
+            todo
+        };
+}

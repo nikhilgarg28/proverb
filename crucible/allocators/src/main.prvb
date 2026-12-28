@@ -1,0 +1,52 @@
+use allocators::api::{take, try_release, pool_size, buddy_size};
+
+// Replay the same requests with each policy. A live handle means release.
+// 64 is outside the arena and marks an empty handle.
+fn replay(seed: u32, pool: bool) -> u32 {
+    let mut tags = [0u8; 64];
+    let mut slots = [64usize; 12];
+    let mut state = seed;
+    let mut sum = 1u32;
+    let mut i = 0usize;
+    while i < 96 {
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        let slot = ((state >> 24) % 12) as usize;
+        let start = slots[slot];
+        sum = sum.wrapping_mul(31);
+        if start < 64 {
+            let freed = try_release(&mut tags[..], start);
+            if freed == 0 {
+                return 0;
+            }
+            sum = sum.wrapping_add(freed as u32);
+            slots[slot] = 64;
+        } else {
+            let size = ((state >> 10) % 12) as usize + 1;
+            let w = if pool {
+                pool_size(size)
+            } else {
+                buddy_size(size)
+            };
+            if w > 0 && w <= 64 {
+                if let Some(p) = take(&mut tags[..], w) {
+                    slots[slot] = p;
+                    sum = sum.wrapping_add(1u32.wrapping_add(p as u32));
+                }
+            }
+        }
+        i += 1;
+    }
+    sum
+}
+
+pub extern fn bench(seed: u32) -> u32 {
+    replay(seed, true).wrapping_mul(31).wrapping_add(replay(seed, false))
+}
+
+fn main() -> u32 {
+    if bench(42) == 1338395517 {
+        0
+    } else {
+        1
+    }
+}

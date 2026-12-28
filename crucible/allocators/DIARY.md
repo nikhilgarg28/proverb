@@ -1,0 +1,119 @@
+# 05 · Allocator diary
+
+## Make failure mean something
+
+After JSON, I wanted the spec to rule out an allocator that simply
+returns `None`. What would prevent that? A nonempty arena
+isn't enough. Eight consecutive free bytes in the middle of a 16-byte
+arena can straddle the boundary between two eight-byte buddies.
+
+The [spec](src/spec.prvb) uses two small inductive propositions. `Grid`
+names the candidate positions reached by stepping one width at a time.
+`Fit` says this candidate is free or a later one fits. The implementation
+can return `None` only if it can refute `Fit` and leave the map unchanged.
+The [search](src/impl.prvb#L119) mirrors those two cases. A failed probe
+supplies a particular occupied byte. Running out of space rules out a
+whole remaining class of candidates.
+
+I was especially happy with the [outside caller](tests/arena.prvb#L16).
+After an allocation it keeps the position proof. After a release it has
+fresh evidence that the span is free. [reusable](src/impl.prvb#L463)
+combines them to show that a second search of this width must succeed.
+It works even if other blocks already occupy the arena. It needn't get
+the same offset back.
+
+## Avoiding a circular test
+
+The [first scenario](src/spec.prvb#L130) takes a proof that the first
+request fits. Two successful allocations can't overlap. The same byte
+would have to be both zero and a live head or continuation marker. The
+middle snapshot is important here. The second allocation's precondition
+and the first allocation's result describe exactly that state.
+
+I still wanted a test where the caller owes no facts about a hidden
+allocator state. [Reclaim](src/spec.prvb#L155) starts with a local array
+and an arbitrary width from 1 to 64. It resets the arena, takes that many
+bytes, releases them, and demands **all 64 bytes at offset zero**.
+This caught a missing requirement in my first draft. Knowing only that
+the released span became free left room for either operation to damage
+some other byte.
+
+I added `Outside` to both operations. The [proof](src/impl.prvb#L538)
+uses release's guarantee inside the span and chains the two unchanged-byte
+proofs everywhere else. That one invariant did more for the user-facing
+claim than any extra facts about the search order.
+
+## Which mistakes survive?
+
+| Change in a scratch copy | Outcome |
+|---|---|
+| Always return `None` from `take` | P0312 at the return |
+| Always return zero from `try_release` | P0312 at the return |
+| Write 254 instead of 255 in a block's interior | P0312 when establishing `Live` |
+| Try the highest aligned free address first | Verified. Four of six tests failed, including both bitmap comparisons |
+| Reverse the operands of the remaining-space comparison and flip the inequality | Verified and all six tests passed |
+| Remove each of the three proof blocks individually | P0312 at each goal |
+
+The search contract permits any fitting block. The tests demand the
+lowest one. If address order matters to clients, the next public fact
+should rule out earlier free candidates.
+
+There is also a limit to what a `Live` proof buys. It describes current
+metadata. Two clients holding the same old offset don't thereby own two
+different allocations. A stale offset reused by a new request can still
+name a live block. To distinguish lifetimes I would need a generation
+or an ownership token. The current suite exercises allocation policy and
+metadata, with no raw pointers or payload borrowing.
+
+## Editing and tests
+
+I expected a repeated array literal to make the following proof immediate.
+In a small standalone example the final line gave P0312.
+
+```proverb
+fn first() {
+    let a = [0u8; 8];
+    let s = &a[..];
+    prove!(forall |j: Nat| j < 8 ==> s[j] === 0);
+}
+```
+
+That made the explicit `reset` useful. It supplies a checked construction
+of an arena with room for every supported width, even from arbitrary
+prior contents. I also ran into P0300 with this proof shape.
+
+```proverb
+fn result(r: Option<usize>) needs(@(r === Some(0))) {
+    prove!(r === Some(0)) by {
+        match r {
+            Some(_) => _,
+            None => unreachable(_),
+        }
+    };
+}
+```
+
+Using an ordinary `let Some(base) = ... else` with a proved impossible
+failure arm made the last step of `reclaim` a bare `prove!(base === 0)`.
+I added the explicit returned bound `p + width <= tags.len()` to `take`.
+It already followed from the span evidence. Stating it directly also
+let the benchmark narrow the offset to `u32` without unpacking that proof.
+
+Unlike using a Rust allocator through a pointer, the tests could compare
+every tag with an independent byte bitmap. The two deterministic traces
+check 1,024 steps per policy. A separate fragmentation case made the
+alignment requirement much easier to understand than a long failing trace.
+
+## Measurements
+
+Five samples of `python3 crucible/bench.py allocators --samples 5 --json`
+on the [shared setup](../README.md#measurements-for-04-and-05) gave a
+median fresh check of 482 ms (458–618 ms), development build of 567 ms,
+unchanged rebuild of 645 ms and release build of 618 ms. Every rebuild
+reused all 26 typed bodies. As with the tree, the unchanged builds varied
+enough that I wouldn't predict a speedup from these samples.
+
+A release [call](README.md#work-per-call) covering 96 operations per
+policy took a median of 2.69 µs (2.59–4.38 µs). That includes initialization
+and failures. All six tests passed in both profiles, incremental
+verification passed and the C executable ran successfully.

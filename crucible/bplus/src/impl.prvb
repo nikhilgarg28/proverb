@@ -1,0 +1,347 @@
+use std::logical::{kept, written, congr, trans, sym, subst};
+use std::proof::Goal;
+
+// Moving a suffix and joining a sibling share one operation. The loop
+// maintains two disjoint runs, the untouched prefix and the copied keys.
+fn copy_keys(src: &[u32], a: usize, dst: &mut [u32], b: usize, n: usize)
+    needs(@(a + n <= src.len()), @(b + n <= dst.len()))
+    gives(
+        @(final!(dst).len() === dst.len()),
+        @Run(snapshots(snap!(dst)), 0, snapshots(snap!(final!(dst))), 0, b),
+        @Run(snapshots(snap!(src)), a, snapshots(snap!(final!(dst))), b, n),
+    )
+{
+    let original = snapshots(snap!(dst));
+    let _len: @(length(original) === dst.len()) = _;
+    let mut size: @(dst.len() === length(original)) = _;
+    let mut i = 0usize;
+    let mut bound: @(i <= n) = _;
+    let mut prefix: @(
+        forall |j: Nat|
+            j < b
+                ==> j < dst.len()
+                    ==> j < length(original) ==> u32::model(read_at(original, j, _)) === dst[j]
+    ) =
+        |_j, _p, _q, _r| _;
+    let mut copied: @(
+        forall |j: Nat|
+            j < i ==> a + j < src.len() ==> b + j < dst.len() ==> src[a + j] === dst[b + j]
+    ) =
+        |_j, _p, _q, _r| unreachable(_);
+    while i < n {
+        let old = snapshots(snap!(dst));
+        let _old_len: @(length(old) === dst.len()) = _;
+        let prior = copied;
+        let head = prefix;
+        let at = model!(i);
+        let base = model!(b);
+        let pos = b + i;
+        let k = model!(pos);
+        let value = src[a + i];
+        let v = snap!(value);
+        dst[pos] = value;
+        size = _;
+        let after = snapshots(snap!(dst));
+        let _after_len: @(length(after) === dst.len()) = _;
+        prefix = |j, p, _q, r| {
+            let same: @(read_at(after, j, _) === read_at(old, j, _)) =
+                kept(old, k, |_x: Snap<u32>| v, j)(_, _, _);
+            let prior: @(u32::model(read_at(original, j, r)) === u32::model(read_at(old, j, _))) =
+                head(j, p, _, r);
+            trans(prior, sym(congr(same, |x: Snap<u32>| u32::model(x))))
+        };
+        i += 1;
+        bound = _;
+        copied = |j, _p, q, r| {
+            if decide!(j < at) {
+                let same: @(read_at(after, b + j, _) === read_at(old, b + j, _)) =
+                    kept(old, k, |_x: Snap<u32>| v, base + j)(_, _, _);
+                let old_key: @(src[a + j] === u32::model(read_at(old, b + j, _))) =
+                    prior(j, _, q, _);
+                trans(old_key, sym(congr(same, |x: Snap<u32>| u32::model(x))))
+            } else {
+                let here: @(at === j) = _;
+                let write: @(read_at(after, b + at, _) === v) =
+                    written(old, k, |_x: Snap<u32>| v)(_, _);
+                let _eq: @(dst[b + at] === src[a + at]) =
+                    congr(write, |x: Snap<u32>| u32::model(x));
+                let moved: @(
+                    a + j < src.len() ==> b + j < dst.len() ==> src[a + j] === dst[b + j]
+                ) =
+                    subst(
+                        here,
+                        |k: Nat| a + k < src.len()
+                            ==> b + k < dst.len() ==> src[a + k] === dst[b + k],
+                        |_u, _t| sym(_eq),
+                    );
+                moved(q, r)
+            }
+        };
+    }
+    let input = snapshots(snap!(src));
+    let result = snapshots(snap!(dst));
+    let _r: @(length(result) === dst.len()) = _;
+    let _s: @(length(input) === src.len()) = _;
+    let first_keys: @(
+        forall |j: Nat|
+            j < b
+                ==> u32::model(read_at(original, 0 + j, _))
+                    === u32::model(read_at(result, 0 + j, _))
+    ) =
+        |j: Nat, _h| {
+            let zero: Nat = 0;
+            prefix(zero + j, _, _, _)
+        };
+    let _first: @Run(original, 0, result, 0, b) = Run::Keys @ (_, _, first_keys);
+    let _second: @Run(input, a, result, b, n) = Run::Keys @ (_, _, |j, _h| copied(j, _, _, _));
+}
+
+fn split(page: &[u32], cut: usize, right: &mut [u32]) -> (pivot: u32)
+    needs(@(0 < cut), @(cut < page.len()), @(cut + right.len() === page.len()))
+    gives(
+        @(final!(right).len() === right.len()),
+        @(cut + final!(right).len() === length(snapshots(snap!(page)))),
+        @(pivot === page[cut]),
+        @(pivot === final!(right)[0]),
+        @Run(snapshots(snap!(page)), cut, snapshots(snap!(final!(right))), 0, final!(right).len()),
+    )
+{
+    let n = right.len();
+    let _ # (_, _, moved) = copy_keys(&page, cut, &mut right, 0, n);
+    let both: @(page[cut] === right[0]) =
+        first(
+            snapshots(snap!(page)),
+            model!(cut),
+            snapshots(snap!(right)),
+            model!(n),
+            _,
+            _,
+            _,
+            moved,
+        );
+    let _pivot = sym(both);
+    let src = snapshots(snap!(page));
+    let dst = snapshots(snap!(right));
+    let _out: @Run(src, cut, dst, 0, right.len()) =
+        subst(prove!(n === right.len()), |m: Nat| Run(src, cut, dst, 0, m), moved);
+    right[0]
+}
+
+logic fn first(
+    src: Page,
+    cut: Nat,
+    dst: Page,
+    n: Nat,
+    positive: @(0 < n),
+    a: @(cut < length(src)),
+    b: @(0 < length(dst)),
+    moved: @Run(src, cut, dst, 0, n),
+) -> @(u32::model(read_at(src, cut, a)) === u32::model(read_at(dst, 0, b))) {
+    let Run::Keys @ (_, _, at) = moved;
+    at(0, positive)
+}
+
+fn merge(left: &mut [u32], used: usize, right: &[u32])
+    needs(@(used + right.len() <= left.len()))
+    gives(
+        @(final!(left).len() === left.len()),
+        @Run(snapshots(snap!(left)), 0, snapshots(snap!(final!(left))), 0, used),
+        @Run(snapshots(snap!(right)), 0, snapshots(snap!(final!(left))), used, right.len()),
+    )
+{
+    copy_keys(&right, 0, &mut left, used, right.len());
+}
+
+logic fn reassembled(
+    before: Page,
+    right: Page,
+    after: Page,
+    cut: Nat,
+    size: @(cut + length(right) === length(before)),
+    moved: @Run(before, cut, right, 0, length(right)),
+    kept: @Run(before, 0, after, 0, cut),
+    joined: @Run(right, 0, after, cut, length(right)),
+) -> @Run(before, 0, after, 0, length(before)) {
+    let Run::Keys @ (_, _, from_right) = moved;
+    let Run::Keys @ (_, _, from_left) = kept;
+    let Run::Keys @ (_, _, to_left) = joined;
+    Run::Keys @ (
+        _,
+        _,
+        |i, _h| {
+            if decide!(i < cut) {
+                from_left(i, _)
+            } else {
+                let j: Nat = i - cut;
+                let _index: @(cut + j === i) = _;
+                let _same = trans(from_right(j, _), to_left(j, _));
+                prove!(_) by |g: Goal| g.search(names!())
+            }
+        },
+    )
+}
+
+logic fn extend(
+    old: Page,
+    k: Nat,
+    v: Snap<u32>,
+    lo: Nat,
+    hi: Nat,
+    fits: @(k < length(old)),
+    lower: @(lo <= u32::model(v)),
+    upper: @(u32::model(v) < hi),
+    prior: @(
+        forall |j: Nat|
+            j < k
+                ==> forall |b: @(j < length(old))|
+                    lo <= u32::model(read_at(old, j, b)) && u32::model(read_at(old, j, b)) < hi
+    ),
+) -> @(
+    forall |j: Nat|
+        j < k + 1
+            ==> forall |a: @(j < length(std::logical::modify(old, k, |_x: Snap<u32>| v)))|
+                lo <= u32::model(read_at(std::logical::modify(old, k, |_x: Snap<u32>| v), j, a))
+                    && u32::model(read_at(std::logical::modify(old, k, |_x: Snap<u32>| v), j, a))
+                        < hi
+) {
+    let next = std::logical::modify(old, k, |_x: Snap<u32>| v);
+    let _same_len = std::logical::modified_length(old, k, |_x: Snap<u32>| v);
+    let still: @(k < length(next)) = subst(sym(_same_len), |n: Nat| k < n, fits);
+    |j: Nat, _p, q| {
+        if decide!(j < k) {
+            let b: @(j < length(old)) = _;
+            let eq: @(read_at(next, j, q) === read_at(old, j, b)) =
+                kept(old, k, |_x: Snap<u32>| v, j)(_, b, q);
+            subst(sym(eq), |x: Snap<u32>| lo <= u32::model(x) && u32::model(x) < hi, prior(j, _, b))
+        } else {
+            let _index: @(j === k) = _;
+            let _put: @(read_at(next, k, still) === v) =
+                written(old, k, |_x: Snap<u32>| v)(fits, still);
+            let same: @(read_at(next, j, q) === v) = prove!(_) by |g: Goal| g.search(names!());
+            let ok: @(lo <= u32::model(v) && u32::model(v) < hi) = _;
+            subst(sym(same), |x: Snap<u32>| lo <= u32::model(x) && u32::model(x) < hi, ok)
+        }
+    }
+}
+
+// Keep the interval proof with the output cursor. Only the newly
+// written slot needs the two comparisons made by the scanner.
+fn push(out: &mut [u32], at: usize, key: u32, low: u32, high: u32)
+    needs(
+        @(at < out.len()),
+        @(low <= key),
+        @(key < high),
+        @(forall |j: Nat| j < at ==> j < out.len() ==> (low <= out[j] && out[j] < high)),
+    )
+    gives(
+        @(final!(out).len() === out.len()),
+        @(
+            forall |j: Nat|
+                j < at + 1
+                    ==> j < final!(out).len() ==> (low <= final!(out)[j] && final!(out)[j] < high)
+        ),
+    )
+{
+    let old = snapshots(snap!(out));
+    let _len: @(length(old) === out.len()) = _;
+    let prior: @(forall |j: Nat| j < at ==> j < out.len() ==> (low <= out[j] && out[j] < high)) = _;
+    let k = model!(at);
+    let v = snap!(key);
+    let lo = model!(low);
+    let hi = model!(high);
+    let prev: @(
+        forall |j: Nat|
+            j < k
+                ==> forall |b: @(j < length(old))|
+                    lo <= u32::model(read_at(old, j, b)) && u32::model(read_at(old, j, b)) < hi
+    ) =
+        |j, p, q| {
+            let _info = prior(j, p, q);
+            prove!(_) by |g: Goal| g.search(names!())
+        };
+    out[at] = key;
+    let more = extend(old, k, v, lo, hi, _, _, _, prev);
+    let _range: @(
+        forall |j: Nat| j < at + 1 ==> j < out.len() ==> (low <= out[j] && out[j] < high)
+    ) =
+        |j, p, q| {
+            let _info = more(j, p, q);
+            _
+        };
+}
+
+fn scan(tree: &Tree, low: u32, high: u32, out: &mut [u32]) -> (written: usize)
+    gives(
+        @(final!(out).len() === out.len()),
+        @(written <= out.len()),
+        @(forall |j: Nat| j < written ==> (low <= final!(out)[j] && final!(out)[j] < high)),
+    )
+{
+    let n = tree.count;
+    if n == 0 || n > 16 || low >= high {
+        let _empty: @(forall |j: Nat| j < 0 ==> (low <= out[j] && out[j] < high)) =
+            |_j, _h| unreachable(_);
+        return 0;
+    }
+    let cap = out.len();
+    let mut used = 0usize;
+    let mut i = super::index::descend(&tree, low, n);
+    let mut room: @(used <= cap && out.len() === cap) = _;
+    let mut valid: @(
+        forall |j: Nat| j < used ==> j < out.len() ==> (low <= out[j] && out[j] < high)
+    ) =
+        |_j, _h, _b| unreachable(_);
+    while i < n {
+        let page = tree.root[i];
+        let mut j = 0usize;
+        while j < page.used && j < 8 {
+            let key = page.keys[j];
+            if key >= high || used == cap {
+                let _done: @(forall |p: Nat| p < used ==> (low <= out[p] && out[p] < high)) =
+                    |p, h| valid(p, h, _);
+                return used;
+            }
+            if low <= key {
+                let _ # (_, more) = push(&mut out, used, key, low, high);
+                used += 1;
+                valid = more;
+                room = _;
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    let _done: @(forall |p: Nat| p < used ==> (low <= out[p] && out[p] < high)) =
+        |p, h| valid(p, h, _);
+    used
+}
+
+fn round_trip(leaf: &mut [u32], right: &mut [u32], cut: usize)
+    needs(@(0 < cut), @(cut < leaf.len()), @(cut + right.len() === leaf.len()))
+{
+    let before = snapshots(snap!(leaf));
+    let pivot = split(&leaf, cut, &mut right);
+    prove!(pivot === right[0]);
+    merge(&mut leaf, cut, &right);
+    prove!(Run(before, 0, snapshots(snap!(leaf)), 0, length(before)))
+        by {
+            let after = snapshots(snap!(leaf));
+            let other = snapshots(snap!(right));
+            reassembled(before, other, after, model!(cut), _, _, _, _)
+        };
+}
+
+fn partition(tree: &Tree, pivot: u32, high: u32, left: &mut [u32], right: &mut [u32]) {
+    let n = scan(&tree, 0, pivot, &mut left);
+    let m = scan(&tree, pivot, high, &mut right);
+    prove!(forall |i: Nat| i < n ==> forall |j: Nat| j < m ==> left[i] < right[j])
+        by {
+            let below: @(forall |i: Nat| i < n ==> (0 <= left[i] && left[i] < pivot)) = _;
+            let above: @(forall |j: Nat| j < m ==> (pivot <= right[j] && right[j] < high)) = _;
+            |i, p, j, q| {
+                let _left = below(i, p);
+                let _right = above(j, q);
+                _
+            }
+        };
+}

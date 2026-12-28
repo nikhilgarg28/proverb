@@ -1,0 +1,186 @@
+use bplus::api::{split, merge, reassembled, Run, Page};
+use std::logical::{length, snapshots, Model, read_at};
+
+// Use the library's round-trip theorem to recover a key at any rank.
+logic fn same_at(
+    xs: Page,
+    ys: Page,
+    j: Nat,
+    a: @(j < length(xs)),
+    b: @(j < length(ys)),
+    keys: @Run(xs, 0, ys, 0, length(xs)),
+) -> @(u32::model(read_at(xs, j, a)) === u32::model(read_at(ys, j, b))) {
+    let Run::Keys @ (_, _, index) = keys;
+    let _zero: Nat = 0;
+    let _eq: @(_zero + j === j) = _;
+    let _fact = index(j, a);
+    prove!(_) by |g: std::proof::Goal| g.search(names!())
+}
+
+fn preserve(leaf: &mut [u32], sibling: &mut [u32], cut: usize, rank: usize)
+    needs(
+        @(0 < cut),
+        @(cut < leaf.len()),
+        @(cut + sibling.len() === leaf.len()),
+        @(rank < leaf.len()),
+    )
+    gives(@(final!(leaf).len() === leaf.len()), @(final!(leaf)[rank] === leaf[rank]))
+{
+    let before = snapshots(snap!(leaf));
+    let _size: @(length(before) === leaf.len()) = _;
+    let pivot = split(&leaf, cut, &mut sibling);
+    prove!(pivot === leaf[cut]);
+    merge(&mut leaf, cut, &sibling);
+    let other = snapshots(snap!(sibling));
+    let after = snapshots(snap!(leaf));
+    let _len: @(length(after) === leaf.len()) = _;
+    let all = reassembled(before, other, after, model!(cut), _, _, _, _);
+    let _eq = std::logical::sym(same_at(before, after, model!(rank), _, _, all));
+}
+
+#[test]
+fn every_cut() needs(Abort) {
+    let mut keys = [0u32, 2, 3, 8, 9, 10, 14, 30];
+    let mut sibling = [99u32; 8];
+    let mut i = 1usize;
+    let mut positive: @(0 < i) = _;
+    while i < 8 {
+        preserve(&mut keys[..], &mut sibling[..8 - i], i, i);
+        assert(keys[i] == sibling[0]);
+        i += 1;
+        positive = _;
+    }
+}
+
+use bplus::{Tree, new, leaves, contains, insert, remove, scan};
+
+#[test]
+fn split_borrow_then_merge() needs(Abort) {
+    let mut tree = new();
+    let mut i = 0u32;
+    while i < 12 {
+        assert(insert(&mut tree, i) == Some(true));
+        i += 1;
+    }
+    assert(leaves(&tree) == 2);
+    // Left shrinks to three. The eight keys on the right prevent merging.
+    assert(remove(&mut tree, 1));
+    assert(leaves(&tree) == 2 && contains(&tree, 4));
+    let mut part = [99u32; 6];
+    assert(scan(&tree, 3, 10, &mut part[..]) == 6);
+    let mut j = 0usize;
+    while j < 6 {
+        assert(part[j] == 3 + j as u32);
+        j += 1;
+    }
+    assert(remove(&mut tree, 0));
+    assert(remove(&mut tree, 2));
+    assert(remove(&mut tree, 3));
+    assert(remove(&mut tree, 4));
+    assert(leaves(&tree) == 1);
+    assert(scan(&tree, 5, 9, &mut part[..]) == 4);
+    assert(part[0] == 5 && part[3] == 8);
+}
+
+#[test]
+fn capacity_and_reuse() needs(Abort) {
+    let mut tree = new();
+    let mut i = 0u32;
+    while i < 68 {
+        assert(insert(&mut tree, i) == Some(true));
+        i += 1;
+    }
+    assert(leaves(&tree) == 16);
+    assert(insert(&mut tree, 68).is_none());
+    assert(insert(&mut tree, 67) == Some(false));
+    assert(!contains(&tree, 68));
+    assert(remove(&mut tree, 67));
+    assert(insert(&mut tree, 68) == Some(true));
+    let mut j = 0u32;
+    while j < 67 {
+        assert(remove(&mut tree, j));
+        j += 1;
+    }
+    assert(remove(&mut tree, 68));
+    assert(leaves(&tree) == 1);
+    assert(!remove(&mut tree, 68));
+    assert(insert(&mut tree, 4294967295) == Some(true));
+    assert(contains(&tree, 4294967295));
+    let mut out = [99u32; 1];
+    assert(scan(&tree, 0, 4294967295, &mut out[..]) == 0);
+    assert(out[0] == 99);
+}
+
+// The reference vector has no pages or index. Insert at its lower bound
+// and slide the tail. Compare the complete range and a clipped slice.
+fn compare(tree: &Tree, sorted: &[u32], low: u32, high: u32, cap: usize)
+    needs(&Abort, @(cap <= 64))
+{
+    let mut out = [99u32; 65];
+    let n = scan(&tree, low, high, &mut out[..cap]);
+    let mut i = 0usize;
+    let mut expected = 0usize;
+    while i < sorted.len() {
+        let k = sorted[i];
+        if low <= k && k < high && expected < cap {
+            assert(expected < n);
+            assert(out[expected] == k);
+            expected += 1;
+        }
+        i += 1;
+    }
+    assert(n == expected);
+    assert(out[n] == 99);
+}
+
+#[test]
+fn vector_oracle() needs(Abort) {
+    let mut tree = new();
+    let mut sorted = [0u32; 64];
+    let mut n = 0usize;
+    let mut state = 13u32;
+    let mut step = 0usize;
+    while step < 1200 {
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        let k = (state >> 16) % 64;
+        assert(n <= 64);
+        let mut j = 0usize;
+        while j < n {
+            if sorted[j] >= k {
+                break;
+            }
+            j += 1;
+        }
+        let present = j < n && sorted[j] == k;
+        assert(contains(&tree, k) == present);
+        if (state & 3) == 0 {
+            assert(remove(&mut tree, k) == present);
+            if present {
+                while j < n && j + 1 < n {
+                    sorted[j] = sorted[j + 1];
+                    j += 1;
+                }
+                assert(n > 0);
+                n -= 1;
+            }
+        } else {
+            assert(insert(&mut tree, k) == Some(!present));
+            if !present {
+                assert(n < 64 && j <= n);
+                let mut t = n;
+                while t > j {
+                    assert(t < 64);
+                    sorted[t] = sorted[t - 1];
+                    t -= 1;
+                }
+                assert(j < 64);
+                sorted[j] = k;
+                n += 1;
+            }
+        }
+        assert(n <= 64);
+        compare(&tree, &sorted[..n], 0, 64, 64);
+        compare(&tree, &sorted[..n], k, ((state >> 9) % 65), step % 13);
+        step += 1;
+    }
+}

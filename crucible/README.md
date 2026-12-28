@@ -11,26 +11,28 @@ The numbers stay with the programs even when priorities change.
 
 ## Reading the specs
 
-Start at the bottom of each spec file. The final function is a small program
-with a claim about its result. The signatures above it tell you which
-facts a caller can keep and which theorems a caller can apply.
+Start at the bottom of each spec file. The last one or two functions are
+small programs with claims about their results. The signatures above
+them tell you which facts and theorems a caller can use.
 
 | Case | Spec | Implementation | Independent caller |
 |---|---|---|---|
 | Map | [Write one key twice](hashmap/src/spec.prvb) | [Prove the second write fits and wins](hashmap/src/impl.prvb#L94) | [Iterate for any nonempty list of values](hashmap/tests/updates.prvb) |
 | LZ4 | [Round-trip 0–14 literal bytes](lz4/src/spec.prvb) | [Connect the two payloads](lz4/src/impl.prvb#L158) | [Use the law and check both limits](lz4/tests/blocks.prvb#L130) |
 | JSON | [Locate a field and emit it](json/src/spec.prvb) | [Identify the last matching field](json/src/impl.prvb#L64) | [Apply the same theorem to a one-call projection](json/tests/documents.prvb#L173) |
+| B+ tree | [Separate adjacent scans](bplus/src/spec.prvb) | [Reassemble a leaf and partition ranges](bplus/src/impl.prvb#L319) | [Recover the key at any rank](bplus/tests/index.prvb) |
+| Allocators | [Allocate and release any width](allocators/src/spec.prvb) | [Recover all 64 bytes](allocators/src/impl.prvb#L568) | [Reuse an aligned span in a fragmented arena](allocators/tests/arena.prvb) |
 
 Each package pairs a public `spec mod api` with an `impl mod api` over
 the existing algorithms. The compiler checks the public contracts, theorem
-signatures and their implementations. Only the unfinished scenario has
+signatures and their implementations. Only the unfinished scenarios use
 `#[cfg(false)]` so the package can contain both copies. The implementation
 copies the entire function and fills in each `todo` with proof steps.
 The completed function checks for arbitrary inputs satisfying its `needs`.
 
-I compared the three functions byte for byte outside the four replacements.
+I compared the seven functions byte for byte outside the nine replacements.
 This was a one-time check. The compiler does not enforce the copy rule.
-Removing the proof blocks left all four goals unproved. Each diary records
+Removing the proof blocks left all nine goals unproved. Each diary records
 what happened when I changed the program or the claim.
 
 ## Field notes
@@ -45,9 +47,24 @@ that fails tells us something different about proof search.
 | [01 · LZ4](lz4/DIARY.md) | Successful decoding accounts for the entire block and each output byte. Short literal-only blocks with room must succeed | Rejecting every block that needs a match |
 | [02 · JSON](json/DIARY.md) | Successful projection compacts the last top-level value whose decoded name matches the query | Rejecting every nonempty query |
 | [03 · Hash map](hashmap/DIARY.md) | An immediate lookup after successful insertion returns the written value. Failure requires a full table without the key | Deleting to an empty slot hides a colliding key |
+| [04 · B+ tree](bplus/DIARY.md) | Split and merge preserve every key at its rank. Results of adjacent scans cannot overlap | Skipping the inclusive lower bound |
+| [05 · Allocators](allocators/DIARY.md) | A failed search rules out all aligned fits. A reset arena is fully reusable after a take and release | Returning the highest fitting offset instead of the lowest |
 
-All three programs use the proofs in client packages. The diaries include
+All five programs use the proofs in client packages. The diaries include
 counterexamples, equivalent rewrites and reduced compiler cases.
+
+## Measurements for 04 and 05
+
+Five samples per program with `python3 crucible/bench.py PACKAGE --samples 5 --json`.
+The release driver used Rust 1.101.0 on Linux x86-64, Intel Xeon Platinum
+8573C, Cranelift for development and LLVM 23 for release. All 40 timed
+compiler invocations and 10 checked runtime batches succeeded. The medians
+include fresh builds and unchanged rebuilds. The diaries record the spread.
+
+| Program | Check | Dev build | Dev rebuild | Release build | Release time per call |
+|---|---:|---:|---:|---:|---:|
+| [B+ tree](bplus/README.md#work-per-call) | 448 ms | 473 ms | 507 ms | 802 ms | 2.22 µs |
+| [Allocators](allocators/README.md#work-per-call) | 482 ms | 567 ms | 645 ms | 618 ms | 2.69 µs |
 
 ## Follow-up checks
 
@@ -113,6 +130,8 @@ export "$(bash .github/scripts/llvm23.sh)"
 python3 crucible/bench.py lz4
 python3 crucible/bench.py json
 python3 crucible/bench.py hashmap
+python3 crucible/bench.py bplus
+python3 crucible/bench.py allocators
 python3 crucible/bench.py lz4 --samples 10 --json > lz4-results.json
 ```
 
@@ -145,8 +164,8 @@ The host can supply bytes, clock ticks, device replies and failure schedules.
 | [01](lz4/) | LZ4 block decoder | Expand overlapping matches into a caller's page | liblz4 and malformed block tests |
 | [02](json/) | JSON reader and writer | Parse a nested document, select fields and serialize | JSONTestSuite and Python's json |
 | [03](hashmap/) | Generic hash map | Grow, remove and reinsert colliding keys | A linear list of pairs |
-| 04 | B+ tree | Split and merge nodes, then scan a key range | A sorted vector |
-| 05 | Allocator suite | Replay mixed-size allocations through a pool and a buddy allocator | A bitmap of live bytes |
+| [04](bplus/) | B+ tree | Split and merge nodes, then scan a key range | A sorted vector |
+| [05](allocators/) | Allocator suite | Replay mixed-size allocations through a pool and a buddy allocator | A bitmap of live bytes |
 | 06 | Graph library | Find shortest paths over several vertex and weight types | Bellman–Ford on small graphs |
 | 07 | Regular expression engine | Compile a pattern to an NFA and search a byte buffer | Rust regex on the shared syntax |
 | 08 | Protocol Buffers | Decode and encode a bounded message with unknown fields | Protobuf conformance vectors |
@@ -215,9 +234,9 @@ The host can supply bytes, clock ticks, device replies and failure schedules.
 
 ## Adding a program
 
-1. Give it a package named after its directory. Keep the implementation in
-   `src/lib.prvb`, the benchmark and a self-checking entry point in
-   `src/main.prvb`, and independent client tests in `tests/`.
+1. Give it a package named after its directory. Pair `src/spec.prvb` with
+   `src/impl.prvb` from `src/lib.prvb`. Keep the benchmark and a self-checking
+   entry point in `src/main.prvb`, and independent client tests in `tests/`.
 2. Document the supported subset, the guarantees in its signatures, and
    what only the tests check. Include boundary cases and a deliberate
    mistake that the compiler or test suite catches.
