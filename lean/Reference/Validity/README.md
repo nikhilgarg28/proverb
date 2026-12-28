@@ -733,6 +733,53 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Separating fields and indexed places
+
+The [path judgment](SepPath.lean) starts with resolved places. The
+[first difference](SepTyped.lean) determines whether the two projections
+need a proof, are structurally separate, or include a prefix conflict.
+For example, a full view `a[..]` has a range projection even when it
+covers the entire array. It can be lent exclusively alongside `a[N..N]`
+with a proof that the endpoints meet. A loan of `a` itself and a loan
+of its own part cannot be separated this way.
+
+[Concrete cells](SepFootprint.lean) give an independent safety property.
+A valuation assigns numbers to the index terms. Each descent through
+a range adds its lower bound to a relative position. A true separation
+formula rules out a shared cell at any depth. The converse would be
+too strong. Two identical empty ranges still have identical paths.
+[Distinct fields](SepFields.lean) allow a stronger result. Deleting
+their comparison anywhere in the list preserves the exact source and
+Core results, even if some other pair fails.
+
+[Built-in indexing](SepIndex.lean) produces a single inequality obligation
+for two distinct index terms in exclusive loans of the same receiver.
+Even two in-bounds terms can denote the same number. The
+[litmus witnesses](SepCases.lean) exhibit that valuation, justify
+swapping the two ends for any length at least two, and show why the
+same reasoning cannot separate two accessor calls on one vector.
+The [field examples](SepRecords.lean) isolate the separation result
+from independent failures such as a false postcondition.
+
+The [plan](SepPlan.lean) preserves the multiplicity of obligations.
+[Hole discharge](SepHoles.lean) returns terms in that order. When
+the provider returns checked terms, the same list passes the
+[explicit judgment](SepProof.lean). The term checker, the hole provider
+and the valuation satisfying the proof context are parameters. The
+[concrete instance](SepEvidence.lean) illustrates the interface on
+known facts. [Calls and holds](SepSafety.lean) preserve compatibility
+of independent loans. [Expanded tuples](SepGroups.lean) produce the
+same comparisons before and after proof erasure.
+
+[Reordering pairs](SepSchedule.lean) preserves the source verdict and
+permutes inferred evidence. [Four arguments](SepOrder.lean) show why
+the exact traversal matters when checking supplied evidence. In the
+two enumerations the third term proves a different proposition.
+`core.check.apart` stays partial pending the
+[order decision](https://github.com/nikhilgarg28/proverb/blob/grounding-design/issues/apart-proof-order.md).
+The proof assumes the path and operand terms have already been fixed.
+The full lifetime, reborrow and evaluation rules remain separate.
+
 ### Proofs in tuples of borrowed places
 
 [RFC 0136](../../../spec/136-proposed-places-with-proofs.md) gives a

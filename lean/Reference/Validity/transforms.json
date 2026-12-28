@@ -140,6 +140,63 @@
     }
   },
   "Core checking": {
+    "SepFields": {
+      "Reference.Validity.SepPlan.run": ["inert", "skip"],
+      "Reference.Validity.Stage.check": ["core", "source"],
+      "evidence": ["never_touch"]
+    },
+    "SepOrder": {
+      "Reference.Validity.Stage.check": ["different", "extra", "first", "held", "missing", "repeated", "second", "skipped", "supplied"],
+      "evidence": ["reordered"]
+    },
+    "SepGroups": {
+      "Reference.Validity.SepGroups.uses": ["components"],
+      "Reference.Validity.SepPairs.pairs": ["expanded"],
+      "evidence": ["together"]
+    },
+    "SepSafety": {
+      "evidence": ["acquire", "call", "hold", "inferred", "release", "symmetric"]
+    },
+    "SepPairs": {
+      "Reference.Validity.SepPairs.against": ["holds", "positions"],
+      "Reference.Validity.SepPairs.pairs": ["count", "coverage", "located"]
+    },
+    "SepSchedule": {
+      "Reference.Validity.Stage.check": ["inferred", "rejection"],
+      "evidence": ["explicit", "transport"]
+    },
+    "SepProof": {
+      "Reference.Validity.SepProof.consume": ["consumed"],
+      "Reference.Validity.Stage.check": ["accepted", "impossible", "mismatch", "missing"],
+      "evidence": ["length", "position", "safe", "true_goals"],
+      "stage": ["explicit", "stage"]
+    },
+    "SepPlan": {
+      "Reference.Validity.Stage.check": ["denied"],
+      "evidence": ["concatenate", "position", "reorder", "safe", "split"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.SepPlan.run": ["planned"]
+    },
+    "SepPair": {
+      "Reference.Validity.Stage.check": ["conflict", "elements", "fields"],
+      "evidence": ["protected_pair"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.SepPair.resolve": ["resolved"]
+    },
+    "SepFootprint": {
+      "evidence": ["descend", "disjoint", "diverging", "safe", "within"]
+    },
+    "SepTyped": {
+      "Reference.Validity.SepPath.classify": ["blocked", "elements", "siblings"],
+      "Reference.Validity.Stage.check": ["total"],
+      "evidence": ["valid"]
+    },
+    "SepPath": {
+      "Reference.Validity.SepPath.classify": ["classified", "common", "parent"],
+      "Reference.Validity.SepPath.compare": ["compared"],
+      "Reference.Validity.SepPath.fork": ["branches"],
+      "stage": ["stage"]
+    },
     "LoanReplay": {
       "Reference.Validity.Stage.check": ["representable"],
       "evidence": ["ordered"],
@@ -1028,6 +1085,19 @@
     }
   },
   "Proof obligations": {
+    "SepEvidence": {
+      "evidence": ["rechecks", "sound"],
+      "stage": ["kernel", "solver"],
+      "verdict Reference.Validity.SepEvidence.discharge": ["discharged"],
+      "verdict Reference.Validity.SepEvidence.verify": ["verified"]
+    },
+    "SepHoles": {
+      "Reference.Validity.Stage.check": ["conflict", "impossible", "recheck", "unsolved"],
+      "evidence": ["safe"],
+      "stage": ["holes", "stage"],
+      "verdict Reference.Validity.SepHoles.fill": ["filled"],
+      "verdict Reference.Validity.Stage.check": ["accepted"]
+    },
     "LoanRead": {
       "Reference.Validity.LoanRead.verify": ["verified"],
       "evidence": ["inferred", "reified", "supplied"],
@@ -2224,6 +2294,19 @@
     }
   },
   "Source checking": {
+    "SepRecords": {
+      "Reference.Validity.SepRecords.separate": ["alias", "changed", "deed", "disabled", "exchange", "fallback", "guard", "immutable", "keep", "literal", "overlap", "snapshot", "wrong_source"]
+    },
+    "SepCases": {
+      "Reference.Validity.Stage.check": ["any_index", "array", "empty", "empty_core", "ends", "intersect", "nested", "overlap", "reflexive", "reverse", "shared", "vec"],
+      "evidence": ["ends_goal"],
+      "stage": ["check", "solve"]
+    },
+    "SepIndex": {
+      "Reference.Validity.Stage.check": ["accessor", "identical", "same", "unavailable"],
+      "evidence": ["demand"],
+      "verdict Reference.Validity.Stage.check": ["builtin"]
+    },
     "LoanGuards": {
       "Reference.Validity.Stage.check": ["in_order", "inner_empty", "intact", "interleaved", "levels", "logical", "misplaced", "permission"]
     },

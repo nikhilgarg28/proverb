@@ -2323,6 +2323,50 @@ example : RuleTask.apply (some (Transforms.LoanCore.stage two [] both (separate 
 
 end
 
+section
+open Validity.SepCases (solve check item range root)
+open Validity.SepOrder (across incremental)
+open Validity.SepRecords (field)
+
+example : RuleTask.apply (some (Transforms.SepHoles.stage solve
+    [(range 0 3, range 3 3)])) .pending = .advance (.filled [3]) := by
+  rw [RuleTask.advance_iff]
+  exact Validity.SepCases.empty
+
+example : RuleTask.apply (some (Transforms.SepPlan.stage
+    [(range 0 3,item 1)])) .pending = .advance (.filled [.outside 1 0 3]) := rfl
+
+example : RuleTask.apply (some (Transforms.SepHoles.stage solve
+    [(range 0 3,item 1)])) .pending = .reject (.inr ()) := rfl
+
+example : RuleTask.apply (some (Transforms.SepHoles.stage solve
+    (Validity.SepIndex.swap root .accessor 0 1))) .pending = .reject (.inl ()) := rfl
+
+example : RuleTask.apply (some (Transforms.SepHoles.stage solve
+    (Validity.SepIndex.swap root .array 0 1))) .pending = .advance (.filled [1]) := rfl
+
+example : RuleTask.apply (some (Transforms.SepProof.stage check [1,2,3,6,7,11]
+    across)) .pending = .advance (.filled ()) := by
+  rw [RuleTask.advance_iff]
+  exact Validity.SepOrder.supplied
+
+example : RuleTask.apply (some (Transforms.SepProof.stage check [1,2,3,6,7,11]
+    incremental)) .pending = .reject (.inr ()) := by
+  rw [RuleTask.reject_iff]
+  exact Validity.SepOrder.different
+
+example : RuleTask.apply (some (Transforms.SepHoles.stage solve
+    (Validity.SepPairs.against (item 2) [item 1,item 2,item 3]))) .pending =
+    .reject (.inl ()) := rfl
+
+example : RuleTask.apply (some (Transforms.SepPair.stage
+    (field 0 .write,field 1 .write))) .pending = .advance (.filled none) := rfl
+
+example : RuleTask.apply (some (Transforms.SepPair.stage
+    (field 1 .write,field 1 .read))) .pending = .reject () := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -2614,7 +2658,16 @@ run_cmd do
         `Reference.Validity.LoanCore, `Reference.Validity.LoanAgreement,
         `Reference.Validity.LoanErase, `Reference.Validity.LoanTime,
         `Reference.Validity.LoanFacts, `Reference.Validity.LoanCases,
-        `Reference.Validity.LoanGuards, `Reference.Validity.LoanReplay].any
+        `Reference.Validity.LoanGuards, `Reference.Validity.LoanReplay,
+        `Reference.Validity.SepPath, `Reference.Validity.SepTyped,
+        `Reference.Validity.SepFootprint, `Reference.Validity.SepPair,
+        `Reference.Validity.SepPlan, `Reference.Validity.SepProof,
+        `Reference.Validity.SepHoles, `Reference.Validity.SepSchedule,
+        `Reference.Validity.SepPairs, `Reference.Validity.SepSafety,
+        `Reference.Validity.SepGroups, `Reference.Validity.SepIndex,
+        `Reference.Validity.SepEvidence, `Reference.Validity.SepCases,
+        `Reference.Validity.SepOrder, `Reference.Validity.SepFields,
+        `Reference.Validity.SepRecords].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

@@ -6865,5 +6865,97 @@
         "scope": "Every expanded node in the tree of a Core success contains at least one place."
       }
     ]
+  },
+  "Separation of fields, elements, ranges and borrowed tuple parts": {
+    "rules": [
+      "core.check.apart",
+      "core.check.call",
+      "core.check.hold",
+      "core.check.place-tuple.proofs",
+      "elab.element",
+      "values.exclusive",
+      "values.exclusive.elements",
+      "values.exclusive.fields",
+      "values.place.tuple"
+    ],
+    "open": "Fix the explicit ordering choice in issues/apart-proof-order.md. Carry the independent-loan invariant through the complete source and Core lifetime and reborrow transitions.",
+    "evidence": [
+      {
+        "proof": "SepFields.source",
+        "rules": [
+          "core.check.apart",
+          "values.exclusive.fields"
+        ],
+        "scope": "Inserting a distinct sibling comparison anywhere preserves exactly the hole stage result, even if other pairs fail."
+      },
+      {
+        "proof": "SepFields.core",
+        "rules": [
+          "core.check.apart",
+          "values.exclusive.fields"
+        ],
+        "scope": "The same insertion consumes no term and preserves the explicit Core result for any proof list."
+      },
+      {
+        "proof": "SepPair.protected_pair",
+        "rules": [
+          "core.check.apart",
+          "values.exclusive.elements",
+          "values.exclusive.fields",
+          "values.exclusive"
+        ],
+        "scope": "At any first projection difference, a justified pair with a shared physical cell must be two reads."
+      },
+      {
+        "proof": "SepIndex.builtin",
+        "rules": [
+          "core.check.apart",
+          "values.exclusive.elements",
+          "elab.element"
+        ],
+        "scope": "A divergent exclusive built-in pair succeeds precisely with a singleton proof of index inequality."
+      },
+      {
+        "proof": "SepHoles.recheck",
+        "rules": [
+          "core.check.apart",
+          "values.exclusive.elements",
+          "elab.element"
+        ],
+        "scope": "Every generated list from a provider of well-typed terms meets the explicit separation judgment without change."
+      },
+      {
+        "proof": "SepSafety.inferred",
+        "rules": [
+          "core.check.apart",
+          "core.check.call",
+          "values.exclusive",
+          "values.exclusive.elements",
+          "elab.element"
+        ],
+        "scope": "Inferred call proofs guarantee compatible access across the entire argument list in any covered pair order."
+      },
+      {
+        "proof": "SepSafety.hold",
+        "rules": [
+          "core.check.apart",
+          "core.check.hold",
+          "values.exclusive",
+          "values.exclusive.elements",
+          "elab.element"
+        ],
+        "scope": "Inferred hold proofs preserve the invariant against all active holds."
+      },
+      {
+        "proof": "SepGroups.together",
+        "rules": [
+          "core.check.apart",
+          "core.check.place-tuple.proofs",
+          "values.place.tuple",
+          "values.exclusive"
+        ],
+        "scope": "Core separation for the expanded nested tuple and all other argument uses implies compatibility of the complete original list."
+      }
+    ]
   }
 }

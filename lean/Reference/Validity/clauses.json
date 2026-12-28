@@ -383,7 +383,7 @@
     ]
   },
   "core.check.apart": {
-    "open": "Derive the permissible projections from well-typed places, justify the generated propositions and kernel typing, resolve proof holes and show each call and hold builds exactly the required pairs.",
+    "open": "Choose the normative enumeration and orientation of call and hold pairs, including expanded tuple parts. See issues/apart-proof-order.md on grounding-design. The explicit Core result depends on this choice. Connect the chosen order to the full argument and active hold construction.",
     "parts": [
       {
         "proofs": [
@@ -395,10 +395,26 @@
           "MergedPlace.common",
           "MergedPlace.overlaps",
           "MergedPlace.opposite",
-          "MergedEffect.within"
+          "MergedEffect.within",
+          "SepPath.branches",
+          "SepPath.classified",
+          "SepPath.compared",
+          "SepPath.common",
+          "SepPath.parent",
+          "SepTyped.valid",
+          "SepTyped.total",
+          "SepTyped.blocked",
+          "SepTyped.siblings",
+          "SepTyped.elements",
+          "SepPair.fields",
+          "SepFields.skip",
+          "SepFields.inert",
+          "SepFields.source",
+          "SepFields.core",
+          "SepFields.never_touch"
         ],
         "quote": "Two places overlap when one's path is a prefix of the other's, or when their paths first differ at an element or range of one array or slice. They do not overlap when their paths first differ at two fields.",
-        "scope": "PathSep and PlaceSep characterize the executable separation test for all resolved paths. Only a proof of structural disjointness avoids overlap in the hold check. Incomparable projection kinds have no separation derivation. On a resolved ordinary partition, side edges differ from field edges. Opposite sides and ancestors can never be apart."
+        "scope": "PathSep and PlaceSep characterize the executable separation test for all resolved paths. Only a proof of structural disjointness avoids overlap in the hold check. Incomparable projection kinds have no separation derivation. On a resolved ordinary partition, side edges differ from field edges. Opposite sides and ancestors can never be apart. The independent judgment covers every resolved projection at a common structural type, distinguishes rooted prefixes from forks and preserves the full result across sibling fields."
       },
       {
         "proofs": [
@@ -420,12 +436,118 @@
           "MergedCases.clash",
           "MergedCases.simultaneous",
           "MergedCases.third",
-          "MergedCases.shared"
+          "MergedCases.shared",
+          "SepPair.resolved",
+          "SepPlan.planned",
+          "SepPlan.concatenate",
+          "SepPlan.split",
+          "SepPlan.position",
+          "SepPlan.reorder",
+          "SepPlan.denied",
+          "SepPlan.safe",
+          "SepProof.consumed",
+          "SepProof.accepted",
+          "SepProof.missing",
+          "SepProof.length",
+          "SepProof.position",
+          "SepProof.true_goals",
+          "SepProof.safe",
+          "SepProof.impossible",
+          "SepProof.mismatch",
+          "SepHoles.filled",
+          "SepHoles.accepted",
+          "SepHoles.conflict",
+          "SepHoles.unsolved",
+          "SepHoles.recheck",
+          "SepHoles.safe",
+          "SepHoles.impossible",
+          "SepSchedule.transport",
+          "SepSchedule.explicit",
+          "SepSchedule.inferred",
+          "SepSchedule.rejection",
+          "SepPairs.positions",
+          "SepPairs.located",
+          "SepPairs.holds",
+          "SepPairs.coverage",
+          "SepPairs.count",
+          "SepSafety.symmetric",
+          "SepSafety.call",
+          "SepSafety.acquire",
+          "SepSafety.release",
+          "SepSafety.inferred",
+          "SepSafety.hold",
+          "SepGroups.components",
+          "SepGroups.expanded",
+          "SepGroups.together",
+          "SepIndex.demand",
+          "SepIndex.builtin",
+          "SepIndex.unavailable",
+          "SepCases.shared",
+          "SepOrder.reordered",
+          "SepOrder.first",
+          "SepOrder.second",
+          "SepOrder.supplied",
+          "SepOrder.different",
+          "SepOrder.missing",
+          "SepOrder.extra",
+          "SepOrder.held",
+          "SepOrder.repeated",
+          "SepOrder.skipped"
         ],
         "quote": "Where two arguments of a call, or a new hold and a hold in force, overlap and are not both `&`, the call or hold carries in `apart` a proof for that pair, in the order of the pairs:",
-        "scope": "For every ordered list of resolved uses and every list of hole-free kernel proofs, apartFrom consumes precisely the justified prefix. The actual apartAll accepts exactly ApartAll, leaves the generator unchanged and reports core.check.apart for every rejection, including missing, extra and mistyped proofs. This is relative to the kernel typing judgment. Require each external separation even for repeated actuals. Simultaneous shared reads may overlap."
+        "scope": "For every ordered list of resolved uses and every list of hole-free kernel proofs, apartFrom consumes precisely the justified prefix. The actual apartAll accepts exactly ApartAll, leaves the generator unchanged and reports core.check.apart for every rejection, including missing, extra and mistyped proofs. This is relative to the kernel typing judgment. Require each external separation even for repeated actuals. Simultaneous shared reads may overlap. Generate exactly one entry for each required pair, checking order, multiplicity and absence of extras relative to an ordered enumeration. Calls cover each earlier and later position. New holds compare with each active one. A permutation preserves the inferred verdict and permutes the evidence. A fixed list can be accepted under one ordering and rejected under another."
+      },
+      {
+        "quote": "`@(i !== j)` for elements at `i` and `j`, `@(i < lo || hi <= i)` for an element and a range, and `@(hi1 <= lo2 || hi2 <= lo1)` for two ranges.",
+        "scope": "Use the exact different-index, outside-range or disjoint-range formula at the first differing projection. Translate relative positions through nested intervals.",
+        "exhaustive": "For any valuation satisfying the proof context, every justified fork rules out a shared concrete cell. The judgment checks the specified sufficient formulas even when geometric disjointness alone would be more permissive. Samples include whole views, touching boundaries, empty intervals and both orientations.",
+        "proofs": [
+          "SepFootprint.within",
+          "SepFootprint.descend",
+          "SepFootprint.diverging",
+          "SepFootprint.disjoint",
+          "SepFootprint.safe",
+          "SepEvidence.discharged",
+          "SepEvidence.verified",
+          "SepEvidence.sound",
+          "SepEvidence.rechecks",
+          "SepPair.elements",
+          "SepPair.protected_pair",
+          "SepCases.empty",
+          "SepCases.empty_core",
+          "SepCases.overlap",
+          "SepCases.reverse",
+          "SepCases.intersect",
+          "SepCases.nested",
+          "SepCases.ends_goal",
+          "SepCases.ends",
+          "SepCases.any_index",
+          "SepCases.array"
+        ]
+      },
+      {
+        "quote": "A place and its own part are never apart.",
+        "scope": "Reject a nonshared prefix pair without offering a proof hole.",
+        "exhaustive": "Every prefix in either direction includes the equality case. Structural rejection holds for any evidence, even for an identical empty range. A pair of shared reads needs no separation.",
+        "proofs": [
+          "SepPair.conflict",
+          "SepIndex.same",
+          "SepIndex.accessor",
+          "SepIndex.identical",
+          "SepCases.vec",
+          "SepCases.reflexive",
+          "SepRecords.overlap",
+          "SepRecords.snapshot",
+          "SepRecords.guard"
+        ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus-packages/whole-view/empty-range.accept.json": "SepCases.empty",
+      "litmus-packages/whole-view/overlap.reject.json": "SepCases.overlap",
+      "litmus-packages/whole-view/shared-overlap.accept.json": "SepCases.shared",
+      "litmus/values-exclusive/two-mut-slice-same-element.reject.prvb": "SepCases.any_index"
+    }
   },
   "core.check.assign": {
     "open": "Handle arbitrary target places and types, right-hand side evaluation, conversion, access and failures, logical fields and source elaboration of replacement and drop.",
@@ -444,6 +566,24 @@
           "rfc": "0049",
           "passage": "| `elab.join`, `elab.loop.writes`, `core.check.assign`, `core.check.call.part` | A write to a place in a `Merged`, or a `&mut` loan of one, is a write to all of it (`core.check.merged`) |"
         }
+      }
+    ]
+  },
+  "core.check.call": {
+    "open": "Connect argument evaluation, the resolved signature, active holds, evidence, contracts, state updates, special methods and logical results to the full call.",
+    "parts": [
+      {
+        "quote": "- No two arguments overlap unless both are `&` or `us` proves them apart ([core.check.apart](#checking-statements)), and no argument is used against a hold in force ([core.check.hold](#checking-statements)).",
+        "scope": "At a list of resolved argument uses compare all positional pairs once, including repeated uses. Every concretely intersecting pair in a checked list must be shared.",
+        "proofs": [
+          "SepPairs.located",
+          "SepPairs.coverage",
+          "SepPairs.count",
+          "SepSafety.symmetric",
+          "SepSafety.call",
+          "SepSafety.inferred",
+          "SepOrder.skipped"
+        ]
       }
     ]
   },
@@ -1094,10 +1234,18 @@
           "ParameterMove.unbounded_move",
           "ParameterMove.move_local",
           "Copy.whole_local",
-          "ProjectionRead.operand"
+          "ProjectionRead.operand",
+          "SepPairs.positions",
+          "SepPairs.holds",
+          "SepSafety.symmetric",
+          "SepSafety.acquire",
+          "SepSafety.release",
+          "SepSafety.hold",
+          "SepOrder.held",
+          "SepOrder.repeated"
         ],
         "quote": "While it is in force, a place that overlaps `p` is not used except through `x` if `M` is `&mut`, and is only read (copied, passed or held by `&`, branched on by `case &`) if `M` is `&`.",
-        "scope": "On resolved places, canRead checks for shared access on every overlapping hold. canWrite requires no overlapping hold and exclusive access. The latter is checked for each root, including yielded components, relative to sharedOpenOn. The actual operand branch requires read access on copy and write access on move, including the respective failure labels. Traversal through a payload opened for sharing rules out mutation even when nested. For every syntactic place, both the declarative operand judgment and the concrete kernel copy branch require a whole value, Copy membership, a sized type and readable access. Copy returns precisely that value and the original store. The executable statement carries through the generator produced by lookup. An initialized whole local must be readable for a successful copy, including at a free associated member type."
+        "scope": "On resolved places, canRead checks for shared access on every overlapping hold. canWrite requires no overlapping hold and exclusive access. The latter is checked for each root, including yielded components, relative to sharedOpenOn. The actual operand branch requires read access on copy and write access on move, including the respective failure labels. Traversal through a payload opened for sharing rules out mutation even when nested. For every syntactic place, both the declarative operand judgment and the concrete kernel copy branch require a whole value, Copy membership, a sized type and readable access. Copy returns precisely that value and the original store. The executable statement carries through the generator produced by lookup. An initialized whole local must be readable for a successful copy, including at a free associated member type. An independent new hold is compared to every active hold. Sound proofs maintain pairwise compatibility under acquisition and removal of holds at their fixed paths."
       }
     ]
   },
@@ -1465,7 +1613,7 @@
       },
       {
         "quote": "The places are read as those of `&(p, ..)`.",
-        "scope": "Read each place from the common final state and retain the ordered tree of its original identities.",
+        "scope": "Read each place from the common final state and retain the ordered tree of its original identities. For the same resolution of place identities, the complete lists of comparisons with all surrounding arguments are identical before and after projecting away proof terms.",
         "exhaustive": "The read of each head determines the next prefix. All prior writes enter the call state and no computation interleaves new writes with checking. Place identity, order, nesting and the presence of at least one place per expanded level are preserved.",
         "proofs": [
           "LoanTime.append",
@@ -1481,7 +1629,10 @@
           "LoanErase.every",
           "LoanErase.nonempty",
           "LoanErase.nested",
-          "LoanGuards.permission"
+          "LoanGuards.permission",
+          "SepGroups.components",
+          "SepGroups.expanded",
+          "SepGroups.together"
         ]
       },
       {
@@ -2656,6 +2807,36 @@
         "scope": "A written Drop may borrow Suspend mutably. Its dictionary call succeeds with that permission and fails when it is unavailable.",
         "proofs": [
           "DropMethodCases.suspend"
+        ]
+      }
+    ]
+  },
+  "elab.element": {
+    "open": "Complete the bound obligations and indexed assignment including the decision in issues/indexed-assignment-evaluation-order.md. Use the eventual pair enumeration for the emitted list.",
+    "parts": [
+      {
+        "quote": "Where two element or range places of one array or slice are arguments of one call, or held at once, each `apart` proof is a hole.",
+        "scope": "Produce a hole for each separation proof at calls and simultaneous holds. Stage failure distinguishes path conflicts from discharge failure. Under a sound proof provider the unmodified list checks at Core.",
+        "proofs": [
+          "SepPlan.planned",
+          "SepPlan.position",
+          "SepHoles.filled",
+          "SepHoles.accepted",
+          "SepHoles.conflict",
+          "SepHoles.unsolved",
+          "SepHoles.recheck",
+          "SepHoles.safe",
+          "SepHoles.impossible",
+          "SepSchedule.inferred",
+          "SepSchedule.rejection",
+          "SepSafety.inferred",
+          "SepSafety.hold",
+          "SepIndex.demand",
+          "SepIndex.builtin",
+          "SepIndex.unavailable",
+          "SepCases.empty",
+          "SepCases.ends",
+          "SepCases.any_index"
         ]
       }
     ]
@@ -18193,6 +18374,163 @@
       "litmus-packages/drop-contracts/vector-over-any-allocator.accept.json": "DropCases.first"
     }
   },
+  "values.exclusive": {
+    "open": "Apply this invariant to every source access, including uses through a loan, parent suspension, accessor lifetimes, alias origins and assembly.",
+    "parts": [
+      {
+        "quote": "During a `&mut` access to a place, no other access to that place or any part of it is allowed. During a `&` access, no `&mut` access is.",
+        "scope": "Independent loans checked together, or acquired by successive holds, share a concrete cell only when both are shared. Removing a hold preserves this invariant.",
+        "proofs": [
+          "SepPair.protected_pair",
+          "SepPlan.safe",
+          "SepProof.safe",
+          "SepHoles.safe",
+          "SepSafety.symmetric",
+          "SepSafety.call",
+          "SepSafety.acquire",
+          "SepSafety.release",
+          "SepSafety.inferred",
+          "SepSafety.hold",
+          "SepGroups.together",
+          "SepIndex.same"
+        ]
+      }
+    ]
+  },
+  "values.exclusive.elements": {
+    "complete": "At resolved receiver type and fixed paths, after checking each individual index. This is the separation obligation. The ordinary rules for calls, holds, accessors, bounds and hole discharge supply the remaining premises. Different term identities alone never establish integer inequality.",
+    "parts": [
+      {
+        "quote": "Two `&mut` accesses to elements of one built-in slice or array are allowed when their indices are proved different.",
+        "scope": "Compare the two projections at their common built-in receiver. Require a checked inequality before allowing simultaneous exclusive access. The identical path is a prefix conflict.",
+        "exhaustive": "For both built-in kinds at every nested receiver, distinct written indices generate precisely the inequality goal. An identical term cannot differ in a valuation. Every sound proof of inequality rules out a common cell, including inside nested ranges. The endpoint case holds for every length at least two. The open-index case fails in the in-bounds equal-index model.",
+        "proofs": [
+          "SepPath.branches",
+          "SepPath.classified",
+          "SepPath.compared",
+          "SepPath.common",
+          "SepPath.parent",
+          "SepTyped.elements",
+          "SepFootprint.disjoint",
+          "SepFootprint.safe",
+          "SepPair.resolved",
+          "SepPair.conflict",
+          "SepPair.elements",
+          "SepPair.protected_pair",
+          "SepSafety.inferred",
+          "SepSafety.hold",
+          "SepIndex.identical",
+          "SepIndex.builtin",
+          "SepIndex.demand",
+          "SepCases.array",
+          "SepCases.ends_goal",
+          "SepCases.ends",
+          "SepCases.any_index"
+        ]
+      },
+      {
+        "quote": "The obligation is discharged as a hole.",
+        "scope": "Create a hole and ask for evidence at its exact proposition. Return the term at that position in the explicit Core list.",
+        "exhaustive": "The stage returns exactly one term for a lone divergent element pair and reports failure exactly when that hole cannot be discharged. This composes for any number of simultaneous loans. When the provider returns kernel proofs the emitted list passes the explicit check unchanged.",
+        "proofs": [
+          "SepPlan.planned",
+          "SepPlan.position",
+          "SepPlan.safe",
+          "SepProof.safe",
+          "SepHoles.filled",
+          "SepHoles.accepted",
+          "SepHoles.conflict",
+          "SepHoles.unsolved",
+          "SepHoles.recheck",
+          "SepHoles.safe",
+          "SepHoles.impossible",
+          "SepEvidence.discharged",
+          "SepEvidence.verified",
+          "SepEvidence.sound",
+          "SepEvidence.rechecks",
+          "SepIndex.builtin",
+          "SepIndex.unavailable",
+          "SepCases.ends",
+          "SepCases.any_index",
+          "SepCases.empty"
+        ]
+      },
+      {
+        "quote": "For any other type, indexing is an accessor that borrows the whole receiver.",
+        "scope": "Hold the entire accessor receiver. An inequality between indices cannot separate two exclusive loans of this receiver.",
+        "exhaustive": "The other branch covers every receiver outside arrays and slices. Both paths are the receiver itself, regardless of its nesting, the index values or the provider's ability to prove them different.",
+        "proofs": [
+          "SepIndex.same",
+          "SepIndex.accessor",
+          "SepCases.vec"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/values-exclusive/two-mut-slice-elements.accept.prvb": "SepCases.ends",
+      "litmus/values-exclusive/two-mut-slice-same-element.reject.prvb": "SepCases.any_index",
+      "litmus/values-exclusive/two-mut-vec-elements.reject.prvb": "SepCases.vec"
+    }
+  },
+  "values.exclusive.fields": {
+    "complete": "Access conflicts at resolved projections of one struct. Additional conditions such as mutable binding, guards, dependent repacking and final-value obligations remain with their own rules. Fixtures that fail elsewhere record the separation result and the independent failed premise or a counterexample at that site.",
+    "parts": [
+      {
+        "quote": "Accesses to distinct fields of one struct do not conflict.",
+        "scope": "Distinct sibling projections contribute no conflict or proof in any surrounding list. This remains true for subplaces and for every pair of modes.",
+        "exhaustive": "For arbitrary common path, distinct field identities, suffixes, modes and surrounding comparisons, deletion of this comparison preserves the exact separation plan and the results of hole discharge and explicit checking. No valuation admits a shared concrete cell. The shared-read exception, parent conflict and other pairs remain in force.",
+        "proofs": [
+          "SepPath.branches",
+          "SepPath.classified",
+          "SepPath.compared",
+          "SepPath.common",
+          "SepPath.parent",
+          "SepTyped.siblings",
+          "SepFootprint.disjoint",
+          "SepFootprint.safe",
+          "SepPair.resolved",
+          "SepPair.conflict",
+          "SepPair.fields",
+          "SepPair.protected_pair",
+          "SepPlan.safe",
+          "SepFields.skip",
+          "SepFields.inert",
+          "SepFields.source",
+          "SepFields.core",
+          "SepFields.never_touch",
+          "SepRecords.alias",
+          "SepRecords.deed",
+          "SepRecords.overlap",
+          "SepRecords.immutable",
+          "SepRecords.exchange",
+          "SepRecords.changed",
+          "SepRecords.disabled",
+          "SepRecords.wrong_source",
+          "SepRecords.keep",
+          "SepRecords.literal",
+          "SepRecords.fallback",
+          "SepRecords.snapshot",
+          "SepRecords.guard"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/fn-contract/field-write-final-model-variant-2.reject.prvb": "SepRecords.disabled",
+      "litmus/fn-contract/field-write-final-model.reject.prvb": "SepRecords.changed",
+      "litmus/perm-record/exclusive-record-field-access-variant-2.reject.prvb": "SepRecords.overlap",
+      "litmus/perm-record/exclusive-record-field-access-variant-3.reject.prvb": "SepRecords.immutable",
+      "litmus/perm-record/exclusive-record-field-access.accept.prvb": "SepRecords.deed",
+      "litmus/values-exclusive/alias-disjoint-fields.accept.prvb": "SepRecords.alias",
+      "litmus/values-exclusive/exclusive-field-last-value-variant-2.reject.prvb": "SepRecords.disabled",
+      "litmus/values-exclusive/exclusive-field-last-value-variant-3.reject.prvb": "SepRecords.wrong_source",
+      "litmus/values-exclusive/exclusive-field-last-value.accept.prvb": "SepRecords.exchange",
+      "litmus/values-match/field-comparisons-current-sibling-variant-2.reject.prvb": "SepRecords.keep",
+      "litmus/values-match/field-comparisons-current-sibling-variant-3.reject.prvb": "SepRecords.literal",
+      "litmus/values-match/field-comparisons-current-sibling.reject.prvb": "SepRecords.fallback",
+      "litmus/values-match/mutable-field-arms-access-variant-2.reject.prvb": "SepRecords.snapshot",
+      "litmus/values-match/mutable-field-arms-access.reject.prvb": "SepRecords.guard"
+    }
+  },
   "values.modes.call-site": {
     "open": "Prove surface argument and dot-call treatment, parameter modes and the implicit value marker convention at all calls.",
     "parts": [
@@ -18535,6 +18873,20 @@
         ],
         "quote": "While a place is open, each initialized field may be used on its own.",
         "scope": "On a successful Core move of an open local field all sibling lookups keep their original type and content. Their initialization is preserved independently of the moved field."
+      }
+    ]
+  },
+  "values.place.tuple": {
+    "open": "Establish tuple admission, fixed extent, restoration, parent suspension and repacking from the source typing and lifetime judgments.",
+    "parts": [
+      {
+        "quote": "Its components retain their origins, fixed extents and modes.",
+        "scope": "Given resolved uses for the original place identities, nested expansion preserves the ordered paths and modes across proof erasure and comparison with other arguments.",
+        "proofs": [
+          "SepGroups.components",
+          "SepGroups.expanded",
+          "SepGroups.together"
+        ]
       }
     ]
   },
