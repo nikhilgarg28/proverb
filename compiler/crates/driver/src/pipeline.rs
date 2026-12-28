@@ -1128,7 +1128,8 @@ pub fn load_in(
         report_files(names, &mut files.iter().map(|ds| &ds[..]))?;
         return Err(Failure::reported());
     };
-    if resolved.errors() > 0 {
+    let name_errors = resolved.errors();
+    if name_errors > 0 && !crate::names_resolved(&resolved) {
         return Err(Failure::reported());
     }
     let roots = session.as_mut().map_or_else(Vec::new, |(flags, state)| {
@@ -1286,7 +1287,7 @@ pub fn load_in(
     if warnings > 0 && !options.json {
         emit(false, crate::warning_count(warnings));
     }
-    if checked.errors() > 0 {
+    if name_errors > 0 || checked.errors() > 0 {
         return Err(Failure::reported());
     }
     if options.deny_warnings && warnings > 0 {

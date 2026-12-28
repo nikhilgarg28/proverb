@@ -1919,3 +1919,18 @@ address and the false equality. The four typed inventories and the
 diagnostic checks passed. Workspace Clippy found two test declarations
 missing the new optional field. After fixing them it passed with
 warnings denied.
+
+### A handwritten implementation in the CLI
+
+All 84 RFC 0111 rejection marks were reported on their lines, but
+running the same programs through the driver reached the intended
+error in only 83. In written-by-hand the method signature exposes
+the private File. The resolver reported P0105 and the driver stopped
+before type checking could report P0223 on the implementation.
+
+When the only resolution errors are about exposed signatures, all the
+names have resolved. Type check then, retaining both sets of errors
+and stopping before elaboration if either stage failed. The driver
+test checks this case and a program whose only error is exposure.
+It passed. Typecheck, check and build all refused the original with
+P0223 on line 12 as well as the signature errors.

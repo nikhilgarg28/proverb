@@ -34,6 +34,35 @@ fn accepted(src: &str) {
 }
 
 #[test]
+fn a_private_signature_cannot_hide_a_handwritten_byte_class() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        include_str!("../../../../litmus/bytes-class/written-by-hand.reject.prvb"),
+    );
+    let out = w.run(&["check", "main.prvb"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("P0105") && stderr.contains("P0223"),
+        "{stderr}"
+    );
+
+    // Name resolution alone still rejects the program if the only
+    // error is visibility, even when its types are correct.
+    w.write(
+        "main.prvb",
+        "struct Hidden {} pub fn read(x: Hidden) -> Hidden { x } fn main() {}",
+    );
+    let out = w.run(&["check", "main.prvb"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && stderr.contains("P0105"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn a_field_test_is_equivalent_in_both_directions() {
     accepted(&span("lo <= hi"));
     accepted(&span("hi >= lo"));

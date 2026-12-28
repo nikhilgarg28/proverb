@@ -424,6 +424,17 @@ fn source_command(stage: SourceStage, args: &[String]) -> ExitCode {
     }
 }
 
+/// A signature can expose a private name even when every name resolved.
+/// In that case type checking can still explain errors in the signature
+/// itself. Both stages must succeed before elaboration.
+fn names_resolved(resolved: &proverb_resolve::Resolved) -> bool {
+    resolved
+        .files
+        .iter()
+        .flat_map(|f| &f.diags)
+        .all(|d| d.is_warning() || d.code == proverb_resolve::codes::SIGNATURE_EXPOSES)
+}
+
 fn examine(
     resolved: &proverb_resolve::Resolved,
     stage: SourceStage,
@@ -435,7 +446,7 @@ fn examine(
     }
     let files = resolved.files.iter().map(|f| &f.diags[..]);
     let mut warnings = report_files(resolved, files, options.json);
-    if matches!(stage, SourceStage::Resolve) || resolved.errors() > 0 {
+    if matches!(stage, SourceStage::Resolve) || !names_resolved(resolved) {
         return outcome(resolved.errors(), warnings, options);
     }
     if matches!(stage, SourceStage::Typecheck) {
@@ -446,7 +457,7 @@ fn examine(
         }
         let files = checked.files.iter().map(|f| &f.diags[..]);
         warnings += report_files(resolved, files, options.json);
-        return outcome(checked.errors(), warnings, options);
+        return outcome(resolved.errors() + checked.errors(), warnings, options);
     }
     unreachable!("elaboration uses the source pipeline")
 }
