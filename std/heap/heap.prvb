@@ -1232,3 +1232,27 @@ pub logic fn values_cons<T: ?Discard>(
 ) -> @(live_values<T>(List::Cons(s, rest)) === List::Cons(x, live_values(rest)));
 
 pub logic fn values_nil<T: ?Discard>() -> @(live_values<T>(List::Nil) === List::Nil);
+
+// A one-element prefix. Its slice and scalar have the same bytes.
+pub fn recast_cell<T: IntoBytes, U: TryFromBytes, a: Loc, z: Nat>(
+    p: Ptr<T>,
+    c: Grant<T, a, FULL>,
+    rest: Spent<a, z>,
+    x: Snap<T>,
+) -> (q: Ptr<U>, d: Grant<U, a, FULL>, next: Spent<a, z>, y: Snap<U>)
+    needs(
+        @(p.loc() === a),
+        @(c.slot() === Slot::Init(x)),
+        @(rest.size() === layout_size<T>() && rest.count() === 1),
+        pos: @(0 < layout_size<T>()),
+        size: @(layout_size<T>() === layout_size<U>()),
+        @(layout_align<U>() <= rest.align()),
+        ok: @(U::valid(T::bytes(x))),
+    )
+    gives(
+        @(q.loc() === a),
+        @(d.slot() === Slot::Init(y)),
+        @(next.size() === layout_size<U>() && next.count() === 1),
+        @(next.align() === rest.align() && next.block_align() === rest.block_align()),
+        @(U::reads(T::bytes(x), y)),
+    );

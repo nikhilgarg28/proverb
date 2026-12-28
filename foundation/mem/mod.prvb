@@ -5204,3 +5204,119 @@ pub logic fn checked_part<T: TryFromBytes>(
 ) -> @(ok <==> T::valid(part(b, i, layout_size<T>()))) {
     checked(within)
 }
+
+// A single full cell is the one-element case of a live prefix.
+logic fn append_empty(xs: List<Snap<u8>>) -> @(logical::append(xs, List::Nil) === xs) {
+    match xs {
+        List::Nil => logical::append_nil<Snap<u8>>(List::Nil),
+        List::Cons(x, rest) => {
+            let ih = append_empty(rest);
+            let step = logical::append_cons(x, rest, List::Nil);
+            prove!(_) by |g: Goal| g.substitute().check()
+        },
+    }
+}
+
+pub logic fn singleton_bytes<T: IntoBytes>(
+    a: Snap<[T]>,
+    x: Snap<T>,
+    h: @(snapshots<T>(a) === List::Cons(x, List::Nil)),
+) -> @(<[T] as IntoBytes>::bytes(a) === T::bytes(x)) {
+    let xs = snapshots<T>(a);
+    let repr: @(<[T] as IntoBytes>::bytes(a) === sequence<T>(xs)) = prove!(_)
+        by |g: Goal| g.open(names!(<[T] as IntoBytes>::bytes)).check();
+    let one: @(
+        sequence<T>(List::Cons(x, List::Nil)) === logical::append(T::bytes(x), List::Nil)
+    ) = prove!(_) by |g: Goal| g.simplify(names!(sequence)).check();
+    let empty = append_empty(T::bytes(x));
+    let step = logical::congr(h, |l: List<Snap<T>>| sequence<T>(l));
+    logical::trans(repr, logical::trans(step, logical::trans(one, empty)))
+}
+
+logic fn whole_part(b: List<Snap<u8>>, n: Nat, size: @(len(b) === n)) -> @(part(b, 0, n) === b) {
+    let first = first_part(b, List::Nil, n, size);
+    let bare = append_empty(b);
+    subst(bare, |xs: List<Snap<u8>>| part(xs, 0, n) === b, first)
+}
+
+logic fn single_count(n: Nat, m: Nat, same: @(n === m), pos: @(0 < m)) -> @(
+    n / m === 1 && n % m === 0
+) {
+    let zero = logical::remainder_is(n, m, 1, 0, pos, _);
+    let parts: @(n === (n / m) * m + n % m) = _;
+    if decide!(n / m < 1) {
+        let small = mul_le(n / m, 0, m, _);
+        let none = logical::zero_mul(m);
+        unreachable(_)
+    } else if decide!(1 < n / m) {
+        let large = mul_le(2, n / m, m, _);
+        let two = succ_mul(1, m);
+        unreachable(_)
+    } else {
+        _
+    }
+}
+
+pub logic fn singleton_valid<T: TryFromBytes>(
+    b: List<Snap<u8>>,
+    size: @(len(b) === layout_size<T>()),
+    pos: @(0 < layout_size<T>()),
+    h: @(T::valid(b)),
+) -> @(<[T] as TryFromBytes>::valid(b)) {
+    let count = single_count(len(b), layout_size<T>(), size, pos);
+    let width: @(fits<[T]>(len(b))) = _;
+    let item = whole_part(b, layout_size<T>(), size);
+    let all: @(
+        forall |i: Nat|
+            i < len(b) / layout_size<T>()
+                ==> T::valid(part(b, i * layout_size<T>(), layout_size<T>()))
+    ) =
+        |i| |less| {
+            let at: @(i === 0) = _;
+            let zero = logical::zero_mul(layout_size<T>());
+            let mul = logical::congr(at, |i: Nat| i * layout_size<T>());
+            let index = logical::trans(mul, zero);
+            let range = logical::congr(index, |j: Nat| part(b, j, layout_size<T>()));
+            subst(logical::sym(logical::trans(range, item)), |xs: List<Snap<u8>>| T::valid(xs), h)
+        };
+    prove!(_) by |g: Goal| g.open(names!(<[T] as TryFromBytes>::valid)).check()
+}
+
+pub logic fn singleton_reads<T: TryFromBytes>(
+    b: List<Snap<u8>>,
+    a: Snap<[T]>,
+    x: Snap<T>,
+    h: @(snapshots<T>(a) === List::Cons(x, List::Nil)),
+    size: @(len(b) === layout_size<T>()),
+    read: @(<[T] as TryFromBytes>::reads(b, a)),
+) -> @(T::reads(b, x)) {
+    let known: @(unfold!(<[T] as TryFromBytes>::reads(b, a))) = read;
+    let xs = snapshots<T>(a);
+    let ys = List::Cons(x, List::Nil);
+    let n = logical::len_one(x);
+    let k = length_is_len(ys);
+    let bound: @(0 < length(ys)) = _;
+    let at: @(read_at(ys, 0, bound) === x) = _;
+    let part0 = whole_part(b, layout_size<T>(), size);
+    let zero = logical::zero_mul(layout_size<T>());
+    let all: @(
+        forall |i: Nat|
+            forall |hi: @(i < length(xs))|
+                T::reads(part(b, i * layout_size<T>(), layout_size<T>()), read_at(xs, i, hi))
+    ) = _;
+    let own: @(
+        forall |hi: @(0 < length(ys))|
+            T::reads(part(b, 0 * layout_size<T>(), layout_size<T>()), read_at(ys, 0, hi))
+    ) =
+        subst(
+            h,
+            |l: List<Snap<T>>| forall |hi: @(0 < length(l))|
+                T::reads(part(b, 0 * layout_size<T>(), layout_size<T>()), read_at(l, 0, hi)),
+            all(0),
+        );
+    let first = own(bound);
+    let whole = logical::trans(logical::congr(zero, |i: Nat| part(b, i, layout_size<T>())), part0);
+    let cell =
+        subst(at, |v: Snap<T>| T::reads(part(b, 0 * layout_size<T>(), layout_size<T>()), v), first);
+    subst(whole, |bs: List<Snap<u8>>| T::reads(bs, x), cell)
+}

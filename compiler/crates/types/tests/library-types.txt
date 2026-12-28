@@ -3688,6 +3688,87 @@ foundation/mem/mod.prvb:
   5198:5 ok: bool
   5199:5 checked: @(..)
   5203:5 within: @(..)
+  5209:23 xs: List<Snap<u8>>
+  5212:20 x: Snap<u8>
+  5212:23 rest: List<Snap<u8>>
+  5213:17 ih: @(..)
+  5214:17 step: @(..)
+  5215:27 g: Goal
+  5221:5 a: Snap<[T]>
+  5222:5 x: Snap<T>
+  5223:5 h: @(..)
+  5225:9 xs: List<Snap<T>>
+  5226:9 repr: @(..)
+  5227:13 g: Goal
+  5228:9 one: @(..)
+  5230:23 g: Goal
+  5231:9 empty: @(..)
+  5232:9 step: @(..)
+  5232:35 l: List<Snap<T>>
+  5236:21 b: List<Snap<u8>>
+  5236:40 n: Nat
+  5236:48 size: @(..)
+  5237:9 first: @(..)
+  5238:9 bare: @(..)
+  5239:18 xs: List<Snap<u8>>
+  5242:23 n: Nat
+  5242:31 m: Nat
+  5242:39 same: @(..)
+  5242:57 pos: @(..)
+  5245:9 zero: @(..)
+  5246:9 parts: @(..)
+  5248:13 small: @(..)
+  5249:13 none: @(..)
+  5252:13 large: @(..)
+  5253:13 two: @(..)
+  5261:5 b: List<Snap<u8>>
+  5262:5 size: @(..)
+  5263:5 pos: @(..)
+  5264:5 h: @(..)
+  5266:9 count: @(..)
+  5267:9 width: @(..)
+  5268:9 item: @(..)
+  5269:9 all: @(..)
+  5270:17 i: Nat
+  5274:10 i: Nat
+  5274:14 less: _
+  5275:17 at: @(..)
+  5276:17 zero: @(..)
+  5277:17 mul: @(..)
+  5277:43 i: Nat
+  5278:17 index: @(..)
+  5279:17 range: @(..)
+  5279:48 j: Nat
+  5280:63 xs: List<Snap<u8>>
+  5282:19 g: Goal
+  5286:5 b: List<Snap<u8>>
+  5287:5 a: Snap<[T]>
+  5288:5 x: Snap<T>
+  5289:5 h: @(..)
+  5290:5 size: @(..)
+  5291:5 read: @(..)
+  5293:9 known: @(..)
+  5294:9 xs: List<Snap<T>>
+  5295:9 ys: List<Snap<T>>
+  5296:9 n: @(..)
+  5297:9 k: @(..)
+  5298:9 bound: @(..)
+  5299:9 at: @(..)
+  5300:9 part0: @(..)
+  5301:9 zero: @(..)
+  5302:9 all: @(..)
+  5303:17 i: Nat
+  5304:21 hi: @(..)
+  5307:9 own: @(..)
+  5308:17 hi: @(..)
+  5313:14 l: List<Snap<T>>
+  5313:40 hi: @(..)
+  5317:9 first: @(..)
+  5318:9 whole: @(..)
+  5318:54 i: Nat
+  5319:9 cell: @(..)
+  5320:20 v: Snap<T>
+  5321:19 bs: List<Snap<u8>>
 foundation/ops/mod.prvb:
   9:20 p: @(..)
 foundation/typed/typed.prvb:
@@ -9899,8 +9980,8 @@ std/ascii/api.prvb:
   85:34 a: List<Nat>
   85:48 b: List<Nat>
 std/boxed.prvb:
-  69:20 p: Snap<Box<T, A>>
-  69:35 v: Snap<T>
+  78:20 p: Snap<Box<T, A>>
+  78:35 v: Snap<T>
 std/cmp.prvb:
   26:12 self: Self, held by `&`
   26:18 other: Self, held by `&`
@@ -15747,186 +15828,222 @@ std/boxed_impl.prvb:
   156:26 y: Nat
   156:34 e: @(..)
   156:49 h: @(..)
-  177:20 self: Snap<Box<T, A>>
-  181:23 b: Snap<Box<T, A>>
-  181:38 v: Snap<T>
-  181:50 e: @(..)
-  187:34 self: Box<T, A>
-  187:44 b: Box<U, A>
-  188:15 ok: @(..)
-  188:39 accepts: @(..)
-  191:13 old: Snap<T>
-  192:19 ptr: Ptr<T>
-  192:24 a: Loc
-  192:27 at: @(..)
-  192:31 cell: Claim<Heap, Loc, Full<T>, a>
-  192:37 n: Nat
-  192:40 sized: @(..)
-  192:47 rest: Spent<a, n>
-  192:53 carved: @(..)
-  192:61 ticket: Receipt<a, n>
-  192:69 from: @(..)
-  193:13 grant: Grant<T, a, FULL>
-  194:14 q: Ptr<U>
-  194:17 w: Snap<U>
-  194:20 g: Grant<U, a, FULL>
-  195:13 layout: @(..)
-  196:13 width: @(..)
-  197:13 size: @(..)
-  198:13 keep: @(..)
-  199:13 b: Box<U, A>
-  211:13 holds: @(..)
-  212:13 kept: @(..)
-  213:13 shown: @(..)
-  214:50 y: Snap<U>
-  218:12 x: T
-  218:22 r: Result<Box<T, A>, T>
-  219:22 alloc: A, held by `&mut`
-  223:24 b: Snap<Box<T, A>>
-  224:25 y: Snap<T>
-  229:13 size: usize
-  230:13 align: usize
-  232:13 pow2: @(..)
-  235:18 a: Loc
-  235:21 p: Ptr<u8>
-  235:24 b: Bytes<a, 0>
-  235:27 ticket: Receipt<a, 0>
-  236:17 raw: Raw<a, 0>
-  240:23 a: Loc
-  240:26 n: Nat
-  240:29 block: Raw<a, n>
-  240:36 h: @(..)
-  248:19 x: T
-  248:25 a: Loc
-  248:33 n: Nat
-  248:41 block: Raw<a, n>
-  248:63 b: Box<T, A>
-  256:24 raw: Ptr<u8>
-  256:33 raw_at: @(..)
-  256:41 bytes: Bytes<a, n>
-  256:48 ticket: Receipt<a, n>
-  256:56 paired: @(..)
-  257:14 grant: Grant<T, a, FULL>
-  257:21 rest: Spent<a, n>
-  258:13 ptr: Ptr<T>
-  260:13 at: @(..)
-  261:13 v: Snap<T>
-  262:13 grant: Grant<T, a, FULL>
-  263:13 b: Box<T, A>
-  275:13 holds: @(..)
-  279:19 self: Box<T, A>
-  279:29 x: T
-  280:15 alloc: A, held by `&mut`
-  283:14 x: T
-  283:17 storage: VacantBox<T, A>
-  288:13 self: Box<T, A>, held by `&`
-  288:23 e: T
-  289:13 v: Snap<T>
-  290:13 ok: @(..)
-  298:17 at_a: @(..)
-  302:17 step: @(..)
-  303:27 g: Goal
-  305:13 out: T, held by `&`
-  319:21 self: Box<T, A>, held by `&mut`
-  319:31 e: T
-  325:13 v: Snap<T>
-  326:13 ok: @(..)
-  332:18 x: Snap<T>
-  335:17 at_a: @(..)
-  341:22 x: Snap<T>
-  345:17 step: @(..)
-  346:27 g: Goal
-  348:13 after: @(..)
-  348:30 x: Snap<T>
-  349:13 out: T, held by `&mut`
-  362:14 x: Snap<T>
-  363:14 s: Snap<Full<T>>
-  363:32 x: Snap<T>
-  369:19 self: Box<T, A>
-  369:29 x: T
-  369:35 storage: VacantBox<T, A>
-  372:13 me: Snap<Box<T, A>>
-  373:19 ptr: Ptr<T>
-  373:24 a: Loc
-  373:27 at: @(..)
-  373:31 cell: Claim<Heap, Loc, Full<T>, a>
-  373:37 n: Nat
-  373:40 sized: @(..)
-  373:47 rest: Spent<a, n>
-  373:53 carved: @(..)
-  373:61 ticket: Receipt<a, n>
-  373:69 from: @(..)
-  374:13 v: Snap<T>
-  375:13 grant: Grant<T, a, FULL>
-  376:13 held: Snap<Slot<T>>
-  377:13 full: @(..)
-  378:14 x: T
-  378:17 grant: Grant<T, a, FULL>
-  379:13 taken: @(..)
-  380:13 holds: @(..)
-  381:13 storage: VacantBox<T, A>
-  413:26 self: VacantBox<T, A>
-  413:32 x: U
-  413:42 b: Box<U, A>
-  418:18 old: Ptr<T>
-  419:13 a: Loc
-  420:17 before: @(..)
-  421:13 grant: Grant<T, a, FULL>
-  422:13 empty: @(..)
-  423:13 n: Nat
-  424:13 sized: @(..)
-  425:13 rest: Spent<a, n>
-  426:13 carved: @(..)
-  427:13 ticket: Receipt<a, n>
-  428:13 from: @(..)
-  430:13 g: Grant<U, a, FULL>
-  431:13 ptr: Ptr<U>
-  432:13 at: @(..)
-  433:13 v: Snap<U>
-  434:13 grant: Grant<U, a, FULL>
-  435:13 width: @(..)
-  436:13 size: @(..)
-  437:13 prior: @(..)
-  438:13 after: @(..)
-  439:13 cut: @(..)
-  440:13 b: Box<U, A>
-  452:13 holds: @(..)
-  456:16 self: VacantBox<T, A>
-  456:28 alloc: A, held by `&mut`
-  457:25 ptr: Ptr<T>
-  457:30 a: Loc
-  457:33 at: @(..)
-  457:37 grant: Grant<T, a, FULL>
-  457:44 empty: @(..)
-  457:54 _n: Nat
-  457:58 sized: @(..)
-  457:65 rest: Spent<a, _n>
-  457:71 carved: @(..)
-  457:79 ticket: Receipt<a, _n>
-  457:87 from: @(..)
-  458:13 bytes: Bytes<a, _n>
-  462:17 raw: Ptr<u8>
-  463:17 raw_at: @(..)
-  474:3 b: Box<T, A>
-  474:21 out: Box<U, A>
-  476:9 valid: @(..)
-  482:9 old: Snap<T>
-  483:10 input: T
-  483:17 storage: VacantBox<T, A>
-  484:9 src: Snap<T>
-  485:9 before: @(..)
-  486:9 legal: @(..)
-  486:55 x: Snap<T>
-  487:9 y: U
-  488:9 same: @(..)
-  489:9 dst: Snap<U>
-  490:9 out: Box<U, A>
-  491:9 after: @(..)
-  492:9 kept: @(..)
-  497:15 self: Box<T, A>, held by `&`
-  497:25 r: T
-  506:23 self: Box<T, A>, held by `&mut`
-  506:33 r: T
+  178:20 self: Snap<Box<T, A>>
+  182:23 b: Snap<Box<T, A>>
+  182:38 v: Snap<T>
+  182:50 e: @(..)
+  188:34 self: Box<T, A>
+  188:44 b: Box<U, A>
+  189:15 ok: @(..)
+  189:39 accepts: @(..)
+  192:13 old: Snap<T>
+  193:19 ptr: Ptr<T>
+  193:24 a: Loc
+  193:27 at: @(..)
+  193:31 cell: Claim<Heap, Loc, Full<T>, a>
+  193:37 n: Nat
+  193:40 sized: @(..)
+  193:47 rest: Spent<a, n>
+  193:53 carved: @(..)
+  193:61 aligned: @(..)
+  193:70 ticket: Receipt<a, n>
+  193:78 from: @(..)
+  194:13 grant: Grant<T, a, FULL>
+  195:14 q: Ptr<U>
+  195:17 w: Snap<U>
+  195:20 g: Grant<U, a, FULL>
+  196:13 layout: @(..)
+  197:13 width: @(..)
+  198:13 size: @(..)
+  199:13 keep: @(..)
+  200:13 b: Box<U, A>
+  213:13 holds: @(..)
+  214:13 kept: @(..)
+  215:13 shown: @(..)
+  216:50 y: Snap<U>
+  220:12 x: T
+  220:22 r: Result<Box<T, A>, T>
+  221:22 alloc: A, held by `&mut`
+  225:24 b: Snap<Box<T, A>>
+  226:25 y: Snap<T>
+  231:13 size: usize
+  232:13 align: usize
+  234:13 pow2: @(..)
+  237:18 a: Loc
+  237:21 p: Ptr<u8>
+  237:24 b: Bytes<a, 0>
+  237:27 ticket: Receipt<a, 0>
+  238:17 raw: Raw<a, 0>
+  242:23 a: Loc
+  242:26 n: Nat
+  242:29 block: Raw<a, n>
+  242:36 h: @(..)
+  250:19 x: T
+  250:25 a: Loc
+  250:33 n: Nat
+  250:41 block: Raw<a, n>
+  250:63 b: Box<T, A>
+  258:24 raw: Ptr<u8>
+  258:33 raw_at: @(..)
+  258:41 bytes: Bytes<a, n>
+  258:48 ticket: Receipt<a, n>
+  258:56 paired: @(..)
+  259:14 grant: Grant<T, a, FULL>
+  259:21 rest: Spent<a, n>
+  260:13 ptr: Ptr<T>
+  262:13 at: @(..)
+  263:13 v: Snap<T>
+  264:13 grant: Grant<T, a, FULL>
+  265:13 b: Box<T, A>
+  278:13 holds: @(..)
+  282:19 self: Box<T, A>
+  282:29 x: T
+  283:15 alloc: A, held by `&mut`
+  286:14 x: T
+  286:17 storage: VacantBox<T, A>
+  291:13 self: Box<T, A>, held by `&`
+  291:23 e: T
+  292:13 v: Snap<T>
+  293:13 ok: @(..)
+  301:17 at_a: @(..)
+  305:17 step: @(..)
+  306:27 g: Goal
+  308:13 out: T, held by `&`
+  322:21 self: Box<T, A>, held by `&mut`
+  322:31 e: T
+  328:13 v: Snap<T>
+  329:13 ok: @(..)
+  335:18 x: Snap<T>
+  338:17 at_a: @(..)
+  344:22 x: Snap<T>
+  348:17 step: @(..)
+  349:27 g: Goal
+  351:13 after: @(..)
+  351:30 x: Snap<T>
+  352:13 out: T, held by `&mut`
+  365:14 x: Snap<T>
+  366:14 s: Snap<Full<T>>
+  366:32 x: Snap<T>
+  372:19 self: Box<T, A>
+  372:29 x: T
+  372:35 storage: VacantBox<T, A>
+  375:13 me: Snap<Box<T, A>>
+  376:19 ptr: Ptr<T>
+  376:24 a: Loc
+  376:27 at: @(..)
+  376:31 cell: Claim<Heap, Loc, Full<T>, a>
+  376:37 n: Nat
+  376:40 sized: @(..)
+  376:47 rest: Spent<a, n>
+  376:53 carved: @(..)
+  376:61 aligned: @(..)
+  376:70 ticket: Receipt<a, n>
+  376:78 from: @(..)
+  377:13 v: Snap<T>
+  378:13 grant: Grant<T, a, FULL>
+  379:13 held: Snap<Slot<T>>
+  380:13 full: @(..)
+  381:14 x: T
+  381:17 grant: Grant<T, a, FULL>
+  382:13 taken: @(..)
+  383:13 holds: @(..)
+  384:13 storage: VacantBox<T, A>
+  418:26 self: VacantBox<T, A>
+  418:32 x: U
+  418:42 b: Box<U, A>
+  423:18 old: Ptr<T>
+  424:13 a: Loc
+  425:17 before: @(..)
+  426:13 grant: Grant<T, a, FULL>
+  427:13 empty: @(..)
+  428:13 n: Nat
+  429:13 sized: @(..)
+  430:13 rest: Spent<a, n>
+  431:13 carved: @(..)
+  432:13 aligned: @(..)
+  433:13 ticket: Receipt<a, n>
+  434:13 from: @(..)
+  436:13 g: Grant<U, a, FULL>
+  437:13 ptr: Ptr<U>
+  438:13 at: @(..)
+  439:13 v: Snap<U>
+  440:13 grant: Grant<U, a, FULL>
+  441:13 width: @(..)
+  442:13 size: @(..)
+  443:13 prior: @(..)
+  444:13 after: @(..)
+  445:13 cut: @(..)
+  446:13 b: Box<U, A>
+  459:13 holds: @(..)
+  463:16 self: VacantBox<T, A>
+  463:28 alloc: A, held by `&mut`
+  465:13 ptr: Ptr<T>
+  466:13 a: Loc
+  467:13 at: @(..)
+  468:13 grant: Grant<T, a, FULL>
+  469:13 empty: @(..)
+  470:16 _n: Nat
+  471:13 sized: @(..)
+  472:13 rest: Spent<a, _n>
+  473:13 carved: @(..)
+  474:13 aligned: @(..)
+  475:13 ticket: Receipt<a, _n>
+  476:13 from: @(..)
+  478:13 bytes: Bytes<a, _n>
+  482:17 raw: Ptr<u8>
+  483:17 raw_at: @(..)
+  494:3 b: Box<T, A>
+  494:21 out: Box<U, A>
+  496:9 valid: @(..)
+  502:9 old: Snap<T>
+  503:10 input: T
+  503:17 storage: VacantBox<T, A>
+  504:9 src: Snap<T>
+  505:9 before: @(..)
+  506:9 legal: @(..)
+  506:55 x: Snap<T>
+  507:9 y: U
+  508:9 same: @(..)
+  509:9 dst: Snap<U>
+  510:9 out: Box<U, A>
+  511:9 after: @(..)
+  512:9 kept: @(..)
+  517:15 self: Box<T, A>, held by `&`
+  517:25 r: T
+  526:23 self: Box<T, A>, held by `&mut`
+  526:33 r: T
+  538:32 self: Box<T, A>
+  538:42 b: Box<U, A>
+  540:13 nonzero: @(..)
+  541:13 size: @(..)
+  542:13 align: @(..)
+  543:13 valid: @(..)
+  547:13 x: Snap<T>
+  548:19 ptr: Ptr<T>
+  548:24 a: Loc
+  548:27 at: @(..)
+  548:31 cell: Claim<Heap, Loc, Full<T>, a>
+  548:37 n: Nat
+  548:40 sized: @(..)
+  548:47 rest: Spent<a, n>
+  548:53 carved: @(..)
+  548:61 aligned: @(..)
+  548:70 ticket: Receipt<a, n>
+  548:78 from: @(..)
+  549:13 grant: Grant<T, a, FULL>
+  550:13 cut: @(..)
+  551:14 q: Ptr<U>
+  551:17 d: Grant<U, a, FULL>
+  551:20 next: Spent<a, n>
+  551:26 y: Snap<U>
+  553:13 width: @(..)
+  554:13 enough: @(..)
+  555:13 kept: @(..)
+  556:13 b: Box<U, A>
+  569:13 holds: @(..)
+  570:13 read: @(..)
+  571:13 result: @(..)
+  572:50 v: Snap<U>
 std/heap/heap_impl.prvb:
   6:64 e: @(..)
   6:79 f: @(..)
@@ -22615,6 +22732,100 @@ std/heap/heap_impl.prvb:
   14374:5 x: Snap<T>
   14375:5 rest: List<Snap<Slot<T>>>
   14376:5 e: @(..)
+  14386:5 xs: List<Snap<Slot<T>>>
+  14387:5 s: Snap<Slot<T>>
+  14388:5 one: @(..)
+  14390:9 n: @(..)
+  14391:9 total: @(..)
+  14392:28 k: Nat
+  14396:5 xs: List<Snap<Slot<T>>>
+  14397:5 s: Snap<Slot<T>>
+  14398:5 one: @(..)
+  14399:5 h: @(..)
+  14401:9 facts: @(..)
+  14402:9 whole: @(..)
+  14403:9 known: @(..)
+  14404:9 full: @(..)
+  14405:53 l: List<Snap<Slot<T>>>
+  14406:9 first: @(..)
+  14411:5 xs: List<Snap<Slot<T>>>
+  14412:5 s: Snap<Slot<T>>
+  14413:5 x: Snap<T>
+  14414:5 one: @(..)
+  14415:5 init: @(..)
+  14416:5 h: @(..)
+  14418:9 eq: @(..)
+  14419:9 whole: @(..)
+  14420:9 lifted: @(..)
+  14421:53 l: List<Snap<Slot<T>>>
+  14422:9 step: @(..)
+  14423:9 end: @(..)
+  14423:48 l: List<Snap<T>>
+  14428:5 xs: List<Snap<Slot<T>>>
+  14429:5 s: Snap<Slot<T>>
+  14430:5 x: Snap<T>
+  14431:5 one: @(..)
+  14432:5 init: @(..)
+  14434:9 cap: @(..)
+  14435:9 whole: @(..)
+  14436:9 nil: List<Snap<Slot<T>>>
+  14437:9 free: @(..)
+  14438:9 empty: @(..)
+  14439:9 none: @(..)
+  14440:9 h: @(..)
+  14441:9 full: @(..)
+  14442:9 first: @(..)
+  14445:14 l: List<Snap<Slot<T>>>
+  14448:9 skipped: @(..)
+  14449:9 end: @(..)
+  14450:9 after: @(..)
+  14450:38 l: List<Snap<Slot<T>>>
+  14451:9 rest: @(..)
+  14452:9 spare: @(..)
+  14455:14 l: List<Snap<Slot<T>>>
+  14463:5 p: Ptr<T>
+  14464:5 c: Grant<T, a, FULL>
+  14465:5 rest: Spent<a, z>
+  14466:5 x: Snap<T>
+  14467:7 q: Ptr<U>
+  14467:18 d: Grant<U, a, FULL>
+  14467:40 next: Spent<a, z>
+  14467:59 y: Snap<U>
+  14472:9 pos: @(..)
+  14473:9 size: @(..)
+  14475:9 ok: @(..)
+  14485:9 s: Snap<Slot<T>>
+  14486:9 init: @(..)
+  14487:9 g: Grants<T, a, 1, FULL>
+  14488:9 xs: List<Snap<Slot<T>>>
+  14489:9 one: @(..)
+  14490:9 full: @(..)
+  14491:9 before: Snap<[T]>
+  14492:9 at: @(..)
+  14493:9 bytes: @(..)
+  14494:9 bs: List<Snap<u8>>
+  14495:9 written: @(..)
+  14496:9 width: @(..)
+  14497:9 valid: @(..)
+  14498:9 good: @(..)
+  14499:37 b: List<Snap<u8>>
+  14500:10 q: Ptr<U>
+  14500:13 h: Grants<U, a, 1, FULL>
+  14500:16 next: Spent<a, z>
+  14501:9 ys: List<Snap<Slot<U>>>
+  14502:9 live: @(..)
+  14503:9 after: Snap<[U]>
+  14504:9 read: @(..)
+  14505:9 kept: @(..)
+  14506:32 b: List<Snap<u8>>
+  14507:9 d: Grant<U, a, FULL>
+  14508:9 t: Snap<Slot<U>>
+  14509:9 result: @(..)
+  14510:9 head: @(..)
+  14511:9 y: Snap<U>
+  14512:9 placed: @(..)
+  14513:9 cell: @(..)
+  14514:9 same: @(..)
 std/iter/body.prvb:
   5:12 x: A
   9:20 x: A

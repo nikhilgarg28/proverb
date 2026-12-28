@@ -10,7 +10,16 @@ use std::alloc::Allocator;
 use std::ops::{Deref, DerefMut};
 use std::perm::Heap;
 use std::mem::representation::{Encode, Decode};
-use foundation::mem::{layout_align, layout_size, coerces, takes, same_parts, coerces_layout};
+use foundation::mem::{
+    IntoBytes,
+    TryFromBytes,
+    layout_align,
+    layout_size,
+    coerces,
+    takes,
+    same_parts,
+    coerces_layout,
+};
 
 // Linear until `Drop` may take `needs` (RFC 0049): then `drop` gives the
 // block back to `A`, and a box is dropped as any value is.
@@ -115,3 +124,15 @@ pub fn convert_box<
         @(layout_align<T>() === layout_align<U>()),
     )
     gives(@(U::encoded(Box::value(snap!(out))) === T::encoded(Box::value(snap!(b)))));
+
+impl<T: IntoBytes, A: ?Discard + Allocator> Box<T, A> {
+    // Read the same allocation at a new type with the same layout.
+    pub fn recast<U: TryFromBytes>(self) -> (b: Box<U, A>)
+        needs(
+            nonzero: @(0 < layout_size<T>()),
+            size: @(layout_size<T>() === layout_size<U>()),
+            align: @(layout_align<T>() === layout_align<U>()),
+            valid: @(U::valid(T::bytes(Self::value(snap!(self))))),
+        )
+        gives(@(U::reads(T::bytes(Self::value(snap!(self))), Box::value(snap!(b)))));
+}

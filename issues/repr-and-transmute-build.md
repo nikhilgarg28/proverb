@@ -1460,3 +1460,19 @@ empty-vec-size now reaches P0312 at the call. Clippy passed on all
 targets and the Lean tools built. The 4096-function method edit
 from the incremental job passed check_timeline on all six AOT and
 Jitter samples, with four headers decoded each time (limit eight).
+
+### Recasting a box
+
+Box::recast takes a valid encoding of a value of the new type, with
+the same nonzero size and alignment. The heap singleton adapter uses
+the run operation with one live cell. The proofs connect the single
+value to that slice's encoding and recover the read of its one
+element. The box keeps its allocation, address and allocator receipt.
+The allocation alignment is recorded for both filled and vacant boxes.
+
+The new program reads a u32 as an i32, writes through that box and
+takes the u32 back. It returned 42 on C, LLVM and Cranelift in dev and
+release. The driver also rejected a zero size, a change of alignment,
+a change of size and unconstrained bytes for bool. Checked the library,
+three box tests, the four typed inventories, 258 marks and 170 positive
+programs in the affected groups. The mark and gap lists did not change.

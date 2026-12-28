@@ -520,3 +520,36 @@ fn main() {}
         "logical code cannot call a runtime function",
     );
 }
+
+#[test]
+fn recasting_a_box_can_change_the_value_interpretation() {
+    runs::runs(include_str!(
+        "../../../../litmus/transmute/recast-box.accept.prvb"
+    ));
+}
+
+#[test]
+fn a_box_needs_a_nonempty_compatible_layout_and_a_valid_value() {
+    for (from, to) in [
+        ("()", "()"),
+        ("u32", "[u8; 4]"),
+        ("u8", "bool"),
+        ("u8", "[u8; 2]"),
+    ] {
+        runs::refused(
+            &format!(
+                r#"
+use std::alloc::Malloc;
+use std::boxed::Box;
+
+fn wrong(b: Box<{from}, Malloc>) -> Box<{to}, Malloc> {{
+    b.recast()
+}}
+fn main() {{}}
+"#
+            ),
+            "P0312",
+            "cannot prove the condition",
+        );
+    }
+}

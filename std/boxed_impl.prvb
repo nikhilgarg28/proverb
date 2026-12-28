@@ -168,6 +168,7 @@ struct Box<T: ?Discard, A: ?Discard + Allocator> {
     sized: @(n === layout_size<T>()),
     rest: Spent<a, n>,
     carved: @(rest.size() === layout_size<T>() && rest.count() === 1),
+    aligned: @(layout_align<T>() <= rest.align()),
     ticket: Receipt<a, n>,
     from: @((n > 0 ==> ticket.issuer() === A::id()) && ticket.align() === rest.block_align()),
 }
@@ -189,7 +190,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Box<T, A> {
         gives(@(same_parts<T, U>(Self::value(snap!(self)), Box::value(snap!(b)))))
     {
         let old = Self::value(snap!(self));
-        let Box { ptr, a, at, cell, n, sized, rest, carved, ticket, from } = self;
+        let Box { ptr, a, at, cell, n, sized, rest, carved, aligned, ticket, from } = self;
         let grant = unseal(cell, old);
         let (q, w, g) = std::heap::coerce_cell<T, U, a>(ptr, grant, old) # (at, _, ok, accepts);
         let layout = coerces_layout<T, U>(ok);
@@ -205,6 +206,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Box<T, A> {
             sized: size,
             rest,
             carved: keep,
+            aligned: _,
             ticket,
             from,
         };
@@ -269,6 +271,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Box<T, A> {
             sized: _,
             rest,
             carved: _,
+            aligned: _,
             ticket,
             from: _,
         };
@@ -370,7 +373,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Box<T, A> {
         gives(@(snap!(x) === Self::value(snap!(self))))
     {
         let me = snap!(self);
-        let Box { ptr, a, at, cell, n, sized, rest, carved, ticket, from } = self;
+        let Box { ptr, a, at, cell, n, sized, rest, carved, aligned, ticket, from } = self;
         let v = Self::value(me);
         let grant = unseal(cell, v);
         let held = Grant::slot(snap!(grant));
@@ -388,6 +391,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Box<T, A> {
             sized,
             rest,
             carved,
+            aligned,
             ticket,
             from,
         };
@@ -405,6 +409,7 @@ struct VacantBox<T: ?Discard, A: ?Discard + Allocator> {
     sized: @(n === layout_size<T>()),
     rest: Spent<a, n>,
     carved: @(rest.size() === layout_size<T>() && rest.count() === 1),
+    aligned: @(layout_align<T>() <= rest.align()),
     ticket: Receipt<a, n>,
     from: @((n > 0 ==> ticket.issuer() === A::id()) && ticket.align() === rest.block_align()),
 }
@@ -424,6 +429,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> VacantBox<T, A> {
             sized,
             rest,
             carved,
+            aligned,
             ticket,
             from,
         } = self;
@@ -446,6 +452,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> VacantBox<T, A> {
             sized: size,
             rest,
             carved: cut,
+            aligned: _,
             ticket,
             from,
         };
@@ -454,7 +461,20 @@ impl<T: ?Discard, A: ?Discard + Allocator> VacantBox<T, A> {
     }
 
     fn release(self) needs(alloc: &mut A) {
-        let VacantBox { ptr, a, at, grant, empty, n: _n, sized, rest, carved, ticket, from } = self;
+        let VacantBox {
+            ptr,
+            a,
+            at,
+            grant,
+            empty,
+            n: _n,
+            sized,
+            rest,
+            carved,
+            aligned,
+            ticket,
+            from,
+        } = self;
         let bytes = Bytes::from_grant(grant, rest);
         if size_of<T>() == 0 {
             forget_nothing(bytes, ticket);
@@ -511,5 +531,45 @@ impl<T: ?Discard, A: ?Discard + Allocator> DerefMut for Box<T, A> {
         )
     {
         self.get_mut()
+    }
+}
+
+impl<T: IntoBytes, A: ?Discard + Allocator> Box<T, A> {
+    fn recast<U: TryFromBytes>(self) -> (b: Box<U, A>)
+        needs(
+            nonzero: @(0 < layout_size<T>()),
+            size: @(layout_size<T>() === layout_size<U>()),
+            align: @(layout_align<T>() === layout_align<U>()),
+            valid: @(U::valid(T::bytes(Self::value(snap!(self))))),
+        )
+        gives(@(U::reads(T::bytes(Self::value(snap!(self))), Box::value(snap!(b)))))
+    {
+        let x = Self::value(snap!(self));
+        let Box { ptr, a, at, cell, n, sized, rest, carved, aligned, ticket, from } = self;
+        let grant = unseal(cell, x);
+        let cut: @(layout_align<U>() <= rest.align()) = _;
+        let (q, d, next, y) = std::heap::recast_cell<T, U, a, n>(ptr, grant, rest, x)
+            # (at, _, carved, nonzero, size, cut, valid);
+        let width = logical::trans(sized, size);
+        let enough: @(layout_align<U>() <= next.align()) = _;
+        let kept: @(ticket.align() === next.block_align()) = _;
+        let b: Box<U, A> = Box {
+            ptr: q,
+            a,
+            at: _,
+            cell: seal(d, y),
+            n,
+            sized: width,
+            rest: next,
+            carved: _,
+            aligned: enough,
+            ticket,
+            from: _,
+        };
+        let holds: @(Box::value(snap!(b)) === y) = Box::value_is(snap!(b), y, _);
+        let read: @(U::reads(T::bytes(x), y)) = _;
+        let result: @(U::reads(T::bytes(x), Box::value(snap!(b)))) =
+            logical::subst(logical::sym(holds), |v: Snap<U>| U::reads(T::bytes(x), v), read);
+        b
     }
 }
