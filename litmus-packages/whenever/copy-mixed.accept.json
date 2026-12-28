@@ -1,0 +1,16 @@
+{
+  "question": "Can ordinary and compiler-checked bounds restrict the same generic head?",
+  "spec": [
+    "gen.whenever.regions",
+    "gen.whenever.guard"
+  ],
+  "rfc": "0178",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Base<Q: ?Discard> {}\ntrait Mark {}\ntrait Extra<Q: ?Discard>: Base<Q> whenever Self: Mark + Copy, Q: Discard {}\n#[derive(Copy)]\nstruct Bag<T> { x: T }\nimpl<T> Mark for Bag<T> {}\nimpl<T, Q: ?Discard> Base<Q> for Bag<T> {}\nimpl<T: Copy, Q> Extra<Q> for Bag<T> {}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "The whenever clause awaits parser support."
+  }
+}

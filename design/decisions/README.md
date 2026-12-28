@@ -85,6 +85,7 @@ when it is out of date.
 | [A closure lists everything it uses; an entry is a mode and a local or a fungible type](closures-list-everything.md) | 2026-12-25 | fn.closure, fn.capture, syntax.expr | — |
 | [A closure names the generic parameters of the method that it implements after its captures, `[n]<t> \|x\| ..`](closures-name-type-parameters-after-the-captures.md) | 2026-12-26 04:07Z | `fn.closure.generics` (proposed) | — |
 | [The compiler allocates with mimalloc](compiler-allocates-with-mimalloc.md) | 2026-12-23 05:56Z | compiler speed | — |
+| [Allow compiler-checked bounds in whenever guards and ordinary supertraits](compiler-checked-trait-bounds.md) | 2026-12-28 | `gen.trait.super`, `gen.whenever.guard`, `gen.whenever.regions`, `gen.whenever.use` | — |
 | [Compound `while a && b` migrates to explicit `loop gives` + breaks (no lowering change)](compound-while-migrates-to-loop-gives.md) (superseded by [facts-every-exit-has-are-known-after](facts-every-exit-has-are-known-after.md)) | 2026-12-15 20:47Z | ch40 | D97 |
 | [Constants follow one set of rules in modules, functions, impls and traits, and call no function](constants-follow-one-set-of-rules.md) | 2026-12-25 09:09Z | `const.item`, `const.expr`, `const.local`, `const.impl`, `const.trait`, `const.proof`, `types.arg.const`, `gen.compile.const` (proposed) | — |
 | [Decision 3: constructed receivers and termination; reject cycles; explain the call chain](constructed-receivers-reject-cycles.md) | 2026-12-15 | ch44 | D89 |
