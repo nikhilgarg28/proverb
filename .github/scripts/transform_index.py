@@ -5,6 +5,7 @@ from dataclasses import asdict, dataclass
 import json
 from pathlib import Path
 import re
+from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[2]
 VALID = ROOT / 'lean/Reference/Validity'
@@ -157,6 +158,13 @@ def anchor(prefix, name):
                                   '-' if c == '.' else f'_{ord(c):x}_' for c in name)
 
 
+def rule_target(key, location):
+    # Design and Lean changes land on separate PRs. Lines above a rule
+    # can move independently of this generated file.
+    chapter = location.rsplit('#L', 1)[0]
+    return f"{chapter}#:~:text={quote(f'r[{key}]', safe='')}"
+
+
 def table(entries, rules):
     by_rule = defaultdict(list)
     for row in entries:
@@ -175,7 +183,7 @@ def table(entries, rules):
             text = row.name + ('†' if key in row.prior else '')
             stages[row.stage].append(f'[{text}](#{anchor("t",row.name)})')
         stages = '<br>'.join(f'**{s}** ' + ', '.join(rs) for s, rs in stages.items())
-        lines.append(f'| <a id="{anchor("r",key)}"></a>[{key}](../../../{rules[key]}) | {stages} |')
+        lines.append(f'| <a id="{anchor("r",key)}"></a>[{key}](../../../{rule_target(key, rules[key])}) | {stages} |')
     lines += ['', '## By transformation', '']
     for stage in sorted({r.stage for r in entries}):
         lines += [f'### {stage}', '', '| Transformation and source | Kind | Operation | Owning spec rules |', '| --- | --- | --- | --- |']
@@ -228,6 +236,8 @@ def main():
     if args.json:
         print(json.dumps([asdict(r) for r in rows], indent=2))
     else:
+        if args.rule:
+            print(f"{args.rule} | {rules[args.rule].replace('#L', ':')}")
         for r in rows:
             owners = ', '.join(k + (' (prior)' if k in r.prior else '') for k in r.owners)
             print(f'{r.stage} | {r.name} | {r.kind} | {r.operation} | {owners or "Whole-port certificate open"} | {r.source}')

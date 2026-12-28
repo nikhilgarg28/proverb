@@ -875,6 +875,15 @@
           "gen.impl.coherence"
         ],
         "scope": "An equality between the two dimensions cannot make the general grid and square implementations disjoint."
+      },
+      {
+        "proof": "Override.registration",
+        "rules": [
+          "gen.impl.no-specialization",
+          "gen.impl.coherence",
+          "gen.impl.const"
+        ],
+        "scope": "For each trait family, registration admits exactly the individually valid heads for which no ordinary application can be supplied by two declaration positions. This excludes an override even when equality or a bound would later reject one of those positions."
       }
     ]
   },

@@ -191,7 +191,10 @@ mapping above changes an emitted code or establishes the meaning of a rule.
 ### Rule transformation lookup
 
 `transform_index.py --rule ID` lists the sites for one English rule across
-stages. `--transform ID` returns the owning rules, `--operation LEAN_NAME`
+stages and prints the current chapter and line in text mode. The generated
+page links to the literal rule marker using a text fragment, so inserting
+a paragraph in a design PR leaves the index current. In a viewer without
+text fragments, search the linked chapter for the rule ID. `--transform ID` returns the owning rules, `--operation LEAN_NAME`
 finds every registered view of one computation, and `--stage NAME` lists a
 stage. Queries accept `--json`. Use `--write` to update the
 [browsable index](../../lean/Reference/Validity/TRANSFORMATIONS.md) and

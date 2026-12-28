@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 import lean_coverage as audit
+import transform_index
 
 
 class Coverage(unittest.TestCase):
@@ -24,6 +25,15 @@ class Coverage(unittest.TestCase):
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(text)
         return path
+
+    def test_spec_links_follow_the_rule_marker_across_design_edits(self):
+        row = transform_index.Entry('check', 'Coherence', 'proof', 'check', 'Check.lean#L1', ['a.b'], [])
+        first = transform_index.table([row], {'a.b': 'spec/a.md#L1'})
+        moved = transform_index.table([row], {'a.b': 'spec/a.md#L95'})
+        self.assertEqual(first, moved)
+        self.assertIn('spec/a.md#:~:text=r%5Ba.b%5D', first)
+        self.assertIn('Check.lean#L1', first)
+        self.assertNotEqual(first, transform_index.table([row], {'a.b': 'spec/b.md#L1'}))
 
     def test_current_claim_counts(self):
         def row(group, **evidence):

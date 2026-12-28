@@ -53,8 +53,28 @@ private def arrays (src : String) : Except String Bool := do
     pure (⟨f.src, n, head, head⟩ : Validity.ConstPattern.Declaration)
   return (Validity.ConstPattern.registryStage.check rows).isOk
 
+/-- Both decided no-specialization examples have two implementations
+of a single trait. An omitted declaration would mask the conflict. -/
+-- spec: gen.impl.no-specialization gen.impl.coherence
+private def precedence (src : String) (conflict : Bool) : Except String Unit := do
+  let f ← resolve src
+  let w := Types.build #[f]
+  let #[a,b] := (f.src.nodes 0).filter (fun n => f.src.kind n == "ImplItem")
+    | throw "expected two written implementations"
+  let (rows, skipped) := Types.implementationHeads w
+  let #[first, second] := rows | throw "failed to resolve both heads"
+  unless skipped.isEmpty && first.node == a && second.node == b && first.traitId == second.traitId do
+    throw "wrong implementation family"
+  let (errors, gaps) := Types.coherenceErrors w
+  let expected := if conflict then #[(0,b)] else #[]
+  unless gaps.isEmpty && errors == expected do
+    throw s!"expected conflicts {repr expected}, got {repr errors}"
+
 -- plumbing: compare each scoped judgment with its decided example
 private def fixtures : Except String Unit := do
+  precedence (include_str "../../litmus/gen-impl/two-types.accept.prvb") false
+  precedence (include_str "../../litmus/gen-impl/overlapping.reject.prvb") true
+  precedence "struct Wrap<T> { v: T } trait Tag {} impl Tag for Wrap<u32> {} impl<T> Tag for Wrap<T> {}" true
   let yes ← program (include_str "../../litmus-packages/constants/impl-every-value.accept.json")
   let no ← program (include_str "../../litmus-packages/constants/impl-one-value.reject.json")
   let clash ← program (include_str "../../litmus-packages/constants/impl-overlap.reject.json")

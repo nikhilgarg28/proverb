@@ -10,7 +10,7 @@ namespace Reference.Validity.NoSpecialization
 open Proverb Proverb.Generics
 
 -- spec: gen.impl.no-specialization
-private def candidate (a : TraitApplication) (d : ImplDecl) : Option Selection :=
+def candidate (a : TraitApplication) (d : ImplDecl) : Option Selection :=
   (matchApplication d a).map fun m => ⟨d, m⟩
 
 /-- A witness identifies one position. Every declaration on either side
@@ -22,7 +22,7 @@ def Sole (ds : List ImplDecl) (a : TraitApplication) (s : Selection) : Prop :=
     (∀ x ∈ after, candidate a x = none)
 
 -- spec: gen.impl.no-specialization
-private theorem singleton (p : Program) (a : TraitApplication) (s : Selection) :
+theorem singleton (p : Program) (a : TraitApplication) (s : Selection) :
     select p a = .ok s ↔ p.impls.filterMap (candidate a) = [s] := by
   change (match p.impls.filterMap (candidate a) with
     | [v] => Except.ok v

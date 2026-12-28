@@ -1677,7 +1677,7 @@
       },
       {
         "quote": "Implementations of one trait may not have overlapping receiver and ordinary trait-argument patterns, ignoring logical indices.",
-        "scope": "Once the trait parameter kinds and syntax arguments are known, the actual frontend declaration extractor consumes exactly one argument per parameter and reads only ordinary type arguments. Its receiver and all ordinary arguments must produce structural patterns in order. Arbitrarily changing const or logical arguments cannot affect the answer. In coherence an array's length cannot select its head; ordinary applicability still reads the length. For any source world, the recursive reader on an array returns precisely the element's pattern wrapped as an array. For a known nominal declaration it returns its name and precisely the fields allowed by the same judgment, at any nesting depth. Two extracted declarations with the same trait, receiver pattern and ordinary argument patterns cause the actual source report at the later location even when all their constant and logical arguments differ. The registered declarations of one trait have disjoint ordinary instances after projecting away their logical and const arguments. Transparent substitution commutes with this projection. Ground lookup cannot yield two declarations, including a square and a general grid.",
+        "scope": "Once the trait parameter kinds and syntax arguments are known, the actual frontend declaration extractor consumes exactly one argument per parameter and reads only ordinary type arguments. Its receiver and all ordinary arguments must produce structural patterns in order. Arbitrarily changing const or logical arguments cannot affect the answer. In coherence an array's length cannot select its head; ordinary applicability still reads the length. For any source world, the recursive reader on an array returns precisely the element's pattern wrapped as an array. For a known nominal declaration it returns its name and precisely the fields allowed by the same judgment, at any nesting depth. Two extracted declarations with the same trait, receiver pattern and ordinary argument patterns cause the actual source report at the later location even when all their constant and logical arguments differ. The registered declarations of one trait have disjoint ordinary instances after projecting away their logical and const arguments. Transparent substitution commutes with this projection. Ground lookup cannot yield two declarations, including a square and a general grid. Pairwise disjointness is equivalent to functional declaration identity for every possible ground application, independent of whether it is ever called.",
         "proofs": [
           "SourceHead.arguments",
           "SourceHead.declaration",
@@ -1699,7 +1699,11 @@
           "ConstPattern.register_iff",
           "ConstPattern.at_most_one",
           "ConstAlias.structure_preserved",
-          "ConstAlias.conflict"
+          "ConstAlias.conflict",
+          "Override.exclusive_iff",
+          "Override.registration",
+          "Override.wrap",
+          "Override.two_types"
         ]
       },
       {
@@ -1820,7 +1824,8 @@
           "ConstPattern.register_iff",
           "ConstPattern.at_most_one",
           "ConstAlias.structure_preserved",
-          "ConstAlias.conflict"
+          "ConstAlias.conflict",
+          "Override.registration"
         ]
       },
       {
@@ -1841,11 +1846,11 @@
     ]
   },
   "gen.impl.no-specialization": {
-    "open": "Ground the admission of every legal source head, the independent Core unifier on all legal forms, and concrete evidence selection. RFC 0044 excludes ordinary associated projections from impl heads; RFC 0072 admits the structural model of a qualifying run-time struct or enum. Connect those decisions to the source registration and Core admission proofs. Omitted defaults also remain open: FE-4 records the absent normative expansion rule for `impl Mix for Fast` when `Mix<R = Self>` is declared.",
+    "complete": "The whole prohibition is stated at resolved implementation identity, where precedence would otherwise be possible. No restriction on bounds, logical indices or associated outputs can authorize replacing a match. A derived trait has only its sole implementation. Overriding a default method in that implementation and specializing compiled code are different operations. Ground the admission of every legal source head, the independent Core unifier on all legal forms, and concrete evidence selection. RFC 0044 excludes ordinary associated projections from impl heads; RFC 0072 admits the structural model of a qualifying run-time struct or enum. Connect those decisions to the source registration and Core admission proofs. Omitted defaults also remain open: FE-4 records the absent normative expansion rule for `impl Mix for Fast` when `Mix<R = Self>` is declared.",
     "parts": [
       {
         "quote": "There is no specialization: no implementation overrides another.",
-        "scope": "The generic selector returns exactly the sole matching declaration occurrence and substitution. A second match anywhere forces ambiguity, independent of order. For all extracted source heads the actual report detects a pair exactly when independent assignments of finite structural trees give both the same receiver and arguments. The complete unifier terminates at every depth, including repeated variables and cyclic equations. Core independently checks overlaps even for unused implementations. Coverage of source head extraction and the Core common-instance bridge remain open. Any two successful Core traces at distinct table positions against the same registered implementation force whole-program rejection, including unused declarations. For every finite ground nominal forest, two original implementations of the same trait with that receiver and arguments force rejection. Their logical indices and evidence may differ independently at every occurrence. Both overlap decisions are derived from the common structure. The Core binder lists passed to unification are disjoint for every string spelling and the transformation is injective within the right-hand list. The complete generic registration pass accepts precisely when every declaration has a structural head and each pair for the same trait has disjoint instance sets. Every successful source query returns a program with such a registry. Across the whole selected graph the source table contains every resolved written head and the unsupported list accounts for each unresolved written head. The complete table equals an order- and multiplicity-preserving traversal of those source sites. Its report is exact for later sites whose resolved heads have a common finite instance with an earlier site. Wrapping the first arguments in the structural model constructor preserves overlap of the full heads. Every implementation that fails the source projection gate contributes a P0236 diagnostic even if no use needs its evidence.",
+        "scope": "The generic selector returns exactly the sole matching declaration occurrence and substitution. A second match anywhere forces ambiguity, independent of order. For all extracted source heads the actual report detects a pair exactly when independent assignments of finite structural trees give both the same receiver and arguments. The complete unifier terminates at every depth, including repeated variables and cyclic equations. Core independently checks overlaps even for unused implementations. Coverage of source head extraction and the Core common-instance bridge remain open. Any two successful Core traces at distinct table positions against the same registered implementation force whole-program rejection, including unused declarations. For every finite ground nominal forest, two original implementations of the same trait with that receiver and arguments force rejection. Their logical indices and evidence may differ independently at every occurrence. Both overlap decisions are derived from the common structure. The Core binder lists passed to unification are disjoint for every string spelling and the transformation is injective within the right-hand list. The complete generic registration pass accepts precisely when every declaration has a structural head and each pair for the same trait has disjoint instance sets. Every successful source query returns a program with such a registry. Across the whole selected graph the source table contains every resolved written head and the unsupported list accounts for each unresolved written head. The complete table equals an order- and multiplicity-preserving traversal of those source sites. Its report is exact for later sites whose resolved heads have a common finite instance with an earlier site. Wrapping the first arguments in the structural model constructor preserves overlap of the full heads. Every implementation that fails the source projection gate contributes a P0236 diagnostic even if no use needs its evidence. Registration is equivalent to checking every declaration in isolation and requiring every possible ordinary ground query to identify at most one declaration position. For the generic selector, adding arbitrary declarations and permuting the entire result preserves a previous selection exactly when every new declaration misses. No extension can replace that selection with another one.",
         "proofs": [
           "NoSpecialization.singleton",
           "NoSpecialization.selects",
@@ -1889,8 +1894,14 @@
           "SourceHead.source_diagnostics",
           "SourceHead.model_overlap",
           "HeadAdmission.reported",
-          "HeadAdmission.forbidden_position"
-        ]
+          "HeadAdmission.forbidden_position",
+          "Override.exclusive_iff",
+          "Override.registration",
+          "Override.wrap",
+          "Override.two_types",
+          "Override.extend"
+        ],
+        "exhaustive": "All declaration positions, finite resolved ordinary receiver and argument patterns and finite ordinary instances are quantified. Both orders of the Wrap<T> and Wrap<u32> overlap in overlapping.reject.prvb fail with arbitrary surrounding declarations. Distinct constructors such as Sq and Rect in two-types.accept.prvb succeed. Use-site uniqueness includes the complete substitution and counts duplicate occurrences even if their answers would agree."
       }
     ]
   },

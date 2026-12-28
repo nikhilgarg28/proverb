@@ -446,6 +446,24 @@ those premises for every admitted scope is open. [Independent fix and regression
 one matching occurrence in the declaration list. An earlier or later
 second match causes ambiguity. It also follows the source overlap report
 and the separate Core check on unused declarations.
+[Override](Override.lean) formalizes `gen.impl.no-specialization` for
+resolved head families. It proves two statements about the whole family.
+
+* Every possible ordinary application identifies at most one declaration
+  position exactly when all heads are pairwise disjoint. Registration is
+  equivalent to that property plus individual head admission.
+* After any insertions and reordering, the generic selector can only return
+  its original selection and substitution. It succeeds exactly when every
+  inserted declaration misses. Even a duplicate match defeats selection.
+
+The [two-type case](../../../litmus/gen-impl/two-types.accept.prvb)
+and the [overlapping case](../../../litmus/gen-impl/overlapping.reject.prvb)
+have semantic witnesses in `two_types` and `wrap`.
+[Source tests](../ConstDispatchTests.lean) parse and resolve both programs,
+check the two head locations, and check the overlap report in both orders.
+The separate task of proving every source and Core form translates to the
+resolved model remains open.
+
 [HeadInstance](HeadInstance.lean) gives a common instance an independent
 meaning. Each declaration can assign its variables finite trees, and
 both assignments must produce the same receiver and arguments. The

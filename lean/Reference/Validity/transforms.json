@@ -103,6 +103,13 @@
       "evidence": ["anchor"],
       "stage": ["orphanStage"]
     },
+    "Override": {
+      "Proverb.Generics.select": ["extend"],
+      "decide Reference.Validity.ConstPattern.register": ["two_types", "wrap"],
+      "evidence": ["exclusive_iff"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ConstPattern.register": ["registration"]
+    },
     "SourceHead": {
       "Proverb.GenericHead.overlap": ["model_overlap"],
       "Reference.Types.coherenceErrors": ["reports", "source_diagnostics"],
