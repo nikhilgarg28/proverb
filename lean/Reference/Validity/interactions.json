@@ -5689,5 +5689,97 @@
         "scope": "A generated call with two fresh borrows and a failed proof cannot be erased."
       }
     ]
+  },
+  "Merged projections, loans and snapshots": {
+    "rules": [
+      "core.check.apart",
+      "core.check.assign",
+      "core.check.call.part",
+      "core.check.join",
+      "core.check.loop",
+      "core.check.merged",
+      "elab.join",
+      "elab.loop.writes",
+      "fn.contract.unit",
+      "perm.merged",
+      "perm.tuple.parts"
+    ],
+    "open": "Link ordinary operand formation, evidence for overlapping array paths, source-side selection, boundary path discovery, postconditions and runtime lowering to the same resolved places.",
+    "evidence": [
+      {
+        "proof": "MergedPlace.opposite",
+        "rules": [
+          "core.check.merged",
+          "perm.merged",
+          "core.check.apart"
+        ],
+        "scope": "Field disjointness cannot justify a mutable loan of both sides as separate arguments, even through deeper projections."
+      },
+      {
+        "proof": "MergedEffect.forgotten",
+        "rules": [
+          "core.check.merged",
+          "perm.merged",
+          "core.check.assign",
+          "core.check.call.part"
+        ],
+        "scope": "Assignment, replacement and the end of exclusive access all forget the opposite subtree at any depth."
+      },
+      {
+        "proof": "MergedEffect.at_boundary",
+        "rules": [
+          "core.check.merged",
+          "perm.merged",
+          "core.check.join",
+          "core.check.loop",
+          "elab.join",
+          "elab.loop.writes"
+        ],
+        "scope": "Counting and refreshing agree across join and loop boundaries. Either side causes a fresh whole pair."
+      },
+      {
+        "proof": "MergedLoan.temporary",
+        "rules": [
+          "core.check.merged",
+          "perm.tuple.parts",
+          "fn.contract.unit"
+        ],
+        "scope": "The source temporary of an omitted empty borrow uses no caller place in Core, including for unmarked Drop needs."
+      },
+      {
+        "proof": "MergedLoan.across",
+        "rules": [
+          "core.check.merged",
+          "perm.merged",
+          "core.check.apart"
+        ],
+        "scope": "Every external argument must be compatible with both sides. No sibling check is imposed between the sides."
+      },
+      {
+        "proof": "MergedReturn.sibling",
+        "rules": [
+          "core.check.merged",
+          "perm.merged",
+          "core.check.call.part"
+        ],
+        "scope": "The common caller post-state invalidates the opposite side even if a nested part is passed in another constructed argument."
+      },
+      {
+        "proof": "MergedReturn.restored",
+        "rules": [
+          "core.check.merged",
+          "perm.merged"
+        ],
+        "scope": "Independently admitted sides against the same external arguments assemble into the post-state and final pair."
+      },
+      {
+        "proof": "MergedSchedule.all_calls",
+        "rules": [
+          "core.check.merged",
+          "core.check.apart"
+        ],
+        "scope": "The composed call succeeds precisely when an admitted plan passes external separation and a schedule produces the required store and final argument."
+      }
+    ]
   }
 }

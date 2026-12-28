@@ -140,6 +140,43 @@
     }
   },
   "Core checking": {
+    "MergedCases": {
+      "Reference.Validity.MergedEffect.change": ["keep_other_field"],
+      "Reference.Validity.Stage.check": ["clash", "joined", "kept", "lent", "lost", "needs", "parameter", "reused", "sequential", "shared", "simultaneous", "single", "third"]
+    },
+    "MergedSchedule": {
+      "evidence": ["completed", "schedules", "visit"],
+      "verdict Reference.Validity.Stage.check": ["all_calls"]
+    },
+    "MergedReturn": {
+      "Reference.Validity.MergedEffect.change": ["set_target"],
+      "Reference.Validity.MergedReturn.finish": ["finished", "fresh", "one", "sibling", "twice"],
+      "Reference.Validity.MergedReturn.read": ["contents"],
+      "Reference.Validity.Stage.check": ["intact", "projections", "restored"],
+      "stage": ["call", "stage"],
+      "verdict Reference.Validity.Stage.check": ["called"]
+    },
+    "MergedLoan": {
+      "Reference.Validity.Stage.check": ["nothing", "pair", "temporary"],
+      "evidence": ["across", "outside"],
+      "stage": ["pipeline", "separation", "stage"],
+      "verdict Reference.Validity.MergedLoan.build": ["formed"],
+      "verdict Reference.Validity.MergedLoan.reserve": ["reserved"],
+      "verdict Reference.Validity.Stage.check": ["checked"]
+    },
+    "MergedEffect": {
+      "Reference.Validity.MergedEffect.change": ["ended"],
+      "Reference.Validity.MergedEffect.listed": ["listed_iff"],
+      "evidence": ["at_boundary", "covers", "different", "exact_effect", "forgotten", "independent", "refreshed", "unconstrained", "within"],
+      "stage": ["boundary", "stage"]
+    },
+    "MergedPlace": {
+      "Reference.Validity.MergedPlace.count": ["counted", "counts"],
+      "Reference.Validity.MergedPlace.separate": ["common", "separated"],
+      "evidence": ["opposite", "overlaps"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.MergedPlace.use": ["permitted"]
+    },
     "DropHeader": {
       "Reference.Validity.DropHeader.compareParam": ["retained"],
       "Reference.Validity.DropHeader.matchesAll": ["aligned"],

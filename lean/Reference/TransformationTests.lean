@@ -1816,6 +1816,34 @@ example : RuleTask.apply (some (Transforms.ContractCall.stage ctx .written
 
 end
 
+section
+open Validity.MergedPlace Validity.MergedCases Validity.MergedEffect Validity.MergedReturn
+
+example : RuleTask.apply (some (Transforms.MergedPlace.stage journal cache m .replace))
+    .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.MergedPlace.stage journal cache m (.project .right)))
+    .pending = .advance (.filled (cache,r)) := rfl
+
+example : RuleTask.apply (some (Transforms.MergedEffect.stage initial r .endAccess))
+    .pending = .advance (.filled (change initial r .endAccess)) := rfl
+
+example : RuleTask.apply (some (Transforms.MergedEffect.boundary initial [l]))
+    .pending = .advance (.filled (refresh initial [m])) := rfl
+
+example : RuleTask.apply (some (Transforms.MergedLoan.pipeline .exclusive journal
+    [(.exclusive,r)] (arg journal l))) .pending = .reject (.inr ()) := by
+  rw [RuleTask.reject_iff]
+  exact simultaneous
+
+example : RuleTask.apply (some (Transforms.MergedReturn.call initial
+    (.merged journal journal) [] (.merged (arg journal m) (arg journal m)))) .pending =
+    .advance (.filled (finish initial (.pair (.actual [m]) (.actual [m])))) := by
+  rw [RuleTask.advance_iff]
+  exact (parameter initial).1
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -2026,7 +2054,10 @@ run_cmd do
         `Reference.Validity.ContractCall, `Reference.Validity.ContractLifetime,
         `Reference.Validity.ContractPlan, `Reference.Validity.ContractTrial,
         `Reference.Validity.UnitCases, `Reference.Validity.SparseCases,
-        `Reference.Validity.ContractBoundary].any
+        `Reference.Validity.ContractBoundary,
+        `Reference.Validity.MergedPlace, `Reference.Validity.MergedEffect,
+        `Reference.Validity.MergedLoan, `Reference.Validity.MergedReturn,
+        `Reference.Validity.MergedSchedule, `Reference.Validity.MergedCases].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

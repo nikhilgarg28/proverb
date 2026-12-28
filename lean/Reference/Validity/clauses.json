@@ -390,10 +390,15 @@
           "Access.path_complete",
           "Access.path_sound",
           "Access.separation",
-          "Access.overlap"
+          "Access.overlap",
+          "MergedPlace.separated",
+          "MergedPlace.common",
+          "MergedPlace.overlaps",
+          "MergedPlace.opposite",
+          "MergedEffect.within"
         ],
         "quote": "Two places overlap when one's path is a prefix of the other's, or when their paths first differ at an element or range of one array or slice. They do not overlap when their paths first differ at two fields.",
-        "scope": "PathSep and PlaceSep characterize the executable separation test for all resolved paths. Only a proof of structural disjointness avoids overlap in the hold check. Incomparable projection kinds have no separation derivation."
+        "scope": "PathSep and PlaceSep characterize the executable separation test for all resolved paths. Only a proof of structural disjointness avoids overlap in the hold check. Incomparable projection kinds have no separation derivation. On a resolved ordinary partition, side edges differ from field edges. Opposite sides and ancestors can never be apart."
       },
       {
         "proofs": [
@@ -405,10 +410,20 @@
           "Apart.complete",
           "Apart.sound",
           "Apart.accepts",
-          "Apart.errors"
+          "Apart.errors",
+          "MergedLoan.reserved",
+          "MergedLoan.checked",
+          "MergedLoan.across",
+          "MergedLoan.outside",
+          "MergedReturn.called",
+          "MergedSchedule.all_calls",
+          "MergedCases.clash",
+          "MergedCases.simultaneous",
+          "MergedCases.third",
+          "MergedCases.shared"
         ],
         "quote": "Where two arguments of a call, or a new hold and a hold in force, overlap and are not both `&`, the call or hold carries in `apart` a proof for that pair, in the order of the pairs:",
-        "scope": "For every ordered list of resolved uses and every list of hole-free kernel proofs, apartFrom consumes precisely the justified prefix. The actual apartAll accepts exactly ApartAll, leaves the generator unchanged and reports core.check.apart for every rejection, including missing, extra and mistyped proofs. This is relative to the kernel typing judgment."
+        "scope": "For every ordered list of resolved uses and every list of hole-free kernel proofs, apartFrom consumes precisely the justified prefix. The actual apartAll accepts exactly ApartAll, leaves the generator unchanged and reports core.check.apart for every rejection, including missing, extra and mistyped proofs. This is relative to the kernel typing judgment. Require each external separation even for repeated actuals. Simultaneous shared reads may overlap."
       }
     ]
   },
@@ -417,11 +432,18 @@
     "parts": [
       {
         "quote": "G(p) = _|_ r has type T and value t under G, L, leaving G1, L1 D; J; G1[p -> t]; L1 |- s : R",
-        "scope": "For a moved-out writable whole local of abstract parameter type, a compatible successful right-hand side supplies the new term, store and generator. The actual statement checks the continuation with exactly that term installed, retaining the right-hand side effects. A following move returns that term.",
+        "scope": "For a moved-out writable whole local of abstract parameter type, a compatible successful right-hand side supplies the new term, store and generator. The actual statement checks the continuation with exactly that term installed, retaining the right-hand side effects. A following move returns that term. After ordinary assignment to a part of a Merged, install the new observation at the target and invalidate every opposite side.",
         "proofs": [
           "ParameterMove.reinitialize",
-          "ParameterMove.restored_move"
-        ]
+          "ParameterMove.restored_move",
+          "MergedEffect.forgotten",
+          "MergedReturn.set_target"
+        ],
+        "authority": {
+          "chapter": "spec/49-proposed-drop-contracts.md",
+          "rfc": "0049",
+          "passage": "| `elab.join`, `elab.loop.writes`, `core.check.assign`, `core.check.call.part` | A write to a place in a `Merged`, or a `&mut` loan of one, is a write to all of it (`core.check.merged`) |"
+        }
       }
     ]
   },
@@ -449,10 +471,21 @@
           "Write.obstruction",
           "Write.root_error",
           "Write.one_error",
-          "Write.first_error"
+          "Write.first_error",
+          "MergedPlace.counts",
+          "MergedEffect.forgotten",
+          "MergedEffect.ended",
+          "MergedReturn.one",
+          "MergedReturn.sibling",
+          "MergedCases.lost"
         ],
         "quote": "Afterwards the content of `r` is its old content with the part replaced by the fresh variable `v`",
-        "scope": "Given the replacement term, the actual checker computes exactly Replace, WritesHere, Writes and WritesAll, including updates through open fields and payloads. Characterizes the first obstruction and its rule label after any valid prefix. The judgment uses the same symbolic withPath constructor and state update operations."
+        "scope": "Given the replacement term, the actual checker computes exactly Replace, WritesHere, Writes and WritesAll, including updates through open fields and payloads. Characterizes the first obstruction and its rule label after any valid prefix. The judgment uses the same symbolic withPath constructor and state update operations. An exclusive access through a side counts against the outer Merged and refreshes the sibling at every enclosing pair.",
+        "authority": {
+          "chapter": "spec/49-proposed-drop-contracts.md",
+          "rfc": "0049",
+          "passage": "| `elab.join`, `elab.loop.writes`, `core.check.assign`, `core.check.call.part` | A write to a place in a `Merged`, or a `&mut` loan of one, is a write to all of it (`core.check.merged`) |"
+        }
       },
       {
         "proofs": [
@@ -1089,6 +1122,20 @@
       }
     ]
   },
+  "core.check.join": {
+    "open": "Prove formation, logical parameters and jumps, dependent fields, whole and unavailable states, opened shapes and loop exits for general joins.",
+    "parts": [
+      {
+        "quote": "`s1` is checked with every listed place whole at its variable and every other place as at the `join` statement.",
+        "scope": "Give both sides of every listed Merged fresh observations and leave unrelated observations unchanged.",
+        "proofs": [
+          "MergedEffect.refreshed",
+          "MergedEffect.at_boundary",
+          "MergedCases.joined"
+        ]
+      }
+    ]
+  },
   "core.check.len": {
     "open": "Prove the connection to content, unsigned length types, proof parameters, const evaluation and emission of length reads in the checker.",
     "parts": [
@@ -1155,6 +1202,155 @@
         "scope": "The operand's constant cells have exactly one mathematical integer, independently of its width, signedness or word marker."
       }
     ]
+  },
+  "core.check.loop": {
+    "open": "Prove loop signatures, entry and continue checks, parameters, invariants, unlisted fields, and all break and exit obligations.",
+    "parts": [
+      {
+        "quote": "The body is checked with fresh variables for the listed places and with the parameters in `L`. Nothing else about a listed place is known at the top of the body.",
+        "scope": "At a loop boundary with a write to a Merged, forget both sides before assuming any parameters.",
+        "proofs": [
+          "MergedEffect.refreshed",
+          "MergedEffect.at_boundary"
+        ]
+      }
+    ]
+  },
+  "core.check.merged": {
+    "complete": "RFC 0049 specifies a Core rule over resolved places and ordinary argument premises. Use terminal observations of any well-formed layout, with ordinary paths partitioned after their required separation evidence. Track typed sides, every write kind, counted roots, argument trees and final snapshots. Eight litmus witnesses start at those Core premises. Ordinary place typing, discharge by name or type and the source class rules are separate obligations.",
+    "parts": [
+      {
+        "quote": "`Merged<A, B>` is a type of the core. The content of a place of that type is a pair of a content of `A` and one of `B`. A place `m` of it has the places `m.left`, of type `A`, and `m.right`, of type `B`.",
+        "scope": "The existing type grammar contains the binary constructor. A pair of views at the left and right extensions gives its content and projections at the component types.",
+        "exhaustive": "For any two types, any root and any valuation, projecting a component yields exactly the corresponding subview of the root.",
+        "proofs": [
+          "MergedPlace.permitted",
+          "MergedReturn.projections",
+          "MergedCases.kept",
+          "MergedCases.parameter"
+        ]
+      },
+      {
+        "quote": "They are not apart, whatever `A` and `B` are.",
+        "scope": "Separation descends a common path. Only distinct ordinary slots prove disjointness. Two reads need no separation.",
+        "exhaustive": "Induction on paths covers any prefix and suffix. The failure at a side divergence is independent of both component types.",
+        "proofs": [
+          "MergedPlace.separated",
+          "MergedPlace.common",
+          "MergedPlace.overlaps",
+          "MergedPlace.opposite",
+          "MergedEffect.within",
+          "MergedCases.simultaneous",
+          "MergedCases.shared"
+        ]
+      },
+      {
+        "quote": "A step that gives a place in one of them a new content, by an assignment, a `replace` or the end of a `&mut` access, gives the other one a content of which nothing is known.",
+        "scope": "Install the assigned or replacement observations, or fresh observations on return from exclusive access. Retain disjoint slots. Forget every observation on the opposite side at each enclosing pair.",
+        "exhaustive": "The pointwise relation fixes the whole successor store. At every depth, every valuation of the sibling realizes that successor. A write inside one component retains independent fields of that same component.",
+        "proofs": [
+          "MergedEffect.exact_effect",
+          "MergedEffect.different",
+          "MergedEffect.forgotten",
+          "MergedEffect.unconstrained",
+          "MergedEffect.ended",
+          "MergedReturn.set_target",
+          "MergedReturn.one",
+          "MergedReturn.sibling",
+          "MergedCases.keep_other_field",
+          "MergedCases.lost",
+          "MergedCases.sequential"
+        ]
+      },
+      {
+        "quote": "Where a rule asks which places a join point or a loop lists, or which place a call changes, a place in `m` counts as `m`.",
+        "scope": "Contract a place to its prefix before the first side for listing and change accounting. A join or loop refreshes observations of this whole root, with facts supplied separately by its parameters.",
+        "exhaustive": "Any descendant through either side counts as the same root, idempotently. At any boundary containing the write, both sides have fresh observations, independent of duplicates or order in the list.",
+        "proofs": [
+          "MergedPlace.counts",
+          "MergedPlace.counted",
+          "MergedEffect.listed_iff",
+          "MergedEffect.refreshed",
+          "MergedEffect.independent",
+          "MergedEffect.covers",
+          "MergedEffect.at_boundary",
+          "MergedReturn.sibling",
+          "MergedCases.joined"
+        ]
+      },
+      {
+        "quote": "`m` is never moved, opened, replaced or taken apart.",
+        "scope": "Reject all four whole-place operations.",
+        "exhaustive": "The action judgment has only borrowing and the two projections. The decision returns an error on every forbidden action for arbitrary types and path.",
+        "proofs": [
+          "MergedPlace.permitted",
+          "MergedReturn.intact"
+        ]
+      },
+      {
+        "quote": "In an argument for a parameter `&mut Merged<A, B>`, `merged(a, b)` is a place if `a` is an argument for `&mut A` and `b` one for `&mut B`. `a` and `b` need not be apart from each other. Both are apart from the call's other arguments.",
+        "scope": "Check component types and exclusive mode recursively, preserving each already checked ordinary operand. Give the same other arguments to each side, even for a nested pair.",
+        "exhaustive": "Success for a constructed pair is equivalent to success of both components against exactly the outside reservations. Arbitrary trees and outside lists include repeated arguments, empty sides, and every other argument mode.",
+        "proofs": [
+          "MergedLoan.formed",
+          "MergedLoan.reserved",
+          "MergedLoan.checked",
+          "MergedLoan.across",
+          "MergedLoan.pair",
+          "MergedLoan.outside",
+          "MergedCases.clash",
+          "MergedCases.lent",
+          "MergedCases.reused",
+          "MergedCases.parameter",
+          "MergedCases.simultaneous",
+          "MergedCases.third",
+          "MergedCases.shared"
+        ]
+      },
+      {
+        "quote": "When the call returns, the content of every place in `a` and in `b` is a new unknown, and `final` of the parameter is the pair of the contents of `a` and `b`.",
+        "scope": "Refresh every actual subtree in a single caller snapshot. Read the final pair in original order with one symbol per observation, including aliases. Any visit can go next.",
+        "exhaustive": "Inductive readback and extensional refresh give exactly one post-state and final tree. A decreasing pending list and invariant meaning guarantee completion from every intermediate state. Successful schedules exist exactly for the return relation.",
+        "proofs": [
+          "MergedReturn.contents",
+          "MergedReturn.finished",
+          "MergedReturn.called",
+          "MergedReturn.one",
+          "MergedReturn.fresh",
+          "MergedReturn.sibling",
+          "MergedReturn.twice",
+          "MergedReturn.restored",
+          "MergedSchedule.visit",
+          "MergedSchedule.completed",
+          "MergedSchedule.schedules",
+          "MergedSchedule.all_calls",
+          "MergedCases.single",
+          "MergedCases.sequential",
+          "MergedCases.lost"
+        ]
+      },
+      {
+        "quote": "`none` is an argument for a parameter `&T` or `&mut T` where `T` has no parts (`perm.tuple.parts`), a type parameter's `Needs` included. It borrows nothing.",
+        "scope": "Check both borrow modes with the structural no-parts judgment. The empty plan has no caller addresses.",
+        "exhaustive": "The exact condition works for all normalized permission types including empty projections, tuples and Merged. No outside reservation can change it and a nonempty opaque demand fails.",
+        "proofs": [
+          "MergedLoan.formed",
+          "MergedLoan.nothing",
+          "MergedLoan.temporary",
+          "MergedCases.needs"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/permission-modes/merged-both-sides-at-once.reject.json": "MergedCases.simultaneous",
+      "litmus-packages/permission-modes/merged-fact-kept.accept.json": "MergedCases.kept",
+      "litmus-packages/permission-modes/merged-fact-lost-at-a-join.reject.json": "MergedCases.joined",
+      "litmus-packages/permission-modes/merged-fact-lost.reject.json": "MergedCases.lost",
+      "litmus-packages/permission-modes/merged-lent-on.accept.json": "MergedCases.lent",
+      "litmus-packages/permission-modes/merged-one-for-two.accept.json": "MergedCases.reused",
+      "litmus-packages/permission-modes/merged-one-side-at-a-time.accept.json": "MergedCases.sequential",
+      "litmus-packages/permission-modes/merged-parameter.accept.json": "MergedCases.parameter"
+    }
   },
   "core.check.move": {
     "open": "Prove the Copy classification, cover all projections, and establish the exclusions and initialized-content invariant for every reachable store.",
@@ -2323,6 +2519,47 @@
       }
     ]
   },
+  "elab.join": {
+    "open": "Construct branch paths, parameters, common facts and precise listings for ordinary places, kept bindings, loops and contract entries.",
+    "parts": [
+      {
+        "quote": "At a merge after an `if` or `match`, each place written in some branch is listed in the join point",
+        "scope": "From branch writes, list each Merged root and refresh all its observations.",
+        "authority": {
+          "chapter": "spec/49-proposed-drop-contracts.md",
+          "rfc": "0049",
+          "passage": "| `elab.join`, `elab.loop.writes`, `core.check.assign`, `core.check.call.part` | A write to a place in a `Merged`, or a `&mut` loan of one, is a write to all of it (`core.check.merged`) |"
+        },
+        "proofs": [
+          "MergedPlace.counts",
+          "MergedPlace.counted",
+          "MergedEffect.listed_iff",
+          "MergedEffect.at_boundary",
+          "MergedCases.joined"
+        ]
+      }
+    ]
+  },
+  "elab.loop.writes": {
+    "open": "Derive paths back and exits from written control flow, determine facts read and prove the full rules for conditions, bodies, exits and nested loops.",
+    "parts": [
+      {
+        "quote": "At the top it is known if no path back writes a place that it reads.",
+        "scope": "Given the writes on relevant paths, count every descendant of a Merged against its root for the loop boundary.",
+        "authority": {
+          "chapter": "spec/49-proposed-drop-contracts.md",
+          "rfc": "0049",
+          "passage": "| `elab.join`, `elab.loop.writes`, `core.check.assign`, `core.check.call.part` | A write to a place in a `Merged`, or a `&mut` loan of one, is a write to all of it (`core.check.merged`) |"
+        },
+        "proofs": [
+          "MergedPlace.counts",
+          "MergedPlace.counted",
+          "MergedEffect.listed_iff",
+          "MergedEffect.at_boundary"
+        ]
+      }
+    ]
+  },
   "erase.phantom": {
     "open": "Ground declaration validation, all code paths for construction, moves, calls and returns, references, and the emitted code. The present claim covers the type translation and tuple index for logical inputs.",
     "parts": [
@@ -2794,7 +3031,7 @@
       },
       {
         "quote": "For an omitted argument the call supplies `()` by value, or borrows a fresh initialized unit temporary in the requested mode.",
-        "scope": "Produce the empty value for by-value use, or the initialized temporary of the requested type in shared or mutable mode.",
+        "scope": "Produce the empty value for by-value use, or the initialized temporary of the requested type in shared or mutable mode. A fresh activation-local borrow of an empty entry requires no caller address in the Core plan.",
         "exhaustive": "All three modes are determined, with no lookup for any type whose demand has no parts. A borrow uses the position even when preceding entries were supplied explicitly.",
         "proofs": [
           "UnitOperand.provided",
@@ -2803,7 +3040,8 @@
           "ContractRequest.sent",
           "ContractLifetime.required",
           "UnitCases.implicit_call",
-          "ContractBoundary.three"
+          "ContractBoundary.three",
+          "MergedLoan.temporary"
         ]
       },
       {
@@ -12124,12 +12362,67 @@
       }
     ]
   },
+  "perm.merged": {
+    "open": "Prove source-side eligibility, discharge within each side, priority among candidates and the exception for a single Merged demand. Cover shared lookup, unsized types, class and generic restrictions, public exports, source argument formation and lowering to actual backend operands.",
+    "parts": [
+      {
+        "quote": "- *At a call*, an entry `&mut Merged<A, B>` is discharged once for each side, each time as if the other sides were not there. So one permission may serve a part of several sides. It serves at most one part of each, and no other entry of the call. A side without parts asks for nothing.",
+        "scope": "At the resolved argument boundary, each exclusive side can reuse a place on another side. Neither may conflict with an outside argument.",
+        "proofs": [
+          "MergedLoan.across",
+          "MergedLoan.pair",
+          "MergedLoan.outside",
+          "MergedCases.lent",
+          "MergedCases.reused",
+          "MergedCases.third",
+          "MergedReturn.restored"
+        ]
+      },
+      {
+        "quote": "- *Written out*, the sides are the places `m.left`, of type `A`, and `m.right`, of type `B`. To write to one side, or to lend it with `&mut`, is to write to all of `m`, or to lend all of it. Nothing is then known of the state of the other side, and at a join or a loop all of `m` counts as written.",
+        "scope": "Resolved side projections, exclusive effects, change accounting and sibling knowledge across calls and joins.",
+        "exhaustive": "At any depth, the projections have their declared types, overlap, count as one written root and admit arbitrary sibling observations after the write. At a boundary both sides refresh.",
+        "proofs": [
+          "MergedPlace.permitted",
+          "MergedPlace.opposite",
+          "MergedPlace.counts",
+          "MergedEffect.forgotten",
+          "MergedEffect.unconstrained",
+          "MergedEffect.at_boundary",
+          "MergedReturn.projections",
+          "MergedReturn.sibling",
+          "MergedCases.sequential",
+          "MergedCases.simultaneous",
+          "MergedCases.joined",
+          "MergedCases.lost",
+          "MergedCases.keep_other_field"
+        ]
+      },
+      {
+        "quote": "its body may read both sides at once.",
+        "scope": "A shared use is compatible with a simultaneous shared read even across the two sides.",
+        "proofs": [
+          "MergedCases.kept",
+          "MergedCases.shared"
+        ]
+      },
+      {
+        "quote": "Its argument, in parentheses or in a `#` list, is `Merged(a, b)`, with an argument for `A` and one for `B`, which may be the same place, or one place that the body holds as a `Merged` of that type.",
+        "scope": "An explicit pair preserves both operands in its plan. Read final values from one post-state.",
+        "proofs": [
+          "MergedCases.parameter",
+          "MergedReturn.twice",
+          "MergedReturn.restored"
+        ]
+      }
+    ]
+  },
   "perm.tuple.parts": {
     "open": "Prove discharge and exclusion across entries including Merged sides, formation of written groups or whole tuple places and separation of parts in the body.",
     "parts": [
       {
         "quote": "A `needs` entry whose type is a tuple stands for the *parts* of the tuple. A tuple inside a tuple is its components in place, and `()` is no part. The parts are those that the type has once associated types of known implementations are reduced ([perm.lookup.normalize](08-permissions.md)). A type *has no parts* if it is `()`, or a tuple or a `Merged` (`perm.merged`) of types that have none. The `Needs` and `NeedsMut` that a type parameter or an associated type has for `Drop` have none unless it is marked `?Discard` (`values.drop.discard`). This is about what an entry asks for and not about which types are the same: `((), ())` and `()` stay two types, and so do `(A, (B, C))` and `(A, B, C)`.",
-        "scope": "Resolve before projecting leaves. Preserve order and repetitions, characterize empty requests including unmarked Drop projections, and distinguish original type equality from equality of demands. A call checks each empty demand at its exact declared type. A tuple of two units and a unit have distinct operand types.",
+        "scope": "Resolve before projecting leaves. Preserve order and repetitions, characterize empty requests including unmarked Drop projections, and distinguish original type equality from equality of demands. A call checks each empty demand at its exact declared type. A tuple of two units and a unit have distinct operand types. The Core placeholder is admissible exactly for types without parts in either borrow mode.",
         "proofs": [
           "PermissionParts.visits",
           "PermissionParts.projected",
@@ -12147,7 +12440,11 @@
           "PermissionCases.unequal",
           "UnitOperand.checked",
           "ContractRequest.routed",
-          "UnitCases.nested"
+          "UnitCases.nested",
+          "MergedLoan.formed",
+          "MergedLoan.nothing",
+          "MergedLoan.temporary",
+          "MergedCases.needs"
         ]
       }
     ]

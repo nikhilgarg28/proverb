@@ -392,6 +392,12 @@ import Reference.Validity.ContractTrial
 import Reference.Validity.UnitCases
 import Reference.Validity.ContractBoundary
 import Reference.Validity.SparseCases
+import Reference.Validity.MergedPlace
+import Reference.Validity.MergedEffect
+import Reference.Validity.MergedLoan
+import Reference.Validity.MergedReturn
+import Reference.Validity.MergedSchedule
+import Reference.Validity.MergedCases
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases

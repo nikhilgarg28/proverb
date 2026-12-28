@@ -733,6 +733,37 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Core Merged permissions
+
+[The Core rule](../../../spec/49-proposed-drop-contracts.md) starts
+with typed ordinary arguments and resolved places. [MergedPlace](MergedPlace.lean)
+uses paths in a partition of ordinary storage into disjoint slots.
+The ordinary rules provide that partition, including any element or
+range evidence. The logical contents of a `Merged` are a pair of views.
+A side projection has its declared type, but the two sides may alias.
+[The loan decision](MergedLoan.lean) checks both sides against the same
+outside arguments. A `none` operand requires an empty demand and reserves
+no caller place.
+
+| Operation | What the caller or body knows afterward |
+| --- | --- |
+| Read `m.left` and `m.right` together | Shared reads keep both contents. |
+| Assign or replace a field of `m.left` | That field has its new value. Every observation of `m.right` is fresh. |
+| Join branches after one lent `m.right` exclusively | Both sides of `m` are fresh before assuming the join parameters. |
+| Pass `merged(j, j)` exclusively | The final pair contains the same fresh observation of `j` twice. |
+| Pass that pair and also lend `j` to another argument | Separation fails before return. |
+
+[MergedEffect](MergedEffect.lean) proves that an arbitrary valuation of the
+forgotten side is possible. A snapshot keeps its identity across the
+transition, so a fact about the old value remains a fact about that value.
+[MergedReturn](MergedReturn.lean) builds one post-state and then reads
+`final` from it. [MergedSchedule](MergedSchedule.lean) allows any pending
+address to be visited next. Each visit removes one occurrence and preserves
+the exact result, including the order and multiplicity of the final tree.
+The [eight Core examples](MergedCases.lean) begin after source lookup.
+Choosing one side for a group of implicit demands and lowering the actual
+addresses to a backend remain separate obligations.
+
 ### Contract argument lists and empty entries
 
 [ContractList](ContractList.lean) decides full positional lists and sparse
@@ -768,8 +799,8 @@ checks that a nested pair of units still differs in type from a unit.
 [The frame judgment](ContractFrame.lean) checks ordinary caller rights
 and the entire list of proof and permission obligations. [ContractPlan](ContractPlan.lean)
 instantiates the latter for single permission parts, including the
-reservations from explicit empty operands. Full tuple grouping and
-Merged borrowing remain open. [ContractCall](ContractCall.lean) uses the
+reservations from explicit empty operands. Full tuple grouping and implicit
+Merged lookup remain open. [ContractCall](ContractCall.lean) uses the
 same decision for generated and written calls. Even a continuation that
 erases every operand requires a valid frame.
 
