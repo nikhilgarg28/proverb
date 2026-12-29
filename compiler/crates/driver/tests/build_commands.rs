@@ -15869,6 +15869,99 @@ fn a_proof_match_uses_the_equation_of_the_current_read() {
 }
 
 #[test]
+fn cursor_bounds_follow_current_values_on_short_circuit_paths() {
+    let w = Workspace::new();
+    let source = r#"
+fn eat(input: &[u8], pos: &mut usize, c: u8) -> (matched: bool)
+    needs(@(pos <= input.len()))
+    gives(
+        @(pos <= final!(pos)),
+        @(final!(pos) <= input.len()),
+        @(matched ==> final!(pos) === pos + 1),
+        @(!matched ==> final!(pos) === pos),
+    )
+{
+    if pos < input.len() && input[pos] == c {
+        pos += 1;
+        true
+    } else {
+        false
+    }
+}
+fn pair(input: &[u8], pos: &mut usize) -> bool
+    needs(@(pos <= input.len()))
+    gives(@(final!(pos) <= input.len()))
+{
+    let _both = eat(&input, &mut pos, 97) && eat(&input, &mut pos, 98);
+    eat(&input, &mut pos, 99)
+}
+"#;
+    let check = |s: &str| {
+        w.write("main.prvb", s);
+        w.run(&["check", "main.prvb", "--verify-incremental"])
+    };
+    for op in ["&&", "||"] {
+        let good = source.replace("&& eat", &format!("{op} eat"));
+        success(check(&good));
+        let moved = good
+            .replace(
+                "    let _both",
+                "    let before = model!(pos);\n    let _both",
+            )
+            .replace(
+                "    eat(&input, &mut pos, 99)",
+                "    prove!(before === pos);\n    eat(&input, &mut pos, 99)",
+            );
+        let strict = good.replace(
+            "    eat(&input, &mut pos, 99)",
+            "    prove!(pos < input.len());\n    eat(&input, &mut pos, 99)",
+        );
+        let broken = good
+            .replace(
+                "fn pair(",
+                "fn damage(p: &mut usize) -> bool { p = 100; true }\nfn pair(",
+            )
+            .replace("eat(&input, &mut pos, 98)", "damage(&mut pos)");
+        for (bad, at) in [
+            (moved, "before === pos"),
+            (strict, "pos < input.len()"),
+            (broken, "eat(&input, &mut pos, 99)"),
+        ] {
+            let out = check(&bad);
+            let log = text(&out);
+            assert!(
+                !out.status.success() && log.contains("P0312") && log.contains(at),
+                "{log}"
+            );
+        }
+        success(check(&good));
+    }
+    let ordinary = source.replace(
+        "let _both = eat(&input, &mut pos, 97) && eat(&input, &mut pos, 98);",
+        "if eat(&input, &mut pos, 97) { let _b = eat(&input, &mut pos, 98); }",
+    );
+    // A statement's guarantee ends with its explicit block
+    // (logic.facts.exits). It can be carried by a kept binding.
+    let out = check(&ordinary);
+    let log = text(&out);
+    assert!(
+        !out.status.success() && log.contains("P0312") && log.contains("eat(&input, &mut pos, 99)"),
+        "{log}"
+    );
+    let kept = ordinary.replace(
+        "if eat(&input, &mut pos, 97) { let _b = eat(&input, &mut pos, 98); }",
+        "let mut valid: @(pos <= input.len()) = _;
+    if eat(&input, &mut pos, 97) {
+        let _b = eat(&input, &mut pos, 98);
+        valid = _;
+    } else {
+        valid = _;
+    }",
+    );
+    success(check(&kept));
+}
+
+#[test]
 fn explain_a_kept_proof_immediately_after_a_branch() {
     let w = Workspace::new();
     let source = r#"fn descend(p: bool, n: usize) -> (i: usize)
