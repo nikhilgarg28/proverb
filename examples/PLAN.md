@@ -115,7 +115,12 @@ fresh check. The incremental paths reused 127 of 127 typed bodies.
 This saves type checking work. It does not imply the kernel skipped
 their proofs. The [scenario check](check_scenarios.py) counted the same
 nine proof replacements before and after the change. All 37 tests
-passed across the five packages. The examples still use the original
+passed across the five packages. I compared the complete output of
+`proverb elab --lib --core` for each library with that from its
+unchanged copy using the same driver. All five pairs were byte-for-byte
+identical, including LZ4's loop and the allocator's mutable slice proofs.
+So the kernel sees the same program. Parsing, type checking and lowering
+can still cost different amounts. The examples still use the original
 spelling so they can run on main until the draft lands.
 
 On a local build combining the drafts, a bounded list's projection

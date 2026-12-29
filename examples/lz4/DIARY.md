@@ -476,15 +476,44 @@ on three progressively larger callers.
    for this arm.
 3. In `unpack`, I gave `all` the size and copy guarantees together,
    then tried `let copy = right(all);`. The constructor's proof
-   `|j, h| sym(copy(j, h, _, _))` reports P0300. With `sym<Nat>` the
-   constructor fails at `Payload::Literals` with P0312. The checked
-   implementation keeps the explicit quantified binding.
+   `|j, h| sym(copy(j, h, _, _))` reported P0300 on `87d6f734e`. With
+   `sym<Nat>` the constructor failed at `Payload::Literals` with P0312.
+   The example keeps the explicit quantified binding to work with main.
 
 The second failure would be easy to misdiagnose as a missing type
 argument. I would like the diagnostic to show the proposition at the
 call and the proposition needed inside the arm. A [small regression
 test](https://github.com/nikhilgarg28/proverb/blob/codex/build-proof-arguments/compiler/crates/driver/tests/proof_arguments.prvb)
 keeps that distinction independent of the full decoder.
+
+### One hidden argument too many
+
+I used the following lemma to test how much of the successful result
+the compiler could recover from `all`.
+
+```proverb-loose
+logic fn right<p: Prop, q: Prop>(_both: @(p && q)) -> @q {
+    prove!(q)
+}
+```
+
+The bounds needed for `out[i]` and `input[1 + i]` made the difference.
+The right operand of `p && q` may use `p` to discharge those obligations.
+For this case the compiler represented it as `And p (p -> q)`. Asking
+what `right(all)` proved exposed the extra premise to the caller.
+That explains why specifying the type argument of `sym` didn't help.
+
+I checked the diagnosis by adding a fifth argument to the copy proof.
+With the captured values preserved, `copy(_, j, h, _, _)` worked. That
+first underscore would require the programmer to know how the compiler
+encoded a source conjunction. The draft instead supplies the first
+conjunct from the same proof. Now the original four-argument call checks
+inside `Payload::Literals`. Two checks of the modified LZ4 library with
+`--verify-incremental --deny-warnings` passed and the warm check reused
+all 12 typed bodies. In the reduced caller, changing the buffer after
+binding `copy` or asking for the wrong byte still failed with P0200.
+A premise explicitly written in the source still takes an argument.
+
 ## Timings
 
 In the [shared run](../PROGRAMS.md#measurements), ten fresh checks had a

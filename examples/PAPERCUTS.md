@@ -62,7 +62,8 @@ An application of an unconditional guarantee such as `sym(h(0))` works
 on [#974][inference-build]. The [remaining problem][returned-proof-after-match]
 is applying the guarantee in a successful arm without explicitly stating
 the quantified fact there. [The decoder diary](lz4/DIARY.md#how-much-of-the-decoder-proof-can-i-omit)
-separates that case from extracting a conjunct via an untyped alias.
+separates that case from [extracting a conjunct](lz4/DIARY.md#one-hidden-argument-too-many).
+The latter now works in the draft even when a read needs a bounds proof.
 
 ## Which suggestions can share a solution?
 
