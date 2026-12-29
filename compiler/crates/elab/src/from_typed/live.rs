@@ -501,17 +501,33 @@ impl Snapshot {
     }
 }
 
+/// How many functions may be elaborated before the logic of their program is
+/// admitted. Each keeps its terms in a store of its own until then.
+const AHEAD: usize = 4096;
+
+/// Publishes what [`deliver`] left to its body, once: another call finds
+/// nothing left.
+pub(super) type Rest<'a, S> = &'a mut dyn FnMut(&mut Store, &mut S) -> R<()>;
+
 /// Schedule only missing inputs. The same ordered reducer sees fresh and
 /// retained declarations in source order, including the first error.
-pub(super) fn deliver(
+///
+/// Nothing logical depends on a function, so in a program without a last
+/// revision `sink` first gets all other declarations. Then `body` runs while
+/// workers elaborate the functions, which it gets from its `Rest`, in source
+/// order too. An error of any declaration goes before one of the body.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn deliver<S, T>(
     st: &mut Store,
+    sink: &mut S,
     env: &Env,
     decls: &[impl Tree],
     threads: usize,
     ids: Option<&Identities>,
     replay: Option<Replay<'_>>,
-    mut publish: impl FnMut(usize, Elaborated) -> R<()>,
-) -> R<()> {
+    mut publish: impl FnMut(&mut S, usize, Elaborated) -> R<()>,
+    body: impl FnOnce(&mut Store, &mut S, Rest<'_, S>) -> R<T>,
+) -> R<T> {
     let resolve = |i: usize| {
         let d = decls[i].borrow();
         ids.and_then(|ids| ids.of(proverb_resolve::FileId(d.file), d.node.0))
@@ -574,28 +590,31 @@ pub(super) fn deliver(
             ready.push(hit);
         }
     }
-    let count = if previous.is_some() {
-        missing.len()
-    } else {
-        decls.len()
-    };
-    let index = |j: usize| if previous.is_some() { missing[j] } else { j };
+    let retained = previous.is_some();
+    let mut late = Vec::new();
+    if !retained {
+        let function = |&i: &usize| matches!(decls[i].borrow().kind, t::DeclKind::Fn(_));
+        (late, missing) = (0..decls.len()).partition(function);
+    }
+    let count = missing.len() + late.len();
+    let mut body = Some(body);
     let mut next = FxMap::default();
     if cache.is_some() {
         next.reserve(decls.len());
     }
     let mut headers = slots.as_mut().map(|s| std::mem::take(&mut s.signatures));
     let headed = headers.is_some() || known.is_some();
+    let staged = slots.as_ref();
     let mut header = |i: usize| match (&mut headers, &mut known) {
         (Some(headers), _) => std::mem::take(&mut headers[i]),
         (None, Some(headers)) => headers.remove(&resolve(i)).unwrap_or_default(),
         (None, None) => Header::default(),
     };
-    let mut cursor = 0;
     let tracking = cache.is_some();
-    let mut advance = |st: &mut Store, mut fresh: Option<Lowering>, end: usize| -> R<()> {
-        while cursor < end {
-            let (own, mut item, dependencies) = if let Some(job) = fresh.take() {
+    // Publish the declaration at `cursor`, elaborated as `fresh` or retained.
+    let mut settle =
+        |st: &mut Store, sink: &mut S, cursor: usize, fresh: Option<Lowering>| -> R<()> {
+            let (own, mut item, dependencies) = if let Some(job) = fresh {
                 job
             } else {
                 match ready[cursor]
@@ -605,6 +624,7 @@ pub(super) fn deliver(
                     Ready::Lowered(product) => product.1,
                     Ready::Retained(mut entry, output) => {
                         publish(
+                            sink,
                             cursor,
                             output.map_or_else(|| entry.output.clone(), |item| item.1),
                         )
@@ -619,8 +639,7 @@ pub(super) fn deliver(
                         entry.position = cursor;
                         entry.header = header(cursor);
                         next.insert(resolve(cursor), entry);
-                        cursor += 1;
-                        continue;
+                        return Ok(());
                     }
                 }
             };
@@ -640,12 +659,13 @@ pub(super) fn deliver(
                     }),
                 );
             }
-            publish(cursor, item).map_err(|e| e.in_file(decls[cursor].borrow().file))?;
-            cursor += 1;
+            publish(sink, cursor, item).map_err(|e| e.in_file(decls[cursor].borrow().file))
+        };
+    if retained {
+        for i in 0..missing.first().copied().unwrap_or(decls.len()) {
+            settle(st, sink, i, None)?;
         }
-        Ok(())
-    };
-    advance(st, None, if count == 0 { decls.len() } else { index(0) })?;
+    }
     // Deferred jobs need the same immutable terms as early jobs, and so does
     // an edit of this revision, also when every declaration was known.
     // Retained products already published into st are not inputs.
@@ -654,27 +674,61 @@ pub(super) fn deliver(
         *st = Store::over_sealed(base.clone());
         terms = Some(base);
     }
+    let mut made = None;
     if let Some(shared) = terms.clone().filter(|_| count != 0) {
-        proverb_work::ordered(
-            count,
+        let lower = |i: usize| {
+            let bindings = match staged.map(|s| &s.slots[i]) {
+                Some(Prepared::Fresh(cell)) => cell.lock().unwrap().take(),
+                _ => None,
+            };
+            lower(&shared, env, decls[i].borrow(), bindings, tracking)
+        };
+        let mut at = 0;
+        let first = proverb_work::ordered(
+            missing.len(),
             threads,
-            |j| {
-                let bindings = match slots.as_ref().map(|s| &s.slots[index(j)]) {
-                    Some(Prepared::Fresh(cell)) => cell.lock().unwrap().take(),
-                    _ => None,
-                };
-                lower(&shared, env, decls[index(j)].borrow(), bindings, tracking)
-            },
+            |j| lower(missing[j]),
             |j, result| {
-                let end = if j + 1 < count {
-                    index(j + 1)
-                } else {
-                    decls.len()
-                };
-                advance(st, Some(result?), end)
+                at = missing[j];
+                settle(st, sink, at, Some(result?))?;
+                if retained {
+                    for i in at + 1..missing.get(j + 1).copied().unwrap_or(decls.len()) {
+                        settle(st, sink, i, None)?;
+                    }
+                }
+                Ok(())
             },
-        )?;
+        );
+        if let Err(error) = first {
+            // a function before it can have an error too
+            let before = late.partition_point(|&i| i < at);
+            proverb_work::ordered(
+                before,
+                threads,
+                |j| lower(late[j]),
+                |j, result| settle(st, sink, late[j], Some(result?)),
+            )?;
+            return Err(error);
+        }
+        made = Some(proverb_work::beside(
+            late.len(),
+            threads,
+            AHEAD,
+            |j| lower(late[j]),
+            |results| {
+                let mut results = Some(results);
+                let mut rest = |st: &mut Store, sink: &mut S| {
+                    for (j, result) in results.take().into_iter().flatten() {
+                        settle(st, sink, late[j], Some(result?))?;
+                    }
+                    Ok(())
+                };
+                let made = (body.take().unwrap())(st, sink, &mut rest);
+                rest(st, sink).map(|()| made)
+            },
+        )?);
     }
+    let made = made.unwrap_or_else(|| (body.take().unwrap())(st, sink, &mut |_, _| Ok(())));
     if let Some(cache) = cache {
         cache.streamed = streamed;
         cache.early = early;
@@ -700,7 +754,7 @@ pub(super) fn deliver(
             items: next,
         });
     }
-    Ok(())
+    made
 }
 
 #[cfg(test)]
@@ -730,12 +784,14 @@ mod tests {
         for (tree, hits) in [(&first, 0), (&first, 1), (&independent, 1)] {
             deliver(
                 &mut st,
+                &mut (),
                 &env,
                 std::slice::from_ref(tree),
                 1,
                 None,
                 Some((&mut cache).into()),
-                |_, _| Ok(()),
+                |_, _, _| Ok(()),
+                |st, sink, rest| rest(st, sink),
             )
             .unwrap();
             assert_eq!(cache.counts(), (hits, 1 - hits));
