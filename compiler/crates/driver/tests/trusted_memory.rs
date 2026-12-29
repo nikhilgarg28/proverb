@@ -260,7 +260,7 @@ fn a_prototype_is_compared_by_its_run_time_parts() {
             Some("P0909"),
         ),
         (format!("(a: Loc, {void}, n: u32)"), Some("P0300")),
-        (format!("Option<Option<(a: Loc, {void})>>"), Some("P0300")),
+        (format!("Option<Option<(a: Loc, {void})>>"), Some("P0221")),
     ] {
         w.write("main.prvb", source(&result));
         let out = w.run(&["check", "main.prvb"]);
