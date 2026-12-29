@@ -1,6 +1,10 @@
 //! The launch boundary for an already checked and erased test target.
-//! Only isolated units with no external effects qualify. Fallbacks precede
+//! Only isolated units qualify, whose one effect is to allocate. Fallbacks precede
 //! execution, and no test is retried after a guest failure.
+mod program;
+pub use program::Program;
+
+use crate::kv::Database;
 use crate::timings::Timings;
 use anyhow::{Context, Result, ensure};
 use jitter::{
@@ -9,7 +13,9 @@ use jitter::{
 };
 use jitter_store::{Memory, Store};
 use proverb_backend_cranelift::{self as native, NativeOptions};
-use proverb_codegen::{Prepared, UnitCatalog, UnitRequest, VerifiedProgram};
+use proverb_codegen::{
+    Prepared, Reference, UnitCatalog, UnitRequest, VerifiedProgram, image_symbol,
+};
 use proverb_erase::Linkage;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -31,7 +37,7 @@ struct Compiler {
     resolved: Mutex<Vec<Arc<Item>>>,
     environment: jitter::Key,
     storage: Vec<jitter::Zeroed>,
-    data: BTreeMap<String, jitter::Initializer>,
+    data: BTreeMap<String, Arc<jitter::Initializer>>,
     reused_data: usize,
     backend: native::UnitBackend,
 }
@@ -60,7 +66,7 @@ impl jitter::Revision for View {
         &self.0.storage
     }
 
-    fn initialized(&self) -> &BTreeMap<String, jitter::Initializer> {
+    fn initialized(&self) -> &BTreeMap<String, Arc<jitter::Initializer>> {
         &self.0.data
     }
 
@@ -117,6 +123,7 @@ impl jitter::Codegen for Compiler {
 struct DataRecipe {
     key: proverb_codegen::ImageDataKey,
     functions: Vec<(u32, String)>,
+    tables: Vec<(u32, String)>,
 }
 
 /// What a session keeps from one request to the next. It fixes the native
@@ -124,22 +131,22 @@ struct DataRecipe {
 /// request that needs no other.
 pub struct Resources {
     idle: Mutex<Option<Box<Runner>>>,
+    last: Mutex<Option<program::Last>>,
     pub(super) factory: ImageFactory,
     memory: Arc<Memory>,
     recipes: Mutex<BTreeMap<String, DataRecipe>>,
-    runtime: OnceLock<std::io::Result<Arc<Runtime>>>,
 }
 
 impl Default for Resources {
     fn default() -> Self {
-        // What a test can map beyond what the compiler starts with.
-        const MEMORY: u64 = 1 << 30;
+        // A test can allocate what it could in an executable.
+        const MEMORY: u64 = u64::MAX;
         Self {
             idle: Mutex::default(),
+            last: Mutex::default(),
             factory: ImageFactory::new("/proc/self/exe", MEMORY),
             memory: Arc::default(),
             recipes: Mutex::default(),
-            runtime: OnceLock::new(),
         }
     }
 }
@@ -154,24 +161,17 @@ impl Resources {
         if let Some(runner) = self.idle.lock().expect("idle runner").take() {
             runner.close();
         }
+        if let Some(last) = self.last.lock().expect("last program").take() {
+            last.close();
+        }
     }
 
-    fn get(&self) -> Result<(Arc<Runtime>, Arc<dyn Store>)> {
-        if let Some(db) = crate::kv::database() {
-            return Ok((db.runtime.clone(), db.store()));
+    /// Where compiled functions go: into this database, if there is one.
+    fn store(&self, db: Option<&Arc<Database>>) -> Arc<dyn Store> {
+        match db {
+            Some(db) => db.clone(),
+            None => self.memory.clone(),
         }
-        let runtime = self
-            .runtime
-            .get_or_init(|| {
-                tokio::runtime::Builder::new_multi_thread()
-                    .worker_threads(2)
-                    .enable_all()
-                    .build()
-                    .map(Arc::new)
-            })
-            .as_ref()
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
-        Ok((runtime.clone(), self.memory.clone()))
     }
 }
 
@@ -179,6 +179,17 @@ impl Resources {
 /// or linked.
 pub(super) fn trace_objects() -> bool {
     std::env::var_os("PROVERB_JITTER_TIMINGS").is_some()
+}
+
+/// Where the slots of a unit's locals go.
+fn slot_storage() -> Vec<jitter::Zeroed> {
+    let storage = native::SLOT_STORAGE.into_iter();
+    let zeroed = storage.map(|(name, bytes, align)| jitter::Zeroed {
+        name: name.into(),
+        bytes: bytes as usize,
+        align: align as usize,
+    });
+    zeroed.collect()
 }
 
 pub struct Runner {
@@ -195,7 +206,7 @@ pub struct Runner {
 
 impl Runner {
     pub fn prepare(
-        resources: &Resources,
+        (resources, db): (&Resources, Option<&Arc<Database>>),
         verified: &VerifiedProgram,
         input: &Prepared<'_>,
         bridges: &BTreeSet<&str>,
@@ -240,18 +251,22 @@ impl Runner {
                     hit
                 }
                 None => {
-                    let mut functions = Vec::new();
+                    let (mut functions, mut tables) = (Vec::new(), Vec::new());
                     native::check_image_data(&data_item, |offset, target| {
-                        let gate = blake3::Hash::from(p.function_symbol(target))
-                            .to_hex()
-                            .to_string();
-                        functions.push((offset, gate));
+                        match target {
+                            Reference::Function(id) => {
+                                let gate = blake3::Hash::from(p.function_symbol(id));
+                                functions.push((offset, gate.to_hex().to_string()));
+                            }
+                            Reference::Static(id) => tables.push((offset, image_symbol(p, id))),
+                        }
                         Ok(())
                     })
                     .ok()?;
                     DataRecipe {
                         key: data_item.key(),
                         functions,
+                        tables,
                     }
                 }
             };
@@ -259,21 +274,17 @@ impl Runner {
                 native::image_bytes(&data_item).map_err(anyhow::Error::msg)
             });
             init.functions = recipe.functions.clone();
+            init.data = recipe.tables.clone();
             recipes.insert(name.clone(), recipe);
-            data.insert(name, init).is_none().then_some(())
+            data.insert(name, Arc::new(init)).is_none().then_some(())
         }) else {
             return Ok(None);
         };
-        let mut storage = Vec::new();
-        if catalog.uses_slot_stack() {
-            storage.extend(
-                native::SLOT_STORAGE.map(|(name, bytes, align)| jitter::Zeroed {
-                    name: name.into(),
-                    bytes: bytes as usize,
-                    align: align as usize,
-                }),
-            );
-        }
+        let storage = if catalog.uses_slot_stack() {
+            slot_storage()
+        } else {
+            vec![]
+        };
         for (linkage, name) in catalog.externals() {
             match linkage {
                 Linkage::Export(entry) if bridges.contains(entry.as_str()) => {
@@ -300,7 +311,7 @@ impl Runner {
         });
         let program = View(compiler.clone());
         timings.mark("jitter-catalog");
-        let (runtime, store) = resources.get()?;
+        let (runtime, store) = (crate::kv::runtime()?, resources.store(db));
         let trace = trace_objects().then(jitter::Timings::default);
         let client = Client::new(runtime.handle().clone(), store, compiler.clone())?;
         let traced = match &trace {

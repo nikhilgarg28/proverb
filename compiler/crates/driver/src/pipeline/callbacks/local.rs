@@ -1,7 +1,7 @@
 //! Give a directly called local closure a private single-method target.
 //! Construction remains at the let, including every alias establishing
 //! a loan. Ordinary resolution and checking run again on the entire block.
-use super::{Edit, K, Node, Tokens, input_type, parameters::arity};
+use super::{Edit, K, Node, Tokens, input_type, parameters::arity, signature};
 use proverb_resolve::{Def, Resolved, captures};
 use proverb_syntax::quote;
 use proverb_types::{Body, Selected, View};
@@ -65,7 +65,7 @@ pub(super) fn sites<'a>(
     let mut forwards = HashSet::new();
     let text = &resolved.world.file(file).text;
     for (&at, call) in &body.calls {
-        let callee = &checked.sigs.fns[call.function.0 as usize];
+        let callee = signature(&checked.sigs, call.function);
         let declaration = resolved
             .world
             .file(callee.file)
@@ -348,7 +348,7 @@ pub(super) fn lower(
             return None;
         }
         let expected = context.and_then(|(_, call, pos, args)| {
-            let sig = &checked.sigs.fns[call.function.0 as usize];
+            let sig = signature(&checked.sigs, call.function);
             let bound = sig
                 .bounds
                 .iter()
@@ -362,7 +362,7 @@ pub(super) fn lower(
             else {
                 return None;
             };
-            let method = &checked.sigs.fns[method.0 as usize];
+            let method = signature(&checked.sigs, *method);
             let inputs = proverb_types::closure_inputs(&checked.sigs, sig, pos, method);
             Some((inputs, args))
         });
@@ -441,7 +441,7 @@ pub(super) fn lower(
         // The binding creates the environment. The permission is borrowed
         // on each invocation, including calls through forwarded aliases.
         let power = made("Power");
-        let mut decl = quote!("trait" [interface] [scope.declarations] "{" [output] "type" [power] ": ?Discard + std::perm::Fungible; fn" [invoke] "(" [receiver] [inputs] ") ->" [result] "needs(&Self::" [power] "); }");
+        let mut decl = quote!("trait" [interface] [scope.declarations] "{" [output] "type" [power] ": ?Discard + ?Send + std::perm::Fungible; fn" [invoke] "(" [receiver] [inputs] ") ->" [result] "needs(&Self::" [power] "); }");
         // Supply explicit type evidence without giving the caller a name
         // for the callback type. The witness has zero runtime fields.
         let mut witness = Tokens::default();

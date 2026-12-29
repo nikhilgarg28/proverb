@@ -294,6 +294,7 @@ def operand (P : IProgram) (fr : Frame) : IOperand → M (Image × IType)
   | .bool b => pure (scalar (.bool b) 1, .bool)
   | .char c => pure (scalar (.char c) 4, .char)
   | .unit => pure (#[], .unit)
+  | .address _ => stuck "the address of a static outside the value of one"
   | .sizeOf t => do pure (scalar (.int (← size P t)) (ptrBytes P), usize P)
   | .alignOf t => do pure (scalar (.int (← lay P t).align) (ptrBytes P), usize P)
   | .isPointer t => pure (scalar (.bool (isPointer P t)) 1, .bool)
@@ -624,11 +625,48 @@ partial def exec (P : IProgram) (fr : Frame) : IStmt → M Flow
     let n ← asNat (← cell P fr n)
     writeImage d (Array.replicate n (Byte.start (.int b) 1))
     pure .normal
+  -- One thread runs, so a step is what it does alone, whatever its order.
+  | .fence _ => pure .normal
+  | .atomic op _ old at_ v => do
+    let (l, t) ← placeOf P fr at_
+    let ly ← lay P t
+    let n := ly.size
+    if l.off % ly.align != 0 then stuck "a misaligned atomic step"
+    let v ← v.mapM (operand P fr)
+    -- a `store` alone needs no value there
+    if op == .store then
+      let some (new, _) := v | stuck "an atomic store without its value"
+      writeImage l new
+      return .normal
+    let was ← readImage l n
+    let some dst := old | stuck "an atomic step whose value goes nowhere"
+    writeImage (← placeOf P fr dst).1 was
+    match op, v with
+    | .load, none => pure ()
+    | .swap, some (new, _) => writeImage l new
+    | _, some (b, _) => do
+      let some new := Run.atomicResult op (intType t) (← scalarAs t was) (← scalarAs t b)
+        | stuck "an atomic step on values of this type"
+      writeImage l (scalar new n)
+    | _, none => stuck "an atomic step without its value"
+    pure .normal
+  | .compareExchange _ _ done old at_ expected new => do
+    let (l, t) ← placeOf P fr at_
+    let was ← readImage l (← size P t)
+    let same := Run.sameCell (← scalarAs t was) (← cell P fr expected)
+    let new := (← operand P fr new).1
+    if same then writeImage l new
+    writeImage (← placeOf P fr old).1 was
+    writeImage (← placeOf P fr done).1 (scalar (.bool same) 1)
+    pure .normal
 
 end
 
 /-- The bytes a static of type `t` starts with. -/
 partial def initImage (P : IProgram) (t : IType) : IInit → M Image
+  | .value (.address x) => do
+    let some l := (← get).statics.lookup x | stuck s!"no static {x}"
+    return scalar (.ptr l.block l.off) (ptrBytes P)
   | .value o => do
     let fr : Frame := { locals := #[], types := #[] }
     return (← operand P fr o).1
@@ -651,12 +689,15 @@ partial def initImage (P : IProgram) (t : IType) : IInit → M Image
     if ts.length != xs.length then stuck "a static with other than its variant's payload"
     enumImage P n v (← (xs.zip ts).mapM fun (x, u) => initImage P u x)
 
-/-- Store every static before the run starts. -/
-def allocStatics (P : IProgram) : M Unit :=
-  P.statics.forM fun (name, t, init) => do
+/-- Store every static before the run starts. One may hold the address of
+another, or its own, so all have their place first. -/
+def allocStatics (P : IProgram) : M Unit := do
+  P.statics.forM fun (name, t, _) => do
     let l ← alloc (← size P t)
-    writeImage l (← initImage P t init)
     modify fun h => { h with statics := h.statics ++ [(name, l)] }
+  P.statics.forM fun (name, t, init) => do
+    let some l := (← get).statics.lookup name | stuck s!"no static {name}"
+    writeImage l (← initImage P t init)
 
 /-- The scalars of a value of type `t`, in order: what `core-run` prints. -/
 partial def cells (P : IProgram) (t : IType) (img : Image) : M (List Cell) := do

@@ -24,8 +24,8 @@ fn signature<'a>(p: &'a c::Program, name: &str) -> &'a c::FnSig {
 }
 
 fn drops(p: &c::Program, name: &str) -> usize {
-    let body = &p.bodies.iter().find(|(n, _)| n == name).unwrap().1;
-    serde_json::to_string(body)
+    let body = p.bodies.find(name).unwrap().read();
+    serde_json::to_string(&*body)
         .unwrap()
         .matches(proverb_elab::from_typed::DROP)
         .count()
@@ -375,8 +375,8 @@ fn borrowed_alive_lookup_fixes_the_key_and_prefers_an_unnamed_match() {
             // `needs` entries are ordinary parameters (RFC 0080 D3), so
             // the lookup lends one of them as an ordinary argument.
             let selected = &signature(p, &name).params[index].0;
-            let body = &p.bodies.iter().find(|(n, _)| n == &name).unwrap().1;
-            let mut stmt = body;
+            let body = p.bodies.find(&name).unwrap().read();
+            let mut stmt = &*body;
             while let c::Stmt::Var { rest, .. } | c::Stmt::LetE { rest, .. } = stmt {
                 stmt = rest;
             }

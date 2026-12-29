@@ -17,6 +17,7 @@
 //! each bound). Every node keeps its syntax node id, so a diagnostic or a
 //! core error maps back to its span.
 
+pub use proverb_intern::Name;
 use serde::{Deserialize, Serialize};
 
 /// The index of a canonical item path in [`TypedDecl::paths`]: a path such
@@ -49,7 +50,7 @@ pub struct NodeId(pub u32);
 pub struct TypedDecl {
     /// The declaration's own path is `paths[path]`.
     pub path: PathId,
-    pub paths: Vec<String>,
+    pub paths: Vec<Name>,
     pub file: u32,
     /// The path of the module of the declaration's file, such as
     /// `std::perm`: where its body is, for sealing (`core.check.sealed`).
@@ -171,6 +172,9 @@ pub struct TyParam {
     /// `T: ?Discard`: a value of the parameter may have no drop.
     #[serde(default)]
     pub maybe_linear: bool,
+    /// `T: ?Send`: a value of the parameter may have to stay on one thread.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub maybe_local: bool,
     /// `T: Copy`: a value of the parameter is copied, not moved.
     #[serde(default)]
     pub copy: bool,
@@ -459,6 +463,9 @@ pub struct PermDecl {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TraitDecl {
     pub type_params: Vec<TyParam>,
+    /// `trait T: ?Send`: a type that stays on one thread may implement it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub maybe_local: bool,
     /// Its opaque index parameters (`trait Tagged<by: AllocId>`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub indices: Vec<LogicalParam>,
@@ -488,6 +495,9 @@ pub struct AssocDecl {
     pub copy: bool,
     /// Declared `?Discard`.
     pub maybe_linear: bool,
+    /// Declared `?Send`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub maybe_local: bool,
     /// Declared `Logical`: a value of it is a logical value
     /// (`types.logical`), as one of a parameter with that bound is.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1607,6 +1617,10 @@ impl TypedDecl {
 
     pub fn path_of(&self, id: PathId) -> &str {
         &self.paths[id.0 as usize]
+    }
+
+    pub fn name_of(&self, id: PathId) -> Name {
+        self.paths[id.0 as usize]
     }
 
     /// What finds the proof at `node`; none for `check`.

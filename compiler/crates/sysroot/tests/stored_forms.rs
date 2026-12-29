@@ -42,9 +42,12 @@ fn bounds_read_back_with_any_fields_present() {
             st,
             &c::Bound {
                 r#trait: "T".into(),
-                args,
-                indices,
-                bindings,
+                args: args.into(),
+                indices: indices.into(),
+                bindings: bindings
+                    .iter()
+                    .map(|(n, t)| (n.into(), t.clone()))
+                    .collect(),
             },
         );
     }
@@ -101,6 +104,7 @@ fn fields_left_out_of_json_read_back() {
                 phantom: false,
                 sealed: None,
                 align: None,
+                order: None,
             },
         );
     }

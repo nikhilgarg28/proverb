@@ -1,0 +1,27 @@
+//~ exit 42
+// `main` asks for the right to act on the thread it runs on, beside two of
+// the roots (`thread.current`).
+use std::ops::abort;
+use std::perm::{Abort, Heap};
+use std::thread::{Current, ThreadId};
+
+fn draw<t: ThreadId>(n: u32) -> u32
+    needs(&Current<t>)
+{
+    n
+}
+
+fn checked<t: ThreadId>(n: u32) -> u32
+    needs(&Current<t>, &Abort)
+{
+    if n > 1000 {
+        abort();
+    }
+    draw<t>(n)
+}
+
+fn main<t: ThreadId>() -> u32
+    needs(Abort, &Current<t>, Heap)
+{
+    checked<t>(42u32)
+}
