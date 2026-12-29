@@ -4164,7 +4164,25 @@ impl Types<'_> {
                     };
                     at.push(self.type_arg_terms(node, ty)?[k].clone());
                 }
-                let value = t_::apps(t_::c(default, &[]), at);
+                // A default is written for a small carrier. At a large one it
+                // is its body there, as for a call of a logic fn.
+                let value = if args[..iface.params.len()].iter().any(|a| self.env.large(a)) {
+                    let given: Vec<_> = at.iter().collect();
+                    let body = self
+                        .definition(default)
+                        .filter(|def| def.holes.is_empty() && !def.opaque && !def.elided)
+                        .and_then(|def| Self::specialized_lambda(&def.ty, &def.value, &given));
+                    let Some(mut body) = body else {
+                        return unsupported(
+                            node,
+                            "a trait's own version of a logical member at a type this large",
+                        );
+                    };
+                    self.specialize_large(&mut body, 16);
+                    body
+                } else {
+                    t_::apps(t_::c(default, &[]), at)
+                };
                 fields.push(value);
                 continue;
             };
@@ -8743,7 +8761,13 @@ impl Types<'_> {
             return Ok(true);
         }
         let mut settled = true;
-        if let Some((name, _, args)) = spine(term) {
+        // Most applications are of neither kind. See that by the head
+        // alone, since this looks at every one in the term.
+        let head = super::trees::head_name(term);
+        if head.is_some_and(|name| {
+            name.ends_with(".interface.rec") || self.env.logic_generics.contains_key(name)
+        }) && let Some((name, _, args)) = spine(term)
+        {
             if let Some(base) = name.strip_suffix(".interface.rec")
                 && let Some(iface) = self
                     .env
@@ -8753,15 +8777,23 @@ impl Types<'_> {
                 && args.len() >= iface.params.len() + 3
             {
                 let n = iface.params.len();
+                let made = |receiver: &T| {
+                    spine(receiver).is_some_and(|(ctor, _, fields)| {
+                        ctor.strip_prefix("$semantic.")
+                            .unwrap_or(ctor)
+                            .strip_suffix(".mk")
+                            == Some(iface.name.as_str())
+                            && fields.len() == n + iface.members.len()
+                    })
+                };
+                // Evidence written out already is only read, and the one
+                // member taken from it is specialized below.
                 let mut receiver = args[n + 2].clone();
-                settled &= self.specialize_scoped(&mut receiver, fuel - 1, &mut None)?;
-                if let Some((ctor, _, fields)) = spine(&receiver)
-                    && ctor
-                        .strip_prefix("$semantic.")
-                        .unwrap_or(ctor)
-                        .strip_suffix(".mk")
-                        == Some(iface.name.as_str())
-                    && fields.len() == n + iface.members.len()
+                if !made(&receiver) {
+                    settled &= self.specialize_scoped(&mut receiver, fuel - 1, &mut None)?;
+                }
+                if made(&receiver)
+                    && let Some((_, _, fields)) = spine(&receiver)
                 {
                     let mut arm = args[n + 1];
                     for _ in &iface.members {
@@ -8770,11 +8802,11 @@ impl Types<'_> {
                         };
                         arm = body;
                     }
-                    if let T::Bound { i } = arm
-                        && (*i as usize) < iface.members.len()
+                    if let T::Bound { i } = *arm
+                        && (i as usize) < iface.members.len()
                     {
                         *term = t_::apps(
-                            fields[fields.len() - 1 - *i as usize].clone(),
+                            fields[fields.len() - 1 - i as usize].clone(),
                             args[n + 3..].iter().copied().cloned(),
                         );
                         return Ok(self.specialize_scoped(term, fuel - 1, site)? && settled);

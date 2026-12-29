@@ -109,7 +109,10 @@ def check_timeline(row):
                 budget(row, "finite-instantiation", (3, 10))
                 # This projected closure needs no complete specialization
                 # graph. Do not decode the generic library to skip its roots.
-                budget(row, "library-signatures", (800,), "decoded")
+                # Nearly all are read at admission (797 with atomics in std),
+                # which grows with std's intrinsics and tuple signatures. The
+                # program's own demand has its limit below.
+                budget(row, "library-signatures", (860,), "decoded")
                 # Three full typed headers today. Indexing names and locations
                 # must not deserialize all the standard methods.
                 if not row.get("verify_incremental"):

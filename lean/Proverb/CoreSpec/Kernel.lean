@@ -1401,6 +1401,9 @@ structure StructDecl where
   aligned to `n`, where `n` is a power of two up to `2^29` and they would be
   aligned to less. A const parameter may stand for `n`. -/
   align : Option Len := none
+  /-- The order of atomic steps that the struct is (`mach.atomic`), which has
+  no type parameters, indices or fields. -/
+  order : Option Order := none
 
 /-- `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`):
 its initializer is data. A string literal is a static of type `str`
@@ -6231,6 +6234,8 @@ def Program.check (P : Program) : Chk Unit := do
   for d in P.structs do
     if d.phantom && !d.fields.all (isPhantom { P with scope := d.typeParams } ·.2) then
       throw { decl := d.name, rule := "types.class.phantom", detail := "a field of a type declared Phantom has a runtime representation" }
+    if d.order.isSome && !(d.typeParams.isEmpty && d.indices.isEmpty && d.fields.isEmpty) then
+      throw { decl := d.name, rule := "core.check.prim", detail := "an order of atomic steps is a struct with no parameters or fields" }
   -- What tells an exact type nothing is a proof (`mach.type`).
   for d in P.structs do
     for (x, A) in d.indices do

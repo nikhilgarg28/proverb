@@ -9,6 +9,7 @@
 use foundation::proof::Goal;
 use foundation::logical::{
     Nat,
+    congr,
     funext,
     cell_ends_inside,
     add_mul,
@@ -25,7 +26,7 @@ use foundation::logical::{
     trans,
     zero_mul,
 };
-use foundation::marker::{Copy, Logical, TypeId};
+use foundation::marker::{Copy, Logical, TypeId, Typed};
 use foundation::option::Option;
 use foundation::bytes::{Addr, Block, fresh_bytes, grow, live, live_some, set, upd};
 use foundation::bytes::Mem as Raw;
@@ -302,6 +303,26 @@ logic fn pack_record<T: ?Discard + ?Send>(v: Snap<T>, copyable: bool, width: Nat
 
 pub logic fn rec_of<T: ?Discard + ?Send>(v: Snap<T>, copyable: bool) -> Rec {
     pack_record<T>(v, copyable, layout_size<T>())
+}
+
+// The type that the record of a place for atomic steps on a `T` is of. It is
+// private and nothing makes a value of it.
+struct AtomicPlace<T: Typed> {
+    _seal: (),
+}
+
+// A place that atomic steps use has a record that names its type and not its
+// value, which only a step can learn (`mach.atomic.step`). No value of a
+// program has this record, so no plain access of the place has a proof.
+pub logic fn atomic_rec<T: Typed>() -> Rec {
+    pack_record<AtomicPlace<T>>(snap!(AtomicPlace { _seal: () }), false, layout_size<T>())
+}
+
+// What atomic steps read and write: a number, or a pointer.
+#[derive(Logical, Copy)]
+pub enum Word {
+    Bits(Nat),
+    Place(Loc),
 }
 
 pub logic fn record_width<T: ?Discard + ?Send>(v: Snap<T>, cp: bool) -> @(
@@ -1079,7 +1100,8 @@ pub logic fn clearable_record(
     prove!(_) by |g: Goal| g.search(names!(clearable))
 }
 
-logic fn keep_record(a: Loc, size: Nat, b: Loc, old: Option<Rec>) -> Option<Rec> {
+// What a write of `size` bytes at `a` leaves of the record at `b`.
+pub logic fn keep_record(a: Loc, size: Nat, b: Loc, old: Option<Rec>) -> Option<Rec> {
     match old {
         Option::None => Option::None,
         Option::Some(r) => if store_hits(a, size, b, r.width) {
@@ -1100,6 +1122,137 @@ pub logic fn after_store(m: Mem, a: Loc, fresh: Rec) -> Mem {
         a,
         Option::Some(fresh),
     )
+}
+
+// A write changes no block and no tag.
+pub logic fn after_store_blocks(m: Mem, a: Loc, fresh: Rec) -> @(
+    after_store(m, a, fresh).raw === m.raw
+) {
+    _
+}
+
+pub logic fn after_store_tags(m: Mem, a: Loc, fresh: Rec) -> @(
+    after_store(m, a, fresh).tags === m.tags
+) {
+    _
+}
+
+// A write reaches records of its own block only.
+pub logic fn hits_inside(
+    a: Loc,
+    size: Nat,
+    b: Loc,
+    width: Nat,
+    h: @(store_hits(a, size, b, width) === true),
+) -> @(a.addr().blk === b.addr().blk) {
+    if s: same(a, b) {
+        let e = same_eq(a, b, _);
+        congr(e, |l: Loc| l.addr().blk)
+    } else {
+        if d: decide!(a.addr.blk === b.addr.blk) {
+            let e: @(a.addr.blk === b.addr.blk) = _;
+            e
+        } else {
+            let n: @(store_hits(a, size, b, width) === false) = prove!(_)
+                by |g: Goal| g.simplify(names!(store_hits)).check();
+            unreachable(_)
+        }
+    }
+}
+
+// A write that ends before a place leaves the record there.
+pub logic fn misses_later(
+    a: Loc,
+    size: Nat,
+    b: Loc,
+    width: Nat,
+    d: @(a !== b),
+    o: @(a.addr().off + size <= b.addr().off),
+) -> @(store_hits(a, size, b, width) === false) {
+    if h: store_hits(a, size, b, width) {
+        let n = same_other(a, b, d);
+        let e = hits_inside(a, size, b, width, _);
+        let c: @(a.addr.blk === b.addr.blk) = e;
+        let v: @(overlaps(a.addr.off, size, b.addr.off, width) === true) = prove!(_)
+            by |g: Goal| g.search(names!(store_hits));
+        let i = overlap_is(a.addr.off, size, b.addr.off, width, v);
+        let o2: @(a.addr.off + size <= b.addr.off) = o;
+        unreachable(_)
+    } else {
+        _
+    }
+}
+
+// A write that starts after a record leaves it. A record of no bytes counts
+// as one, unless the write has none either.
+pub logic fn misses_earlier(
+    a: Loc,
+    size: Nat,
+    b: Loc,
+    width: Nat,
+    d: @(a !== b),
+    o: @(size === 0 || (width !== 0 && b.addr().off + width <= a.addr().off)),
+) -> @(store_hits(a, size, b, width) === false) {
+    if h: store_hits(a, size, b, width) {
+        let n = same_other(a, b, d);
+        let e = hits_inside(a, size, b, width, _);
+        let c: @(a.addr.blk === b.addr.blk) = e;
+        let v: @(overlaps(a.addr.off, size, b.addr.off, width) === true) = prove!(_)
+            by |g: Goal| g.search(names!(store_hits));
+        let i = overlap_is(a.addr.off, size, b.addr.off, width, v);
+        let o2: @(size === 0 || (width !== 0 && b.addr.off + width <= a.addr.off)) = o;
+        match o2 {
+            Or::Left @ z => unreachable(_),
+            Or::Right @ w => {
+                let s = span_some(width, _);
+                unreachable(_)
+            },
+        }
+    } else {
+        _
+    }
+}
+
+pub logic fn clearable_by(
+    m: Mem,
+    a: Loc,
+    size: Nat,
+    h: @(
+        forall |b: Loc|
+            forall |r: Rec|
+                (m.recs)(b) === Option::Some(r) && store_hits(a, size, b, r.width) === true
+                    ==> r.copyable === true
+    ),
+) -> @(clearable(m, a, size)) {
+    h
+}
+
+pub logic fn keep_record_none(a: Loc, size: Nat, b: Loc) -> @(
+    keep_record(a, size, b, Option::None) === Option::None
+) {
+    _
+}
+
+pub logic fn keep_record_missed(
+    a: Loc,
+    size: Nat,
+    b: Loc,
+    r: Rec,
+    m: @(store_hits(a, size, b, r.width) === false),
+) -> @(keep_record(a, size, b, Option::Some(r)) === Option::Some(r)) {
+    prove!(_) by |g: Goal| g.simplify(names!(keep_record)).check()
+}
+
+// The records after a write, place by place.
+pub logic fn after_store_at(m: Mem, a: Loc, fresh: Rec, b: Loc) -> @(
+    (after_store(m, a, fresh).recs)(b)
+        === if same(a, b) {
+            Option::Some(fresh)
+        } else {
+            keep_record(a, fresh.width, b, (m.recs)(b))
+        }
+) {
+    _
 }
 
 // Heap proves this stronger condition for an empty cell. Other Corps

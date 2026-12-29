@@ -242,6 +242,7 @@ impl StructDecl {
             phantom: _,
             sealed: _,
             align: _,
+            order: _,
         } = self;
         ty_params(type_params, m);
         logical(indices, m);

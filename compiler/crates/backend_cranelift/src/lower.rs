@@ -1304,6 +1304,13 @@ impl Lower<'_, '_> {
             }
         })
     }
+    /// Store the value that an atomic step found.
+    fn store_old(&mut self, old: &Option<Place>, ty: TypeId, value: ir::Value) {
+        if let Some(old) = old {
+            let (to, _) = self.place(old);
+            self.store(to, Value { ty, value });
+        }
+    }
     /// Return whether control can reach the following statement.
     fn stmt(&mut self, id: StmtId) -> Result<bool> {
         match &self.f.statements[id.0] {
@@ -1343,6 +1350,75 @@ impl Lower<'_, '_> {
                 self.b.call_memmove(self.shared.target, dst, src, n);
                 self.b.ins().jump(done, &[]);
                 self.b.switch_to_block(done);
+            }
+            // Cranelift's atomic steps are all sequentially consistent, which
+            // is every order's step or a stronger one.
+            Stmt::Fence(_) => {
+                self.b.ins().fence();
+            }
+            Stmt::Atomic {
+                op, old, at, value, ..
+            } => {
+                let value = value.as_ref().map(|v| self.operand(v).value);
+                let (ptr, ty) = self.place(at);
+                let flags = MemFlagsData::new();
+                let Some(value) = value else {
+                    let t = self.scalar(ty).ok_or("an atomic step on a wide value")?;
+                    let found = self.b.ins().atomic_load(t, flags, ptr);
+                    self.store_old(old, ty, found);
+                    return Ok(true);
+                };
+                let signed = matches!(
+                    self.shared.p.types[ty.0],
+                    Type::Integer { signed: true, .. }
+                );
+                use ir::AtomicRmwOp as R;
+                let rmw = match op {
+                    AtomicOp::Store => {
+                        self.b.ins().atomic_store(flags, value, ptr);
+                        return Ok(true);
+                    }
+                    AtomicOp::Swap => R::Xchg,
+                    AtomicOp::Add => R::Add,
+                    AtomicOp::Sub => R::Sub,
+                    AtomicOp::And => R::And,
+                    AtomicOp::Or => R::Or,
+                    AtomicOp::Xor => R::Xor,
+                    AtomicOp::Min if signed => R::Smin,
+                    AtomicOp::Min => R::Umin,
+                    AtomicOp::Max if signed => R::Smax,
+                    AtomicOp::Max => R::Umax,
+                    AtomicOp::Load | AtomicOp::CompareExchange | AtomicOp::Fence => {
+                        return Err("an atomic step with a value it doesn't take".into());
+                    }
+                };
+                let t = self.scalar(ty).ok_or("an atomic step on a wide value")?;
+                let found = self.b.ins().atomic_rmw(t, flags, rmw, ptr, value);
+                self.store_old(old, ty, found);
+            }
+            Stmt::CompareExchange {
+                done,
+                old,
+                at,
+                expected,
+                new,
+                ..
+            } => {
+                let expected = self.operand(expected).value;
+                let new = self.operand(new).value;
+                let (ptr, ty) = self.place(at);
+                let flags = MemFlagsData::new();
+                let found = self.b.ins().atomic_cas(flags, ptr, expected, new);
+                let same = self.b.ins().icmp(IntCC::Equal, found, expected);
+                let (to, bool) = self.place(done);
+                self.store(
+                    to,
+                    Value {
+                        ty: bool,
+                        value: same,
+                    },
+                );
+                self.store_old(&Some(old.clone()), ty, found);
             }
             Stmt::SetBytes(dst, b, n) => {
                 let dst = self.operand(dst).value;

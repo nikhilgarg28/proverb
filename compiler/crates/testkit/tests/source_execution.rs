@@ -71,6 +71,21 @@ fn lists_grow_in_an_arena_and_in_an_arena_inside_it() {
 }
 
 #[test]
+fn atomic_steps_wrap_around_and_go_by_the_sign() {
+    assert_source_returns_42(include_str!("source-runs/atomic-steps.prvb"));
+}
+
+#[test]
+fn the_last_owner_gets_the_value_and_the_last_handle_frees_the_block() {
+    assert_source_returns_42(include_str!("source-runs/arc-owners.prvb"));
+}
+
+#[test]
+fn two_owners_change_one_number() {
+    assert_source_returns_42(include_str!("source-runs/arc-of-atomic.prvb"));
+}
+
+#[test]
 fn an_arena_takes_its_pages_from_any_allocator_and_uses_them_again() {
     assert_source_returns_42(include_str!("source-runs/arena-pages.prvb"));
 }

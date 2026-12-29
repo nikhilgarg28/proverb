@@ -125,7 +125,7 @@ fn renamed(p: &Value, prefix: &str) -> Value {
             Value::Array(items) => items.iter_mut().for_each(|v| rename(v, own, prefix)),
             // These hold words of the format, which can also be names.
             Value::Object(items) => (items.iter_mut())
-                .filter(|(key, _)| !["op", "intrinsic"].contains(&key.as_str()))
+                .filter(|(key, _)| !["op", "intrinsic", "order"].contains(&key.as_str()))
                 .for_each(|(_, v)| rename(v, own, prefix)),
             _ => {}
         }

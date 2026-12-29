@@ -1702,6 +1702,15 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         typed::common_align_further(s.al, a.addr().off, k, d, s.power, power, _, m)
     }
 
+    logic fn block_align_least(s: Snap<Self>) -> @(
+        is_pow2(Self::block_align(s)) && Self::align(s) <= Self::block_align(s)
+    ) {
+        let own = Self::parts(s);
+        let power: @(is_pow2(s.al)) = s.power;
+        let within = typed::common_align_ok(s.al, a.addr().off, power);
+        _
+    }
+
     fn split_at(self, k: Nat) -> (b: Loc, m: Nat, l: Bytes<a, k>, r: Bytes<b, m>)
         needs(@(0 < k && k < n))
         gives(
@@ -11334,6 +11343,14 @@ logic fn held_some(p: CellSides, h: @(cell_held(p) === true)) -> @(cell_some(p) 
 }
 
 impl Corp for Heap {
+    logic fn brings(_l: Loc, _w: Word, d: HeapStake) -> Prop {
+        d === <HeapStake as Charter>::empty()
+    }
+
+    logic fn overwritten(_l: Loc) -> Prop {
+        true === true
+    }
+
     logic fn books(v: View, x: HeapStake) -> Prop {
         hbooks(v, x)
     }
@@ -14063,6 +14080,364 @@ logic fn portion_extent<T: ?Discard + ?Send>(a: Loc, s: Snap<Slot<T>>, f: Frac, 
                     fits_says((w.blocks)(a.addr().blk), a.addr().off, sz, al)(fits),
                 ),
             )
+        },
+    )
+}
+
+// ---------------------------------------------------------------------
+// Filling and emptying a whole cell, seen by the Heap
+// ---------------------------------------------------------------------
+
+logic fn room_in<T: ?Discard + ?Send>(
+    v: View,
+    a: Loc,
+    f: @(fits_in((v.blocks)(a.addr().blk), a.addr().off, layout_size<T>(), layout_align<T>())),
+) -> @(seen::room<T>((v.blocks)(a.addr().blk), a)) {
+    fits_says((v.blocks)(a.addr().blk), a.addr().off, layout_size<T>(), layout_align<T>())(f)
+}
+
+logic fn untouched(
+    a: Loc,
+    w: Nat,
+    l: Loc,
+    o: Option<Rec>,
+    h: @(forall |z: Rec| o === Option::Some(z) ==> store_hits(a, w, l, z.width) === false),
+) -> @(keep_record(a, w, l, o) === o) {
+    match o {
+        Option::None => keep_record_none(a, w, l),
+        Option::Some(r) => keep_record_missed(a, w, l, r, h(r)(_)),
+    }
+}
+
+// A cell of a `T`, and what it holds.
+logic fn whole_cell<T: ?Discard + ?Send>(a: Loc, r: Option<Rec>) -> HeapStake {
+    one_cell(a, CellSides::whole(layout_size<T>(), layout_align<T>(), r))
+}
+
+logic fn cell_in<T: ?Discard + ?Send>(
+    a: Loc,
+    r: Rec,
+    width: @(r.width === layout_size<T>()),
+    v: View,
+    rest: HeapStake,
+    h: @(hbooks(v, hjoin(whole_cell<T>(a, Option::None), rest))),
+) -> @(
+    seen::room<T>((v.blocks)(a.addr().blk), a) && clear(v, a, layout_size<T>())
+        && hbooks(written(v, a, r), hjoin(whole_cell<T>(a, Option::Some(r)), rest))
+) {
+    let says = agrees_of(v, hjoin(whole_cell<T>(a, Option::None), rest), h);
+    let f = cell_facts(v, a, layout_size<T>(), layout_align<T>(), Option::None, rest, says);
+    let miss: @(
+        forall |b: Loc|
+            forall |z: Rec|
+                (v.recs)(b) === Option::Some(z)
+                    ==> store_hits(a, layout_size<T>(), b, z.width) === false
+    ) =
+        |b: Loc| |z: Rec| |e: @((v.recs)(b) === Option::Some(z))| empty_misses_in(
+            v,
+            a,
+            layout_size<T>(),
+            layout_align<T>(),
+            rest,
+            says,
+            b,
+            z,
+            e,
+        );
+    let one = room_in<T>(v, a, _);
+    let two =
+        clear_of(
+            v,
+            a,
+            layout_size<T>(),
+            |b: Loc| |z: Rec| |
+                e: @(
+                    (v.recs)(b) === Option::Some(z)
+                        && store_hits(a, layout_size<T>(), b, z.width) === true
+                ),
+            | {
+                let n = miss(b)(z)(_);
+                let no: @(true === false) = _;
+                unreachable(_)
+            },
+        );
+    let er: @(forall |l: Loc| same(a, l) === false ==> (written(v, a, r).recs)(l) === (v.recs)(l)) =
+        |l: Loc| |d: @(same(a, l) === false)| {
+            let x = written_at(v, a, r, l);
+            let m: @(
+                forall |z: Rec|
+                    (v.recs)(l) === Option::Some(z) ==> store_hits(a, r.width, l, z.width) === false
+            ) =
+                |z: Rec| |e: @((v.recs)(l) === Option::Some(z))| logical::subst(
+                    logical::sym(width),
+                    |n: Nat| store_hits(a, n, l, z.width) === false,
+                    miss(l)(z)(e),
+                );
+            let y = untouched(a, r.width, l, (v.recs)(l), m);
+            prove!(_) by |g: Goal| g.simplify(names!(written_at, untouched)).check()
+        };
+    let ea: @((written(v, a, r).recs)(a) === Option::Some(r)) = {
+        let x = written_at(v, a, r, a);
+        let s = same_refl(a);
+        prove!(_) by |g: Goal| g.simplify(names!(written_at, same_refl)).check()
+    };
+    let three =
+        swap_books(
+            v,
+            written(v, a, r),
+            a,
+            layout_size<T>(),
+            layout_align<T>(),
+            Option::None,
+            Option::Some(r),
+            rest,
+            h,
+            seen::written_blocks(v, a, r),
+            er,
+            ea,
+            |z: Rec| |e: @(Option::Some(r) === Option::Some(z))| logical::trans(
+                some_width(r, z, e),
+                width,
+            ),
+        );
+    _
+}
+
+logic fn cell_out<T: ?Discard + ?Send>(
+    a: Loc,
+    r: Rec,
+    v: View,
+    rest: HeapStake,
+    h: @(hbooks(v, hjoin(whole_cell<T>(a, Option::Some(r)), rest))),
+) -> @(
+    seen::room<T>((v.blocks)(a.addr().blk), a) && (v.recs)(a) === Option::Some(r)
+        && hbooks(removed(v, a), hjoin(whole_cell<T>(a, Option::None), rest))
+) {
+    let says = agrees_of(v, hjoin(whole_cell<T>(a, Option::Some(r)), rest), h);
+    let f = cell_facts(v, a, layout_size<T>(), layout_align<T>(), Option::Some(r), rest, says);
+    let one = room_in<T>(v, a, _);
+    let two: @((v.recs)(a) === Option::Some(r)) = _;
+    let er: @(forall |l: Loc| same(a, l) === false ==> (removed(v, a).recs)(l) === (v.recs)(l)) =
+        |l: Loc| |d: @(same(a, l) === false)| prove!(_)
+            by |g: Goal| g.simplify(names!(removed_at)).check();
+    let ea: @((removed(v, a).recs)(a) === Option::None) = prove!(_)
+        by |g: Goal| g.simplify(names!(removed_at, same_refl)).check();
+    let three =
+        swap_books(
+            v,
+            removed(v, a),
+            a,
+            layout_size<T>(),
+            layout_align<T>(),
+            Option::Some(r),
+            Option::None,
+            rest,
+            h,
+            seen::removed_blocks(v, a),
+            er,
+            ea,
+            |z: Rec| |e: @(Option::None === Option::Some(z))| {
+                let no = no_width(z, e);
+                unreachable(_)
+            },
+        );
+    _
+}
+
+// ---------------------------------------------------------------------
+// Cells for atomic steps
+// ---------------------------------------------------------------------
+
+logic fn shared_cell<T: Typed>(a: Loc) -> HeapStake {
+    whole_cell<T>(a, Option::Some(atomic_rec<T>()))
+}
+
+logic fn emptied_is<T: ?Discard + ?Send>() -> @(emptied<T>() === Slot::Uninit) {
+    _
+}
+
+logic fn emptied_cell<T: ?Discard + ?Send>(a: Loc) -> @(
+    cell_of<T>(a, emptied<T>()) === whole_cell<T>(a, Option::None)
+) {
+    _
+}
+
+logic fn nothing_lies(l: Loc, w: Word) -> @(
+    <Heap as Corp>::brings(l, w, <HeapStake as Charter>::empty())
+) {
+    _
+}
+
+logic fn nothing_else(l: Loc, w: Word, d: HeapStake, h: @(<Heap as Corp>::brings(l, w, d))) -> @(
+    d === <HeapStake as Charter>::empty()
+) {
+    h
+}
+
+logic fn all_overwritten(l: Loc) -> @(<Heap as Corp>::overwritten(l)) {
+    _
+}
+
+logic fn nothing_owned() -> @(atomic::may_lie<Heap>(<HeapStake as Charter>::empty())) {
+    atomic::bare_may<Heap>(
+        <HeapStake as Charter>::empty(),
+        atomic::bare_of<Heap>(<HeapStake as Charter>::empty(), |l: Loc| Heap::owns_empty(l)),
+    )
+}
+
+logic fn beside_nothing(x: HeapStake) -> @(
+    <HeapStake as Charter>::join(x, <HeapStake as Charter>::empty()) === x
+) {
+    <HeapStake as Charter>::unit(x)
+}
+
+logic fn shared_steps<T: Typed>(a: Loc) -> @(atomic::steps_at<Heap, T>(shared_cell<T>(a), a)) {
+    atomic::steps_at_of<Heap, T>(
+        shared_cell<T>(a),
+        a,
+        |v: View| |rest: HeapStake| |
+            h: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(shared_cell<T>(a), rest))),
+        | {
+            let e = cell_out<T>(a, atomic_rec<T>(), v, rest, h);
+            let r: @(seen::room<T>((v.blocks)(a.addr().blk), a)) = _;
+            let s = room_some<T>((v.blocks)(a.addr().blk), a, r);
+            _
+        },
+    )
+}
+
+logic fn room_some<T: ?Discard + ?Send>(b: Option<Block>, a: Loc, h: @(seen::room<T>(b, a))) -> @(
+    matches!(b, Option::Some(_))
+) {
+    match b {
+        Option::Some(_k) => _,
+        Option::None => {
+            let no: @(true === false) = h;
+            unreachable(_)
+        },
+    }
+}
+
+logic fn shared_begins<T: Typed>(a: Loc, w: Word) -> @(
+    atomic::begins<Heap, T>(
+        cell_of<T>(a, emptied<T>()),
+        a,
+        w,
+        <HeapStake as Charter>::empty(),
+        shared_cell<T>(a),
+    )
+) {
+    let from: @(cell_of<T>(a, emptied<T>()) === whole_cell<T>(a, Option::None)) =
+        emptied_cell<T>(a);
+    let to: @(
+        <HeapStake as Charter>::join(shared_cell<T>(a), <HeapStake as Charter>::empty())
+            === shared_cell<T>(a)
+    ) =
+        beside_nothing(shared_cell<T>(a));
+    begins_by<Heap, T>(
+        cell_of<T>(a, emptied<T>()),
+        a,
+        w,
+        <HeapStake as Charter>::empty(),
+        shared_cell<T>(a),
+        nothing_lies(a, w),
+        nothing_owned(),
+        |v: View| |rest: HeapStake| |
+            h: @(
+                <Heap as Corp>::books(
+                    v,
+                    <HeapStake as Charter>::join(cell_of<T>(a, emptied<T>()), rest),
+                )
+            ),
+        | {
+            let h1: @(hbooks(v, hjoin(whole_cell<T>(a, Option::None), rest))) =
+                logical::subst(from, |x: HeapStake| hbooks(v, hjoin(x, rest)), h);
+            let f = cell_in<T>(a, atomic_rec<T>(), _, v, rest, h1);
+            let k: @(
+                <Heap as Corp>::books(
+                    written(v, a, atomic_rec<T>()),
+                    <HeapStake as Charter>::join(
+                        <HeapStake as Charter>::join(
+                            shared_cell<T>(a),
+                            <HeapStake as Charter>::empty(),
+                        ),
+                        rest,
+                    ),
+                )
+            ) =
+                logical::subst(
+                    stake_sym(to),
+                    |x: HeapStake| <Heap as Corp>::books(
+                        written(v, a, atomic_rec<T>()),
+                        <HeapStake as Charter>::join(x, rest),
+                    ),
+                    _,
+                );
+            _
+        },
+    )
+}
+
+logic fn shared_ends<T: Typed + atomic::Atom>(a: Loc) -> @(
+    atomic::ends<Heap, T>(
+        shared_cell<T>(a),
+        a,
+        |_w: Word| |_d: HeapStake| cell_of<T>(a, emptied<T>()),
+    )
+) {
+    let to: @(cell_of<T>(a, emptied<T>()) === whole_cell<T>(a, Option::None)) = emptied_cell<T>(a);
+    ends_by<Heap, T>(
+        shared_cell<T>(a),
+        a,
+        |_w: Word| |_d: HeapStake| cell_of<T>(a, emptied<T>()),
+        |w: Word| |d: HeapStake| |v: View| |rest: HeapStake| |
+            b: @(<Heap as Corp>::brings(a, w, d)),
+        | |
+            h: @(
+                <Heap as Corp>::books(
+                    v,
+                    <HeapStake as Charter>::join(
+                        <HeapStake as Charter>::join(shared_cell<T>(a), d),
+                        rest,
+                    ),
+                )
+            ),
+        | {
+            let e0: @(d === <HeapStake as Charter>::empty()) = nothing_else(a, w, d, b);
+            let h1 =
+                logical::subst(
+                    e0,
+                    |x: HeapStake| <Heap as Corp>::books(
+                        v,
+                        <HeapStake as Charter>::join(
+                            <HeapStake as Charter>::join(shared_cell<T>(a), x),
+                            rest,
+                        ),
+                    ),
+                    h,
+                );
+            let h2: @(hbooks(v, hjoin(shared_cell<T>(a), rest))) =
+                logical::subst(
+                    beside_nothing(shared_cell<T>(a)),
+                    |x: HeapStake| <Heap as Corp>::books(v, <HeapStake as Charter>::join(x, rest)),
+                    h1,
+                );
+            let e = cell_out<T>(a, atomic_rec<T>(), v, rest, h2);
+            let k: @(
+                <Heap as Corp>::books(
+                    removed(v, a),
+                    <HeapStake as Charter>::join(cell_of<T>(a, emptied<T>()), rest),
+                )
+            ) =
+                logical::subst(
+                    stake_sym(to),
+                    |x: HeapStake| <Heap as Corp>::books(
+                        removed(v, a),
+                        <HeapStake as Charter>::join(x, rest),
+                    ),
+                    _,
+                );
+            _
         },
     )
 }

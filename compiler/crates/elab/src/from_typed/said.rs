@@ -113,6 +113,7 @@ said! {
         large_types,
         semantic_access,
         semantic_traits,
+        carrier_records,
         decidable,
         unnamed,
     }

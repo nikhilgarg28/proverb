@@ -2407,8 +2407,14 @@ impl<'a> Emit<'a> {
             written[r].1.is_some_and(|w| {
                 w.kind() != K::ProofType
                     && (crate::items::logical_type_node(&reader, file, w)
-                        || matches!(self.view.kind(parts[r]), Kind::Associated(id, token, ..)
-                            if crate::items::associated_logical(&reader, id, token)))
+                        || match self.view.kind(parts[r]) {
+                            Kind::Associated(id, token, ..) => {
+                                crate::items::associated_logical(&reader, id, token)
+                            }
+                            // a type parameter bound `Logical` (`S: Charter`)
+                            Kind::Param(i) => f.generics.get(i as usize).is_some_and(|g| g.logical),
+                            _ => false,
+                        })
             })
         };
         let last = parts.len().saturating_sub(1);
