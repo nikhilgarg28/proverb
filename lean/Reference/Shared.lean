@@ -46,6 +46,8 @@ inductive Direction where
 
 inductive Tree where
   | done
+  | implicitReturn
+  | afterTerminal (terminal following : Tree)
   | ret (a : Atom)
   | bind (x : String) (value : Atom) (next : Tree)
   | call (fn arg : String) (next : Tree)

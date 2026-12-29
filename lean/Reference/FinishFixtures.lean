@@ -104,7 +104,7 @@ def mutArg : Parser (String × String) := do
 
 -- Only a function block has an implicit unit return. A branch falls through.
 partial def block (result : Ty) (outer : Bool) : Parser Tree := do
-  if ← eat "}" then return if outer then .ret .unit else .done
+  if ← eat "}" then return if outer then .implicitReturn else .done
   if ← eat "loop" then
     want "{"
     let b ← block result false
@@ -112,8 +112,15 @@ partial def block (result : Ty) (outer : Bool) : Parser Tree := do
   if (← peek) == "break" || (← peek) == "continue" then
     let way := if (← pop) == "break" then Direction.leave else Direction.again
     discard (eat ";")
+    if ← eat "}" then return .transfer way
+    return .afterTerminal (.transfer way) (← block result outer)
+  if ← eat "return" then
+    let a ← if (← peek) == ";" || (← peek) == "}" then pure Atom.unit else atom result
+    if ← eat ";" then
+      if ← eat "}" then return .ret a
+      return .afterTerminal (.ret a) (← block result outer)
     want "}"
-    return .transfer way
+    return .ret a
   if ← eat "if" then
     let x ← pop
     want "{"
@@ -194,6 +201,8 @@ def resolve (p : String) (layer : Layer (Bindings → Tree)) (env : Bindings) : 
   | .transfer d => .transfer d
   | .loop _ b k => .loop (b env) (k env)
   | .done => .done
+  | .implicitReturn => .implicitReturn
+  | .afterTerminal t k => .afterTerminal (t env) (k env)
   | .ret a => .ret (use a)
   | .bind x a k => .bind (fresh x) (use a) (k ((x,fresh x)::env))
   | .pending x t k => .pending (fresh x) t (k ((x,fresh x)::env))

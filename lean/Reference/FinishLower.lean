@@ -15,6 +15,13 @@ inductive Goal (T : Type) where
   | apart (x y : T)
   | lt (x y : T)
 
+-- spec: values.exclusive.elements
+def valuesExclusiveElements [DecidableEq T] : Rule (T × T) (T × T) where
+  id := "values.exclusive.elements"
+  applies _ := true
+  says := fun (a,b) =>
+    {checks := [decide (a ≠ b)], answers := [("separation obligation", (a,b))]}
+
 def Goal.prop (K : Logic T L) : Goal T → L
   | .bound x n => K.inBounds x (K.lenOf (.lit n))
   | .apart x y => K.ne x y
@@ -148,8 +155,9 @@ def lower (K : Logic T L) (s : Search T L) (h : Header)
     let b ← indexTerm K c.before (p ++ ".right") j
     let first ← fill K s h c.before (p ++ ".left") (.bound a n)
     let second ← fill K s h c.before (p ++ ".right") (.bound b n)
-    let goal ← Build.act (lowerAt p "values.exclusive.elements") (Goal.apart a b)
-    let d ← fill K s h c.before (p ++ ".apart") goal
+    let (leftIndex,rightIndex) ← RuleSite.one .lower (p ++ ".apart") "separation obligation"
+      (a,b) [valuesExclusiveElements]
+    let d ← fill K s h c.before (p ++ ".apart") (.apart leftIndex rightIndex)
     let left ← Build.act (coreAt (p ++ ".left") "core.check.element")
       (Arg.mut (.elem (.loc x) (← operand p (.copy (.loc i))) first))
     let right ← Build.act (coreAt (p ++ ".right") "core.check.element")
@@ -168,7 +176,7 @@ def lower (K : Logic T L) (s : Search T L) (h : Header)
     let r ← lower K s h edge (p ++ ".no") (← closeAt p (cleanup "false") jump) b
     let body ← lower K s h edge (p ++ ".next") k next
     let arms ← forkBody p c l r
-    Build.act (coreAt p "core.check.join") (split p j arms body)
+    return split p j arms body
 
 def assemble (K : Logic T L) (s : Search T L) (p : Input) : Build (Body T L) := do
   let typed ← typing p
@@ -178,11 +186,13 @@ def assemble (K : Logic T L) (s : Search T L) (p : Input) : Build (Body T L) := 
   .evidence (coreAt "body" "core.syntax.functions")
     (FnChecks K (declarations K typed.world) (typed.header.sig K) out) (.done out)
 
-def program (K : Logic T L) (s : Search T L) (p : Input) : Work (Body T L) :=
-  (assemble K s p).run Work.done
+def programWith (K : Logic T L) (s : Search T L) (e : Enabled) (p : Input) : Work (Body T L) :=
+  (assemble K s p).run e Work.done
+
+def program (K : Logic T L) (s : Search T L) (p : Input) := programWith K s allRules p
 
 def Pipeline (K : Logic T L) (s : Search T L) (e : Enabled) (p : Input) :=
-  Work.Walk e (program K s p)
+  Work.Walk e (programWith K s e p)
 
 theorem exactly_one (K : Logic T L) (s : Search T L) (e : Enabled) (p : Input) :
     ∃ r, Pipeline K s e p r ∧ ∀ t, Pipeline K s e p t → t = r :=

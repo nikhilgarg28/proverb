@@ -51,3 +51,25 @@ drops.
 
 Found by comparing the end of a labeled block with the exits of a loop. It
 does not depend on labels.
+
+### 2026-12-29, PR #1004
+
+The shared Lean model accepts the same split when both arms explicitly
+break. The compiler rejects it with P0305.
+
+```proverb
+struct R { n: u32 }
+impl Drop for R { fn drop(&mut self) {} }
+fn consume(r: R) {}
+fn f(c: bool, r: R) {
+    loop { if c { consume(r); break; } else { break; } }
+}
+```
+
+There are two readings to resolve. The ordinary join rule may cover any
+meeting of paths, including breaks, so the second arm drops its whole
+value. A stricter reading could require equal incoming states at loop
+exits, which would make the compiler's rejection intentional. The review
+recommends the ordinary join reading. Chapter 13 excludes partially moved
+shapes at loop exits, and the example uses only whole and moved states.
+The model continues to accept it while this is open.

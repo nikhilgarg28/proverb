@@ -48,15 +48,17 @@ macro "deriveFile" : tactic => `(tactic| (
   · decide +kernel))
 
 structure Case where
+  name : String
   inputs : List Input
   status : Status
   checked : Verdict inputs status
 
 macro "witness " name:ident " from " ps:term " expect " v:term : command => do
   let input := Lean.mkIdent (name.getId ++ `inputs)
+  let label := Lean.Syntax.mkStrLit name.getId.toString
   `(section
     def $input := $ps
-    def $name : Case := ⟨$input, $v, by deriveFile⟩
+    def $name : Case := ⟨$label, $input, $v, by deriveFile⟩
     end)
 
 
@@ -74,9 +76,9 @@ theorem Case.derivation (c : Case) (m : p ∈ c.inputs) :
     Pipeline logic search allRules p (task p).result :=
   Work.derive (File.ready c.checked.1 m) allRules
 
-theorem Case.knockout (c : Case) (m : p ∈ c.inputs) (hit : tag ∈ (task p).used) :
-    ∃ n, n.rule = tag ∧ Pipeline logic search (withoutRule tag) p (.unspecified n tag) ∧
-      ∀ r, Pipeline logic search (withoutRule tag) p r → r = .unspecified n tag := by
+theorem Case.traceKnockout (c : Case) (m : p ∈ c.inputs) (hit : tag ∈ (task p).used) :
+    ∃ n, n.rule = tag ∧ Work.Walk (withoutRule tag) (task p) (.unspecified n (.disabled tag)) ∧
+      ∀ r, Work.Walk (withoutRule tag) (task p) r → r = .unspecified n (.disabled tag) := by
   obtain ⟨n,eq,w⟩ := Work.remove_one (File.ready c.checked.1 m) hit
   exact ⟨n,eq,w,fun _ q => Work.unique q w⟩
 
@@ -157,7 +159,7 @@ witness review_nested from fixture% "finish/review/nested.prvb" expect none
 witness review_swap_in_arm from fixture% "finish/review/swap_in_arm.prvb" expect none
 witness review_armlet from fixture% "finish/review/armlet.prvb" expect none
 witness review_alias from fixture% "finish/review/alias.prvb" expect none
-witness review_same from fixture% "finish/review/same.prvb" expect (some (.reject "values.exclusive"))
+witness review_same from fixture% "finish/review/same.prvb" expect (some (.reject "values.exclusive.elements"))
 witness review_two_ifs from fixture% "finish/review/two_ifs.prvb" expect none
 witness review_both from fixture% "finish/review/both.prvb" expect none
 witness review_moved_local from fixture% "finish/review/moved_local.prvb" expect none
@@ -175,7 +177,7 @@ witness review_fielddrop from fixture% "finish/review/fielddrop.prvb" expect non
 witness joins_nested_swap from fixture% "finish/joins/nested_swap.prvb" expect none
 witness joins_both_lets from fixture% "finish/joins/both_lets.prvb" expect none
 witness joins_different from fixture% "finish/joins/different.prvb" expect none
-witness joins_alias_same from fixture% "finish/joins/alias_same.prvb" expect (some (.reject "values.exclusive"))
+witness joins_alias_same from fixture% "finish/joins/alias_same.prvb" expect (some (.reject "values.exclusive.elements"))
 witness joins_loop_write from fixture% "finish/joins/loop_write.prvb" expect none
 witness joins_loop_read from fixture% "finish/joins/loop_read.prvb" expect (some (.reject "values.open.join"))
 witness joins_loop_bad_back from fixture% "finish/joins/loop_bad_back.prvb" expect (some (.reject "core.check.loop"))
@@ -187,7 +189,20 @@ def review := [review_twice, review_nested, review_swap_in_arm, review_armlet, r
   review_twodrops, review_fielddrop]
 def joins := [joins_nested_swap, joins_both_lets, joins_different, joins_alias_same,
   joins_loop_write, joins_loop_read, joins_loop_bad_back, joins_loop_break]
-def corpus := baseline ++ review ++ joins
+-- The rejected loop is review item 2, with a live control for the other arm.
+witness unreachableLoop from fixture% "finish/rules/unreachable-loop.prvb"
+    expect (some (.reject "ops.reachable"))
+witness afterReturn from fixture% "finish/rules/after-return.prvb"
+    expect (some (.reject "ops.reachable"))
+witness conditionalReturn from fixture% "finish/rules/conditional-return.prvb"
+    expect none
+witness noBreak from fixture% "finish/rules/no-break.prvb"
+    expect (some (.reject "ops.reachable"))
+
+def corpus := baseline ++ review ++ joins ++ [unreachableLoop, afterReturn, conditionalReturn, noBreak]
+
+def programsUsing (id : String) : List String :=
+  (corpus.filter fun c => c.inputs.any fun p => (task p).used.contains id).map Case.name
 
 def decided := corpus.filter fun c => match c.status with
   | some (.gap _) => false
@@ -196,29 +211,65 @@ def decided := corpus.filter fun c => match c.status with
 def traces (cases : List Case) := (cases.flatMap Case.inputs).map fun p => (task p).used
 def ids (cases : List Case) := (traces cases).flatten.eraseDups
 
--- Every rule seen in the suite has a decided body to which Case.knockout
+-- Every rule seen in the suite has a decided body to which Case.traceKnockout
 -- applies. No separate syntax inventory is consulted by the pipeline.
-#guard corpus.length == 56
-#guard decided.length == 49
-#guard (corpus.filter (fun c => c.status.isNone)).length == 30
+#guard corpus.length == 60
+#guard decided.length == 53
+#guard (corpus.filter (fun c => c.status.isNone)).length == 31
 #guard (ids corpus).all (fun id => id ∈ ids decided)
-#guard (ids corpus).length == 41
-#guard (corpus.flatMap Case.inputs).length == 116
+#guard (corpus.flatMap Case.inputs).length == 122
 
 -- Disable each rule on every decided body. Check the first point of
 -- failure, and retain the verdict when the body did not use that rule.
 def exercise (p : Input) (tags : List String) : Bool :=
   let w := task p
   tags.all fun id =>
-    let r := w.replay (withoutRule id)
+    let enabled := withoutRule id
+    let r := (programWith logic search enabled p).replay enabled
     if id ∈ w.used then
       match r with
-      | .unspecified n why => n.rule == id && why == id
+      | .unspecified n (.disabled why) => n.rule == id && why == id
+      | .unspecified _ (.silent part) =>
+        match id with
+        | "values.open.join" => part == "join allowed" || part == "use allowed"
+        | "core.check.join" => part == "join allowed"
+        | "values.modes.bare" => part == "value mode"
+        | "values.exclusive.elements" => part == "separation obligation"
+        | "ops.reachable" => part == "statement reachable"
+        | _ => false
       | _ => false
     else decide (status r = status w.result)
 
 #guard (decided.flatMap Case.inputs).all (exercise · (ids corpus))
+-- Plant an incompatible answer beside the actual Core join rule.
+def contradictoryJoin : Rule CoreJoinInput Bool where
+  id := "test.refuse-join"
+  applies _ := true
+  says _ := {checks := [false], answers := [("join allowed", false)]}
+
+def joinWith (rules : List (Rule CoreJoinInput Bool)) :
+    Work Bool :=
+  (RuleSite.one .core "test.join" "join allowed" ⟨[],[]⟩ rules).run allRules Work.done
+
+#guard status (joinWith [coreCheckJoin,contradictoryJoin]).result ==
+  some (.conflict "join allowed" "core.check.join" "test.refuse-join")
+#guard status (joinWith [contradictoryJoin,coreCheckJoin]).result ==
+  some (.conflict "join allowed" "test.refuse-join" "core.check.join")
+#guard status (joinWith []).result == some (.silent "join allowed")
+
+def joinParts (parts : List (String × Claims Bool)) :=
+  RuleSite.resolve ["join allowed","incoming shapes agree"] parts
+
+def separateAnswers : List (String × Claims Bool) :=
+  [("a",{answers := [("join allowed",true)]}),
+   ("b",{answers := [("incoming shapes agree",false)]})]
+
+#guard match joinParts separateAnswers, joinParts separateAnswers.reverse with
+  | .ok a, .ok b => a == [("join allowed",true),("incoming shapes agree",false)] && a == b
+  | _, _ => false
+
 #print axioms corpus
-#print axioms Case.knockout
+#print axioms Case.traceKnockout
 #print axioms exactly_one
+#print axioms RuleSite.mergeAnswers_order
 end Reference.Shared.Sample

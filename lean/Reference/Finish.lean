@@ -1,5 +1,5 @@
 import Reference.Shared
-import Reference.Walk
+import Reference.RuleSite
 
 namespace Reference.Shared
 open Proverb.CoreSpec
@@ -7,6 +7,8 @@ open Proverb.CoreSpec
 inductive Problem where
   | reject (id : String)
   | gap (why : String)
+  | silent (part : String)
+  | conflict (part left right : String)
   deriving DecidableEq, Repr
 
 abbrev Names := List (String × Ty)
@@ -37,12 +39,16 @@ abbrev Status := Option Problem
 def status : Work.Outcome α → Status
   | .accept _ => none
   | .reject n => some (.reject n.rule)
-  | .unspecified _ why => some (.gap why)
+  | .unspecified _ (.unmodelled why) | .unspecified _ (.disabled why) => some (.gap why)
+  | .unspecified _ (.silent part) => some (.silent part)
+  | .unspecified _ (.conflict part left right) => some (.conflict part left right)
 
 -- One structural traversal supplies child continuations to node-local
 -- algebras. A continuation receives its own state, never the sibling's.
 inductive Layer (α : Type u) where
   | done
+  | implicitReturn
+  | afterTerminal (terminal following : α)
   | ret (a : Atom)
   | bind (x : String) (a : Atom) (k : α)
   | call (f x : String) (k : α)
@@ -63,12 +69,14 @@ def Tree.written : Tree → List String
   | .loop a b | .tailIf _ a b => a.written ++ b.written
   | .assign x _ k => x :: k.written
   | .bind _ _ k | .call _ _ k | .statement _ k | .pending _ _ k | .valueIf _ _ _ _ k => k.written
-  | .ret _ | .done | .transfer _ => []
+  | .afterTerminal _ _ | .ret _ | .done | .implicitReturn | .transfer _ => []
 
 def Tree.fold (alg : String → Layer α → α) (p : String) : Tree → α
   | .transfer d => alg p (.transfer d)
   | .loop body k => alg p (.loop body.written (body.fold alg (p ++ ".body")) (k.fold alg (p ++ ".next")))
   | .done => alg p .done
+  | .implicitReturn => alg p .implicitReturn
+  | .afterTerminal t k => alg p (.afterTerminal (t.fold alg (p ++ ".end")) (k.fold alg (p ++ ".next")))
   | .ret a => alg p (.ret a)
   | .bind x a k => alg p (.bind x a (k.fold alg (p ++ ".next")))
   | .call f x k => alg p (.call f x (k.fold alg (p ++ ".next")))
@@ -121,6 +129,8 @@ def typeNode (w : World) (r : Ty) (p : String) (layer : Layer Typing) : Typing :
   | .transfer _ => pure ()
   | .loop _ b k => b env; k env
   | .done => pure ()
+  | .implicitReturn => check (some .unit) (some r)
+  | .afterTerminal t k => t env; k env
   | .ret a => check (some (← typeAtom w env p a)) (some r)
   | .bind x a k =>
     let t ← typeAtom w env p a
@@ -156,7 +166,44 @@ def typeNode (w : World) (r : Ty) (p : String) (layer : Layer Typing) : Typing :
     Build.test (atType p "ops.statement.result") (decide (left = .unit))
     k env
 
+-- spec: ops.reachable
+def opsReachable : Rule Bool Bool where
+  id := "ops.reachable"
+  applies _ := true
+  says reachable := {checks := [reachable], answers := [("statement reachable", reachable)]}
+
+structure Reach where
+  finishes : Bool := true
+  breaksHere : Bool := false
+  check : Bool → Build Unit := fun _ => pure ()
+
+-- Written control flow, independent of values and proof search. A block
+-- consumes its inner loop's breaks. The implicit unit return isn't a statement.
+def Reach.thenBlock (a b : Reach) : Reach :=
+  ⟨a.finishes && b.finishes, a.breaksHere || (a.finishes && b.breaksHere), fun canEnter => do
+    a.check canEnter
+    b.check (canEnter && a.finishes)⟩
+
+def reachNode (p : String) (node : Layer Reach) : Reach :=
+  let check := fun r => RuleSite.one .typing p "statement reachable" r [opsReachable] *> pure ()
+  let statement : Reach := {check}
+  match node with
+  | .done | .implicitReturn => {}
+  | .afterTerminal a b => a.thenBlock b
+  | .ret _ => { statement with finishes := false }
+  | .transfer d => { statement with finishes := false, breaksHere := d == .leave }
+  | .loop _ body next =>
+    (⟨body.breaksHere,false,fun r => check r *> body.check r⟩ : Reach).thenBlock next
+  | .branch _ yes no next =>
+    (⟨yes.finishes || no.finishes, yes.breaksHere || no.breaksHere,
+      fun r => check r *> yes.check r *> no.check r⟩ : Reach).thenBlock next
+  | .tailIf _ yes no =>
+    ⟨false, yes.breaksHere || no.breaksHere,fun r => check r *> yes.check r *> no.check r⟩
+  | .bind _ _ k | .call _ _ k | .elements _ _ _ _ k | .statement _ k
+  | .pending _ _ k | .assign _ _ k | .valueIf _ _ _ _ k => statement.thenBlock k
+
 def typing (p : Input) : Build Input := do
+  (p.body.fold reachNode "body").check true
   let env := p.header.params.map fun (x,_,t) => (x,t)
   for (x,d) in p.world.records do
     Build.test (atType x "types.class.copy") (!d.copy || (!d.drop && d.fields.all (p.world.copyTy ·.2)))

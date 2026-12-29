@@ -105,25 +105,72 @@ def listedAt (p : String) (s : Flow T L) (writes xs : List String) : List (Liste
   let names := (s.locals.map Prod.fst).filter (fun x => x ∈ writes && x ∉ xs)
   names.map fun x => {place := x, var := "$at." ++ p ++ "." ++ x}
 
+inductive JoinAnswer where
+  | allowed (yes : Bool)
+  | unavailable (locals : List String)
+  deriving DecidableEq
+
+abbrev ArrivingShapes := List (String × ArrivalMerge.Policy × List Shape)
+
+inductive JoinInput where
+  | arrivals (locals : ArrivingShapes)
+  | useUnavailable
+
+-- spec: values.open.join
+def valuesOpenJoin : Rule JoinInput JoinAnswer where
+  id := "values.open.join"
+  applies _ := true
+  says
+    | .useUnavailable => {checks := [false], answers := [("use allowed", .allowed false)]}
+    | .arrivals locals =>
+      let shapes := locals.map fun (x,p,xs) => (x,ArrivalMerge.merge p xs)
+      let allowed := shapes.all fun (_,r) => r.isOk
+      let unavailable := shapes.filterMap fun (x,r) =>
+        match r with | .ok (some .moved) => some x | _ => none
+      {checks := [allowed], answers :=
+        [("join allowed", .allowed allowed), ("unavailable locals", .unavailable unavailable)]}
+
+structure CoreJoinInput where
+  arrivals : ArrivingShapes
+  unavailable : List String
+
+-- spec: core.check.join
+def coreCheckJoin : Rule CoreJoinInput Bool where
+  id := "core.check.join"
+  applies _ := true
+  says input :=
+    let allowed := input.arrivals.all fun (x,p,xs) =>
+      match classify .ordinary p xs with
+      | none => false
+      | some sh => decide ((sh = .moved) ↔ x ∈ input.unavailable)
+    {checks := [allowed], answers := [("join allowed", allowed)]}
+
 def reconcile (K : Logic T L) (w : World) (h : Header) (p : String) (site : JoinState.Site)
     (s : Flow T L) (edges : At (Flow T L)) (writes : List String) : Build (JoinSummary T L) := do
   let node := Node.mk .source p "values.open.join"
-  let seen := s.locals.map fun (x,l) => (policy w s x l, shapes edges x)
-  if seen.any (fun (_,ss) => ss.isNone) then return ← .blocked node "partial arrival"
-  if site = .top && seen.any (fun (_,ss) => mixed (ss.getD [])) then
+  let some seen := s.locals.mapM (fun (x,l) =>
+      (shapes edges x).map fun ss => (x,policy w s x l,ss))
+    | return ← .blocked node "partial arrival"
+  if site = .top && seen.any (fun (_,_,ss) => mixed ss) then
     return ← .reject ⟨.core,p,"core.check.loop"⟩
-  let xs := (s.locals.map Prod.fst).filter fun x => edges.any fun (_,t) => moved t x
-  Build.test node (seen.all fun (pol,ss) => (ArrivalMerge.merge pol (ss.getD [])).isOk)
+  let answers ← RuleSite.run .source p ["join allowed","unavailable locals"] (.arrivals seen) [valuesOpenJoin]
+  let some (.unavailable xs) := answers.lookup "unavailable locals"
+    | return ← RuleSite.silent .source p "unavailable locals"
   let arrivals := edges.map fun (tag,t) =>
     let a := leaveArm w s t
     let d := clean w a.after xs.reverse
     (tag,{a with after := d.after,cleanup := a.cleanup ++ d.cleanup})
-  let rule := if site = .ordinary then "core.check.join" else "core.check.loop"
   let post := arrivals.map fun (tag,a) => (tag,a.after)
-  Build.test ⟨.core,p,rule⟩ (s.locals.all fun (x,l) =>
-    match (shapes post x).bind (classify site (policy w s x l)) with
-    | none => false
-    | some sh => decide ((sh = .moved) ↔ x ∈ xs))
+  if site = .ordinary then
+    let some seen := s.locals.mapM (fun (x,l) =>
+        (shapes post x).map fun ss => (x,policy w s x l,ss))
+      | return ← .blocked ⟨.core,p,coreCheckJoin.id⟩ "partial arrival"
+    discard (RuleSite.one .core p "join allowed" ⟨seen,xs⟩ [coreCheckJoin])
+  else
+    Build.test ⟨.core,p,"core.check.loop"⟩ (s.locals.all fun (x,l) =>
+      match (shapes post x).bind (classify site (policy w s x l)) with
+      | none => false
+      | some sh => decide ((sh = .moved) ↔ x ∈ xs))
   let ls := listedAt p s writes xs
   let facts := h.needs.zipIdx.map fun (_,n) =>
     let x := "$h" ++ toString n
@@ -205,12 +252,27 @@ structure Selected (T L : Type) where
 def Selected.wrap (a : Selected T L) (k : Plan T L) :=
   match a.unpack with | none => k | some x => .unpack x k
 
+inductive BareAnswer where
+  | copy | move
+  deriving DecidableEq
+
+-- spec: values.modes.bare
+def valuesModesBare : Rule (Option (Bool × Access)) BareAnswer where
+  id := "values.modes.bare"
+  applies _ := true
+  says
+    | some (true,_) => {answers := [("value mode", .copy)]}
+    | some (false,.owned) => {answers := [("value mode", .move)]}
+    | _ => {checks := [false]}
+
 def whole (s : Context T L) (p x : String) : Build (CTy T L × Access × T) :=
-  let n := src p "values.modes.bare"
+  let n := src p "values.place"
   match s.flow.lookup x with
   | some ⟨ty,m,.whole y⟩ => Build.act n (ty,m,y)
-  | some ⟨_,_,.moved⟩ =>
-    .reject (if x ∈ s.joined then src p "values.open.join" else n)
+  | some ⟨_,_,.moved⟩ => do
+    if x ∈ s.joined then
+      discard (RuleSite.one .source p "use allowed" .useUnavailable [valuesOpenJoin])
+    Build.reject n
   | _ => .blocked n "unavailable projection"
 
 def select (K : Logic T L) (w : World) (s : Context T L) (p : String)
@@ -221,11 +283,20 @@ def select (K : Logic T L) (w : World) (s : Context T L) (p : String)
   | .num v n z => lit (.int n z false) (.int v n z false)
   | .bool b => lit .bool (.bool b)
   | .localVar x =>
-    let (ty,m,y) ← whole s p x
-    let n := src p "elab.decides"
-    if w.copies ty then Build.act n ⟨ty,.copy (.loc x),y,s.flow,none⟩
-    else if m == .owned then Build.act n ⟨ty,.move (.loc x),y,take s.flow x,none⟩
-    else .blocked n "move from borrowed place"
+    match s.flow.lookup x with
+    | some ⟨ty,m,.whole y⟩ =>
+      if !w.copies ty && m != .owned then
+        return ← .blocked (src p valuesModesBare.id) "move from borrowed place"
+      let mode ← RuleSite.one .source p "value mode" (some (w.copies ty,m)) [valuesModesBare]
+      match mode with
+      | .copy => return ⟨ty,.copy (.loc x),y,s.flow,none⟩
+      | .move => return ⟨ty,.move (.loc x),y,take s.flow x,none⟩
+    | some ⟨_,_,.moved⟩ =>
+      if x ∈ s.joined then
+        discard (RuleSite.one .source p "use allowed" .useUnavailable [valuesOpenJoin])
+      discard (RuleSite.one .source p "value mode" none [valuesModesBare])
+      Build.blocked (src p valuesModesBare.id) "unavailable projection"
+    | _ => .blocked (src p valuesModesBare.id) "unavailable projection"
   | .field x f =>
     let (ty,m,y) ← whole s p x
     let some fs := w.fields ty | return ← .blocked (src p "types.struct") "fields"
@@ -254,6 +325,8 @@ def sourceNode (K : Logic T L) (w : World) (h : Header) (p : String)
   let step := src p "elab.decides"
   match node with
   | .done => return (.done,s)
+  | .implicitReturn => Build.act step (.ret (.const .unit) (exits w s.flow),s)
+  | .afterTerminal t _ => t s
   | .transfer d =>
     if !s.inLoop then return ← .reject (src p "ops.loop")
     Build.act (src p "ops.loop") (.transfer d,
@@ -276,10 +349,10 @@ def sourceNode (K : Logic T L) (w : World) (h : Header) (p : String)
     if !scalar h'.result then return ← .blocked step "non-scalar result"
     let a ← select K w s p (.localVar x)
     let c := {target := f,before := s.flow,after := a.after : Call T L}
-    Build.act step (.result c a.op h'.result.core (exits w a.after),{s with flow := a.after})
+    Build.act step (.result c a.op h'.result.core (exits w a.after),{s with flow := a.after, live := false})
   | .ret a =>
     let v ← select K w s p a
-    Build.act step (v.wrap (.ret v.op (exits w v.after)),{s with flow := v.after})
+    Build.act step (v.wrap (.ret v.op (exits w v.after)),{s with flow := v.after, live := false})
   | .bind x a k =>
     let v ← select K w s p a
     let t ← Build.act (src p "values.local") (v.after.addLocal x {ty := v.ty,content := .whole v.value})
@@ -294,7 +367,6 @@ def sourceNode (K : Logic T L) (w : World) (h : Header) (p : String)
     let (.array v (.lit n),.lent true,y) ← whole s p x | return ← .blocked step "array access"
     let (_,_,a) ← whole s p i
     let (_,_,b) ← whole s p j
-    if a = b then return ← .reject (src p "values.exclusive")
     let some callee := w.functions.lookup f | return ← .blocked step "callee"
     let post ← Build.act (src p "core.check.call.part") (writePair K w s.flow v y a b x callee p)
     let (rest,u) ← k {s with flow := post, writes := x::s.writes}

@@ -18,31 +18,38 @@ structure Node where
   rule : String
   deriving DecidableEq, Repr
 
+inductive Gap where
+  | unmodelled (reason : String)
+  | disabled (rule : String)
+  | silent (part : String)
+  | conflict (part left right : String)
+  deriving DecidableEq, Repr
+
 inductive Work (α : Type) where
   | done (output : α)
   | advance (atNode : Node) (next : Work α)
   | evidence (atNode : Node) (required : Prop) (next : Work α)
   | reject (atNode : Node)
-  | blocked (atNode : Node) (why : String)
+  | blocked (atNode : Node) (why : Gap)
 
 -- Compose node-local rules by passing their successors directly. Binding
 -- two pieces does not traverse or copy the first piece's entire trace.
 structure Build (α : Type) where
-  run : {β : Type} → (α → Work β) → Work β
+  run : {β : Type} → Enabled → (α → Work β) → Work β
 
 namespace Build
 variable {α β : Type}
 
-def done (a : α) : Build α := ⟨fun k => k a⟩
+def done (a : α) : Build α := ⟨fun _ k => k a⟩
 instance : Monad Build where
   pure := done
-  bind w f := ⟨fun k => w.run (fun a => (f a).run k)⟩
+  bind w f := ⟨fun e k => w.run e (fun a => (f a).run e k)⟩
 
-def act (n : Node) (v : α) : Build α := ⟨fun k => .advance n (k v)⟩
-def reject (n : Node) : Build α := ⟨fun _ => .reject n⟩
-def blocked (n : Node) (why : String) : Build α := ⟨fun _ => .blocked n why⟩
+def act (n : Node) (v : α) : Build α := ⟨fun _ k => .advance n (k v)⟩
+def reject (n : Node) : Build α := ⟨fun _ _ => .reject n⟩
+def blocked (n : Node) (why : String) : Build α := ⟨fun _ _ => .blocked n (.unmodelled why)⟩
 def evidence (n : Node) (p : Prop) (b : Build α) : Build α :=
-  ⟨fun k => .evidence n p (b.run k)⟩
+  ⟨fun e k => .evidence n p (b.run e k)⟩
 def test (n : Node) (b : Bool) : Build Unit :=
   if b then act n () else .reject n
 
@@ -53,7 +60,7 @@ variable {α : Type}
 inductive Outcome (α : Type) where
   | accept (value : α)
   | reject (n : Node)
-  | unspecified (n : Node) (why : String)
+  | unspecified (n : Node) (why : Gap)
 
 -- A blocked rule has no transition. A disabled rule cannot advance OR
 -- reject. Its continuation is irrelevant, even when that contains a fault.
@@ -62,10 +69,10 @@ inductive Step (e : Enabled) : Work α → Except Node (Work α) → Prop
   | evidence : e n.rule = true → p → Step e (.evidence n p k) (.ok k)
   | reject : e n.rule = true → Step e (.reject n) (.error n)
 
-def location : Work α → Option (Node × String)
+def location : Work α → Option (Node × Gap)
   | .done _ => none
   | .blocked n why => some (n,why)
-  | .advance n _ | .reject n | .evidence n _ _ => some (n,n.rule)
+  | .advance n _ | .reject n | .evidence n _ _ => some (n,.disabled n.rule)
 
 inductive Walk (e : Enabled) : Work α → Outcome α → Prop
   | done : Walk e (.done a) (.accept a)
@@ -149,8 +156,8 @@ def Ready : Work α → Prop
 def replay (e : Enabled) : Work α → Outcome α
   | .done a => .accept a
   | .advance n k | .evidence n _ k =>
-    if e n.rule then replay e k else .unspecified n n.rule
-  | .reject n => if e n.rule then .reject n else .unspecified n n.rule
+    if e n.rule then replay e k else .unspecified n (.disabled n.rule)
+  | .reject n => if e n.rule then .reject n else .unspecified n (.disabled n.rule)
   | .blocked n why => .unspecified n why
 
 def result (w : Work α) := replay allRules w
@@ -173,7 +180,7 @@ theorem derive {w : Work α} (h : Ready w) (e : Enabled) : Walk e w (replay e w)
     · exact .stuck rfl (by intro t s; cases s; contradiction)
 
 theorem remove_one {w : Work α} (ok : Ready w) (hit : tag ∈ used w) :
-    ∃ n, n.rule = tag ∧ Walk (withoutRule tag) w (.unspecified n tag) := by
+    ∃ n, n.rule = tag ∧ Walk (withoutRule tag) w (.unspecified n (.disabled tag)) := by
   induction w with
   | done | blocked => cases hit
   | reject n =>
