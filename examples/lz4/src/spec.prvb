@@ -49,6 +49,38 @@ pub logic fn roundtrip(
         i < length(input) ==> u8::model(read_at(out, i, _)) === u8::model(read_at(input, i, _))
 );
 
+// Long literal blocks have a token, zero or more 255 bytes, a remainder
+// and the data. Even a multiple of 255 needs the final zero.
+pub prop LongEncoding(block: Bytes, data: Bytes) {
+    Encoded(src: Nat, b: @(0 < length(block))) => {
+        u8::model(read_at(block, 0, b)) === 240
+            && super::LongBlock(block, length(data), src, length(data))
+            && src + length(data) === length(block)
+            && forall |i: Nat|
+                i < length(data)
+                    ==> u8::model(read_at(block, src + i, _)) === u8::model(read_at(data, i, _))
+    }
+}
+
+// The number of 255 bytes is block.len() - input.len() - 2.
+// Its two bounds say exactly that it is floor((input.len() - 15) / 255).
+pub fn encode_long(input: &[u8], block: &mut [u8])
+    needs(
+        @(input.len() + 2 <= block.len()),
+        @(15 + 255 * (block.len() - input.len() - 2) <= input.len()),
+        @(input.len() < 15 + 255 * (block.len() - input.len() - 2) + 255),
+    )
+    gives(@LongEncoding(snapshots(snap!(final!(block))), snapshots(snap!(input))));
+
+// The data argument is logical. Recovery only needs the block at runtime.
+pub fn unpack_long<data: Bytes>(block: &[u8], out: &mut [u8]) -> (n: usize)
+    needs(@LongEncoding(snapshots(snap!(block)), data), @(length(data) <= out.len()))
+    gives(
+        @(n === length(data)),
+        @(n <= final!(out).len()),
+        @(forall |i: Nat| i < length(data) ==> final!(out)[i] === u8::model(read_at(data, i, _))),
+    );
+
 // Scenario template. Proverb checks the completed copy in impl.prvb.
 #[cfg(false)]
 fn encode_then_decode(input: &[u8], block: &mut [u8], out: &mut [u8])
@@ -61,4 +93,21 @@ fn encode_then_decode(input: &[u8], block: &mut [u8], out: &mut [u8])
         by {
             todo
         };
+}
+
+// The returned proof quantifies over the original input. This copy needs no holes.
+#[cfg(false)]
+fn long_roundtrip(input: &[u8], block: &mut [u8], out: &mut [u8])
+    needs(
+        @(input.len() <= out.len()),
+        @(input.len() + 2 <= block.len()),
+        @(15 + 255 * (block.len() - input.len() - 2) <= input.len()),
+        @(input.len() < 15 + 255 * (block.len() - input.len() - 2) + 255),
+    )
+{
+    encode_long(&input, &mut block);
+    let data = snapshots(snap!(input));
+    let n = unpack_long<data>(&block, &mut out);
+    prove!(n === input.len());
+    prove!(forall |i: Nat| i < input.len() ==> out[i] === input[i]);
 }

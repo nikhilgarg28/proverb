@@ -13,7 +13,7 @@ HERE = Path(__file__).resolve().parent
 # Pin the intended holes. Losing an entire template must fail the comparison.
 SCENARIOS = {
     "hashmap": {"overwrite": 2, "erase_other": 1},
-    "lz4": {"encode_then_decode": 1},
+    "lz4": {"encode_then_decode": 1, "long_roundtrip": 0},
     "json": {"locate_then_emit": 1},
     "bplus": {"round_trip": 1, "partition": 1},
     "allocators": {"two_sizes": 1, "reclaim": 2},
@@ -164,6 +164,36 @@ def reject_always_none(driver, root):
     print("json always returning None rejected at the return", flush=True)
 
 
+def reject_cut_extension(driver, root):
+    """Stop after the first 255 even though another byte is required."""
+    path = root / "src" / "lib.prvb"
+    source = path.read_bytes()
+    guard = b"if pos >= input.len() {"
+    start = source.index(guard, source.index(b"fn read_length("))
+    edited = source[:start] + source[start:].replace(guard, b"if pos >= input.len() || n > 15 {", 1)
+    goal = edited.index(b"_no:", start)
+    require_rejection(driver, root, path, edited, goal)
+    print("lz4 premature rejection of extended lengths caught at the refusal", flush=True)
+
+
+def reject_length_only(driver, root):
+    """Weaken just the public byte guarantee and its matching implementation signature."""
+    spec = root / "src" / "spec.prvb"
+    path = root / "src" / "impl.prvb"
+    public = spec.read_bytes()
+    source = path.read_bytes()
+    post = b"        @(forall |i: Nat| i < length(data) ==> final!(out)[i] === u8::model(read_at(data, i, _))),\n"
+    result = b"return n # (_, _, _);"
+    if public.count(post) != 1 or source.count(post) != 1 or source.count(result) != 1:
+        raise ValueError("expected the byte guarantee and its proof slot")
+    edited = source.replace(post, b"").replace(result, b"return n # (_, _);")
+    goal = edited.index(b"prove!(forall", edited.index(b"fn long_roundtrip("))
+    spec.write_bytes(public.replace(post, b""))
+    require_rejection(driver, root, path, edited, goal)
+    spec.write_bytes(public)
+    print("lz4 length alone failed at the byte equality in long_roundtrip", flush=True)
+
+
 def require_rejection(driver, root, path, edited, goal):
     source = path.read_bytes()
     path.write_bytes(edited)
@@ -193,6 +223,9 @@ def exercise(driver, package, proofs):
         omit_proofs(driver, root, proofs)
         if package == "hashmap":
             reject_empty_slot(driver, root)
+        if package == "lz4":
+            reject_cut_extension(driver, root)
+            reject_length_only(driver, root)
         if package == "json":
             reject_always_none(driver, root)
         path.write_text(source.replace(original, replacement))

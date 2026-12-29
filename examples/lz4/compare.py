@@ -1,4 +1,4 @@
-"""Feed blocks from liblz4 to the public Proverb decoder and compare every byte."""
+"""Check both directions against liblz4, including the literal encoder."""
 
 from ctypes import CDLL, create_string_buffer
 from ctypes.util import find_library
@@ -24,6 +24,38 @@ def array(data):
     return "[" + ", ".join(map(str, data)) + "]"
 
 
+def literal_cases(lib):
+    """Use the format arithmetic independently, then check that liblz4 reads the bytes."""
+    rnd = random.Random(123)
+    for n in (1, 14, 15, 16, 269, 270, 271, 524, 525, 526):
+        data = rnd.randbytes(n)
+        if n < 15:
+            encoder = "encode_short"
+            encoded = bytes([n << 4]) + data
+        else:
+            encoder = "encode_long"
+            full, rem = divmod(n - 15, 255)
+            encoded = bytes([240]) + bytes([255]) * full + bytes([rem]) + data
+        out = create_string_buffer(n)
+        size = lib.LZ4_decompress_safe(encoded, out, len(encoded), n)
+        if size != n or out.raw != data:
+            raise RuntimeError(f"liblz4 failed to recover {n} literal bytes")
+        yield f"""
+#[test]
+fn literal_{n}() needs(Abort) {{
+    let data: [u8; {n}] = {array(data)};
+    let expected: [u8; {len(encoded)}] = {array(encoded)};
+    let mut block = [0u8; {len(encoded)}];
+    lz4::api::{encoder}(&data[..], &mut block[..]);
+    let mut i = 0usize;
+    while i < {len(encoded)} {{
+        assert(block[i] == expected[i]);
+        i += 1;
+    }}
+}}
+"""
+
+
 def main():
     lib = CDLL(find_library("lz4") or "liblz4.so.1")
     cases = []
@@ -47,6 +79,7 @@ fn block_{i}() needs(Abort) {{
     }}
 }}
 """)
+    cases.extend(literal_cases(lib))
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         shutil.copy(HERE / "Proverb.toml", root)

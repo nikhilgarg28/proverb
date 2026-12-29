@@ -28,8 +28,8 @@ failed at the theorem application. Both gave P0200.
 The [external tests](tests/blocks.prvb#L130) use the theorem, run both
 endpoints and demonstrate why the converse fails for general LZ4.
 An 11-byte block with a back-reference and a 15-byte literal block both
-decode to the same 14 bytes. I have no encoder proof for longer payloads
-or compressed matches.
+decode to the same 14 bytes. This first encoder covered only short literals.
+The [extension](#a-round-trip-for-every-literal-length) covers the remaining lengths.
 
 All ten tests passed in development and release. In three samples
 of the [existing benchmark](README.md#work-per-call), the median fresh
@@ -571,3 +571,122 @@ from the repository root. On `6537054ed` the original passed and each
 omitted proof failed at its goal. The [mutated program](../check_scenarios.py)
 verified and `overlapping_match_and_exact_fit` failed.
 Rejecting all blocks with a match violates the expected behavior even though the guarantee for short literal blocks still holds.
+
+## A round trip for every literal length
+
+The [short proof](#a-spec-for-an-actual-round-trip) stopped at 14
+bytes. The [new client](tests/blocks.prvb#L190) covers the remaining
+lengths, including arbitrarily many extension bytes within the slice
+limits. The caller supplies a block of the exact encoded size and room
+for the decoded data. It can write the following two claims without
+an explicit proof.
+
+```proverb-loose
+encode_long(&input, &mut block);
+let data = snapshots(snap!(input));
+let n = unpack_long<data>(&block, &mut out);
+prove!(n === input.len());
+prove!(forall |i: Nat| i < input.len() ==> out[i] === input[i]);
+```
+
+`data` is a logical argument. The wrapper calls the existing decoder
+with only the block and the destination. In the failure arm it derives
+a contradiction. In the success arm it composes the decoder's byte
+equations with the encoder's. The [scenario](src/spec.prvb#L100) and
+its [completed copy](src/impl.prvb#L444) are identical. I like that a
+public guarantee lets the client do this without naming a theorem.
+
+My first postcondition quantified over `i < n`. Even with a separate
+proof of `n === length(data)`, the last line failed with P0312. It
+needed a local name for the quantified fact and a closure to apply it
+at the new bound. Stating the bound as `i < length(data)` made both
+clients work directly. This was the most useful change to the API.
+
+### What the implementation had to prove
+
+A final run of 270 bytes starts with `f0 ff 00`. The length is 15 from
+the token, 255 from the extension, then zero to terminate. Losing the
+zero makes the decoder eat the first payload byte. For length `n >= 15`
+the header has `2 + floor((n - 15) / 255)` bytes. The caller already
+knows the block length. I used two linear inequalities to bound the
+number of full extension bytes instead of asking for a quotient lemma.
+The price is three size premises in the [signature](src/spec.prvb#L67).
+
+The encoder establishes the byte at each position in one forward pass.
+[LongEncoding](src/spec.prvb#L54) fixes the token to 240, all extension
+bytes, the exact payload offset and every literal. A pair of operations
+that silently agreed on a different format would fail this contract.
+
+The earlier [reader](src/lib.prvb#L24) could explain a successful result
+but could decline valid runs. [Extended](src/extension.prvb) describes
+the bytes independently of a successful parse. As the loop advances,
+`n + 255 * start === nibble + 255 * pos` links the partial sum to the
+cursor. A second fact keeps that cursor before the end of any matching
+extension. Together they show that a count fitting inside the block
+cannot overflow and that the terminating byte yields the exact count
+and position. This bound suffices for a final literal run. A compressed
+match can expand to much more than the input size.
+
+The proof of success for [decode](src/lib.prvb#L267) then has to rule
+out **every** early failure for a fitting long literal block, including
+the minimum tail check after a match. Such a block finishes on the
+first pass. Once we reach a match, the premise is impossible.
+Leaving the new loop proof as `long_first = _` ran for 140 seconds
+before I stopped it. Applying the contradiction with
+`unreachable(no_long(at, count, h))` brought checking back to seconds.
+I also tried to unpack the payload offset before the runtime match.
+P0232 correctly prevented a computational result depending on a proof.
+Moving that destructuring into each proof closure kept the witness
+local and let the match return the actual length.
+
+### Which mistakes survived
+
+The [scenario runner](../check_scenarios.py) checks three different
+failure modes.
+
+* Refuse a length after the first 255. This checked at `6c704576e`.
+  It now fails with P0312 at the refusal inside the reader.
+* Keep the algorithm and the length guarantee. Remove the public byte
+  guarantee and its return slot. The length claim still checks. The
+  byte claim in `long_roundtrip` fails with P0312. The private loop
+  proof cannot rescue a client of a weak signature.
+* Refuse every compressed block requiring a match. This still verifies.
+  The overlap test fails. The encoder emits only final literals, so
+  the round trip says nothing about completeness on compressed input.
+
+With sufficient room, a failed decode rules out every output of these
+encoders. With too little space it can reject a perfectly good encoding.
+The converse round trip also fails in general. A valid compressed block
+and the literal encoding can decode to the same bytes.
+
+### Checking and running the extension
+
+All 11 tests passed in development and release. The latter also passed
+`--verify-incremental`. Cases around 15, 270 and 525 check the extra
+zero byte, a missing terminator, a short destination and an untouched
+sentinel beyond the output. The [reference comparison](compare.py)
+checked 21 blocks produced by liblz4 and ten independently constructed
+literal blocks. The Proverb encoders had to produce those exact bytes
+and liblz4 had to recover the original data.
+
+I alternated four pairs of fresh and unchanged single-worker
+`check --lib --deny-warnings` runs against `6c704576e` on the same
+release compiler. Median child CPU time went from 2.61 to 2.52 seconds
+fresh and from 2.40 to 2.61 seconds unchanged. Fresh baseline times
+ranged from 1.54 to 3.25 seconds. This machine was too variable to
+estimate the cost of the extra proof from those differences. All 17
+typed bodies were reused on unchanged runs, up from 11.
+
+The 4 KiB decode benchmark produced byte-identical release objects
+and linked executables. Even so, the 15 alternating pairs of process
+CPU measurements gave medians of 2.22 and 2.70 microseconds. The
+identical code makes the noise clear. The generated C gained four
+functions for the new encoder, wrapper and scenario. Removing those
+functions and normalizing the two renumbered callees left the prior
+output byte for byte. This benchmark measures the existing decoder.
+
+I repeated the [length migration](../PLAN.md#3-validate-projections-structure-equality-and-lists)
+on this version of the package. With the combined compiler draft,
+converting 111 calls in the library and tests to `.len()` gave
+identical `elab --lib --core` output for the library (21,658,979 bytes).
+This includes the new proof that uses the input length in its bound.

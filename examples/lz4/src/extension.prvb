@@ -1,0 +1,108 @@
+use std::logical::{List, Model, length, read_at};
+use std::proof::Goal;
+
+pub type Bytes = List<Snap<u8>>;
+
+// The bytes up to last are 255. The byte at last is the remainder.
+// A run that fits inside this block cannot overflow the length counter.
+pub prop Extended(xs: Bytes, start: Nat, high: Nat, end: Nat, count: Nat) {
+    Final(last: Nat, b: @(last < length(xs)), rem: Nat) => {
+        15 <= high && start <= last && end === last + 1 && rem === u8::model(read_at(xs, last, b))
+            && rem < 255
+            && count + 255 * start === high + 255 * last + rem
+            && count <= length(xs)
+            && forall |i: Nat|
+                start <= i
+                    ==> i < last
+                        ==> forall |g: @(i < length(xs))| u8::model(read_at(xs, i, g)) === 255
+    }
+}
+
+pub(crate) logic fn step(
+    xs: Bytes,
+    start: Nat,
+    high: Nat,
+    pos: Nat,
+    n: Nat,
+    b: @(pos < length(xs)),
+    c: Nat,
+    byte: @(c === u8::model(read_at(xs, pos, b))),
+    lo: @(start <= pos),
+    current: @(n + 255 * start === high + 255 * pos),
+    inside: @(
+        forall |end: Nat| forall |count: Nat| Extended(xs, start, high, end, count) ==> pos < end
+    ),
+) -> @(
+    forall |end: Nat|
+        forall |count: Nat|
+            Extended(xs, start, high, end, count)
+                ==> n + c <= length(xs) && (c === 255 ==> pos + 1 < end)
+                    && (!(c === 255) ==> pos + 1 === end && n + c === count)
+) {
+    |end: Nat, count: Nat, h| {
+        let _in = inside(end, count, h);
+        let Extended::Final(last, _b, rem) @ (
+            _hi,
+            _base,
+            _end,
+            _extra,
+            _small,
+            _total,
+            _size,
+            more,
+        ) = h;
+        if decide!(pos < last) {
+            let _here = more(pos, lo, _, b);
+            let _byte: @(c === 255) = _;
+            let _bounded: @(n + 255 <= count) = prove!(_) by |g: Goal| g.search(names!());
+            _
+        } else {
+            let _at: @(pos === last) = _;
+            let _tail: @(c === rem) = prove!(_) by |g: Goal| g.search(names!());
+            _
+        }
+    }
+}
+
+// A single final literal run whose high nibble is 15. A decoder
+// accepts any low nibble. Our encoder will use zero.
+pub prop LongBlock(xs: Bytes, capacity: Nat, src: Nat, n: Nat) {
+    Fits(b: @(0 < length(xs))) => {
+        u8::model(read_at(xs, 0, b)) >> 4 === 15 && Extended(xs, 1, 15, src, n)
+            && src + n === length(xs)
+            && n <= capacity
+    }
+}
+
+// Re-index the certificate at the actual first call of read_length.
+pub(crate) logic fn header(
+    xs: Bytes,
+    capacity: Nat,
+    src: Nat,
+    n: Nat,
+    p: Nat,
+    b: @(p < length(xs)),
+    token: Nat,
+    high: Nat,
+    off: Nat,
+    byte: @(token === u8::model(read_at(xs, p, b))),
+    nibble: @(high === token >> 4),
+    begin: @(p === 0),
+    next: @(off === p + 1),
+    h: @LongBlock(xs, capacity, src, n),
+) -> @Extended(xs, off, high, src, n) {
+    let LongBlock::Fits(a) @ (top, len, _width, _room) = h;
+    let same: @(read_at(xs, p, b) === read_at(xs, 0, a)) = prove!(_)
+        by |g: Goal| g.search(names!());
+    use std::logical::{congr, trans, subst, sym};
+    let eq: @(high === 15) =
+        trans(
+            nibble,
+            trans(
+                congr(byte, |x: Nat| x >> 4),
+                trans(congr(same, |x: Snap<u8>| u8::model(x) >> 4), top),
+            ),
+        );
+    let at = subst(sym(eq), |k: Nat| Extended(xs, 1, k, src, n), len);
+    subst(prove!(1 === off), |i: Nat| Extended(xs, i, high, src, n), at)
+}

@@ -210,17 +210,20 @@ public operations separate from any private representation lemma.
 |---|---|
 | Hash map | [Proved for unequal keys](hashmap/DIARY.md#keeping-another-key-readable), including colliding deletions. Absence of a removed key needs a separate law and a condition on duplicates. |
 | JSON | [Proved for singleton counters](json/DIARY.md#making-success-part-of-the-spec) with room for the digits. The external caller also constructs requests independently. |
-| LZ4 | Decoding every successful encoding recovers the input. Test general valid blocks too. Multiple encodings can represent the same bytes. |
+| LZ4 | [Proved for both encoders](lz4/DIARY.md#a-round-trip-for-every-literal-length) at every fitting input length. Compressed blocks with matches still need acceptance tests. |
 | B+ tree | Every eligible key appears exactly once in the scan, in order and subject to the result limit. |
 | Allocator | Name the placement policy and show that an earlier fitting block cannot be skipped if first fit is promised. |
 
 ### 6. Evaluate proof tests and specification mutation
 
 [The scenario runner](PROGRAMS.md#checking-the-scenarios) now compares
-all eight functions outside ten proof blocks. A deletion to `Empty`
+all nine functions outside ten proof blocks. A deletion to `Empty`
 used to pass the verifier and fail the client. It now fails at the proof
 of passage through the changed slot. A second mutation leaves the
 deleted entry in place. That still verifies and fails a client.
+LZ4 now checks a scenario without holes. Withholding the public
+byte guarantee breaks that client at its second claim. Cutting off
+an extension after one 255 fails inside the length reader.
 For JSON, returning `None` unconditionally now fails at verification.
 Restricting this refusal to nonempty keys after the counter reader
 misses still passes verification and fails a duplicate-key test. The

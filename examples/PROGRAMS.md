@@ -18,7 +18,7 @@ them tell you which facts and theorems a caller can use.
 | Case | Spec | Implementation | Independent caller |
 |---|---|---|---|
 | Map | [Overwrite one key and delete another](hashmap/src/spec.prvb) | [Preserve a binding through deletion](hashmap/src/impl.prvb#L169) | [Read after any number of edits to other keys](hashmap/tests/updates.prvb#L59) |
-| LZ4 | [Round-trip 0–14 literal bytes](lz4/src/spec.prvb) | [Connect the two payloads](lz4/src/impl.prvb#L158) | [Use the law and check both limits](lz4/tests/blocks.prvb#L130) |
+| LZ4 | [Round-trip any fitting literal payload](lz4/src/spec.prvb) | [Use the full decoder](lz4/src/impl.prvb#L363) | [Prove the bytes and test extension boundaries](lz4/tests/blocks.prvb#L190) |
 | JSON | [Require success on a family of counters](json/src/spec.prvb) | [Identify the last matching field](json/src/impl.prvb#L69) | [Return a length with no failure case](json/tests/documents.prvb#L292) |
 | B+ tree | [Separate adjacent scans](bplus/src/spec.prvb) | [Reassemble a leaf and partition ranges](bplus/src/impl.prvb#L319) | [Recover the key at any rank](bplus/tests/index.prvb) |
 | Allocators | [Allocate and release any width](allocators/src/spec.prvb) | [Recover all 64 bytes](allocators/src/impl.prvb#L568) | [Reuse an aligned span in a fragmented arena](allocators/tests/arena.prvb) |
@@ -40,9 +40,10 @@ python3 examples/check_scenarios.py --mutations
 python3 examples/check_scenarios.py --mutations --package json --driver /path/to/proverb
 ```
 
-The first command compares eight functions byte for byte outside ten
+The first command compares nine functions byte for byte outside ten
 `todo` replacements. It checks the signatures, calls and claims, including
-whitespace. The [script](check_scenarios.py) expects the layout used here.
+whitespace. The long LZ4 scenario has no holes. Its two claims
+verify directly. The [script](check_scenarios.py) expects the layout used here.
 It counts nested braces and refuses strings, character literals and comments
 inside scenario bodies. It does not check helpers or module scope. The
 compiler checks the completed proofs but does not enforce this editing rule.
@@ -54,7 +55,9 @@ The map also has a regression for an error the old contract allowed.
 The script changes both the deleted slot and the proof describing it
 to `Empty`. It requires P0312 where the argument says probing can
 continue through that slot. The JSON check replaces the whole body
-of `project` with `None` and requires P0312 at that return.
+of `project` with `None` and requires P0312 at that return. LZ4 rejects
+a truncated length reader. Separately, removing the public byte
+guarantee must break the byte claim in the long scenario.
 
 Finally the script restores the proofs and makes one algorithm change
 per program from the table below. Each altered program still verified,
@@ -71,7 +74,7 @@ that fails tells us something different about proof search.
 
 | Diary | What the proof establishes | A bug that still checked |
 |---|---|---|
-| [01 · LZ4](lz4/DIARY.md) | Successful decoding accounts for the entire block and each output byte. Short literal-only blocks with room must succeed | Rejecting every block that needs a match |
+| [01 · LZ4](lz4/DIARY.md) | Successful decoding accounts for the entire block and each output byte. Literal-only blocks with room must succeed | Rejecting every block that needs a match |
 | [02 · JSON](json/DIARY.md) | A counter with room for its digits must project successfully. Every success yields the last matching field compacted | Rejecting nonempty keys after the counter path misses |
 | [03 · Hash map](hashmap/DIARY.md) | A successful write survives any number of inserts and removals on unequal keys | Returning the old value at slot zero without removing it |
 | [04 · B+ tree](bplus/DIARY.md) | Split and merge preserve every key at its rank. Results of adjacent scans cannot overlap | Skipping the inclusive lower bound |
