@@ -2,7 +2,10 @@
 //! Keys are local to a single pair. They are not hashes, type identities
 //! usable by a program, or evidence of any equality outside that call.
 use super::{At, Context, Len, Side, Step, Ty, group};
-use crate::chapter13::{Tm, terms::mk};
+use crate::chapter13::{
+    Tm,
+    terms::{Terms, View, mk},
+};
 use proverb_store::terms::Store;
 
 #[derive(Default)]
@@ -148,6 +151,36 @@ fn evaluate(cx: &mut At<'_, '_>, a: &Ty, b: &Ty) -> Option<Step> {
         [fuel, x, y, ids, facts],
     );
     replay(cx, a, b, plan)
+}
+
+/// After a refusal, ask the library which pair failed. The only names
+/// available for printing come from the caller's accessible shapes.
+/// This result never participates in proof checking.
+pub fn mismatch(cx: &mut At<'_, '_>, a: &Ty, b: &Ty) -> Option<(Ty, Ty)> {
+    let mut inputs = Inputs::default();
+    let x = inputs.shape(cx, a)?;
+    let y = inputs.shape(cx, b)?;
+    let fuel = mk::nat(cx.store, inputs.fuel);
+    let report = call(cx.store, "foundation::mem::mismatch", [fuel, x, y]);
+    let pair = cx.kernel.whnf(cx.store, &[], &report)?;
+    let (head, args) = mk::spine(cx.store, pair);
+    let [left, right] = args.as_slice() else {
+        return None;
+    };
+    if mk::as_const(cx.store, head)? != "foundation::mem::Disagreement.At" {
+        return None;
+    }
+    let mut get = |index: &Tm| {
+        let id = cx.kernel.whnf(cx.store, &[], index)?;
+        let View::Nat { n } = cx.store.tm_view(id) else {
+            return None;
+        };
+        inputs
+            .types
+            .get(cx.store.digits(n).parse::<usize>().ok()?)
+            .cloned()
+    };
+    Some((get(left)?, get(right)?))
 }
 
 // Check every constructor against the original types and caller facts.

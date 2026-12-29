@@ -737,6 +737,30 @@ logic fn coerce_route(fuel: Nat, x: Shape, y: Shape, ids: Evidence, facts: Evide
     }
 }
 
+// When every route failed, report the last attempted pair. This
+// projection is only evaluated for a diagnostic. The indices refer
+// to the same caller-visible table as coerce_route.
+enum Disagreement {
+    At(Nat, Nat),
+}
+
+#[decreases(fuel)]
+logic fn mismatch(fuel: Nat, x: Shape, y: Shape) -> Disagreement {
+    if decide!(fuel === 0) {
+        Disagreement::At(shape_id(x), shape_id(y))
+    } else if decide!(wrapped_shape(x) || wrapped_shape(y)) {
+        mismatch(fuel - 1, strip_shape(x), strip_shape(y))
+    } else if regroup(y, x) {
+        mismatch(fuel - 1, sub_shape(x), sub_shape(sub_shape(y)))
+    } else if regroup(x, y) {
+        mismatch(fuel - 1, sub_shape(sub_shape(x)), sub_shape(y))
+    } else if elementwise(x, y) {
+        mismatch(fuel - 1, sub_shape(x), sub_shape(y))
+    } else {
+        Disagreement::At(shape_id(x), shape_id(y))
+    }
+}
+
 // A consuming operation fixes the result predicate before the move.
 // Keep the witness inside Prop. Erasure never extracts a value from it.
 logic fn request<B: ?Discard>(accepts: Snap<B> -> Prop, post: Snap<B> -> Prop) -> Prop {

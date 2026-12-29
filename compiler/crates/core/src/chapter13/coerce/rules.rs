@@ -1,7 +1,7 @@
 //! Instantiate the side conditions of coerce.match at a call. The
 //! comparison runs before a proof hole is offered to proof search.
 //! Replay reconstructs the same obligations from the types and facts.
-use super::{At, Context, Side, Step, Ty, compare};
+use super::{At, Context, Side, Step, Ty};
 use crate::chapter13::{
     LogicalTy, Tm,
     context::RProj,
@@ -614,15 +614,12 @@ pub(in crate::chapter13) fn entry(
         equal: &equal,
         known: &known,
     };
-    // Keep the old comparison as an independent oracle during the pilot.
-    // Neither an unknown constructor nor an alternative matching path
-    // can replace the caller's established premises or change its results.
-    let proposed = super::propose(&mut ctx, a, b);
-    let step = match compare(&mut ctx, a, b) {
-        Ok(expected) => proposed.filter(|p| *p == expected)?,
-        Err(pair) => {
+    let step = match super::propose(&mut ctx, a, b) {
+        Some(step) => step,
+        None => {
             if kind == COERCES {
-                let (x, y) = *pair;
+                let (x, y) =
+                    super::mismatch(&mut ctx, a, b).unwrap_or_else(|| (a.clone(), b.clone()));
                 let left = crate::chapter13::print::ty(st, &x);
                 let right = crate::chapter13::print::ty(st, &y);
                 let mut why = format!("the inner types `{left}` and `{right}` do not match");

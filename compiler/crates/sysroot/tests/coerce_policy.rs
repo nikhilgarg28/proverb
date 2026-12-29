@@ -1,9 +1,12 @@
 //! Compare the library strategy with the original table using the stored
 //! library, as a downstream package does. Check the entire derivation,
 //! including the side of a group and the literal or symbolic stride.
+#[path = "coerce_policy/oracle.rs"]
+mod oracle;
+use oracle::compare;
 use proverb_core::chapter13::{
     Len, StructDecl, Ty,
-    coerce::{At, Side, Step, compare, propose},
+    coerce::{At, Side, Step, mismatch, propose},
     kernel::Admission,
 };
 
@@ -196,7 +199,15 @@ fn foundation_matches_the_original_table() {
         cx.known = known;
         for x in &shapes {
             for y in &shapes {
-                let expected = compare(&mut cx, x, y).ok();
+                let result = compare(&mut cx, x, y);
+                if let Err(pair) = &result {
+                    assert_eq!(
+                        mismatch(&mut cx, x, y).as_ref(),
+                        Some(pair.as_ref()),
+                        "{x:?} -> {y:?}"
+                    );
+                }
+                let expected = result.ok();
                 assert_eq!(
                     propose(&mut cx, x, y),
                     expected,
