@@ -337,6 +337,15 @@ def run : IO Unit := do
     [letTree "x" (lit "4294967296"), letTree "y" (path "x") (some (ty "usize"))]] ["P0207"] 32
   check "default i32 range" [fnTree none [letTree "x" (lit "2147483648")]] ["P0207"]
   let castTo (e : Tree) (name : String) := node "CastExpr" [e, tok "As" "as", ty name]
+  let explicit (e : Tree) := node "ByExpr" [e, tok "By" "by", node "Hole" [tok "Underscore" "_"]]
+  for bits in [32, 64] do
+    for name in ["usize", "isize", "u32", "i32"] do
+      let identity := castTo (lit ("1" ++ name)) name
+      checkExpr s!"plain identity {name}" name identity [] bits
+      checkExpr s!"identity {name} by" name (explicit identity) ["P0323"] bits
+    checkExpr "word sign" "isize" (explicit (castTo (lit "1usize") "isize")) [] bits
+    checkExpr "word unsigned" "usize" (explicit (castTo (lit "1isize") "usize")) [] bits
+    checkExpr "word narrowing" "u8" (explicit (castTo (lit "1usize") "u8")) [] bits
   checkExpr "character cast" "u32" (castTo (node "Lit" [tok "Char" "'A'"]) "u32") []
   checkExpr "other character cast" "u64" (castTo (node "Lit" [tok "Char" "'A'"]) "u64") ["P0206"]
   checkExpr "Boolean cast" "u8" (castTo (node "Lit" [tok "True" "true"]) "u8") ["P0206"]
