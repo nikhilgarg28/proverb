@@ -179,19 +179,93 @@ fn leaves(
 /// A hand-written Core declaration can have the same name. Check
 /// opacity and the proposition's arity, never its private body.
 fn installed(k: &Kernel<'_>) -> bool {
+    sealed(k, RELATION, 18)
+}
+
+fn sealed(k: &Kernel<'_>, name: &str, arity: usize) -> bool {
     use crate::proof_kernel::Term;
     let defs = &k.program.definitions;
-    let Some(d) = defs.position(RELATION).and_then(|i| defs.get(i)) else {
+    let Some(d) = defs.position(name).and_then(|i| defs.get(i)) else {
         return false;
     };
     let mut t = &*d.r#type;
-    for _ in 0..18 {
+    for _ in 0..arity {
         let Term::Pi { body, .. } = t else {
             return false;
         };
         t = body;
     }
     d.opaque_body && matches!(t, Term::Sort { level: 0 })
+}
+
+/// Decode the exact types and reproduce their entire argument lists.
+/// Callers have already checked the arity of the sealed relation.
+fn canonical_pair<'a>(
+    k: &Kernel<'_>,
+    st: &mut Store,
+    inst: &'a Inst,
+    args: &[Tm],
+) -> Option<(&'a Ty, &'a Ty)> {
+    let mut find = |key| {
+        inst.types
+            .iter()
+            .find(|(_, t)| k.exact(st, t) == key)
+            .map(|(_, t)| t)
+    };
+    let (a, b) = (find(args[4])?, find(args[12])?);
+    let dict = k.type_var_terms(st, &[("A".into(), a.clone()), ("B".into(), b.clone())]);
+    if !dict.iter().map(|(_, v)| *v).eq(args[..16].iter().copied()) {
+        return None;
+    }
+    Some((a, b))
+}
+
+/// Keep the declared proposition of a validity or restoration argument.
+/// The caller can either prove it directly or apply a scoped implication
+/// to the side conditions produced by replay. Check the entire telescope
+/// before offering such an implication, including under a binder.
+pub(super) fn parts_need(
+    k: &Kernel<'_>,
+    st: &mut Store,
+    inst: &Inst,
+    goal: LogicalTy,
+    condition: LogicalTy,
+) -> (LogicalTy, Option<LogicalTy>) {
+    use super::coerce::rules::{RETURNS, TAKES};
+    use super::terms::{Terms, View};
+    if goal == condition {
+        return (goal, None);
+    }
+    let LogicalTy::Ty { r#type: p } = goal else {
+        return (condition, None);
+    };
+    let mut tail = p;
+    while let View::Pi { body, .. } = st.tm_view(tail) {
+        tail = body;
+    }
+    let (f, args) = mk::spine(st, tail);
+    let (name, arity) = match mk::as_const(st, f) {
+        Some(TAKES) => (TAKES, 17),
+        Some(RETURNS) => (RETURNS, 16),
+        _ => return (condition, None),
+    };
+    if args.len() != arity
+        || !sealed(k, name, arity)
+        || f != mk::c(st, name, &[])
+        || canonical_pair(k, st, inst, &args).is_none()
+    {
+        return (goal, None);
+    }
+    let LogicalTy::Ty { r#type: q } = condition else {
+        return (goal, None);
+    };
+    let conclusion = shift(st, p, 1);
+    (
+        goal,
+        Some(LogicalTy::Ty {
+            r#type: mk::pi(st, q, conclusion),
+        }),
+    )
 }
 
 /// Kernel.Protection.introduction. Bind the theorem to all arguments of
@@ -212,17 +286,7 @@ pub(super) fn introduction(
     if !installed(k) {
         return None;
     }
-    let mut find = |key| {
-        inst.types
-            .iter()
-            .find(|(_, t)| k.exact(st, t) == key)
-            .map(|(_, t)| t)
-    };
-    let (a, b) = (find(args[4])?, find(args[12])?);
-    let dict = k.type_var_terms(st, &[("A".into(), a.clone()), ("B".into(), b.clone())]);
-    if !dict.iter().map(|(_, v)| *v).eq(args[..16].iter().copied()) {
-        return None;
-    }
+    let (a, b) = canonical_pair(k, st, inst, &args)?;
     let domain = match leaves(k, st, module, (a, args[16]), (b, args[17])) {
         Ok(domain) => domain,
         Err(note) => {

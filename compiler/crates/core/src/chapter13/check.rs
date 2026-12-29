@@ -2297,7 +2297,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     } else {
                         Position::Need
                     };
-                    let want = entry(
+                    let condition = entry(
                         k,
                         self.st,
                         self.module.as_deref(),
@@ -2309,16 +2309,20 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         &want,
                         &mut mismatch,
                     )
-                    .unwrap_or(want);
+                    .unwrap_or_else(|| want.clone());
+                    let (want, intro) =
+                        super::protection::parts_need(k, self.st, &inst, want, condition);
                     let mut local;
-                    let scope = if let Some(intro) = super::protection::introduction(
-                        k,
-                        self.st,
-                        self.module.as_deref(),
-                        &inst,
-                        &want,
-                        &mut mismatch,
-                    ) && !s.logic.iter().any(|(x, _)| x == super::protection::INTRO)
+                    let scope = if let Some(intro) = intro.or_else(|| {
+                        super::protection::introduction(
+                            k,
+                            self.st,
+                            self.module.as_deref(),
+                            &inst,
+                            &want,
+                            &mut mismatch,
+                        )
+                    }) && !s.logic.iter().any(|(x, _)| x == super::protection::INTRO)
                     {
                         local = s.clone();
                         local.logic.push((super::protection::INTRO.into(), intro));

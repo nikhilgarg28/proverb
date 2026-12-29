@@ -445,6 +445,9 @@ structure Logic (Tm LT : Type) where
   place has the trusted byte bound. No proof search opens a relation. -/
   partsEntry : Bool → Bool → Option String → List (String × LT) → Inst Tm LT → LT → LT :=
     fun _ _ _ _ _ A => A
+  /-- Given a replayed side condition, return the actual goal and
+  any implication available for this one proof argument. -/
+  partsNeed : Inst Tm LT → LT → LT → LT × Option LT := fun _ _ condition => (condition, none)
   /-- A single scoped representation introduction at a needs entry.
   Recompute this fact even when replaying an already filled call. -/
   imageIntro : Option String → Inst Tm LT → LT → Option LT := fun _ _ _ => none
@@ -961,8 +964,9 @@ def fresh (S : State Tm LT) (x : String) : Prop := x ∉ S.names
 def addLogic (S : State Tm LT) (xs : List (String × LT)) : State Tm LT :=
   { S with logic := S.logic ++ xs }
 
-def imageScope (S : State Tm LT) (K : Logic Tm LT) (σ : Inst Tm LT) (A : LT) : State Tm LT :=
-  match K.imageIntro S.module σ A with
+def imageScope (S : State Tm LT) (K : Logic Tm LT) (σ : Inst Tm LT) (A : LT)
+    (intro : Option LT) : State Tm LT :=
+  match intro.orElse (fun _ => K.imageIntro S.module σ A) with
   | some fact =>
     if S.logic.any (·.1 == "#image.intro") then S
     else S.addLogic [("#image.intro", fact)]

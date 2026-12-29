@@ -12,8 +12,8 @@ use crate::chapter13::{
 use proverb_store::terms::Store;
 
 const COERCES: &str = "foundation::mem::coerces";
-const TAKES: &str = "foundation::mem::takes";
-const RETURNS: &str = "foundation::mem::returns";
+pub(in crate::chapter13) const TAKES: &str = "foundation::mem::takes";
+pub(in crate::chapter13) const RETURNS: &str = "foundation::mem::returns";
 const SAME: &str = "foundation::mem::same_parts";
 
 type Scope = [(String, LogicalTy)];

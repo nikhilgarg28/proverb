@@ -5636,9 +5636,34 @@ def relationType : Nat → ProofKernel.Term → Bool
   | n+1, .pi _ rest => relationType n rest
   | _, _ => false
 
-def installed (P : Program) : Bool :=
-  (P.definitions.find? (·.name == "foundation::mem::reinterprets")).any
-    fun d => d.opaqueBody && relationType 18 d.type
+def installed (P : Program) (name : String := "foundation::mem::reinterprets")
+    (arity : Nat := 18) : Bool :=
+  (P.definitions.find? (·.name == name)).any
+    fun d => d.opaqueBody && relationType arity d.type
+
+def consequent : KTm → KTm
+  | .pi _ rest => consequent rest
+  | t => t
+
+/-- For a structural validity or restoration proof the replayed side
+condition is only a premise. Preserve the entire original conclusion,
+including its binders. In particular an existing proof needs no route.
+A name alone never supplies a theorem about an arbitrary definition. -/
+def partsNeed (P : Program) (σ : Inst KTm KTy) (goal condition : KTy) :
+    KTy × Option KTy := Id.run do
+  if goal == condition then return (goal, none)
+  let .ty p := goal | return (condition, none)
+  let tail := consequent p
+  let some (name,args) := MatchParts.call tail [] | return (condition, none)
+  unless name == MatchParts.takes || name == MatchParts.returns do return (condition, none)
+  let arity := if name == MatchParts.takes then 17 else 16
+  unless args.length == arity && installed P name arity do return (goal, none)
+  let find (t : KTm) := σ.types.find? fun (_, T) => exactTerm P T == t
+  let some (_, A) := args[4]?.bind find | return (goal, none)
+  let some (_, B) := args[12]?.bind find | return (goal, none)
+  unless MatchParts.relation P name A B (args.drop 16) == tail do return (goal, none)
+  let .ty q := condition | return (goal, none)
+  return (goal, some (.ty (.pi q (p.lift 1 0))))
 
 /-- This supplies a conditional theorem. The proof argument itself
 still checks at the original proposition in both judgments. -/
@@ -5674,6 +5699,7 @@ def logic (P : Program) : Logic KTm KTy :=
   { K with
     takesLoan := MatchParts.takesLoan P
     partsEntry := fun result loan m L σ a => (MatchParts.entry K P result loan m L σ a).getD a
+    partsNeed := Protection.partsNeed P
     imageIntro := Protection.introduction K P }
 
 mutual

@@ -36,6 +36,24 @@ private def introductions (base : Program) : Bool := Id.run do
   let K := logic P
   let dst := named "Header"
   let σ : Inst KTm KTy := {types := [("A",word),("B",dst)]}
+  -- Use an actual replay of the identity route under a quantifier.
+  for (name,values) in [(MatchParts.takes,[KTm.bound 0]),(MatchParts.returns,[])] do
+    let arity := 16 + values.length
+    let decl := {relation with name, type := telescope arity}
+    let Q := {P with definitions := [decl]}
+    let L := logic Q
+    let tail := MatchParts.relation Q name word word values
+    let g := KTy.ty (.pi (image Q word) tail)
+    let condition := L.partsEntry false false none [] σ g
+    if condition == g then return false
+    let (.ty h, some (.ty (.pi premise conclusion))) := L.partsNeed σ g condition | return false
+    unless KTy.ty h == g && KTy.ty premise == condition && conclusion == h.lift 1 0 do return false
+    for ds in [[], [{decl with opaqueBody := false}], [{decl with type := telescope (arity-1)}]] do
+      let bad := logic {Q with definitions := ds}
+      unless bad.partsNeed σ g condition == (g,none) do return false
+    let some (_,args) := MatchParts.call tail [] | return false
+    let forged := KTy.ty (apps (c name) (args.set 0 (c "Bool")))
+    unless L.partsNeed σ forged condition == (forged,none) do return false
   let goal := fun y => MatchParts.relation P "foundation::mem::reinterprets" word dst [.var "x",y]
   let p := goal (.var "y")
   if (K.imageIntro (some "client") σ (.ty p)).isSome then return false

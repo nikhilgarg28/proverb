@@ -1015,8 +1015,9 @@ def largs (loan : Option (String × String × String)) (S : State Tm LT) : List 
   | .term t :: as, q :: qs, σ => do
     let A := K.subst σ q.ty
     let bound := loan.any fun (x,a,b) => K.takesLoan x a b σ A
-    let A := K.partsEntry false bound S.module S.logic σ A
-    let localScope := S.imageScope K σ A
+    let condition := K.partsEntry false bound S.module S.logic σ A
+    let (A, intro) := K.partsNeed σ A condition
+    let localScope := S.imageScope K σ A intro
     let t ← termHere K O localScope t A
     need (O.hasType localScope.logic t A)
       (err "core.check.call" s!"the term for {q.name} does not check")

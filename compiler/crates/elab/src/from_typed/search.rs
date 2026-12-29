@@ -322,8 +322,8 @@ fn check(
         return Some(p);
     }
     // A caller-local introduction is an ordinary implication. Its
-    // premise consists only of field equalities. Check the application
-    // at the original goal, including on replay with no search.
+    // premise contains field equalities or replayed side conditions.
+    // Check the application at the original goal, including on replay.
     if let Some((name, fact)) = l.last()
         && name == c::protection::INTRO
         && let Some((premise, conclusion)) = implication(st, prop_of(fact)?)

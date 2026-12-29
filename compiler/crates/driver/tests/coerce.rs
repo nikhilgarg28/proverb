@@ -968,3 +968,33 @@ fn main() -> u32 {
 "#,
     );
 }
+
+#[test]
+fn a_supplied_proof_keeps_the_declared_relation_under_a_binder() {
+    runs::runs(
+        r#"
+use foundation::mem::{takes, returns};
+
+fn demand<A: ?Discard, B: ?Discard>()
+    needs(
+        @(forall |x: Snap<A>| takes<A, B>(x)),
+        @(0 === 0 ==> returns<A, B>()),
+    )
+{}
+
+fn forward<T: ?Discard>()
+    needs(
+        h: @(forall |x: Snap<T>| takes<T, T>(x)),
+        k: @(0 === 0 ==> returns<T, T>()),
+    )
+{
+    demand<T, T>() # (h, k);
+}
+
+fn main() -> u32 {
+    forward<u8>();
+    42
+}
+"#,
+    );
+}
