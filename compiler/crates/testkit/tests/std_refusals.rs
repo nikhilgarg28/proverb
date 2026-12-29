@@ -95,6 +95,16 @@ fn a_memory_cell_keeps_the_exact_type_of_its_value() {
     each_is_refused("records.prvb");
 }
 
+/// The programs are whole files here: most of each is the Corp itself.
+#[test]
+fn a_corp_never_allows_accesses_that_clash() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corp-refusals");
+    for name in ["corp-readers-write.prvb", "store-without-right.prvb"] {
+        let text = fs::read_to_string(folder.join(name)).unwrap();
+        assert_eq!(wrong(&text), None, "{name}");
+    }
+}
+
 #[test]
 fn a_function_that_should_not_pass_fails_this_test() {
     let text = "\
