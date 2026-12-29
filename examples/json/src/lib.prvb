@@ -2,6 +2,8 @@ use std::logical::{List, Model, length, snapshots, read_at, modify, drop_list, t
 
 pub mod strings;
 
+mod counter;
+
 pub prop Byte(xs: List<Snap<u8>>, i: Nat, v: Nat) {
     At(b: @(i < length(xs))) => {
         u8::model(read_at(xs, i, b)) === v

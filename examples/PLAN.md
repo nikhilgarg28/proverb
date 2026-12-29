@@ -16,7 +16,8 @@ a reference test today without enabling the proposed language rule.
 | One checked logical projection | [RFC 0186, #989][project] | [#993][project-build] · draft | Exercise `Project::projection`, its injectivity proof and one-step use at list arguments, methods and indices. |
 | Logical structure equality | [RFC 0188, #988][ext] | [#991][ext-build] · draft | Assemble a checked equality from direct field equations. Resolve the scope of RFC 0104 before changing plain records. |
 | Logical list bounds | [`logic.fn.model`](../spec/05-logic.md) | [#973][polish] and [#985][bounds] | Remove redundant `Copy` bounds, including 23 signatures that must match the spec. |
-| Slice snapshots and range proofs | [RFC 0181, #962][slices] | [#971][slice-build] · draft | The [three free calls](ranges/README.md) checked in the tree, LZ4 and allocator. Next, use std and direct snapshot operations in those clients. |
+| Slice snapshots and range proofs | [RFC 0181, #962][slices] | [#971][slice-build] · draft | The [three free calls](ranges/README.md#taking-the-lemmas-from-std) checked from std in the tree, LZ4 and allocator. The two conversions preserve exact elements. |
+| Logical range indexing | [RFC 0189, #995][ranges-rfc] | [#996][ranges-build] · draft | Explicit calls check the proposed obligations. Resolve [nested call growth][range-cost] before enabling brackets. |
 | Methods on proof receivers | [RFC 0182, #970][methods] | [#972][method-build] · draft | Free-lemma clients in two packages, including loss of a public lemma. Next, check the method form against the same obligations. |
 | Proof argument inference | [Existing RFC 0088, #317][inference] | [Build #974][inference-build] · draft, with small fixes in [#973][polish] | Nested results, named facts, block tails and proof fields now compose. The decoder can apply a named guarantee in either arm. Its intermediate conjunction still needs an annotation. |
 | Mutable slice lengths | [RFC 0176, #940][len] | [#943][len-build] | [LZ4 retest](lz4/DIARY.md#which-length-proofs-can-go-away) replaced both mutable loop witnesses with one local fact. The signature still needs a bound. Removing the last fact took 187 seconds to fail. |
@@ -138,7 +139,15 @@ With `--verify-incremental`, the warm check reused all 21 typed bodies.
 Changing `i < x.len()` to `i <= x.len()` recomputed five bodies and
 failed at the read. Restoring the bound reused all 21.
 
-Time the same clients with explicit and implicit calls. Keep each
+I also compared a generic `A: Project<Target = List<Nat>>` with a
+slice snapshot. Each reader used a length bound and a bracket read.
+Half used each receiver type. The controls wrote both projections
+explicitly. At 16, 32 and 64 functions the two Core outputs at each
+size were identical. Every unchanged check reused all typed bodies
+and every single reader edit recomputed one. Four alternating pairs
+per size after warmup gave median fresh type-check deltas of −52, +9
+and −4 ms with the debug driver. All three ranges crossed zero. See
+[the measurements][project-build] for the spread. Keep each
 conversion to one checked step.
 
 ### 4. Finish slice composition, sublists and logical indexing
@@ -149,15 +158,33 @@ The 20 integration tests passed and the three entry points emitted the
 same C bytes as before. The tree benefits most. For a single untouched
 tag in the allocator, the pointwise contract is easier to consume.
 
-Validate `compose`, `join` and `at` as free lemmas against real callers.
-Compare equality of `s[i..j]` with the existing `RangeEq` contract.
-Determine whether a `Sublist` needs a distinct type or just a `List`
-result with bounds and decomposition lemmas. Check nesting, adjacency,
-empty selections and overlapping copies. Reserve `get` for a deliberate
-decision about optional reads. Test strict bounds for `s[i]`. Require a
-single resolved target and bounded work for any logical indexing trait.
-Preserve the evidence in the B+ tree, allocator and LZ4 and compare the
-erased operations with the explicit form.
+The [std retest](ranges/README.md#taking-the-lemmas-from-std) passed
+all 20 tests and reused 55 of 55 typed bodies unchanged. The earlier
+`subrange` method is now `sublist`. It returns a `List`, so another
+selection needs no new type or trait. Transitivity and congruence
+operate on ordinary equality of sublists. Two clipped intervals can
+be equal even if neither requested span fits. The library proves both
+conversions and requires both bounds to recover a complete `RangeEq`.
+The caller still needs a separate recurrence for overlapping matches.
+The [bracket retest](ranges/README.md#reading-the-resulting-equality)
+also passed all 20 tests. Existing `read_at` clients needed two
+conversions per call of `at`.
+
+**RFC 0189.** The [design][ranges-rfc] keeps `get` reserved and uses
+`s[i..j]` for a selection that must fit. This is a proposal.
+The [reference build][ranges-build] exercises five rejected edits
+including an unused prefix and a bound on the wrong list. The
+[depth test][range-cost] caught a problem before introducing new
+syntax. At 16 nested calls the printed Core grew to 47 MB. Naming
+each value brought that down to 72 KB but checking time still grew
+too fast. Measure term size, time to build the term and time to check
+it separately. A direct expansion into nested proof calls is unsuitable.
+
+On #973 the [named series][range-cost] now reaches 64 calls in
+113,676 bytes. The test in #996 caught the change back to nested
+expressions. The 8, 32 and 64 cases rejected the wrong bound in
+the final call and passed when restored. The combined build checked
+a reference client with `.len()` throughout and `X: Logical` alone.
 
 For both builds, check whether the lowering requires any change to the
 core model. Model new semantics in Lean first if needed. If ordinary
@@ -181,8 +208,8 @@ public operations separate from any private representation lemma.
 
 | Example | Next property to establish |
 |---|---|
-| Hash map | Lookup survives edits to other keys, including a colliding deletion. |
-| JSON | A specified nonempty family of valid requests always succeeds. |
+| Hash map | [Proved for unequal keys](hashmap/DIARY.md#keeping-another-key-readable), including colliding deletions. Absence of a removed key needs a separate law and a condition on duplicates. |
+| JSON | [Proved for singleton counters](json/DIARY.md#making-success-part-of-the-spec) with room for the digits. The external caller also constructs requests independently. |
 | LZ4 | Decoding every successful encoding recovers the input. Test general valid blocks too. Multiple encodings can represent the same bytes. |
 | B+ tree | Every eligible key appears exactly once in the scan, in order and subject to the result limit. |
 | Allocator | Name the placement policy and show that an earlier fitting block cannot be skipped if first fit is promised. |
@@ -190,12 +217,15 @@ public operations separate from any private representation lemma.
 ### 6. Evaluate proof tests and specification mutation
 
 [The scenario runner](PROGRAMS.md#checking-the-scenarios) now compares
-all seven functions outside the nine proof blocks. Every omission failed
-at the affected claim. It also verifies five mutated programs and requires
-an independent client to catch each change. All nine rejections and five
-client failures repeated on [#973][polish] at `a3231ae9c`. The cases cover a colliding
-key after deletion, a nonempty JSON query, an LZ4 match, scan completeness
-and the choice of fitting block. Keep the stronger behavior in the client
+all eight functions outside ten proof blocks. A deletion to `Empty`
+used to pass the verifier and fail the client. It now fails at the proof
+of passage through the changed slot. A second mutation leaves the
+deleted entry in place. That still verifies and fails a client.
+For JSON, returning `None` unconditionally now fails at verification.
+Restricting this refusal to nonempty keys after the counter reader
+misses still passes verification and fails a duplicate-key test. The
+[earlier run][polish] at `a3231ae9c` covered the original nine proof
+omissions and five client failures. Keep the stronger behavior in the client
 where the public contract intentionally leaves it unspecified.
 
 If compiler enforcement becomes a language guarantee, give it one RFC
@@ -482,3 +512,7 @@ for reviewing the PRs. The repository's existing gates still apply.
 [ext]: https://github.com/nikhilgarg28/proverb/pull/988
 [ext-build]: https://github.com/nikhilgarg28/proverb/pull/991
 [bounds]: https://github.com/nikhilgarg28/proverb/pull/985
+
+[ranges-rfc]: https://github.com/nikhilgarg28/proverb/pull/995
+[ranges-build]: https://github.com/nikhilgarg28/proverb/pull/996
+[range-cost]: https://github.com/nikhilgarg28/proverb/blob/codex/build-logical-ranges/issues/logical-range-check-size.md

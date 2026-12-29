@@ -12,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 
 # Pin the intended holes. Losing an entire template must fail the comparison.
 SCENARIOS = {
-    "hashmap": {"overwrite": 2},
+    "hashmap": {"overwrite": 2, "erase_other": 1},
     "lz4": {"encode_then_decode": 1},
     "json": {"locate_then_emit": 1},
     "bplus": {"round_trip": 1, "partition": 1},
@@ -85,7 +85,8 @@ def compare(package, spec, impl):
 # Each change is permitted by the current contracts and violates a separately
 # tested behavior. If a stronger contract catches one, revisit this expectation.
 MUTATIONS = {
-    "hashmap": ("lib", "slots[i] = Slot::Deleted;", "slots[i] = Slot::Empty;",
+    "hashmap": ("lib", "let marker: Slot<K, V> = Slot::Deleted;",
+                "if i == 0 { return Some(v); }\n            let marker: Slot<K, V> = Slot::Deleted;",
                 "collision_across_zero"),
     "lz4": ("lib", "if input.len() - pos < 2 {", "if input.len() - pos > 0 { return None; }\n"
             "        if input.len() - pos < 2 {", "overlapping_match_and_exact_fit"),
@@ -138,6 +139,47 @@ def omit_proofs(driver, root, proofs):
     print(f"{root.name} all {len(proofs)} proof omissions rejected at their goals", flush=True)
 
 
+def reject_empty_slot(driver, root):
+    """Change both the marker and its description. The probe must still be able to pass."""
+    path = root / "src" / "lib.prvb"
+    source = path.read_bytes()
+    start = source.index(b"let marker:", source.index(b"pub fn remove<"))
+    end = source.index(b"Some(v)", start)
+    if source[start:end].count(b"Slot::Deleted") != 2:
+        raise ValueError("expected the marker and the proof describing it")
+    edited = source[:start] + source[start:end].replace(b"Slot::Deleted", b"Slot::Empty") + source[end:]
+    goal = edited.index(b"prove!(_) by |g: Goal| g.open(names!(passes))", start)
+    require_rejection(driver, root, path, edited, goal)
+    print("hashmap deletion to Empty rejected at the probe proof", flush=True)
+
+
+def reject_always_none(driver, root):
+    """The counter guarantee must rule out a reader that always rejects."""
+    path = root / "src" / "impl.prvb"
+    source = path.read_bytes()
+    start = source.index(b"\n{\n", source.index(b"fn project(")) + 3
+    end = closing_brace(source, start - 2)
+    edited = source[:start] + b"    None\n" + source[end:]
+    require_rejection(driver, root, path, edited, start + 4)
+    print("json always returning None rejected at the return", flush=True)
+
+
+def require_rejection(driver, root, path, edited, goal):
+    source = path.read_bytes()
+    path.write_bytes(edited)
+    result = subprocess.run(
+        [driver, "check", "--lib", "--manifest-path", root / "Proverb.toml", "--json"],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    )
+    errors = [json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")]
+    if result.returncode != 1 or not any(
+        e.get("code") == "P0312" and Path(e["file"]) == path and e["primary"]["start"] == goal
+        for e in errors
+    ):
+        raise RuntimeError(f"expected P0312 in {path} at {goal}, got\n{result.stdout}")
+    path.write_bytes(source)
+
+
 def exercise(driver, package, proofs):
     stem, original, replacement, client = MUTATIONS[package]
     with tempfile.TemporaryDirectory() as tmp:
@@ -149,6 +191,10 @@ def exercise(driver, package, proofs):
             raise ValueError(f"{path} expected one mutation site")
         check_client(driver, root, client, False)
         omit_proofs(driver, root, proofs)
+        if package == "hashmap":
+            reject_empty_slot(driver, root)
+        if package == "json":
+            reject_always_none(driver, root)
         path.write_text(source.replace(original, replacement))
         check_client(driver, root, client, True)
         print(f"{package} mutation verified and {client} caught it", flush=True)

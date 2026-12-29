@@ -1,5 +1,79 @@
 # 03 · Hash map diary
 
+## Keeping another key readable
+
+I wrote a key, removed a different key and read the first one. My
+first thought was to keep the original slot untouched. A lookup can
+stop at a different slot before reaching it. The test with keys 0
+and 3 puts both at home bucket zero in a table of size three. Replacing
+the first key by an empty slot hides the second one.
+
+The [human spec](src/spec.prvb) says that after either operation, for
+any key `q` unequal to the edited key and any value `w`, evidence of
+`placed(before, q, w)` gives `placed(after, q, w)`. Removing a key
+also gives an observation of its previous value. The three operations
+in the [completed scenario](src/impl.prvb#L169) need two proof calls.
+
+```proverb
+let still = keep(model!(k), _, model!(v), wrote);
+read_after_write(snapshots(snap!(m)), model!(k), model!(v), model!(r), still, read)
+```
+
+The nicest part was reusing the original read theorem unchanged.
+The [independent caller](tests/updates.prvb#L59) takes an arbitrary
+slice of insertions and removals. It applies every edit whose key
+differs from the protected key. The initial insertion requires room.
+Subsequent inserts may fail. The loop carries one proof of visibility
+and uses only public contracts. It knows nothing of ranks or slots.
+The conclusion is conditional on completing the calls. It does not
+claim termination, preservation through growth or preservation of misses.
+
+Most of the work was in the [implementation](src/probe_order.prvb#L271).
+The probe must remember that its saved position really is a tombstone
+and prove a slot it selects cannot hold a different key. This keeps
+the old witness intact. Every earlier position still permits the probe
+to proceed. The modified one must be a tombstone or a live key unequal
+to the protected one. All others follow from `kept`. I needed the
+symmetry law of key equality in the insertion case. Values still only
+need `Copy`.
+
+The compiler needed an [intermediate binding](../../issues/destructure-indexed-edit.md)
+to destructure a tuple in this loop. It also gave P0300 when I applied
+the probe's named guarantee inside a closure in the no-slot branch.
+Transporting the whole claim with `subst` across `old === None` worked.
+
+### What fails now
+
+I changed both the deletion marker and its local proof to `Empty`.
+The code still described the assignment correctly. It failed with
+P0312 at the claim that the next probe could pass that cell. The old
+contract let this bug through. Changing only the marker failed earlier
+with P0200. The [runner](../check_scenarios.py) checks the stronger
+experiment and requires failure at the exact proof site.
+
+I also reversed the guard in the independent client so the edits
+targeted the protected key. P0312 stopped the client at the call to
+`keep`. This is the point where the keys must differ.
+
+One bug still verifies. Return the existing value at position zero
+without deleting it. The protected key survives, and the answer is
+correct, but the removed key is still present. The
+`collision_across_zero` test caught this. A general absence law also
+has to account for duplicates in a caller-supplied table.
+
+### Cost of preserving other keys
+
+All ten tests passed in development and release. The benchmark emitted
+identical C before and after the change, 80,122 bytes in each copy.
+I compared the previous package at `3107c2909` and this version on
+the same release compiler. Four alternating pairs of single-worker
+`check --lib --deny-warnings` runs measured child CPU time. The
+median fresh check went from 2.03 s to 3.11 s. The median unchanged
+check went from 1.98 s to 2.90 s. Other builds were running. The
+new package reused 39 of 39 typed bodies, up from 35 of 35. Both
+passed `--verify-incremental`. Adding the quantified contracts has
+a real checking cost worth profiling even on an unchanged package.
+
 ## Two writes in the spec, any number in a client
 
 The [spec](src/spec.prvb) asks for a read after two writes to the same
@@ -27,8 +101,8 @@ previous snapshot. Skipping the underlying insertion also failed.
 The [independent client](tests/updates.prvb) carries one `placed` proof
 around a loop. That proves the last value wins for an arbitrary nonempty
 list of writes. The running test uses four writes and a single tombstone.
-The proof covers repeated writes to **one** key. Interleaving writes to
-other keys would require a guarantee that they preserve this binding.
+This original proof covers repeated writes to **one** key. The later
+[edit loop](#keeping-another-key-readable) covers other keys.
 
 All nine tests passed in development and release. In three samples
 of the [existing benchmark](README.md#work-per-call), the median fresh
@@ -472,7 +546,7 @@ the checker try every possible instantiation.
 
 ## Inferring the length of a snapshot
 
-The [lookup](src/lib.prvb#L242) captures the slots before probing. On the
+The [lookup](src/lib.prvb#L253) captures the slots before probing. On the
 first [projection build](https://github.com/nikhilgarg28/proverb/pull/993)
 I could prove an equation about the length and still get P0203 when I
 named the very same length one line earlier.
@@ -508,7 +582,7 @@ throughput number.
 ## Repeating the experiment
 
 Run `python3 examples/check_scenarios.py --mutations --package hashmap`
-from the repository root. On `6537054ed` the original passed and each
-omitted proof failed at its goal. The [mutated program](../check_scenarios.py)
-verified and `collision_across_zero` failed.
-Deleting to an empty slot hides a colliding key that a probe should still reach.
+from the repository root. All three omissions failed at their goals. The
+[runner](../check_scenarios.py) distinguishes the rejected empty slot
+from the verified no-op at slot zero. The latter fails the independent
+collision test.

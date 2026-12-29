@@ -40,8 +40,18 @@ unequal key. One known tombstone anywhere rules out failure.
 The [diary](DIARY.md#get-after-insert) explains how the probe order proof
 works, why membership alone fell short and how much checking it cost.
 A lookup hit also proves pair membership. A miss needn't imply physical
-absence. Preserving other keys across writes, deletion and growth remains
-unproved.
+absence.
+
+The [second scenario](src/spec.prvb) writes a key, removes a different
+one and reads the original. The [client loop](tests/updates.prvb#L59)
+proves the result for any number of insertions and removals on other
+keys. Its first insert requires room. Later insertions can fail. Different
+keys may have the same hash. The test starts with a collision at slot zero.
+
+This guarantee preserves a visible binding. It does not show that a
+removed key becomes absent or that growth preserves all bindings.
+An arbitrary input slice can even hold two copies of the same key.
+See [the counterexamples](DIARY.md#keeping-another-key-readable).
 
 ## Checks
 
