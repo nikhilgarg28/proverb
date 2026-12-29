@@ -5312,7 +5312,8 @@ fn check_pass<'k>(
     if let Err(mut e) = c.check_stmt(sig, Joins::Nil, entry, body) {
         // every kernel check under an entry context the kernel cannot
         // take fails; name the entry, so the error points at its cause
-        if let Some((x, why)) = k.context_error(c.st, &logic) {
+        if let Some((at, why)) = k.context_error(c.st, &logic) {
+            let x = &logic[at].0;
             e.detail = format!("{} (the context entry {x} does not check: {why})", e.detail);
         }
         return Err(e.here());

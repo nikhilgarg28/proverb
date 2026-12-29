@@ -938,11 +938,10 @@ pub(super) fn misstated(
     types: c::lower::TypeDecls<'_>,
     l: &[(String, c::LogicalTy)],
 ) -> Option<Term> {
-    let (x, why) = k.context_error(st, l)?;
+    let (at, why) = k.context_error(st, l)?;
     if !why.ends_with(WRONG_ENTRY) {
         return None;
     }
-    let at = l.iter().position(|(y, _)| *y == x)?;
     let c::LogicalTy::Defined { r#type, value } = &l[at].1 else {
         return None;
     };
