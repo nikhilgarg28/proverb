@@ -325,3 +325,16 @@ The initial and extended builds had identical 2,356-byte LLVM release
 include the new library modules. The generated types live in the test
 client, outside the timed binary build. These runs do not measure the
 cost of deriving a schema, comparing fields or allocating owned results.
+
+### Moving a nested table
+
+The relative-address test copies the complete buffer, overwrites a source
+byte and checks the destination through a typed pointer and two levels of
+slices. The leaf starts at 70,000 bytes. Moving it beyond the old 16-bit
+limit works in both development and LLVM release builds. Reversed or short
+ranges, a past-end pointer, an unaligned word and the byte 2 as a boolean
+fail validation. An aligned empty range at the end is valid.
+
+The first resolver used `usize::checked_add`. It checked but failed to
+build with P0300 because the body is pending. Testing the remaining space
+before addition handles the 32-bit overflow case without that call.

@@ -122,6 +122,18 @@ is needed. Writing with `pack` copies into a caller-supplied buffer. Pass
 exactly the first `n` bytes of that buffer to `open` after `pack` returns
 `Some(n)`. The enclosing slice sets the end of the archive.
 
+## Relative addresses
+
+[RelPtr<T> and RelSlice<T>](src/relative.prvb) use native-endian 32-bit
+byte offsets from the start of a borrowed buffer. Resolving a pointer
+checks the end of the object before projecting the range. Resolving a
+slice also checks the order, stride and element representations. The
+returned reference shares the loan of the buffer. To interpret offsets
+relative to a nested archive, pass its own subrange as the base.
+
+The [relocation test](tests/relative.prvb) moves a table with nested
+references beyond byte 65,535. These types work independently of RV v1.
+
 ## Wire format
 
 Header and directory words are little-endian. The header and entries have alignment

@@ -1,0 +1,47 @@
+// Byte offsets always start at the first byte of the enclosing archive.
+// The type parameter selects the checked interpretation, never a process address.
+use foundation::mem::{IntoBytes, FromBytes, TryFromBytes, size_of};
+use std::lifetime::{Ref, Lifetime, Alive, project_range};
+
+#[repr(C)]
+#[derive(Copy, IntoBytes, FromBytes)]
+pub struct RelPtr<T: TryFromBytes> {
+    pub offset: u32,
+}
+
+#[repr(C)]
+#[derive(Copy, IntoBytes, FromBytes)]
+pub struct RelSlice<T: TryFromBytes> {
+    pub start: u32,
+    pub end: u32,
+}
+
+impl<T: TryFromBytes> RelPtr<T> {
+    pub fn resolve<k: Lifetime>(self, root: Ref<k, [u8]>) -> Option<Ref<k, T>> needs(&Alive<k>) {
+        let start = self.offset as usize;
+        let size = size_of<T>();
+        if start > usize::MAX - size {
+            return None;
+        }
+        let end = start + size;
+        project_range(root, start, end)?.try_view<T>()
+    }
+}
+
+impl<T: TryFromBytes> RelSlice<T> {
+    pub fn bytes<k: Lifetime>(self, root: Ref<k, [u8]>) -> Option<Ref<k, [u8]>> needs(&Alive<k>) {
+        let lo = self.start as usize;
+        let hi = self.end as usize;
+        if hi < lo {
+            return None;
+        }
+        project_range(root, lo, hi)
+    }
+
+    pub fn resolve<k: Lifetime>(self, root: Ref<k, [u8]>) -> Option<Ref<k, [T]>> needs(&Alive<k>) {
+        if size_of<T>() == 0 {
+            return None;
+        }
+        self.bytes(root)?.try_view<[T]>()
+    }
+}
