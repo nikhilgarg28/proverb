@@ -5638,7 +5638,10 @@ def introduction (K : Logic KTm KTy) (P : Program) (m : Option String)
   let (x,y) := (← args[16]?, ← args[17]?)
   guard (MatchParts.relation P "foundation::mem::reinterprets" A B [x,y] == p)
   guard (fitsAt P 64 A && fitsAt P 64 B)
-  if A == B then return .ty (.pi (eq (image P A) x y) (p.lift 1 0))
+  -- Equality suffices for an intact value. A caller who can open a
+  -- record can also change pure history even at the very same type.
+  if A == B && (x == y || (exposed K P m A x).isNone) then
+    return .ty (.pi (eq (image P A) x y) (p.lift 1 0))
   let layout ← (Storage.bytesOf P A).toOption
   guard (layout == (← (Storage.bytesOf P B).toOption))
   let left ← exposed K P m A x

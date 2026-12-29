@@ -83,6 +83,35 @@ theorem records (src : FieldDecoder x) (dst : FieldDecoder y)
     exact read
   · rw [x.selectedFields,y.selectedFields,fields]
 
+/-- The source address and block alignment are both multiples of the
+target alignment. A smaller alignment suffices when the layouts have
+the required power-of-two alignment. This includes a nonzero offset. -/
+theorem read_weaker {a : Loc} (p : Projection a x y)
+    (src : ∃ n : Nat, S.Vs.align (lower x.ty) = 2 ^ n)
+    (dst : ∃ n : Nat, S.Vs.align (lower y.ty) = 2 ^ n)
+    (le : S.Vs.align (lower y.ty) ≤ S.Vs.align (lower x.ty))
+    {w : World S} (inv : Inv S w)
+    {c : Nat} {Q : Type} (I : PlaceImpl S c (lower x.ty) a Q) (r : Q) (ready : I.ready r)
+    (source : I.value r ready = x.val)
+    (frame : Holding S.F) (own : w.own = join (I.stakes r) frame) :
+    observe w.mem (lower x.ty) a = some x.val ∧
+    ∃ bs, Raw.Step w.mem.raw (.read a.addr (S.Vs.size (lower y.ty)) (S.Vs.align (lower y.ty)))
+      (.bytes bs) w.mem.raw ∧ y.admits bs := by
+  have divides : S.Vs.align (lower y.ty) ∣ S.Vs.align (lower x.ty) := by
+    obtain ⟨i,hi⟩ := src
+    obtain ⟨j,hj⟩ := dst
+    rw [hi,hj] at le ⊢
+    exact Nat.pow_dvd_pow 2 ((Nat.pow_le_pow_iff_right (by decide : 1 < 2)).mp le)
+  apply p.read inv I r ready source frame own
+  intro b live
+  have obs := via_read inv I ready own
+  unfold observe at obs
+  rw [live, Option.bind_some] at obs
+  obtain ⟨bound,off,block⟩ := (observe_parts obs).1
+  exact ⟨by rw [← p.transport.extent]; exact bound,
+    Nat.mod_eq_zero_of_dvd (Nat.dvd_trans divides (Nat.dvd_of_mod_eq_zero off)),
+    Nat.dvd_trans divides block⟩
+
 /-- At matching alignment the source place alone supplies the bounds
 and alignment for the target read. No projection of a padding byte
 and no second authority at the same location are needed. -/
@@ -103,5 +132,33 @@ theorem read_record {a : Loc} (facts : Transport x y ∧ S.Vs.align (lower x.ty)
   unfold fits at fit ⊢
   rw [← facts.1.extent, ← facts.2]
   exact fit
+
+/-- Read once through the original place. Both projections admit this
+very image. Even when their types agree, distinct logical witnesses
+cannot both be recorded observations of this cell. -/
+theorem simultaneous {z : Endpoint P S D lower caller} {a : Loc}
+    (p : Projection a x y) (q : Projection a x z)
+    (hy : S.Vs.align (lower x.ty) = S.Vs.align (lower y.ty))
+    (hz : S.Vs.align (lower x.ty) = S.Vs.align (lower z.ty))
+    {w : World S} (inv : Inv S w)
+    {c : Nat} {Q : Type} (I : PlaceImpl S c (lower x.ty) a Q) (r : Q) (ready : I.ready r)
+    (source : I.value r ready = x.val)
+    (frame : Holding S.F) (own : w.own = join (I.stakes r) frame) :
+    observe w.mem (lower x.ty) a = some x.val ∧
+    (∃ bs, Raw.Step w.mem.raw (.read a.addr (S.Vs.size (lower y.ty)) (S.Vs.align (lower y.ty)))
+      (.bytes bs) w.mem.raw ∧
+      Raw.Step w.mem.raw (.read a.addr (S.Vs.size (lower z.ty)) (S.Vs.align (lower z.ty)))
+      (.bytes bs) w.mem.raw ∧ y.admits bs ∧ z.admits bs) ∧
+    (observe w.mem (lower y.ty) a = some y.val →
+      observe w.mem (lower z.ty) a = some z.val → y.val = z.val) := by
+  have identity : Transport x x := ⟨p.transport.typed,rfl,fun _ read => read,rfl⟩
+  obtain ⟨obs,bs,raw,read⟩ := read_record ⟨identity,rfl⟩ inv I r ready source frame own
+  refine ⟨obs,⟨bs,?_,?_,p.transport.accepts bs read,q.transport.accepts bs read⟩,?_⟩
+  · rw [← p.transport.extent, ← hy]
+    exact raw
+  · rw [← q.transport.extent, ← hz]
+    exact raw
+  · intro left right
+    exact ((agrees_iff left).mp right).2
 
 end Proverb.CoreSpec.Kernel.Protection

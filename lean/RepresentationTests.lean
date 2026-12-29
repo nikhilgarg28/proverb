@@ -48,6 +48,11 @@ private def introductions (base : Program) : Bool := Id.run do
       && result == p.lift 1 0 do return false
   -- The binder is about this witness, never a convenient alternative.
   if intro (.ty (goal (.var "z"))) == intro (.ty p) then return false
+  let self := MatchParts.relation P "foundation::mem::reinterprets" dst dst [.var "x",.var "y"]
+  let some (.ty (.pi openGoal _)) := intro (.ty self) | return false
+  unless openGoal == eq (image P word) (K.part (.var "x") (.field "n")) (K.part (.var "y") (.field "n")) do return false
+  let some (.ty (.pi closedGoal _)) := K.imageIntro (some "client") σ (.ty self) | return false
+  unless closedGoal == eq (image P dst) (.var "x") (.var "y") do return false
   let some (_,args) := MatchParts.call p [] | return false
   let forged := apps (c "foundation::mem::reinterprets") (args.set 0 (c "Bool"))
   if (intro (.ty forged)).isSome then return false

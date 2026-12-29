@@ -135,11 +135,14 @@ fn leaves(
     let unknown = "the whole layout and its parts must fit the target";
     let size = layout::dimensions(&mut k.layout_declarations(st), a).ok_or(unknown)?;
     let other = layout::dimensions(&mut k.layout_declarations(st), b).ok_or(unknown)?;
-    if a == b {
+    // A private or intact value can use identity. At an accessible
+    // record, distinct witnesses may have the same runtime fields.
+    let left = exposed(k, st, module, a, x);
+    if a == b && (x == y || left.is_err()) {
         let image = k.image(st, a);
         return Ok(kernel::eq(st, image, x, y));
     }
-    let left = exposed(k, st, module, a, x)?;
+    let left = left?;
     let right = exposed(k, st, module, b, y)?;
     if size != other || left.len() != right.len() {
         return Err("the layouts do not match");
@@ -370,6 +373,15 @@ mod tests {
         };
         assert_eq!(args.len(), 18);
         assert_eq!(fact(&mut st, "app", &args), None);
+        let (x, y) = (args[16], args[17]);
+        let number = named("Number");
+        let here = (&number, x);
+        let there = (&number, y);
+        let opaque = leaves(&k, &mut st, Some("app"), here, there).unwrap();
+        let image = k.image(&mut st, &number);
+        assert_eq!(opaque, kernel::eq(&mut st, image, x, y));
+        let projected = leaves(&k, &mut st, Some("vault"), here, there).unwrap();
+        assert_ne!(opaque, projected);
         let original = fact(&mut st, "vault", &args).expect("visible payload");
         args[17] = mk::var(&mut st, "z");
         assert_ne!(fact(&mut st, "vault", &args), Some(original));
