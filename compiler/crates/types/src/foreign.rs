@@ -890,7 +890,7 @@ pub(crate) fn trusted_roots(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Di
 /// its signature must lend something with `&mut` (`foreign.borrow.result`).
 pub(crate) fn exclusive_results(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut errors = vec![];
-    for f in sigs.fns.iter() {
+    for (_, f) in sigs.fns.beside_image() {
         if sigs.done(f.file) || f.ret_mode != Mode::Mut && !f.ret_places.contains(&Mode::Mut) {
             continue;
         }
@@ -928,7 +928,7 @@ pub(crate) fn exclusive_results(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId
 /// permissions and logical types name has nothing in C.
 pub(crate) fn imported_parameters(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut errors = vec![];
-    for f in sigs.fns.iter() {
+    for (_, f) in sigs.fns.beside_image() {
         let of_types = |g: &&crate::items::Generic| g.kind != GenericKind::Logical;
         if f.logic || sigs.done(f.file) || !f.generics.iter().any(|g| of_types(&g)) {
             continue;
