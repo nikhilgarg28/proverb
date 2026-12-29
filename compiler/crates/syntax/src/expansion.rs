@@ -695,7 +695,7 @@ pub fn closure_parameter(
         name
     } else {
         let name = Tokens::ident(iface);
-        crate::quote!("::std::ops::"[name])
+        crate::quote!("::foundation::ops::"[name])
     };
     let shared = Tokens::invented(format!("$Shared{pos}"), ty, text);
     let excl = Tokens::invented(format!("$Excl{pos}"), ty, text);

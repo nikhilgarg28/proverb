@@ -1,9 +1,9 @@
 // Each function needs or claims more than the contracts of std's slices give.
 use std::clone::Clone;
 use std::iter::Produce;
-use std::logical::{List, Model, ModelOf, TotalOrder, modify, snapshots};
+use std::logical::{List, Model, ModelOf, PartialOrder, modify, snapshots};
 use std::ops::{Index, IndexMut};
-use std::slice::{permutation, stable_reordering};
+use std::slice::{permutation, sorted, stable_reordering};
 
 fn clone_from_a_longer_slice<T: Clone>(s: &mut [T], src: &[T]) needs(@(s.len() <= src.len())) {
     s.clone_from_slice(&src); //~ error[P0312]
@@ -24,7 +24,7 @@ fn selection_puts_larger_elements_first<T: ?Discard + Model + Ord>(s: &mut [T], 
     needs(@(i < s.len()))
 {
     let (a, x, _b) = &mut s.select_nth_unstable(i);
-    let _wrong: @(forall |k: Nat| k < a.len() ==> <ModelOf<T> as TotalOrder>::le(x, a[k])) = _; //~ error[P0312]
+    let _wrong: @(forall |k: Nat| k < a.len() ==> <ModelOf<T> as PartialOrder>::le(x, a[k])) = _; //~ error[P0312]
 }
 
 fn selection_and_a_write_change_nothing(s: &mut [u32], i: usize)
@@ -176,7 +176,7 @@ fn unstable_sort_is_stable<T: ?Discard + Model + Ord>(s: &mut [T])
         @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
         @(
             stable_reordering(
-                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                     T::model(pair.0),
                     T::model(pair.1),
                 ),
@@ -197,7 +197,7 @@ fn sort_orders_downward<T: ?Discard + Model + Ord>(s: &mut [T])
                     ==> forall |k: Nat|
                         k < j
                             ==> k < final!(s).len()
-                                ==> <ModelOf<T> as TotalOrder>::le(final!(s)[j], final!(s)[k])
+                                ==> <ModelOf<T> as PartialOrder>::le(final!(s)[j], final!(s)[k])
         ),
     )
 {
@@ -262,4 +262,22 @@ fn split_first_of_any(s: &[u32]) -> u32 {
 
 fn emptiness_is_upside_down(s: &[u32]) -> (r: bool) gives(@(r <==> 0 < s.len())) {
     s.is_empty() //~ error[P0312]
+}
+
+fn borrowed_search_needs_an_ordered_slice(s: &[(u32,)], query: &u32) {
+    let _r = s.binary_search_borrowed(&query); //~ error[P0312]
+}
+
+fn borrowed_search_cannot_reuse_a_stale_order(s: &mut [(u32,)], query: &u32) {
+    if s.is_sorted() && 0 < s.len() {
+        s[0] = (100u32,);
+        let _r = s.binary_search_borrowed(&query); //~ error[P0312]
+    }
+}
+
+fn sorted_is_specific_to_one_snapshot(s: &mut [u32], key: &u32)
+    needs(@(sorted(snap!(s))), @(0 < s.len()))
+{
+    s[0] = 100;
+    let _r = s.binary_search(&key); //~ error[P0312]
 }

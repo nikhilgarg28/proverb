@@ -393,6 +393,11 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "Establish the bounds before this point or supply their proof with `by`.",
         ),
         Some(Cause::ReturnGuarantee) => Failure::new(312, GUARANTEE, GUARANTEE_HELP),
+        Some(Cause::UnsizedArgument) => Failure::new(
+            crate::codes::UNSIZED_ARGUMENT.0,
+            "a function type parameter requires a sized type",
+            "Pass an array with a known length or use a function that borrows a slice directly.",
+        ),
         Some(Cause::JoinProof) => Failure::new(312, JOIN_PROOF, JOIN_PROOF_HELP),
         Some(Cause::IndexProof) => Failure::new(
             312,
@@ -457,6 +462,11 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "State the trait's contract, or the same with its logic fns unfolded. A different guarantee belongs in a separate method.",
         ),
         None => match e.rule {
+            Rule::CheckSliceExtent => Failure::new(
+                312,
+                "cannot prove that this mutable slice kept its length",
+                "Each borrowed range must keep the length it had when it was lent. Check which range is returned on each path.",
+            ),
             Rule::ElabHole => Failure::new(
                 312,
                 "no fact in scope proves what this needs",

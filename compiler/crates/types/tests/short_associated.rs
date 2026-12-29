@@ -2,15 +2,13 @@ use proverb_resolve::{PackageSource, resolve};
 use proverb_target::{PointerWidth, Target};
 
 fn errors(source: &str, width: PointerWidth) -> String {
-    let resolved = resolve(PackageSource::from_example(source));
+    let target = Target::new(width, Target::host().endian);
+    let resolved = resolve(proverb_resolve::with_std_for_target(
+        PackageSource::from_example(source),
+        target,
+    ));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-    proverb_types::check_for_target(
-        &resolved,
-        1,
-        true,
-        Target::new(width, Target::host().endian),
-    )
-    .render(&resolved)
+    proverb_types::check_for_target(&resolved, 1, true, target).render(&resolved)
 }
 
 #[test]

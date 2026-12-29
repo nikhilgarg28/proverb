@@ -1,0 +1,16 @@
+{
+  "question": "Could a local query in another package satisfy the guard?",
+  "spec": [
+    "gen.trait.omission"
+  ],
+  "rfc": "0183",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub trait Mark<Q> {}\npub trait Base<Q> { fn code(&self) -> u32 where Self: Mark<Q>; }\npub struct W<T> { x: T }\nimpl<T> Base<T> for W<T> {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "missing `code`"
+  }
+}

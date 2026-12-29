@@ -3409,6 +3409,174 @@ impl Types<'_> {
         })
     }
 
+    fn law_var(a: &str, tr: &str, index: usize, name: &str) -> String {
+        format!("{}$law${name}", k::dict_name(a, &k::slot_trait(tr, index)))
+    }
+
+    /// Specialize the declaration, never the caller's expected proposition.
+    /// Use the same model and dictionary variables as an ordinary member
+    /// projection at this application.
+    fn law_type(
+        &self,
+        node: t::NodeId,
+        a: &str,
+        tr: &str,
+        args: &[t::TyId],
+        ty: &c::TmTree,
+    ) -> R<c::TmTree> {
+        // Runtime functions list the direct bounds only. Core brings
+        // their supertrait dictionaries into scope too. Collect the
+        // variables the law actually projects, including those parents.
+        let mut names = BTreeSet::new();
+        ty.map(0, &mut |term, _| {
+            if let c::TmTree::Var { x } = term {
+                names.insert(x.clone());
+            }
+            t_::Part::Within
+        });
+        let mut inst = vec![];
+        let mut bind = |formal: &str,
+                        actual: Option<&str>,
+                        argument: Option<t::TyId>,
+                        image: c::TmTree,
+                        ground: Option<String>|
+         -> R<()> {
+            // Snap<P> is bound by P itself, independently of P::model.
+            // A Copy guard does not identify these two representations.
+            if names.contains(formal) {
+                let snapshot = match argument {
+                    None => c::TmTree::Var { x: a.to_owned() },
+                    Some(u) => self.snapshot_type(node, u)?,
+                };
+                inst.push((formal.to_owned(), snapshot));
+            }
+            let model = k::model_name(formal);
+            let prefix = k::dict_name(formal, "");
+            for x in &names {
+                let Some(i) = x.strip_prefix(&prefix) else {
+                    continue;
+                };
+                let value = if *x == model {
+                    image.clone()
+                } else if let Some(a) = actual {
+                    let mut index = 0;
+                    for b in self
+                        .scope_params()
+                        .iter()
+                        .filter(|q| q.name == a)
+                        .flat_map(|q| &q.bounds)
+                    {
+                        let path = self.d.path_of(b.r#trait);
+                        if !b.args.is_empty() && self.core_name(path) == i {
+                            index = self.bound_index(node, a, path, args)?;
+                            break;
+                        }
+                    }
+                    c::TmTree::Var {
+                        x: k::dict_name(a, &k::slot_trait(i, index)),
+                    }
+                } else {
+                    let Some(receiver) = &ground else {
+                        return unsupported(node, "a dependent law at a composite trait argument");
+                    };
+                    let key = k::dict_name(receiver, i);
+                    let Some((dict, _)) = self
+                        .env
+                        .field_witnesses
+                        .get(&key)
+                        .and_then(|path| self.env.witnesses.get(path))
+                    else {
+                        return unsupported(
+                            node,
+                            "a law requiring a dictionary unavailable at the trait argument",
+                        );
+                    };
+                    dict.clone()
+                };
+                inst.push((x.clone(), value));
+            }
+            Ok(())
+        };
+        bind(
+            "Self",
+            Some(a),
+            None,
+            c::TmTree::Var {
+                x: self.model_var(a),
+            },
+            None,
+        )?;
+        for (p, u) in self.env.trait_bounds[tr].params.iter().zip(args) {
+            let actual = match self.d.ty(*u) {
+                t::Ty::Param(x) => Some(x.as_str()),
+                _ => None,
+            };
+            bind(
+                p,
+                actual,
+                Some(*u),
+                self.image(node, *u)?,
+                super::ground_receiver(self.d, *u),
+            )?;
+        }
+        Ok(super::holes::subst_under(ty, &inst))
+    }
+
+    pub(super) fn law_value(
+        &self,
+        node: t::NodeId,
+        tr: &str,
+        name: &str,
+        r: &t::ImplRef,
+        interface: Option<&str>,
+        as_evidence: bool,
+    ) -> R<c::TmTree> {
+        match r {
+            t::ImplRef::Bound(by, ty) if self.d.path_of(by.r#trait) == tr => {
+                let Some(a) = self.bound_param(*ty) else {
+                    return unsupported(node, "a dependent law outside a type parameter");
+                };
+                let index = self.bound_index(node, a, tr, &by.args)?;
+                Ok(c::TmTree::Var {
+                    x: Self::law_var(a, tr, index, name),
+                })
+            }
+            t::ImplRef::Impl {
+                path, args, impls, ..
+            } => {
+                let Some(f) = self
+                    .env
+                    .impl_members
+                    .get(self.d.path_of(*path))
+                    .and_then(|ms| ms.get(name))
+                else {
+                    return unsupported(node, "an implementation without this law");
+                };
+                let callee = t::Callee {
+                    outputs: vec![],
+                    item: *path,
+                    types: args.clone(),
+                    logical: vec![],
+                    impls: impls.clone(),
+                    agree: vec![],
+                };
+                // A direct call sees the concrete signature. Passing a law
+                // through a bound needs the checked adapter back to the
+                // trait signature, just like a field of the dictionary.
+                let field = if as_evidence && self.env.restated.contains(f) {
+                    super::restate::name(f)
+                } else {
+                    f.to_string()
+                };
+                Ok(t_::apps(
+                    t_::c(&field, &[]),
+                    self.arguments_at(node, f, &callee, interface, Some(self.d.path_of(*path)))?,
+                ))
+            }
+            _ => unsupported(node, "a law without its declared trait evidence"),
+        }
+    }
+
     /// The function a call of the logical member `m` names
     /// (`core.check.trait`): at a known implementation, the logic fn that
     /// implements it; through a bound `a: I`, that member of the bound's
@@ -3762,12 +3930,38 @@ impl Types<'_> {
         {
             let owner = &self.env.interfaces[&i];
             let w = &owner.wheres[k];
-            let inst: Vec<(String, c::TmTree)> = owner
+            let mut inst: Vec<(String, c::TmTree)> = owner
                 .params
                 .iter()
                 .cloned()
                 .zip(vals.iter().cloned())
                 .collect();
+            // A dependent where field may name an earlier field in
+            // this same interface. Outside the interface that name is
+            // bound by projection from the very same dictionary.
+            let local = interface == Some(i.as_str()) && a == "Self";
+            let project = |slot| {
+                owner.projection(
+                    self.env,
+                    &vals,
+                    slot,
+                    c::TmTree::Var {
+                        x: k::dict_name(&a, &self.core_name(&i)),
+                    },
+                )
+            };
+            if !local {
+                for dict in &w.dicts {
+                    if let c::TmTree::Var { x } = dict
+                        && let Some(slot) = owner
+                            .members
+                            .iter()
+                            .position(|(name, _)| field_var(name) == *x)
+                    {
+                        inst.push((x.clone(), project(slot)));
+                    }
+                }
+            }
             let sub = |u: &c::TmTree| super::holes::subst_under(u, &inst);
             let args = std::iter::once(sub(&w.at))
                 .chain(w.args.iter().map(sub))
@@ -3777,7 +3971,7 @@ impl Types<'_> {
                 .chain(w.dicts.iter().map(sub))
                 .collect();
             let field = super::where_field(k);
-            if interface == Some(i.as_str()) && a == "Self" {
+            if local {
                 return Ok((
                     args,
                     c::TmTree::Var {
@@ -3788,14 +3982,7 @@ impl Types<'_> {
             let Some(at) = owner.members.iter().position(|(n, _)| *n == field) else {
                 return unsupported(node, "a `where` bound whose trait has no interface");
             };
-            let dict = owner.projection(
-                self.env,
-                &vals,
-                at,
-                c::TmTree::Var {
-                    x: k::dict_name(&a, &self.core_name(&i)),
-                },
-            );
+            let dict = project(at);
             return Ok((args, dict));
         }
         // a key, from the type itself (`logic.typeid`, `Kernel.witnessOf`)
@@ -4337,6 +4524,18 @@ impl Types<'_> {
             }
         }
         out.extend(self.where_vars(path).into_iter().filter_map(|(_, x)| x));
+        for (slot, g) in generics.iter().enumerate() {
+            for (j, (tr, _)) in g.bounds.iter().enumerate() {
+                if let Some(laws) = self.env.parameter_laws.get(tr) {
+                    let index = g.bounds[..j].iter().filter(|(p, _)| p == tr).count();
+                    out.extend(
+                        laws.iter()
+                            .filter(|(m, _)| self.env.law_required(path, slot, j, tr, m))
+                            .map(|(m, _)| Self::law_var(&g.name, tr, index, m)),
+                    );
+                }
+            }
+        }
         out
     }
 
@@ -8067,6 +8266,9 @@ impl Types<'_> {
         use t::ExprKind as K;
         match &e.kind {
             K::Use { place, .. } => self.snapshot(place, s),
+            // A logical argument spelled snap!(p) already denotes the
+            // snapshot, including when Snap<bool> reduces to bool.
+            K::Snap(inner) => self.snap(e, inner, s),
             K::ConstParam(n) => {
                 let [number, fits] = const_vars(n).map(|x| t_::var(&x));
                 Ok(t_::usize_snap(self.env.pointer_width, number, fits))
@@ -9073,6 +9275,35 @@ impl Types<'_> {
         }
         self.call_indices(e.node, path, callee, args)?;
         if let Some(m) = self.env.members.get(path)
+            && let Some(laws) = self.env.parameter_laws.get(&m.r#trait)
+            && let Some((_, ty)) = laws.iter().find(|(n, _)| n == &m.name)
+            && let Some(r) = callee.impls.first()
+        {
+            let f = self.law_value(
+                e.node,
+                &m.r#trait,
+                &m.name,
+                r,
+                s.interface.as_deref(),
+                false,
+            )?;
+            let ty = match r {
+                t::ImplRef::Bound(by, u) => {
+                    let Some(a) = self.bound_param(*u) else {
+                        return unsupported(e.node, "a law outside a type parameter");
+                    };
+                    Some(self.law_type(e.node, a, &m.r#trait, &by.args, ty)?)
+                }
+                _ => None,
+            };
+            let (args, result) = self.logical_args(e, ty.as_ref(), &[], callee, args, s)?;
+            // A bound law is a local, not an interface projection. Keep
+            // its specialized telescope on the head so call_result_at
+            // can infer the proposition of an unannotated proof local.
+            let head = Self::call_at(f, vec![], ty);
+            return Ok(Self::call_at(head, args, result));
+        }
+        if let Some(m) = self.env.members.get(path)
             && s.interface.as_deref() == Some(m.r#trait.as_str())
             && let Some(t::ImplRef::Bound(_, ty)) = callee.impls.first()
             && self.bound_param(*ty) == Some("Self")
@@ -9394,6 +9625,21 @@ impl Types<'_> {
         callee: &t::Callee,
         interface: Option<&str>,
     ) -> R<Vec<c::TmTree>> {
+        self.arguments_at(node, path, callee, interface, None)
+    }
+
+    /// A guarded proof implementation has the implementation's bounds,
+    /// then the method's own bounds on each parameter. The selection for
+    /// the former is stored at the call. Specialize the latter against
+    /// the very same arguments, retaining their checked dictionaries.
+    fn arguments_at(
+        &self,
+        node: t::NodeId,
+        path: &str,
+        callee: &t::Callee,
+        interface: Option<&str>,
+        provider: Option<&str>,
+    ) -> R<Vec<c::TmTree>> {
         let Some(generics) = self.env.logic_generics.get(path) else {
             return match callee.types.is_empty() && callee.impls.is_empty() {
                 true => Ok(vec![]),
@@ -9433,16 +9679,77 @@ impl Types<'_> {
                 _ => self.image(node, *u)?,
             });
         }
+        let mut proofs = vec![];
         let mut impls = callee.impls.iter();
-        for (g, u) in generics.iter().zip(&callee.types) {
+        for (slot, (g, u)) in generics.iter().zip(&callee.types).enumerate() {
             let (name, bounds) = (&g.name, &g.bounds);
             // each bound's arguments, then in the binders' order
             let mut chunks: Vec<Vec<c::TmTree>> = vec![];
-            for (tr, fixed) in bounds {
+            for (j, (tr, fixed)) in bounds.iter().enumerate() {
                 let mut out = vec![];
+                if let Some(provider) = provider
+                    && j >= self
+                        .env
+                        .bound_traits
+                        .get(provider)
+                        .and_then(|ps| ps.get(slot))
+                        .map_or(0, Vec::len)
+                {
+                    if let Some(iface) = self.env.interfaces.get(tr) {
+                        if iface
+                            .assocs
+                            .iter()
+                            .any(|n| !fixed.contains(n) && !n.starts_with('$'))
+                        {
+                            return unsupported(node, "a guarded law with open associated types");
+                        }
+                        if let Some(a) = self.bound_param(*u) {
+                            let Some(b) = self
+                                .scope_params()
+                                .iter()
+                                .find(|p| p.name == a)
+                                .and_then(|p| {
+                                    p.bounds.iter().find(|b| {
+                                        self.d.path_of(b.r#trait) == tr && b.args.is_empty()
+                                    })
+                                })
+                            else {
+                                return unsupported(
+                                    node,
+                                    "a missing parameter dictionary for a guarded law",
+                                );
+                            };
+                            out.push(self.bound_witness(node, b, *u, interface)?.1);
+                        } else {
+                            let Some(p) = super::ground_receiver(self.d, *u).and_then(|r| {
+                                self.env
+                                    .field_witnesses
+                                    .get(&k::dict_name(&r, &self.core_name(tr)))
+                            }) else {
+                                return unsupported(
+                                    node,
+                                    "a missing concrete dictionary for a guarded law",
+                                );
+                            };
+                            out.push(
+                                self.witness_selected(node, p, &[*u], &[], &[], interface)?
+                                    .0,
+                            );
+                        }
+                    }
+                    chunks.push(out);
+                    continue;
+                }
                 let Some(r) = impls.next() else {
                     return unsupported(node, "a call of a generic logic fn");
                 };
+                if let Some(laws) = self.env.parameter_laws.get(tr) {
+                    for (m, _) in laws {
+                        if self.env.law_required(path, slot, j, tr, m) {
+                            proofs.push(self.law_value(node, tr, m, r, interface, true)?);
+                        }
+                    }
+                }
                 let runtime_name = runtime.is_some_and(|r| r.contains(name));
                 let Some(iface) = self.env.interfaces.get(tr) else {
                     for n in self.open_assocs(tr, fixed) {
@@ -9578,6 +9885,7 @@ impl Types<'_> {
                 }
             });
         }
+        out.extend(proofs);
         Ok(out)
     }
 
@@ -9730,6 +10038,39 @@ impl Types<'_> {
             }
         }
         out.extend(self.where_binders(node)?);
+        out.extend(self.law_binders(node, params)?);
+        Ok(out)
+    }
+
+    pub(super) fn law_binders(
+        &self,
+        node: t::NodeId,
+        params: &[t::TyParam],
+    ) -> R<Vec<(String, c::TmTree)>> {
+        let mut out = vec![];
+        for (slot, q) in params.iter().enumerate() {
+            for (j, b) in q.bounds.iter().enumerate() {
+                let tr = self.d.path_of(b.r#trait);
+                if let Some(laws) = self.env.parameter_laws.get(tr) {
+                    let index = q.bounds[..j]
+                        .iter()
+                        .filter(|p| p.r#trait == b.r#trait)
+                        .count();
+                    for (name, ty) in laws {
+                        if !self
+                            .env
+                            .law_required(self.d.path_of(self.d.path), slot, j, tr, name)
+                        {
+                            continue;
+                        }
+                        out.push((
+                            Self::law_var(&q.name, tr, index, name),
+                            self.law_type(node, &q.name, tr, &b.args, ty)?,
+                        ));
+                    }
+                }
+            }
+        }
         Ok(out)
     }
 

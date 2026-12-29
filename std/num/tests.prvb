@@ -1636,3 +1636,78 @@ fn value_known() -> TestResult {
         Err(_e) => expect(false),
     }
 }
+
+#[test]
+fn unsigned_boundaries() -> TestResult {
+    expect(
+        255u8.checked_add(1).is_none() && 254u8.checked_add(1).unwrap_or(0) == 255
+            && 1u8.checked_sub(2).is_none()
+            && 7u8.checked_sub(3).unwrap_or(0) == 4
+            && 255u8.saturating_add(1) == 255
+            && 0u8.saturating_sub(1) == 0
+            && 1u8.abs_diff(255) == 254
+            && 255u8.abs_diff(1) == 254
+            && u64::MAX.checked_add(1).is_none()
+            && u32::BITS == 32u32,
+    )
+}
+
+#[test]
+fn signed_extrema() -> TestResult {
+    expect(
+        i8::MIN.is_negative() && !0i8.is_negative() && i64::MAX.is_positive() && !0i64.is_positive()
+            && i8::MIN.signum() == -1i8
+            && 0i32.signum() == 0
+            && i64::MAX.signum() == 1,
+    )
+}
+
+#[test]
+fn boolean_choices() -> TestResult {
+    let mut flag = false;
+    flag.toggle();
+    expect(flag && false.then_some(5u32).is_none() && true.ok_or(6u32).is_ok())
+}
+
+// Compare every byte pair against arithmetic with room for the carry.
+#[test]
+fn byte_arithmetic_against_wider_results() -> TestResult {
+    for x in 0u16..256u16 {
+        for y in 0u16..256u16 {
+            let a = u8::truncate(x);
+            let b = u8::truncate(y);
+            let sum = x.wrapping_add(y);
+            let diff = if x < y {
+                y.wrapping_sub(x)
+            } else {
+                x.wrapping_sub(y)
+            };
+            if a.abs_diff(b) != u8::truncate(diff) {
+                return expect(false);
+            }
+            if sum > 255 {
+                if a.checked_add(b).is_some() || a.saturating_add(b) != 255 {
+                    return expect(false);
+                }
+            } else {
+                let expected = u8::truncate(sum);
+                if a.checked_add(b).unwrap_or(expected.wrapping_add(1)) != expected
+                    || a.saturating_add(b) != expected {
+                    return expect(false);
+                }
+            }
+            if x < y {
+                if a.checked_sub(b).is_some() || a.saturating_sub(b) != 0 {
+                    return expect(false);
+                }
+            } else {
+                let expected = u8::truncate(diff);
+                if a.checked_sub(b).unwrap_or(expected.wrapping_add(1)) != expected
+                    || a.saturating_sub(b) != expected {
+                    return expect(false);
+                }
+            }
+        }
+    }
+    expect(true)
+}

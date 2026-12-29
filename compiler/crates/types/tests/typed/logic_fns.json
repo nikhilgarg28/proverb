@@ -11,6 +11,15 @@
   "terms": [],
   "kind": {
     "trait": {
+      "param_classes": [
+        [
+          "T",
+          [
+            true,
+            true
+          ]
+        ]
+      ],
       "type_params": [
         {
           "name": "T",

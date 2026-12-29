@@ -31,6 +31,10 @@ pub mod marker;
 
 pub mod clone;
 
+pub mod borrow;
+
+pub mod convert;
+
 pub mod cmp;
 
 // `()` and tuples of 1 to 12 components compare (`gen.std.tuple-impl`).
@@ -119,3 +123,5 @@ pub spec mod vec;
 
 #[path = "vec_impl.prvb"]
 impl mod vec;
+
+pub mod default;

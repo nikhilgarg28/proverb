@@ -1,0 +1,101 @@
+//~ exit 42
+use std::borrow::{Borrow, ToOwned, borrowed};
+use std::clone::Clone;
+use std::logical::{ModelOf, Equiv, subst};
+use std::ops::Deref;
+use std::proof::Goal;
+
+pub struct Reading {
+    value: u32,
+}
+
+pub struct Stored {
+    pub reading: Reading,
+    revision: u32,
+}
+
+impl Borrow<Reading> for Stored {
+    logic fn view(x: ModelOf<Self>) -> ModelOf<Reading> {
+        x.reading
+    }
+
+    fn borrow(&self) -> (r: &Reading) gives(@(r === unfold!(Self::view(self)))) {
+        &self.reading
+    }
+}
+
+impl Stored {
+    fn update(&mut self, value: u32, revision: u32)
+        gives(@(final!(self).reading.value === value), @(final!(self).revision === revision))
+    {
+        self.reading.value = value;
+        self.revision = revision;
+    }
+
+    fn revision(self) -> (n: u32) gives(@(n === self.revision)) {
+        self.revision
+    }
+
+    fn new(x: &Reading) -> (r: Self) gives(@(<Self as Borrow<Reading>>::view(r) === x)) {
+        let y = Stored { reading: Reading { value: x.value }, revision: 0 };
+        let p: @(<Self as Borrow<Reading>>::view(y) === x) = prove!(_)
+            by |g: Goal| g.search(names!(<Self as Borrow<Reading>>::view));
+        y
+    }
+}
+
+impl ToOwned for Reading {
+    type Owned = Stored;
+
+    fn to_owned(&self) -> (r: Self::Owned)
+        gives(@(<Self::Owned as Borrow<Self>>::view(r) === self))
+    {
+        Stored::new(&self)
+    }
+}
+
+impl Clone for Stored {
+    logic fn is_clone(x: Snap<Self>, r: Snap<Self>) -> Prop {
+        true
+    }
+
+    fn clone(&self) -> (r: Self)
+        gives(@(r === self), @(unfold!(Self::is_clone(snap!(self), snap!(r)))))
+    {
+        Stored { reading: Reading { value: self.reading.value }, revision: self.revision }
+    }
+}
+
+// Exact model equality implies equivalence once the model has reflexivity.
+fn duplicate_eq<T: Clone + Eq>(x: &T) -> (r: T) gives(@(r === x), @(r == x)) {
+    let y = x.clone();
+    let h = <ModelOf<T> as Equiv>::refl(model!(x));
+    let p: @(x === y) = _;
+    let eq = subst(p, |z: ModelOf<T>| z == model!(x), h);
+    y
+}
+
+fn main() -> u32 {
+    let source = Reading { value: 7 };
+    let mut dst = Stored { reading: Reading { value: 0 }, revision: 1 };
+    source.clone_into(&mut dst);
+    let answer = using source.lend() as r {
+        let mut c = borrowed(r);
+        let shared = c.clone();
+        c.to_mut().update(9, 42);
+        let saved = c.clone();
+        c.to_mut().update(10, 1);
+        if shared.is_borrowed() && shared.deref().value == 7 && saved.is_owned()
+            && saved.deref().value == 9
+            && c.into_owned().revision() == 1 {
+            saved.into_owned().revision()
+        } else {
+            0
+        }
+    };
+    if source.value == 7 && dst.reading.value == 7 {
+        duplicate_eq(&answer)
+    } else {
+        0
+    }
+}

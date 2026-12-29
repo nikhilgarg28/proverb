@@ -1439,6 +1439,53 @@ pub struct FnSig {
     pub module: Option<String>,
 }
 
+impl FnSig {
+    /// The derived Lend and LendMut accessors expose the same place
+    /// through a lending wrapper. Erasure and call checking must agree
+    /// on the signature that admits this representation (life.lend).
+    pub fn is_lend_view(&self, name: &str) -> bool {
+        if !name.starts_with("std::lifetime::")
+            || self.c_abi
+            || self.erased
+            || self.intrinsic.is_some()
+            || !self.needs.is_empty()
+            // what it gives is a fact (`view.value === self`), erased; a
+            // logical result would be no view
+            || self.results != 0
+        {
+            return false;
+        }
+        let ([t], [(_, (mode, Ty::Param { name: x, .. }))]) =
+            (self.type_params.as_slice(), self.params.as_slice())
+        else {
+            return false;
+        };
+        let FnResult::Places { components } = &self.ret else {
+            return false;
+        };
+        let [
+            (
+                exclusive,
+                Ty::Named {
+                    name: view, args, ..
+                },
+            ),
+        ] = components.as_slice()
+        else {
+            return false;
+        };
+        let wanted = match mode {
+            Mode::Shr => "std::lifetime::Lending",
+            Mode::Mut => "std::lifetime::LendingMut",
+            Mode::Val => return false,
+        };
+        view == wanted
+            && *exclusive == (mode == &Mode::Mut)
+            && *x == t.name
+            && matches!(args.as_slice(), [Ty::Param { name: a, .. }] if *a == t.name)
+    }
+}
+
 /// A binary arithmetic or bitwise operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1793,6 +1840,15 @@ pub struct OwnModel {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TraitDecl {
+    /// Enclosing parameters refined by required methods, or by explicit
+    /// class requirements on defaults. Ordinary bounds on defaults live
+    /// in their function signatures.
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub member_bounds: Vec<(String, Vec<TyParam>)>,
+    /// Explicit ownership requirements on Self or a trait argument.
+    /// Each pair gives the Copy and Discard requirements in that order.
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub param_classes: Vec<(String, (bool, bool))>,
     pub name: String,
     pub interface: Tm,
     /// The trait's type parameters after the receiver.
