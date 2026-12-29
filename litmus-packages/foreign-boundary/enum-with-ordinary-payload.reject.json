@@ -1,0 +1,16 @@
+{
+  "question": "Is an extern enum rejected when a payload is not a plain value?",
+  "spec": [
+    "foreign.value.enum"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[derive(Copy)]\npub struct Pair { a: u32, b: u32 }\n\n#[repr(C, u8)]\n#[derive(Copy)]\npub extern enum Item { Empty, Full(Pair) }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`Pair` cannot cross to foreign code"
+  }
+}
