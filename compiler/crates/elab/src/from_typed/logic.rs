@@ -119,7 +119,10 @@ pub(super) struct Scope<'s> {
     /// An open runtime guarantee applied inside a match may have a
     /// different outer form once its result is known. Ask for its
     /// checked statement before filling the application.
-    pub(super) case_heads: Option<Vec<(String, String)>>,
+    pub(super) in_match: bool,
+    pub(super) conjunctions:
+        Option<&'s proverb_store::fx::FxMap<t::LocalId, super::entries::Conjunction>>,
+    pub(super) heads: Vec<(String, String)>,
     /// The proofs a `rewrite` has bound again (`logic.rewrite.compare`):
     /// the local, the depth of `binders` it is bound at, and its rewritten
     /// proposition over the binders before it; the newest of a local is
@@ -162,7 +165,7 @@ struct Proofs {
     holes: usize,
     next_id: Option<u32>,
     prerequisites: usize,
-    case_heads: usize,
+    heads: usize,
     strategies: usize,
 }
 
@@ -615,7 +618,9 @@ impl<'s> Scope<'s> {
             goal_is_type: false,
             openings: vec![],
             prerequisites: None,
-            case_heads: None,
+            in_match: false,
+            conjunctions: None,
+            heads: vec![],
             rewritten: vec![],
             let_values: vec![],
             unnamed: vec![],
@@ -807,7 +812,7 @@ impl<'s> Scope<'s> {
             holes: self.holes.as_ref().map_or(0, Vec::len),
             next_id: self.next_id,
             prerequisites: self.prerequisites.as_ref().map_or(0, Vec::len),
-            case_heads: self.case_heads.as_ref().map_or(0, Vec::len),
+            heads: self.heads.len(),
             strategies: self.strategies.len(),
         }
     }
@@ -815,9 +820,7 @@ impl<'s> Scope<'s> {
     /// Forgets the proofs left since `before`, with the terms that left
     /// them: a term is lowered again under a fact.
     fn drop_proofs_after(&mut self, before: Proofs) {
-        if let Some(heads) = &mut self.case_heads {
-            heads.truncate(before.case_heads);
-        }
+        self.heads.truncate(before.heads);
         self.asked = before.asked;
         self.next_id = before.next_id;
         self.strategies.truncate(before.strategies);
@@ -5852,14 +5855,15 @@ impl Types<'_> {
     ) -> R<(c::TmTree, Option<c::TmTree>)> {
         let mut value = self.term(proof, s)?;
         if self.open_proof(proof, s) {
-            if let Some(heads) = &mut s.case_heads
+            if s.in_match
                 && let Some(next) = &mut s.next_id
                 && let c::TmTree::Var { x } = &value
                 && !args.is_empty()
             {
                 let name = format!("$applied{next}");
                 *next += 1;
-                heads.push((name.clone(), x.clone()));
+                s.heads
+                    .push((name.clone(), format!("{}{x}", super::search::APPLIED)));
                 value = c::TmTree::Var { x: name };
             }
             for a in args {
@@ -8696,6 +8700,28 @@ impl Types<'_> {
         let t::Ty::Proof(key) = self.d.ty(a.ty) else {
             return Ok(None);
         };
+        let Some(("And", _, params)) = ty.declared_domain().and_then(super::trees::spine) else {
+            return Ok(None);
+        };
+        let Some(local) = named_local(a) else {
+            return Ok(None);
+        };
+        if !matches!(params.as_slice(), [_, c::TmTree::Bound { .. }]) {
+            return Ok(None);
+        }
+        if let Some(shape) = s.conjunctions.and_then(|m| m.get(&local))
+            && shape.before == 0
+            && self.open_proof(a, s)
+            && let Some(next) = &mut s.next_id
+            && let c::TmTree::Var { x } = value
+        {
+            let name = format!("$conjunction{next}");
+            *next += 1;
+            let marker = format!("{}{}.{x}", super::search::CONJUNCTION, shape.right);
+            s.heads.push((name.clone(), marker));
+            *value = c::TmTree::Var { x: name };
+            return Ok(None);
+        }
         let t::ExprKind::LogicOp {
             op: t::LogicOp::And,
             args,
@@ -8703,13 +8729,7 @@ impl Types<'_> {
         else {
             return Ok(None);
         };
-        let Some(("And", _, params)) = ty.declared_domain().and_then(super::trees::spine) else {
-            return Ok(None);
-        };
-        if !matches!(params.as_slice(), [_, c::TmTree::Bound { .. }])
-            || named_local(a).is_none()
-            || s.stated.is_some_and(|m| m.contains_key(key))
-        {
+        if s.stated.is_some_and(|m| m.contains_key(key)) {
             return Ok(None);
         }
         let [left, right] = args.as_slice() else {
@@ -8894,7 +8914,7 @@ impl Types<'_> {
         }
         let mut found = vec![];
         let mut open = false;
-        let selected = s.case_heads.is_some()
+        let selected = s.in_match
             && args
                 .iter()
                 .any(|a| matches!(a.kind, t::ExprKind::ApplyProof { .. }) && self.open_proof(a, s));

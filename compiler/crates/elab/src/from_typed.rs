@@ -174,6 +174,8 @@ pub struct GiveCounts {
     /// What the place an accessor yields wraps, where it states so.
     #[serde(default)]
     wraps: Option<Wraps>,
+    #[serde(default)]
+    conjunctions: Vec<Option<entries::Conjunction>>,
 }
 
 /// An accessor's entry `@(view.f === p)`: the field `f` of the place it
@@ -2451,6 +2453,7 @@ impl Env {
                     results: f.logical_results.len(),
                     open: 0,
                     wraps: wraps(d, f),
+                    conjunctions: entries::Conjunction::outputs(d, f),
                 },
             );
         }
@@ -10549,6 +10552,8 @@ struct Body<'a> {
     /// The proposition each named proof of the body was bound with,
     /// captured where it is written (`logic.capture`).
     stated: FxMap<t::TermId, c::TmTree>,
+    /// Written binders of named guarantees whose actual statement is filled later.
+    conjunctions: FxMap<t::LocalId, entries::Conjunction>,
     /// Runtime places keep their names. Logical names can change at a
     /// join but are never read through Now. Build this index only when
     /// capturing a proposition that actually reads places.
@@ -11417,6 +11422,7 @@ impl<'a> Body<'a> {
             strings: BTreeMap::new(),
             contract,
             stated: FxMap::default(),
+            conjunctions: FxMap::default(),
             capture_types: None,
             drop_self,
             next_id: 0,
@@ -14787,6 +14793,12 @@ impl<'a> Body<'a> {
                     let restated = self.locals[local.0 as usize].mutable || *written != e.ty;
                     if restated || !self.name_held_proof(&x, e)? {
                         self.fact(x, e, Some(*written))?;
+                    }
+                    if !restated
+                        && !self.conjunctions.is_empty()
+                        && let Some(shape) = entries::Conjunction::after(e, &self.conjunctions)
+                    {
+                        self.conjunctions.insert(*local, shape);
                     }
                     self.declared_by_proof(*local)?;
                     self.keep(*local);
@@ -18952,7 +18964,8 @@ impl<'a> Body<'a> {
         s.parts = parts;
         s.entry = self.entry_params();
         s.prerequisites = Some(vec![]);
-        s.case_heads = (!self.match_depths.is_empty()).then(Vec::new);
+        s.in_match = !self.match_depths.is_empty();
+        s.conjunctions = Some(&self.conjunctions);
         s.stated = Some(&self.stated);
         let mut term = read(&self.tys, &mut s)?;
         let openings = mem::take(&mut s.openings);
@@ -18964,11 +18977,11 @@ impl<'a> Body<'a> {
             proof: c::TmTree::Hole { id },
         });
         let needs = needs.collect();
-        let heads = s.case_heads.take();
+        let heads = mem::take(&mut s.heads);
         let (next, strategies) = s.numbered();
         self.numbered(next, strategies);
-        for (name, source) in heads.into_iter().flatten() {
-            let (_, proof) = self.written_hole_id(&format!("{}{source}", search::APPLIED));
+        for (name, source) in heads {
+            let (_, proof) = self.written_hole_id(&source);
             let statement = self.hole();
             self.let_known(name, statement, proof);
         }
@@ -19636,6 +19649,11 @@ impl<'a> Body<'a> {
                             );
                         };
                         *name = self.local(g.local);
+                        if let Some(Some(shape)) = counts.conjunctions.get(*slot)
+                            && !self.locals[g.local.0 as usize].mutable
+                        {
+                            self.conjunctions.insert(g.local, *shape);
+                        }
                         self.contract.push(g.local);
                     }
                 }

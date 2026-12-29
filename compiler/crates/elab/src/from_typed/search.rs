@@ -552,6 +552,43 @@ fn continued(
 /// the continuation fact of `?`. This prefix cannot be a source name.
 pub(super) const APPLIED: &str = "$apply.";
 
+pub(super) const CONJUNCTION: &str = "$and.";
+
+/// Like Types::conjunction_argument, but working on the checked proof
+/// of an inferred binding. Do not touch a written implication, even one
+/// whose premise equals the left conjunct. The only removable argument
+/// is the extra one introduced by guarded_operand.
+fn conjunction(st: &mut Store, l: &[(String, c::LogicalTy)], source: &str) -> Option<(Tm, Tm)> {
+    let (arity, h) = source.split_once('.')?;
+    let arity: usize = arity.parse().ok()?;
+    let given = prop_of(c::kernel::lookup(l.iter(), h)?)?;
+    let proof = mk::var(st, h);
+    let [p, rhs] = args_of(st, given, "And")?;
+    let Some((guard, body)) = pi(st, rhs) else {
+        return Some((given, proof));
+    };
+    if guard != p {
+        return Some((given, proof));
+    }
+    let mut rest = body;
+    for _ in 0..arity {
+        let Some((_, next)) = pi(st, rest) else {
+            return Some((given, proof));
+        };
+        rest = next;
+    }
+    if pi(st, rest).is_some() {
+        return Some((given, proof));
+    }
+    let first = tm!(st, ["And.left" p rhs proof]);
+    let second = tm!(st, ["And.right" p rhs proof first]);
+    let q = instantiate(st, body, first);
+    Some((
+        tm!(st, ["And" p q]),
+        tm!(st, ["And.intro" p q first second]),
+    ))
+}
+
 /// Recover one named proof's outer binder. The proof may already
 /// take arguments. Otherwise transport it once, using only an equation
 /// about the value inspected by its outer match (`ops.match.facts`).
@@ -798,7 +835,10 @@ impl c::check::Search for FactSearch {
                 let name = written_name(id, &l)?;
                 let (prop, proof) = match name.strip_prefix(APPLIED) {
                     Some(h) => applied(context.kernel, st, &l, h),
-                    None => continued(context.kernel, st, &l, name),
+                    None => match name.strip_prefix(CONJUNCTION) {
+                        Some(source) => conjunction(st, &l, source),
+                        None => continued(context.kernel, st, &l, name),
+                    },
                 }?;
                 Some((prop, vec![(id, proof)]))
             }
