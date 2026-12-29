@@ -862,7 +862,9 @@ impl Served {
             .unwrap();
         let said = |text: &[u8]| {
             let text = String::from_utf8_lossy(text).replace(self.0.to_str().unwrap(), "<root>");
-            let mut lines: Vec<_> = text.lines().collect();
+            // On a busy machine the daemon may still get an edit ready.
+            let waiting = |line: &&str| line.starts_with("Waiting for another command");
+            let mut lines: Vec<_> = text.lines().filter(|line| !waiting(line)).collect();
             // Tests end in any order.
             if args[0] == "test" {
                 lines.sort_unstable();

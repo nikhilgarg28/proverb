@@ -542,21 +542,6 @@ impl Store {
         self.layers().collect()
     }
 
-    /// Refresh a previous lineage of this same store in place. Its sealed
-    /// layers cannot change, and the current layer only grows. A different
-    /// store needs the full lineage comparison, even at the same counts.
-    #[inline]
-    pub fn refresh_lineage(&self, previous: &mut [Layer]) -> bool {
-        let Some(top) = previous.last_mut() else {
-            return false;
-        };
-        if top.serial != self.serial {
-            return false;
-        }
-        top.counts = self.counts();
-        true
-    }
-
     /// [`Self::lineage`], read one by one.
     pub fn layers(&self) -> impl Iterator<Item = Layer> + '_ {
         let sealed = self.below.sealed.iter().map(|s| &**s);
@@ -565,6 +550,20 @@ impl Store {
             counts: s.counts(),
         };
         (sealed.chain([self])).flat_map(move |s| s.merged.iter().copied().chain([own(s)]))
+    }
+
+    /// Brings `lineage` up to this store as it is, where it is this store's
+    /// own from before it grew: everything made under it keeps its meaning.
+    /// Leaves another store's as it is, and says so with `false`.
+    pub fn catch_up(&self, lineage: &mut [Layer]) -> bool {
+        match lineage.last_mut() {
+            // the layers under a store stay as they are
+            Some(own) if own.serial == self.serial => {
+                own.counts = self.counts();
+                true
+            }
+            _ => false,
+        }
     }
 
     /// An empty store over `base`, sealed: what `base` holds keeps its

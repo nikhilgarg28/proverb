@@ -312,6 +312,15 @@ fn sealing_keeps_ids_and_few_layers() {
             assert!(grown(old, &now));
             assert_eq!(kept(old, &now), now[old.len() - 1].counts);
         }
+        // each is brought up to the store it is of, and to no other
+        let mut caught = now.clone();
+        for old in &mut lineages {
+            assert!(!merged.catch_up(old));
+        }
+        make(&mut merged, 1000 + round);
+        make(&mut flat, 1000 + round);
+        assert!(merged.catch_up(&mut caught));
+        assert_eq!(caught, merged.lineage());
         lineages.push(now);
     }
     assert_eq!(merged.lineage().len(), 202);
@@ -377,9 +386,9 @@ fn lineages_say_what_ids_keep_their_meaning() {
     let before = a.lineage();
     let new = made(&mut a, "4");
     let mut refreshed = before.clone();
-    assert!(!b.refresh_lineage(&mut refreshed));
+    assert!(!b.catch_up(&mut refreshed));
     assert_eq!(refreshed, before);
-    assert!(a.refresh_lineage(&mut refreshed));
+    assert!(a.catch_up(&mut refreshed));
     assert_eq!(refreshed, a.lineage());
     assert_eq!(kept(&before, &a.lineage()), a.counts());
     assert!(keeps_all(&before, &a.lineage()));

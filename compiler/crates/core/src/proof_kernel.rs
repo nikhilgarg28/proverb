@@ -2953,7 +2953,7 @@ impl CheckedLogicEnv {
     /// with the store they were filled under is forgotten
     /// ([`Self::with_store`]).
     fn own(&mut self) {
-        if self.kernel.store.refresh_lineage(&mut self.kernel.lineage) {
+        if self.kernel.store.catch_up(&mut self.kernel.lineage) {
             return;
         }
         let here = self.kernel.store.lineage();
