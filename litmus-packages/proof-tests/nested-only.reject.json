@@ -1,0 +1,16 @@
+{
+  "question": "Does a goal in a nested function count as a claim of the test?",
+  "spec": [
+    "mod.spec.proof-test"
+  ],
+  "rfc": "0190",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    #[proof_test]\n    fn law() { fn unused() { prove!(true); } }\n}\nimpl mod m {\n    #[proof_test]\n    fn law() { fn unused() { prove!(true); } }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "write a claim in the proof test"
+  }
+}

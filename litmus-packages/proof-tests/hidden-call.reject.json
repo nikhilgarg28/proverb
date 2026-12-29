@@ -11,6 +11,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "written in the implementation"
+    "contains": "is declared in the implementation"
   }
 }

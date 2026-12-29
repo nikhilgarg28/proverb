@@ -11,6 +11,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "does not complete"
+    "contains": "is not completed by the implementation"
   }
 }

@@ -8,16 +8,26 @@ a name spelled `todo`.
 ## An open client program
 
 r[mod.spec.proof-test]
-`#[proof_test]` takes no arguments. It marks a private free `fn` written
+Add `#[proof_test]` to the closed table in `syntax.attr`. It takes no
+arguments. It marks a private free `fn` written
 directly in a `spec mod` and its copy directly in the paired `impl mod`.
 Each has exactly this one attribute, no visibility, a body, an omitted
 result and no `gives`. Neither is `extern`, `trusted`, a logic function,
 an accessor or a test entry point. Generic parameters, ordinary parameters,
 bounds and `needs` are allowed. The body contains at least one
 `prove!(P)` statement with a written proposition in the protected part
-of the test. A placeholder `_` in place of the entire proposition
-does not qualify. Ordinary selection of the enclosing module applies
-(`cfg.selection`). Conditional attributes inside the test are disallowed.
+of the test. It must be in an ordinary statement position eligible for
+a marker as defined below, whether or not it has one. Report a missing
+claim at the function name. A placeholder `_` in place of the entire
+proposition does not qualify.
+
+Select the enclosing modules as usual. In a selected module inspect
+the original syntax of the two declarations before selecting anything
+inside them (`cfg.selection`, `cfg.helpers`). Require the literal
+attribute. A `cfg_attr` cannot supply it. Reject `#[cfg]`, `#[cfg_attr]`
+and `cfg!` anywhere on or in either declaration, including replacements,
+at that configuration construct. In particular, a conditional cannot
+remove the only claim. An ordinary run-time `if` is allowed.
 
 This item is open under `mod.spec.items` even if it has no markers.
 It is the only exception here to `mod.spec.final`. It participates in
@@ -28,7 +38,8 @@ implementation, check the declaration's signature and marker structure,
 report the module incomplete and issue no proof verdict on its body.
 The artifact restrictions of `mod.spec.complete` apply. No declaration,
 including a proof test, may refer to a proof test by name as a program
-item. Matching the two declarations by name is allowed.
+item. Report a forbidden use at the reference. Matching the two
+declarations by name is allowed.
 
 ## The comparison
 
@@ -50,9 +61,10 @@ syntax nodes and child order, token kinds and token spellings, including
 identifiers, attributes, parentheses, operators and literal spellings.
 At a marker require a corresponding `by` block, keep its delimiters and
 skip comparison of just its contents. An empty replacement or the
-unchanged single `todo` is an error. A replacement cannot contain
-another marker. There is no matching by similarity or by the truth of
-the goals. In particular signature renaming, changing the condition of
+unchanged single `todo` is an error at the replacement block. Inside
+a replacement also reject any nested `prove!(P) by { todo }` at the
+inner block, regardless of its position or any binding named `todo`.
+There is no matching by similarity or by the truth of the goals. In particular signature renaming, changing the condition of
 a branch, adding a return, weakening a claim and deleting a call outside
 the markers are errors. Report a mismatch at the first differing part of
 the copy and identify the corresponding place in the spec. Missing items
@@ -67,14 +79,18 @@ parameters, locals and binders outside replacements as written in the
 spec. A declaration restated from the spec is a spec declaration as
 usual. Resolve the completed function in the merged module once.
 Reject an implementation-only resolution outside a replacement even
-when reached through a path, method, glob, implicit conversion or trait
-selection. Use the spec's existing restrictions on openings for the
-protected part. Ordinary runtime function bodies outside proof tests
-retain the body exception in `mod.spec.closed`.
+when reached through a path, method, import, implicit conversion or
+trait selection. Apply `mod.spec.final` to every protected opening as
+in a signature. The exception for non-logic function bodies does not
+apply. No `unfold!` or definition in `names!` there may open a body
+written in the implementation or one that depends on its private
+declarations, even transitively. Use the existing diagnostics at the
+selection or opening. Ordinary function bodies outside proof tests keep
+their existing exceptions.
 
 A replacement sees the same lexical scope as an ordinary proof in the
-implementation, including private helpers. Its bindings, openings and
-rewrites stay local to that block. It cannot supply declarations to the
+implementation, including private helpers. Its bindings and openings stay
+local to that block. It cannot supply declarations to the
 surrounding statements, change the proof goal, mutate runtime state,
 acquire permissions, transfer control to or from enclosing code, or
 introduce a trust boundary. Each replacement must check as a proof of

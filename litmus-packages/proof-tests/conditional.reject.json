@@ -1,0 +1,16 @@
+{
+  "question": "Can configuration erase the protected claim?",
+  "spec": [
+    "mod.spec.proof-test"
+  ],
+  "rfc": "0190",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    #[proof_test]\n    fn law(x: u32) { if cfg!(false) { prove!(x === 0); } }\n}\nimpl mod m {\n    #[proof_test]\n    fn law(x: u32) { if cfg!(false) { prove!(x === 0); } }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "configuration inside a proof test"
+  }
+}

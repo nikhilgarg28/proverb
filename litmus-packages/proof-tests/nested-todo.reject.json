@@ -1,0 +1,16 @@
+{
+  "question": "Can a replacement defer its obligation again even with a local todo in scope?",
+  "spec": [
+    "mod.spec.proof-test.copy"
+  ],
+  "rfc": "0190",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    #[proof_test]\n    fn law(x: u32, todo: @(x === x)) { prove!(x === x) by { todo }; }\n}\nimpl mod m {\n    #[proof_test]\n    fn law(x: u32, todo: @(x === x)) { prove!(x === x) by { prove!(x === x) by { todo }; _ }; }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "nested proof replacement"
+  }
+}

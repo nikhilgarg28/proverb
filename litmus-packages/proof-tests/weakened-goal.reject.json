@@ -1,5 +1,5 @@
 {
-  "question": "Can the copy replace the claim by a true but weaker proposition?",
+  "question": "Can the copy replace a specific equality by true?",
   "spec": [
     "mod.spec.proof-test.copy"
   ],
@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "[package]\nname = \"app\"\n",
-    "app/src/lib.prvb": "pub spec mod m {\n    #[proof_test]\n    fn law(x: u32) { prove!(x === x) by { todo }; }\n}\nimpl mod m {\n    #[proof_test]\n    fn law(x: u32) { prove!(true) by { _ }; }\n}\n"
+    "app/src/lib.prvb": "pub spec mod m {\n    #[proof_test]\n    fn law(x: u32) needs(@(x === 0)) { prove!(x === 0) by { todo }; }\n}\nimpl mod m {\n    #[proof_test]\n    fn law(x: u32) needs(@(x === 0)) { prove!(true) by { _ }; }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

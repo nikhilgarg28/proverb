@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** replacing the disabled proof templates in the examples with checked items
-- **Rules:** `mod.spec.items`, `mod.spec.final`, `mod.spec.closed`, `mod.spec.restate`, `mod.spec.complete`, `mod.spec.proof-test`, `mod.spec.proof-test.copy`, `mod.spec.proof-test.scope`, `mod.spec.proof-test.check`
+- **Rules:** `syntax.attr`, `cfg.helpers`, `cfg.selection`, `mod.spec.items`, `mod.spec.final`, `mod.spec.closed`, `mod.spec.restate`, `mod.spec.complete`, `mod.spec.proof-test`, `mod.spec.proof-test.copy`, `mod.spec.proof-test.scope`, `mod.spec.proof-test.check`
 
 ## Question
 
@@ -14,9 +14,9 @@ the proof steps that connect them.
 
 | Choice | Recommendation | Alternative |
 |---|---|---|
-| T1. Opt in | `#[proof_test]` on private free functions in both blocks. Allow ordinary arguments, generics, control flow and `needs`. | Reinterpret every `by { todo }` in an existing body, including a use of a local named `todo`. |
+| T1. Opt in | `#[proof_test]` on private free functions in both blocks. Allow ordinary arguments, generics, control flow and `needs`. Select enclosing modules only. | Reinterpret every `by { todo }` in an existing body, including a use of a local named `todo`. |
 | T2. Protect the program | Require a complete copy with identical syntax outside designated proof blocks, ignoring ordinary comments and spacing. Even a zero-hole test has a copy. | Generate a proof function for each claim, or compare just the signatures. |
-| T3. Protect meanings | Apply spec closure to the protected program, including inferred selections. Let replacements use private proof helpers. | Allow hidden implementation declarations to determine the meaning of a protected call as in an ordinary complete function body. |
+| T3. Protect meanings | Apply spec closure to the protected program, including inferred selections, and signature rules for opening definitions. Let replacements use private proof helpers. | Allow hidden implementation declarations to determine the meaning of a protected call as in an ordinary complete function body. |
 | T4. Expose facts | Check the finished function with ordinary proof rules. No caller can invoke it or import its conclusions. Keep public laws as explicit logic functions. | Export statements of an arbitrary program as new theorems. |
 | T5. Check cost | Compare once and check one completed body per selected configuration. Keep mutation experiments outside normal checks. | Require the compiler to generate and check variations on every build. |
 

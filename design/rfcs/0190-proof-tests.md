@@ -1,6 +1,6 @@
 # RFC 0190: Proof tests in module specs
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/proof-tests.md
 - **Supersedes:** none
 
@@ -79,6 +79,16 @@ adding a precondition is a visible spec edit. Ordinary formatting and
 comments are free. An implementation-only name in a protected call is
 an error even when both copies spell it the same way.
 
+A function with `if cfg!(false) { prove!(P); }` could otherwise lose
+its only goal before checking. Select the enclosing modules, then
+inspect the raw test syntax and reject internal configuration. A claim
+in a nested function also cannot satisfy the minimum. The ordinary
+runtime-body exception for `unfold!` would let an implementation supply
+the definition of a protected goal. Require the same restrictions on
+opening definitions as in a signature. Replacements may open private
+helpers. This still leaves the author responsible for giving predicates
+a useful meaning and for ensuring that the hypotheses are satisfiable.
+
 A test checks consequences within its module. A client that needs a
 reusable fact should ask for a `gives` entry or a public logic function
 that takes evidence and returns the desired proof. Keep an independent
@@ -88,15 +98,16 @@ public interface suffices.
 
 ## Rules
 
-These proposed rules amend the cases covered by `mod.spec.items`,
+These proposed rules amend the cases covered by `syntax.attr`,
+`cfg.helpers`, `cfg.selection`, `mod.spec.items`,
 `mod.spec.final`, `mod.spec.restate`, `mod.spec.closed` and
 `mod.spec.complete`. The existing text stays in force until acceptance.
 
 | Rule | Examples |
 |---|---|
-| `mod.spec.proof-test` | `litmus-packages/proof-tests/no-holes.accept.json`, `litmus-packages/proof-tests/missing.reject.json`, `litmus-packages/proof-tests/invoked.reject.json`, `litmus-packages/proof-tests/ordinary-name.accept.json` |
-| `mod.spec.proof-test.copy` | `litmus-packages/proof-tests/two-goals.accept.json`, `litmus-packages/proof-tests/weakened-goal.reject.json`, `litmus-packages/proof-tests/early-return.reject.json`, `litmus-packages/proof-tests/extra-need.reject.json`, `litmus-packages/proof-tests/unfinished.reject.json`, `litmus-packages/proof-tests/changed-call.reject.json` |
-| `mod.spec.proof-test.scope` | `litmus-packages/proof-tests/private-lemma.accept.json`, `litmus-packages/proof-tests/hidden-call.reject.json`, `litmus-packages/proof-tests/escape.reject.json` |
+| `mod.spec.proof-test` | `litmus-packages/proof-tests/no-holes.accept.json`, `litmus-packages/proof-tests/missing.reject.json`, `litmus-packages/proof-tests/invoked.reject.json`, `litmus-packages/proof-tests/ordinary-name.accept.json`, `litmus-packages/proof-tests/nested-only.reject.json`, `litmus-packages/proof-tests/conditional.reject.json` |
+| `mod.spec.proof-test.copy` | `litmus-packages/proof-tests/two-goals.accept.json`, `litmus-packages/proof-tests/weakened-goal.reject.json`, `litmus-packages/proof-tests/early-return.reject.json`, `litmus-packages/proof-tests/renamed.reject.json`, `litmus-packages/proof-tests/unfinished.reject.json`, `litmus-packages/proof-tests/nested-todo.reject.json`, `litmus-packages/proof-tests/changed-call.reject.json` |
+| `mod.spec.proof-test.scope` | `litmus-packages/proof-tests/private-lemma.accept.json`, `litmus-packages/proof-tests/hidden-call.reject.json`, `litmus-packages/proof-tests/spec-body.accept.json`, `litmus-packages/proof-tests/hidden-body.reject.json` |
 | `mod.spec.proof-test.check` | `litmus-packages/proof-tests/uses-claim.accept.json`, `litmus-packages/proof-tests/unproved.reject.json` |
 
 ## Interactions
@@ -178,8 +189,13 @@ diagnostics, then the resolution boundary and proof checking, then
 incremental and erasure controls. Migrate the examples only after
 the completed tests check and the negative controls fail independently.
 
-The existing compiler checked the five positive fixtures with each
+The existing compiler checked the six positive fixtures with each
 attribute and protected template removed, leaving an ordinary completed
-function in the implementation. This checks the proof bodies only.
+function in the implementation. Removing the first proof from
+`uses-claim` made its second statement fail. The copied bodies of
+negative cases also check that way except for `unproved`, which fails
+at the intended claim. This separates the new checks from ordinary
+proof failure. A `return` inside a proof already fails under ordinary
+rules, so it is deliberately absent as a new rejection case.
 The proposed fixtures are paper cases. No compiler support for these
 rules or automatic mutation is claimed.
