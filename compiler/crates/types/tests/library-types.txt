@@ -930,8 +930,6 @@ foundation/logical/mod.prvb:
   e: @(..)
   r: @(..)
   l: List<T>
-  rest: List<T>
-  l: List<T>
   k: Nat
   x: T
   rest: List<T>
@@ -988,6 +986,8 @@ foundation/logical/mod.prvb:
   rest: List<Nat>
   ih: @(..)
   same: @(..)
+  src: @(..)
+  dst: @(..)
   g: Goal
   n: Nat
   x: A
@@ -1716,13 +1716,6 @@ foundation/logical/mod.prvb:
   after: List<X>
   suffix: @(..)
   xs: List<X>
-  none: @(..)
-  zero: @(..)
-  x: X
-  rest: List<X>
-  ih: @(..)
-  a: @(..)
-  b: @(..)
   xs: List<X>
   i: Nat
   h: @(..)
