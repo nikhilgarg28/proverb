@@ -1,0 +1,20 @@
+//~ question: Can the subrange inherit the length of its parent?
+//~ spec: core.check.slice-extent
+//~ rfc: 0176
+
+fn change(s: &mut [u32]) {
+    s.reverse();
+}
+
+fn forward(s: &mut [u32]) -> (r: &mut [u32])
+    gives(@(r.len() === s.len()))
+{
+    &mut s
+}
+
+fn caller(a: &mut [u32; 4]) -> (n: usize) gives(@(n === 4)) {
+    let part = &mut forward(&mut a[1..3]);
+    change(&mut part);
+    part.len() //~ error[P0312]: the subrange has two elements
+}
+//~ if-run: returns two although the signature promises four

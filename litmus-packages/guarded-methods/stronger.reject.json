@@ -1,0 +1,16 @@
+{
+  "question": "Does the method repeat exactly its declared obligations?",
+  "spec": [
+    "gen.trait.contract"
+  ],
+  "rfc": "0183",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Mark {}\ntrait Other {}\ntrait Base<Q> { fn code(&self) -> u32 where Q: Mark; }\nstruct W<Q> { x: Q }\nimpl<Q> Base<Q> for W<Q> { fn code(&self) -> u32 where Q: Mark + Other { 7 } }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "conditions"
+  }
+}

@@ -1,0 +1,18 @@
+//~ exit 42
+fn first<T>(pair: &(T,)) -> &T {
+    &pair.0
+}
+
+fn second<T>(pair: &mut (bool, T)) -> &mut T {
+    &mut pair.1
+}
+
+fn main() -> u32 {
+    let mut pair = (true, 0u32);
+    {
+        let dst = &mut second(&mut pair);
+        dst = 42;
+    }
+    let single = (pair.1,);
+    first(&single)
+}

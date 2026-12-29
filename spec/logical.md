@@ -1,21 +1,15 @@
 # Logical order signatures
 
-The [logical comparison rules](07-generics.md) define a total order up
-to equivalence. These are the signatures of the checked implementations
+The [logical comparison rules](07-generics.md) define partial and total orders up
+to equivalence. These are the signatures of the target interfaces
 in [std::logical](../std/logical.prvb). The proofs apply to models
 independently of the runtime comparisons used by [slices](slice.md).
 
 ```
 use std::logical::{Equiv, PartialEquiv, ModelOf};
 
-pub trait TotalOrder: Equiv where ModelOf<Self>: PartialEquiv {
+pub trait PartialOrder: PartialEquiv {
     logic fn le(a: Self, b: Self) -> Prop;
-
-    logic fn le_decidable(a: Self, b: Self) -> @(Self::le(a, b) || !Self::le(a, b));
-
-    logic fn le_refl(a: Self) -> @(Self::le(a, a));
-
-    logic fn le_total(a: Self, b: Self) -> @(Self::le(a, b) || Self::le(b, a));
 
     logic fn le_trans(a: Self, b: Self, c: Self, ab: @(Self::le(a, b)), bc: @(Self::le(b, c))) -> @(
         Self::le(a, c)
@@ -28,6 +22,17 @@ pub trait TotalOrder: Equiv where ModelOf<Self>: PartialEquiv {
     logic fn le_of_equiv(a: Self, b: Self, eq: @(a == b)) -> @(Self::le(a, b) && Self::le(b, a));
 }
 
+pub trait TotalOrder: Equiv + PartialOrder {
+    logic fn le_decidable(a: Self, b: Self) -> @(Self::le(a, b) || !Self::le(a, b));
+
+    logic fn le_refl(a: Self) -> @(Self::le(a, a));
+
+    logic fn le_total(a: Self, b: Self) -> @(Self::le(a, b) || Self::le(b, a));
+}
+
+impl PartialOrder for Nat
+impl PartialOrder for Int
+impl PartialOrder for bool
 impl TotalOrder for Nat    // le(a, b) is a <= b
 impl TotalOrder for Int    // le(a, b) is a <= b
 impl TotalOrder for bool   // false precedes true
@@ -48,11 +53,11 @@ be used with symbolic operands.
 
 ```
 impl Nat {
-    pub logic fn order_le(a: Nat, b: Nat) -> @(<Nat as TotalOrder>::le(a, b) <==> a <= b);
+    pub logic fn order_le(a: Nat, b: Nat) -> @(<Nat as PartialOrder>::le(a, b) <==> a <= b);
 }
 
 impl Int {
-    pub logic fn order_le(a: Int, b: Int) -> @(<Int as TotalOrder>::le(a, b) <==> a <= b);
+    pub logic fn order_le(a: Int, b: Int) -> @(<Int as PartialOrder>::le(a, b) <==> a <= b);
 }
 ```
 
@@ -64,6 +69,9 @@ the signatures above at the indicated `Self`. For each arity from 3
 through 12 every component has the same bound as the two shown here.
 
 ```
+impl PartialOrder for ()
+impl<A: ?Discard + PartialOrder> PartialOrder for (A,)
+impl<A: ?Discard + PartialOrder, B: ?Discard + PartialOrder> PartialOrder for (A, B)
 impl TotalOrder for ()
 impl<A: ?Discard + TotalOrder> TotalOrder for (A,)
 impl<A: ?Discard + TotalOrder, B: ?Discard + TotalOrder> TotalOrder for (A, B)
@@ -90,26 +98,47 @@ provides no runtime value. Its [placement is open](../issues/logical-order-cases
 
 ## Runtime comparison and model order
 
+The [four outcomes](07-generics.md#gen.std.compare) specify the method
+of `PartialOrd: PartialEq where ModelOf<Self>: PartialOrder`, including
+the case of an unordered pair. The inherited relation supplies every
+comparison in the total contract as well. Given facts from calls on the
+same operands, `std::cmp::compare_agreement` proves the two results agree.
+The proof takes the existing results and their postconditions, so it
+executes neither comparison.
+
+```proverb
+use std::cmp::{Ord, Ordering, compare_agreement};
+
+fn agreement<T: ?Discard + Ord>(a: &T, b: &T) -> (r: (Option<Ordering>, Ordering))
+    gives(@(r.0 === Some(r.1)))
+{
+    let p # hp = a.partial_cmp(&b);
+    let c # hc = a.cmp(&b);
+    let same = compare_agreement<T>(model!(a), model!(b), p, c, hp, hc);
+    (p, c)
+}
+```
+
 The [runtime order trait](07-generics.md) requires an order on the
 model. A caller can use its laws without making a runtime comparison.
 The proof that `cmp` returns the direction of that order is a separate
 obligation.
 
 ```
-pub trait Ord: Eq where ModelOf<Self>: TotalOrder {
+pub trait Ord: Eq + PartialOrd where ModelOf<Self>: TotalOrder {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(@(match r {
             Ordering::Less =>
-                <ModelOf<Self> as TotalOrder>::le(self, other)
-                    && !<ModelOf<Self> as TotalOrder>::le(other, self)
+                <ModelOf<Self> as PartialOrder>::le(self, other)
+                    && !<ModelOf<Self> as PartialOrder>::le(other, self)
                     && !(self == other),
             Ordering::Equal =>
                 self == other
-                    && <ModelOf<Self> as TotalOrder>::le(self, other)
-                    && <ModelOf<Self> as TotalOrder>::le(other, self),
+                    && <ModelOf<Self> as PartialOrder>::le(self, other)
+                    && <ModelOf<Self> as PartialOrder>::le(other, self),
             Ordering::Greater =>
-                <ModelOf<Self> as TotalOrder>::le(other, self)
-                    && !<ModelOf<Self> as TotalOrder>::le(self, other)
+                <ModelOf<Self> as PartialOrder>::le(other, self)
+                    && !<ModelOf<Self> as PartialOrder>::le(self, other)
                     && !(self == other),
         }));
 }
@@ -130,11 +159,13 @@ arm on every return path.
 ## Order on option and result models
 
 ```
+impl<T: ?Discard + PartialOrd> PartialOrder for ModelOf<Option<T>>
+impl<T: ?Discard + PartialOrd, E: ?Discard + PartialOrd> PartialOrder for ModelOf<Result<T, E>>
 impl<T: ?Discard + Ord> TotalOrder for ModelOf<Option<T>>
 impl<T: ?Discard + Ord, E: ?Discard + Ord> TotalOrder for ModelOf<Result<T, E>>
 ```
 
-Both implementations provide the six laws above. They compare variants
+The implementations compare variants
 first, following the same order as Rust.
 
 | Left | Right | When the left is less than or equal to the right |

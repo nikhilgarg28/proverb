@@ -15,6 +15,9 @@ use std::num::{
     outside,
 };
 use std::proof::Goal;
+use std::borrow::{Borrow, BorrowMut, ToOwned};
+use std::hash::Hash;
+use std::logical::congr;
 use std::logical::{
     TotalOrder,
     pow,
@@ -58,9 +61,31 @@ use std::ops::{
 use std::cmp::{PartialOrd, Ord, Ordering};
 
 impl i128 {
+    pub const BITS: u32 = 128u32;
+
     pub const MIN: i128 = -170141183460469231731687303715884105728i128;
 
     pub const MAX: i128 = 170141183460469231731687303715884105727i128;
+
+    pub fn is_positive(self) -> (r: bool) gives(@(r <==> (self > 0))) {
+        self > 0i128
+    }
+
+    pub fn is_negative(self) -> (r: bool) gives(@(r <==> (self < 0))) {
+        self < 0i128
+    }
+
+    pub fn signum(self) -> (r: i128)
+        gives(@((self > 0 ==> r === 1) && (self < 0 ==> r === -1) && (self === 0 ==> r === 0)))
+    {
+        if self == 0i128 {
+            0i128
+        } else if self > 0i128 {
+            1i128
+        } else {
+            -1i128
+        }
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.i128" })]
@@ -1328,10 +1353,99 @@ impl ReadAscii for i128 {
     }
 }
 
+impl Borrow<i128> for i128 {
+    logic fn view(x: Int) -> Int {
+        x
+    }
+
+    fn borrow(&self) -> (r: &i128) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+
+    logic fn preserves(a: Int, b: Int, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, i128: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Int, b: Int, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, i128: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: Int) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, i128: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: Int| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: Int, b: Int, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, i128: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Int, b: Int, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, i128: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowMut<i128> for i128 {
+    fn borrow_mut(&mut self) -> (r: &mut i128)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl std::clone::Clone for i128 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl ToOwned for i128 {
+    type Owned = i128;
+
+    fn to_owned(&self) -> (r: i128) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
+    }
+}
+
 impl i16 {
+    pub const BITS: u32 = 16u32;
+
     pub const MIN: i16 = -32768i16;
 
     pub const MAX: i16 = 32767i16;
+
+    pub fn is_positive(self) -> (r: bool) gives(@(r <==> (self > 0))) {
+        self > 0i16
+    }
+
+    pub fn is_negative(self) -> (r: bool) gives(@(r <==> (self < 0))) {
+        self < 0i16
+    }
+
+    pub fn signum(self) -> (r: i16)
+        gives(@((self > 0 ==> r === 1) && (self < 0 ==> r === -1) && (self === 0 ==> r === 0)))
+    {
+        if self == 0i16 {
+            0i16
+        } else if self > 0i16 {
+            1i16
+        } else {
+            -1i16
+        }
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.i16" })]
@@ -2519,10 +2633,99 @@ impl ReadAscii for i16 {
     }
 }
 
+impl Borrow<i16> for i16 {
+    logic fn view(x: Int) -> Int {
+        x
+    }
+
+    fn borrow(&self) -> (r: &i16) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+
+    logic fn preserves(a: Int, b: Int, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, i16: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Int, b: Int, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, i16: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: Int) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, i16: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: Int| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: Int, b: Int, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, i16: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Int, b: Int, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, i16: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowMut<i16> for i16 {
+    fn borrow_mut(&mut self) -> (r: &mut i16)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl std::clone::Clone for i16 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl ToOwned for i16 {
+    type Owned = i16;
+
+    fn to_owned(&self) -> (r: i16) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
+    }
+}
+
 impl i32 {
+    pub const BITS: u32 = 32u32;
+
     pub const MIN: i32 = -2147483648i32;
 
     pub const MAX: i32 = 2147483647i32;
+
+    pub fn is_positive(self) -> (r: bool) gives(@(r <==> (self > 0))) {
+        self > 0i32
+    }
+
+    pub fn is_negative(self) -> (r: bool) gives(@(r <==> (self < 0))) {
+        self < 0i32
+    }
+
+    pub fn signum(self) -> (r: i32)
+        gives(@((self > 0 ==> r === 1) && (self < 0 ==> r === -1) && (self === 0 ==> r === 0)))
+    {
+        if self == 0i32 {
+            0i32
+        } else if self > 0i32 {
+            1i32
+        } else {
+            -1i32
+        }
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.i32" })]
@@ -3741,10 +3944,99 @@ impl ReadAscii for i32 {
     }
 }
 
+impl Borrow<i32> for i32 {
+    logic fn view(x: Int) -> Int {
+        x
+    }
+
+    fn borrow(&self) -> (r: &i32) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+
+    logic fn preserves(a: Int, b: Int, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, i32: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Int, b: Int, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, i32: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: Int) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, i32: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: Int| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: Int, b: Int, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, i32: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Int, b: Int, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, i32: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowMut<i32> for i32 {
+    fn borrow_mut(&mut self) -> (r: &mut i32)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl std::clone::Clone for i32 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl ToOwned for i32 {
+    type Owned = i32;
+
+    fn to_owned(&self) -> (r: i32) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
+    }
+}
+
 impl i64 {
+    pub const BITS: u32 = 64u32;
+
     pub const MIN: i64 = -9223372036854775808i64;
 
     pub const MAX: i64 = 9223372036854775807i64;
+
+    pub fn is_positive(self) -> (r: bool) gives(@(r <==> (self > 0))) {
+        self > 0i64
+    }
+
+    pub fn is_negative(self) -> (r: bool) gives(@(r <==> (self < 0))) {
+        self < 0i64
+    }
+
+    pub fn signum(self) -> (r: i64)
+        gives(@((self > 0 ==> r === 1) && (self < 0 ==> r === -1) && (self === 0 ==> r === 0)))
+    {
+        if self == 0i64 {
+            0i64
+        } else if self > 0i64 {
+            1i64
+        } else {
+            -1i64
+        }
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.i64" })]
@@ -4991,10 +5283,99 @@ impl ReadAscii for i64 {
     }
 }
 
+impl Borrow<i64> for i64 {
+    logic fn view(x: Int) -> Int {
+        x
+    }
+
+    fn borrow(&self) -> (r: &i64) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+
+    logic fn preserves(a: Int, b: Int, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, i64: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Int, b: Int, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, i64: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: Int) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, i64: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: Int| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: Int, b: Int, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, i64: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Int, b: Int, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, i64: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowMut<i64> for i64 {
+    fn borrow_mut(&mut self) -> (r: &mut i64)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl std::clone::Clone for i64 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl ToOwned for i64 {
+    type Owned = i64;
+
+    fn to_owned(&self) -> (r: i64) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
+    }
+}
+
 impl i8 {
+    pub const BITS: u32 = 8u32;
+
     pub const MIN: i8 = -128i8;
 
     pub const MAX: i8 = 127i8;
+
+    pub fn is_positive(self) -> (r: bool) gives(@(r <==> (self > 0))) {
+        self > 0i8
+    }
+
+    pub fn is_negative(self) -> (r: bool) gives(@(r <==> (self < 0))) {
+        self < 0i8
+    }
+
+    pub fn signum(self) -> (r: i8)
+        gives(@((self > 0 ==> r === 1) && (self < 0 ==> r === -1) && (self === 0 ==> r === 0)))
+    {
+        if self == 0i8 {
+            0i8
+        } else if self > 0i8 {
+            1i8
+        } else {
+            -1i8
+        }
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.i8" })]
@@ -6160,10 +6541,99 @@ impl ReadAscii for i8 {
     }
 }
 
+impl Borrow<i8> for i8 {
+    logic fn view(x: Int) -> Int {
+        x
+    }
+
+    fn borrow(&self) -> (r: &i8) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+
+    logic fn preserves(a: Int, b: Int, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, i8: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Int, b: Int, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, i8: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: Int) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, i8: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: Int| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: Int, b: Int, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, i8: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Int, b: Int, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, i8: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowMut<i8> for i8 {
+    fn borrow_mut(&mut self) -> (r: &mut i8)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl std::clone::Clone for i8 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl ToOwned for i8 {
+    type Owned = i8;
+
+    fn to_owned(&self) -> (r: i8) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
+    }
+}
+
 impl isize {
+    pub const BITS: u32 = 64u32;
+
     pub const MIN: isize = -9223372036854775808isize;
 
     pub const MAX: isize = 9223372036854775807isize;
+
+    pub fn is_positive(self) -> (r: bool) gives(@(r <==> (self > 0))) {
+        self > 0isize
+    }
+
+    pub fn is_negative(self) -> (r: bool) gives(@(r <==> (self < 0))) {
+        self < 0isize
+    }
+
+    pub fn signum(self) -> (r: isize)
+        gives(@((self > 0 ==> r === 1) && (self < 0 ==> r === -1) && (self === 0 ==> r === 0)))
+    {
+        if self == 0isize {
+            0isize
+        } else if self > 0isize {
+            1isize
+        } else {
+            -1isize
+        }
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.isize" })]
@@ -7416,10 +7886,89 @@ impl ReadAscii for isize {
     }
 }
 
+impl Borrow<isize> for isize {
+    logic fn view(x: Int) -> Int {
+        x
+    }
+
+    fn borrow(&self) -> (r: &isize) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+
+    logic fn preserves(a: Int, b: Int, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, isize: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Int, b: Int, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, isize: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: Int) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, isize: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: Int| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: Int, b: Int, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, isize: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Int, b: Int, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, isize: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowMut<isize> for isize {
+    fn borrow_mut(&mut self) -> (r: &mut isize)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl std::clone::Clone for isize {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl ToOwned for isize {
+    type Owned = isize;
+
+    fn to_owned(&self) -> (r: isize) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
+    }
+}
+
 impl u128 {
+    pub const BITS: u32 = 128u32;
+
     pub const MIN: u128 = 0u128;
 
     pub const MAX: u128 = 340282366920938463463374607431768211455u128;
+
+    pub fn abs_diff(self, other: u128) -> (r: u128)
+        gives(@((self >= other ==> r + other === self) && (self < other ==> r + self === other)))
+    {
+        if self < other {
+            other - self
+        } else {
+            self - other
+        }
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.u128" })]
@@ -7435,7 +7984,11 @@ impl u128 {
             ),
         )
     {
-        ..
+        if b > 340282366920938463463374607431768211455u128 - self {
+            None
+        } else {
+            Some(self + b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.u128" })]
@@ -7450,7 +8003,11 @@ impl u128 {
             ),
         )
     {
-        ..
+        if b > 340282366920938463463374607431768211455u128 - self {
+            340282366920938463463374607431768211455u128
+        } else {
+            self + b
+        }
     }
 
     #[attr(Lang { item: "intrinsic.sub.wrapping.u128" })]
@@ -7467,7 +8024,11 @@ impl u128 {
             ),
         )
     {
-        ..
+        if self < b {
+            None
+        } else {
+            Some(self - b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.sub.overflowing.u128" })]
@@ -7477,7 +8038,11 @@ impl u128 {
     pub fn saturating_sub(self, b: u128) -> (r: u128)
         gives(@((self >= b ==> r + b === self) && (self < b ==> r === 0)))
     {
-        ..
+        if self < b {
+            0u128
+        } else {
+            self - b
+        }
     }
 
     #[attr(Lang { item: "intrinsic.mul.wrapping.u128" })]
@@ -8600,10 +9165,89 @@ impl ReadAscii for u128 {
     }
 }
 
+impl Borrow<u128> for u128 {
+    logic fn view(x: Nat) -> Nat {
+        x
+    }
+
+    fn borrow(&self) -> (r: &u128) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+
+    logic fn preserves(a: Nat, b: Nat, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, u128: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Nat, b: Nat, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, u128: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: Nat) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, u128: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: Nat| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: Nat, b: Nat, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, u128: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Nat, b: Nat, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, u128: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowMut<u128> for u128 {
+    fn borrow_mut(&mut self) -> (r: &mut u128)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl std::clone::Clone for u128 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl ToOwned for u128 {
+    type Owned = u128;
+
+    fn to_owned(&self) -> (r: u128) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
+    }
+}
+
 impl u16 {
+    pub const BITS: u32 = 16u32;
+
     pub const MIN: u16 = 0u16;
 
     pub const MAX: u16 = 65535u16;
+
+    pub fn abs_diff(self, other: u16) -> (r: u16)
+        gives(@((self >= other ==> r + other === self) && (self < other ==> r + self === other)))
+    {
+        if self < other {
+            other - self
+        } else {
+            self - other
+        }
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.u16" })]
@@ -8619,7 +9263,11 @@ impl u16 {
             ),
         )
     {
-        ..
+        if b > 65535u16 - self {
+            None
+        } else {
+            Some(self + b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.u16" })]
@@ -8634,7 +9282,11 @@ impl u16 {
             ),
         )
     {
-        ..
+        if b > 65535u16 - self {
+            65535u16
+        } else {
+            self + b
+        }
     }
 
     #[attr(Lang { item: "intrinsic.sub.wrapping.u16" })]
@@ -8651,7 +9303,11 @@ impl u16 {
             ),
         )
     {
-        ..
+        if self < b {
+            None
+        } else {
+            Some(self - b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.sub.overflowing.u16" })]
@@ -8661,7 +9317,11 @@ impl u16 {
     pub fn saturating_sub(self, b: u16) -> (r: u16)
         gives(@((self >= b ==> r + b === self) && (self < b ==> r === 0)))
     {
-        ..
+        if self < b {
+            0u16
+        } else {
+            self - b
+        }
     }
 
     #[attr(Lang { item: "intrinsic.mul.wrapping.u16" })]
@@ -9656,10 +10316,89 @@ impl ReadAscii for u16 {
     }
 }
 
+impl Borrow<u16> for u16 {
+    logic fn view(x: Nat) -> Nat {
+        x
+    }
+
+    fn borrow(&self) -> (r: &u16) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+
+    logic fn preserves(a: Nat, b: Nat, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, u16: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Nat, b: Nat, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, u16: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: Nat) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, u16: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: Nat| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: Nat, b: Nat, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, u16: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Nat, b: Nat, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, u16: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowMut<u16> for u16 {
+    fn borrow_mut(&mut self) -> (r: &mut u16)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl std::clone::Clone for u16 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl ToOwned for u16 {
+    type Owned = u16;
+
+    fn to_owned(&self) -> (r: u16) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
+    }
+}
+
 impl u32 {
+    pub const BITS: u32 = 32u32;
+
     pub const MIN: u32 = 0u32;
 
     pub const MAX: u32 = 4294967295u32;
+
+    pub fn abs_diff(self, other: u32) -> (r: u32)
+        gives(@((self >= other ==> r + other === self) && (self < other ==> r + self === other)))
+    {
+        if self < other {
+            other - self
+        } else {
+            self - other
+        }
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.u32" })]
@@ -9675,7 +10414,11 @@ impl u32 {
             ),
         )
     {
-        ..
+        if b > 4294967295u32 - self {
+            None
+        } else {
+            Some(self + b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.u32" })]
@@ -9690,7 +10433,11 @@ impl u32 {
             ),
         )
     {
-        ..
+        if b > 4294967295u32 - self {
+            4294967295u32
+        } else {
+            self + b
+        }
     }
 
     #[attr(Lang { item: "intrinsic.sub.wrapping.u32" })]
@@ -9707,7 +10454,11 @@ impl u32 {
             ),
         )
     {
-        ..
+        if self < b {
+            None
+        } else {
+            Some(self - b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.sub.overflowing.u32" })]
@@ -9717,7 +10468,11 @@ impl u32 {
     pub fn saturating_sub(self, b: u32) -> (r: u32)
         gives(@((self >= b ==> r + b === self) && (self < b ==> r === 0)))
     {
-        ..
+        if self < b {
+            0u32
+        } else {
+            self - b
+        }
     }
 
     #[attr(Lang { item: "intrinsic.mul.wrapping.u32" })]
@@ -10714,10 +11469,89 @@ impl ReadAscii for u32 {
     }
 }
 
+impl Borrow<u32> for u32 {
+    logic fn view(x: Nat) -> Nat {
+        x
+    }
+
+    fn borrow(&self) -> (r: &u32) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+
+    logic fn preserves(a: Nat, b: Nat, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, u32: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Nat, b: Nat, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, u32: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: Nat) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, u32: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: Nat| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: Nat, b: Nat, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, u32: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Nat, b: Nat, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, u32: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowMut<u32> for u32 {
+    fn borrow_mut(&mut self) -> (r: &mut u32)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl std::clone::Clone for u32 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl ToOwned for u32 {
+    type Owned = u32;
+
+    fn to_owned(&self) -> (r: u32) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
+    }
+}
+
 impl u64 {
+    pub const BITS: u32 = 64u32;
+
     pub const MIN: u64 = 0u64;
 
     pub const MAX: u64 = 18446744073709551615u64;
+
+    pub fn abs_diff(self, other: u64) -> (r: u64)
+        gives(@((self >= other ==> r + other === self) && (self < other ==> r + self === other)))
+    {
+        if self < other {
+            other - self
+        } else {
+            self - other
+        }
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.u64" })]
@@ -10733,7 +11567,11 @@ impl u64 {
             ),
         )
     {
-        ..
+        if b > 18446744073709551615u64 - self {
+            None
+        } else {
+            Some(self + b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.u64" })]
@@ -10748,7 +11586,11 @@ impl u64 {
             ),
         )
     {
-        ..
+        if b > 18446744073709551615u64 - self {
+            18446744073709551615u64
+        } else {
+            self + b
+        }
     }
 
     #[attr(Lang { item: "intrinsic.sub.wrapping.u64" })]
@@ -10765,7 +11607,11 @@ impl u64 {
             ),
         )
     {
-        ..
+        if self < b {
+            None
+        } else {
+            Some(self - b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.sub.overflowing.u64" })]
@@ -10775,7 +11621,11 @@ impl u64 {
     pub fn saturating_sub(self, b: u64) -> (r: u64)
         gives(@((self >= b ==> r + b === self) && (self < b ==> r === 0)))
     {
-        ..
+        if self < b {
+            0u64
+        } else {
+            self - b
+        }
     }
 
     #[attr(Lang { item: "intrinsic.mul.wrapping.u64" })]
@@ -11841,10 +12691,89 @@ impl ReadAscii for u64 {
     }
 }
 
+impl Borrow<u64> for u64 {
+    logic fn view(x: Nat) -> Nat {
+        x
+    }
+
+    fn borrow(&self) -> (r: &u64) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+
+    logic fn preserves(a: Nat, b: Nat, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, u64: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Nat, b: Nat, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, u64: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: Nat) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, u64: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: Nat| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: Nat, b: Nat, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, u64: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Nat, b: Nat, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, u64: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowMut<u64> for u64 {
+    fn borrow_mut(&mut self) -> (r: &mut u64)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl std::clone::Clone for u64 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl ToOwned for u64 {
+    type Owned = u64;
+
+    fn to_owned(&self) -> (r: u64) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
+    }
+}
+
 impl u8 {
+    pub const BITS: u32 = 8u32;
+
     pub const MIN: u8 = 0u8;
 
     pub const MAX: u8 = 255u8;
+
+    pub fn abs_diff(self, other: u8) -> (r: u8)
+        gives(@((self >= other ==> r + other === self) && (self < other ==> r + self === other)))
+    {
+        if self < other {
+            other - self
+        } else {
+            self - other
+        }
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.u8" })]
@@ -11860,7 +12789,11 @@ impl u8 {
             ),
         )
     {
-        ..
+        if b > 255u8 - self {
+            None
+        } else {
+            Some(self + b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.u8" })]
@@ -11870,7 +12803,11 @@ impl u8 {
     pub fn saturating_add(self, b: u8) -> (r: u8)
         gives(@((self + b < pow(2, 8) ==> r === self + b) && (self + b >= pow(2, 8) ==> r === 255)))
     {
-        ..
+        if b > 255u8 - self {
+            255u8
+        } else {
+            self + b
+        }
     }
 
     #[attr(Lang { item: "intrinsic.sub.wrapping.u8" })]
@@ -11886,7 +12823,11 @@ impl u8 {
             ),
         )
     {
-        ..
+        if self < b {
+            None
+        } else {
+            Some(self - b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.sub.overflowing.u8" })]
@@ -11896,7 +12837,11 @@ impl u8 {
     pub fn saturating_sub(self, b: u8) -> (r: u8)
         gives(@((self >= b ==> r + b === self) && (self < b ==> r === 0)))
     {
-        ..
+        if self < b {
+            0u8
+        } else {
+            self - b
+        }
     }
 
     #[attr(Lang { item: "intrinsic.mul.wrapping.u8" })]
@@ -12878,10 +13823,89 @@ impl ReadAscii for u8 {
     }
 }
 
+impl Borrow<u8> for u8 {
+    logic fn view(x: Nat) -> Nat {
+        x
+    }
+
+    fn borrow(&self) -> (r: &u8) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+
+    logic fn preserves(a: Nat, b: Nat, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, u8: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Nat, b: Nat, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, u8: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: Nat) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, u8: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: Nat| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: Nat, b: Nat, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, u8: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Nat, b: Nat, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, u8: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowMut<u8> for u8 {
+    fn borrow_mut(&mut self) -> (r: &mut u8)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl std::clone::Clone for u8 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl ToOwned for u8 {
+    type Owned = u8;
+
+    fn to_owned(&self) -> (r: u8) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
+    }
+}
+
 impl usize {
+    pub const BITS: u32 = 64u32;
+
     pub const MIN: usize = 0usize;
 
     pub const MAX: usize = 18446744073709551615usize;
+
+    pub fn abs_diff(self, other: usize) -> (r: usize)
+        gives(@((self >= other ==> r + other === self) && (self < other ==> r + self === other)))
+    {
+        if self < other {
+            other - self
+        } else {
+            self - other
+        }
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.usize" })]
@@ -12897,7 +13921,11 @@ impl usize {
             ),
         )
     {
-        ..
+        if b > 18446744073709551615usize - self {
+            None
+        } else {
+            Some(self + b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.usize" })]
@@ -12912,7 +13940,11 @@ impl usize {
             ),
         )
     {
-        ..
+        if b > 18446744073709551615usize - self {
+            18446744073709551615usize
+        } else {
+            self + b
+        }
     }
 
     #[attr(Lang { item: "intrinsic.sub.wrapping.usize" })]
@@ -12929,7 +13961,11 @@ impl usize {
             ),
         )
     {
-        ..
+        if self < b {
+            None
+        } else {
+            Some(self - b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.sub.overflowing.usize" })]
@@ -12939,7 +13975,11 @@ impl usize {
     pub fn saturating_sub(self, b: usize) -> (r: usize)
         gives(@((self >= b ==> r + b === self) && (self < b ==> r === 0)))
     {
-        ..
+        if self < b {
+            0usize
+        } else {
+            self - b
+        }
     }
 
     #[attr(Lang { item: "intrinsic.mul.wrapping.usize" })]
@@ -13948,6 +14988,73 @@ impl ReadAscii for usize {
         needs(@(2 <= radix && radix <= 36))
     {
         usize::from_ascii_radix(&text, radix)
+    }
+}
+
+impl Borrow<usize> for usize {
+    logic fn view(x: Nat) -> Nat {
+        x
+    }
+
+    fn borrow(&self) -> (r: &usize) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+
+    logic fn preserves(a: Nat, b: Nat, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, usize: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Nat, b: Nat, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, usize: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: Nat) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, usize: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: Nat| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: Nat, b: Nat, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, usize: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Nat, b: Nat, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, usize: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowMut<usize> for usize {
+    fn borrow_mut(&mut self) -> (r: &mut usize)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl std::clone::Clone for usize {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl ToOwned for usize {
+    type Owned = usize;
+
+    fn to_owned(&self) -> (r: usize) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
     }
 }
 

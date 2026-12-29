@@ -236,11 +236,10 @@ pub fn compare(root: &Path, filter: Option<&str>, verbose: bool) -> bool {
     }
     let dir = root.join("compiler/target/reference");
     let mut texts = corpus(root);
+    let selected = |(name, _): &(String, String)| filter.is_none_or(|only| name.contains(only));
+    texts.retain(selected);
     let from_repository = texts.len();
-    texts.extend(generated(4000));
-    if let Some(only) = filter {
-        texts.retain(|(name, _)| name.contains(only));
-    }
+    texts.extend(generated(4000).into_iter().filter(selected));
     let result = (|| -> Result<bool, Box<dyn std::error::Error>> {
         fs::create_dir_all(&dir)?;
         let input = dir.join("lex.in.json");
@@ -285,7 +284,7 @@ pub fn compare(root: &Path, filter: Option<&str>, verbose: bool) -> bool {
         println!(
             "lex: {agree} texts agree, {differ} differ, {uncovered} not covered by the reference \
              ({from_repository} from the repository, {} generated)",
-            texts.len().saturating_sub(from_repository).min(4000)
+            texts.len() - from_repository
         );
         Ok(differ == 0 && trees_agree)
     })();
@@ -362,8 +361,12 @@ fn compare_trees(
 ) -> Result<bool, Box<dyn std::error::Error>> {
     let mut all: Vec<(String, String)> = texts.to_vec();
     all.extend(mutants(texts, 2));
+    let repository_mutants = all.len() - texts.len();
     let generated = programs(6000);
-    all.extend(mutants(&generated, 1));
+    // Empty generated programs have no tokens to mutate.
+    let grammar_mutants = mutants(&generated, 1);
+    let grammar_counts = (generated.len(), grammar_mutants.len());
+    all.extend(grammar_mutants);
     all.extend(generated);
     let input = dir.join("parse.in.json");
     let output = dir.join("parse.out.json");
@@ -432,10 +435,12 @@ fn compare_trees(
     println!(
         "parse: {trees} trees agree, {errors} rejections agree, {differ} differ, \
          {uncovered} left to the lexer ({} texts: {} the lexer's, {} one step from a repository \
-         text, and 6000 programs built from the grammar with one mutant each)",
+         text, {} programs built from the grammar and {} mutants)",
         all.len(),
         texts.len(),
-        all.len() - texts.len() - 12000
+        repository_mutants,
+        grammar_counts.0,
+        grammar_counts.1
     );
     Ok(differ == 0)
 }

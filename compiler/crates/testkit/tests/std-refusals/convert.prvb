@@ -1,0 +1,12 @@
+use std::convert::TryFrom;
+use std::ops::{Proved, Asserted};
+
+// An arbitrary input need not fit.
+fn without_bound(value: u32) -> u8 {
+    u8::narrow<Proved>(value) //~ error[P0312]
+}
+
+// A runtime check needs explicit authority to abort.
+fn without_abort(value: u32) -> u8 {
+    u8::narrow<Asserted>(value) //~ error[P0224]
+}

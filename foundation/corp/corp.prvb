@@ -1229,12 +1229,10 @@ pub logic fn contains_of(
     v: View,
     a: Loc,
     size: Nat,
-    h: @(
-        match (v.blocks)(a.addr().blk) {
-            Option::Some(b) => b.live === true && a.addr().off + size <= b.size,
-            Option::None => true === false,
-        }
-    ),
+    h: @(match (v.blocks)(a.addr().blk) {
+        Option::Some(b) => b.live === true && a.addr().off + size <= b.size,
+        Option::None => true === false,
+    }),
 ) -> @(contains(v, a, size)) {
     h
 }

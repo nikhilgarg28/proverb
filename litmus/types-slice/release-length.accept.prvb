@@ -1,0 +1,9 @@
+//~ question: Can an accessor rely on the extent of its mutable slice at release?
+//~ spec: core.check.slice-extent
+//~ rfc: 0176
+
+fn lend_slice(s: &mut [u32]) -> (r: &mut [u32])
+    gives(@(final!(r).len() === r.len()))
+{
+    &mut s
+}

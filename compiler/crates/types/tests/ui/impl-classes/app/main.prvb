@@ -1,0 +1,25 @@
+trait Eat { fn eat(self); }
+trait Extra: Eat {}
+struct Cup<T: ?Discard> { x: T }
+impl<T> Eat for Cup<T> { fn eat(self) {} }
+impl<U: ?Discard> Extra for Cup<U> {}
+fn go<X: Extra>(x: X) { <X as Eat>::eat(x) }
+fn lose<U: ?Discard>(u: U) { go<Cup<U>>(Cup { x: u }) }
+#[derive(!Discard)]
+struct Ticket { id: u32 }
+fn main() { lose<Ticket>(Ticket { id: 3 }) }
+
+trait Inner {}
+trait Mark {}
+trait Outer: Mark {}
+struct Bag<T> { x: T }
+impl<T: Copy> Inner for Bag<T> {}
+impl<T: Inner> Mark for Cup<T> {}
+impl<U> Outer for Cup<Bag<U>> {}
+trait Src { type Out: Inner; }
+impl<U> Src for Bag<U> { type Out = Bag<U>; }
+
+trait Valid: Mark {}
+impl<U: Copy> Valid for Cup<Bag<U>> {}
+trait Good: Eat {}
+impl<U> Good for Cup<U> {}

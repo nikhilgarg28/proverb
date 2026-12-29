@@ -1294,8 +1294,16 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Some(l) = s.local_mut(x) else {
                     fail!(Rule::Ctx, "no local {x}")
                 };
+                // List.modify and List.splice keep the parent length.
+                // A whole-place write never receives an edge here.
+                let before = l.parent_slice(&p.path);
                 let old = std::mem::replace(&mut l.content, Content::Moved);
                 l.content = self.replace(&l.ty, old, &p.path, c)?;
+                if let Some(old) = before
+                    && let Some(new) = l.parent_slice(&p.path)
+                {
+                    s.extents.push((new, old));
+                }
                 Ok(s.forget(p))
             }
         }
@@ -1339,13 +1347,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     }
 
     /// `Instantiates`.
-    fn instantiate(
-        &mut self,
-        l: &[(String, LogicalTy)],
-        type_params: &[TyParam],
-        generic: &[(String, LogicalTy)],
-        f: &Target,
-    ) -> Chk<Inst> {
+    fn instantiate(&mut self, l: &[(String, LogicalTy)], sig: &FnSig, f: &Target) -> Chk<Inst> {
+        let type_params = &sig.type_params;
+        let generic = &sig.generic;
         need!(
             f.types.len() == type_params.len(),
             Rule::CheckCall,
@@ -1355,6 +1359,22 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             super::kinds_match(type_params, &f.types),
             Rule::CheckConst,
             "a const argument stands for a type, or a type for a const argument"
+        );
+        // A type passed through a handle such as Ref can be unsized.
+        // A direct parameter can be moved or replaced as a whole.
+        need!(
+            type_params.iter().zip(&f.types).all(|(q, t)| {
+                if !t.unsized_() {
+                    return true;
+                }
+                let direct = |ty: &Ty| matches!(ty, Ty::Param { name } if name == &q.name);
+                matches!(&f.callee, super::Callee::Fn { g } if sig.is_lend_view(g))
+                    || (!sig.params.iter().any(|(_, (_, ty))| direct(ty))
+                        && !matches!(&sig.ret, FnResult::Owned { ty } if direct(ty)))
+            }),
+            Rule::CtxUnsized,
+            Cause::UnsizedArgument,
+            "an unsized function type argument"
         );
         need!(
             self.k.member_bounds(self.st, f),
@@ -1410,6 +1430,26 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             "a type argument bounded Phantom has a runtime representation"
         );
         Ok(inst)
+    }
+
+    /// Constrain a fresh variable while checking both sides of a call.
+    /// The proof variable is internal and erased. The caller must trace
+    /// the actual final contents back to this loan before using its gives.
+    fn constrain(&mut self, s: &mut State, ty: &Ty, old: Tm, new: Tm) {
+        if !matches!(ty, Ty::Slice { .. }) {
+            return;
+        }
+        let a = self.k.count(self.st, ty, &new);
+        let b = self.k.count(self.st, ty, &old);
+        let nat = mk::c(self.st, "Nat", &[]);
+        let r#type = super::kernel::eq(self.st, nat, a, b);
+        let mut i = 0;
+        while s.has_name(&format!("%extent{i}")) {
+            i += 1;
+        }
+        s.logic
+            .push((format!("%extent{i}"), LogicalTy::Ty { r#type }));
+        s.extents.push((new, old));
     }
 
     /// The element type and the length of an array or a slice whose content
@@ -1817,7 +1857,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     indices: indices.clone(),
                     evidence: evidence.clone(),
                 };
-                let inst = self.instantiate(&s.logic, &sig.type_params, &sig.generic, &target)?;
+                let inst = self.instantiate(&s.logic, &sig, &target)?;
                 self.closed_args(&s, &sig, &target)?;
                 let params = sig
                     .params
@@ -1963,11 +2003,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     self.require_type(&s.logic, &t, &w, Rule::CheckCall, || {
                         format!("the argument for {x} has another type")
                     })?;
-                    let lent = self.lent(&s, place, rp.clone(), t)?;
+                    let lent = self.lent(&s, place, rp.clone(), t.clone())?;
                     let fv = self.fresh(&s)?;
                     s = s.add_logic([(fv.clone(), k.snap(self.st, &lent.ty))]);
                     let new = var(self.st, &fv);
                     let last = self.lent_final(&lent, new);
+                    self.constrain(&mut s, &t, v, last);
                     inst = inst.bind(x, v).bind(&final_name(x), last);
                     ws.push((lent.place, new));
                     used.push((rp.clone(), Mode::Mut));
@@ -2017,6 +2058,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     let news: Vec<Tm> = (0..lents.len())
                         .map(|i| k.part(self.st, &new, &RProj::Field(i.to_string())))
                         .collect();
+                    for ((l, new), (_, ty, old)) in lents.iter().zip(&news).zip(&parts) {
+                        if matches!(ty, Ty::Slice { .. }) {
+                            let last = self.lent_final(l, *new);
+                            self.constrain(&mut s, ty, *old, last);
+                        }
+                    }
                     // the fresh tuple itself, unless a part covers an array
                     // (`lentTuple`)
                     let last = if lents.iter().any(|l| l.whole.is_some()) {
@@ -2271,7 +2318,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             return Err(no_sig(&f.callee));
         };
         let f = &self.target_here(&s, &fs, f)?;
-        let inst0 = self.instantiate(&s.logic, &fs.type_params, &fs.generic, f)?;
+        let inst0 = self.instantiate(&s.logic, &fs, f)?;
         self.closed_args(&s, &fs, f)?;
         need!(
             fs.needs.iter().zip(largs).all(|(q, a)| {
@@ -2578,6 +2625,15 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             }
         };
         self.listed_agree(s, &sig.listed, &sig.base)?;
+        for x in &sig.listed {
+            if let Some((_, old)) = sig.base.listed_slice(x) {
+                need!(
+                    s.listed_slice(x).is_some_and(|(_, t)| s.preserves(old, t)),
+                    Rule::CheckSliceExtent,
+                    "the slice length changed at the join"
+                );
+            }
+        }
         let d = Self::differing(&sig.listed, s, &sig.base)?;
         let moved: Vec<String> = s
             .locals
@@ -2893,7 +2949,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         logic.extend(shape_vars);
         logic.extend(params.iter().cloned());
         let at = self.at_listed(base.clone(), listed)?;
-        Ok(State {
+        let mut entered = State {
+            extents: base.extents.clone(),
             locals: at
                 .locals
                 .iter()
@@ -2938,7 +2995,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             opened: base.opened.clone(),
             open_params: base.open_params.clone(),
             closed_vars: base.closed_vars.clone(),
-        })
+        };
+        for x in listed {
+            if let Some((ty, t)) = base.listed_slice(x) {
+                let v = var(self.st, &x.var);
+                self.constrain(&mut entered, ty, t, v);
+            }
+        }
+        Ok(entered)
     }
 
     // -- Right-hand sides -----------------------------------------------------
@@ -3597,6 +3661,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         "the held place is not whole"
                     )
                 };
+                need!(
+                    s.held_extents(&l, &h.initial, &[t]),
+                    Rule::CheckSliceExtent,
+                    "the released slice has a different length"
+                );
                 self.writes(s.drop_hold(x), rp, Content::Whole(t))
             }
             (
@@ -3609,6 +3678,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 _,
             ) => {
                 let ts = Self::yielded_whole(&l.content)?;
+                need!(
+                    s.held_extents(&l, &h.initial, &ts),
+                    Rule::CheckSliceExtent,
+                    "the released slice has a different length"
+                );
                 let s1 = self.writes_all(s.drop_hold(x), writes)?;
                 let inst = inst.bind(&final_name(result), self.result_term(&l.ty, ts));
                 Ok(self.gives(s1, inst, zs, finals)?.0)
@@ -3946,6 +4020,15 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 },
             )
             .map_err(|e| e.because(Cause::IncompleteReturn))?;
+        for x in mut_params(sig) {
+            if let Some((_, t)) = s.listed_slice(&x) {
+                need!(
+                    s.preserves(var(self.st, &x.place), t),
+                    Rule::CheckSliceExtent,
+                    "the mutable slice argument has a different length"
+                );
+            }
+        }
         let mut terms = inst0.terms;
         terms.extend(inst.terms);
         self.jump_args(
@@ -4773,11 +4856,17 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 );
                 self.locals_let_go(&s, Rule::CheckReturn)?;
                 let fvs = self.fresh_names(&s, cs.len())?;
-                let s0 = s.clone().add_logic(
+                let mut s0 = s.clone().add_logic(
                     fvs.iter()
                         .zip(cs)
                         .map(|(x, c)| (x.clone(), k.snap(self.st, &c.1))),
                 );
+                for ((c, t), v) in cs.iter().zip(&ts).zip(&fvs) {
+                    if c.0 {
+                        let fresh = var(self.st, v);
+                        self.constrain(&mut s0, &c.1, *t, fresh);
+                    }
+                }
                 let ws: Vec<(RPlace, Tm)> = rps
                     .iter()
                     .zip(&fvs)
@@ -4957,8 +5046,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         content: Content::Whole(v),
                     },
                 ));
-                s1.holds
-                    .push(Hold::new(x.clone(), vec![(rp, mode_of(*exclusive))]));
+                s1.holds.push(Hold {
+                    initial: vec![v],
+                    ..Hold::new(x.clone(), vec![(rp, mode_of(*exclusive))])
+                });
                 Ok(Some((s1, rest)))
             }
             Stmt::HoldCall {
@@ -5018,6 +5109,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 s3.locals
                     .push((x.clone(), self.yielded_local(&inst, cs, &es)));
                 s3.holds.push(Hold {
+                    initial: es.iter().map(|e| var(self.st, e)).collect(),
                     held: used.into_iter().filter(|e| e.1 != Mode::Val).collect(),
                     kind: HoldKind::Accessor {
                         inst: inst2,
@@ -5054,7 +5146,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckEnter,
                     "enter returns one logical key"
                 );
-                let inst0 = self.instantiate(&s.logic, &fs.type_params, &fs.generic, f)?;
+                let inst0 = self.instantiate(&s.logic, &fs, f)?;
                 self.closed_args(&s, &fs, f)?;
                 let Some(h) = s.holds.iter().find(|h| h.name == *x) else {
                     fail!(Rule::CheckEnter, "{x} is not bound by a hold")
@@ -5153,6 +5245,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let w = self.fresh(&s)?;
         s.logic.push((w.clone(), self.k.snap(self.st, ty)));
         let w = var(self.st, &w);
+        if let Some(Local {
+            content: Content::Whole(t),
+            ..
+        }) = s.lookup(x)
+        {
+            let old = *t;
+            self.constrain(&mut s, ty, old, w);
+        }
         Ok((s.set_content(x, Content::Whole(w)), w))
     }
 
@@ -5354,6 +5454,7 @@ fn entry_state(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> State {
             })
             .collect(),
         holds: Shared::default(),
+        extents: Shared::default(),
         logic: logic.into(),
         known: Shared::default(),
         payloads: Shared::default(),
@@ -5451,6 +5552,34 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
         "unknown associated type marked ?Discard in {}",
         t.name
     );
+    for (j, (m, ps)) in t.member_bounds.iter().enumerate() {
+        let lead = super::kernel::lead(st, t);
+        need!(
+            lookup(&t.members, m).is_some()
+                && lookup(&t.member_bounds[..j], m).is_none()
+                && ps.len() == lead.len()
+                && ps.iter().zip(&lead).all(|(q, p)| q.name == p.name
+                    && q.r#const == p.r#const
+                    && (!p.copy || q.copy)
+                    && (!q.copy || !q.maybe_linear)
+                    && (p.maybe_linear || !q.maybe_linear)
+                    && (!p.phantom || q.phantom)
+                    && q.bounds.starts_with(&p.bounds)),
+            Rule::CheckTrait,
+            "invalid member conditions in {}::{m}",
+            t.name
+        );
+    }
+    for (i, (name, (copy, discard))) in t.param_classes.iter().enumerate() {
+        need!(
+            (name == "Self" || t.params.contains(name))
+                && (!*copy || *discard)
+                && !t.param_classes[..i].iter().any(|(n, _)| n == name),
+            Rule::CheckTrait,
+            "invalid parameter class requirement in {}",
+            t.name
+        );
+    }
     need!(
         t.copy_assocs.iter().all(|n| t.assocs.contains(n)),
         Rule::CheckTrait,
@@ -5469,7 +5598,9 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
             let Some(fs) = k.sig(st, &super::Callee::Fn { g: f.clone() }, &[]) else {
                 fail!(Rule::CheckTrait, "no function {f}")
             };
-            let lead = super::kernel::lead(st, t);
+            let lead = lookup(&t.member_bounds, m.as_str())
+                .cloned()
+                .unwrap_or_else(|| super::kernel::lead(st, t));
             let params = |st: &mut Store, s: &FnSig| -> Vec<(Mode, Ty)> {
                 s.params
                     .iter()
@@ -5486,7 +5617,7 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
                 && fs.type_params[lead.len()..] == msig.type_params[..]
                 && fs.type_params.iter().zip(&lead).all(|(q, r)| {
                     q.name == r.name
-                            && q.r#const == r.r#const
+                        && q.r#const == r.r#const
                         && q.copy == r.copy
                         && q.maybe_linear == r.maybe_linear
                         && q.phantom == r.phantom
@@ -5577,6 +5708,83 @@ fn impl_owner(i: &super::Impl) -> &str {
     i.members
         .first()
         .map_or(i.r#trait.as_str(), |(_, f)| f.as_str())
+}
+
+/// Check a rigid contradiction independently of source coverage. In
+/// particular a parameter without a bound is never negative evidence.
+fn member_impossible(k: &Kernel<'_>, i: &super::Impl, ps: &[TyParam]) -> bool {
+    let p = k.program;
+    ps.iter()
+        .zip(std::iter::once(&i.ty).chain(&i.args))
+        .enumerate()
+        .any(|(j, (q, u))| {
+            match u {
+                Ty::Named { name, .. } => {
+                    if q.copy
+                        && (declared(&p.structs, name).is_some_and(|d| !d.copy)
+                            || declared(&p.enums, name).is_some_and(|d| !d.copy))
+                    {
+                        return true;
+                    }
+                }
+                Ty::Bool
+                | Ty::Int { .. }
+                | Ty::Char
+                | Ty::Float { .. }
+                | Ty::Str
+                | Ty::Slice { .. }
+                | Ty::Array { .. } => {}
+                _ => return false,
+            }
+            q.bounds.iter().skip(usize::from(j == 0)).any(|b| {
+                if !b.args.is_empty()
+                    || !b.indices.is_empty()
+                    || !b.bindings.is_empty()
+                    || declared(&p.traits, &b.r#trait).is_none()
+                {
+                    return false;
+                }
+                let mut goal = i.clone();
+                goal.ty = u.clone();
+                goal.r#trait = b.r#trait.clone();
+                goal.args.clear();
+                !p.overlap_candidates(&goal)
+                    .any(|j| super::kernel::impls_overlap(j, &goal))
+            })
+        })
+}
+
+/// A supplied method receives its implementation's parameters with
+/// the declared member requirements substituted at this particular head.
+fn method_prefix(i: &super::Impl, ps: Option<&Vec<TyParam>>) -> Vec<TyParam> {
+    let mut prefix = i.type_params.clone();
+    let Some(ps) = ps else { return prefix };
+    let args: Vec<_> = std::iter::once(&i.ty).chain(&i.args).collect();
+    let types: Vec<_> = ps
+        .iter()
+        .zip(&args)
+        .map(|(q, u)| (q.name.clone(), (*u).clone()))
+        .collect();
+    for (j, (q, u)) in ps.iter().zip(args).enumerate() {
+        let Ty::Param { name } = u else { continue };
+        let Some(r) = prefix.iter_mut().find(|r| r.name == *name) else {
+            continue;
+        };
+        r.copy |= q.copy;
+        r.maybe_linear &= q.maybe_linear;
+        r.phantom |= q.phantom;
+        for b in q.bounds.iter().skip(usize::from(j == 0)) {
+            let mut b = b.clone();
+            for t in &mut b.args {
+                *t = t.subst_types(&types)
+            }
+            for (_, t) in &mut b.bindings {
+                *t = t.subst_types(&types)
+            }
+            r.bounds.push(b);
+        }
+    }
+    prefix
 }
 
 /// One implementation is the unique one for its type and trait arguments,
@@ -5718,6 +5926,31 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
             )
         }
         let under = k.scoped(i.type_params.clone());
+        // The default body sees the same classes that this check
+        // establishes at each implementation, even an unused one.
+        for (name, (copy, discard)) in &t.param_classes {
+            let value = if name == "Self" {
+                &i.ty
+            } else if let Some(j) = t.params.iter().position(|n| n == name) {
+                &i.args[j]
+            } else {
+                fail!(Rule::CheckTrait, "unknown parameter {} in {}", name, t.name)
+            };
+            need!(
+                !*copy || under.copy(st, value),
+                Rule::CheckTrait,
+                "the implementation of {} requires {}: Copy",
+                i.r#trait,
+                name
+            );
+            need!(
+                !*discard || under.discard(st, 64, value),
+                Rule::CheckTrait,
+                "the implementation of {} requires {}: Discard",
+                i.r#trait,
+                name
+            );
+        }
         for n in &t.assocs {
             let Some(value) = lookup(&i.assoc_tys, n.as_str()) else {
                 fail!(
@@ -5811,7 +6044,8 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
         }
         for (m, msig) in &t.members {
             let Some(f) = lookup(&i.members, m.as_str()) else {
-                if lookup(&t.defaults, m.as_str()).is_some() {
+                if lookup(&t.defaults, m.as_str()).is_some() ||
+                    lookup(&t.member_bounds,m.as_str()).is_some_and(|ps|member_impossible(k,i,ps)) {
                     continue;
                 }
                 fail!(
@@ -5827,7 +6061,8 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
             // The function takes the implementation's parameters first, as
             // it declares them, and its indices first among its logical
             // parameters.
-            if !fs.type_params.starts_with(&i.type_params)
+            let prefix=method_prefix(i,lookup(&t.member_bounds,m.as_str()));
+            if !fs.type_params.starts_with(&prefix)
                 || fs.generic.len() < i.indices.len()
                 || fs.generic[..i.indices.len()] != i.indices[..]
             {
@@ -5853,7 +6088,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
                 .and_then(|g| k.sig(st, &super::Callee::Fn { g: g.clone() }, &[]));
             // Substitution also selects conditional witnesses, so the
             // implementation's bounds must already be in scope here.
-            let under = k.scoped([i.type_params.clone(), fs.type_params.clone()].concat());
+            let under = k.scoped([prefix, fs.type_params.clone()].concat());
             let given = lookup(&i.member_evidence, m.as_str());
             for (u, v) in msig.type_params.iter().zip(&fs.type_params) {
                 let given = given.and_then(|es| lookup(es, u.name.as_str()));
@@ -9617,7 +9852,16 @@ fn check_program_bodies(
         impls = p
             .impls
             .iter()
-            .skip(base.map_or(0, |b| b.impls.len()))
+            .enumerate()
+            .filter(|(n, i)| {
+                *n >= base.map_or(0, |b| b.impls.len())
+                    || declared(&p.traits, &i.r#trait).is_some_and(|t| {
+                        t.member_bounds
+                            .iter()
+                            .any(|(m, _)| lookup(&i.members, m).is_none())
+                    })
+            })
+            .map(|(_, i)| i)
             .collect();
     }
     if let Some(session) = session {

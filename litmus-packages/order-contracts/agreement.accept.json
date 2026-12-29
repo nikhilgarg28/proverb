@@ -1,0 +1,15 @@
+{
+  "question": "Can a generic client check that both comparisons on one pair agree?",
+  "spec": [
+    "gen.std.logical",
+    "gen.std",
+    "gen.std.compare",
+    "logic.eq.equiv"
+  ],
+  "rfc": "0184",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::cmp::{Ord, Ordering, compare_agreement};\n\nfn agreement<T: ?Discard + Ord>(a: &T, b: &T) -> (r: (Option<Ordering>, Ordering))\n    gives(@(r.0 === Some(r.1)))\n{\n    let p # hp = a.partial_cmp(&b);\n    let c # hc = a.cmp(&b);\n    let same = compare_agreement<T>(model!(a), model!(b), p, c, hp, hc);\n    (p, c)\n}\n"
+  }
+}

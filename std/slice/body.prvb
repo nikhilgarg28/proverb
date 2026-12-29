@@ -5269,36 +5269,30 @@ impl<T: ?Discard + Model + Ord> [T] {
             ),
         )
         gives(
-            @(
-                match r {
-                    Ok(i) => i < self.len() && (i < self.len() ==> self[i] == key)
-                        && (
-                            forall |k: Nat|
-                                k < i
-                                    ==> k < self.len()
-                                        ==> <ModelOf<T> as TotalOrder>::le(self[k], key)
-                        )
-                        && (
-                            forall |k: Nat|
-                                i < k
-                                    ==> k < self.len()
-                                        ==> !<ModelOf<T> as TotalOrder>::le(self[k], key)
-                        ),
-                    Err(i) => i <= self.len()
-                        && (
-                            forall |k: Nat|
-                                k < i
-                                    ==> k < self.len()
-                                        ==> !<ModelOf<T> as TotalOrder>::le(key, self[k])
-                        )
-                        && (
-                            forall |k: Nat|
-                                i <= k
-                                    ==> k < self.len()
-                                        ==> !<ModelOf<T> as TotalOrder>::le(self[k], key)
-                        ),
-                }
-            ),
+            @(match r {
+                Ok(i) => i < self.len() && (i < self.len() ==> self[i] == key)
+                    && (
+                        forall |k: Nat|
+                            k < i
+                                ==> k < self.len() ==> <ModelOf<T> as TotalOrder>::le(self[k], key)
+                    )
+                    && (
+                        forall |k: Nat|
+                            i < k
+                                ==> k < self.len() ==> !<ModelOf<T> as TotalOrder>::le(self[k], key)
+                    ),
+                Err(i) => i <= self.len()
+                    && (
+                        forall |k: Nat|
+                            k < i
+                                ==> k < self.len() ==> !<ModelOf<T> as TotalOrder>::le(key, self[k])
+                    )
+                    && (
+                        forall |k: Nat|
+                            i <= k
+                                ==> k < self.len() ==> !<ModelOf<T> as TotalOrder>::le(self[k], key)
+                    ),
+            }),
         )
     {
         let cut = upper(&self, &key);
@@ -5383,12 +5377,10 @@ impl<T: Copy> [T] {
         r: Result<usize, usize>,
     )
         gives(
-            @(
-                match r {
-                    Ok(i) => i < self.len(),
-                    Err(i) => i <= self.len(),
-                }
-            ),
+            @(match r {
+                Ok(i) => i < self.len(),
+                Err(i) => i <= self.len(),
+            }),
         )
     {
         let mut lo = 0usize;
@@ -5428,12 +5420,10 @@ impl<T: Copy> [T] {
         mut extract: F,
     ) -> (r: Result<usize, usize>)
         gives(
-            @(
-                match r {
-                    Ok(i) => i < self.len(),
-                    Err(i) => i <= self.len(),
-                }
-            ),
+            @(match r {
+                Ok(i) => i < self.len(),
+                Err(i) => i <= self.len(),
+            }),
         )
     {
         let mut lo = 0usize;
@@ -6797,6 +6787,27 @@ impl<T: Copy + Model> [T] {
         let order: ByKey<T, K, F> = ByKey { extract: key };
         self.select_nth_unstable_by(i, order)
     }
+}
+
+logic fn splice_whole<X: Logical + Copy>(
+    old: List<X>,
+    xs: List<X>,
+    n: Nat,
+    size: @(length(old) === n),
+    full: @(length(xs) === length(old)),
+) -> @(splice_list(old, 0, n, xs) === xs) {
+    let keep: @(length(splice_list(old, 0, n, xs)) === length(old)) =
+        overwrite_length(take_list(n, xs), old, 0);
+    let all: @(
+        take_list(length(splice_list(old, 0, n, xs)), splice_list(old, 0, n, xs))
+            === splice_list(old, 0, n, xs)
+    ) =
+        take_whole(splice_list(old, 0, n, xs));
+    let eq: @(length(splice_list(old, 0, n, xs)) === n) = trans(keep, size);
+    let cut = congr(eq, |m: Nat| take_list(m, splice_list(old, 0, n, xs)));
+    let prefix: @(take_list(n, splice_list(old, 0, n, xs)) === xs) =
+        read_prefix(old, xs, n, _, sym(trans(full, size)));
+    trans(sym(all), trans(cut, prefix))
 }
 
 #[cfg(test)]

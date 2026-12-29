@@ -156,10 +156,10 @@ trait.
 
 ## Owned text and C
 
-*(informative)* `String` owns growable text over the system allocator and
-has `Drop`; it wraps `StringIn<SYS>`. `StringIn<a>` takes its allocator per
-call and is `!Discard`. Both keep `utf8` as a proof field. There is no `+`
-on text: joining allocates, and allocation is a visible call. Borrowed text
+*(informative)* `String<A>` owns a byte buffer allocated with `A`. It
+keeps the proof of valid UTF-8 with the buffer. The same type accepts
+the system allocator and other allocators. Joining text allocates,
+and allocation is a visible call, so there is no `+` on text. Borrowed text
 that must be stored is `Ref<k, str>` ([chapter 10](10-lifetimes.md)).
 
 *(informative)* A C function that takes a string is imported with a pointer
