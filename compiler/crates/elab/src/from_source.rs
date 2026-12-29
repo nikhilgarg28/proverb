@@ -925,6 +925,9 @@ mod tests {
              logic fn split(p: Positive) -> @(0 < p.n) {
                  match p { Positive { n, pos } => pos }
              }
+             #[derive(Logical)] struct Wrapped<A: Logical> { item: A }
+             logic fn wrap_item<A: Logical>(item: A) -> Wrapped<A> { Wrapped { item } }
+             logic fn unwrap<A: Logical>(w: Wrapped<A>) -> A { w.item }
              #[derive(Logical)] struct Same<A: Logical> { x: A, y: A, eq: @(x === y) }
              logic fn eq<A: Logical>(p: Same<A>) -> @(p.x === p.y) { p.eq }
              #[derive(Logical)] struct Rose { n: Nat, pos: @(0 < n), kids: Many<Rose> }

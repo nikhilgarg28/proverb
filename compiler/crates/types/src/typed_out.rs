@@ -8161,7 +8161,10 @@ pub fn emit_adt(
             let mut out = Vec::new();
             for (i, f) in adt.fields.iter().enumerate() {
                 let written = named.get(i).map(|&(_, ty)| ty);
-                let value = sigs.logical_value(e.view.kind(f.ty));
+                let value = match e.view.kind(f.ty) {
+                    Kind::Param(i) => adt.generics.get(i as usize).is_some_and(|g| g.logical),
+                    kind => sigs.logical_value(kind),
+                };
                 let permission = f.logical && !f.proof && !value;
                 if permission && (!dependent || written.is_none()) {
                     return unsupported(
