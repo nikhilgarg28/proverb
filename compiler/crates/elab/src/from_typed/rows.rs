@@ -30,7 +30,7 @@ pub(super) struct Rows {
     pub shared: bool,
     pub origins: Vec<FnOrigins>,
     /// the primitive operations that its body calls
-    pub prims: BTreeMap<String, c::FnSig>,
+    pub prims: BTreeMap<String, Arc<c::FnSig>>,
     /// What needs the search before it is a row.
     pub unfilled: Unfilled,
 }
@@ -138,8 +138,8 @@ impl Rows {
                 rows.statics.extend(texts);
                 if let Some(pair) = adapter {
                     let restate::Adapter { sig, body, origins } = *pair;
-                    rows.fns.push((origins.name.clone(), sig));
-                    rows.bodies.push(Arc::new((origins.name, body)));
+                    rows.fns.push((origins.name, sig));
+                    rows.bodies.push(body);
                 }
                 rows.bodies.extend(body);
                 rows.unfilled.signature = sig_holes;
@@ -230,9 +230,10 @@ pub(super) fn join(
     for (name, path) in &tr.members {
         let path = d.path_of(*path);
         if let Some(Declared { sig, default }) = member(path) {
-            row.members.push((name.clone(), sig));
+            row.members.push((name.clone().into(), sig));
             if default {
-                row.defaults.push((name.clone(), path.to_owned()));
+                row.defaults
+                    .push((name.clone().into(), path.to_owned().into()));
             }
         }
     }

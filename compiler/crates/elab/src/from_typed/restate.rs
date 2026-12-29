@@ -8,6 +8,7 @@ use super::{
     t,
 };
 use c::TmTree as Term;
+use proverb_core::chapter13::List;
 use std::sync::Arc;
 
 pub(super) fn name(path: &str) -> String {
@@ -506,7 +507,7 @@ pub(super) fn logical(
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Adapter {
     pub sig: c::FnSig,
-    pub body: c::Stmt,
+    pub body: c::SharedBody,
     pub origins: super::ContractOrigins,
 }
 
@@ -689,9 +690,7 @@ pub(super) fn runtime(
         types: sig
             .type_params
             .iter()
-            .map(|p| c::Ty::Param {
-                name: p.name.clone(),
-            })
+            .map(|p| c::Ty::Param { name: p.name })
             .collect(),
         indices: sig.generic.iter().map(|(x, _)| term(x)).collect(),
         // each bound by itself (`core.check.evidence`)
@@ -700,11 +699,9 @@ pub(super) fn runtime(
             .iter()
             .flat_map(|p| {
                 (0..p.bounds.len()).map(|k| c::Ev::Bound {
-                    recv: c::Ty::Param {
-                        name: p.name.clone(),
-                    },
+                    recv: c::Ty::Param { name: p.name },
                     k,
-                    via: vec![],
+                    via: List::new(),
                 })
             })
             .collect(),
@@ -762,11 +759,12 @@ pub(super) fn runtime(
             }),
         },
     };
+    let name = name(path);
     Ok(Adapter {
         sig: contract,
-        body,
+        body: c::SharedBody::new(name.clone(), &body),
         origins: super::ContractOrigins {
-            name: name(path),
+            name,
             gives: f
                 .gives
                 .iter()

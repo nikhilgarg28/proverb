@@ -175,10 +175,14 @@ impl Identities {
     /// that is still there has its node. Tells the declarations that are
     /// gone, those that are new, and those that are told apart from others
     /// by something else now.
-    pub(crate) fn revise(&mut self, world: &World, files: &[FileId]) -> Vec<IdentityChange> {
-        let mut changes = Vec::new();
-        let mut unique = Unique::default();
-        for &id in files {
+    pub(crate) fn revise(
+        &mut self,
+        world: &World,
+        files: &[FileId],
+        threads: usize,
+    ) -> Vec<IdentityChange> {
+        let found = proverb_resolve::in_parallel(files.len(), threads, |i| {
+            let id = files[i];
             let local = id.0 as usize - self.base.files.len();
             let file = world.file(id);
             let mut module = Hasher::new();
@@ -190,10 +194,9 @@ impl Identities {
             }
             let roots = [self.own.roots[local], *module.finalize().as_bytes()];
             let index = FileIndex::of(file, roots);
-            unique.add(id, index.tops);
-            let before = std::mem::replace(&mut self.own.files[local], index.map);
-            let map = &self.own.files[local];
-            for (&node, &identity) in &before {
+            let (before, map) = (&self.own.files[local], &index.map);
+            let mut changes = Vec::new();
+            for (&node, &identity) in before {
                 if map.get(&node) != Some(&identity) {
                     let item = self.own.items.get(&(id, node)).copied();
                     changes.push(IdentityChange {
@@ -212,6 +215,14 @@ impl Identities {
                     });
                 }
             }
+            (local, index, changes)
+        });
+        let mut changes = Vec::new();
+        let mut unique = Unique::default();
+        for (&id, (local, index, found)) in files.iter().zip(found) {
+            unique.add(id, index.tops);
+            self.own.files[local] = index.map;
+            changes.extend(found);
         }
         changes.sort_unstable_by_key(|change| (change.at.0.0, change.at.1));
         for change in &changes {
