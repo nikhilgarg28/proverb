@@ -76,11 +76,11 @@ pub struct ArenaKey {
 // it a first page of its own. What comes back is used again only once the
 // arena is reset or ends.
 #[derive(!Discard)]
-pub struct Arena<k: ArenaKey, B: ?Discard + Allocator> {
+pub struct Arena<k: ArenaKey, B: ?Discard + ?Send + Allocator> {
     ..,
 }
 
-impl<k: ArenaKey, B: ?Discard + Allocator> Arena<k, B> {
+impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Arena<k, B> {
     // How many loans are out.
     pub logic fn live(self: Snap<Self>) -> Nat;
 
@@ -124,11 +124,11 @@ impl<k: ArenaKey, B: ?Discard + Allocator> Arena<k, B> {
         gives(@(first.ticket.issuer() === k.source && first.bytes.block_align() === k.align));
 }
 
-impl<k: ArenaKey, B: ?Discard + Allocator> Fungible for Arena<k, B> {
+impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Fungible for Arena<k, B> {
     fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b));
 }
 
-impl<k: ArenaKey, B: ?Discard + Allocator> Allocator for Arena<k, B> {
+impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Allocator for Arena<k, B> {
     logic fn id() -> Issuer;
 
     fn alloc(&mut self, size: usize, align: usize) -> Option<

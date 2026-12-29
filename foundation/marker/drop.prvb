@@ -8,7 +8,7 @@
 use foundation::proof::Goal;
 
 #[attr(Lang { item: "drop" })]
-pub trait Drop {
+pub trait Drop: ?Send {
     fn drop(&mut self);
 }
 
@@ -35,12 +35,12 @@ pub enum TypeId {
 }
 
 #[attr(Lang { item: "typed" })]
-pub trait Typed {
+pub trait Typed: ?Send {
     logic fn id() -> TypeId;
 }
 
 // The key of `T`.
-pub logic fn typeid<T: ?Discard + Typed>() -> TypeId {
+pub logic fn typeid<T: ?Discard + ?Send + Typed>() -> TypeId {
     <T as Typed>::id()
 }
 

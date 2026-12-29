@@ -1,0 +1,26 @@
+// Threads (chapter 134 of the specification).
+
+use std::marker::{Copy, Logical, OneThread, Phantom};
+use std::perm::Fungible;
+
+// Names a thread in types (`thread.current`). Its field is private: of two
+// of them nothing is known, not even whether they are equal.
+#[attr(Lang { item: "thread_id" })]
+#[derive(Logical, Copy)]
+pub struct ThreadId {
+    number: Nat,
+}
+
+// The right to do what has to be done on thread `t`. It is sealed, and each
+// thread has one, which is only ever lent with `&`.
+#[attr(Lang { item: "current" })]
+#[derive(Phantom, !Discard)]
+pub struct Current<t: ThreadId> {
+    _stays: OneThread,
+}
+
+impl<t: ThreadId> Fungible for Current<t> {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        _
+    }
+}

@@ -59,7 +59,9 @@ impl Loc {
     }
 
     // A positive step changes the identity even at zero stride.
-    pub logic fn elem_other<T: ?Discard>(a: Loc, j: Nat, pos: @(1 <= j)) -> @(a !== a.elem<T>(j)) {
+    pub logic fn elem_other<T: ?Discard + ?Send>(a: Loc, j: Nat, pos: @(1 <= j)) -> @(
+        a !== a.elem<T>(j)
+    ) {
         let index: @(a.elem<T>(j).cell() === a.cell() + j) = {
             _
         };
@@ -73,7 +75,7 @@ impl Loc {
     // Element `i` of a run of `T` from `self` (`Loc.elem`): `i` sizes of
     // `T` further, and `i` cells further, so that zero-sized elements are
     // distinct.
-    pub logic fn elem<T: ?Discard>(self, i: Nat) -> Loc {
+    pub logic fn elem<T: ?Discard + ?Send>(self, i: Nat) -> Loc {
         Loc {
             addr: Addr { blk: self.addr.blk, off: self.addr.off + i * layout_size<T>() },
             cell: self.cell + i,
@@ -81,7 +83,7 @@ impl Loc {
     }
 
     // Element 0 of a run is where the run starts.
-    pub logic fn elem_zero<T: ?Discard>(a: Loc) -> @(a.elem<T>(0) === a) {
+    pub logic fn elem_zero<T: ?Discard + ?Send>(a: Loc) -> @(a.elem<T>(0) === a) {
         let z: @(0 * layout_size<T>() === 0) = zero_mul(layout_size<T>());
         let m: @(
             Loc {
@@ -103,7 +105,7 @@ impl Loc {
     }
 
     // Element `i` of the run from element `k` is element `k + i`.
-    pub logic fn elem_add<T: ?Discard>(a: Loc, k: Nat, i: Nat) -> @(
+    pub logic fn elem_add<T: ?Discard + ?Send>(a: Loc, k: Nat, i: Nat) -> @(
         a.elem<T>(k).elem<T>(i) === a.elem<T>(k + i)
     ) {
         let d: @((k + i) * layout_size<T>() === k * layout_size<T>() + i * layout_size<T>()) =
@@ -165,9 +167,11 @@ impl Loc {
     }
 
     // An element one byte wide is a byte.
-    pub logic fn elem_byte<T: ?Discard>(a: Loc, k: Nat, one: @(layout_size<T>() === 1)) -> @(
-        a.elem<T>(k) === a.byte(k)
-    ) {
+    pub logic fn elem_byte<T: ?Discard + ?Send>(
+        a: Loc,
+        k: Nat,
+        one: @(layout_size<T>() === 1),
+    ) -> @(a.elem<T>(k) === a.byte(k)) {
         let known: @(a.elem<T>(k) === unfold!(a.elem<T>(k))) = _;
         let known2: @(a.byte(k) === a.step(1, k)) = _;
         let known3: @(a.step(1, k) === unfold!(a.step(1, k))) = _;
@@ -193,7 +197,7 @@ impl Loc {
         trans(m, sym(loc_eta(a)))
     }
 
-    pub logic fn elem_step<T: ?Discard>(a: Loc, i: Nat) -> @(
+    pub logic fn elem_step<T: ?Discard + ?Send>(a: Loc, i: Nat) -> @(
         a.elem<T>(i) === a.step(layout_size<T>(), i)
     ) {
         _
@@ -241,7 +245,7 @@ pub logic fn cell_at_cell(blk: Nat, size: Nat, k: Nat) -> @(cell_at(blk, size, k
 
 impl Loc {
     // A carve starts at offset and cell zero regardless of the block size.
-    pub logic fn carved_elem<T: ?Discard>(i: Nat, n: Nat, j: Nat) -> @(
+    pub logic fn carved_elem<T: ?Discard + ?Send>(i: Nat, n: Nat, j: Nat) -> @(
         cell_at(i, n, 0).elem<T>(j) === cell_at(i, layout_size<T>(), j)
     ) {
         let zero = zero_mul(n);
@@ -292,15 +296,15 @@ pub struct Rec {
 // The footprint of an old record is needed even when the next write has
 // a different type. Only this module may supply the width to the constructor.
 #[attr(Lang { item: "typed.record.mk" })]
-logic fn pack_record<T: ?Discard>(v: Snap<T>, copyable: bool, width: Nat) -> Rec {
+logic fn pack_record<T: ?Discard + ?Send>(v: Snap<T>, copyable: bool, width: Nat) -> Rec {
     ..
 }
 
-pub logic fn rec_of<T: ?Discard>(v: Snap<T>, copyable: bool) -> Rec {
+pub logic fn rec_of<T: ?Discard + ?Send>(v: Snap<T>, copyable: bool) -> Rec {
     pack_record<T>(v, copyable, layout_size<T>())
 }
 
-pub logic fn record_width<T: ?Discard>(v: Snap<T>, cp: bool) -> @(
+pub logic fn record_width<T: ?Discard + ?Send>(v: Snap<T>, cp: bool) -> @(
     rec_of(v, cp).width === layout_size<T>()
 ) {
     _
@@ -360,7 +364,7 @@ logic fn mul_assoc(i: Nat, n: Nat, a: Nat) -> @(i * (n * a) === (i * n) * a) {
 
 // Every cell of a run starts on an alignment boundary, including
 // distinct zero-sized cells at offset zero.
-pub logic fn offset_multiple<T: ?Discard>(i: Nat) -> @(
+pub logic fn offset_multiple<T: ?Discard + ?Send>(i: Nat) -> @(
     multiple(i * layout_size<T>(), layout_align<T>())
 ) {
     let opened: @(unfold!(multiple(i * layout_size<T>(), layout_align<T>()))) =
@@ -383,7 +387,7 @@ pub logic fn block_aligned(al: Nat, req: Nat) -> Prop {
     (is_pow2(al) && is_pow2(req) && req <= al) || multiple(al, req)
 }
 
-pub logic fn block_alignment<T: ?Discard>(
+pub logic fn block_alignment<T: ?Discard + ?Send>(
     al: Nat,
     p: @(is_pow2(al)),
     enough: @(layout_align<T>() <= al),
@@ -873,13 +877,13 @@ pub logic fn fits_in(blocks: Nat -> Option<Block>, a: Loc, sz: Nat, al: Nat) -> 
     }
 }
 
-pub logic fn fits<T: ?Discard>(m: Mem, a: Loc) -> Prop {
+pub logic fn fits<T: ?Discard + ?Send>(m: Mem, a: Loc) -> Prop {
     fits_in(m.raw.blocks, a, layout_size<T>(), layout_align<T>())
 }
 
 // A Corp establishes the guard from the selected block. Its local
 // cell size and alignment have to be those of the snapshot being read.
-pub logic fn fits_of<T: ?Discard>(
+pub logic fn fits_of<T: ?Discard + ?Send>(
     m: Mem,
     a: Loc,
     h: @(
@@ -1162,21 +1166,21 @@ pub logic fn after_misses(m: Mem, a: Loc, fresh: Rec, h: @(misses(m, a, fresh.wi
 
 // Exact observation is a relation. The proposed result must match the
 // stored record, including the type and copy flag.
-pub logic fn observe<T: ?Discard>(m: Mem, a: Loc, v: Snap<T>, cp: bool) -> Prop {
+pub logic fn observe<T: ?Discard + ?Send>(m: Mem, a: Loc, v: Snap<T>, cp: bool) -> Prop {
     (m.recs)(a) === Option::Some(rec_of(v, cp))
 }
 
 // As with take, the result is deterministic. Callers must prove that
 // storing the record at this location is a permitted step.
-pub logic fn stored<T: ?Discard>(m: Mem, a: Loc, v: Snap<T>, cp: bool) -> Mem {
+pub logic fn stored<T: ?Discard + ?Send>(m: Mem, a: Loc, v: Snap<T>, cp: bool) -> Mem {
     after_store(m, a, rec_of(v, cp))
 }
 
-pub logic fn store<T: ?Discard>(m: Mem, a: Loc, v: Snap<T>, cp: bool, after: Mem) -> Prop {
+pub logic fn store<T: ?Discard + ?Send>(m: Mem, a: Loc, v: Snap<T>, cp: bool, after: Mem) -> Prop {
     fits<T>(m, a) && clearable(m, a, layout_size<T>()) && after === stored(m, a, v, cp)
 }
 
-pub logic fn store_clearable<T: ?Discard>(
+pub logic fn store_clearable<T: ?Discard + ?Send>(
     m: Mem,
     a: Loc,
     v: Snap<T>,
@@ -1188,7 +1192,7 @@ pub logic fn store_clearable<T: ?Discard>(
     _
 }
 
-pub logic fn store_fits<T: ?Discard>(
+pub logic fn store_fits<T: ?Discard + ?Send>(
     m: Mem,
     a: Loc,
     v: Snap<T>,
@@ -1202,11 +1206,11 @@ pub logic fn store_fits<T: ?Discard>(
 
 // A take additionally clears the record. The caller must establish
 // the observation, never supply a default value on a mismatched read.
-pub logic fn take<T: ?Discard>(m: Mem, a: Loc, v: Snap<T>, cp: bool, after: Mem) -> Prop {
+pub logic fn take<T: ?Discard + ?Send>(m: Mem, a: Loc, v: Snap<T>, cp: bool, after: Mem) -> Prop {
     fits<T>(m, a) && observe(m, a, v, cp) && after === with_rec(m, a, Option::None)
 }
 
-pub logic fn take_fits<T: ?Discard>(
+pub logic fn take_fits<T: ?Discard + ?Send>(
     m: Mem,
     a: Loc,
     v: Snap<T>,
@@ -1218,11 +1222,11 @@ pub logic fn take_fits<T: ?Discard>(
     _
 }
 
-pub logic fn load<T: ?Discard>(m: Mem, a: Loc, v: Snap<T>) -> Prop {
+pub logic fn load<T: ?Discard + ?Send>(m: Mem, a: Loc, v: Snap<T>) -> Prop {
     fits<T>(m, a) && observe(m, a, v, true)
 }
 
-pub logic fn load_fits<T: ?Discard>(m: Mem, a: Loc, v: Snap<T>, h: @(load(m, a, v))) -> @(
+pub logic fn load_fits<T: ?Discard + ?Send>(m: Mem, a: Loc, v: Snap<T>, h: @(load(m, a, v))) -> @(
     fits<T>(m, a)
 ) {
     let ok: @(unfold!(load(m, a, v))) = h;
@@ -1232,7 +1236,7 @@ pub logic fn load_fits<T: ?Discard>(m: Mem, a: Loc, v: Snap<T>, h: @(load(m, a, 
 // Whether a value of `T` may be copied or overwritten where it is stored:
 // it holds nothing linear and no Share (`mach.model`). The compiler knows
 // it of each type; the logic sees no more than its name.
-pub logic fn copyable<T: ?Discard>() -> bool {
+pub logic fn copyable<T: ?Discard + ?Send>() -> bool {
     ..
 }
 
@@ -1432,7 +1436,7 @@ pub logic fn alive_of(
 }
 
 // A store may overwrite copies, but no part of a linear record.
-pub logic fn store_of<T: ?Discard>(
+pub logic fn store_of<T: ?Discard + ?Send>(
     m: Mem,
     a: Loc,
     v: Snap<T>,
@@ -1443,7 +1447,7 @@ pub logic fn store_of<T: ?Discard>(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-pub logic fn stored_record<T: ?Discard>(
+pub logic fn stored_record<T: ?Discard + ?Send>(
     m: Mem,
     a: Loc,
     v: Snap<T>,
@@ -1458,7 +1462,7 @@ pub logic fn stored_record<T: ?Discard>(
 }
 
 // A take is justified by a fitting location and its exact typed record.
-pub logic fn take_stored<T: ?Discard>(
+pub logic fn take_stored<T: ?Discard + ?Send>(
     m: Mem,
     a: Loc,
     v: Snap<T>,
@@ -1475,7 +1479,7 @@ pub logic fn with_rec_same(m: Mem, a: Loc, r: Option<Rec>) -> @((with_rec(m, a, 
 }
 
 // A freshly stored record witnesses its own observation.
-pub logic fn observe_stored<T: ?Discard>(m: Mem, a: Loc, v: Snap<T>, c: bool) -> @(
+pub logic fn observe_stored<T: ?Discard + ?Send>(m: Mem, a: Loc, v: Snap<T>, c: bool) -> @(
     observe(with_rec(m, a, Option::Some(rec_of(v, c))), a, v, c)
 ) {
     let r = Option::Some(rec_of(v, c));

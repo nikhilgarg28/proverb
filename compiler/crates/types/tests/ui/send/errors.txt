@@ -26,6 +26,8 @@ error[P0225]: `Local` does not satisfy `Send` required by `Plain`
 ...
 51 | impl Plain for Local {
    | ^^^^^^^^^^^^^^^^^^^^^ a value of this type may have to stay on one thread
+   |
+   = `Local` has a `OneThread` in `stays`
 help: declare the trait as `trait Plain: ?Send` to allow such types
 
 error[P0225]: `Local` has to stay on one thread, and `Out` is not declared `?Send`
@@ -36,6 +38,8 @@ error[P0225]: `Local` has to stay on one thread, and `Out` is not declared `?Sen
 ...
 72 |     type Out = Local;
    |                ^^^^^ `Local` has to stay on one thread
+   |
+   = `Local` has a `OneThread` in `stays`
 
 error[P0225]: `T` does not satisfy `Send` required by `away`
   --> app/main.prvb:82:5
@@ -45,6 +49,8 @@ error[P0225]: `T` does not satisfy `Send` required by `away`
 ...
 82 |     away(x)
    |     ^^^^^^^ `T` is not known to satisfy `Send`
+   |
+   = `T` is marked `?Send`
 help: use a type with `Send` evidence, or change the function's declared requirements and check its body again
 
 error[P0225]: `T` is marked `?Send`, but `Plain` takes only types with `Send`
@@ -65,6 +71,8 @@ error[P0225]: `<T as Marked>::Any` does not satisfy `Send` required by `away`
 ...
 89 |     away(y)
    |     ^^^^^^^ `<T as Marked>::Any` is not known to satisfy `Send`
+   |
+   = `<T as Marked>::Any` is declared `?Send`
 help: use a type with `Send` evidence, or change the function's declared requirements and check its body again
 
 error[P0225]: `Local` does not satisfy `Send` required by `Sent`
@@ -72,6 +80,8 @@ error[P0225]: `Local` does not satisfy `Send` required by `Sent`
    |
 92 | fn in_a_struct(_x: Sent<Local>) {}
    |                    ^^^^^^^^^^^ `Sent<Local>` requires `Local: Send`
+   |
+   = `Local` has a `OneThread` in `stays`
 
 error[P0225]: `Chain<Local>` does not satisfy `Send` required by `away`
   --> app/main.prvb:95:5
@@ -81,6 +91,8 @@ error[P0225]: `Chain<Local>` does not satisfy `Send` required by `away`
 ...
 95 |     away(x)
    |     ^^^^^^^ `Chain<Local>` is not known to satisfy `Send`
+   |
+   = `Chain<Local>` has a `Local` in `x`, which has a `OneThread` in `stays`
 help: use a type with `Send` evidence, or change the function's declared requirements and check its body again
 
 error[P0225]: `Pair<u32, Local>` does not satisfy `Send` required by `away`
@@ -91,6 +103,8 @@ error[P0225]: `Pair<u32, Local>` does not satisfy `Send` required by `away`
 ...
 103 |     away(x);
     |     ^^^^^^^ `Pair<u32, Local>` is not known to satisfy `Send`
+    |
+    = `Pair<u32, Local>` has a `Local` in `b`, which has a `OneThread` in `stays`
 help: use a type with `Send` evidence, or change the function's declared requirements and check its body again
 
 error[P0225]: `Either<Local, u32>` does not satisfy `Send` required by `away`
@@ -101,6 +115,8 @@ error[P0225]: `Either<Local, u32>` does not satisfy `Send` required by `away`
 ...
 108 |     away(x);
     |     ^^^^^^^ `Either<Local, u32>` is not known to satisfy `Send`
+    |
+    = `Either<Local, u32>` has a `Local` in `Left`, which has a `OneThread` in `stays`
 help: use a type with `Send` evidence, or change the function's declared requirements and check its body again
 
 error[P0225]: `(u32, Local)` does not satisfy `Send` required by `away`
@@ -111,6 +127,8 @@ error[P0225]: `(u32, Local)` does not satisfy `Send` required by `away`
 ...
 113 |     away(x);
     |     ^^^^^^^ `(u32, Local)` is not known to satisfy `Send`
+    |
+    = `(u32, Local)` has a `Local` in `1`, which has a `OneThread` in `stays`
 help: use a type with `Send` evidence, or change the function's declared requirements and check its body again
 
 error[P0225]: `[Local; 2]` does not satisfy `Send` required by `away`
@@ -121,6 +139,8 @@ error[P0225]: `[Local; 2]` does not satisfy `Send` required by `away`
 ...
 114 |     away(y);
     |     ^^^^^^^ `[Local; 2]` is not known to satisfy `Send`
+    |
+    = `[Local; 2]` has elements of type `Local`, which has a `OneThread` in `stays`
 help: use a type with `Send` evidence, or change the function's declared requirements and check its body again
 
 error[P0225]: `Ptr<Local>` does not satisfy `Send` required by `away`
@@ -131,6 +151,8 @@ error[P0225]: `Ptr<Local>` does not satisfy `Send` required by `away`
 ...
 115 |     away(z)
     |     ^^^^^^^ `Ptr<Local>` is not known to satisfy `Send`
+    |
+    = `Ptr<Local>` points to a `Local`, which has a `OneThread` in `stays`
 help: use a type with `Send` evidence, or change the function's declared requirements and check its body again
 
 error[P0225]: `Right<Local>` does not satisfy `Send` required by `away`
@@ -141,6 +163,8 @@ error[P0225]: `Right<Local>` does not satisfy `Send` required by `away`
 ...
 119 |     away(x);
     |     ^^^^^^^ `Right<Local>` is not known to satisfy `Send`
+    |
+    = `Right<Local>` is a right to a `Local`, which has a `OneThread` in `stays`
 help: use a type with `Send` evidence, or change the function's declared requirements and check its body again
 
 error[P0225]: `Keeps<Local>` does not satisfy `Send` required by `away`
@@ -151,5 +175,19 @@ error[P0225]: `Keeps<Local>` does not satisfy `Send` required by `away`
 ...
 124 |     away(x)
     |     ^^^^^^^ `Keeps<Local>` is not known to satisfy `Send`
+    |
+    = `Keeps<Local>` has a `<Local as Marked>::Any` in `x`, which is `Local`, which has a `OneThread` in `stays`
+help: use a type with `Send` evidence, or change the function's declared requirements and check its body again
+
+error[P0225]: `Job<Local>` does not satisfy `Send` required by `away`
+   --> app/main.prvb:138:5
+    |
+ 79 | fn away<T>(_x: T) {}
+    |         - `T` requires `Send` by default
+...
+138 |     away(x)
+    |     ^^^^^^^ `Job<Local>` is not known to satisfy `Send`
+    |
+    = `Job<Local>` has a `(u32, [Pair<u8, Local>; 2])` in `parts`, which has a `[Pair<u8, Local>; 2]` in `1`, which has elements of type `Pair<u8, Local>`, which has a `Local` in `b`, which has a `OneThread` in `stays`
 help: use a type with `Send` evidence, or change the function's declared requirements and check its body again
 

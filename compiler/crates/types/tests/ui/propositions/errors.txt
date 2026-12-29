@@ -62,9 +62,9 @@ error[P0225]: `<Self as Model>::M` does not satisfy `Sum<<Rhs as Model>::M>` req
     |
  30 |     fn add(self, rhs: Rhs) -> (r: u32) gives(@(r === self + rhs));
     |                                                      ^^^^^^^^^^ missing `<Self as Model>::M: Sum<<Rhs as Model>::M>`
-   ::: foundation/logical/mod.prvb:449:14
+   ::: foundation/logical/mod.prvb:451:14
     |
-449 |     logic fn sum(a: Self, b: Rhs) -> Output;
+451 |     logic fn sum(a: Self, b: Rhs) -> Output;
     |              --- the signature requires `<Self as Model>::M: Sum<<Rhs as Model>::M>`
 help: provide an applicable implementation, or declare the required bound on the caller's type parameter
 
@@ -73,9 +73,9 @@ error[P0225]: `<Self as Model>::M` does not satisfy `Negation` required by `nega
     |
  33 |     fn neg(self) -> (r: u32) gives(@(r === -self));
     |                                            ^^^^^ missing `<Self as Model>::M: Negation`
-   ::: foundation/logical/mod.prvb:489:14
+   ::: foundation/logical/mod.prvb:491:14
     |
-489 |     logic fn negation(a: Self) -> Output;
+491 |     logic fn negation(a: Self) -> Output;
     |              -------- the signature requires `<Self as Model>::M: Negation`
 help: provide an applicable implementation, or declare the required bound on the caller's type parameter
 
