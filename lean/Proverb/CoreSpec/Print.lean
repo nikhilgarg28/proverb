@@ -155,8 +155,8 @@ partial def ty : CTy KTm KTy → String
   -- (`core.any.type`): `%any0.i` for a type binder, `%anyl0.j` for a logical
   -- one, counted from this trait value outward.
   | .any bs ls body =>
-      let tys := bs.mapIdx fun i (bounds, maybeLinear) =>
-        let bs' := (if maybeLinear then ["?Discard"] else [])
+      let tys := bs.mapIdx fun i (bounds, marks) =>
+        let bs' := (if marks.maybeLinear then ["?Discard"] else []) ++ (if marks.maybeLocal then ["?Send"] else [])
           ++ bounds.map fun (I, args) => if args.isEmpty then I else I ++ "<" ++ commas (args.map ty) ++ ">"
         anyBinder 0 i ++ (if bs'.isEmpty then "" else ": " ++ " + ".intercalate bs')
       let logicals := ls.mapIdx fun j A => anyLogical 0 j ++ ": " ++ kty A
@@ -328,7 +328,8 @@ def bound (b : Kernel.Bound) : String :=
 
 def tyParam (p : Kernel.TyParam) : String :=
   if p.const then "const " ++ p.name ++ ": usize" else
-  let bounds := (if p.maybeLinear then ["?Discard"] else []) ++ (if p.copy then ["Copy"] else [])
+  let bounds := (if p.maybeLinear then ["?Discard"] else []) ++ (if p.maybeLocal then ["?Send"] else [])
+    ++ (if p.copy then ["Copy"] else [])
     ++ p.bounds.map bound
   match bounds with
   | [] => p.name
@@ -421,11 +422,14 @@ def enumDecl (e : Kernel.EnumDecl) : String :=
       | _ => v ++ "(" ++ commas (ts.map ty) ++ ")") ++ " }\n"
 
 def traitDecl (t : Kernel.TraitDecl) : String :=
-  "trait " ++ t.name ++ generics t.params []
-    ++ (if t.supers.isEmpty then "" else ": " ++ " + ".intercalate (t.supers.map bound)) ++ " {\n"
+  let supers := (if t.maybeLocal then ["?Send"] else []) ++ t.supers.map bound
+  let params := t.lead.tail.map tyParam
+  "trait " ++ t.name ++ generics params []
+    ++ (if supers.isEmpty then "" else ": " ++ " + ".intercalate supers) ++ " {\n"
     ++ indent 1 ++ "interface := " ++ term t.interface ++ ";\n"
     ++ String.join (t.assocs.map fun n =>
       let bs := (if t.maybeLinearAssocs.contains n then ["?Discard"] else []) ++
+        (if t.maybeLocalAssocs.contains n then ["?Send"] else []) ++
         (if t.copyAssocs.contains n then ["Copy"] else []) ++
         (t.assocBounds.filterMap fun (m, b) => if m == n then some (bound b) else none)
       indent 1 ++ "type " ++ n ++ (if bs.isEmpty then "" else ": " ++ " + ".intercalate bs) ++ ";\n")

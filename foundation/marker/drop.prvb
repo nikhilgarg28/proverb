@@ -2,7 +2,7 @@
 // that implements it is `Discard`, whatever its fields are, and its `drop`
 // consumes every linear field (`values.drop.discharges`).
 //
-// `Copy`, `Discard` and `Logical`, the other classes of this module, are
+// `Copy`, `Discard`, `Send` and `Logical`, the other classes of this module, are
 // declared by `mod.std.builtin` and have no source.
 
 use foundation::proof::Goal;
@@ -11,6 +11,12 @@ use foundation::proof::Goal;
 pub trait Drop {
     fn drop(&mut self);
 }
+
+// A value of a type that has this as a part stays on the thread that made it:
+// the type has no `Send` (`types.class.send`).
+#[derive(Phantom, Copy)]
+#[attr(Lang { item: "one_thread" })]
+pub struct OneThread;
 
 // `typeid` (`logic.typeid`): a key the compiler gives each type without
 // logical indices, different for different types, like Rust's `TypeId`.

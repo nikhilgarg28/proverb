@@ -16,7 +16,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 1456;
+const CORPUS_SIZE: usize = 1522;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -893,6 +893,7 @@ fn moving_a_signature_preserves_associated_bindings() {
             bindings: vec![("Item".into(), Ty::logical(LogicalTy::Ty { r#type: model }))].into(),
         }],
         maybe_linear: false,
+        maybe_local: false,
         copy: false,
         phantom: false,
     });
@@ -1846,6 +1847,10 @@ fn bound_dictionary_uses_fixed_models_in_declaration_order() {
         params: vec![],
         indices: vec![],
         maybe_linear_assocs: vec![],
+        maybe_local: false,
+        maybe_local_assocs: vec![],
+        maybe_linear_params: vec![],
+        maybe_local_params: vec![],
         copy_assocs: vec![],
         assoc_bounds: vec![],
         supers: vec![],
@@ -1875,6 +1880,7 @@ fn bound_dictionary_uses_fixed_models_in_declaration_order() {
             phantom: false,
             name: "T".into(),
             maybe_linear: false,
+            maybe_local: false,
             copy: false,
             r#const: false,
             bounds: vec![Bound {
@@ -1916,6 +1922,10 @@ fn a_dictionary_names_a_supertraits_associated_type() {
         params: vec![],
         indices: vec![],
         maybe_linear_assocs: vec![],
+        maybe_local: false,
+        maybe_local_assocs: vec![],
+        maybe_linear_params: vec![],
+        maybe_local_params: vec![],
         copy_assocs: vec![],
         assoc_bounds: vec![],
         supers,
@@ -1950,6 +1960,7 @@ fn a_dictionary_names_a_supertraits_associated_type() {
         name: "T".into(),
         r#const: false,
         maybe_linear: false,
+        maybe_local: false,
         copy: false,
         bounds: vec![at("Sub", vec![("key".into(), key("T"))].into())],
     }]);

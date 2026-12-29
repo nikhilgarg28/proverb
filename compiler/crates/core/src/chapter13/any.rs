@@ -200,7 +200,10 @@ pub fn ty_key(st: &Store, t: &Ty) -> String {
         } => {
             let bound = |(i, args): &(Name, List<Ty>)| format!(" ({}{})", key_name(i), types(args));
             let binders: String = (binders.iter())
-                .map(|b| format!(" ({}{})", b.1, b.0.iter().map(bound).collect::<String>()))
+                .map(|(bounds, marks)| {
+                    let bounds: String = bounds.iter().map(bound).collect();
+                    format!(" ({} {}{bounds})", marks.maybe_linear, marks.maybe_local)
+                })
                 .collect();
             let logicals: String = logicals.iter().map(|a| format!(" {}", a.key(st))).collect();
             format!("(any{binders}{logicals} {})", k(body))
@@ -459,7 +462,7 @@ pub fn in_any(scope: &[TyParam], bs: &[AnyBinder]) -> Vec<TyParam> {
             name: any_binder_in(&p.name).into(),
             ..p.clone()
         })
-        .chain(bs.iter().enumerate().map(|(i, (bounds, maybe_linear))| {
+        .chain(bs.iter().enumerate().map(|(i, (bounds, marks))| {
             TyParam {
                 name: any_binder(0, i).into(),
                 r#const: false,
@@ -472,7 +475,8 @@ pub fn in_any(scope: &[TyParam], bs: &[AnyBinder]) -> Vec<TyParam> {
                         bindings: List::new(),
                     })
                     .collect(),
-                maybe_linear: *maybe_linear,
+                maybe_linear: marks.maybe_linear,
+                maybe_local: marks.maybe_local,
                 copy: false,
                 phantom: false,
             }
@@ -603,8 +607,9 @@ fn binder_key(k: usize, b: &AnyBinder, holes: &mut Vec<Ty>) -> Option<String> {
                 Some(format!("{i}<{}>", args.join(", ")))
             })
             .collect::<Option<Vec<_>>>()?;
-    let discard = if b.1 { "?Discard + " } else { "" };
-    Some(format!("{discard}{}", bounds.join(" + ")))
+    let discard = if b.1.maybe_linear { "?Discard + " } else { "" };
+    let send = if b.1.maybe_local { "?Send + " } else { "" };
+    Some(format!("{discard}{send}{}", bounds.join(" + ")))
 }
 
 fn any_skeleton_any(k: usize, bs: &[AnyBinder], body: &Ty, holes: &mut Vec<Ty>) -> Option<String> {
@@ -1075,7 +1080,8 @@ fn opened_scope(st: &mut Store, mut s: &Stmt, out: &mut Vec<TyParam>) {
                         name: x.clone().into(),
                         r#const: false,
                         bounds: bounds_at(st, &cs, &ts, &b.0),
-                        maybe_linear: b.1,
+                        maybe_linear: b.1.maybe_linear,
+                        maybe_local: b.1.maybe_local,
                         copy: false,
                         phantom: false,
                     }));

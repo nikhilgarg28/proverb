@@ -135,6 +135,7 @@ said! {
         fungible,
         scope_trait,
         scope_trait_mut,
+        one_thread,
         bound,
         exists,
         opened,
