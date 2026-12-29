@@ -102,6 +102,18 @@ structure Realizes (P : Program) (S : Setting) (D : Type) (t : Ty) (v : S.Vs.V) 
   wf : WellFormed P read 0 fields
   total : S.gst (S.Vs.ghost v) = big (allFields read 0 fields) Occurrence.stakes
 
+theorem selected_record {t : Ty} {m : Option String} {plan : List (Nat × Ty)}
+    {fs : List Field} (actual : fieldsOf P t = some fs) (ok : record P m t = some plan) :
+    select 0 fs = some plan := by
+  unfold record at ok
+  cases t <;> try contradiction
+  case named name args indices ev =>
+    cases e : P.structs.find? (·.name == name) with
+    | none => simp [e] at ok
+    | some d =>
+      simp [e, actual] at ok
+      exact ok.2
+
 theorem Realizes.keeps {t : Ty} {v : S.Vs.V} (r : Realizes P S D t v)
     {m : Option String} {plan : List (Nat × Ty)} (ok : record P m t = some plan) :
     S.gst (S.Vs.ghost v) = big (issued r.read plan) Occurrence.stakes ∧
@@ -109,14 +121,7 @@ theorem Realizes.keeps {t : Ty} {v : S.Vs.V} (r : Realizes P S D t v)
       (issued r.read plan).flatMap Occurrence.duties := by
   rw [r.total]
   apply accounted r.read 0 r.fields r.wf
-  unfold record at ok
-  cases t <;> try contradiction
-  case named name args indices ev =>
-    cases e : P.structs.find? (·.name == name) with
-    | none => simp [e] at ok
-    | some d =>
-      simp [e, r.actual] at ok
-      exact ok.2
+  exact selected_record r.actual ok
 
 /-- Source and destination have different translations. They must
 coincide at each issued position. This also keeps the ordering of

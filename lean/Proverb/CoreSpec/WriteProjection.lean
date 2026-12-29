@@ -1,0 +1,129 @@
+import Proverb.CoreSpec.RecordProjection
+
+/-!
+Completed replacements through a projected record. The exposed value
+need not have the same ghost as the owner. The proof uses the protected
+occurrences to exchange the holdings. For a physical store it also checks
+that the two encoders write the same image. This rule does not permit
+taking a field out of a still open parent.
+-/
+namespace Proverb.CoreSpec.Kernel.Protection
+open Proverb.Machine Proverb.Machine.Charter
+
+variable {P : Program} {S : Setting} {D : Type} {lower : Ty → S.Vs.Ty}
+    {caller : Option String} {A B C : Type}
+
+theorem Transport.stakes {x y : Endpoint P S D lower caller} (h : Transport x y) :
+    S.gst (S.Vs.ghost x.val) = S.gst (S.Vs.ghost y.val) := by
+  rw [(x.repr.keeps x.checked).1, (y.repr.keeps y.checked).1, h.parts]
+
+/-- A family at one fixed record type. The source domain can restrict
+entry, for instance after checking an integer's range. -/
+structure Domain (P : Program) (S : Setting) (D : Type) (lower : Ty → S.Vs.Ty)
+    (caller : Option String) (A : Type) where
+  ty : Ty
+  point : A → Endpoint P S D lower caller
+  fixed : ∀ x, (point x).ty = ty
+  exact : ∀ x y, (point x).val = (point y).val → x = y
+
+variable {src : Domain P S D lower caller A} {dst : Domain P S D lower caller B}
+    {endp : Domain P S D lower caller C}
+
+/-- A lawful lens on a single record. In particular no encoded payload
+may be supplied by a logical-only field. -/
+structure Lens (src : Domain P S D lower caller A) (dst : Domain P S D lower caller B) where
+  get : A → B
+  put : A → B → A
+  getPut : ∀ x, put x (get x) = x
+  putGet : ∀ x y, get (put x y) = y
+  putPut : ∀ x y z, put (put x y) z = put x z
+  view : ∀ x, Transport (src.point x) (dst.point (get x))
+  align : S.Vs.align (lower src.ty) = S.Vs.align (lower dst.ty)
+  encode : ∀ x, S.Vs.encode (src.point x).val = S.Vs.encode (dst.point (get x)).val
+
+def Lens.comp (l : Lens src dst) (r : Lens dst endp) : Lens src endp where
+  get x := r.get (l.get x)
+  put x z := l.put x (r.put (l.get x) z)
+  getPut x := by rw [r.getPut,l.getPut]
+  putGet x z := by rw [l.putGet,r.putGet]
+  putPut x y z := by rw [l.putGet,r.putPut,l.putPut]
+  view x := (l.view x).trans (r.view (l.get x))
+  align := l.align.trans r.align
+  encode x := (l.encode x).trans (r.encode (l.get x))
+
+theorem Lens.restore (l : Lens src dst) (x : A) (y : B) :
+    Transport (src.point (l.put x y)) (dst.point y) ∧
+    S.Vs.encode (src.point (l.put x y)).val = S.Vs.encode (dst.point y).val := by
+  have h := l.view (l.put x y)
+  have e := l.encode (l.put x y)
+  rw [l.putGet] at h e
+  exact ⟨h,e⟩
+
+/-- On close, all intermediate writes disappear from the restored
+owner. This equality covers its hidden history, even after reborrows. -/
+theorem Lens.close (l : Lens src dst) (x : A) (writes : List B) (last : B) :
+    (src.point (l.put (writes.foldl l.put x) last)).val =
+      (src.point (l.put x last)).val := by
+  induction writes generalizing x with
+  | nil => rfl
+  | cons y ys ys_ih =>
+    rw [List.foldl_cons, ys_ih, l.putPut]
+
+/-- A typed take followed by a store lowers to a raw read of the old
+image and a write of the incoming image. Taking the ghost record does
+not affect the intervening bytes. -/
+private theorem physical {m m' : Mem S.Vs} {a : Loc} {t : S.Vs.Ty} {v old : S.Vs.V}
+    (step : Proverb.Machine.Replace (S := S) m t a v old m') :
+    ∃ bs g mid, S.Vs.decode t bs g = some old ∧
+      Raw.Step m.raw (.read a.addr (S.Vs.size t) (S.Vs.align t)) (.bytes bs) mid ∧
+      Raw.Step mid (.write a.addr (S.Vs.encode v) (S.Vs.align t)) .unit m'.raw := by
+  obtain ⟨m1,take,store⟩ := step
+  obtain ⟨r,raw,ag⟩ := take.lowers
+  obtain ⟨u,write,unit⟩ := store.lowers
+  cases u <;> try contradiction
+  cases r <;> try contradiction
+  obtain ⟨b,q,_,_,dec⟩ := ag
+  exact ⟨_,_,_,dec,raw,write⟩
+
+/-- A *whole value* replacement. Quantify over every legal target,
+without requiring the old domain to contain every source value. -/
+theorem Lens.replace (l : Lens src dst)
+    (complete : ∀ v, S.Vs.hasTy v (lower dst.ty) → ∃ y, (dst.point y).val = v)
+    {a : Loc} {c : Nat} {Q : Type} (I : TypedPlaceMut S c (lower src.ty) a A Q)
+    (repr : ∀ x, I.repr x = (src.point x).val)
+    {w : World S} (inv : Inv S w) (p : Q) (ready : I.read.ready p)
+    (x : A) (atSource : I.read.value p ready = (src.point x).val)
+    (v : S.Vs.V) (valid : S.Vs.hasTy v (lower dst.ty))
+    (frame : Holding S.F)
+    (own : w.own = join (I.read.stakes p) (join (S.gst (S.Vs.ghost v)) frame)) :
+    ∃ y m bs mid, (dst.point y).val = v ∧
+      (dst.point (l.get (l.put x y))).val = v ∧
+      observe m (lower src.ty) a = some (src.point (l.put x y)).val ∧
+      Inv S ⟨m, join (I.read.stakes (I.set p (l.put x y)))
+        (join (S.gst (S.Vs.ghost (dst.point (l.get x)).val)) frame)⟩ ∧
+      (dst.point (l.get x)).admits bs ∧
+      Raw.Step w.mem.raw (.read a.addr (S.Vs.size (lower dst.ty)) (S.Vs.align (lower dst.ty)))
+        (.bytes bs) mid ∧
+      Raw.Step mid (.write a.addr (S.Vs.encode v) (S.Vs.align (lower dst.ty))) .unit m.raw := by
+  obtain ⟨y,rfl⟩ := complete v valid
+  obtain ⟨back,enc⟩ := l.restore x y
+  have incoming := back.stakes
+  rw [← incoming, ← repr (l.put x y)] at own
+  obtain ⟨⟨m,step⟩,post⟩ := via_write_typed inv I p (l.put x y) ready frame own
+  obtain ⟨_,held,obs⟩ := post _ _ step
+  obtain ⟨bs,g,mid,dec,read,write⟩ := physical step
+  have view := l.view x
+  have size := view.extent
+  rw [src.fixed,dst.fixed] at size
+  rw [atSource,view.stakes] at held
+  rw [repr] at obs
+  rw [repr,enc,l.align] at write
+  rw [size,l.align] at read
+  refine ⟨y,m,bs,mid,rfl,by rw [l.putGet],obs,held,?_,read,write⟩
+  apply view.accepts
+  unfold Endpoint.admits
+  rw [atSource] at dec
+  rw [src.fixed,S.Vs.decode_ghost _ _ _ _ dec]
+  exact dec
+
+end Proverb.CoreSpec.Kernel.Protection

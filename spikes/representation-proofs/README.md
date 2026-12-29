@@ -163,7 +163,7 @@ The absolute clock times depend on the host.
 
 ## Production checks after the experiment
 
-The fixed-input study above stays pinned. Four modules on this branch
+The fixed-input study above stays pinned. Six modules on this branch
 test the proposed compiler boundary against current Core and the machine.
 
 * [Protection](../../lean/Proverb/CoreSpec/Protection.lean) classifies
@@ -188,15 +188,34 @@ test the proposed compiler boundary against current Core and the machine.
   address and cell, another authoritative observation has exactly the
   original type and value. A projection with a different logical history
   cannot furnish that observation, even through another reborrow.
+* [RecordProjection](../../lean/Proverb/CoreSpec/RecordProjection.lean)
+  takes each decoder's own field law. Equal runtime fields and layout
+  imply agreement on all images, including noncanonical padding, and
+  preservation of the protected list. The source place then supplies
+  bounds and alignment for a read of the target.
+* [WriteProjection](../../lean/Proverb/CoreSpec/WriteProjection.lean)
+  composes lenses and proves that a completed replacement of a whole
+  record lowers to a raw read and write. The owner receives the new
+  holdings and the borrower receives the displaced holdings. The proof
+  requires every legal target replacement to be in the lens domain and
+  both encoders to write the same bytes. It derives stake equality even
+  when the source and target carry different ghosts. Closing after
+  several replacements keeps the result of the last one.
 
 From the checkout root, with the repository toolchains installed, run
 
 ```sh
-(cd lean && lake build Proverb.CoreSpec.SharedProjection && lake env lean --run RepresentationTests.lean)
+python3 spikes/representation-proofs/verify_production.py --mutants
 (cd compiler && cargo test -p proverb-core --lib chapter13::protection)
 proverb check spikes/representation-proofs/Witness.prvb --offline --threads 1
 proverb check spikes/representation-proofs/Headers.prvb --offline --threads 1
 ```
+
+The production check audits each public theorem and tries three changes
+in temporary files. It drops opaque objects from the field correspondence,
+removes the incoming holding, and makes the first write win. A proof of
+composition alone did not catch the third change. The theorem about the
+owner on close after a list of writes does.
 
 The generator uses seed 187 and the same 64-bit recurrence and cases in
 Lean and Rust. Each checks 1,024 accepted lists against the expected
@@ -215,7 +234,9 @@ the target ID to zero breaks the witness proof. Both fail with P0312.
 The compiler still has to issue the correspondence between those projected
 reads and the record decoder. The file makes no cast or loan.
 
-This proves a move conditional on a correct field translation and image
-proof. It does not implement source-level proof synthesis, authorize
-opening foreign or protocol-sensitive representations, or prove the
-simulation of an escaping or mutable loan.
+These results depend on a correct field translation, per-record decoder
+laws and the original place protocol. The translation for real source
+declarations is still due. The theorems give no authority to open foreign
+memory or other protected protocols. Escaping views, a temporarily
+uninitialized field and retagging a multi-cell allocation require
+separate reasoning.

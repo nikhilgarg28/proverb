@@ -1,0 +1,77 @@
+"""Check the current Core/machine bridge, separate from the fixed #914 study."""
+import argparse
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+LEAN = Path(__file__).resolve().parents[2] / "lean"
+CORE = LEAN / "Proverb/CoreSpec"
+MODULES = ("Protection", "ProtectedMove", "RepresentationImage",
+           "SharedProjection", "RecordProjection", "WriteProjection")
+PREFIX = "Proverb.CoreSpec.Kernel.Protection."
+STANDARD = {"propext", "Classical.choice", "Quot.sound"}
+
+
+def check(path, *, negative=None):
+    run = subprocess.run(["lake", "env", "lean", path], cwd=LEAN, text=True,
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if negative is None:
+        if run.returncode or "sorryAx" in run.stdout:
+            raise SystemExit(run.stdout)
+    elif (not run.returncode or negative not in run.stdout
+          or "Unknown identifier" in run.stdout or "unknown module" in run.stdout):
+        raise SystemExit(f"Control did not distinguish {path.name}\n{run.stdout}")
+    return run.stdout
+
+
+def audit(tmp):
+    names = []
+    for module in MODULES:
+        program = (CORE / f"{module}.lean").read_text()
+        names.extend(PREFIX + n for n in re.findall(r"^theorem ([\w.]+)", program, re.M))
+    if len(names) != len(set(names)) or not names:
+        raise SystemExit("Expected distinct public theorem names")
+    path = tmp / "Axioms.lean"
+    path.write_text("import Proverb.CoreSpec.WriteProjection\n"
+                    + "".join(f"#print axioms {n}\n" for n in names))
+    result = check(path)
+    for name in names:
+        line = re.search(r"'" + re.escape(name) + r"' (?:depends on axioms: \[([^\]]*)\]"
+                         r"|does not depend on any axioms)", result)
+        if not line or (line[1] and set(line[1].split(", ")) - STANDARD):
+            raise SystemExit(f"Missing or unexpected dependencies for {name}\n{result}")
+    print(f"Checked the axioms of {len(names)} public theorems", flush=True)
+
+
+def mutants(tmp):
+    cases = [
+        ("RecordProjection", "treatment f.ty ≠ .pure", "treatment f.ty = .data",
+         "case cons.some.intact"),
+        ("WriteProjection", "(join (S.gst (S.Vs.ghost v)) frame)", "frame",
+         "S.gst (S.Vs.ghost (dst.point y).val)"),
+        ("WriteProjection", "put x y) z = put x z", "put x y) z = put x y",
+         "case cons"),
+    ]
+    for i, (module, old, new, expected) in enumerate(cases):
+        source = (CORE / f"{module}.lean").read_text()
+        if source.count(old) != 1:
+            raise SystemExit(f"Update mutation site in {module}: {old}")
+        path = tmp / f"Negative{i}.lean"
+        path.write_text(source.replace(old, new))
+        check(path, negative=expected)
+        print(f"Rejected mutation in {module} replacing {old} with {new}", flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mutants", action="store_true")
+    args = parser.parse_args()
+    os.environ.pop("LEAN_PATH", None)
+    subprocess.run(["lake", "build", "Proverb.CoreSpec.WriteProjection"], cwd=LEAN, check=True)
+    subprocess.run(["lake", "env", "lean", "--run", "RepresentationTests.lean"], cwd=LEAN, check=True)
+    with tempfile.TemporaryDirectory(prefix="production-repr-") as work:
+        audit(Path(work))
+        if args.mutants:
+            mutants(Path(work))
