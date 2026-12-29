@@ -20,7 +20,7 @@ them tell you which facts and theorems a caller can use.
 | Map | [Overwrite one key and delete another](hashmap/src/spec.prvb) | [Preserve a binding through deletion](hashmap/src/impl.prvb#L169) | [Read after any number of edits to other keys](hashmap/tests/updates.prvb#L59) |
 | LZ4 | [Round-trip any fitting literal payload](lz4/src/spec.prvb) | [Use the full decoder](lz4/src/impl.prvb#L363) | [Prove the bytes and test extension boundaries](lz4/tests/blocks.prvb#L190) |
 | JSON | [Require success on a family of counters](json/src/spec.prvb) | [Identify the last matching field](json/src/impl.prvb#L69) | [Return a length with no failure case](json/tests/documents.prvb#L292) |
-| B+ tree | [Define membership and separate adjacent scans](bplus/src/spec.prvb#L49) | [Prove each key was read from the tree](bplus/src/impl.prvb#L310) | [Return a stored key using one output slot](bplus/tests/index.prvb#L189) |
+| B+ tree | [Require the first eligible keys](bplus/src/spec.prvb#L101) | [Carry the cursor across leaves](bplus/src/impl.prvb#L329) | [Prove the minimum using one slot](bplus/tests/index.prvb#L190) |
 | Allocators | [Allocate and release any width](allocators/src/spec.prvb) | [Recover all 64 bytes](allocators/src/impl.prvb#L594) | [Reuse an aligned span in a fragmented arena](allocators/tests/arena.prvb) |
 
 Each package pairs a public `spec mod api` with an `impl mod api` over
@@ -59,8 +59,9 @@ of `project` with `None` and requires P0312 at that return. LZ4 rejects
 a truncated length reader. Separately, removing the public byte
 guarantee must break the byte claim in the long scenario.
 
-The tree rejects writing the lower endpoint in place of the stored key.
-Weakening the membership guarantee alone must break the outside caller.
+The tree rejects inventing a key and skipping the lower endpoint.
+Removing either membership or prefix coverage must break the one-slot
+client while the library still verifies.
 The allocator now rejects a later fitting block. Dropping only the
 ordering guarantee must also break the caller in `first_fit`.
 For the other four programs the script restores the proofs, makes
@@ -79,7 +80,7 @@ that fails tells us something different about proof search.
 | [01 · LZ4](lz4/DIARY.md) | Successful decoding accounts for the entire block and each output byte. Literal-only blocks with room must succeed | Rejecting every block that needs a match |
 | [02 · JSON](json/DIARY.md) | A counter with room for its digits must project successfully. Every success yields the last matching field compacted | Rejecting nonempty keys after the counter path misses |
 | [03 · Hash map](hashmap/DIARY.md) | A successful write survives any number of inserts and removals on unequal keys | Returning the old value at slot zero without removing it |
-| [04 · B+ tree](bplus/DIARY.md) | Split and merge preserve every key at its rank. Scans return stored keys in bounds | Skipping the inclusive lower bound |
+| [04 · B+ tree](bplus/DIARY.md) | Each returned key is stored and in bounds. On an ordered tree the scan gives the exact sorted prefix | Refusing to split a full leaf |
 | [05 · Allocators](allocators/DIARY.md) | A search takes the first aligned fit or rules them all out. Release restores availability | Returning a later fitting offset now fails verification |
 
 All five programs use the proofs in client packages. The diaries include

@@ -1,4 +1,4 @@
-use bplus::api::{split, merge, reassembled, Run, Page};
+use bplus::api::{split, merge, reassembled, Run, Page, Member, Ordered, Prefix, Covered};
 use std::logical::{length, snapshots, Model, read_at};
 
 // Use the library's round-trip theorem to recover a key at any rank.
@@ -185,26 +185,89 @@ fn vector_oracle() needs(Abort) {
     }
 }
 
-// This client can promise membership with only one slot of output space.
+// One slot suffices to find the minimum. With an ordered tree, any
+// qualifying key forces success and bounds the result from above.
 fn first_in_range(tree: &bplus::Tree, low: u32, high: u32) -> (r: Option<u32>)
     gives(
         @(
             match r {
                 None => true,
-                Some(k) => bplus::api::Member(model!(tree), k) && low <= k && k < high,
+                Some(k) => Member(model!(tree), k) && low <= k && k < high,
             }
+        ),
+        @(
+            Ordered(model!(tree))
+                ==> forall |x: Nat|
+                    Member(model!(tree), x)
+                        ==> low <= x
+                            ==> x < high
+                                ==> match r {
+                                    None => false,
+                                    Some(k) => k <= x,
+                                }
         ),
     )
 {
     let mut one = [0u32; 1];
     let mut out = &mut one[..];
-    let n # (_, _, bounds, hits) = bplus::scan(&tree, low, high, &mut out);
+    let n # (_, _, bounds, hits, exact) = bplus::scan(&tree, low, high, &mut out);
     if n == 0 {
+        let _absent: @(
+            Ordered(model!(tree))
+                ==> forall |x: Nat| Member(model!(tree), x) ==> low <= x ==> x < high ==> false
+        ) =
+            |ok, x, member, l, h| {
+                let first: @Prefix(model!(tree), low, high, snapshots(snap!(out)), n) = exact(ok);
+                let Prefix::First @ (_, covers) = first;
+                let covered: @Covered(snapshots(snap!(out)), n, x) = covers(x, member, l, h);
+                match covered {
+                    Covered::Hit(_r) @ (_found, _, _) => unreachable(_),
+                    Covered::Full @ (_len, _) => unreachable(_),
+                }
+            };
         return None;
     }
     let _bounds = bounds(0, _);
     let _present = hits(0, _);
+    let _smallest: @(
+        Ordered(model!(tree))
+            ==> forall |x: Nat| Member(model!(tree), x) ==> low <= x ==> x < high ==> out[0] <= x
+    ) =
+        |ok, x, member, l, h| {
+            let first: @Prefix(model!(tree), low, high, snapshots(snap!(out)), n) = exact(ok);
+            let Prefix::First @ (_, covers) = first;
+            let covered: @Covered(snapshots(snap!(out)), n, x) = covers(x, member, l, h);
+            match covered {
+                Covered::Hit(r) @ (_found, _, _at) => {
+                    let _zero: @(r === 0) = _;
+                    prove!(_) by |g: std::proof::Goal| g.search(names!())
+                },
+                Covered::Full @ (_, less) => {
+                    let _lt = less(0, _);
+                    _
+                },
+            }
+        };
     Some(out[0])
+}
+
+fn find_only(key: u32, high: u32) -> (r: Option<u32>)
+    needs(@(key < high))
+    gives(@(r === Some(key)))
+{
+    let tree # (ordered, member, _) = bplus::api::singleton(key);
+    let r # (sound, least) = first_in_range(&tree, key, high);
+    let _exists = least(ordered, model!(key), member, _, _);
+    match r {
+        None => unreachable(_),
+        Some(k) => Some(k),
+    }
+}
+
+#[test]
+fn one_slot_minimum() needs(Abort) {
+    assert(find_only(0, 1) == Some(0));
+    assert(find_only(31, 40) == Some(31));
 }
 
 #[test]

@@ -20,4 +20,8 @@ impl mod api;
 
 mod index;
 
-pub use self::api::{new, leaves, insert, remove, contains, scan};
+mod order;
+
+mod pages;
+
+pub use self::api::{new, leaves, insert, remove, contains, scan, singleton};

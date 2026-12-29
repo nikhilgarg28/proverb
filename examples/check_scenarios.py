@@ -92,7 +92,9 @@ MUTATIONS = {
             "        if input.len() - pos < 2 {", "overlapping_match_and_exact_fit"),
     "json": ("impl", "let s = locate(&input, &key)?;", "if key.len() > 0 { return None; }\n"
              "    let s = locate(&input, &key)?;", "last_equal_key_wins"),
-    "bplus": ("impl", "if low <= key {", "if low < key {", "vector_oracle"),
+    # A full leaf can still split when the root has space.
+    "bplus": ("index", "if len > 8 {\n        return None;",
+              "if len >= 8 {\n        return None;", "first_across_pages"),
     # If this slot fits, prefer any later fit. A recursive hit has its own Grid proof.
     "allocators": ("impl", "if vacant(&tags, start, w) {", """if vacant(&tags, start, w) {
         if let Some(p) = find(&tags, start + w, w) {
@@ -216,43 +218,51 @@ def reject_late_fit(driver, root, path, edited):
     print("allocators missing first-fit guarantee caught in first_fit", flush=True)
 
 
-def reject_invented_key(driver, root):
-    """A value in the interval is insufficient. Require evidence of a used slot."""
+def reject_bad_scans(driver, root):
+    """Require a stored value, the inclusive lower bound and both client proofs."""
     path = root / "src" / "impl.prvb"
     source = path.read_bytes()
     start = source.index(b"let stored: @(key ===")
-    end = source.index(b"used += 1;", start)
-    # Change the value and its claimed witness, leaving the scan bounds intact.
-    original = source[start:end]
-    changed, count = re.subn(rb"\bkey\b", b"low", original)
-    if count != 4:
-        raise ValueError("expected the read, membership claim and write")
-    edited = source[:start] + changed + source[end:]
+    # Shadow the actual read. The replacement satisfies the lower bound
+    # but must still be justified by the same used slot.
+    edited = source[:start] + b"let key = low;\n            " + source[start:]
     require_rejection(driver, root, path, edited, edited.index(b"prove!(_)", start))
     print("bplus invented in-range value rejected at the leaf read", flush=True)
 
-    # Keep the number of guarantees and the implementation intact. Only
-    # the last public claim changes, so hits(0, _) still has the same arity.
+    guard = b"if low <= key {"
+    if source.count(guard) != 1:
+        raise ValueError("expected the inclusive lower bound")
+    edited = source.replace(guard, b"if low < key {")
+    goal = edited.index(b"prove!(_)", edited.index(b"let _below: @(key < low)"))
+    require_rejection(driver, root, path, edited, goal)
+    print("bplus skipping the lower endpoint rejected at the skip proof", flush=True)
+
+    # Preserve arity and all other promises. The library must still check
+    # before we look for the missing fact in the independent caller.
     spec = root / "src" / "spec.prvb"
     public = spec.read_bytes()
-    post = b"j < written ==> Member(model!(tree), final!(out)[j])"
-    if source.count(post) != 1 or public.count(post) != 1:
-        raise ValueError("expected the membership guarantee of scan")
-    for file, content in [(spec, public), (path, source)]:
-        file.write_bytes(content.replace(post, b"j < written ==> true"))
     manifest = root / "Proverb.toml"
-    subprocess.run([driver, "check", "--lib", "--manifest-path", manifest], check=True)
     client = root / "tests" / "index.prvb"
     index = client.read_bytes()
-    goal = index.index(b"Some(out[0])", index.index(b"fn first_in_range("))
-    result = subprocess.run(
-        [driver, "test", "--manifest-path", manifest, "--test", "index", "--json"],
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-    )
-    expect_rejection_at(result, client, goal)
-    spec.write_bytes(public)
-    path.write_bytes(source)
-    print("bplus missing membership guarantee caught at the external return", flush=True)
+    for post, claim, label in [
+        (b"==> Member(model!(tree), final!(out)[j])", b"Some(out[0])", "membership"),
+        (b"==> Prefix(model!(tree), low, high, snapshots(snap!(final!(out))), written)",
+         b"_absent: @(", "prefix"),
+    ]:
+        if source.count(post) != 1 or public.count(post) != 1:
+            raise ValueError(f"expected the {label} guarantee of scan")
+        for file, content in [(spec, public), (path, source)]:
+            file.write_bytes(content.replace(post, b"==> true"))
+        subprocess.run([driver, "check", "--lib", "--manifest-path", manifest], check=True)
+        goal = index.index(claim, index.index(b"fn first_in_range("))
+        result = subprocess.run(
+            [driver, "test", "--manifest-path", manifest, "--test", "index", "--json"],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+        expect_rejection_at(result, client, goal)
+        spec.write_bytes(public)
+        path.write_bytes(source)
+        print(f"bplus missing {label} guarantee caught in first_in_range", flush=True)
 
 
 def expect_rejection_at(result, path, goal):
@@ -292,7 +302,7 @@ def exercise(driver, package, proofs):
             reject_cut_extension(driver, root)
             reject_length_only(driver, root)
         if package == "bplus":
-            reject_invented_key(driver, root)
+            reject_bad_scans(driver, root)
         if package == "json":
             reject_always_none(driver, root)
         edited = source.replace(original, replacement)
