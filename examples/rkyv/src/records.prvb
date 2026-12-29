@@ -267,7 +267,17 @@ impl<k: Lifetime> Archive<k> {
         }
     }
 
-    pub fn target(self, slot: Link) -> Option<Link> needs(&Alive<k>) {
+    pub fn target(self, slot: Link) -> (r: Option<Link>)
+        needs(&Alive<k>)
+        gives(
+            @(
+                match r {
+                    Some(t) => t.index < slot.index,
+                    None => 0 === 0,
+                }
+            ),
+        )
+    {
         let link = self.present(slot, 7)?.try_view<Link>()?.get();
         if link.index >= slot.index {
             return None;
@@ -279,9 +289,27 @@ impl<k: Lifetime> Archive<k> {
 use std::perm::{Heap, Abort};
 use foundation::logical::{List, snapshots, append_nil, append};
 
+use std::logical::{ModelOf, Model, project};
+
+pub logic fn elements<T: Copy>(v: Snap<Vec<T, Malloc>>) -> List<ModelOf<T>> {
+    project(Vec::elems(v), |s: Snap<T>| <T as Model>::model(s))
+}
+
+pub fn values<T: Copy>(v: &Vec<T, Malloc>) -> (s: &[T]) gives(@(elements<T>(snap!(v)) === s)) {
+    let xs = &v.as_slice();
+    let copied: @(Vec::elems(snap!(v)) === snapshots<T>(snap!(xs))) = _;
+    let projected: @(project(Vec::elems(snap!(v)), |s: Snap<T>| <T as Model>::model(s)) === xs) =
+        std::logical::congr(
+            copied,
+            |list: List<Snap<T>>| project(list, |s: Snap<T>| <T as Model>::model(s)),
+        );
+    let _open = prove!(elements<T>(snap!(v)) === unfold!(elements<T>(snap!(v))));
+    xs
+}
+
 pub fn copy_vec<T: Copy>(xs: &[T]) -> (v: Vec<T, Malloc>)
     needs(&Heap, &Abort)
-    gives(@(Vec::elems(snap!(v)) === snapshots<T>(snap!(xs))))
+    gives(@(Vec::elems(snap!(v)) === snapshots<T>(snap!(xs))), @(elements<T>(snap!(v)) === xs))
 {
     let mut v: Vec<T, Malloc> = Vec::new();
     let before = Vec::elems(snap!(v));
@@ -292,6 +320,16 @@ pub fn copy_vec<T: Copy>(xs: &[T]) -> (v: Vec<T, Malloc>)
         Ok(_) => {
             let eq: @(Vec::elems(snap!(v)) === append(before, data)) = _;
             let _law = append_nil(data);
+            let copied: @(Vec::elems(snap!(v)) === snapshots<T>(snap!(xs))) = _;
+            let projected: @(
+                project(Vec::elems(snap!(v)), |s: Snap<T>| <T as Model>::model(s)) === xs
+            ) =
+                std::logical::congr(
+                    copied,
+                    |list: List<Snap<T>>| project(list, |s: Snap<T>| <T as Model>::model(s)),
+                );
+            let _open = prove!(elements<T>(snap!(v)) === unfold!(elements<T>(snap!(v))));
+            let value: @(elements<T>(snap!(v)) === xs) = _;
             v
         },
         Err(_) => std::ops::abort(),
@@ -304,6 +342,10 @@ pub struct Text {
     data: Vec<u8, Malloc>,
 }
 
+pub logic fn letters(s: Snap<Text>) -> List<Nat> {
+    elements<u8>(s.data)
+}
+
 impl Text {
     pub fn new(bytes: &[u8]) -> Option<Self> needs(&Heap, &Abort) {
         if !str::check(&bytes) {
@@ -312,8 +354,9 @@ impl Text {
         Some(Text { data: copy_vec(&bytes) })
     }
 
-    pub fn bytes(&self) -> &[u8] {
-        self.data.as_slice()
+    pub fn bytes(&self) -> (b: &[u8]) gives(@(letters(snap!(self)) === b)) {
+        let _same = prove!(letters(snap!(self)) === unfold!(letters(snap!(self))));
+        values(&self.data)
     }
 
     pub fn deinit(self) {
@@ -326,13 +369,22 @@ impl Text {
 
 #[derive(Copy)]
 pub struct Utf8<k: Lifetime> {
-    bytes: Ref<k, [u8]>,
+    pub bytes: Ref<k, [u8]>,
     pub text: Ref<k, str>,
+    valid: @(std::lifetime::reads_model<[u8], str>(bytes, text)),
 }
 
 impl<k: Lifetime> Utf8<k> {
-    pub fn to_owned(self) -> Text needs(&Alive<k>, &Heap, &Abort) {
-        Text { data: copy_vec(&self.bytes.deref()) }
+    pub fn to_owned(self) -> (s: Text)
+        needs(&Alive<k>, &Heap, &Abort)
+        gives(@(letters(snap!(s)) === self.bytes))
+    {
+        let data = copy_vec(&self.bytes.deref());
+        let _kept: @(elements<u8>(snap!(data)) === self.bytes) = _;
+        let t = Text { data };
+        let _a = prove!(letters(snap!(t)) === unfold!(letters(snap!(t))));
+        let exact: @(letters(snap!(t)) === self.bytes) = _;
+        t # (exact)
     }
 }
 
@@ -340,14 +392,38 @@ impl<k: Lifetime> Archive<k> {
     pub fn string(self, slot: Link) -> Option<Utf8<k>> needs(&Alive<k>) {
         let bytes = self.present(slot, 1)?;
         let text = bytes.try_view<str>()?;
-        Some(Utf8 { bytes, text })
+        Some(Utf8 { bytes, text, valid: _ })
     }
+}
+
+pub logic fn contents<T: Copy>(b: Snap<Box<T, Malloc>>) -> ModelOf<T> {
+    <T as Model>::model(Box::value(b))
+}
+
+pub fn unbox<T: Copy>(b: &Box<T, Malloc>) -> (v: T) gives(@(contents<T>(snap!(b)) === v)) {
+    let _same = prove!(contents<T>(snap!(b)) === unfold!(contents<T>(snap!(b))));
+    b.get()
 }
 
 pub fn copy_box<T: Copy>(value: T) -> (b: Box<T, Malloc>)
     needs(&Heap, &Abort)
-    gives(@(Box::value(snap!(b)) === snap!(value)))
+    gives(@(Box::value(snap!(b)) === snap!(value)), @(contents<T>(snap!(b)) === value))
 {
     let result: Result<Box<T, Malloc>, T> = Box::new(value);
-    result.or_abort()
+    let b = result.or_abort();
+    let kept: @(Box::value(snap!(b)) === snap!(value)) = _;
+    let _m: @(<T as Model>::model(Box::value(snap!(b))) === value) =
+        std::logical::congr(kept, |x: Snap<T>| <T as Model>::model(x));
+    let _same = prove!(contents<T>(snap!(b)) === unfold!(contents<T>(snap!(b))));
+    b
+}
+
+pub fn copy_option<k: Lifetime, T: Copy>(value: Option<Ref<k, T>>) -> (out: Option<T>)
+    needs(&Alive<k>)
+    gives(@(out === value))
+{
+    match value {
+        None => None,
+        Some(r) => Some(r.get()),
+    }
 }

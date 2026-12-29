@@ -1,0 +1,24 @@
+use rkyv::records::Text;
+
+#[derive(Copy)]
+pub struct Point {
+    pub x: u16,
+    pub y: u16,
+}
+
+#[derive(Copy)]
+pub struct Ticket {
+    pub point: Point,
+    pub active: bool,
+    pub retries: u8,
+    pub serial: u32,
+}
+
+#[derive(!Discard)]
+pub struct User {
+    pub id: u64,
+    pub name: Text,
+    pub friends: Vec<u64, Malloc>,
+    pub group: Option<u32>,
+    pub score: Box<u16, Malloc>,
+}

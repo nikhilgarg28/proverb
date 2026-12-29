@@ -1,0 +1,250 @@
+use std::logical::{False, List, Model, snapshots, project, read_at, length, ModelOf};
+use std::proof::Goal;
+
+// List extensionality. Adapted from the private same_list in foundation/mem.
+logic fn same_list<X: Logical + Copy>(xs: List<X>) -> @(
+    forall |ys: List<X>|
+        length(xs) === length(ys)
+            ==> (
+                forall |i: Nat|
+                    forall |a: @(i < length(xs))|
+                        forall |b: @(i < length(ys))| read_at(xs, i, a) === read_at(ys, i, b)
+            )
+                ==> xs === ys
+) {
+    match xs {
+        List::Nil => |ys: List<X>| match ys {
+            List::Nil => |_size, _at| _,
+            List::Cons(y, vy) => |_size, _at| {
+                let _x0: @(length<X>(List::Nil) === 0) = _;
+                let _y1: @(length(List::Cons(y, vy)) === length(vy) + 1) = _;
+                let _no: @(False) = _;
+                _
+            },
+        },
+        List::Cons(x, vx) => |ys: List<X>| match ys {
+            List::Nil => |_size, _at| {
+                let _y0: @(length<X>(List::Nil) === 0) = _;
+                let _x1: @(length(List::Cons(x, vx)) === length(vx) + 1) = _;
+                let _no: @(False) = _;
+                _
+            },
+            List::Cons(y, vy) => |_size, at| {
+                let _x1: @(length(List::Cons(x, vx)) === length(vx) + 1) = _;
+                let _y1: @(length(List::Cons(y, vy)) === length(vy) + 1) = _;
+                let _head: @(x === y) = at(0, _, _);
+                let _at: @(
+                    forall |i: Nat|
+                        forall |a: @(i < length(vx))|
+                            forall |b: @(i < length(vy))| read_at(vx, i, a) === read_at(vy, i, b)
+                ) =
+                    |i: Nat, _a, _b| {
+                        let j: Nat = i + 1;
+                        at(j, _, _)
+                    };
+                let _tail: @(vx === vy) = same_list(vx)(vy, _, _at);
+                prove!(_) by |g: Goal| g.substitute().check()
+            },
+        },
+    }
+}
+
+pub trait Compare {
+    fn identical(&self, other: &Self) -> (ok: bool) gives(@(ok ==> self === other));
+}
+
+impl Compare for u8 {
+    fn identical(&self, other: &Self) -> (ok: bool) gives(@(ok ==> self === other)) {
+        self == other
+    }
+}
+
+impl Compare for u16 {
+    fn identical(&self, other: &Self) -> (ok: bool) gives(@(ok ==> self === other)) {
+        self == other
+    }
+}
+
+impl Compare for u32 {
+    fn identical(&self, other: &Self) -> (ok: bool) gives(@(ok ==> self === other)) {
+        self == other
+    }
+}
+
+impl Compare for u64 {
+    fn identical(&self, other: &Self) -> (ok: bool) gives(@(ok ==> self === other)) {
+        self == other
+    }
+}
+
+impl Compare for i8 {
+    fn identical(&self, other: &Self) -> (ok: bool) gives(@(ok ==> self === other)) {
+        self == other
+    }
+}
+
+impl Compare for i16 {
+    fn identical(&self, other: &Self) -> (ok: bool) gives(@(ok ==> self === other)) {
+        self == other
+    }
+}
+
+impl Compare for i32 {
+    fn identical(&self, other: &Self) -> (ok: bool) gives(@(ok ==> self === other)) {
+        self == other
+    }
+}
+
+impl Compare for i64 {
+    fn identical(&self, other: &Self) -> (ok: bool) gives(@(ok ==> self === other)) {
+        self == other
+    }
+}
+
+impl Compare for bool {
+    fn identical(&self, other: &Self) -> (ok: bool) gives(@(ok ==> self === other)) {
+        self == other
+    }
+}
+
+pub fn equal<T: Compare + Copy>(x: &[T], y: &[T]) -> (ok: bool) gives(@(ok ==> x === y)) {
+    if x.len() != y.len() {
+        return false;
+    }
+    let a = project(snapshots<T>(snap!(x)), |s: Snap<T>| <T as Model>::model(s));
+    let b = project(snapshots<T>(snap!(y)), |s: Snap<T>| <T as Model>::model(s));
+    let _sx: @(length(a) === x.len()) =
+        std::logical::project_length(snapshots(snap!(x)), |s: Snap<T>| <T as Model>::model(s));
+    let _sy: @(length(b) === y.len()) =
+        std::logical::project_length(snapshots(snap!(y)), |s: Snap<T>| <T as Model>::model(s));
+    let _lens: @(length(a) === length(b)) = _;
+    let mut i = 0usize;
+    let mut matched: @(
+        forall |j: Nat|
+            j < i
+                ==> forall |p: @(j < length(a))|
+                    forall |q: @(j < length(b))| read_at(a, j, p) === read_at(b, j, q)
+    ) =
+        |_j, _lt, _p, _q| unreachable(_);
+    while i < x.len() {
+        if i >= y.len() {
+            return false;
+        }
+        if !x[i].identical(&y[i]) {
+            return false;
+        }
+        let ix = model!(i);
+        let proof: @(x[i] === y[i]) = _;
+        let _ax: @(ix < length(a)) = _;
+        let _ay: @(ix < length(b)) = _;
+        let _bx: @(ix < length(snapshots(snap!(x)))) = _;
+        let _by: @(ix < length(snapshots(snap!(y)))) = _;
+        let _x: @(read_at(a, ix, _ax) === x[i]) =
+            std::logical::project_read(
+                snapshots(snap!(x)),
+                |s: Snap<T>| <T as Model>::model(s),
+                ix,
+            )(_bx, _ax);
+        let _y: @(read_at(b, ix, _ay) === y[i]) =
+            std::logical::project_read(
+                snapshots(snap!(y)),
+                |s: Snap<T>| <T as Model>::model(s),
+                ix,
+            )(_by, _ay);
+        let at: @(read_at(a, ix, _ax) === read_at(b, ix, _ay)) =
+            std::logical::trans(_x, std::logical::trans(proof, std::logical::sym(_y)));
+        let prev = matched;
+        i += 1;
+        matched = |j, _lt, p, q| {
+            if decide!(j < ix) {
+                prev(j, _, p, q)
+            } else {
+                let same_index: @(ix === j) = _;
+                let moved: @(
+                    forall |h: @(j < length(a))|
+                        forall |l: @(j < length(b))| read_at(a, j, h) === read_at(b, j, l)
+                ) =
+                    std::logical::subst(
+                        same_index,
+                        |n: Nat| forall |h: @(n < length(a))|
+                            forall |l: @(n < length(b))| read_at(a, n, h) === read_at(b, n, l),
+                        |_h, _l| at,
+                    );
+                moved(p, q)
+            }
+        };
+    }
+    let all: @(
+        forall |j: Nat|
+            forall |p: @(j < length(a))|
+                forall |q: @(j < length(b))| read_at(a, j, p) === read_at(b, j, q)
+    ) =
+        |j, p, q| matched(j, _, p, q);
+    let complete: @(a === b) = same_list<ModelOf<T>>(a)(b, _lens, all);
+    let yes: @(true ==> a === b) = |_ok| complete;
+    true # (yes)
+}
+
+pub fn same_option<T: Copy + Compare>(a: Option<T>, b: Option<T>) -> (ok: bool)
+    gives(@(ok ==> a === b))
+{
+    match a {
+        None => match b {
+            None => true,
+            Some(_) => false,
+        },
+        Some(x) => match b {
+            None => false,
+            Some(y) => {
+                if x.identical(&y) {
+                    true
+                } else {
+                    false
+                }
+            },
+        },
+    }
+}
+
+use super::records::{Text, values, elements, letters};
+use std::lifetime::{Lifetime, Alive, Ref};
+
+pub fn vector<k: Lifetime, T: Compare + Copy>(source: &Vec<T, Malloc>, recv: Ref<k, [T]>) -> (
+    ok: bool,
+)
+    needs(&Alive<k>)
+    gives(@(ok ==> elements<T>(snap!(source)) === recv))
+{
+    let a = &values(&source);
+    let b = &recv.deref();
+    let left: @(elements<T>(snap!(source)) === a) = _;
+    let right: @(b === recv) = _;
+    let ok = equal(&a, &b);
+    if !ok {
+        return false;
+    }
+    let same: @(a === b) = _;
+    let got: @(elements<T>(snap!(source)) === recv) =
+        std::logical::trans(left, std::logical::trans(same, right));
+    let yes: @(true ==> elements<T>(snap!(source)) === recv) = |_ok| got;
+    true # (yes)
+}
+
+pub fn text<k: Lifetime>(source: &Text, recv: Ref<k, [u8]>) -> (ok: bool)
+    needs(&Alive<k>)
+    gives(@(ok ==> letters(snap!(source)) === recv))
+{
+    let a = &source.bytes();
+    let b = &recv.deref();
+    let left: @(letters(snap!(source)) === a) = _;
+    let right: @(b === recv) = _;
+    let ok = equal(&a, &b);
+    if !ok {
+        return false;
+    }
+    let same: @(a === b) = _;
+    let got: @(letters(snap!(source)) === recv) =
+        std::logical::trans(left, std::logical::trans(same, right));
+    let yes: @(true ==> letters(snap!(source)) === recv) = |_ok| got;
+    true # (yes)
+}

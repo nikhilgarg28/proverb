@@ -100,3 +100,5 @@ impl<k: Lifetime> Archive<k> {
 pub mod codec;
 
 pub mod records;
+
+pub mod compare;
