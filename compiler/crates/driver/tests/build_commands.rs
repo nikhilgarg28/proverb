@@ -104,7 +104,7 @@ fn a_pending_std_body_can_be_checked_but_cannot_be_linked() {
     let w = Workspace::new();
     w.write(
         "main.prvb",
-        "fn main() { let _result = 2u32.checked_sub(1u32); }",
+        "fn main() { let _result = 2i32.checked_sub(1i32); }",
     );
     success(w.run(&["check", "main.prvb"]));
     w.write("app", "previous");
@@ -125,8 +125,8 @@ fn a_pending_std_body_can_be_checked_but_cannot_be_linked() {
 #[test]
 fn pending_std_warnings_follow_reachable_calls_and_current_source_positions() {
     let w = Workspace::new();
-    let source = "fn unused() { let _never = 2u32.checked_sub(1u32); }\n\
-                  fn helper() {\n    let _first = 2u32.checked_sub(1u32);\n    let _again = 3u32.checked_sub(2u32);\n}\n";
+    let source = "fn unused() { let _never = 2i32.checked_sub(1i32); }\n\
+                  fn helper() {\n    let _first = 2i32.checked_sub(1i32);\n    let _again = 3i32.checked_sub(2i32);\n}\n";
     let program = format!("{source}fn main() {{ helper(); }}\n");
     w.write("main.prvb", &program);
     let first = success(w.run(&["check", "main.prvb"]));
@@ -135,7 +135,7 @@ fn pending_std_warnings_follow_reachable_calls_and_current_source_positions() {
         "warning[W0007]",
         "the standard library function `checked_sub` has no implementation yet",
         "main.prvb:3:18",
-        "2u32.checked_sub(1u32)",
+        "2i32.checked_sub(1i32)",
         "std/prim.prvb:",
         "declared here with a pending body",
         "use an implemented operation",
@@ -174,8 +174,8 @@ fn pending_std_warnings_follow_reachable_calls_and_current_source_positions() {
     w.write(
         "main.prvb",
         "fn main() {
-    let _a = 3u8.checked_sub(2u8);
-    let _b = 4u32.checked_sub(3u32);
+    let _a = 3i8.checked_sub(2i8);
+    let _b = 4i32.checked_sub(3i32);
 }
 ",
     );
@@ -202,7 +202,7 @@ fn chapter13_live_pending_binding_is_diagnosed_only_when_reached() {
     for reach in [false, true, false] {
         let body = if reach { "pending();" } else { "" };
         w.write("src/lib.prvb", format!(
-            "fn pending() {{ let _result = 2u32.checked_sub(1u32); }}\n#[test] fn report() {{ {body} }}"
+            "fn pending() {{ let _result = 2i32.checked_sub(1i32); }}\n#[test] fn report() {{ {body} }}"
         ));
         let (events, done) = request();
         assert_eq!(done["success"], !reach, "{events:?}");

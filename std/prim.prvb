@@ -7465,8 +7465,7 @@ impl u128 {
             ),
         )
     {
-        let (_wrapped, overflow) = self.overflowing_add(b);
-        if overflow {
+        if b > 340282366920938463463374607431768211455u128 - self {
             None
         } else {
             Some(self + b)
@@ -8654,8 +8653,7 @@ impl u16 {
             ),
         )
     {
-        let (_wrapped, overflow) = self.overflowing_add(b);
-        if overflow {
+        if b > 65535u16 - self {
             None
         } else {
             Some(self + b)
@@ -9715,8 +9713,7 @@ impl u32 {
             ),
         )
     {
-        let (_wrapped, overflow) = self.overflowing_add(b);
-        if overflow {
+        if b > 4294967295u32 - self {
             None
         } else {
             Some(self + b)
@@ -10778,8 +10775,7 @@ impl u64 {
             ),
         )
     {
-        let (_wrapped, overflow) = self.overflowing_add(b);
-        if overflow {
+        if b > 18446744073709551615u64 - self {
             None
         } else {
             Some(self + b)
@@ -11910,8 +11906,7 @@ impl u8 {
             ),
         )
     {
-        let (_wrapped, overflow) = self.overflowing_add(b);
-        if overflow {
+        if b > 255u8 - self {
             None
         } else {
             Some(self + b)
@@ -12952,8 +12947,7 @@ impl usize {
             ),
         )
     {
-        let (_wrapped, overflow) = self.overflowing_add(b);
-        if overflow {
+        if b > 18446744073709551615usize - self {
             None
         } else {
             Some(self + b)

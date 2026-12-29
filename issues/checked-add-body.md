@@ -37,3 +37,12 @@ Found while writing the [five examples](https://github.com/nikhilgarg28/proverb/
 
 Signed and unsigned sums and overflow passed on C, Cranelift and LLVM.
 The two pending-body checks still exercise reachability via checked_sub.
+
+### 2026-12-29, coordinating with PR #893
+
+The six generated unsigned bodies now match
+[the std expansion](https://github.com/nikhilgarg28/proverb/pull/893)
+at `c29de3327`. All six signed implementations are unchanged. The pending
+declaration tests use signed `checked_sub` because that branch fills in
+unsigned subtraction as well. Regenerate the integer file and the
+recorded std locals on the combined tree after restacking.
