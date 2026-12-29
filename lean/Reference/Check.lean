@@ -6514,6 +6514,19 @@ partial def search (classes : TraitInstance → Array Ty → Bool) (w : World) (
   if metByEvery w goal.key then return true
   let goal := normalApp w tb s goal
   if assumed.contains goal then return true
+  -- Abstract outputs have the bounds declared for that member. Tuple
+  -- permissions have no implementation header: check each component.
+  if let .assoc owner name args := goal.receiver then
+    let bounds := (w.associatedBounds.getD (owner,name) #[]).map (substApp args.toArray)
+    if (assume w tb s bounds.toList #[]).contains goal then return true
+  if w.lang.get? "fungible" == some goal.key && goal.arguments.isEmpty then
+    match goal.receiver with
+    | .proof => return true
+    | .tuple parts =>
+      for receiver in parts do
+        if !(← search classes w tb s assumed depth {goal with receiver}) then return false
+      return true
+    | _ => pure ()
   -- `Typed` by the type's structure, its parameters by what is assumed
   -- (`logic.typeid`)
   if isTyped w goal.key && goal.arguments.isEmpty then
@@ -7552,8 +7565,15 @@ def requirements (w : World) (tb : Tables) : Array (Nat × String × Nat) := Id.
   let mut out := #[]
   for ix in [:w.instances.size] do
     let i := w.instances[ix]!
-    let required := tb.traits.getD i.application.key #[]
-    let some (_, tdecl, tsc) := traitScope w i.application.key | continue
+    let mut required := tb.traits.getD i.application.key #[]
+    let some (fi, tdecl, tsc) := traitScope w i.application.key | continue
+    -- Bounds on associated outputs are obligations of this implementation
+    -- too. Check them after substituting the head, in the same scope.
+    let f := w.files[fi]!.src
+    for m in ((f.child tdecl "ItemList").map f.nodes).getD #[] do
+      if f.kind m != "TypeItem" then continue
+      let some tok := f.child m "Ident" | continue
+      required := required ++ w.associatedBounds.getD (i.application.key, f.text tok) #[]
     let fixes := traitDeclEqualities w tsc tdecl
     if required.isEmpty && fixes.isEmpty then continue
     if tsc.generics.size - 1 != i.application.arguments.size then continue
@@ -7561,8 +7581,9 @@ def requirements (w : World) (tb : Tables) : Array (Nat × String × Nat) := Id.
     let s : FnSig := {(default : FnSig) with file := i.file, node := i.node + 1}
     let assumed := assume w tb s tb.bounds[ix]!.toList.reverse #[]
     let head := #[i.application.receiver] ++ i.application.arguments
+    let classes := Queries.instanceClasses w (instanceScope i) tb.bounds[ix]!
     for r in required do
-      match answer (fun _ _ => true) w tb s assumed (substApp head r) with
+      match answer classes w tb s assumed (substApp head r) with
       | some true => pure ()
       | some false => out := out.push (i.file, "P0225", i.node)
       | none => out := out.push (i.file, "P0288", i.node)

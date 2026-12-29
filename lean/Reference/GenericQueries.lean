@@ -827,12 +827,18 @@ def instanceClasses (w : World) (scope : TyScope) (declared : Array TraitApplica
   -- The matched head and the recursive prerequisites keep all arguments.
   -- Only type parameters carry Copy or Discard obligations. Project them
   -- together with their actuals, keeping each original binder for bounds.
-  let classes := (i.generics.zip args).filter fun (g, _) => g.kind != .logical
+  -- A model is logical even for an abstract receiver. Its Copy and
+  -- Discard premises are immediate, without importing implementations
+  -- of Model into the ordinary query for the remaining arguments.
+  let classes := (i.generics.zip args).filter fun (g, t) =>
+    g.kind != .logical && !(match t with
+      | .assoc key "M" [_] => w.lang.get? "model" == some key
+      | _ => false)
   let classScope := { sc with generics := classes.map Prod.fst }
-  represented && args.size == i.generics.size &&
+  represented && args.size == i.generics.size && (classes.isEmpty ||
     match applicationRequirements w scope declared classScope false #[] (classes.map Prod.snd) with
   | .ok none => true
-  | _ => false
+  | _ => false)
 
 def callRequirements (w : World) (scope : TyScope) (declared : Array TraitApplication)
     (callee : FnSig) (actual : Array Ty) : Except String (Option RequirementFailure) := do
