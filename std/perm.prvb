@@ -33,8 +33,24 @@ impl Fungible for Abort {
     }
 }
 
+impl Abort {
+    // A second right of the same kind, for a thread that needs one of its
+    // own. Who is lent this one with `&` can't make another.
+    #[attr(Erase)]
+    pub trusted "There may be any number of `Abort`: each may end the process"
+    fn duplicate(&mut self) -> Self;
+}
+
 impl Fungible for Globals {
     fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
         _
     }
+}
+
+impl Globals {
+    // A second right of the same kind, for a thread that needs one of its
+    // own. Who is lent this one with `&` can't make another.
+    #[attr(Erase)]
+    pub trusted "There may be any number of `Globals`: what is taken from a global is a value of its own"
+    fn duplicate(&mut self) -> Self;
 }

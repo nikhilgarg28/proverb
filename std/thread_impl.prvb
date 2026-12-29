@@ -24,6 +24,12 @@ impl Fungible for Spawn {
     }
 }
 
+impl Spawn {
+    fn duplicate(&mut self) -> Self {
+        Spawn { heap: self.heap.duplicate() }
+    }
+}
+
 struct Thread<R: ?Discard> {
     thread: Running<Finished<R>>,
 }

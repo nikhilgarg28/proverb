@@ -30,3 +30,7 @@ fn joins_twice(thread: Thread<u32>) -> u32 needs(&mut Suspend) {
     let x = thread.join();
     x.wrapping_add(thread.join()) //~ error[P0310]
 }
+
+fn duplicates_a_lent_right() -> Heap needs(heap: &Heap) {
+    heap.duplicate() //~ error[P0210]
+}

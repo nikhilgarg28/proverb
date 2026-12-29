@@ -53,6 +53,12 @@ impl Fungible for Spawn {
     fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b));
 }
 
+impl Spawn {
+    // A second right of the same kind, for a thread that needs one of its
+    // own. Who is lent this one with `&` can't make another.
+    pub fn duplicate(&mut self) -> Self;
+}
+
 // What a thread runs, once. It is given the thread's own `Current` and its
 // right to wait.
 pub trait Job {

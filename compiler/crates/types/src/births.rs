@@ -208,7 +208,7 @@ fn taken(at: Span, open: &Open) -> Diagnostic {
 
 /// Whether the module `file` is in sees every field of `adt`, and so could
 /// build a value of it (`mod.vis`).
-fn sees_fields(reader: &Reader<'_>, adt: &AdtSig, file: FileId) -> bool {
+pub(crate) fn sees_fields(reader: &Reader<'_>, adt: &AdtSig, file: FileId) -> bool {
     let world = &reader.resolved().world;
     sealed_scope(reader.resolved(), adt).is_none_or(|scope| {
         world

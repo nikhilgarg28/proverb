@@ -39,7 +39,10 @@ fn end(count: Arc<Atomic<u64>>) -> u64 needs(&Heap, m: &mut Malloc) {
     }
 }
 
-fn go<T: Closed + ?Discard>(count: &Arc<Atomic<u64>>, given: T) -> Result<Thread<(T, Arc<Atomic<u64>>)>, Adds<T>>
+fn go<T: Closed + ?Discard>(count: &Arc<Atomic<u64>>, given: T) -> Result<
+    Thread<(T, Arc<Atomic<u64>>)>,
+    Adds<T>,
+>
     needs(&Spawn, &Abort)
 {
     spawn(Adds { count: count.clone(), times: 100000, given })
@@ -56,7 +59,7 @@ fn finish<T>(started: Result<Thread<(T, Arc<Atomic<u64>>)>, Adds<T>>, none: T) -
         Err(job) => {
             let Adds { count, times: _, given: _ } = job;
             (none, end(count))
-        }
+        },
     }
 }
 
@@ -78,9 +81,14 @@ fn main() -> u32 needs(Abort, Heap, Spawn, &mut Suspend) {
                 let ((two, three), x) = finish(b, (0u32, 0u64));
                 let (four, y) = finish(c, 0u64);
                 let ((), z) = finish(d, ());
-                let all = end(count).wrapping_add(w).wrapping_add(x).wrapping_add(y).wrapping_add(z);
-                if all == 400000 && one == 1 && two == 2 && three == 3 && four == 4 { 42 } else { 3 }
-            }
+                let all =
+                    end(count).wrapping_add(w).wrapping_add(x).wrapping_add(y).wrapping_add(z);
+                if all == 400000 && one == 1 && two == 2 && three == 3 && four == 4 {
+                    42
+                } else {
+                    3
+                }
+            },
         },
     }
 }
