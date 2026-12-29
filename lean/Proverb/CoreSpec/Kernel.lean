@@ -6299,7 +6299,7 @@ def Program.check (P : Program) : Chk Unit := do
   P.foundedOk
   P.finiteOk
   P.boundOk
-  -- A Copy type has no cleanup: no `Drop`, not `!Discard` (`types.class.copy`).
+  -- A Copy type has no cleanup: no `Drop` of its own, not `!Discard` (`types.class.copy`).
   for d in P.structs do
     if d.copy && (!d.plain || d.linear) then
       throw { decl := d.name, rule := "core.check.copy", detail := "a type declared Copy has cleanup" }

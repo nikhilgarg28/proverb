@@ -4387,6 +4387,15 @@ impl Types<'_> {
         all.iter().filter(move |n| !fixed.contains(n))
     }
 
+    /// The associated types that the trait `tr` itself declares.
+    fn run_time_assocs(&self, tr: &str) -> impl Iterator<Item = &String> {
+        let all = match self.env.interfaces.get(tr) {
+            Some(i) => &i.assocs[..],
+            None => self.env.trait_assocs.get(tr).map_or(&[][..], |ns| ns),
+        };
+        (all.iter()).filter(|n| !n.starts_with('$') && super::super_assoc(n).is_none())
+    }
+
     /// The witness `w` of the implementation `i` as a definition over its
     /// type parameters and their bounds' witnesses: its type, the trait's
     /// interface at what `w` gives its constructor before the members, and
@@ -4697,6 +4706,43 @@ impl Types<'_> {
         let terms = terms.each_ref();
         let out = self.at_selected(node, path, &[at], args, impls, interface, &terms)?;
         Ok(out.try_into().expect("a term for each"))
+    }
+
+    /// The terms of the associated type `n` of what `r` meets a bound with
+    /// at the type `at`: those of the implementation
+    /// ([`Self::assoc_terms_selected`]), or what a bound in scope says of it.
+    fn assoc_terms_met(
+        &self,
+        node: t::NodeId,
+        r: &t::ImplRef,
+        at: t::TyId,
+        interface: Option<&str>,
+        n: &str,
+    ) -> R<[c::TmTree; 8]> {
+        match r {
+            t::ImplRef::Impl {
+                path, args, impls, ..
+            } => {
+                let p = self.d.path_of(*path);
+                self.assoc_terms_selected(node, p, at, args, impls, interface, n)
+            }
+            t::ImplRef::Bound(by, ty) => {
+                let Some(a) = self.bound_param(*ty) else {
+                    return unsupported(node, "a bound met by a `where` bound in logic");
+                };
+                let tr = self.d.path_of(by.r#trait);
+                match self.assoc_binding(a, tr, &by.args, n) {
+                    Some(u) => self.type_arg_terms(node, u),
+                    None => {
+                        let u = self.assoc_term(node, a, tr, &by.args, n)?;
+                        self.assoc_terms_of_bound(node, u)
+                    }
+                }
+            }
+            t::ImplRef::Builtin { .. } => {
+                unsupported(node, "an associated type of a built-in implementation")
+            }
+        }
     }
 
     /// What meets a trait's `where` bound `w` at an implementation
@@ -6721,6 +6767,18 @@ impl Types<'_> {
                 let traits = bounds.and_then(|bs| bs.get(i)).into_iter().flatten();
                 let mut out = vec![];
                 for (tr, r) in traits.zip(&mut met) {
+                    // all terms of its associated types, which the own model
+                    // of a type in a field takes (`Self::bound_vars`)
+                    for n in self.run_time_assocs(tr) {
+                        if matches!(r, t::ImplRef::Bound(by, _) if self.d.path_of(by.r#trait) != tr)
+                        {
+                            continue;
+                        }
+                        if let Ok(terms) = self.assoc_terms_met(node, r, *a, None, n) {
+                            let x = k::dict_name(&self.core_name(tr), n);
+                            out.extend(type_vars(&x).into_iter().zip(terms));
+                        }
+                    }
                     let found = match r {
                         t::ImplRef::Impl {
                             path, args, impls, ..
@@ -9512,36 +9570,7 @@ impl Types<'_> {
                 let runtime_name = runtime.is_some_and(|r| r.contains(name));
                 let Some(iface) = self.env.interfaces.get(tr) else {
                     for n in self.open_assocs(tr, fixed) {
-                        let terms = match r {
-                            t::ImplRef::Impl {
-                                path, args, impls, ..
-                            } => {
-                                let p = self.d.path_of(*path);
-                                self.assoc_terms_selected(node, p, *u, args, impls, interface, n)?
-                            }
-                            t::ImplRef::Bound(by, ty) => {
-                                let Some(a) = self.bound_param(*ty) else {
-                                    return unsupported(
-                                        node,
-                                        "a bound met by a `where` bound in logic",
-                                    );
-                                };
-                                let by_tr = self.d.path_of(by.r#trait);
-                                match self.assoc_binding(a, by_tr, &by.args, n) {
-                                    Some(u) => self.type_arg_terms(node, u)?,
-                                    None => {
-                                        let u = self.assoc_term(node, a, by_tr, &by.args, n)?;
-                                        self.assoc_terms_of_bound(node, u)?
-                                    }
-                                }
-                            }
-                            t::ImplRef::Builtin { .. } => {
-                                return unsupported(
-                                    node,
-                                    "an associated type of a built-in implementation",
-                                );
-                            }
-                        };
+                        let terms = self.assoc_terms_met(node, r, *u, interface, n)?;
                         match runtime_name {
                             true => out.extend(terms),
                             false => out.push(terms[1].clone()),

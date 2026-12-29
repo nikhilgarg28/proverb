@@ -2945,8 +2945,9 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             .collect();
         let drops = sigs.drop_impl(adt.item);
         // a `Copy` value is duplicated and dropped freely, so it has no
-        // `drop` to run and is never linear (`types.class.copy`)
-        if adt.copy && (adt.not_discard || drops.is_some()) {
+        // `drop` of its own to run and is never linear (`types.class.copy`).
+        // A derived one is for the arguments at which it is not `Copy`.
+        if adt.copy && (adt.not_discard || drops.is_some() && !adt.derives_drop) {
             let (other, conflict) = if adt.not_discard {
                 ("`!Discard`", "declared `!Discard`")
             } else {
