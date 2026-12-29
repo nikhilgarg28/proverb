@@ -344,6 +344,22 @@ Replacing that arm with `true` let the library check, but would let it
 report failure on a table with room. That is why the actual patch
 keeps the original-state guarantee.
 
+I also tried the [generic borrowing API](https://github.com/nikhilgarg28/proverb/pull/941)
+as included in [#943 at `24a5f198d`](https://github.com/nikhilgarg28/proverb/pull/943).
+The two `as_slice()` successes and the `N + 1` failure repeated. I replaced
+the borrow with `let slots = &self.slots.borrow();` and imported
+`std::borrow::Borrow`. I also tried `BorrowMut`, `&mut self` and
+`let slots = &mut self.slots.borrow_mut();`. Both lost the length proof.
+Even without the intermediate claim I got P0312 at the return.
+
+The [array implementation](https://github.com/nikhilgarg28/proverb/blob/24a5f198d/std/borrow.prvb#L98)
+defines `view(x)` as `x`. The wrapper knows the result agrees with
+`view`, but could not prove `length(<[T; N] as Borrow<[T]>>::view(self.slots)) === N`.
+Trying to open that body from `Fixed` gave P0250. For this client I'd
+keep `as_slice()`. A reusable alternative would be a public length lemma
+proved where the implementation can open its view. The full wrapper
+still hit P0300 at the slice capture on #943.
+
 I could keep using the original slice operations inside the wrapper.
 `put_and_get` tries to insert, then reads back the key on success. The
 insert supplies visibility for that key. The read supplies a quantified

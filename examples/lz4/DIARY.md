@@ -216,11 +216,38 @@ Two other edits had different outcomes.
   next guarantee** at `final!(output)[j]`. The read needs an in-bounds
   proof while checking the signature, before the body or caller can
   benefit from the length fact.
-- Delete the decoder's `same` and its assignments. With or without
-  the copy loop change, the single-worker debug driver on #943
-  exceeded a 130 CPU-second limit. The copy-only edit finished in
-  27 seconds of wall time on the same shared machine. The decoder
-  result remains unknown. I kept both loop witnesses in the example.
+- Delete the decoder's `same` and its two assignments. The debug driver
+  exceeded 130 CPU seconds. The release driver eventually gave P0312
+  at the declaration of `decode`. The arithmetic solver hit its limit of
+  three splits. This took 155 seconds of wall time with the original
+  `expand` and 187 seconds with its witness removed too.
+
+I could replace **both mutable witnesses** and all three updates with
+one local fact just after the literal loop and before `let all`.
+
+```proverb
+let _same: @(capacity === output.len()) = _;
+```
+
+Apply [the patch](extent.patch) at the repo root with
+`git apply examples/lz4/extent.patch`. Run the library check above
+and `proverb test --verify-incremental` on #943. I left the original
+program usable on main. The signature and byte guarantees are identical.
+
+| Library check with one worker | Elapsed | Typed bodies reused |
+|---|---:|---:|
+| Original, fresh | 2.46 s | 0/11 |
+| Original, unchanged | 2.41 s | 11/11 |
+| After applying the patch | 2.58 s | 9/11 |
+| Patched, unchanged | 2.81 s | 11/11 |
+
+These are single observations on a shared machine. All ten tests passed.
+The two `build --bin lz4 --emit c` outputs matched in all 68,929 bytes.
+Writing zero instead of the literal failed at `Copied::Byte` with P0312.
+Writing zero in the match loop instead gave P0200 at `prefix`. Both
+rejections and the restored source agreed with fresh checking. The
+remaining difficulty was finding where to state the fact. The slow
+failure pointed at a function that spans hundreds of lines.
 
 ### Runtime and checking cost
 
