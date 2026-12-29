@@ -1,0 +1,353 @@
+// A directory index is a relative reference within one archive. No process
+// address is ever serialized. A link may be stored in another typed record.
+use super::{Archive, Entry};
+use super::api::{count, entry, pack};
+use foundation::mem::{TryFromBytes, IntoBytes, FromBytes, size_of};
+use std::lifetime::{Lifetime, Alive, Ref, project_index};
+
+#[repr(C)]
+#[derive(Copy, IntoBytes, FromBytes)]
+pub struct Link {
+    pub index: u16,
+}
+
+// One schema on top of the existing RV framing. Priority is the payload
+// kind and enabled distinguishes absent values and enum alternatives.
+pub struct Writer<const S: usize, const B: usize> {
+    directory: [Entry; S],
+    buffer: [u8; B],
+    used: usize,
+    next: usize,
+}
+
+impl<const S: usize, const B: usize> Writer<S, B> {
+    pub fn new() -> Option<Self> {
+        if S > 10921 || B > 65535 {
+            return None;
+        }
+        let empty = entry(0, 0, false, 0)?;
+        Some(Writer { directory: [empty; S], buffer: [0u8; B], used: 0, next: 0 })
+    }
+
+    // Align relative to byte zero of the complete archive. The reader
+    // still checks the actual address, even for an archive moved in memory.
+    fn push(&mut self, bytes: &[u8], kind: u8, flag: bool) -> Option<Link> {
+        let i = self.next;
+        let used = self.used;
+        if i >= S || S > 10921 || used > B || B > 65535 {
+            return None;
+        }
+        let pad = (8 - (6 * S + used) % 8) % 8;
+        if pad > B - used {
+            return None;
+        }
+        let start = used + pad;
+        if bytes.len() > B - start {
+            return None;
+        }
+        let end = start + bytes.len();
+        let row = entry(start as u16, end as u16, flag, kind)?;
+        self.buffer[start..end].copy_from_slice(&bytes);
+        self.directory[i] = row;
+        self.next = i + 1;
+        self.used = end;
+        Some(Link { index: i as u16 })
+    }
+
+    pub fn value<T: IntoBytes>(&mut self, v: &T) -> Option<Link> {
+        self.push(&v.view<[u8]>(), 0, true)
+    }
+
+    pub fn text(&mut self, b: &[u8]) -> Option<Link> {
+        if !str::check(&b) {
+            return None;
+        }
+        self.push(&b, 1, true)
+    }
+
+    pub fn vector<T: IntoBytes>(&mut self, v: &[T]) -> Option<Link> {
+        if size_of<T>() == 0 {
+            return None;
+        }
+        self.push(&v.view<[u8]>(), 2, true)
+    }
+
+    pub fn optional<T: IntoBytes>(&mut self, x: Option<T>) -> Option<Link> {
+        match x {
+            None => {
+                let empty: [u8; 0] = [];
+                self.push(&empty[..], 3, false)
+            },
+            Some(v) => self.push(&v.view<[u8]>(), 3, true),
+        }
+    }
+
+    pub fn boxed<T: IntoBytes>(&mut self, x: &T) -> Option<Link> {
+        self.push(&x.view<[u8]>(), 4, true)
+    }
+
+    pub fn finish(&self, out: &mut [u8]) -> (r: Option<usize>)
+        gives(
+            @(
+                match r {
+                    None => snap!(final!(out)) === snap!(out),
+                    Some(n) => n <= final!(out).len(),
+                }
+            ),
+        )
+    {
+        let n = self.used;
+        if self.next != S || n > B {
+            return None;
+        }
+        let title: [u8; 0] = [];
+        match pack(&self.directory[..], &title[..], &self.buffer[..n], &mut out) {
+            Some(size) => Some(size),
+            None => None,
+        }
+    }
+}
+
+// Both data-bearing variants have a distinct tag. Only the selected type
+// is validated. No padding or inactive value is part of the payload.
+pub enum Choice<L, R> {
+    Left(L),
+    Right(R),
+}
+
+#[repr(C)]
+#[derive(Copy, IntoBytes, FromBytes)]
+pub struct Pair {
+    pub key: u32,
+    pub value: u32,
+}
+
+fn ordered(xs: &[Pair]) -> bool {
+    let mut i = 1usize;
+    let mut positive: @(1 <= i) = _;
+    while i < xs.len() {
+        if xs[i - 1].key >= xs[i].key {
+            return false;
+        }
+        i += 1;
+        positive = _;
+    }
+    true
+}
+
+#[derive(Copy)]
+pub struct Map<k: Lifetime> {
+    rows: Ref<k, [Pair]>,
+}
+
+impl<k: Lifetime> Map<k> {
+    pub fn entries(self) -> Ref<k, [Pair]> {
+        self.rows
+    }
+
+    pub fn find(self, key: u32) -> Option<u32> needs(&Alive<k>) {
+        let xs = &self.rows.deref();
+        let mut lo = 0usize;
+        let mut hi = xs.len();
+        let mut upper: @(hi <= xs.len()) = _;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let row = xs[mid];
+            if key == row.key {
+                return Some(row.value);
+            }
+            if key < row.key {
+                prove!(mid < hi);
+                hi = mid;
+                upper = _;
+            } else {
+                lo = mid + 1;
+            }
+        }
+        None
+    }
+}
+
+impl<const S: usize, const B: usize> Writer<S, B> {
+    pub fn map(&mut self, xs: &[Pair]) -> Option<Link> {
+        if !ordered(&xs) {
+            return None;
+        }
+        self.push(&xs.view<[u8]>(), 5, true)
+    }
+
+    pub fn choice<L: IntoBytes, R: IntoBytes>(&mut self, v: Choice<L, R>) -> Option<Link> {
+        match v {
+            Choice::Left(left) => self.push(&left.view<[u8]>(), 6, false),
+            Choice::Right(right) => self.push(&right.view<[u8]>(), 6, true),
+        }
+    }
+
+    pub fn share(&mut self, prior: Link) -> Option<Link> {
+        if prior.index as usize >= self.next {
+            return None;
+        }
+        self.push(&prior.view<[u8]>(), 7, true)
+    }
+}
+
+impl<k: Lifetime> Archive<k> {
+    fn field(self, slot: Link, kind: u8) -> Option<(bool, Ref<k, [u8]>)> needs(&Alive<k>) {
+        let i = slot.index as usize;
+        let row = project_index(self.entries, i)?.get();
+        if row.priority != kind {
+            return None;
+        }
+        let raw = self.get(i)?;
+        Some((row.enabled, raw))
+    }
+
+    fn present(self, slot: Link, kind: u8) -> Option<Ref<k, [u8]>> needs(&Alive<k>) {
+        let (enabled, raw) = self.field(slot, kind)?;
+        if enabled {
+            Some(raw)
+        } else {
+            None
+        }
+    }
+
+    pub fn value<T: TryFromBytes>(self, slot: Link) -> Option<Ref<k, T>> needs(&Alive<k>) {
+        self.present(slot, 0)?.try_view<T>()
+    }
+
+    pub fn text(self, slot: Link) -> Option<Ref<k, str>> needs(&Alive<k>) {
+        self.present(slot, 1)?.try_view<str>()
+    }
+
+    pub fn vector<T: TryFromBytes>(self, slot: Link) -> Option<Ref<k, [T]>> needs(&Alive<k>) {
+        if size_of<T>() == 0 {
+            return None;
+        }
+        self.present(slot, 2)?.try_view<[T]>()
+    }
+
+    pub fn optional<T: TryFromBytes>(self, slot: Link) -> Option<Option<Ref<k, T>>>
+        needs(&Alive<k>)
+    {
+        let (enabled, raw) = self.field(slot, 3)?;
+        if enabled {
+            let v = raw.try_view<T>()?;
+            Some(Some(v))
+        } else if count(raw) == 0 {
+            Some(None)
+        } else {
+            None
+        }
+    }
+
+    pub fn boxed<T: TryFromBytes>(self, slot: Link) -> Option<Ref<k, T>> needs(&Alive<k>) {
+        self.present(slot, 4)?.try_view<T>()
+    }
+
+    pub fn map(self, slot: Link) -> Option<Map<k>> needs(&Alive<k>) {
+        let rows = self.present(slot, 5)?.try_view<[Pair]>()?;
+        if !ordered(&rows.deref()) {
+            return None;
+        }
+        Some(Map { rows })
+    }
+
+    pub fn choice<L: TryFromBytes, R: TryFromBytes>(self, slot: Link) -> Option<
+        Choice<Ref<k, L>, Ref<k, R>>,
+    >
+        needs(&Alive<k>)
+    {
+        let (right, raw) = self.field(slot, 6)?;
+        if right {
+            let v = raw.try_view<R>()?;
+            Some(Choice::Right(v))
+        } else {
+            let v = raw.try_view<L>()?;
+            Some(Choice::Left(v))
+        }
+    }
+
+    pub fn target(self, slot: Link) -> Option<Link> needs(&Alive<k>) {
+        let link = self.present(slot, 7)?.try_view<Link>()?.get();
+        if link.index >= slot.index {
+            return None;
+        }
+        Some(link)
+    }
+}
+
+use std::perm::{Heap, Abort};
+use foundation::logical::{List, snapshots, append_nil, append};
+
+pub fn copy_vec<T: Copy>(xs: &[T]) -> (v: Vec<T, Malloc>)
+    needs(&Heap, &Abort)
+    gives(@(Vec::elems(snap!(v)) === snapshots<T>(snap!(xs))))
+{
+    let mut v: Vec<T, Malloc> = Vec::new();
+    let before = Vec::elems(snap!(v));
+    let data = snapshots<T>(snap!(xs));
+    let empty: @(before === List::Nil) = _;
+    let result = v.extend_from_slice(&xs);
+    match result {
+        Ok(_) => {
+            let eq: @(Vec::elems(snap!(v)) === append(before, data)) = _;
+            let _law = append_nil(data);
+            v
+        },
+        Err(_) => std::ops::abort(),
+    }
+}
+
+// Proverb has str but no owned String body. Keep the allocation private.
+#[derive(!Discard)]
+pub struct Text {
+    data: Vec<u8, Malloc>,
+}
+
+impl Text {
+    pub fn new(bytes: &[u8]) -> Option<Self> needs(&Heap, &Abort) {
+        if !str::check(&bytes) {
+            return None;
+        }
+        Some(Text { data: copy_vec(&bytes) })
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        self.data.as_slice()
+    }
+
+    pub fn deinit(self) {
+        let Text { data } = self;
+        let mut bytes = data;
+        bytes.clear();
+        bytes.deinit();
+    }
+}
+
+#[derive(Copy)]
+pub struct Utf8<k: Lifetime> {
+    bytes: Ref<k, [u8]>,
+    pub text: Ref<k, str>,
+}
+
+impl<k: Lifetime> Utf8<k> {
+    pub fn to_owned(self) -> Text needs(&Alive<k>, &Heap, &Abort) {
+        Text { data: copy_vec(&self.bytes.deref()) }
+    }
+}
+
+impl<k: Lifetime> Archive<k> {
+    pub fn string(self, slot: Link) -> Option<Utf8<k>> needs(&Alive<k>) {
+        let bytes = self.present(slot, 1)?;
+        let text = bytes.try_view<str>()?;
+        Some(Utf8 { bytes, text })
+    }
+}
+
+pub fn copy_box<T: Copy>(value: T) -> (b: Box<T, Malloc>)
+    needs(&Heap, &Abort)
+    gives(@(Box::value(snap!(b)) === snap!(value)))
+{
+    let result: Result<Box<T, Malloc>, T> = Box::new(value);
+    result.or_abort()
+}

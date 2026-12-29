@@ -96,3 +96,7 @@ impl<k: Lifetime> Archive<k> {
         bytes.try_view<[T]>()
     }
 }
+
+pub mod codec;
+
+pub mod records;

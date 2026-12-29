@@ -1,0 +1,73 @@
+use rkyv::codec::{access, borrow_back, serialize, read, wire_round_trip, vector_law};
+use rkyv::records::copy_vec;
+use foundation::mem::{IntoBytes, TryFromBytes, layout_fits, layout_size};
+use foundation::logical::snapshots;
+use std::perm::{Heap, Abort};
+
+#[repr(C)]
+#[derive(Copy, IntoBytes, TryFromBytes)]
+struct Limits {
+    low: u8,
+    high: u8,
+    #[check(low<=high)]
+    valid: @(low <= high),
+}
+
+// No assumption about success or the values of low and high.
+fn keep(x: Limits) -> (b: Limits) gives(@(snap!(b) === snap!(x))) {
+    wire_round_trip<Limits, 2>(x)
+}
+
+// The application can supply a transport independently of the codec.
+fn own<T: Copy + IntoBytes + TryFromBytes>(input: &[T], received: &[T]) -> (v: Vec<T, Malloc>)
+    needs(
+        &Heap,
+        &Abort,
+        stride: @(0 < layout_size<T>()),
+        fit: @(layout_fits<[T]>()),
+        same: @(
+            <[T] as IntoBytes>::bytes(snap!(received)) === <[T] as IntoBytes>::bytes(snap!(input))
+        ),
+    )
+    gives(@(Vec::elems(snap!(v)) === snapshots<T>(snap!(input))))
+{
+    let v = copy_vec(&received);
+    let copied: @(Vec::elems(snap!(v)) === snapshots<T>(snap!(received))) = _;
+    let exact = vector_law<T>(snap!(input), snap!(received), snap!(v), stride, fit, same, copied);
+    v # (exact)
+}
+
+use std::lifetime::{Alive, Lifetime, Ref};
+
+fn limits<k: Lifetime>(b: Ref<k, [u8]>) -> Option<Ref<k, Limits>> needs(&Alive<k>) {
+    access<Limits, k>(b)
+}
+
+#[test]
+fn checked_access_and_copy() needs(Heap, Abort) {
+    let value = Limits { low: 1, high: 10, valid: _ };
+    let again = keep(value);
+    assert(again.high == 10);
+    let held = &borrow_back(&value);
+    assert(held.low == 1 && held.high == 10);
+    let bytes = serialize<Limits, 2>(value);
+    let raw = &bytes[..];
+    using raw.lend() as b {
+        let Some(view) =
+            limits(b) else {
+                return assert(false);
+            };
+        assert(view.get().low == 1);
+    }
+    let invalid = [10u8, 1];
+    assert(read<Limits, 2>(invalid).is_none());
+    let bad = &invalid[..];
+    using bad.lend() as b {
+        assert(limits(b).is_none());
+    }
+    let data = [value, again];
+    let mut out = own(&data[..], &data[..]);
+    assert(out.len() == 2);
+    out.clear();
+    out.deinit();
+}

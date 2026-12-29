@@ -1,0 +1,202 @@
+use rkyv::records::{copy_box, copy_vec, Text};
+use std::perm::{Heap, Abort};
+
+#[test]
+fn own_collections() needs(Heap, Abort) {
+    let raw = [65u8, 66];
+    let mut v = copy_vec(&raw[..]);
+    assert(v.len() == 2);
+    let b = copy_box(42u32);
+    assert(b.into_inner() == 42);
+    let Some(t) =
+        Text::new(&raw[..]) else {
+            std::ops::abort()
+        };
+    {
+        let view = &t.bytes();
+        assert(view.len() == 2);
+    }
+    t.deinit();
+    v.clear();
+    v.deinit();
+}
+
+use foundation::mem::IntoBytes;
+use rkyv::records::{Writer, Pair, Choice, Link};
+use rkyv::api::{open, count};
+use std::lifetime::{Alive, Lifetime, Ref};
+
+fn fill(out: &mut [u8]) -> Option<usize> {
+    let mut w = Writer<11, 128>::new()?;
+    let data = [7u64, 42, 9];
+    let name = [0xc3u8, 0xa9];
+    let map = [Pair { key: 1, value: 4 }, Pair { key: 8, value: 9 }, Pair { key: 11, value: 88 }];
+    let value = 123u16;
+    let boxed = 73u32;
+    let link = w.vector(&data[..])?;
+    let _ = w.text(&name[..])?;
+    let _ = w.value(&value)?;
+    let _ = w.optional(Some(false))?;
+    let _ = w.optional<u8>(None)?;
+    let _ = w.boxed(&boxed)?;
+    let _ = w.map(&map[..])?;
+    let _ = w.choice<u32, bool>(Choice::Right(true))?;
+    let _ = w.choice<u32, bool>(Choice::Left(91))?;
+    let _ = w.share(link)?;
+    let _ = w.share(link)?;
+    w.finish(&mut out)
+}
+
+fn slot(i: u16) -> Link {
+    Link { index: i }
+}
+
+fn inspect<k: Lifetime>(b: Ref<k, [u8]>) -> Option<u32> needs(&Alive<k>, &Heap, &Abort) {
+    let a = open(b)?;
+    let x = a.target(slot(9))?;
+    let y = a.target(slot(10))?;
+    assert(x.index == 0 && x.index == y.index);
+    let items = a.vector<u64>(x)?;
+    let xs = &items.deref();
+    assert(xs.len() == 3);
+    if xs.len() != 3 {
+        return None;
+    }
+    assert(xs[0] == 7 && xs[1] == 42 && xs[2] == 9);
+    let mut owned = copy_vec(&xs);
+    assert(owned.len() == 3);
+    owned.clear();
+    owned.deinit();
+    let utf = a.string(slot(1))?;
+    let text = &utf.text.deref();
+    assert(text.len() == 2);
+    let t = utf.to_owned();
+    {
+        let bytes = &t.bytes();
+        assert(bytes.len() == 2 && bytes[0] == 0xc3 && bytes[1] == 0xa9);
+    }
+    t.deinit();
+    assert(a.value<u16>(slot(2))?.get() == 123);
+    let flag = a.optional<bool>(slot(3))??;
+    assert(!flag.get());
+    assert(a.optional<u8>(slot(4))?.is_none());
+    let boxed = copy_box(a.boxed<u32>(slot(5))?.get());
+    assert(boxed.into_inner() == 73);
+    let map = a.map(slot(6))?;
+    assert(count(map.entries()) == 3);
+    assert(map.find(0).is_none() && map.find(12).is_none());
+    assert(map.find(1) == Some(4) && map.find(8) == Some(9));
+    assert(map.find(11) == Some(88) && map.find(7).is_none());
+    let Choice::Right(right) = a.choice<u32, bool>(slot(7))? else {
+        return None;
+    };
+    assert(right.get());
+    let Choice::Left(left) = a.choice<u32, bool>(slot(8))? else {
+        return None;
+    };
+    assert(a.value<u8>(slot(1)).is_none());
+    assert(a.target(slot(11)).is_none());
+    Some(left.get())
+}
+
+#[test]
+fn typed_records() needs(Heap, Abort) {
+    let mut aligned = [0u64; 32];
+    let out = &mut aligned.view_mut<[u8; 256]>();
+    let Some(n) =
+        fill(&mut out[..]) else {
+            return assert(false);
+        };
+    if n > 256 {
+        return assert(false);
+    }
+    let bytes = &out[..n];
+    using bytes.lend() as b {
+        assert(inspect(b) == Some(91));
+    }
+}
+
+// Corrupt payloads without changing framing. All five edits still admit
+// a directory certificate. Typed access must reject each field independently.
+#[test]
+fn reject_invalid_payloads() needs(Abort) {
+    let mut aligned = [0u64; 32];
+    let out = &mut aligned.view_mut<[u8; 256]>();
+    assert(fill(&mut out[..]) == Some(186));
+    out[104] = 0xff;
+    out[120] = 3;
+    let zero = Pair { key: 0, value: 0 };
+    out[144..152].copy_from_slice(&zero.view<[u8]>());
+    out[160] = 2;
+    let forward = slot(10);
+    out[176..178].copy_from_slice(&forward.view<[u8]>());
+    let bytes = &out[..186];
+    using bytes.lend() as b {
+        let Some(a) =
+            open(b) else {
+                return assert(false);
+            };
+        assert(a.text(slot(1)).is_none());
+        assert(a.optional<bool>(slot(3)).is_none());
+        assert(a.map(slot(6)).is_none());
+        assert(a.choice<u32, bool>(slot(7)).is_none());
+        assert(a.target(slot(9)).is_none());
+        assert(a.vector<u64>(slot(0)).is_some());
+    }
+}
+
+#[test]
+fn no_partial_frame() needs(Abort) {
+    let Some(mut w) =
+        Writer<1, 4>::new() else {
+            return assert(false);
+        };
+    let mut dest = [0xffu8; 16];
+    let invalid = [0xffu8];
+    let dup = [Pair { key: 1, value: 3 }, Pair { key: 1, value: 9 }];
+    assert(w.share(slot(0)).is_none());
+    assert(w.map(&dup[..]).is_none());
+    assert(w.text(&invalid[..]).is_none());
+    assert(w.finish(&mut dest[..]).is_none());
+    let big = 1u64;
+    assert(w.value(&big).is_none());
+    let value = 1u16;
+    assert(w.value(&value).is_some());
+    assert(w.value(&value).is_none());
+    assert(w.finish(&mut dest[..]).is_none());
+    assert(dest[0] == 0xff && dest[15] == 0xff);
+}
+
+#[test]
+fn empty_collections() needs(Abort) {
+    let Some(mut w) =
+        Writer<3, 16>::new() else {
+            return assert(false);
+        };
+    let mut aligned = [0u64; 4];
+    let out = &mut aligned.view_mut<[u8; 32]>();
+    let empty: [u8; 0] = [];
+    let map: [Pair; 0] = [];
+    assert(w.text(&empty[..]).is_some());
+    assert(w.vector(&empty[..]).is_some());
+    assert(w.map(&map[..]).is_some());
+    assert(w.finish(&mut out[..]) == Some(32));
+    let bytes = &out[..];
+    using bytes.lend() as raw {
+        let Some(a) =
+            open(raw) else {
+                return assert(false);
+            };
+        assert(a.text(slot(0)).is_some());
+        let Some(xs) =
+            a.vector<u8>(slot(1)) else {
+                return assert(false);
+            };
+        assert(count(xs) == 0);
+        let Some(m) =
+            a.map(slot(2)) else {
+                return assert(false);
+            };
+        assert(m.find(0).is_none());
+    }
+}
