@@ -73,7 +73,7 @@ theorem named : one [arm 1 [same 1 (var 4)],arm 2 [same 2 (var 4)]] =
 theorem different_types : one [arm 1 [same 1 (.rigid 3)],arm 2 [same 2 (.rigid 4)]] =
     .error () := rfl
 
--- spec: fn.contract.tail.branches
+-- spec: fn.contract.tail.branches elab.join
 theorem different_permissions : one [arm 1 [ticket],arm 2 []] = .error () := rfl
 
 -- spec: fn.contract.tail.branches
@@ -86,7 +86,7 @@ theorem final_if :
       ⟨[.ifArm,.blockLast],false,2,some [8]⟩] =
     .ok [.checkReturn 1 none,.checkReturn 2 (some [8])] := rfl
 
--- spec: fn.contract.tail.branches
+-- spec: fn.contract.tail.branches elab.join
 theorem match_return :
     finish 9 labels (.named []) [arm 1 [ticket],branch ⟨.returned,[]⟩ (block 2 [])] =
       .ok (some [.localEntry ticket none]) ∧

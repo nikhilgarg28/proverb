@@ -3502,6 +3502,31 @@ example : RuleTask.apply (some (Transforms.JoinLoop.stage check ⟨1,decl [],dec
     ⟨start,[⟨1,.again,gone⟩]⟩)) .pending = .reject () := rfl
 end
 
+section
+open Validity.JoinHistoryCases (setup arm gone q checker writes)
+
+example : RuleTask.apply (some (Transforms.JoinCandidates.stage
+    ⟨[],[],[]⟩ (fun _ => true) [⟨.branch,[.learn .condition q]⟩,
+      ⟨.branch,[.learn .promised q]⟩])) .pending =
+    .advance (.filled (some [q])) := rfl
+
+example : RuleTask.apply (some (Transforms.JoinSignature.stage setup.source
+    [(0,some .whole)] [arm 1 5 1 [writes,.assign 0,writes],arm 2 0 0 []])) .pending =
+    .advance (.filled (some ⟨[Validity.JoinCases.root],
+      ⟨[(0,Validity.JoinCases.root)],[0],[]⟩⟩)) := rfl
+
+example : RuleTask.apply (some (Transforms.JoinBridge.pipeline setup checker
+    (fun _ => [[.borrow]]) [gone,arm 2 0 0 []])) .pending = .reject (.inl ()) := rfl
+
+example : RuleTask.apply (some (Transforms.JoinBridge.pipeline setup checker
+    (fun _ => []) [arm 1 5 1 [.assign 0,writes],arm 2 0 0 []])) .pending =
+    .reject (.inr ()) := rfl
+
+example : RuleTask.apply (some (Transforms.JoinBridge.pipeline setup checker
+    (fun _ => []) [arm 1 5 1 [.assign 0,writes] .returned])) .pending =
+    .advance (.filled none) := rfl
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -4007,7 +4032,14 @@ run_cmd do
         `Reference.Validity.JoinSynthesis, `Reference.Validity.JoinCoupling,
         `Reference.Validity.JoinCases, `Reference.Validity.JoinLoopCases,
         `Reference.Validity.JoinTargetCases, `Reference.Validity.JoinSeparation,
-        `Reference.Validity.JoinReach].any
+        `Reference.Validity.JoinReach,
+        `Reference.Validity.JoinCandidates, `Reference.Validity.JoinOrigin,
+        `Reference.Validity.JoinSaved, `Reference.Validity.JoinParameter,
+        `Reference.Validity.JoinSignature, `Reference.Validity.JoinSend,
+        `Reference.Validity.JoinSource, `Reference.Validity.JoinBridge,
+        `Reference.Validity.JoinHistoryCases, `Reference.Validity.JoinRepeated,
+        `Reference.Validity.JoinResultCases, `Reference.Validity.JoinPermissionCases,
+        `Reference.Validity.JoinBlockCases].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

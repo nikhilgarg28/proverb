@@ -1108,6 +1108,78 @@
     }
   },
   "Elaboration": {
+    "JoinBlockCases": {
+      "Reference.Validity.JoinBlockCases.compare": ["assigned", "lost", "stale"],
+      "Reference.Validity.JoinSignature.signature": ["leaving"]
+    },
+    "JoinPermissionCases": {
+      "Reference.Validity.JoinPermissionCases.run": ["borrows", "missing_root", "no_second_pass", "replaced"],
+      "Reference.Validity.JoinPermissionCases.transfer": ["drained", "one_arm"]
+    },
+    "JoinResultCases": {
+      "Reference.Validity.JoinRepeated.shared": ["matched"],
+      "Reference.Validity.JoinResultCases.certified": ["both_paths", "literal"],
+      "Reference.Validity.JoinResultCases.choice": ["continuation", "rebuilt", "wrong_payload", "wrong_tag"]
+    },
+    "JoinRepeated": {
+      "Reference.Validity.JoinRepeated.shared": ["both_private", "copied", "copied_then_written", "generic", "nested", "nested_private", "opposite", "repeated", "returning", "shadow", "sibling_arm", "terminal"]
+    },
+    "JoinHistoryCases": {
+      "Reference.Validity.JoinHistoryCases.trial": ["common", "earlier", "leave", "unavailable", "updated"],
+      "stage": ["checker"]
+    },
+    "JoinBridge": {
+      "Reference.Validity.Stage.check": ["source_error"],
+      "evidence": ["confirmed", "delivered", "same_rows"],
+      "stage": ["pipeline", "stage"],
+      "verdict Reference.Validity.JoinBridge.accept": ["accepted"],
+      "verdict Reference.Validity.Stage.check": ["built"]
+    },
+    "JoinSource": {
+      "Reference.Validity.JoinSource.prepare": ["before_core"],
+      "evidence": ["blocked", "checked"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.JoinSource.prepare": ["prepared"]
+    },
+    "JoinSend": {
+      "Reference.Validity.JoinSend.decl": ["at_slot"],
+      "Reference.Validity.JoinSend.jumps": ["from_arm", "shapes"],
+      "evidence": ["rows", "witness"]
+    },
+    "JoinSignature": {
+      "Reference.Validity.JoinParameter.fields": ["historic", "named", "unnamed"],
+      "Reference.Validity.JoinSignature.signature": ["decided", "none_left"],
+      "evidence": ["target", "unambiguous", "unavailable"],
+      "stage": ["stage"]
+    },
+    "JoinParameter": {
+      "Reference.Validity.JoinParameter.atProof": ["old_value"],
+      "Reference.Validity.JoinParameter.expand": ["expansion"],
+      "Reference.Validity.JoinParameter.fields": ["fact", "first", "keeps", "old"],
+      "Reference.Validity.JoinParameter.parameter": ["applied"],
+      "Reference.Validity.JoinParameter.position": ["located"],
+      "evidence": ["correct"]
+    },
+    "JoinSaved": {
+      "Reference.Validity.JoinSaved.keys": ["key"],
+      "Reference.Validity.JoinSaved.since": ["past"],
+      "Reference.Validity.JoinSaved.snapshots": ["once", "saved"],
+      "Reference.Validity.JoinSaved.stale": ["current", "historical"]
+    },
+    "JoinOrigin": {
+      "Reference.Validity.JoinOrigin.arriving": ["arrival", "live"],
+      "Reference.Validity.JoinOrigin.marks": ["marked"],
+      "Reference.Validity.JoinOrigin.path": ["same_writes"],
+      "Reference.Validity.JoinOrigin.trace": ["changed", "counts"],
+      "evidence": ["reached"]
+    },
+    "JoinCandidates": {
+      "Reference.Validity.JoinCandidates.candidates": ["covers"],
+      "Reference.Validity.JoinCandidates.issue": ["issued"],
+      "Reference.Validity.JoinCandidates.sources": ["found"],
+      "evidence": ["exactly", "selected", "unique"],
+      "stage": ["stage"]
+    },
     "JoinReach": {
       "Reference.Validity.JoinReach.counts": ["counted"],
       "Reference.Validity.JoinReach.places": ["away", "exits", "listed", "schedule"],

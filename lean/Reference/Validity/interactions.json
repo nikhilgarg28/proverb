@@ -9174,5 +9174,90 @@
         "scope": "A touched field has a fresh version at either kind of join even when the final value is equal."
       }
     ]
+  },
+  "Explicit source parameters and jump witnesses": {
+    "rules": [
+      "core.check.join",
+      "core.check.loop",
+      "elab.join",
+      "logic.facts.exits",
+      "logic.kept",
+      "logic.version",
+      "perm.root",
+      "values.open.join"
+    ],
+    "open": "Resolve nested write footprints and connect the source histories, evidence terms and projection map to complete statement derivations. The labeled block extensions remain proposals.",
+    "evidence": [
+      {
+        "proof": "JoinOrigin.same_writes",
+        "rules": [
+          "elab.join",
+          "logic.facts.exits"
+        ],
+        "scope": "Fact invalidation and root selection use the same write events."
+      },
+      {
+        "proof": "JoinSaved.current",
+        "rules": [
+          "elab.join",
+          "logic.kept",
+          "logic.version"
+        ],
+        "scope": "A current read requires exactly an unchanged observation on every arriving path since its last assignment."
+      },
+      {
+        "proof": "JoinParameter.applied",
+        "rules": [
+          "elab.join",
+          "core.check.join",
+          "logic.kept"
+        ],
+        "scope": "Core substitution reads the historical arguments of the path where required and the current names at every other read."
+      },
+      {
+        "proof": "JoinSignature.unavailable",
+        "rules": [
+          "elab.join",
+          "values.open.join",
+          "core.check.join"
+        ],
+        "scope": "An unavailable home contributes neither a whole content nor a common fact mentioning its current value."
+      },
+      {
+        "proof": "JoinBridge.same_rows",
+        "rules": [
+          "elab.join",
+          "core.check.join"
+        ],
+        "scope": "The inferred states used for the source plan and admission of the actual Core jumps coincide."
+      },
+      {
+        "proof": "JoinBridge.delivered",
+        "rules": [
+          "elab.join",
+          "logic.facts.exits",
+          "core.check.join"
+        ],
+        "scope": "Each common fact has one fixed parameter position and every arriving jump supplies a checked witness there."
+      },
+      {
+        "proof": "JoinPermissionCases.drained",
+        "rules": [
+          "elab.join",
+          "values.open.join",
+          "core.check.loop"
+        ],
+        "scope": "Whole-record transfer on both paths and a consumed record on a loop exit have no remaining whole value."
+      },
+      {
+        "proof": "JoinPermissionCases.missing_root",
+        "rules": [
+          "elab.join",
+          "core.check.loop",
+          "perm.root"
+        ],
+        "scope": "The missing root in the helper and incompatible states at the hypothetical loop exit reject independently."
+      }
+    ]
   }
 }

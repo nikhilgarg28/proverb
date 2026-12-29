@@ -94,7 +94,7 @@ theorem chosen (c : Condition) (out : Bool) : choose c = .ok out ↔ c = .flag o
 -- spec: perm.charter
 def branch := Stage.ofDecision choose (fun c out => c = .flag out) chosen
 
--- spec: perm.charter
+-- spec: perm.charter elab.join
 theorem arms :
     choose (.flag true) = .ok true ∧ choose (.flag false) = .ok false ∧
     choose (.number 0) = .error () := ⟨rfl,rfl,rfl⟩

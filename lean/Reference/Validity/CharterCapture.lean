@@ -72,12 +72,12 @@ theorem visible (h : Valid outer p arms dst) (g : Nat) :
 -- spec: perm.charter
 def localProof (p : Nat) : Arm := ⟨[(.fact p,none)],.implicitProof⟩
 
--- spec: perm.charter
+-- spec: perm.charter elab.join
 theorem both :
     exitScope [] (some 0) [localProof 0,localProof 0] = .ok [(.fact 0,none)] ∧
     CharterResults.check [(.fact 0,none)] 0 .implicitProof = .ok 0 := ⟨rfl,rfl⟩
 
--- spec: perm.charter
+-- spec: perm.charter elab.join
 theorem sibling :
     exports [] (some 0) (localProof 0) = .ok () ∧
     exports [] (some 0) ⟨[],.implicitProof⟩ = .error () ∧
@@ -89,13 +89,13 @@ theorem no_export (arms : List Arm) :
   refine ⟨(exited ..).mpr ⟨?_,rfl⟩,rfl⟩
   intro _ _ g m; cases m
 
--- spec: perm.charter
+-- spec: perm.charter elab.join
 theorem local_only :
     CharterResults.check [(.fact 0,none)] 0 .implicitProof = .ok 0 ∧
     exitScope [] none [localProof 0] = .ok [] ∧ CharterResults.check [] 0 .implicitProof = .error () :=
   ⟨rfl,no_export _⟩
 
--- spec: perm.charter perm.rules
+-- spec: perm.charter perm.rules elab.join
 theorem frozen {old now : Nat} (changed : old ≠ now) :
     let saved := StakeProof.Claim.valid (.frozen old)
     (StakeProof.stage saved).check saved = .ok saved ∧

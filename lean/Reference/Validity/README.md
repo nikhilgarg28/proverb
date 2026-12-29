@@ -733,6 +733,62 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Generating join parameters
+
+[JoinBridge](JoinBridge.lean) takes a source merge from resolved arms
+through source availability checks and emission to admission of the
+resulting Core block. Its output retains the generated declaration,
+the ordered jumps and the checked state. A source rejection is distinct
+from a failure checking an argument in Core.
+
+* [JoinOrigin](JoinOrigin.lean) reads a single event history per arm.
+  The same writes determine the regions to list and the facts to forget.
+  [RFC 0132](../../../spec/132-proposed-loop-writes.md) excludes a path
+  that returns before the merge. The kept binding clause still says
+  assigned in some branch. A returning arm can mark a binding but supplies
+  no jump. A merge without arriving paths has no continuation.
+* [JoinCandidates](JoinCandidates.lean) proves the set of common facts
+  has a finite enumeration. It includes propositions available on entry
+  or introduced on an arm. Filter by exact agreement, scope and current
+  versions. Emit one parameter per surviving proposition in first
+  occurrence order in the input histories. This fixes the numbering
+  independently of the order in which obligations are solved.
+* [JoinSaved](JoinSaved.lean) finds writes since the most recent assignment
+  of each kept entry, including pending writes on entry. If any arriving
+  path has an intervening write to a read, pass that read's saved value on
+  **every** jump. [JoinParameter](JoinParameter.lean) puts these arguments
+  before the proofs that use them. Substitution gives each proof exactly
+  its earlier values and the current values of its unchanged reads.
+  See [M1-507](../../../issues/chapter13-migration-expectations.md) for the
+  difference between an ordinary join and a loop head.
+* [JoinSignature](JoinSignature.lean) emits the place, historical, named
+  and anonymous slots. [JoinSource](JoinSource.lean) checks whole-local
+  use histories after a mixed move and excludes inaccessible content and
+  current facts. [JoinSend](JoinSend.lean) instantiates the same slots on
+  every arriving edge. Core infers the same states as the source phase.
+  Every common proposition has a fixed position and a checked argument there
+  on every incoming edge. The proofs at that position can be different.
+
+The input includes resolved result identities, snapshot and projection
+terms, binding templates, available evidence at each site, source order,
+all subsequent whole-local use histories and the layout assumptions of
+[Core joins](#core-joins-and-loop-headers). The caller supplies the ordinary
+argument judgment. Evidence discovery and parsing are outside this step.
+[JoinHistoryCases](JoinHistoryCases.lean) exercises both phases, including
+deliberately sending a stale argument.
+
+All 66 decided files attributed to `elab.join` have witnesses at their
+relevant boundaries. [JoinRepeated](JoinRepeated.lean) covers nested
+and private facts. [JoinResultCases](JoinResultCases.lean) compares
+resolved reconstructions, including wrong tags and wrong payloads.
+[JoinPermissionCases](JoinPermissionCases.lean) checks whole-record
+transfers. The helper in one negative loop case lacks `Abort`. The exit
+comparison is also checked in isolation. [JoinBlockCases](JoinBlockCases.lean)
+projects the proposed labeled blocks onto existing merge decisions.
+The witnesses do not certify whole-file execution. The unresolved
+[nested dependency](https://github.com/nikhilgarg28/proverb/blob/grounding-design/issues/join-nested-dependent-field.md)
+keeps the field clause open.
+
 ### Core joins and loop headers
 
 [Chapter 13](../../../spec/13-core.md) gives a join two kinds of

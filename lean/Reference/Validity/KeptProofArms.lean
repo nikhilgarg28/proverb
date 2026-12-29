@@ -35,16 +35,16 @@ theorem forgotten :
 theorem lost_flag :
     query flag (.left .whole) [overwritten,overwritten] = .error () := rfl
 
--- spec: logic.kept
+-- spec: logic.kept elab.join
 theorem match_arms :
     useAt inside [next inside,stay,next inside,next inside] = .ok (some inside) ∧
     useAt inside [next inside,stay] = .ok (some inside) := ⟨rfl,rfl⟩
 
--- spec: logic.kept
+-- spec: logic.kept elab.join
 theorem unmatched :
     useAt inside [stale,next inside] = .error () := rfl
 
--- spec: logic.kept
+-- spec: logic.kept elab.join
 theorem repair :
     let renew := Action.refresh (available inside [[1],[1,1],[1,1,1]])
     useAt inside [⟨[set 1,reset inside [1],set 1],true⟩,stay,stale] [set 1,renew] =
@@ -55,7 +55,7 @@ theorem repair :
 -- spec: logic.kept
 def single := both 53 (both 54 (name 2) (name 1)) (both 54 (name 2) (name 1))
 
--- spec: logic.kept
+-- spec: logic.kept elab.join
 theorem indices :
     let pick := Arm.mk [set 1,set 3,reset element [1,3]] true
     let nested := both 53 (name 3) (both 54 (name 4) (both 54 (name 2) (name 1)))
@@ -73,7 +73,7 @@ theorem need_bound :
     let e := Evidence.mk (table [seen single []]) (.hole (table [seen single [1]]))
     walk single ⟨zero,zero⟩ [set 1,.refresh e] = .error .unproved := rfl
 
--- spec: logic.kept
+-- spec: logic.kept elab.join
 theorem after_index :
     useAt element [⟨[set 1,set 3,reset element [1,3],set 1],true⟩,stay] =
       .error () := rfl

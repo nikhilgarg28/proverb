@@ -59,7 +59,7 @@ theorem written_loop :
     declare zero ⟨true,true,none,table [seen reflexive []],.term (seen reflexive [])⟩ =
       .error () := ⟨rfl,rfl,rfl,rfl⟩
 
--- spec: logic.kept
+-- spec: logic.kept elab.join
 theorem generic :
     useAt flag [next flag,next flag,next flag] [ .useCurrent,set 1,reset flag [1,1] ] =
       .ok (some flag) ∧
@@ -86,7 +86,7 @@ theorem leaving :
     useAt oneClaim [stay,⟨[set 1,reset oneClaim []],false⟩] = .error () :=
   ⟨rfl,rfl,rfl⟩
 
--- spec: logic.kept
+-- spec: logic.kept elab.join
 theorem before_copy :
     let old := seen reflexive []
     let v := write (place 1) zero
@@ -96,14 +96,14 @@ theorem before_copy :
     discharge (read v reflexive) (.hole (table [read v reflexive])) = .ok () :=
   ⟨rfl,rfl,rfl,rfl⟩
 
--- spec: logic.kept
+-- spec: logic.kept elab.join
 theorem outdated :
     useAt reflexive [stale] = .error () ∧
     useAt reflexive [next reflexive,next reflexive] [set 1] = .error () ∧
     useAt reflexive [next reflexive] [.useCurrent,set 1,.useCurrent] = .error () :=
   ⟨rfl,rfl,rfl⟩
 
--- spec: logic.kept
+-- spec: logic.kept elab.join
 theorem not_provable :
     let v := write (place 1) zero
     let e := Evidence.mk (table [read v oneClaim]) (.hole (table [seen oneClaim []]))

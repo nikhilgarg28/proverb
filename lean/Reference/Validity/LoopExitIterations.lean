@@ -21,36 +21,36 @@ def exiting (ids : List Nat) (later : List Nat := []) : Path :=
 def pass (p : Fact) (rs : List Path) (r : Path) :=
   loop p rs = .ok () ∧ fits p (route p zero r).supply = true
 
--- spec: logic.kept.loop logic.kept
+-- spec: logic.kept.loop logic.kept elab.join
 theorem nested :
     pass template [exiting [1]] (exiting [1]) ∧
     pass template [reset [1,2,1] [3],exiting [1,2,1]] (exiting [1,2,1]) :=
   ⟨⟨rfl,rfl⟩,⟨rfl,rfl⟩⟩
 
--- spec: logic.kept.loop logic.kept
+-- spec: logic.kept.loop logic.kept elab.join
 theorem while_pass :
     pass template [again,⟨.condition,none,[]⟩] ⟨.condition,none,[]⟩ := ⟨rfl,rfl⟩
 
--- spec: logic.kept.loop logic.kept
+-- spec: logic.kept.loop logic.kept elab.join
 theorem branches :
     pass template [exiting [2,1,1],reset [2,1,1]] (exiting [2,1,1]) := ⟨rfl,rfl⟩
 
--- spec: logic.kept.loop logic.kept
+-- spec: logic.kept.loop logic.kept elab.join
 theorem returning :
     pass template [⟨.returned,some update,[]⟩,leave] leave := ⟨rfl,rfl⟩
 
--- spec: logic.kept.loop logic.kept
+-- spec: logic.kept.loop logic.kept elab.join
 theorem twice :
     pass template [leave,again,leave] leave ∧
     check template (route template zero leave).supply [leave,again,leave] = .ok () :=
   ⟨⟨rfl,rfl⟩,rfl⟩
 
--- spec: logic.kept.loop logic.kept
+-- spec: logic.kept.loop logic.kept elab.join
 theorem both_entries :
     let e := (route template zero (exiting [1])).supply
     Current template e ∧ check template e [leave,again,leave] = .ok () := ⟨rfl,rfl⟩
 
--- spec: logic.kept.loop logic.kept
+-- spec: logic.kept.loop logic.kept elab.join
 theorem part :
     let out := exiting [2,1] [1]
     loop template [out,reset [2,1]] = .ok () ∧

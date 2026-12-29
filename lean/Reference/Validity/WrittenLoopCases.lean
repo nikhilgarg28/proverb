@@ -44,10 +44,10 @@ theorem break_header : assess ⟨breaking,small,.entered,.body⟩ = .known := rf
 -- spec: elab.loop.writes
 theorem from_for :
     assess ⟨forEach (maybe (change .returning)),small,.beforeHead,.body⟩ = .known := rfl
--- spec: elab.loop.writes
+-- spec: elab.loop.writes elab.join
 theorem inside_if :
     assess ⟨plain (maybe (maybe (change .returning))),small,.entered,.body⟩ = .known := rfl
--- spec: elab.loop.writes
+-- spec: elab.loop.writes elab.join
 theorem match_arm :
     assess ⟨plain (.branch (maybe (change (.leave 0))) skip),small,.entered,.body⟩ =
       .known := rfl
@@ -56,7 +56,7 @@ theorem once :
     assess ⟨plain (change .returning),small,.entered,.body⟩ = .known ∧
     assess ⟨plain (change .returning),small,.entered,.after⟩ = .unreachable := ⟨rfl,rfl⟩
 
--- spec: elab.loop.writes
+-- spec: elab.loop.writes elab.join
 theorem literal_false :
     assess ⟨count (maybe (set 1)),small,.entered,.body⟩ = .lost := rfl
 -- spec: elab.loop.writes

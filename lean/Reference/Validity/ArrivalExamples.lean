@@ -30,23 +30,23 @@ theorem read :
     check free two = .ok noValue ∧ run false [.read] = .error () ∧
     run false [.borrow] = .error () := ⟨rfl,rfl,rfl⟩
 
--- spec: values.open.join
+-- spec: values.open.join elab.join
 theorem by_tag :
     check ticket [none,some .whole,some .whole] =
       .ok ⟨some .whole,[.skip,.skip,.skip]⟩ ∧
     check ticket [some .moved,some .moved] = .ok noValue := ⟨rfl,rfl⟩
--- spec: values.open.join
+-- spec: values.open.join elab.join
 theorem returning :
     check ticket [none,some .whole] = .ok ⟨some .whole,[.skip,.skip]⟩ ∧
     check ticket [some .whole,some .whole] = .ok ⟨some .whole,[.skip,.skip]⟩ ∧
     check ticket [none,none] = .ok ⟨none,[.skip,.skip]⟩ := ⟨rfl,rfl,rfl⟩
 -- spec: values.open.join ops.using.deed
 theorem gone : check ticket two = .error .linear := rfl
--- spec: values.open.join
+-- spec: values.open.join elab.join
 theorem arm : check ticket [none,some .whole,some .moved] = .error .linear := rfl
--- spec: values.open.join
+-- spec: values.open.join elab.join
 theorem reaches : check ticket [some .moved,some .whole] = .error .linear := rfl
--- spec: values.open.join
+-- spec: values.open.join elab.join
 theorem short_circuit :
     check ticket [some .whole,some .moved] = .error .linear ∧
     check ticket [some .whole,some .whole] = .ok ⟨some .whole,[.skip,.skip]⟩ := ⟨rfl,rfl⟩

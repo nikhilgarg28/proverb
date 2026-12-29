@@ -2430,7 +2430,8 @@
           "JoinSeparation.fresh_at",
           "JoinSeparation.same_root",
           "JoinSeparation.overlap_question",
-          "JoinTargetCases.bad_scope"
+          "JoinTargetCases.bad_scope",
+          "JoinSignature.unambiguous"
         ]
       },
       {
@@ -2492,7 +2493,21 @@
           "JoinBoundary.per_jump",
           "JoinBoundary.uniform",
           "JoinBoundary.reorder",
-          "JoinBoundary.excluded"
+          "JoinBoundary.excluded",
+          "JoinParameter.expansion",
+          "JoinParameter.correct",
+          "JoinParameter.first",
+          "JoinParameter.old_value",
+          "JoinParameter.applied",
+          "JoinSend.at_slot",
+          "JoinSend.witness",
+          "JoinBridge.accepted",
+          "JoinBridge.built",
+          "JoinBridge.confirmed",
+          "JoinBridge.delivered",
+          "JoinHistoryCases.earlier",
+          "JoinHistoryCases.updated",
+          "JoinHistoryCases.common"
         ]
       },
       {
@@ -2518,7 +2533,12 @@
           "JoinCases.read_missing",
           "JoinCases.parts",
           "JoinCases.no_variable",
-          "JoinCases.restricted"
+          "JoinCases.restricted",
+          "JoinSignature.unavailable",
+          "JoinSend.shapes",
+          "JoinSend.rows",
+          "JoinBridge.same_rows",
+          "JoinHistoryCases.unavailable"
         ]
       },
       {
@@ -2694,7 +2714,10 @@
           "JoinLoop.common",
           "JoinLoopCases.all_continues",
           "JoinLoopCases.outer_transfer",
-          "JoinTargetCases.bad_scope"
+          "JoinTargetCases.bad_scope",
+          "JoinPermissionCases.borrows",
+          "JoinPermissionCases.replaced",
+          "JoinPermissionCases.no_second_pass"
         ]
       },
       {
@@ -2786,7 +2809,9 @@
           "JoinLoop.common",
           "JoinState.no_partial",
           "JoinCases.parts",
-          "JoinLoopCases.all_breaks"
+          "JoinLoopCases.all_breaks",
+          "JoinPermissionCases.missing_root",
+          "JoinPermissionCases.drained"
         ]
       },
       {
@@ -4688,27 +4713,94 @@
     ]
   },
   "elab.join": {
-    "open": "Complete the parameter plan for kept entries and facts, filtered by availability, and connect source paths to the resulting signature and arguments. Review preservation of outer siblings when a nested dependency forces listing the whole local. See the companion design question.",
+    "open": "Resolve the effective root and preservation of the outer sibling on a nested dependent write. The model uses the whole-local fallback on an input that still includes a dependent field step. The other clauses use resolved branch histories in syntax order after ordinary source checks and cleanup. Assume complete place inventories, coherent stores, fresh names, expressions for reading and projecting the resulting content names, and checked evidence terms for each live edge. The 66 projections include five labeled block examples from a proposal. A helper in one loop example fails the abort capability check before the loop. These projections do not run a source program.",
     "parts": [
       {
         "quote": "At a merge after an `if` or `match`, each place written in some branch is listed in the join point",
-        "scope": "From branch writes, list each Merged root and refresh all its observations.",
-        "authority": {
-          "chapter": "spec/49-proposed-drop-contracts.md",
-          "rfc": "0049",
-          "passage": "| `elab.join`, `elab.loop.writes`, `core.check.assign`, `core.check.call.part` | A write to a place in a `Merged`, or a `&mut` loan of one, is a write to all of it (`core.check.merged`) |"
-        },
+        "scope": "Use a single resolved history for writes, facts and jumps. Apply RFC 0132 to drop writes on non-arriving paths. A Merged component write changes all its observations. Filter the resulting signature to homes that are whole. Name each selected root in the generated Core signature.",
+        "authority": [
+          {
+            "chapter": "spec/49-proposed-drop-contracts.md",
+            "rfc": "0049",
+            "passage": "| `elab.join`, `elab.loop.writes`, `core.check.assign`, `core.check.call.part` | A write to a place in a `Merged`, or a `&mut` loan of one, is a write to all of it (`core.check.merged`) |"
+          },
+          {
+            "chapter": "spec/132-proposed-loop-writes.md",
+            "rfc": "0132",
+            "passage": "`elab.join`, revised: \"At a merge after an `if` or `match`, each place written in some branch is listed in the join point\" reads \"At a merge after an `if` or `match`, each place that a path to the merge writes is listed in the join point. A write on a path that leaves before the merge, by `return`, `?`, `break` or `continue` or in a call that does not return, does not count\". Without this a loop would not list a place to which a merge inside it gave a new value."
+          }
+        ],
         "proofs": [
           "MergedPlace.counts",
           "MergedPlace.counted",
           "MergedEffect.listed_iff",
           "MergedEffect.at_boundary",
-          "MergedCases.joined"
+          "MergedCases.joined",
+          "JoinOrigin.same_writes",
+          "JoinOrigin.arrival",
+          "JoinOrigin.live",
+          "JoinOrigin.counts",
+          "JoinOrigin.changed",
+          "JoinOrigin.reached",
+          "JoinSignature.decided",
+          "JoinSignature.none_left",
+          "JoinSignature.target",
+          "JoinSignature.unambiguous",
+          "JoinSend.from_arm",
+          "JoinBridge.accepted",
+          "JoinBridge.built",
+          "JoinBridge.confirmed",
+          "JoinBlockCases.leaving",
+          "WrittenLoopCases.inside_if",
+          "WrittenLoopCases.match_arm",
+          "WrittenLoopCases.literal_false"
+        ],
+        "exhaustive": "At every inventoried place, membership is equivalent to a write region on an arriving path with no strictly enclosing written region, and a whole home. Source order is fixed. Requiring a unique declaration inventory implies disjointness. The next paragraph specifies region selection, including the unresolved dependency case."
+      },
+      {
+        "quote": ", and each kept binding assigned in some branch is a logical parameter.",
+        "scope": "Select assigned outer keys in declaration order. Give a stale read a saved argument before the binding. Supply the saved value of each arm, including those with no write. A loop top requires current evidence instead. Leaving paths supply no argument.",
+        "exhaustive": "The key equivalence covers every assigned outer identity. The saved list contains each historical read exactly once, determined by overlap since the last assignment on each arriving path. The dependent substitution uses these saved values and current names for other reads. At every accepted Core jump the argument in each slot checks at the substituted type.",
+        "proofs": [
+          "JoinSaved.past",
+          "JoinSaved.historical",
+          "JoinSaved.current",
+          "JoinSaved.key",
+          "JoinSaved.saved",
+          "JoinSaved.once",
+          "JoinParameter.keeps",
+          "JoinParameter.fact",
+          "JoinParameter.old",
+          "JoinParameter.expansion",
+          "JoinParameter.located",
+          "JoinParameter.correct",
+          "JoinParameter.first",
+          "JoinParameter.old_value",
+          "JoinParameter.applied",
+          "JoinOrigin.marked",
+          "JoinSignature.named",
+          "JoinSignature.historic",
+          "JoinSend.at_slot",
+          "JoinSend.witness",
+          "JoinHistoryCases.earlier",
+          "JoinHistoryCases.updated",
+          "JoinHistoryCases.leave",
+          "JoinBlockCases.assigned",
+          "JoinBlockCases.stale",
+          "KeptProofCases.generic",
+          "KeptProofArms.match_arms",
+          "KeptProofArms.repair",
+          "KeptProofArms.indices",
+          "KeptProofCases.before_copy",
+          "KeptProofArms.unmatched",
+          "KeptProofArms.after_index",
+          "KeptProofCases.outdated",
+          "KeptProofCases.not_provable"
         ]
       },
       {
         "quote": "A fact that every arriving branch has is a logical parameter too ([logic.facts.exits](05-logic.md)). A fact known in only one branch is not available after the merge.",
-        "scope": "At resolved common identities, compute the exact fact parameters for all live exits and require them on every branch.",
+        "scope": "Compile visible propositions held by every arriving path into an explicit finite list of anonymous parameter types and a witness vector at each jump. Resolve result identities before comparison. A local statement and a private fact do not escape. A missing predecessor group creates no continuation.",
         "proofs": [
           "JoinFactMerge.collected",
           "JoinFactMerge.schedule",
@@ -4718,8 +4810,45 @@
           "JoinFactWhile.through",
           "JoinFactWhile.every_exit",
           "JoinFactExamples.common",
-          "JoinFactExamples.form"
-        ]
+          "JoinFactExamples.form",
+          "JoinCandidates.found",
+          "JoinCandidates.covers",
+          "JoinCandidates.selected",
+          "JoinCandidates.issued",
+          "JoinCandidates.exactly",
+          "JoinCandidates.unique",
+          "JoinRepeated.returning",
+          "JoinRepeated.terminal",
+          "JoinRepeated.copied",
+          "JoinRepeated.shadow",
+          "JoinRepeated.nested",
+          "JoinRepeated.repeated",
+          "JoinRepeated.both_private",
+          "JoinRepeated.nested_private",
+          "JoinRepeated.copied_then_written",
+          "JoinRepeated.opposite",
+          "JoinRepeated.sibling_arm",
+          "JoinRepeated.generic",
+          "JoinResultCases.matched",
+          "JoinResultCases.rebuilt",
+          "JoinResultCases.wrong_tag",
+          "JoinResultCases.wrong_payload",
+          "JoinResultCases.continuation",
+          "JoinResultCases.both_paths",
+          "JoinResultCases.literal",
+          "JoinSignature.unnamed",
+          "JoinBridge.delivered",
+          "JoinHistoryCases.common",
+          "JoinBlockCases.lost",
+          "CharterCapture.local_only",
+          "CharterCapture.both",
+          "CharterCount.arms",
+          "TailCases.match_return",
+          "CharterCapture.sibling",
+          "CharterCapture.frozen",
+          "TailCases.different_permissions"
+        ],
+        "exhaustive": "A live merge has a finite candidate for every common fact. The emitted list has no duplicates and its membership is equivalent to the independent path judgment, including scope and writes. Every accepted jump supplies a checked term for each such parameter. The arguments need not be identical."
       },
       {
         "quote": "A loop lists in the same way each place that its body writes.",
@@ -4733,8 +4862,26 @@
           "JoinReach.schedule",
           "JoinReach.away",
           "JoinReach.at_exit",
-          "JoinReach.exits"
-        ]
+          "JoinReach.exits",
+          "JoinPermissionCases.borrows",
+          "JoinPermissionCases.replaced",
+          "JoinPermissionCases.missing_root",
+          "JoinPermissionCases.drained",
+          "JoinPermissionCases.one_arm",
+          "JoinPermissionCases.no_second_pass",
+          "LoopExitIterations.nested",
+          "LoopExitIterations.while_pass",
+          "LoopExitIterations.branches",
+          "LoopExitIterations.returning",
+          "LoopExitIterations.twice",
+          "LoopExitIterations.both_entries",
+          "LoopExitIterations.part"
+        ],
+        "authority": {
+          "chapter": "spec/132-proposed-loop-writes.md",
+          "rfc": "0132",
+          "passage": "RFC 0125, accepted and not merged, adds to `elab.join`: \"A loop lists in the same way each place that its body writes\". This reads \"A loop lists in the same way each place that a path back writes, and the end of the loop each place that a path back or a way to one of its exits writes (`elab.loop.writes`)\"."
+        }
       },
       {
         "quote": "A write to a field lists that field and not the local it is part of: `x.f` for a write to `x.f`, to an element of `x.f` or to the payload of its variant. A field below another listed one is not listed itself. The local `x` is listed where a branch writes all of it, where it is not whole at the statement, and where the type of a sibling mentions a field on the way to the one written. So a field that no branch writes keeps its value and what is known of it.",
@@ -4776,8 +4923,98 @@
           "JoinTargetCases.independent_sibling",
           "JoinSeparation.from_source"
         ]
+      },
+      {
+        "quote": "A plain local that is available on only some paths is merged as unavailable under `values.open.join`; it is not given a whole content parameter. Later source uses are diagnosed before core checking.",
+        "scope": "Infer outer-local states on the arriving arms after required cleanup. Eliminate whole contents and current facts mentioning an unavailable local. Check the remaining whole-local use histories in the source phase, before constructing any Core judgment.",
+        "exhaustive": "For every missing home, read, borrow and move are impossible until initialization in each later history. An end is allowed. The source computation and Core judgment agree on all incoming states independently of the number and terms of emitted arguments. The composite stage distinguishes the two failures.",
+        "proofs": [
+          "JoinSource.checked",
+          "JoinSource.prepared",
+          "JoinSource.blocked",
+          "JoinSource.before_core",
+          "JoinSignature.unavailable",
+          "JoinSend.shapes",
+          "JoinSend.rows",
+          "JoinBridge.source_error",
+          "JoinBridge.same_rows",
+          "JoinHistoryCases.unavailable",
+          "ArrivalExamples.by_tag",
+          "ArrivalExamples.returning",
+          "ArrivalExamples.arm",
+          "ArrivalExamples.reaches",
+          "ArrivalExamples.short_circuit"
+        ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus-packages/contracts-as-parameters/branches-differ.reject.json": "TailCases.different_permissions",
+      "litmus-packages/contracts-as-parameters/match-passes-on.accept.json": "TailCases.match_return",
+      "litmus-packages/loop-labels/block-fact-lost.reject.json": "JoinBlockCases.lost",
+      "litmus-packages/loop-labels/block-kept-stale.reject.json": "JoinBlockCases.stale",
+      "litmus-packages/loop-labels/block-kept.accept.json": "JoinBlockCases.assigned",
+      "litmus-packages/loop-labels/block-write-then-return.accept.json": "JoinBlockCases.leaving",
+      "litmus-packages/loop-labels/write-in-false-branch.reject.json": "WrittenLoopCases.literal_false",
+      "litmus-packages/loop-writes/leave-inside-if.accept.json": "WrittenLoopCases.inside_if",
+      "litmus-packages/loop-writes/leave-inside-match.accept.json": "WrittenLoopCases.match_arm",
+      "litmus/logic-facts/certificates-both-paths-variant-2.reject.prvb": "JoinResultCases.literal",
+      "litmus/logic-facts/certificates-both-paths.accept.prvb": "JoinResultCases.both_paths",
+      "litmus/logic-facts/enum-shared-join-variant-2.reject.prvb": "JoinResultCases.wrong_tag",
+      "litmus/logic-facts/enum-shared-join-variant-3.reject.prvb": "JoinResultCases.wrong_payload",
+      "litmus/logic-facts/enum-shared-join.accept.prvb": "JoinResultCases.rebuilt",
+      "litmus/logic-facts/enum-shared-joins-run.accept.prvb": "JoinResultCases.continuation",
+      "litmus/logic-facts/exits-common.accept.prvb": "JoinFactExamples.common",
+      "litmus/logic-facts/exits-same-proposition.reject.prvb": "JoinFactExamples.form",
+      "litmus/logic-facts/generic-shared-continuations.accept.prvb": "JoinRepeated.generic",
+      "litmus/logic-facts/repeated-joins-private-variant-2.reject.prvb": "JoinRepeated.both_private",
+      "litmus/logic-facts/repeated-joins-private-variant-3.reject.prvb": "JoinRepeated.copied_then_written",
+      "litmus/logic-facts/repeated-joins-private-variant-4.reject.prvb": "JoinRepeated.nested_private",
+      "litmus/logic-facts/repeated-joins-private.reject.prvb": "JoinRepeated.opposite",
+      "litmus/logic-facts/repeated-nested-joins-variant-2.accept.prvb": "JoinRepeated.returning",
+      "litmus/logic-facts/repeated-nested-joins-variant-3.accept.prvb": "JoinRepeated.terminal",
+      "litmus/logic-facts/repeated-nested-joins-variant-4.accept.prvb": "JoinRepeated.copied",
+      "litmus/logic-facts/repeated-nested-joins-variant-5.accept.prvb": "JoinRepeated.shadow",
+      "litmus/logic-facts/repeated-nested-joins-variant-6.accept.prvb": "JoinRepeated.nested",
+      "litmus/logic-facts/repeated-nested-joins.accept.prvb": "JoinRepeated.repeated",
+      "litmus/logic-facts/unwritten-field.accept.prvb": "JoinLoopCases.unwritten",
+      "litmus/logic-facts/unwritten-field.reject.prvb": "JoinLoopCases.written",
+      "litmus/logic-kept/generic-kept-joins.accept.prvb": "KeptProofCases.generic",
+      "litmus/logic-kept/generic-kept-loops-compose-variant-2.accept.prvb": "LoopExitIterations.nested",
+      "litmus/logic-kept/generic-kept-loops-compose-variant-3.accept.prvb": "LoopExitIterations.while_pass",
+      "litmus/logic-kept/generic-kept-loops-compose-variant-4.accept.prvb": "LoopExitIterations.branches",
+      "litmus/logic-kept/generic-kept-loops-compose-variant-5.accept.prvb": "LoopExitIterations.returning",
+      "litmus/logic-kept/generic-kept-loops-compose-variant-6.accept.prvb": "LoopExitIterations.twice",
+      "litmus/logic-kept/generic-kept-loops-compose-variant-7.accept.prvb": "LoopExitIterations.both_entries",
+      "litmus/logic-kept/generic-kept-loops-compose-variant-8.accept.prvb": "LoopExitIterations.part",
+      "litmus/logic-kept/generic-kept-loops-compose.accept.prvb": "LoopExitIterations.returning",
+      "litmus/logic-kept/kept-in-match-arms.accept.prvb": "KeptProofArms.match_arms",
+      "litmus/logic-kept/kept-in-match-arms.reject.prvb": "KeptProofArms.unmatched",
+      "litmus/logic-kept/kept-past-values-at-join.accept.prvb": "KeptProofArms.repair",
+      "litmus/logic-kept/kept-proof-of-an-element.accept.prvb": "KeptProofArms.indices",
+      "litmus/logic-kept/kept-proof-of-an-element.reject.prvb": "KeptProofArms.after_index",
+      "litmus/logic-kept/named-kept-joins-variant-2.reject.prvb": "KeptProofCases.outdated",
+      "litmus/logic-kept/named-kept-joins-variant-3.reject.prvb": "KeptProofCases.not_provable",
+      "litmus/logic-kept/named-kept-joins-variant-4.reject.prvb": "KeptProofCases.before_copy",
+      "litmus/logic-kept/named-kept-joins.accept.prvb": "KeptProofCases.before_copy",
+      "litmus/perm-charter/charter-proofs-branch-bindings-variant-2.reject.prvb": "CharterCapture.sibling",
+      "litmus/perm-charter/charter-proofs-branch-bindings-variant-3.accept.prvb": "CharterCapture.local_only",
+      "litmus/perm-charter/charter-proofs-branch-bindings-variant-4.reject.prvb": "CharterCapture.frozen",
+      "litmus/perm-charter/charter-proofs-branch-bindings.accept.prvb": "CharterCapture.both",
+      "litmus/perm-charter/terminal-conditional-charter-arms-variant-2.reject.prvb": "CharterCount.arms",
+      "litmus/perm-charter/terminal-conditional-charter-arms.accept.prvb": "CharterCount.arms",
+      "litmus/perm-record/match-arms-outer-permissions-variant-2.reject.prvb": "ArrivalExamples.arm",
+      "litmus/perm-record/match-arms-outer-permissions.accept.prvb": "ArrivalExamples.by_tag",
+      "litmus/perm-record/owned-permissions-loop-backedges-variant-2.reject.prvb": "JoinPermissionCases.replaced",
+      "litmus/perm-record/owned-permissions-loop-backedges-variant-3.reject.prvb": "JoinPermissionCases.missing_root",
+      "litmus/perm-record/owned-permissions-loop-backedges.accept.prvb": "JoinPermissionCases.borrows",
+      "litmus/perm-record/owned-permissions-reaching-arms-variant-2.reject.prvb": "ArrivalExamples.reaches",
+      "litmus/perm-record/owned-permissions-reaching-arms.accept.prvb": "ArrivalExamples.returning",
+      "litmus/perm-record/short-circuit-permission-change.reject.prvb": "ArrivalExamples.short_circuit",
+      "litmus/perm-record/whole-record-transfers-variant-2.reject.prvb": "JoinPermissionCases.one_arm",
+      "litmus/perm-record/whole-record-transfers-variant-3.reject.prvb": "JoinPermissionCases.no_second_pass",
+      "litmus/perm-record/whole-record-transfers.accept.prvb": "JoinPermissionCases.drained",
+      "litmus/values-match/other-arms-keep-facts.accept.prvb": "JoinRepeated.sibling_arm"
+    }
   },
   "elab.join.value": {
     "complete": "Translate the two resolved jump stores of an if to conditional equations for the listed places. The input supplies normalized write targets, the versioned terms at each jump and canonical target order. A new result binding has no assignment to an outer place. The two negative cases are exact-fact lookups under M1-506. No inference of dependent pairs or verification of general proof search is assumed.",
@@ -13335,7 +13572,14 @@
           "LoopExitEarlier.leaves",
           "WrittenBridge.reported",
           "TailColumns.evaluated",
-          "TailColumns.together"
+          "TailColumns.together",
+          "JoinSignature.none_left",
+          "JoinOrigin.arrival",
+          "JoinOrigin.live",
+          "JoinRepeated.returning",
+          "JoinRepeated.terminal",
+          "JoinRepeated.opposite",
+          "JoinBlockCases.leaving"
         ]
       },
       {
@@ -13380,7 +13624,11 @@
           "LoopExitIterations.stale_count",
           "LoopExitUse.current",
           "LoopExitEarlier.absent",
-          "LoopExitEarlier.maintained"
+          "LoopExitEarlier.maintained",
+          "JoinOrigin.same_writes",
+          "JoinRepeated.copied_then_written",
+          "JoinRepeated.sibling_arm",
+          "JoinBlockCases.lost"
         ]
       },
       {
@@ -13399,7 +13647,28 @@
           "LoopExitGuard.faithful",
           "JoinValueCases.maximum",
           "JoinValueCases.reversed",
-          "JoinValueCases.with_evidence"
+          "JoinValueCases.with_evidence",
+          "JoinCandidates.found",
+          "JoinCandidates.covers",
+          "JoinCandidates.selected",
+          "JoinCandidates.issued",
+          "JoinCandidates.exactly",
+          "JoinCandidates.unique",
+          "JoinSignature.unnamed",
+          "JoinBridge.delivered",
+          "JoinHistoryCases.common",
+          "JoinRepeated.copied",
+          "JoinRepeated.shadow",
+          "JoinRepeated.nested",
+          "JoinRepeated.repeated",
+          "JoinRepeated.generic",
+          "JoinResultCases.matched",
+          "JoinResultCases.rebuilt",
+          "JoinResultCases.wrong_tag",
+          "JoinResultCases.wrong_payload",
+          "JoinResultCases.continuation",
+          "JoinResultCases.both_paths",
+          "JoinResultCases.literal"
         ]
       },
       {
@@ -13442,7 +13711,9 @@
           "LoopExitEarlier.confined",
           "TailFact.known",
           "TailFact.independent",
-          "TailCases.anonymous"
+          "TailCases.anonymous",
+          "JoinRepeated.both_private",
+          "JoinRepeated.nested_private"
         ]
       }
     ],
@@ -14315,7 +14586,23 @@
           "KeptProofGives.agreement",
           "CarryHistory.from_trace",
           "CarryHistory.stale",
-          "CarryHistory.on_return"
+          "CarryHistory.on_return",
+          "JoinSaved.past",
+          "JoinSaved.historical",
+          "JoinSaved.current",
+          "JoinSaved.key",
+          "JoinSaved.saved",
+          "JoinSaved.once",
+          "JoinParameter.located",
+          "JoinParameter.old_value",
+          "JoinParameter.applied",
+          "JoinSignature.named",
+          "JoinSignature.historic",
+          "JoinHistoryCases.earlier",
+          "JoinHistoryCases.updated",
+          "JoinHistoryCases.leave",
+          "JoinBlockCases.assigned",
+          "JoinBlockCases.stale"
         ]
       }
     ],
@@ -17905,7 +18192,9 @@
           "WrittenBridge.versioned",
           "WrittenExtra.fields",
           "JoinValue.frozen",
-          "JoinValueCases.old_guard"
+          "JoinValueCases.old_guard",
+          "JoinSaved.current",
+          "JoinRepeated.copied_then_written"
         ]
       },
       {
@@ -21974,7 +22263,8 @@
           "RootPower.ending",
           "RootPower.spawn",
           "RootPower.deadlock",
-          "RootEffects.authority"
+          "RootEffects.authority",
+          "JoinPermissionCases.missing_root"
         ]
       },
       {
@@ -27482,7 +27772,13 @@
           "JoinValueAvailable.unavailable",
           "JoinCases.reinitialize",
           "JoinCases.unused",
-          "JoinCases.read_missing"
+          "JoinCases.read_missing",
+          "JoinSignature.unavailable",
+          "JoinSource.checked",
+          "JoinSource.blocked",
+          "JoinSource.before_core",
+          "JoinBridge.source_error",
+          "JoinHistoryCases.unavailable"
         ]
       },
       {
@@ -27518,7 +27814,9 @@
           "ArrivalExamples.reaches",
           "ArrivalExamples.short_circuit",
           "ArrivalPlan.due",
-          "ArrivalMerge.rejected"
+          "ArrivalMerge.rejected",
+          "JoinPermissionCases.drained",
+          "JoinPermissionCases.one_arm"
         ]
       }
     ],
