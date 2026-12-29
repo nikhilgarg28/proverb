@@ -112,6 +112,9 @@ They are separate from the owner's decisions.
 | `types.slice`, `core.check.len`, `types.array` | The `usize` limit counts elements, including zero-sized elements. The separate storage limit counts bytes. At Core observation a closed array length has already evaluated to its value, while a parameter retains its identity. | [Length decision](../design/decisions/slice-lengths-are-usize.md), [const arguments](../spec/138-proposed-constants.md). |
 | `text.str.valid`, `text.bytes`, `text.mut` | Read “tests” as an exact UTF-8 test. Its public success implication alone would also allow failure on valid input. A caller of `str::from` needs a proof even on valid input. A method through `&mut str` must preserve validity on its entire domain, including unchanged byte length. For example, replacing `é` by `ok` can change the character count. | [Text contract](../spec/15-text.md), [Core place contents](../spec/13-core.md), [exact decoder proof](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/lean/Reference/Validity/ViewDecode.lean). |
 | `text.slice`, `core.ctx.unsized` | Source slicing of text uses a boundary-checked library operation. It does not introduce a direct Core range place on a `str`. Only the shared library byte view can be indexed in this way. | [Boundaries](../spec/15-text.md#boundaries), [Core places](../spec/13-core.md). |
+| `text.search`, `text.slice`, `text.boundary` | The logical definition of `occurs` compares a byte interval with `encode_utf8(c)`, a byte sequence. Reading this as the source text slicing operation would require proving the very boundaries `occurs_bounds` promises. The byte reading derives both boundaries from the match, including at non-ASCII characters. | [Definition](../spec/15-text.md#boundaries), [proof](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/lean/Reference/Validity/TextFind.lean). |
+| `text.search`, `syntax.expr` | RFC 0028 corrects the printed dot quantifiers to bars. The two attributed examples check that spelling only. Keep separate evidence for the earliest match, failure and the two legal slices of the line. | [Grammar revision](../spec/30-proposed-surface-grammar.md#revised-rules), [bar example](../litmus-packages/surface-grammar/quantifier-spelling.accept.json), [dot rejection](../litmus-packages/surface-grammar/quantifier-dot.reject.json). |
+| `text.compare`, `gen.std` | Equality, ordering and the hash trace observe the original bytes. The rule inherits byte-slice event framing. It does not choose a framing or require unequal strings to have distinct traces. | [Comparison](../spec/15-text.md#boundaries), [trait contracts](../spec/07-generics.md). |
 
 ## Implementation findings
 
@@ -208,3 +211,9 @@ Recorded the distinction between element and byte bounds, the strength of
 the UTF-8 check and the source/Core distinction on text projections.
 The coverage report on #933 now distinguishes a proved conflict on a
 specific reading from an open question and from positive joint evidence.
+
+### 2026-12-29, character boundaries and search
+
+Recorded the distinction between comparing a logical byte interval and
+slicing text in source, the corrected quantifier spelling and the scope
+of the comparison rule. No decided program or expected outcome changed.
