@@ -18,7 +18,7 @@ a reference test today without enabling the proposed language rule.
 | Logical list bounds | [`logic.fn.model`](../spec/05-logic.md) | [#973][polish] and [#985][bounds] | Remove redundant `Copy` bounds, including 23 signatures that must match the spec. |
 | Slice snapshots and range proofs | [RFC 0181, #962][slices] | [#971][slice-build] · draft | The [three free calls](ranges/README.md) checked in the tree, LZ4 and allocator. Next, use std and direct snapshot operations in those clients. |
 | Methods on proof receivers | [RFC 0182, #970][methods] | [#972][method-build] · draft | Free-lemma clients in two packages, including loss of a public lemma. Next, check the method form against the same obligations. |
-| Proof argument inference | [Existing RFC 0088, #317][inference] | [Build #974][inference-build] · draft, with small fixes in [#973][polish] | Nested results, named facts, block tails and proof fields now compose. The conditional decoder case is still open. |
+| Proof argument inference | [Existing RFC 0088, #317][inference] | [Build #974][inference-build] · draft, with small fixes in [#973][polish] | Nested results, named facts, block tails and proof fields now compose. The decoder can apply a named guarantee in either arm. Its intermediate conjunction still needs an annotation. |
 | Mutable slice lengths | [RFC 0176, #940][len] | [#943][len-build] | [LZ4 retest](lz4/DIARY.md#which-length-proofs-can-go-away) replaced both mutable loop witnesses with one local fact. The signature still needs a bound. Removing the last fact took 187 seconds to fail. |
 
 ## Delivery order
@@ -74,9 +74,15 @@ the second operation or an intervening write. It also weakens the
 library contract, makes a field private and restores both packages in
 the same cache.
 
-[Conditional evidence in the decoder](lz4/DIARY.md#how-much-of-the-decoder-proof-can-i-omit)
-remains open. Preserve the positive typed version, wrong-arm and
-wrong-buffer controls while addressing it. A second test recovers 16
+[Conditional evidence in the decoder](lz4/DIARY.md#using-the-same-guarantee-in-both-arms)
+now works on the draft. The kernel checks a transport along the
+constructor equation for the matched result. Taking another guarantee,
+overwriting the result or mutating the output all fail. The [remaining
+annotation](https://github.com/nikhilgarg28/proverb/blob/codex/build-proof-arguments/issues/proof-argument-through-inferred-conjunction.md)
+tells the next lemma what the right conjunct says before the compiler
+adds its internal premise.
+
+A separate test recovers 16
 distinct logical parameters for a lemma whose result just says `true`.
 A [width experiment][inference-build] showed that declaring a lemma
 alone could cost almost as much as declaring and calling it. Indexing

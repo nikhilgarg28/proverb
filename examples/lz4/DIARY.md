@@ -470,10 +470,10 @@ on three progressively larger callers.
    `sym(copied(0, _, _))` after binding the quantified claim explicitly.
    Moving the assertion to `None`, writing the wrong byte or modifying
    the output after the call fails. If I name the entire conditional
-   guarantee `copied` with `#` instead, the inferred call reports P0300.
-   Even with `sym<Nat>` the preceding direct application fails with
-   P0312. The proof of a match still needs a step to expose the proof
-   for this arm.
+   guarantee `copied` with `#` instead, the inferred call reported P0300
+   on `87d6f734e`. Even with `sym<Nat>` the preceding direct application
+   failed with P0312. The proof of a match needed a step to expose
+   the proof for this arm.
 3. In `unpack`, I gave `all` the size and copy guarantees together,
    then tried `let copy = right(all);`. The constructor's proof
    `|j, h| sym(copy(j, h, _, _))` reported P0300 on `87d6f734e`. With
@@ -513,6 +513,45 @@ inside `Payload::Literals`. Two checks of the modified LZ4 library with
 all 12 typed bodies. In the reduced caller, changing the buffer after
 binding `copy` or asking for the wrong byte still failed with P0200.
 A premise explicitly written in the source still takes an argument.
+
+### Using the same guarantee in both arms
+
+On the inference draft I could remove the long local declaration of
+`read` in `unpack`. The shape of the proof is now visible in the call.
+
+```proverb-loose
+let decoded # (_, read, _) = decode(&input, &mut out);
+match decoded {
+    None => std::ops::unreachable(read(room)),
+    Some(size) => {
+        let all: @(
+            size + 1 === input.len()
+                && forall |i: Nat|
+                    i < size ==> i < out.len()
+                        ==> 1 + i < input.len() ==> out[i] === input[1 + i]
+        ) = read(room);
+        let copy = right(all);
+        // Use sym(copy(j, h, _, _)) in Payload::Literals.
+    },
+}
+```
+
+In `None`, `read` refutes the very condition that `room` proves. In
+`Some(size)`, `read` turns `room` into the size equation and a proof for
+each byte. The compiler takes the named proof along the constructor
+equation about this result and checks the application. Taking the third
+guarantee instead gave P0200 even with the correct fact in scope.
+
+Both incremental verification passes agreed with fresh checking. The
+first computed 12 typed bodies, the next reused all 12. All ten tests
+passed, including the overlapping copy and two encodings of the same
+payload.
+
+One line is still doing real work. With `let all = read(room);` the next
+line reported P0200 at `right(all)`. The checker needs to distinguish an
+internal guard from an implication I wrote. I recorded a [follow-up](https://github.com/nikhilgarg28/proverb/blob/codex/build-proof-arguments/issues/proof-argument-through-inferred-conjunction.md)
+with both cases. This simplification preserves the existing contract
+for short literal blocks. It does not extend the proof to all LZ4 blocks.
 
 ## Timings
 

@@ -4,8 +4,9 @@ The [delivery plan](PLAN.md) pairs each new feature with its build and
 gives the compile-time checks for both. [PR #973][polish] now
 holds the 14 reports from the [five diaries](PROGRAMS.md#field-notes)
 and six from proof inference. Fifteen of the 20 are marked resolved
-on that branch. [#974][inference-build] resolves four more. The last
-report concerns an applied decoder guarantee. Outside those 20, #973 also
+on that branch. [#974][inference-build] resolves the other five,
+including the applied decoder guarantee. A [follow-up][inferred-conjunction]
+tracks the last intermediate annotation. Outside those 20, #973 also
 resolves a spelling difference from the slice RFC and an unused import
 warning from the map experiment. None of the fixes is in the baseline
 [`6537054ed`][base].
@@ -58,12 +59,12 @@ uses a proof's **stated proposition** to infer omitted arguments. In
 
 ## The related LZ4 case
 
-An application of an unconditional guarantee such as `sym(h(0))` works
-on [#974][inference-build]. The [remaining problem][returned-proof-after-match]
-is applying the guarantee in a successful arm without explicitly stating
-the quantified fact there. [The decoder diary](lz4/DIARY.md#how-much-of-the-decoder-proof-can-i-omit)
-separates that case from [extracting a conjunct](lz4/DIARY.md#one-hidden-argument-too-many).
-The latter now works in the draft even when a read needs a bounds proof.
+An unconditional guarantee such as `sym(h(0))` and a [conditional
+one][returned-proof-after-match] both work on [#974][inference-build].
+For the latter, match the result that came back with `h`. In LZ4 I could
+use the same named proof [in both arms](lz4/DIARY.md#using-the-same-guarantee-in-both-arms).
+Extracting a conjunct with `let copy = right(all);` also works when
+`all` has a written type. Omitting that type [still fails][inferred-conjunction].
 
 ## Which suggestions can share a solution?
 
@@ -129,6 +130,7 @@ the scope of each build.
 [proof-inner-expression]: https://github.com/nikhilgarg28/proverb/blob/575473356f684d943e783d505a2c90ad6932d481/issues/proof-inner-expression.md
 [prop-logical-trait-bounds]: https://github.com/nikhilgarg28/proverb/blob/575473356f684d943e783d505a2c90ad6932d481/issues/prop-logical-trait-bounds.md
 [repeated-array-contents]: https://github.com/nikhilgarg28/proverb/blob/575473356f684d943e783d505a2c90ad6932d481/issues/repeated-array-contents.md
+[inferred-conjunction]: https://github.com/nikhilgarg28/proverb/blob/codex/build-proof-arguments/issues/proof-argument-through-inferred-conjunction.md
 [returned-proof-after-match]: https://github.com/nikhilgarg28/proverb/blob/codex/build-proof-arguments/issues/returned-proof-after-match.md
 [strategy-runtime-names]: https://github.com/nikhilgarg28/proverb/blob/575473356f684d943e783d505a2c90ad6932d481/issues/strategy-runtime-names.md
 [test-assert-locations]: https://github.com/nikhilgarg28/proverb/blob/575473356f684d943e783d505a2c90ad6932d481/issues/test-assert-locations.md
