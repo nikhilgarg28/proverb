@@ -121,6 +121,12 @@ impl<'a> Formatter<'a> {
             return Err(FormatError::Depth);
         }
         let tail = super::commas::list_tail(n);
+        // A match supplies its own indentation. Keep the parentheses of
+        // @(match ...) and @(r === match ...) attached to the expression.
+        let wraps_match = k == ParenExpr
+            && n.children()
+                .any(|c| c.kind() == MatchExpr || compares_to_match(c));
+        let comparison = compares_to_match(n);
         let mut clause = false;
         let mut after_attribute = false;
         let mut continuation = false;
@@ -153,6 +159,10 @@ impl<'a> Formatter<'a> {
                 None => Tight,
                 Some(p) => spacing(k, p, cur, inside),
             };
+            if wraps_match && inside {
+                sep = Tight;
+                d = depth;
+            }
             if after_attribute {
                 sep = Line;
             }
@@ -184,7 +194,7 @@ impl<'a> Formatter<'a> {
                     | FieldExpr
                     | LetStmt
             ) {
-                if !inside && matches!(sep, Wrap | Soft) {
+                if !inside && !comparison && matches!(sep, Wrap | Soft) {
                     continuation = true;
                 }
                 d += usize::from(continuation);
@@ -198,7 +208,9 @@ impl<'a> Formatter<'a> {
                     false,
                 );
             }
-            if after_attribute || body {
+            // Fit the operator with the match header, independently of the
+            // arms. The suffix pass counts through the opening brace.
+            if after_attribute || body || (comparison && cur == MatchExpr && prev.is_some()) {
                 self.doc.end(usize::from(body));
                 self.doc.start();
             }
@@ -216,6 +228,19 @@ impl<'a> Formatter<'a> {
         self.doc.end(0);
         Ok(())
     }
+}
+
+fn compares_to_match(expr: Node<'_>) -> bool {
+    if expr.kind() != BinExpr {
+        return false;
+    }
+    let mut children = expr.children().skip(1);
+    // The first token of <==> is Lt. Logical connectives such as &&
+    // and ==> retain their usual continuation indentation.
+    matches!(
+        children.next().map(|c| c.kind()),
+        Some(EqEqEq | EqEq | NeEq | Ne | Lt | Gt)
+    ) && children.last().is_some_and(|c| c.kind() == MatchExpr)
 }
 
 fn opens(k: Kind, t: Kind) -> bool {

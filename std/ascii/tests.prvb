@@ -199,12 +199,10 @@ fn escape_sequences() -> TestResult {
                 return expect(false);
             }
         }
-        if !(
-            match seq.next() {
-                Some(_b) => false,
-                None => true,
-            }
-        ) {
+        if !(match seq.next() {
+            Some(_b) => false,
+            None => true,
+        }) {
             return expect(false);
         }
         b = b.wrapping_add(1u8);

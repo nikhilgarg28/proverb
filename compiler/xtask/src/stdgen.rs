@@ -58,6 +58,10 @@ pub fn render(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
     let combined = proverb_std::combined_primitives(&template, true, 64);
     let mut generated = vec![(root.join("std/prim.prvb"), combined)];
     generated.push(each_integer(root, "std/range")?);
+    generated.push((
+        root.join("std/convert/int.prvb"),
+        proverb_std::conversions(64),
+    ));
     generated.push((root.join("std/tuple.prvb"), tuples(root)?));
     generated.push((
         root.join("foundation/logical/tuple.prvb"),

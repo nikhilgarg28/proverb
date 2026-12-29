@@ -6,7 +6,7 @@
 include!(concat!(env!("OUT_DIR"), "/files.rs"));
 
 mod integer;
-pub use integer::integer_instance;
+pub use integer::{conversions, integer_instance};
 const INTEGER_TEMPLATE: &str = include_str!("../../../../std/prim.template");
 
 /// Generate the single std::prim module in stable type-name order.
@@ -77,6 +77,14 @@ pub fn specialize(files: &mut [(String, String)], target: proverb_target::Target
     c_types(files, target.c);
     if target.pointer_width == PointerWidth::W64 && target.endian == Endian::Little {
         return;
+    }
+    // Replacement libraries own any edited conversion definitions.
+    if target.pointer_width == PointerWidth::W32
+        && let Some((_, source)) = files.iter_mut().find(|(path, source)| {
+            path == "convert/int.prvb" && FILES.iter().any(|(p, s)| *p == path && *s == source)
+        })
+    {
+        *source = conversions(32);
     }
     let combined = files.iter().position(|(path, source)| {
         path == "prim.prvb" && FILES.iter().any(|(p, s)| *p == path && *s == source)

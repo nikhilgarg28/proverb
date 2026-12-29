@@ -114,6 +114,8 @@ pub struct Member {
     /// the first so many of a call's logical arguments are the trait's.
     #[serde(default)]
     pub trait_indices: usize,
+    #[serde(default)]
+    pub has_default: bool,
 }
 
 /// A struct's fields in declaration order, with whether each is logical.
@@ -1670,6 +1672,7 @@ impl Env {
         let snapshots = env.model_snapshots(decls);
         let mut implementations = Vec::new();
         let mut traits = Vec::new();
+        let mut defaults = std::collections::HashSet::new();
         let mut contracts = Vec::new();
         let mut statics = Vec::new();
         let mut propositions = Vec::new();
@@ -1717,6 +1720,9 @@ impl Env {
                     statics.push((path, d, *ty, *mutable, init))
                 }
                 t::DeclKind::Fn(f) => {
+                    if f.body.is_some() && f.type_params.first().is_some_and(|p| p.name == "Self") {
+                        defaults.insert(path);
+                    }
                     if !f.needs.is_empty()
                         || !f.gives.is_empty()
                         || matches!(d.ty(f.ret), t::Ty::Adt { indices, .. } if !indices.is_empty())
@@ -2007,6 +2013,7 @@ impl Env {
                         name: name.clone(),
                         trait_arity: 1 + tr.type_params.len(),
                         trait_indices: tr.indices.len(),
+                        has_default: defaults.contains(d.path_of(*m)),
                     },
                 );
             }

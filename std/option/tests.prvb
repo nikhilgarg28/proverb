@@ -1,0 +1,136 @@
+use std::test::{TestResult, expect};
+use std::option::{ok_or, transpose};
+
+#[test]
+fn take_and_replace() -> TestResult {
+    let mut item: Option<u32> = None;
+    let empty = item.replace(7u32);
+    let first = item.replace(9u32);
+    let last = item.take();
+    expect(empty.is_none() && first.unwrap_or(0) == 7 && last.unwrap_or(0) == 9 && item.is_none())
+}
+
+#[test]
+fn alternatives() -> TestResult {
+    let empty: Option<u32> = None;
+    let a = empty.or(Some(1u32)).and(Some(2u32));
+    let b = Some(3u32).xor(Some(4u32));
+    let c = Some(Some(5u32)).flatten();
+    let (x, y) = Some(6u32).zip(Some(7u32)).unzip();
+    expect(
+        a.unwrap_or(0) == 2 && b.is_none() && c.unwrap_or(0) == 5 && x.unwrap_or(0) == 6
+            && y.unwrap_or(0) == 7,
+    )
+}
+
+#[test]
+fn option_to_result() -> TestResult {
+    let empty: Option<u32> = None;
+    let a = ok_or(empty, 4u32);
+    let b: Result<u32, u32> = ok_or(Some(5u32), 0u32);
+    let inner: Result<u32, u32> = Err(6u32);
+    let c = transpose(Some(inner));
+    expect(a.err().unwrap_or(0) == 4 && b.unwrap_or(0) == 5 && c.err().unwrap_or(0) == 6)
+}
+
+fn absent() -> Option<u32> {
+    None
+}
+
+#[test]
+fn both_sides_of_eager_choices() -> TestResult {
+    let both = Some(1u32).or(Some(2u32));
+    let left = Some(3u32).xor(absent());
+    let right = absent().xor(Some(4u32));
+    let neither = absent().xor(absent());
+    expect(
+        both.unwrap_or(0) == 1 && left.unwrap_or(0) == 3 && right.unwrap_or(0) == 4
+            && neither.is_none()
+            && absent().and(Some(5u32)).is_none()
+            && Some(6u32).and(absent()).is_none()
+            && absent().unwrap_or(7) == 7,
+    )
+}
+
+#[test]
+fn missing_values_survive_flatten_and_zip() -> TestResult {
+    let outer: Option<Option<u32>> = None;
+    let (left, right) = absent().zip(Some(1u32)).unzip();
+    expect(
+        outer.flatten().is_none() && Some(absent()).flatten().is_none() && left.is_none()
+            && right.is_none()
+            && Some(2u32).zip(absent()).is_none(),
+    )
+}
+
+#[test]
+fn transpose_preserves_absence_and_success() -> TestResult {
+    let empty: Option<Result<u32, u32>> = None;
+    let value: Result<u32, u32> = Ok(7u32);
+    expect(
+        transpose(empty).unwrap_or(Some(0u32)).is_none()
+            && transpose(Some(value)).unwrap_or(absent()).unwrap_or(0) == 7,
+    )
+}
+
+#[test]
+fn taking_twice_and_inserting_into_an_empty_slot() -> TestResult {
+    let mut slot = Some(8u32);
+    let first = slot.take();
+    let second = slot.take();
+    slot.get_or_insert(1u32) = 9u32;
+    let previous = slot.replace(10u32);
+    expect(
+        first.unwrap_or(0) == 8 && second.is_none() && previous.unwrap_or(0) == 9
+            && slot.unwrap_or(0) == 10,
+    )
+}
+
+#[test]
+fn defaults_preserve_a_present_value_and_replace_an_absent_one() -> TestResult {
+    let mut slot = Some(13u32);
+    let old = std::mem::take(&mut slot);
+    let empty = slot.is_none();
+    let zero = slot.get_or_insert_default();
+    slot.get_or_insert_default() = 7;
+    let kept = slot.get_or_insert_default();
+    let mut flag = true;
+    let prior = std::mem::take(&mut flag);
+    expect(old.unwrap_or_default() == 13 && empty && zero == 0 && kept == 7 && prior && !flag)
+}
+
+struct Item {
+    n: u32,
+}
+
+impl std::clone::Clone for Item {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        Item { n: self.n }
+    }
+}
+
+#[test]
+fn clone_from_live_handles() -> TestResult {
+    let mut value = Item { n: 17 };
+    let a = using value.lend() as r {
+        match std::option::cloned(Some(r)) {
+            Some(x) => x.n,
+            None => 0u32,
+        }
+    };
+    let b = using value.lend_mut() as r {
+        match std::option::cloned_mut(Some(r)) {
+            Some(x) => x.n,
+            None => 0u32,
+        }
+    };
+    let good: Result<Item, bool> = Ok(Item { n: 17 });
+    let c = using good.lend() as r {
+        let ok = std::result::as_ref(r);
+        match ok.cloned() {
+            Ok(x) => x.n,
+            Err(_) => 0u32,
+        }
+    };
+    expect(a == 17 && b == 17 && c == 17 && value.n == 17)
+}

@@ -112,6 +112,30 @@ impl Ord for bool {
 }
 
 impl bool {
+    pub fn then_some<T>(self, value: T) -> (r: Option<T>)
+        gives(@(r === if self { Some(value) } else { None }))
+    {
+        if self { Some(value) } else { None }
+    }
+
+    pub fn then<T>(self, f: || -> T) -> Option<T> {
+        if self { Some(f()) } else { None }
+    }
+
+    pub fn ok_or<E>(self, error: E) -> (r: Result<(), E>)
+        gives(@(r === if self { Ok(()) } else { Err(error) }))
+    {
+        if self { Ok(()) } else { Err(error) }
+    }
+
+    pub fn ok_or_else<E>(self, error: || -> E) -> Result<(), E> {
+        if self { Ok(()) } else { Err(error()) }
+    }
+
+    pub fn toggle(&mut self) gives(@(final!(self) === !self)) {
+        self = !self;
+    }
+
     logic fn order_le(a: bool, b: bool) -> @(
         <bool as TotalOrder>::le(a, b) <==> (a === false || b === true)
     ) {

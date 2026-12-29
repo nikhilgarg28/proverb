@@ -1707,3 +1707,13 @@ fn a_loop_s_exit_knows_only_its_condition() {
         assert_eq!(error.code, "P0312", "{source}: {}", error.rendered);
     }
 }
+
+#[test]
+fn conversions_and_streaming_hashes_agree_across_backends() {
+    assert_source_returns_42(include_str!("source-runs/convert-hash.prvb"));
+}
+
+#[test]
+fn returned_tuple_loans_refer_to_the_callers_storage() {
+    assert_source_returns_42(include_str!("source-runs/tuple-loan.prvb"));
+}
