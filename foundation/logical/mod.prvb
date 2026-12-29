@@ -1436,6 +1436,16 @@ pub logic fn congr<A: Logical, B: Logical, x: A, y: A>(e: @(x === y), f: A -> B)
     _
 }
 
+// Change both inputs to a binary function, including a predicate.
+// Use subst on the resulting equality to move evidence between endpoints.
+pub logic fn congr2<A: Logical, B: Logical, C: Logical, x: A, y: A, m: B, n: B>(
+    left: @(x === y),
+    right: @(m === n),
+    f: A -> B -> C,
+) -> @(f(x, m) === f(y, n)) {
+    trans(congr(left, |a: A| f(a, m)), congr(right, |b: B| f(y, b)))
+}
+
 pub logic fn subst<A: Logical, x: A, y: A>(e: @(x === y), p: A -> Prop, h: @(p(x))) -> @(p(y)) {
     prove!(_) by search
 }

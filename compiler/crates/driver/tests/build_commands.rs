@@ -15678,6 +15678,51 @@ fn call(x: &Token, a: &[u32; 2]) {
 }
 
 #[test]
+fn binary_congruence_transports_values_and_predicates() {
+    let w = Workspace::new();
+    let source = r#"use std::logical::{congr2, subst};
+
+logic fn home(a: Nat, b: Nat, x: Nat, y: Nat, l: @(a === b), r: @(x === y)) -> @(a % x === b % y) {
+    congr2(l, r, |n: Nat, d: Nat| n % d)
+}
+
+logic fn span(a: Nat, b: Nat, x: Nat, y: Nat, l: @(a === b), r: @(x === y), h: @(a < x)) -> @(b < y) {
+    let same = congr2(l, r, |i: Nat, j: Nat| i < j);
+    subst(same, |p: Prop| p, h)
+}
+
+logic fn mixed(a: Nat, b: Nat, x: bool, y: bool, l: @(a === b), r: @(x === y)) -> @(
+    (a === 0 && x) === (b === 0 && y)
+) {
+    congr2(l, r, |i: Nat, c: bool| i === 0 && c)
+}
+"#;
+    let check = |src: &str| {
+        w.write("main.prvb", src);
+        w.run(&[
+            "check",
+            "main.prvb",
+            "--verify-incremental",
+            "--deny-warnings",
+        ])
+    };
+    success(check(source));
+    for bad in [
+        source.replace("n % d", "d % n"),
+        source.replace("i < j", "j < i"),
+        source.replace("b < y", "b + 1 < y"),
+    ] {
+        let out = check(&bad);
+        assert!(
+            !out.status.success() && text(&out).contains("P0312"),
+            "{}",
+            text(&out)
+        );
+    }
+    success(check(source));
+}
+
+#[test]
 fn fixed_array_comparisons_borrow_and_follow_the_element_relation() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();

@@ -48,6 +48,7 @@ pub use foundation::logical::{
     sym,
     trans,
     congr,
+    congr2,
     subst,
     refute,
     renumber,
