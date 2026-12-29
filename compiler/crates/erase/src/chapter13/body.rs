@@ -1412,19 +1412,30 @@ impl<'p> Fx<'_, 'p> {
     /// A primitive operation: its runtime arguments are its operands, and
     /// its proofs, if any, are erased already (`core.check.prim`).
     /// Mark the storage of a `static mut` as held, giving whether it was
-    /// free, or as free again (`static.mut.handle`). `mark` is the place of
-    /// the mark (`Erase.markStatic`).
+    /// free, or as free again (`static.mut.handle`). Each is one atomic step,
+    /// since other threads may use the static (`static.mut.shared`). `mark`
+    /// is the place of the mark (`Erase.markStatic`).
     fn mark_static(&mut self, op: c::MemOp, mark: Place, ret: &FnResult) -> Result<Value> {
         if op == c::MemOp::StaticUnmark {
-            self.emit(Stmt::Assign(mark, Value::Use(Operand::Bool(false))));
+            self.emit(Stmt::Atomic {
+                op: AtomicOp::Store,
+                order: Order::Release,
+                old: None,
+                at: mark,
+                value: Some(Operand::Bool(false)),
+            });
             return Ok(Value::Use(Operand::Unit));
         }
+        let held = Place::local(self.temp(RTy::bool()));
+        self.emit(Stmt::Atomic {
+            op: AtomicOp::Swap,
+            order: Order::Acquire,
+            old: Some(held.clone()),
+            at: mark,
+            value: Some(Operand::Bool(true)),
+        });
         let free = Place::local(self.temp(RTy::bool()));
-        self.emit(Stmt::Assign(
-            free.clone(),
-            Value::Not(Operand::Read(mark.clone())),
-        ));
-        self.emit(Stmt::Assign(mark, Value::Use(Operand::Bool(true))));
+        self.emit(Stmt::Assign(free.clone(), Value::Not(Operand::Read(held))));
         let rt = result_rty(self.cx, ret)?;
         Ok(Value::Struct(self.type_id(rt).0, vec![Operand::Read(free)]))
     }
@@ -2972,7 +2983,10 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         Some(b) => Some(fx.block(&b)?),
         None => match fx.range_binding(&inst.name, &closed, &params, result)? {
             Some(b) => Some(b),
-            None => fx.lifetime_binding(&inst.name, &sig, &closed, &params, result)?,
+            None => match fx.thread_binding(&inst.name, &closed, &params, result)? {
+                Some(b) => Some(b),
+                None => fx.lifetime_binding(&inst.name, &sig, &closed, &params, result)?,
+            },
         },
     };
     let linkage = if sig.c_abi {
@@ -3034,6 +3048,132 @@ impl Fx<'_, '_> {
         Ok(Some(self.emit(Stmt::Block(
             (start..self.stmts.len()).map(StmtId).collect(),
         ))))
+    }
+}
+
+// The trusted, bodyless `start` and `wait` of `std::thread`
+// (`trusted.threads`). The system takes and gives one pointer, which is what
+// the box of a job and that of a result are at run time.
+impl Fx<'_, '_> {
+    fn thread_binding(
+        &mut self,
+        name: &str,
+        sig: &RuntimeSig,
+        params: &[Param],
+        result: TypeId,
+    ) -> Result<Option<StmtId>> {
+        let invalid = || unsupported("a thread's function of another form");
+        let read = |id| Operand::Read(Place::local(id));
+        let start = self.stmts.len();
+        match name {
+            "std::thread::start" => {
+                let [run, job] = params else {
+                    return Err(invalid());
+                };
+                let [(_, (_, _)), (_, (_, job_ty)), ..] = sig.params.as_slice() else {
+                    return Err(invalid());
+                };
+                let FnResult::Owned { ty } = &sig.ret else {
+                    return Err(invalid());
+                };
+                let variants = self.cx.enum_variants(ty)?;
+                let variant = |of: &str| {
+                    let at = variants.iter().position(|(v, _)| v == of)?;
+                    let [held] = variants[at].1.as_slice() else {
+                        return None;
+                    };
+                    Some((at, held))
+                };
+                let (Some((ok, running)), Some((err, _))) = (variant("Ok"), variant("Err")) else {
+                    return Err(invalid());
+                };
+                let (wraps, pointer) = self.one_pointer(job_ty)?;
+                let at = (wraps.iter()).fold(Place::local(job.local), |at, _| at.field(0));
+                let thread = self.temp(pointer);
+                self.emit(Stmt::Assign(
+                    Place::local(thread),
+                    Value::StartThread(read(run.local), Operand::Read(at)),
+                ));
+                let failed = self.temp(RTy::bool());
+                self.emit(Stmt::Assign(
+                    Place::local(failed),
+                    Value::IsNull(read(thread)),
+                ));
+                let started = self.wrapped(running, thread)?;
+                let out = self.temp(self.types[result.0]);
+                let refused = Value::Enum(result.0, err, vec![read(job.local)]);
+                let refused = self.emit(Stmt::Assign(Place::local(out), refused));
+                let running = Value::Enum(result.0, ok, vec![read(started)]);
+                let running = self.emit(Stmt::Assign(Place::local(out), running));
+                self.branch_arms.extend([refused.0, running.0]);
+                self.emit(Stmt::If(read(failed), refused, running));
+                self.emit(Stmt::Return(read(out)));
+            }
+            "std::thread::wait" => {
+                let ([thread], [(_, (_, ty)), ..]) = (params, sig.params.as_slice()) else {
+                    return Err(invalid());
+                };
+                let FnResult::Owned { ty: out } = &sig.ret else {
+                    return Err(invalid());
+                };
+                let (wraps, pointer) = self.one_pointer(ty)?;
+                let at = (wraps.iter()).fold(Place::local(thread.local), |at, _| at.field(0));
+                let given = self.temp(pointer);
+                self.emit(Stmt::Assign(
+                    Place::local(given),
+                    Value::JoinThread(Operand::Read(at)),
+                ));
+                let out = self.wrapped(out, given)?;
+                self.emit(Stmt::Return(read(out)));
+            }
+            _ => return Ok(None),
+        }
+        // the arms of an `if` are statements of their own
+        let body = (start..self.stmts.len()).map(StmtId);
+        let body = body.filter(|s| !self.branch_arms.contains(&s.0)).collect();
+        Ok(Some(self.emit(Stmt::Block(body))))
+    }
+
+    /// The structs around the one pointer that a value of this type is, from
+    /// the outside, and the pointer's type.
+    fn one_pointer(&mut self, ty: &Ty) -> Result<(Vec<Ty>, RTy)> {
+        let mut wraps = vec![];
+        let mut at = ty.clone();
+        while !matches!(at, Ty::Ptr { .. }) {
+            let mut held = vec![];
+            for (_, field) in self.cx.struct_fields(&at)? {
+                if self.rty(&field)?.is_runtime() {
+                    held.push(field);
+                }
+            }
+            let [only] = held.as_slice() else {
+                return Err(unsupported("a value that is more than one pointer"));
+            };
+            wraps.push(std::mem::replace(&mut at, only.clone()));
+        }
+        Ok((wraps, self.rty(&at)?))
+    }
+
+    /// This pointer as a value of the type `ty`, which is one at run time.
+    fn wrapped(&mut self, ty: &Ty, pointer: LocalId) -> Result<LocalId> {
+        let (wraps, to) = self.one_pointer(ty)?;
+        let mut held = self.temp(to);
+        let to = self.type_id(to);
+        self.emit(Stmt::Assign(
+            Place::local(held),
+            Value::PointerCast(Operand::Read(Place::local(pointer)), to),
+        ));
+        for ty in wraps.iter().rev() {
+            let rt = self.rty(ty)?;
+            let outer = self.temp(rt);
+            let id = self.type_id(rt);
+            self.emit(Stmt::Assign(
+                Place::local(outer),
+                Value::Struct(id.0, vec![Operand::Read(Place::local(held))]),
+            ));
+            held = outer;
+        }
+        Ok(held)
     }
 }
 

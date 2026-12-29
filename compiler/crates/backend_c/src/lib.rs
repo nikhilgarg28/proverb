@@ -5,6 +5,7 @@ mod foreign;
 pub use foreign::{header, header_prepared, namespace_types};
 use proverb_codegen::{Reference, references};
 use proverb_erase::*;
+use std::collections::BTreeSet;
 use std::fmt::Write;
 
 pub use proverb_codegen::{Binding, Options, Prepared, Result};
@@ -334,6 +335,9 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
     if p.uses_slot_stack() {
         slot_stack(&mut out);
     }
+    if p.uses_threads() {
+        out.push_str(THREADS);
+    }
     target_assertions(p, &mut out);
     for i in 0..p.structs.len() {
         if p.types
@@ -418,6 +422,9 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
     }
     let written = |i: usize| named[i] && prepared.emits_static(i) && !p.zero_sized(p.statics[i].ty);
     let fixed = |s| if p.writes_static(s) { "" } else { "const " };
+    if p.uses_threads() {
+        thread_entries(p, &mut out);
+    }
     // After the prototypes: a member table holds function addresses. It can
     // also hold those of tables that follow it.
     for (i, s) in p.statics.iter().enumerate().filter(|(i, _)| written(*i)) {
@@ -574,6 +581,11 @@ typedef void pv_unit;
 #else
 # define PV_UNREACHABLE() do {} while (1)
 #endif
+#if defined(_MSC_VER) && !defined(__clang__)
+# define PV_THREAD_LOCAL __declspec(thread)
+#else
+# define PV_THREAD_LOCAL _Thread_local
+#endif
 /* A declaration of the C symbol `name` under another name. */
 #define PV_TEXT(x) #x
 #define PV_TEXT_OF(x) PV_TEXT(x)
@@ -598,6 +610,66 @@ static inline uint32_t pv_mul(uint32_t a, uint32_t b) {
   if (r > UINT32_MAX) pv_abort("integer multiplication overflow");
   return (uint32_t)r;
 }
+"#;
+
+/// System threads. A thread's result is one pointer, and what stands for the
+/// thread is its handle, which no system has as zero.
+const THREADS: &str = r#"
+#ifdef _WIN32
+# include <windows.h>
+# define PV_THREAD_RESULT DWORD WINAPI
+/* A thread ends with a pointer, which is wider than its exit code. */
+struct pv_thread { HANDLE handle; void *result; DWORD (WINAPI *run)(void *); void *job; };
+static PV_THREAD_LOCAL struct pv_thread *pv_thread_self;
+static DWORD pv_thread_end(const void *result) {
+  memcpy(&pv_thread_self->result, result, sizeof(void *));
+  return 0;
+}
+static DWORD WINAPI pv_thread_enter(void *at) {
+  pv_thread_self = at;
+  return pv_thread_self->run(pv_thread_self->job);
+}
+static void *pv_thread_start(DWORD (WINAPI *run)(void *), void *job) {
+  struct pv_thread *thread = malloc(sizeof *thread);
+  if (!thread) return NULL;
+  thread->run = run;
+  thread->job = job;
+  thread->handle = CreateThread(NULL, 0, pv_thread_enter, thread, 0, NULL);
+  if (!thread->handle) { free(thread); return NULL; }
+  return thread;
+}
+static void *pv_thread_join(void *at) {
+  struct pv_thread *thread = at;
+  if (WaitForSingleObject(thread->handle, INFINITE)) pv_abort("a thread cannot be joined");
+  void *result = thread->result;
+  CloseHandle(thread->handle);
+  free(thread);
+  return result;
+}
+#else
+# include <pthread.h>
+# define PV_THREAD_RESULT void *
+_Static_assert(sizeof(pthread_t) == sizeof(void *), "a thread's handle is one pointer");
+static void *pv_thread_end(const void *result) {
+  void *r;
+  memcpy(&r, result, sizeof r);
+  return r;
+}
+static void *pv_thread_start(void *(*run)(void *), void *job) {
+  pthread_t thread;
+  void *handle;
+  if (pthread_create(&thread, NULL, run, job)) return NULL;
+  memcpy(&handle, &thread, sizeof handle);
+  return handle;
+}
+static void *pv_thread_join(void *handle) {
+  pthread_t thread;
+  void *result;
+  memcpy(&thread, &handle, sizeof thread);
+  if (pthread_join(thread, &result)) pv_abort("a thread cannot be joined");
+  return result;
+}
+#endif
 "#;
 
 /// Atomic steps (`mach.atomic`) are the compiler's builtins. No step may see a
@@ -1212,12 +1284,17 @@ fn layout_assertions(p: &Program, out: &mut String) -> Result<()> {
 }
 
 /// The slot stack (W5 of issues/witness-table-dictionaries.md): one region
-/// for the program until the language has threads, its top an offset.
+/// for each thread, made when the thread first uses it, and its top, an
+/// offset. A thread that the program started frees its own.
 fn slot_stack(out: &mut String) {
     writeln!(
         out,
-        "static _Alignas({align}) unsigned char pv_slot_base[{bytes}];
-static uint64_t pv_slot_top;
+        "static PV_THREAD_LOCAL unsigned char *pv_slot_base;
+static PV_THREAD_LOCAL uint64_t pv_slot_top;
+static inline uint64_t pv_slot_mark(void) {{
+  if (!pv_slot_base && !(pv_slot_base = malloc({bytes}))) pv_abort(\"allocation failed\");
+  return pv_slot_top;
+}}
 static inline void *pv_slot(uint64_t size, uint64_t align) {{
   uint64_t base = (uintptr_t)pv_slot_base;
   uint64_t at = ((base + pv_slot_top + align - 1) & ~(align - 1)) - base;
@@ -1225,8 +1302,51 @@ static inline void *pv_slot(uint64_t size, uint64_t align) {{
   pv_slot_top = at + size;
   return pv_slot_base + at;
 }}",
-        align = proverb_erase::SLOT_ALIGN,
         bytes = proverb_erase::SLOT_STACK_BYTES,
     )
     .unwrap();
+}
+
+/// What a thread runs, for each type of function that one is started with:
+/// the function, with the pointer it was started with.
+fn thread_entries(p: &Program, out: &mut String) {
+    let mut types = BTreeSet::new();
+    for f in &p.functions {
+        for s in &f.statements {
+            if let Stmt::Assign(_, Value::StartThread(Operand::Read(run), _)) = s {
+                types.insert(p.place_ty(f, run).0);
+            }
+        }
+    }
+    let ends = match p.uses_slot_stack() {
+        true => "  free(pv_slot_base);\n",
+        false => "",
+    };
+    for t in types {
+        let Type::FnPtr(ref params, result) = p.types[t] else {
+            unreachable!("verified thread")
+        };
+        let (run, arg, ret) = (c_type(TypeId(t)), c_type(params[0].1), c_type(result));
+        writeln!(
+            out,
+            "struct pv_job{0} {{ {run} run; {arg} arg; }};
+static PV_THREAD_RESULT pv_enter{0}(void *at) {{
+  struct pv_job{0} job = *(struct pv_job{0} *)at;
+  free(at);
+  {ret} r = job.run(job.arg);
+{ends}  return pv_thread_end(&r);
+}}
+static void *pv_start{0}({run} run, void *arg) {{
+  struct pv_job{0} *job = malloc(sizeof *job);
+  if (!job) return NULL;
+  job->run = run;
+  memcpy(&job->arg, &arg, sizeof arg);
+  void *thread = pv_thread_start(pv_enter{0}, job);
+  if (!thread) free(job);
+  return thread;
+}}",
+            t
+        )
+        .unwrap();
+    }
 }
