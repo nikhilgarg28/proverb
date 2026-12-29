@@ -143,10 +143,21 @@ fn head_names_associated(sigs: &Sigs, store: &impl Store, t: Ty) -> bool {
             crate::projection::structural_source(sigs, store, t)
                 .is_none_or(|s| is_union(sigs, store, s) || inside(s))
         }
-        Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => list(l),
-        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => inside(e),
+        Kind::Tuple(l)
+        | Kind::Adt(_, l)
+        | Kind::Std(_, l)
+        | Kind::Trait(_, l)
+        | Kind::Hidden(l, _) => list(l),
+        Kind::Array(e, _)
+        | Kind::Slice(e)
+        | Kind::Lent(e, _)
+        | Kind::Entry(e, _)
+        | Kind::HiddenValue(e) => inside(e),
+        // The binder names a member to constrain. Its left projection is
+        // synthesized while resolving that name. The right side is a written type.
+        Kind::Equal(_, value) => inside(value),
         Kind::Arrow(a, b) => inside(a) || inside(b),
-        Kind::FnPtr(l, r, _) => list(l) || inside(r),
+        Kind::FnPtr(l, r, _) | Kind::Any(l, r) => list(l) || inside(r),
         _ => false,
     }
 }
@@ -826,7 +837,7 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
 
 /// The parameters in scope in a trait's declaration: `Self`, then its own.
 fn tr_scope(tr: &crate::items::TraitSig) -> Vec<Generic> {
-    std::iter::once(crate::items::self_generic())
+    std::iter::once(crate::items::self_generic(tr.local))
         .chain(tr.generics.iter().cloned())
         .collect()
 }

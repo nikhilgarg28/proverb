@@ -338,6 +338,7 @@ impl Lower<'_> {
                 ty: self.type_id(self.p.usize_type()),
                 v: self.layouts[t.0].align.to_string(),
             },
+            Operand::Address(_) => unreachable!("only the value of a static has it"),
             Operand::Function(id) => {
                 let f = &self.p.functions[id];
                 Val {
@@ -1031,6 +1032,28 @@ impl Lower<'_> {
             }
         }
     }
+    /// The type of an atomic step's value, and its alignment.
+    fn atomic_type(&self, ty: TypeId) -> (String, u32) {
+        let t = scalar(self.p, ty).expect("an atomic step's value is one scalar");
+        (t, self.layouts[ty.0].align)
+    }
+    /// After a step that reads and is no acquire, keep every later store
+    /// after it (`mach.thread`). This backend builds for x86-64 only, where
+    /// the CPU does no later store before a read, so a fence for the compiler
+    /// alone is enough. It takes no value, unlike inline assembly would, so
+    /// a count can still go up with `lock inc` and test the flags.
+    fn read_first(&mut self, orders: &[Order]) {
+        if (orders.iter()).any(|o| matches!(o, Order::Relaxed | Order::Release)) {
+            self.ins("fence syncscope(\"singlethread\") acquire");
+        }
+    }
+    /// Store the value that an atomic step found.
+    fn store_old(&mut self, old: Option<Place>, ty: TypeId, found: String) {
+        if let Some(old) = old {
+            let (to, _) = self.place(&old);
+            self.store(&to, &Val { ty, v: found });
+        }
+    }
     /// Whether control can reach the statement after this subtree.
     fn stmt(&mut self, id: StmtId) -> bool {
         match self.f.statements[id.0].clone() {
@@ -1058,6 +1081,82 @@ impl Lower<'_> {
                 self.ins(format!(
                     "call void @llvm.memmove.p0.p0.i64(ptr {dst}, ptr {src}, i64 {n}, i1 false)"
                 ));
+            }
+            Stmt::Fence(order) => self.ins(format!("fence {}", llvm_order(order))),
+            Stmt::Atomic {
+                op,
+                order,
+                old,
+                at,
+                value,
+            } => {
+                let value = value.map(|v| self.operand(&v).v);
+                let (ptr, ty) = self.place(&at);
+                let (t, align) = self.atomic_type(ty);
+                let to = llvm_order(order);
+                let Some(value) = value else {
+                    let found =
+                        self.expr(format!("load atomic {t}, ptr {ptr} {to}, align {align}"));
+                    self.read_first(&[order]);
+                    self.store_old(old, ty, found);
+                    return true;
+                };
+                let signed = matches!(self.p.types[ty.0], Type::Integer { signed: true, .. });
+                let rmw = match op {
+                    AtomicOp::Store => {
+                        self.ins(format!(
+                            "store atomic {t} {value}, ptr {ptr} {to}, align {align}"
+                        ));
+                        return true;
+                    }
+                    AtomicOp::Swap => "xchg",
+                    AtomicOp::Add => "add",
+                    AtomicOp::Sub => "sub",
+                    AtomicOp::And => "and",
+                    AtomicOp::Or => "or",
+                    AtomicOp::Xor => "xor",
+                    AtomicOp::Min if signed => "min",
+                    AtomicOp::Min => "umin",
+                    AtomicOp::Max if signed => "max",
+                    AtomicOp::Max => "umax",
+                    AtomicOp::Load | AtomicOp::CompareExchange | AtomicOp::Fence => {
+                        unreachable!("a step with a value it doesn't take")
+                    }
+                };
+                let found = self.expr(format!(
+                    "atomicrmw {rmw} ptr {ptr}, {t} {value} {to}, align {align}"
+                ));
+                self.read_first(&[order]);
+                self.store_old(old, ty, found);
+            }
+            Stmt::CompareExchange {
+                order,
+                failed,
+                done,
+                old,
+                at,
+                expected,
+                new,
+            } => {
+                let expected = self.operand(&expected).v;
+                let new = self.operand(&new).v;
+                let (ptr, ty) = self.place(&at);
+                let (t, align) = self.atomic_type(ty);
+                let pair = self.expr(format!(
+                    "cmpxchg ptr {ptr}, {t} {expected}, {t} {new} {} {}, align {align}",
+                    llvm_order(order),
+                    llvm_order(failed)
+                ));
+                let found = self.expr(format!("extractvalue {{ {t}, i1 }} {pair}, 0"));
+                let same = self.expr(format!("extractvalue {{ {t}, i1 }} {pair}, 1"));
+                self.read_first(&[order, failed]);
+                let (to, bool) = self.place(&done);
+                let same = Val {
+                    ty: bool,
+                    v: self.expr(format!("zext i1 {same} to i8")),
+                };
+                self.store(&to, &same);
+                self.store_old(Some(old), ty, found);
             }
             Stmt::SetBytes(dst, b, n) => {
                 let dst = self.operand(&dst).v;
@@ -1487,4 +1586,14 @@ pub(crate) fn function(
         text.push_str(&l.finish(&name, linkage));
     }
     Ok(text)
+}
+
+fn llvm_order(order: Order) -> &'static str {
+    match order {
+        Order::Relaxed => "monotonic",
+        Order::Acquire => "acquire",
+        Order::Release => "release",
+        Order::AcqRel => "acq_rel",
+        Order::SeqCst => "seq_cst",
+    }
 }

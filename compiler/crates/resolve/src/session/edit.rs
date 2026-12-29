@@ -11,7 +11,7 @@ use crate::{
     File, FileId, FileNames, Item, ItemId, ItemKind, ModuleId, Resolved, Vis, World,
     comparison_derives, exposure, imports, resolve,
 };
-use proverb_syntax::hash::{FastHasher, FastMap};
+use proverb_syntax::hash::{FastHasher, FastMap, FastSet};
 use proverb_syntax::{Change, Kind, Node, SourceText, Tree};
 use std::hash::Hasher;
 use std::sync::Arc;
@@ -67,12 +67,36 @@ impl Mentions {
     fn has(&self, name: u32, own: bool) -> bool {
         self.in_paths.binary_search(&name).is_ok() || own && self.alone.binary_search(&name).is_ok()
     }
+
+    /// Those of some names that the file has, by their places in the list,
+    /// which has the hash of each, sorted.
+    fn among<'n>(&self, names: &'n [(u32, usize)]) -> impl Iterator<Item = usize> + 'n {
+        let mut found = Vec::new();
+        for own in [&self.in_paths, &self.alone] {
+            // Look the fewer ones up among the others.
+            if names.len() < own.len() / 16 {
+                let has = |name: &&(u32, usize)| own.binary_search(&name.0).is_ok();
+                found.extend(names.iter().filter(has).map(|(_, i)| *i));
+            } else {
+                let mut names = names.iter().peekable();
+                for name in own {
+                    while names.next_if(|(other, _)| other < name).is_some() {}
+                    while let Some((_, i)) = names.next_if(|(other, _)| other == name) {
+                        found.push(*i);
+                    }
+                }
+            }
+        }
+        found.sort_unstable();
+        found.dedup();
+        found.into_iter()
+    }
 }
 
-/// Whether this name stands in a part of a declaration.
-fn mentions(node: Node<'_>, text: &SourceText, name: &str) -> bool {
+/// Whether one of some names stands in a part of a declaration.
+fn mentions(node: Node<'_>, text: &SourceText, one: impl Fn(&str) -> bool) -> bool {
     let mut names = node.subtree().filter(|n| n.kind() == Kind::Ident);
-    names.any(|n| n.text(text) == name)
+    names.any(|n| one(n.text(text)))
 }
 
 /// The parts of a declaration that the resolution of others reads, besides
@@ -96,7 +120,13 @@ fn interface<'t>(item: &Item, file: &'t File) -> Vec<Node<'t>> {
     }
 }
 
-/// Whether others see the same of two revisions of an item.
+/// Whether two revisions of an item are the same but for what is written.
+fn same_marks(old: &Item, new: &Item) -> bool {
+    let marks = |item: &Item| (item.vis, item.constructor, item.unlisted);
+    marks(old) == marks(new)
+}
+
+/// Whether others see the same of what is written of an item.
 fn same_interface(old: (&Item, &File), new: (&Item, &File)) -> bool {
     let shown = |(item, file): (&Item, &File)| {
         let part = |node: Node<'_>| {
@@ -110,8 +140,7 @@ fn same_interface(old: (&Item, &File), new: (&Item, &File)) -> bool {
             .collect::<Vec<_>>()
     };
     let names = |item: &Item| -> Vec<_> { item.variants.iter().map(|(v, _)| v.clone()).collect() };
-    let marks = |item: &Item| (item.vis, item.constructor, item.unlisted);
-    marks(old.0) == marks(new.0) && names(old.0) == names(new.0) && shown(old) == shown(new)
+    names(old.0) == names(new.0) && shown(old) == shown(new)
 }
 
 /// A name in the module that it is one of.
@@ -149,8 +178,8 @@ pub(super) struct Edit<'a> {
     /// declaration that mentions one can pass that on.
     names: FastMap<Name, bool>,
     pending: Vec<Name>,
-    /// The files whose names are resolved again.
-    reached: Vec<bool>,
+    /// What the edit takes of each file.
+    reached: Vec<Reached>,
     /// The files that were written: those with another text, and those with
     /// derives to expand again.
     written: Vec<(FileId, File)>,
@@ -158,6 +187,24 @@ pub(super) struct Edit<'a> {
     old_names: Vec<OldName>,
     old_scopes: Vec<OldScope>,
     old_leaves: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Reached {
+    Nothing,
+    /// Its names are resolved again.
+    Names,
+    /// Its names are, and it was written.
+    Text,
+}
+
+/// What some names that can mean something else do to a file that has one.
+struct Passed {
+    /// The names of its module that can mean something else through them, and
+    /// whether that can go on.
+    names: Vec<(String, bool)>,
+    /// Whether a type derives something by one of them.
+    derives: bool,
 }
 
 /// What an edit made of the files that it reached.
@@ -189,7 +236,7 @@ impl<'a> Edit<'a> {
             public: false,
             names: FastMap::default(),
             pending: Vec::new(),
-            reached: vec![false; given.len()],
+            reached: vec![Reached::Nothing; given.len()],
             written: Vec::new(),
             old_items: None,
             old_names: Vec::new(),
@@ -224,7 +271,7 @@ impl<'a> Edit<'a> {
             imported.push(imports::imported_names(self.world, id));
             self.write(i);
         }
-        self.declare(&edited)?;
+        self.declare(&edited, changes)?;
         let mut other_imports = false;
         for (&i, old) in edited.iter().zip(imported) {
             let id = self.id(i);
@@ -245,8 +292,8 @@ impl<'a> Edit<'a> {
         self.spread();
         let mut found = Found::default();
         let mut names = FastMap::default();
-        let reached: Vec<_> = (0..self.given.len()).filter(|&i| self.reached[i]).collect();
-        let mut files: Vec<_> = reached.into_iter().map(|i| self.id(i)).collect();
+        let reached = (0..self.given.len()).filter(|&i| self.reached[i] > Reached::Nothing);
+        let mut files: Vec<_> = reached.map(|i| self.id(i)).collect();
         self.import(&files, &mut found, &mut names)?;
         let mut expanded = Vec::new();
         for (id, _) in &self.written {
@@ -283,13 +330,13 @@ impl<'a> Edit<'a> {
             expanded_derives: Box::default(),
         };
         self.written.push((id, std::mem::replace(file, next)));
-        self.reached[i] = true;
+        self.reached[i] = Reached::Text;
     }
 
     /// Declare the items of the files with another text. One that is still
     /// there keeps its number, and no other takes the number of one that is
     /// gone. None if two have one name.
-    fn declare(&mut self, edited: &[usize]) -> Option<()> {
+    fn declare(&mut self, edited: &[usize], changes: &[Change]) -> Option<()> {
         let world = &*self.world;
         let anchors = Arc::make_mut(&mut self.anchors);
         let mut rows: Vec<(ItemId, Option<Item>)> = Vec::new();
@@ -319,7 +366,12 @@ impl<'a> Edit<'a> {
                 let number = match old {
                     Some(old) if same(&old) => {
                         let before = world.item(old);
-                        if !same_interface((before, old_file), (&item, file)) {
+                        // A trait's members change on their own.
+                        let written = item.kind == ItemKind::Interface
+                            || changes[i].changed().binary_search(&item.node).is_ok();
+                        if !same_marks(before, &item)
+                            || written && !same_interface((before, old_file), (&item, file))
+                        {
                             added.push((before.vis, item.kind, item.module, item.name.clone()));
                             added.push((item.vis, item.kind, item.module, item.name.clone()));
                         }
@@ -351,15 +403,17 @@ impl<'a> Edit<'a> {
                 names.push((item.module, item.name.clone()));
             }
         }
-        let gone: Vec<_> = (rows.iter())
+        let gone: FastSet<_> = (rows.iter())
             .filter_map(|(id, row)| row.is_none().then_some(*id))
             .collect();
-        let new: Vec<_> = (rows.iter())
+        let mut new: Vec<_> = (rows.iter())
             .filter_map(|(id, row)| row.is_some().then_some(*id).filter(|id| is_new(*id)))
             .collect();
         let files: Vec<_> = self.written.iter().map(|(id, _)| *id).collect();
         let anchors = &self.anchors;
         self.old_items = Some(self.world.items.revise(&files, rows, anchors));
+        let items = &self.world.items;
+        new.sort_by(|a, b| items.row(*a).name.cmp(&items.row(*b).name));
         names.sort_unstable_by(|a, b| (a.0.0, &a.1).cmp(&(b.0.0, &b.1)));
         names.dedup();
         for name in names {
@@ -373,18 +427,20 @@ impl<'a> Edit<'a> {
     }
 
     /// Take the items that are gone from a name, and give it the new ones.
-    /// None if two items of the module have it that cannot.
-    fn rename(&mut self, name: Name, gone: &[ItemId], new: &[ItemId]) -> Option<()> {
+    /// None if two items of the module have it that cannot. `new` has all
+    /// that are new, in the order of their names.
+    fn rename(&mut self, name: Name, gone: &FastSet<ItemId>, new: &[ItemId]) -> Option<()> {
         let world = &mut *self.world;
         let (module, text) = (name.0.0 as usize, &name.1);
         let items = &world.items;
+        let new = &new[new.partition_point(|&id| items.row(id).name < *text)..];
+        let new = &new[..new.partition_point(|&id| items.row(id).name == *text)];
         let revised = |old: Option<&Vec<ItemId>>, own: bool| {
             // Two modules with the name write the entry of all names twice.
             let mut ids = old.cloned().unwrap_or_default();
             ids.retain(|id| !gone.contains(id) && !new.contains(id));
             for &id in new {
-                let item = items.row(id);
-                if item.name == *text && (!own || item.module == name.0) {
+                if !own || items.row(id).module == name.0 {
                     let place = |id: ItemId| (items.row(id).file, items.row(id).node);
                     ids.insert(ids.partition_point(|&id_| place(id_) < place(id)), id);
                 }
@@ -422,45 +478,70 @@ impl<'a> Edit<'a> {
     /// Find the files that a name reaches which can mean something else,
     /// and what else can through them.
     fn spread(&mut self) {
-        while let Some(name) = self.pending.pop() {
-            let passed_on = self.names[&name];
-            let (module, text) = (name.0, name.1.as_str());
-            let key = hash(text);
-            for i in 0..self.given.len() {
-                let id = self.id(i);
-                let file = self.world.file(id);
-                let own = file.module == module;
-                if !self.given[i].mentions.has(key, own) {
-                    continue;
+        while !self.pending.is_empty() {
+            let names = std::mem::take(&mut self.pending);
+            let hashes = names.iter().enumerate();
+            let mut hashes: Vec<_> = hashes.map(|(n, (_, text))| (hash(text), n)).collect();
+            hashes.sort_unstable();
+            // A few are done before another thread has started.
+            let threads = if names.len() < 8 { 1 } else { self.threads };
+            let edit = &*self;
+            let passed = crate::in_parallel(self.given.len(), threads, |i| {
+                edit.passes(i, &names, &hashes)
+            });
+            for (i, passed) in passed.into_iter().enumerate() {
+                let Some(passed) = passed else { continue };
+                let here = self.world.file(self.id(i)).module;
+                for (name, on) in passed.names {
+                    self.touch((here, name), on);
                 }
-                let here = file.module;
-                let mut through = imports::imported_through(self.world, id, text);
-                if passed_on {
-                    let edited = self.items.iter().find(|(edited, _)| *edited == i);
-                    let items = edited.map_or(&self.last.items[i], |(_, ids)| ids);
-                    let items = items.iter().map(|&id| self.world.items.row(id));
-                    let mentioned = |item: &&Item| {
-                        let mut parts = interface(item, file).into_iter();
-                        parts.any(|part| mentions(part, &file.text, text))
-                    };
-                    through.extend(items.filter(mentioned).map(|item| item.name.clone()));
-                }
-                let derives = |node: Node<'_>| {
-                    let bounds = node.child(Kind::Bounds);
-                    matches!(node.kind(), Kind::StructItem | Kind::EnumItem)
-                        && bounds.is_some_and(|list| mentions(list, &file.text, text))
-                };
-                let again = file.parsed.tree.root().children().any(derives)
-                    && !self.written.iter().any(|(written, _)| *written == id);
-                self.reached[i] = true;
-                for name in through {
-                    self.touch((here, name), passed_on);
-                }
-                if again {
+                if passed.derives && self.reached[i] < Reached::Text {
                     self.write(i);
                 }
+                self.reached[i] = self.reached[i].max(Reached::Names);
             }
         }
+    }
+
+    /// What those of some names do to a file that it has. `hashes` has the
+    /// hash of each name with its place, sorted. None if it has none.
+    fn passes(&self, i: usize, names: &[Name], hashes: &[(u32, usize)]) -> Option<Passed> {
+        let id = self.id(i);
+        let file = self.world.file(id);
+        let mentioned = &self.given[i].mentions;
+        // Whether each can be passed on.
+        let mut here: FastMap<&str, bool> = FastMap::default();
+        for n in mentioned.among(hashes) {
+            let name = &names[n];
+            if mentioned.has(hash(&name.1), file.module == name.0) {
+                *here.entry(&name.1).or_default() |= self.names[name];
+            }
+        }
+        if here.is_empty() {
+            return None;
+        }
+        let mut through = imports::imported_through(self.world, id, |name| here.get(name).copied());
+        if here.values().any(|on| *on) {
+            let edited = (self.items).binary_search_by_key(&i, |(edited, _)| *edited);
+            let items = edited.map_or(&self.last.items[i], |n| &self.items[n].1);
+            let items = items.iter().map(|&id| self.world.items.row(id));
+            let goes_on = |name: &str| here.get(name) == Some(&true);
+            let mentioned = |item: &&Item| {
+                let mut parts = interface(item, file).into_iter();
+                parts.any(|part| mentions(part, &file.text, goes_on))
+            };
+            let items = items.filter(mentioned);
+            through.extend(items.map(|item| (item.name.clone(), true)));
+        }
+        let derives = |node: Node<'_>| {
+            let bounds = node.child(Kind::Bounds);
+            matches!(node.kind(), Kind::StructItem | Kind::EnumItem)
+                && bounds.is_some_and(|b| mentions(b, &file.text, |name| here.contains_key(name)))
+        };
+        Some(Passed {
+            names: through,
+            derives: file.parsed.tree.root().children().any(derives),
+        })
     }
 
     /// Resolve the imports of these files.
@@ -528,8 +609,8 @@ impl<'a> Edit<'a> {
             let Some(i) = (id.0 as usize).checked_sub(self.first) else {
                 continue;
             };
-            if (old == 0) != (uses == 0) && !self.reached[i] {
-                self.reached[i] = true;
+            if (old == 0) != (uses == 0) && self.reached[i] == Reached::Nothing {
+                self.reached[i] = Reached::Names;
                 files.push(id);
             }
         }
@@ -555,13 +636,16 @@ impl<'a> Edit<'a> {
     /// large to tell.
     pub(super) fn changes(&self, found: &Found) -> Option<Vec<FileChange>> {
         let written: FastMap<_, _> = self.written.iter().map(|(id, old)| (*id, old)).collect();
-        let change = |(id, new): &(FileId, FileNames)| {
+        let names = &found.names;
+        let threads = if names.len() < 8 { 1 } else { self.threads };
+        let changes = crate::in_parallel(names.len(), threads, |i| {
+            let (id, new) = &names[i];
             let file = self.world.file(*id);
             let old = written.get(id).copied().unwrap_or(file);
             let names = [&self.last.names[id.0 as usize], new];
             FileChange::between(*id, [old, file], names)
-        };
-        found.names.iter().map(change).collect()
+        });
+        changes.into_iter().collect()
     }
 
     /// The items of each file with another text, and where the declaration

@@ -3,6 +3,9 @@ use super::catalog::Catalog;
 use super::environment::{Environment, Scope};
 use super::model::*;
 use super::substitute::Substitution;
+use proverb_layered::List;
+use std::convert::Infallible;
+use std::sync::Arc;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -33,6 +36,7 @@ pub fn check_trait(catalog: &Catalog, t: &TraitDecl) -> Result<()> {
             name: Param::Own,
             copy: false,
             discard: false,
+            send: t.send,
         })
         .chain(t.parameters.iter().cloned())
         .collect(),
@@ -89,10 +93,13 @@ pub fn check_implementation(catalog: &Catalog, t: &TraitDecl, d: &ImplDecl) -> R
                 return Err("Discard is required of an associated type".into());
             }
         }
-        let own: Vec<_> = definition.indices.iter().copied().map(Term::Var).collect();
+        if a.send && !env.send(value)? {
+            return Err("Send is required of an associated type".into());
+        }
+        let own: List<_> = definition.indices.iter().copied().map(Term::Var).collect();
         let projection = Ty::Assoc(
             t.id,
-            Box::new(d.application.receiver.clone()),
+            Arc::new(d.application.receiver.clone()),
             d.application.types.clone(),
             d.application.indices.clone(),
             a.token,
@@ -128,28 +135,19 @@ pub fn check_implementation(catalog: &Catalog, t: &TraitDecl, d: &ImplDecl) -> R
     }
     Ok(())
 }
+
+/// `t` with every `old` in it replaced by `new`.
 fn replace_type(t: &Ty, old: &Ty, new: &Ty) -> Ty {
-    if t == old {
-        return new.clone();
-    }
-    let f = |t: &Ty| replace_type(t, old, new);
-    match t {
-        Ty::Apply(data, ts, is) => Ty::Apply(*data, ts.iter().map(f).collect(), is.clone()),
-        Ty::Assoc(id, s, ts, is, member, own) => Ty::Assoc(
-            *id,
-            Box::new(f(s)),
-            ts.iter().map(f).collect(),
-            is.clone(),
-            *member,
-            own.clone(),
-        ),
-        Ty::Ptr(t) => Ty::Ptr(Box::new(f(t))),
-        Ty::Array(t, n) => Ty::Array(Box::new(f(t)), Box::new(f(n))),
-        Ty::Slice(t) => Ty::Slice(Box::new(f(t))),
-        Ty::FnPtr(ps, r) => Ty::FnPtr(ps.iter().map(|(m, t)| (*m, f(t))).collect(), Box::new(f(r))),
-        Ty::ExternFn(ps, r) => {
-            Ty::ExternFn(ps.iter().map(|(m, t)| (*m, f(t))).collect(), Box::new(f(r)))
+    struct Replace<'a>(&'a Ty, &'a Ty);
+    impl Change for Replace<'_> {
+        type Error = Infallible;
+        fn ty(&mut self, t: &Ty) -> std::result::Result<Option<Ty>, Infallible> {
+            if t == self.0 {
+                return Ok(Some(self.1.clone()));
+            }
+            self.parts(t)
         }
-        Ty::Param(_) | Ty::Atom(_) => t.clone(),
     }
+    let Ok(changed) = Replace(old, new).ty(t);
+    changed.unwrap_or_else(|| t.clone())
 }

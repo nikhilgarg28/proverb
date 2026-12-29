@@ -11,6 +11,7 @@
 //! one that it was given (`foreign.frame`).
 
 use crate::codes;
+use crate::foreign::holds_root;
 use crate::items::{AdtSig, FnSig, GenericKind, Mode, Reader, Sigs, last_segment};
 use crate::ty::{FastMap, Kind, Ty};
 use crate::typed_out::sealed_scope;
@@ -82,11 +83,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
                 errors.push((f.file, foreign(reader, &sigs.adts[&id], at, Does::Give)));
             }
         }
-        let receiver = f
-            .receiver
-            .zip(f.written_receiver.or(f.self_ty))
-            .map(|((mode, _), ty)| (ty, mode, f.name_span));
-        let inputs = receiver
+        let inputs = receiver(f)
             .into_iter()
             .chain(f.params.iter().map(|p| (p.ty, p.mode, p.span)))
             .chain(needs.iter().map(|q| (q.ty, q.mode, span(q.node))));
@@ -122,6 +119,47 @@ fn returns_box(reader: &Reader<'_>, sigs: &Sigs, f: &FnSig) -> bool {
         && resolved.files[f.file.0 as usize]
             .trusted_c_imports
             .contains(&f.node)
+}
+
+/// A thread keeps its `Current`, and lends it with `&` alone
+/// (`thread.current`): an error for each parameter, result and entry of a
+/// function, with a body or without, that holds one or takes one by `&mut`.
+pub(crate) fn current(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+    let Some(id) = reader.resolved().world.lang_item("current") else {
+        return vec![];
+    };
+    let mut held = FastMap::default();
+    let mut errors = vec![];
+    for f in sigs.pending_functions() {
+        let entries = f.contract_tys.iter();
+        let written = std::iter::once((f.ret, Mode::Val, f.ret_span.unwrap_or(f.name_span)))
+            .chain(receiver(f))
+            .chain(f.params.iter().map(|p| (p.ty, p.mode, p.span)))
+            .chain(entries.map(|q| (q.ty, q.mode, reader.node(f.file, q.node).span())));
+        for (ty, mode, at) in written {
+            if matches!(mode, Mode::Val | Mode::Mut) && holds_root(sigs, id, ty, &[], &mut held) {
+                let d = Diagnostic::new(
+                    codes::FOREIGN_PERMISSION,
+                    "a thread only lends its `Current`, with `&`",
+                    at,
+                    match mode {
+                        Mode::Mut => "this could replace the thread's `Current`",
+                        _ => "this holds a `Current`",
+                    },
+                )
+                .note("each thread has one `Current`, and keeps it while it runs")
+                .help("list `&Current<t>` in `needs`");
+                errors.push((f.file, d));
+            }
+        }
+    }
+    errors
+}
+
+/// The receiver of `f`: its type, how it is taken, and where.
+fn receiver(f: &FnSig) -> Option<(Ty, Mode, Span)> {
+    (f.receiver.zip(f.written_receiver.or(f.self_ty)))
+        .map(|((mode, _), ty)| (ty, mode, f.name_span))
 }
 
 /// What a trusted declaration does to a permission of another module.

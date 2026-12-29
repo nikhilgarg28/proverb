@@ -105,7 +105,7 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
     let args = params.iter().map(passed).collect();
     let result = result_rty(cx, &closed.ret)?;
     let value = fx.temp(result);
-    let callee = fx.callee(&inst.name, inst.types.to_vec(), inst.evidence.to_vec())?;
+    let callee = fx.callee(&inst.name, inst.types.clone(), inst.evidence.clone())?;
     let mut all = vec![fx.emit(Stmt::Assign(Place::local(value), Value::Call(callee, args)))];
     let out = fx.convert(value, &result, &mut all)?;
     all.push(fx.emit(Stmt::Return(Operand::Read(Place::local(out)))));

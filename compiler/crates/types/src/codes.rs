@@ -142,7 +142,8 @@ pub const INVALID_AMBIENT: Code = Code(282);
 pub const ENDLESS_SEARCH: Code = Code(288);
 /// RFC 0082 `env.birth`, RFC 0090 `env.fresh`: a trusted declaration that
 /// gives or changes another module's permission, or takes a block without
-/// naming its allocator
+/// naming its allocator. RFC 0134 `thread.current`: a signature that takes or
+/// gives a thread's own `Current`
 pub const FOREIGN_PERMISSION: Code = Code(290);
 pub const COMPUTED_CONST_ARGUMENT: Code = Code(294);
 pub const CONST_ARGUMENT_IN_HEAD: Code = Code(295);

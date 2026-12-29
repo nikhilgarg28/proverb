@@ -17,7 +17,7 @@ struct LinTok { _seal: () }
 #[c_abi]
 struct Wire { left: bool, right: bool }
 
-struct Foreign<T: ?Foreign> { pointer: Ptr<T>, now: Nat }
+struct Foreign<T: ?Discard + ?Foreign> { pointer: Ptr<T>, now: Nat }
 
 struct list { %rest: Nat }
 

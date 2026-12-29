@@ -17,7 +17,7 @@ struct LinTok { _seal: () }
 
 struct list { len: Nat, %rest: Nat }
 
-struct Foreign<T: ?Foreign> { p: Ptr<T> }
+struct Foreign<T: ?Discard + ?Foreign> { p: Ptr<T> }
 
 enum Opt { None, Some(bool) }
 
@@ -53,7 +53,7 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn on_any<T: ?Foreign>(x: &T) -> (result: val ()) {
+fn on_any<T: ?Discard + ?Foreign>(x: &T) -> (result: val ()) {
     return (())
 }
 
@@ -61,7 +61,7 @@ fn on_sized<T>(x: &T) -> (result: val ()) {
     return (())
 }
 
-fn main<T: ?Foreign>(a: &mut T) -> (result: val ()) {
+fn main<T: ?Discard + ?Foreign>(a: &mut T) -> (result: val ()) {
     var u: ();
     u := move a;
     return (())

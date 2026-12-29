@@ -16,11 +16,11 @@ use foundation::mem::{layout_align, layout_size};
 // block back to `A`, and a box is dropped as any value is.
 #[attr(Lang { item: "box" })]
 #[derive(!Discard)]
-pub struct Box<T: ?Discard, A: ?Discard + Allocator> {
+pub struct Box<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> {
     ..,
 }
 
-impl<T: ?Discard, A: ?Discard + Allocator> Box<T, A> {
+impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Box<T, A> {
     // The value as it is in the box.
     pub logic fn value(self: Snap<Self>) -> Snap<T>;
 
@@ -57,7 +57,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Box<T, A> {
 }
 
 // `b.*` is the value in the box.
-impl<T: ?Discard, A: ?Discard + Allocator> Deref for Box<T, A> {
+impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Deref for Box<T, A> {
     type Target = T;
 
     type Needs = ();
@@ -71,7 +71,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Deref for Box<T, A> {
         gives(@(unfold!(Self::shows(snap!(self), snap!(r)))));
 }
 
-impl<T: ?Discard, A: ?Discard + Allocator> DerefMut for Box<T, A> {
+impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> DerefMut for Box<T, A> {
     fn deref_mut(&mut self) -> (r: &mut T)
         needs(&<Self as Deref>::Needs)
         gives(
@@ -83,12 +83,12 @@ impl<T: ?Discard, A: ?Discard + Allocator> DerefMut for Box<T, A> {
 // An exclusive allocation between taking its old value and putting a
 // new one back. The receipt and empty cell stay together.
 #[derive(!Discard)]
-pub struct VacantBox<T: ?Discard, A: ?Discard + Allocator> {
+pub struct VacantBox<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> {
     ..,
 }
 
-impl<T: ?Discard, A: ?Discard + Allocator> VacantBox<T, A> {
-    pub fn fill<U: ?Discard>(self, x: U) -> (b: Box<U, A>)
+impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> VacantBox<T, A> {
+    pub fn fill<U: ?Discard + ?Send>(self, x: U) -> (b: Box<U, A>)
         needs(@(layout_size<T>() === layout_size<U>()), @(layout_align<T>() === layout_align<U>()))
         gives(@(Box::value(snap!(b)) === snap!(x)));
 
@@ -100,10 +100,10 @@ impl<T: ?Discard, A: ?Discard + Allocator> VacantBox<T, A> {
 // Layout equality allows reuse. The destination's predicate separately
 // authorizes reconstruction of the value and its logical fields.
 pub fn convert_box<
-    R: ?Discard,
-    T: ?Discard + Encode<R>,
-    U: ?Discard + Decode<R>,
-    A: ?Discard + Allocator,
+    R: ?Discard + ?Send,
+    T: ?Discard + ?Send + Encode<R>,
+    U: ?Discard + ?Send + Decode<R>,
+    A: ?Discard + ?Send + Allocator,
 >(b: Box<T, A>) -> (out: Box<U, A>)
     needs(
         valid: @(U::accepts(T::encoded(Box::value(snap!(b))))),

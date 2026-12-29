@@ -4,8 +4,8 @@
 
 use super::fill::Map;
 use super::{
-    Bound, BoundDecl, EnumDecl, Ev, FnResult, FnSig, Impl, LogicalTy, NeedsParam, Program, Shape,
-    StaticDecl, Stmt, StructDecl, Tm, TraitDecl, Ty, TyParam,
+    Bound, BoundDecl, EnumDecl, Ev, FnResult, FnSig, Impl, List, LogicalTy, NeedsParam, Program,
+    Shape, StaticDecl, Stmt, StructDecl, Tm, TraitDecl, Ty, TyParam,
 };
 use crate::proof_kernel::Inductive;
 use crate::shared::SharedTerm;
@@ -74,8 +74,8 @@ fn types(ts: &mut [Ty], m: &mut dyn Ids) {
     ts.iter_mut().for_each(|t| t.ids(m));
 }
 
-fn named<'a, T: 'a>(
-    xs: impl IntoIterator<Item = &'a mut (String, T)>,
+fn named<'a, N: 'a, T: 'a>(
+    xs: impl IntoIterator<Item = &'a mut (N, T)>,
     m: &mut dyn Ids,
     f: fn(&mut T, &mut dyn Ids),
 ) {
@@ -142,7 +142,7 @@ impl Ty {
                 body,
             } => {
                 for (bounds, _) in binders {
-                    named(bounds, m, |args, m| types(args, m));
+                    named(bounds, m, |args: &mut List<Ty>, m| types(args, m));
                 }
                 logicals.iter_mut().for_each(|a| a.ids(m));
                 body.ids(m);
@@ -243,6 +243,7 @@ impl StructDecl {
             sealed: _,
             align: _,
             foreign: _,
+            order: _,
         } = self;
         ty_params(type_params, m);
         logical(indices, m);
@@ -298,6 +299,10 @@ impl TraitDecl {
             indices,
             assocs: _,
             maybe_linear_assocs: _,
+            maybe_local: _,
+            maybe_local_assocs: _,
+            maybe_linear_params: _,
+            maybe_local_params: _,
             copy_assocs: _,
             assoc_bounds,
             supers,
@@ -369,7 +374,7 @@ impl Program {
                 b.ids(m);
             }
         });
-        named(self.bodies.iter_mut(), m, Stmt::ids);
+        self.bodies.ids(m);
         self.statics.iter_mut().for_each(|d| d.ids(m));
         named(&mut self.bound, m, BoundDecl::ids);
     }

@@ -5,11 +5,11 @@
 use super::check::Chk;
 use super::consts::{Written, written};
 use super::error::{CoreError, Rule};
-use super::functions::{Body, Functions};
+use super::functions::Functions;
 use super::lookup::declared as lookup;
 use super::naming::Table;
 use super::terms::mk;
-use super::{FOREIGN_REST, FnResult, FnSig, LogicalTy, Mode, Program, StructDecl, Ty, TyParam};
+use super::{FOREIGN_REST, FnResult, FnSig, LogicalTy, Mode, Program, Stmt, StructDecl, Ty, TyParam};
 use proverb_store::terms::Store;
 
 /// What stands only behind a borrow or a pointer in one declaration: the
@@ -187,10 +187,16 @@ impl<'p> Foreign<'p> {
 
     /// It reads the signatures of what the body calls, so it is asked again
     /// when one of them changes.
-    pub fn body(self, functions: &Functions<'p>, job: &Body<'p>) -> Chk<()> {
-        let here = self.within(&job.sig.type_params);
+    pub fn body(
+        self,
+        functions: &Functions<'_>,
+        name: &str,
+        scope: &'p [TyParam],
+        body: &Stmt,
+    ) -> Chk<()> {
+        let here = self.within(scope);
         let mut all = true;
-        written(job.body, &mut |w| {
+        written(body, &mut |w| {
             all = all
                 && match w {
                     Written::Argument(f, i, t) => {
@@ -200,22 +206,19 @@ impl<'p> Foreign<'p> {
                     Written::Const(_) => true,
                 }
         });
-        ok(job.name, all)
+        ok(name, all)
     }
 }
 
 /// `foreign.object.foreign` for what the program declares after the checked
-/// library `base` it extends.
+/// library `base` it extends, but for its bodies ([`Foreign::body`]).
 pub(super) fn check(
     st: &mut Store,
     p: &Program,
-    functions: &Functions<'_>,
     base: Option<&Program>,
 ) -> Chk<()> {
     let foreign = Foreign::of(p);
     super::consts::rows_after(p, base).try_for_each(|(table, i)| foreign.row(st, table, i))?;
     super::consts::signatures_after(p, base)
-        .try_for_each(|(name, sig)| foreign.signature(name, sig))?;
-    (functions.jobs(base).filter(|job| !job.checked))
-        .try_for_each(|job| foreign.body(functions, &job))
+        .try_for_each(|(name, sig)| foreign.signature(name, sig))
 }

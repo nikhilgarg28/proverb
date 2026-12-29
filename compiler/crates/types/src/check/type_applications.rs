@@ -135,6 +135,7 @@ impl Fcx<'_, '_> {
         let (argument, requirement) = match failure {
             Failure::Copy(i) => (actual[i], "Copy".to_owned()),
             Failure::Discard(i) => (actual[i], "Discard".to_owned()),
+            Failure::Send(i) => (actual[i], "Send".to_owned()),
             Failure::Bound(i) => (
                 goals[i].receiver,
                 self.cx.reader.item(goals[i].interface).name.clone(),
@@ -154,9 +155,13 @@ impl Fcx<'_, '_> {
                 return;
             }
         };
+        let lacks = match failure {
+            Failure::Send(_) => self.why_local(argument),
+            _ => None,
+        };
         let shown = self.show(argument);
         let applied = self.show(ty);
-        self.report(Diagnostic::new(
+        let d = Diagnostic::new(
             codes::GENERIC_REQUIREMENT,
             format!(
                 "`{shown}` does not satisfy `{requirement}` required by `{}`",
@@ -164,7 +169,8 @@ impl Fcx<'_, '_> {
             ),
             span,
             format!("`{applied}` requires `{shown}: {requirement}`"),
-        ));
+        );
+        self.report(d.noted(lacks));
     }
 
     /// Each logical argument of a struct or enum type has the type its

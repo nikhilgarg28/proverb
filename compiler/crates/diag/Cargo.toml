@@ -6,4 +6,5 @@ publish.workspace = true
 description = "The form every diagnostic takes, and its renderings; shared by every stage"
 
 [dependencies]
+memchr = "2"
 serde = { version = "1", features = ["derive"] }

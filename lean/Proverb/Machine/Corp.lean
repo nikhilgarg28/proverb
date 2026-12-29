@@ -474,6 +474,37 @@ theorem exchange_step {w : World S} (hw : Inv S w) {c : Nat} {x y : S.F.S c} {o 
   · simp only [Holding.single_ne _ e] at h ⊢
     exact h
 
+/-- `exchange_beside`: a change that is right together with a claim `b`,
+    which stays as it is. -/
+theorem exchange_beside_step {w : World S} (hw : Inv S w) {c : Nat} {b x y : S.F.S c}
+    {o : Holding S.F}
+    (ho : w.own = join (Holding.single c b) (join (Holding.single c x) o))
+    (E : ∀ v rest, (S.C c).books v (join (join b x) rest) →
+      (S.C c).books v (join (join b y) rest)) :
+    Inv S ⟨w.mem, join (Holding.single c b) (join (Holding.single c y) o)⟩ := by
+  have two : ∀ z : S.F.S c, join (Holding.single c b) (join (Holding.single c z) o)
+      = join (Holding.single (F := S.F) c (join b z)) o := by
+    intro z
+    funext t
+    simp only [Holding.join_apply]
+    by_cases e : c = t
+    · subst e
+      simp only [Holding.single_same, assoc]
+    · simp only [Holding.single_ne _ e, unit_left]
+  rw [two] at ho ⊢
+  exact exchange_step hw ho E
+
+/-- `no_claim` and `end_claim`: a claim to nothing, beside the others or not,
+    is the same to the books. -/
+theorem nothing_step (c : Nat) (o : Holding S.F) :
+    join (Holding.single (F := S.F) c empty) o = o := by
+  funext t
+  simp only [Holding.join_apply]
+  by_cases e : c = t
+  · subst e
+    simp only [Holding.single_same, unit_left]
+  · simp only [Holding.single_ne _ e, unit_left]
+
 /-! ### Adequacy -/
 
 /-- The runs a checked program can make: memory operations justified by a

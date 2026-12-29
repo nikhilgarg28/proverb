@@ -26,6 +26,8 @@ struct Bridged {
 /// A crate with the bridges of its tests, if it is built for these.
 #[derive(Clone, Default)]
 pub(super) struct BridgedCrate {
+    /// Its files as they were selected.
+    pub(super) source: Rows,
     pub(super) files: Rows,
     pub(super) wrappers: Arc<Vec<FileWrappers>>,
     /// the first trusted declaration
@@ -128,12 +130,14 @@ impl BridgedCrate {
     /// Look at every file, and keep nothing.
     pub(super) fn read(name: &str, mut files: Rows, tests: bool) -> Result<Self> {
         let trusted = files.iter().find_map(|file| Declaration::of(file));
+        let source = files.clone();
         let mut wrappers = vec![];
         if tests {
             let files = Arc::make_mut(&mut files).as_mut_slice();
             wrappers = crate::testing::add_report_wrappers(name, files)?;
         }
         Ok(Self {
+            source,
             files,
             wrappers: wrappers.into(),
             trusted,
@@ -225,6 +229,7 @@ fn follow(
         return Ok(None);
     }
     let to = BridgedCrate {
+        source: from.clone(),
         files: to.into(),
         wrappers: wrappers.into(),
         trusted,
