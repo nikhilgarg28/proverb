@@ -95,6 +95,20 @@ pub fn record(
 pub const INTRO: &str = "#image.intro";
 const RELATION: &str = "foundation::mem::reinterprets";
 
+/// Keep the entire typed array, including its length. Even an empty
+/// array occupies a position. No element observation, flattening or
+/// permission follows from this classification.
+pub(super) fn fixed_data(mut ty: &Ty) -> bool {
+    while let Ty::Array {
+        elem,
+        len: super::Len::Lit { .. },
+    } = ty
+    {
+        ty = elem;
+    }
+    treatment(ty) == Treatment::Data
+}
+
 fn exposed(
     k: &Kernel<'_>,
     st: &mut Store,
@@ -102,7 +116,7 @@ fn exposed(
     t: &Ty,
     v: Tm,
 ) -> Result<Vec<(Ty, Tm)>, &'static str> {
-    if treatment(t) == Treatment::Data {
+    if fixed_data(t) {
         return Ok(vec![(t.clone(), v)]);
     }
     if !k.destructible(t, module) {
@@ -111,13 +125,13 @@ fn exposed(
     let Some(slots) = record(k, st, module, t) else {
         return Err("a protected part or unknown layout must stay intact");
     };
-    if !slots.is_empty() {
+    if slots.iter().any(|(_, ty)| !fixed_data(ty)) {
         return Err("this move cannot preserve a protected part");
     }
     let fields = k.fields_of_named(st, t).ok_or("the fields are unknown")?;
     let mut out = vec![];
     for (name, ty) in fields {
-        if treatment(&ty) == Treatment::Data {
+        if fixed_data(&ty) {
             let value = k.part(st, &v, &RProj::Field(name));
             out.push((ty, value));
         }

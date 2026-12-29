@@ -59,10 +59,7 @@ type RecordKey = ((u128, u128), Vec<Ty>);
 
 impl At<'_, '_> {
     fn record_key(&mut self, ty: &Ty) -> Option<RecordKey> {
-        use super::{
-            layout,
-            protection::{self, Treatment},
-        };
+        use super::{layout, protection};
         let Ty::Named { name, .. } = ty else {
             return None;
         };
@@ -70,14 +67,16 @@ impl At<'_, '_> {
         if !d.proofs.is_empty()
             || !d.indices.is_empty()
             || d.coerce_field.is_some()
-            || !protection::record(self.kernel, self.store, self.module, ty)?.is_empty()
+            || protection::record(self.kernel, self.store, self.module, ty)?
+                .iter()
+                .any(|(_, t)| !protection::fixed_data(t))
         {
             return None;
         }
         let fields = self.kernel.fields_of_named(self.store, ty)?;
         let mut types = Vec::with_capacity(fields.len());
         for (_, t) in fields {
-            if protection::treatment(&t) != Treatment::Data
+            if !protection::fixed_data(&t)
                 && !matches!(&t, Ty::Tuple {elems, ..} if elems.is_empty())
             {
                 return None;

@@ -75,6 +75,13 @@ private def loanBound (P : Program) : Bool := Id.run do
     !loan "p" "A" "B" σ (.ty (.pi (c "True") proper))
 
 private def recordsAgree (base : Program) : Bool := Id.run do
+  let arrayKey := fun t =>
+    let d := {header with fields := [("prefix",t),("payload",word)]}
+    recordKey {base with structs := [d]} none (named "Header")
+  let zero := arrayKey (.array word (.lit 0))
+  unless zero.isSome && zero != arrayKey (.array (.int 8 false false) (.lit 0)) &&
+    (arrayKey (.array (named "Unknown") (.lit 0))).isNone &&
+    (arrayKey (.array (.array word (.lit 2)) (.lit 4))).isSome do return false
   let other := {header with name := "Other", fields := [("tag",.int 8 false false),("n",word)]}
   let check := fun d => MatchParts.compare {base with structs := [header,d]} none []
     (.slice (named "Header")) (.slice (named "Other"))

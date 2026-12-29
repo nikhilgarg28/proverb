@@ -5270,8 +5270,15 @@ def fitsAt (P : Program) : Nat → Ty → Bool
     | .ok (n,_), some children => decide (n ≤ P.maxSize) && children.all (fitsAt P fuel)
     | _, _ => false
 
+/-- Match primitive arrays at their exact type. The outer type and
+each literal count participate even at zero length. No array loses
+its position in the protected sequence. -/
+def fixedData : Ty → Bool
+  | .array elem (.lit _) => fixedData elem
+  | t => treatment t == .data
+
 /-- A caller can name a key only for an accessible record with no
-dependencies, protocol boundary or protected fields. Type sequence
+dependencies, protocol boundary or unaccounted fields. Type sequence
 fixes each offset by Storage.bytesTuple. Include the final alignment
 and size, even for a zero-sized record. -/
 def recordKey (P : Program) (m : Option String) (t : Ty) :
@@ -5279,9 +5286,10 @@ def recordKey (P : Program) (m : Option String) (t : Ty) :
   let .named n .. := t | none
   let d ← P.structs.find? (·.name == n)
   guard (d.proofs.isEmpty && d.indices.isEmpty && d.coerceField.isNone)
-  let [] ← record P m t | none
+  let slots ← record P m t
+  guard (slots.all fun s => fixedData s.2)
   let ts := (← fieldsOf P t).map Prod.snd
-  guard (ts.all fun u => (treatment u == .data || u == .tuple [] []))
+  guard (ts.all fun u => (fixedData u || u == .tuple [] []))
   guard (fitsAt P 64 t)
   return (← (Storage.bytesOf P t).toOption, ts)
 
@@ -5608,19 +5616,17 @@ end MatchParts
 
 namespace Protection
 
-/-- Restrict the initial rule to primitive data or accessible records
-whose fields have no opaque occurrences. A unit field has no children.
-A scalar contributes one typed leaf at offset zero. -/
+/-- An intact fixed array and a scalar each contribute a typed
+leaf. Keep every occurrence selected by the record classifier.
+A unit field has no children. -/
 def exposed (K : Logic KTm KTy) (P : Program) (m : Option String) (T : Ty)
     (v : KTm) : Option (List (Ty × KTm)) := do
-  match treatment T with
-  | .data => return [(T,v)]
-  | .intact =>
-    let [] ← record P m T | none
-    let fs ← fieldsOf P T
-    return fs.filterMap fun (n,t) =>
-      if treatment t == .data then some (t,K.part v (.field n)) else none
-  | _ => none
+  if fixedData T then return [(T,v)]
+  let slots ← record P m T
+  guard (slots.all fun s => fixedData s.2)
+  let fs ← fieldsOf P T
+  return fs.filterMap fun (n,t) =>
+    if fixedData t then some (t,K.part v (.field n)) else none
 
 /-- The name in a hand-written Core program could belong to another
 definition. Only a sealed proposition can have an image introduction.
