@@ -1,247 +1,166 @@
 import Reference.Shared
 
-/-! The resolved fragment has fixed declarations and parameter bindings, an
-if with a consuming call, optional field reads and a two-element swap. The
-indices, preconditions and array length come from the input. -/
-namespace Reference.Shared.Finish
+namespace Reference.Shared
 open Proverb.CoreSpec
-open Proverb.CoreSpec.Examples (LTy Ty)
 
-inductive Index where
-  | i | j
-  deriving DecidableEq
+inductive Problem where
+  | reject (id : String)
+  | gap (why : String)
+  deriving DecidableEq, Repr
 
-def Index.name : Index → String | .i => "i" | .j => "j"
+abbrev Status := Option Problem
+abbrev Enabled := String → Bool
+def allRules : Enabled := fun _ => true
 
-inductive Requirement where
-  | bound (index : Index)
-  | distinct (left right : Index)
+-- The walk is independent of rule availability. A missing rule cannot
+-- make its own duty disappear. Symbol tables contain resolved binding IDs.
+abbrev Names := List (String × Ty)
 
-inductive Tail where
-  | read (base field : String) (rest : Tail)
-  | swap (left right : Index)
+def atomType (w : World) (env : Names) : Atom → Option Ty
+  | .unit => some .unit
+  | .negativeUnsigned _ bits => some (.int bits false)
+  | .applied f _ => (w.functions.lookup f).map Header.result
+  | .num _ n s => some (.int n s)
+  | .bool _ => some .bool
+  | .localVar x => env.lookup x
+  | .field x f => do
+    let .record t ← env.lookup x | none
+    (← w.records.lookup t).fields.lookup f
+  | .construct t _ => some (.record t)
+  | .element x _ => do
+    let .array t _ ← env.lookup x | none
+    return t
 
-structure Source where
-  needs : List Requirement
-  body : Tail
-  addends : Nat × Nat
-
--- spec: types.array types.primitive values.modes.call-site types.struct
-structure Typed where
-  source : Source
-  header : Sig
-  length : Nat
-  swap : String
-
-structure CheckedSource where
-  typed : Typed
-  plan : SourcePlan
-
-structure Core where
-  header : Sig
-  body : Body
-
--- spec: const.eval.order const.eval.supplied
--- A pending length blocks typing. The concrete dependency here is a
--- closed addition of two literals at the 64-bit target.
-def lengthOf (p : Source) : Option Nat :=
-  let n := p.addends.1 + p.addends.2
-  if n < 2^64 then some n else none
-
--- spec: logic.hole.length fn.contract.discharge
-def requirement (n : Nat) : Requirement → NeedsParam LTy
-  | .bound x => ⟨"h" ++ x.name, logic.inBounds x.name (toString n)⟩
-  | .distinct x y => ⟨"hd", logic.ne x.name y.name⟩
-
--- spec: types.struct values.place ops.index
-def tailTypes (ps : List (String × Mode × Ty)) : Tail → Bool
-  | .read x f k =>
-    match ps.lookup x with
-    | some (_, T) => ((decls.fields T).bind (·.lookup f)).isSome && tailTypes ps k
-    | none => false
-  | .swap a b =>
-    match ps.lookup "xs", ps.lookup a.name, ps.lookup b.name with
-    | some (.mut, .array (.int 32 false false) _), some (_, .int 64 false true),
-      some (_, .int 64 false true) => true
-    | _, _, _ => false
-
--- spec: types.array elab.target-width fn.contract.discharge
-def typeStep (p : Source) : Option Nat → Change Typed
-  | none => .blocked "N"
-  | some n =>
-    let h := signature n (p.needs.map (requirement n))
-    if tailTypes h.params p.body then .advance ⟨p, h, n, "swap<u32>"⟩
-    else .gap "unsupported projection or call"
-
--- spec: core.ctx values.modes.meaning
-def initial (h : Sig) : Flow :=
-  { locals := h.params.map fun (x, m, t) =>
-      (x, {ty := t, access := if m == .val then .owned else .lent (m == .mut), content := .whole x})
-    logic := h.params.map (fun q => (q.1, logic.snap q.2.2)) ++ h.needs.map (fun q => (q.name, q.ty)) }
-
-def localPath (x : String) : Path := ⟨.loc x, []⟩
-
--- spec: elab.perm-search
--- These three resolved callees have no permission entries. Future
--- nonempty searches must choose bindings here, before lowering.
-def selectCall (f : String) (s t : Flow) : Option Call := do
-  let fs ← decls.sig (.fn f) []
-  guard fs.needs.isEmpty
-  return ⟨f, [], s, t⟩
-
--- spec: values.open.join values.drop values.drop.call logic.facts.exits
--- Both edges arrive. Only inherited proof facts can escape this block.
-def joinReader (s : Flow) : Option (Call × JoinSummary) := do
-  let some {access := .owned, content := .whole _, ty := .named "Reader" [] [] [], ..} := s.lookup "r"
-    | none
-  guard (s.holds.isEmpty && decls.dropImpl readerTy)
-  let arm := fun tag => s.addLogic [("arm", logic.variantEq .bool "c" tag [])]
-  let move := fun (a : Flow) => (a.setContent "r" .moved).forget (localPath "r")
-  let take ← selectCall "consume" (arm "true") (move (arm "true"))
-  let drop ← selectCall "drop<Reader>" (arm "false") (move (arm "false"))
-  -- Whole/moved disagreement is allowed before cleanup only. Use
-  -- actual post-call snapshots to establish the continuation.
-  for post in [take.after, drop.after] do
-    let some {content := .moved, ..} := post.lookup "r" | none
-  let common := s.logic.filter fun f => take.after.logic.contains f && drop.after.logic.contains f
-  let inherited := common.filterMap fun (x, t) => match t with
-    | .prop _ => some (x, Origin.before x)
-    | .snap => none
-  let edges := [("true", Arrival.mk take.after [] take.after),
-                ("false", Arrival.mk drop.before [.drop (localPath "r") drop] drop.after)]
-  return (take, ⟨edges, [localPath "r"], [], ["r"], inherited, { take.after with logic := common }⟩)
-
--- spec: elab.element values.exclusive.elements
--- Enumerate syntax duties independently of the set of rules installed.
 inductive Duty where
-  | index (x : Index)
-  | exclusivePair (a b : Index)
+  | neg (signed : Bool)
+  | literal (v : Int) (bits : Nat) (signed : Bool)
+  | same (inferred : Option Ty) (expected : Ty)
+  | place (type : Option Ty)
+  | fields (required actual : List String)
+  | copy (w : World) (d : Record)
+  | call (h : Option Header) (args : List (Mode × Option Ty))
+  | ignored (type : Option Ty)
+  | nonTail (type : Option Ty)
+  | element (w : World) (t : Option Ty)
+  | later (feature : String)
+  | require (id : String)
 
-def duties (a b : Index) : List Duty := [.index a, .index b, .exclusivePair a b]
+def Duty.id : Duty → String
+  | .neg .. => "ops.int.neg"
+  | .literal .. => "types.literal.range"
+  | .same .. => "types.primitive"
+  | .place .. => "values.place"
+  | .fields .. => "types.struct.literal"
+  | .copy .. => "types.class.copy"
+  | .call .. => "values.modes.call-site"
+  | .ignored .. => "ops.statement.value"
+  | .nonTail .. => "ops.statement.result"
+  | .element .. => "values.element.move"
+  | .later .. => "elab.table"
+  | .require id => id
 
-abbrev Separation := Index → Index → LTy
+def atomDuties (w : World) (env : Names) (a : Atom) : List Duty :=
+  match a with
+  | .unit | .bool _ => [.require "core.check.literal"]
+  | .negativeUnsigned n bits => [.neg false, .literal n bits false]
+  | .applied f x => [.call (w.functions.lookup f) [(.val,env.lookup x)], .require "core.check.call", .require "values.modes.bare"]
+  | .num n b s => [.literal n b s, .require "core.check.literal"]
+  | .localVar _ => [.place (atomType w env a), .require "values.modes.bare"]
+  | .field .. =>
+    let t := atomType w env a
+    [.place t, .require "types.struct",
+      .require (if t.any w.copyTy then "core.check.copy" else "values.open.owned")]
+  | .construct t fs =>
+    [.fields (((w.records.lookup t).map Record.fields).getD [] |>.map Prod.fst) (fs.map Prod.fst),
+     .later "aggregate packing"]
+  | .element .. => [.element w (atomType w env a), .later "by-value element"]
 
--- spec: core.check.apart
-def separation : Separation := fun a b => logic.ne a.name b.name
+def walk (w : World) (r : Ty) (env : Names) : Tree → List Duty
+  | .done => []
+  | .ret a => atomDuties w env a ++ [.same (atomType w env a) r, .require "core.check.return"]
+  | .bind x a k =>
+    atomDuties w env a ++ [.require "values.local", .require "core.check.assign"] ++
+      walk w r ((x,(atomType w env a).getD .unit)::env) k
+  | .call f x k =>
+    [.call (w.functions.lookup f) [(.val,env.lookup x)], .require "values.modes.bare",
+     .require (if (env.lookup x).any w.copyTy then "core.check.copy" else "core.check.move"),
+     .require "core.check.call", .require "core.check.end", .require "core.check.assign"] ++ walk w r env k
+  | .elements f x i j k =>
+    let t := atomType w env (.element x 0)
+    [.same (env.lookup i) Ty.word, .same (env.lookup j) Ty.word,
+     .call (w.functions.lookup f) [(.mut,t),(.mut,t)], .require "types.array",
+     .require "elab.element", .require "values.exclusive.elements", .require "logic.hole",
+     .require "logic.hole.fact", .require "elab.hole", .require "core.check.call.part",
+     .require "core.check.element", .require "core.check.apart", .require "core.check.call", .require "core.check.end", .require "core.check.assign"] ++
+      walk w r env k
+  | .branch c a b k =>
+    [.same (env.lookup c) .bool, .require "values.open.join", .require "elab.join",
+     .require "core.check.case", .require "core.check.join"] ++
+      walk w r env a ++ walk w r env b ++ walk w r env k
+  | .statement a k => atomDuties w env a ++ [.ignored (atomType w env a)] ++ walk w r env k
+  | .pending x t k => .later "deferred initialization" :: walk w r ((x,t)::env) k
+  | .assign _ a k => atomDuties w env a ++ [.later "reassignment"] ++ walk w r env k
+  | .valueIf c a b ignored k =>
+    [.same (env.lookup c) .bool] ++ atomDuties w env a ++ atomDuties w env b ++
+      [if ignored then .later "discarded conditional result" else .nonTail (atomType w env a)] ++
+      walk w r env k
 
-def obligation (rule : Option Separation) (n : Nat) (s : Flow) : Duty → Verdict Obligation
-  | .index x => .accept ⟨"elab.element", "xs[" ++ x.name ++ "]", logic.inBounds x.name (toString n), s⟩
-  | .exclusivePair a b => match rule with
-    | none => .unspecified "swap.apart"
-    | some apart => .accept ⟨"values.exclusive.elements", "swap.apart", apart a b, s⟩
+-- The fragment admits word comparisons in needs.
+def premiseDuties (env : Names) : Need → List Duty
+  | .bound x _ => [.same (env.lookup x) Ty.word]
+  | .apart x y | .lt x y => [.same (env.lookup x) Ty.word, .same (env.lookup y) Ty.word]
 
-def collect (f : α → Verdict β) : List α → Verdict (List β)
-  | [] => .accept []
-  | x :: xs => match f x with
-    | .accept y => match collect f xs with
-      | .accept ys => .accept (y :: ys)
-      | .reject r site => .reject r site
-      | .unspecified d => .unspecified d
-    | .reject r site => .reject r site
-    | .unspecified d => .unspecified d
+def duties (p : Input) : List Duty :=
+  let env := p.header.params.map fun (x,_,t) => (x,t)
+  p.world.records.flatMap (fun (_, d) =>
+    [Duty.copy p.world d] ++ if d.drop then [.require "values.drop"] else []) ++
+  [.require "elab.table", .require "elab.decides"] ++
+  p.header.needs.flatMap (premiseDuties env) ++ walk p.world p.header.result env p.body
 
--- spec: core.check.call core.check.call.part
--- Both loans end at the call. The new snapshots replace the two parts
--- of the array and swap's guarantees relate them to the old elements.
-def swapPost (s : Flow) (n : Nat) (a b : Index) : Flow :=
-  let update := fun old i v => withPath logic decls (arrayTy n) old [.elem i] v
-  let xs := update (update "xs" a.name "a'") b.name "b'"
-  let old := fun i => logic.elem (arrayTy n) "xs" i ""
-  let σ : Inst String LTy := { terms := [(finalName "a", "a'"), (finalName "b", "b'"),
-                                           ("a", old a.name), ("b", old b.name)] }
-  (s.setContent "xs" (.whole xs)).addLogic
-    ([("a'", logic.snap u32), ("b'", logic.snap u32)] ++
-      (["ha", "hb"].zip swapSig.gives).map fun (x, _, A) => (x, logic.subst σ A))
+def missing (e : Enabled) (p : Input) :=
+  ((duties p).find? (fun d => !e d.id)).map Duty.id
 
--- spec: values.open.join values.modes.bare values.exclusive.elements
-def checkTail (t : Typed) (take : Call) (j : JoinSummary) (rule : Option Separation) :
-    Tail → Verdict CheckedSource
-  | .read x f _ =>
-    match j.entry.lookup x with
-    | some {content := .moved, ..} => .reject "values.open.join" (x ++ "." ++ f)
-    | _ => .unspecified "live field binding"
-  | .swap a b =>
-    let s := j.entry
-    let goals := collect (obligation rule t.length s) (duties a b)
-    match selectCall t.swap s (swapPost s t.length a b), goals with
-    | none, _ => .unspecified "swap signature"
-    | _, .unspecified d => .unspecified d
-    | _, .reject r site => .reject r site
-    | some swap, .accept gs =>
-      let uses : At Use := [("if", .copy (localPath "c")), ("arg", .move (localPath "r")),
-        ("then", .call take), ("left", .copy (localPath a.name)),
-        ("right", .copy (localPath b.name)), ("swap", .call swap)]
-      .accept ⟨t, ⟨uses, [("if", j)], [], gs⟩⟩
+inductive Test (id : String) : Bool → Status → Prop
+  | pass : Test id true none
+  | fail : Test id false (some (.reject id))
 
--- spec: values.open.join
-def sourceStep (t : Typed) (rule : Option Separation) : Verdict CheckedSource :=
-  match joinReader (initial t.header) with
-  | none => .unspecified "branch"
-  | some (take, j) => checkTail t take j rule t.source.body
+def fits (v : Int) (w : Nat) (s : Bool) : Bool :=
+  if s then decide (-(2 ^ (w-1)) ≤ v ∧ v < 2 ^ (w-1)) else decide (0 ≤ v ∧ v < 2 ^ w)
 
--- spec: logic.hole elab.hole
--- All indices zero is a concrete countermodel to separation whenever
--- every assumption is an upper bound with positive length. A failed
--- lookup alone never licenses rejection (other solvers may apply).
-def holdsAtZero (n : Nat) : Requirement → Bool
-  | .bound _ => decide (0 < n)
-  | .distinct _ _ => false
+def scalar : Ty → Bool
+  | .int .. | .bool | .unit => true
+  | _ => false
 
-def discharge (t : Typed) (o : Obligation) : Verdict Binding :=
-  match o.context.logic.find? (fun q => decide (q.2 = o.goal)) with
-  | some (x, _) => .accept x
-  | none =>
-    if o.rule == "values.exclusive.elements" && t.source.needs.all (holdsAtZero t.length) then
-      .reject "elab.hole" o.site
-    else .unspecified o.site
+-- Each constructor discharges exactly its Duty.id. Deferred operations
+-- name an explicit frontier. A failed tactic never counts as a gap.
+inductive Typing : Duty → Status → Prop
+  | neg : Test "ops.int.neg" s r → Typing (.neg s) r
+  | literal : Test "types.literal.range" (fits v w s) r → Typing (.literal v w s) r
+  | primitive : Test "types.primitive" (decide (t = some u)) r → Typing (.same t u) r
+  | place : Typing (.place (some t)) none
+  | unresolved : Typing (.place none) (some (.gap "binding resolution"))
+  | fields {need actual : List String} : Test "types.struct.literal"
+      (need.length == actual.length && need.all actual.contains && actual.eraseDups.length == actual.length) r →
+      Typing (.fields need actual) r
+  | copy {w : World} {d : Record} :
+      Test "types.class.copy" (!d.copy || (!d.drop && d.fields.all (w.copyTy ·.2))) r →
+      Typing (.copy w d) r
+  | unknown : Typing (.call none args) (some (.gap "callee resolution"))
+  | call {h : Header} : Test "values.modes.call-site"
+      (decide (h.params.map (fun (_,m,t) => (m, some t)) = args)) r → Typing (.call (some h) args) r
+  | ignored : Test "ops.statement.value" (decide (t = some Ty.unit)) r → Typing (.ignored t) r
+  | nonTail : Test "ops.statement.result" (decide (t = some Ty.unit)) r → Typing (.nonTail t) r
+  | element {w : World} {t : Option Ty} :
+      Test "values.element.move" (t.any w.copyTy) r → Typing (.element w t) r
+  | later : Typing (.later feature) (some (.gap feature))
 
--- spec: elab.decides elab.join elab.element elab.perm-search
--- Every inherited proof remains in scope. New parameters and other
--- cleanup shapes are outside this slice and must not be silently skipped.
-def lower (c : CheckedSource) : Verdict Core :=
-  match collect (discharge c.typed) c.plan.goals with
-  | .reject r site => .reject r site
-  | .unspecified d => .unspecified d
-  | .accept terms =>
-    let encoded : Option Body := do
-      let [pi, pj, pd] := terms | none
-      let j ← c.plan.joins.lookup "if"
-      guard (j.listed.isEmpty && j.facts.all fun
-        | (x, .before y) => x == y
-        | _ => false)
-      let yes ← j.incoming.lookup "true"
-      let no ← j.incoming.lookup "false"
-      guard (yes.cleanup.isEmpty && c.plan.exits.isEmpty)
-      let [.drop ⟨.loc y, []⟩ drop] := no.cleanup | none
-      let .copy ⟨.loc cond, []⟩ ← c.plan.uses.lookup "if" | none
-      let .move ⟨.loc x, []⟩ ← c.plan.uses.lookup "arg" | none
-      let .call taken ← c.plan.uses.lookup "then" | none
-      let .copy ⟨.loc a, []⟩ ← c.plan.uses.lookup "left" | none
-      let .copy ⟨.loc b, []⟩ ← c.plan.uses.lookup "right" | none
-      let .call swap ← c.plan.uses.lookup "swap" | none
-      guard (swap.target == "swap<u32>")
-      let jump := Stmt.jump "J" []
-      return .join "J" [] [] (exchange "xs" a b pi pj pd swap.permissions)
-        (branch cond (consume taken.target x jump taken.permissions)
-                     (consume drop.target y jump drop.permissions))
-    match encoded with
-    | some body => .accept ⟨c.typed.header, body⟩
-    | none => .unspecified "join encoding"
 
--- A successful path requires an independent Core derivation for
--- precisely the body and signature that lowering produced.
-inductive Derives (p : Source) (rule : Option Separation) : Verdict Core → Prop
-  | typingGap {d} : typeStep p (lengthOf p) = .gap d → Derives p rule (.unspecified d)
-  | source {t r site} : typeStep p (lengthOf p) = .advance t →
-      sourceStep t rule = .reject r site → Derives p rule (.reject r site)
-  | gap {t site} : typeStep p (lengthOf p) = .advance t →
-      sourceStep t rule = .unspecified site → Derives p rule (.unspecified site)
-  | elaboration {t c r site} : typeStep p (lengthOf p) = .advance t →
-      sourceStep t rule = .accept c → lower c = .reject r site → Derives p rule (.reject r site)
-  | lowerGap {t c d} : typeStep p (lengthOf p) = .advance t →
-      sourceStep t rule = .accept c → lower c = .unspecified d → Derives p rule (.unspecified d)
-  | checked {t c out} : typeStep p (lengthOf p) = .advance t →
-      sourceStep t rule = .accept c → lower c = .accept out →
-      FnChecks logic decls out.header out.body → Derives p rule (.accept out)
+-- Dependencies on later stages do not constitute typing rules.
+-- The pipeline checks their availability and requires independent
+-- Source, Lower and Core derivations on success.
+inductive Each : List Duty → Status → Prop
+  | nil : Each [] none
+  | later {id : String} : Each ds v → Each (.require id::ds) v
+  | cons {v rest : Status} : Typing d v → Each ds rest → Each (d::ds) (v.or rest)
 
-end Reference.Shared.Finish
+end Reference.Shared

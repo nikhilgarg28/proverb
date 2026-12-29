@@ -1,0 +1,251 @@
+import Lean
+import Reference.FinishLogic
+
+/-! Test adapter only. Read the restricted fixtures, retaining all function
+bodies. Fail the build on unknown syntax. This is not a parser theorem. -/
+namespace Reference.Shared.Fixture
+open Lean Proverb.CoreSpec
+
+deriving instance Lean.ToExpr for Mode
+deriving instance Lean.ToExpr for Ty
+deriving instance Lean.ToExpr for Need
+deriving instance Lean.ToExpr for Atom
+deriving instance Lean.ToExpr for Tree
+deriving instance Lean.ToExpr for Record
+deriving instance Lean.ToExpr for Header
+deriving instance Lean.ToExpr for World
+deriving instance Lean.ToExpr for Input
+
+abbrev Parser := StateT (List String) (Except String)
+
+def peek : Parser String := do return (← get).headD ""
+def pop : Parser String := do
+  let x::xs ← get | throw "unexpected end"
+  set xs
+  return x
+
+def eat (s : String) : Parser Bool := do
+  if (← peek) != s then return false
+  discard pop
+  return true
+
+def want (s : String) : Parser Unit := do
+  let t ← pop
+  unless t == s do throw s!"expected {s}, found {t}"
+
+def commaList (stop : String) (p : Parser α) : Parser (List α) := do
+  let mut xs := []
+  while !(← eat stop) do
+    xs := (← p) :: xs
+    unless ← eat "," do want stop; break
+  return xs.reverse
+
+def nat (s : String) : Parser Nat := do
+  let some n := (s.replace "_" "").toNat? | throw s!"not a number {s}"
+  return n
+
+def simpleTy (s : String) : Parser Ty := do
+  if s == "bool" then return .bool
+  if s == "usize" then return Ty.word
+  if s.startsWith "i" || s.startsWith "u" then
+    return .int (← nat (s.drop 1).toString) (s.startsWith "i")
+  return .record s
+
+def ty (cs : List (String × Nat)) : Parser Ty := do
+  if ← eat "[" then
+    let t ← simpleTy (← pop)
+    want ";"
+    let s ← pop
+    let n ← match cs.lookup s with | some n => pure n | none => nat s
+    want "]"
+    return .array t n
+  simpleTy (← pop)
+
+def number (s : String) (neg : Bool) (hint : Ty) : Parser Atom := do
+  let digits := s.takeWhile fun c => c.isDigit || c == '_'
+  let n ← nat digits.toString
+  let suffix := (s.drop digits.toString.length).toString
+  let t ← if suffix == "" then pure hint else simpleTy suffix
+  let .int w signed false := t | throw "expected fixed-width integer context"
+  if neg && !signed then return .negativeUnsigned n w
+  return .num (if neg then -(Int.ofNat n) else n) w signed
+
+def atom (hint : Ty) : Parser Atom := do
+  let neg ← eat "-"
+  let x ← pop
+  if neg || x.toList.head?.any Char.isDigit then return ← number x neg hint
+  if x == "true" || x == "false" then return .bool (x == "true")
+  if ← eat "." then return .field x (← pop)
+  if ← eat "[" then
+    let n ← nat (← pop)
+    want "]"
+    return .element x n
+  if ← eat "(" then
+    let arg ← pop
+    want ")"
+    return .applied x arg
+  if ← eat "{" then
+    let fields ← commaList "}" do
+      let f ← pop
+      want ":"
+      let .num n _ _ ← number (← pop) false .unit | throw "expected integer field"
+      return (f,n)
+    return .construct x fields
+  return .localVar x
+
+def mutArg : Parser (String × String) := do
+  want "&"; want "mut"
+  let x ← pop
+  want "["
+  let i ← pop
+  want "]"
+  return (x,i)
+
+-- Only a function block has an implicit unit return. A branch falls through.
+partial def block (result : Ty) (outer : Bool) : Parser Tree := do
+  if ← eat "}" then return if outer then .ret .unit else .done
+  if ← eat "if" then
+    let x ← pop
+    want "{"
+    if (← peek).toList.head?.any Char.isDigit then
+      let a ← atom result
+      want "}"; want "else"; want "{"
+      let b ← atom result
+      want "}"
+      return .valueIf x a b false (← block result outer)
+    let yes ← block result false
+    let no ← if ← eat "else" then do want "{"; block result false else pure Tree.done
+    return .branch x yes no (← block result outer)
+  if ← eat "let" then
+    let x ← pop
+    let t ← if ← eat ":" then simpleTy (← pop) else pure result
+    if ← eat ";" then return .pending x t (← block result outer)
+    want "="
+    if x == "_" && (← eat "if") then
+      let c ← pop
+      want "{"
+      let a ← atom t
+      want "}"; want "else"; want "{"
+      let b ← atom t
+      want "}"; want ";"
+      return .valueIf c a b true (← block result outer)
+    let a ← atom t
+    want ";"
+    return .bind x a (← block result outer)
+  match ← get with
+  | f :: "(" :: "&" :: _ =>
+    want f; want "("
+    let (x,i) ← mutArg
+    want ","
+    let (y,j) ← mutArg
+    unless x == y do throw "two bases"
+    want ")"; want ";"
+    return .elements f x i j (← block result outer)
+  | x :: "=" :: _ =>
+    want x; want "="
+    let v ← atom result
+    want ";"
+    return .assign x v (← block result outer)
+  | _ =>
+    let a ← atom result
+    if ← eat ";" then
+      let k ← block result outer
+      if let .applied f x := a then return .call f x k
+      return .statement a k
+    want "}"
+    return .ret a
+
+def need (cs : List (String × Nat)) : Parser Need := do
+  want "@"; want "("
+  let x ← pop
+  let op ← pop
+  let y ← pop
+  want ")"
+  if op == "!" then throw "malformed comparison"
+  if op == "≠" then return .apart x y
+  unless op == "<" do throw "unsupported comparison"
+  if let some n := cs.lookup y then return .bound x n
+  return .lt x y
+
+def parse (cs : List (String × Nat)) : Parser (List Input) := do
+  let mut w : World := {}
+  let mut fs : List (String × Header × Tree) := []
+  while !(← get).isEmpty do
+    match ← pop with
+    | "use" =>
+      want "std"; want ":"; want ":"; want "mem"; want ":"; want ":"
+      let f ← pop
+      unless f == "swap" do throw "unknown import"
+      want ";"
+      let u := Ty.int 32 false
+      let sig : Header := {params := [("a",.mut,u),("b",.mut,u)], finalEquals := [("a","b"),("b","a")]}
+      w := {w with functions := (f,sig) :: w.functions}
+    | "struct" =>
+      let name ← pop
+      want "{"
+      let fields ← commaList "}" do
+        let x ← pop
+        want ":"
+        return (x, ← ty cs)
+      w := {w with records := (name,{fields}) :: w.records}
+    | "impl" =>
+      want "Drop"; want "for"
+      let name ← pop
+      unless (w.records.lookup name).isSome do throw "missing record"
+      w := {w with records := w.records.map fun (x,d) => (x,{d with drop := d.drop || x == name})}
+      for t in ["{","fn","drop","(","&","mut","self",")","{"] do want t
+      let b ← block .unit true
+      want "}"
+      fs := ("$method." ++ name,{params := [("self",.mut,.record name)],dropDef := true},b) :: fs
+    | "fn" =>
+      let name ← pop
+      want "("
+      let params ← commaList ")" do
+        let x ← pop
+        want ":"
+        let m ← if ← eat "&" then do want "mut"; pure Mode.mut else pure Mode.val
+        return (x,m, ← ty cs)
+      let mut result := Ty.unit
+      if ← eat "-" then
+        want ">"
+        let named ← eat "("
+        if named then discard pop; want ":"
+        result ← ty cs
+        if named then want ")"
+      let needs ← if ← eat "needs" then do want "("; commaList ")" (need cs) else pure []
+      want "{"
+      fs := (name,{params,result,needs},← block result true) :: fs
+    | t => throw s!"unsupported item {t}"
+  if fs.isEmpty then throw "no functions"
+  w := {w with functions := (fs.map fun (x,h,_) => (x,h)) ++ w.functions}
+  return fs.reverse.map fun (_,h,b) => ⟨w,h,b⟩
+
+def read (text : String) : Except String (List Input) := do
+  let code := String.intercalate " " ((text.splitOn "\n").map fun s => ((s.splitOn "//").headD "").trimAscii.toString)
+  let spaced := "{}()[]:;.,@&<>≠=+-".toList.foldl (fun s c =>
+    s.replace (String.singleton c) (" " ++ String.singleton c ++ " ")) (code.replace "!==" "≠")
+  let ts := (spaced.splitOn " ").filter (· != "")
+  let (body,cs) ← match ts.dropWhile (· != "const") with
+    | [] => pure (ts,[])
+    | ["const",x,":","usize","=",a,"+",b,";"] => do
+      let n ← (nat a).run' []
+      let m ← (nat b).run' []
+      unless n + m < 2^64 do throw "length overflows usize"
+      pure (ts.takeWhile (· != "const"),[(x,n+m)])
+    | _ => throw "expected closed addition"
+  (parse cs).run' body
+
+syntax "fixture% " str (" replacing " str " with " str)? : term
+elab_rules : term
+  | `(fixture% $path:str $[replacing $before:str with $after:str]?) => do
+      let .lit (.strVal source) ← Elab.Term.elabTerm (← `(include_str $path)) none
+        | throwError "expected source file"
+      let mut code := source
+      if let (some lhs, some rhs) := (before,after) then
+        code := source.replace lhs.getString rhs.getString
+        if code == source then throwError "mutation did not apply"
+      match read code with
+      | .error e => throwError "{path.getString}: {e}"
+      | .ok ps => return Lean.toExpr ps
+
+end Reference.Shared.Fixture

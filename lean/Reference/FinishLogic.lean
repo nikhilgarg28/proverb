@@ -1,0 +1,92 @@
+import Reference.FinishLower
+
+/-! A concrete instance for the tests, outside the judgments. No text
+encoding of propositions. Only the represented terms have typing rules. -/
+namespace Reference.Shared.Sample
+open Proverb.CoreSpec
+
+inductive Term where
+  | var (x : String)
+  | symmetry (proof : Term)
+  | numeral (n : Nat)
+  | value (c : Const)
+  | field (base : Term) (f : String)
+  | elem (base i : Term)
+  | write (base i newValue : Term)
+  | opaque
+  deriving DecidableEq
+
+inductive SortOf where
+  | equal (x y : Term)
+  | snap | lt (i j : Term) | ne (i j : Term) | arm (cond : Term) (tag : String) | unavailable
+  deriving DecidableEq
+
+def infer (ctx : List (String × SortOf)) : Term → Option SortOf
+  | .var x => ctx.lookup x
+  | .symmetry p => do
+    let .ne i j ← infer ctx p | none
+    return .ne j i
+  | _ => none
+
+def lookup (ctx : List (String × SortOf)) (q : SortOf) : Option Term :=
+  (ctx.find? fun p => decide (p.2 = q)).map (fun p => .var p.1)
+
+def search : Search Term SortOf where
+  fact ctx q := lookup ctx q <|> match q with
+    | .ne i j => (lookup ctx (.ne j i)).map Term.symmetry
+    | _ => none
+  -- Resolved goals in this suite contain variables. No closed computation.
+  compute _ := none
+  linear _ _ := none
+
+def logic : Logic Term SortOf where
+  var := .var
+  hasType ctx t A := infer ctx t = some A
+  snap _ := .snap
+  eqAt _ x y := some (.equal x y)
+  subst σ A := match A with
+    | .equal (.var x) (.var y) => .equal ((σ.terms.lookup x).getD (.var x)) ((σ.terms.lookup y).getD (.var y))
+    | other => other
+  substTm _ t := t
+  mentionsFinal _ := false
+  occurs _ _ := false
+  occursTm x t := decide (t = .var x)
+  typeVarContext _ _ := []
+  conv _ _ A B := A = B
+  convTy _ _ A B := A = B
+  const := .value
+  fnAddr _ := .opaque
+  part
+    | t, .field f => .field t f
+    | t, .elem i => .elem t i
+    | _, _ => .opaque
+  withPart
+    | _, t, .elem i, g => .write t i (g (.elem t i))
+    | _, _, _, _ => .opaque
+  len _ _ := .opaque
+  count _ _ := .opaque
+  lenOf
+    | .lit n => .numeral n
+    | .param x => .var x
+  elem _ t i _ := .elem t i
+  range _ _ _ _ _ := .opaque
+  indexFits _ _ := .opaque
+  struct _ _ := .opaque
+  variant _ _ _ := .opaque
+  tuple _ _ := .opaque
+  array _ _ := .opaque
+  repeated _ _ _ := .opaque
+  constParam := .var
+  isVariant _ _ _ := .unavailable
+  variantEq _ t v _ := .arm t v
+  falseProp := .unavailable
+  indexModel _ i := i
+  primValue _ _ _ _ _ := none
+  defined A _ := A
+  inBounds := .lt
+  rangeIn _ _ _ := .unavailable
+  ne := .ne
+  outside _ _ _ := .unavailable
+  rangesApart _ _ _ _ := .unavailable
+
+end Reference.Shared.Sample
