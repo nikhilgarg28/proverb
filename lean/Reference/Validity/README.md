@@ -733,6 +733,36 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Statement results and deliberate discard
+
+[StmtGate](StmtGate.lean) applies the replacement in accepted chapter
+146 to a running `e;` before specialization. A generic `T` fails even
+for a caller that instantiates it with unit. Unit, never, proof and
+proof-only tuple results pass this gate. The expression still owes all
+ordinary linear and cleanup checks. In logic code the older discard
+rule still applies.
+
+[StmtCheck](StmtCheck.lean) composes that choice with the [path
+judgment](StmtPaths.lean). A non-tail block without a semicolon must give
+unit on every normal path. A tail forwards every result. [StmtFinish](StmtFinish.lean)
+checks the continuation and the absence of a required result after a
+final semicolon. The statement rule takes typed paths as input. It does
+not compute reachability from the source syntax.
+
+[StmtRun](StmtRun.lean) sends the state after evaluation to cleanup and
+retains the call's versioned facts. The wildcard in `let _ = x;` leaves
+a variable in place. [StmtBinding](StmtBinding.lean) checks the distinct
+effect of a named binding such as `_gone`. [StmtBlock](StmtBlock.lean)
+checks scoped uses and exports of proof components after elaboration.
+[StmtMixed](StmtMixed.lean) projects the mixed-block examples onto these
+operations. Full join and loop propagation remain open.
+
+[StmtRelay](StmtRelay.lean) proves that ignoring a proof and borrowing
+the same share again leaves the permission available and passes the
+erased call graph check. The accepting charter example lives on #951.
+The P0300 implementation limitation is tracked separately there. These
+proofs do not establish compiler parity.
+
 ### Authority on foreign entry
 
 Start with a selected function and its complete resolved signature.

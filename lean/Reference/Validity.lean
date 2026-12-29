@@ -831,6 +831,17 @@ import Reference.Validity.EntryRoute
 import Reference.Validity.EntryIssue
 import Reference.Validity.EntryHistory
 import Reference.Validity.EntryExamples
+import Reference.Validity.StmtUse
+import Reference.Validity.StmtPaths
+import Reference.Validity.StmtGate
+import Reference.Validity.StmtCheck
+import Reference.Validity.StmtRun
+import Reference.Validity.StmtExamples
+import Reference.Validity.StmtBinding
+import Reference.Validity.StmtRelay
+import Reference.Validity.StmtFinish
+import Reference.Validity.StmtBlock
+import Reference.Validity.StmtMixed
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases

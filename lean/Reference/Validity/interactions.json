@@ -8472,5 +8472,74 @@
         "scope": "A by-value Abort call satisfies the boundary contract with the required authority and cannot satisfy it without that authority."
       }
     ]
+  },
+  "Ignoring a result and completing a block": {
+    "rules": [
+      "fn.erase",
+      "logic.facts.exits",
+      "ops.reachable",
+      "ops.statement.result",
+      "ops.statement.value",
+      "perm.deed",
+      "types.class.copy.param",
+      "values.drop.call",
+      "values.drop.discharges"
+    ],
+    "open": "Derive the expression and path inputs from full typed programs. Finish branch joins, unreachable source locations and the other charter clients.",
+    "evidence": [
+      {
+        "proof": "StmtGate.proofs_copy",
+        "rules": [
+          "ops.statement.value",
+          "types.class.copy.param"
+        ],
+        "scope": "Every admitted tuple of proofs is Copy, independently of the classification of runtime data."
+      },
+      {
+        "proof": "StmtCheck.linear",
+        "rules": [
+          "ops.statement.result",
+          "ops.statement.value",
+          "values.drop.discharges"
+        ],
+        "scope": "A linear result on any arriving alternative rejects both implicit and explicit discard."
+      },
+      {
+        "proof": "StmtRun.ran",
+        "rules": [
+          "ops.statement.result",
+          "ops.statement.value",
+          "values.drop.call"
+        ],
+        "scope": "The written-type decision precedes ordinary evaluation. Cleanup starts from the resulting state and carries all the versioned facts into the continuation."
+      },
+      {
+        "proof": "StmtRelay.extra",
+        "rules": [
+          "ops.statement.result",
+          "ops.statement.value",
+          "fn.erase",
+          "perm.deed"
+        ],
+        "scope": "A discarded proof followed by a repeated read of the same shared charter permission preserves that permission and passes erasure."
+      },
+      {
+        "proof": "StmtBlock.discarded",
+        "rules": [
+          "ops.statement.result",
+          "ops.statement.value",
+          "logic.facts.exits"
+        ],
+        "scope": "A proof-valued statement leaves the enclosing runtime state alone and exports no inner facts when its block ends."
+      },
+      {
+        "proof": "StmtFinish.unreachable",
+        "rules": [
+          "ops.statement.result",
+          "ops.reachable"
+        ],
+        "scope": "A continuation is unreachable exactly if every outgoing path transfers control elsewhere."
+      }
+    ]
   }
 }

@@ -3203,6 +3203,43 @@ example : RuleTask.apply (some (Transforms.EntrySignature.stage
     {unary with inputs := [⟨.shared,.data 32⟩]})) .pending = .reject () := rfl
 end
 
+section
+open Validity.StmtExamples (calls value)
+open Validity.StmtGate (Written)
+
+example : RuleTask.apply (some (Transforms.StmtGate.stage (.param 9) .runningSemi))
+    .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.StmtGate.stage .permission .runningSemi))
+    .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.StmtGate.stage .other .ignore))
+    .pending = .advance (.filled .semi) := rfl
+
+example : RuleTask.apply (some (Transforms.StmtGate.stage
+    (.tuple [⟨.take,.proof,.rigid 0⟩,⟨.take,.proof,.rigid 1⟩]) .runningSemi))
+    .pending = .advance (.filled .semi) := rfl
+
+example : RuleTask.apply (some (Transforms.StmtGate.stage
+    (.tuple [⟨.take,.proof,.rigid 0⟩,⟨.take,.logical,.rigid 1⟩]) .runningSemi))
+    .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.StmtCheck.stage calls .bare ⟨.other,[value 0]⟩))
+    .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.StmtBinding.stage false .named 8))
+    .pending = .advance (.filled ⟨none,some 8⟩) := rfl
+
+example : RuleTask.apply (some (Transforms.StmtBlock.stage
+    [.enter,.gives [4],.leave [],.use [4]] [[]])) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.StmtBlock.stage
+    [.enter,.gives [4],.leave [4],.use [4]] [[]])) .pending = .advance (.filled [[4]]) := rfl
+
+example : RuleTask.apply (some (Transforms.StmtFinish.block calls .bare .next
+    ⟨.never,[⟨.exits 1,0⟩,⟨.exits 2,0⟩]⟩)) .pending = .reject (.inr ()) := rfl
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -3642,7 +3679,13 @@ run_cmd do
         `Reference.Validity.EntryRequirements, `Reference.Validity.EntrySignature,
         `Reference.Validity.EntryBody, `Reference.Validity.EntryRoute,
         `Reference.Validity.EntryIssue, `Reference.Validity.EntryHistory,
-        `Reference.Validity.EntryExamples].any
+        `Reference.Validity.EntryExamples,
+        `Reference.Validity.StmtUse, `Reference.Validity.StmtPaths,
+        `Reference.Validity.StmtGate, `Reference.Validity.StmtCheck,
+        `Reference.Validity.StmtRun, `Reference.Validity.StmtExamples,
+        `Reference.Validity.StmtBinding, `Reference.Validity.StmtRelay,
+        `Reference.Validity.StmtFinish, `Reference.Validity.StmtBlock,
+        `Reference.Validity.StmtMixed].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

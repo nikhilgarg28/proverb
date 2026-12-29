@@ -3019,6 +3019,54 @@
     }
   },
   "Source checking": {
+    "StmtMixed": {
+      "Reference.Validity.StmtMixed.test": ["assigned", "bad_tail", "branches", "closed", "conjunction", "different", "discarded", "keep", "learn", "local_loop", "lost", "nested", "old_copy", "one_arm", "rebound", "reflexive", "selected", "stale", "wrong_inside"]
+    },
+    "StmtBlock": {
+      "Reference.Validity.StmtBlock.step": ["discarded", "exported", "lexical"],
+      "Reference.Validity.StmtBlock.subset": ["included"],
+      "evidence": ["restored"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.StmtBlock.run": ["ran"],
+      "verdict Reference.Validity.StmtBlock.step": ["stepped"]
+    },
+    "StmtFinish": {
+      "Reference.Validity.Stage.check": ["data_end", "exits", "no_result", "proof_end", "semicolon", "unreachable"],
+      "Reference.Validity.StmtFinish.fits": ["fit"],
+      "stage": ["block", "stage"],
+      "verdict Reference.Validity.StmtFinish.finish": ["finished"]
+    },
+    "StmtRelay": {
+      "Reference.Validity.Stage.check": ["erased", "proof"],
+      "Reference.Validity.StmtRelay.twice": ["extra", "preserved", "same"]
+    },
+    "StmtExamples": {
+      "Reference.Validity.Stage.check": ["on_purpose"],
+      "Reference.Validity.StmtExamples.stmt": ["bare", "conditional", "effects", "generic", "linear", "ordinary", "permission", "result", "units", "variable_result"],
+      "stage": ["halve", "tick"]
+    },
+    "StmtRun": {
+      "Reference.Validity.Stage.check": ["ignored", "leaves_variable", "linear", "no_skip"],
+      "evidence": ["facts"],
+      "stage": ["stage", "variableRead"],
+      "verdict Reference.Validity.StmtRun.run": ["ran"]
+    },
+    "StmtCheck": {
+      "Reference.Validity.Stage.check": ["bare", "every", "intentional", "linear", "proof", "same_cleanup", "tail", "wrong_type"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.StmtCheck.check": ["checked"]
+    },
+    "StmtPaths": {
+      "Reference.Validity.Stage.check": ["bare", "linear", "missing", "split", "tail", "total"],
+      "evidence": ["each"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.StmtPaths.check": ["checked"]
+    },
+    "StmtUse": {
+      "Reference.Validity.Stage.check": ["discarded", "diverges", "forwarded", "linear", "normal"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.StmtUse.check": ["checked"]
+    },
     "EntryExamples": {
       "Reference.Validity.Stage.check": ["again", "borrowed_main", "borrows", "elided_gives", "elided_needs", "explicit_guard", "input_proof", "launcher", "needs_proof", "plain", "private_proof", "proof_main", "results", "takes", "threaded", "twice"],
       "evidence": ["required"],
@@ -4374,6 +4422,20 @@
     }
   },
   "Source typing": {
+    "StmtBinding": {
+      "Reference.Validity.StmtBinding.after": ["copied", "moved", "named"],
+      "Reference.Validity.StmtExamples.stmt": ["unbounded"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.StmtBinding.bind": ["bound"]
+    },
+    "StmtGate": {
+      "Reference.Validity.Stage.check": ["generic", "intentional", "mixed"],
+      "Reference.Validity.StmtGate.allowed": ["classified"],
+      "Reference.Validity.StmtGate.proofPart": ["proof_part"],
+      "evidence": ["proofs_copy"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.StmtGate.read": ["read_iff"]
+    },
     "EnumMarker": {
       "Reference.Validity.Stage.check": ["enumeration", "rejects", "unmarked"],
       "evidence": ["logical", "structural"],

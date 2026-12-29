@@ -7605,7 +7605,9 @@
           "ElideCode.removed",
           "ElideCode.splice",
           "ElideCases.halves_join",
-          "ElideCases.arguments"
+          "ElideCases.arguments",
+          "StmtRelay.erased",
+          "StmtRelay.extra"
         ]
       },
       {
@@ -12475,6 +12477,43 @@
       "litmus/logic-hole/snapshot-cases.reject.prvb": "HoleArm.replace",
       "litmus/unfold-term/unfolding-equations-lemmas.accept.prvb": "ScopeCases.substitution"
     }
+  },
+  "logic.facts.exits": {
+    "open": "Cover joins of all arriving paths, writes, loop backs, kept proofs, binder scope and exact proposition identity. Check the seven direct cases.",
+    "parts": [
+      {
+        "quote": "A fact that a statement inside a block establishes, such as a call's `gives`, ends with that block.",
+        "scope": "At block exit restore the enclosing lexical frame and expose only checked result components. Keys name propositions at their captured versions. The proof checker supplies projections, including those of a returned conjunction.",
+        "proofs": [
+          "StmtBlock.included",
+          "StmtBlock.stepped",
+          "StmtBlock.ran",
+          "StmtBlock.restored",
+          "StmtBlock.lexical",
+          "StmtBlock.discarded",
+          "StmtBlock.exported",
+          "StmtMixed.keep",
+          "StmtMixed.learn",
+          "StmtMixed.selected",
+          "StmtMixed.local_loop",
+          "StmtMixed.branches",
+          "StmtMixed.nested",
+          "StmtMixed.assigned",
+          "StmtMixed.rebound",
+          "StmtMixed.conjunction",
+          "StmtMixed.reflexive",
+          "StmtMixed.discarded",
+          "StmtMixed.wrong_inside",
+          "StmtMixed.one_arm",
+          "StmtMixed.bad_tail",
+          "StmtMixed.different",
+          "StmtMixed.closed",
+          "StmtMixed.lost",
+          "StmtMixed.stale",
+          "StmtMixed.old_copy"
+        ]
+      }
+    ]
   },
   "logic.facts.flow": {
     "open": "Extend these branch and short-circuit contexts to general expressions and statements.",
@@ -17626,6 +17665,20 @@
       }
     ]
   },
+  "ops.reachable": {
+    "open": "Compute reachability from the complete control syntax and report the first unreachable point. Check loop and assembly targets, nested items and diagnostics.",
+    "parts": [
+      {
+        "quote": "A statement that control flow cannot reach is rejected, in runtime, logical and proof code alike.",
+        "scope": "Given the typed outgoing paths of a statement, a following statement requires at least one normal path. Neither a proof type nor a binding changes the result.",
+        "proofs": [
+          "StmtFinish.finished",
+          "StmtFinish.unreachable",
+          "StmtFinish.exits"
+        ]
+      }
+    ]
+  },
   "ops.result-facts": {
     "open": "Prove the other operators, contracts and the facts made available to callers.",
     "parts": [
@@ -17658,6 +17711,248 @@
         "scope": "The proved primitive step is exact on fitting inputs. This does not establish proof search at the use or absence of emitted checks."
       }
     ]
+  },
+  "ops.statement.result": {
+    "complete": "At the resolved statement and continuation boundary, cover every written path supplied by expression analysis. The running semicolon sentence is governed by chapter 146. A separate gate handles its restricted types before the ordinary cleanup obligation. Typed inputs include path destinations, duties, versions, and contributions from completed proof checking. The lexical projections check the uses and exports in mixed blocks. Other rules determine expression typing, proof search, the set of paths, and the diagnostic location.",
+    "parts": [
+      {
+        "quote": "A non-tail block-form expression used as a statement without `;` has unit result on every normally completing path.",
+        "scope": "Every normally arriving alternative must be unit without a semicolon. A control transfer imposes no result condition.",
+        "exhaustive": "For arbitrary path lists, success is equivalent to the unit predicate on each normal result. Splitting or concatenating branch lists preserves every checked output and the order.",
+        "proofs": [
+          "StmtUse.normal",
+          "StmtPaths.bare",
+          "StmtPaths.checked",
+          "StmtPaths.total",
+          "StmtPaths.each",
+          "StmtPaths.split",
+          "StmtCheck.bare",
+          "StmtCheck.every",
+          "StmtExamples.bare",
+          "StmtFinish.fit",
+          "StmtFinish.finished",
+          "StmtFinish.unreachable",
+          "StmtFinish.exits"
+        ]
+      },
+      {
+        "quote": "With `;`, it may produce a value only if ordinary discard/drop rules permit discarding it.",
+        "scope": "In running code enforce the replacement in RFC 0146. In logic code retain ordinary cleanup. A semicolon discards the expression result, including proof results. A final semicolon cannot supply a required value.",
+        "exhaustive": "A successful running statement passes the written-type guard and every required cleanup. The discarded operand leaves a unit result on all normal paths. A typed proof can be discarded without moving the borrowed share. A failed cleanup on even one path prevents acceptance.",
+        "authority": {
+          "chapter": "spec/146-proposed-ignored-values.md",
+          "rfc": "0146",
+          "passage": "2026-12-25 and not yet built.** In `ops.statement.result` (chapter 6), it replaces the sentence that lets a `;` discard a value."
+        },
+        "proofs": [
+          "StmtUse.checked",
+          "StmtUse.discarded",
+          "StmtPaths.missing",
+          "StmtGate.read_iff",
+          "StmtCheck.checked",
+          "StmtCheck.wrong_type",
+          "StmtCheck.intentional",
+          "StmtCheck.same_cleanup",
+          "StmtCheck.proof",
+          "StmtRun.ran",
+          "StmtExamples.effects",
+          "StmtFinish.semicolon",
+          "StmtFinish.proof_end",
+          "StmtFinish.data_end",
+          "StmtFinish.no_result",
+          "StmtBinding.bound",
+          "StmtBinding.named",
+          "StmtBinding.copied",
+          "StmtBinding.moved",
+          "StmtBinding.unbounded",
+          "StmtRelay.proof",
+          "StmtRelay.erased",
+          "StmtRelay.same",
+          "StmtRelay.preserved",
+          "StmtRelay.extra"
+        ]
+      },
+      {
+        "quote": "A tail expression supplies the block's result; a divergent path need not produce unit.",
+        "scope": "A tail supplies its own result on each completing path. Forward an explicitly returned proof and its checked components across a block. Statement-local facts stay in the block. An exit can bypass the next statement.",
+        "exhaustive": "For every path list the tail preserves the original values, destinations and post-expression states and adds no cleanup. On divergent paths every position forwards the control transfer unchanged. A path that returns or aborts needs no block value.",
+        "proofs": [
+          "StmtUse.forwarded",
+          "StmtUse.diverges",
+          "StmtPaths.tail",
+          "StmtCheck.tail",
+          "StmtFinish.exits",
+          "StmtFinish.no_result",
+          "StmtBlock.included",
+          "StmtBlock.stepped",
+          "StmtBlock.ran",
+          "StmtBlock.restored",
+          "StmtBlock.lexical",
+          "StmtBlock.discarded",
+          "StmtBlock.exported",
+          "StmtMixed.keep",
+          "StmtMixed.learn",
+          "StmtMixed.selected",
+          "StmtMixed.local_loop",
+          "StmtMixed.branches",
+          "StmtMixed.nested",
+          "StmtMixed.assigned",
+          "StmtMixed.rebound",
+          "StmtMixed.conjunction",
+          "StmtMixed.reflexive",
+          "StmtMixed.discarded",
+          "StmtMixed.wrong_inside",
+          "StmtMixed.one_arm",
+          "StmtMixed.bad_tail",
+          "StmtMixed.different",
+          "StmtMixed.closed",
+          "StmtMixed.lost",
+          "StmtMixed.stale",
+          "StmtMixed.old_copy"
+        ]
+      },
+      {
+        "quote": "A semicolon never abandons a linear obligation.",
+        "scope": "No spelling that discards a result discharges a linear duty.",
+        "exhaustive": "The plan for a whole linear result has no constructor. Even when all other paths can finish, a single outstanding obligation rejects.",
+        "proofs": [
+          "StmtUse.linear",
+          "StmtPaths.linear",
+          "StmtCheck.linear",
+          "StmtRun.linear",
+          "StmtExamples.linear"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/logic-facts/ignored-expression-move-capture-variant-2.reject.prvb": "StmtBinding.moved",
+      "litmus/logic-facts/ignored-expression-move-capture-variant-3.reject.prvb": "StmtBinding.unbounded",
+      "litmus/logic-facts/ignored-expression-move-capture.accept.prvb": "StmtBinding.copied",
+      "litmus/logic-facts/mixed-proof-blocks-variant-10.reject.prvb": "StmtMixed.wrong_inside",
+      "litmus/logic-facts/mixed-proof-blocks-variant-11.reject.prvb": "StmtMixed.one_arm",
+      "litmus/logic-facts/mixed-proof-blocks-variant-12.accept.prvb": "StmtMixed.rebound",
+      "litmus/logic-facts/mixed-proof-blocks-variant-13.accept.prvb": "StmtMixed.local_loop",
+      "litmus/logic-facts/mixed-proof-blocks-variant-14.reject.prvb": "StmtMixed.bad_tail",
+      "litmus/logic-facts/mixed-proof-blocks-variant-15.reject.prvb": "StmtMixed.different",
+      "litmus/logic-facts/mixed-proof-blocks-variant-16.reject.prvb": "StmtMixed.closed",
+      "litmus/logic-facts/mixed-proof-blocks-variant-17.accept.prvb": "StmtMixed.keep",
+      "litmus/logic-facts/mixed-proof-blocks-variant-18.accept.prvb": "StmtMixed.learn",
+      "litmus/logic-facts/mixed-proof-blocks-variant-19.accept.prvb": "StmtMixed.discarded",
+      "litmus/logic-facts/mixed-proof-blocks-variant-2.accept.prvb": "StmtMixed.branches",
+      "litmus/logic-facts/mixed-proof-blocks-variant-20.accept.prvb": "StmtMixed.old_copy",
+      "litmus/logic-facts/mixed-proof-blocks-variant-3.accept.prvb": "StmtMixed.reflexive",
+      "litmus/logic-facts/mixed-proof-blocks-variant-4.accept.prvb": "StmtMixed.selected",
+      "litmus/logic-facts/mixed-proof-blocks-variant-5.accept.prvb": "StmtMixed.selected",
+      "litmus/logic-facts/mixed-proof-blocks-variant-6.accept.prvb": "StmtMixed.nested",
+      "litmus/logic-facts/mixed-proof-blocks-variant-7.reject.prvb": "StmtMixed.lost",
+      "litmus/logic-facts/mixed-proof-blocks-variant-8.accept.prvb": "StmtMixed.conjunction",
+      "litmus/logic-facts/mixed-proof-blocks-variant-9.reject.prvb": "StmtMixed.stale",
+      "litmus/logic-facts/mixed-proof-blocks.accept.prvb": "StmtMixed.assigned",
+      "litmus/logic-fn/final-semicolon-no-result-variant-2.reject.prvb": "StmtFinish.proof_end",
+      "litmus/logic-fn/final-semicolon-no-result.reject.prvb": "StmtFinish.data_end",
+      "litmus/logic-unreachable/diverging-initializers-variant-2.reject.prvb": "StmtFinish.no_result",
+      "litmus/logic-unreachable/diverging-initializers-variant-3.reject.prvb": "StmtFinish.no_result",
+      "litmus/logic-unreachable/diverging-initializers.reject.prvb": "StmtFinish.exits",
+      "litmus/type-numeric/statement-linear.accept.prvb": "StmtExamples.linear",
+      "litmus/type-numeric/statement-linear.reject.prvb": "StmtExamples.linear",
+      "litmus/type-numeric/statement-result.reject.prvb": "StmtExamples.bare"
+    }
+  },
+  "ops.statement.value": {
+    "complete": "Apply accepted RFC 0146 to resolved types before specialization. For each statement and each normal path check the written result class, then the ordinary cleanup relation. Expression evaluation, class resolution and proof elaboration are parameters. Explicit wildcard binding of a variable does not consume it. Any outstanding duty stays with the place.",
+    "parts": [
+      {
+        "quote": "In running code, unless its value is linear, the type of the expression in a statement `e;` is `()`, `!`, a proof, or a tuple of proofs only.",
+        "scope": "A plain running statement admits only unit, never, proofs and tuples of proof components. Check the type of the whole expression, including if and match.",
+        "exhaustive": "Inspect every tuple component, independent of layout or the availability of a trivial destructor. The same rule handles erased calls and runtime calls. Logic statements keep the earlier cleanup judgment.",
+        "proofs": [
+          "StmtGate.proof_part",
+          "StmtGate.classified",
+          "StmtGate.proofs_copy",
+          "StmtGate.mixed",
+          "StmtGate.read_iff",
+          "StmtCheck.checked",
+          "StmtCheck.every",
+          "StmtCheck.proof",
+          "StmtCheck.same_cleanup",
+          "StmtExamples.units",
+          "StmtExamples.conditional",
+          "StmtExamples.result",
+          "StmtExamples.permission",
+          "StmtBlock.discarded",
+          "StmtRelay.proof",
+          "StmtRelay.erased",
+          "StmtRelay.same",
+          "StmtRelay.preserved",
+          "StmtRelay.extra"
+        ]
+      },
+      {
+        "quote": "Any other type is an error, and the type is read as it is written, so a type parameter is one of the others.",
+        "scope": "Use the unspecialized declared shape. A generic result and a zero-size permission fail even if an instantiation has no runtime bytes.",
+        "exhaustive": "The class check has no instantiation input and precedes path processing. Even a generic parameter whose evaluated result is unit cannot qualify.",
+        "proofs": [
+          "StmtGate.generic",
+          "StmtCheck.wrong_type",
+          "StmtExamples.generic",
+          "StmtExamples.variable_result",
+          "StmtExamples.permission"
+        ]
+      },
+      {
+        "quote": "`let _ = e;` runs `e` and drops its value.",
+        "scope": "An explicit discard evaluates its expression and applies the complete cleanup judgment. A variable wildcard leaves the place untouched. A named binding can move the source.",
+        "exhaustive": "Any expression failure blocks the statement. An evaluated temporary supplies a cleanup operand, while matching the wildcard against a variable introduces none. A named binding retains the source for subsequent capture exactly on the Copy route.",
+        "proofs": [
+          "StmtBinding.bound",
+          "StmtBinding.named",
+          "StmtBinding.copied",
+          "StmtBinding.moved",
+          "StmtBinding.unbounded",
+          "StmtGate.intentional",
+          "StmtCheck.intentional",
+          "StmtRun.ran",
+          "StmtRun.no_skip",
+          "StmtRun.leaves_variable",
+          "StmtExamples.variable_result",
+          "StmtExamples.ordinary"
+        ]
+      },
+      {
+        "quote": "It is accepted for a value that may be discarded (`types.class.discard`), and the facts that `e` gives stay in scope.",
+        "scope": "Only a successful discard plan and all required destructor calls suffice. The facts established by the expression remain attached at their original versions.",
+        "exhaustive": "Quantify over any expression, facts and ordinary cleanup calls. The first call starts at the post-expression state, the continuation receives the final state and the entire list of facts survives.",
+        "proofs": [
+          "StmtRun.ignored",
+          "StmtRun.facts",
+          "StmtRun.ran",
+          "StmtExamples.effects",
+          "StmtExamples.on_purpose",
+          "StmtCheck.intentional"
+        ]
+      },
+      {
+        "quote": "A linear value may not be ignored either way.",
+        "scope": "Neither spelling can drop a linear result.",
+        "exhaustive": "Any one normal path carrying a linear result prevents success. Returning or transferring that value to a consumer is distinct from ignoring it.",
+        "proofs": [
+          "StmtRun.linear",
+          "StmtCheck.linear",
+          "StmtExamples.linear",
+          "StmtBinding.unbounded"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/ops-statement/ignored-if.reject.prvb": "StmtExamples.conditional",
+      "litmus/ops-statement/ignored-in-generic-code.reject.prvb": "StmtExamples.generic",
+      "litmus/ops-statement/ignored-on-purpose.accept.prvb": "StmtExamples.on_purpose",
+      "litmus/ops-statement/ignored-result.reject.prvb": "StmtExamples.result",
+      "litmus/ops-statement/ignored-variable.reject.prvb": "StmtExamples.variable_result",
+      "litmus/ops-statement/let-underscore-linear.reject.prvb": "StmtExamples.linear",
+      "litmus/ops-statement/unit-never-and-proof.accept.prvb": "StmtExamples.units",
+      "litmus/type-numeric/statement-result.accept.prvb": "StmtExamples.ordinary"
+    }
   },
   "ops.using.as": {
     "complete": "The delimiter grammar supplies balanced token groups up to the opening brace of the body. The ordinary pattern judgment handles the suffix and the expression grammar handles casts within groups.",
@@ -18936,7 +19231,11 @@
           "GrantCases.other_asset",
           "GrantCases.observed",
           "GrantCases.repeated",
-          "ElideCases.observe"
+          "ElideCases.observe",
+          "StmtRelay.erased",
+          "StmtRelay.same",
+          "StmtRelay.preserved",
+          "StmtRelay.extra"
         ]
       },
       {
@@ -22227,7 +22526,10 @@
           "LogicalField.position",
           "LogicalField.repeated",
           "TupleClass.copy",
-          "TupleClass.proof"
+          "TupleClass.proof",
+          "StmtGate.proofs_copy",
+          "StmtBinding.named",
+          "StmtRelay.proof"
         ]
       },
       {
@@ -24322,7 +24624,13 @@
           "DropHelper.called",
           "DropHelper.forwards",
           "DropMethodCases.file_exit",
-          "DropMethodCases.journal"
+          "DropMethodCases.journal",
+          "StmtUse.checked",
+          "StmtUse.discarded",
+          "StmtPaths.missing",
+          "StmtRun.ran",
+          "StmtRun.ignored",
+          "StmtExamples.effects"
         ]
       },
       {
@@ -24546,7 +24854,11 @@
           "DropStatus.still_drop",
           "DropStatus.call",
           "DropStatus.no_implicit",
-          "DropExamples.guard"
+          "DropExamples.guard",
+          "StmtUse.linear",
+          "StmtPaths.linear",
+          "StmtCheck.linear",
+          "StmtRun.linear"
         ]
       },
       {
