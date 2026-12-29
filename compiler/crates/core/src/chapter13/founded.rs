@@ -45,7 +45,7 @@ impl<'a> Measure<'a> {
     }
 
     fn add(&mut self, terms: Terms<'a>, t: &'a Ty) {
-        if let Ty::Logical { ty } = t {
+        if let Ty::Logical { ty, .. } = t {
             let before = self.params.len();
             let params = terms.params.iter().filter(|q| !q.r#const);
             let params = params.map(|q| q.name.as_str());

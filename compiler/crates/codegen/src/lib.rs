@@ -1,6 +1,7 @@
 //! Shared backend preparation. This is an invariant check, not a proof checker.
 mod entry;
 mod foreign;
+pub mod frame;
 pub mod native_layout;
 pub use entry::{CheckedMain, Entry, validate_entry_roots};
 mod unit;

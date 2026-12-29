@@ -1058,9 +1058,7 @@ fn to_ty(t: &RTy) -> Ty {
         RTyKind::Const(n) => Ty::Const {
             arg: c::Len::Lit { n: *n },
         },
-        RTyKind::Erased => Ty::Logical {
-            ty: c::LogicalTy::None,
-        },
+        RTyKind::Erased => Ty::logical(c::LogicalTy::None),
         RTyKind::Table(_) | RTyKind::Record(_) => {
             unreachable!("a member table or a record is no type argument")
         }

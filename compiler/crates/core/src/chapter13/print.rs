@@ -393,7 +393,7 @@ pub fn ty(st: &Store, t: &Ty) -> String {
         ),
         Ty::Never => "!".into(),
         Ty::Param { name } => name.to_string(),
-        Ty::Logical { ty: a } => logical_ty(st, a),
+        Ty::Logical { ty: a, .. } => logical_ty(st, a),
     }
 }
 

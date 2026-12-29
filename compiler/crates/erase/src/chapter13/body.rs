@@ -385,9 +385,7 @@ impl<'p> Fx<'_, 'p> {
                     let j = tuple_index(f)?;
                     self.dyn_payload_field(l, &t, v, j)?
                 }
-                PlaceL::Erased(_) => PlaceL::Erased(Ty::Logical {
-                    ty: c::LogicalTy::None,
-                }),
+                PlaceL::Erased(_) => PlaceL::Erased(Ty::logical(c::LogicalTy::None)),
             },
             c::Place::Elem { p, index, .. } => {
                 let base = self.place(p)?;
@@ -3251,9 +3249,7 @@ fn system_reservation_branches_once_and_keeps_only_the_pointer() {
             size: false,
         }),
     };
-    let ghost = Ty::Logical {
-        ty: c::LogicalTy::None,
-    };
+    let ghost = Ty::logical(c::LogicalTy::None);
     let data = Ty::Tuple {
         elems: vec![
             ghost.clone(),

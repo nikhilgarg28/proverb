@@ -91,14 +91,6 @@ fn check_marks(name: &str, text: &str, output: &[u8]) -> Option<String> {
     None
 }
 
-/// Rejections of `core.type.logical` (RFC 0166), which is not built yet. Such a
-/// program is accepted today, and leaves this list once it is rejected.
-const NOT_REJECTED: [&str; 3] = [
-    "machine/record-for-a-model-in-a-tuple.reject.prvb",
-    "machine/record-for-another-implementation.reject.prvb",
-    "machine/record-for-another-model.reject.prvb",
-];
-
 /// Check rejection files under the current rules. In process the library is
 /// loaded once; the marked sites and the case below also go through
 /// `proverb check`, its exit status and its JSON diagnostics.
@@ -131,12 +123,11 @@ fn chapter13_rejects_negative_inputs() {
         // In process a program keeps its file and visibility boundaries,
         // which a single-file package would collapse, and its package name `example`;
         // litmus_marks records where each mark stands.
-        let accepted = litmus::erased(&text).all().next().is_none();
-        match (accepted, NOT_REJECTED.contains(&&*name)) {
-            (true, false) => Some(format!("{name} was accepted")),
-            (false, true) => Some(format!("{name} is rejected now")),
-            _ => None,
-        }
+        litmus::erased(&text)
+            .all()
+            .next()
+            .is_none()
+            .then(|| format!("{name} was accepted"))
     });
     let differences: Vec<_> = outcomes.into_iter().flatten().collect();
     assert!(
