@@ -420,6 +420,20 @@ fn root_main<'r>(
     Some((id, item))
 }
 
+/// Whether an entry of `needs` is for `Suspend`, which the thread of `main`
+/// or of a test lends it with `&mut` (`fn.entry.roots`).
+fn is_suspend(
+    resolved: &proverb_resolve::Resolved,
+    checked: &proverb_types::Checked,
+    entry: &proverb_types::items::RecordEntry,
+) -> bool {
+    let suspend = resolved.world.lang_item("suspend");
+    matches!(
+        checked.sigs.interner.global_kind(entry.ty),
+        proverb_types::Kind::Adt(id, _) if Some(id) == suspend
+    )
+}
+
 /// Whether an entry of `needs` is `&Current<..>` (`thread.current`).
 fn is_current(
     resolved: &proverb_resolve::Resolved,
@@ -499,7 +513,7 @@ fn source_entry(
                     // and uniqueness. The legacy launcher supplies no roots.
                     Some((
                         c.span(),
-                        "an entry may need only root permissions and `&Current<t>`",
+                        "an entry may need only root permissions, `&mut Suspend` and `&Current<t>`",
                     ))
                 } else {
                     None
@@ -509,6 +523,7 @@ fn source_entry(
     };
     // `fn.entry.roots`: each root by value, at most once
     let error = error.or_else(|| {
+        use proverb_types::items::Mode;
         let entries: Vec<_> = f
             .needs
             .iter()
@@ -516,14 +531,18 @@ fn source_entry(
             .collect();
         entries.iter().enumerate().find_map(|(i, (span, entry))| {
             if is_current(resolved, checked, entry) {
-                None
-            } else if entry.mode != proverb_types::items::Mode::Val {
-                Some((*span, "an entry takes its roots by value"))
-            } else if entries[..i].iter().any(|(_, e)| e.ty == entry.ty) {
-                Some((*span, "an entry may list each root once"))
-            } else {
-                None
+                return None;
             }
+            let again = entries[..i].iter().any(|(_, e)| e.ty == entry.ty);
+            let message = match (is_suspend(resolved, checked, entry), entry.mode) {
+                (true, Mode::Mut) if again => "an entry may list `&mut Suspend` once",
+                (true, Mode::Mut) => return None,
+                (true, _) => "an entry takes `Suspend` with `&mut`",
+                (false, Mode::Val) if again => "an entry may list each root once",
+                (false, Mode::Val) => return None,
+                (false, _) => "an entry takes its roots by value",
+            };
+            Some((*span, message))
         })
     });
     if let Some((span, message)) = error {

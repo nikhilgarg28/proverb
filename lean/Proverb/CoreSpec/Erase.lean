@@ -2538,15 +2538,18 @@ def bareBlock (ret : Result KTm KTy) (p : IValue) : LM IValue := do
   return .struct (← liftE (rty P t)).show [.read ⟨x, []⟩]
 
 /-- Mark the storage of a `static mut` as held, giving whether it was free,
-or as free again (`static.mut.handle`). `mark` is the place of the mark. -/
+or as free again (`static.mut.handle`). Each is one atomic step, since other
+threads may use the static (`static.mut.shared`). `mark` is the place of the
+mark. -/
 def markStatic (i : Intrinsic) (mark : IPlace) (ret : Result KTm KTy) : LM IValue := do
   if i matches .mem .staticUnmark then
-    emit (.assign mark (.use (.bool false)))
+    emit (.atomic .store .release none mark (some (.bool false)))
     return .use .unit
   let .owned t := ret | throwE (unsupported "an invalid mark")
+  let held ← liftM (temp .bool)
+  emit (.atomic .swap .acquire (some ⟨held, []⟩) mark (some (.bool true)))
   let free ← liftM (temp .bool)
-  emit (.assign ⟨free, []⟩ (.not (.read mark)))
-  emit (.assign mark (.use (.bool true)))
+  emit (.assign ⟨free, []⟩ (.not (.read ⟨held, []⟩)))
   return .struct (← liftE (rty P t)).show [.read ⟨free, []⟩]
 
 /-- The order that a type is (`mach.atomic`). -/

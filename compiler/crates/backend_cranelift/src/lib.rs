@@ -1,5 +1,6 @@
 //! Native object generation for the current core fragment on Linux x86-64.
 mod abi;
+mod helpers;
 mod layout;
 mod lower;
 
@@ -73,13 +74,16 @@ enum Kind {
     Export(usize),
     Entry(usize),
     Report(usize),
+    Helper(Helper),
 }
 impl Kind {
-    fn cache_slot(self) -> usize {
+    /// Where its machine code is kept, if it is.
+    fn cache_slot(self) -> Option<usize> {
         match self {
-            Self::Core(id) | Self::Trusted(id) => id * 3,
-            Self::Export(id) => id * 3 + 1,
-            Self::Entry(id) | Self::Report(id) => id * 3 + 2,
+            Self::Core(id) | Self::Trusted(id) => Some(id * 3),
+            Self::Export(id) => Some(id * 3 + 1),
+            Self::Entry(id) | Self::Report(id) => Some(id * 3 + 2),
+            Self::Helper(_) => None,
         }
     }
 }
@@ -104,10 +108,31 @@ struct Shared<'a> {
     messages: &'a [(DataId, usize)],
     stderr: Option<DataId>,
     statics: &'a Declared<(DataId, bool)>,
-    /// The slot stack's base and top, when the program uses it.
-    slot_stack: Option<(DataId, DataId)>,
+    /// Where the program uses the slot stack or threads.
+    helpers: Option<Helpers>,
     bindings: &'a BTreeMap<String, Binding>,
     target: cranelift_codegen::isa::TargetFrontendConfig,
+}
+
+/// The functions for programs with several threads.
+struct Helpers {
+    declared: Vec<(Helper, Decl)>,
+    /// What their bodies use, in the object that defines them.
+    system: Option<System>,
+}
+struct System {
+    /// The `[base, top]` of each thread.
+    state: DataId,
+    malloc: Decl,
+    free: Decl,
+    create: Decl,
+    join: Decl,
+}
+impl Helpers {
+    fn get(&self, helper: Helper) -> &Decl {
+        let found = self.declared.iter().find(|(h, _)| *h == helper);
+        &found.expect("a declared helper").1
+    }
 }
 
 /// What one object declares, by its number in the program and in that order.
@@ -132,6 +157,7 @@ struct Whole<'a> {
     /// Whether it divides integers of 128 bits.
     wide: bool,
     slot_stack: bool,
+    threads: bool,
 }
 
 impl<'a> Whole<'a> {
@@ -142,20 +168,43 @@ impl<'a> Whole<'a> {
             type_ids: types.map(|(i, t)| (t, TypeId(i))).collect(),
             wide: (p.types.iter()).any(|t| matches!(t, Type::Integer { bits: 128, .. })),
             slot_stack: p.uses_slot_stack(),
+            threads: p.uses_threads(),
         })
     }
 }
 
-/// Image-wide storage layout shared by independently emitted units
-/// and the AOT slot stack, in base and top order.
-pub const SLOT_STORAGE: [(&str, u64, u64); 2] = [
-    (
-        "pv_slot_base",
-        proverb_erase::SLOT_STACK_BYTES,
-        proverb_erase::SLOT_ALIGN,
-    ),
-    ("pv_slot_top", 8, 8),
-];
+/// What compiled code calls to run on several threads, of which an object of a
+/// native program defines its own copies and a unit's host has them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Helper {
+    /// The calling thread's `[base, top]`, where `base` is a region of the
+    /// given size, made when the thread first asks.
+    Scratch,
+    /// Starts a thread that calls a function once with a pointer. Gives the
+    /// thread's handle, or zero.
+    Start,
+    /// What the system calls in a new thread.
+    Enter,
+    /// Waits for a thread. Gives the pointer that its function gave.
+    Join,
+}
+impl Helper {
+    const ALL: [Self; 4] = [Self::Scratch, Self::Start, Self::Enter, Self::Join];
+    fn name(self) -> &'static str {
+        match self {
+            Self::Scratch => "scratch",
+            Self::Start => "thread_start",
+            Self::Enter => "thread_enter",
+            Self::Join => "thread_join",
+        }
+    }
+    fn params(self) -> usize {
+        match self {
+            Self::Start => 2,
+            Self::Scratch | Self::Enter | Self::Join => 1,
+        }
+    }
+}
 
 const MESSAGES: &[&str] = &[
     "proverb: integer addition overflow\n",
@@ -364,6 +413,8 @@ fn native_isa(native: &NativeOptions) -> Result<Arc<dyn cranelift_codegen::isa::
         // A frame of a page or more touches each page of it in order, so that
         // a stack overflow always faults on the guard page.
         ("enable_probestack", "true"),
+        // The storage of a thread, which `System::state` is.
+        ("tls_model", "elf_gd"),
         ("probestack_strategy", "inline"),
     ] {
         flags.set(name, value).map_err(|e| e.to_string())?;
@@ -861,43 +912,60 @@ fn emit_input(
         data.set_align(u64::from(layout.align));
         module.define_data(*id, &data).map_err(|e| e.to_string())?;
     }
-    // The slot stack (W5 of issues/witness-table-dictionaries.md): one region
-    // for the program until the language has threads, its top an offset.
-    let slot_stack = if whole.slot_stack {
-        let mut ids = vec![];
-        for (name, bytes, align) in SLOT_STORAGE {
-            let id = if prepared.is_none() {
-                module.declare_data(
-                    &format!("jitter_data_{name}"),
-                    NativeLinkage::Import,
-                    true,
-                    false,
-                )
-            } else if part.is_some() {
-                let linkage = if defines_statics {
-                    NativeLinkage::Hidden
-                } else {
-                    NativeLinkage::Import
-                };
-                module.declare_data(name, linkage, true, false)
-            } else {
-                module.declare_anonymous_data(true, false)
+    let mut helpers = None;
+    if whole.slot_stack || whole.threads {
+        let word = ir::types::I64;
+        let mut declared = vec![];
+        for helper in Helper::ALL {
+            let mut sig = module.make_signature();
+            sig.params = vec![ir::AbiParam::new(word); helper.params()];
+            sig.returns.push(ir::AbiParam::new(word));
+            let abi = Abi {
+                sig,
+                args: vec![abi::Pass::Scalar(word); helper.params()],
+                result: abi::Pass::Scalar(word),
+                sret: false,
+            };
+            let host = if prepared.is_none() { "jitter" } else { "pv" };
+            if prepared.is_none() && helper == Helper::Enter {
+                continue;
             }
-            .map_err(|e| e.to_string())?;
+            let linkage = match (prepared.is_some() && defines_statics, part.is_some()) {
+                (false, _) => NativeLinkage::Import,
+                (true, true) => NativeLinkage::Hidden,
+                (true, false) => NativeLinkage::Local,
+            };
+            let name = format!("{host}_{}", helper.name());
+            let decl = declare(&mut module, &name, abi, linkage)?;
             if prepared.is_some() && defines_statics {
-                let mut data = DataDescription::new();
-                data.define_zeroinit(bytes as usize);
-                data.set_align(align);
-                module.define_data(id, &data).map_err(|e| e.to_string())?;
+                jobs.push(Job {
+                    decl: decl.clone(),
+                    kind: Kind::Helper(helper),
+                });
             }
-            ids.push(id);
+            declared.push((helper, decl));
         }
-        Some((ids[0], ids[1]))
-    } else {
-        None
-    };
+        let system = if prepared.is_some() && defines_statics {
+            let id = (module.declare_data("pv_scratch_state", NativeLinkage::Local, true, true))
+                .map_err(|e| e.to_string())?;
+            let mut data = DataDescription::new();
+            data.define_zeroinit(16);
+            data.set_align(8);
+            module.define_data(id, &data).map_err(|e| e.to_string())?;
+            Some(System {
+                state: id,
+                malloc: imported(&mut module, "malloc", &[I64], Some(I64))?,
+                free: imported(&mut module, "free", &[I64], None)?,
+                create: imported(&mut module, "pthread_create", &[I64; 4], Some(I32))?,
+                join: imported(&mut module, "pthread_join", &[I64; 2], Some(I32))?,
+            })
+        } else {
+            None
+        };
+        helpers = Some(Helpers { declared, system });
+    }
     let shared = Shared {
-        slot_stack,
+        helpers,
         p,
         type_ids: &whole.type_ids,
         layouts,
@@ -926,11 +994,12 @@ fn emit_input(
         let text = retain_ir.then(|| context.func.display().to_string());
         let lower_work_ms = started.elapsed().as_secs_f64() * 1000.0;
         let started = Instant::now();
-        let reused = if let Some(cache) = cache {
+        let slot = cache.zip(job.kind.cache_slot());
+        let reused = if let Some((cache, slot)) = slot {
             context
                 .compile_with_cache(
                     module.isa(),
-                    &mut Stencils(cache, job.kind.cache_slot()),
+                    &mut Stencils(cache, slot),
                     &mut Default::default(),
                 )
                 .map(|(_, reused)| reused)
