@@ -14,7 +14,7 @@ loan, byte length and model.
 ## Current limit
 
 The library can prove `utf8(b)` with `std::text::utf8_check`. It can also
-return the byte slice of its own `StringIn<A>`. The built-in `str` and
+return the byte slice of its own `String<A>`. The built-in `str` and
 `[u8]` have different place types. Reborrowing alone fails with P0200.
 
 ```proverb

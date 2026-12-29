@@ -1,6 +1,7 @@
 //~ exit 42
-use std::text::{String, StringIn, Utf8Error, utf8_check, utf8, is_char_boundary};
+use std::text::{String, Utf8Error, utf8_check, utf8, is_char_boundary};
 use std::vec::Vec;
+use std::alloc::NoPages;
 use std::perm::{Heap, Abort};
 
 fn empty(s: &str) -> (r: bool) gives(@(r <==> s.len() === 0)) {
@@ -30,7 +31,7 @@ fn round_trip(input: &[u8]) -> bool needs(&Heap, &Abort) {
         buf.push(input[i]).or_abort();
         i += 1;
     }
-    let s: String = String::from_utf8(buf).or_abort();
+    let s: String<Malloc> = String::from_utf8(buf).or_abort();
     let ok = {
         let bytes = &s.as_bytes();
         let _valid: @(utf8(bytes)) = _;
@@ -69,10 +70,11 @@ fn bad_buffer() -> bool needs(&Heap, &Abort) {
 }
 
 fn main() -> u32 needs(Heap, Abort) {
-    let plain: StringIn<Malloc> = StringIn::new();
+    let plain: String<NoPages> = String::new();
+    let mut limited = NoPages {};
     let generic_empty = plain.is_empty();
-    plain.deinit();
-    let s: String = String::new();
+    plain.deinit() # (&mut limited);
+    let s: String<Malloc> = String::new();
     let fresh = generic_empty && s.is_empty() && s.len() == 0;
     s.deinit();
     let ok = [0u8, 194, 128, 224, 160, 128, 244, 143, 191, 191];

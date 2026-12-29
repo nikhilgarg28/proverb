@@ -13,6 +13,6 @@ fn failure_is_not_a_witness(s: &[u8]) {
     }
 }
 
-fn no_mutable_bytes(s: &mut String) -> (r: &mut [u8]) {
+fn no_mutable_bytes(s: &mut String<Malloc>) -> (r: &mut [u8]) {
     &mut s.as_bytes() //~ error[P0210]
 }

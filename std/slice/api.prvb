@@ -771,9 +771,52 @@ pub logic fn preserve_permutation<X: Logical + Copy>(
                 ==> p(xs)
 );
 
+// A proof is about one snapshot. It can be reused across reads. After
+// mutation the caller needs a proof about the new snapshot.
+pub logic fn sorted<T: ?Discard + Model + PartialOrd>(s: Snap<[T]>) -> Prop {
+    let xs = snapshots<T>(s);
+    forall |j: Nat|
+        forall |hj: @(j < length(xs))|
+            forall |k: Nat|
+                k < j
+                    ==> forall |hk: @(k < length(xs))|
+                        <ModelOf<T> as PartialOrder>::le(
+                            T::model(read_at(xs, k, hk)),
+                            T::model(read_at(xs, j, hj)),
+                        )
+}
+
+pub logic fn sorted_intro<T: ?Discard + Model + PartialOrd>(
+    s: Snap<[T]>,
+    h: @(
+        forall |j: Nat|
+            forall |hj: @(j < length(snapshots<T>(s)))|
+                forall |k: Nat|
+                    k < j
+                        ==> forall |hk: @(k < length(snapshots<T>(s)))|
+                            <ModelOf<T> as PartialOrder>::le(
+                                T::model(read_at(snapshots<T>(s), k, hk)),
+                                T::model(read_at(snapshots<T>(s), j, hj)),
+                            )
+    ),
+) -> @(sorted(s));
+
+pub logic fn sorted_pairs<T: ?Discard + Model + PartialOrd>(s: Snap<[T]>, h: @(sorted(s))) -> @(
+    forall |j: Nat|
+        forall |hj: @(j < length(snapshots<T>(s)))|
+            forall |k: Nat|
+                k < j
+                    ==> forall |hk: @(k < length(snapshots<T>(s)))|
+                        <ModelOf<T> as PartialOrder>::le(
+                            T::model(read_at(snapshots<T>(s), k, hk)),
+                            T::model(read_at(snapshots<T>(s), j, hj)),
+                        )
+);
+
 impl<T: ?Discard + Model + PartialOrd> [T] {
     pub fn is_sorted(&self) -> (ok: bool)
         gives(
+            @(ok <==> sorted(snap!(self))),
             @(!ok ==> 1 < self.len()),
             @(
                 ok
@@ -825,6 +868,7 @@ impl<T: Copy> [T] {
 impl<T: ?Discard + Model + Ord> [T] {
     pub fn check_sorted(&self) -> (ok: bool)
         gives(
+            @(ok <==> sorted(snap!(self))),
             @(
                 ok
                     <==> (
@@ -839,16 +883,7 @@ impl<T: ?Discard + Model + Ord> [T] {
         );
 
     pub fn binary_search(&self, key: &T) -> (r: Result<usize, usize>)
-        needs(
-            sorted: @(
-                forall |j: Nat|
-                    j < self.len()
-                        ==> forall |k: Nat|
-                            k < j
-                                ==> k < self.len()
-                                    ==> <ModelOf<T> as PartialOrder>::le(self[k], self[j])
-            ),
-        )
+        needs(order: @(sorted(snap!(self))))
         gives(
             @(match r {
                 Ok(i) => i < self.len() && (i < self.len() ==> self[i] == key)
@@ -886,16 +921,7 @@ impl<T: ?Discard + Model + Ord> [T] {
         r: Result<usize, usize>,
     )
     where T: Borrow<Q>
-        needs(
-            sorted: @(
-                forall |j: Nat|
-                    j < self.len()
-                        ==> forall |k: Nat|
-                            k < j
-                                ==> k < self.len()
-                                    ==> <ModelOf<T> as PartialOrder>::le(self[k], self[j])
-            ),
-        )
+        needs(order: @(sorted(snap!(self))))
         gives(
             @(match r {
                 Ok(i) => i < self.len()
@@ -942,6 +968,7 @@ impl<T: ?Discard + Model + Ord> [T] {
 
     pub fn sort(&mut self)
         gives(
+            @(sorted(snap!(final!(self)))),
             @(
                 forall |j: Nat|
                     j < final!(self).len()
@@ -969,6 +996,7 @@ impl<T: ?Discard + Model + Ord> [T] {
 
     pub fn sort_unstable(&mut self)
         gives(
+            @(sorted(snap!(final!(self)))),
             @(
                 forall |j: Nat|
                     j < final!(self).len()

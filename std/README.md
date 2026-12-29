@@ -43,7 +43,7 @@ explicit paths in the crate root.
 | [`convert`](convert.prvb) | Owned and checked conversions, identity and borrowed slice views |
 | [`collections`](collections.prvb) | Resizable HashMap, borrowed lookup, fallible insertion, removal, dense entry access and explicit disposal |
 | [`hash`](hash.prvb) | Logical event traces, streaming hashers and a deterministic builder |
-| [`text`](text.prvb) | UTF-8 validation, character boundaries, `str::is_empty` and owned `String` / `StringIn<A>` with explicit disposal |
+| [`text`](text.prvb) | UTF-8 validation, character boundaries, `str::is_empty` and owned `String<A>` with explicit disposal |
 | `fmt` | Planned module |
 
 `Ptr`, `size_of` and `align_of` in `mem` are declared by

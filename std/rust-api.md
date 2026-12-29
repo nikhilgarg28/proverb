@@ -96,7 +96,7 @@ type arguments, for example `Some(2u32).map<bool>(|n| n > 0)`.
 | [convert](convert.prvb) | From, Into, TryFrom, TryInto, AsRef, AsMut, identity and Infallible | Automatic reverse implementations for user types |
 | [collections](collections.prvb) | Resizable HashMap, get, get_borrowed, contains_key, position, entry_at, try_insert, remove, remove_entry, clear and deinit. Supports move-only values. | The get methods copy the value. Use position and entry_at to borrow it instead. Randomized hashing, mutable values, entry API, iterators and completeness proofs for misses remain open. |
 | [hash](hash.prvb) | Hash, Hasher, BuildHasher, DefaultHasher, BuildHasherDefault and DefaultBuilder | Longer tuples, container implementations, text, derive and randomized builders |
-| [text](text.prvb) | Byte length and emptiness of str, UTF-8 validation, checked character boundaries, StringIn and its system-allocator wrapper String. The owned constructor reuses the buffer and returns it intact on error. | [Shared str conversions](../issues/text-byte-views.md), character iteration, growth, automatic disposal |
+| [text](text.prvb) | Byte length and emptiness of str, UTF-8 validation, checked character boundaries, `String<A>` with an explicit allocator type. The owned constructor reuses the buffer and returns it intact on error. | [Shared str conversions](../issues/text-byte-views.md), character iteration, growth, automatic disposal |
 | fmt | Reserved name | The module still needs an implementation. |
 | test | Test reports, expect and termination | Rich assertion messages depend on formatting. |
 
@@ -188,8 +188,15 @@ also covers colliding keys, repeated deletion and allocation failure.
 
 ### Ordered lookup
 
-`is_sorted()` proves that every earlier element is at most every later one.
-It needs only `PartialOrd`. Incomparable neighbors fail this test. The
+Use `s.is_sorted()` for the executable check and `@(sorted(snap!(s)))`
+for the proof. Import `std::slice::sorted`. Every earlier element must be
+at most every later one. The proof can be passed through a function's
+`needs`, produced by either sort, or built with `sorted_intro`. Use
+`sorted_pairs` to get the comparison at any two ordered positions.
+The same-key `binary_search` requires only `Ord`. There is no general
+identity implementation of `Borrow<T>` for all ordered types.
+
+The executable check needs only `PartialOrd`. Incomparable neighbors fail this test. The
 existing `check_sorted()` for total orders delegates to it. On an unchanged
 slice of `K: Ord + Borrow<Q>`, use this fact with `binary_search_borrowed`
 and a query of type `Q: Ord`. The method compares the borrowed view without

@@ -3,7 +3,7 @@ use std::clone::Clone;
 use std::iter::Produce;
 use std::logical::{List, Model, ModelOf, PartialOrder, modify, snapshots};
 use std::ops::{Index, IndexMut};
-use std::slice::{permutation, stable_reordering};
+use std::slice::{permutation, sorted, stable_reordering};
 
 fn clone_from_a_longer_slice<T: Clone>(s: &mut [T], src: &[T]) needs(@(s.len() <= src.len())) {
     s.clone_from_slice(&src); //~ error[P0312]
@@ -273,4 +273,11 @@ fn borrowed_search_cannot_reuse_a_stale_order(s: &mut [(u32,)], query: &u32) {
         s[0] = (100u32,);
         let _r = s.binary_search_borrowed(&query); //~ error[P0312]
     }
+}
+
+fn sorted_is_specific_to_one_snapshot(s: &mut [u32], key: &u32)
+    needs(@(sorted(snap!(s))), @(0 < s.len()))
+{
+    s[0] = 100;
+    let _r = s.binary_search(&key); //~ error[P0312]
 }

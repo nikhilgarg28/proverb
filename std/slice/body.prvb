@@ -4939,9 +4939,69 @@ logic fn no_earlier_pair(p: Prop, j: Nat, k: Nat, h: @(j < 1), l: @(k < j)) -> @
 }
 
 // One adjacent test extends the proof for the whole prefix by transitivity.
+logic fn sorted_intro<T: ?Discard + Model + PartialOrd>(
+    s: Snap<[T]>,
+    h: @(
+        forall |j: Nat|
+            forall |hj: @(j < length(snapshots<T>(s)))|
+                forall |k: Nat|
+                    k < j
+                        ==> forall |hk: @(k < length(snapshots<T>(s)))|
+                            <ModelOf<T> as PartialOrder>::le(
+                                T::model(read_at(snapshots<T>(s), k, hk)),
+                                T::model(read_at(snapshots<T>(s), j, hj)),
+                            )
+    ),
+) -> @(sorted(s)) {
+    let rule: @(
+        (
+            forall |j: Nat|
+                forall |hj: @(j < length(snapshots<T>(s)))|
+                    forall |k: Nat|
+                        k < j
+                            ==> forall |hk: @(k < length(snapshots<T>(s)))|
+                                <ModelOf<T> as PartialOrder>::le(
+                                    T::model(read_at(snapshots<T>(s), k, hk)),
+                                    T::model(read_at(snapshots<T>(s), j, hj)),
+                                )
+        )
+            ==> (sorted(s))
+    ) = prove!(_) by |g: Goal| g.open(names!(sorted)).check();
+    rule(h)
+}
+
+logic fn sorted_pairs<T: ?Discard + Model + PartialOrd>(s: Snap<[T]>, h: @(sorted(s))) -> @(
+    forall |j: Nat|
+        forall |hj: @(j < length(snapshots<T>(s)))|
+            forall |k: Nat|
+                k < j
+                    ==> forall |hk: @(k < length(snapshots<T>(s)))|
+                        <ModelOf<T> as PartialOrder>::le(
+                            T::model(read_at(snapshots<T>(s), k, hk)),
+                            T::model(read_at(snapshots<T>(s), j, hj)),
+                        )
+) {
+    let rule: @(
+        (sorted(s))
+            ==> (
+                forall |j: Nat|
+                    forall |hj: @(j < length(snapshots<T>(s)))|
+                        forall |k: Nat|
+                            k < j
+                                ==> forall |hk: @(k < length(snapshots<T>(s)))|
+                                    <ModelOf<T> as PartialOrder>::le(
+                                        T::model(read_at(snapshots<T>(s), k, hk)),
+                                        T::model(read_at(snapshots<T>(s), j, hj)),
+                                    )
+            )
+    ) = prove!(_) by |g: Goal| g.open(names!(sorted)).check();
+    rule(h)
+}
+
 impl<T: ?Discard + Model + PartialOrd> [T] {
     fn is_sorted(&self) -> (ok: bool)
         gives(
+            @(ok <==> sorted(snap!(self))),
             @(!ok ==> 1 < self.len()),
             @(
                 ok
@@ -5016,6 +5076,23 @@ impl<T: ?Discard + Model + PartialOrd> [T] {
                         let _yes = prove!(good);
                         _
                     };
+                let no: @(!sorted(snap!(self))) =
+                    |order: @(sorted(snap!(self)))| {
+                        let rows = sorted_pairs(snap!(self), order);
+                        let all: @(
+                            forall |j: Nat|
+                                j < self.len()
+                                    ==> forall |k: Nat|
+                                        k < j
+                                            ==> k < self.len()
+                                                ==> <ModelOf<T> as PartialOrder>::le(
+                                                    self[k],
+                                                    self[j],
+                                                )
+                        ) =
+                            |j, hj, k, lt, hk| rows(j, hj, k, lt, hk);
+                        _no(all)
+                    };
                 return false;
             }
             let step: @(<ModelOf<T> as PartialOrder>::le(self[p], self[i])) = _;
@@ -5081,6 +5158,7 @@ impl<T: ?Discard + Model + PartialOrd> [T] {
                                 ==> <ModelOf<T> as PartialOrder>::le(self[k], self[j])
         ) =
             |j, b| prior(j, _, b);
+        let confirmed = sorted_intro(snap!(self), |j, hj, k, lt, hk| _all(j, hj, k, lt, hk));
         true
     }
 }
@@ -5139,6 +5217,7 @@ fn ordered<T: ?Discard + Model + Ord>(x: &T, y: &T) -> (r: bool)
 impl<T: ?Discard + Model + Ord> [T] {
     fn check_sorted(&self) -> (ok: bool)
         gives(
+            @(ok <==> sorted(snap!(self))),
             @(
                 ok
                     <==> (
@@ -5466,16 +5545,7 @@ fn found_at<T: ?Discard + Model + Ord>(x: &T, key: &T) -> (r: bool)
 // The predecessor of the first greater element is the last possible match.
 impl<T: ?Discard + Model + Ord> [T] {
     fn binary_search(&self, key: &T) -> (r: Result<usize, usize>)
-        needs(
-            sorted: @(
-                forall |j: Nat|
-                    j < self.len()
-                        ==> forall |k: Nat|
-                            k < j
-                                ==> k < self.len()
-                                    ==> <ModelOf<T> as PartialOrder>::le(self[k], self[j])
-            ),
-        )
+        needs(order: @(sorted(snap!(self))))
         gives(
             @(match r {
                 Ok(i) => i < self.len() && (i < self.len() ==> self[i] == key)
@@ -5507,6 +5577,16 @@ impl<T: ?Discard + Model + Ord> [T] {
             }),
         )
     {
+        let rows = sorted_pairs(snap!(self), order);
+        let sorted: @(
+            forall |j: Nat|
+                j < self.len()
+                    ==> forall |k: Nat|
+                        k < j
+                            ==> k < self.len()
+                                ==> <ModelOf<T> as PartialOrder>::le(self[k], self[j])
+        ) =
+            |j, hj, k, lt, hk| rows(j, hj, k, lt, hk);
         let cut = upper(&self, &key);
         let left: @(
             forall |k: Nat|
@@ -5589,16 +5669,7 @@ impl<T: ?Discard + Model + Ord> [T] {
         r: Result<usize, usize>,
     )
     where T: Borrow<Q>
-        needs(
-            sorted: @(
-                forall |j: Nat|
-                    j < self.len()
-                        ==> forall |k: Nat|
-                            k < j
-                                ==> k < self.len()
-                                    ==> <ModelOf<T> as PartialOrder>::le(self[k], self[j])
-            ),
-        )
+        needs(order: @(sorted(snap!(self))))
         gives(
             @(match r {
                 Ok(i) => i < self.len()
@@ -5643,6 +5714,16 @@ impl<T: ?Discard + Model + Ord> [T] {
             }),
         )
     {
+        let rows = sorted_pairs(snap!(self), order);
+        let sorted: @(
+            forall |j: Nat|
+                j < self.len()
+                    ==> forall |k: Nat|
+                        k < j
+                            ==> k < self.len()
+                                ==> <ModelOf<T> as PartialOrder>::le(self[k], self[j])
+        ) =
+            |j, hj, k, lt, hk| rows(j, hj, k, lt, hk);
         let cut = upper_borrowed<T, Q>(&self, &key);
         let left: @(
             forall |k: Nat|
@@ -6585,6 +6666,7 @@ fn insert_step<T: ?Discard + Model + Ord, original: List<Snap<T>>, i: Nat>(
 impl<T: ?Discard + Model + Ord> [T] {
     fn sort(&mut self)
         gives(
+            @(sorted(snap!(final!(self)))),
             @(
                 forall |j: Nat|
                     j < final!(self).len()
@@ -6711,6 +6793,15 @@ impl<T: ?Discard + Model + Ord> [T] {
                 full,
                 done,
             );
+        let all: @(
+            forall |j: Nat|
+                j < self.len()
+                    ==> forall |k: Nat|
+                        k < j
+                            ==> k < self.len()
+                                ==> <ModelOf<T> as PartialOrder>::le(self[k], self[j])
+        ) = _;
+        let confirmed = sorted_intro(snap!(self), |j, hj, k, lt, hk| all(j, hj, k, lt, hk));
     }
 }
 
@@ -6793,6 +6884,7 @@ mod sort;
 impl<T: ?Discard + Model + Ord> [T] {
     fn sort_unstable(&mut self)
         gives(
+            @(sorted(snap!(final!(self)))),
             @(
                 forall |j: Nat|
                     j < final!(self).len()
@@ -6808,7 +6900,16 @@ impl<T: ?Discard + Model + Ord> [T] {
             @(permutation(snapshots<T>(snap!(self)), snapshots<T>(snap!(final!(self))))),
         )
     {
-        sort::unstable(&mut self)
+        sort::unstable(&mut self);
+        let all: @(
+            forall |j: Nat|
+                j < self.len()
+                    ==> forall |k: Nat|
+                        k < j
+                            ==> k < self.len()
+                                ==> <ModelOf<T> as PartialOrder>::le(self[k], self[j])
+        ) = _;
+        let confirmed = sorted_intro(snap!(self), |j, hj, k, lt, hk| all(j, hj, k, lt, hk));
     }
 }
 

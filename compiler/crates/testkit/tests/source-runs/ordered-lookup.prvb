@@ -1,5 +1,6 @@
 //~ exit 42
 use std::borrow::Borrow;
+use std::slice::{sorted, sorted_pairs, sorted_intro};
 use std::logical::{ModelOf, PartialOrder};
 
 fn lookup<Q: ?Discard + Ord, K: ?Discard + Borrow<Q> + Ord>(
@@ -10,6 +11,23 @@ fn lookup<Q: ?Discard + Ord, K: ?Discard + Borrow<Q> + Ord>(
 ) -> bool {
     if !keys.is_sorted() {
         return false;
+    }
+    let order: @(sorted(snap!(keys))) = _;
+    search(&keys, &query, index, hit) # (order)
+}
+
+// The named fact from another function is enough for either search.
+// Neither search needs to scan the keys again.
+fn search<Q: ?Discard + Ord, K: ?Discard + Borrow<Q> + Ord>(
+    keys: &[K],
+    query: &Q,
+    index: usize,
+    hit: bool,
+) -> bool
+    needs(@(sorted(snap!(keys))))
+{
+    if 0 < keys.len() {
+        let _same_type = keys.binary_search(&keys[0]);
     }
     match keys.binary_search_borrowed(&query) {
         Ok(i) => {
@@ -43,7 +61,18 @@ fn lookup<Q: ?Discard + Ord, K: ?Discard + Borrow<Q> + Ord>(
     }
 }
 
+fn reordered(s: &mut [(u32,)], query: &u32) -> bool {
+    s.sort();
+    let h: @(sorted(snap!(s))) = _;
+    let pairs = sorted_pairs(snap!(s), h);
+    let again = sorted_intro(snap!(s), pairs);
+    let stable = search(&s, &query, 1, true) # (again);
+    s.sort_unstable();
+    stable && search(&s, &query, 1, true)
+}
+
 fn main() -> u32 {
+    let mut unsorted = [(9u32,), (4u32,), (2u32,)];
     let keys = [(2u32,), (4u32,), (4u32,), (9u32,)];
     let bad = [(4u32,), (2u32,)];
     let (lo, first, mid, duplicate, last, hi) = (1u32, 2u32, 3u32, 4u32, 9u32, 10u32);
@@ -53,7 +82,8 @@ fn main() -> u32 {
         && lookup(&keys[..], &duplicate, 2, true)
         && lookup(&keys[..], &last, 3, true)
         && lookup(&keys[..], &hi, 4, false)
-        && !bad[..].is_sorted() {
+        && !bad[..].is_sorted()
+        && reordered(&mut unsorted[..], &duplicate) {
         42
     } else {
         1
