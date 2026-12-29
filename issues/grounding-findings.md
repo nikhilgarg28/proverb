@@ -1,0 +1,126 @@
+# Specification findings from the Lean formalization
+
+- **Kind:** task
+- **Status:** open
+- **Blocks:** final review of the language formalization on [#933](https://github.com/nikhilgarg28/proverb/pull/933) and its [design companion #951](https://github.com/nikhilgarg28/proverb/pull/951)
+
+## Goal
+
+Keep one review list of cases where formalization exposed a choice, missing
+premise, conflicting requirement or questionable example. Retain resolved
+cases and record the reason for the outcome. The linked issues contain the
+counterexamples, alternatives and decision history. The
+[decision register](../design/decisions/README.md) and accepted records
+determine the language. A working interpretation here carries no authority.
+
+Start with [open language questions](#open-language-questions) for cases
+where the same input can produce different judgments. Review
+[example conflicts](#example-conflicts), [decisions](#owner-decisions),
+[working interpretations](#working-interpretations-and-authority) and
+[implementation findings](#implementation-findings) separately. A conflict
+in test expectations alone does not prove that two English rules contradict
+one another.
+
+## Open language questions
+
+| Rules | What distinguishes the answers | Evidence or remaining choice |
+|---|---|---|
+| `perm.fungible`, `core.check.enter.pinned` | A looping `same` satisfies every return obligation vacuously. Two live counts can still differ. Core substitution needs agreement even without a call. | [Require independent evidence of agreement, prove termination, or restrict substitution](fungible-nonreturn.md). |
+| `logic.transport`, `logic.eq.replace` | For `Pair<n, n>` and `n === m`, one proof can produce either `Pair<m, n>` or `Pair<n, m>`. | [Determine the replaced position](transport-repeated-arguments.md). Checking a selected position is already meaningful. |
+| `fn.contract.determined`, `fn.contract.find` | Two explicitly passed arguments determine provably equal indices `x` and `y`. Exact lookup of an omitted third entry succeeds only for `C<x>`. | [Which argument fixes the index](passed-entry-index-order.md) when written order differs from signature order? |
+| `gen.trait.perm.modes`, `fn.closure.needs.type` | RFC 0049 describes two associated types. The accepted RFC 0133 `Task` example declares just a mutable one. | [Which user traits must declare both](trait-permission-pair.md)? |
+| `logic.fn.total.nested` | The recursive argument decreases to its list tail. A rejection also forbids changing a flag refined by a different match. | [Is that extra restriction intended](recursion-changing-another-argument.md)? |
+| `logic.fn.total.group`, `core.check.generic-logic` | Calling a stored logical member can close a cycle. Merely storing an unused member creates a dependency only under one reading. | [Which references count](logical-member-values.md)? P0300 in the examples leaves this open. |
+| `logic.strategy.equation` | Both arguments of `dot` decrease. At `dot(xs, Nil)` only the second has a known constructor. | [Which decreasing parameter controls opening](strategy-structural-position.md)? |
+| `logic.strategy.steps`, `logic.strategy.equation` | At the same occurrence a known condition selects a branch and a named lemma folds the expression to an opaque call. The next goal differs. | [Priority and charging repeated replacements](strategy-simplification-order.md). |
+| `logic.strategy.steps`, `logic.strategy.goal` | Learning facts in a batch or one at a time changes their order and which earlier facts can prove a later premise. | [Ordering and visibility of learned facts](strategy-simplification-order.md). |
+| `logic.unfold.application`, `logic.rewrite.by` | A bare `unfold!` in an accepted module example returns a number where an equality proof is required. | [Clarify the proof position and repair the parent lemma](unfold-in-proof-slot.md). |
+| `ops.using.order`, `elab.hold` | With periods `P, Q, P`, reversing distinct keys and scanning components from the right give different orders for ending periods. | [Order of begin and end calls between distinct types](period-call-order.md). |
+| `core.check.apart`, `elab.element` | With four symbolic loans the third proof can be `ad` or `bc`. Both traversals cover every pair. | [Pair order and orientation for active holds](apart-proof-order.md). |
+| `gen.impl.const` and omitted trait arguments | Inference before defaults is decided. Full expansion of a head such as `impl Mix for Fast` with `R = Self` lacks normative coverage. | [Earlier audit FE-4](consistency-audit.md#fe-4-generic-parameter-defaults-have-no-normative-text-the-lean-model-invents-five-rule-ids-and-departs-from-decision-2). Keep admitted, expanded heads separate from source formation. |
+| `values.drop.fields-out`, `core.check.drop-def` | A destructor returning a whole receiver may leave a linear field live. Opening the receiver subjects each field to a check. | [Earlier cleanup question](drop-final-state.md). Specify explicit residual cleanup or its runtime operation. |
+| `core.ctx.initialized`, `core.dyn.stuck` | Padding and inactive enum storage may be empty. Reading an empty active scalar is different. The unchecked interpreter can return an empty scalar. | [Which cells a transfer reads](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/issues/core-empty-read.md). The reproducer bypasses admission. |
+| `core.dyn.erasure`, `core.sound.statement` | A deliberately misaligned store faults in Core outside the usual initial-state and trusted-contract premises. | [Decide which faults the erased interpreter must preserve](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/issues/core-faults-after-erasure.md). |
+
+## Example conflicts
+
+These decided programs still need review. Changes to an example require
+the owner's instruction even when the language rule is already clear.
+
+| Rules | What the example actually tests | Review |
+|---|---|---|
+| `types.struct.dependent`, `logic.eq.replace` | Identical source has opposite expected verdicts. Both use 42. Only the rejecting question mentions 43. | [Dependent snapshots](dependent-snapshot-verdict.md). Ask for the extra false fact in the negative case. |
+| `mod.vis.default`, `mod.vis.fields` | One private-field use is in the same module across files. The other uses a rejected visibility spelling. | [Two legacy field examples](litmus-field-other-file.md). Isolate privacy across sibling modules. |
+| `types.param.discard` | `Vec` permits a linear element, a second case uses the old allocator interface, and an unmarked `Maybe<T>` fails before its payload test. | [Three generic Discard examples](assurance-arithmetic.md#2026-12-28-checking-generic-discard-obligations-for-pr-933). Isolate instantiation from cleanup. |
+| `gen.trait.perm.modes` | Two generic `Mapper` calls omit the mutable slot in the library interface. | [Mapper examples](trait-permission-pair.md). Constrain it to unit or forward it. |
+| `ops.using.key`, `ops.using.period.key` | Two packages still expect a lifetime per lend. RFC 0145 gives one lifetime to one head. | [Tuple key examples](using-key-examples.md). Ordinary scopes can still have distinct keys. |
+| `gen.scope.tuple` | A lending pair can be entered directly but fails the ordinary generic `Scope` bound. | [Generic tuple example](using-key-examples.md). Separate direct lending from generic dispatch. |
+| `fn.contract.find`, `gen.infer.known` | Older accepted calls infer missing generic arguments from available permissions. | [Existing migration task](generics-from-contract-entries.md). Exact lookup follows argument determination. |
+
+## Owner decisions
+
+The dates and original answers are in the linked records. A decision
+can have an outstanding RFC, fixture migration or implementation task.
+
+| Rules | What needed clarification | Decision and follow-up |
+|---|---|---|
+| `gen.assoc`, `types.class.copy` | Core recorded both class flags independently for `type Item: Copy + ?Discard`. | [Reject the declaration](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/issues/associated-copy-and-relaxed-discard.md) even with no uses or implementations. [Fix #939](https://github.com/nikhilgarg28/proverb/pull/939). |
+| `gen.impl.const`, `gen.impl.coherence` | Counting written occurrences versus expansion treated a square alias differently from a direct repeated parameter. | [Allow both spellings](../design/decisions/const-impl-equality-after-selection.md). Require bare arguments and test equality after selection, with no fallback. [Issue](const-head-aliases.md) and [proposed RFC 0184](../design/rfcs/0184-repeated-const-parameters.md). |
+| `gen.std.logical`, `gen.std.tuple-impl` | The tuple proof needs comparison cases. The trait example and library differed on who supplies them. | [Keep `le_decidable` on TotalOrder](../design/decisions/total-order-supplies-comparison-cases.md). [Comparison issue](logical-order-cases.md), RFC 0179. |
+| `gen.scope.tuple`, `ops.using.needs` | Separate shared and mutable entries for the same journal would require two places, while combining them permits one. | [Keep known overlap in NeedsMut alone](../design/decisions/tuple-scope-combines-known-needs.md). Unknown overlap stays abstract. [Scope issue](scope-tuple-needs.md), RFC 0185. |
+| `perm.charter`, `fn.contract.determined` | Creating an unrelated spare share cannot change the asset inferred from an unchanged explicit argument. | [Keep both cases](../design/decisions/charter-spare-examples.md). The unchanged call succeeds and an explicit mismatched key fails. [Reader issue](charter-spare-verdict.md). |
+| `ops.statement.result`, `perm.deed` | A repeated shared call discards an ordinary proof. The P0300 expectation described a translation limitation. | [Accept the repeat](../design/decisions/charter-discarded-proof.md) and keep the linear-result rejection. [Verdict](charter-discarded-proof.md) and [translator task](charter-proof-translation.md). |
+| `types.class.phantom`, `types.enum`, `mach.value.size` | Zero-byte Phantom layout conflicts with a required runtime tag. A field test alone also admits distinguishable variants. | [Omit the tag](../design/decisions/phantom-enum-tag.md) for a qualifying derive with zero or one variant, Phantom fields and no explicit representation. [Layout issue](phantom-enum-tag.md), RFC 0186. |
+| `fn.entry.roots`, `trust.abi.definition`, `trust.abi.callback` | The old foreign-entry rejection and root-creation table predate the fresh grant in RFC 0134. | [Caller retains authority](../design/decisions/foreign-root-authority.md). The boundary supplies a fresh instance by value per invocation. Reject a borrowed root and pass no hidden C arguments. [Entry issue](foreign-entry-root-grant.md), RFC 0187. |
+
+## Working interpretations and authority
+
+These are reviewable readings of the cited texts or limits of the proof.
+They are separate from the owner's decisions.
+
+| Topic | Reading used in the proof | Check against |
+|---|---|---|
+| `logic.kept` | Require a written template when a proof is carried across iterations. A local branch join can use the template recovered from a typed initializer at the current versions. The unannotated example has no loop. | [Chapter 5](../spec/05-logic.md#proofs-that-are-kept), [the unannotated case](../litmus/logic-kept/kept-proof-of-an-element.accept.prvb) and [the declaration proof](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/lean/Reference/Validity/KeptProofInit.lean). |
+| `logic.kept.deed`, `perm.index-eq` | Chapter 5 points to chapter 8's implicit equality holes. For ordinary structs under chapters 80 and 120, only explicit transport can change an index. The proof treats these as separate inputs and requires the entire result type. | [Chapter 80](../spec/80-proposed-permissions-as-structs.md), [chapter 120](../spec/120-proposed-without-rewrite.md) and [the two judgments](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/lean/Reference/Validity/KeptDeedWritten.lean). |
+| Logical recursion and drop | Old introductions implied a decision was outstanding after acceptance. Use the accepted revision tables for the affected clauses while tracking older text separately. | [Chapter 33](../spec/33-proposed-recursive-logical-types.md) and [chapter 49](../spec/49-proposed-drop-contracts.md). |
+| `gen.impl.const` | The old array discussion includes fixed-length overlap. RFC 0138 forbids a fixed length in an implementation head. A function may still take a fixed-length array. | [Array chapter](../spec/array.md#const-lengths-in-implementation-heads) and [chapter 138](../spec/138-proposed-constants.md#const-parameters). |
+| `perm.charter` | The all-assets invariant includes empty assets and discard. A proof of that invariant cannot alone establish historical freshness or prevent a defining module from forging a sealed value. | [Trust table](../design/TRUST.md) and [module trust question](deed-forging-in-defining-module.md). |
+| `ops.as.value` and arithmetic | Keep the earlier checked-arithmetic clauses as historical evidence. Their range calculations do not license inserting an extra runtime test under the proved conversion rules. | [Assurance migration](assurance-arithmetic.md) and [clause ledger](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/lean/Reference/Validity/clauses.json). |
+| Error order | Different legal schedules can expose different justified errors. Each must reject the original input. Successful schedules must agree on the full output. | [Stage and schedule contracts](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/lean/Reference/Validity/README.md). This is the owner's validation criterion. |
+
+## Implementation findings
+
+These discrepancies do not by themselves establish a contradiction in the
+language. A linked fix identifies the work, independently of merge status.
+
+| Case | Observed behavior and follow-up |
+|---|---|
+| Core integer annotations | Unsupported or target-mismatched widths escaped admission. [Fix #934](https://github.com/nikhilgarg28/proverb/pull/934). |
+| Word-sized identity casts | The classifier compared the same word type at two target widths and admitted an extra proof slot. [Fix #935](https://github.com/nikhilgarg28/proverb/pull/935). |
+| Structural class depth | Nested arrays and tuples spent a declaration-expansion budget. [Fix #937](https://github.com/nikhilgarg28/proverb/pull/937). Nominal wrappers still have a [separate limit](consistency-audit.md#core-21-fuel-caps-in-type-traversals). |
+| Inherited bounds | Several branches converging on one parent could hide a further ancestor. [Fix #942](https://github.com/nikhilgarg28/proverb/pull/942). |
+| Array implementation heads | Checking elements but skipping lengths admitted forbidden fixed values. [Fix #946](https://github.com/nikhilgarg28/proverb/pull/946). |
+| Share transport | With two changed indices and one proof the front end reaches Core and reports P0907 instead of a source mismatch. [Diagnostic task](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/issues/kept-permission-transport.md). |
+
+## Verification and scope
+
+During the review of each new group of rules, compare the changed issues,
+decision files and proof notes with this list. Include an explicit entry
+when a proof adopts a reading, even if there was no owner question. When
+a question is resolved, retain its example and link the deciding record.
+A changed status in the source issue takes precedence over this index.
+
+The [proof ledger](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/lean/Reference/Validity/clauses.json)
+and [interaction register](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/lean/Reference/Validity/interactions.json)
+track unfinished proofs separately. This task covers findings encountered
+during formalization. The [earlier repository audit](consistency-audit.md)
+and [provisional rules](provisional-rules.md) retain independent worklists.
+
+## Log
+
+### 2026-12-29, PRs #933 and #951
+
+Consolidated the findings through the kept-proof judgments, including
+previous decisions, unsettled alternatives, evidence from the examples
+and the separate implementation work. The first review compared the
+issue and decision files changed in both branches with the proof notes.
