@@ -279,7 +279,7 @@ object. It crosses as an address also when the type is `Phantom`; that address i
 not null, and nothing may be read or written through it.
 
 C sees nothing of a permission or a logical type. A type parameter that only such
-types name, as in `fn pool_put<S: Charter, l: Asset<S>, x: S>(s: Share<S, l, x>)`,
+types name, as in `fn pool_put<S: Charter, l: Asset<S>, x: S>() needs(s: Share<S, l, x>)`,
 may stand anywhere in them and have any bound, but not the mark `?Send`.
 
 ```proverb
@@ -361,7 +361,8 @@ It is an error if the type of a parameter lists a root, as
 `f: extern fn(&u32) needs(&Abort)` does, at any depth, that the declaration does not
 list in that mode or by value. It may list another permission. If the declaration has that in its own `needs`
 block, in that mode or a stronger one, the function may call the pointer. If not, it does
-not call it, but may keep it for an imported function that has the permission. (The loop
+not call it, but may keep it for an imported function that has the permission, or for a call
+from none that `foreign.thread.other` allows. (The loop
 is tied to a thread, which only `timer_start` has to name, for its callback,
 `foreign.thread.object`.)
 
@@ -440,8 +441,8 @@ A type that lacks `Send` (`types.class.send`), such as `Rc<T>` and what holds on
 that keeps two threads apart. So such a type stands in the signature of a crossing function, as
 the type of a parameter or a result, behind a borrow or a pointer, or in a permission, only if the
 function borrows the `Current` of a thread. An `extern fn` pointer type counts as a function of
-its own. What has the type then stays on that thread: foreign code passes it only to calls on the
-thread on which it got it. `Current` and `Suspend` themselves are the exceptions, and stand where
+its own. What has the type then stays on that thread: foreign code passes it only to calls, and
+returns it only from calls, on the thread on which it got it. `Current` and `Suspend` themselves are the exceptions, and stand where
 `foreign.roots` allows them.
 
 ```proverb
@@ -559,8 +560,9 @@ When it calls a defined `extern fn`, by name or through a pointer, it promises:
    null is not null, a `bool` is 0 or 1, a tag names a variant, a `char` is one,
    a `&str` is UTF-8, and a `&CStr` ends with a zero byte. A function pointer is that of a function with its C type,
    which behaves as `foreign.frame` says and lists what `foreign.roots.import` asks of an import.
-   It can be called for as long as Proverb code may have it. A type does not say how long that
-   is, so where nothing else does, it is until the program ends.
+   It can be called until the program ends, since its type does not say how long Proverb code
+   keeps it. So one that is made at run time and freed again, or that belongs to a library which
+   is unloaded, is not such a function.
 2. **Borrowed memory.** What a borrow or a slice covers is live and aligned and
    holds initialised values of its type, also where it is lent to be overwritten.
    While the loan lasts, and apart from what `foreign.frame.shared` allows a library,
@@ -619,7 +621,9 @@ whatever its signature is. The function:
   returns or passes on as a `Box` was given to it as one and has no other owner, and
   what it returns or passes on as a `Foreign` has none but those that
   `foreign.frame.shared` allows. Where the type of an object has a thread as an argument,
-  the object is one that can be used there;
+  the object is one that can be used there. Where its type lacks `Send`, foreign code got the
+  object on the thread that runs the call. A function pointer that it returns, or leaves where
+  Proverb code can read it, is one that `foreign.caller` 1 describes;
 - waits for nothing, such as a lock, a time or input, unless its `needs` block lists
   `&mut Suspend`, with what follows for the types it names (`suspend.foreign`), and waits
   for something that may be held by code which waits itself, as a lock may be, only if that lists
@@ -758,7 +762,7 @@ Each entry of the first three kinds names the declaration, its place, and its ev
 Evidence changes the report and nothing else. Which programs are accepted, and
 what a proof may use, does not depend on it. The generated C header states above
 each function the promises that a caller makes, and above each object whether it is
-tied to a thread, which it is if its type has a parameter of the type `ThreadId`.
+tied to a thread, which it is if its type has a parameter of the type `ThreadId` or lacks `Send`.
 
 ## Naming a library
 
@@ -863,9 +867,13 @@ pointer: the entries erase, so the address is that of `g` itself.
 entry erases too" gains ", except one whose declared type in a crossing function is a
 borrow of a type parameter (`foreign.callback`)".
 
-`types.borrow.still` ([RFC 0134](134-proposed-threads.md)) gains: "The value of a foreign object is
-its declared fields. What else its library keeps there is no part of it, and may change as
+`types.borrow.still` ([RFC 0134](134-proposed-threads.md)) gains: "Of a foreign object
+(`foreign.object`) this is said of its declared fields only. The rest may change as
 `foreign.frame.shared` says".
+
+`suspend.foreign` ([RFC 0150](150-proposed-waiting-and-fibers.md)) gains: "A call through an
+`extern fn` pointer that lists `&mut Suspend` is an ordinary call also in a fiber, so what it waits
+for stops the thread".
 
 `types.param.type`, as RFC 0052 amends it to let a type parameter stand for a sized
 type only, gains the exception of `foreign.object.foreign`. `types.logical.snapshot`
