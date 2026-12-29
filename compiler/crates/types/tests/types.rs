@@ -193,6 +193,17 @@ fn after_prefix(
     (resolved, checked)
 }
 
+#[test]
+fn list_length_aliases_survive_the_standard_prefix() {
+    let src = "use std::logical::{List, len, length};
+        pub logic fn same(xs: List<Nat>) -> @(xs.len() === len(xs) && len(xs) === length(xs)) {
+            _
+        }";
+    let (resolved, checked) = after_prefix(PackageSource::from_example(src));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+}
+
 /// Resolution and type checking at `threads` threads, written out in full:
 /// every error, every use, every signature, and every type found in every
 /// body. Two runs agree exactly when the texts are byte-identical.

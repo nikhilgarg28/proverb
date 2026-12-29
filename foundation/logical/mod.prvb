@@ -901,7 +901,7 @@ logic fn list_exact<T: ExactEquiv>(a: List<T>, b: List<T>, h: @(list_equiv(a, b)
 }
 
 // Both public names designate the same checked prelude operation.
-pub use self::length as len;
+pub use foundation::logical::length as len;
 
 // the first `k` elements, or all of them when there are fewer
 pub logic fn take<T: Logical>(l: List<T>, k: Nat) -> List<T> {
