@@ -1,7 +1,8 @@
 # Keep the written shape of a conjunction through an inferred proof binding
 
 - **Kind:** task
-- **Status:** open
+- **Status:** closed
+- **Closed by:** PR #974 (1582d2c86, tests in 91a136e22)
 - **Blocks:** omitting the final intermediate annotation in the LZ4 decoder
 - **Rules:** `logic.call.infer.proposition`, `logic.facts.flow`, `logic.capture`
 
@@ -44,3 +45,26 @@ from the shape of the lowered implication.
 
 Observed after the named guarantee and the explicit conjunction both
 worked in the decoder. Removing the type of `all` was the only change.
+
+### 2026-12-29, PR #974, decoder retest
+
+The declaration records how many written binders precede the conjunction
+and how many lead its right side. A named application subtracts just its
+own arguments. Each binding stores its remaining count. If a match has
+incompatible shapes or an unknown head, leave the type to the author.
+
+The fill pass reads the actual proposition at the captured value. If the
+right side takes one extra premise equal to the left, it supplies the
+premise from that same proof and builds a checked conjunction. An ordinary
+written implication keeps its argument. The call in the byte proof also
+needs its index and bounds in scope. Matching the named evidence inside
+that closure lets the original four-argument call check.
+
+The decoder checked with both bindings inferred. All eleven block tests
+passed with incremental verification. In the two-package test, adding a
+premise to the exported statement broke the untouched client. Passing
+that proof fixed it. Restoring the declaration and caller in the same
+cache worked too. Other controls cover overwriting the result, taking
+the other branch, changing the buffer, using the wrong index and
+claiming the wrong byte. See
+[the driver tests](../compiler/crates/driver/tests/proof_arguments.rs).
