@@ -612,6 +612,13 @@ def Free (S : State Tm LT) (x : String) (h : Hold Tm LT) : Prop :=
 def State.dropHold (S : State Tm LT) (x : String) : State Tm LT :=
   { S with locals := S.locals.filter (·.1 ≠ x), holds := S.holds.filter (·.name ≠ x) }
 
+/-- A single place must be reassembled. Only a tuple of places
+yielded separately is allowed to close by components. -/
+def AccessorValues (l : Local Tm LT) (ts : List Tm) : Prop :=
+  match l.access with
+  | .yielded _ => YieldedWhole l.content ts
+  | _ => ∃ t, l.content = .whole t ∧ ts = [t]
+
 /-- `core.check.release`: `release x -> (zs)` ends the hold `x` and leaves
 the state given. A hold of a path by `&mut` gives the held content back to
 the path. A hold of an accessor call gives each argument passed by `&mut`
@@ -628,7 +635,7 @@ inductive Releases : State Tm LT → String → List String → State Tm LT → 
       Releases S x [] S1
   | accessor {S S1 S2 x h l σ σ' finals ws res ts zs} :
       h ∈ S.holds → h.name = x → h.kind = .accessor σ finals ws res → Free S x h →
-      S.lookup x = some l → YieldedWhole l.content ts →
+      S.lookup x = some l → AccessorValues l ts →
       WritesAll K D (S.dropHold x) ws S1 →
       GivesOk K S1 (σ.bind (finalName res) (resultTerm K l.ty ts)) zs finals S2 σ' →
       Releases S x zs S2

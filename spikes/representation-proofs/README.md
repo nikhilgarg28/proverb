@@ -252,7 +252,10 @@ test the proposed compiler boundary against current Core and the machine.
   and checks the initialized components of a yield. An open tuple of
   components can pass that test with a parent obligation still outstanding.
   Restoring a single record requires the reassembled, typed whole value.
-  The module states that extra guard. Wiring it to the lens is still due.
+  Both implementations check that a single loan has a whole value.
+  Only separate yields may use a list of components. The theorem
+  `restore_single` assumes the usual typing invariant for whole values.
+  General setters must still preserve that invariant.
 * [FieldLens](../../lean/Proverb/CoreSpec/FieldLens.lean) characterizes
   a one-field wrapper's restoration obligation. A setter uses the
   replacement's dependent proof. It preserves the exact typed parts

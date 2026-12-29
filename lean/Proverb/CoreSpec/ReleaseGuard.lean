@@ -56,6 +56,17 @@ theorem no_hole {fs : List (Component M L)} {ob : Bool} {ts : List M}
       exact ⟨_,eq⟩
     · exact ih e rest
 
+/-- The executable rule distinguishes a single place from a tuple
+of separate yields using the mode installed by yieldedLocal. -/
+theorem accessor_checked {l : Local M L} {ts : List M}
+    (ok : accessorValues l = .ok ts) : AccessorValues l ts := by
+  obtain ⟨ty,mode,c⟩ := l
+  cases mode with
+  | yielded => exact yielded_checked ok
+  | owned | lent =>
+    cases c <;> cases ok
+    exact ⟨_,rfl,rfl⟩
+
 /-- The executable check for outstanding holds cannot be bypassed by
 using an accessor or a shared projection. -/
 theorem no_live_child [DecidableEq M] {K : Logic M L} {D : Decls M L} {O : Oracle M L}
@@ -76,6 +87,18 @@ on a single record. Tuple yields have their own release rule. -/
 def reassembled (K : Logic M L) (scope : List (String × L)) (ty : CTy M L)
     (c : Content M L) (value : M) : Prop :=
   c = .whole value ∧ K.hasType scope value (K.snap ty)
+
+/-- Use the whole-value typing invariant at the local's own type.
+A proof about the last field alone cannot discharge this premise. -/
+theorem restore_single {K : Logic M L} {scope : List (String × L)} {l : Local M L}
+    {ts : List M} {exclusive : Bool} (single : l.access = .lent exclusive)
+    (typed : ∀ t, l.content = .whole t → K.hasType scope t (K.snap l.ty))
+    (ok : accessorValues l = .ok ts) :
+    ∃ t, reassembled K scope l.ty l.content t ∧ ts = [t] := by
+  have h := accessor_checked ok
+  simp only [AccessorValues, single] at h
+  obtain ⟨t,whole,eq⟩ := h
+  exact ⟨t,⟨whole,typed t whole⟩,eq⟩
 
 theorem one_result {K : Logic M L} {scope : List (String × L)} {ty : CTy M L}
     {c : Content M L} {v : M} (ok : reassembled K scope ty c v) :

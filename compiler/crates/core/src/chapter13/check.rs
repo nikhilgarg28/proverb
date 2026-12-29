@@ -3705,6 +3705,16 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         }
     }
 
+    /// Only a multiple-place yield may be represented by a list of
+    /// components. In particular the one remaining field of an opened
+    /// wrapper is not the wrapper's final snapshot.
+    fn accessor_values(l: &Local) -> Chk<Vec<Tm>> {
+        if !matches!(l.access, Access::Yielded(_)) && matches!(l.content, Content::Opened(..)) {
+            fail!(Rule::CheckRelease, "the yielded place is not whole")
+        }
+        Self::yielded_whole(&l.content)
+    }
+
     /// `Releases`. The names `zs` are given for the hold of an accessor call.
     fn releases(&mut self, s: State, x: &str, zs: &[String]) -> Chk<State> {
         let Some(h) = s.holds.iter().find(|h| h.name == x).cloned() else {
@@ -3756,7 +3766,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 },
                 _,
             ) => {
-                let ts = Self::yielded_whole(&l.content)?;
+                let ts = Self::accessor_values(&l)?;
                 let s1 = self.writes_all(s.drop_hold(x), writes)?;
                 let inst = inst.bind(&final_name(result), self.result_term(&l.ty, ts));
                 Ok(self.gives(s1, inst, zs, finals)?.0)
@@ -10330,5 +10340,38 @@ fn put_indices(t: &Ty, vs: &mut dyn Iterator<Item = Tm>) -> Ty {
             }
         }
         _ => t.clone(),
+    }
+}
+
+#[cfg(test)]
+mod release_tests {
+    use super::*;
+
+    #[test]
+    fn a_whole_component_is_not_a_reassembled_record() {
+        let mut st = Store::new();
+        let x = mk::var(&mut st, "field");
+        let mut local = Local {
+            ty: Ty::tuple(vec![Ty::Bool]),
+            access: Access::Lent(true),
+            content: Content::Opened(vec![("0".into(), Ty::Bool, Content::Whole(x))], true),
+        };
+        for exclusive in [true, false] {
+            local.access = Access::Lent(exclusive);
+            assert_eq!(
+                Checker::accessor_values(&local).unwrap_err().rule,
+                Rule::CheckRelease
+            );
+        }
+        local.ty = Ty::tuple(vec![Ty::Bool, Ty::Bool]);
+        local.access = Access::Yielded(vec![true, false]);
+        local.content = Content::Opened(
+            vec![
+                ("0".into(), Ty::Bool, Content::Whole(x)),
+                ("1".into(), Ty::Bool, Content::Whole(x)),
+            ],
+            false,
+        );
+        assert_eq!(Checker::accessor_values(&local).unwrap(), vec![x, x]);
     }
 }

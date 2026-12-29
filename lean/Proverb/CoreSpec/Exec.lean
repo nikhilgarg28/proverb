@@ -1487,6 +1487,14 @@ def yieldedWhole : Content Tm LT → Chk (List Tm)
     | _ => throw (err "core.check.release" "a yielded component is not whole")
   | .moved | .anyOpen .. => throw (err "core.check.release" "the yielded place is not whole")
 
+/-- `AccessorValues`. A record with one initialized field may still
+have outstanding dependencies or an enclosing destruction obligation. -/
+def accessorValues (l : Local Tm LT) : Chk (List Tm) :=
+  match l.access, l.content with
+  | .yielded _, c => yieldedWhole c
+  | _, .whole t => pure [t]
+  | _, _ => throw (err "core.check.release" "the yielded place is not whole")
+
 /-- `Releases`. The names `zs` are given for the hold of an accessor call. -/
 def releases (S : State Tm LT) (x : String) (zs : List String) : Chk (State Tm LT) := do
   let some h := S.holds.find? (·.name == x) | throw (err "core.check.release" s!"{x} is not a hold in force")
@@ -1502,7 +1510,7 @@ def releases (S : State Tm LT) (x : String) (zs : List String) : Chk (State Tm L
     let .whole t := l.content | throw (err "core.check.release" "the held place is not whole")
     writes K D O (S.dropHold x) rp (.whole t)
   | .accessor σ finals ws res, _ => do
-    let ts ← yieldedWhole l.content
+    let ts ← accessorValues l
     let S1 ← writesAll K D O (S.dropHold x) ws
     let (S2, _) ← gives K S1 (σ.bind (finalName res) (resultTerm K l.ty ts)) zs finals
     pure S2
