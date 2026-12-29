@@ -9471,5 +9471,147 @@
         "scope": "The shared byte model fixes equality, order and the trace with no intermediate normalization."
       }
     ]
+  },
+  "Whole arrays, part updates and historical evidence": {
+    "rules": [
+      "asm.stack",
+      "core.check.alias",
+      "core.check.call.part",
+      "core.check.element",
+      "core.check.len",
+      "types.slice",
+      "values.open.dependent"
+    ],
+    "open": "Relate source bounds elaboration and the general replacement judgment to the same typed path. Settle the endpoint type question separately.",
+    "evidence": [
+      {
+        "proof": "PartCover.alias",
+        "rules": [
+          "core.check.element",
+          "core.check.call.part",
+          "core.check.alias"
+        ],
+        "scope": "The resolved bound test agrees between alias and direct place semantics."
+      },
+      {
+        "proof": "PartCover.unchanged",
+        "rules": [
+          "core.check.element",
+          "core.check.call.part",
+          "types.slice"
+        ],
+        "scope": "After any length-preserving history the covering projection still yields exactly the current array."
+      },
+      {
+        "proof": "PartLoan.select",
+        "rules": [
+          "core.check.element",
+          "core.check.call.part"
+        ],
+        "scope": "The subterm selected by the write is exactly the one obtained by the bounds judgment."
+      },
+      {
+        "proof": "PartLoan.in_field",
+        "rules": [
+          "core.check.element",
+          "core.check.call.part"
+        ],
+        "scope": "Replacing the array introduces the binding observed on the next loan and retains the untouched sibling."
+      },
+      {
+        "proof": "PartLoanCases.blocked",
+        "rules": [
+          "core.check.call.part",
+          "values.open.dependent"
+        ],
+        "scope": "The same sibling dependency that triggers opening prevents direct passage at any depth."
+      },
+      {
+        "proof": "PartWidth.endpoints",
+        "rules": [
+          "core.check.len",
+          "core.check.element"
+        ],
+        "scope": "Both endpoint values are representable at the target width from the length and the ordering proof."
+      },
+      {
+        "proof": "PartStack.available",
+        "rules": [
+          "core.check.element",
+          "asm.stack"
+        ],
+        "scope": "Range writes and the read footprint agree cell by cell within the checked bounds."
+      }
+    ]
+  },
+  "Exchange before destruction": {
+    "rules": [
+      "core.check.element",
+      "core.check.replace",
+      "elab.element",
+      "mach.assign",
+      "values.drop.call",
+      "values.element.move",
+      "values.open.assign"
+    ],
+    "open": "Connect the storage invariant to machine books and compose the Core operation with full path elaboration and open-place cleanup.",
+    "evidence": [
+      {
+        "proof": "PartAccess.permitted",
+        "rules": [
+          "core.check.element",
+          "values.element.move"
+        ],
+        "scope": "The same use decision rules out direct movement in both source and Core."
+      },
+      {
+        "proof": "PartCleanup.replace",
+        "rules": [
+          "mach.assign",
+          "values.open.assign",
+          "core.check.replace",
+          "values.drop.call"
+        ],
+        "scope": "General occupied-place cleanup checks precisely the old value in the replacement store."
+      },
+      {
+        "proof": "PartCleanup.missing",
+        "rules": [
+          "mach.assign",
+          "values.open.assign",
+          "values.drop.call"
+        ],
+        "scope": "A missing need in that context prevents a successful assignment."
+      },
+      {
+        "proof": "PartInstall.before_drop",
+        "rules": [
+          "mach.assign",
+          "values.open.assign",
+          "values.element.move",
+          "core.check.replace"
+        ],
+        "scope": "The store visible to the destructor already contains the installed value, even if the destructor fails."
+      },
+      {
+        "proof": "PartExchange.assignment",
+        "rules": [
+          "values.element.move",
+          "mach.assign",
+          "core.check.replace",
+          "elab.element",
+          "core.check.element"
+        ],
+        "scope": "A single exchange supplies the old result while a source assignment consumes that result by dropping it after the write."
+      },
+      {
+        "proof": "PartExchange.refused",
+        "rules": [
+          "values.element.move",
+          "mach.assign"
+        ],
+        "scope": "A linear old element permits exchange but rejects implicit destruction."
+      }
+    ]
   }
 }

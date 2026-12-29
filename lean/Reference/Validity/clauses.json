@@ -57,6 +57,22 @@
       }
     ]
   },
+  "asm.stack": {
+    "open": "Include declaration legality, frame placement, nested aggregate footprints and facts after dynamic writes and joins.",
+    "parts": [
+      {
+        "quote": "Stack data is read only where it has been written, as any local. The fields of a struct, and the elements of an array at constant indices, count one by one, and a range with constant ends counts as its elements. An element at another index, a part of one, and a range with other ends may be written at any time. That does not count as writing the array. What counted as written still does, but nothing is known of its values any more, unless the whole array counts as written: then it is a value like any other, and may be read at any index.",
+        "scope": "On arrays of cells at checked bounds, count writes of fixed ranges cell by cell. Dynamic writes preserve the mask and can invalidate an old value. Dynamic reads require every cell.",
+        "proofs": [
+          "PartStack.marked",
+          "PartStack.available",
+          "PartStack.both",
+          "PartStack.unknown",
+          "PartStack.lost"
+        ]
+      }
+    ]
+  },
   "cfg.helpers": {
     "open": "Check placement of all supplied attributes, including disabled attributes. Prove source boundaries, normal checks of both branches and downstream use.",
     "parts": [
@@ -632,7 +648,10 @@
           "BundleArray.holds_after",
           "BundleArray.forwarded",
           "BundleArray.held",
-          "BundleArray.direct_only"
+          "BundleArray.direct_only",
+          "PartCover.covering",
+          "PartCover.alias",
+          "PartLoanCases.returned"
         ]
       }
     ],
@@ -851,20 +870,27 @@
     ]
   },
   "core.check.call.part": {
-    "open": "Prove freshness and operand formation at calls, the implementation of withPath and each primitive update, array-covering ranges, dependency discovery and preservation of facts about old contents.",
+    "complete": "The inputs are whole typed roots with resolved field, element or range steps, ordinary loan eligibility, scoped facts and the next fresh identity. Compute the symbolic call effect, including the final binder, independently of which callee postconditions can then be used. The list of selectors is arbitrary. The empty path is the recursion base for a whole argument.",
     "parts": [
       {
+        "quote": "A part of a whole place `r` is a field `r.f`, an element `r[o; t]`, a range `r[o1..o2; t]`, or a part of one of these.",
+        "scope": "Decompose the resolved path and project from the outside in. Element and range steps read exactly the term admitted by the bounds judgment.",
+        "exhaustive": "The induction includes every finite composition of the three selectors. The type and proof of every prior projection belong to place formation.",
         "proofs": [
           "Write.elements",
           "Write.payload",
           "Write.through_complete",
           "Write.through_sound",
-          "Write.kernelContext"
-        ],
-        "quote": "A part of a whole place `r` is a field `r.f`, an element `r[o; t]`, a range `r[o1..o2; t]`, or a part of one of these.",
-        "scope": "The recursive through check is equivalent to Through on resolved paths. Element types and payload lookup agree given exclusive enum and union interpretations and a correct sibling-dependency predicate. Payload steps also rely on the case rule."
+          "Write.kernelContext",
+          "PartLoan.select",
+          "PartState.old_field",
+          "PartState.old_part"
+        ]
       },
       {
+        "quote": "Passing a part `q` by `&mut` leaves `r` whole. Afterwards the content of `r` is its old content with the part replaced by the fresh variable `v`: `t{f := v}` for a field, `t.update(i, v)` for an element at `i`, `t.splice(lo, hi, v)` for a range, composed along the path.",
+        "scope": "Allocate a disjoint name and rebuild the whole from the inside out. A field update reduces on that field and bypasses an unchanged sibling. Ordinary element updates and splices remain explicit. At a Merged boundary count the entire container and forget the other component. Its left and right selectors are not ordinary record fields.",
+        "exhaustive": "The success equivalence specifies every output term and the resulting supply and fact list. The rebuilding relation has disjoint cases including a terminal covering range.",
         "proofs": [
           "Write.replace_complete",
           "Write.replace_sound",
@@ -882,10 +908,20 @@
           "MergedReturn.sibling",
           "MergedCases.lost",
           "ViewRange.restored",
-          "ViewCases.part_length"
+          "ViewCases.part_length",
+          "PartWrite.rebuilt",
+          "PartWrite.written",
+          "PartState.changed",
+          "PartState.scope",
+          "PartState.preserves",
+          "PartState.fresh",
+          "PartContent.changed",
+          "PartContent.sibling",
+          "PartLoanCases.bump",
+          "PartLoanCases.partial_again",
+          "PartLoanCases.outer_index",
+          "PartLoanCases.concrete"
         ],
-        "quote": "Afterwards the content of `r` is its old content with the part replaced by the fresh variable `v`",
-        "scope": "Given the replacement term, the actual checker computes exactly Replace, WritesHere, Writes and WritesAll, including updates through open fields and payloads. Characterizes the first obstruction and its rule label after any valid prefix. The judgment uses the same symbolic withPath constructor and state update operations. An exclusive access through a side counts against the outer Merged and refreshes the sibling at every enclosing pair.",
         "authority": {
           "chapter": "spec/49-proposed-drop-contracts.md",
           "rfc": "0049",
@@ -893,17 +929,40 @@
         }
       },
       {
+        "quote": "For a range that covers an array ([core.check.element](#checking-statements)) and is the whole of `q`, `v` has type `Snap [T; n]` and replaces that array's content, and the final content of the argument is the content the range has at `v`.",
+        "scope": "Only a terminal covering range introduces a fresh array and the view of its element list. Preserve its length through repeated calls. A nonterminal covering range on the path still rebuilds via a splice.",
+        "exhaustive": "The last selector selects one of two binding forms. Coverage considers literal and parameter bounds, empty arrays, nesting, substitution and slice parents.",
         "proofs": [
-          "Symbolic.logic_here",
-          "Symbolic.logic",
-          "Symbolic.all_logic"
-        ],
-        "quote": "Facts stated before the call keep their meaning",
-        "scope": "The writes alone leave the logical context unchanged, including writes through an arm's payload and sequences of updates. Proving the relation to the enclosing call and the meaning of terms remains open."
+          "PartCover.covering",
+          "PartCover.alias",
+          "PartCover.size_term",
+          "PartCover.meaning",
+          "PartCover.unchanged",
+          "PartCover.intensional",
+          "PartReturn.bound",
+          "PartReturn.terminal",
+          "PartReturn.inner",
+          "PartContent.whole",
+          "PartContent.ordinary",
+          "PartContent.direct",
+          "PartContent.nested",
+          "PartContent.once",
+          "PartContent.after_substitution",
+          "PartLoan.loan",
+          "PartLoan.next",
+          "PartLoan.from_slice",
+          "PartLoan.to_slice",
+          "PartLoan.in_field",
+          "PartLoanCases.sorted",
+          "PartLoanCases.same_bound",
+          "PartLoanCases.position",
+          "PartLoanCases.computed"
+        ]
       },
       {
         "quote": "Where, at any level of the path, the field the path goes through is mentioned by the type of a sibling field at that level, the part is not passed so: the struct at that level is opened first ([values.open.dependent](03-values-and-places.md)).",
-        "scope": "Check every enclosing record for a sibling mention before an exclusive borrow. The resulting list selects all required openings.",
+        "scope": "Refuse the direct update at every enclosing dependent-field level. The separate open judgment supplies the required opening and subsequent checks.",
+        "exhaustive": "A write exists exactly when every level is unblocked. A dependent sibling at any depth prevents direct passage, including inside another aggregate.",
         "proofs": [
           "FieldOpening.mentioned",
           "FieldOpening.sibling",
@@ -911,10 +970,46 @@
           "FieldOpening.checked",
           "FieldOpening.nested",
           "FieldCases.triggered",
-          "FieldCases.nested_stale"
+          "FieldCases.nested_stale",
+          "PartWrite.unblocked",
+          "PartWrite.allowed",
+          "PartWrite.blocked",
+          "PartLoanCases.blocked"
+        ]
+      },
+      {
+        "quote": "Facts stated before the call keep their meaning: they mention the old content, which is the version they are about ([core.ctx.read](#contexts)), and nothing about the new content follows from them.",
+        "scope": "Keep the old arguments and predicates unchanged. Facts about a previous version do not constrain the fresh variable. Unchanged projections and independently supplied type constraints still apply.",
+        "exhaustive": "Structural induction covers arbitrary historical expressions, arbitrary interpretations agreeing on earlier names and all finite write sequences. The final extension can assign any value in the variable domain without affecting any old predicate.",
+        "proofs": [
+          "Symbolic.logic_here",
+          "Symbolic.logic",
+          "Symbolic.all_logic",
+          "PartHistory.same",
+          "PartHistory.meaning",
+          "PartHistory.sequence",
+          "PartHistory.independent",
+          "PartLoanCases.saved",
+          "PartLoanCases.unknown",
+          "PartLoanCases.overwritten"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus-packages/whole-view/array-in-field.accept.json": "PartLoan.in_field",
+      "litmus-packages/whole-view/const-length.accept.json": "PartLoanCases.sorted",
+      "litmus-packages/whole-view/element-from-slice.accept.json": "PartLoan.from_slice",
+      "litmus-packages/whole-view/fact-after-write.reject.json": "PartLoanCases.overwritten",
+      "litmus-packages/whole-view/fact-between-loans.accept.json": "PartLoan.next",
+      "litmus-packages/whole-view/length-kept.accept.json": "PartLoanCases.position",
+      "litmus-packages/whole-view/part-kept.reject.json": "PartLoanCases.partial_again",
+      "litmus-packages/whole-view/unknown-index.reject.json": "PartLoanCases.outer_index",
+      "litmus-packages/whole-view/unstated-change.reject.json": "PartLoanCases.unknown",
+      "litmus/values-element/fact-about-old-version-kept.accept.prvb": "PartLoanCases.saved",
+      "litmus/values-element/fact-about-old-version.reject.prvb": "PartLoanCases.saved",
+      "litmus/values-element/part-updates-whole.accept.prvb": "PartLoanCases.bump",
+      "litmus/values-open/nested-stale-field.reject.prvb": "FieldCases.nested_stale"
+    }
   },
   "core.check.case": {
     "open": "Establish case entry, binding and scrutinee mode. Show how nested arms order payload entries and prove that all reachable stores preserve precisely the usable facts through writes.",
@@ -1118,9 +1213,10 @@
     ]
   },
   "core.check.element": {
-    "open": "Connect kernel typing of bounds evidence to its truth, elaborate indices from source and handle proof holes, arbitrary index operands, subsequences, syntactic coverage and place restrictions. Establish reflexivity of Core type comparison for range bounds. The executable range checker tests the endpoint width against usize. PlaceOk.range omits this premise. The checker theorem records the width guard explicitly.",
     "parts": [
       {
+        "quote": "An element place `p[o; t]` needs `p` of type `[T; n]` or `[T]` and `t : @(o < len)`, where `len` is `n` for an array and the length of `p`'s content for a slice. Its content is the element of `p`'s content at `o`.",
+        "scope": "Project an available array or slice on evidence for strict inequality at its actual length. Distinguish checking the unsigned operand type from using the numeric bound.",
         "proofs": [
           "Index.element",
           "Subscript.parent",
@@ -1130,12 +1226,23 @@
           "ConstOnce.read_zero",
           "ConstOnce.first",
           "ConstOnce.head",
-          "ConstOnce.fixtures"
-        ],
-        "quote": "An element place `p[o; t]` needs `p` of type `[T; n]` or `[T]` and `t : @(o < len)`, where `len` is `n` for an array and the length of `p`'s content for a slice.",
-        "scope": "On array and slice bindings of known element size, the interpreter uses the declared or supplied length and returns an element address exactly for indices below that length. For a resolved whole collection and an unsigned nonmoving operand with a derivation in Read.Domain, the actual Core checker checks the supplied hole-free evidence at the kernel strict bound. Success preserves the generator and returns the indexed content. Failing this test yields the element rule label. For a checked generic array read at zero, an arbitrary use satisfying the interface reaches the original address, given successful element layout."
+          "ConstOnce.fixtures",
+          "PartProjection.inspected",
+          "PartProjection.resolved",
+          "PartProjection.required",
+          "PartLoan.select",
+          "PartWidth.single",
+          "PartLoanCases.position",
+          "PartStack.marked",
+          "PartStack.available",
+          "PartStack.both",
+          "PartStack.unknown",
+          "PartStack.lost"
+        ]
       },
       {
+        "quote": "A range place `p[o1..o2; t]` needs `t : @(o1 <= o2 && o2 <= len)`; its type is `[T]` and its content is the subsequence from `o1` to `o2`.",
+        "scope": "Check both inequalities against the actual fixed or slice length. Read the half-open subsequence. A bounded end fits the target even when the unsigned endpoint type is wider.",
         "proofs": [
           "Index.range",
           "Index.endpoints_iff",
@@ -1153,19 +1260,97 @@
           "ViewCases.empty",
           "ViewCases.part_length",
           "ViewCases.past",
-          "ViewCases.nested"
-        ],
-        "quote": "A range place `p[o1..o2; t]` needs `t : @(o1 <= o2 && o2 <= len)`",
-        "scope": "For array and slice bindings with resolved layout the half-open projection succeeds exactly for the given bounds, with the same heap and the specified element stride. All normalized spellings agree on the numerical bounds. Overlapping forms occur at and beyond the boundary for every length. The Core checker result is exact for two supported, nonmoving, unsigned operands of one type whose Core comparison succeeds, after parent resolution and with explicit hole-free bounds evidence. Acceptance requires the width guard and proof check."
+          "ViewCases.nested",
+          "PartProjection.resolved",
+          "PartWidth.endpoints",
+          "PartWidth.distinct"
+        ]
       },
       {
+        "quote": "A range *covers* an array when the content term of `o1` is the literal 0 and that of `o2` is the literal `n` or the const parameter `n`. Neither term is computed further, and no proof is used. The content of a range that covers `p` is the element list of `p`'s content itself.",
+        "scope": "Recognize exactly the resolved zero and corresponding array bound terms. Decide once before substitution. Coverage changes the content term without removing the bounds obligation.",
+        "exhaustive": "Both directions of the structural test apply to every parent and pair of resolved terms, including nonsyntactic numerical equalities. The test agrees with alias formation.",
         "proofs": [
-          "Write.elements"
-        ],
+          "PartCover.covering",
+          "PartCover.alias",
+          "PartCover.size_term",
+          "PartCover.meaning",
+          "PartCover.unchanged",
+          "PartCover.intensional",
+          "PartContent.whole",
+          "PartContent.ordinary",
+          "PartContent.direct",
+          "PartContent.nested",
+          "PartContent.once",
+          "PartContent.after_substitution",
+          "PartReturn.bound",
+          "PartReturn.terminal",
+          "PartReturn.inner",
+          "PartLoan.select",
+          "PartLoan.loan",
+          "PartLoan.next",
+          "PartLoan.from_slice",
+          "PartLoan.to_slice",
+          "PartLoan.in_field",
+          "PartLoanCases.sorted",
+          "PartLoanCases.same_bound",
+          "PartLoanCases.position",
+          "PartLoanCases.overwritten",
+          "PartLoanCases.partial_again",
+          "PartLoanCases.computed",
+          "PartLoanCases.outer_index",
+          "PartLoanCases.concrete",
+          "PartLoanCases.returned"
+        ]
+      },
+      {
+        "quote": "An element or range place is copied, passed or held by `&` or `&mut`, or branched on by `case &` or `case &mut`. It is never the operand of `move`, the target of `:=`, opened by `unpack`, or the place of a `take` or `put`.",
+        "scope": "Intersect each requested operation with Copy, enum case eligibility and the available borrow mode. Reject moving, assigning directly, unpacking, taking and putting.",
+        "exhaustive": "All use forms and both access modes are classified for elements of every Copy and enum combination and for ranges.",
+        "proofs": [
+          "PartAccess.permitted",
+          "PartAccess.used",
+          "PartAccess.forbidden",
+          "PartAccess.reads",
+          "PartAccess.exchange"
+        ]
+      },
+      {
         "quote": "Its whole changes only by [core.check.call.part](#checking-statements) or [core.check.replace](#checking-statements).",
-        "scope": "The type-only element traversal used for writes finds exactly the element types in the logic's array and slice relation. This does not establish which statements authorize updates."
+        "scope": "Observe the symbolic write forms and the value-preserving exchange of an initialized element, including the unchanged indices.",
+        "proofs": [
+          "Write.elements",
+          "PartWrite.rebuilt",
+          "PartExchange.full",
+          "PartExchange.changed",
+          "PartExchange.assignment",
+          "PartExchange.replaced"
+        ]
       }
-    ]
+    ],
+    "open": "Determine the admissible Core operand types, including the executable width check absent from PlaceOk.range. See issues/core-index-widths.md on the design branch. Connect whole-place mutation restrictions to the complete replacement and hold judgments.",
+    "witnesses": {
+      "litmus-packages/asm-code/stack-data-by-ranges.accept.json": "PartStack.both",
+      "litmus-packages/asm-code/stack-data-unwritten.reject.json": "PartStack.both",
+      "litmus-packages/whole-view/array-in-field.accept.json": "PartLoan.in_field",
+      "litmus-packages/whole-view/computed-bound.reject.json": "PartLoanCases.computed",
+      "litmus-packages/whole-view/const-length.accept.json": "PartLoanCases.sorted",
+      "litmus-packages/whole-view/element-from-slice.accept.json": "PartLoan.from_slice",
+      "litmus-packages/whole-view/element-to-slice.accept.json": "PartLoan.to_slice",
+      "litmus-packages/whole-view/empty-array.accept.json": "PartLoanCases.sorted",
+      "litmus-packages/whole-view/fact-after-write.reject.json": "PartLoanCases.overwritten",
+      "litmus-packages/whole-view/fact-between-loans.accept.json": "PartLoan.next",
+      "litmus-packages/whole-view/index-from-slice.accept.json": "PartLoanCases.position",
+      "litmus-packages/whole-view/local-bound.accept.json": "PartLoanCases.same_bound",
+      "litmus-packages/whole-view/other-spellings.accept.json": "PartLoanCases.same_bound",
+      "litmus-packages/whole-view/parameter-bound.reject.json": "PartContent.after_substitution",
+      "litmus-packages/whole-view/part-kept.reject.json": "PartLoanCases.partial_again",
+      "litmus-packages/whole-view/returned-view.accept.json": "PartLoanCases.returned",
+      "litmus/core-semantics/element-replaced.accept.prvb": "PartExchange.replaced",
+      "litmus/types-slice/range-length.accept.prvb": "ViewCases.part_length",
+      "litmus/types-slice/range-length.reject.prvb": "ViewCases.past",
+      "litmus/types-slice/whole-range.accept.prvb": "ViewCases.nested"
+    }
   },
   "core.check.end": {
     "complete": "At a resolved Core local and its classified place tree, the only inputs are the current ownership state and the roots of active holds. The whole-value classes are provided by the type context. RFC 0114 covers every descendant. RFC 0049 restricts the prohibition on opening to applicable written destructors.",
@@ -2649,7 +2834,10 @@
           "ViewRange.fits",
           "ViewRange.length",
           "ViewRange.whole",
-          "ViewLength.interval"
+          "ViewLength.interval",
+          "PartWidth.endpoints",
+          "PartWidth.single",
+          "PartWidth.distinct"
         ]
       },
       {
@@ -3481,7 +3669,16 @@
         "quote": "It leaves the state that a call passing `p` by `&mut` leaves when the callee gives back `o`'s value (`Writes`, [core.check.call.part](13-core.md)): a payload that `case &mut` fixed, or a union payload that `select` made usable, first makes its enclosing place whole with the arm's value; the write is refused through a field that a sibling's type depends on; and the variant facts of every place `p` may meet are forgotten ([core.check.case](13-core.md)).",
         "scope": "An in-bounds replacement updates the designated element and leaves the sequence length fixed.",
         "proofs": [
-          "ViewRange.replaced"
+          "ViewRange.replaced",
+          "PartAccess.exchange",
+          "PartInstall.exchanged",
+          "PartInstall.before_drop",
+          "PartExchange.full",
+          "PartExchange.changed",
+          "PartExchange.assignment",
+          "PartExchange.replaced",
+          "PartCleanup.replace",
+          "PartCleanup.framed"
         ]
       }
     ]
@@ -4692,6 +4889,14 @@
           "SepCases.empty",
           "SepCases.ends",
           "SepCases.any_index"
+        ]
+      },
+      {
+        "quote": "Assigning `v[i] = e` is `replace(&mut v[i; t], e)` and the drop of the value it returns.",
+        "scope": "Given an evaluated right operand and selected destination, exchange and then drop the returned value. The order of evaluation of the source expressions is a separate question.",
+        "proofs": [
+          "PartExchange.assignment",
+          "PartExchange.names"
         ]
       }
     ]
@@ -18341,6 +18546,64 @@
       }
     ]
   },
+  "mach.assign": {
+    "complete": "Order and authorization for an evaluated right operand and resolved writable place. The location abstracts local, field, element, reference or accessor storage. The books law is the supplied write authorization for arbitrary framed rest. The rule consumes it at replacement, independently of how the Corp proves that authorization.",
+    "parts": [
+      {
+        "quote": "Every assignment `p = e` to an initialized place installs the new value first and then drops the old one, whatever the place is: a local, a field of one, an array element, or a place reached through a reference or yielded by `borrow_mut`.",
+        "scope": "Compute the old cleanup plan from occupancy, including opened records with holes. Run the required calls in order from the new store. The result records the actual calls or failure.",
+        "exhaustive": "Quantify over place, value, initial and final state and all written or supplied call judgments. Reuse the exhaustive recursive field plan for old values.",
+        "proofs": [
+          "PartInstall.planned",
+          "PartCleanup.updated",
+          "PartCleanup.fill",
+          "PartCleanup.destructor",
+          "PartCleanup.supplied",
+          "PartCleanup.plain",
+          "PartCleanup.open_doc",
+          "PartCleanup.open_file"
+        ]
+      },
+      {
+        "quote": "In memory this is a replace followed by the drop, so a Corp's books hold while the destructor runs.",
+        "scope": "For a whole cell the plan is extensionally exchange followed by cleanup of the old value. The write establishes the new books predicate before the first call, with the same arbitrary rest. Even failure cannot make an old-store drop count as the required one.",
+        "exhaustive": "The exchange equality supplies the exact returned value and store. Apply the write law at the current store to each possible rest and the destructor contract at that very updated store.",
+        "proofs": [
+          "PartInstall.exchanged",
+          "PartInstall.before_drop",
+          "PartCleanup.replace",
+          "PartCleanup.framed",
+          "PartCleanup.missing"
+        ]
+      },
+      {
+        "quote": "Assigning over a linear value is an error, as before.",
+        "scope": "A linear whole or any uncleanable old tree prevents implicit destruction. An explicit exchange can still return a linear element.",
+        "exhaustive": "Failure of plan construction excludes every candidate after-state. This includes a linear whole and an open value with a written destructor that can no longer be packed.",
+        "proofs": [
+          "PartInstall.linear",
+          "PartExchange.refused",
+          "PartCleanup.linear",
+          "PartCleanup.denied"
+        ]
+      },
+      {
+        "quote": "`values.open.assign`, `core.check.assign`, `core.check.replace` and chapter 14's elaboration of `p = e` follow this order.",
+        "scope": "At a resolved destination, field assignments and the element elaboration use the same updated context. A moved-out place needs only initialization. Plain values require no destructor call.",
+        "exhaustive": "All admitted occupied cases transfer the old obligation past installation and all unoccupied cases skip the call. The primitive initializer itself never drops.",
+        "proofs": [
+          "PartCleanup.fill",
+          "PartCleanup.plain",
+          "PartExchange.assignment"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/machine/assign-replace-then-drop.accept.prvb": "PartCleanup.framed",
+      "litmus/values-open/assign-over-open.accept.prvb": "PartCleanup.open_doc",
+      "litmus/values-open/drop-type-overwritten-open.reject.prvb": "PartCleanup.open_file"
+    }
+  },
   "mach.value.size": {
     "open": "Derive the supplied element layout and buildability from all machine types, including target primitives, records, variants and nullable pointers. Extend the limit check through those constructors and across whole programs.",
     "parts": [
@@ -26230,7 +26493,8 @@
           "ViewCases.part_length",
           "ViewCases.past",
           "ViewCases.nested",
-          "ViewCases.limit"
+          "ViewCases.limit",
+          "PartCover.unchanged"
         ]
       }
     ],
@@ -27342,7 +27606,18 @@
           "ArrivalCalls.compiled",
           "ArrivalCalls.unavailable",
           "ArrivalCleanup.permission",
-          "ArrivalCleanup.before_exit"
+          "ArrivalCleanup.before_exit",
+          "PartCleanup.updated",
+          "PartCleanup.replace",
+          "PartCleanup.fill",
+          "PartCleanup.denied",
+          "PartCleanup.destructor",
+          "PartCleanup.missing",
+          "PartCleanup.open_doc",
+          "PartCleanup.open_file",
+          "PartCleanup.supplied",
+          "PartCleanup.plain",
+          "PartCleanup.framed"
         ]
       },
       {
@@ -27883,6 +28158,53 @@
       "litmus-packages/drop-contracts/vector-over-any-allocator.accept.json": "DropCases.first"
     }
   },
+  "values.element.move": {
+    "complete": "The place is an in-bounds element of a built-in array or slice with ordinary typing, ownership and borrow checks. Every element is present. The assigned value is available at the selected position before the old value is dropped.",
+    "parts": [
+      {
+        "quote": "An element of a built-in array or slice is never moved out. It is copied if its type is `Copy`, borrowed, named by an alias, or exchanged by a function that takes it by `&mut`, as `replace` and `swap` do.",
+        "scope": "Reject a move irrespective of the element type. Copy requires a Copy element. Shared and exclusive uses include both named loans and calls taking a reference. Exchange returns the old element intact.",
+        "exhaustive": "The use judgment enumerates all modes. Every bounded index has a value, and an exchange at any such index preserves all other positions and the length.",
+        "proofs": [
+          "PartAccess.permitted",
+          "PartAccess.used",
+          "PartAccess.forbidden",
+          "PartAccess.reads",
+          "PartAccess.exchange",
+          "PartExchange.full",
+          "PartExchange.changed",
+          "PartExchange.replaced"
+        ]
+      },
+      {
+        "quote": "`v[i] = e;` puts `e` in its place and then drops the old value, since an element never lacks a value (proposed, RFC 0067); that is an error if the old value is linear, as for a field ([values.open.assign](#open-and-whole)).",
+        "scope": "Give the returned value to the drop action only after installing the replacement. Refuse a non-discardable old value even though exchange itself remains possible.",
+        "exhaustive": "The filled cell is the only input case for an element. Both Discard classifications and every destructor outcome are covered.",
+        "proofs": [
+          "PartInstall.planned",
+          "PartInstall.linear",
+          "PartInstall.exchanged",
+          "PartInstall.before_drop",
+          "PartExchange.assignment",
+          "PartExchange.refused"
+        ]
+      },
+      {
+        "quote": "``` let a = names[0]; // reject: values.element.move (String is not Copy) let a = replace(&mut names[0], blank); // accept ```",
+        "scope": "Distinguish the bare noncopying read from returning the result of an exchange. Include a droppable and a linear assignment.",
+        "exhaustive": "The two-element witnesses cover both displayed operations without assuming any equality, copy or drop operation on their payloads.",
+        "proofs": [
+          "PartExchange.names"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/values-element/assign-element.accept.prvb": "PartExchange.names",
+      "litmus/values-element/assign-linear-element.reject.prvb": "PartExchange.refused",
+      "litmus/values-element/move-out-of-element.reject.prvb": "PartAccess.forbidden",
+      "litmus/values-element/replace-element.accept.prvb": "PartExchange.names"
+    }
+  },
   "values.exclusive": {
     "open": "Apply this invariant to every source access, including uses through a loan, parent suspension, accessor lifetimes, alias origins and assembly.",
     "parts": [
@@ -28167,6 +28489,46 @@
       }
     ]
   },
+  "values.open.assign": {
+    "complete": "For a writable field after evaluation of its new value and any required opening, assign according to its current occupancy and the Discard classification. Closing a dependent aggregate is a later judgment.",
+    "parts": [
+      {
+        "quote": "Assigning to a moved-out field initializes it.",
+        "scope": "Initialize the missing slot directly without consulting the drop operation or requiring a Discard value.",
+        "exhaustive": "Every empty slot admits the one installation step and cannot supply an exchange result.",
+        "proofs": [
+          "PartInstall.fill",
+          "PartInstall.planned",
+          "PartCleanup.fill"
+        ]
+      },
+      {
+        "quote": "Assigning to an initialized field puts the new value in its place and then drops the old one, as every assignment does ([mach.assign](82-proposed-machine-model.md)); that is an error if the old value is linear.",
+        "scope": "Replace the value and give the old one to the destructor in the updated store. Reject a linear old value. Classify explicit and supplied Drop, plain and linear sites. Check the required calls with their needs and resulting context at the new store. An already opened aggregate uses the field plan in declaration order.",
+        "exhaustive": "The occupied slot has the two Discard cases. A successful plan fixes the outcome even when destruction fails.",
+        "proofs": [
+          "PartInstall.exchanged",
+          "PartInstall.before_drop",
+          "PartInstall.linear",
+          "PartCleanup.updated",
+          "PartCleanup.replace",
+          "PartCleanup.denied",
+          "PartCleanup.linear",
+          "PartCleanup.destructor",
+          "PartCleanup.missing",
+          "PartCleanup.open_doc",
+          "PartCleanup.open_file",
+          "PartCleanup.supplied",
+          "PartCleanup.plain"
+        ],
+        "authority": {
+          "chapter": "spec/49-proposed-drop-contracts.md",
+          "rfc": "0049",
+          "passage": "| `values.drop`, `values.open.assign`, `ops.try.linear`, `ops.pat.linear`, `ops.matches` | \"Not linear\" as the condition for letting a value go reads \"its type implements `Drop` or is `Discard`\", and the drop is checked by `values.drop.call`. Drop order is as `values.drop.order` adds |"
+        }
+      }
+    ]
+  },
   "values.open.borrowed": {
     "complete": "The state tested is the place at release. For ordinary loans the adjacent implicit close supplies the final tree. The memory operand projection is over already decoded Copy values with the separate write-right premise from asm.mem.right.",
     "parts": [
@@ -28283,7 +28645,8 @@
           "FieldOpening.writes",
           "FieldFreeze.entered",
           "FieldCases.triggered",
-          "FieldCases.nested_stale"
+          "FieldCases.nested_stale",
+          "PartLoanCases.blocked"
         ]
       },
       {

@@ -140,6 +140,61 @@
     }
   },
   "Core checking": {
+    "PartLoanCases": {
+      "Reference.Validity.PartState.change": ["blocked", "bump", "computed", "outer_index", "partial_again", "same_bound", "saved"],
+      "Reference.Validity.PartWrite.put": ["overwritten"],
+      "evidence": ["concrete", "position", "returned", "sorted", "unknown"]
+    },
+    "PartLoan": {
+      "Reference.Validity.PartState.change": ["in_field", "loan"],
+      "evidence": ["from_slice", "next", "select", "to_slice"]
+    },
+    "PartWidth": {
+      "evidence": ["distinct", "endpoints", "single"]
+    },
+    "PartHistory": {
+      "Reference.Validity.PartHistory.observe": ["same"],
+      "evidence": ["independent", "meaning", "sequence"]
+    },
+    "PartState": {
+      "evidence": ["fresh", "old_field", "old_part", "preserves", "scope"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.PartState.change": ["changed"]
+    },
+    "PartReturn": {
+      "Reference.Validity.PartReturn.bindLast": ["bound", "terminal"],
+      "Reference.Validity.PartWrite.put": ["inner"]
+    },
+    "PartWrite": {
+      "Reference.Validity.PartWrite.free": ["unblocked"],
+      "Reference.Validity.PartWrite.put": ["blocked"],
+      "Reference.Validity.PartWrite.rebuild": ["rebuilt"],
+      "evidence": ["allowed"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.PartWrite.put": ["written"]
+    },
+    "PartAccess": {
+      "Reference.Validity.PartAccess.allowed": ["permitted"],
+      "Reference.Validity.PartAccess.use": ["exchange", "forbidden", "reads"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.PartAccess.use": ["used"]
+    },
+    "PartProjection": {
+      "Reference.Validity.PartProjection.inspect": ["inspected"],
+      "Reference.Validity.PartProjection.resolve": ["required"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.PartProjection.resolve": ["resolved"]
+    },
+    "PartContent": {
+      "Reference.Validity.PartContent.field": ["changed", "sibling"],
+      "Reference.Validity.PartContent.instantiate": ["after_substitution", "once"],
+      "Reference.Validity.PartContent.range": ["direct", "nested", "ordinary", "whole"]
+    },
+    "PartCover": {
+      "Reference.Validity.PartCover.covers": ["alias", "covering", "intensional"],
+      "Reference.Validity.PartCover.value": ["size_term"],
+      "evidence": ["meaning", "unchanged"]
+    },
     "ViewCases": {
       "Reference.Validity.ViewCases.accessor": ["packet"],
       "Reference.Validity.ViewCases.again": ["nested"],
@@ -1182,6 +1237,11 @@
     }
   },
   "Elaboration": {
+    "PartCleanup": {
+      "Reference.Validity.PartCleanup.update": ["denied", "destructor", "fill", "framed", "linear", "missing", "open_doc", "open_file", "plain", "replace", "supplied"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.PartCleanup.update": ["updated"]
+    },
     "TextInterval": {
       "Reference.Validity.TextInterval.lower": ["required"],
       "evidence": ["obligations", "result", "valid"],
@@ -1687,6 +1747,17 @@
     }
   },
   "Execution": {
+    "PartExchange": {
+      "Reference.Validity.PartInstall.assign": ["refused"],
+      "Reference.Validity.PartInstall.exchange": ["assignment", "changed", "names", "replaced"],
+      "evidence": ["full"]
+    },
+    "PartInstall": {
+      "Reference.Validity.PartInstall.assign": ["linear"],
+      "Reference.Validity.PartInstall.exchange": ["before_drop", "exchanged", "fill"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.PartInstall.assign": ["planned"]
+    },
     "TextCases": {
       "Reference.Validity.TextCompare.compare": ["unnormalized"],
       "Reference.Validity.TextFind.find": ["multibyte"],
@@ -3670,6 +3741,12 @@
     }
   },
   "Source checking": {
+    "PartStack": {
+      "Reference.Validity.PartStack.read": ["both", "lost", "unknown"],
+      "Reference.Validity.PartStack.written": ["marked"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.PartStack.read": ["available"]
+    },
     "KeptProofGives": {
       "Reference.Validity.LoopExitPromises.test": ["given"],
       "evidence": ["agreement", "projects"]

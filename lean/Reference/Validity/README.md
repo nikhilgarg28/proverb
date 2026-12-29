@@ -738,6 +738,51 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Part writes and assignment
+
+For a whole array `a`, which facts about `a[..]` hold after an exclusive
+loan? The answer depends on which version they describe.
+
+1. [Projection](PartProjection.lean) checks the bound proof against the
+   resolved parent. [Coverage](PartCover.lean) compares the two resolved
+   terms directly. A local holding the literal upper bound qualifies.
+   A term with the same numerical value need not. [Substitution](PartContent.lean)
+   into a contract cannot turn an ordinary range into a covering range.
+   [Endpoint values](PartWidth.lean) fit the target whenever the bounds
+   hold. The separate [operand width question](https://github.com/nikhilgarg28/proverb/blob/grounding-design/issues/core-index-widths.md)
+   keeps the full Core element rule open.
+2. [Permitted uses](PartAccess.lean) distinguish a copy from a move,
+   a loan from an exchange and a borrowed enum case from a slice.
+   [Stack data](PartStack.lean) additionally needs definite writes to
+   every cell a read might observe. A dynamic write preserves the set
+   of known initialized cells but can change values in it.
+3. [Writeback](PartWrite.lean) follows fields, elements and ranges in
+   order and reconstructs the parent from the inside out. A dependent
+   field at any level first requires opening. The two sides of a
+   [Merged place](MergedEffect.lean) invalidate one another. A
+   [terminal covering range](PartReturn.lean) introduces an array
+   snapshot, so the callee's final slice and the [next loan](PartLoan.lean)
+   use the very same element list.
+4. [Freshness](PartState.lean) and [historical facts](PartHistory.lean)
+   apply across any number of writes. Extending an interpretation at
+   the new name preserves old predicates for every possible value at
+   that name. A sibling that was untouched still projects to the old
+   term. The [example proofs](PartLoanCases.lean) distinguish lack of
+   a direct term match from proof that two values differ.
+5. [Exchange](PartExchange.lean) returns the old element and preserves
+   all other positions. [Assignment](PartInstall.lean) installs first.
+   [Cleanup](PartCleanup.lean) validates the old value's destructor in
+   the updated store. A missing need rejects the assignment. An open
+   record without its own destructor uses the initialized fields in
+   declaration order. A written destructor needs the whole old value.
+   The machine proof consumes the authorization to write for each
+   possible rest of the books. Establishing that authorization and
+   evaluating the source expressions precede this judgment.
+
+These are judgments over typed places, supplied contracts and resolved
+operands. The witnesses project the facts at issue in the examples.
+Checker correspondence and full program execution are separate work.
+
 ### Character boundaries and text search
 
 A [boundary](TextPoint.lean) splits valid bytes into two encodings.

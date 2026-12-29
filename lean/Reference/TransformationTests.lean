@@ -3590,6 +3590,42 @@ example : RuleTask.apply (some (Transforms.TextBinder.stage
 
 end
 
+section
+open Validity.PartLoan (allOf renewed)
+
+example : RuleTask.apply (some (Transforms.PartProjection.stage (fun _ _ => false)
+    ⟨.array 1 (.literal 3),.var 1,.part (.literal 0) (.literal 3),4⟩)) .pending =
+    .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.PartAccess.stage (.elem false false)
+    .exclusive .move)) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.PartAccess.stage .slice
+    .exclusive (.pass .exclusive))) .pending =
+    .advance (.filled (.pass .exclusive)) := rfl
+
+example : RuleTask.apply (some (Transforms.PartState.stage ⟨.var 1,2,[]⟩
+    ⟨4,[allOf (.literal 3)]⟩)) .pending =
+    .advance (.filled (renewed ⟨.var 1,2,[]⟩ 4 (.literal 3))) := rfl
+
+example : RuleTask.apply (some (Transforms.PartWrite.stage (.var 2) (.var 1)
+    [.range (some (.literal 3)) (.literal 0) (.literal 2)])) .pending =
+    .advance (.filled (.splice (.var 1) (.literal 0) (.literal 2) (.var 2))) := rfl
+
+example : RuleTask.apply (some (Transforms.PartStack.stage 4
+    [.fixed ⟨0,2⟩,.fixed ⟨2,4⟩] .dynamic)) .pending = .advance (.filled ()) := rfl
+
+example : RuleTask.apply (some (Transforms.PartStack.stage 4
+    [.fixed ⟨2,4⟩] .dynamic)) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.PartInstall.stage (fun _ : Nat => true)
+    ⟨some 1,2⟩)) .pending = .advance (.filled [.install 2,.drop 1]) := rfl
+
+example : RuleTask.apply (some (Transforms.PartInstall.stage (fun _ : Nat => false)
+    ⟨some 1,2⟩)) .pending = .reject () := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -4111,7 +4147,15 @@ run_cmd do
         `Reference.Validity.TextPoint, `Reference.Validity.TextInterval,
         `Reference.Validity.TextLead, `Reference.Validity.TextRune,
         `Reference.Validity.TextFind, `Reference.Validity.TextCompare,
-        `Reference.Validity.TextBinder, `Reference.Validity.TextCases].any
+        `Reference.Validity.TextBinder, `Reference.Validity.TextCases,
+        `Reference.Validity.PartCover, `Reference.Validity.PartContent,
+        `Reference.Validity.PartProjection, `Reference.Validity.PartAccess,
+        `Reference.Validity.PartWrite, `Reference.Validity.PartReturn,
+        `Reference.Validity.PartState, `Reference.Validity.PartHistory,
+        `Reference.Validity.PartWidth, `Reference.Validity.PartLoan,
+        `Reference.Validity.PartLoanCases, `Reference.Validity.PartStack,
+        `Reference.Validity.PartInstall, `Reference.Validity.PartExchange,
+        `Reference.Validity.PartCleanup].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do
