@@ -111,3 +111,10 @@ logic fn byte<s: Snap<[u8]>, i: Nat>(
 ) -> Snap<u8> {
     read_at(std::logical::snapshots<u8>(s), i, bound)
 }
+
+logic fn use_list_methods(a: List<Nat>, b: List<Nat>) -> List<Nat> {
+    let _empty: Prop = b.is_empty();
+    let part = a.take(4).drop(1).subrange(0, 2);
+    let edited = part.push(0).set(1, 2).modify(0, |x: Nat| x + 1);
+    edited.splice(0, 1, b).project(|x: Nat| x + 1)
+}
