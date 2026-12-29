@@ -1040,9 +1040,16 @@ impl Snapshot {
             d.recursive = snaps::mentions_itself(&made.inductive);
             declare(&mut linked, &d);
             let now = &made.inductive;
-            let kept = declared(&program.inductives, &now.name).is_some_and(|old| {
-                (old.params, &old.r#type, &old.ctors) == (now.params, &now.r#type, &now.ctors)
-            });
+            let old = declared(&program.inductives, &now.name);
+            // Field getters use the result sort of nested snapshots. The
+            // linked declarations still have the previous sorts, so rebuild
+            // together if a snapshot changed its level binders or type.
+            if old
+                .is_some_and(|old| old.level_params != now.level_params || old.r#type != now.r#type)
+            {
+                return None;
+            }
+            let kept = old.is_some_and(|old| old.params == now.params && old.ctors == now.ctors);
             if kept && declared(&program.snaps, &d.name) == Some(&d) {
                 same.insert(d.name);
                 continue;
