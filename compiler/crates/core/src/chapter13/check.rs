@@ -6336,7 +6336,7 @@ fn atomic_ok(op: super::AtomicOp, sig: &FnSig, phantom: &mut dyn FnMut(&Ty) -> b
     };
     let ps: Vec<(Mode, &Ty)> = sig.params.iter().map(|q| (q.1.0, &q.1.1)).collect();
     let param = |t: &Ty| match t {
-        Ty::Param { name } if sig.type_params.iter().any(|p| p.name == *name) => Some(name.clone()),
+        Ty::Param { name } if sig.type_params.iter().any(|p| p.name == *name) => Some(*name),
         _ => None,
     };
     let place = match ps.first() {
