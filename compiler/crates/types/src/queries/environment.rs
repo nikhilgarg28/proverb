@@ -746,6 +746,10 @@ impl<'p> Environment<'p> {
     }
     pub fn well_formed(&mut self, t: &Ty) -> Result<()> {
         match t {
+            // The package was checked with its own binder evidence. Its
+            // payload is present here for structural classes only. Asking
+            // the caller for e.g. Format on a bound variable loses scope.
+            Ty::Apply(Data::Any(_), ..) => return Ok(()),
             Ty::Param(p) => {
                 self.parameter(*p)?;
             }

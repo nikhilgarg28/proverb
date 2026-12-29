@@ -3149,11 +3149,28 @@ def glueDyn (x : Nat) (t : Kernel.Ty) : LM IStmt := do
     return .block (pre.toList ++ [chain])
   | _ => throwE (unsupported "the drop of a value of this generic type")
 
+/-- A layout that uses an opened witness belongs at the call, after the
+opening loads the record. Give the computation a private prologue and
+discard its caches at scope exit, also in a specialized caller. -/
+def atOpening {α : Type} (compute : FxM α) : LM α := do
+  let fx ← getThe Fx
+  let base : Shared := fx.shared.getD {
+    params := [], records := [], tables := [], out := none, mark := 0, result := .tuple [] }
+  let records := fx.opened.map (fun (n, w) => (n, w.record)) ++ base.records
+  modifyThe Fx fun f => { f with shared := some { base with records, prologue := #[], layouts := [], pointers := [], built := [] } }
+  let value ← liftM compute
+  let localCode := (← liftM sh).prologue
+  modifyThe Fx fun f => { f with shared := fx.shared }
+  for stmt in localCode do emit stmt
+  pure value
+
 /-- In a specialized caller the opening supplies records only at the call
 site. Build the compound record in the caller's frame for this call alone.
 A package that can escape must still carry static or forwarded records. -/
 partial def callRecord (t : Kernel.Ty) : LM IOperand := do
-  if (← getThe Fx).shared.isSome || (t matches .param _) then return ← liftM (record P t)
+  let fx ← getThe Fx
+  let opened := anyComponent (fun | .param n => (fx.opened.lookup n).isSome | _ => false) t
+  if (fx.shared.isSome && !opened) || (t matches .param _) then return ← liftM (record P t)
   if !mentionsParam t then return ← staticRecord P t
   let all ← match t with
     | .named _ args .. => pure args
@@ -3161,7 +3178,7 @@ partial def callRecord (t : Kernel.Ty) : LM IOperand := do
     | .array elem _ => pure [elem]
     | .ptr _ => pure []
     | _ => throwE (unsupported "a compound record containing an opened type")
-  let (size, align) ← liftM (witness P t)
+  let (size, align) ← atOpening (witness P t)
   let mut recs := []
   for u in all.filter (!·.isConst) do
     recs := recs ++ [← callRecord u]
@@ -3177,7 +3194,7 @@ partial def callRecord (t : Kernel.Ty) : LM IOperand := do
       emit (.assign ⟨x, []⟩ (.pointerCast table (← liftM (typeOf P bytePtr))))
       recs := recs ++ [.read ⟨x, []⟩]
   let drop ← liftM (recordDropDyn P t)
-  let one := (← liftM (pointer P t)).getD (.bool false)
+  let one := (← atOpening (pointer P t)).getD (.bool false)
   let rt := RTy.record recs.length
   let rec ← liftM (temp rt)
   for (value, i) in [size, align, drop, one].zipIdx do
