@@ -1,0 +1,11 @@
+//~ question: Is an `Option` of a type that is not `Copy` used twice?
+//~ spec: types.class.copy.param
+//~ rfc: 0162
+
+struct Name { id: u32 }
+
+fn twice(m: Option<Name>) -> (Option<Name>, Option<Name>) {
+    (m, m) //~ error[P0310]: `m` was moved by its first use
+}
+
+fn main() {}

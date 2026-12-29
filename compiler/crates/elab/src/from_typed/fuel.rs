@@ -33,6 +33,7 @@
 //! Every term built here is checked by the kernel when admitted.
 
 use std::cell::Cell;
+use std::sync::Arc;
 
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::Tm;
@@ -103,15 +104,15 @@ fn close(x: &str, t: c::TmTree) -> c::TmTree {
 
 fn lam(x: &str, domain: c::TmTree, body: c::TmTree) -> c::TmTree {
     c::TmTree::Lam {
-        domain: Box::new(domain),
-        body: Box::new(close(x, body)),
+        domain: Arc::new(domain),
+        body: Arc::new(close(x, body)),
     }
 }
 
 fn pi(x: &str, domain: c::TmTree, body: c::TmTree) -> c::TmTree {
     c::TmTree::Pi {
-        domain: Box::new(domain),
-        body: Box::new(close(x, body)),
+        domain: Arc::new(domain),
+        body: Arc::new(close(x, body)),
     }
 }
 
@@ -242,8 +243,8 @@ pub fn rec_value(shape: &Fuel, f: &str, args: &[c::TmTree]) -> c::TmTree {
         binding::under(t, names).expect("a term over named variables abstracts")
     };
     let smaller = c::TmTree::Lam {
-        domain: Box::new(le(closed(succ(shape.m(&ys)), &ys), at_args)),
-        body: Box::new(apps(
+        domain: Arc::new(le(closed(succ(shape.m(&ys)), &ys), at_args)),
+        body: Arc::new(apps(
             k(f, &[]),
             (1..=n as u32).rev().map(|i| c::TmTree::Bound { i }),
         )),
@@ -251,8 +252,8 @@ pub fn rec_value(shape: &Fuel, f: &str, args: &[c::TmTree]) -> c::TmTree {
     let tele = shape.tele(&ys).into_iter().enumerate();
     tele.rev()
         .fold(smaller, |body, (j, (_, domain))| c::TmTree::Lam {
-            domain: Box::new(closed(domain, &ys[..j])),
-            body: Box::new(body),
+            domain: Arc::new(closed(domain, &ys[..j])),
+            body: Arc::new(body),
         })
 }
 
@@ -797,7 +798,7 @@ impl Cong<'_> {
                     return Ok(Some(p));
                 }
                 if args.iter().any(|&a| self.binds_rec(a)) {
-                    return self.binding(t, head, &name, args);
+                    return self.binding(t, head, &name, &args);
                 }
                 self.applied(head, &args)
             }
@@ -831,15 +832,9 @@ impl Cong<'_> {
     /// of them functions that make recursive calls, as the right side of
     /// `Bool.and_then` is. Two functions are not equal because their results
     /// are, so the equation is one of what `name` does with them.
-    fn binding(
-        &mut self,
-        t: Tm,
-        head: Tm,
-        name: &str,
-        args: Vec<Tm>,
-    ) -> Result<Option<Tm>, Refused> {
+    fn binding(&mut self, t: Tm, head: Tm, name: &str, args: &[Tm]) -> Result<Option<Tm>, Refused> {
         let saved = self.ctx.len();
-        let constant = self.over_results(head, &args);
+        let constant = self.over_results(head, args);
         self.ctx.truncate(saved);
         if let Some((head, args)) = constant? {
             return self.applied(head, &args);

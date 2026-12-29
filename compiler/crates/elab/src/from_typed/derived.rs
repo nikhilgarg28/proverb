@@ -16,6 +16,7 @@ use super::{R, Types, binding, unsupported};
 use proverb_core::chapter13::TmTree as Tm;
 use proverb_core::chapter13::tree::{app, apps, bool_ty, c, eq, nat, var};
 use proverb_typed as t;
+use std::sync::Arc;
 
 /// How two values of a field are compared.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,16 +68,16 @@ pub struct Derived {
 /// `fun x: ty => body`, where `body` names `x`.
 fn lam(x: &str, ty: Tm, body: Tm) -> Option<Tm> {
     Some(Tm::Lam {
-        domain: Box::new(ty),
-        body: Box::new(binding::var(body, x)?),
+        domain: Arc::new(ty),
+        body: Arc::new(binding::var(body, x)?),
     })
 }
 
 /// `Π x: ty. body`, where `body` names `x`.
 fn pi(x: &str, ty: Tm, body: Tm) -> Option<Tm> {
     Some(Tm::Pi {
-        domain: Box::new(ty),
-        body: Box::new(binding::var(body, x)?),
+        domain: Arc::new(ty),
+        body: Arc::new(binding::var(body, x)?),
     })
 }
 

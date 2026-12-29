@@ -20,6 +20,7 @@
 //! with the length of a body; serde_json's default nesting limit of 128
 //! bounds what can be read today.
 
+mod block;
 pub(crate) mod bodies;
 use crate::layered::LayeredVec;
 use crate::proof_kernel::Definition;
@@ -27,6 +28,7 @@ pub use bodies::{Bodies, SharedBody};
 mod signatures;
 use serde::{Deserialize, Serialize};
 pub use signatures::Signatures;
+use std::sync::Arc;
 
 /// A term of the logic (`Kernel.KTm`): the id of its node in the store
 /// the program's terms are in ([`terms`]). It reads and writes as its tree
@@ -37,7 +39,9 @@ pub type Tm = terms::TmId;
 pub type Shape = terms::ShapeId;
 
 /// A term of the logic as a tree: the form terms take in JSON, for the
-/// Lean model and the corpus, and the form [`terms::intern`] reads.
+/// Lean model and the corpus, and the form [`terms::intern`] reads. A copy
+/// of a tree shares its parts, and [`TmTree::map`] keeps those it leaves as
+/// they are.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum TmTree {
@@ -55,21 +59,21 @@ pub enum TmTree {
         levels: Vec<u32>,
     },
     App {
-        f: Box<TmTree>,
-        a: Box<TmTree>,
+        f: Arc<TmTree>,
+        a: Arc<TmTree>,
     },
     Lam {
-        domain: Box<TmTree>,
-        body: Box<TmTree>,
+        domain: Arc<TmTree>,
+        body: Arc<TmTree>,
     },
     Pi {
-        domain: Box<TmTree>,
-        body: Box<TmTree>,
+        domain: Arc<TmTree>,
+        body: Arc<TmTree>,
     },
     LetE {
-        ty: Box<TmTree>,
-        value: Box<TmTree>,
-        body: Box<TmTree>,
+        ty: Arc<TmTree>,
+        value: Arc<TmTree>,
+        body: Arc<TmTree>,
     },
     /// A numeral, as a string of digits.
     Nat {
@@ -77,43 +81,43 @@ pub enum TmTree {
     },
     /// `t.f`
     Field {
-        t: Box<TmTree>,
+        t: Arc<TmTree>,
         f: String,
     },
     /// `t{f := v}`
     SetField {
-        t: Box<TmTree>,
+        t: Arc<TmTree>,
         f: String,
-        v: Box<TmTree>,
+        v: Arc<TmTree>,
     },
     /// A struct value, its fields in declaration order.
     Record {
-        s: ShapeTree,
+        s: Arc<ShapeTree>,
         values: Vec<TmTree>,
     },
     /// An enum value: the variant and its payload, in order.
     Variant {
-        s: ShapeTree,
+        s: Arc<ShapeTree>,
         v: String,
         values: Vec<TmTree>,
     },
     /// `@(t === V)` for a `bool`.
     IsBool {
-        t: Box<TmTree>,
+        t: Arc<TmTree>,
         value: bool,
     },
     /// A snapshot type, as a type of the kernel.
     ShapeTy {
-        s: ShapeTree,
+        s: Arc<ShapeTree>,
     },
     /// `cases t : R`, case analysis of `t`, a value of the enum shape `s`,
     /// into `r`, a function of the shape's snapshots to types in `Sort u`:
     /// each arm, in variant order, a function of its variant's payload to
     /// `r` at the snapshot made of it; the analysis is of type `r t`.
     Cases {
-        s: ShapeTree,
-        t: Box<TmTree>,
-        r: Box<TmTree>,
+        s: Arc<ShapeTree>,
+        t: Arc<TmTree>,
+        r: Arc<TmTree>,
         #[serde(default = "terms::sort_one", skip_serializing_if = "terms::omit_one")]
         u: u32,
         arms: Vec<TmTree>,
@@ -125,8 +129,8 @@ pub enum TmTree {
     /// scalar itself, a struct or enum field's model at the constructor's
     /// field type.
     Model {
-        t: Box<TmTree>,
-        r: Box<TmTree>,
+        t: Arc<TmTree>,
+        r: Arc<TmTree>,
     },
     /// A term of a type that is not represented.
     Unrepresented {
@@ -151,11 +155,11 @@ pub enum TmTree {
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum ShapeTree {
     Scalar {
-        r#type: Box<TmTree>,
+        r#type: Arc<TmTree>,
     },
     /// A proof field's snapshot: the proof of the proposition, in `Prop`.
     Proof {
-        prop: Box<TmTree>,
+        prop: Arc<TmTree>,
     },
     /// A tuple's or a variant's payload: its components' snapshots.
     Record {
@@ -308,9 +312,12 @@ pub enum Ty {
     Const {
         arg: Len,
     },
-    /// A logical type in a field or parameter position.
+    /// A type of the logic, `ty`, in a field or parameter position or among
+    /// the arguments of a type, with its form as the source has it.
     Logical {
         ty: LogicalTy,
+        #[serde(default, skip_serializing_if = "Form::omit")]
+        form: Form,
     },
     /// `Any<|I.., ..; A1, ..| T>`, a trait value type (`core.any.type`).
     /// One type binder per entry of `binders`: its bounds, each a trait and
@@ -325,6 +332,66 @@ pub enum Ty {
         logicals: Vec<LogicalTy>,
         body: Box<Ty>,
     },
+}
+
+/// Which type of the logic an argument of a type is (`core.type.logical`), as
+/// far as what it is to proofs doesn't say: the models of two run-time types
+/// can be one type to proofs. Proofs see nothing of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Form {
+    /// What it is to proofs tells all.
+    #[default]
+    Plain,
+    /// `Snap<T>`.
+    Snap { ty: Box<Ty> },
+    /// `ModelOf<T>`.
+    Model { ty: Box<Ty> },
+    /// A type `T` that stands there itself, as in `List<T>`.
+    #[serde(rename = "self")]
+    Itself { ty: Box<Ty> },
+    /// The forms of its arguments that are types, in order: those of
+    /// `List<ModelOf<T>>` are one, `ModelOf<T>`.
+    Parts { forms: Vec<Form> },
+}
+
+impl Form {
+    /// Whether `Plain` may be left out when written ([`Evidence::omit`]).
+    pub fn omit(&self) -> bool {
+        *self == Form::Plain && !terms::as_ids()
+    }
+
+    /// The form with `f` applied to each type in it.
+    pub fn map(&self, f: &mut dyn FnMut(&Ty) -> Ty) -> Form {
+        let mut form = self.clone();
+        form.each_mut(&mut |t| *t = f(t));
+        form
+    }
+
+    pub fn each_mut(&mut self, f: &mut dyn FnMut(&mut Ty)) {
+        match self {
+            Form::Plain => {}
+            Form::Snap { ty } | Form::Model { ty } | Form::Itself { ty } => f(ty),
+            Form::Parts { forms } => forms.iter_mut().for_each(|g| g.each_mut(f)),
+        }
+    }
+
+    /// Whether `p` holds of some type in it.
+    pub fn any(&self, p: &mut dyn FnMut(&Ty) -> bool) -> bool {
+        match self {
+            Form::Plain => false,
+            Form::Snap { ty } | Form::Model { ty } | Form::Itself { ty } => p(ty),
+            Form::Parts { forms } => forms.iter().any(|g| g.any(p)),
+        }
+    }
+}
+
+impl Ty {
+    /// The type of the logic `ty`, which says all of itself.
+    pub fn logical(ty: LogicalTy) -> Ty {
+        let form = Form::Plain;
+        Ty::Logical { ty, form }
+    }
 }
 
 /// A type binder of a trait value type: its bounds and whether it is
@@ -933,7 +1000,7 @@ impl<'de> Deserialize<'de> for Listed {
 pub type CaseArm = (Option<Vec<String>>, Stmt);
 
 /// `s` of `core.syntax.statements`. A statement holds the rest of its block.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Stmt {
     Var {
@@ -1144,6 +1211,12 @@ impl Bound {
                 .map(|(n, t)| (n.clone(), t.subst_types(types)))
                 .collect(),
         }
+    }
+
+    /// Whether it is the name of a trait and nothing else, in which there is
+    /// nothing to replace.
+    pub fn is_name(&self) -> bool {
+        self.args.is_empty() && self.indices.is_empty() && self.bindings.is_empty()
     }
 
     /// The bound with type parameters replaced and terms substituted in its
@@ -1589,11 +1662,13 @@ pub struct EnumDecl {
     /// (`core.check.drop-def`).
     #[serde(default)]
     pub drop: Option<String>,
-    /// The inductive type elaboration declares as its structural model
-    /// (`core.syntax.terms`), over the models of its type arguments: what
+    /// Its structural model type (`core.syntax.terms`): the inductive type
+    /// that elaboration declares for it, applied to those of its type
+    /// parameters' logical variables (each `a`'s snapshot type `a` and
+    /// model type `a::model`) that its fields' models mention. It is what
     /// its values are in a trait's logical members (`core.check.trait`).
     #[serde(default)]
-    pub model: Option<String>,
+    pub model: Option<Tm>,
     /// A union (`types.union`): its tag is logical, so it has no `case`
     /// (`core.check.select`) and holds no tag at run time.
     #[serde(default, skip_serializing_if = "terms::omit_false")]
@@ -1616,6 +1691,11 @@ pub struct StructDecl {
     /// Its logical parameters, each with its type over the type parameters
     /// and those before it.
     pub indices: Vec<(String, LogicalTy)>,
+    /// The logical parameters whose types are propositions, which elaboration
+    /// knows from the source: what tells an exact type nothing is a proof
+    /// (`mach.type`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub proof_indices: Vec<String>,
     pub fields: Vec<(String, Ty)>,
     /// The fields whose types are propositions, which elaboration knows
     /// from the source: a proof field's snapshot is the proof
@@ -1637,11 +1717,13 @@ pub struct StructDecl {
     /// (`core.check.drop-def`).
     #[serde(default)]
     pub drop: Option<String>,
-    /// The inductive type elaboration declares as its structural model
-    /// (`core.syntax.terms`), over the models of its type arguments: what
+    /// Its structural model type (`core.syntax.terms`): the inductive type
+    /// that elaboration declares for it, applied to those of its type
+    /// parameters' logical variables (each `a`'s snapshot type `a` and
+    /// model type `a::model`) that its fields' models mention. It is what
     /// its values are in a trait's logical members (`core.check.trait`).
     #[serde(default)]
-    pub model: Option<String>,
+    pub model: Option<Tm>,
     /// Its own model, from its `Model` implementation, which replaces the
     /// structural one wherever the struct is modeled
     /// (`types.logical.model.replace`).
@@ -1665,6 +1747,13 @@ pub struct StructDecl {
 }
 
 impl StructDecl {
+    /// The logical parameters that are no proofs, as positions
+    /// (`Kernel.valueArgs`).
+    pub fn values(&self) -> Vec<usize> {
+        let value = |i: &usize| !self.proof_indices.contains(&self.indices[*i].0);
+        (0..self.indices.len()).filter(value).collect()
+    }
+
     /// The number that the struct is declared aligned to, at the type
     /// arguments `types`, where it is known.
     pub fn align_number(&self, types: &[(String, Ty)]) -> Option<u64> {
@@ -1693,6 +1782,10 @@ pub struct OwnModel {
     pub ty: Tm,
     #[serde(rename = "fn")]
     pub r#fn: String,
+    /// The form of `ty` over the struct's type parameters
+    /// (`core.type.logical`).
+    #[serde(default, skip_serializing_if = "Form::omit")]
+    pub form: Form,
 }
 
 /// A trait as the logic sees it: the family of the types of its logical
@@ -2359,7 +2452,9 @@ mod consts;
 pub mod context;
 pub mod erase;
 pub mod error;
+pub mod exact;
 pub mod fill;
+pub mod form;
 pub mod founded;
 mod functions;
 pub use functions::Functions;

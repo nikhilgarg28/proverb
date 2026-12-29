@@ -83,6 +83,9 @@ structure BSt where
   /-- the warnings (`unusedLocals`), which reject nothing -/
   warnings : Array (String × Nat) := #[]
   errorNodes : Array Nat := #[]
+  /-- the expression of each statement of running code whose value nothing
+  uses, with its type (`ops.statement.value`) -/
+  ignored : Array (Nat × Ty) := #[]
   /-- the loops around, innermost first: for `loop`, the variable of its
   value -/
   loops : List (Option Nat) := []
@@ -348,10 +351,10 @@ partial def matchTy (p a : Ty) (sub : Array (Option Ty)) : Option (Array (Option
 
 mutual
 /-- Each projection in a type whose implementation is a single
-non-generic one, or the one the function is in, replaced by the value
-that implementation gives it: what the trait solver cannot represent (a
-logical associated type) still has the value of an exactly known
-implementation. -/
+non-generic one, the one the function is in, or one that this requires by a
+supertrait, replaced by the value that implementation gives it: what the
+trait solver cannot represent (a logical associated type) still has the
+value of an exactly known implementation. -/
 partial def directProjection (w : World) (s : FnSig) : Nat → Ty → Ty
   | 0, t => t
   | fuel+1, t =>
@@ -364,7 +367,13 @@ partial def directProjection (w : World) (s : FnSig) : Nat → Ty → Ty
         let goal : TraitApplication := {key, receiver, arguments := rest.toArray}
         let own (i : TraitInstance) : Bool := i.file == s.file && i.node < s.node &&
           s.node < w.files[i.file]!.src.elems[i.node]!.next
-        let heads := w.instances.filter fun i => (i.generics.isEmpty || own i) && i.application == goal
+        -- `impl DerefMut for T` requires `impl Deref for T` at its parameters
+        let required (i : TraitInstance) : Bool := rest.isEmpty && w.instances.any fun o =>
+          own o && o.application.receiver == receiver &&
+          o.generics.map (·.kind) == i.generics.map (·.kind) &&
+          (traitRequirements w o.application.key).contains {goal with receiver := .param 0}
+        let heads := w.instances.filter fun i =>
+          i.application == goal && (i.generics.isEmpty || own i || required i)
         let value := match heads.toList with
           | [i] => implAssociatedValue w i member
           | _ => none
@@ -1734,13 +1743,36 @@ partial def positionalDropped (subs : Array Nat) (parts : List Ty) : B (Option N
   return none
 end
 
+/-- Whether a trait declares its associated type `name` as `Copy`. -/
+def declaresCopyPart (w : World) (owner name : String) : Bool := (w.locate owner).any fun (fi, n) =>
+  let f := w.files[fi]!.src
+  (((f.child n "ItemList").map f.nodes).getD #[]).any fun a =>
+    f.kind a == "TypeItem" && ((f.child a "Ident").map f.text) == some name && (Queries.associatedClass w fi a).1
+
 /-- Whether values of a type are copied rather than moved. -/
 partial def copyTy (t : Ty) : B Bool := do
   match ← shallow t with
   | .int _ | .float _ | .bool | .char | .never | .ptr _ | .fnPtr .. => return true
   | .tuple ts => ts.allM copyTy
   | .array e _ => copyTy e
-  | .adt key _ => return ((← read).w.adts[key]?).any (·.copy)
+  | .adt key args =>
+    let w := (← read).w
+    let some a := w.adts[key]? | return false
+    if !a.copy then return false
+    -- a logical type holds nothing, and may contain itself directly
+    if hasClass w a.file a.node "Logical" then return true
+    -- where each of its parts is, at its arguments (`types.class.copy.param`)
+    let parts := (a.fields.toList.filter (!·.logical)).map (·.ty) ++ a.variants.toList.flatMap (·.2)
+    parts.allM fun part => do
+      let part := part.subst args.toArray
+      match part with
+      | .assoc owner name (receiver :: _) =>
+        if w.lang.get? "model" == some owner || declaresCopyPart w owner name then return true
+        -- what an implementation gives is not looked up here
+        return !(receiver matches .param _ | .assoc ..)
+      | .nat | .logicInt | .prop | .arrow .. | .snap _ | .proof | .any .. => return true
+      | _ => copyTy part
+  | .assoc owner name _ => return declaresCopyPart (← read).w owner name
   | .param i =>
     let cx ← read
     let some g := (← scope).generics[i]? | return false
@@ -3391,6 +3423,8 @@ partial def blockInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       else
         let t ← expr e none
         if !semi && blockLike.contains (f.kind e) then expect e t (some unit)
+        else if !(← get).logic then
+          modify fun st => { st with ignored := st.ignored.push (e, t) }
         if (← shallow t) == .never then diverges := true
     | k => unsupported k
   let lastIsValue := match stmts.back? with
@@ -3399,7 +3433,14 @@ partial def blockInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
   if lastIsValue then return value
   let t := if diverges then Ty.never else unit
   -- a block that ends without a value is reported where it ends
+  let before := (← get).errors.size
   expect (f.elems[n]!.next - 1) t exp
+  -- that error says what to do about the value of a last `e;`
+  if (← get).errors.size > before then
+    if let some s := stmts.back? then
+      if f.kind s == "ExprStmt" then
+        let e := (f.nodes s)[0]?
+        modify fun st => { st with ignored := st.ignored.filter (some ·.1 != e) }
   return t
 
 /-- Whether evaluating this binding prevents the following statement from
@@ -3881,11 +3922,13 @@ private partial def tryParts (carrier : Ty) : B (Except String (Option (Ty × Ty
   let cx ← read
   let some key := cx.w.lang.get? "try" | return .error "missing standard Try"
   let carrier ← zonk carrier
-  let .ok (some out) := Queries.protocolMember cx.w (← scope) (← bounds) key "Output" carrier
-    | return .ok none
-  let .ok (some res) := Queries.protocolMember cx.w (← scope) (← bounds) key "Residual" carrier
-    | return .ok none
-  return .ok (some (out, res))
+  let sc ← scope
+  let bs ← bounds
+  let member := (Queries.protocolMember cx.w sc bs key · carrier)
+  return do
+    let some out ← member "Output" | return none
+    let some res ← member "Residual" | return none
+    return some (out, res)
 
 /-- Whether nothing more is to be said of a type: not known here, or an
 error already reported. -/
@@ -6637,6 +6680,16 @@ partial def openParts : Ty → List Nat
   | .fnPtr ps r _ => ps.flatMap openParts ++ openParts r
   | _ => []
 
+/-- Whether a statement may give a value of this type: `()`, `!`, a proof,
+or a tuple of proofs (`ops.statement.value`). A type not known here may be
+one, and a type parameter that may be linear is not discarded either way. -/
+partial def mayBeIgnored (tf : TFile) (s : FnSig) (t : Ty) : B Bool := do
+  match ← shallow t with
+  | .never | .proof | .var _ | .unknown | .error => return true
+  | .param i => return (s.generics[i]?).any (genericMaybeLinear tf)
+  | .tuple ts => ts.allM (mayBeIgnored tf s)
+  | _ => return false
+
 /-- What checking a body does once the body is walked: defaults, numbers
 nothing fixed, comparisons, literals and call requirements. -/
 def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : B Unit := do
@@ -6744,6 +6797,9 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
       let open_ := openParts t
       if open_.any (!openKnown.contains ·) then report "P0334" d
       openKnown := open_ ++ openKnown
+  if !s.logic then
+    for (n, t) in (← get).ignored do
+      if !(← mayBeIgnored w.files[s.file]! s t) && !(← linearTy t) then report "P0289" n
   for (n,callee,arguments) in (← get).requirements do
     if (← get).errorNodes.any (fun pos => n ≤ pos && pos < f.elems[n]!.next) then continue
     let actual ← arguments.mapM zonk
@@ -7180,7 +7236,7 @@ def checkProp (w : World) (tb : Founded.Tables) (key : String) : Option (Except 
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0260", "P0266", "P0269", "P0270", "P0287", "P0290", "P0293", "P0294", "P0295", "P0296", "P0327", "P0288", "P0334", "W0002", "W0003", "W0005"]
+   "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0260", "P0266", "P0269", "P0270", "P0287", "P0290", "P0293", "P0294", "P0295", "P0296", "P0327", "P0288", "P0289", "P0334", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool

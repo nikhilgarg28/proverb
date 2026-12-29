@@ -39,6 +39,27 @@ fn erase_for(source: &str, target: Target) -> Program {
     .unwrap()
 }
 
+/// Two types with one runtime type whose values end differently: each has
+/// its own drop glue, which runs its own implementation.
+#[test]
+fn a_type_with_no_runtime_value_chooses_what_a_drop_runs() {
+    let ir = erase(
+        "#[derive(Phantom)] struct North { seal: () }
+#[derive(Phantom)] struct South { seal: () }
+trait Say { fn say() -> u32; }
+impl Say for North { fn say() -> u32 { 1 } }
+impl Say for South { fn say() -> u32 { 2 } }
+struct Held<T: Say> { t: T, n: u32 }
+impl<T: Say> Drop for Held<T> { fn drop(&mut self) { let _ = T::say(); } }
+fn north(h: Held<North>) {}
+fn south(h: Held<South>) {}
+",
+    );
+    let glue = |f: &&proverb_erase::Function| f.name.starts_with("$drop<");
+    let names: Vec<_> = ir.functions.iter().filter(glue).map(|f| &f.name).collect();
+    assert!(matches!(names[..], [a, b] if a != b), "{names:?}");
+}
+
 /// The IR with its first function body pointing at no statement.
 fn malformed(mut ir: Program) -> (Program, String) {
     let function = ir.functions.iter_mut().find(|f| f.body.is_some()).unwrap();

@@ -812,6 +812,9 @@ struct Fcx<'c, 'r> {
     /// the open types already reported, or left to elaboration
     /// (`gen.infer.known`)
     open_known: Vec<Ty>,
+    /// the expression of each statement of running code whose value nothing
+    /// uses, with its type (`ops.statement.value`)
+    ignored: Vec<(Span, Ty)>,
     closure_initializers: FastMap<u32, Node<'r>>,
     /// The `@(..)` written for a proof local of this body, by its
     /// declaring token: its stated proposition (`logic.call.infer.proposition`).
@@ -1255,6 +1258,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             vars: Vec::new(),
             locals: FastMap::default(),
             open_known: Vec::new(),
+            ignored: Vec::new(),
             closure_initializers: FastMap::default(),
             stated: FastMap::default(),
             loops: Vec::new(),
@@ -4592,6 +4596,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         // a variable's own type says more than a later call that needs it
         self.undetermined_locals();
+        self.ignored_values();
         for (node, fid, arguments) in &mut calls {
             let callee = &self.cx.sigs.fns[fid.0 as usize];
             let mut contract = Vec::new();
@@ -5940,6 +5945,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             semi.span(),
                             "",
                         );
+                        // this error says what to do about its value
+                        let ignored = last.children().find(|c| is_expr(c.kind()));
+                        self.ignored
+                            .retain(|(span, _)| Some(*span) != ignored.map(|e| e.span()));
                     }
                     self.report(d);
                 }
@@ -5981,7 +5990,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.expect(e, found, Some(&exp));
                     return found;
                 }
-                self.check(e, None)
+                let found = self.check(e, None);
+                let is_value = last && s.child(K::Semi).is_none();
+                if !is_value && !self.logic && !self.f.logic {
+                    self.ignored.push((e.span(), found));
+                }
+                found
             }
             K::RewriteStmt => self.rewrite_stmt(s),
             // a declaration inside a block: not this stage's
@@ -11228,6 +11242,53 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 )
                 .help("State its type in full here, with each `_` filled in."),
             );
+        }
+    }
+
+    /// Reports the statements that ignore a value (`ops.statement.value`).
+    fn ignored_values(&mut self) {
+        for (span, ty) in std::mem::take(&mut self.ignored) {
+            let ty = self.final_type(ty);
+            // the checks of linear values report a linear one
+            if self.may_be_ignored(ty) || self.linear_ty(ty) {
+                continue;
+            }
+            let shown = self.show(ty);
+            let on_purpose = "`let _ =` in front ignores it on purpose";
+            // a type that `?` takes apart may hold a failure
+            let help = if matches!(self.try_parts(ty), Ok(Some(_))) {
+                let or_abort = match self.has_own_method(ty, "or_abort") {
+                    true => " or `.or_abort()`",
+                    false => "",
+                };
+                format!("`?`{or_abort} handles a failure, and {on_purpose}.")
+            } else {
+                format!("Use the value; {on_purpose}.")
+            };
+            self.report(
+                Diagnostic::new(
+                    codes::IGNORED_VALUE,
+                    "this statement ignores a value",
+                    span,
+                    format!("nothing uses this `{shown}`"),
+                )
+                .help(help),
+            );
+        }
+    }
+
+    /// Whether a statement may give a value of type `ty`: `()`, `!`, a
+    /// proof, or a tuple of proofs. A type not known here may be one.
+    fn may_be_ignored(&mut self, ty: Ty) -> bool {
+        match self.kind(ty) {
+            Kind::Never | Kind::Proof | Kind::Var(_) | Kind::Unknown | Kind::Error => true,
+            // one that may be linear is not discarded either way
+            Kind::Param(i) => (self.f.generics.get(i as usize)).is_some_and(|g| g.maybe_linear),
+            Kind::Tuple(parts) => {
+                let parts = self.tys.list(parts).to_vec();
+                parts.into_iter().all(|t| self.may_be_ignored(t))
+            }
+            _ => false,
         }
     }
 

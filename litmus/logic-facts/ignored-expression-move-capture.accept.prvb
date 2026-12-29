@@ -1,4 +1,4 @@
 //~ question: Does an ignored expression consume its move before a fresh proof capture?
 //~ spec: ops.statement.result, logic.capture
 
-use std::logical::ModelOf; logic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b } fn f<T: Copy>(x: T) { x; let h = prove!(same<ModelOf<T>>(x,x) === unfold!(same<ModelOf<T>>(x,x))); }
+use std::logical::ModelOf; logic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b } fn f<T: Copy>(x: T) { let _gone = x; let h = prove!(same<ModelOf<T>>(x,x) === unfold!(same<ModelOf<T>>(x,x))); }
