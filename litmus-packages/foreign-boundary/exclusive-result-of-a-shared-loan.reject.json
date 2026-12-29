@@ -1,0 +1,20 @@
+{
+  "question": "Is a declaration rejected that lends a place to be changed out of a shared loan?",
+  "spec": [
+    "foreign.borrow.result"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/node.h": "struct node;\nstruct node *node_child(struct node *n);\nconst struct node *node_empty(void);\n",
+    "app/src/lib.prvb": "import c \"node.h\" {\n    pub trusted \"a node keeps nothing outside its tree\"\n    struct node { pub depth: Nat }\n    trusted \"the first child\"\n    fn node_child(n: &node) -> &mut node;\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a `&mut` result needs something that `node_child` borrows with `&mut`"
+  }
+}

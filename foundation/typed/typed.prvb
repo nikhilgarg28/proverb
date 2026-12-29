@@ -1132,8 +1132,7 @@ pub logic fn covered_hits(
     second: @(covers(b.addr(), width, c) === true),
 ) -> @(store_hits(a, size, b, width) === true) {
     let meet: @(
-        a.addr().blk === b.addr().blk
-            && overlaps(a.addr().off, size, b.addr().off, width) === true
+        a.addr().blk === b.addr().blk && overlaps(a.addr().off, size, b.addr().off, width) === true
     ) =
         ranges_meet(a.addr(), size, b.addr(), width, c, some, first, second);
     let known: @(store_hits(a, size, b, width) === unfold!(store_hits(a, size, b, width))) = _;
