@@ -230,7 +230,7 @@ pub(crate) struct Cx<'p> {
     constraints: Sharing,
     /// How many functions the program begins with that were translated when
     /// its library was made. A program has them only where it reaches them.
-    prebuilt: usize,
+    prebuilt: link::Prebuilt,
     /// [`Cx::may_misalign`], once it is asked for.
     may_misalign: std::sync::OnceLock<std::collections::HashSet<&'p str>>,
     /// The target the program is erased for: its pointer width sizes
@@ -359,7 +359,7 @@ impl<'p> Cx<'p> {
             statics: vec![],
             static_ids: FxMap::default(),
             constraints: Sharing::Complete(Default::default()),
-            prebuilt: 0,
+            prebuilt: Default::default(),
             may_misalign: Default::default(),
         };
         for decl in &p.statics {

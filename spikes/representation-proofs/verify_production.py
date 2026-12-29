@@ -9,7 +9,8 @@ import tempfile
 LEAN = Path(__file__).resolve().parents[2] / "lean"
 CORE = LEAN / "Proverb/CoreSpec"
 MODULES = ("Protection", "ProtectedMove", "RecordTranslation", "RepresentationImage",
-           "SharedProjection", "RecordProjection", "WriteProjection", "ReleaseGuard")
+           "SharedProjection", "RecordProjection", "WriteProjection", "ReleaseGuard",
+           "MoveForwarder")
 PREFIX = "Proverb.CoreSpec.Kernel.Protection."
 STANDARD = {"propext", "Classical.choice", "Quot.sound"}
 
@@ -30,11 +31,13 @@ def audit(tmp):
     names = []
     for module in MODULES:
         program = (CORE / f"{module}.lean").read_text()
-        names.extend(PREFIX + n for n in re.findall(r"^theorem ([\w.]+)", program, re.M))
+        prefix = "Proverb.CoreSpec.Erase.MoveForwarder." if module == "MoveForwarder" else PREFIX
+        names.extend(prefix + n for n in re.findall(r"^theorem ([\w.]+)", program, re.M))
     if len(names) != len(set(names)) or not names:
         raise SystemExit("Expected distinct public theorem names")
     path = tmp / "Axioms.lean"
-    path.write_text("import Proverb.CoreSpec.ReleaseGuard\nimport Proverb.CoreSpec.RecordTranslation\n"
+    path.write_text("import Proverb.CoreSpec.MoveForwarder\n"
+                    "import Proverb.CoreSpec.ReleaseGuard\nimport Proverb.CoreSpec.RecordTranslation\n"
                     + "".join(f"#print axioms {n}\n" for n in names))
     result = check(path)
     for name in names:
@@ -61,6 +64,7 @@ def mutants(tmp):
          "case cons"),
         ("ReleaseGuard", "c = .whole value ∧", "yieldedWhole c = .ok [value] ∧",
          "⊢ False"),
+        ("MoveForwarder", "tmp == rhs", "tmp == tmp", "did not evaluate to `true`"),
     ]
     for i, (module, old, new, expected) in enumerate(cases):
         source = (CORE / f"{module}.lean").read_text()
@@ -78,7 +82,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     os.environ.pop("LEAN_PATH", None)
     subprocess.run(["lake", "build", "Proverb.CoreSpec.ReleaseGuard",
-                    "Proverb.CoreSpec.RecordTranslation"], cwd=LEAN, check=True)
+                    "Proverb.CoreSpec.RecordTranslation", "Proverb.CoreSpec.MoveForwarder"], cwd=LEAN, check=True)
     subprocess.run(["lake", "env", "lean", "--run", "RepresentationTests.lean"], cwd=LEAN, check=True)
     with tempfile.TemporaryDirectory(prefix="production-repr-") as work:
         audit(Path(work))

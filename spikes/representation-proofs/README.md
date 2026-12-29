@@ -170,7 +170,7 @@ The absolute clock times depend on the host.
 
 ## Production checks after the experiment
 
-The fixed-input study above stays pinned. Eight modules on this branch
+The fixed-input study above stays pinned. Nine modules on this branch
 test the proposed compiler boundary against current Core and the machine.
 
 * [Protection](../../lean/Proverb/CoreSpec/Protection.lean) classifies
@@ -224,6 +224,15 @@ test the proposed compiler boundary against current Core and the machine.
   components can pass that test with a parent obligation still outstanding.
   Restoring a single record requires the reassembled, typed whole value.
   The module states that extra guard. Wiring it to the lens is still due.
+* [MoveForwarder](../../lean/Proverb/CoreSpec/MoveForwarder.lean)
+  checks the complete runtime shape of a library wrapper with two type
+  parameters, a moved argument and one returned temporary. The call must
+  forward both type parameters in order to a checked consuming primitive.
+  The theorem identifies the inner primitive. Erasure can reuse its lowering
+  for a concrete call when the wrapper, body and primitive all belong to
+  the same immutable prefix. There is no inference from the method name
+  or its signature alone. This test says nothing about proof validity.
+  The original checks on both calls must have succeeded already.
 
 From the checkout root, with the repository toolchains installed, run
 
@@ -234,12 +243,13 @@ proverb check spikes/representation-proofs/Witness.prvb --offline --threads 1
 proverb check spikes/representation-proofs/Headers.prvb --offline --threads 1
 ```
 
-The production check audits each public theorem and tries seven changes
+The production check audits each public theorem and tries eight changes
 in temporary files. It drops the mandatory seal, shifts a ghost to the
 next field, permits copying a marked record, drops opaque objects from
 the field correspondence,
-removes the incoming holding, makes the first write win and allows a
-component list to stand in for a whole record. A proof of composition
+removes the incoming holding, makes the first write win, allows a
+component list to stand in for a whole record and permits a move wrapper
+to return a different local. A proof of composition
 alone did not catch the first-write-wins change. The theorem about the owner on
 close after a list of writes does.
 

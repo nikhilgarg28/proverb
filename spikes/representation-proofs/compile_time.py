@@ -30,7 +30,7 @@ def cpu():
     return r.ru_utime + r.ru_stime
 
 
-def run(driver, kind, warm=None, checker=None, threads=1):
+def run(driver, kind, warm=None, checker=None, threads=1, stages=("chapter13-check",)):
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         path = directory / "workload.prvb"
@@ -49,11 +49,14 @@ def run(driver, kind, warm=None, checker=None, threads=1):
         if result.returncode:
             raise SystemExit(result.stderr)
         if flags:
-            stages = json.loads(report.read_text())["stages"]
-            times = [s["ms"] for s in stages if s["stage"] == "chapter13-check"]
-            if len(times) != 1:
-                raise SystemExit(f"expected one Core check per sample, got {times}")
-            checker.append(times[0])
+            report_stages = json.loads(report.read_text())["stages"]
+            sample = {}
+            for stage in stages:
+                times = [s["ms"] for s in report_stages if s["stage"] == stage]
+                if len(times) != 1 or times[0] <= 0:
+                    raise SystemExit(f"expected one positive {stage} duration, got {times}")
+                sample[stage] = times[0]
+            checker.append(sample)
         if not list(sysroot.glob("*.core")):
             raise SystemExit("std was not rebuilt")
         return round(elapsed, 6)
@@ -69,7 +72,10 @@ def main():
     cases = ["coerce", "ordinary", "std"]
     parser.add_argument("--cases", nargs="+", choices=cases + ["fixed", "varied"], default=cases)
     parser.add_argument("--timings", action="store_true", help="also time the Core checker in ms")
+    parser.add_argument("--stage", action="append", default=[],
+                        help="report a named stage in ms on warm workloads (repeatable)")
     args = parser.parse_args()
+    stages = list(dict.fromkeys((["chapter13-check"] if args.timings else []) + args.stage))
     bins = [p.resolve(strict=True) for p in args.drivers]
     if (args.threads < 1 or args.samples < 1 or len(set(bins)) != len(bins)
             or (args.std_samples is not None and args.std_samples < 1)):
@@ -82,18 +88,19 @@ def main():
                     if not root.is_dir():
                         run(driver, "ordinary", root, threads=args.threads)
             vals = [[] for _ in bins]
-            checks = [[] for _ in bins]
+            reports = [[] for _ in bins]
             samples = args.std_samples if kind == "std" and args.std_samples else args.samples
             for i in range(samples):
                 for j in range(len(bins))[::1 if i % 2 == 0 else -1]:
                     elapsed = run(bins[j], kind, roots[j] if kind != "std" else None,
-                                  checks[j] if args.timings else None, args.threads)
+                                  reports[j] if stages else None, args.threads, stages)
                     vals[j].append(elapsed)
                     print(kind, bins[j], elapsed, flush=True)
-            if args.timings and kind != "std":
+            for stage in stages if kind != "std" else []:
+                checks = [[sample[stage] for sample in report] for report in reports]
                 times = [statistics.median(c) for c in checks]
                 paired = [[b / a for a, b in zip(checks[0], v)] for v in checks]
-                print(json.dumps(dict(stage="chapter13-check", workload=kind, threads=args.threads,
+                print(json.dumps(dict(stage=stage, workload=kind, threads=args.threads,
                                       pairs=samples,
                                       paired_median_ratio=[round(statistics.median(r), 4) for r in paired],
                                       over_budget=[sum(t > 1.05 for t in r) for r in paired],

@@ -20,6 +20,81 @@ use crate::ir::*;
 use crate::{IntegerValue, Result};
 pub(crate) use shared::{Constraints, byte_ptr, thunk_abi};
 
+// Recognize a checked body by its entire runtime shape, never its name.
+// Keep the erased arguments and gives out of this test. They have already
+// been checked in the defining library (CoreSpec.MoveForwarder.inner).
+fn forwarded_move<'p>(sig: &c::FnSig, body: &'p c::Stmt) -> Option<&'p str> {
+    if sig.c_abi || sig.drop_def || sig.erased || sig.intrinsic.is_some() {
+        return None;
+    }
+    let [a, b] = sig.type_params.as_slice() else {
+        return None;
+    };
+    let [(param, (CMode::Val, Ty::Param { name: src }))] = sig.params.as_slice() else {
+        return None;
+    };
+    let FnResult::Owned {
+        ty: Ty::Param { name: dst },
+    } = &sig.ret
+    else {
+        return None;
+    };
+    let c::Stmt::Var {
+        x: tmp,
+        ty: Ty::Param { name: t },
+        rest,
+    } = body
+    else {
+        return None;
+    };
+    let c::Stmt::Assign {
+        p: c::Place::Loc { x: lhs },
+        r: c::RVal::Call { f, args, apart, .. },
+        rest,
+    } = &**rest
+    else {
+        return None;
+    };
+    let c::Stmt::Ret {
+        o: c::Operand::Move {
+            p: c::Place::Loc { x: rhs },
+        },
+        ..
+    } = &**rest
+    else {
+        return None;
+    };
+    let [
+        CArg::Val {
+            o: c::Operand::Move {
+                p: c::Place::Loc { x },
+            },
+        },
+    ] = args.as_slice()
+    else {
+        return None;
+    };
+    let Callee::Fn { g } = &f.callee else {
+        return None;
+    };
+    let [Ty::Param { name: u }, Ty::Param { name: v }] = f.types.as_slice() else {
+        return None;
+    };
+    (src == &a.name
+        && dst == &b.name
+        && t == dst
+        && tmp == lhs
+        && tmp == rhs
+        && tmp != param
+        && x == param
+        && u == src
+        && v == dst
+        && f.indices.is_empty()
+        && f.evidence.is_empty()
+        && apart.is_empty())
+    .then_some(g)
+}
+
 /// A local data relocation. A table slot indexes only this body's table
 /// requests. No program-wide static ID appears in a lowered function.
 #[derive(Clone, PartialEq, Eq)]
@@ -790,6 +865,35 @@ impl Fx<'_, '_> {
             if self.read_sig(g).is_some_and(|s| s.intrinsic == Some(c::Intrinsic::Abort)))
     }
 
+    // Live erasure tracks the signatures a call reads. Inspect only a
+    // body in the immutable checked prefix, so no client edit can change
+    // what was inlined without changing that prefix as well.
+    fn forwards_move(&self, g: &str) -> bool {
+        let Some((i, Some(slot))) = self.cx.functions.positions(g) else {
+            return false;
+        };
+        let lib = self.cx.prebuilt;
+        if i >= lib.fns || slot >= lib.bodies {
+            return false;
+        }
+        let p = self.cx.p;
+        let sig = &p.fns[i].1;
+        if sig.type_params.len() != 2 || sig.params.len() != 1 {
+            return false;
+        }
+        let Some(inner) = forwarded_move(sig, &p.bodies[slot].1) else {
+            return false;
+        };
+        self.cx.fn_id(inner).is_some_and(|j| {
+            j < lib.fns
+                && !p.fns[j].1.erased
+                && p.fns[j].1.intrinsic
+                    == Some(c::Intrinsic::Mem {
+                        op: c::MemOp::Coerce,
+                    })
+        })
+    }
+
     /// The call's value, or nothing for a call of an erased function.
     fn call(&mut self, f: &c::Target, args: &[CArg]) -> Result<Option<Value>> {
         // An erased member has no table slot. Its declaration settles
@@ -817,7 +921,8 @@ impl Fx<'_, '_> {
             Some(c::Intrinsic::Mem {
                 op: c::MemOp::Common | c::MemOp::Transmute | c::MemOp::Coerce | c::MemOp::Zeroed,
             })
-        ) {
+        ) || (types.len() == 2 && args.len() == 1 && self.forwards_move(&g))
+        {
             return self.representation(&types, args, None).map(Some);
         }
         if sig.intrinsic
@@ -3312,4 +3417,41 @@ fn block_pointer(ret: &FnResult) -> Result<&Ty> {
         .iter()
         .find(|t| matches!(t, Ty::Ptr { .. }))
         .ok_or_else(|| unsupported("a block without its pointer"))
+}
+
+#[test]
+fn only_an_exact_runtime_forwarder_can_be_folded() {
+    use serde_json::json;
+    let a = json!({"param":{"name":"A"}});
+    let b = json!({"param":{"name":"B"}});
+    let sig: c::FnSig = serde_json::from_value(json!({
+        "typeParams":[{"name":"A","bounds":[]},{"name":"B","bounds":[]}],
+        "generic":[], "params":[["x",["val",a]]], "needs":[], "gives":[],
+        "ret":{"owned":{"ty":b}}, "result":"r", "erased":false, "cAbi":false, "dropDef":false
+    }))
+    .unwrap();
+    let mv = |x: &str| json!({"move":{"p":{"loc":{"x":x}}}});
+    let make = |first: &serde_json::Value, input: &str, output: &str| -> c::Stmt {
+        let call = json!({"call":{
+            "f":{"callee":{"fn":{"g":"arbitrary"}},"types":[first,b],"indices":[]},
+            "args":[{"val":{"o":mv(input)}}],"largs":[],"binds":[],"apart":[]
+        }});
+        let ret = json!({"ret":{"o":mv(output),"gives":[]}});
+        let assign = json!({"assign":{"p":{"loc":{"x":"tmp"}},"r":call,"rest":ret}});
+        serde_json::from_value(json!({"var":{"x":"tmp","ty":b,"rest":assign}})).unwrap()
+    };
+    let body = make(&a, "x", "tmp");
+    assert_eq!(forwarded_move(&sig, &body), Some("arbitrary"));
+    for changed in [
+        make(&b, "x", "tmp"),
+        make(&a, "other", "tmp"),
+        make(&a, "x", "x"),
+        c::Stmt::Var {
+            x: "extra".into(),
+            ty: Ty::Bool,
+            rest: Box::new(body),
+        },
+    ] {
+        assert_eq!(forwarded_move(&sig, &changed), None);
+    }
 }

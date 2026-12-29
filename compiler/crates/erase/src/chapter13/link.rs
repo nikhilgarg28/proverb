@@ -71,14 +71,24 @@ pub(super) fn link_roots(
     .map(|(program, _)| program)
 }
 
-/// How many functions of the program are this library's.
+/// Both counts come from the same validated prefix. A declaration
+/// without a body in that prefix cannot be used to inline a client body.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Prebuilt {
+    pub(super) fns: usize,
+    pub(super) bodies: usize,
+}
+
 pub(super) fn prebuilt(
     st: &proverb_store::terms::Store,
     p: &c::Program,
     library: Option<&c::kernel::LibraryKernel>,
-) -> usize {
+) -> Prebuilt {
     let library = library.and_then(|library| library.prefix(st, p));
-    library.map_or(0, |library| library.fns.len())
+    library.map_or_else(Prebuilt::default, |library| Prebuilt {
+        fns: library.fns.len(),
+        bodies: library.bodies.len(),
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -357,7 +367,7 @@ pub(super) fn link_with<M: Send>(
         }
     } else {
         // Skip before indexing. Iterating through a mapped prefix decodes every signature.
-        for i in cx.prebuilt..cx.p.fns.len() {
+        for i in cx.prebuilt.fns..cx.p.fns.len() {
             let (name, sig) = &cx.p.fns[i];
             let Some(root) = Instance::root(name, sig) else {
                 continue;

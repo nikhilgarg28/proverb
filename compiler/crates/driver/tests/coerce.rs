@@ -776,3 +776,51 @@ fn convert(x: u32) -> Big needs(@(x === 42)) { x.coerce() }
         runs::refused(&format!("{bad}\nfn main() {{}}"), "P0312", "cannot prove");
     }
 }
+
+#[test]
+fn the_checked_library_move_does_not_generate_an_array_thunk() {
+    let w = workspace::Workspace::new();
+    w.write(
+        "main.prvb",
+        r#"
+use foundation::mem::Coerce;
+#[repr(transparent)] struct Id { value: u32 }
+fn inputs(a: [u32; 3]) -> [Id; 3] { a.coerce() }
+fn main() -> u32 {
+    let out = inputs([40u32, 41u32, 42u32]);
+    out[2].value
+}
+"#,
+    );
+    let out = w.run(&[
+        "build",
+        "main.prvb",
+        "--backend=c",
+        "--emit=c",
+        "-o",
+        "move.c",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let c = std::fs::read_to_string(w.0.join("move.c")).unwrap();
+    // Count definitions before any C compiler has inlined them. Only
+    // inputs and main should remain, with the copy in the former.
+    let bodies: Vec<_> = c
+        .lines()
+        .filter(|line| {
+            line.starts_with("static inline ") && line.contains(" pv_f") && line.ends_with(") {")
+        })
+        .filter(|line| {
+            line.split_once(" pv_f")
+                .is_some_and(|(_, s)| s.starts_with(|c: char| c.is_ascii_digit()))
+        })
+        .collect();
+    assert_eq!(bodies.len(), 2, "{bodies:?}");
+    assert!(
+        c.lines()
+            .any(|line| line.starts_with("  if (") && line.contains(" memcpy("))
+    );
+}

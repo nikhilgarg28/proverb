@@ -861,7 +861,7 @@ pub struct PendingRevision<'s, 'p> {
     last: Option<Snapshot>,
     publish: &'s mut Option<Snapshot>,
     projected: bool,
-    prebuilt: usize,
+    prebuilt: super::link::Prebuilt,
 }
 
 /// Compare parameters separately. Elsewhere only logical term payloads
@@ -926,7 +926,7 @@ impl LinkSession {
             last: self.last.take(),
             publish: &mut self.last,
             projected: false,
-            prebuilt: 0,
+            prebuilt: Default::default(),
         }
     }
 }
