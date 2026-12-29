@@ -173,3 +173,56 @@ Continue with consuming proofs for the admitted fragment. The gate on
 protected parts covers the records described above. Each additional
 decomposition still needs its own justification. The result gives no
 authority to open a protected value or to change a live place.
+
+### 2026-12-29, shared witnesses, mutable fields and owned runs
+
+After the two pilot gates the explicit move and the structural move
+began using the same checked selector. The shared projection works
+the same way. A regression test on an ordinary function taking a slice
+caught a broader use of the byte bound. Enforce the source, destination,
+accessor mode and input snapshot together. Check the bound outside all
+quantifiers.
+
+The structural field certificate requires a proof for every replacement.
+A byte can replace the field of a wrapper with an upper bound of 255.
+A bound of 100 fails at the call even when the original byte is small.
+The implementation enters the existing exclusive structural loan and
+keeps its open-place and release checks. General user-defined setters
+remain outside this implementation.
+
+The two owned paths pass explicit extent proofs to the existing exclusive
+heap operations. The first keeps all cell counts, even at zero stride.
+The second uses a positive target stride and proves two independent
+equalities. The spare suffix stays unavailable for reads. The machine
+theorems still require an exclusive carve and an admissible read of the
+live prefix. The arithmetic cannot establish either of those facts.
+
+The library now proposes the structural route and the pair to show on
+failure. The Rust version of the old search lives in the differential
+test. Rust still replays the selected steps and builds side conditions
+and strengthened result types. Replacing those rewrites with checked
+proofs of both premises and results remains work for this draft.
+For byte moves, the reader's uniqueness and meaning and the writer's
+encoding law can be applied in Foundation. A derived validator still
+needs a proof from success to a witness. Its present soundness theorem
+goes the other way. No new trusted declaration fills that gap.
+
+### 2026-12-29, integration with main
+
+A merge preview of the combined branch with main at `d136334a` reported
+136 paths in conflict. Of those, 61 are exported Chapter 13 examples
+and 39 are typed snapshots. Reconcile the compiler and model before
+regenerating or comparing these fixtures. Keep the owner-approved
+expectations from the RFC 0111 build. The owner plans to rebase or
+squash before landing through #994 and keep #914 unmerged.
+
+Main has added thread and atomic operations since the control commit.
+On the integrated tree, recheck the type keys with interned names,
+the `?Send` bounds of the layout functions, and the new access rules
+on claims. Test `Current<t>`, `Atomic<T>`, `Arc<T>` and `Weak<T>` at their
+actual declarations. A private field, a phantom duty, a thread restriction
+or a nominal ownership protocol must stay intact or block a route. Check
+the order markers in Core and the machine together. The tests of a
+nominal barrier on this branch cannot certify a later implementation of
+those types. Repeat the CPU comparison and the CI instruction gate on
+the integrated tree.
