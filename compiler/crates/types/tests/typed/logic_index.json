@@ -302,7 +302,7 @@
   "paths": [
     "logic_index::at",
     "foundation::logical::List",
-    "foundation::logical::len",
+    "foundation::logical::length",
     "foundation::logical::to_nat",
     "foundation::logical::get"
   ],
@@ -487,68 +487,58 @@
         "tail": {
           "node": 223,
           "ty": 0,
-          "role": "runtime",
+          "role": "term",
           "kind": {
-            "use": {
-              "mode": "copy",
-              "place": {
-                "node": 223,
-                "ty": 0,
-                "role": "term",
-                "kind": {
-                  "call": {
-                    "callee": {
-                      "item": 4,
-                      "types": [
-                        0
-                      ],
-                      "logical": [],
-                      "impls": []
-                    },
-                    "args": [
-                      {
-                        "node": 224,
-                        "ty": 1,
-                        "role": "term",
-                        "kind": {
-                          "local": 0
-                        }
+            "call": {
+              "callee": {
+                "item": 4,
+                "types": [
+                  0
+                ],
+                "logical": [],
+                "impls": []
+              },
+              "args": [
+                {
+                  "node": 224,
+                  "ty": 1,
+                  "role": "term",
+                  "kind": {
+                    "local": 0
+                  }
+                },
+                {
+                  "node": 228,
+                  "ty": 0,
+                  "role": "term",
+                  "kind": {
+                    "call": {
+                      "callee": {
+                        "item": 3,
+                        "types": [],
+                        "logical": [],
+                        "impls": []
                       },
-                      {
-                        "node": 228,
-                        "ty": 0,
-                        "role": "term",
-                        "kind": {
-                          "call": {
-                            "callee": {
-                              "item": 3,
-                              "types": [],
-                              "logical": [],
-                              "impls": []
-                            },
-                            "args": [
-                              {
-                                "node": 228,
-                                "ty": 2,
-                                "role": "term",
-                                "kind": {
-                                  "local": 1
-                                }
-                              }
-                            ],
-                            "needs": [
-                              "hole"
-                            ]
+                      "args": [
+                        {
+                          "node": 228,
+                          "ty": 2,
+                          "role": "term",
+                          "kind": {
+                            "local": 1
                           }
                         }
-                      }
-                    ],
-                    "needs": [
-                      "hole"
-                    ]
+                      ],
+                      "needs": [
+                        "hole"
+                      ]
+                    }
                   }
                 }
-              }
+              ],
+              "needs": [
+                "hole"
+              ]
             }
           }
         }

@@ -3,7 +3,21 @@
 // it and declares the orders. Each trait states its law against the model.
 // In a contract, `a == b` is the model's equivalence (`logic.eq.equiv`).
 
-use foundation::logical::{ModelOf, PartialEquiv, Equiv};
+use foundation::logical::{
+    ModelOf,
+    PartialEquiv,
+    Equiv,
+    snapshots,
+    project,
+    project_length,
+    project_read,
+    list_equiv_reads,
+    trans,
+    sym,
+    subst,
+    length,
+    read_at,
+};
 
 // `a == b` calls `eq` and `a != b` calls `ne` (`ops.trait.compare`, RFC
 // 0037). `ne` is provided and is not overridden.
@@ -39,3 +53,91 @@ impl PartialEq for char {
 impl Eq for char {}
 
 // `PartialEq` and `Eq` for each integer type are in `int.prvb`, generated.
+
+// Equal lengths are part of the array type. Stop at the first unequal
+// element, comparing through T's own implementation (gen.std.equality).
+impl<T: ?Discard + PartialEq, const N: usize> PartialEq for [T; N] {
+    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
+        let left = &self[..];
+        let right = &other[..];
+        let xs = project(snapshots(snap!(left)), |s: Snap<T>| T::model(s));
+        let ys = project(snapshots(snap!(right)), |s: Snap<T>| T::model(s));
+        let eq: @(left.len() === right.len()) = _;
+        let x_len: @(length(xs) === left.len()) =
+            project_length(snapshots(snap!(left)), |s: Snap<T>| T::model(s));
+        let y_len: @(length(ys) === right.len()) =
+            project_length(snapshots(snap!(right)), |s: Snap<T>| T::model(s));
+        let e: @(length(xs) === length(ys)) = trans(x_len, trans(eq, sym(y_len)));
+        let link = list_equiv_reads(xs, ys, e);
+        let mut n = 0usize;
+        let mut within: @(n <= left.len()) = _;
+        // The prefix before n already compares equal on the two models.
+        let mut same: @(
+            forall |i: Nat|
+                i < n
+                    ==> forall |j: @(i < length(ys))|
+                        forall |k: @(i < length(xs))| read_at(xs, i, k) == read_at(ys, i, j)
+        ) =
+            |_i, _b| unreachable(_);
+        while n < left.len() {
+            let u: @(n < left.len()) = _;
+            let t: @(n < right.len()) = _;
+            let k: @(n < length(xs)) = subst(sym(x_len), |m: Nat| n < m, u);
+            let j: @(n < length(ys)) = subst(sym(y_len), |m: Nat| n < m, t);
+            let _x: @(read_at(xs, n, k) === left[n]) =
+                project_read(snapshots(snap!(left)), |s: Snap<T>| T::model(s), model!(n))(u, k);
+            let _y: @(read_at(ys, n, j) === right[n]) =
+                project_read(snapshots(snap!(right)), |s: Snap<T>| T::model(s), model!(n))(t, j);
+            // A single different pair refutes equality of the whole lists.
+            // Index is in std, above foundation. Borrow the physical
+            // elements directly. Core still checks both bounds.
+            if left.project_element(n) != right.project_element(n) {
+                let no: @(!(xs == ys)) =
+                    |yes: @(xs == ys)| {
+                        let q: @(
+                            forall |i: Nat|
+                                forall |j: @(i < length(ys))|
+                                    forall |k: @(i < length(xs))|
+                                        read_at(xs, i, k) == read_at(ys, i, j)
+                        ) = _;
+                        let _xy: @(read_at(xs, n, k) == read_at(ys, n, j)) = q(model!(n), j, k);
+                        unreachable(prove!(_) by search)
+                    };
+                return false;
+            }
+            let xy: @(read_at(xs, n, k) == read_at(ys, n, j)) = prove!(_) by search;
+            let next: @(
+                forall |i: Nat|
+                    i < n + 1
+                        ==> forall |j: @(i < length(ys))|
+                            forall |k: @(i < length(xs))| read_at(xs, i, k) == read_at(ys, i, j)
+            ) =
+                |i, _h| if decide!(i < n) {
+                    same(i, _)
+                } else {
+                    let pos: @(n === i) = _;
+                    subst(
+                        pos,
+                        |m: Nat| forall |j: @(m < length(ys))|
+                            forall |k: @(m < length(xs))| read_at(xs, m, k) == read_at(ys, m, j),
+                        |_j, _k| xy,
+                    )
+                };
+            n += 1;
+            within = _;
+            same = next;
+        }
+        let _all: @(
+            forall |i: Nat|
+                forall |j: @(i < length(ys))|
+                    forall |k: @(i < length(xs))| read_at(xs, i, k) == read_at(ys, i, j)
+        ) =
+            |i, j, k| {
+                let _live: @(i < left.len()) = subst(x_len, |m: Nat| i < m, k);
+                same(i, _, j, k)
+            };
+        true
+    }
+}
+
+impl<T: ?Discard + Eq, const N: usize> Eq for [T; N] {}

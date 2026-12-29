@@ -66,12 +66,23 @@ impl<'a> Emit<'a> {
         item: ItemId,
         args: Option<Node<'a>>,
     ) -> R<t::Expr> {
-        let types = match self.body.prop_types.get(&n.index()) {
-            Some(types) => types
-                .iter()
-                .map(|&ty| self.ty(n, ty))
-                .collect::<R<Vec<_>>>()?,
-            None if self.sigs.props[&item].generics.is_empty() => Vec::new(),
+        let (types, impls) = match self.body.prop_types.get(&n.index()) {
+            Some(found) => {
+                let types = found
+                    .types
+                    .iter()
+                    .map(|&ty| self.ty(n, ty))
+                    .collect::<R<Vec<_>>>()?;
+                let impls = self.impl_refs(
+                    n,
+                    &self.sigs.props[&item].bounds,
+                    &[],
+                    (0, 0),
+                    found.impls.iter(),
+                )?;
+                (types, impls)
+            }
+            None if self.sigs.props[&item].generics.is_empty() => (vec![], vec![]),
             None => return unsupported(n, "a proposition with no type arguments found"),
         };
         let mut terms = Vec::new();
@@ -94,6 +105,7 @@ impl<'a> Emit<'a> {
             kind: t::ExprKind::PropApp {
                 prop,
                 types,
+                impls,
                 args: terms,
             },
         })

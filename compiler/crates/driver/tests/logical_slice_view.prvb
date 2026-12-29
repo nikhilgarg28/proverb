@@ -1,0 +1,46 @@
+use std::logical::{List, len, length, read_at, snapshots};
+
+pub logic fn size<T: ?Discard>(s: Snap<[T]>) -> Nat {
+    s.len()
+}
+
+pub logic fn as_list<T: Logical>(xs: List<T>) -> List<T> {
+    xs
+}
+
+pub logic fn elements<T: ?Discard>(s: Snap<[T]>) -> List<Snap<T>> {
+    as_list(s)
+}
+
+pub logic fn same<T: ?Discard>(s: Snap<[T]>) -> @(s.len() === snapshots(s).len()) {
+    _
+}
+
+pub logic fn at<s: Snap<[u8]>, i: Nat>(h: @(i < s.len())) -> Snap<u8> {
+    s[i]
+}
+
+pub logic fn read<T: Logical>(xs: List<T>, i: Nat, h: @(i < xs.len())) -> T {
+    xs[i]
+}
+
+pub fn capture(s: &[u8]) {
+    let _size: @(snap!(s).len() === s.len()) = _;
+    let _same: @(snap!(s).len() === snapshots(snap!(s)).len()) = _;
+}
+
+// The local has no annotation to tell the checker that it is logical.
+pub fn local_size(s: &[u8]) {
+    let snap = snap!(s);
+    let items = snapshots(snap);
+    let n = items.len();
+    let from_snapshot = snap.len();
+    let _same: @(n === from_snapshot) = _;
+    let _check: @(from_snapshot === s.len()) = _;
+}
+
+// All three spellings of length discharge the same read obligation.
+pub logic fn legacy<T: Logical>(xs: List<T>, i: Nat, h: @(i < xs.len())) -> T {
+    let _both: @(xs.len() === len(xs) && xs.len() === length(xs)) = _;
+    read_at(xs, i, _)
+}

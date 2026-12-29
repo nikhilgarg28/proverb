@@ -141,12 +141,12 @@ fn tuples(root: &Path) -> Result<String, String> {
         };
         let pair = |prefix: &str| format!("(({}), {prefix}{})", components(prefix, n - 1), n - 1);
         let bounds = (0..n)
-            .map(|i| format!("A{i}: TotalOrder + Copy"))
+            .map(|i| format!("A{i}: TotalOrder"))
             .collect::<Vec<_>>()
             .join(", ");
         out.push_str(
             &each
-                .replace("{logical}", &fields(n, |i| format!("A{i}: Logical + Copy")))
+                .replace("{logical}", &fields(n, |i| format!("A{i}: Logical")))
                 .replace("{fields}", &fields(n, |i| format!("a{i}: A{i}")))
                 .replace("{types}", &fields(n, |i| format!("A{i}")))
                 .replace(
@@ -261,7 +261,7 @@ fn instantiate_comparison(template: &str, n: usize) -> String {
     template
         .replace("{n}", &n.to_string())
         .replace("{last}", &last.to_string())
-        .replace("{logical}", &fields(n, |i| format!("A{i}: Logical + Copy")))
+        .replace("{logical}", &fields(n, |i| format!("A{i}: Logical")))
         .replace("{fields}", &fields(n, |i| format!("a{i}: A{i}")))
         .replace("{types}", &fields(n, |i| format!("A{i}")))
         .replace(

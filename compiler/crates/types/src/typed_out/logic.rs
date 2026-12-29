@@ -520,7 +520,21 @@ impl<'a> Emit<'a> {
     /// A term of logical code; a `bool` where a proposition is expected
     /// is that proposition, `b === true` (`types.logical.bool`).
     pub(super) fn term(&mut self, n: Node<'a>) -> R<t::Expr> {
-        let e = self.term_as_written(n)?;
+        let mut e = self.term_as_written(n)?;
+        if let Some((target, call)) = self.body.views.get(&n.index()) {
+            let (_, callee) = self.selected_callee(n, call)?;
+            let ty = self.ty(n, *target)?;
+            e = t::Expr {
+                node: t::NodeId(n.index()),
+                ty,
+                role: self.role(ty),
+                kind: t::ExprKind::Call {
+                    callee,
+                    args: vec![e],
+                    needs: vec![],
+                },
+            };
+        }
         Ok(self.as_expected(n, e))
     }
 
@@ -1345,7 +1359,10 @@ impl<'a> Emit<'a> {
             self.ty(init, local.ty)?
         };
         let node = t::NodeId(name.index());
-        if self.view.kind(local.ty).logical() {
+        if self.sigs.logical_value(self.view.kind(local.ty))
+            || matches!(self.view.kind(local.ty), Kind::Param(i)
+                if self.generics.get(i as usize).is_some_and(|g| g.logical))
+        {
             let role = self.role(ty);
             return Ok(t::Expr {
                 node,
@@ -1787,6 +1804,22 @@ impl<'a> Emit<'a> {
             let Some(recv) = n.children().find(|c| super::is_expr(c.kind())) else {
                 return unsupported(n, "a method call with no receiver");
             };
+            // List.len is the free list length function with the
+            // receiver as its sole positional argument.
+            if sig.receiver.is_none()
+                && self
+                    .resolved
+                    .world
+                    .lang_item("list.length")
+                    .and_then(|id| self.sigs.fn_of_item.get(&id))
+                    == self.body.calls.get(&n.index()).map(|c| &c.function)
+            {
+                return Ok(t::ExprKind::Call {
+                    callee,
+                    args: vec![self.term(recv)?],
+                    needs: vec![],
+                });
+            }
             let (Some(_), Some(self_ty)) = (sig.receiver, sig.written_receiver.or(sig.self_ty))
             else {
                 return unsupported(n, "a method call of a function with no `self`");
@@ -1866,7 +1899,11 @@ impl<'a> Emit<'a> {
             // a struct written in logic is built there, as a logical
             // value: its fields are terms (a closure among them)
             let built = m == Mode::Val && a.kind() == K::StructExpr;
-            args.push(if logical || built {
+            // A selected view is itself a logical call. This includes
+            // nominal targets such as List, whose compact kind alone
+            // does not distinguish logical from runtime records.
+            let projected = self.body.views.contains_key(&a.index());
+            args.push(if logical || built || projected {
                 // a logical value has no place: `&v` passed to a borrowed
                 // parameter is `v` itself, as a borrowed parameter of a
                 // logical type reads its argument's value

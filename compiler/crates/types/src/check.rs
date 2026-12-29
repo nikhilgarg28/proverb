@@ -450,6 +450,9 @@ pub struct Body {
     pub locals: FastMap<u32, BodyLocal>,
     /// Resolved declaration and inferred arguments retained for elaboration.
     pub calls: FastMap<u32, BodyCall>,
+    /// A single erased call *around* an expression. The expression
+    /// itself may already be a call at the very same syntax node.
+    pub views: FastMap<u32, (Ty, BodyCall)>,
     /// Concrete dictionaries needed by checked calls and operators in this body.
     pub implementations: Vec<ImplId>,
     /// Opaque argument positions fixed before unifying the call's result.
@@ -481,9 +484,8 @@ pub struct Body {
     /// The expressions of run-time code whose value is a `Nat`, or has one
     /// as its model, and stands where an `Int` is expected, sorted.
     pub to_int: Vec<u32>,
-    /// The type arguments of each declared proposition applied in logical
-    /// code, by the application's node.
-    pub prop_types: FastMap<u32, Vec<Ty>>,
+    /// Type arguments and evidence for their bounds, by application node.
+    pub prop_types: FastMap<u32, PropArguments>,
     /// The `needs` entries and the names of proofs that nothing in the
     /// source names, by declaring token, sorted: whether a proof found by
     /// search uses each is elaboration's to say (RFC 0050 U2).
@@ -642,6 +644,15 @@ impl CallImpl {
     }
 }
 
+/// Already selected from the source alone. Never call lookup again
+/// on the target to find a second conversion (logic.project.use).
+struct LogicalView {
+    member: FnId,
+    argument: Ty,
+    target: Ty,
+    evidence: Vec<CallImpl>,
+}
+
 const CMP_PARTIAL_EQ: &str = "cmp.partial_eq";
 const CMP_EQ: &str = "cmp.eq";
 const CMP_PARTIAL_ORD: &str = "cmp.partial_ord";
@@ -700,6 +711,12 @@ fn retain_implementations(into: &mut Vec<ImplId>, selected: impl IntoIterator<It
             into.push(id);
         }
     }
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct PropArguments {
+    pub types: Vec<Ty>,
+    pub impls: Vec<CallImpl>,
 }
 
 #[derive(Debug, Clone)]
@@ -819,6 +836,9 @@ struct Fcx<'c, 'r> {
     /// The `@(..)` written for a proof local of this body, by its
     /// declaring token: its stated proposition (`logic.call.infer.proposition`).
     stated: FastMap<u32, u32>,
+    /// Field types already checked in logical code. A later proof argument
+    /// can use these even when we aren't retaining the whole typed body.
+    logical_fields: FastMap<u32, Ty>,
     loops: Vec<LoopCx<'r>>,
     /// The carriers of the try blocks around, innermost last: where a `?`
     /// goes (`ops.try.control`).
@@ -855,6 +875,7 @@ struct Fcx<'c, 'r> {
     /// `Body::unwritten`
     unwritten: Vec<u32>,
     calls: Vec<(u32, FnId, Vec<Ty>)>,
+    views: Vec<(u32, LogicalView)>,
     /// What each parameter of a call stands for in its signature's types,
     /// by the call's node, where the call's `needs` entries mention one
     /// (`types.param.index`, `fn.contract.entries`)
@@ -902,7 +923,7 @@ struct Fcx<'c, 'r> {
     /// `Body::to_int`
     to_int: Vec<u32>,
     /// `Body::prop_types`
-    prop_types: Vec<(u32, Vec<Ty>)>,
+    prop_types: Vec<(u32, ItemId, Vec<Ty>)>,
     /// the declared proposition whose arms are being checked
     declaring: Option<props::Declaring<'r>>,
     /// what the pattern being checked takes apart, where it is written
@@ -1261,6 +1282,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             ignored: Vec::new(),
             closure_initializers: FastMap::default(),
             stated: FastMap::default(),
+            logical_fields: FastMap::default(),
             loops: Vec::new(),
             try_targets: Vec::new(),
             diags: Vec::new(),
@@ -1276,6 +1298,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             scopes: Vec::new(),
             unwritten: Vec::new(),
             calls: Vec::new(),
+            views: Vec::new(),
             call_values: FastMap::default(),
             contract_call: None,
             named_value: None,
@@ -2987,6 +3010,58 @@ impl<'c, 'r> Fcx<'c, 'r> {
         d
     }
 
+    /// Query just the standard Project member, without invoking
+    /// method lookup or resolving a trait by its source spelling.
+    fn logical_view(&mut self, source: Ty) -> Option<LogicalView> {
+        let sigs = self.cx.sigs;
+        match self.kind(source) {
+            // A closed slice snapshot stores the list and its size
+            // certificate. Project only its first component using the
+            // existing checked function. This cannot grant an impl on
+            // Snap or turn snapshots of the elements into their models.
+            Kind::Std(Std::Snap, args) => {
+                let Kind::Slice(elem) = self.kind(self.tys.at(args, 0)) else {
+                    return None;
+                };
+                let std = self.cx.reader.std();
+                let member = *sigs.fn_of_item.get(&std.lang_item("slice.snapshots")?)?;
+                let list = std.lang_item("list")?;
+                let snap = self.snap(elem);
+                let args = self.tys.mk_list(&[snap]);
+                return Some(LogicalView {
+                    member,
+                    argument: elem,
+                    target: self.mk(Kind::Adt(list, args)),
+                    evidence: vec![],
+                });
+            }
+            Kind::Adt(id, _) if sigs.adts.get(&id)?.logical => {}
+            Kind::Param(_) | Kind::Associated(..) => {}
+            _ => return None,
+        }
+        let id = self.cx.reader.std().lang_item("logic.project")?;
+        let tr = sigs.traits.get(&id)?;
+        let member = *tr
+            .methods
+            .iter()
+            .find(|m| sigs.fns[m.0 as usize].name == "projection")?;
+        let evidence = self.member_impls(member, &[source])?;
+        let written = self.tys.subst(sigs.fns[member.0 as usize].ret, &[source]);
+        let result = crate::projection::call_output(sigs, &mut self.tys, written, &evidence, false);
+        let target = self.resolved_type(result);
+        (target != source
+            && !matches!(
+                self.kind(target),
+                Kind::Unknown | Kind::Error | Kind::Var(_)
+            ))
+        .then_some(LogicalView {
+            member,
+            argument: source,
+            target,
+            evidence,
+        })
+    }
+
     fn expect(&mut self, n: Node<'r>, found: Ty, exp: Option<&Exp<'r>>) {
         // a projection known here is its value, as `<u32 as Model>::M` is
         // `Nat` (`types.logical.model.replace`)
@@ -3031,8 +3106,27 @@ impl<'c, 'r> Fcx<'c, 'r> {
             && !(self.logic && self.numbers_known(found, ety))
             && !self.unify(found, ety)
             && !self.own_model(found, ety)
-            && !(self.logic && self.stands_for(found, ety))
         {
+            // Only a positional argument with a known outer type can
+            // request a view. A generic formal still takes the source.
+            // Do this before stands_for: that fallback defers *runtime*
+            // parameters' abstract models to elaboration. A Project
+            // parameter is logical and already has its exact type.
+            if self.logic
+                && matches!(exp.why.as_ref().map(|w| &w.reason), Some(Reason::Param(_)))
+                && !matches!(
+                    self.kind(ety),
+                    Kind::Var(_) | Kind::Proof | Kind::Unknown | Kind::Error
+                )
+                && let Some(view) = self.logical_view(found)
+            {
+                if self.unify(view.target, ety) {
+                    self.views.push((n.index(), view));
+                    return;
+                }
+            } else if self.logic && self.stands_for(found, ety) {
+                return;
+            }
             self.mismatch(
                 n,
                 &Exp {
@@ -4816,53 +4910,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 _ => {}
             }
-            // what the callee's bounds fix, `T: Tr<N = U>`, holds here
-            for e in &callee.equalities {
-                let written_projection = self.tys.subst(e.projection, arguments);
-                let projection = self.resolved_type(written_projection);
-                let value = self.tys.subst(e.value, arguments);
-                let value = self.resolved_type(value);
-                if self.unify(projection, value) {
-                    continue;
-                }
-                let binding = self.cx.reader.node(e.file, e.node);
-                let written = binding.text(self.cx.reader.text(e.file)).to_string();
-                let (named, is, wanted) = (
-                    self.show(written_projection),
-                    self.show(projection),
-                    self.show(value),
-                );
-                let abstract_projection = matches!(self.kind(projection), Kind::Associated(..));
-                let (message, label, help) = if abstract_projection {
-                    (
-                        format!(
-                            "`{}` requires `{named}` to be `{wanted}`, which is not known here",
-                            callee.name
-                        ),
-                        format!("`{named}` is not known to be `{wanted}`"),
-                        format!("fix it in the caller's bound too: `{written}`"),
-                    )
-                } else {
-                    (
-                        format!(
-                            "`{named}` is `{is}`, and `{}` requires `{wanted}`",
-                            callee.name
-                        ),
-                        format!("this is `{is}`"),
-                        "use a type whose associated type is the one required".to_string(),
-                    )
-                };
-                let d = Diagnostic::new(codes::GENERIC_REQUIREMENT, message, span, label);
-                let d = self
-                    .point(
-                        d,
-                        e.file,
-                        binding.span(),
-                        format!("the signature requires `{written}`"),
-                    )
-                    .help(help);
-                self.report(d);
-            }
+            self.check_associated_equalities(span, &callee.name, &callee.equalities, arguments);
         }
         // An opening is checked only after the ordinary call's evidence
         // is available, even for clients that do not retain typed bodies.
@@ -4912,7 +4960,42 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 call_contracts.push(Vec::new());
             }
         }
-        let callees = calls.iter().map(|(node, f, _)| (*node, *f)).collect();
+        let mut views = FastMap::default();
+        let mut selected = vec![];
+        for (node, view) in std::mem::take(&mut self.views) {
+            let argument = self.final_type(view.argument);
+            let target = self.final_type(view.target);
+            let evidence = view
+                .evidence
+                .into_iter()
+                .map(|v| {
+                    v.collect_impls(&mut selected);
+                    v.map_types(&mut |t| Some(self.final_type(t)))
+                        .expect("a selected view has final types")
+                })
+                .collect();
+            views.insert(
+                node,
+                (
+                    target,
+                    BodyCall {
+                        function: view.member,
+                        arguments: vec![argument],
+                        impls: Some(evidence),
+                        callback_inputs: vec![],
+                        contract: vec![],
+                        output_names: vec![],
+                        agreements: vec![],
+                    },
+                ),
+            );
+        }
+        retain_implementations(&mut implementations, selected);
+        let callees = calls
+            .iter()
+            .map(|(node, f, _)| (*node, *f))
+            .chain(views.iter().map(|(&node, (_, view))| (node, view.function)))
+            .collect();
         let mut locals: Vec<(Span, String, String)> = Vec::new();
         let all: Vec<(Span, String, Ty, Mode)> = self
             .locals
@@ -5047,10 +5130,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
             })
             .collect();
         opened.sort_by_key(|o| o.index);
-        let prop_types: FastMap<u32, Vec<Ty>> = std::mem::take(&mut self.prop_types)
-            .into_iter()
-            .map(|(n, types)| (n, types.iter().map(|t| self.final_type(*t)).collect()))
-            .collect();
+        let mut prop_types = FastMap::default();
+        let mut selections = Vec::new();
+        for (node, prop, types) in std::mem::take(&mut self.prop_types) {
+            let types: Vec<_> = types.into_iter().map(|ty| self.final_type(ty)).collect();
+            let impls = self.proposition_evidence(node, prop, &types, &mut selections);
+            if self.cx.locals {
+                prop_types.insert(node, PropArguments { types, impls });
+            }
+        }
+        // Each concrete implementation is a dependency once, in order of
+        // first use. Repeated propositions must not scan a growing list.
+        if !selections.is_empty() {
+            let mut seen: std::collections::HashSet<_> = implementations.iter().copied().collect();
+            implementations.extend(selections.into_iter().filter(|id| seen.insert(*id)));
+        }
         FnResult {
             diags: self.diags,
             locals,
@@ -5062,6 +5156,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 pats,
                 locals,
                 calls,
+                views,
                 implementations,
                 call_input_indices: self.call_input_indices,
                 passed_names: self.passed_names,
@@ -5609,6 +5704,60 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.call_impls(&required, &picked, 0)
             }
             _ => None,
+        }
+    }
+
+    /// A bound such as `T: Tr<N = U>` requires the same associated type
+    /// at a logic call and at a proposition application.
+    fn check_associated_equalities(
+        &mut self,
+        span: Span,
+        name: &str,
+        equalities: &[crate::items::Equality],
+        arguments: &[Ty],
+    ) {
+        for e in equalities {
+            let written_projection = self.tys.subst(e.projection, arguments);
+            let projection = self.resolved_type(written_projection);
+            let value = self.tys.subst(e.value, arguments);
+            let value = self.resolved_type(value);
+            if self.unify(projection, value) {
+                continue;
+            }
+            let binding = self.cx.reader.node(e.file, e.node);
+            let written = binding.text(self.cx.reader.text(e.file)).to_string();
+            let (named, is, wanted) = (
+                self.show(written_projection),
+                self.show(projection),
+                self.show(value),
+            );
+            let abstract_projection = matches!(self.kind(projection), Kind::Associated(..));
+            let (message, label, help) = if abstract_projection {
+                (
+                    format!(
+                        "`{}` requires `{named}` to be `{wanted}`, which is not known here",
+                        name
+                    ),
+                    format!("`{named}` is not known to be `{wanted}`"),
+                    format!("fix it in the caller's bound too: `{written}`"),
+                )
+            } else {
+                (
+                    format!("`{named}` is `{is}`, and `{}` requires `{wanted}`", name),
+                    format!("this is `{is}`"),
+                    "use a type whose associated type is the one required".to_string(),
+                )
+            };
+            let d = Diagnostic::new(codes::GENERIC_REQUIREMENT, message, span, label);
+            let d = self
+                .point(
+                    d,
+                    e.file,
+                    binding.span(),
+                    format!("the signature requires `{written}`"),
+                )
+                .help(help);
+            self.report(d);
         }
     }
 
@@ -8193,7 +8342,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             K::CallExpr => self.call(n),
             K::MethodCall => self.method_call(n),
-            K::FieldExpr => self.field(n),
+            K::FieldExpr => {
+                let ty = self.field(n);
+                if self.logic {
+                    self.logical_fields.insert(n.index(), ty);
+                }
+                ty
+            }
             K::IndexExpr => self.index(n),
             K::BinExpr => self.binary(n),
             K::ChainExpr => self.chain(n),
@@ -11041,7 +11196,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 continue;
             };
             let due = self.cx.reader.node(f.file, due);
-            if let (Some(due), Some(stated)) = (proposition_of(due), proposition_of(stated)) {
+            if let (Some(due), Some(stated)) = (
+                proposition_of(&self.cx.reader, f.file, due),
+                proposition_of(&self.cx.reader, self.file, stated),
+            ) {
                 let mut here = vec![None; open.len()];
                 self.match_proposition(f, args, due, stated, &open, &mut here);
                 // A fact the function needs speaks of its arguments as they
@@ -11337,7 +11495,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         false
     }
 
-    /// The `@(..)` written for what `arg` names: a parameter or a local of
+    /// The proof type written for what `arg` names: a parameter or a local of
     /// this body declared with a proof type.
     fn stated_proposition(&self, arg: Node<'r>) -> Option<Node<'r>> {
         let arg = unparen(arg);
@@ -11360,10 +11518,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
         Some(self.cx.reader.node(self.file, at))
     }
 
-    /// The type of a term written in this body, where it is a name: a
-    /// local, or a logical generic of this fn.
+    /// The type of a name or checked projection in a stated proposition.
+    /// Reuse the field selection, including its receiver's type arguments.
     fn term_type(&self, at: Node<'r>) -> Option<Ty> {
         let at = unparen(at);
+        if at.kind() == K::FieldExpr {
+            return self.logical_fields.get(&at.index()).copied();
+        }
         if at.kind() != K::PathExpr {
             return None;
         }
@@ -11384,6 +11545,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.f.logical_tys.get(i).copied().flatten()
     }
 
+    /// The same declared proposition is a type path in `@P(x)` and a
+    /// call expression in `@(P(x))`. Keep the argument nodes in their file.
+    fn prop_application(&self, file: FileId, n: Node<'r>) -> Option<(ItemId, Node<'r>)> {
+        let (path, values) = match n.kind() {
+            K::PathType => (n, n.child(K::ValueArgs)?),
+            K::CallExpr => (first_expr(n)?, n.child(K::Args)?),
+            _ => return None,
+        };
+        let name = last_segment(path)?;
+        let (id, _) = self.prop_of(self.cx.reader.def(file, name.index()))?;
+        Some((id, values))
+    }
+
     /// Matches `due`, in `f`'s file, against `stated`, in this one
     /// (`logic.call.infer.proposition`): part by part, as written, with
     /// the call's `args` put in for `f`'s parameters. Where `due` names
@@ -11401,20 +11575,34 @@ impl<'c, 'r> Fcx<'c, 'r> {
     ) {
         let reader = &self.cx.reader;
         let (due, stated) = (unparen(due), unparen(stated));
-        if due.kind() == K::PathExpr
-            && let [seg] = segments(due)[..]
-            && let Some(Def::Local(l)) = reader.def(f.file, seg.index())
-        {
+        if let Some(decl) = index_binding(reader, f.file, due) {
             if let Some(i) = f
                 .generics
                 .iter()
-                .position(|g| g.decl == l.decl && g.kind == GenericKind::Logical)
+                .position(|g| g.decl == decl && g.kind == GenericKind::Logical)
                 && open.get(i) == Some(&true)
                 && found[i].is_none()
             {
                 found[i] = Some(stated);
             }
             return;
+        }
+        // Never infer from the arguments of an unrelated proposition.
+        match (
+            self.prop_application(f.file, due),
+            self.prop_application(self.file, stated),
+        ) {
+            (None, None) => {}
+            (Some((p, ds)), Some((q, ss))) if p == q => {
+                let (ds, ss) = (exprs(ds), exprs(ss));
+                if ds.len() == ss.len() {
+                    for (d, s) in ds.into_iter().zip(ss) {
+                        self.match_proposition(f, args, d, s, open, found);
+                    }
+                }
+                return;
+            }
+            _ => return,
         }
         if due.kind() != stated.kind() {
             return;
@@ -12454,6 +12642,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.take_call_defaults(Some(root));
         }
         let rty = self.resolved_type(rty);
+        // Explicit projection leaves a Project::Target until the call
+        // evidence is recorded. Use that same selection at a receiver
+        // that needs its methods now. No implicit conversion is inserted.
+        let rty = if let Kind::Associated(id, _, parts, _) = self.kind(rty)
+            && self.cx.reader.is_lang(id, "logic.project")
+            && self.tys.len(parts) == 1
+            && let Some(view) = self.logical_view(self.tys.at(parts, 0))
+        {
+            view.target
+        } else {
+            rty
+        };
         let Some(name_tok) = name_tok else {
             return self.unchecked_args(&args);
         };
@@ -12520,6 +12720,42 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 _ => {}
             }
+        }
+        // Choose the receiver once, then use normal visibility,
+        // ambiguity and argument checks. A bad direct call never
+        // falls back to the view.
+        // An unannotated let in a runtime body checks its initializer
+        // before it knows that the result is erased. A snapshot or
+        // logical record already fixes the receiver's phase.
+        let logical_receiver = self.logic
+            || match self.kind(rty) {
+                Kind::Std(Std::Snap, _) => true,
+                Kind::Adt(id, _) => self.cx.sigs.adts.get(&id).is_some_and(|adt| adt.logical),
+                _ => false,
+            };
+        let rty = if logical_receiver
+            && self.cx.sigs.derived_method(&name).is_none()
+            && !self.has_own_method(rty, &name)
+            && let Some(view) = self.logical_view(rty)
+            && self.has_own_method(view.target, &name)
+        {
+            let target = view.target;
+            self.views.push((recv.index(), view));
+            target
+        } else {
+            rty
+        };
+        // Resolve the list length by identity so the index and the
+        // written premise use exactly the same proposition, including
+        // when they refer to a projected list.
+        if name == "len"
+            && let Some(elem) = self.list_element(rty)
+            && let Some(item) = self.cx.reader.std().lang_item("list.length")
+            && let Some(&fid) = self.cx.sigs.fn_of_item.get(&item)
+        {
+            self.payload_args(n, &args, &[], "`len`", None);
+            self.calls.push((n.index(), fid, vec![elem]));
+            return self.mk(Kind::Nat);
         }
         // a method of a derived trait, which every type has, where the
         // type has none of its own by that name (`gen.impl.no-blanket`)
@@ -13031,11 +13267,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
             })
     }
 
+    fn list_element(&self, ty: Ty) -> Option<Ty> {
+        let Kind::Adt(id, args) = self.kind(ty) else {
+            return None;
+        };
+        (self.cx.reader.is_lang(id, "list") && self.tys.len(args) == 1)
+            .then(|| self.tys.at(args, 0))
+    }
+
     /// Whether `ty` has a method `name` other than a derived trait's: its
     /// own, its bounds', a primitive's.
     fn has_own_method(&mut self, ty: Ty, name: &str) -> bool {
         match self.kind(ty) {
-            Kind::Adt(id, _) => self.find_method_quiet(id, name),
+            Kind::Adt(id, _) => {
+                (name == "len" && self.list_element(ty).is_some())
+                    || self.find_method_quiet(id, name)
+            }
             Kind::Param(_) | Kind::Associated(..) => !self.bound_methods(ty, name).is_empty(),
             Kind::Unknown | Kind::Error | Kind::Var(_) => true,
             k => self
@@ -13120,11 +13367,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if self.logic && idx.kind() != K::RangeExpr {
             let elem = match self.kind(bty) {
                 Kind::Array(e, _) | Kind::Slice(e) => Some(e),
-                Kind::Adt(id, l) if self.cx.reader.is_lang(id, "list") => match self.tys.list(l) {
-                    [e] => Some(*e),
-                    _ => None,
-                },
-                _ => None,
+                _ => self.list_element(bty).or_else(|| {
+                    let view = self.logical_view(bty)?;
+                    let e = self.list_element(view.target)?;
+                    self.views.push((base.index(), view));
+                    Some(e)
+                }),
             };
             if let Some(e) = elem
                 && self.cx.reader.std().lang_item("list.get").is_some()
@@ -13322,22 +13570,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let implementation = self.nominal_comparison(id, t, &interfaces, selected);
                 (implementation.is_some(), implementation)
             }
-            // a tuple compares through std's implementation for its arity
-            // (`gen.std.tuple-impl`), once its components compare
-            Kind::Tuple(_) => {
+            // Once the components compare, use the library implementation
+            // for this aggregate (`gen.std.equality`, `gen.std.tuple-impl`).
+            Kind::Tuple(_) | Kind::Array(..) => {
                 if !self.comparable_as(t, &interfaces, selected) {
                     return (false, None);
                 }
-                (true, self.tuple_comparison(t, &interfaces, selected))
+                (true, self.aggregate_comparison(t, &interfaces, selected))
             }
             _ => (self.comparable_as(t, &interfaces, selected), None),
         }
     }
 
-    /// std's implementation of one of `interfaces` for the tuple `actual`
-    /// (`gen.std.tuple-impl`). `None` where std declares none, as a test
-    /// world without std does not.
-    fn tuple_comparison(
+    /// Select an aggregate implementation when the library supplies one.
+    /// Test worlds without std can still check the component bounds.
+    fn aggregate_comparison(
         &mut self,
         actual: Ty,
         interfaces: &[&str],
@@ -13357,13 +13604,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let head = sigs.impls[id.0 as usize].self_ty;
                 // the arity exactly, so an erroneous component cannot pick
                 // another arity's implementation
-                let same_arity = match (self.kind(head), self.kind(actual)) {
+                let same_shape = match (self.kind(head), self.kind(actual)) {
                     (Kind::Tuple(h), Kind::Tuple(a)) => {
                         self.tys.list(h).len() == self.tys.list(a).len()
                     }
+                    (Kind::Array(..), Kind::Array(..)) => true,
                     _ => false,
                 };
-                if same_arity && crate::coherence::receiver_may_match(sigs, &self.tys, head, actual)
+                if same_shape && crate::coherence::receiver_may_match(sigs, &self.tys, head, actual)
                 {
                     if self.cx.locals {
                         selected.push(id);
@@ -16536,9 +16784,17 @@ fn logic_operator_member(item: &str) -> Option<&'static str> {
     })
 }
 
-/// The proposition written in a proof type `@(..)`.
-fn proposition_of(proof: Node<'_>) -> Option<Node<'_>> {
-    proof.child(K::ParenExpr).or_else(|| proof.child(K::Lit))
+/// Both parenthesized propositions and the direct spellings `@P(..)` and
+/// `@p`. A bare name must refer to a local in the file that declared it.
+fn proposition_of<'a>(reader: &Reader<'_>, file: FileId, proof: Node<'a>) -> Option<Node<'a>> {
+    proof
+        .child(K::ParenExpr)
+        .or_else(|| proof.child(K::Lit))
+        .or_else(|| {
+            proof.child(K::PathType).filter(|p| {
+                p.child(K::ValueArgs).is_some() || index_binding(reader, file, *p).is_some()
+            })
+        })
 }
 
 /// `e` without the parentheses around it.

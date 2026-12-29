@@ -1493,7 +1493,7 @@ pub(crate) fn lists_at(content: Revision) -> Revision {
 pub(crate) fn entry_at(content: Revision, dependencies: Revision) -> Revision {
     let mut hash = Hasher::new();
     // Cached bodies retain the selected primitive operation and operand.
-    hash.update(b"typed entry v3");
+    hash.update(b"typed entry v4");
     hash.update(&content);
     hash.update(&dependencies);
     finish(hash)
@@ -1503,6 +1503,7 @@ pub(crate) fn entry_at(content: Revision, dependencies: Revision) -> Revision {
 /// each bound.
 type EncodedCall = (
     u32,
+    Option<Ty>,
     FnId,
     Vec<Ty>,
     Option<Vec<crate::check::CallImpl>>,
@@ -1552,7 +1553,7 @@ pub(crate) struct CheckedBody {
     to_nat: Vec<u32>,
     models: Vec<u32>,
     to_int: Vec<u32>,
-    prop_types: Vec<(u32, Vec<Ty>)>,
+    prop_types: Vec<(u32, crate::check::PropArguments)>,
     unwritten: Vec<u32>,
     opened: Vec<crate::check::BodyOpened>,
     summaries: Vec<(Span, String, String)>,
@@ -1660,8 +1661,16 @@ pub(crate) fn encode_body(
         .collect::<Option<Vec<_>>>()?;
     let prop_types = sorted(&body.prop_types)
         .into_iter()
-        .map(|(&index, types)| Some((node(index)?, types.iter().copied().map(&mut ty).collect())))
-        .collect::<Option<_>>()?;
+        .map(|(&index, args)| {
+            let types = args.types.iter().copied().map(&mut ty).collect();
+            let impls = args
+                .impls
+                .iter()
+                .map(|c| c.map_types(&mut |t| Some(ty(t))))
+                .collect::<Option<_>>()?;
+            Some((node(index)?, crate::check::PropArguments { types, impls }))
+        })
+        .collect::<Option<Vec<_>>>()?;
     let locals = sorted(&body.locals)
         .into_iter()
         .map(|(&index, value)| {
@@ -1676,7 +1685,13 @@ pub(crate) fn encode_body(
         .collect::<Option<_>>()?;
     let calls: Vec<EncodedCall> = sorted(&body.calls)
         .into_iter()
-        .map(|(&index, call)| {
+        .map(|(&index, call)| (index, None, call))
+        .chain(
+            sorted(&body.views)
+                .into_iter()
+                .map(|(&index, (target, call))| (index, Some(*target), call)),
+        )
+        .map(|(index, target, call)| {
             if !call.callback_inputs.is_empty() {
                 return None;
             }
@@ -1691,6 +1706,7 @@ pub(crate) fn encode_body(
             };
             Some((
                 node(index)?,
+                target.map(&mut ty),
                 call.function,
                 call.arguments.iter().copied().map(&mut ty).collect(),
                 impls,
@@ -1765,10 +1781,19 @@ pub(crate) fn encode_body(
         }
         item(id)
     })?;
+    let prop_types = prop_types
+        .into_iter()
+        .map(|(node, mut args)| {
+            for c in &mut args.impls {
+                *c = c.map_names(&mut |id| item(id), &mut |id| impl_name(id))?;
+            }
+            Some((node, args))
+        })
+        .collect::<Option<_>>()?;
     let calls: Vec<EncodedCall> = calls
         .into_iter()
         .map(
-            |(node, function, arguments, impls, contract, output_names, agreements)| {
+            |(node, target, function, arguments, impls, contract, output_names, agreements)| {
                 let impls = match impls {
                     Some(impls) => Some(
                         impls
@@ -1780,6 +1805,7 @@ pub(crate) fn encode_body(
                 };
                 Some((
                     node,
+                    target,
                     fn_name(function)?,
                     arguments,
                     impls,
@@ -1939,11 +1965,17 @@ pub(crate) fn decode_body(
         .collect::<Option<Vec<_>>>()?;
     let prop_types = prop_types
         .into_iter()
-        .map(|(index, types)| {
-            Some((
-                node(index)?,
-                types.into_iter().map(&mut ty).collect::<Option<_>>()?,
-            ))
+        .map(|(index, args)| {
+            let types = args.types.into_iter().map(&mut ty).collect::<Option<_>>()?;
+            let impls = args
+                .impls
+                .into_iter()
+                .map(|c| {
+                    c.map_names(&mut |id| item(id), &mut |id| impl_of(id))?
+                        .map_types(&mut ty)
+                })
+                .collect::<Option<_>>()?;
+            Some((node(index)?, crate::check::PropArguments { types, impls }))
         })
         .collect::<Option<_>>()?;
     let pats = pats
@@ -1972,10 +2004,10 @@ pub(crate) fn decode_body(
             ))
         })
         .collect::<Option<_>>()?;
-    let calls: FastMap<u32, BodyCall> = calls
+    let calls: Vec<_> = calls
         .into_iter()
         .map(
-            |(index, function, arguments, impls, contract, output_names, agreements)| {
+            |(index, target, function, arguments, impls, contract, output_names, agreements)| {
                 let function = fn_of(function)?;
                 let impls = match impls {
                     Some(impls) => Some(
@@ -1998,6 +2030,10 @@ pub(crate) fn decode_body(
                 };
                 Some((
                     node(index)?,
+                    match target {
+                        Some(t) => Some(ty(t)?),
+                        None => None,
+                    },
                     BodyCall {
                         // Only unexpanded literals have provisional context.
                         callback_inputs: vec![],
@@ -2049,7 +2085,22 @@ pub(crate) fn decode_body(
             (span.end <= decl.span().end).then_some((span, name, ty))
         })
         .collect::<Option<_>>()?;
-    let callees = calls.iter().map(|(&node, c)| (node, c.function)).collect();
+    let callees = calls
+        .iter()
+        .map(|(node, _, c)| (*node, c.function))
+        .collect();
+    let mut views = FastMap::default();
+    let calls = calls
+        .into_iter()
+        .filter_map(|(node, target, call)| {
+            if let Some(target) = target {
+                views.insert(node, (target, call));
+                None
+            } else {
+                Some((node, call))
+            }
+        })
+        .collect();
     let body = Some(Body {
         local: into.into_local(),
         exprs,
@@ -2057,6 +2108,7 @@ pub(crate) fn decode_body(
         scopes,
         locals,
         calls,
+        views,
         implementations,
         call_input_indices,
         passed_names,

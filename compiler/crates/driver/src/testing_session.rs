@@ -54,7 +54,7 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions, main_ns: Option<u
             Arc::new(LibraryInstances::new(
                 k.clone(),
                 options.target,
-                options.erasure(),
+                options.test_erasure(),
             ))
         }),
         targets: BTreeMap::new(),
@@ -388,7 +388,7 @@ impl Target<'_> {
         // reference independently discovers, lowers and links every instance.
         let reference = options.verify_incremental.then(|| {
             timings.measure("verify-erasure", || {
-                Erasure::new(admitted.checked(), options.target, options.erasure())?
+                Erasure::new(admitted.checked(), options.target, options.test_erasure())?
                     .beside(self.library.kernel.as_deref())
                     .collect(1)
             })
@@ -404,7 +404,7 @@ impl Target<'_> {
             };
             admitted.erase_with_library(
                 options.target,
-                options.erasure(),
+                options.test_erasure(),
                 plan,
                 self.instances.as_deref(),
             )

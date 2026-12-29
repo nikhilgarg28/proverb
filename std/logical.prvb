@@ -48,11 +48,15 @@ pub use foundation::logical::{
     sym,
     trans,
     congr,
+    congr2,
     subst,
     refute,
     renumber,
     length,
     read_at,
+    replicate,
+    repeated_at,
+    list_equiv_reads,
     modify,
     snapshots,
     index_cases,
@@ -224,4 +228,15 @@ impl Int {
     pub logic fn order_le(a: Int, b: Int) -> @(<Int as TotalOrder>::le(a, b) <==> a <= b) {
         prove!(_) by |g: Goal| g.search(names!(<Int as TotalOrder>::le))
     }
+}
+
+// A canonical, lossless logical view. The evidence is checked once at
+// the implementation and remains available to generic clients.
+#[attr(Lang { item: "logic.project" })]
+pub trait Project: Logical {
+    type Target: Logical;
+
+    logic fn projection(self) -> Target;
+
+    logic fn injective(a: Self, b: Self, same: @(a.projection() === b.projection())) -> @(a === b);
 }
