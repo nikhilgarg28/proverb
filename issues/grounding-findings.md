@@ -44,6 +44,8 @@ one another.
 | `values.match.move`, `ops.pat.linear` | The bare fallback of a by-value match reuses the whole linear place. The source rule says every arm moves it. A constructor ignoring a linear part is a separate rejection. | [Should a bare wildcard preserve the place?](match-fallback-move.md) |
 | `fn.contract.tail.branches`, `fn.contract.tail` | Both branches give `P(t)` and an independent `Q`. Only one gives an additional permission, so neither exports `t`. A proof mentioning it cannot leave. Does `Q` remain nameable? | [Interactions between the lists](contract-join-bindings.md#a-dependency-on-a-missing-permission). |
 | `fn.contract.tail.branches`, `fn.contract.explicit.named` | Equal permission types in matching positions can have different public labels. The first branch fixes order. The rule about declarations does not identify a unique public label here. | [Which label can the caller use?](contract-join-bindings.md#different-public-labels) |
+| `core.check.join`, `core.check.loop` | A handwritten signature lists both `p` and `p.x`, or lists `p.x` twice. Two independent names can stand for the same read. Source lists are disjoint. | [Reject overlap or define related binders](join-overlapping-places.md). |
+| `elab.join`, `core.check.join`, `logic.version` | The type of `p.inner.data` mentions `p.inner.count`. Listing `p.inner` preserves the old term for `p.y`. Listing the whole local gives it a fresh projection. | [Which write reaches the join and how does the old fact survive?](join-nested-dependent-field.md) |
 
 ## Example conflicts
 
@@ -96,6 +98,9 @@ They are separate from the owner's decisions.
 | `elab.join.value`, `logic.facts.exits` | A write on either branch to an existing place with content at both jumps supplies a conditional equation. A new `let result = if …` binding supplies no such write. In the maximum example both bounds hold mathematically, but neither proof is automatically shared. The minimum variant also has a numerical counterexample. | [Maximum](../litmus/logic-facts/shared-proofs-join-condition-variant-2.reject.prvb), [opposite branch order](../litmus/logic-facts/shared-proofs-join-condition.reject.prvb), [M1-506](chapter13-migration-expectations.md), [decision to carry proofs explicitly](dependent-pairs.md). |
 | `fn.contract.tail`, `values.open.owned` | Differing lists stay in their branches. This is subject to ordinary cleanup. A whole linear permission still cannot be discarded. A call used as a statement leaves its permission in the inner block. | [Earlier owner decision](../design/decisions/differing-branches-drop-permissions.md), [linear Ticket example](../litmus-packages/contracts-as-parameters/statement-gives-nothing-outside.reject.json), [cleanup proof](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/lean/Reference/Validity/TailPipeline.lean). |
 | `fn.contract.tail.branches`, `logic.facts.exits` | The first reaching branch is the first in source order. The write exclusion compares distinct reaching paths. A sole reaching arm has no other type to compare with. The result still has to be readable where it is used. An anonymous fact about a hidden local can survive via a checked substitution without exposing that binder. | [Branch rule](../spec/135-proposed-contracts-as-parameters.md#what-leaves-a-block), [returning arm](../litmus-packages/contracts-as-parameters/match-passes-on.accept.json), [unnamed evidence](../litmus-packages/contracts-as-parameters/facts-cross-as-today.accept.json). |
+| `fn.contract.tail.branches`, `ops.loop.gives` | A list on a loop exit belongs to that loop. Check the outer function's returned annotation separately. The proposed labeled block rule has its own boundary. | [Loop exits](../spec/40-proposed-loop-exits.md), [proposed labels](../spec/97-proposed-loop-labels.md). |
+| `elab.join`, `elab.loop.writes` | Count writes on paths to this merge. A return does not write a later join. A loop top sees paths back, while the exit also sees paths out. Keep effects of scope cleanup on the path. | [Loop writes](../spec/132-proposed-loop-writes.md), [path proof](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/lean/Reference/Validity/JoinReach.lean). |
+| `core.check.join`, `core.check.loop`, `values.open.join` | Compare states after required cleanup. Only a free plain local can merge a remaining mixed whole and moved state as unavailable. The head requires agreement. A transfer to an outer loop travels through the inner loop. | [Plain locals](core-plain-locals-at-join.md), [loop exits](loop-exit-moved-on-one-path.md), [nested control](core-continue-to-an-outer-loop.md). |
 
 ## Implementation findings
 
@@ -158,3 +163,9 @@ still needs explicit evidence even when both branch inequalities hold.
 Added the dependency and public label questions. Recorded the scope of
 the existing cleanup decision, single reaching arm and anonymous evidence
 readings alongside them. All decided example files remain unchanged here.
+
+### 2026-12-29, Core joins and loop headers
+
+Added the two signature questions and recorded the scope of loop exits,
+write paths, cleanup and nested transfers. Source disjointness is proved
+separately from the unresolved formation of handwritten signatures.
