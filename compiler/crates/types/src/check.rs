@@ -12642,6 +12642,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.take_call_defaults(Some(root));
         }
         let rty = self.resolved_type(rty);
+        // Explicit projection leaves a Project::Target until the call
+        // evidence is recorded. Use that same selection at a receiver
+        // that needs its methods now. No implicit conversion is inserted.
+        let rty = if let Kind::Associated(id, _, parts, _) = self.kind(rty)
+            && self.cx.reader.is_lang(id, "logic.project")
+            && self.tys.len(parts) == 1
+            && let Some(view) = self.logical_view(self.tys.at(parts, 0))
+        {
+            view.target
+        } else {
+            rty
+        };
         let Some(name_tok) = name_tok else {
             return self.unchecked_args(&args);
         };

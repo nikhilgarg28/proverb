@@ -22,6 +22,10 @@ fn checked_one_step_view() {
     };
     let good = include_str!("logical_project.prvb");
     run(good, None);
+    run(
+        &good.replace("self.projection().len()", "self.projection().len() + 1"),
+        Some("P0312"),
+    );
     run(&good.replace("i < x.len()", "i <= x.len()"), Some("P0312"));
     run(
         &good.replace(

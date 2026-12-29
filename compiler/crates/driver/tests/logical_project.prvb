@@ -48,6 +48,10 @@ pub logic fn count<T: Logical>(w: Bounded<T>) -> Nat {
 }
 
 impl<T: Logical> Bounded<T> {
+    pub logic fn same_size(self) -> @(self.projection().len() === self.len()) {
+        _
+    }
+
     pub logic fn bound(self) -> @(self.len() <= usize::MAX) {
         let e: @(self.data === self.projection()) =
             sym(prove!(self.projection() === unfold!(self.projection())));
