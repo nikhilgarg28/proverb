@@ -92,6 +92,7 @@ type arguments, for example `Some(2u32).map<bool>(|n| n > 0)`.
 | [Box](boxed.prvb) | Explicit allocation, extraction, reuse and equal-layout mapping | Mapping across incompatible layouts needs a fallible allocation path. Pinning requires a movement guarantee. |
 | mem, alloc, heap and arena | Layout by type or borrowed value, replace, take, swap, representation conversions and typed grants | Raw reconstruction requires provenance, initialization and allocator evidence. |
 | ffi and any | Target-specific C aliases and existential trait values | C strings need termination and lifetime proofs. Rust-style runtime type identification and downcasting need a type identity design. |
+| [borrow](borrow.prvb) | Borrow, BorrowMut, ToOwned, Cow and checked key compatibility | Blanket implementations and container views |
 | [convert](convert.prvb) | From, Into, TryFrom, TryInto, AsRef, AsMut, identity and Infallible | Automatic reverse implementations for user types |
 | [hash](hash.prvb) | Hash, Hasher, BuildHasher, DefaultHasher, BuildHasherDefault and DefaultBuilder | Longer tuples, container implementations, text, derive and randomized builders |
 | fmt and text | Reserved names | The modules still need implementations. See the priorities below. |
@@ -100,6 +101,92 @@ type arguments, for example `Some(2u32).map<bool>(|n| n > 0)`.
 Proverb-specific modules for proofs, logical models, permissions, lifetime
 keys, loans, inline storage, memory blocks and mutable statics support these
 APIs. They have no direct module-for-module Rust equivalent.
+
+## Borrowed representations
+
+`Borrow<Q>` identifies the exact logical view returned by `borrow`.
+`BorrowMut<Q>` also ties the final view to the final returned place.
+Neither operation requires equality.
+
+When a law applies, the implementation supplies it directly on
+`Borrow<Q>`, repeating the method conditions. The compiler checks these
+obligations even when no caller uses the view.
+
+| Operation | Caller bounds and available methods |
+|---|---|
+| Read or update | `K: Borrow<Q>` or `K: BorrowMut<Q>` |
+| Compare keys | `K: Borrow<Q> + Eq, Q: Eq` gives `preserves` and `reflects`. |
+| Hash lookup | `K: Borrow<Q> + Hash, Q: Hash` gives `preserves_trace`. |
+| Ordered lookup | `K: Borrow<Q> + Ord, Q: Ord` gives `preserves_le` and `reflects_le`. |
+
+The [lookup example](../compiler/crates/testkit/tests/source-runs/borrow.prvb)
+compares keys by ID and borrows their ID field. Borrowing an ignored field can
+split equal keys. A constant view can collapse distinct keys. The compiler
+checks the law bodies when admitting each implementation. The example
+also forwards each law through its declared bound. For instance, a
+generic hash lookup can call
+`<K as Borrow<Q>>::preserves_trace(x)` to transport the trace from
+the stored key to its view.
+
+All twelve integer types and bool have identity views, all three compatibility
+proofs and `ToOwned`. A singleton tuple borrows its element, including
+through a mutable reference. For `(T,)`, equality and ordering compare
+the sole field and hashing emits exactly its trace, with no tuple tag.
+Characters have identity views, equality and ordering proofs, and
+`ToOwned`. A slice borrows itself for reading or writing. Arrays of any
+length borrow as shared or mutable slices. The mutable view keeps
+its original length. After release the array has exactly the elements
+of the final view, including for an empty array. General blanket
+implementations are unavailable.
+`ToOwned::to_owned` and `clone_into` both guarantee the original model when
+the owned result is borrowed again.
+
+### Copy on write
+
+Within a lending scope, `borrowed(r)` infers `Cow<Ref<k, T>, T::Owned>`.
+`From<Ref<k, T>>` constructs the borrowed arm when the destination type
+specifies its owned representation. The inherent `as_ref` and the
+`Deref` implementation expose the same model, either the one captured
+by the handle or the owned value's `Borrow<T>` view. Both require
+`Alive<k>`. The `Deref` trait carries this permission as `Needs`.
+
+`to_mut` converts a borrowed arm once, then reuses the owned value.
+`into_owned` consumes the wrapper. Both require the live handle's
+permission even in the owned arm. `ToOwned::clone_into` defaults to
+replacing the destination with `to_owned()`. Implementations can reuse
+storage if they prove the same round trip.
+
+`Clone` preserves the entire model of the enum, including the arm.
+Cloning a shared handle copies the handle without reading the referent.
+Cloning an owned value requires its own `Clone` implementation. Rebuilding
+it from the borrowed view could lose information, as the revision field
+in the [client](../compiler/crates/testkit/tests/source-runs/cow.prvb)
+illustrates. All integer types, bool and char support cloning.
+
+`Borrow`, `AsRef`, `PartialEq`, `Ord` and `Hash` have no slot for the
+permission to read a handle. Code in a live scope can use the view from
+`as_ref()` for comparison, ordering and hashing. A `Cow` cannot itself
+satisfy those generic bounds by reading through the handle.
+
+### Where conditional laws help
+
+A [guarded method](../spec/183-guarded-methods.md) can require that two
+operations agree. The trait defines the method. Each implementation
+repeats its conditions, unless they are provably impossible and the
+implementation omits that method. Callers use the method on the original
+trait with the stated bounds. For example, equality lookup needs only
+`K: Borrow<Q> + Eq` and `Q: Eq`.
+
+| Contract | Recommendation |
+|---|---|
+| `PartialEq`, `Eq` | Keep both. The first decides model equivalence. The second supplies reflexivity, which IEEE NaN lacks. |
+| `Clone` with `Eq` | Use `r === self` and reflexivity to prove `r == self`. The client above checks that derivation generically. A snapshot identity guarantee would also constrain storage. |
+| `PartialOrd` with `Ord` | Highest priority gap. Give `partial_cmp` a model relation and tie its four outcomes to that relation first. When both orders exist, require agreement with `cmp`, including that the result is never `None`. A conditional law can connect the relations if they remain independent. If both use the same relation, prove agreement directly. |
+| `Hash` with `Eq` | Keep `same_trace` on `Hash` while `Hash: Eq`. A conditional law would only add value if hashing were independently available without `Eq`. |
+| `Borrow` | Keep the distinct equality, hash and ordering conditions. Consider extending preservation and reflection to `PartialEq` pairs if partial comparisons become a use case. That would impose new proofs on existing implementations. |
+| `BorrowMut`, `ToOwned` | Keep the final-view and round-trip laws in their signatures. Both apply unconditionally. |
+| `AsRef` and `Borrow` | A cheap projection need not identify a key. Only add an agreement law if both operations promise the same view. |
+| `From` and `Into` | The free `into` and `try_into` functions already derive the reverse operation. A method condition does not generate a reverse implementation. |
 
 ## Conversions and hashing
 

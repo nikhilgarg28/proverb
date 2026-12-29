@@ -1,0 +1,15 @@
+use std::borrow::borrowed;
+use std::clone::Clone;
+
+// A cloned handle still carries the original loan.
+fn escape(x: &u32) {
+    let _escaped = using x.lend() as r { //~ error[P0234]
+        borrowed(r).clone()
+    };
+}
+
+// Equal models leave the representation free to change.
+fn snapshot<T: Clone>(x: &T) {
+    let y = x.clone();
+    let _claim: @(snap!(y) === snap!(x)) = _; //~ error[P0312]
+}
