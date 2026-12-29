@@ -118,7 +118,7 @@ fn shape(k: &Kernel<'_>, st: &Store, d: Tm, role: Role) -> Option<Form> {
         },
         ("Bool.xor", &[a, b]) => Form::Differ(a, b),
         // `b` when `a`, else `!b`
-        ("Bool.rec", &[_, no, b, a]) if matches!(spine(st, no), Some(("Bool.not", _, not)) if not == [b]) => {
+        ("Bool.rec", &[_, no, b, a]) if matches!(spine(st, no), Some(("Bool.not", _, not)) if not[..] == [b]) => {
             Form::Same(a, b)
         }
         ("Nat.all_below", &[_, p]) => Form::Below(body(st, p)?),

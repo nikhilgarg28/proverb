@@ -1,0 +1,20 @@
+//~ question: May a bound name a claim to a stake of the Heap as an argument of its trait?
+//~ spec: mach.type.arg
+//~ rfc: 0166
+
+use foundation::corp::Holding;
+use std::heap::HeapStake;
+use std::perm::Heap;
+
+trait Takes<A: ?Discard> {
+    fn take(&self, a: A) -> u32;
+}
+
+fn with<x: HeapStake, F: Takes<Holding<HeapStake, Heap, x>>>( //~ error[P0336]: `Holding<HeapStake, Heap, x>` has an argument that holds typed records
+    claim: Holding<HeapStake, Heap, x>,
+    f: &F,
+) -> u32 {
+    f.take(claim)
+}
+
+fn main() -> u32 { 0 }

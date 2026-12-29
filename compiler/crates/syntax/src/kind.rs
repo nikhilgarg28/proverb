@@ -5,6 +5,7 @@ macro_rules! kinds {
         tokens { $($tok:ident $tok_text:literal,)* }
         keywords { $($kw:ident $kw_text:literal,)* }
         nodes { $($node:ident,)* }
+        selected { $($made:ident $made_text:literal,)* }
     ) => {
         #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
         #[repr(u16)]
@@ -12,6 +13,8 @@ macro_rules! kinds {
             $($tok,)*
             $($kw,)*
             $($node,)*
+            // tokens that no text has: configuration selection makes them
+            $($made,)*
         }
 
         impl Kind {
@@ -28,7 +31,8 @@ macro_rules! kinds {
             }
 
             /// All token and node kinds in tag order, including recovery kinds.
-            pub const ALL: &[Kind] = &[$(Kind::$tok,)* $(Kind::$kw,)* $(Kind::$node,)*];
+            pub const ALL: &[Kind] = &[$(Kind::$tok,)* $(Kind::$kw,)* $(Kind::$node,)*
+                $(Kind::$made,)*];
 
             /// The kind's place among all of them.
             pub fn tag(self) -> [u8; 2] {
@@ -52,7 +56,7 @@ macro_rules! kinds {
             }
 
             pub fn is_token(self) -> bool {
-                matches!(self, $(Kind::$tok)|* | $(Kind::$kw)|*)
+                matches!(self, $(Kind::$tok)|* | $(Kind::$kw)|* | $(Kind::$made)|*)
             }
 
             /// How a token of this kind is named in a message: its text in
@@ -61,6 +65,7 @@ macro_rules! kinds {
                 match self {
                     $(Kind::$tok => $tok_text,)*
                     $(Kind::$kw => concat!("`", $kw_text, "`"),)*
+                    $(Kind::$made => $made_text,)*
                     _ => "syntax",
                 }
             }
@@ -71,6 +76,7 @@ macro_rules! kinds {
                     $(Kind::$tok => stringify!($tok),)*
                     $(Kind::$kw => stringify!($kw),)*
                     $(Kind::$node => stringify!($node),)*
+                    $(Kind::$made => stringify!($made),)*
                 }
             }
         }
@@ -370,6 +376,10 @@ kinds! {
         PermEntry,
         CaptureList,
         Capture,
+    }
+    selected {
+        // the text of a branch that an `if cfg!(..)` leaves out (`cfg.helpers`)
+        LeftOut "code that the configuration leaves out",
     }
 }
 
