@@ -187,7 +187,9 @@ where
           return .loop b (← next ())
         | "IfExpr" =>
           let (c,l,rhs) ← armParts f e
-          if outer && rest.isEmpty && !f.has st "Semi" then
+          -- A final unit statement retains its source join before the
+          -- implicit return. A result-producing if returns from its arms.
+          if outer && rest.isEmpty && !f.has st "Semi" && r != .unit then
             let yes ← block f cs r true l
             let no ← rhs.mapM (block f cs r true)
             return .tailIf c yes (no.getD .implicitReturn)
