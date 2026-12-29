@@ -1,4 +1,4 @@
-import Proverb.CoreSpec.Protection
+import Proverb.CoreSpec.RepresentationImage
 
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel
 open Proverb.CoreSpec.Kernel.Protection
@@ -37,27 +37,46 @@ private def nested (base : Program) : Bool := Id.run do
     | return false
   return first == required && built.binders.length == 2
 
+private def bounds (base : Program) : Bool := Id.run do
+  for width in [32,64] do
+    let P := {base with pointerWidth? := some width}
+    let huge : Ty := .array (.int 8 false false) (.lit (P.maxSize + 1))
+    let missing : Ty := .array huge (.lit 0)
+    -- Even though both the outer array and the variant payload have
+    -- size zero, the inner layout invalidates the image.
+    unless (Storage.bytesOf P missing).toOption == some (0,1) do return false
+    if fitsAt P 4 missing || fitsAt P 4 huge then return false
+    unless fitsAt P 4 (.array word (.lit 0)) do return false
+    let alt : EnumDecl :=
+      {name := "Alternate", fixedLayout := true, variants := [("Good", [word]), ("Bad", [missing])]}
+    let good := {alt with variants := [("Good", [word]), ("Bad", [])]}
+    unless fitsAt {P with enums := [good]} 6 (named "Alternate") do return false
+    if fitsAt {P with enums := [alt]} 6 (named "Alternate") then return false
+  return true
+
 private def samples : Bool := Id.run do
+  unless select 0 [("ghost", .logical (.ty (c "Nat")) .plain)] == some [] do return false
   let mut seed := 187
   for n in [:1024] do
     let mut expected : List (Nat × Ty) := []
     let mut fields : List Field := []
     for i in [:n % 47] do
-      seed := (seed * 1664525 + 1013904223) % 4294967296
-      let kind := seed % 11
+      -- Same sequence, cases and rejection positions as the Core Rust test.
+      seed := (seed * 6364136223846793005 + 1) % 18446744073709551616
+      let kind := (seed / 4294967296) % 11
       let t : Ty := match kind with
         | 0 => .bool
-        | 1 => .logical (.ty (c "Nat")) .plain
-        | 2 => .ptr (named "OneThread")
-        | 3 => .array (named "Ticket") (.lit 0)
-        | 4 => named "Claim"
-        | 5 => named "Grant"
-        | 6 => named "Ref"
-        | 7 => named "OneThread"
-        | 8 => named "Atomic"
+        | 1 => .char
+        | 2 => named "Claim"
+        | 3 => named "OneThread"
+        | 4 => named "Grant"
+        | 5 => .ptr (named "OneThread")
+        | 6 => .array (named "Ticket") (.lit 0)
+        | 7 => .param "T"
+        | 8 => named "Ref"
         | 9 => named "Pinned"
-        | _ => .param "T"
-      fields := fields ++ [(toString i,t)]
+        | _ => named "Atomic"
+      fields := fields ++ [("f" ++ toString i,t)]
       if kind ≥ 2 then expected := expected ++ [(i,t)]
     unless select 0 fields == some expected do return false
     let bad := ("bad", CTy.externFn [] CTy.bool)
@@ -70,6 +89,7 @@ def main : IO UInt32 := do
   let P : Program := {env}
   unless barriers P do IO.println "FAIL nominal barriers"; return 1
   unless nested P do IO.println "FAIL nested proof witnesses"; return 1
+  unless bounds P do IO.println "FAIL recursive layout bounds"; return 1
   unless samples do IO.println "FAIL ordered occurrences"; return 1
-  IO.println "ok: nominal barriers, nested proof witnesses, 1024 plans and 1024 refusals"
+  IO.println "ok: 32/64-bit recursive bounds, nominal barriers, nested proof witnesses, 1024 plans and 1024 refusals"
   return 0
