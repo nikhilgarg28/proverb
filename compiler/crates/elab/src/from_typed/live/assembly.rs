@@ -357,6 +357,18 @@ impl Changes {
 }
 
 impl ElaborationCache {
+    /// Learn now what the declarations say of each other. The first edit
+    /// that changes one would do it otherwise.
+    pub fn prepare(&mut self) {
+        if let Some(last) = &mut self.previous
+            && let Some(assembly) = &mut last.assembly
+        {
+            assembly.names.get_or_insert_with(|| Names::of(&last.items));
+            let of = || Admission::of(&assembly.library, &assembly.program);
+            assembly.admission.get_or_insert_with(of);
+        }
+    }
+
     /// Order a program's own rows as this session keeps them, and what is
     /// known of each function in the same way.
     pub fn place(

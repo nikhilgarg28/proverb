@@ -238,7 +238,7 @@ pub(super) fn shown(path: &str) -> String {
 
 /// The decision of the proposition `p`, which may have marks.
 pub(super) fn decide(env: &dyn Declarations, p: &TmTree) -> Result<Decision<TmTree>, Undecided> {
-    let st = &mut proverb_core::chapter13::new_store();
+    let st = &mut Store::new();
     let p = tree::id(st, p);
     let (p, outside) = Open::outside(st, p);
     let d = Reader { env, st }.decide(p, &mut Open::default())?;
@@ -253,7 +253,7 @@ pub(super) fn decide_with(
     p: &TmTree,
     h: &str,
 ) -> Result<Decision<TmTree>, Undecided> {
-    let st = &mut proverb_core::chapter13::new_store();
+    let st = &mut Store::new();
     let p = tree::id(st, p);
     let mut open = Open::with(st, h);
     let d = Reader { env, st }.decide(p, &mut open)?;

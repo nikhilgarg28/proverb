@@ -30,6 +30,11 @@ impl<R> Layer<R> {
         &mut self.rows
     }
 
+    /// Whether the rows have been looked up by key.
+    pub fn is_indexed(&self) -> bool {
+        self.index.get().is_some()
+    }
+
     /// Change only the rows at these places, of about `len`.
     pub fn edit_at<const N: usize>(&mut self, places: [usize; N], len: usize) -> &mut R {
         if self.index.get().is_none() || self.edited.len() * 8 > len + 256 {
