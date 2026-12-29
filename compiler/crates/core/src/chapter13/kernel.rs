@@ -2465,11 +2465,13 @@ pub struct EnumAt<'t> {
     shape: Option<Shape>,
 }
 
+/// A goal's proof, or that it has none.
+type ProofOf = crate::intern::FxMap<Tm, Option<Tm>>;
+
 /// What a proof search found, and how much further it goes.
 struct Found {
-    /// For each goal it asked for, by the scope it asked in: a proof, or
-    /// that it has none.
-    proofs: crate::intern::FxMap<Rc<[(String, LogicalTy)]>, crate::intern::FxMap<Tm, Option<Tm>>>,
+    /// The goals it asked for, by the scope it asked in.
+    proofs: crate::intern::FxMap<Rc<[(String, LogicalTy)]>, ProofOf>,
     /// How many more goals it may ask for.
     left: usize,
 }
