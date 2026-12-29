@@ -1,0 +1,562 @@
+//~ exit 42
+use std::collections::{HashMap, IntoIter, IntoKeys, IntoValues};
+use std::logical::Map;
+use std::hash::{Hasher, SipHasher13};
+use foundation::logical;
+use foundation::mem::{is_pow2, pow2_is_pow2};
+use std::alloc::{Allocator, Arena, Issuer, NoPages};
+use std::heap::Receipt;
+use std::ops::abort;
+use std::perm::{Heap, Abort};
+
+fn full() -> bool needs(heap: &Heap) {
+    let mut none = NoPages {};
+    let mut m: HashMap<u32, u32, NoPages> = HashMap::new();
+    let original = HashMap::view(snap!(m));
+    let unavailable = !m.try_reserve(1) # (&heap, &mut none);
+    let _same: @(HashMap::view(snap!(m)) === original) = _;
+    let failed = match m.try_insert(7, 41) # (&heap, &mut none) {
+        Ok(_) => false,
+        Err(pair) => {
+            let _unchanged: @(HashMap::view(snap!(m)) === original) = _;
+            let _untouched: @(snap!(pair) === snap!((7u32, 41u32))) = _;
+            pair.0 == 7 && pair.1 == 41
+        },
+    };
+    let empty = m.is_empty();
+    m.deinit() # (&mut none);
+    unavailable && failed && empty
+}
+
+fn borrowed_view() -> bool needs(&Heap, &Abort) {
+    let mut m: HashMap<(u32,), u32, Malloc> = HashMap::with_keys(7, 13);
+    let one = 1u32;
+    let other = 17u32;
+    let miss = 33u32;
+    let _ = m.try_insert((one,), 42).or_abort();
+    let _ = m.try_insert((other,), 5).or_abort();
+    let hit = m.get_borrowed(&one).unwrap_or(0) == 42 && m.get_borrowed(&miss).is_none();
+    m.deinit();
+    hit
+}
+
+fn insert(m: &mut HashMap<u32, u32, Malloc>, k: u32, v: u32) -> Option<u32> needs(&Heap, &Abort) {
+    let n = m.len();
+    let before: Map<Nat, Snap<u32>> = HashMap::view(snap!(m));
+    let _size: @(n === Map::len(before)) = _;
+    let r = m.try_insert(k, v).or_abort();
+    let _bound: @(Map::binds(HashMap::view(snap!(m)), k, snap!(v))) = _;
+    let now = m.len();
+    match r {
+        Some(old) => {
+            let _same: @(now === n) = _;
+            let _had: @(Map::binds(before, k, snap!(old))) = _;
+            let _has: @(Map::binds(HashMap::view(snap!(m)), k, snap!(v))) = _;
+            let _changed: @(
+                Map::replaced(before, HashMap::view(snap!(m)), k, snap!(old), snap!(v))
+            ) = _;
+            Some(old)
+        },
+        None => {
+            let _grew: @(now === n + 1) = _;
+            let _extended: @(HashMap::view(snap!(m)) === Map::extend(before, k, snap!(v))) = _;
+            let _has: @(Map::binds(HashMap::view(snap!(m)), k, snap!(v))) = _;
+            None
+        },
+    }
+}
+
+fn read(m: &HashMap<u32, u32, Malloc>, k: &u32) -> u32 {
+    match m.get(&k) {
+        Some(v) => {
+            let hit: @(Map::binds(HashMap::view(snap!(m)), k, snap!(v))) = _;
+            let _index = Map::index_of(HashMap::view(snap!(m)), model!(k), snap!(v), hit);
+            let _entry: @(
+                HashMap<u32, u32, Malloc>::maps(HashMap::entries(snap!(m)), k, snap!(v))
+            ) = _;
+            v
+        },
+        None => 0,
+    }
+}
+
+fn checked(m: &HashMap<u32, u32, Malloc>, k: &u32) -> bool {
+    match m.get_checked(&k) {
+        None => {
+            let _absent: @(forall |v: Snap<u32>| !Map::binds(HashMap::view(snap!(m)), k, v)) = _;
+            false
+        },
+        Some(v) => {
+            let _present: @(Map::binds(HashMap::view(snap!(m)), k, snap!(v))) = _;
+            true
+        },
+    }
+}
+
+fn remove(m: &mut HashMap<u32, u32, Malloc>, k: &u32) -> Option<u32> {
+    let before = HashMap::view(snap!(m));
+    match m.remove(&k) {
+        None => {
+            let _preserved: @(HashMap::view(snap!(m)) === before) = _;
+            None
+        },
+        Some(v) => {
+            let _had: @(Map::binds(before, k, snap!(v))) = _;
+            let _step: @(Map::removed(before, HashMap::view(snap!(m)), k, snap!(v))) = _;
+            Some(v)
+        },
+    }
+}
+
+// Rust 1.101 SipHasher13::write on the little-endian bytes of each
+// event. Check repeated finish, continuation and the length-byte wrap.
+fn vectors() -> bool {
+    let mut h = SipHasher13::new_with_keys(506097522914230528, 1084818905618843912);
+    let mut ok = h.finish() == 12370263754033579228u64;
+    let mut word = 506097522914230528u64;
+    let mut i = 0u32;
+    while i < 33 {
+        h.write_u64(word);
+        i += 1;
+        word = word.wrapping_add(578721382704613384u64);
+        let value = h.finish();
+        ok = ok && value == h.finish();
+        if i == 1 {
+            ok = ok && value == 3931806377309739662u64;
+        }
+        if i == 2 {
+            ok = ok && value == 14722228812742953830u64;
+        }
+        if i == 3 {
+            ok = ok && value == 17610392524184394892u64;
+        }
+        if i == 31 {
+            ok = ok && value == 9072269686281173130u64;
+        }
+        if i == 32 {
+            ok = ok && value == 8481375746327962480u64;
+        }
+        if i == 33 {
+            ok = ok && value == 5189444956968014265u64;
+        }
+    }
+    let mut other = SipHasher13::new_with_keys(u64::MAX, 123);
+    other.write_u64(506097522914230528);
+    ok && other.finish() == 2579199803770269561u64
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut m: HashMap<u32, u32, Malloc> = HashMap::new();
+    let a = 1u32;
+    let b = 17u32;
+    let miss = 33u32;
+    let _initial: @(HashMap::view(snap!(m)) === Map<Nat, Snap<u32>>::empty()) = _;
+    let empty = m.is_empty() && m.get(&a).is_none() && !checked(&m, &a);
+    let fresh = insert(&mut m, a, 10).is_none();
+    let other = m.try_insert(b, 20).or_abort().is_none();
+    let old = match insert(&mut m, a, 30) {
+        Some(x) => x == 10,
+        None => false,
+    };
+    let mut i = 2u32;
+    while i < 16 {
+        let _ = m.try_insert(i, i).or_abort();
+        i += 1;
+    }
+    let found =
+        read(&m, &a) == 30 && m.get(&b).unwrap_or(0) == 20 && m.get(&miss).is_none()
+            && m.len() == 16
+            && m.contains_key(&a)
+            && !m.contains_key(&miss);
+    let proofs =
+        checked(&m, &a) && !checked(&m, &miss) && remove(&mut m, &a).unwrap_or(0) == 30
+            && !checked(&m, &a)
+            && remove(&mut m, &a).is_none()
+            && checked(&m, &b);
+    m.clear();
+    let _reset: @(HashMap::view(snap!(m)) === Map<Nat, Snap<u32>>::empty()) = _;
+    let cleared = m.is_empty() && m.get(&a).is_none();
+    let _ = m.try_insert(b, 42).or_abort();
+    let value = m.get(&b).unwrap_or(0);
+    m.deinit();
+    if cursors() && reserved() && owned() && defaults() && vectors() && proofs && empty && fresh
+        && other
+        && old
+        && found
+        && cleared
+        && full()
+        && borrowed_view()
+        && collisions(HashMap::with_seed(117))
+        && collisions(HashMap::with_keys(0, 1))
+        && move_values()
+        && churn()
+        && limited() {
+        value
+    } else {
+        1
+    }
+}
+
+// With DefaultHasher every key feeds the same digest, (65 * 1000003 + 1). With seed
+// 117 the low seven mixed bits are all ones. The cluster starts in
+// the last slot and wraps at each directory size up to 128.
+fn colliding(i: u32) -> (u32, u32) needs(@(i <= 64)) {
+    (i, (64u32 - i).wrapping_mul(1000003))
+}
+
+fn collisions(mut m: HashMap<(u32, u32), u32, Malloc>) -> bool needs(&Heap, &Abort) {
+    let mut i = 0u32;
+    let mut ok = true;
+    while i < 64 {
+        ok = m.try_insert(colliding(i), i).or_abort().is_none() && ok;
+        i += 1;
+    }
+    let absent = colliding(64);
+    ok = m.get_checked(&absent).is_none() && m.remove(&absent).is_none() && !m.contains_key(&absent)
+        && ok;
+    i = 0;
+    while i < 64 {
+        let k = colliding(i);
+        ok = m.remove(&k).unwrap_or(99) == i && !m.contains_key(&k) && ok;
+        i += 2;
+    }
+    i = 1;
+    while i < 64 {
+        let k = colliding(i);
+        ok = m.get(&k).unwrap_or(99) == i && ok;
+        i += 2;
+    }
+    let middle = colliding(31);
+    let last = colliding(63);
+    ok = m.try_insert(middle, 42).or_abort().unwrap_or(0) == 31 && ok;
+    ok = m.remove(&last).unwrap_or(99) == 63 && ok;
+    ok = m.get(&middle).unwrap_or(0) == 42 && m.len() == 31 && ok;
+    ok = m.try_insert(last, 63).or_abort().is_none() && m.len() == 32 && ok;
+    m.deinit();
+    ok
+}
+
+struct Payload {
+    value: u32,
+}
+
+fn move_values() -> bool needs(&Heap, &Abort) {
+    let mut m: HashMap<u32, Payload, Malloc> = HashMap::new();
+    let k = 7u32;
+    let _ = m.try_insert(k, Payload { value: 3 }).or_abort();
+    let old = match m.try_insert(k, Payload { value: 4 }).or_abort() {
+        Some(p) => p.value == 3,
+        None => false,
+    };
+    let present = m.contains_key(&k);
+    let read = match m.position(&k) {
+        Some(i) => {
+            let e = &m.entry_at(i);
+            e.key == k && e.value.value == 4
+        },
+        None => false,
+    };
+    let before = m.len();
+    let removed = match m.remove_entry(&k) {
+        Some(e) => {
+            let _exact: @(e.key == k) = _;
+            let now = m.len();
+            let _smaller: @(now + 1 === before) = _;
+            e.key == k && e.value.value == 4
+        },
+        None => false,
+    };
+    let empty = m.is_empty() && !m.contains_key(&k);
+    m.deinit();
+    old && present && read && removed && empty
+}
+
+fn churn() -> bool needs(&Heap, &Abort) {
+    let mut m: HashMap<u32, u32, Malloc> = HashMap::new();
+    let mut i = 0u32;
+    let mut good = true;
+    while i < 1024 {
+        good = m.try_insert(i, i).or_abort().is_none() && good;
+        i += 1;
+    }
+    i = 0;
+    while i < 4096 {
+        let next = i + 1024;
+        good = m.remove(&i).unwrap_or(99999) == i && !m.contains_key(&i) && good;
+        good = m.try_insert(next, next).or_abort().is_none() && good;
+        i += 1;
+    }
+    while i < 5120 {
+        good = m.get(&i).unwrap_or(0) == i && good;
+        i += 1;
+    }
+    let size = m.len();
+    m.deinit();
+    good && size == 1024
+}
+
+// A bounded arena forces growth to fail after successful insertions.
+// Existing entries, including the one overwritten at capacity, survive.
+fn limited() -> bool needs(&Heap, &Abort) {
+    let mut system = Malloc {};
+    let power: @(is_pow2(16)) = pow2_is_pow2(4);
+    match system.alloc(4096, 16) {
+        None => false,
+        Some((a, n, block, facts)) => {
+            let issuer: Issuer = Receipt::issuer(snap!(block.ticket));
+            let from: @(issuer === Malloc::id()) = _;
+            let (k, arena) = Arena::start_in(block, 4096, 16, NoPages {});
+            let kept: @(k.source === issuer) = _;
+            let back: @(k.source === Malloc::id()) = logical::trans(kept, from);
+            let mut arena = arena;
+            let mut m: HashMap<u32, u32, Arena<k, NoPages>> = HashMap::new();
+            let mut i = 0u32;
+            let mut full = false;
+            let mut ok = true;
+            while i < 1024 && !full {
+                match m.try_insert(i, i) {
+                    Err(pair) => {
+                        full = true;
+                        ok = pair.0 == i && pair.1 == i && ok;
+                    },
+                    Ok(_) => {
+                        i += 1;
+                    },
+                }
+            }
+            ok = ok && full && i > 6 && m.len() == i as usize && m.get(&i).is_none();
+            let mut j = 0u32;
+            while j < i {
+                ok = m.get(&j).unwrap_or(2000) == j && ok;
+                j += 1;
+            }
+            let zero = 0u32;
+            ok = m.try_insert(zero, 42).or_abort().unwrap_or(1) == 0
+                && m.get(&zero).unwrap_or(0) == 42
+                && ok;
+            m.deinit();
+            if !arena.is_unused() {
+                abort()
+            }
+            let (first, _none) = arena.finish_in<a, n>();
+            let whole: @(first.ticket.issuer() === Malloc::id()) = logical::trans(_, back);
+            system.free(first);
+            ok
+        },
+    }
+}
+
+// No storage internals are visible to this caller. A successful
+// membership check is all a caller needs for a mutable lookup.
+fn write(m: &mut HashMap<u32, Payload, Malloc>, key: &u32) -> bool {
+    if m.contains_key_checked(&key) {
+        let n = m.len();
+        let replacement = Payload { value: 42 };
+        let exact = snap!(replacement);
+        m.get_mut(&key) = replacement;
+        let now = m.len();
+        let _length: @(now === n) = _;
+        let _new: @(Map::binds(HashMap::view(snap!(m)), key, exact)) = _;
+        true
+    } else {
+        let _absent: @(forall |v: Snap<Payload>| !Map::binds(HashMap::view(snap!(m)), key, v)) = _;
+        false
+    }
+}
+
+fn owned() -> bool needs(&Heap, &Abort) {
+    let mut m: HashMap<u32, Payload, Malloc> = HashMap::with_capacity_and_keys(3, 12, 89);
+    let a = 1u32;
+    let b = 2u32;
+    let missed = !write(&mut m, &a);
+    let _ = m.insert(a, Payload { value: 9 });
+    let access = write(&mut m, &a);
+    let second = m.insert(b, Payload { value: 20 }).is_none();
+    let old = snap!(m);
+    let mut it = m.drain();
+    let _all: @(IntoIter::remaining(snap!(it)) === HashMap::entries(old)) = _;
+    let _empty: @(HashMap::view(snap!(m)) === Map<Nat, Snap<Payload>>::empty()) = _;
+    let reset = m.len() == 0 && it.len() == 2;
+    let _ = m.insert(b, Payload { value: 77 });
+    let first = match it.next() {
+        Some(e) => e.key == b && e.value.value == 20,
+        None => false,
+    };
+    let last = match it.next() {
+        Some(e) => e.key == a && e.value.value == 42,
+        None => false,
+    };
+    let empty = it.next().is_none() && it.next().is_none();
+    it.deinit();
+    let current = HashMap::view(snap!(m));
+    let mut kept = m.into_iter();
+    let _same: @(
+        HashMap<u32, Payload, Malloc>::describe(IntoIter::remaining(snap!(kept))) === current
+    ) = _;
+    let reuse = match kept.next() {
+        Some(e) => e.key == b && e.value.value == 77,
+        None => false,
+    };
+    kept.deinit();
+    missed && access && second && reset && first && last && empty && reuse
+}
+
+fn inspected(m: &HashMap<u32, u32, Malloc>) -> bool {
+    let s = &m.iter();
+    let _view: @(
+        HashMap<u32, u32, Malloc>::describe(logical::snapshots(snap!(s)))
+            === HashMap::view(snap!(m))
+    ) = _;
+    s.len() == 2 && s[0].key == 8 && s[0].value == 88 && s[1].key == 16 && s[1].value == 22
+}
+
+fn reserved() -> bool needs(&Heap, &Abort) {
+    let mut m: HashMap<u32, u32, Malloc> = HashMap::with_capacity(2);
+    let start = m.capacity();
+    let _room: @(2 <= start) = _;
+    let a = 8u32;
+    let b = 16u32;
+    let other = 42u32;
+    let _ = m.insert(a, 11);
+    let _bound: @(Map::binds(HashMap::view(snap!(m)), a, snap!(11u32))) = _;
+    let _found = match m.get_checked(&a) {
+        Some(v) => v,
+        None => {
+            let absent: @(forall |v: Snap<u32>| !Map::binds(HashMap::view(snap!(m)), a, v)) = _;
+            let _impossible = absent(snap!(11u32));
+            unreachable(_)
+        },
+    };
+    let _ = m.insert(b, 22);
+    let n = m.len();
+    let old = HashMap::view(snap!(m));
+    m.reserve(65);
+    let after = m.capacity();
+    let _space: @(n + 65 <= after) = _;
+    let _kept: @(old === HashMap::view(snap!(m))) = _;
+    let failed = !m.try_reserve(usize::MAX);
+    let _safe: @(old === HashMap::view(snap!(m))) = _;
+    let mut ok = start >= 2 && after >= 67 && failed && m.get(&a).unwrap_or(0) == 11;
+    match m.entry(&a) {
+        None => ok = false,
+        Some(i) => {
+            let before = snap!(m);
+            let bound: @(i < logical::len(HashMap::entries(before))) = _;
+            let prior = logical::get(HashMap::entries(before), i) # (bound);
+            let law: @(
+                forall |p: @(i < logical::len(HashMap::entries(before)))|
+                    u32::model((logical::get(HashMap::entries(before), i) # (p)).key) == a
+            ) = _;
+            let updated = 88u32;
+            m.value_at_mut(i) = updated;
+            let _facts: @(
+                HashMap::view(snap!(m))
+                    === Map::write(HashMap::view(before), i, u32::model(prior.key), snap!(updated))
+                    && Map::binds(HashMap::view(snap!(m)), a, snap!(updated))
+                    && Map::replaced(
+                        HashMap::view(before),
+                        HashMap::view(snap!(m)),
+                        a,
+                        prior.value,
+                        snap!(updated),
+                    )
+            ) =
+                HashMap::write_back(
+                    before,
+                    snap!(m),
+                    model!(i),
+                    snap!(updated),
+                    model!(a),
+                    prior,
+                    bound,
+                    _,
+                    law(bound),
+                    _,
+                );
+        },
+    }
+    ok = inspected(&m) && ok;
+    let found = match m.get_key_value(&a) {
+        Some(pair) => {
+            let _same: @(pair.key == a) = _;
+            let _hit: @(Map::binds(HashMap::view(snap!(m)), a, snap!(pair.value))) = _;
+            pair.key == a && pair.value == 88
+        },
+        None => false,
+    };
+    let missed = match m.get_key_value(&other) {
+        Some(_) => false,
+        None => {
+            let _no: @(forall |v: Snap<u32>| !Map::binds(HashMap::view(snap!(m)), other, v)) = _;
+            true
+        },
+    };
+    let mut partial = m.into_iter();
+    let _ = partial.next();
+    partial.deinit();
+    ok && found && missed
+}
+
+fn defaults() -> bool needs(&Heap, &Abort) {
+    let mut m: HashMap<u32, Payload, Malloc> = HashMap::new();
+    let k = 7u32;
+    let fresh = {
+        let v = &mut m.or_insert(k, Payload { value: 17 });
+        let matched = v.value == 17;
+        v.value = 22;
+        matched
+    };
+    let old = {
+        let v = &mut m.or_insert(k, Payload { value: 99 });
+        let matched = v.value == 22;
+        v.value = 42;
+        matched
+    };
+    let one = m.len() == 1;
+    let kept = match m.remove(&k) {
+        None => false,
+        Some(p) => p.value == 42,
+    };
+    m.deinit();
+    fresh && old && one && kept
+}
+
+fn cursors() -> bool needs(&Heap, &Abort) {
+    let mut map: HashMap<u32, Payload, Malloc> = HashMap::new();
+    let _ = map.insert(7, Payload { value: 12 });
+    let _ = map.insert(9, Payload { value: 18 });
+    let original = HashMap::entries(snap!(map));
+    let mut keys = map.into_keys();
+    let _all: @(IntoKeys::remaining(snap!(keys)) === original) = _;
+    let n = keys.len();
+    let first = match keys.next() {
+        Some(k) => {
+            let left = keys.len();
+            let _less: @(left + 1 === n) = _;
+            k == 9
+        },
+        None => false,
+    };
+    let order = keys.next().unwrap_or(0) == 7 && keys.is_empty() && keys.next().is_none();
+    keys.deinit();
+    let mut other: HashMap<(u32,), Payload, Malloc> = HashMap::with_keys(89, 13);
+    let k = 6u32;
+    let _ = other.insert((k,), Payload { value: 74 });
+    let changed = match other.position_borrowed(&k) {
+        Some(i) => {
+            other.value_at_mut(i) = Payload { value: 42 };
+            true
+        },
+        None => false,
+    };
+    let old = HashMap::entries(snap!(other));
+    let mut values = other.into_values();
+    let _kept: @(IntoValues::remaining(snap!(values)) === old) = _;
+    let value = match values.next() {
+        Some(v) => v.value == 42,
+        None => false,
+    };
+    let done = values.is_empty() && values.next().is_none();
+    values.deinit();
+    first && order && changed && value && done
+}

@@ -830,10 +830,27 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
         self.len() == 0usize
     }
 
-    fn capacity(&self) -> (n: usize) gives(@(len(Self::elems(snap!(self))) <= n)) {
+    logic fn capacity_of(s: Snap<Self>) -> Nat {
+        s.c
+    }
+
+    fn try_reserve_total(&mut self, end: usize) -> (ok: bool)
+        needs(&Heap, alloc: &mut A)
+        gives(
+            @(Self::elems(snap!(final!(self))) === Self::elems(snap!(self))),
+            @(ok ==> end <= Self::capacity_of(snap!(final!(self)))),
+        )
+    {
+        self.reserve_to(end)
+    }
+
+    fn capacity(&self) -> (n: usize)
+        gives(@(len(Self::elems(snap!(self))) <= n), @(n === Self::capacity_of(snap!(self))))
+    {
         let me = snap!(self);
         let measured = self.elems_len();
         let fits = Self::capacity_fits(me, self.len, self.cap, measured, me.counted, me.fits);
+        let capped: @(me.c === self.cap) = carry(me.capped);
         self.cap
     }
 
