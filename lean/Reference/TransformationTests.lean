@@ -3459,6 +3459,30 @@ example : RuleTask.apply (some (Transforms.JoinValuePlan.stage
     .pending = .advance (.filled []) := rfl
 end
 
+section
+open Validity.TailCases (arm ticket labels localCall block)
+open Validity.TailDisputes (left right)
+
+example : RuleTask.apply (some (Transforms.TailPipeline.stage labels (.positional [7]) localCall))
+    .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.TailPipeline.joinStage 9 labels (.positional [7])
+    [arm 1 [ticket],arm 2 [ticket]]))
+    .pending = .advance (.filled (some [.localEntry ticket (some 7)])) := rfl
+
+example : RuleTask.apply (some (Transforms.TailPipeline.joinStage 9 labels (.positional [7])
+    [arm 1 [ticket],arm 2 []]))
+    .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.TailGate.stage 9 [left,right]))
+    .pending = .advance (.filled (.unresolved
+      (Validity.TailJoin.build 9 left [right] (Validity.TailCompare.agree 9 left [right])))) := rfl
+
+example : RuleTask.apply (some (Transforms.TailBody.stage
+    [⟨[.blockLast,.usingLast,.matchArm],false,7,some [1]⟩]))
+    .pending = .advance (.filled [.checkReturn 7 (some [1])]) := rfl
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -3945,7 +3969,14 @@ run_cmd do
         `Reference.Validity.MatchArrival, `Reference.Validity.MatchCases,
         `Reference.Validity.JoinValue, `Reference.Validity.JoinValuePlan,
         `Reference.Validity.JoinValueTruth, `Reference.Validity.JoinValueSchedule,
-        `Reference.Validity.JoinValueAvailable, `Reference.Validity.JoinValueCases].any
+        `Reference.Validity.JoinValueAvailable, `Reference.Validity.JoinValueCases,
+        `Reference.Validity.TailEntry, `Reference.Validity.TailRefill,
+        `Reference.Validity.TailBlock, `Reference.Validity.TailCompare,
+        `Reference.Validity.TailJoin, `Reference.Validity.TailColumns,
+        `Reference.Validity.TailBody, `Reference.Validity.TailBind,
+        `Reference.Validity.TailPipeline, `Reference.Validity.TailFact,
+        `Reference.Validity.TailCases, `Reference.Validity.TailDisputes,
+        `Reference.Validity.TailControls, `Reference.Validity.TailGate].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

@@ -7111,7 +7111,9 @@
           "CharterReplay.explicit",
           "CharterReplay.sparse",
           "CharterReplay.twice",
-          "CharterReplay.wrong"
+          "CharterReplay.wrong",
+          "TailBind.delivered",
+          "TailBind.only_exported"
         ]
       },
       {
@@ -7597,6 +7599,198 @@
         ]
       }
     ]
+  },
+  "fn.contract.tail": {
+    "complete": "Given a resolved expression path and ordered specialized entries of its last operation, check each block boundary in turn. The input includes identities for result, earlier entries, accessors and places, priority-ordered vacant using slots, checked evidence substitutions and the resolved public labels. Branch selection is the separate premise fn.contract.tail.branches. A legal binding never relies on the output of an unresolved merge. Ordinary cleanup sees each remaining value after any local use.",
+    "parts": [
+      {
+        "quote": "An expression whose value is that of an expression inside it hands on the entries that this one gives. For a block, the block of a `using` included, it is the last expression. For an `if` with an `else`, or a `match`, it is the last expression of each branch ([fn.contract.tail.branches](#what-leaves-a-block)). The entries enter scope, or are named by a `let`, where the outer expression stands, as if the call stood there. Some entries stay in the block, like those of any other call there:",
+        "scope": "Follow the last expression through ordinary and using blocks, parentheses, both arms of an if with else and each match arm. A statement or operand is a boundary. Place the returned entries at the outer let or in scope in the same order as a direct call.",
+        "exhaustive": "The path characterization is necessary and sufficient. The composite stage accepts exactly a valid transfer followed by ordinary contract binding. A permission given as a statement stays in the inner block and a live linear remainder has no cleanup plan.",
+        "proofs": [
+          "TailBody.in_tail",
+          "TailBody.forwarded",
+          "TailPipeline.given",
+          "TailPipeline.handed",
+          "TailPipeline.finished",
+          "TailCases.last_call",
+          "TailCases.granted",
+          "TailCases.statement",
+          "TailPipeline.cleanup",
+          "TailPipeline.linear"
+        ]
+      },
+      {
+        "quote": "- one whose type, with the value of the whole in place of the call's result, mentions a local of the block, the key of the `using`, or an entry that stays;",
+        "scope": "Substitute the enclosing result before inspection. Reject escaping references to a local, a using key or an earlier entry retained in the block. Keep dependency closure through every intervening entry.",
+        "exhaustive": "Every occurrence is transported by identity. Substitution across two fresh boundaries composes. Ordered routing partitions every specialized entry once, and no later exported entry can depend on one kept or reclaimed earlier.",
+        "proofs": [
+          "TailEntry.renamed",
+          "TailEntry.composed",
+          "TailEntry.absent_iff",
+          "TailEntry.scope",
+          "TailEntry.allowed",
+          "TailEntry.dependent",
+          "TailBlock.routed",
+          "TailBlock.scanned",
+          "TailBlock.account",
+          "TailBlock.hidden",
+          "TailBlock.closed",
+          "TailBlock.blocked",
+          "TailBlock.exported",
+          "TailCases.local_hidden",
+          "TailDisputes.dependent_stays",
+          "TailControls.transitive"
+        ]
+      },
+      {
+        "quote": "- a borrowed entry, `gives(&T)`, and a fact about `final!` of an accessor, whose access ends inside the block;",
+        "scope": "A borrowed entry whose loan ends and a type referring to an expired final value cannot leave. Distinct still-active access identities remain usable.",
+        "exhaustive": "The loan and final read tests are exact over the resolved access-end set. The control exercises ending and continuing accesses and distinct keys.",
+        "proofs": [
+          "TailEntry.allowed",
+          "TailEntry.scope",
+          "TailCases.loan",
+          "TailControls.expired"
+        ]
+      },
+      {
+        "quote": "- one that an empty place of the `using` takes: for [ops.using.deed](06-operations.md), the source does not name what the block's last expression gives, even where a `let` outside names entries.",
+        "scope": "A vacancy of exactly the owned permission type takes the first available entry before an outer name can be assigned. Use the innermost head then the leftmost place. Remove the matched vacancy exactly once.",
+        "exhaustive": "A successful claim splits the vacancy list at its first matching place and preserves all others in order. A failed claim preserves the entire list and proves there was no match. The claim occurs before binding.",
+        "proofs": [
+          "TailRefill.fitting",
+          "TailRefill.claimed",
+          "TailRefill.none_left",
+          "TailRefill.one_taken",
+          "TailBlock.routed",
+          "TailControls.taken_first",
+          "TailControls.same_index"
+        ]
+      },
+      {
+        "quote": "A `let` that names an entry that stays is an error. This rule moves named entries, and unnamed ones that are not proofs. What is known without a name about a value or a place after a block is as before: an unnamed proof about a local still tells what it tells of the block's value. ``` fn stamp(t: Ticket) -> (r: u32) gives(Ticket) { 1 } let r = { stamp(t) }; // the Ticket is in scope here let r # s = if c { stamp(t) } else { stamp(t) }; // and here it is `s` let r = { let q = stamp(t); q }; // reject: the block would discard it ```",
+        "scope": "Bind only the exported list. Give a local to named entries and to anonymous nonproofs. Preserve unnamed facts by checked substitution in terms about the result, independently of which proofs may be named.",
+        "exhaustive": "All use sites correspond to the same ordered returned list. A hidden entry cannot be bound. Anonymous substitution preserves interpretation for every algebra satisfying the supplied equations and contributes the resulting proposition to ordinary exit facts. All six examples have witnesses.",
+        "proofs": [
+          "TailBind.uses",
+          "TailBind.all_uses",
+          "TailBind.delivered",
+          "TailBind.only_exported",
+          "TailBind.hidden",
+          "TailFact.preserves",
+          "TailFact.known",
+          "TailFact.independent",
+          "TailCases.anonymous",
+          "TailCases.last_call",
+          "TailCases.granted",
+          "TailCases.statement"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/contracts-as-parameters/block-passes-on.accept.json": "TailCases.last_call",
+      "litmus-packages/contracts-as-parameters/borrowed-entry-through-if.reject.json": "TailCases.loan",
+      "litmus-packages/contracts-as-parameters/entry-about-a-local.reject.json": "TailCases.local_hidden",
+      "litmus-packages/contracts-as-parameters/facts-cross-as-today.accept.json": "TailCases.anonymous",
+      "litmus-packages/contracts-as-parameters/if-passes-on.accept.json": "TailCases.granted",
+      "litmus-packages/contracts-as-parameters/statement-gives-nothing-outside.reject.json": "TailCases.statement"
+    }
+  },
+  "fn.contract.tail.branches": {
+    "parts": [
+      {
+        "quote": "Of the entries of an `if` or a `match`, those that are proofs and those that are not are looked at apart. Each of the two lists is handed on when every branch that reaches its end gives the same one: the same types and modes in the same order, compared as they read after the merge, with the value of the whole in place of the value of the branch. A type that mentions the content of a place that a branch has written is not the same as any other. A `let` names the entries that are handed on, in the order that the first of those branches gives them. The other entries stay in their branches, and naming one is an error. Facts without a name pass the merge as before ([elab.join](14-elaboration.md)).",
+        "scope": "Compare specialized proof and other columns independently on reaching arms only. Respect order, multiplicity, modes and the outer result. Exclude reads overlapping any reaching write when comparing two arms. Preserve the first arriving layout and the ordinary table of anonymous facts. Check requested bindings and branch-local cleanup separately. Detect a missing earlier binder before crediting any candidate.",
+        "exhaustive": "Every arm supplies exactly the retained ordered columns. Checking all remaining arms in any order with repeated visits leaves the same plan. The audit distinguishes a well-scoped telescope from a dangling dependency. It leaves selection of residual proof entries and disputed sparse labels open.",
+        "proofs": [
+          "TailEntry.renamed",
+          "TailEntry.composed",
+          "TailCompare.arrives",
+          "TailCompare.unwritten",
+          "TailCompare.same",
+          "TailCompare.schedule",
+          "TailCompare.invalidated",
+          "TailCompare.only",
+          "TailCompare.unchanged",
+          "TailJoin.filtered",
+          "TailJoin.ordered",
+          "TailJoin.routed",
+          "TailJoin.mapped",
+          "TailJoin.merged",
+          "TailColumns.supplied",
+          "TailColumns.retained",
+          "TailColumns.rejected_column",
+          "TailColumns.independent",
+          "TailColumns.evaluated",
+          "TailColumns.together",
+          "TailBind.uses",
+          "TailBind.all_uses",
+          "TailBind.delivered",
+          "TailBind.only_exported",
+          "TailBind.hidden",
+          "TailBind.missing",
+          "TailPipeline.given",
+          "TailPipeline.finished",
+          "TailPipeline.cleanup",
+          "TailPipeline.linear",
+          "TailDisputes.closed",
+          "TailDisputes.dangling",
+          "TailDisputes.dependent_stays",
+          "TailDisputes.labels_differ",
+          "TailGate.scoped_iff",
+          "TailGate.audited",
+          "TailGate.disputed",
+          "TailGate.available",
+          "TailCases.granted",
+          "TailCases.named",
+          "TailCases.different_types",
+          "TailCases.different_permissions",
+          "TailCases.beside",
+          "TailCases.match_return",
+          "TailCases.anonymous",
+          "TailControls.writes_matter",
+          "TailControls.modes_order",
+          "TailControls.first_live"
+        ]
+      },
+      {
+        "quote": "A function's body ends in its last expression, and, where that is a block, an `if`, a `match` or a `using`, in the last expressions of these, and so on. Each of these ends the function as a `return` there does. So they need not agree, and each may give the function's entries in its own way, `v # (t)` included. In any other block, `v # (t)` is an error, as it is today.",
+        "scope": "A path made entirely of last positions in the enclosing function or an explicit return ends the function. Give each such site its own return obligation, retaining any explicit terms. Reject a return annotation elsewhere.",
+        "exhaustive": "The traversal succeeds exactly for lists of permitted sites. Independent returns impose no agreement on the supplied terms. Every non-tail path has a barrier witness.",
+        "proofs": [
+          "TailBody.in_tail",
+          "TailBody.forwarded",
+          "TailBody.decided",
+          "TailBody.independent",
+          "TailBody.barrier",
+          "TailCases.final_if",
+          "TailCases.match_return"
+        ]
+      },
+      {
+        "quote": "The value of a loop, a labeled block, a `try` block and a closure is not covered. A loop has a `gives` of its own ([ops.loop.gives](40-proposed-loop-exits.md)), several ways may arrive at the end of a labeled block ([ops.block.label](97-proposed-loop-labels.md)), and the other two build a value from their last expression.",
+        "scope": "Loops, labeled blocks, try expressions and closures do not forward the return position of the surrounding function through their last expression.",
+        "exhaustive": "The characterization over arbitrary paths excludes each of the four contexts independently and handles nesting. All eight decided examples have witnesses.",
+        "proofs": [
+          "TailBody.in_tail",
+          "TailBody.forwarded",
+          "TailBody.barrier",
+          "TailControls.boundaries"
+        ]
+      }
+    ],
+    "open": "When a permission stays after a list mismatch, the proof list might mention it. The rule does not fix whether to retain independent proofs beside that dependency. Different public labels also leave sparse binding ambiguous. See the contract-join-bindings decision issue on #951. At a resolved if or match compute candidate columns, establish whether their binder dependencies survive, and check return positions. Source order of predecessors is given separately from the order in which they are checked.",
+    "witnesses": {
+      "litmus-packages/contracts-as-parameters/branches-differ-in-type.reject.json": "TailCases.different_types",
+      "litmus-packages/contracts-as-parameters/branches-differ.reject.json": "TailCases.different_permissions",
+      "litmus-packages/contracts-as-parameters/fact-named-through-if.accept.json": "TailCases.named",
+      "litmus-packages/contracts-as-parameters/facts-cross-as-today.accept.json": "TailCases.anonymous",
+      "litmus-packages/contracts-as-parameters/if-passes-on.accept.json": "TailCases.granted",
+      "litmus-packages/contracts-as-parameters/last-branches-end-the-function.accept.json": "TailCases.final_if",
+      "litmus-packages/contracts-as-parameters/match-passes-on.accept.json": "TailCases.match_return",
+      "litmus-packages/contracts-as-parameters/permission-beside-other-facts.accept.json": "TailCases.beside"
+    }
   },
   "fn.contract.unit": {
     "complete": "At a well-formed specialized signature, use the resolved argument forms, caller place rights and ordinary proof and permission judgments. For every type with no parts the frame retains the declared type and supplies an initialized empty payload. A temporary is a call-local binding. This makes no runtime layout claim. The fixtures about empty contracts or ordinary Fungible arguments alone witness preservation of preceding checks, independently of proof search.",
@@ -12781,7 +12975,9 @@
           "LoopExitGives.common",
           "LoopExitPromises.composed",
           "LoopExitEarlier.leaves",
-          "WrittenBridge.reported"
+          "WrittenBridge.reported",
+          "TailColumns.evaluated",
+          "TailColumns.together"
         ]
       },
       {
@@ -12885,7 +13081,10 @@
           "JoinFactExamples.private_range",
           "JoinFactExamples.gone",
           "LoopExitGives.export_at",
-          "LoopExitEarlier.confined"
+          "LoopExitEarlier.confined",
+          "TailFact.known",
+          "TailFact.independent",
+          "TailCases.anonymous"
         ]
       }
     ],
@@ -27071,7 +27270,9 @@
           "OpenedHome.untouched",
           "OpenedHome.retained",
           "OpenedHome.changed",
-          "OpenedHome.emptied"
+          "OpenedHome.emptied",
+          "TailPipeline.cleanup",
+          "TailPipeline.linear"
         ]
       }
     ],

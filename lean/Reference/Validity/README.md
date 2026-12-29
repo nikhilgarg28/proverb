@@ -733,6 +733,52 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Contracts at block and branch exits
+
+[RFC 0135](../../../design/rfcs/0135-contracts-as-parameters.md)
+sends entries with the last expression. These judgments start with
+specialized entries in declaration order, canonical earlier-binder keys,
+resolved public labels and fresh result identities. At each block exit
+the input supplies the active loans ending here, the local names and keys
+going out of scope and the ordinary priority order of empty using places.
+
+* [TailEntry](TailEntry.lean), [TailRefill](TailRefill.lean) and
+  [TailBlock](TailBlock.lean) substitute the result, claim an exact
+  vacancy before an outer name can bind it and route every entry once.
+  Any entry that stays is unavailable to *all* later exports. This handles
+  dependencies through other entries without a second pass. A residual
+  whole linear value has no cleanup plan.
+* [TailCompare](TailCompare.lean), [TailJoin](TailJoin.lean) and
+  [TailColumns](TailColumns.lean) compare proofs and other entries
+  separately after substitution. Each retained column agrees in order,
+  multiplicity, mode and type on every reaching edge. A write overlapping
+  a read prevents agreement with another arm. A sole reaching arm has
+  no other arm to compare with. Visiting a branch twice or checking the
+  branches out of order leaves the first source arm and its layout fixed.
+* [TailBody](TailBody.lean) traces a resolved site to the enclosing
+  function. The last arms give separate return obligations. A loop,
+  labeled block, try block or closure interrupts that path.
+  [TailBind](TailBind.lean) and [TailPipeline](TailPipeline.lean)
+  feed the ordered list to ordinary positional or sparse alignment.
+  [TailFact](TailFact.lean) proves that replacing a hidden local by a
+  checked equal term preserves the interpretation of an anonymous fact.
+  The ordinary exit table decides which propositions remain common.
+* [TailCases](TailCases.lean) covers all six block and eight branch
+  examples. [TailControls](TailControls.lean) varies writes, sparse
+  captures, list order, access ends, vacancies and return barriers.
+
+The branch list is a **candidate**. [TailGate](TailGate.lean) checks
+that each dependency refers to an earlier surviving binder before the
+candidate can count as scoped. [TailDisputes](TailDisputes.lean)
+demonstrates the case where the permission lists disagree but both
+proof lists mention the same permission. There is no agreed policy
+for exposing the other proofs in this case or for choosing a public
+label when declarations disagree. See the
+[open questions](https://github.com/nikhilgarg28/proverb/blob/grounding-design/issues/contract-join-bindings.md).
+The branch rule remains open. The block rule takes the resolved
+branch list and label map as premises. No source checker correspondence
+is assumed.
+
 ### Conditional contents of written places
 
 [JoinValue](JoinValue.lean) captures the condition at the branch

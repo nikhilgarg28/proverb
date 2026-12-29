@@ -9044,5 +9044,76 @@
         "scope": "Supplying both bounds as evidence at both jumps makes both available."
       }
     ]
+  },
+  "Entries and facts at expression boundaries": {
+    "rules": [
+      "fn.contract.explicit.named",
+      "fn.contract.tail",
+      "fn.contract.tail.branches",
+      "logic.facts.exits",
+      "values.open.owned"
+    ],
+    "open": "Resolve cross-column dependencies and public labels for branches. Connect resolved paths, vacancy order, lifetime ends and anonymous substitution premises to the general source elaborator.",
+    "evidence": [
+      {
+        "proof": "TailBind.delivered",
+        "rules": [
+          "fn.contract.tail",
+          "fn.contract.tail.branches",
+          "fn.contract.explicit.named"
+        ],
+        "scope": "Block and branch export both feed ordinary contract alignment after resolving labels. Every resulting entry use has the specified form."
+      },
+      {
+        "proof": "TailPipeline.cleanup",
+        "rules": [
+          "fn.contract.tail",
+          "fn.contract.tail.branches",
+          "values.open.owned"
+        ],
+        "scope": "A whole retained linear entry has no cleanup plan. An entry transferred out or reclaimed by a using place is moved at this boundary."
+      },
+      {
+        "proof": "TailColumns.evaluated",
+        "rules": [
+          "fn.contract.tail.branches",
+          "logic.facts.exits"
+        ],
+        "scope": "The candidate entry plan coexists with the exact table of common anonymous facts."
+      },
+      {
+        "proof": "TailColumns.together",
+        "rules": [
+          "fn.contract.tail.branches",
+          "logic.facts.exits"
+        ],
+        "scope": "Fact and entry joins agree on unreachability."
+      },
+      {
+        "proof": "TailFact.independent",
+        "rules": [
+          "fn.contract.tail",
+          "logic.facts.exits"
+        ],
+        "scope": "A proof the caller cannot name can still supply a fact under the checked substitution."
+      },
+      {
+        "proof": "TailCases.anonymous",
+        "rules": [
+          "fn.contract.tail",
+          "fn.contract.tail.branches",
+          "logic.facts.exits"
+        ],
+        "scope": "Disagreeing proof vectors and a removed local both preserve the justified facts, while neither supplies those binders to the let."
+      },
+      {
+        "proof": "TailPipeline.finished",
+        "rules": [
+          "fn.contract.tail",
+          "fn.contract.tail.branches"
+        ],
+        "scope": "A candidate from branch entries binds exactly as the whole list at a block exit. Unreachable output is distinct from an empty list."
+      }
+    ]
   }
 }

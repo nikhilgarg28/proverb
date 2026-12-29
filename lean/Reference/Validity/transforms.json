@@ -999,6 +999,93 @@
     }
   },
   "Elaboration": {
+    "TailGate": {
+      "Reference.Validity.TailGate.audit": ["audited", "available", "disputed"],
+      "Reference.Validity.TailGate.inScope": ["scoped_iff"],
+      "stage": ["stage"]
+    },
+    "TailControls": {
+      "Reference.Validity.TailCases.one": ["modes_order", "writes_matter"],
+      "Reference.Validity.TailControls.annotate": ["boundaries"],
+      "Reference.Validity.TailPipeline.across": ["taken_first"],
+      "Reference.Validity.TailPipeline.finish": ["first_live"],
+      "Reference.Validity.TailPipeline.gives": ["expired", "same_index", "transitive"]
+    },
+    "TailDisputes": {
+      "Reference.Validity.TailDisputes.byLabel": ["labels_differ"],
+      "Reference.Validity.TailJoin.pass": ["closed", "dangling"],
+      "Reference.Validity.TailPipeline.gives": ["dependent_stays"]
+    },
+    "TailCases": {
+      "Reference.Validity.Stage.check": ["final_if"],
+      "Reference.Validity.TailCases.one": ["beside", "different_permissions", "different_types", "granted", "loan", "named"],
+      "Reference.Validity.TailPipeline.finish": ["anonymous", "match_return"],
+      "Reference.Validity.TailPipeline.hand": ["last_call", "local_hidden", "statement"]
+    },
+    "TailFact": {
+      "Reference.Validity.TailFact.express": ["preserves"],
+      "Reference.Validity.TailFact.tell": ["independent", "known"]
+    },
+    "TailPipeline": {
+      "Reference.Validity.TailPipeline.gives": ["given"],
+      "Reference.Validity.TailPipeline.residue": ["cleanup", "linear"],
+      "stage": ["joinStage", "stage"],
+      "verdict Reference.Validity.TailPipeline.finish": ["finished"],
+      "verdict Reference.Validity.TailPipeline.hand": ["handed"]
+    },
+    "TailBind": {
+      "Reference.Validity.TailBind.use": ["uses"],
+      "evidence": ["all_uses", "hidden", "missing", "only_exported"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.TailBind.deliver": ["delivered"]
+    },
+    "TailBody": {
+      "Reference.Validity.TailBody.chain": ["forwarded"],
+      "Reference.Validity.TailBody.decideSite": ["barrier"],
+      "Reference.Validity.TailBody.forwards": ["in_tail"],
+      "evidence": ["independent"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.TailBody.decideSite": ["decided"]
+    },
+    "TailColumns": {
+      "Reference.Validity.TailColumns.evaluate": ["evaluated"],
+      "Reference.Validity.TailColumns.planned": ["independent"],
+      "Reference.Validity.TailJoin.merge": ["together"],
+      "evidence": ["rejected_column", "retained", "supplied"],
+      "stage": ["stage"]
+    },
+    "TailJoin": {
+      "Reference.Validity.TailJoin.merge": ["merged"],
+      "Reference.Validity.TailJoin.pass": ["filtered", "ordered"],
+      "Reference.Validity.TailJoin.route": ["routed"],
+      "evidence": ["mapped"],
+      "stage": ["stage"]
+    },
+    "TailCompare": {
+      "Reference.Validity.TailCompare.agree": ["invalidated", "only", "same", "unchanged"],
+      "Reference.Validity.TailCompare.live": ["arrives"],
+      "Reference.Validity.TailCompare.safe": ["unwritten"],
+      "evidence": ["schedule"]
+    },
+    "TailBlock": {
+      "Reference.Validity.TailBlock.exports": ["exported"],
+      "Reference.Validity.TailBlock.route": ["routed"],
+      "Reference.Validity.TailBlock.scan": ["scanned"],
+      "evidence": ["account", "blocked", "closed", "hidden"],
+      "stage": ["stage"]
+    },
+    "TailRefill": {
+      "Reference.Validity.TailRefill.claim": ["claimed"],
+      "Reference.Validity.TailRefill.fits": ["fitting"],
+      "evidence": ["none_left", "one_taken"],
+      "stage": ["stage"]
+    },
+    "TailEntry": {
+      "Reference.Validity.TailEntry.absent": ["absent_iff"],
+      "Reference.Validity.TailEntry.leaves": ["allowed", "dependent"],
+      "Reference.Validity.TailEntry.transport": ["composed", "renamed"],
+      "Reference.Validity.TailEntry.visible": ["scope"]
+    },
     "JoinValueCases": {
       "Reference.Validity.JoinFactExamples.availableAt": ["with_evidence"],
       "Reference.Validity.JoinValue.equation": ["old_guard"],
