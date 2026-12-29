@@ -964,10 +964,33 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// Only the positions that affect Discard carry an opaque obligation.
+    /// In particular a pointer to a linear witness is still discardable.
+    pub(super) fn opaque_linear(&self, ty: Ty) -> bool {
+        match self.kind(ty) {
+            Kind::Opaque(f, k, _) => {
+                self.cx.sigs.fns[f.0 as usize].opaques[k as usize].maybe_linear
+            }
+            Kind::Param(i) => {
+                self.local_witness(i).is_some() && self.f.generics[i as usize].maybe_linear
+            }
+            Kind::Tuple(l) => self.tys.list(l).iter().any(|&t| self.opaque_linear(t)),
+            Kind::Array(e, _) | Kind::Slice(e) => self.opaque_linear(e),
+            Kind::Adt(id, l) => self.cx.sigs.adts.get(&id).is_some_and(|a| {
+                a.generics
+                    .iter()
+                    .zip(self.tys.list(l))
+                    .any(|(g, &t)| g.maybe_linear && self.opaque_linear(t))
+            }),
+            _ => false,
+        }
+    }
+
     /// Whether values of `ty` must be used exactly once
     /// (`types.class.discard`): a type declared `!Discard`, or built of one.
     pub(super) fn linear_ty(&mut self, ty: Ty) -> bool {
         match self.kind(ty) {
+            Kind::Opaque(..) | Kind::Param(_) => self.opaque_linear(ty),
             Kind::Tuple(l) => {
                 let parts = self.tys.list(l).to_vec();
                 parts.into_iter().any(|t| self.linear_ty(t))

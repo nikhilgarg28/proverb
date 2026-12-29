@@ -238,7 +238,7 @@ impl ResidentBodies {
             base.incremental.revisions = Arc::default();
         }
         let movement = source.movement();
-        let next = match (bodies, edit) {
+        let mut next = match (bodies, edit) {
             (Some(bodies), _) => {
                 let movement = movement.filter(|_| !stays);
                 if self.enter(&mut saved, movement, resolved).is_none() {
@@ -258,6 +258,17 @@ impl ResidentBodies {
             }
             (None, None) => return,
         };
+        if !saved.sigs.hidden.is_empty() || !saved.sigs.hidden_reads.is_empty() {
+            let (Some(base), Some(next)) = (base.as_ref(), next.as_mut()) else {
+                return;
+            };
+            if self
+                .update_hidden(&mut saved, base, next, resolved)
+                .is_none()
+            {
+                return;
+            }
+        }
         saved.epoch = epoch.clone();
         saved.source = source.clone();
         self.declarations = Some(saved);
@@ -269,6 +280,85 @@ impl ResidentBodies {
             }
             _ => self.namespace = None,
         }
+    }
+
+    /// A change of representation is a body edit even when the public
+    /// signature is unchanged. Exports record transitive reads of the
+    /// defining body, including through another opaque result.
+    fn update_hidden(
+        &mut self,
+        saved: &mut Declarations,
+        base: &Snapshot,
+        next: &mut Unchecked,
+        resolved: &Resolved,
+    ) -> Option<()> {
+        let sigs = &saved.sigs;
+        let mut refresh = Vec::new();
+        let mut extra = FastSet::default();
+        for job in next
+            .written
+            .iter()
+            .chain(next.readers.iter().map(|r| &r.job))
+        {
+            let Job::Function(i) = *job else { continue };
+            let f = &sigs.fns[i];
+            let id = FnId(i as u32);
+            if f.opaques.is_empty() && !sigs.hidden_reads.contains_key(&id) {
+                continue;
+            }
+            refresh.push(id);
+            if base.read.contains(&(f.file, f.node)) {
+                let identities = &saved.revisions.identities;
+                let key = Key::Body(identities.of(f.file, f.node)?);
+                let index = self
+                    .readers
+                    .get_mut()
+                    .expect("no check panicked")
+                    .get_or_insert_with(|| Readers::new(identities, &self.exports, base));
+                extra.extend(index.of(key).iter().map(|r| r.job));
+            }
+        }
+        if refresh.is_empty() && next.gone.is_empty() {
+            return Some(());
+        }
+        let sigs = Arc::get_mut(&mut saved.sigs)?;
+        if !next.gone.is_empty() {
+            sigs.hidden_reads
+                .retain(|id, _| sigs.fns.lives(id.0 as usize));
+            sigs.hidden.retain(|id, _| sigs.fns.lives(id.0 as usize));
+        }
+        for &job in &extra {
+            if let Job::Function(i) = job
+                && !sigs.fns[i].opaques.is_empty()
+            {
+                refresh.push(FnId(i as u32));
+            }
+        }
+        if !extra.is_empty() {
+            next.reached.extend(extra.iter().copied());
+            next.written.extend(extra);
+            next.written.sort_unstable();
+            next.written.dedup();
+            next.readers
+                .retain(|r| next.written.binary_search(&r.job).is_err());
+        }
+        refresh.sort_unstable_by_key(|id| id.0);
+        refresh.dedup();
+        refresh.retain(|id| {
+            if sigs.fns[id.0 as usize].opaques.is_empty() {
+                sigs.hidden.remove(id);
+                sigs.hidden_reads.remove(id);
+                false
+            } else {
+                true
+            }
+        });
+        let _ = crate::refresh_hidden(resolved, sigs, 1, &refresh, false);
+        // A cycle needs the ordinary reduction's diagnostic.
+        refresh
+            .iter()
+            .all(|id| sigs.hidden.contains_key(id))
+            .then_some(())
     }
 
     /// The declarations are the same, and at most stand somewhere else.

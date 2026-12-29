@@ -76,7 +76,7 @@ def withTraitValues (P : Program) : Program :=
 def B (i : Nat) : Ty := .param (anyBinder 0 i)
 
 /-- `Any<|S: <bounds>| <body>>` with one type binder. -/
-def any1 (bounds : List String) (body : Ty) : Ty := .any [(bounds.map (·, []), false)] [] body
+def any1 (bounds : List String) (body : Ty) : Ty := .any [(bounds.map (·, [], []), false)] [] body
 
 /-- `Any<|S: Named| u32>` -/
 def named : Ty := any1 ["Named"] u32

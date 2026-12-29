@@ -1,0 +1,82 @@
+//~ exit 42
+trait Format { fn decode(bits: u32) -> u32; }
+struct Raw {}
+struct LowByte {}
+impl Format for Raw { fn decode(bits: u32) -> u32 { bits } }
+impl Format for LowByte { fn decode(bits: u32) -> u32 { bits & 255u32 } }
+
+struct Packet<F: Format> { bits: u32 }
+impl<F: Format> Drop for Packet<F> {
+    fn drop(&mut self) { self.bits = F::decode(self.bits); }
+}
+type Message = Any<|F: Format| -> Packet<F>>;
+fn packet<F: Format>(bits: u32) -> Packet<F> { Packet { bits } }
+fn receive(low: bool) -> Message {
+    if low { Any(packet<LowByte>(298)) } else { Any(packet<Raw>(298)) }
+}
+fn opened(m: Message, early: bool) -> u32 {
+    let Any::<F>(_packet) = m;
+    if early { return F::decode(298); }
+    0
+}
+fn finish(_m: Message, early: bool) -> u32 {
+    if early { return 1; }
+    42
+}
+type Pair = Any<|F: Format| -> (Packet<F>, Packet<F>)>;
+fn pair() -> Pair {
+    Any((packet<LowByte>(298), packet<LowByte>(42)))
+}
+fn opened_pair(m: Pair, early: bool) -> u32 {
+    let Any::<F>(_packets) = m;
+    if early { return F::decode(298); }
+    0
+}
+fn finish_pair(_m: Pair) {}
+fn discard<T>(_x: T) {}
+fn echo<T>(x: T) -> T { x }
+fn pass_pair(m: Pair) -> u32 {
+    let Any::<F>(packets) = m;
+    let again = echo(packets);
+    let n = F::decode(again.0.bits);
+    discard(again);
+    n
+}
+type Batch = Any<|F: Format| -> [Packet<F>; 2]>;
+fn batch() -> Batch {
+    Any([packet<Raw>(298), packet<Raw>(42)])
+}
+fn opened_batch(m: Batch) {
+    let Any::<F>(_packets) = m;
+}
+fn finish_batch(_m: Batch) {}
+struct Empty<F: Format> {}
+impl<F: Format> Drop for Empty<F> {
+    fn drop(&mut self) { let _n = F::decode(1); }
+}
+type Small = Any<|F: Format| -> [Empty<F>; 1]>;
+fn empty<F: Format>() -> Empty<F> { Empty {} }
+fn discard_small(m: Small) {
+    let Any::<F>(items) = m;
+    discard(items);
+}
+fn pass_batch(m: Batch) -> u32 {
+    let Any::<F>(packets) = m;
+    let again = echo(packets);
+    let n = F::decode(again[1].bits);
+    discard(again);
+    n
+}
+fn main() -> u32 {
+    discard_small(Any([empty<LowByte>()]));
+    if pass_batch(batch()) != 42 { return 7; }
+    finish_batch(batch());
+    opened_batch(batch());
+    finish_pair(pair());
+    if pass_pair(pair()) != 42 { return 6; }
+    if opened_pair(pair(), true) != 42 { return 4; }
+    if opened_pair(pair(), false) != 0 { return 5; }
+    if opened(receive(true), true) != 42 { return 2; }
+    if opened(receive(false), false) != 0 { return 3; }
+    if finish(receive(true), true) == 1 { finish(receive(false), false) } else { 0 }
+}

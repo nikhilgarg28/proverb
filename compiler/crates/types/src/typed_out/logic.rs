@@ -1566,7 +1566,7 @@ impl<'a> Emit<'a> {
             // a parameter's, a projection's and a run-time struct's or
             // enum's model, `Self`'s included, is its projection
             // `<T as Model>::M` (`types.logical.model.structural`)
-            Kind::Param(_) | Kind::Associated(..) | Kind::Adt(..) => {
+            Kind::Param(_) | Kind::Associated(..) | Kind::Opaque(..) | Kind::Adt(..) => {
                 match self.model_projection(at, ty)? {
                     Some(m) => m,
                     None => {

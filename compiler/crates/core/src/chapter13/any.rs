@@ -14,7 +14,7 @@ use super::kernel::{Kernel, apps, c, unit_ty};
 use super::naming::Table;
 use super::terms::{ShapeView, Terms, View, mk};
 use super::{
-    AnyBinder, Bound, FnResult, FnSig, Form, Len, List, LogicalTy, Mode, Name, Program, Shape,
+    AnyBinder, Bound, Ev, Evidence, FnResult, FnSig, Form, Len, LogicalTy, Mode, Program, Shape,
     Stmt, Tm, Ty, TyParam, any_binder, any_binder_depth, any_binder_in, any_logical,
 };
 use crate::proof_kernel::{Definition, Term};
@@ -198,7 +198,13 @@ pub fn ty_key(st: &Store, t: &Ty) -> String {
             logicals,
             body,
         } => {
-            let bound = |(i, args): &(Name, List<Ty>)| format!(" ({}{})", key_name(i), types(args));
+            let bound = |b: &super::AnyBound| {
+                let fixed: String =
+                    b.2.iter()
+                        .map(|(n, t)| format!(" (= {} {})", key_name(n), k(t)))
+                        .collect();
+                format!(" ({}{}{fixed})", key_name(&b.0), types(&b.1))
+            };
             let binders: String = (binders.iter())
                 .map(|(bounds, marks)| {
                     let bounds: String = bounds.iter().map(bound).collect();
@@ -247,6 +253,31 @@ pub struct AnyInst<'a> {
     pub lt: &'a dyn Fn(&mut Store, usize, &LogicalTy) -> LogicalTy,
 }
 
+// The receiver of a bound inside the payload must be renamed along
+// with the field's type, or it still names the unopened binder.
+fn inst_evidence(st: &mut Store, d: usize, tys: &[Ty], inst: &AnyInst<'_>, es: &[Ev]) -> Vec<Ev> {
+    es.iter()
+        .map(|e| match e {
+            Ev::Bound { recv, k, via } => Ev::Bound {
+                recv: recv.inst_any(st, d, tys, inst),
+                k: *k,
+                via: via.clone(),
+            },
+            Ev::Impl {
+                name,
+                types,
+                indices,
+                reqs,
+            } => Ev::Impl {
+                name: *name,
+                types: types.iter().map(|t| t.inst_any(st, d, tys, inst)).collect(),
+                indices: indices.iter().map(|t| (inst.tm)(st, d, t)).collect(),
+                reqs: inst_evidence(st, d, tys, inst, reqs).into(),
+            },
+        })
+        .collect()
+}
+
 impl Ty {
     /// A trait value type's body with the binders of the trait value type
     /// `d` levels out replaced (`core.any.type`): type binder `i` by
@@ -288,7 +319,7 @@ impl Ty {
                 name: *name,
                 args: all(st, args).into(),
                 indices: tms(st, indices).into(),
-                evidence: evidence.clone(),
+                evidence: Evidence(inst_evidence(st, d, tys, inst, &evidence.0).into()),
             },
             Ty::FnPtr { modes, params, ret } => Ty::FnPtr {
                 modes: modes.clone(),
@@ -310,7 +341,7 @@ impl Ty {
                 name: *name,
                 args: all(st, args).into(),
                 indices: tms(st, indices).into(),
-                evidence: evidence.clone(),
+                evidence: Evidence(inst_evidence(st, d, tys, inst, &evidence.0).into()),
             },
             Ty::Param { name } => (0..tys.len())
                 .find(|i| any_binder(d, *i) == *name)
@@ -331,13 +362,7 @@ impl Ty {
                     .map(|(bounds, m)| {
                         let bounds = bounds
                             .iter()
-                            .map(|(i, args)| {
-                                let args = args
-                                    .iter()
-                                    .map(|t| t.inst_any(st, d + 1, tys, inst))
-                                    .collect();
-                                (*i, args)
-                            })
+                            .map(|b| b.map(|t| t.inst_any(st, d + 1, tys, inst)))
                             .collect();
                         (bounds, *m)
                     })
@@ -409,12 +434,28 @@ impl Ty {
                 logicals,
                 body,
             } => {
-                binders.iter().any(|b| b.0.iter().any(|e| all(&e.1)))
+                binders
+                    .iter()
+                    .any(|b| b.0.iter().any(|e| e.types().any(one)))
                     || logicals.iter().any(logical)
                     || one(body)
             }
             _ => false,
         }
+    }
+}
+
+/// The same inline-parameter relation used by Core admission, cached
+/// once per program for consumers that need a fixed runtime layout.
+pub struct InlineParameters(super::founded::Held);
+
+impl InlineParameters {
+    pub fn new(p: &Program) -> Self {
+        Self(super::founded::held_params(p))
+    }
+
+    pub fn fixed(&self, ty: &Ty) -> bool {
+        super::founded::inline_params(&self.0, ty).is_empty()
     }
 }
 
@@ -440,14 +481,9 @@ pub fn any_at(st: &mut Store, cs: &[Ty], ts: &[Tm], body: &Ty) -> Ty {
 }
 
 /// The bounds of a binder at the witnesses given (`boundsAt`).
-pub fn bounds_at(st: &mut Store, cs: &[Ty], ts: &[Tm], bs: &[(Name, List<Ty>)]) -> Vec<Bound> {
+pub fn bounds_at(st: &mut Store, cs: &[Ty], ts: &[Tm], bs: &[super::AnyBound]) -> Vec<Bound> {
     bs.iter()
-        .map(|b| Bound {
-            r#trait: b.0,
-            args: b.1.iter().map(|t| any_at(st, cs, ts, t)).collect(),
-            indices: List::new(),
-            bindings: List::new(),
-        })
+        .map(|b| b.map(|t| any_at(st, cs, ts, t)).bound())
         .collect()
 }
 
@@ -462,24 +498,14 @@ pub fn in_any(scope: &[TyParam], bs: &[AnyBinder]) -> Vec<TyParam> {
             name: any_binder_in(&p.name).into(),
             ..p.clone()
         })
-        .chain(bs.iter().enumerate().map(|(i, (bounds, marks))| {
-            TyParam {
-                name: any_binder(0, i).into(),
-                r#const: false,
-                bounds: bounds
-                    .iter()
-                    .map(|(i, args)| Bound {
-                        r#trait: *i,
-                        args: args.clone(),
-                        indices: List::new(),
-                        bindings: List::new(),
-                    })
-                    .collect(),
-                maybe_linear: marks.maybe_linear,
-                maybe_local: marks.maybe_local,
-                copy: false,
-                phantom: false,
-            }
+        .chain(bs.iter().enumerate().map(|(i, (bounds, marks))| TyParam {
+            name: any_binder(0, i).into(),
+            r#const: false,
+            bounds: bounds.iter().cloned().map(super::AnyBound::bound).collect(),
+            maybe_linear: marks.maybe_linear,
+            maybe_local: marks.maybe_local,
+            copy: false,
+            phantom: false,
         }))
         .collect()
 }
@@ -503,10 +529,10 @@ fn mentions_any_binder(k: usize, lvl: usize, t: &Ty) -> bool {
             all(params, lvl) || mentions_any_binder(k, lvl, ret)
         }
         Ty::Any { binders, body, .. } => {
-            binders
-                .iter()
-                .any(|b| b.0.iter().any(|e| all(&e.1, lvl + 1)))
-                || mentions_any_binder(k, lvl + 1, body)
+            binders.iter().any(|b| {
+                b.0.iter()
+                    .any(|e| e.types().any(|t| mentions_any_binder(k, lvl + 1, t)))
+            }) || mentions_any_binder(k, lvl + 1, body)
         }
         _ => false,
     }
@@ -599,11 +625,14 @@ fn any_skeleton_at(k: usize, t: &Ty, holes: &mut Vec<Ty>) -> Option<String> {
 fn binder_key(k: usize, b: &AnyBinder, holes: &mut Vec<Ty>) -> Option<String> {
     let bounds =
         b.0.iter()
-            .map(|(i, args)| {
-                let args = args
+            .map(|super::AnyBound(i, args, bindings)| {
+                let mut args = args
                     .iter()
                     .map(|t| any_skeleton_at(k, t, holes))
                     .collect::<Option<Vec<_>>>()?;
+                for (n, t) in bindings {
+                    args.push(format!("{n} = {}", any_skeleton_at(k, t, holes)?));
+                }
                 Some(format!("{i}<{}>", args.join(", ")))
             })
             .collect::<Option<Vec<_>>>()?;
@@ -717,7 +746,14 @@ impl Kernel<'_> {
         let ordered = binders.iter().all(|(bounds, _)| {
             let Some(is) = bounds
                 .iter()
-                .map(|b| index(&b.0))
+                .map(|b| {
+                    let i = index(&b.0)?;
+                    let mut names = self.program.traits[i].assocs.iter();
+                    for (n, _) in &b.2 {
+                        names.find(|m| *m == n)?;
+                    }
+                    Some(i)
+                })
                 .collect::<Option<Vec<_>>>()
             else {
                 return false;
@@ -765,7 +801,7 @@ fn admission_nodes<'t>(t: &'t Ty, out: &mut Vec<&'t Ty>) {
             out.push(t);
             for b in binders {
                 for e in &b.0 {
-                    e.1.iter().for_each(|t| admission_nodes(t, out));
+                    e.types().for_each(|t| admission_nodes(t, out));
                 }
             }
             admission_nodes(body, out)
@@ -1106,8 +1142,33 @@ pub fn fn_scope(st: &mut Store, sig: &FnSig, body: &Stmt) -> Vec<TyParam> {
     scope
 }
 
+/// Register the opaque constants referenced by snapshot inductives before
+/// elaboration admits those inductives. Use the same normalization and
+/// definitions as the final program check.
+pub fn field_definitions(st: &mut Store, p: &Program, base: &Program) -> Vec<Definition> {
+    let mut nodes = vec![];
+    for d in p.structs.iter().skip(base.structs.len()) {
+        collect(d.fields.iter().map(|f| &f.1), &mut nodes);
+    }
+    for d in p.enums.iter().skip(base.enums.len()) {
+        collect(d.variants.iter().flat_map(|v| &v.1), &mut nodes);
+    }
+    let k = Kernel::new(st, p);
+    let mut seen = std::collections::BTreeSet::new();
+    nodes
+        .into_iter()
+        .filter(|t| matches!(t, Ty::Any { .. }))
+        .filter_map(|t| {
+            let (s, holes) = any_skeleton(&k.norm_ty(st, t))?;
+            (seen.insert(s.clone()) && base.definitions.position(&any_const(&s)).is_none())
+                .then(|| any_definition(&s, holes.len()))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
+    use super::super::List;
     use super::*;
 
     #[test]

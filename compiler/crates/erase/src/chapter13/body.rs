@@ -161,14 +161,17 @@ struct Fx<'a, 'p> {
     s: Subst,
     locals: Vec<Local>,
     stmts: Vec<Stmt>,
-    // Statements owned by a branch inside an intrinsic expression.
+    // Statements owned by a branch or loop inside an expression.
     branch_arms: std::collections::HashSet<usize>,
     types: Vec<RTy>,
     type_ids: FxMap<RTy, usize>,
     callees: Vec<Instance>,
     callee_ids: FxMap<Key, usize>,
     names: FxMap<String, Bind>,
-    labels: FxMap<String, usize>,
+    labels: FxMap<String, (usize, usize)>,
+    /// Slots allocated after opening a package. A jump releases just
+    /// those made since its destination came into scope.
+    opened_marks: Vec<LocalId>,
     next_label: usize,
     /// Set when lowering a shared body.
     shared: Option<shared::Shared>,
@@ -917,6 +920,48 @@ impl<'p> Fx<'_, 'p> {
         Ok(self.callee_id(super::GLUE, vec![t.clone()], vec![], key))
     }
 
+    /// Visit each element in order without unrolling the array.
+    fn array_loop(
+        &mut self,
+        n: u64,
+        each: impl FnOnce(&mut Self, LocalId) -> Result<StmtId>,
+    ) -> Result<StmtId> {
+        let word = self.cx.usize_rty();
+        let cx = self.cx;
+        let word_const = |v: u64| cx.usize_const(v);
+        let i = self.temp(word);
+        let init = self.emit(Stmt::Assign(Place::local(i), Value::Use(word_const(0))));
+        let done = self.temp(RTy::bool());
+        let test = self.emit(Stmt::Assign(
+            Place::local(done),
+            Value::Prim(
+                Op::Eq,
+                Overflow::Checked,
+                Operand::Read(Place::local(i)),
+                word_const(n),
+            ),
+        ));
+        let label = self.next_label;
+        self.next_label += 1;
+        let brk = self.emit(Stmt::Break(label));
+        let stay = self.emit(Stmt::Block(vec![]));
+        let exit = self.emit(Stmt::If(Operand::Read(Place::local(done)), brk, stay));
+        let work = each(self, i)?;
+        // `i < n`, so `i + 1` fits.
+        let step = self.emit(Stmt::Assign(
+            Place::local(i),
+            Value::Prim(
+                Op::Add,
+                Overflow::Proved,
+                Operand::Read(Place::local(i)),
+                word_const(1),
+            ),
+        ));
+        let body = self.emit(Stmt::Block(vec![test, exit, work, step]));
+        let looped = self.emit(Stmt::Loop(label, body));
+        Ok(self.emit(Stmt::Block(vec![init, looped])))
+    }
+
     /// The glue's work on the value at `p`, of the closed type `t` that has
     /// cleanup: its `Drop` implementation's function, which ends what of the
     /// value is left (`core.check.drop-def`); else the glue of each field or
@@ -973,42 +1018,7 @@ impl<'p> Fx<'_, 'p> {
             // Each element's glue, first to last, in a loop over the index.
             let n = super::ty::number(len)?;
             let g = self.glue(elem)?;
-            let word = self.cx.usize_rty();
-            let cx = self.cx;
-            let word_const = |v: u64| cx.usize_const(v);
-            let i = self.temp(word);
-            let init = self.emit(Stmt::Assign(Place::local(i), Value::Use(word_const(0))));
-            let done = self.temp(RTy::bool());
-            let test = self.emit(Stmt::Assign(
-                Place::local(done),
-                Value::Prim(
-                    Op::Eq,
-                    Overflow::Checked,
-                    Operand::Read(Place::local(i)),
-                    word_const(n),
-                ),
-            ));
-            let label = self.next_label;
-            self.next_label += 1;
-            let brk = self.emit(Stmt::Break(label));
-            let stay = self.emit(Stmt::Block(vec![]));
-            let exit = self.emit(Stmt::If(Operand::Read(Place::local(done)), brk, stay));
-            let mut q = p.clone();
-            q.path.push(Proj::Element(Index::Local(i)));
-            let drop = call(self, g, q);
-            // `i < n`, so `i + 1` fits.
-            let step = self.emit(Stmt::Assign(
-                Place::local(i),
-                Value::Prim(
-                    Op::Add,
-                    Overflow::Proved,
-                    Operand::Read(Place::local(i)),
-                    word_const(1),
-                ),
-            ));
-            let body = self.emit(Stmt::Block(vec![test, exit, drop, step]));
-            let looped = self.emit(Stmt::Loop(label, body));
-            return Ok(self.emit(Stmt::Block(vec![init, looped])));
+            return self.array_loop(n, |fx, i| Ok(call(fx, g, p.element(Index::Local(i)))));
         }
         let calls = match t {
             Ty::Tuple { elems, .. } => parts(self, &p, elems, &Proj::Field)?,
@@ -2001,7 +2011,9 @@ impl<'p> Fx<'_, 'p> {
     /// (`CoreError.path`): `[n]` is the `n`th statement of the chain, and a
     /// statement's nested chains are its children (see [`Error::child`]).
     fn block(&mut self, mut s: &c::Stmt) -> Result<StmtId> {
+        let scope = self.scope.len();
         let opened = self.opened.len();
+        let marks = self.opened_marks.len();
         let mut out: Vec<StmtId> = vec![];
         let mut n = 0;
         loop {
@@ -2015,7 +2027,9 @@ impl<'p> Fx<'_, 'p> {
                 }
             }
         }
+        self.scope.truncate(scope);
         self.opened.truncate(opened);
+        self.opened_marks.truncate(marks);
         Ok(self.emit(Stmt::Block(out)))
     }
 
@@ -2033,6 +2047,7 @@ impl<'p> Fx<'_, 'p> {
                 c::Stmt::Var { x, ty, rest } => {
                     let t = self.close(ty);
                     self.bind_local(x, t)?;
+                    self.flush(start, out);
                     rest
                 }
                 // `abort(&a)` ends the run: nothing after it runs, and its
@@ -2156,13 +2171,17 @@ impl<'p> Fx<'_, 'p> {
                     return Ok(None);
                 }
                 c::Stmt::Jump { j: l, .. } | c::Stmt::Break { l, .. } => {
-                    let label = self.find_label(l)?;
+                    let (label, depth) = self.find_label(l)?;
+                    self.release_opened_slots(depth);
+                    self.flush(start, out);
                     let id = self.emit(Stmt::Break(label));
                     out.push(id);
                     return Ok(None);
                 }
                 c::Stmt::Continue { l, .. } => {
-                    let label = self.find_label(l)?;
+                    let (label, depth) = self.find_label(l)?;
+                    self.release_opened_slots(depth);
+                    self.flush(start, out);
                     let id = self.emit(Stmt::Continue(label));
                     out.push(id);
                     return Ok(None);
@@ -2173,6 +2192,7 @@ impl<'p> Fx<'_, 'p> {
                 }
                 c::Stmt::Ret { o, .. } => {
                     let o = self.operand(o)?.unwrap_or(Operand::Unit);
+                    self.release_opened_slots(0);
                     self.flush(start, out);
                     let id = self.emit(Stmt::Return(o));
                     out.push(id);
@@ -2196,11 +2216,12 @@ impl<'p> Fx<'_, 'p> {
     fn label(&mut self, name: &str) -> usize {
         let id = self.next_label;
         self.next_label += 1;
-        self.labels.insert(name.to_string(), id);
+        self.labels
+            .insert(name.to_string(), (id, self.opened_marks.len()));
         id
     }
 
-    fn find_label(&self, name: &str) -> Result<usize> {
+    fn find_label(&self, name: &str) -> Result<(usize, usize)> {
         self.labels
             .get(name)
             .copied()
@@ -2771,6 +2792,7 @@ impl<'a, 'p> Fx<'a, 'p> {
             callee_ids: FxMap::default(),
             names: FxMap::default(),
             labels: FxMap::default(),
+            opened_marks: vec![],
             next_label: 0,
             shared: None,
             opened: vec![],
@@ -2930,7 +2952,9 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         }
         InstanceKey::Glue(_) => return lower_glue(cx, inst),
         InstanceKey::RecordDrop(_) => return lower_record_drop(cx, inst),
-        InstanceKey::SharedNamedGlue(..) | InstanceKey::SharedTupleGlue(_) => {
+        InstanceKey::SharedNamedGlue(..)
+        | InstanceKey::SharedTupleGlue(_)
+        | InstanceKey::SharedArrayGlue(_) => {
             return shared::lower_shared_glue(cx, inst);
         }
         InstanceKey::Function { .. } => {}
@@ -3308,7 +3332,10 @@ fn lower_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         limits: None,
     }];
     let result = fx.type_id(RTy::unit());
-    let work = fx.glue_body(Place::local(x), t)?;
+    let work = match fx.package_drop(x, t)? {
+        Some(work) => work,
+        None => fx.glue_body(Place::local(x), t)?,
+    };
     let ret = fx.emit(Stmt::Return(Operand::Unit));
     let body = fx.emit(Stmt::Block(vec![work, ret]));
     Ok(fx.finish(

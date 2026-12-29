@@ -19,7 +19,7 @@
 use crate::check::{Body, CallImpl, exprs, is_place_tuple};
 use crate::constants::ConstValue;
 use crate::items::{Decidable, FnId, FnSig, GenericKind, Mode, Sigs};
-use crate::ty::{Kind, Std, Ty, View};
+use crate::ty::{HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOCAL, HIDDEN_LOGICAL, Kind, Std, Ty, View};
 use proverb_intern::Name;
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, Resolved};
 use proverb_syntax::hash::FastMap;
@@ -682,6 +682,11 @@ struct Emit<'a> {
     /// take their proposition from where the value stands
     /// ([`Self::expected_parts_ty`]).
     proofs_at: Option<Node<'a>>,
+    /// The name of each type parameter a trait value pattern opens, the
+    /// parameters after `generics`, in order (`gen.any.destructure`): its
+    /// name in the pattern, with `$k` added when an earlier parameter has
+    /// that name.
+    opened: Vec<String>,
     file: FileId,
     text: &'a proverb_syntax::SourceText,
     view: View<'a>,
@@ -847,6 +852,18 @@ impl<'a> Emit<'a> {
         generics: &'a [crate::items::Generic],
         file: FileId,
     ) -> Self {
+        let mut opened: Vec<String> = Vec::with_capacity(body.opened.len());
+        for o in &body.opened {
+            let taken =
+                |n: &str| generics.iter().any(|g| g.name == n) || opened.iter().any(|m| m == n);
+            let mut name = o.name.clone();
+            let mut k = 0;
+            while taken(&name) {
+                k += 1;
+                name = format!("{}${k}", o.name);
+            }
+            opened.push(name);
+        }
         Emit {
             owner: None,
             projecting: Vec::new(),
@@ -860,6 +877,7 @@ impl<'a> Emit<'a> {
             field_params: Vec::new(),
             components: Vec::new(),
             proofs_at: None,
+            opened,
             file,
             text: &resolved.world.file(file).text,
             view: View {
@@ -987,16 +1005,45 @@ impl<'a> Emit<'a> {
         let bounded = std::mem::take(&mut self.bounded);
         let projected = std::mem::take(&mut self.projected);
         let mut store = crate::ty::Types::resume(&self.sigs.interner, self.view.local.clone());
+        // The declaration's bounds do not include fresh parameters from
+        // Any patterns. Recreate each opening with its own parameter IDs.
+        let mut assumed = std::borrow::Cow::Borrowed(self.assumed);
+        for group in self.body.opened.chunk_by(|a, b| a.pattern == b.pattern) {
+            let Kind::Any(binders, _) = store.kind(group[0].any) else {
+                continue;
+            };
+            let witnesses: Vec<_> = group
+                .iter()
+                .map(|o| store.mk(Kind::Param(o.index)))
+                .collect();
+            for (o, &receiver) in group.iter().zip(&witnesses) {
+                let hidden = store.list(binders)[o.binder as usize];
+                let Kind::Hidden(entries, _) = store.kind(hidden) else {
+                    continue;
+                };
+                for entry in store.list(entries).to_vec() {
+                    let Kind::Trait(interface, args) = store.kind(entry) else {
+                        continue;
+                    };
+                    let arguments = store
+                        .list(args)
+                        .to_vec()
+                        .into_iter()
+                        .map(|t| crate::items::instantiate(&mut store, t, &witnesses, 0))
+                        .collect();
+                    assumed.to_mut().push(crate::items::TraitApplication {
+                        interface,
+                        receiver,
+                        arguments,
+                    });
+                }
+            }
+        }
         let projections: Vec<_> = projected
             .iter()
             .map(|(_, item, parts)| {
                 crate::founded::projection_evidence(
-                    self.sigs,
-                    &mut store,
-                    self.owner,
-                    self.assumed,
-                    *item,
-                    parts,
+                    self.sigs, &mut store, self.owner, &assumed, *item, parts,
                 )
             })
             .collect();
@@ -1004,12 +1051,7 @@ impl<'a> Emit<'a> {
             .iter()
             .map(|(_, item, args)| {
                 crate::founded::instance_evidence(
-                    self.sigs,
-                    &mut store,
-                    self.owner,
-                    self.assumed,
-                    *item,
-                    args,
+                    self.sigs, &mut store, self.owner, &assumed, *item, args,
                 )
             })
             .collect();
@@ -1427,6 +1469,32 @@ impl<'a> Emit<'a> {
             Kind::Entry(..) => {
                 return unsupported(at, "an entry outside a function pointer");
             }
+            // an opaque type is the type its function hides, at the
+            // call's arguments: Core sees it (`gen.some.compile`)
+            Kind::Opaque(f, k, l) => {
+                let Some(hidden) = self.sigs.hidden_type(f, k) else {
+                    return unsupported(at, "an opaque type whose hidden type is not known here");
+                };
+                let parts = self.view.list(l).to_vec();
+                // Lifetime and other logical arguments are terms, not
+                // type IDs. Substitute before splitting types and indices
+                // just as for an ordinary application of the hidden ADT.
+                if args.is_none()
+                    && self.sigs.fns[f.0 as usize]
+                        .generics
+                        .iter()
+                        .any(|g| g.kind == GenericKind::Logical)
+                {
+                    let mut store =
+                        crate::ty::Types::resume(&self.sigs.interner, self.view.local.clone());
+                    let instantiated = crate::ty::Store::subst(&mut store, hidden, &parts);
+                    self.read_more(at, store.into_local())?;
+                    return self.ty_in(at, instantiated, None);
+                }
+                let lowered = self.ty_list_in(at, &parts, args)?;
+                return self.ty_in(at, hidden, Some(&lowered));
+            }
+            Kind::Some(..) => return unsupported(at, "a `Some` type out of place"),
             Kind::FnPtr(_, _, true) => {
                 return unsupported(at, "an `extern fn` pointer type");
             }
@@ -1516,6 +1584,19 @@ impl<'a> Emit<'a> {
                     .copied()
                     .ok_or_else(|| Unsupported::new(at.index(), "a type parameter out of place"));
             }
+            Kind::Param(i) if i as usize >= self.generics.len() => {
+                if let Some(&(_, hidden, _)) = self.body.let_hidden.iter().find(|(p, _, _)| *p == i)
+                {
+                    return self.ty_in(at, hidden, args);
+                }
+                // Let-bound Some and opened Any share the parameter
+                // namespace. Only the latter have emitted names.
+                let Ok(index) = self.body.opened.binary_search_by_key(&i, |o| o.index) else {
+                    return unsupported(at, "a type parameter out of place");
+                };
+                let name = &self.opened[index];
+                t::Ty::Param(name.clone())
+            }
             Kind::Param(i) => {
                 let Some(g) = self.generics.get(i as usize) else {
                     return unsupported(at, "a type parameter out of place");
@@ -1590,12 +1671,21 @@ impl<'a> Emit<'a> {
             | Kind::LocalIndex(..) => {
                 return unsupported(at, "a type indexed by a logical value");
             }
-            Kind::Any(..)
-            | Kind::Hidden(..)
-            | Kind::HiddenValue(_)
-            | Kind::Trait(..)
-            | Kind::Equal(..)
-            | Kind::BoundVar(..) => return unsupported(at, "a trait value type"),
+            Kind::Any(l, body) => {
+                let hidden = self.view.list(l).to_vec();
+                let mut binders = Vec::with_capacity(hidden.len());
+                for h in hidden {
+                    binders.push(self.any_binder(at, h, args)?);
+                }
+                t::Ty::Any {
+                    binders,
+                    body: self.ty_in(at, body, args)?,
+                }
+            }
+            Kind::BoundVar(depth, index) => t::Ty::Bound { depth, index },
+            Kind::Hidden(..) | Kind::HiddenValue(_) | Kind::Trait(..) | Kind::Equal(..) => {
+                return unsupported(at, "a part of a trait value type out of place");
+            }
             // a type the type checker leaves to elaboration, which fixes it
             // from the propositions of the proofs given
             Kind::Var(_) => t::Ty::Infer,
@@ -1640,6 +1730,57 @@ impl<'a> Emit<'a> {
         if !noted.iter().any(|(t, ..)| *t == id) && !self.type_impls.iter().any(|(t, _)| *t == id) {
             noted.push((id, item, parts));
         }
+    }
+
+    /// A type binder of a trait value type: its traits, with the
+    /// associated types its bound fixes as their bindings.
+    fn any_binder(&mut self, at: Node<'_>, h: Ty, args: Option<&[t::TyId]>) -> R<t::AnyBinder> {
+        let Kind::Hidden(entries, flags) = self.view.kind(h) else {
+            return unsupported(at, "a trait value type with a logical binder");
+        };
+        if flags & HIDDEN_LOGICAL != 0 {
+            return unsupported(at, "a trait value type whose hidden type is logical");
+        }
+        let mut bounds: Vec<(ItemId, t::TraitRef)> = Vec::new();
+        for e in self.view.list(entries).to_vec() {
+            match self.view.kind(e) {
+                Kind::Trait(item, l) => {
+                    let parts = self.view.list(l).to_vec();
+                    let r = t::TraitRef {
+                        r#trait: self.path(item_path(self.resolved, self.sigs, item)),
+                        args: self.ty_list_in(at, &parts, args)?,
+                        indices: Vec::new(),
+                        bindings: Vec::new(),
+                    };
+                    bounds.push((item, r));
+                }
+                Kind::Equal(projection, value) => {
+                    let Kind::Associated(item, member, _, _) = self.view.kind(projection) else {
+                        return unsupported(
+                            at,
+                            "an equality on a type that is not an associated type",
+                        );
+                    };
+                    let file = self
+                        .resolved
+                        .world
+                        .file(self.resolved.world.item(item).file);
+                    let name = file.parsed.tree.node(member).text(&file.text).to_string();
+                    let value = self.ty_in(at, value, args)?;
+                    let Some((_, r)) = bounds.iter_mut().find(|(i, _)| *i == item) else {
+                        return unsupported(at, "an equality on a trait the bound does not name");
+                    };
+                    r.bindings.push((name, value));
+                }
+                _ => return unsupported(at, "a part of a trait value type out of place"),
+            }
+        }
+        Ok(t::AnyBinder {
+            bounds: bounds.into_iter().map(|(_, r)| r).collect(),
+            maybe_linear: flags & HIDDEN_LINEAR != 0,
+            maybe_local: flags & HIDDEN_LOCAL != 0,
+            copy: flags & HIDDEN_COPY != 0,
+        })
     }
 
     fn ty_list(&mut self, at: Node<'_>, tys: &[Ty]) -> R<Vec<t::TyId>> {
@@ -1790,8 +1931,86 @@ impl<'a> Emit<'a> {
         }
     }
 
+    fn opaque_use(&self, ty: Ty) -> Option<t::OpaqueUse> {
+        let mut linear = Vec::new();
+        match self.view.kind(ty) {
+            Kind::Opaque(f, k, _) => {
+                if self.sigs.fns[f.0 as usize].opaques[k as usize].maybe_linear {
+                    linear.push(vec![]);
+                }
+            }
+            Kind::Param(i) if self.body.let_hidden.iter().any(|(p, _, _)| *p == i) => {}
+            Kind::Tuple(l) => {
+                let mut found = false;
+                for (i, &part) in self.view.list(l).iter().enumerate() {
+                    if let Some(u) = self.opaque_use(part) {
+                        found = true;
+                        for mut path in u.linear {
+                            path.insert(0, i.to_string());
+                            linear.push(path);
+                        }
+                    }
+                }
+                if !found {
+                    return None;
+                }
+            }
+            Kind::Adt(id, l) => {
+                let a = self.sigs.adts.get(&id)?;
+                let mut found = false;
+                for (g, &t) in a.generics.iter().zip(self.view.list(l)) {
+                    if let Some(u) = self.opaque_use(t) {
+                        found = true;
+                        if g.maybe_linear && !u.linear.is_empty() {
+                            linear.push(vec![]);
+                        }
+                    }
+                }
+                if !found {
+                    return None;
+                }
+            }
+            Kind::Array(t, _) => {
+                if !self.opaque_use(t)?.linear.is_empty() {
+                    linear.push(vec![])
+                }
+            }
+            _ => return None,
+        }
+        Some(t::OpaqueUse {
+            by_move: !self.is_copy(ty),
+            linear,
+        })
+    }
+
+    fn opaque_uses(&self) -> Vec<(t::NodeId, t::OpaqueUse)> {
+        if self.sigs.hidden.is_empty() && self.body.let_hidden.is_empty() {
+            return vec![];
+        }
+        let mut out = vec![];
+        for (&n, l) in &self.body.locals {
+            if let Some(mut u) = self.opaque_use(l.ty) {
+                if !l.opaque_linear {
+                    u.linear.clear();
+                }
+                if l.opaque_linear && u.linear.is_empty() {
+                    u.linear.push(vec![]);
+                }
+                out.push((t::NodeId(n), u));
+            }
+        }
+        for (&n, &ty) in &self.body.exprs {
+            if let Some(u) = self.opaque_use(ty) {
+                out.push((t::NodeId(n), u));
+            }
+        }
+        out.sort_by_key(|p| p.0);
+        out
+    }
+
     fn is_copy(&self, ty: Ty) -> bool {
         let scope = crate::Scope {
+            let_hidden: &self.body.let_hidden,
             generics: self.generics,
             projected: self.projected_copy,
             equalities: self.equalities,
@@ -1814,6 +2033,11 @@ impl<'a> Emit<'a> {
     fn declare(&mut self, token: Node<'_>, name: &str, ty: t::TyId, mutable: bool) -> t::LocalId {
         let id = t::LocalId(self.locals.len() as u32);
         self.locals.push(t::LocalDecl {
+            opaque_linear: self
+                .body
+                .locals
+                .get(&token.index())
+                .is_some_and(|l| l.opaque_linear),
             name: name.to_string(),
             ty,
             mutable,
@@ -1900,6 +2124,7 @@ impl<'a> Emit<'a> {
                     maybe_local: true,
                     copy: false,
                     logical: false,
+                    closed: false,
                     r#const: false,
                 });
             }
@@ -2086,6 +2311,7 @@ impl<'a> Emit<'a> {
         };
         self.hidden = aliases;
         let function = t::FnDecl {
+            opaque: self.opaque_uses(),
             type_params,
             wheres,
             generic,
@@ -2614,6 +2840,7 @@ impl<'a> Emit<'a> {
                 maybe_local: declared.is_some_and(|a| !a.send),
                 copy: copy.contains(&projection),
                 logical: false,
+                closed: false,
                 r#const: false,
             });
             aliases.push((id, param));
@@ -2661,6 +2888,7 @@ impl<'a> Emit<'a> {
                 maybe_local: g.maybe_local,
                 copy: g.copy,
                 logical: g.logical,
+                closed: g.closed,
                 r#const: g.kind == GenericKind::Const,
             });
         }
@@ -3739,6 +3967,20 @@ impl<'a> Emit<'a> {
                 }
             }
         }
+        // Like a refutable let, a pattern binding only Copy parts
+        // leaves its source place whole. Moving an opaque linear owner
+        // to a temporary here would lose its Discard obligation.
+        if !self.moves
+            && let Some(value) = &mut init
+            && let t::ExprKind::Use {
+                mode: t::UseMode::Move,
+                place,
+            } = &value.kind
+            && let t::ExprKind::Local(id) = place.kind
+            && self.locals[id.0 as usize].opaque_linear
+        {
+            *value = (**place).clone();
+        }
         self.moves = outer;
         Ok((pat, init))
     }
@@ -3846,6 +4088,24 @@ impl<'a> Emit<'a> {
                 };
                 let arity = self.view.list(l).len();
                 t::PatKind::Tuple(self.with_rest(p, &subs(p), arity, &[])?)
+            }
+            // `Any::<S..>(p)`: a trait value taken apart
+            K::TupleStructPat if matches!(self.view.kind(ty), Kind::Any(..)) => {
+                let [sub] = subs(p)[..] else {
+                    return unsupported(p, "a trait value pattern with other than one part");
+                };
+                let params = self
+                    .body
+                    .opened
+                    .iter()
+                    .zip(&self.opened)
+                    .filter(|(o, _)| o.pattern == p.index())
+                    .map(|(_, name)| name.clone())
+                    .collect();
+                t::PatKind::Any {
+                    params,
+                    sub: Box::new(self.pattern(sub)?),
+                }
             }
             K::TupleStructPat
                 if matches!(self.variant_def(p), Some(Def::Item(id))
@@ -6738,6 +6998,7 @@ impl<'a> Emit<'a> {
                         let name = decl.name.clone();
                         let fresh = t::LocalId(self.locals.len() as u32);
                         self.locals.push(t::LocalDecl {
+                            opaque_linear: false,
                             name,
                             ty,
                             mutable: false,
@@ -6796,6 +7057,12 @@ impl<'a> Emit<'a> {
                 return Err(Unsupported::new(
                     p.node.0,
                     "a named arm with a slice pattern",
+                ));
+            }
+            t::PatKind::Any { .. } => {
+                return Err(Unsupported::new(
+                    p.node.0,
+                    "a named arm with a trait value pattern",
                 ));
             }
         };
@@ -7262,6 +7529,7 @@ impl<'a> Emit<'a> {
         let init = self.value(o)?;
         let local = t::LocalId(self.locals.len() as u32);
         self.locals.push(t::LocalDecl {
+            opaque_linear: false,
             name: "$chain".to_string(),
             ty: ty_id,
             mutable: false,
@@ -7467,6 +7735,31 @@ impl<'a> Emit<'a> {
     }
 
     fn call(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        // `Any<..>(e)`: a trait value built (`gen.any.construct`)
+        if let Ok(i) = self
+            .body
+            .constructions
+            .binary_search_by_key(&n.index(), |c| c.node)
+        {
+            let c = &self.body.constructions[i];
+            let witnesses = self.ty_list(n, &c.witnesses)?;
+            let [value] = n
+                .child(K::Args)
+                .map(|l| l.children().filter(|c| !c.is_token()).collect::<Vec<_>>())
+                .unwrap_or_default()[..]
+            else {
+                return unsupported(n, "a trait value built from other than one value");
+            };
+            return Ok(t::ExprKind::AnyMk {
+                witnesses,
+                impls: c
+                    .impls
+                    .iter()
+                    .map(|i| self.impl_ref(n, i))
+                    .collect::<R<_>>()?,
+                value: Box::new(self.value(value)?),
+            });
+        }
         if let Some(f) = n.children().find(|c| !c.is_token())
             && f.kind() == K::PathExpr
             && let Some(Def::Item(id)) = self.variant_def(f)

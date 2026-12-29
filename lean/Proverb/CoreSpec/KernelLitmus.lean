@@ -4783,8 +4783,8 @@ def unknownCases (P : Program) : List TraitCase :=
             (.assign (loc "r") (.call { callee := .fn "take", types := [taken] } [.val (.move (loc "t"))] [] [] [])
               (.ret (.copy (loc "r")) [])))) }
   -- `Any<|S: Into<u8>| -> Ptr<S>>`, and with `Onto<u8>` too, one table larger
-  let one : Ty := .any [([("Into", [u8])], false)] [] (.ptr (.param (anyBinder 0 0)))
-  let both : Ty := .any [([("Into", [u8]), ("Onto", [u8])], false)] [] (.ptr (.param (anyBinder 0 0)))
+  let one : Ty := .any [([("Into", [u8], [])], false)] [] (.ptr (.param (anyBinder 0 0)))
+  let both : Ty := .any [([("Into", [u8], []), ("Onto", [u8], [])], false)] [] (.ptr (.param (anyBinder 0 0)))
   -- `<<F as Next>::Out as Next>::Out` and `<<F as Next>::Out as Next>::Two`
   let out : Ty := .assoc "Next" "Out" [.param "F"] [] []
   let outOut : Ty := .assoc "Next" "Out" [out] [] []
@@ -5373,7 +5373,7 @@ def lengthCases : List TraitCase :=
         { name := "Tag", typeParams := params, fields := [], phantom := true }]
       sig := { t.sig with typeParams := params, params := [("p", .val, bytes)] } }
   -- `Any<|S: Has| ([u8; n], Ptr<S>)>`
-  let hidden : Ty := .any [([("Has", [])], false)] [] (.tuple [bytes, .ptr (.param (anyBinder 0 0))])
+  let hidden : Ty := .any [([("Has", [], [])], false)] [] (.tuple [bytes, .ptr (.param (anyBinder 0 0))])
   let rejected := "core.check.call"
   [case "a struct at the caller's array has one size" bytes (wrapOf bytes) (wrapOf bytes) "ok",
    case "a field's length is not the caller's" bytes (hold five) (wrapOf bytes) rejected,

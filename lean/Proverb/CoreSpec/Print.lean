@@ -157,7 +157,9 @@ partial def ty : CTy KTm KTy → String
   | .any bs ls body =>
       let tys := bs.mapIdx fun i (bounds, marks) =>
         let bs' := (if marks.maybeLinear then ["?Discard"] else []) ++ (if marks.maybeLocal then ["?Send"] else [])
-          ++ bounds.map fun (I, args) => if args.isEmpty then I else I ++ "<" ++ commas (args.map ty) ++ ">"
+          ++ bounds.map fun (I, args, fixed) =>
+            let shown := args.map ty ++ fixed.map fun (n,t) => n ++ " = " ++ ty t
+            if shown.isEmpty then I else I ++ "<" ++ commas shown ++ ">"
         anyBinder 0 i ++ (if bs'.isEmpty then "" else ": " ++ " + ".intercalate bs')
       let logicals := ls.mapIdx fun j A => anyLogical 0 j ++ ": " ++ kty A
       let binders := match logicals with

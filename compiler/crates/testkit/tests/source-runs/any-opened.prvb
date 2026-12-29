@@ -1,0 +1,48 @@
+//~ exit 42
+use std::boxed::Box;
+use std::perm::{Heap, Abort};
+
+trait Show { fn show(&self) -> u32; }
+struct Large { pad: u64, n: u32 }
+impl Show for Large { fn show(&self) -> u32 { self.n } }
+type Message = Any<|S: Show| -> Box<S, Malloc>>;
+struct Wrapper { m: Message }
+
+impl Show for Wrapper {
+    fn show(&self) -> u32 {
+        let Any(b) = &self.m;
+        b.get().show()
+    }
+}
+
+fn message() -> Message needs(Heap, Abort) gives(Heap, Abort) {
+    let b: Box<Large, Malloc> = Box::new(Large { pad: 17, n: 42 }).or_abort();
+    Any(b)
+}
+
+fn in_pair(m: Message) -> u32 {
+    let Any(b) = m;
+    let pair = (b.into_inner(), 1u32);
+    pair.0.show()
+}
+
+fn in_array(m: Message) -> u32 {
+    let Any(b) = m;
+    let values = [b.into_inner()];
+    values[0].show()
+}
+
+fn rebox(m: Message) -> u32 needs(Heap, Abort) {
+    let w = Wrapper { m };
+    let seen = w.show();
+    let Any::<T>(b) = w.m;
+    let t: Box<T, Malloc> = Box::new(b.into_inner()).or_abort();
+    let x = t.into_inner();
+    if seen == 42u32 { x.show() } else { 3u32 }
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    if in_pair(message()) != 42u32 { return 1u32; }
+    if in_array(message()) != 42u32 { return 2u32; }
+    rebox(message())
+}

@@ -3456,6 +3456,7 @@ fn elaborate_with_reads(
                             chain,
                             bounds: body.bounds,
                             ranges: body.ranges,
+                            moved_reads: body.moved_reads,
                             strategies: body.strategies,
                             returned: body.returned,
                             guarantees: body.guarantees,
@@ -5404,6 +5405,8 @@ pub(crate) fn elaborate_program_over<'b>(
     let mut linked = declarations_of(&p).linked_after(base);
     linked.fns.clear();
     linked.bodies.clear();
+    p.definitions
+        .extend(c::any::field_definitions(st, &linked, base));
     let named = snaps::declarations(st, env, &mut linked, base).map_err(|what| Unsupported {
         node: t::NodeId(0),
         construct: what.into(),
@@ -7665,6 +7668,9 @@ struct Covering {
 
 #[derive(Clone, Copy)]
 struct Types<'a> {
+    /// Runtime parameters in scope at a call, including fresh names
+    /// introduced by trait value patterns.
+    runtime_scope: &'a [c::TyParam],
     env: &'a Env,
     d: &'a t::TypedDecl,
     reads: Option<&'a live::Reads>,
@@ -7678,6 +7684,7 @@ impl<'a> Types<'a> {
         Self {
             env,
             d,
+            runtime_scope: &[],
             reads: None,
             locals: None,
         }
@@ -8360,6 +8367,51 @@ impl Types<'_> {
                 }
             }
             t::Ty::Closure(_) => return unsupported(node, "a closure"),
+            // `core.any.type`: each binder's bounds, its traits with their
+            // arguments after the receiver; a binder in the body or a
+            // bound is the parameter that names it
+            t::Ty::Any { binders, body } => {
+                let mut out = Vec::with_capacity(binders.len());
+                for b in binders {
+                    if b.copy {
+                        return unsupported(node, "a trait value type whose hidden type is `Copy`");
+                    }
+                    let mut bounds = Vec::with_capacity(b.bounds.len());
+                    for r in &b.bounds {
+                        if !r.indices.is_empty() {
+                            return unsupported(node, "an indexed trait value bound");
+                        }
+                        let mut b = self.bound(st, node, r)?;
+                        if let Some(iface) = self.env.interfaces.get(b.r#trait.as_str()) {
+                            b.bindings
+                                .sort_by_key(|(n, _)| iface.assocs.iter().position(|m| m == n));
+                        }
+                        bounds.push(c::AnyBound(b.r#trait, b.args, b.bindings));
+                    }
+                    out.push((
+                        bounds.into(),
+                        c::BinderMarks {
+                            maybe_linear: b.maybe_linear,
+                            maybe_local: b.maybe_local,
+                        },
+                    ));
+                }
+                // Evidence in the payload refers to this binder's bounds.
+                // Shift outer binder names exactly as independent Core does.
+                let scope = c::any::in_any(self.runtime_scope, &out);
+                let inner = Types {
+                    runtime_scope: &scope,
+                    ..*self
+                };
+                c::Ty::Any {
+                    binders: out.into(),
+                    logicals: Default::default(),
+                    body: Box::new(inner.ty(st, node, *body)?),
+                }
+            }
+            t::Ty::Bound { depth, index } => c::Ty::Param {
+                name: c::any_binder(*depth as usize, *index as usize).into(),
+            },
             t::Ty::Infer => return unsupported(node, "a type its arguments do not determine"),
             // A logical value in a run-time position (a field, a
             // parameter): its logical type (`core.syntax.types`).
@@ -9000,7 +9052,12 @@ impl Types<'_> {
             drop_def: false,
             erased: f.attrs.erased || f.attrs.erase,
             intrinsic,
-            closed: vec![],
+            closed: f
+                .type_params
+                .iter()
+                .filter(|p| p.closed)
+                .map(|p| p.name.clone())
+                .collect(),
             module: (!self.d.module.is_empty()).then(|| self.d.module.clone()),
         };
         // A runtime call assigns its owned slot to a place. Logical
@@ -9387,6 +9444,8 @@ pub struct Origins {
     /// The ranges whose bounds are stated as facts, each fact's statement
     /// having the range as its node.
     pub ranges: Vec<t::NodeId>,
+    /// Uses of unavailable opaque locals whose lowered type is Copy.
+    pub moved_reads: Vec<t::NodeId>,
     /// Where the strategy that fills a hole is written.
     pub strategies: BTreeMap<u32, t::NodeId>,
     /// The holes of written proofs a return compares with the declared
@@ -9474,6 +9533,13 @@ enum Frame {
     },
     /// Open a whole owned `!Discard` struct and consume its obligation
     /// (`core.check.destruct`): a by-value pattern takes it apart.
+    /// Open a trait value place for the rest of the path
+    /// (`core.any.open`), which ends in jumps out of it.
+    OpenAny {
+        p: c::Place,
+        ty: c::Ty,
+        types: Vec<String>,
+    },
     Destruct {
         p: c::Place,
     },
@@ -9809,6 +9875,17 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                     vec![],
                     chain,
                 ),
+                Frame::OpenAny { p, ty, types } => (
+                    c::Stmt::OpenAny {
+                        p,
+                        ty,
+                        types,
+                        logicals: vec![],
+                        body: rest,
+                    },
+                    vec![],
+                    chain,
+                ),
                 Frame::Destruct { p } => (c::Stmt::Destruct { p, rest }, vec![], chain),
                 Frame::Enter {
                     v,
@@ -10094,10 +10171,22 @@ impl Types<'_> {
             t::Ty::Bool => "bool".into(),
             t::Ty::Char => "char".into(),
             t::Ty::Str => "str".into(),
-            t::Ty::Assoc { name, args, .. } => match args.first() {
-                Some(&receiver) => format!("{}::{name}", self.written(receiver)),
-                None => name.clone(),
-            },
+            // The lowered receiver may be the private representation of
+            // a Some result. Name the public trait that declares the entry.
+            t::Ty::Assoc {
+                r#trait,
+                name,
+                args,
+                ..
+            } => {
+                if let Some(&receiver) = args.first()
+                    && let t::Ty::Param(param) = self.d.ty(receiver)
+                {
+                    return format!("{param}::{name}");
+                }
+                let path = self.d.path_of(*r#trait);
+                format!("{}::{name}", path.rsplit("::").next().unwrap_or(path))
+            }
             _ => "_".into(),
         }
     }
@@ -10667,6 +10756,12 @@ struct Body<'a> {
     exits: BTreeMap<String, ScopeExit>,
     /// The node that last emptied each entered scope's place.
     used_up: BTreeMap<String, t::NodeId>,
+    /// Core sees these moves as a read followed by a clear. Preserve
+    /// the distinction for diagnosing a later use of the local.
+    opaque_moves: BTreeSet<String>,
+    opaque: &'a [(t::NodeId, t::OpaqueUse)],
+    opaque_linear: BTreeMap<String, Vec<Vec<String>>>,
+    moved_reads: Vec<t::NodeId>,
     /// What leaves the `using` blocks here: a `return`, `break` or
     /// `continue`, or the block itself where its body ends.
     leaving: Option<t::NodeId>,
@@ -10683,6 +10778,16 @@ struct Body<'a> {
     /// For a join point the result reaches the return through, its
     /// parameters: the `gives` at the value each arm jumps with.
     join_proofs: BTreeMap<String, Vec<(String, c::LogicalTy)>>,
+    /// The trait value places open (`core.any.open`), by the scope entry
+    /// that closes each: the entry is in the flow's `whole` while the
+    /// payload is, and its end packs the place (`core.any.close`) or, with
+    /// the payload moved out, leaves the place moved-out
+    /// (`core.any.exit`).
+    any_opens: BTreeMap<String, c::Place>,
+    /// A borrowed subplace is opened through a hold released after pack.
+    any_holds: BTreeMap<String, String>,
+    /// The parameters held by `&`, which nothing writes.
+    shared: BTreeSet<String>,
 }
 
 /// The state of the locals `scope` that every flow in `arrivals` agrees on:
@@ -11347,6 +11452,12 @@ impl<'a> Body<'a> {
         let result_gives = result_gives(st, sig);
         // The signature already removed proof parameters and lowered each
         // runtime type. Start the body from those exact modes and types.
+        let shared = sig
+            .params
+            .iter()
+            .filter(|(_, (mode, _))| *mode == c::Mode::Shr)
+            .map(|(x, _)| x.clone())
+            .collect();
         let mut owned = BTreeMap::new();
         for (k, (x, (mode, ty))) in sig.params.iter().enumerate() {
             // A drop's `self` is owned: the drop ends what of it is left.
@@ -11393,6 +11504,23 @@ impl<'a> Body<'a> {
                 .collect(),
             at,
             locals: &f.locals,
+            opaque: &f.opaque,
+            opaque_linear: f
+                .locals
+                .iter()
+                .zip(&names)
+                .filter(|(l, _)| l.opaque_linear)
+                .map(|(l, x)| {
+                    (
+                        x.clone(),
+                        f.opaque
+                            .binary_search_by_key(&l.node, |p| p.0)
+                            .ok()
+                            .map(|i| f.opaque[i].1.linear.clone())
+                            .unwrap_or_else(|| vec![vec![]]),
+                    )
+                })
+                .collect(),
             names,
             fresh: 0,
             seg: Seg::new(flow),
@@ -11406,6 +11534,9 @@ impl<'a> Body<'a> {
             strings: BTreeMap::new(),
             contract,
             stated: vec![],
+            any_opens: BTreeMap::new(),
+            any_holds: BTreeMap::new(),
+            shared,
             drop_self,
             next_id: 0,
             last_write: 0,
@@ -11447,6 +11578,8 @@ impl<'a> Body<'a> {
             lent: vec![],
             exits: BTreeMap::new(),
             used_up: BTreeMap::new(),
+            opaque_moves: BTreeSet::new(),
+            moved_reads: vec![],
             leaving: None,
             tuples: BTreeSet::new(),
             level: 0,
@@ -11750,10 +11883,21 @@ impl<'a> Body<'a> {
         let mut through = BTreeSet::new();
         let mut from: Vec<String> = ps.iter().filter_map(root).map(str::to_string).collect();
         while let Some(x) = from.pop() {
-            if let Some(more) = self.held_from.get(&x)
-                && through.insert(x)
+            if through.insert(x.clone())
+                && let Some(more) = self.held_from.get(&x)
             {
                 from.extend(more.iter().cloned());
+            }
+        }
+        // A returned hold still needs the borrowed payload. RetPlaces
+        // checks that it can close the root once the caller releases
+        // that hold (core.any.exit). Owned roots must close here.
+        for (entry, place) in &self.any_opens {
+            if let Some(x) = root(place)
+                && through.contains(x)
+                && !self.owned.contains_key(x)
+            {
+                self.seg.flow.whole.remove(entry);
             }
         }
         if self.alias_holds.iter().all(|(_, h)| through.contains(h)) {
@@ -12273,7 +12417,11 @@ impl<'a> Body<'a> {
         // A type names a run-time local by its value, which stays put:
         // a tuple type may not name one that may change (P0268).
         let mut s = logic::Scope::new(&self.contract, &self.all_locals, &self.names);
-        let ty = self.tys.ty_in(self.st, node, id, Some(&mut s))?;
+        let ty = Types {
+            runtime_scope: &self.scope,
+            ..self.tys
+        }
+        .ty_in(self.st, node, id, Some(&mut s))?;
         let ty = self.name_values(node, ty)?;
         Ok(if self.let_values.is_empty() {
             ty
@@ -12333,7 +12481,11 @@ impl<'a> Body<'a> {
             return Ok(false);
         }
         let mut s = logic::Scope::new(&self.contract, &self.all_locals, &self.names);
-        let ty = self.tys.ty_in(self.st, node, id, Some(&mut s))?;
+        let ty = Types {
+            runtime_scope: &self.scope,
+            ..self.tys
+        }
+        .ty_in(self.st, node, id, Some(&mut s))?;
         let (_, named) = named_in(self.st, ty);
         let flow = &self.seg.flow;
         Ok(named
@@ -12771,6 +12923,10 @@ impl<'a> Body<'a> {
     }
 
     fn end(&mut self, x: &str) -> R<()> {
+        if self.close_any(x) {
+            self.seg.flow.scope.retain(|y| y != x);
+            return Ok(());
+        }
         self.drop_local(x)?;
         self.seg.flow.scope.retain(|y| y != x);
         self.seg.flow.written.end(x);
@@ -12778,9 +12934,116 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
+    fn unconsumed_linear(&self) -> Unsupported {
+        Unsupported {
+                node: self.at,
+                construct: "an unconsumed linear value".into(),
+                diagnostic: Some(SourceError {
+                    file: self.tys.d.file,
+                    code: crate::codes::UNCONSUMED_LINEAR.0,
+                    message: SourceMessage::Plain("a linear value would be discarded here"),
+                    help: "Move the value into a consuming call or explicitly take it apart before leaving this scope.".into(),
+                }),
+                internal: false,
+                file: None,
+            }
+    }
+
+    fn note_opaque_read(&mut self, node: t::NodeId, p: &c::Place) {
+        let mut fields = vec![];
+        let Some(x) = field_path(p, &mut fields) else {
+            return;
+        };
+        let Some(mut open) = self.seg.flow.open.get(x) else {
+            return;
+        };
+        for f in fields {
+            match open.get(f) {
+                Some(Part::Open(next)) => open = next,
+                Some(Part::Moved) => {
+                    self.moved_reads.push(node);
+                    return;
+                }
+                None => return,
+            }
+        }
+    }
+
+    /// A hidden representation can be a singleton. Keep its eta rule
+    /// private even when equality occurs inside a larger proposition.
+    /// Like a written proof, the marker is erased and scoped to the hole.
+    fn mark_opaque_equalities(&mut self, p: &t::Expr, name: &str) {
+        let t::ExprKind::LogicOp { op, args } = &p.kind else {
+            return;
+        };
+        match op {
+            t::LogicOp::StrictEq | t::LogicOp::Eq
+                if args.iter().any(|a| self.opaque_operand(a)) =>
+            {
+                self.let_fact(
+                    name.to_owned(),
+                    &c::tree::c("True", &[]),
+                    &c::tree::c("True.intro", &[]),
+                );
+            }
+            t::LogicOp::And | t::LogicOp::Or => {
+                for (i, arg) in args.iter().enumerate() {
+                    self.mark_opaque_equalities(arg, &format!("{name}{i}"));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn opaque_operand(&self, e: &t::Expr) -> bool {
+        match &e.kind {
+            t::ExprKind::Model(p) | t::ExprKind::Snap(p) | t::ExprKind::Use { place: p, .. } => {
+                self.opaque_operand(p)
+            }
+            t::ExprKind::Local(x) => self.source_use(self.locals[x.0 as usize].node).is_some(),
+            _ => self.source_use(e.node).is_some(),
+        }
+    }
+
+    fn source_use(&self, node: t::NodeId) -> Option<&t::OpaqueUse> {
+        self.opaque
+            .binary_search_by_key(&node, |p| p.0)
+            .ok()
+            .map(|i| &self.opaque[i].1)
+    }
+
+    /// A move discharges only the obligations below the moved field.
+    fn linear_left(&self, x: &str, prefix: &[String]) -> bool {
+        let Some(paths) = self.opaque_linear.get(x) else {
+            return false;
+        };
+        paths
+            .iter()
+            .filter(|path| path.starts_with(prefix))
+            .any(|path| {
+                if self.seg.flow.whole.contains(x) {
+                    return true;
+                }
+                let Some(mut fields) = self.seg.flow.open.get(x) else {
+                    return false;
+                };
+                for field in path {
+                    match fields.get(field) {
+                        Some(Part::Moved) => return false,
+                        Some(Part::Open(next)) => fields = next,
+                        None => return true,
+                    }
+                }
+                true
+            })
+    }
+
     /// Drop `x` if it is an owned local, whole, of a type that is not plain
     /// (`elab.table`: a place going out of scope).
     fn drop_local(&mut self, x: &str) -> R<()> {
+        if self.linear_left(x, &[]) {
+            return Err(self.unconsumed_linear());
+        }
         if let Some(fs) = self.seg.flow.open.remove(x) {
             // `values.open.owned`: the initialized fields, one by one.
             return match self.owned.get(x).cloned() {
@@ -12863,9 +13126,34 @@ impl<'a> Body<'a> {
     fn drop_all(&mut self) -> R<()> {
         let xs: Vec<String> = self.seg.flow.scope.clone();
         for x in xs.iter().rev() {
-            self.drop_local(x)?;
+            if !self.close_any(x) {
+                self.drop_local(x)?;
+            }
         }
         Ok(())
+    }
+
+    /// Close the trait value place the scope entry `x` keeps open, if it
+    /// is one: `pack` it with its payload whole (`core.any.close`); with the
+    /// payload moved out, the place is moved-out (`core.any.exit`).
+    fn close_any(&mut self, x: &str) -> bool {
+        let Some(p) = self.any_opens.get(x).cloned() else {
+            return false;
+        };
+        if self.seg.flow.whole.remove(x) {
+            // a place opened with access to write it has new content
+            // after `pack`
+            if let Some(r) = root(&p)
+                && !self.shared.contains(r)
+            {
+                self.wrote(&p);
+            }
+            self.push(Frame::Pack { p });
+        }
+        if let Some(held) = self.any_holds.get(x) {
+            self.release_hold(held.clone());
+        }
+        true
     }
 
     /// The drop of the whole value in `p` (`elab.table`): nothing for a
@@ -12891,18 +13179,7 @@ impl<'a> Body<'a> {
                     .iter()
                     .any(|e| e.name == *name && e.linear))
         {
-            return Err(Unsupported {
-                node: self.at,
-                construct: "an unconsumed linear value".into(),
-                diagnostic: Some(SourceError {
-                    file: self.tys.d.file,
-                    code: crate::codes::UNCONSUMED_LINEAR.0,
-                    message: SourceMessage::Plain("a linear value would be discarded here"),
-                    help: "Move the value into a consuming call or explicitly take it apart before leaving this scope.".into(),
-                }),
-                internal: false,
-                file: None,
-            });
+            return Err(self.unconsumed_linear());
         }
         // A caller cannot unpack a sealed aggregate to drop its fields.
         // Pass the intact value to the ordinary checked drop operation.
@@ -12929,7 +13206,10 @@ impl<'a> Body<'a> {
         match ty {
             // The checker validates Discard on the projection under
             // the current bounds. The backend drops the selected type.
-            c::Ty::Param { .. } | c::Ty::Assoc { .. } => self.drop_call(p, ty),
+            c::Ty::Param { .. } | c::Ty::Assoc { .. } | c::Ty::Any { .. } => self.drop_call(p, ty),
+            // Drop an intact array in index order. Core checks Discard on
+            // the element type, including any bounds from an opening.
+            c::Ty::Array { .. } => self.drop_call(p, ty),
             c::Ty::Tuple { .. } => {
                 self.push(Frame::Unpack { p: p.clone() });
                 self.drop_open(p, ty, &Opened::new())
@@ -13161,6 +13441,9 @@ impl<'a> Body<'a> {
                 c::Operand::Move { p: tp }
             };
         }
+        if self.linear_left(&x, &fs) {
+            return Err(self.unconsumed_linear());
+        }
         // When the aggregate is still whole after evaluating the RHS,
         // replace just this field. Opening its parent would also require
         // exclusive access to every sibling (values.alias.exclusive).
@@ -13305,6 +13588,9 @@ impl<'a> Body<'a> {
     /// `unpack` where it is whole. Anything else the move breaks, Core
     /// rejects; the flow then only stops tracking the local.
     fn moved(&mut self, node: t::NodeId, p: &c::Place) -> R<()> {
+        if matches!(p, c::Place::AnyPayload { .. }) {
+            return self.payload_moved(node, p);
+        }
         let mut fs = Vec::new();
         let Some(x) = field_path(p, &mut fs).map(str::to_string) else {
             let mut whole = p;
@@ -13648,7 +13934,9 @@ impl<'a> Body<'a> {
     fn end_temps(&mut self, depth: usize) -> R<()> {
         let xs: Vec<String> = self.seg.flow.scope[depth..]
             .iter()
-            .filter(|x| is_temp(x) && !self.alias_temps.contains(*x))
+            .filter(|x| {
+                is_temp(x) && !self.any_opens.contains_key(*x) && !self.alias_temps.contains(*x)
+            })
             .cloned()
             .collect();
         for x in xs.iter().rev() {
@@ -15528,6 +15816,11 @@ impl<'a> Body<'a> {
                             c::Operand::Move { p: tp }
                         };
                     }
+                    if let c::Place::Loc { x } = &p
+                        && self.linear_left(x, &[])
+                    {
+                        return Err(self.unconsumed_linear());
+                    }
                     // A value that moved the old one out (`x = f(x)`)
                     // leaves nothing to end (`elab.overwrite`). Otherwise
                     // the new value is installed, then the old one ends
@@ -16487,8 +16780,31 @@ impl<'a> Body<'a> {
                 Ok(match mode {
                     t::UseMode::Copy => c::Operand::Copy { p },
                     t::UseMode::Move => {
+                        // A dependent field type may read the whole owner.
+                        // Capture it before moving the field unpacks that owner.
+                        let ty = self.ty(e)?;
+                        self.note_opaque_read(e.node, &p);
                         self.moved(e.node, &p)?;
-                        c::Operand::Move { p }
+                        // The opaque source type may hide Copy. Core sees
+                        // the representation and forbids moving a Copy
+                        // place, so read it once and consume the source.
+                        if self.copy(&ty) {
+                            let x = self.temp(ty);
+                            let dst = c::Place::Loc { x };
+                            self.write(
+                                dst.clone(),
+                                c::RVal::Use {
+                                    o: c::Operand::Copy { p: p.clone() },
+                                },
+                            );
+                            if let c::Place::Loc { x } = &p {
+                                self.opaque_moves.insert(x.clone());
+                            }
+                            self.push(Frame::Clear { p });
+                            c::Operand::Copy { p: dst }
+                        } else {
+                            c::Operand::Move { p }
+                        }
                     }
                 })
             }
@@ -16559,25 +16875,32 @@ impl<'a> Body<'a> {
             return Ok(c::Operand::Const { c: c::Const::Unit });
         };
         let ty = self.ty(e)?;
-        let o = match mode {
-            t::UseMode::Copy => c::Operand::Copy { p },
-            t::UseMode::Move => {
-                self.moved(e.node, &p)?;
-                c::Operand::Move { p }
-            }
+        let consume = mode == t::UseMode::Move;
+        if consume {
+            self.moved(e.node, &p)?;
+        }
+        // Core reads the representation. The source move still consumes
+        // exactly this field before the temporary's other parts end.
+        let copy = !consume || self.copy(&ty);
+        let o = if copy {
+            c::Operand::Copy { p: p.clone() }
+        } else {
+            c::Operand::Move { p: p.clone() }
         };
         let x = self.temp(ty);
-        let p = c::Place::Loc { x: x.clone() };
-        self.write(p.clone(), c::RVal::Use { o });
+        let dst = c::Place::Loc { x: x.clone() };
+        self.write(dst.clone(), c::RVal::Use { o });
+        if copy && consume {
+            self.push(Frame::Clear { p });
+        }
         self.end(&held)?;
         self.at = outer;
-        Ok(match mode {
-            t::UseMode::Copy => c::Operand::Copy { p },
-            t::UseMode::Move => {
-                self.seg.flow.whole.remove(&x);
-                c::Operand::Move { p }
-            }
-        })
+        if copy {
+            Ok(c::Operand::Copy { p: dst })
+        } else {
+            self.seg.flow.whole.remove(&x);
+            Ok(c::Operand::Move { p: dst })
+        }
     }
 
     /// The proof at `path` read straight off `value` as the fact `x`
@@ -16876,7 +17199,16 @@ impl<'a> Body<'a> {
                     }
                     self.fresh_bounds(p)
                 }
-                None => c::Place::Loc { x: self.local(*l) },
+                None => {
+                    let x = self.local(*l);
+                    if self.opaque_moves.contains(&x)
+                        && !self.seg.flow.whole.contains(&x)
+                        && !self.seg.flow.open.contains_key(&x)
+                    {
+                        self.moved_reads.push(e.node);
+                    }
+                    c::Place::Loc { x }
+                }
             }),
             // A text literal is an unsized constant place (text.lit.str).
             // Scope it to its owner, independently of worker or visit order.
@@ -17045,6 +17377,11 @@ impl<'a> Body<'a> {
             _ => {
                 let ty = self.ty(e)?;
                 let x = self.temp(ty);
+                if let Some(u) = self.source_use(e.node)
+                    && !u.linear.is_empty()
+                {
+                    self.opaque_linear.insert(x.clone(), u.linear.clone());
+                }
                 let p = c::Place::Loc { x };
                 self.expr_into(e, Dest::Place(p.clone(), e.node))?;
                 Ok(p)
@@ -17205,8 +17542,11 @@ impl<'a> Body<'a> {
             let g = format!("$semantic.{name}.{path}");
             // it is closed at the carrier and the issuer, the evidence of
             // whose bounds it holds (`semantic_memory`)
-            let mut evidence =
-                (self.tys).call_evidence(self.st, node, callee, None, &types, &[])?;
+            let mut evidence = (Types {
+                runtime_scope: &self.scope,
+                ..self.tys
+            })
+            .call_evidence(self.st, node, callee, None, &types, &[])?;
             let bounds = self.tys.env.bound_traits.get(path.as_str());
             let seen = |ps: std::ops::Range<usize>| {
                 let ps = bounds.and_then(|bs| bs.get(ps)).unwrap_or_default();
@@ -17228,7 +17568,11 @@ impl<'a> Body<'a> {
         let met = callee.impls.first().filter(|_| member);
         self.tys.stored_by(node, met)?;
         let selected = self.selected(node, met, &callee.types, &indices)?;
-        let mut target = (self.tys).call_target(self.st, node, callee, types, indices, selected)?;
+        let mut target = (Types {
+            runtime_scope: &self.scope,
+            ..self.tys
+        })
+        .call_target(self.st, node, callee, types, indices, selected)?;
         if target.types.iter().any(|u| large(self.st, u)) {
             // Core has functions at ordinary types only (RFC 0159)
             return unsupported(node, "generic code at a type that holds typed records");
@@ -18437,6 +18781,11 @@ impl<'a> Body<'a> {
                     None if opened.is_empty() => self.hole_at(e.node)?,
                     None => holes::written(prop.clone(), self.hole_at(e.node)?),
                 };
+                if let c::TmTree::Hole { id } = &value
+                    && !self.opaque.is_empty()
+                {
+                    self.mark_opaque_equalities(p, &format!("{}{id}.", search::OPAQUE_EQUALITY));
+                }
                 (prop, value, opened)
             }
             _ => {
@@ -19393,6 +19742,50 @@ impl<'a> Body<'a> {
                     logical: logical.into_iter().map(|(_, field)| field).collect(),
                 }
             }
+            // `core.any.construct`
+            K::AnyMk {
+                witnesses,
+                impls,
+                value,
+            } => {
+                let ty = self.ty(e)?;
+                let c::Ty::Any { binders, .. } = &ty else {
+                    return unsupported(e.node, "construction without a trait value type");
+                };
+                let tys = Types {
+                    runtime_scope: &self.scope,
+                    ..self.tys
+                };
+                let witnesses = tys.tys(self.st, e.node, witnesses)?;
+                if witnesses.len() != binders.len()
+                    || impls.len() != binders.iter().map(|b| b.0.len()).sum::<usize>()
+                {
+                    return unsupported(e.node, "trait value witnesses or evidence missing");
+                }
+                // Core checks each implementation at the receiver and
+                // the trait arguments instantiated with all witnesses.
+                let mut evidence = Vec::with_capacity(impls.len());
+                for (w, binder) in witnesses.iter().zip(binders) {
+                    for bound in c::any::bounds_at(self.st, &witnesses, &[], &binder.0) {
+                        let mut at = vec![w.clone()];
+                        at.extend(bound.args);
+                        evidence.push(tys.evidence(
+                            self.st,
+                            e.node,
+                            &impls[evidence.len()],
+                            &at,
+                            &[],
+                        )?);
+                    }
+                }
+                c::RVal::AnyMk {
+                    ty,
+                    witnesses,
+                    logical: vec![],
+                    evidence,
+                    o: self.operand(value)?,
+                }
+            }
             K::Variant { variant, fields } => c::RVal::Variant {
                 ty: self.ty(e)?,
                 v: variant.clone(),
@@ -19799,6 +20192,26 @@ impl<'a> Body<'a> {
             self.end_with(c::Stmt::Absurd { t }, vec![]);
             return Ok(());
         }
+        // A sole unguarded move is an irrefutable binding. Keep the
+        // arm in its lexical scope, like a let. A join around the open
+        // would require a consumed payload to be whole again.
+        if let [arm] = arms
+            && arm.guard.is_none()
+            && arm.name.is_none()
+            && matches!(arm.pat.kind, t::PatKind::Any { .. })
+            && !binds_alias(&arm.pat)
+        {
+            let scope = t::Block {
+                node: arm.pat.node,
+                ty: arm.body.ty,
+                stmts: vec![],
+                tail: None,
+            };
+            return self.block_with(&scope, false, |fx, _| {
+                fx.let_pattern(&arm.pat, scrutinee, None, None)?;
+                fx.expr_into(&arm.body, dest)
+            });
+        }
         let named = |a: &t::Arm| a.name.map(|h| (States::Named(h), true));
         let states: Vec<_> = arms.iter().map(named).collect();
         self.match_stating(scrutinee, arms, &states, dest)
@@ -20110,7 +20523,27 @@ impl<'a> Body<'a> {
                 place,
             } if let K::Local(x) = &place.kind => {
                 let owned = self.owned.contains_key(&self.names[x.0 as usize]);
-                (self.place(place)?, owned)
+                // The pattern consumes the source even when its hidden
+                // representation is Copy. Materialize the move just as for
+                // any other by-value expression, before splitting the pattern.
+                // Proof-bearing tuples are opened at their declaration:
+                // the expression alone has no proposition to reconstruct.
+                if !self.tys.has_proof(scrutinee.ty)
+                    && !matches!(self.tys.d.ty(scrutinee.ty), t::Ty::Tuple(_))
+                    && !matches!(self.tys.d.ty(scrutinee.ty), t::Ty::Adt {path,..}
+                        if declared(&self.tys.env.adts.0, self.tys.d.path_of(*path)).is_some())
+                    && self
+                        .owned
+                        .get(&self.names[x.0 as usize])
+                        .is_some_and(|ty| self.copy(ty))
+                {
+                    let x = self.fresh("t");
+                    let node = scrutinee.node;
+                    self.declare_with(&x, (node, scrutinee.ty), scrutinee, node)?;
+                    (c::Place::Loc { x }, true)
+                } else {
+                    (self.place(place)?, owned)
+                }
             }
             K::Call { .. } if self.dependent_call(scrutinee) => {
                 match self.dependent_call_temp(scrutinee)? {
@@ -20137,8 +20570,20 @@ impl<'a> Body<'a> {
     /// after them.
     fn match_rows<'e>(&mut self, rows: Vec<Row<'e>>, arms: &[ArmRef<'e>], dest: Dest) -> R<()> {
         let rows = self.normalize(rows)?;
-        let rows = self.hoist(rows)?;
+        let rows = self.hoist(rows, false)?;
         let leaves = self.count_leaves(rows.clone(), arms)?;
+        // an arm's code runs inside the `open` of its trait value
+        // patterns only when one path reaches it
+        if let Some(a) = arms
+            .iter()
+            .zip(&leaves)
+            .find(|(a, n)| **n > 1 && a.pat.is_some_and(has_any))
+        {
+            return unsupported(
+                a.0.node,
+                "a trait value pattern in an arm that more than one path reaches",
+            );
+        }
 
         // The code after the match, and a join point for each arm reached
         // on more than one path.
@@ -20650,7 +21095,16 @@ impl<'a> Body<'a> {
             });
         }
         let rows = self.normalize(rows)?;
-        let rows = self.hoist(rows)?;
+        // the trait values the pattern takes apart stay open for the
+        // bindings' scope: those it cannot open on every path are not
+        // taken apart here
+        let rows = self.hoist(rows, true)?;
+        if let Some(c) = rows.iter().flat_map(|r| &r.cols).find(|c| has_any(c.pat)) {
+            return unsupported(
+                c.pat.node,
+                "a trait value pattern in `let` under a pattern that may not match",
+            );
+        }
         // Product decomposition may leave no test at all. A jump here
         // would discard facts and owned permissions even though control
         // never splits. Keep these bindings in the current continuation.
@@ -20862,7 +21316,8 @@ impl<'a> Body<'a> {
                     | t::PatKind::Variant { .. }
                     | t::PatKind::Tuple(_)
                     | t::PatKind::Struct { .. }
-                    | t::PatKind::Slice { .. } => i += 1,
+                    | t::PatKind::Slice { .. }
+                    | t::PatKind::Any { .. } => i += 1,
                     // a match on a proof is only in a proof, which no
                     // run-time match is (`logic.prop.match`)
                     t::PatKind::Proof { .. } => {
@@ -20900,6 +21355,7 @@ impl<'a> Body<'a> {
             }
             let col = first.cols[0].clone();
             match self.step(&col)? {
+                Step::Open(params) => work.push(self.expand_any(rows, &col, &params, None)?),
                 Step::Product(fields) => work.push(self.expand(rows, &col, &fields)?),
                 Step::Elems(n) => {
                     let proof = self.id(&c::TmTree::Hole { id: 0 });
@@ -20955,6 +21411,12 @@ impl<'a> Body<'a> {
                     self.open_product(&col)?;
                 }
                 let rows = self.expand(rows, &col, &fields)?;
+                self.tree(rows, arms, exits, end, depth, dest, arrivals)
+            }
+            // the rest of the path, the arm's code included, is the body
+            // of the `open`, which every exit closes
+            Step::Open(params) => {
+                let rows = self.expand_opened(rows, &col, &params)?;
                 self.tree(rows, arms, exits, end, depth, dest, arrivals)
             }
             Step::Elems(n) => {
@@ -21386,6 +21848,18 @@ impl<'a> Body<'a> {
                 continue;
             }
             let ty = self.binder_ty(node, *x)?;
+            let consume = self.copy(&ty)
+                && *how == Binding::Value
+                && self
+                    .source_use(self.locals[x.0 as usize].node)
+                    .is_some_and(|u| u.by_move);
+            if consume {
+                self.note_opaque_read(node, place);
+                self.moved(node, place)?;
+                if let c::Place::Loc { x } = place {
+                    self.opaque_moves.insert(x.clone());
+                }
+            }
             let o = if self.copy(&ty) {
                 c::Operand::Copy { p: place.clone() }
             } else if *how == Binding::Value {
@@ -21415,6 +21889,9 @@ impl<'a> Body<'a> {
                 self.declare(name.clone(), ty);
             }
             self.write(c::Place::Loc { x: name }, r);
+            if consume {
+                self.push(Frame::Clear { p: place.clone() });
+            }
         }
         Ok(())
     }
@@ -21940,20 +22417,227 @@ impl<'a> Body<'a> {
 
     /// Take apart, before the join points of a tree are declared, the
     /// products its first row starts with: they are taken apart on every
-    /// path, so each arrival has them as the join point does.
-    fn hoist<'e>(&mut self, mut rows: Vec<Row<'e>>) -> R<Vec<Row<'e>>> {
+    /// path, so each arrival has them as the join point does. With
+    /// `opens`, the trait values too: the code after the join points is
+    /// then in the `open`, and the opened place stays open in the scope
+    /// around (a `let`'s bindings).
+    fn hoist<'e>(&mut self, mut rows: Vec<Row<'e>>, opens: bool) -> R<Vec<Row<'e>>> {
         loop {
             let Some(col) = rows.first().and_then(|r| r.cols.first()).cloned() else {
                 return Ok(rows);
             };
-            let Step::Product(fields) = self.step(&col)? else {
-                return Ok(rows);
-            };
-            if col.by_value {
-                self.open_product(&col)?;
+            match self.step(&col)? {
+                Step::Product(fields) => {
+                    if col.by_value {
+                        self.open_product(&col)?;
+                    }
+                    rows = self.expand(rows, &col, &fields)?;
+                }
+                Step::Open(params) if opens => {
+                    rows = self.expand_opened(rows, &col, &params)?;
+                }
+                _ => return Ok(rows),
             }
-            rows = self.expand(rows, &col, &fields)?;
         }
+    }
+
+    /// Record a move out of `place` where it is in an open trait value's
+    /// payload: a move of the whole payload leaves the open place, an
+    /// owned local, moved-out (`core.any.exit`); a move of a part of it is
+    /// not taken apart here.
+    fn payload_moved(&mut self, node: t::NodeId, place: &c::Place) -> R<()> {
+        let mut q = place;
+        let mut whole = true;
+        loop {
+            match q {
+                c::Place::AnyPayload { p } => {
+                    if !whole {
+                        return unsupported(node, "moving a part of a trait value's payload");
+                    }
+                    let entry = self
+                        .any_opens
+                        .iter()
+                        .find(|(e, o)| *o == &**p && self.seg.flow.scope.contains(e))
+                        .map(|(e, _)| e.clone());
+                    if let Some(e) = entry {
+                        self.seg.flow.whole.remove(&e);
+                    }
+                    if let c::Place::Loc { x } = &**p {
+                        self.seg.flow.whole.remove(x);
+                    }
+                    return Ok(());
+                }
+                c::Place::Field { p, .. } | c::Place::Payload { p, .. } => {
+                    whole = false;
+                    q = p;
+                }
+                _ => return Ok(()),
+            }
+        }
+    }
+
+    /// Open the trait value place of `col` for the rest of the path
+    /// (`core.any.open`), naming its binders `params`: each is a type
+    /// parameter with its binder's bounds from here on, and a scope entry
+    /// closes the place where the path leaves the scope.
+    fn open_any(&mut self, col: &Col, params: &[String]) -> R<c::Place> {
+        let at = mem::replace(&mut self.at, col.pat.node);
+        let r = (|| {
+            let p = col.place.clone();
+            // Core opens a root or a field already unpacked by value.
+            // Give a borrowed field or variant payload a root for the
+            // duration of the opening, including all exits from its arm.
+            let held = if !col.by_value
+                && matches!(
+                    p,
+                    c::Place::Field { .. } | c::Place::Payload { .. } | c::Place::Elem { .. }
+                ) {
+                let exclusive = pat_bindings(col.pat)
+                    .iter()
+                    .any(|(_, mode)| *mode == t::BindMode::ByRefMut);
+                let h = self.hold_place(p.clone(), exclusive);
+                if !exclusive {
+                    self.shared.insert(h.clone());
+                }
+                Some(h)
+            } else {
+                None
+            };
+            let p = held.as_ref().map_or(p, |x| c::Place::Loc { x: x.clone() });
+            let mut q = &p;
+            while let c::Place::Field { p: inner, .. } = q {
+                q = inner;
+            }
+            if !matches!(q, c::Place::Loc { .. }) {
+                return unsupported(
+                    col.pat.node,
+                    "a trait value pattern on a part of this value",
+                );
+            }
+            let ty = self.tys.ty(self.st, col.pat.node, col.ty)?;
+            let c::Ty::Any { binders, .. } = &ty else {
+                return unsupported(col.pat.node, "a trait value pattern of this type");
+            };
+            if binders.len() != params.len() {
+                return unsupported(col.pat.node, "a trait value pattern of this type");
+            }
+            let cs: Vec<c::Ty> = params
+                .iter()
+                .map(|x| c::Ty::Param {
+                    name: x.as_str().into(),
+                })
+                .collect();
+            for (x, b) in params.iter().zip(binders) {
+                self.scope.push(c::TyParam {
+                    name: x.as_str().into(),
+                    r#const: false,
+                    phantom: false,
+                    bounds: c::any::bounds_at(self.st, &cs, &[], &b.0),
+                    maybe_linear: b.1.maybe_linear,
+                    maybe_local: b.1.maybe_local,
+                    copy: false,
+                });
+            }
+            self.push(Frame::OpenAny {
+                p: p.clone(),
+                ty,
+                types: params.to_vec(),
+            });
+            let entry = self.fresh("open");
+            self.seg.flow.scope.push(entry.clone());
+            self.seg.flow.whole.insert(entry.clone());
+            // Opening a temporary keeps its storage alive until the
+            // matching pack. The open entry and the root have distinct
+            // names, so end_temps must preserve both.
+            if let Some(x) = root(&p)
+                && is_temp(x)
+            {
+                self.alias_temps.insert(x.to_owned());
+            }
+            if let Some(h) = held {
+                self.any_holds.insert(entry.clone(), h);
+            }
+            self.any_opens.insert(entry, p.clone());
+            Ok(p)
+        })();
+        self.at = at;
+        r
+    }
+
+    /// An owned product pattern consumes the payload as a unit. Move it
+    /// into a local before unpacking fields so that partial moves and drops
+    /// have a root, and the now-empty package is not packed again.
+    fn expand_opened<'e>(
+        &mut self,
+        rows: Vec<Row<'e>>,
+        col: &Col<'e>,
+        params: &[String],
+    ) -> R<Vec<Row<'e>>> {
+        let opened = self.open_any(col, params)?;
+        let mut local = Some(c::Place::AnyPayload {
+            p: Box::new(opened),
+        });
+        if col.by_value
+            && let t::PatKind::Any { sub, .. } = &col.pat.kind
+            && matches!(sub.kind, t::PatKind::Struct { .. } | t::PatKind::Tuple(_))
+        {
+            let ty = self.body_ty(sub.node, sub.ty)?;
+            let p = c::Place::AnyPayload {
+                p: Box::new(col.place.clone()),
+            };
+            let o = if self.copy(&ty) {
+                c::Operand::Copy { p }
+            } else {
+                self.moved(sub.node, &p)?;
+                c::Operand::Move { p }
+            };
+            let dst = c::Place::Loc { x: self.temp(ty) };
+            self.write(dst.clone(), c::RVal::Use { o });
+            local = Some(dst);
+        }
+        self.expand_any(rows, col, params, local)
+    }
+
+    /// Replace the trait value pattern at the place of `col` in every row
+    /// by its payload's pattern, at the payload place. Every row names
+    /// the binders as `params` do.
+    fn expand_any<'e>(
+        &self,
+        rows: Vec<Row<'e>>,
+        col: &Col<'e>,
+        params: &[String],
+        local: Option<c::Place>,
+    ) -> R<Vec<Row<'e>>> {
+        let mut out = vec![];
+        for mut row in rows {
+            if let Some(i) = row.cols.iter().position(|c| c.place == col.place) {
+                let c0 = row.cols.remove(i);
+                let t::PatKind::Any { params: names, sub } = &c0.pat.kind else {
+                    return unsupported(c0.pat.node, "this pattern");
+                };
+                if names != params {
+                    return unsupported(
+                        c0.pat.node,
+                        "two trait value patterns on one value that name its types differently",
+                    );
+                }
+                row.cols.insert(
+                    i,
+                    Col {
+                        place: local.clone().unwrap_or_else(|| c::Place::AnyPayload {
+                            p: Box::new(c0.place.clone()),
+                        }),
+                        by_value: col.by_value,
+                        ty: sub.ty,
+                        pat: sub,
+                        known: None,
+                        copied: c0.copied,
+                    },
+                );
+            }
+            out.push(row);
+        }
+        self.normalize(out)
     }
 
     /// How the first row's literal or range at `col` splits `rows`: by
@@ -22088,6 +22772,7 @@ impl<'a> Body<'a> {
                 };
                 Step::Test(vs.clone())
             }
+            t::PatKind::Any { params, .. } => Step::Open(params.clone()),
             _ => return unsupported(col.pat.node, "this pattern"),
         })
     }
@@ -22346,6 +23031,9 @@ impl<'a> Body<'a> {
 
 enum Step {
     Product(Vec<String>),
+    /// A trait value pattern: the place is opened with these names for
+    /// its binders, and its payload matched.
+    Open(Vec<String>),
     /// A slice pattern on an array of `n` `Copy` elements: the elements it
     /// names are copied out, each at an index shown in bounds.
     Elems(u64),
@@ -22512,7 +23200,7 @@ fn pat_bindings(p: &t::Pat) -> Vec<(t::LocalId, t::BindMode)> {
                     go(r, out);
                 }
             }
-            t::PatKind::Deref(p) => go(p, out),
+            t::PatKind::Deref(p) | t::PatKind::Any { sub: p, .. } => go(p, out),
             t::PatKind::Proof {
                 witnesses, names, ..
             } => {
@@ -22539,6 +23227,32 @@ fn binds_alias(p: &t::Pat) -> bool {
 /// A name a winning arm binds, the place it is bound from, and whether
 /// it is still provisional (an alias of the place, not yet a copy).
 type CommitBind = (t::LocalId, c::Place, bool);
+
+/// Whether a trait value pattern is in `p`.
+fn has_any(p: &t::Pat) -> bool {
+    match &p.kind {
+        t::PatKind::Any { .. } => true,
+        t::PatKind::Bind { sub, .. } => sub.as_deref().is_some_and(has_any),
+        t::PatKind::Tuple(ps) | t::PatKind::Variant { fields: ps, .. } | t::PatKind::Or(ps) => {
+            ps.iter().any(has_any)
+        }
+        t::PatKind::Struct { fields, .. } => fields.iter().any(|(_, p)| has_any(p)),
+        t::PatKind::Slice {
+            prefix,
+            rest,
+            suffix,
+        } => prefix
+            .iter()
+            .chain(suffix)
+            .chain(rest.as_deref())
+            .any(has_any),
+        t::PatKind::Deref(p) => has_any(p),
+        t::PatKind::Proof { .. }
+        | t::PatKind::Wild
+        | t::PatKind::Lit(_)
+        | t::PatKind::Range { .. } => false,
+    }
+}
 
 fn pat_locals(p: &t::Pat) -> Vec<t::LocalId> {
     pat_bindings(p)

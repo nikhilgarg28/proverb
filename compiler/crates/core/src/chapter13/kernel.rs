@@ -1266,9 +1266,7 @@ impl Ty {
                     .map(|(bounds, b)| {
                         let bounds = bounds
                             .iter()
-                            .map(|(i, args)| {
-                                (*i, args.iter().map(|u| u.map_free(st, d, f)).collect())
-                            })
+                            .map(|b| b.map(|u| u.map_free(st, d, f)))
                             .collect();
                         (bounds, *b)
                     })
@@ -1380,10 +1378,7 @@ impl Ty {
                 binders: binders
                     .iter()
                     .map(|(bounds, d)| {
-                        let bounds = bounds
-                            .iter()
-                            .map(|(i, args)| (*i, all(st, args, f).into()))
-                            .collect();
+                        let bounds = bounds.iter().map(|b| b.map(|t| t.map_ev(st, f))).collect();
                         (bounds, *d)
                     })
                     .collect(),
@@ -1466,7 +1461,7 @@ impl Ty {
                 binders: binders
                     .iter()
                     .map(|(bounds, d)| {
-                        let bounds = bounds.iter().map(|(i, args)| (*i, all(args).into()));
+                        let bounds = bounds.iter().map(|b| b.map(|t| t.subst_types(types)));
                         (bounds.collect(), *d)
                     })
                     .collect(),
@@ -1562,7 +1557,7 @@ impl Ty {
                     .map(|(bounds, d)| {
                         let bounds = bounds
                             .iter()
-                            .map(|(i, args)| (*i, all(st, args).into()))
+                            .map(|b| b.map(|t| t.subst(st, types, s)))
                             .collect();
                         (bounds, *d)
                     })

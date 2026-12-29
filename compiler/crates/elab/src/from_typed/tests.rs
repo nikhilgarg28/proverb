@@ -66,6 +66,7 @@ impl B {
     fn local(&mut self, name: &str, ty: TyId) -> LocalId {
         let node = self.node();
         self.locals.push(t::LocalDecl {
+            opaque_linear: false,
             name: name.into(),
             ty,
             mutable: false,
@@ -253,6 +254,7 @@ impl B {
             tys: b.tys,
             terms: b.terms,
             kind: t::DeclKind::Fn(t::FnDecl {
+                opaque: vec![],
                 passed_on: vec![],
                 type_params: vec![],
                 wheres: vec![],
@@ -1170,6 +1172,7 @@ fn values_of_a_type_parameter_are_dropped_at_the_return() {
     };
     f.type_params = vec![t::TyParam {
         name: "T".into(),
+        closed: false,
         r#const: false,
         bounds: vec![],
         default: None,
@@ -1205,6 +1208,7 @@ fn generic_opt() -> t::TypedDecl {
         kind: t::DeclKind::Enum(t::EnumDecl {
             type_params: vec![t::TyParam {
                 name: "T".into(),
+                closed: false,
                 r#const: false,
                 bounds: vec![],
                 default: None,
@@ -1258,6 +1262,7 @@ fn a_value_of_a_generic_enum_is_dropped_by_cases() {
     };
     f.type_params = vec![t::TyParam {
         name: "T".into(),
+        closed: false,
         r#const: false,
         bounds: vec![],
         default: None,
@@ -1291,6 +1296,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
     let slot = b.path("app::Slot");
     let param = t::TyParam {
         name: "T".into(),
+        closed: false,
         r#const: false,
         bounds: vec![],
         default: None,
@@ -1379,6 +1385,7 @@ fn a_value_of_a_type_parameter_returned_is_not_dropped() {
     };
     f.type_params = vec![t::TyParam {
         name: "T".into(),
+        closed: false,
         r#const: false,
         bounds: vec![],
         default: None,
@@ -1398,6 +1405,7 @@ fn generic(mut d: t::TypedDecl) -> t::TypedDecl {
     };
     f.type_params = vec![t::TyParam {
         name: "T".into(),
+        closed: false,
         r#const: false,
         bounds: vec![],
         default: None,
@@ -1511,6 +1519,7 @@ fn moving_a_struct_field_out_drops_the_others() {
     let two = b.path("app::Two");
     let param = t::TyParam {
         name: "T".into(),
+        closed: false,
         r#const: false,
         bounds: vec![],
         default: None,
@@ -1608,6 +1617,7 @@ fn generic_choice() -> t::TypedDecl {
         kind: t::DeclKind::Enum(t::EnumDecl {
             type_params: vec![t::TyParam {
                 name: "T".into(),
+                closed: false,
                 r#const: false,
                 bounds: vec![],
                 default: None,
@@ -1916,10 +1926,12 @@ fn a_trait_and_its_implementation_reach_core() {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Fn(t::FnDecl {
+            opaque: vec![],
             passed_on: vec![],
             wheres: vec![],
             type_params: vec![t::TyParam {
                 name: "Self".into(),
+                closed: false,
                 r#const: false,
                 bounds: vec![t::TraitRef {
                     indices: vec![],
@@ -3115,6 +3127,7 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
             t::DeclKind::Enum(t::EnumDecl {
                 type_params: vec![t::TyParam {
                     name: "A".into(),
+                    closed: false,
                     r#const: false,
                     bounds: vec![],
                     default: None,

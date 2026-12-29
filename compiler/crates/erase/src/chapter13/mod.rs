@@ -247,6 +247,7 @@ pub(crate) struct Cx<'p> {
     overridden: std::sync::OnceLock<Arc<Overridden>>,
     /// [`Cx::may_misalign`], once it is asked for.
     may_misalign: std::sync::OnceLock<FxSet<Name>>,
+    inline: std::sync::OnceLock<c::any::InlineParameters>,
     /// The target the program is erased for: its pointer width sizes
     /// pointers, `usize` and every size and offset.
     pub(crate) target: proverb_target::Target,
@@ -407,6 +408,7 @@ impl<'p> Cx<'p> {
             prebuilt: 0,
             overridden: Default::default(),
             may_misalign: Default::default(),
+            inline: Default::default(),
         };
         for decl in &p.statics {
             let storage = match decl.init.text() {
@@ -617,7 +619,8 @@ impl Instance {
             | InstanceKey::Shared(_)
             | InstanceKey::Glue(_)
             | InstanceKey::RecordDrop(_)
-            | InstanceKey::SharedTupleGlue(_) => {}
+            | InstanceKey::SharedTupleGlue(_)
+            | InstanceKey::SharedArrayGlue(_) => {}
         }
     }
 }
@@ -662,6 +665,7 @@ pub enum InstanceKey {
     /// A struct or enum and its const arguments.
     SharedNamedGlue(Name, Vec<u64>),
     SharedTupleGlue(usize),
+    SharedArrayGlue(u64),
 }
 
 /// The one copy of a key, by which instances are compared.

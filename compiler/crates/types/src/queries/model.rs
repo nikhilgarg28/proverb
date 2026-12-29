@@ -11,6 +11,8 @@ use std::sync::Arc;
 pub enum Param {
     /// a trait's `Self`
     Own,
+    /// The identity of a Some result at the arguments of one call.
+    Opaque(crate::ty::Ty),
     /// by position among the declared ones
     At(u32),
     /// a logical parameter that an associated type has of its own, by its

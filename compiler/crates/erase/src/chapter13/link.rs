@@ -917,7 +917,7 @@ fn to_ty(t: &RTy) -> Ty {
                     (
                         group
                             .iter()
-                            .map(|i| (c::Name::new(i), List::new()))
+                            .map(|i| c::AnyBound(c::Name::new(i), List::new(), List::new()))
                             .collect(),
                         c::BinderMarks::default(),
                     )

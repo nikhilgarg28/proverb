@@ -230,7 +230,7 @@ def heldDrop (r : RVal KTm KTy) : String × Sg × S :=
      dropDef := true },
    .var "n" u32 (.assign (loc "n") r (.ret (.const .unit) [])))
 /-- `Any<|S: Walk| Held<S, T>>` -/
-def anyHeld : Ty := .any [([("Walk", [])], false)] [] (held (B 0) T (walkEv (B 0)))
+def anyHeld : Ty := .any [([("Walk", [], [])], false)] [] (held (B 0) T (walkEv (B 0)))
 /-- `fn end_held<T>(k: Any<|S: Walk| Held<S, T>>) -> u32 { drop(k); 0 }` -/
 def endHeld : String × Sg × S :=
   ("end_held", { typeParams := [tyParam "T"], params := [("k", .val, anyHeld)], ret := .owned u32 },
@@ -298,7 +298,7 @@ def ofWrap : Impl :=
   { name := "of_wrap", typeParams := [tyParam "T"], ty := wrap T, trait := "Of", witness := star
     assocTys := [("Out", keep T)] }
 
-def holding (a : Ty) : Ty := .any [([("Holds", [a])], false)] [] u32
+def holding (a : Ty) : Ty := .any [([("Holds", [a], [])], false)] [] u32
 def holdsEv (a : Ty) : Ev := .impl "holds_u8" [a] [] []
 
 def cases : List Case := [
@@ -328,7 +328,7 @@ def cases : List Case := [
   { name := "a trait value type with a body 128 deep", fns := [need]
     deep := some (127, 0, go "need" [any1 [] T]), refused := some "deep_0" },
   { name := "a trait value type whose bound names a type 128 deep", fns := [need]
-    deep := some (127, 0, go "need" [.any [([("Mix", [T])], false)] [] u8]), refused := some "deep_0" },
+    deep := some (127, 0, go "need" [.any [([("Mix", [T], [])], false)] [] u8]), refused := some "deep_0" },
   { name := "the address of a function at a larger type"
     fns := [fn "f" [tyParam "T"] (.var "p" (.fnPtr [] [] u32)
       (.assign (loc "p") (.use (.fnAddr "f" [wrap T] [])) zero))]
@@ -440,7 +440,7 @@ def cases : List Case := [
     deep := some (0, 126, hide "v" (holding u8) u8 [holdsEv u8] <| hide "w" (holding K) u8 [holdsEv K] zero) },
   { name := "a member's own type whose associated type is another one of its types"
     traits := [linksTrait], impls := [linksImpl], fns := [need, linksFn, nextFn]
-    deep := some (0, 127, hide "v" (.any [([("Links", [K])], false)] [] u32) u8 [.impl "links_u8" [K] [] []] zero)
+    deep := some (0, 127, hide "v" (.any [([("Links", [K], [])], false)] [] u32) u8 [.impl "links_u8" [K] [] []] zero)
     refused := some "next" },
   { name := "a trait value whose hidden type has an associated type with a drop that grows"
     traits := [ofTrait], impls := [ofWrap]

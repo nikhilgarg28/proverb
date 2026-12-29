@@ -2,7 +2,7 @@
 //! selected graph before replay, so changed and newly missing bindings are
 //! observable even when the function's text is identical.
 
-use crate::check::{Body, BodyCall, BodyLocal, FnResult};
+use crate::check::{Body, BodyCall, BodyConstruction, BodyLocal, FnResult};
 use crate::identity::{Identities, Identity};
 use crate::queries::ScopeEntry;
 use crate::ty::{FastMap, Interner, Ty, Types, View, import_type};
@@ -212,6 +212,7 @@ impl Export {
 
     pub fn summary(&self) -> FnResult {
         FnResult {
+            hidden: None,
             locals: self.locals.clone(),
             callees: self.callees.clone(),
             exposure: self.exposure.clone(),
@@ -1522,8 +1523,8 @@ pub(crate) fn lists_at(content: Revision) -> Revision {
 /// these revisions.
 pub(crate) fn entry_at(content: Revision, dependencies: Revision) -> Revision {
     let mut hash = Hasher::new();
-    // Cached bodies retain the selected primitive operation and operand.
-    hash.update(b"typed entry v3");
+    // Cached bodies now include trait value witnesses and their evidence.
+    hash.update(b"typed entry v4");
     hash.update(&content);
     hash.update(&dependencies);
     finish(hash)
@@ -1585,6 +1586,9 @@ pub(crate) struct CheckedBody {
     prop_types: Vec<(u32, Vec<Ty>)>,
     unwritten: Vec<u32>,
     opened: Vec<crate::check::BodyOpened>,
+    /// the hidden types of a `Some` result
+    hidden: Option<Vec<Ty>>,
+    let_hidden: Vec<(u32, Ty, bool)>,
     summaries: Vec<(Span, String, String)>,
     /// warnings about the body (RFC 0050 W1: stored with the result),
     /// with spans from the declaration's start
@@ -1592,6 +1596,41 @@ pub(crate) struct CheckedBody {
     /// The declaration was checked as logical code. This carries types,
     /// never proof terms or an admission verdict.
     logical: bool,
+    constructions: Vec<BodyConstruction>,
+}
+
+impl BodyConstruction {
+    fn relocate_types(
+        &self,
+        node: impl Fn(u32) -> Option<u32>,
+        ty: &mut impl FnMut(Ty) -> Option<Ty>,
+    ) -> Option<Self> {
+        Some(Self {
+            node: node(self.node)?,
+            witnesses: self
+                .witnesses
+                .iter()
+                .copied()
+                .map(&mut *ty)
+                .collect::<Option<_>>()?,
+            impls: self
+                .impls
+                .iter()
+                .map(|c| c.map_types(ty))
+                .collect::<Option<_>>()?,
+        })
+    }
+
+    fn relocate_names(
+        &mut self,
+        mut item: impl FnMut(ItemId) -> Option<ItemId>,
+        mut implementation: impl FnMut(ImplId) -> Option<ImplId>,
+    ) -> Option<()> {
+        for evidence in &mut self.impls {
+            *evidence = evidence.map_names(&mut item, &mut implementation)?;
+        }
+        Some(())
+    }
 }
 
 /// Move every span of a diagnostic by `by` bytes; none if one would leave
@@ -1662,6 +1701,11 @@ pub(crate) fn encode_body(
         .iter()
         .map(|&index| node(index))
         .collect::<Option<Vec<_>>>()?;
+    let mut constructions = body
+        .constructions
+        .iter()
+        .map(|c| c.relocate_types(node, &mut |t| Some(ty(t))))
+        .collect::<Option<Vec<_>>>()?;
     let opened = body
         .opened
         .iter()
@@ -1688,6 +1732,19 @@ pub(crate) fn encode_body(
         .iter()
         .map(|&index| node(index))
         .collect::<Option<Vec<_>>>()?;
+    let hidden = checked.hidden.as_ref().map(|h| {
+        let mut memo = FastMap::default();
+        h.types
+            .iter()
+            .map(|&t| import_type(&mut arena, h.view(), t, &mut memo))
+            .collect()
+    });
+    let mut ty = |ty| import_type(&mut arena, from, ty, &mut memo);
+    let let_hidden = body
+        .let_hidden
+        .iter()
+        .map(|&(p, t, copy)| (p, ty(t), copy))
+        .collect();
     let prop_types = sorted(&body.prop_types)
         .into_iter()
         .map(|(&index, types)| Some((node(index)?, types.iter().copied().map(&mut ty).collect())))
@@ -1775,7 +1832,7 @@ pub(crate) fn encode_body(
             .name(identities.item(world, id))
             .map(ItemId)
     };
-    let fn_name = |id: FnId| {
+    let mut fn_name = |id: FnId| {
         let f = sigs.fns.get(id.0 as usize)?;
         naming
             .borrow_mut()
@@ -1789,12 +1846,19 @@ pub(crate) fn encode_body(
             .name(identities.of(d.file, d.node))
             .map(ImplId)
     };
-    arena.map_items(node, &mut |id, token| {
-        if let Some(token) = token {
-            *token = token.checked_sub(world.items.get(id.0 as usize)?.node)?;
-        }
-        item(id)
-    })?;
+    arena.map_items(
+        node,
+        &mut |id, token| {
+            if let Some(token) = token {
+                *token = token.checked_sub(world.items.get(id.0 as usize)?.node)?;
+            }
+            item(id)
+        },
+        &mut fn_name,
+    )?;
+    for c in &mut constructions {
+        c.relocate_names(item, impl_name)?;
+    }
     let calls: Vec<EncodedCall> = calls
         .into_iter()
         .map(
@@ -1865,6 +1929,9 @@ pub(crate) fn encode_body(
         prop_types,
         unwritten,
         opened,
+        hidden,
+        let_hidden,
+        constructions,
         summaries,
         warnings: checked
             .diags
@@ -1905,6 +1972,9 @@ pub(crate) fn decode_body(
         prop_types,
         unwritten,
         opened,
+        hidden,
+        let_hidden,
+        constructions,
         summaries,
         implementations,
         warnings,
@@ -1916,20 +1986,24 @@ pub(crate) fn decode_body(
     // every name must still be declared, as the same kind of declaration
     let place = |k: u32| identities.locate(names.get(k as usize)?);
     let item = |id: ItemId| identities.item_of(names.get(id.0 as usize)?);
-    let fn_of = |id: FnId| current.function_at(place(id.0)?);
+    let mut fn_of = |id: FnId| current.function_at(place(id.0)?);
     let impl_of = |id: ImplId| current.impl_at(place(id.0)?);
     let node = |relative| {
         decl.index()
             .checked_add(relative)
             .filter(|&index| index < decl.end_index())
     };
-    arena.map_items(node, &mut |id, token| {
-        let current = item(id)?;
-        if let Some(token) = token {
-            *token = token.checked_add(world.items[current.0 as usize].node)?;
-        }
-        Some(current)
-    })?;
+    arena.map_items(
+        node,
+        &mut |id, token| {
+            let current = item(id)?;
+            if let Some(token) = token {
+                *token = token.checked_add(world.items[current.0 as usize].node)?;
+            }
+            Some(current)
+        },
+        &mut fn_of,
+    )?;
     let implementations = implementations
         .into_iter()
         .map(impl_of)
@@ -1957,6 +2031,13 @@ pub(crate) fn decode_body(
         .into_iter()
         .map(node)
         .collect::<Option<Vec<_>>>()?;
+    let constructions = constructions
+        .into_iter()
+        .map(|mut c| {
+            c.relocate_names(item, impl_of)?;
+            c.relocate_types(node, &mut ty)
+        })
+        .collect::<Option<Vec<_>>>()?;
     let opened = opened
         .into_iter()
         .map(|o| {
@@ -1976,6 +2057,10 @@ pub(crate) fn decode_body(
             ))
         })
         .collect::<Option<_>>()?;
+    let let_hidden = let_hidden
+        .into_iter()
+        .map(|(p, t, copy)| Some((p, ty(t)?, copy)))
+        .collect::<Option<Vec<_>>>()?;
     let pats = pats
         .into_iter()
         .map(|(index, value)| Some((node(index)?, ty(value)?)))
@@ -2098,16 +2183,20 @@ pub(crate) fn decode_body(
         to_int,
         prop_types,
         unwritten,
+        let_hidden,
         opened,
+        constructions,
     });
     let (body, logical) = if logical { (None, body) } else { (body, None) };
     let exposure = exposure
         .iter()
         .map(|u| u.relocate(item, fn_of, node))
         .collect::<Option<_>>()?;
+    let hidden = hidden.map(|types| crate::check::HiddenTypes::new(from, &types));
     Some(FnResult {
         exposure,
         callees,
+        hidden,
         body,
         locals: summaries,
         diags: warnings

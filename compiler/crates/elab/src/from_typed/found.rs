@@ -314,7 +314,10 @@ impl<'b> Body<'b> {
                     _ => Ok(None),
                 }
             }
-            t::PatKind::Tuple(_) | t::PatKind::Slice { .. } | t::PatKind::Proof { .. } => Ok(None),
+            t::PatKind::Any { .. }
+            | t::PatKind::Tuple(_)
+            | t::PatKind::Slice { .. }
+            | t::PatKind::Proof { .. } => Ok(None),
         }
     }
 

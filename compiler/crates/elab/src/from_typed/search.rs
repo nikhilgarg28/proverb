@@ -447,6 +447,10 @@ fn check_scope(
 
 pub(super) const END_FACT: &str = "$end.";
 
+/// A goal about a source-level opaque type. Its concrete model may have
+/// extra definitional equalities unavailable to callers.
+pub(super) const OPAQUE_EQUALITY: &str = "$opaque.eq.";
+
 /// The marker fact `{WRITTEN_FACT}{n}.{x}` (a `True`, erased) names the
 /// written proof `x` that the hole `n` of [`super::holes::written_proof`] stands
 /// for.
@@ -543,6 +547,43 @@ fn unrepresented(st: &Store, a: &c::LogicalTy) -> bool {
     })
 }
 
+/// Search the unmarked parts normally. At an opaque equality allow a
+/// stated fact or identity of the two terms, without converting distinct
+/// terms through the private model of the witness.
+fn opaque_goal(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+    name: &str,
+) -> Option<Tm> {
+    if !l.iter().any(|(x, _)| x.starts_with(name)) {
+        return check(k, st, l, &prop(goal), &mut None);
+    }
+    if let Some(h) = by_a_fact(st, l, goal) {
+        return Some(h);
+    }
+    let (head, _, args) = spine(st, goal)?;
+    let side = |st: &mut Store, p, i| opaque_goal(k, st, l, p, &format!("{name}{i}"));
+    match (head, &args[..]) {
+        ("Eq", &[_, a, b]) if a == b => reflexivity(k, st, l, goal),
+        ("And", &[p, q]) => {
+            let hp = side(st, p, 0)?;
+            let hq = side(st, q, 1)?;
+            Some(tm!(st, ["And.intro" p q hp hq]))
+        }
+        ("Or", &[p, q]) => {
+            if let Some(h) = side(st, p, 0) {
+                Some(tm!(st, ["Or.inl" p q h]))
+            } else {
+                let h = side(st, q, 1)?;
+                Some(tm!(st, ["Or.inr" p q h]))
+            }
+        }
+        _ => None,
+    }
+}
+
 /// The proof of `a` for the hole `id`, which has no request, or why
 /// arithmetic did not find one.
 fn solve_id(
@@ -621,6 +662,14 @@ impl c::check::Search for FactSearch {
         if let Some(request) = context.request {
             let proof = super::strategy::prove(self, kernel, st, &l, request, a);
             return proof.map_err(Some);
+        }
+        if l.last()
+            .is_some_and(|(x, _)| x.starts_with(OPAQUE_EQUALITY))
+        {
+            let name = format!("{OPAQUE_EQUALITY}{id}.");
+            if l.iter().any(|(x, _)| x.starts_with(&name)) {
+                return opaque_goal(kernel, st, &l, prop_of(a).ok_or(None)?, &name).ok_or(None);
+            }
         }
         let found = solve_id(id, kernel, st, &l, a);
         // The kernel reads no goal about such a value, so a proof found

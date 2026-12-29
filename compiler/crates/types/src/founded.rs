@@ -1472,7 +1472,14 @@ pub(crate) fn instance_evidence(
                 receiver: store.subst(b.receiver, args),
                 arguments: b.arguments.iter().map(|t| store.subst(*t, args)).collect(),
             };
-            out.push(solver.evidence(store, &goal));
+            // De Bruijn variables name a binder of the enclosing Any, outside
+            // this function's assumptions. Retain the required application.
+            // Elaboration must find its path in that specific binder's bounds.
+            let met = solver.evidence(store, &goal).or_else(|| {
+                matches!(store.kind(goal.receiver), Kind::BoundVar(..))
+                    .then_some(crate::check::CallImpl::Bound(goal))
+            });
+            out.push(met);
         }
     }
     out

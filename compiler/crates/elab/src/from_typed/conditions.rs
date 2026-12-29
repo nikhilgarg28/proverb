@@ -880,7 +880,7 @@ impl<'b> Body<'b> {
                         arm,
                     };
                     let rows = fx.normalize(vec![row(vec![tested], 0), row(vec![], 1)])?;
-                    let rows = fx.hoist(rows)?;
+                    let rows = fx.hoist(rows, false)?;
                     let depth = scope.len();
                     fx.tree(
                         rows,

@@ -4313,6 +4313,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     need!(
                         s.held().all(|e| !on_payload.prefix_of(e.0)),
                         Rule::AnyClose,
+                        Cause::HeldPayload,
                         "a hold on the payload is in force"
                     );
                     let x = self.fresh(&s)?;
@@ -4454,9 +4455,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let u = super::any::any_at(self.st, &cs, &ts, body_ty);
                 let snap = k.snap(self.st, &u);
                 let payload = Content::Whole(var(self.st, &e));
-                let s1 = self
-                    .writes(s, &rp, Content::AnyOpen(m, w, u, Box::new(payload)))?
-                    .add_logic([(e, snap)]);
+                let s1 = self.writes(s, &rp, Content::AnyOpen(m, w, u, Box::new(payload)))?;
                 // `openedState`
                 let mut s1 = s1;
                 for (x, b) in names.iter().zip(binders) {
@@ -4476,6 +4475,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         .zip(ls)
                         .map(|(x, a)| (x.clone(), a.subst(self.st, &terms))),
                 );
+                // The payload snapshot can refer to any of the opened
+                // binders. Introduce it only after its dependencies.
+                let mut s1 = s1.add_logic([(e, snap)]);
                 s1.opened
                     .extend(bound.iter().map(|x| ((*x).into(), t.clone())));
                 self.check_stmt(sig, j, s1, body)

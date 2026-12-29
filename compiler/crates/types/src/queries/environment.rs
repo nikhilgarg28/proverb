@@ -616,6 +616,9 @@ impl<'p> Environment<'p> {
                         plain: a.copy,
                     }
                 }
+                Ty::Atom(crate::Kind::Any(..)) => {
+                    return Err("trait value classes depend on the payload".into());
+                }
                 Ty::Atom(_) | Ty::Ptr(_) | Ty::FnPtr(..) | Ty::ExternFn(..) => PLAIN,
                 Ty::Array(u, _) => this.classes(u)?,
                 Ty::Slice(_) => Classes::default(),
@@ -661,6 +664,9 @@ impl<'p> Environment<'p> {
     /// leads to itself this way adds nothing.
     fn sends(&mut self, t: &Ty, seen: &mut Vec<Ty>) -> Result<bool> {
         Ok(match t {
+            Ty::Atom(crate::Kind::Any(..)) => {
+                return Err("trait value Send depends on the payload".into());
+            }
             // a function owns nothing
             Ty::Atom(_) | Ty::FnPtr(..) | Ty::ExternFn(..) | Ty::Apply(Data::Arrow, ..) => true,
             Ty::Param(p) if self.scope.parameters.iter().any(|q| q.name == *p) => {

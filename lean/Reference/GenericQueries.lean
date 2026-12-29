@@ -10,6 +10,8 @@ private def traitName (key : String) := "source trait " ++ key
 private def dataName (key : String) := "source data " ++ key
 private def atomName (key : String) := "source primitive " ++ key
 private def tupleName (n : Nat) := s!"source tuple {n}"
+/-- binder `k` of function `key`'s `Some` result (`gen.some.opaque`) -/
+private def opaqueName (key : String) (k : Nat) := s!"source opaque {key} {k}"
 /-- Marks an entry in the parameters of a function pointer type. -/
 private def entryName (gives : Bool) := s!"source entry {gives}"
 private def arrayName := "source array"
@@ -26,12 +28,18 @@ inductive Dependency where
   | array
   | number (n : Nat)
   | arrow
+  /-- an opaque type: a struct with no fields, of its bound's classes -/
+  | opaque (key : String) (k : Nat)
   deriving BEq, Inhabited
 
 structure BuildState where
   program : Proverb.Program := {}
   pending : List Dependency := []
   seen : List Dependency := []
+  /-- the opaque types met, each at its arguments, whose bounds the query
+  assumes (`gen.some.opaque`) -/
+  opaques : List Ty := []
+  recording : Bool := true
   /-- which generic arguments of a declaration are logical values -/
   logicalAt : String → List Bool := fun _ => []
   deriving Inhabited
@@ -113,6 +121,11 @@ partial def encode (traitScope : Bool) (t : Ty) : Build Proverb.Ty := do
   | .assoc key member (receiver::args) =>
     require (.trait key)
     return .assoc (traitName key) (← encode traitScope receiver) (← args.mapM (encode traitScope)) [] member []
+  | t@(.opaqueTy key k args) =>
+    require (.opaque key k)
+    if (← get).recording && !(← get).opaques.contains t then
+      modify fun s => {s with opaques := s.opaques ++ [t]}
+    return .apply (opaqueName key k) (← args.mapM (encode traitScope)) []
   | _ => throw "source query contains an unresolved or unrepresented type"
 
 private def application (traitScope : Bool) (a : TraitApplication) : Build Proverb.TraitApplication := do
@@ -476,6 +489,14 @@ private partial def finish (w : World) : Build Unit := do
       let ps := (List.range 2).map fun i => ({name := parameter false i,discard := false,send := false} : Proverb.TypeParameter)
       modify fun s => {s with program := {s.program with genericStructs := s.program.genericStructs ++ [
         {parameters := ps,definition := {name := "source arrow",fields := [],copy := true}}]}}
+    -- its classes are its bound's (`gen.some.type`)
+    | .opaque key k =>
+      let some i := w.fnOf[key]? | throw "unknown source opaque type"
+      let sig := w.fns[i]!
+      let some o := sig.opaques[k]? | throw "unknown source opaque type"
+      let ps ← parameters w sig.file sig.generics
+      modify fun s => {s with program := {s.program with genericStructs := s.program.genericStructs ++ [
+        {oneThread := o.maybeLocal,parameters := ps,definition := {name := opaqueName key k,fields := [],copy := o.copy,linear := o.maybeLinear}}]}}
     | .tuple n =>
       let ps := (List.range n).map fun i => ({name := parameter false i,discard := false,send := false} : Proverb.TypeParameter)
       let fs := (List.range n).map fun i => (toString i,Proverb.Ty.param (parameter false i))
@@ -504,6 +525,27 @@ def requiresItself (p : Proverb.Program) : Bool := Id.run do
     if seen.contains t.name then return true
   return false
 
+/-- The bounds of each opaque type the query met, at its arguments: what
+the query may assume of it (`gen.some.opaque`). The bound is written at the
+function's own parameters; the opaque types it meets there are not the
+query's. -/
+private def scopeOpaques (w : World) (traitScope : Bool) : Build (List Proverb.TraitApplication) := do
+  let mut out := []
+  let mut next := 0
+  while next < (← get).opaques.length do
+    let t := (← get).opaques[next]!
+    next := next + 1
+    let .opaqueTy key k args := t | continue
+    let some i := w.fnOf[key]? | throw "unknown source opaque type"
+    let some o := w.fns[i]!.opaques[k]? | throw "unknown source opaque type"
+    let a := args.toArray
+    modify fun s => {s with recording := false}
+    for b in o.bounds do
+      out := out ++ [← application traitScope
+        {b with receiver := b.receiver.subst a, arguments := b.arguments.map (·.subst a)}]
+    modify fun s => {s with recording := true}
+  return out
+
 /-- Validate the complete reachable query component before any recursive query. -/
 def build (w : World) (types : List Ty) (scope : TyScope) (declared : Array TraitApplication)
     (required : Array TraitApplication := #[]) (omitDeclared := false) :
@@ -518,6 +560,7 @@ def build (w : World) (types : List Ty) (scope : TyScope) (declared : Array Trai
     let args ← types.mapM (encodeArgument w scope.generics traitScope)
     let requirements ← if omitDeclared then pure [] else declared.toList.mapM (application traitScope)
     let goals ← required.toList.mapM (application traitScope)
+    let requirements := requirements ++ (← scopeOpaques w traitScope)
     unless omitDeclared do discard <| genericBounds w scope traitScope
     let (ps,_) ← binders w scope.file scope.generics traitScope
     finish w
@@ -589,6 +632,12 @@ partial def decode (traitScope : Bool) (t : Proverb.Ty) : Except String Ty := do
       let [a,b] := args | throw "wrong source array arity"
       return .array a b
     if n.startsWith "source data " then return .adt (n.drop "source data ".length).toString args
+    if n.startsWith "source opaque " then
+      match ((n.drop "source opaque ".length).toString.splitOn " ") with
+      | [key, k] => match k.toNat? with
+        | some k => return .opaqueTy key k args
+        | none => throw "unknown source opaque type"
+      | _ => throw "unknown source opaque type"
     if n.startsWith "source tuple " then
       let some arity := (n.drop "source tuple ".length).toString.toNat? | throw "unknown source tuple"
       if arity != args.length then throw "wrong source tuple arity"
