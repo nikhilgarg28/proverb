@@ -3410,6 +3410,39 @@ example : RuleTask.apply (some (Transforms.WrittenCarry.stage family
     .pending = .reject .entryMismatch := rfl
 end
 
+section
+open Validity.ArrivalExamples (tracked free ticket two noValue)
+open Validity.MatchCases (nested catchAll)
+
+example : RuleTask.apply (some (Transforms.ArrivalPlan.stage free two))
+    .pending = .advance (.filled noValue) := rfl
+
+example : RuleTask.apply (some (Transforms.ArrivalPlan.stage tracked two))
+    .pending = .advance (.filled ⟨some .moved,[.skip,.own]⟩) := rfl
+
+example : RuleTask.apply (some (Transforms.ArrivalPlan.stage ticket two))
+    .pending = .reject .linear := rfl
+
+example : RuleTask.apply (some (Transforms.ArrivalStack.stage false [⟨true,true⟩,⟨false,false⟩]))
+    .pending = .advance (.filled false) := rfl
+
+example : RuleTask.apply (some (Transforms.ArrivalAccess.stage false [.initialize,.read]))
+    .pending = .advance (.filled true) := rfl
+
+example : RuleTask.apply (some (Transforms.MatchPlan.stage .keepWildcard .nonplain
+    [nested,catchAll] catchAll)) .pending = .advance (.filled ⟨.whole,[],[]⟩) := rfl
+
+example : RuleTask.apply (some (Transforms.MatchPlan.stage .everyArm .nonplain
+    [nested,catchAll] catchAll)) .pending = .reject () := by
+  simp only [RuleTask.apply]
+  rw [show (Transforms.MatchPlan.stage .everyArm .nonplain [nested,catchAll] catchAll).run () =
+    .error () by
+      change (Validity.MatchPlan.commit .everyArm .nonplain [nested,catchAll] catchAll).mapError
+        (fun _ => ()) = .error ()
+      rw [Validity.MatchCases.fallback.1]
+      rfl]
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -3885,7 +3918,15 @@ run_cmd do
         `Reference.Validity.WrittenLoop, `Reference.Validity.WrittenStatus,
         `Reference.Validity.WrittenTrace, `Reference.Validity.WrittenBridge,
         `Reference.Validity.WrittenCarry, `Reference.Validity.WrittenLoopCases,
-        `Reference.Validity.WrittenExtra].any
+        `Reference.Validity.WrittenExtra,
+        `Reference.Validity.ArrivalShape, `Reference.Validity.ArrivalMerge,
+        `Reference.Validity.ArrivalPlan, `Reference.Validity.ArrivalCalls,
+        `Reference.Validity.ArrivalLaw, `Reference.Validity.ArrivalAccess,
+        `Reference.Validity.ArrivalStack, `Reference.Validity.ArrivalExamples,
+        `Reference.Validity.ArrivalModels, `Reference.Validity.ArrivalCleanup,
+        `Reference.Validity.MatchMove, `Reference.Validity.MatchPlan,
+        `Reference.Validity.MatchLinear, `Reference.Validity.MatchChoice,
+        `Reference.Validity.MatchArrival, `Reference.Validity.MatchCases].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

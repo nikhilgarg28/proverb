@@ -733,6 +733,39 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Availability at joins and ownership in match arms
+
+[ArrivalShape](ArrivalShape.lean) compares the whole initialization tree
+at a fixed place. [ArrivalMerge](ArrivalMerge.lean) distinguishes an
+unreachable continuation, identical shapes, an owned local that needs
+normalization, a linear obligation and a shape mismatch.
+[ArrivalPlan](ArrivalPlan.lean) emits one static action per incoming
+edge. [ArrivalCalls](ArrivalCalls.lean) checks each call in its own
+permission environment. [ArrivalCleanup](ArrivalCleanup.lean) exercises
+the two breaks in the [loop exit report](../../../issues/loop-exit-moved-on-one-path.md).
+[ArrivalAccess](ArrivalAccess.lean) checks later uses after loss.
+[ArrivalStack](ArrivalStack.lean) checks each resolved component on
+each way into an assembly label.
+
+[MatchPlan](MatchPlan.lean) separates bound payload parts from the
+unbound parts dropped at arm exit. The open container for cleanup
+represents just the leftover parts, with no parent destructor or
+reconstruction. [MatchChoice](MatchChoice.lean) commits only after a
+successful guard. [MatchLinear](MatchLinear.lean) excludes abandoning
+a linear component. [MatchArrival](MatchArrival.lean) proves agreement
+of constructor arms for a nonplain scrutinee with a binding arm,
+assuming fallthrough with no restoration.
+
+Both rules remain open. The [generic enum example](../../../litmus/core-case-consume/generic-enum-matched.reject.prvb)
+expects rejection at the merge. Both candidate judgments accept the
+merge and reject later reuse. A bare wildcard keeping a nonplain
+scrutinee for a nested match is a different question. [MatchCases](MatchCases.lean)
+checks both readings. The stack excerpt requires a plain head for its
+comment to hold. [ArrivalModels](ArrivalModels.lean) separates three
+failed postconditions from successful shape checks. The examples are
+semantic projections, including explicit counterexamples to stale
+expectations. Their presence in the ledger does not settle the disputes.
+
 ### Which writes make a loop forget a fact
 
 [WrittenTrace](WrittenTrace.lean) records whole effect histories without

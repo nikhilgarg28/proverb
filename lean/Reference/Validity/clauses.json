@@ -19141,6 +19141,14 @@
         ]
       },
       {
+        "quote": "Where control-flow paths meet and at the head of a loop, the place follows [values.open.join](03-values.md) like any owned place: a permission that is not `Discard` is there on every path or on none.",
+        "scope": "When an owned non-Discard permission is present on one way in, every other reaching path must agree. A transfer to a different destination cannot contribute.",
+        "proofs": [
+          "ArrivalLaw.linear",
+          "ArrivalExamples.gone"
+        ]
+      },
+      {
         "quote": "A head of several places has one such place for each component, and each `exit` consumes its own component's.",
         "scope": "RFC 0145 replaces the old count with one payment for each distinct key. The two components of a shared period use the same payment.",
         "authority": {
@@ -25775,7 +25783,12 @@
           "StmtPaths.missing",
           "StmtRun.ran",
           "StmtRun.ignored",
-          "StmtExamples.effects"
+          "StmtExamples.effects",
+          "ArrivalCalls.performed",
+          "ArrivalCalls.compiled",
+          "ArrivalCalls.unavailable",
+          "ArrivalCleanup.permission",
+          "ArrivalCleanup.before_exit"
         ]
       },
       {
@@ -26476,6 +26489,82 @@
       "litmus/values-match/mutable-field-arms-access.reject.prvb": "SepRecords.guard"
     }
   },
+  "values.match.move": {
+    "parts": [
+      {
+        "quote": "A by-value `match` on a place moves the scrutinee in arms whose pattern binds something by value.",
+        "scope": "Resolve which patterns bind by value, including nested parts. Copy reads leave the original place intact. Choose the first successful arm, after the guard, and commit only that decomposition.",
+        "exhaustive": "Binding and trigger selection are exact for every resolved list. The first-success relation covers all shared guard outcomes. The source lookup and guard validity judgments precede this boundary.",
+        "proofs": [
+          "MatchChoice.first",
+          "MatchChoice.chosen",
+          "MatchChoice.failed_guard",
+          "MatchMove.binds_iff",
+          "MatchMove.any_arm",
+          "MatchMove.moved",
+          "MatchPlan.named",
+          "MatchPlan.committed",
+          "MatchCases.guarded",
+          "MatchCases.transfers",
+          "MatchCases.duplicate",
+          "MatchCases.reused"
+        ]
+      },
+      {
+        "quote": "If its type is not plain and some arm moves it, every arm moves it, and an arm drops the part of the payload its pattern does not bind when the arm ends.",
+        "scope": "For a nonplain scrutinee with a moving arm, compare moving every arm against preserving a bare wildcard fallback. The readings agree on constructor arms. Drop exactly the unbound parts of a committed decomposition at the end of the arm. A temporary must also account for all its parts.",
+        "proofs": [
+          "MatchPlan.named",
+          "MatchPlan.missed",
+          "MatchPlan.released",
+          "MatchPlan.committed",
+          "MatchPlan.every",
+          "MatchLinear.retained",
+          "MatchLinear.cannot_omit",
+          "MatchLinear.no_double",
+          "MatchArrival.gone",
+          "MatchArrival.common",
+          "MatchArrival.merge_all",
+          "MatchArrival.projected",
+          "MatchArrival.constructor_arms",
+          "MatchMove.split",
+          "MatchMove.whole",
+          "MatchCases.fallback",
+          "MatchCases.fresh",
+          "MatchCases.unnamed",
+          "MatchCases.ignored_keep",
+          "MatchCases.ignored_part",
+          "MatchCases.keep_and_return",
+          "MatchCases.abandoned",
+          "MatchCases.discarded"
+        ]
+      },
+      {
+        "quote": "Otherwise the place is untouched in arms that bind nothing by value.",
+        "scope": "Untested arms with no binder leave a plain place available. The stack excerpt omits the type of the head, which determines whether its None arm preserves the place.",
+        "proofs": [
+          "MatchMove.moved",
+          "MatchCases.stack",
+          "MatchPlan.committed",
+          "MatchCases.fallback"
+        ]
+      }
+    ],
+    "open": "A bare wildcard reuses the whole linear value in the accepted unpack example. M1-201 explicitly exempts this arm. The literal move rule does not. The pop excerpt omits a declaration establishing plainness of the head. Retain both alternatives until the owner decides. For a typed by-value pattern, track disjoint payload parts, binding ownership, and required drops on the winning arm.",
+    "witnesses": {
+      "litmus/values-match/ignored-linear-payload-of-fresh-value.reject.prvb": "MatchCases.unnamed",
+      "litmus/values-match/ignored-payload-of-fresh-value.accept.prvb": "MatchCases.fresh",
+      "litmus/values-match/match-moves-per-arm.accept.prvb": "MatchCases.stack",
+      "litmus/values-match/mixed-value-match-moves-variant-2.reject.prvb": "MatchCases.keep_and_return",
+      "litmus/values-match/mixed-value-match-moves-variant-3.reject.prvb": "MatchCases.ignored_keep",
+      "litmus/values-match/mixed-value-match-moves.reject.prvb": "MatchCases.abandoned",
+      "litmus/values-match/nested-linear-match-fallback.accept.prvb": "MatchCases.guarded",
+      "litmus/values-match/nested-linear-transfers-once-variant-2.reject.prvb": "MatchCases.reused",
+      "litmus/values-match/nested-linear-transfers-once-variant-3.reject.prvb": "MatchCases.discarded",
+      "litmus/values-match/nested-linear-transfers-once-variant-4.reject.prvb": "MatchCases.duplicate",
+      "litmus/values-match/nested-linear-transfers-once.accept.prvb": "MatchCases.transfers"
+    }
+  },
   "values.modes.bare": {
     "complete": "The ordinary expression judgment supplies a resolved operand, its move authority, the current contents if initialized and the Copy decision for that type.",
     "parts": [
@@ -26719,6 +26808,126 @@
       "litmus/values-open/dependent-fields-reassigned.accept.prvb": "FieldCases.drop_one",
       "litmus/values-open/nested-stale-field.reject.prvb": "FieldCases.nested_stale",
       "litmus/values-open/stale-field.reject.prvb": "FieldCases.stale_field"
+    }
+  },
+  "values.open.join": {
+    "parts": [
+      {
+        "quote": "Where control-flow paths meet, a place must be in the same state on each, except that an owned plain local with no outstanding borrow may be whole on one path and moved-out on another.",
+        "scope": "Check agreement recursively on the opened field tree. Exact equality of initialization shapes needs no equality of contents. A mixed state must contain both whole and moved and no open shape. Compare only ways that actually arrive. At an asm label, do this for each resolved stack component, tracking writes since the branch point.",
+        "exhaustive": "The relation distinguishes no arrivals, unanimity, a legal split, abandonment of a linear value, and other disagreements. Order and repeated arrival do not change its decision. Stack availability quantifies over every way and requested component. The generic enum decision conflicts with the existing example and remains open for review.",
+        "proofs": [
+          "ArrivalShape.identical",
+          "ArrivalShape.record",
+          "ArrivalShape.atom",
+          "ArrivalShape.split_iff",
+          "ArrivalShape.disjoint",
+          "ArrivalMerge.uniform_iff",
+          "ArrivalMerge.merged",
+          "ArrivalMerge.rejected",
+          "ArrivalStack.viewed",
+          "ArrivalStack.initialized",
+          "ArrivalStack.joined",
+          "ArrivalStack.agrees",
+          "ArrivalStack.components",
+          "ArrivalModels.faithful",
+          "ArrivalModels.initialized",
+          "ArrivalModels.correct",
+          "ArrivalModels.wrong_flag",
+          "ArrivalModels.wrong_sibling",
+          "ArrivalModels.wrong_arm",
+          "MatchArrival.common",
+          "MatchArrival.merge_all",
+          "MatchArrival.projected",
+          "MatchArrival.constructor_arms",
+          "ArrivalLaw.order",
+          "ArrivalLaw.agrees",
+          "ArrivalExamples.matching",
+          "ArrivalExamples.by_tag",
+          "ArrivalExamples.returning",
+          "ArrivalExamples.partial_record",
+          "ArrivalExamples.stack_full",
+          "ArrivalExamples.stack_missing",
+          "ArrivalExamples.generic_enum"
+        ]
+      },
+      {
+        "quote": "Such a local is unavailable after the merge: a read, borrow or by-value use requires initialization on every reaching path. It may be ended or reinitialized under the ordinary assignment rules.",
+        "scope": "The mixed local is unavailable to a read, borrow or move. Track later operations on a whole local under ordinary scope, mutability and initialization checks.",
+        "exhaustive": "Every sequence with a use before the next initialization fails. Ending an unavailable local succeeds and initialization restores the ordinary available state.",
+        "proofs": [
+          "ArrivalAccess.allowed",
+          "ArrivalAccess.ran",
+          "ArrivalAccess.blocked",
+          "ArrivalAccess.immediate",
+          "ArrivalAccess.until_init",
+          "ArrivalAccess.thereafter",
+          "ArrivalAccess.after_merge",
+          "ArrivalLaw.lost",
+          "ArrivalExamples.unused",
+          "ArrivalExamples.read",
+          "ArrivalExamples.reinitialized",
+          "ArrivalExamples.after_jump"
+        ]
+      },
+      {
+        "quote": "An owned local that is not plain, with no outstanding borrow, may also be whole on some paths and moved-out on others: each path that has it whole drops it at its end, before the paths meet, and it is unavailable after the merge.",
+        "scope": "Emit one cleanup action per predecessor. Only a reaching whole predecessor of the split calls the supplied or written destructor. Discharge that call against the permissions of this edge before the jump. Retain its output store.",
+        "exhaustive": "The call relation checks every emitted site with the ordinary destructor judgment. A missing permission on one edge cannot be borrowed from another edge. No unselected edge executes a call.",
+        "proofs": [
+          "ArrivalPlan.present",
+          "ArrivalPlan.due",
+          "ArrivalPlan.per_edge",
+          "ArrivalPlan.checked",
+          "ArrivalPlan.refused",
+          "ArrivalCalls.performed",
+          "ArrivalCalls.compiled",
+          "ArrivalCalls.unavailable",
+          "ArrivalCleanup.permission",
+          "ArrivalCleanup.before_exit",
+          "ArrivalExamples.before_jump",
+          "ArrivalExamples.after_jump"
+        ]
+      },
+      {
+        "quote": "Other nonplain places, and borrowed places, still require agreement. There are no run-time drop flags.",
+        "scope": "Require agreement for borrowed places, projections and outstanding loans. Reject discarding a linear local. Every action is fixed by the predecessor and merged state, with no run-time presence flag.",
+        "exhaustive": "The plan has exactly the length of the input and is its pointwise map. Each non-Discard component present on one path must be present on every reaching path. All disagreement cases are covered by the rejection relation.",
+        "proofs": [
+          "ArrivalLaw.linear",
+          "ArrivalLaw.statically",
+          "ArrivalLaw.lost",
+          "ArrivalExamples.partial_record",
+          "ArrivalExamples.gone",
+          "ArrivalExamples.arm",
+          "ArrivalExamples.reaches",
+          "ArrivalExamples.short_circuit",
+          "ArrivalPlan.due",
+          "ArrivalMerge.rejected"
+        ]
+      }
+    ],
+    "open": "The old generic-enum-matched rejection expects P0305 at the merge. Both constructor arms consume the nonplain scrutinee under the recorded decision. MatchArrival.constructor_arms is a counterexample to that expected verdict. Do not credit whole-rule coverage until reconciled. On a single resolved place, examine all reaching shape trees and emit a path-specific cleanup plan. The ownership mode, legal destructor and projected status of each predecessor come from their source judgments.",
+    "witnesses": {
+      "litmus-packages/asm-code/label-with-stack-data-on-one-path.reject.json": "ArrivalExamples.stack_missing",
+      "litmus-packages/asm-code/label-with-stack-data.accept.json": "ArrivalExamples.stack_full",
+      "litmus-packages/loop-labels/block-field-moved.accept.json": "ArrivalExamples.matching",
+      "litmus-packages/loop-labels/block-moved-on-one-path.accept.json": "ArrivalExamples.before_jump",
+      "litmus-packages/loop-labels/block-moved-then-used.reject.json": "ArrivalExamples.after_jump",
+      "litmus/core-case-consume/generic-enum-matched.reject.prvb": "MatchArrival.constructor_arms",
+      "litmus/core-semantics/plain-join-read.reject.prvb": "ArrivalExamples.read",
+      "litmus/core-semantics/plain-join-reinitialize.accept.prvb": "ArrivalExamples.reinitialized",
+      "litmus/core-semantics/plain-join-unused.accept.prvb": "ArrivalExamples.unused",
+      "litmus/ops-using/deed-gone-on-one-path.reject.prvb": "ArrivalExamples.gone",
+      "litmus/perm-record/match-arms-outer-permissions-variant-2.reject.prvb": "ArrivalExamples.arm",
+      "litmus/perm-record/match-arms-outer-permissions.accept.prvb": "ArrivalExamples.by_tag",
+      "litmus/perm-record/owned-permissions-reaching-arms-variant-2.reject.prvb": "ArrivalExamples.reaches",
+      "litmus/perm-record/owned-permissions-reaching-arms.accept.prvb": "ArrivalExamples.returning",
+      "litmus/perm-record/short-circuit-permission-change.reject.prvb": "ArrivalExamples.short_circuit",
+      "litmus/values-open/branch-in-open-record-field-models-variant-2.reject.prvb": "ArrivalModels.wrong_flag",
+      "litmus/values-open/branch-in-open-record-field-models-variant-3.reject.prvb": "ArrivalModels.wrong_sibling",
+      "litmus/values-open/branch-in-open-record-field-models.reject.prvb": "ArrivalModels.wrong_arm",
+      "litmus/values-open/states-differ-at-join.reject.prvb": "ArrivalExamples.partial_record"
     }
   },
   "values.open.move": {

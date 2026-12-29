@@ -999,6 +999,99 @@
     }
   },
   "Elaboration": {
+    "MatchCases": {
+      "Reference.Validity.ArrivalAccess.run": ["duplicate", "reused"],
+      "Reference.Validity.MatchChoice.choose": ["guarded", "transfers"],
+      "Reference.Validity.MatchPlan.commit": ["abandoned", "discarded", "fallback", "fresh", "ignored_keep", "ignored_part", "keep_and_return", "stack", "unnamed"]
+    },
+    "MatchArrival": {
+      "Reference.Validity.ArrivalMerge.merge": ["merge_all"],
+      "Reference.Validity.MatchArrival.project": ["constructor_arms"],
+      "evidence": ["common", "gone"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.MatchArrival.project": ["projected"]
+    },
+    "MatchChoice": {
+      "Reference.Validity.MatchChoice.choose": ["failed_guard"],
+      "Reference.Validity.MatchChoice.pick": ["first"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.MatchChoice.choose": ["chosen"]
+    },
+    "MatchLinear": {
+      "Reference.Validity.MatchPlan.commit": ["cannot_omit"],
+      "evidence": ["no_double", "retained"]
+    },
+    "MatchPlan": {
+      "Reference.Validity.MatchPlan.ignored": ["missed"],
+      "Reference.Validity.MatchPlan.names": ["named"],
+      "stage": ["allStage", "stage"],
+      "verdict Reference.Validity.MatchPlan.all": ["every"],
+      "verdict Reference.Validity.MatchPlan.commit": ["committed"],
+      "verdict Reference.Validity.MatchPlan.release": ["released"]
+    },
+    "MatchMove": {
+      "Reference.Validity.MatchMove.binds": ["binds_iff"],
+      "Reference.Validity.MatchMove.moves": ["moved", "split", "whole"],
+      "Reference.Validity.MatchMove.triggers": ["any_arm"]
+    },
+    "ArrivalCleanup": {
+      "Reference.Validity.ArrivalCalls.compile": ["before_exit", "permission"],
+      "stage": ["mark"]
+    },
+    "ArrivalModels": {
+      "Reference.Validity.ArrivalModels.agrees": ["correct", "faithful", "wrong_arm", "wrong_flag", "wrong_sibling"],
+      "Reference.Validity.ArrivalPlan.check": ["initialized"]
+    },
+    "ArrivalExamples": {
+      "Reference.Validity.ArrivalPlan.check": ["after_jump", "arm", "before_jump", "by_tag", "generic_enum", "gone", "matching", "partial_record", "reaches", "read", "reinitialized", "returning", "short_circuit", "unused"],
+      "Reference.Validity.ArrivalStack.label": ["stack_full", "stack_missing"]
+    },
+    "ArrivalStack": {
+      "Reference.Validity.ArrivalMerge.merge": ["initialized"],
+      "Reference.Validity.ArrivalStack.read": ["components"],
+      "Reference.Validity.ArrivalStack.view": ["viewed"],
+      "evidence": ["agrees"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ArrivalStack.label": ["joined"]
+    },
+    "ArrivalAccess": {
+      "Reference.Validity.ArrivalAccess.run": ["after_merge", "immediate", "thereafter", "until_init"],
+      "evidence": ["blocked"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ArrivalAccess.run": ["ran"],
+      "verdict Reference.Validity.ArrivalAccess.step": ["allowed"]
+    },
+    "ArrivalLaw": {
+      "Reference.Validity.ArrivalMerge.merge": ["order"],
+      "evidence": ["agrees", "linear", "lost", "statically"]
+    },
+    "ArrivalCalls": {
+      "evidence": ["unavailable"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ArrivalCalls.compile": ["compiled"],
+      "verdict Reference.Validity.ArrivalCalls.perform": ["performed"]
+    },
+    "ArrivalPlan": {
+      "Reference.Validity.ArrivalPlan.arriving": ["present"],
+      "Reference.Validity.ArrivalPlan.check": ["refused"],
+      "Reference.Validity.ArrivalPlan.emit": ["due"],
+      "evidence": ["per_edge"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ArrivalPlan.check": ["checked"]
+    },
+    "ArrivalMerge": {
+      "Reference.Validity.ArrivalMerge.merge": ["rejected"],
+      "Reference.Validity.ArrivalMerge.uniform": ["uniform_iff"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ArrivalMerge.merge": ["merged"]
+    },
+    "ArrivalShape": {
+      "Reference.Validity.ArrivalShape.atomic": ["atom"],
+      "Reference.Validity.ArrivalShape.equal": ["identical"],
+      "Reference.Validity.ArrivalShape.mixed": ["split_iff"],
+      "Reference.Validity.ArrivalShape.shape": ["record"],
+      "evidence": ["disjoint"]
+    },
     "WrittenExtra": {
       "Reference.Validity.WrittenExtra.onExit": ["fresh", "invalidated"],
       "Reference.Validity.WrittenStatus.assess": ["cleanup", "fields", "labels", "no_exit", "propagate"]

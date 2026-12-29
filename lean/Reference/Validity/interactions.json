@@ -8918,5 +8918,72 @@
         "scope": "Any assigned kept binding requires a correct entry term regardless of the ordinary fact, site, or destination of the assigning path."
       }
     ]
+  },
+  "Arrival shapes and match consumption": {
+    "rules": [
+      "ops.using.deed",
+      "values.drop.call",
+      "values.match.move",
+      "values.open.join"
+    ],
+    "open": "Settle the bare fallback rule and the generic enum verdict. Connect typed arm parts, available stores and exact scope cleanup to the full source pipeline.",
+    "evidence": [
+      {
+        "proof": "MatchArrival.merge_all",
+        "rules": [
+          "values.open.join",
+          "values.match.move"
+        ],
+        "scope": "If every arm inspects a constructor and one moves, all reaching unmodified scrutinees agree on the moved state for both readings of a nonplain match."
+      },
+      {
+        "proof": "MatchArrival.projected",
+        "rules": [
+          "values.open.join",
+          "values.match.move"
+        ],
+        "scope": "An admitted sequence of arm decompositions and the join judgment give exactly the resulting plan."
+      },
+      {
+        "proof": "MatchArrival.constructor_arms",
+        "rules": [
+          "values.open.join",
+          "values.match.move"
+        ],
+        "scope": "The nonplain Maybe pair agrees at the merge. A later use fails even though both arms have the same state."
+      },
+      {
+        "proof": "ArrivalCalls.compiled",
+        "rules": [
+          "values.open.join",
+          "values.drop.call"
+        ],
+        "scope": "A legal plan executes the destructor on each selected incoming path in its own permission environment."
+      },
+      {
+        "proof": "ArrivalCalls.unavailable",
+        "rules": [
+          "values.open.join",
+          "values.drop.call"
+        ],
+        "scope": "A missing requirement of a written destructor prevents the cleanup step on the corresponding path."
+      },
+      {
+        "proof": "ArrivalLaw.linear",
+        "rules": [
+          "values.open.join",
+          "ops.using.deed"
+        ],
+        "scope": "Any arrival keeping a linear permission forces every other reaching arrival to keep it."
+      },
+      {
+        "proof": "ArrivalExamples.gone",
+        "rules": [
+          "values.open.join",
+          "ops.using.deed"
+        ],
+        "scope": "Consuming a using permission on only one of two reaching paths fails."
+      }
+    ]
   }
 }
