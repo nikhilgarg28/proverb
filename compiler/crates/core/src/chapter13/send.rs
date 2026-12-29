@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use super::kernel::Kernel;
 use super::lookup::declared;
-use super::{Bound, Ev, Len, Ty, TyParam};
+use super::{Bound, Ev, Len, Name, Ty, TyParam};
 use proverb_store::terms::Store;
 
 /// How many nodes an associated type in the table may have, how many of them
@@ -34,7 +34,7 @@ impl Reached {
     }
 }
 
-pub(super) type ReachTable = HashMap<String, Rc<Reached>>;
+pub(super) type ReachTable = HashMap<Name, Rc<Reached>>;
 
 /// A struct or an enum as the walk reads it.
 struct Declared<'p> {
@@ -46,7 +46,7 @@ struct Declared<'p> {
 /// The answers a walk knows, and the declarations it still has to look at.
 struct Walk {
     known: ReachTable,
-    open: Vec<(String, Reached)>,
+    open: Vec<(Name, Reached)>,
 }
 
 fn nodes(t: &Ty) -> usize {
@@ -87,8 +87,8 @@ fn mentions(t: &Ty, a: &str) -> bool {
     }
 }
 
-fn types_at(params: &[TyParam], args: &[Ty]) -> Vec<(String, Ty)> {
-    let names = params.iter().map(|q| q.name.clone());
+fn types_at(params: &[TyParam], args: &[Ty]) -> Vec<(Name, Ty)> {
+    let names = params.iter().map(|q| q.name);
     names.zip(args.iter().cloned()).collect()
 }
 
@@ -113,15 +113,15 @@ impl<'p> Kernel<'p> {
     /// What the struct or enum `name` reaches: the least answer. Each round
     /// but the last adds something, and each declaration has finitely much to
     /// add (`Program.withReached`).
-    fn reached(&self, st: &mut Store, name: &str) -> Option<Rc<Reached>> {
-        if let Some(r) = self.reached.borrow().get(name) {
+    fn reached(&self, st: &mut Store, name: Name) -> Option<Rc<Reached>> {
+        if let Some(r) = self.reached.borrow().get(&name) {
             return Some(Rc::clone(r));
         }
-        self.declared_parts(name)?;
+        self.declared_parts(&name)?;
         let empty = self.scoped(vec![]);
         let mut walk = Walk {
             known: self.reached.take(),
-            open: vec![(name.to_string(), Reached::default())],
+            open: vec![(name, Reached::default())],
         };
         loop {
             let before = walk.open.len();
@@ -129,7 +129,7 @@ impl<'p> Kernel<'p> {
             let mut at = 0;
             while at < walk.open.len() {
                 let (n, r) = walk.open[at].clone();
-                let next = empty.reached_by(st, &mut walk, &n, r.clone());
+                let next = empty.reached_by(st, &mut walk, n, r.clone());
                 if next != r {
                     walk.open[at].1 = next;
                     changed = true;
@@ -142,20 +142,20 @@ impl<'p> Kernel<'p> {
         }
         let found = walk.open.into_iter().map(|(n, r)| (n, Rc::new(r)));
         walk.known.extend(found);
-        let r = walk.known.get(name).cloned();
+        let r = walk.known.get(&name).cloned();
         self.reached.replace(walk.known);
         r
     }
 
-    fn reached_by(&self, st: &mut Store, walk: &mut Walk, name: &str, mut r: Reached) -> Reached {
+    fn reached_by(&self, st: &mut Store, walk: &mut Walk, name: Name, mut r: Reached) -> Reached {
         let one = || Reached {
             one_thread: true,
             parts: vec![],
         };
-        let Some(d) = self.declared_parts(name) else {
+        let Some(d) = self.declared_parts(&name) else {
             return r;
         };
-        if self.program.one_thread.as_deref() == Some(name) {
+        if self.program.one_thread.as_deref() == Some(name.as_str()) {
             return one();
         }
         for t in &d.parts {
@@ -228,7 +228,7 @@ impl<'p> Kernel<'p> {
                 } else if let Some((_, r)) = walk.open.iter().find(|(n, _)| n == name) {
                     Rc::new(r.clone())
                 } else {
-                    walk.open.push((name.clone(), Reached::default()));
+                    walk.open.push((*name, Reached::default()));
                     Rc::default()
                 };
                 let mut r = one_thread(there.one_thread);
@@ -283,7 +283,8 @@ impl<'p> Kernel<'p> {
                 evidence,
                 ..
             } => {
-                let (Some(r), Some(d)) = (self.reached(st, name), self.declared_parts(name)) else {
+                let (Some(r), Some(d)) = (self.reached(st, *name), self.declared_parts(name))
+                else {
                     return false;
                 };
                 if r.one_thread {

@@ -449,17 +449,12 @@ impl<'a> Source<'a> {
     }
 
     pub fn new(name: &'a str, text: &'a str) -> Source<'a> {
-        let mut line_starts = vec![0];
-        line_starts.extend(
-            text.bytes()
-                .enumerate()
-                .filter(|(_, b)| *b == b'\n')
-                .map(|(i, _)| i as u32 + 1),
-        );
+        let ends = memchr::memchr_iter(b'\n', text.as_bytes());
+        let line_starts = std::iter::once(0).chain(ends.map(|i| i as u32 + 1));
         Source {
             name,
             text,
-            line_starts,
+            line_starts: line_starts.collect(),
             expansion: None,
             map: None,
             names: None,

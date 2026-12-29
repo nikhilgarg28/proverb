@@ -160,6 +160,26 @@ macro_rules! exchange {
     }};
 }
 
+/// What `exchange` does, for the bodies.
+fn replace_bodies(all: &mut c::Bodies, old: &c::Bodies, new: &c::Bodies) {
+    let place = |all: &c::Bodies, row: c::BodyRow| {
+        (0..all.len()).rfind(|&i| c::exactly(|| all.row(i) == row))
+    };
+    for row in old.iter().filter(|row| new.find(row.name()).is_none()) {
+        if let Some(i) = place(all, row) {
+            all.swap_remove(i);
+        }
+    }
+    for (row, now) in new.iter().enumerate() {
+        let before = old.find(now.name());
+        match before.and_then(|old| place(all, old)) {
+            Some(i) if c::exactly(|| all.row(i) == now) => {}
+            Some(i) => all.set(i, new.shared(row)),
+            None => all.push_shared(new.shared(row)),
+        }
+    }
+}
+
 /// Exchange rows that can use each other, which stand after those that they
 /// use: from the first one that differs, those of `new` come last.
 macro_rules! exchange_ordered {
@@ -206,10 +226,7 @@ fn replace(all: &mut c::Program, old: &c::Program, new: &c::Program) {
     exchange!(all.fns, old.fns, new.fns, |f: &(String, c::FnSig)| f
         .0
         .clone());
-    exchange!(all.bodies, old.bodies, new.bodies, |f: &(
-        String,
-        c::Stmt
-    )| f.0.clone());
+    replace_bodies(&mut all.bodies, &old.bodies, &new.bodies);
     exchange!(
         all.statics,
         old.statics,
@@ -238,9 +255,11 @@ fn completed(st: &mut Store, part: &c::Program) -> c::Program {
         traits,
         impls,
         fns,
-        bodies,
         statics
     );
+    for i in library.bodies.len()..done.bodies.len() {
+        own.bodies.push_shared(done.bodies.shared(i));
+    }
     own
 }
 

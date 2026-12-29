@@ -55,7 +55,7 @@ jobs:
         working-directory: compiler
         run: |
           ulimit -c 0
-          cargo test --release --locked -p proverb-driver --features jitter --test build_commands -- \
+          cargo test --release --locked -p proverb-driver --test build_commands -- \
             chapter13_live_ chapter13_kv_ chapter13_jitter_ chapter13_linear_plans_ warm_source_ --test-threads=2
       - name: Test Jitter
         working-directory: jitter
@@ -179,14 +179,11 @@ jobs:
             exit 1
           fi
           proverb test --manifest-path website/content/maximum/Proverb.toml
-      # `--jitter` is a feature no other job builds. It is here, not in a job
-      # of its own, because this job has the compiler built and Linux is the
-      # only system Jitter runs on.
-      - name: Build Proverb with Jitter
-        working-directory: compiler
-        run: cargo build --locked --package proverb-driver --features jitter
-      - name: Run an example package's tests in Jitter
-        run: compiler/target/debug/proverb test --jitter --manifest-path examples/iterators/Proverb.toml
+      - name: Run an example package's tests, compiled into memory and to an executable
+        run: |
+          export PATH="$PWD/compiler/target/debug:$PATH"
+          proverb test --jit --manifest-path examples/iterators/Proverb.toml
+          proverb test --aot --manifest-path examples/iterators/Proverb.toml
 
   model:
     needs: scope

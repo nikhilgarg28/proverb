@@ -153,6 +153,12 @@ impl Pairs<'_> {
                     *i = *j;
                     paired || uncalled(&self.clean.functions[*j])
                 }
+                (Operand::Address(i), Operand::Address(j)) => {
+                    // A table that nothing reads yet points to itself.
+                    let paired = self.statics.get(i) == Some(j) || *j == clean;
+                    *i = *j;
+                    paired
+                }
                 (Operand::SizeOf(t), Operand::SizeOf(u))
                 | (Operand::AlignOf(t), Operand::AlignOf(u))
                 | (Operand::IsPointer(t), Operand::IsPointer(u)) => self.ty(t, *u),

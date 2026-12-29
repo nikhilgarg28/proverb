@@ -456,36 +456,39 @@ impl Snapshot {
         let new: Vec<_> = (0..inputs.files.len())
             .filter(|&i| kept(i).is_none())
             .collect();
-        let mentions = super::in_parallel(new.len(), threads, |n| {
+        let written = super::in_parallel(new.len(), threads, |n| {
             let file = &inputs.files[new[n]];
-            let same = |old: &&Arc<Source>| {
+            let old = old.get(new[n]);
+            let is_same = |old: &&Arc<Source>| {
                 old.parsed.tree.shares_nodes(&file.parsed.tree) && old.text.same(&file.text)
             };
-            match old.get(new[n]).filter(same) {
+            let mentions = match old.filter(is_same) {
                 Some(old) => old.mentions.clone(),
                 None => Arc::new(edit::Mentions::of(&file.parsed.tree, &file.text)),
-            }
-        });
-        let mut changes = same.then(|| vec![Change::default(); inputs.files.len()]);
-        let mut mentions = mentions.into_iter();
-        let given = (inputs.files.iter().enumerate()).map(|(i, file)| {
-            if let Some(kept) = kept(i) {
-                return kept.clone();
-            }
+            };
             let mut parsed = file.parsed.clone();
-            if let Some(found) = &mut changes {
-                let old = &old[i];
-                match (parsed.tree).follow(&old.parsed.tree, &old.text, &file.text) {
-                    Some(change) => found[i] = change,
-                    None => changes = None,
-                }
-            }
+            let change = old
+                .filter(|_| same)
+                .and_then(|old| (parsed.tree).follow(&old.parsed.tree, &old.text, &file.text));
             parsed.tree.address_functions();
-            Arc::new(Source {
+            let source = Source {
                 given: file.clone(),
                 parsed,
-                mentions: mentions.next().expect("one for each new file"),
-            })
+                mentions,
+            };
+            (Arc::new(source), change)
+        });
+        let mut changes = same.then(|| vec![Change::default(); inputs.files.len()]);
+        let mut written = new.iter().zip(written).peekable();
+        let given = (0..inputs.files.len()).map(|i| {
+            let Some((_, (source, change))) = written.next_if(|(at, _)| **at == i) else {
+                return kept(i).expect("a file that is not new").clone();
+            };
+            match (&mut changes, change) {
+                (Some(found), Some(change)) => found[i] = change,
+                _ => changes = None,
+            }
+            source
         });
         (given.collect(), changes)
     }

@@ -8,6 +8,7 @@
 //! with a declaration, and `main` keeps its own name for diagnostics.
 
 use proverb_core::chapter13 as c;
+use proverb_core::chapter13::List;
 use proverb_core::intern::FxMap;
 
 /// The name of the host entry, when a program has one.
@@ -202,9 +203,9 @@ fn granting(
     let call = |g: &str, args| c::RVal::Call {
         f: c::Target {
             callee: c::Callee::Fn { g: g.into() },
-            types: vec![],
-            indices: vec![],
-            evidence: vec![],
+            types: List::new(),
+            indices: List::new(),
+            evidence: List::new(),
         },
         args,
         largs: vec![],
