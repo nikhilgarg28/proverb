@@ -10,6 +10,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::logical::PartialOrder;\n\nlogic fn tie<M: PartialOrder>(x: M, y: M, h: @(M::le(x,y)), k: @(M::le(y,x))) -> @(x == y) {\n    M::le_antisym(x, y, h, k)\n}\n"
+    "app/src/lib.prvb": "use std::logical::PartialOrder;\n\nlogic fn tie<M: PartialOrder + Copy>(x: M, y: M, h: @(M::le(x, y)), k: @(M::le(y, x))) -> @(x == y) {\n    M::le_antisym(x, y, h, k)\n}\n"
   }
 }

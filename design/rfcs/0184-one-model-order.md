@@ -32,8 +32,10 @@ fn in_order<T: PartialOrd>(a: &T, b: &T) -> (r: bool) gives(@(r <==> a <= b)) {
 [Chapter 7](../../spec/07-generics.md) gives all four outcomes.
 PartialOrder extends PartialEquiv. It owns le, transitivity, antisymmetry
 up to equivalence and both directions of le from equivalence. TotalOrder
-inherits that relation, adds Equiv and retains totality and reflexivity. The existing library continues to
-provide le_decidable on TotalOrder pending the [placement decision](../../issues/logical-order-cases.md). A relation may be nonreflexive where equality is nonreflexive.
+inherits that relation, adds Equiv and retains totality and
+reflexivity. The library continues to provide le_decidable on TotalOrder
+pending the [placement decision](../../issues/logical-order-cases.md).
+A relation may be nonreflexive where equality is nonreflexive.
 Incomparability of two values does not imply either is incomparable to all
 values. In particular an earlier decisive tuple field can bypass such a field.
 

@@ -101,7 +101,23 @@ provides no runtime value. Its [placement is open](../issues/logical-order-cases
 The [four outcomes](07-generics.md#gen.std.compare) specify the method
 of `PartialOrd: PartialEq where ModelOf<Self>: PartialOrder`, including
 the case of an unordered pair. The inherited relation supplies every
-comparison in the total contract as well.
+comparison in the total contract as well. Given facts from calls on the
+same operands, `std::cmp::compare_agreement` proves the two results agree.
+The proof takes the existing results and their postconditions, so it
+executes neither comparison.
+
+```proverb
+use std::cmp::{Ord, Ordering, compare_agreement};
+
+fn agreement<T: ?Discard + Ord>(a: &T, b: &T) -> (r: (Option<Ordering>, Ordering))
+    gives(@(r.0 === Some(r.1)))
+{
+    let p # hp = a.partial_cmp(&b);
+    let c # hc = a.cmp(&b);
+    let same = compare_agreement<T>(model!(a), model!(b), p, c, hp, hc);
+    (p, c)
+}
+```
 
 The [runtime order trait](07-generics.md) requires an order on the
 model. A caller can use its laws without making a runtime comparison.
