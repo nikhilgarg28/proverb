@@ -749,6 +749,54 @@ impl<'a, 'p> Walk<'a, 'p> {
         self.open.push(found);
     }
 
+    /// An annotated call inside a proof closure has no expected result
+    /// to match against. Read its named evidence here, where the indices
+    /// of the closure and the bounds justifying a read are in scope.
+    /// Visit applications of locals before matching, once, without
+    /// recursing through the surrounding lemma or looking up its body.
+    fn captured_call(
+        &mut self,
+        st: &mut Store,
+        ty: c::Tm,
+        value: c::Tm,
+    ) -> Result<(c::Tm, c::Tm), Unfilled> {
+        let View::App { f, args } = st.tm_view(value) else {
+            return Ok((ty, value));
+        };
+        let mut args = st.args_items(args);
+        if !args
+            .iter()
+            .any(|&a| matches!(st.tm_view(a), View::Hole { .. }))
+        {
+            return Ok((ty, value));
+        }
+        for arg in &mut args {
+            if let View::App { f, .. } = st.tm_view(*arg)
+                && matches!(st.tm_view(f), View::Var { .. })
+            {
+                *arg = self.term(st, *arg)?;
+            }
+        }
+        let value = mk::apps(st, f, args.iter().copied());
+        let mut solved = Default::default();
+        let named = self.opened(st, value);
+        if !search::captured_arguments(self.k, st, &self.l, named, &mut solved) {
+            return Err(Unfilled::Form);
+        }
+        let mut fills = Vec::new();
+        for a in args {
+            if let View::Hole { id } = st.tm_view(a)
+                && let Some(v) = solved.remove(&id)
+            {
+                let closed = term::under(st, v, &self.names).ok_or(Unfilled::Form)?;
+                fills.push((id, closed));
+            }
+        }
+        let result = (ty.fill(st, &fills), value.fill(st, &fills));
+        self.answers.as_mut().unwrap().extend(fills);
+        Ok(result)
+    }
+
     fn term(&mut self, st: &mut Store, t: c::Tm) -> Result<c::Tm, Unfilled> {
         if !st.info(t.0).has_hole() {
             return Ok(t);
@@ -760,6 +808,14 @@ impl<'a, 'p> Walk<'a, 'p> {
         }
         match st.tm_view(t) {
             View::LetE { ty, value, body } => {
+                let (ty, value) = if self.answers.is_some()
+                    && st.tm_view(body) == (View::Bound { i: 0 })
+                    && st.info(ty.0).has_hole()
+                {
+                    self.captured_call(st, ty, value)?
+                } else {
+                    (ty, value)
+                };
                 let ty = self.term(st, ty)?;
                 let value = self.term(st, value)?;
                 let body = self.under(st, ty, Some(value), body)?;

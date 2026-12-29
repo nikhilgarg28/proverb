@@ -955,7 +955,7 @@ fn complete_holes(
 /// later proof parameter even if it does not occur in the result. Read
 /// each domain once, with its indices pointing into the preceding actuals.
 /// Do not instantiate the remaining telescope or revisit the caller's code.
-fn captured_arguments(
+pub(super) fn captured_arguments(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
