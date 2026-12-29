@@ -869,10 +869,12 @@ pub fn shared_lower(root: &Path, list: &Path, out: &Path) -> bool {
         let mut replies = BTreeMap::new();
         for name in names {
             let source = fs::read_to_string(root.join(&name))?;
-            let mut store = proverb_core::chapter13::new_store();
-            let result = match crate::pipeline::elaborate_source(&mut store, &source) {
+            let result = match proverb_testkit::checked::elaborated(
+                &source,
+                proverb_target::Target::LITTLE_64,
+            ) {
                 Ok(_) => json!({ "verdict": "accept", "detail": [] }),
-                Err((stage, why)) => json!({ "verdict": "reject", "detail": [stage, why] }),
+                Err(why) => json!({ "verdict": "reject", "detail": [why.trim_end()] }),
             };
             replies.insert(name, result);
         }

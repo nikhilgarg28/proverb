@@ -60,7 +60,7 @@ def compare(cases, proverb, xtask, phase, work, jobs):
         names = work / "readable.json"
         lowered = work / "lowered.json"
         names.write_text(json.dumps([case["name"] for case in readable]))
-        subprocess.run([xtask, "shared-lower", names, lowered], cwd=ROOT, check=True)
+        subprocess.run([xtask, "shared-lower", names, lowered], cwd=ROOT, env=env, check=True)
         rust_lowered = json.loads(lowered.read_text())
 
     def check(case):
