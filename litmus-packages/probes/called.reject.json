@@ -1,0 +1,16 @@
+{
+  "question": "May a function call a probe?",
+  "spec": [
+    "test.probe"
+  ],
+  "rfc": "0194",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "#[probe]\nfn low(x: u32) { prove!(x === x); }\n\nfn caller() { low(0); }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`low` is a probe"
+  }
+}

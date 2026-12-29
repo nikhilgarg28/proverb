@@ -1,0 +1,19 @@
+{
+  "question": "May the copy rename a parameter?",
+  "spec": [
+    "mod.spec.hole.fill"
+  ],
+  "rfc": "0194",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    #[probe]\n    fn read(x: u32) {\n        prove!(x === x) by ...;\n    }\n}\nimpl mod m {\n    #[probe]\n    fn read(y: u32) {\n        prove!(y === y) by { _ };\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "`...` awaits its token in the parser (RFC 0194)"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "differs from the spec"
+  }
+}

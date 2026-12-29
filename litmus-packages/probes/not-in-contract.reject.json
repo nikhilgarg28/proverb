@@ -1,0 +1,16 @@
+{
+  "question": "May a probe use what only the body of a called function shows?",
+  "spec": [
+    "test.probe"
+  ],
+  "rfc": "0194",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "fn next(x: u32) -> (r: u32) needs(@(x < 100)) gives(@(x < r)) { x + 1 }\n\n#[probe]\nfn one(x: u32) needs(@(x < 100)) {\n    let a = next(x);\n    prove!(a === x + 1);\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "question": "May configuration take the claim out of a probe?",
+  "spec": [
+    "test.probe"
+  ],
+  "rfc": "0194",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "#[probe]\nfn low(x: u32) { if cfg!(false) { prove!(x === 0); } }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "configuration in a probe"
+  }
+}

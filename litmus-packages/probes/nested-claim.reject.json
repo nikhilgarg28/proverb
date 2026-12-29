@@ -1,0 +1,16 @@
+{
+  "question": "Does a claim in a nested function count as the probe's claim?",
+  "spec": [
+    "test.probe"
+  ],
+  "rfc": "0194",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "#[probe]\nfn low(_x: u32) {\n    fn inner(y: u32) { prove!(y === y); }\n    inner(0);\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "claims nothing"
+  }
+}

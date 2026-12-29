@@ -1,0 +1,19 @@
+{
+  "question": "May the proposition itself be left open?",
+  "spec": [
+    "mod.spec.hole"
+  ],
+  "rfc": "0194",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    #[probe]\n    fn read(x: u32) {\n        prove!(x === x);\n        let h: @(x === x) = prove!(_) by ...;\n    }\n}\nimpl mod m {\n    #[probe]\n    fn read(x: u32) {\n        prove!(x === x);\n        let h: @(x === x) = prove!(_) by { _ };\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "`...` awaits its token in the parser (RFC 0194)"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "write the proposition"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "question": "Is a probe without a hole written only in the spec?",
+  "spec": [
+    "test.probe"
+  ],
+  "rfc": "0194",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub fn get(x: u32) -> (r: u32) gives(@(r === x));\n    #[probe]\n    fn read(x: u32) {\n        let y # (h) = get(x);\n        prove!(y === x);\n    }\n}\nimpl mod m {\n    fn get(x: u32) -> (r: u32) gives(@(r === x)) { x }\n}\n"
+  }
+}

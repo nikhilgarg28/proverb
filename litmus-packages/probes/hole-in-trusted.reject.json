@@ -1,0 +1,19 @@
+{
+  "question": "May a trusted function in a spec leave a hole?",
+  "spec": [
+    "mod.spec.hole"
+  ],
+  "rfc": "0194",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub trusted \"checked by hand\"\n    fn same(x: u32) {\n        prove!(x === x) by ...;\n    }\n}\nimpl mod m {\n    trusted \"checked by hand\"\n    fn same(x: u32) {\n        prove!(x === x) by { _ };\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "`...` awaits its token in the parser (RFC 0194)"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "not in a trusted function"
+  }
+}

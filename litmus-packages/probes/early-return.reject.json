@@ -1,0 +1,19 @@
+{
+  "question": "May the copy leave before the claim?",
+  "spec": [
+    "mod.spec.hole.fill"
+  ],
+  "rfc": "0194",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub fn get(x: u32) -> (r: u32) gives(@(r === x));\n    #[probe]\n    fn read(x: u32) {\n        let y # (h) = get(x);\n        prove!(y === x) by ...;\n    }\n}\nimpl mod m {\n    fn get(x: u32) -> (r: u32) gives(@(r === x)) { x }\n    logic fn keep<a: Nat, b: Nat>(h: @(a === b)) -> @(a === b) { h }\n    #[probe]\n    fn read(x: u32) {\n        if x == 0 { return; }\n        let y # (h) = get(x);\n        prove!(y === x) by { keep(h) };\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "`...` awaits its token in the parser (RFC 0194)"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "differs from the spec"
+  }
+}

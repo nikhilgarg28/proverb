@@ -1,0 +1,19 @@
+{
+  "question": "May a hole stand in a signature?",
+  "spec": [
+    "mod.spec.hole"
+  ],
+  "rfc": "0194",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub logic fn low(n: Nat, h: @(n < 9)) -> Nat { n }\n    pub fn f(x: u32) needs(@(x < 9), @(low(x, ...) === x));\n}\nimpl mod m {\n    fn f(x: u32) needs(@(x < 9), @(low(x, _) === x)) { }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "`...` awaits its token in the parser (RFC 0194)"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "not in a signature"
+  }
+}
