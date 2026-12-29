@@ -35,6 +35,14 @@ import Proverb.CoreSpec.Print
 import Proverb.CoreSpec.TermStore
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.KernelLitmus
 
+-- spec: core.check.trait
+private def overlapHead (binder : String) (receiver argument : Ty) : Impl :=
+  {trait := "Relation", witness := .var "w", typeParams := [{name := binder}], ty := receiver, args := [argument]}
+
+-- Both declarations admit Relation<char, bool>, regardless of their order.
+#guard (overlapHead "T'" (.param "T'") .bool).overlaps (overlapHead "T" .char (.param "T"))
+#guard (overlapHead "T" .char (.param "T")).overlaps (overlapHead "T'" (.param "T'") .bool)
+
 private def u32Snaps : TypeDecls :=
   { snaps := [{ name := "Row", isStruct := true, variants := [("mk", .ofList [("value", .scalar (intTy 32 false))])] },
       { name := "Slot", isStruct := false
@@ -288,6 +296,26 @@ example : splice (splice four 0 2 (.Cons 9 (.Cons 8 .Nil))) 2 4 (.Cons 7 (.Cons 
     .Cons 9 (.Cons 8 (.Cons 7 (.Cons 6 .Nil))) := rfl
 end
 
+private def structuralClassDepth (P : Program) : Bool :=
+  let P := {P with scope := [{name := "T", maybeLinear := true}]}
+  let nest := fun (t : Ty) => (List.range 100).foldl (fun u _ => .tuple [.bool, .array u (.lit 1)]) t
+  [(.bool, true), (.param "T", false)].all fun (leaf, expected) =>
+    let t := nest leaf
+    isCopy P t == expected && isPlain P t == expected && isDiscardF P 64 t == expected
+
+/-- Three paths to Shared. Its duplicate queue entries must not hide Base. -/
+private def sharedSupertraits (env : Lean.Environment) : Bool :=
+  let decl (name : String) (parents : List String) : TraitDecl :=
+    {name, interface := .lam (.sort 1) boolTy, supers := parents.map fun p => {trait := p}}
+  let P : Program := {env, traits := [decl "Root" ["Left", "Middle", "Right"],
+    decl "Left" ["Shared"], decl "Middle" ["Shared"], decl "Right" ["Shared"],
+    decl "Shared" ["Parent"], decl "Parent" ["Base"], decl "Base" []]}
+  let root : Kernel.Bound := {trait := "Root"}
+  let path := fun name => P.pathTo (.param "T") [root] (·.trait == name)
+  P.check.isOk &&
+    (P.closureAt (.param "T") root).map (·.trait) == ["Root", "Left", "Middle", "Right", "Shared", "Parent", "Base"] &&
+    path "Base" == some (0, [0, 0, 0, 0]) && (path "Missing").isNone
+
 def main : IO UInt32 := do
   let env ← Proverb.ProofKernel.initial
   let base := Exact.withExactTypes (Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters (Shares.withTypeIds { env }))))))
@@ -295,6 +323,12 @@ def main : IO UInt32 := do
   -- for functions checked on their own, without `Program.check`
   let snapped := P.withSnapshots
   let mut bad := 0
+  unless structuralClassDepth base do
+    IO.println "FAIL structural Copy, plain or Discard classification"
+    bad := bad + 1
+  unless sharedSupertraits env do
+    IO.println "FAIL inherited bounds through shared supertraits"
+    bad := bad + 1
   unless systemChecks 32 && systemChecks 64 &&
       sourceSystemChecks {base with pointerWidth? := some 32} && sourceSystemChecks {base with pointerWidth? := some 64} do
     IO.println "FAIL fallible System allocation or retirement"

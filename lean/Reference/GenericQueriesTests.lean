@@ -35,6 +35,23 @@ private def world (extra : List Tree := []) : World × String × String := Id.ru
   return (prepare (build #[f]),keyOf f decls[0]!,keyOf f decls[1]!)
 
 def run : IO Unit := do
+  -- Two legal heads which differ only in the name of their constant
+  -- overlap. Changing the ordinary trait argument still distinguishes one.
+  let constParam := fun (n : String) =>
+    node "ConstParam" [tok "Const" "const", tok "Ident" n, tok "Colon" ":", ty "usize"]
+  let tag := node "TraitItem" [tok "Trait" "trait", tok "Ident" "Tag",
+    node "Generics" [constParam "N", node "GenericParam" [tok "Ident" "T"]], node "ItemList" []]
+  let implTag := fun (n arg : String) =>
+    node "ImplItem" [tok "Impl" "impl", node "Generics" [constParam n],
+      applied "Tag" [ty n, ty arg], tok "For" "for", ty "char", node "ItemList" []]
+  let mut constFile := sourceFile [tag, implTag "K" "bool", implTag "M" "bool", implTag "P" "u32"]
+  let sites := constFile.src.nodes 0
+  for (n, site) in [("K", sites[1]!), ("M", sites[2]!), ("P", sites[3]!)] do
+    let binder := (constFile.src.nodes ((constFile.src.child site "Generics").getD 0))[0]!
+    constFile := named constFile n (.loc ((constFile.src.child binder "Ident").getD 0) "generic")
+  let (overlaps, skipped) := coherenceErrors (build #[constFile])
+  unless overlaps == #[(0, sites[2]!)] && skipped.isEmpty do
+    throw (IO.userError s!"const arguments in trait heads: overlaps {overlaps}, skipped {skipped}")
   let (w,family,wrap) := world
   let scope : TyScope := {file := 0,generics := #[],selfTy := none}
   -- A nested nominal passes a logical binder and a runtime parameter

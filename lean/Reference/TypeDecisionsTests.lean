@@ -206,6 +206,45 @@ def checkDeclaredEvidence : IO Unit := do
   assertThat "explicit equality on a scalar" (explicit .bool == some true)
   assertThat "no implicit equality on a function" (explicit (.fnPtr [] .bool false) == some false)
 
+/-- Exercise the source declaration entry point with numerals, names and
+computed lengths. The resolver token is shared across both dimensions. -/
+-- spec: types.arg.const const.eval gen.impl.const
+def checkWrittenCounts : IO Unit := do
+  let array (t n : Tree) := node "ArrayType" [t, tok "Semi" ";", n]
+  let bin (a : Tree) (op : String) (b : Tree) := node "BinExpr" [a, tok "Op" op, b]
+  let u := ty "u16"
+  let param := node "Generics" [node "ConstParam" [tok "Ident" "N", ty "usize"]]
+  let decl := node "ConstItem" [tok "Ident" "LIMIT", ty "usize", tok "Eq" "=", lit "3"]
+  for (t, expected) in [(array u (path "N"), []), (array u (block [stmt (path "N")]), []),
+      (array u (lit "4"), [0]), (array u (bin (path "LIMIT") "+" (lit "1")), [0]),
+      (array (array u (path "N")) (path "N"), [0]), (array (array u (lit "0")) (path "N"), [0])] do
+    let h := node "ImplItem" [param, t, node "ItemList" []]
+    let f := sourceFile [decl,h]
+    let items := f.src.nodes 0
+    let head := items[1]!
+    let paramName := (genericsIn f.src head)[0]!.decl
+    let f := named (named f "LIMIT" (.item (keyOf f items[0]!))) "N" (.loc paramName "generic")
+    let w := build #[f]
+    let arraySite := (f.src.child head "ArrayType").get!
+    assertThat "const head declaration diagnostic"
+      ((constHeadErrors w).toList == expected.map (fun _ => (0, arraySite)))
+  for (count, code) in [(bin (path "N") "+" (lit "1"), "P0294"),
+      (bin (lit "1") "/" (lit "0"), "P0207"), (bin (lit "1") "<<" (lit "200"), "P0207")] do
+    let f := sourceFile [node "TraitItem" [tok "Ident" "Tag", node "ItemList" []],
+      node "ImplItem" [param, ty "Tag", tok "For" "for", array u count, node "ItemList" []]]
+    let impl := (f.src.nodes 0)[1]!
+    let paramName := (genericsIn f.src impl)[0]!.decl
+    let (reports, gaps) := checkAll #[named f "N" (.loc paramName "generic")] false 64
+    assertThat "invalid array length reaches the type stage"
+      (gaps.isEmpty && reports[0]!.skipped.isEmpty && reports[0]!.errors.map Prod.fst == #[code])
+  let source := sourceFile [bin (lit "1") "<<" (lit "200"), bin (lit "0") "<<" (lit "200"),
+    bin (lit "1") "/" (lit "0")]
+  let w := build #[source]
+  let ns := source.src.nodes 0
+  assertThat "nonfitting left shift" (countValue w 0 ns[0]! matches .error (some "P0207"))
+  assertThat "zero shifted by a large count" (countValue w 0 ns[1]! matches .ok 0)
+  assertThat "division by zero" (countValue w 0 ns[2]! matches .error (some "P0207"))
+
 def checkStructuralHeads : IO Unit := do
   let trait := node "TraitItem" [tok "Ident" "Model",
     node "ItemList" [node "TypeItem" [tok "Ident" "M"]]]
@@ -220,6 +259,28 @@ def checkStructuralHeads : IO Unit := do
     let head := headPattern w (.assoc model "M" [row])
     assertThat "only a structural projection is rigid" (head.isSome == !custom)
     assertThat "an unrelated projection stays abstract" (headPattern w (.assoc model "Other" [row])).isNone
+    for gives in [false, true] do
+      let pointer := fun t => Ty.fnPtr [.entry t gives] (.int "u32") false
+      assertThat "a contract entry in a head obeys the structural model exception"
+        (Founded.headNamesAssociated w (pointer (.assoc model "M" [row])) == custom)
+      assertThat "an ordinary projection in a contract entry is forbidden in a head"
+        (Founded.headNamesAssociated w (pointer (.assoc model "Other" [row])))
+    let binder := Ty.bound 0 0
+    let slot := Ty.assoc "Source" "Item" [binder]
+    let good := Ty.int "u32"
+    let ordinary := Ty.assoc model "Other" [row]
+    let candidates := fun t => [
+      Ty.any [.hidden [] 0] (.tuple [binder, t]),
+      .any [.hidden [.trait "Bound" [t]] 0] binder,
+      .any [.hidden [.equal slot t] 0] binder,
+      .any [.hiddenValue t] binder]
+    assertThat "every written type in a trait-value head checks ordinary projections"
+      ((candidates ordinary).all (Founded.headNamesAssociated w))
+    assertThat "binder equality labels introduce no written projection"
+      (!(candidates good).any (Founded.headNamesAssociated w))
+    assertThat "the structural model exception applies in trait-value heads"
+      ((candidates (.assoc model "M" [row])).all fun t => Founded.headNamesAssociated w t == custom)
+
 
 def checkModelAtExit : IO Unit := do
   for exclusive in [true, false] do
@@ -260,11 +321,36 @@ def checkFinalInResult : IO Unit := do
     let errors := (files.toList.flatMap fun file => file.errors.toList.map Prod.fst).filter (· == "P0202")
     assertThat s!"final in a result, {what}, errors={errors}" (errors == expected)
 
+/-- Direct trait const slots participate in the same declaration check
+as const slots nested inside ordinary type arguments. -/
+-- spec: gen.impl.const
+def checkTraitConstSlots : IO Unit := do
+  let bind (name : String) := node "ConstParam" [tok "Ident" name, ty "usize"]
+  let tr := node "TraitItem" [tok "Ident" "Tag", node "Generics" [bind "A", bind "B"], node "ItemList" []]
+  for (a, b, bad) in [(lit "4", path "M", true), (path "N", path "N", true),
+      (path "N", path "M", false)] do
+    let traitPath := node "PathType" [node "PathSeg" [tok "Ident" "Tag", node "GenericArgs" [a,b]]]
+    let f := sourceFile [tr, node "ImplItem" [node "Generics" [bind "N", bind "M"],
+      traitPath, tok "For" "for", ty "u16", node "ItemList" []]]
+    let impl := (f.src.nodes 0)[1]!
+    let gs := genericsIn f.src impl
+    let w := build #[named (named f "N" (.loc gs[0]!.decl "generic")) "M" (.loc gs[1]!.decl "generic")]
+    let traitSite := (f.src.child impl "PathType").get!
+    assertThat "all written trait const arguments share the impl's parameter history"
+      ((constHeadErrors w).toList == (if bad then [(0,traitSite)] else []))
+
 def run : IO Unit := do
+  checkTraitConstSlots
   checkModelAtExit
   checkFinalInResult
   checkDeclaredEvidence
   checkStructuralHeads
+  checkWrittenCounts
+  let count := Ty.param 0
+  let indexed := Ty.array (.int "u16") count
+  let nested := Ty.fnPtr [.entry (.lent indexed false) false] (.array indexed (.number 4)) false
+  assertThat "array lengths in pointer entries and results retain every occurrence"
+    (constArguments default nested == [count, count, .number 4])
   let capture (e : Tree) := node "ModelExpr" [e]
   let modelCase (e : Tree) := node "FnItem" [tok "Logic" "logic", tok "Ident" "test",
     node "Params" [], block [letTree "x" (lit "1u32"), stmt (capture e) true]]

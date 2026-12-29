@@ -87,6 +87,10 @@ theorem WorldStep.valid {w w' : World R} (h : Inv w.ledger) (s : WorldStep w w')
 theorem WorldStep.accounted {w w' : World R} (step : WorldStep w w') (h : w.Accounted) :
     w'.Accounted := by
   have occupied {loc : Nat} (nonempty : w.ledger loc ≠ []) : loc ∈ w.issued := by
+    -- Keep the issuance proof constructive without the general order instances.
+    letI : LawfulBEq Nat := {
+      eq_of_beq := fun h => of_decide_eq_true h
+      rfl := fun {_} => decide_eq_true rfl }
     by_cases mem : loc ∈ w.issued
     · exact mem
     · exact False.elim (nonempty (h loc mem))

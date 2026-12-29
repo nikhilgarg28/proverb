@@ -10,24 +10,29 @@ structure ModuleId where
   path : List String
   deriving BEq, Repr, Lean.FromJson, Lean.ToJson
 
+-- spec: mod.vis.default mod.vis
 def ModuleId.contains (parent child : ModuleId) : Bool :=
   parent.crateId == child.crateId && parent.path == child.path.take parent.path.length
 
+-- spec: mod.vis
 inductive Visibility where
   | everywhere
   | within (owner : ModuleId)
   deriving BEq, Repr, Lean.FromJson, Lean.ToJson
 
+-- spec: mod.vis.default mod.vis
 def Visibility.permits (useSite : ModuleId) : Visibility → Bool
   | .everywhere => true
   | .within owner => owner.contains useSite
 
+-- spec: mod.vis.local
 def Visibility.covers (outer inner : Visibility) : Bool :=
   match outer, inner with
   | .everywhere, _ => true
   | .within _, .everywhere => false
   | .within a, .within b => a.contains b
 
+-- spec: mod.vis
 def restrict (declaring ancestor : ModuleId) : Option Visibility :=
   if ancestor.contains declaring then some (.within ancestor) else none
 
@@ -40,6 +45,7 @@ inductive VisibilitySyntax where
 
 /-- For a restricted spelling, none starts at crate and some n starts n
 parents above self. The suffix must name a lexical ancestor, without aliases. -/
+-- spec: mod.vis.default mod.vis
 def visibilityAt (owner : ModuleId) : VisibilitySyntax → Option Visibility
   | .moduleOnly => some (.within owner)
   | .crateWide => some (.within { owner with path := [] })
@@ -51,9 +57,11 @@ def visibilityAt (owner : ModuleId) : VisibilitySyntax → Option Visibility
                   else none
     restrict owner { owner with path := base ++ suffix }
 
+-- spec: mod.vis.local
 def Visibility.intersect (a b : Visibility) : Option Visibility :=
   if a.covers b then some b else if b.covers a then some a else none
 
+-- spec: mod.coherence.orphan
 inductive OrdinaryHead where
   | nominal (declaredBy : String)
   | parameter (name : String)
@@ -67,6 +75,7 @@ inductive OwnershipError where
 
 /-- Heads have resolved type aliases. Ordinary constructors, including foreign
 constructors, cover their arguments without giving the argument's owner an anchor. -/
+-- spec: mod.coherence.orphan
 def orphanCheck (implCrate traitCrate : String) (receiver : OrdinaryHead)
     (arguments : List OrdinaryHead) : Except OwnershipError Unit :=
   if implCrate == traitCrate then .ok ()
@@ -77,10 +86,12 @@ def orphanCheck (implCrate traitCrate : String) (receiver : OrdinaryHead)
       | some name => .error (.uncoveredParameter name)
       | none => .ok ()
 
+-- spec: mod.use.namespaces
 inductive Namespace where
   | type | value
   deriving BEq, Repr, Lean.FromJson
 
+-- spec: mod.use.forms mod.use.glob
 inductive ImportSelector where
   | name (path : List String)
   | selfName
@@ -88,12 +99,14 @@ inductive ImportSelector where
   | glob (path : List String)
   deriving BEq, Repr
 
+-- spec: mod.use.forms mod.use.glob
 inductive ImportTree where
   | leaf (selector : ImportSelector) (alias : Option String := none)
   | group (parentPath : List String) (entries : List ImportTree)
   deriving Repr
 
 /-- Explicit dependency anchors bypass a local name of the same spelling. -/
+-- spec: mod.use
 def importRoot (absolute : Bool) (localBinding dependency : Option String) : Option String :=
   if absolute then dependency else localBinding.orElse (fun _ => dependency)
 
@@ -106,6 +119,7 @@ structure ImportRequest where
 /-- Brace-list self imports the type binding of the prefix. Anonymous
 bindings retain their request, but do not introduce an alias. A glob binds
 nothing: every name an import binds is written in it. -/
+-- spec: mod.use.forms
 def flattenImports (parentPath : List String) : ImportTree → List ImportRequest
   | .group parents entries => (entries.map (flattenImports (parentPath ++ parents))).flatten
   | .leaf (.name path) alias => [⟨parentPath ++ path, alias, false⟩]
@@ -114,6 +128,7 @@ def flattenImports (parentPath : List String) : ImportTree → List ImportReques
 
 /-- `mod.use.glob`: an import tree with a `*` anywhere is rejected,
 whatever its path names. -/
+-- spec: mod.use.glob
 def hasGlob : ImportTree → Bool
   | .group _ entries => entries.attach.any fun ⟨e, _⟩ => hasGlob e
   | .leaf (.glob _) _ => true
@@ -127,18 +142,21 @@ structure Binding where
   visibility : Visibility
   deriving BEq, Repr, Lean.FromJson
 
+-- spec: mod.vis.local mod.use
 def namedReexport (scope : ModuleId) (alias : String) (visibility : Visibility)
     (source : Binding) : Option Binding :=
   if source.visibility.permits scope && source.visibility.covers visibility then
     some { source with scope, name := alias, visibility }
   else none
 
+-- spec: mod.vis mod.names.lookup mod.use.namespaces
 def lookupAt (scope useSite : ModuleId) (name : String) (space : Namespace)
     (bindings : List Binding) : List String :=
   ((bindings.filter fun b =>
     b.scope == scope && b.name == name && b.space == space &&
       b.visibility.permits useSite).map (·.identity)).eraseDups
 
+-- spec: mod.names.lookup
 def lookup (scope : ModuleId) (name : String) (space : Namespace)
     (bindings : List Binding) : List String :=
   lookupAt scope scope name space bindings
@@ -174,12 +192,14 @@ def unusedImports (entries : List ImportEntry) (uses : List BindingUse) : List S
 
 /-- Each inner block can shadow the next outer scope. Empty buckets
 do not shadow anything; ambiguity in the first nonempty bucket does. -/
+-- spec: mod.names.lookup
 def lookupLexical : List (List String) → List String
   | [] => []
   | scope :: rest => if scope.isEmpty then lookupLexical rest else scope.eraseDups
 
 /-- In either qualified call form the receiver is an ordinary explicit
 argument. With no borrow marker, the argument is passed by value. -/
+-- spec: values.modes.call-site
 def qualifiedReceiverMatches (expected : Proverb.Mode) (marker : Option Proverb.Mode) : Bool :=
   marker.getD .val == expected
 
@@ -191,6 +211,7 @@ structure MethodCandidate where
 
 /-- Typed receiver matching precedes discovery. A declared or imported
 trait, prelude entry, or applicable bound supplies its identity. -/
+-- spec: mod.method.own mod.method.outside mod.method.clash
 def selectMethods (scope evidence : List String) (candidates : List MethodCandidate) :
     List MethodCandidate :=
   let visible := candidates.filter fun c =>
@@ -246,6 +267,7 @@ inductive ModuleFileError where
   | missing | ambiguous | packageBoundary | cycle
   deriving BEq, Repr
 
+-- spec: mod.path
 def normalizePath (base parts : List String) : Option (List String) :=
   parts.foldlM (fun path part =>
     if part == "." then some path
@@ -255,6 +277,7 @@ def normalizePath (base parts : List String) : Option (List String) :=
 
 /-- File inventory uses canonical identities for containment and cycle checks.
 A false declaration never queries inventory or reports a filesystem error. -/
+-- spec: cfg.selection mod.module mod.path
 def chooseFile (active : Bool) (sourceDir childDir : List String) (name : String)
     (pathOverride : Option (List String)) (files boundaries ancestors : List (List String)) :
     Except ModuleFileError (Option (List String)) := do

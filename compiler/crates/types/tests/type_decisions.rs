@@ -580,3 +580,42 @@ fn a_let_names_only_the_entries_that_leave_a_block() {
         }
     }
 }
+
+#[test]
+fn implementation_heads_admit_each_array_length_parameter_once() {
+    let prefix = "trait Tag {} trait View<A> {} struct Boxed<T> { value: T }";
+    for (head, rejected) in [
+        ("impl Tag for [u16; 4]", true),
+        ("impl<const N: usize> Tag for [u16; N]", false),
+        ("impl<const N: usize> View<[u8; N]> for [u16; N]", true),
+        (
+            "impl<const N: usize, const M: usize> View<[u8; M]> for [u16; N]",
+            false,
+        ),
+        ("impl Tag for Boxed<fn() -> u32 needs([u16; 4])>", true),
+    ] {
+        let report = errors(&format!("{prefix} {head} {{}}"));
+        if rejected {
+            assert!(report.contains("P0295"), "{head}: {report}");
+            assert_eq!(report.matches("error[").count(), 1, "{report}");
+        } else {
+            assert!(report.is_empty(), "{head}: {report}");
+        }
+    }
+}
+
+#[test]
+fn trait_const_slots_share_the_receivers_parameter_history() {
+    let declarations = "struct Buf<const N:usize> { items:[u8;N] } trait Tag<T,const N:usize> {}";
+    for head in [
+        "impl Tag<u8,4> for u16 {}",
+        "impl<const N:usize> Tag<u8,N> for Buf<N> {}",
+        "impl<const N:usize> Tag<Buf<N>,N> for u16 {}",
+        "impl<const N:usize,const M:usize> Tag<Buf<4>,M> for Buf<N> {}",
+    ] {
+        let diagnostics = errors(&format!("{declarations} {head}"));
+        assert!(diagnostics.contains("P0295"), "{head}: {diagnostics}");
+    }
+    let head = "impl<const N:usize,const M:usize> Tag<u8,M> for Buf<N> {}";
+    assert!(errors(&format!("{declarations} {head}")).is_empty());
+}

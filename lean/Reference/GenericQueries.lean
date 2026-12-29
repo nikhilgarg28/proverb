@@ -479,10 +479,13 @@ def requiresItself (p : Proverb.Program) : Bool := Id.run do
     if seen.contains t.name then return true
   return false
 
-/-- Validate the complete reachable query component before any recursive query. -/
-def build (w : World) (types : List Ty) (scope : TyScope) (declared : Array TraitApplication)
+-- plumbing: groups the program and arguments returned by one source query
+abbrev QueryComponent := Proverb.Program × Proverb.Generics.Scope × List Proverb.Ty × List Proverb.TraitApplication
+
+-- plumbing: gather the inputs to the declaration checks for a source query
+private def prepareQuery (w : World) (types : List Ty) (scope : TyScope) (declared : Array TraitApplication)
     (required : Array TraitApplication := #[]) (omitDeclared := false) :
-    Except String (Proverb.Program × Proverb.Generics.Scope × List Proverb.Ty × List Proverb.TraitApplication) := do
+    Except String QueryComponent := do
   let traitScope := scope.traitContext.any (fun a => a.receiver == .param 0 &&
     scope.generics[0]?.any (·.name == "Self"))
   -- For intrinsic class queries keep the original binder numbers. A
@@ -498,15 +501,27 @@ def build (w : World) (types : List Ty) (scope : TyScope) (declared : Array Trai
     finish w
     return ({parameters := ps,bounds := requirements},args,goals)
   let ((s,args,goals),state) ← run.run (start w)
-  Proverb.Generics.coherent state.program.impls
-  if requiresItself state.program then throw "a trait requires itself"
+  return (state.program,s,args,goals)
+
+/-- Check the complete reachable declaration table before a recursive query. -/
+-- spec: gen.impl.coherence gen.impl.no-specialization core.check.impl.founded.assoc
+def checkComponent (w : World) (program : Proverb.Program) : Except String Unit := do
+  Proverb.Generics.coherent program.impls
+  if requiresItself program then throw "a trait requires itself"
   -- an associated type defined against its rule is not worked out
   -- (`core.check.impl.founded.assoc`, reported as `P0236`)
   let some rejected := w.invalidAssociated | throw "implementation forms have not been checked"
-  if state.program.traits.any (fun t => rejected.any (traitName · == t.name)) then
+  if program.traits.any (fun t => rejected.any (traitName · == t.name)) then
     throw "an associated type defined against its rule"
-  Proverb.Generics.checkDeclarations state.program
-  return (state.program,s,args,goals)
+  Proverb.Generics.checkDeclarations program
+
+/-- Validate the complete reachable query component before any recursive query. -/
+def build (w : World) (types : List Ty) (scope : TyScope) (declared : Array TraitApplication)
+    (required : Array TraitApplication := #[]) (omitDeclared := false) :
+    Except String QueryComponent := do
+  let out ← prepareQuery w types scope declared required omitDeclared
+  checkComponent w out.1
+  return out
 
 partial def decode (traitScope : Bool) (t : Proverb.Ty) : Except String Ty := do
   match t with

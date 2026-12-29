@@ -30,6 +30,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Check rule links and account for new Lean work, including design-only PRs
+        env:
+          BASE_REVISION: ${{ github.event_name == 'push' && github.event.before || format('origin/{0}', github.base_ref || 'main') }}
+        run: |
+          python3 .github/scripts/transform_index.py --check
+          python3 .github/scripts/test_lean_coverage.py
+          python3 .github/scripts/lean_coverage.py --base "$BASE_REVISION"
       - name: Select regression corpus
         id: validation
         env:
@@ -228,6 +235,16 @@ jobs:
           fi
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       # Compiled, built in parallel and cached by lake; listed in lakefile.toml.
+      - name: Check the specification proofs with Lean
+        working-directory: ${{ steps.validation.outputs.root }}/lean
+        run: |
+          lake build Reference.Validity
+          # A restored olean can predate a JSON-only edit to the clause index.
+          lake env lean Reference/Validity.lean
+          lake build Reference.TransformationTests
+          # Run the client and axiom checks against the current JSON even on a cache hit.
+          lake env lean -o .lake/build/lib/lean/Reference/Transformations.olean Reference/Transformations.lean
+          lake env lean Reference/TransformationTests.lean
       - name: The model's tests
         working-directory: ${{ steps.validation.outputs.root }}/lean
         run: python3 run-tests.py
@@ -262,6 +279,26 @@ jobs:
         run: cargo test -p proverb-driver --test organization -- --ignored
       - name: Install LLVM 19 (the repository job runs LLVM 23)
         run: sudo apt-get update && sudo apt-get install -y libllvm19
+      - name: Independent source executions, diagnoses and coverage limits
+        working-directory: ${{ steps.validation.outputs.root }}
+        run: |
+          (cd lean && lake build source-run)
+          (cd compiler && cargo xtask lean-compare source)
+          (cd compiler && cargo xtask rfcs --rules-json >target/lean-compare/provenance.json)
+          python3 .github/scripts/lean_coverage.py --runs \
+            --provenance compiler/target/lean-compare/provenance.json \
+            --surrounding compiler/target/lean-compare/surrounding-coverage.json \
+            --out compiler/target/lean-compare/rules-coverage.json \
+            --diagnostics compiler/target/lean-compare/diagnostics-coverage.json \
+            --declarations compiler/target/lean-compare/declarations-coverage.json
+      - name: Keep the rule index and stage observations
+        if: always() && steps.validation.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: lean-coverage
+          path: |
+            ${{ steps.validation.outputs.root }}/compiler/target/lean-compare/*-coverage.json
+            ${{ steps.validation.outputs.root }}/compiler/target/reference/parse-coverage.json
       - name: Chapter 13 instances and erasure, and C (sanitized), Cranelift and LLVM execution, against the model
         working-directory: ${{ steps.validation.outputs.root }}
         run: |

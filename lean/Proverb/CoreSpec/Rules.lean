@@ -34,6 +34,7 @@ def resultTerm : CTy Tm LT → List Tm → Tm
 
 /-! ## Operands and arguments -/
 
+-- spec: core.syntax.statements
 inductive OperandsOk : State Tm LT → List (Operand Tm LT) → List (CTy Tm LT) → List Tm →
     State Tm LT → Prop
   | nil {S} : OperandsOk S [] [] [] S

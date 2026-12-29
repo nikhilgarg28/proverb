@@ -1,0 +1,123 @@
+[
+  {
+    "rules": {
+      "ops.for": []
+    },
+    "authority": {
+      "rfc": "0041",
+      "revision": "Removed. `for i in a..b` is `ops.for.iter` over the `Range` that `a..b` builds (`ops.range`); its fact comes from `gen.std.iter.within`. In `litmus/ops-for/for-range-fact.accept.prvb` the index `a[i]` is proved by those rules; its `total += a[i]` owes an overflow proof under RFC 0003, independently of this RFC, so that example's outcome is RFC 0003's to settle."
+    }
+  },
+  {
+    "rules": {
+      "perm.fungible.same.kind": [
+        "0003"
+      ]
+    },
+    "authority": {
+      "rfc": "0090",
+      "revision": "Retired. `same` is an ordinary function whatever the receiver, so logical code never calls it."
+    }
+  },
+  {
+    "rules": {
+      "logic.prove.procedure": []
+    },
+    "authority": {
+      "rfc": "0101",
+      "chapter": "spec/101-proposed-proof-strategies.md",
+      "passage": "`logic.prove.procedure` is replaced by `logic.prove.strategy`."
+    }
+  },
+  {
+    "rules": {
+      "logic.rewrite": [
+        "0080"
+      ],
+      "logic.rewrite.by": [
+        "0101"
+      ],
+      "logic.rewrite.compare": [
+        "0079"
+      ],
+      "logic.rewrite.limits": []
+    },
+    "authority": {
+      "rfc": "0120",
+      "chapter": "spec/120-proposed-without-rewrite.md",
+      "passage": "`logic.rewrite`, `logic.rewrite.by`, `logic.rewrite.compare` and `logic.rewrite.limits` are removed, and so is what RFC 0101 says of `logic.rewrite.by`."
+    }
+  },
+  {
+    "rules": {
+      "fn.closure.move.needs": []
+    },
+    "authority": {
+      "rfc": "0123",
+      "chapter": "spec/123-proposed-closure-lists.md",
+      "passage": "| `fn.closure.move.needs` (chapter 4) | The rule goes. A closure's `Needs` is `()`, and a permission its body borrows is an entry. |"
+    },
+    "otherRevisions": {
+      "fn.closure.move.needs": [
+        {
+          "rfc": "0133",
+          "chapter": "spec/133-proposed-closure-needs.md",
+          "passage": "| `fn.closure.move.needs` (chapter 4) | Chapter 123 lets the rule go and makes `Needs` `()`. Instead `Needs` is what `fn.closure.needs.type` says. Nothing is taken from the body. |"
+        },
+        {
+          "rfc": "0003",
+          "chapter": "spec/18-proposed-fungible-contracts.md",
+          "passage": "| `gen.trait.perm`, `gen.std.iter`, `fn.closure.move.needs`, and `Scope` | The associated permission types `Needs` and `Held<k>` are declared `: Fungible` |"
+        },
+        {
+          "rfc": "0049",
+          "chapter": "spec/49-proposed-drop-contracts.md",
+          "passage": "| `fn.closure.move.needs` | [RFC 0133](133-proposed-closure-needs.md) replaces it. With the two types of `gen.trait.perm.modes`, a closure's `&` entries belong to `Needs` and its `&mut` entries to `NeedsMut` (`fn.closure.needs.type`) |"
+        }
+      ]
+    }
+  },
+  {
+    "rules": {
+      "values.drop.trait": []
+    },
+    "authority": {
+      "rfc": "0049",
+      "chapter": "spec/49-proposed-drop-contracts.md",
+      "passage": "| `values.drop.trait` | Replaced by `values.drop.contract` |"
+    }
+  },
+  {
+    "rules": {
+      "types.class.discard.fields": []
+    },
+    "authority": {
+      "rfc": "0049",
+      "chapter": "spec/49-proposed-drop-contracts.md",
+      "passage": "| `types.class.discard.fields` | Replaced by `values.drop.fields`: a field that is not `Discard` is what obliges the declaration, and deriving `Drop` is a third way to meet it |"
+    }
+  },
+  {
+    "rules": {
+      "perm.tuple.mut": [
+        "0003"
+      ]
+    },
+    "authority": {
+      "rfc": "0049",
+      "chapter": "spec/49-proposed-drop-contracts.md",
+      "passage": "| `perm.tuple.mut` | Replaced by `perm.tuple.parts`. A place of the tuple type may still be lent whole |"
+    }
+  },
+  {
+    "rules": {
+      "life.scope": [],
+      "life.lend.several": []
+    },
+    "authority": {
+      "rfc": "0145",
+      "chapter": "spec/145-proposed-block-lifetimes.md",
+      "passage": "| `life.scope`, `life.lend.several` (chapter 10) | Removed, with the methods `shared` and `exclusive`. |"
+    }
+  }
+]

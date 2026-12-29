@@ -2,6 +2,7 @@
 
 mod backend_bench;
 mod bench;
+mod census;
 mod chapter13_corpus;
 mod configuration_reference;
 mod core_input;
@@ -22,6 +23,7 @@ mod reference;
 pub(crate) mod repo;
 mod rfc;
 mod runtime;
+mod source_compare;
 mod stdgen;
 mod syntax_fmt;
 mod targets;
@@ -51,6 +53,7 @@ fn main() -> ExitCode {
         Some("decisions") => decisions::write(&root),
         Some("questions") => questions::write(&root),
         Some("messages") => messages::check(&root, args.iter().any(|a| a == "--record")),
+        Some("rfcs") if args.get(1).is_some_and(|a| a == "--rules-json") => rfc::list_rules(&root),
         Some("rfcs") => rfc::list(&root),
         Some("std") => stdgen::write(&root),
         Some("targets") => targets::write(&root),
@@ -63,7 +66,9 @@ fn main() -> ExitCode {
                 args.iter().any(|a| a == "--allow-design-and-build"),
             )
         }
+        Some("source-census") => census::run(&root, flag(&args, "--only").as_deref()),
         Some("lean-compare") => match args.get(1) {
+            Some(stage) if stage == "source" => source_compare::compare(&root),
             Some(stage) if stage == "erase" => lean_erase::compare(
                 &root,
                 flag(&args, "--only").as_deref(),
@@ -180,7 +185,7 @@ fn usage() -> bool {
          \x20 decisions                 write design/decisions/README.md, the index of owner decisions
          \x20 messages [--record]       diagnostics use no word of diagnostics/banned-words.txt\n\
          \x20 questions                 write QUESTIONS.md: every open question for the owner\n\
-         \x20 rfcs                      list numbered RFCs and their decision status\n\
+         \x20 rfcs [--rules-json]       list RFCs or export rule provenance\n\
          \x20 std                       write std/prim's integer files from int.template\n\
          \x20 targets                   write the table of targets from what rustc says of them\n\
          \x20 package-matrix <compiler> [--script|--test] [prefix]   compare checks and errors\n\
@@ -193,8 +198,9 @@ fn usage() -> bool {
          \x20 diff-unfolding         logical body access against Lean\n\
          \x20 diff-run [--core] [--corpus <dir>]  litmus-chapter13 mains: erasure and C, Cranelift, LLVM against Lean's run\n\
          \x20 diff-run --fuzz <n> [--seed <s>]   the same for n random programs, from seed s (default 0)\n\
+         \x20 source-census [--only <text>]  first blockers in the surface corpus\n\
          \x20 lean-compare <stage> [--only <text>] [--verbose]\n\
-         \x20                           a stage against its Lean reference (resolve, types, instances, ..)\n\
+         \x20                           a stage against its Lean reference, or source for both full paths on selected cases\n\
          \x20 bench [--record] [--note <text>] [--only <program>]\n\
          \x20                           time the core checker; --record adds to perf/log.jsonl\n\
          \x20 bench-backends [--functions N] [--units N] [--threads N] [--runs N] [--record] [--note TEXT]\n\

@@ -2854,19 +2854,25 @@ fn linear(sigs: &Sigs, t: Ty) -> Option<bool> {
     }
 }
 
-/// What the class a struct or enum declares requires of its fields
-/// (`types.class.copy`, `types.class.discard.fields`).
-/// A parameter bounded both `Copy` and `?Discard`: a `Copy` value is
+/// An explicit or associated type parameter bounded both `Copy` and `?Discard`: a `Copy` value is
 /// always dropped freely (`types.class.copy`).
 fn copy_parameters<'s>(
     reader: &Reader<'_>,
     lists: impl Iterator<Item = (FileId, &'s Vec<items::Generic>)>,
+    traits: impl Iterator<Item = &'s items::TraitSig>,
 ) -> Vec<(FileId, Diagnostic)> {
     let mut seen = std::collections::BTreeSet::new();
     for (file, generics) in lists {
         for g in generics {
             if g.copy && g.maybe_linear && g.decl != u32::MAX {
                 seen.insert((file.0, g.decl, g.name.clone()));
+            }
+        }
+    }
+    for tr in traits {
+        for member in &tr.associated {
+            if member.copy && !member.discard {
+                seen.insert((tr.file.0, member.token, member.name.clone()));
             }
         }
     }
@@ -2899,10 +2905,10 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let traits = traits.iter().map(|id| &sigs.traits[id]);
     let impls = impls.iter().map(|&i| &sigs.impls[i]);
     let lists = (adts.iter().map(|a| (a.file, &a.generics)))
-        .chain(traits.map(|t| (t.file, &t.generics)))
+        .chain(traits.clone().map(|t| (t.file, &t.generics)))
         .chain(impls.map(|i| (i.file, &i.generics)))
         .chain(sigs.pending_functions().map(|f| (f.file, &f.generics)));
-    let mut out = copy_parameters(reader, lists);
+    let mut out = copy_parameters(reader, lists, traits);
     for adt in adts {
         let _row = sigs.report_reads.note(Row::Adt(adt.item));
         out.extend(phantom_parts(reader, sigs, adt));
@@ -3193,14 +3199,20 @@ fn const_arguments(store: &impl Store, sigs: &Sigs, ty: Ty, out: &mut Vec<Ty>) {
             }
         }
         Kind::Tuple(l) | Kind::Std(_, l) | Kind::Associated(_, _, l, _) => each(l),
-        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => {
+        Kind::Array(e, count) => {
+            const_arguments(store, sigs, e, out);
+            out.push(count);
+        }
+        Kind::Slice(e) | Kind::Lent(e, _) | Kind::Entry(e, _) | Kind::HiddenValue(e) => {
             const_arguments(store, sigs, e, out);
         }
+        Kind::Hidden(l, _) | Kind::Trait(_, l) => each(l),
+        Kind::Equal(_, value) => const_arguments(store, sigs, value, out),
         Kind::Arrow(a, b) => {
             const_arguments(store, sigs, a, out);
             const_arguments(store, sigs, b, out);
         }
-        Kind::FnPtr(l, r, _) => {
+        Kind::FnPtr(l, r, _) | Kind::Any(l, r) => {
             each(l);
             const_arguments(store, sigs, r, out);
         }
@@ -3208,8 +3220,8 @@ fn const_arguments(store: &impl Store, sigs: &Sigs, ty: Ty, out: &mut Vec<Ty>) {
     }
 }
 
-/// In the head of an implementation each const argument of a struct or
-/// enum is a const parameter, written once (`gen.impl.const`): a type's
+/// In an implementation head every array length and every const argument of
+/// a struct or enum is a const parameter, written once (`gen.impl.const`): a type's
 /// methods and implementations are the same whatever its numbers are.
 fn const_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = Vec::new();
@@ -3220,22 +3232,26 @@ fn const_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             .filter(|c| items::is_type_node(c.kind()))
             .collect();
         let mut seen = Vec::new();
-        let arguments = imp.interface_args.as_deref().unwrap_or_default();
-        let heads = [
-            (written.last(), std::slice::from_ref(&imp.self_ty)),
-            (written.first(), arguments),
-        ];
-        for (at, types) in heads {
-            let Some(at) = at else { continue };
-            let mut consts = Vec::new();
-            for &ty in types {
-                const_arguments(&sigs.interner, sigs, ty, &mut consts);
+        let mut receiver = Vec::new();
+        const_arguments(&sigs.interner, sigs, imp.self_ty, &mut receiver);
+        let mut arguments = Vec::new();
+        for &ty in imp.interface_args.iter().flatten() {
+            const_arguments(&sigs.interner, sigs, ty, &mut arguments);
+        }
+        for &(kind, ty) in &imp.const_trait_arguments {
+            match kind {
+                GenericKind::Const => arguments.push(ty),
+                GenericKind::Type => const_arguments(&sigs.interner, sigs, ty, &mut arguments),
+                GenericKind::Logical => {}
             }
+        }
+        for (at, consts) in [(written.last(), receiver), (written.first(), arguments)] {
+            let Some(at) = at else { continue };
             // the first wrong one of each type is reported
             for a in consts {
                 let (message, label) = match sigs.interner.kind(a) {
                     Kind::Numeral(n) => (
-                        "a const argument in the head of an implementation is a const parameter"
+                        "an implementation cannot be for one value of a const parameter"
                             .to_string(),
                         format!("this names the number {n}"),
                     ),

@@ -55,17 +55,20 @@ inductive Result where
   deriving Inhabited, Repr, BEq
 
 /-- Whether `v` is a value of the integer type of `width` bits. -/
+-- spec: core.check.prim ops.split
 def fits (width : Nat) (signed : Bool) (v : Int) : Bool :=
   if signed then -(2 ^ (width - 1) : Int) ≤ v && v < 2 ^ (width - 1)
   else 0 ≤ v && v < 2 ^ width
 
 /-- The value of the type congruent to `v` modulo `2^width`. -/
+-- spec: core.check.prim ops.int.convert ops.int.variants
 def wrap (width : Nat) (signed : Bool) (v : Int) : Int :=
   let m : Int := 2 ^ width
   let r := v % m
   if signed && r ≥ 2 ^ (width - 1) then r - m else r
 
 /-- The exact result `v`, met by the mode. -/
+-- spec: core.check.prim ops.split ops.int.variants
 def byMode (mode : Mode) (width : Nat) (signed : Bool) (v : Int) : Result :=
   if mode == .flag then .bool !(fits width signed v)
   else if fits width signed v then .int v
@@ -77,6 +80,7 @@ def byMode (mode : Mode) (width : Nat) (signed : Bool) (v : Int) : Result :=
 /-- The unsigned bits of `v` at a width. -/
 def bits (width : Nat) (v : Int) : Nat := (v % (2 ^ width : Int)).toNat
 
+-- spec: core.check.prim ops.int.div ops.int.bits ops.split
 def arith (op : ArithOp) (mode : Mode) (width : Nat) (signed : Bool) (a b : Int) : Result :=
   let bitwise (f : Nat → Nat → Nat) : Result :=
     .int (wrap width signed (f (bits width a) (bits width b)))
@@ -102,6 +106,7 @@ def arith (op : ArithOp) (mode : Mode) (width : Nat) (signed : Bool) (a b : Int)
       -- Floor division, which `/` on `Int` is for a positive divisor.
       else .int (a / p)
 
+-- spec: core.check.prim
 def cmp (op : CmpOp) (a b : Int) : Bool :=
   match op with
   | .eq => a == b
@@ -115,10 +120,12 @@ def cmp (op : CmpOp) (a b : Int) : Bool :=
 def not (width : Nat) (signed : Bool) (a : Int) : Int :=
   wrap width signed (-a - 1)
 
+-- spec: core.check.prim ops.int.variants
 def neg (mode : Mode) (width : Nat) (signed : Bool) (a : Int) : Result :=
   byMode mode width signed (-a)
 
 /-- A conversion to the integer type of `width` bits: the same value. -/
+-- spec: core.check.prim ops.int.convert
 def convert (mode : Mode) (width : Nat) (signed : Bool) (a : Int) : Result :=
   byMode mode width signed a
 

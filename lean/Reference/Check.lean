@@ -1743,6 +1743,16 @@ partial def positionalDropped (subs : Array Nat) (parts : List Ty) : B (Option N
   return none
 end
 
+/-- The name to diagnose when an associated parameter requires Copy and
+relaxes Discard in the same declaration. -/
+-- spec: gen.assoc gen.assoc.copy gen.assoc.discard types.class.copy
+def associatedClassConflict (w : World) (fi m : Nat) : Option Nat := do
+  let f := w.files[fi]!.src
+  guard (f.kind m == "TypeItem")
+  let (copy, discard) := Queries.associatedClass w fi m
+  guard (copy && !discard)
+  f.child m "Ident"
+
 /-- Whether a trait declares its associated type `name` as `Copy`. -/
 def declaresCopyPart (w : World) (owner name : String) : Bool := (w.locate owner).any fun (fi, n) =>
   let f := w.files[fi]!.src
@@ -6413,22 +6423,6 @@ partial def namesAssociated : Ty → Bool
   | .fnPtr ps r _ => ps.any namesAssociated || namesAssociated r
   | _ => false
 
-/-- Whether a type of a head names an associated type. The structural model
-of a struct or enum is a type of its own there (RFC 0072), and what is inside
-it is held to the same rule. -/
-partial def headNamesAssociated (w : World) : Ty → Bool
-  | t@(.assoc ..) => (structuralSource w t).all fun s =>
-    -- a union's model is its snapshot, not a type of its own
-    -- (`types.logical.model.structural`)
-    (match s with
-      | .adt k _ => (w.adts[k]?).any (·.kind == "UnionItem")
-      | _ => false) || headNamesAssociated w s
-  | .tuple ts | .adt _ ts => ts.any (headNamesAssociated w)
-  | .array e _ | .slice e | .ptr e | .snap e | .lent e _ => headNamesAssociated w e
-  | .arrow a b => headNamesAssociated w a || headNamesAssociated w b
-  | .fnPtr ps r _ => ps.any (headNamesAssociated w) || headNamesAssociated w r
-  | _ => false
-
 /-- A bound is projected if it names an associated type, or a parameter
 that only a binding fixes (`core.check.impl.founded`). -/
 def projectedBound (fixed : Array (Nat × Ty)) (b : TraitApplication) : Bool :=
@@ -6765,8 +6759,7 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
       if !signed name then report "P0206" n
   for (n, t, magnitude, negative) in (← get).literals do
     if let some name := literalInt (← zonk t) then
-      -- The unsigned-minus error already explains this invalid operand.
-      if !(negative && !signed name) && !literalFits name magnitude negative w.pointerBits then
+      if literalRangeError name magnitude negative w.pointerBits then
         report "P0207" n
   for (c, callee, selected) in (← get).unfolds do unfoldAccess w s c callee selected
   anyWitnesses w
@@ -7474,49 +7467,55 @@ def tables (w : World) : Tables := Id.run do
           bounds := w.instances.map (instanceBounds w),
           fixed := w.instances.map (fixedParameters w)}
 
-/-- The form checks of each implementation, as (file, code, node), and the
-traits whose implementations define an associated type against the rule. -/
-def check (w : World) (tb : Tables) : Array (Nat × String × Nat) × List String := Id.run do
+/-- The form checks for one source declaration. A disallowed head is
+reported at the implementation before inspecting its bounds or members. -/
+-- spec: core.check.impl.founded core.check.impl.founded.assoc
+def checkInstance (w : World) (tb : Tables) (ix : Nat) : Array (Nat × String × Nat) × List String := Id.run do
+  let i := w.instances[ix]!
+  if let .error diag := checkHead w i then return (#[diag], [])
   let mut out := #[]
   let mut rejected : List String := []
-  for ix in [:w.instances.size] do
-    let i := w.instances[ix]!
-    let f := w.files[i.file]!.src
-    let gs := i.generics
-    let head := i.application.receiver :: i.application.arguments.toList
-    if head.any (headNamesAssociated w) then
-      out := out.push (i.file, "P0236", i.node); continue
-    let fixed := tb.fixed[ix]!
-    let headParams := params gs head ++ fixed.toList.map (·.1)
-    for b in tb.bounds[ix]! do
-      let goal := b.receiver :: b.arguments.toList
-      if (params gs goal).any (!headParams.contains ·) ||
-          !(projectedBound fixed b || below gs goal head) then
-        out := out.push (i.file, "P0236", i.node)
-    -- a binding `N = U` of a bound names no associated type, and only
-    -- parameters the implemented type and trait name
-    for e in declarationEqualities w (instanceScope i) i.node do
-      if namesAssociated e.value || (params gs [e.value]).any (!headParams.contains ·) then
-        out := out.push (i.file, "P0236", e.node)
-    let own := (((f.child i.node "ItemList").map f.nodes).getD #[]).filter (f.kind · == "TypeItem")
-    let ownNames := own.filterMap fun m => (f.child m "Ident").map f.text
-    for m in own do
-      let some v := (f.nodes m).find? (fun c => isType (f.kind c)) | continue
-      if !definitionOk gs head fixed (readTy w (instanceScope i) v) then
-        out := out.push (i.file, "P0236", v)
-        rejected := i.application.key :: rejected
-    -- the trait's defaults it takes
-    let some (tfi, tdecl, tsc) := traitScope w i.application.key | continue
-    let tf := w.files[tfi]!.src
-    for d in ((tf.child tdecl "ItemList").map tf.nodes).getD #[] do
-      if tf.kind d != "TypeItem" then continue
-      let some name := (tf.child d "Ident").map tf.text | continue
-      if ownNames.contains name then continue
-      let some v := (tf.nodes d).find? (fun c => isType (tf.kind c)) | continue
-      if !definitionOk gs head fixed ((readTy w tsc v).subst head.toArray) then
-        out := out.push (i.file, "P0236", i.node)
-        rejected := i.application.key :: rejected
+  let f := w.files[i.file]!.src
+  let gs := i.generics
+  let head := i.application.receiver :: i.application.arguments.toList
+  let fixed := tb.fixed[ix]!
+  let headParams := params gs head ++ fixed.toList.map (·.1)
+  for b in tb.bounds[ix]! do
+    let goal := b.receiver :: b.arguments.toList
+    if (params gs goal).any (!headParams.contains ·) ||
+        !(projectedBound fixed b || below gs goal head) then
+      out := out.push (i.file, "P0236", i.node)
+  -- a binding `N = U` of a bound names no associated type, and only
+  -- parameters the implemented type and trait name
+  for e in declarationEqualities w (instanceScope i) i.node do
+    if namesAssociated e.value || (params gs [e.value]).any (!headParams.contains ·) then
+      out := out.push (i.file, "P0236", e.node)
+  let own := (((f.child i.node "ItemList").map f.nodes).getD #[]).filter (f.kind · == "TypeItem")
+  let ownNames := own.filterMap fun m => (f.child m "Ident").map f.text
+  for m in own do
+    let some v := (f.nodes m).find? (fun c => isType (f.kind c)) | continue
+    if !definitionOk gs head fixed (readTy w (instanceScope i) v) then
+      out := out.push (i.file, "P0236", v)
+      rejected := i.application.key :: rejected
+  -- the trait's defaults it takes
+  let some (tfi, tdecl, tsc) := traitScope w i.application.key | return (out, rejected)
+  let tf := w.files[tfi]!.src
+  for d in ((tf.child tdecl "ItemList").map tf.nodes).getD #[] do
+    if tf.kind d != "TypeItem" then continue
+    let some name := (tf.child d "Ident").map tf.text | continue
+    if ownNames.contains name then continue
+    let some v := (tf.nodes d).find? (fun c => isType (tf.kind c)) | continue
+    if !definitionOk gs head fixed ((readTy w tsc v).subst head.toArray) then
+      out := out.push (i.file, "P0236", i.node)
+      rejected := i.application.key :: rejected
   return (out, rejected)
+
+/-- The form checks of each implementation, as (file, code, node), and the
+traits whose implementations define an associated type against the rule. -/
+-- spec: core.check.impl.founded core.check.impl.founded.assoc
+def check (w : World) (tb : Tables) : Array (Nat × String × Nat) × List String :=
+  let checked := (List.range w.instances.size).map (checkInstance w tb)
+  ((checked.flatMap (·.1.toList)).toArray, checked.reverse.flatMap (·.2))
 
 /-- Record the prerequisite for associated normalization, including when
 there were no rejected components. -/
@@ -8389,6 +8388,17 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
   -- the type's bounds (`core.check.drop-def`)
   for (fi, pos) in dropHeadErrors w do
     out := out.modify fi fun r => { r with errors := r.errors.push ("P0259", w.files[fi]!.src.line pos) }
+  for (fi, impl) in topLevelSites w do
+    let f := files[fi]!.src
+    if f.kind impl != "ImplItem" || w.completions.contains (fi, impl) then continue
+    for (pos, reason) in headCountProblems w fi impl do
+      match reason with
+      | some code =>
+        out := out.modify fi fun r => {r with errors := r.errors.push (code, f.line pos)}
+      | none =>
+        let stop := f.elems[pos]!.next
+        let skipped := (pos, stop, f.line pos, f.line (stop - 1), "const argument in implementation head", false)
+        out := out.modify fi fun r => {r with skipped := r.skipped.push skipped}
   for (fi, pos) in constHeadErrors w do
     out := out.modify fi fun r => { r with errors := r.errors.push ("P0295", w.files[fi]!.src.line pos) }
   for (fi, pos) in headSkipped do
@@ -8457,6 +8467,10 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
     -- of the interface; the first such is reported.
     let tf := w.files[fi]!
     let f := tf.src
+    if let some items := f.child decl "ItemList" then
+      for m in f.nodes items do
+        if let some name := associatedClassConflict w fi m then
+          out := out.modify fi fun r => {r with errors := r.errors.push ("P0215", f.line name)}
     if let some bs := f.child decl "Bounds" then
       let logical := traitLogical w key
       let bad := (f.nodes bs).filter (f.kind · == "Bound") |>.find? fun b =>
@@ -8489,17 +8503,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       let some v := (f.nodes m).find? (fun c => isType (f.kind c)) | continue
       let some d := (ttf.src.nodes titems).find? (fun d => ttf.src.kind d == "TypeItem" &&
         (ttf.src.child d "Ident").map ttf.src.text == some name) | continue
-      let mut copy := false
-      let mut discard := true
-      for b in ((ttf.src.child d "Bounds").map ttf.src.nodes).getD #[] do
-        if ttf.src.kind b != "Bound" then continue
-        let some path := ttf.src.child b "PathType" | continue
-        let some tok := (segments ttf.src path).1.back? | continue
-        match ttf.names[tok]? with
-        | some (.builtin _ "Copy") | some (.planned _ "Copy") => copy := true
-        | some (.builtin _ "Discard") | some (.planned _ "Discard") =>
-          if ttf.src.has b "Question" then discard := false
-        | _ => pure ()
+      let (copy, discard) := Queries.associatedClass w tfi d
       if !copy && !discard then continue
       let sc : TyScope := {file := i.file, generics := i.generics, selfTy := some i.application.receiver}
       let ty := readTy w sc v

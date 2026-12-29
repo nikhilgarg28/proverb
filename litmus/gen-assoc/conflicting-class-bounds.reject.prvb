@@ -1,0 +1,8 @@
+//~ question: May an associated type declare both Copy and ?Discard?
+//~ spec: gen.assoc, gen.assoc.copy, gen.assoc.discard, types.class.copy
+
+trait Family {
+    type Item: Copy + ?Discard; //~ error[P0215]: `Item` is bounded both `Copy` and `?Discard`
+}
+
+fn main() { }

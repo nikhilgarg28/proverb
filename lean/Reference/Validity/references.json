@@ -1,0 +1,29 @@
+[
+  {
+    "source": "0008",
+    "authority": {
+      "rfc": "0046",
+      "via": "logic.unfold.application",
+      "passage": "Everything RFC 0008 says about the callee still holds: - which callee may be opened, and from where (`logic.unfold.context` to `logic.unfold.generic`); - that `args` are checked like any call's, including the callee's `needs`; - that only a checked pure logical definition may be opened (`logic.unfold.checked`)."
+    },
+    "rules": {
+      "logic.unfold.context": "A member explicitly written in an inherent or trait implementation has an implementation context consisting of its resolved declaring module and the receiver's canonical outer type constructor or primitive type. Module identity includes its owning crate/compilation unit; textual paths, shared packages and physical source files do not equate different module trees. Separate implementation blocks for that constructor in one module share a context. Descendant contexts inherit permission to open ancestor definitions; this is a directional permission, not an equivalence merging parent, child and sibling contexts. Aliases preserve the underlying constructor; equal models, layouts, short names or erased indices never merge unrelated constructors or modules. Built-in constructors retain their distinct identities (including tuple arity). This rule permits no implementation placement otherwise forbidden by the language.",
+      "logic.unfold.lookup": "To open an implementation member's logical body, the current definition must itself be an implementation member with the same canonical receiver constructor, and its module must be the callee definition's module or a descendant in the same resolved module tree. The callee must also be visible and resolve to one explicitly supplied member of a unique applicable implementation. Ancestors and siblings have no reciprocal body permission, even for a public declaration; imports, aliases and re-exports retain the original definition's module. All ordinary bounds, type and logical arguments, index equality, and coherence checks precede this permission check. A matching context does not select an implementation or equate different applications. No context is gained by a free function, caller, alias, nested named helper, trait default or release specialization; a separately checked helper uses its own declaration context. Lexical proof blocks retain their enclosing definition's context.",
+      "logic.unfold.helpers": "An ordinary free pure logical function may be explicitly opened from its resolved declaring module or any descendant in the same module tree, whether the opening occurs in a free function or implementation member. Ordinary name visibility is still required. Ancestors, siblings and other module trees cannot open its body merely because the declaration is public. An implementation member instead uses `logic.unfold.lookup`, even when a free-function caller is in the member's declaring module. Publication exposes a function's signature, not permission to open its body. Helper calls inside an opened body remain opaque until separately opened under their own access rules.",
+      "logic.unfold.defaults": "A trait default is checked once with Self abstract and has no implementation context. Calls to trait members there use their declared contracts and laws, not default bodies. An inherited default retains this status in each implementation, even if no override is present or the trait is in an otherwise authorized module. An explicitly supplied override has its own implementation context; opening a wrapper does not open any inherited default it calls.",
+      "logic.unfold.generic": "A generic implementation is checked with its parameters abstract and only its declared bounds. A logical body may be opened only when its supplied declaration and applicable implementation can be selected in that abstract environment. A call available solely through a parameter's trait evidence remains opaque. Opening a member of Wrap<T> does not use an implementation specific to Wrap<u32> unless ordinary type checking already establishes that application. Development and release builds admit exactly the same openings.",
+      "logic.unfold.checked": "Only a supplied, already checked pure logical definition can be opened. Runtime functions, permission steps, bodyless trusted declarations and incomplete bodies cannot be opened. Definition typing, existing logical totality and all evidence dependencies are checked before its equation is available; neither a law nor a witness may assume itself through an opening, helper or dependency cycle. An opening equation is derived from the checked definition, never trusted as an assertion. Existing permitted logical recursion retains its totality obligations."
+    }
+  },
+  {
+    "source": "0008",
+    "authority": {
+      "rfc": "0046",
+      "via": "logic.unfold.application",
+      "passage": "### What does not change - RFC 0008's access rules and diagnostics."
+    },
+    "rules": {
+      "logic.unfold.diagnostic": "An unauthorized opening is diagnosed at `unfold!`, with the named callee, the opening's context, the definition's owner/asset and the failed requirement: ordinary visibility, mismatched receiver or module ancestry, abstract dispatch, inherited default, non-pure/non-logical body or unavailable checked definition. Where appropriate the diagnostic suggests using a declared lemma, supplying an explicit implementation, or moving the proof to the authorized context. It never suggests bypassing field privacy or treats an access error as a failed arithmetic proof. An ordinary proof without an explicit unfolding equation uses the opaque signature; if that is insufficient, its diagnostic identifies the opaque call."
+    }
+  }
+]

@@ -134,21 +134,21 @@ fn id_rows(path: &str, text: &str, heading: &str, report: &mut Report) -> Vec<Ve
     out
 }
 
-/// Rules that need no Rules row of their own: the frozen inventory, and a
-/// rule an RFC renamed from one of those.
-fn grandfathered<'a>(legacy: &BTreeSet<&'a str>, rfcs: &'a [Rfc]) -> BTreeSet<&'a str> {
-    let mut out = legacy.clone();
+/// Follow renames back to the IDs under which a rule was first recorded.
+/// Several renames can appear together, in either order.
+fn origins<'a>(id: &'a str, rfcs: &'a [Rfc]) -> BTreeSet<&'a str> {
+    let mut ids = BTreeSet::from([id]);
     loop {
-        let before = out.len();
+        let before = ids.len();
         for r in rfcs.iter().filter(|r| live(r) || historical(r)) {
             for (old, new) in &r.renames {
-                if out.contains(old.as_str()) {
-                    out.insert(new.as_str());
+                if ids.contains(new.as_str()) {
+                    ids.insert(old.as_str());
                 }
             }
         }
-        if out.len() == before {
-            return out;
+        if ids.len() == before {
+            return ids;
         }
     }
 }
@@ -272,6 +272,61 @@ pub fn authority(rfcs: &[Rfc], rule: &str) -> String {
         Some(r) => format!("RFC {} ({}) — {}", r.number, r.status, r.path),
         None => "legacy specification; existing decision issues still apply".into(),
     }
+}
+
+fn legacy_ids(root: &Path, report: &mut Report) -> BTreeSet<String> {
+    let baseline = fs::read_to_string(root.join(BASELINE));
+    if baseline.is_err() {
+        report.error(BASELINE, "missing frozen legacy rule inventory");
+    }
+    let baseline = baseline.unwrap_or_default();
+    let mut legacy = BTreeSet::new();
+    for id in baseline
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+    {
+        if !repo::valid_rule_id(id) || !legacy.insert(id.to_owned()) {
+            report.error(BASELINE, format!("invalid or duplicate rule `{id}`"));
+        }
+    }
+    legacy
+}
+
+/// A later proposal does not erase the previous authority. Rewording or
+/// renaming a rule does not by itself settle an open legacy decision.
+fn provenance(id: &str, legacy: &BTreeSet<String>, rfcs: &[Rfc]) -> serde_json::Value {
+    let names = origins(id, rfcs);
+    let mut rows = BTreeMap::new();
+    for r in rfcs.iter().filter(|r| live(r) || historical(r)) {
+        if names.iter().any(|name| r.rules.contains_key(*name)) {
+            rows.insert(&r.number, &r.status);
+        }
+    }
+    serde_json::json!({
+        "names": names,
+        "legacy": names.iter().any(|name| legacy.contains(*name)),
+        "rfcs": rows,
+    })
+}
+
+pub fn list_rules(root: &Path) -> bool {
+    let mut report = Report::default();
+    let rfcs = read(root, &mut report);
+    let legacy = legacy_ids(root, &mut report);
+    let mut rules = BTreeMap::new();
+    for rule in repo::rules(root) {
+        let origins = provenance(&rule.id, &legacy, &rfcs);
+        if rules.insert(rule.id.clone(), origins).is_some() {
+            report.error(&rule.file, format!("duplicate rule {}", rule.id));
+        }
+    }
+    for e in &report.errors {
+        eprintln!("error: {e}");
+    }
+    if report.errors.is_empty() {
+        println!("{}", serde_json::json!(rules));
+    }
+    report.errors.is_empty()
 }
 
 pub fn list(root: &Path) -> bool {
@@ -532,22 +587,8 @@ fn check_with_acceptance(
         })
         .collect();
     all.extend(packages(root, report));
-    let baseline = fs::read_to_string(root.join(BASELINE));
-    if baseline.is_err() {
-        report.error(BASELINE, "missing frozen legacy rule inventory");
-    }
-    let baseline = baseline.unwrap_or_default();
-    let mut legacy = BTreeSet::new();
-    for id in baseline
-        .lines()
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-    {
-        if !repo::valid_rule_id(id) || !legacy.insert(id) {
-            report.error(BASELINE, format!("invalid or duplicate rule `{id}`"));
-        }
-    }
+    let legacy = legacy_ids(root, report);
     let ids: BTreeSet<_> = rules.iter().map(|r| r.id.as_str()).collect();
-    let legacy = grandfathered(&legacy, &rfcs);
     for r in rfcs.iter().filter(|r| live(r)) {
         for (old, new) in &r.renames {
             if ids.contains(old.as_str()) {
@@ -567,7 +608,9 @@ fn check_with_acceptance(
         }
     }
     for rule in rules {
-        if !legacy.contains(rule.id.as_str())
+        if !origins(&rule.id, &rfcs)
+            .iter()
+            .any(|id| legacy.contains(*id))
             && !rfcs
                 .iter()
                 .any(|r| (live(r) || historical(r)) && r.rules.contains_key(&rule.id))
@@ -817,6 +860,38 @@ mod tests {
         f.put("litmus/a/yes.accept.prvb", "//~ spec: a.b\n//~ rfc: 0001\n");
         f.put("litmus/a/no.reject.prvb", "//~ spec: a.b\n//~ rfc: 0001\n");
         f
+    }
+    #[test]
+    fn provenance_keeps_pending_changes_separate_and_inherits_renames() {
+        let f = complete();
+        let mut report = Report::default();
+        let mut records = read(&f.0, &mut report);
+        assert!(report.errors.is_empty());
+        let legacy = BTreeSet::from(["old.id".to_owned()]);
+        let r = &mut records[0];
+        r.renames = vec![
+            ("mid.id".into(), "a.b".into()),
+            ("old.id".into(), "mid.id".into()),
+        ];
+        let mut previous = read(&f.0, &mut report).remove(0);
+        previous.status = "accepted".into();
+        previous.number = "0002".into();
+        previous.rules = BTreeMap::from([("old.id".into(), vec![])]);
+        records.push(previous);
+        assert_eq!(
+            provenance("a.b", &legacy, &records),
+            serde_json::json!({
+                "legacy": true, "names": ["a.b", "mid.id", "old.id"],
+                "rfcs": {"0001": "draft", "0002": "accepted"}
+            })
+        );
+        records[0].status = "rejected".into();
+        assert_eq!(
+            provenance("a.b", &legacy, &records),
+            serde_json::json!({
+                "legacy": false, "names": ["a.b"], "rfcs": {}
+            })
+        );
     }
     #[test]
     fn validates_provenance_and_both_directions_of_example_links() {

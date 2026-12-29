@@ -71,7 +71,7 @@ theorem perm_cons_ne_nil {l : List R} {a : R} {rest : List R} (h : l.Perm (a :: 
   intro e
   have := h.length_eq
   rw [e] at this
-  simp at this
+  cases this
 
 /-- Every deed rule preserves the invariant. -/
 theorem step_inv {led led' : Ledger R} (h : Inv led) (s : Step led led') : Inv led' := by

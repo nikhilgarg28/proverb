@@ -1,0 +1,66 @@
+{
+  "pointerWidth": 64,
+  "inductives": [],
+  "definitions": [],
+  "structs": [],
+  "enums": [],
+  "traits": [],
+  "impls": [],
+  "fns": [
+    [
+      "main",
+      {
+        "typeParams": [],
+        "generic": [],
+        "params": [],
+        "needs": [],
+        "ret": {
+          "owned": {
+            "ty": {
+              "int": {
+                "width": 8,
+                "signed": false,
+                "size": false
+              }
+            }
+          }
+        },
+        "result": "result",
+        "gives": [],
+        "results": 0,
+        "cAbi": false,
+        "dropDef": false,
+        "erased": false,
+        "intrinsic": null
+      }
+    ]
+  ],
+  "erasedFns": [],
+  "bodies": [
+    [
+      "main",
+      {
+        "ret": {
+          "o": {
+            "const": {
+              "c": {
+                "int": {
+                  "width": 8,
+                  "signed": false,
+                  "size": false,
+                  "value": "0"
+                }
+              }
+            }
+          },
+          "gives": []
+        }
+      }
+    ]
+  ],
+  "statics": [],
+  "bound": [],
+  "reserved": [],
+  "scopeTrait": null,
+  "scopeTraitMut": null
+}

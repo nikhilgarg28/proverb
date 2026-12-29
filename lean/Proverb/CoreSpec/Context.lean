@@ -48,10 +48,12 @@ structure RPlace (Tm : Type) where
 def RPlace.push (p : RPlace Tm) (j : RProj Tm) : RPlace Tm := { p with path := p.path ++ [j] }
 
 /-- `a` is `b` or a place that `b` is a part of. -/
+-- spec: core.check.case
 def RPlace.prefixOf [DecidableEq Tm] (a b : RPlace Tm) : Bool :=
   a.root = b.root && a.path.isPrefixOf b.path
 
 /-- An element or range step, whose index may name any position. -/
+-- spec: core.check.case
 def RProj.indexed : RProj Tm → Bool
   | .elem _ | .range _ _ => true
   | _ => false
@@ -60,6 +62,7 @@ def RProj.indexed : RProj Tm → Bool
 equal steps, until both take an index step, after which they may meet
 whatever their index terms (two indices are one at run time unless proved
 apart). -/
+-- spec: core.check.case
 def mayLead [DecidableEq Tm] : List (RProj Tm) → List (RProj Tm) → Bool
   | [], _ => true
   | _ :: _, [] => false
@@ -67,6 +70,7 @@ def mayLead [DecidableEq Tm] : List (RProj Tm) → List (RProj Tm) → Bool
 
 /-- `a` may be `b` or a place that `b` is a part of, at whichever positions
 their indices name. -/
+-- spec: core.check.case
 def RPlace.mayLead [DecidableEq Tm] (a b : RPlace Tm) : Bool :=
   a.root = b.root && Proverb.CoreSpec.mayLead a.path b.path
 
@@ -402,10 +406,12 @@ def Bound.subst (b : Bound Tm LT) (types : List (String × CTy Tm LT)) : Bound T
            bindings := b.bindings.map fun (n, t) => (n, t.subst types id id) }
 
 /-- `core.ctx.unsized`. -/
+-- spec: core.ctx.unsized
 def CTy.unsized : CTy Tm LT → Bool
   | .slice _ | .str => true
   | _ => false
 
+-- spec: core.check.put core.any.held
 def CTy.isLogical : CTy Tm LT → Bool
   | .logical .. => true
   -- a logical trait value type (`core.any.held`)
@@ -700,6 +706,7 @@ inductive Content (Tm LT : Type) where
 
 /-- The path goes into the payload of a trait value place opened with read
 access, which `p@any` keeps (`core.any.open`): nothing there is changed. -/
+-- spec: core.any.open core.check.hold
 def Content.sharedOpenOn : Content Tm LT → List (RProj Tm) → Bool
   | .opened fs _, .field f :: π =>
     match fs.lookup f with
@@ -917,8 +924,10 @@ abbrev Joins (Tm LT : Type) := List (String × JoinSig Tm LT)
 
 namespace State
 
+-- spec: core.ctx core.ctx.read
 def lookup (S : State Tm LT) (x : String) : Option (Local Tm LT) := S.locals.lookup x
 
+-- spec: core.ctx core.check.move core.check.call.part
 def setContent (S : State Tm LT) (x : String) (c : Content Tm LT) : State Tm LT :=
   { S with locals := S.locals.map fun e => if e.1 = x then (e.1, { e.2 with content := c }) else e }
 
@@ -951,6 +960,7 @@ def held (S : State Tm LT) : List (RPlace Tm × Mode) :=
 /-- The place may be changed through its root: an owned local, a parameter
 or hold name of mode `&mut`, or an exclusive component of a yielded tuple.
 A static never (`core.check.static`). -/
+-- spec: core.check.hold core.check.accessor core.check.static
 def exclusive (S : State Tm LT) (p : RPlace Tm) : Prop :=
   match p.root with
   | .stat _ => False
@@ -985,6 +995,7 @@ def close (S : State Tm LT) (xs : List String) : State Tm LT :=
 
 /-- The variant facts that survive a change of the place `p`: those about
 places `p` is no part of at any positions its indices may name. -/
+-- spec: core.check.case
 def forget [DecidableEq Tm] (S : State Tm LT) (p : RPlace Tm) : State Tm LT :=
   { S with
     known := S.known.filter fun e => !p.mayLead e.1
@@ -992,6 +1003,7 @@ def forget [DecidableEq Tm] (S : State Tm LT) (p : RPlace Tm) : State Tm LT :=
 
 /-- The content of `p@V`, for `p` of content `t`: the arm's payload names
 while a `case` on `p` has not changed it (`core.check.case`). -/
+-- spec: core.check.case
 def payloadTerm [DecidableEq Tm] (K : Logic Tm LT) (S : State Tm LT) (p : RPlace Tm) (V : String)
     (t : Tm) : Tm :=
   match S.payloads.find? (fun e => e.1 = p && e.2.1 = V) with
@@ -999,6 +1011,7 @@ def payloadTerm [DecidableEq Tm] (K : Logic Tm LT) (S : State Tm LT) (p : RPlace
   | none => K.part t (.payload V)
 
 /-- The payload entry a write of `p` goes through, if any. -/
+-- spec: core.check.case core.check.call.part
 def payloadUnder [DecidableEq Tm] (S : State Tm LT) (p : RPlace Tm) :
     Option (RPlace Tm × String × Tm) :=
   S.payloads.find? fun e => (e.1.push (.payload e.2.1)).prefixOf p
@@ -1020,6 +1033,7 @@ variable (K : Logic Tm LT) (D : Decls Tm LT)
 a prefix of the other. Where they first differ at two fields they do not
 overlap. Where they first differ at an element or range of one array or
 slice, they are apart given the proposition the rule names. -/
+-- spec: core.check.apart
 inductive PathSep : List (RProj Tm) → List (RProj Tm) → Sep LT → Prop
   | left {q} : PathSep [] q .overlap
   | right {p} : PathSep p [] .overlap
@@ -1034,15 +1048,18 @@ inductive PathSep : List (RProj Tm) → List (RProj Tm) → Sep LT → Prop
       PathSep (.range lo1 hi1 :: p) (.range lo2 hi2 :: q)
         (.given (K.rangesApart lo1 hi1 lo2 hi2))
 
+-- spec: core.check.apart
 inductive PlaceSep : RPlace Tm → RPlace Tm → Sep LT → Prop
   | roots {a b} : a.root ≠ b.root → PlaceSep a b .disjoint
   | paths {a b s} : a.root = b.root → PathSep K a.path b.path s → PlaceSep a b s
 
 /-- Two places overlap unless the rule shows they do not. -/
+-- spec: core.check.apart
 def Overlaps (a b : RPlace Tm) : Prop := ¬ PlaceSep K a b .disjoint
 
 /-- One use against the uses after it. A pair that overlaps and is not both
 `&` takes the next proof of `apart` (`core.check.apart`). -/
+-- spec: core.check.apart
 inductive ApartFrom (L : List (String × LT)) :
     RPlace Tm × Mode → List (RPlace Tm × Mode) → List Tm → List Tm → Prop
   | nil {a us} : ApartFrom L a [] us us
@@ -1056,6 +1073,7 @@ inductive ApartFrom (L : List (String × LT)) :
 
 /-- The uses of one call are apart, by the proofs `us` in the order of the
 pairs. -/
+-- spec: core.check.apart
 inductive ApartAll (L : List (String × LT)) : List (RPlace Tm × Mode) → List Tm → Prop
   | nil : ApartAll L [] []
   | cons {a rest us us'} : ApartFrom K L a rest us us' → ApartAll L rest us' →
@@ -1065,11 +1083,13 @@ namespace State
 
 /-- A read of `p` is not a use against a hold in force: every hold of a
 place that overlaps it is of mode `&` (`core.check.hold`). -/
+-- spec: core.check.hold
 def canRead (S : State Tm LT) (p : RPlace Tm) : Prop :=
   ∀ e ∈ S.held, Overlaps K e.1 p → e.2 = .shr
 
 /-- Any other use of `p` is not a use against a hold in force: no hold is
 of a place that overlaps it, and its root allows the change. -/
+-- spec: core.check.hold
 def canWrite (S : State Tm LT) (p : RPlace Tm) : Prop :=
   (∀ e ∈ S.held, ¬ Overlaps K e.1 p) ∧ S.exclusive p
 
@@ -1084,6 +1104,7 @@ def RPlace.clearable (p : RPlace Tm) : Bool :=
 
 /-- The path stays inside one whole value, and at no level goes through a
 field that a sibling's type mentions (`core.check.call.part`). -/
+-- spec: core.check.call.part
 inductive Through : CTy Tm LT → List (RProj Tm) → Prop
   | nil {T} : Through T []
   | field {T fs f U π} : D.fieldsOf T = some fs → fs.lookup f = some U → ¬ D.dependedOn T f →
@@ -1096,6 +1117,7 @@ inductive Through : CTy Tm LT → List (RProj Tm) → Prop
 
 /-- The type of the part of a value of type `T` at one step of a path that
 `Through` allows. -/
+-- spec: core.check.call.part
 def stepTy (T : CTy Tm LT) : RProj Tm → CTy Tm LT
   | .field f => ((D.fieldsOf T).bind (·.lookup f)).getD T
   | .elem _ =>
@@ -1111,6 +1133,7 @@ def stepTy (T : CTy Tm LT) : RProj Tm → CTy Tm LT
 
 /-- `t`, of type `T`, with the part at a path replaced by `v`, composed
 along the path (`core.check.call.part`). -/
+-- spec: core.check.call.part
 def withPath (T : CTy Tm LT) (t : Tm) : List (RProj Tm) → Tm → Tm
   | [], v => v
   | j :: π, v => K.withPart T t j fun x => withPath (stepTy D T j) x π v
@@ -1120,6 +1143,7 @@ with the content at the path `π` replaced by `c'`. The path goes down
 through open places field by field. Inside a whole value only a whole part
 is replaced, and the value becomes its old content with the part replaced
 (`core.check.call.part`). -/
+-- spec: core.check.call.part core.any.open core.check.move core.syntax.places
 inductive Replace : CTy Tm LT → Content Tm LT → List (RProj Tm) → Content Tm LT →
     Content Tm LT → Prop
   | here {T c c'} : Replace T c [] c' c'
@@ -1136,17 +1160,20 @@ variable [DecidableEq Tm]
 
 /-- `G[p -> c]`. Only a place rooted in a local is written
 (`core.check.static`). -/
+-- spec: core.ctx core.check.static core.check.call.part
 def WritesHere (S : State Tm LT) (p : RPlace Tm) (c : Content Tm LT) (S' : State Tm LT) : Prop :=
   ∃ x l c1, p.root = .loc x ∧ S.lookup x = some l ∧ Replace K D l.ty l.content p.path c c1 ∧
     S' = (S.setContent x c1).forget p
 
 /-- `core.check.case`: a write through a payload a `case` fixed first sets
 the place to the arm's value of it. -/
+-- spec: core.check.case core.check.call.part
 def Writes (S : State Tm LT) (p : RPlace Tm) (c : Content Tm LT) (S' : State Tm LT) : Prop :=
   match S.payloadUnder p with
   | none => WritesHere K D S p c S'
   | some e => ∃ S0, WritesHere K D S e.1 (.whole e.2.2) S0 ∧ WritesHere K D S0 p c S'
 
+-- spec: core.check.case core.check.call.part
 inductive WritesAll : State Tm LT → List (RPlace Tm × Tm) → State Tm LT → Prop
   | nil {S} : WritesAll S [] S
   | cons {S S1 S2 p t rest} : Writes K D S p (.whole t) S1 → WritesAll S1 rest S2 →
@@ -1252,6 +1279,7 @@ mutual
 (`core.syntax.places`, `core.check.element`, `core.check.static`,
 `core.check.select`). A field of a whole struct is read at the struct's
 content; its type has each sibling replaced by the sibling's value. -/
+-- spec: core.syntax.places core.ctx core.check.static core.check.case core.check.select core.check.element core.any.open
 inductive PlaceOk : State Tm LT → Place Tm LT → RPlace Tm → CTy Tm LT → Content Tm LT → Prop
   | loc {S x T a c} : S.lookup x = some { ty := T, access := a, content := c } →
       PlaceOk S (.loc x) ⟨.loc x, []⟩ T c
@@ -1292,6 +1320,7 @@ inductive PlaceOk : State Tm LT → Place Tm LT → RPlace Tm → CTy Tm LT → 
 place whose type is a permission type is never moved, and a place inside a
 whole value is not either: `Writes` moves out only a local or a field of an
 open place. -/
+-- spec: core.syntax.places core.check.literal core.ctx.unsized core.check.copy core.check.move core.check.fn-address core.check.put core.check.hold
 inductive OperandOk : State Tm LT → Operand Tm LT → CTy Tm LT → Tm → State Tm LT → Prop
   | copy {S p rp T t} :
       PlaceOk S p rp T (.whole t) → D.copy T → T.unsized = false → S.canRead K rp →

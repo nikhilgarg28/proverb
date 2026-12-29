@@ -54,6 +54,7 @@ fn-result/key-left-out.reject.prvb: P0200
 fn-result/key-of-member-left-out.reject.prvb: P0200
 fn-result/key-of-other-call.reject.prvb: P0200 P0200
 gen-assoc/abstract-in-generic.reject.prvb: P0200
+gen-assoc/conflicting-class-bounds.reject.prvb: P0215
 gen-assoc/copy-item-not-copy.reject.prvb: P0225
 gen-assoc/definition-names-itself.reject.prvb: P0236
 gen-assoc/definitions-name-each-other.reject.prvb: P0236 P0236
@@ -161,6 +162,7 @@ logic-hole/proofs-after-returns-variant-7.reject.prvb: P0255
 logic-hole/proofs-after-returns-variant-8.reject.prvb: P0255
 logic-hole/proofs-after-returns.reject.prvb: P0255
 logic-hole/quantified-not-instantiated-variant-2.reject.prvb: P0200
+logic-kept/permission-hole.reject.prvb: P0200
 logic-match-refine/arm-states-variable.accept.prvb: P0225 P0225
 logic-match-refine/enum-matches-evidence-variant-10.reject.prvb: P0214
 logic-match-refine/enum-matches-evidence-variant-11.reject.prvb: P0200

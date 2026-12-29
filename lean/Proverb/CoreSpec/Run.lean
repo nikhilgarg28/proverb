@@ -31,7 +31,8 @@ in `CoreSpec.Prim`. A call P of any other function with no
 body is stuck.
 
 Fuel bounds the steps of a run, so that a program that loops is reported,
-not run forever. Nothing is proved about this interpreter.
+not run forever. Reference.Validity proves selected primitive steps.
+The recursive interpreter remains outside those theorems.
 -/
 namespace Proverb.CoreSpec.Run
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel
@@ -199,6 +200,7 @@ def component (P : Kernel.Program) (T : Kernel.Ty) (f : String) : M (Nat × Kern
       if g == f then pure (off, U) else do go rest (off + (← sizeM P U))
   go fs 0
 
+-- spec: core.dyn.state core.dyn.steps core.dyn.stuck
 def readCells (l : Loc) (n : Nat) : M (List Cell) := do
   let h ← get
   let some (some b) := h.blocks[l.block]? | stuck "a freed or unallocated block"
@@ -208,6 +210,7 @@ def readCells (l : Loc) (n : Nat) : M (List Cell) := do
   -- operand of a primitive, a branch, a tag, a pointer) is stuck on it.
   pure ((List.range n).map fun i => b[l.off + i]!)
 
+-- spec: core.dyn.state core.dyn.steps core.dyn.stuck
 def writeCells (l : Loc) (cs : List Cell) : M Unit := do
   let h ← get
   let some (some b) := h.blocks[l.block]? | stuck "a freed or unallocated block"
@@ -215,11 +218,13 @@ def writeCells (l : Loc) (cs : List Cell) : M Unit := do
   let b := cs.zipIdx.foldl (fun b (c, i) => b.set! (l.off + i) c) b
   set { h with blocks := h.blocks.set! l.block (some b) }
 
+-- spec: core.dyn.state core.dyn.steps
 def alloc (cs : List Cell) : M Loc := do
   let h ← get
   set { h with blocks := h.blocks.push (some cs.toArray) }
   pure ⟨h.blocks.size, 0⟩
 
+-- spec: core.dyn.state core.dyn.steps
 def free (l : Loc) : M Unit := do
   let h ← get
   match h.blocks[l.block]? with
@@ -402,6 +407,7 @@ def asNat : List Cell → M Nat
   | [.int v] => if v < 0 then stuck "a negative index" else pure v.toNat
   | _ => stuck "an index that is not an integer"
 
+-- spec: core.syntax.types core.dyn.steps core.check.static
 def constCells : Const → List Cell
   | .int v _ _ _ => [.int v]
   | .bool b => [.bool b]
@@ -458,11 +464,57 @@ def resolve (P : Kernel.Program) (fr : Frame) (f : Target KTm KTy) :
 
 /-- The cells of a primitive operation's result; its abort, or its
 undefined behaviour. -/
+-- spec: core.dyn.steps core.dyn.stuck
 def ofPrim : Prim.Result → M (List Cell)
   | .int v => pure [.int v]
   | .bool b => pure [.bool b]
   | .abort => throw .abort
   | .undefined why => stuck why
+
+/-- A primitive operation on its operands' cells, giving a value P of type
+`R` (`core.check.prim`, `CoreSpec.Prim`). -/
+-- spec: core.check.prim core.dyn.steps
+def prim (i : Intrinsic) (R : Kernel.Ty) (ins : List Kernel.Ty) (operands : List (List Cell)) :
+    M (List Cell) := do
+  -- The total operations on bits and bytes, by the operand's type.
+  match i, ins, operands with
+  -- Float cells carry the unsigned encoding, including every NaN payload.
+  | .charFrom, [_], [[.int n]] => return [.char n.toNat]
+  | .charCode, [_], [[.char n]] => return [.int n]
+  | .floatBits, [_], [[.int bits]] => return [.int bits]
+  | .bits op, .int w s _ :: _, [.int a] :: rest =>
+    let n := match rest with | [[.int n]] => n | _ => 0
+    return [.int (Prim.bitsOp op w s a n)]
+  | .bytes .toLe, [.int w _ _], [[.int a]] => return (Prim.toLeBytes w a).map .int
+  | .bytes .toBe, [.int w _ _], [[.int a]] => return (Prim.toLeBytes w a).reverse.map .int
+  | .bytes .fromLe, _, [bs] | .bytes .fromBe, _, [bs] =>
+    let .int w s _ := R | stuck "bytes to a value that is not an integer"
+    let bs ← bs.mapM fun | .int b => pure b | _ => stuck "a byte that is not an integer"
+    let bs := if i == .bytes .fromBe then bs.reverse else bs
+    return [.int (Prim.fromLeBytes w s bs)]
+  | _, _, _ => pure ()
+  -- An overflowing operation gives the pair of its wrapped result and its
+  -- flag; `R` is the pair's type.
+  let (R, overflowing) := match i, R with
+    | .arith _ .overflowing, .tuple [v, _] .. | .neg .overflowing, .tuple [v, _] ..
+    | .convert .overflowing, .tuple [v, _] .. => (v, true)
+    | _, _ => (R, false)
+  let one (flag : Bool) : M Prim.Result := match i, R, operands with
+    | .arith op mode, .int w s _, [[.int a], [.int b]] => pure (Prim.arith op (mode.mode flag) w s a b)
+    | .cmp op, _, [[.int a], [.int b]] => pure (.bool (Prim.cmp op a b))
+    | .cmp op, _, [[.bool a], [.bool b]] =>
+      pure (.bool (Prim.cmp op (if a then 1 else 0) (if b then 1 else 0)))
+    | .cmp op, _, [[.char a], [.char b]] => pure (.bool (Prim.cmp op a b))
+    | .not, .int w s _, [[.int a]] => pure (.int (Prim.not w s a))
+    | .not, _, [[.bool a]] => pure (.bool !a)
+    | .arith .and _, .bool, [[.bool a], [.bool b]] => pure (.bool (a && b))
+    | .arith .or _, .bool, [[.bool a], [.bool b]] => pure (.bool (a || b))
+    | .arith .xor _, .bool, [[.bool a], [.bool b]] => pure (.bool (a != b))
+    | .neg mode, .int w s _, [[.int a]] => pure (Prim.neg (mode.mode flag) w s a)
+    | .convert mode, .int w s _, [[.int a]] => pure (Prim.convert (mode.mode flag) w s a)
+    | _, _, _ => stuck "a primitive operation on operands of another type"
+  let value ← ofPrim (← one false)
+  if overflowing then pure (value ++ (← ofPrim (← one true))) else pure value
 
 /-- The function of the `Drop` implementation of a struct or enum type,
 with the type's arguments and the evidence it carries for the bounds the
@@ -473,6 +525,39 @@ def dropFnOf (P : Kernel.Program) : Kernel.Ty → Option (String × List Kernel.
     | some (some f), _ | _, some (some f) => some (f, ts, es)
     | _, _ => none
   | _ => none
+
+/-- Resolve an element after evaluating its base and index. -/
+-- spec: core.check.element core.dyn.steps
+def elementAt (P : Kernel.Program) (l : Loc) (T : Kernel.Ty) (len : Option Nat)
+    (i : Nat) : M Binding := do
+  let (U, n) ← match T, len with
+    | .array U (.lit n), _ => pure (U, n)
+    | .slice U, some n => pure (U, n)
+    | .str, some n => pure (.int 8 false false, n)
+    | _, _ => stuck "an element of a value P that is not an array"
+  if i ≥ n then stuck "an element out of bounds"
+  let s ← sizeM P U
+  pure (.at ⟨l.block, l.off + i * s⟩ U none)
+
+/-- Resolve a half-open range after evaluating both endpoints. -/
+-- spec: core.check.element core.dyn.steps
+def rangeAt (P : Kernel.Program) (l : Loc) (T : Kernel.Ty) (len : Option Nat)
+    (a b : Nat) : M Binding := do
+  let (U, n, slice) ← match T, len with
+    | .array U (.lit n), _ => pure (U, n, CTy.slice U)
+    | .slice U, some n => pure (U, n, CTy.slice U)
+    | .str, some n => pure (.int 8 false false, n, CTy.str)
+    | _, _ => stuck "a range of a value P that is not an array"
+  if a > b || b > n then stuck "a range out of bounds"
+  let s ← sizeM P U
+  pure (.at ⟨l.block, l.off + a * s⟩ slice (some (b - a)))
+
+-- spec: core.check.len core.dyn.steps
+def lengthOf (base : Binding) : M (List Cell) := do
+  match base with
+  | .at _ (.array _ (.lit n)) _ => pure [.int n]
+  | .at _ _ (some n) => pure [.int n]
+  | _ => stuck "the length of a value P that is not an array"
 
 mutual
 
@@ -498,26 +583,12 @@ partial def place (P : Kernel.Program) (fr : Frame) : Place KTm KTy → M Bindin
   | .elem p o _ => do
     let .at l T len ← place P fr p | stuck "an element of a tuple of places"
     let i ← asNat (← operand P fr o)
-    let (U, n) ← match T, len with
-      | .array U (.lit n), _ => pure (U, n)
-      | .slice U, some n => pure (U, n)
-      | .str, some n => pure (.int 8 false false, n)
-      | _, _ => stuck "an element of a value P that is not an array"
-    if i ≥ n then stuck "an element out of bounds"
-    let s ← sizeM P U
-    pure (.at ⟨l.block, l.off + i * s⟩ U none)
+    elementAt P l T len i
   | .range p lo hi _ => do
     let .at l T len ← place P fr p | stuck "a range of a tuple of places"
     let a ← asNat (← operand P fr lo)
     let b ← asNat (← operand P fr hi)
-    let (U, n, slice) ← match T, len with
-      | .array U (.lit n), _ => pure (U, n, CTy.slice U)
-      | .slice U, some n => pure (U, n, CTy.slice U)
-      | .str, some n => pure (.int 8 false false, n, CTy.str)
-      | _, _ => stuck "a range of a value P that is not an array"
-    if a > b || b > n then stuck "a range out of bounds"
-    let s ← sizeM P U
-    pure (.at ⟨l.block, l.off + a * s⟩ slice (some (b - a)))
+    rangeAt P l T len a b
   | .payload p v => do
     let .at l T _ ← place P fr p | stuck "a payload of a tuple of places"
     let some vs := variantsOf P T | stuck "a payload of a value P that is not an enum"
@@ -584,50 +655,6 @@ partial def bindArg (P : Kernel.Program) (fr : Frame) (T : Kernel.Ty) : Arg KTm 
     bindGroup P T g
   | .shrs ps | .muts ps => do
     pure (.parts (← ps.mapM (place P fr)) T)
-
-/-- A primitive operation on its operands' cells, giving a value P of type
-`R` (`core.check.prim`, `CoreSpec.Prim`). -/
-partial def prim (i : Intrinsic) (R : Kernel.Ty) (ins : List Kernel.Ty) (operands : List (List Cell)) :
-    M (List Cell) := do
-  -- The total operations on bits and bytes, by the operand's type.
-  match i, ins, operands with
-  -- Float cells carry the unsigned encoding, including every NaN payload.
-  | .charFrom, [_], [[.int n]] => return [.char n.toNat]
-  | .charCode, [_], [[.char n]] => return [.int n]
-  | .floatBits, [_], [[.int bits]] => return [.int bits]
-  | .bits op, .int w s _ :: _, [.int a] :: rest =>
-    let n := match rest with | [[.int n]] => n | _ => 0
-    return [.int (Prim.bitsOp op w s a n)]
-  | .bytes .toLe, [.int w _ _], [[.int a]] => return (Prim.toLeBytes w a).map .int
-  | .bytes .toBe, [.int w _ _], [[.int a]] => return (Prim.toLeBytes w a).reverse.map .int
-  | .bytes .fromLe, _, [bs] | .bytes .fromBe, _, [bs] =>
-    let .int w s _ := R | stuck "bytes to a value that is not an integer"
-    let bs ← bs.mapM fun | .int b => pure b | _ => stuck "a byte that is not an integer"
-    let bs := if i == .bytes .fromBe then bs.reverse else bs
-    return [.int (Prim.fromLeBytes w s bs)]
-  | _, _, _ => pure ()
-  -- An overflowing operation gives the pair of its wrapped result and its
-  -- flag; `R` is the pair's type.
-  let (R, overflowing) := match i, R with
-    | .arith _ .overflowing, .tuple [v, _] .. | .neg .overflowing, .tuple [v, _] ..
-    | .convert .overflowing, .tuple [v, _] .. => (v, true)
-    | _, _ => (R, false)
-  let one (flag : Bool) : M Prim.Result := match i, R, operands with
-    | .arith op mode, .int w s _, [[.int a], [.int b]] => pure (Prim.arith op (mode.mode flag) w s a b)
-    | .cmp op, _, [[.int a], [.int b]] => pure (.bool (Prim.cmp op a b))
-    | .cmp op, _, [[.bool a], [.bool b]] =>
-      pure (.bool (Prim.cmp op (if a then 1 else 0) (if b then 1 else 0)))
-    | .cmp op, _, [[.char a], [.char b]] => pure (.bool (Prim.cmp op a b))
-    | .not, .int w s _, [[.int a]] => pure (.int (Prim.not w s a))
-    | .not, _, [[.bool a]] => pure (.bool !a)
-    | .arith .and _, .bool, [[.bool a], [.bool b]] => pure (.bool (a && b))
-    | .arith .or _, .bool, [[.bool a], [.bool b]] => pure (.bool (a || b))
-    | .arith .xor _, .bool, [[.bool a], [.bool b]] => pure (.bool (a != b))
-    | .neg mode, .int w s _, [[.int a]] => pure (Prim.neg (mode.mode flag) w s a)
-    | .convert mode, .int w s _, [[.int a]] => pure (Prim.convert (mode.mode flag) w s a)
-    | _, _, _ => stuck "a primitive operation on operands of another type"
-  let value ← ofPrim (← one false)
-  if overflowing then pure (value ++ (← ofPrim (← one true))) else pure value
 
 /-- End the whole value at `b` (`core.ctx.drop`): nothing for a plain
 type; the function of its `Drop` implementation, which ends what of the
@@ -872,11 +899,7 @@ partial def value (P : Kernel.Program) (fr : Frame) : RVal KTm KTy → M (List C
   | .repeated o n => do
     let cs ← operand P fr o
     pure ((List.replicate (← constValue fr n) cs).flatten)
-  | .len p => do
-    match ← place P fr p with
-    | .at _ (.array _ (.lit n)) _ => pure [.int n]
-    | .at _ _ (some n) => pure [.int n]
-    | _ => stuck "the length of a value P that is not an array"
+  | .len p => do lengthOf (← place P fr p)
   | .replace p o => do
     let cs ← operand P fr o
     let b ← place P fr p

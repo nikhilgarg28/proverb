@@ -13,34 +13,83 @@ inductive Pattern where
   | node (declaration : String) (arguments : List Pattern)
   deriving BEq, Repr, Inhabited
 
-partial def rename (side : Nat) : Pattern → Pattern
-  | .variable n => .variable (2*n + side)
-  | .node n xs => .node n (xs.map (rename side))
+mutual
+-- spec: core.check.trait
+def substitute (variableAt : Nat → Pattern) : Pattern → Pattern
+  | .variable n => variableAt n
+  | .node name children => .node name (substituteArgs variableAt children)
 
-partial def occurs (v : Nat) : Pattern → Bool
+-- spec: core.check.trait
+def substituteArgs (variableAt : Nat → Pattern) : List Pattern → List Pattern
+  | [] => []
+  | p :: ps => substitute variableAt p :: substituteArgs variableAt ps
+end
+
+-- spec: core.check.trait
+def rename (side : Nat) := substitute (fun x => .variable (2*x + side))
+
+-- spec: core.check.trait
+def renameArgs (side : Nat) := substituteArgs (fun x => .variable (2*x + side))
+
+mutual
+-- spec: core.check.trait
+def occurs (v : Nat) : Pattern → Bool
   | .variable n => v == n
-  | .node _ xs => xs.any (occurs v)
+  | .node _ children => occursInArgs v children
 
-partial def replace (v : Nat) (replacement : Pattern) : Pattern → Pattern
-  | .variable n => if v == n then replacement else .variable n
-  | .node n xs => .node n (xs.map (replace v replacement))
+-- spec: core.check.trait
+def occursInArgs (v : Nat) : List Pattern → Bool
+  | [] => false
+  | p :: ps => occurs v p || occursInArgs v ps
+end
 
-/-- First-order unification with an occurs check. Eliminate a variable by
-substitution through the remaining equations, independently of Rust's
-binding environment implementation. No arbitrary query-depth limit. -/
-partial def solve : List (Pattern × Pattern) → Bool
-  | [] => true
-  | (a,b) :: rest =>
-    if a == b then solve rest else
-    match a,b with
-    | .variable v, t | t, .variable v =>
-      !occurs v t && solve (rest.map fun (x,y) => (replace v t x, replace v t y))
-    | .node x xs, .node y ys =>
-      x == y && xs.length == ys.length && solve (xs.zip ys ++ rest)
+-- spec: core.check.trait
+def replace (v : Nat) (replacement : Pattern) :=
+  substitute fun x => if v == x then replacement else .variable x
+
+-- spec: core.check.trait
+def propagate (v : Nat) (t : Pattern) (eqs : List (Pattern × Pattern)) :=
+  eqs.map fun e => (replace v t e.1, replace v t e.2)
+
+abbrev Equations := List (Pattern × Pattern)
+
+inductive Reduction where
+  | stop (answer : Bool)
+  | simplify (next : Equations)
+  | bindVar (v : Nat) (next : Equations)
+
+-- spec: core.check.trait
+def bindVariable (v : Nat) (t : Pattern) (rest : Equations) : Reduction :=
+  if occurs v t then .stop false else .bindVar v (propagate v t rest)
+
+/-- One first-order unification step. A variable already equal to itself
+discharges the equation. Two constructors compare their names and arities
+before their corresponding arguments become equations. -/
+-- spec: core.check.trait
+def reduce : Equations → Reduction
+  | [] => .stop true
+  | (.variable x, .variable y) :: rest =>
+    if x = y then .simplify rest else bindVariable x (.variable y) rest
+  | (.variable x, t@(.node ..)) :: rest => bindVariable x t rest
+  | (t@(.node ..), .variable x) :: rest => bindVariable x t rest
+  | (.node f xs, .node g ys) :: rest =>
+    if f = g ∧ xs.length = ys.length then .simplify (xs.zip ys ++ rest) else .stop false
+
+/-- The partial fixpoint supplies an unfolding equation in the kernel.
+The validity proof establishes termination on all finite heads. -/
+-- spec: core.check.trait
+def solve? (eqs : Equations) : Option Bool :=
+  match reduce eqs with
+  | .stop answer => some answer
+  | .simplify next | .bindVar _ next => solve? next
+partial_fixpoint
+
+-- spec: core.check.trait
+def solve (eqs : Equations) : Bool := (solve? eqs).getD false
 
 def overlap (left right : List Pattern) : Bool :=
   left.length == right.length &&
-    solve ((left.map (rename 0)).zip (right.map (rename 1)))
+    solve ((renameArgs 0 left).zip (renameArgs 1 right))
 
 /-- Carry observed argument patterns through the same unification. Size-change
 edges use this to retain relationships revealed by a target's receiver shape,
@@ -52,7 +101,7 @@ partial def solveObserved : List (Pattern × Pattern) → List Pattern → Optio
     match a,b with
     | .variable v,t | t,.variable v =>
       if occurs v t then none else
-      solveObserved (rest.map fun (x,y) => (replace v t x,replace v t y))
+      solveObserved (propagate v t rest)
         (observed.map (replace v t))
     | .node x xs,.node y ys =>
       if x != y || xs.length != ys.length then none else

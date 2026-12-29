@@ -126,7 +126,15 @@ fn erase_source(
     text: &str,
     prelude: &c::Program,
 ) -> Result<c::Program, (&'static str, String)> {
-    let mut p = elaborate_source(st, text)?;
+    let p = elaborate_source(st, text)?;
+    check_and_erase(st, p, prelude)
+}
+
+pub(crate) fn check_and_erase(
+    st: &mut proverb_store::terms::Store,
+    mut p: c::Program,
+    prelude: &c::Program,
+) -> Result<c::Program, (&'static str, String)> {
     let mut joined = p.clone().after(prelude);
     if let Some(found) = proverb_core::generics::instances::check(&joined) {
         return Err(("instances", format!("P0237: {}", found.detail)));
@@ -167,7 +175,7 @@ fn run_entries(text: &str) -> Vec<String> {
 }
 
 /// The program as a corpus fixture whose entry is `entry`, renamed `main`.
-fn fixture(name: String, mut p: c::Program, entry: &str) -> c::Fixture {
+pub(crate) fn fixture(name: String, mut p: c::Program, entry: &str) -> c::Fixture {
     for f in &mut p.fns {
         if f.0 == entry {
             f.0 = "main".into();
@@ -188,7 +196,7 @@ fn fixture(name: String, mut p: c::Program, entry: &str) -> c::Fixture {
 }
 
 /// The entry point: `main` in the package's root module, with no parameters.
-fn entry_of(p: &c::Program) -> Result<String, &'static str> {
+pub(crate) fn entry_of(p: &c::Program) -> Result<String, &'static str> {
     let entry = p
         .fns
         .iter()

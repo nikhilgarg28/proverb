@@ -113,13 +113,16 @@ def hiddenLogical : Nat := 4
 
 def unit : Ty := .tuple []
 
+-- spec: types.primitive
 def intNames : List String :=
   ["i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize"]
 
+-- spec: types.primitive
 def signed (n : String) : Bool := n.startsWith "i"
 
 /-- Representation width under the selected target. Nominal source type
 identity remains the integer's name (`types.primitive`, T12/T12b). -/
+-- spec: types.primitive
 def width (n : String) (pointerBits : Nat := 64) : Nat :=
   match n with
   | "i8" | "u8" => 8
@@ -132,12 +135,19 @@ def width (n : String) (pointerBits : Nat := 64) : Nat :=
 /-- Literal admission uses unbounded magnitudes and treats a directly
 negated literal as one signed value (`types.literal.range`). Unsigned
 negation is a separate operator error, even for zero. -/
+-- spec: types.literal.range ops.int.neg
 def literalFits (name : String) (magnitude : Nat) (negative : Bool)
     (pointerBits : Nat := 64) : Bool :=
   if signed name then
     let limit := 2 ^ (width name pointerBits - 1)
     if negative then magnitude ≤ limit else magnitude < limit
   else !negative && magnitude < 2 ^ width name pointerBits
+
+/-- In a body, an unsigned minus is already diagnosed at the operator.
+Only report an additional range error for a legal choice of sign. -/
+-- spec: types.literal.range ops.int.neg
+def literalRangeError (name : String) (magnitude : Nat) (negative : Bool) (pointerBits : Nat) : Bool :=
+  !(negative && !signed name) && !literalFits name magnitude negative pointerBits
 
 partial def Ty.text : Ty → String
   | .int n => n
@@ -801,13 +811,20 @@ def genericsIn (f : SFile) (n : Nat) : Array Generic := Id.run do
     out := out.push { decl := tok, name := f.text tok, kind, boundNodes, default }
   return out
 
-/-- The one expression in parentheses or a block. -/
-partial def soleExpr (f : SFile) (n : Nat) : Nat :=
-  if ["Block", "ExprStmt", "ParenExpr"].contains (f.kind n) && !f.has n "Semi" then
-    match (f.nodes n).toList with
-    | [e] => soleExpr f e
-    | _ => n
-  else n
+/-- A single expression in parentheses or a block, with no semicolon.
+Source elements are numbered in preorder. -/
+-- spec: types.arg.const
+def wrappedExpr (f : SFile) (n : Nat) : Option Nat := do
+  guard (["Block", "ExprStmt", "ParenExpr"].contains (f.kind n) && !f.has n "Semi")
+  let [child] := (f.nodes n).toList | none
+  return child
+
+-- spec: types.arg.const
+def soleExpr (f : SFile) (n : Nat) : Nat :=
+  match wrappedExpr f n with
+  | some child => if n < child ∧ child < f.elems.size then soleExpr f child else n
+  | none => n
+termination_by f.elems.size - n
 
 def isType (k : String) : Bool :=
   ["PathType", "NeverType", "RefType", "ProofType", "ArrayType", "SliceType", "TupleType", "FnType",
@@ -958,21 +975,30 @@ def genericsOf (w : World) (fi : Nat) (n : Nat) : Array Generic :=
 wanted there (the error's code), or this reference does not work it out. -/
 abbrev Count := Except (Option String)
 
-/-- The value of a constant expression of type `usize` (`const.eval`): a
-number, a constant of that type, and an integer operator on two such
-expressions where the result is a `usize` (`P0207` where it is none). -/
-partial def countValue (w : World) (fi n : Nat) (busy : List String := []) : Count Nat := do
+/-- A source `usize` constant has a value in the target range. -/
+-- spec: const.eval types.arg.const
+def countFits (bits value : Nat) : Count Nat :=
+  if value < 2 ^ bits then .ok value else .error (some "P0207")
+
+/-- One evaluation step, after resolving names and reading the operator. -/
+-- spec: const.eval types.arg.const
+inductive CountInput where
+  | value (v : Nat)
+  | named (key : String) (file value : Nat)
+  | binary (op : String) (left right : Nat)
+
+-- spec: const.eval types.arg.const
+def countInput (w : World) (fi n : Nat) (busy : List String) : Count CountInput := do
   let tf := w.files[fi]!
   let f := tf.src
   let n := soleExpr f n
-  let fits (v : Nat) : Count Nat := if v < 2 ^ w.pointerBits then pure v else throw (some "P0207")
   match f.kind n with
   | "Lit" =>
     let some tok := f.child n "Int" | throw (some "P0200")
     if (suffix (f.text tok)).any (· != "usize") then throw (some "P0200")
     if f.has n "Minus" then throw (some "P0207")
     match intValue (f.text tok) with
-    | some v => fits v
+    | some v => return .value v
     | none => throw none
   | "PathExpr" | "PathType" =>
     let some last := (segments f n).1.back? | throw none
@@ -993,51 +1019,112 @@ partial def countValue (w : World) (fi n : Nat) (busy : List String := []) : Cou
         let some value := ((g.src.children decl).toList.dropWhile (g.src.kind · != "Eq")).find?
           (fun c => !g.src.isToken c) | throw none
         -- what is wrong with a constant is reported at its declaration
-        (countValue w gi value (key :: busy)).mapError fun _ => none
+        return .named key gi value
       | some (.builtin "prim" _) => throw (some "P0200")
       | _ => throw none
     | _ => throw none
   | "BinExpr" =>
     let [a, b] := (f.nodes n).toList | throw none
     let op := String.join (((f.children n).toList.filter f.isToken).map f.text)
-    let a ← countValue w fi a busy
-    let b ← match countValue w fi b busy with
-      -- a shift's count is of any unsigned type (`ops.int.bits`)
-      | .error (some "P0200") => throw (if op == "<<" || op == ">>" then none else some "P0200")
-      | b => b
-    match op with
-    | "+" => fits (a + b)
-    | "-" => if b ≤ a then pure (a - b) else throw (some "P0207")
-    | "*" => fits (a * b)
-    | "/" => if b == 0 then throw (some "P0207") else pure (a / b)
-    | "%" => if b == 0 then throw (some "P0207") else pure (a % b)
-    | "<<" => if a == 0 then pure 0 else
-      if b < w.pointerBits then fits (a <<< b) else throw (some "P0207")
-    | ">>" => pure (if b < w.pointerBits then a >>> b else 0)
-    | "&" => pure (a &&& b)
-    | "|" => pure (a ||| b)
-    | "^" => pure (a ^^^ b)
-    | _ => throw none
+    return .binary op a b
   | k => throw (if isType k then some "P0209" else none)
+
+-- spec: const.eval
+inductive CountOp where
+  | add | sub | mul | div | rem | shl | shr | band | bor | xor
+
+-- spec: const.eval
+def countOperator : String → Option CountOp
+  | "+" => some .add
+  | "-" => some .sub
+  | "*" => some .mul
+  | "/" => some .div
+  | "%" => some .rem
+  | "<<" => some .shl
+  | ">>" => some .shr
+  | "&" => some .band
+  | "|" => some .bor
+  | "^" => some .xor
+  | _ => none
+
+/-- Checked operations on two values already known to fit `usize`. A large
+shift count never forces construction of an exponentially large number. -/
+-- spec: const.eval
+def countBinary (bits : Nat) (op : CountOp) (a b : Nat) : Count Nat :=
+  match op with
+  | .add => countFits bits (a + b)
+  | .sub => if b ≤ a then .ok (a - b) else .error (some "P0207")
+  | .mul => countFits bits (a * b)
+  | .div => if b == 0 then .error (some "P0207") else .ok (a / b)
+  | .rem => if b == 0 then .error (some "P0207") else .ok (a % b)
+  | .shl => if a == 0 then .ok 0 else
+    if b < bits then countFits bits (a <<< b) else .error (some "P0207")
+  | .shr => .ok (if b < bits then a >>> b else 0)
+  | .band => .ok (a &&& b)
+  | .bor => .ok (a ||| b)
+  | .xor => .ok (a ^^^ b)
+
+/-- A shift may take a different unsigned type. This evaluator leaves that
+case open when the right operand has a different type from `usize`. -/
+-- spec: const.eval
+def countRightError (op : String) (code : Option String) : Option String :=
+  if code == some "P0200" && (op == "<<" || op == ">>") then none else code
+
+/-- Evaluate the dependencies of a source expression from left to right.
+The outer option exposes the recursion to the kernel. A completed result
+can itself be unsupported or have a source diagnostic. -/
+-- spec: const.eval types.arg.const
+def evalCount (w : World) (fi n : Nat) (busy : List String) : Option (Count Nat) := do
+  match countInput w fi n busy with
+  | .error code => return .error code
+  | .ok (.value v) => return countFits w.pointerBits v
+  | .ok (.named key file node) =>
+    let result ← evalCount w file node (key :: busy)
+    return result.mapError fun _ => none
+  | .ok (.binary op a b) =>
+    match ← evalCount w fi a busy with
+    | .error code => return .error code
+    | .ok x =>
+      match ← evalCount w fi b busy with
+      | .error code => return .error (countRightError op code)
+      | .ok y =>
+        match countOperator op with
+        | some operator => return countBinary w.pointerBits operator x y
+        | none => return .error none
+partial_fixpoint
+
+-- spec: const.eval types.arg.const
+def countValue (w : World) (fi n : Nat) (busy : List String := []) : Count Nat :=
+  (evalCount w fi n busy).getD (.error none)
+
+/-- The resolved declaration token of a lone generic name. -/
+-- spec: types.arg.const
+def countName (tf : TFile) (n : Nat) : Option Nat := do
+  let n := soleExpr tf.src n
+  guard (["PathType", "PathExpr"].contains (tf.src.kind n))
+  let [last] := (segments tf.src n).1.toList | none
+  let some (.loc d "generic") := tf.names[last]? | none
+  return d
 
 /-- The const parameter in scope that a const argument names, `N` or
 `{ N }` (`types.arg.const`). -/
+-- spec: types.arg.const
 def countParameter (w : World) (sc : TyScope) (n : Nat) : Option Nat := do
-  let tf := w.files[sc.file]!
-  let n := soleExpr tf.src n
-  guard (["PathType", "PathExpr"].contains (tf.src.kind n))
-  let #[last] := (segments tf.src n).1 | none
-  let some (.loc d "generic") := tf.names[last]? | none
+  let d ← countName w.files[sc.file]! n
   sc.generics.findIdx? fun g => g.decl == d && (g.kind == .const || g.kind == .other)
 
 /-- A const argument (`types.arg.const`): a const parameter by its name, or
 a constant expression's value. -/
+-- spec: types.arg.const
 def readCount (w : World) (sc : TyScope) (n : Nat) : Count Ty :=
   match countParameter w sc n with
-  | some i => if sc.generics[i]!.kind == .const then pure (.param i) else throw (some "P0200")
-  | none => return .number (← countValue w sc.file n)
+  | some i => if sc.generics[i]!.kind == .const then .ok (.param i) else .error (some "P0200")
+  | none => match countValue w sc.file n with
+    | .ok v => .ok (.number v)
+    | .error why => .error why
 
 /-- A const argument as part of a type. -/
+-- spec: types.arg.const
 def constArg (w : World) (sc : TyScope) (n : Nat) : Ty :=
   match readCount w sc n with
   | .ok t => t
@@ -1229,14 +1316,33 @@ def declaredAssociated (w : World) (key : String) : Array String := Id.run do
   let members := ((f.child decl "ItemList").map f.nodes).getD #[]
   return (members.filter (f.kind · == "TypeItem")).filterMap fun m => (f.child m "Ident").map f.text
 
-/-- Read a written type with exact declaration-reading cycle keys. -/
-partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := []) : Ty :=
+/-- Read successive array dimensions in source order. In the flat CST an
+element node lies strictly inside its parent and after the parent index. -/
+-- spec: types.arg.const gen.impl.const
+def readArrayRoots (w : World) (sc : TyScope) (other : Nat → Ty) (n : Nat) : Ty :=
+  let f := w.files[sc.file]!.src
+  if f.kind n = "ArrayType" then
+    let parts := f.nodes n
+    let length := (parts[1]?.map (constArg w sc)).getD .unknown
+    match parts[0]? with
+    | some e => if n < e ∧ e < f.elems.size then
+        .array (readArrayRoots w sc other e) length else .array .unknown length
+    | none => .array .unknown length
+  else other n
+termination_by w.files[sc.file]!.src.elems.size - n
+decreasing_by
+  have h : n < e ∧ e < w.files[sc.file]!.src.elems.size := by assumption
+  omega
+
+/-- The non-array cases of the recursive type reader. -/
+-- spec: types.primitive types.tuple.dependent gen.any.type gen.assoc
+private partial def readOtherTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := []) : Ty :=
   let tf := w.files[sc.file]!
   let f := tf.src
   match f.kind n with
   | "NeverType" => .never
   | "PathType" =>
-    let (names, generics) := segments f n
+    let (names, _) := segments f n
     let declaration := (names.back?.bind (fun tok => tf.names[tok]?)).getD .unresolved
     if declaration == .builtin "any" "Any" then anyTy w sc n busy
     else match f.child n "ValueArgs" with
@@ -1283,9 +1389,6 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
       else readTy w sc c busy
     let inner := f.unparenthesized n
     if inner != n then readTy w sc inner busy else .tuple ((f.nodes n).toList.map part)
-  | "ArrayType" =>
-    let parts := f.nodes n
-    .array (readTy w sc parts[0]! busy) ((parts[1]?.map (constArg w sc)).getD .unknown)
   | "SliceType" => .slice (readTy w sc (f.nodes n)[0]! busy)
   -- `fn(P1, .., Pn) -> R needs(..) gives(..)` (`fn.pointer`): a parameter keeps its mode, and
   -- the result is `()` when it is not written; a C function takes its
@@ -1324,6 +1427,8 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
     | _ => .unknown
   | _ => .unknown
 where
+  readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := []) : Ty :=
+    readArrayRoots w sc (fun node => readOtherTy w sc node busy) n
   /-- `Any<|S: B, ..| -> Body>` (`gen.any.type`): one type, whose binders
   are found by position and whose bounds are sorted, so that two trait
   value types equal up to renaming are one type. Name resolution has
@@ -1544,6 +1649,16 @@ where
       | .unresolved => .error
       | _ => .unknown
 
+/-- Read a written type with exact declaration-reading cycle keys. -/
+-- spec: types.arg.const types.primitive types.tuple.dependent gen.any.type gen.assoc
+def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := []) : Ty :=
+  readArrayRoots w sc (fun node => readOtherTy w sc node busy) n
+
+abbrev readTy.anyTy := readOtherTy.anyTy
+abbrev readTy.hiddenTy := readOtherTy.hiddenTy
+abbrev readTy.pathTy := readOtherTy.pathTy
+abbrev readTy.adtTy := readOtherTy.adtTy
+
 /-- Whether the alias `key` stands for a trait value type, through other
 aliases. -/
 def traitValueAlias (w : World) (key : String) : Nat → Bool
@@ -1604,6 +1719,22 @@ partial def notTypes (w : World) (fi : Nat) (n : Nat) : Array Nat := Id.run do
       out := out ++ notTypes w fi c
   return out
 
+/-- The const expression positions introduced by this type node. Its
+children are visited separately so that nested array and nominal arguments
+are both accounted for. -/
+-- spec: types.arg.const
+def writtenCounts (w : World) (fi n : Nat) : List Nat := Id.run do
+  let tf := w.files[fi]!
+  let f := tf.src
+  if f.kind n == "ArrayType" then return (f.nodes n)[1]?.toList
+  if f.kind n != "PathType" then return []
+  let (segs, args) := segments f n
+  let some (.item key) := segs.back?.bind (tf.names[·]?) | return []
+  if (f.child n "ValueArgs").isSome && takesNoIndices w (.item key) then return []
+  let some a := w.adts[key]? | return []
+  return (a.generics.zip (argNodes f args)).toList.filterMap fun (g, pos) =>
+    if g.kind == .const then some pos else none
+
 /-- The errors of a written type: a name that is not a type (`P0209`), and
 a type given the wrong number of arguments (`P0201`). -/
 partial def typeErrors (w : World) (fi : Nat) (n : Nat) (scope : Option TyScope := none) : Array (String × Nat) := Id.run do
@@ -1636,12 +1767,10 @@ partial def typeErrors (w : World) (fi : Nat) (n : Nat) (scope : Option TyScope 
               | none => 0
             let required := (a.generics.filter (·.default.isNone)).size
             if given > a.generics.size || given < required then acc := acc.push ("P0201", n)
-            for (g, node) in a.generics.zip (argNodes f gargs) do
-              if g.kind == .const then acc := acc ++ countError w fi node scope
           if let (some arguments, some count) := (f.child n "ValueArgs", logicalStructIndices w (.item key)) then
             if (f.nodes arguments).size != count then acc := acc.push ("P0201", n)
-    if f.kind n == "ArrayType" then
-      if let some len := (f.nodes n)[1]? then acc := acc ++ countError w fi len scope
+    for pos in writtenCounts w fi n do
+      acc := acc ++ countError w fi pos scope
     -- inside a trait value type, its binders are in scope
     if let some form := anyFormOf w fi n then
       let params := (f.nodes form).filter (f.kind · == "Param")
