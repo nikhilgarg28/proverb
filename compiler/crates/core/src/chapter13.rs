@@ -20,6 +20,7 @@
 //! with the length of a body; serde_json's default nesting limit of 128
 //! bounds what can be read today.
 
+mod block;
 pub(crate) mod bodies;
 use crate::layered::LayeredVec;
 use crate::proof_kernel::Definition;
@@ -91,12 +92,12 @@ pub enum TmTree {
     },
     /// A struct value, its fields in declaration order.
     Record {
-        s: ShapeTree,
+        s: Arc<ShapeTree>,
         values: Vec<TmTree>,
     },
     /// An enum value: the variant and its payload, in order.
     Variant {
-        s: ShapeTree,
+        s: Arc<ShapeTree>,
         v: String,
         values: Vec<TmTree>,
     },
@@ -107,14 +108,14 @@ pub enum TmTree {
     },
     /// A snapshot type, as a type of the kernel.
     ShapeTy {
-        s: ShapeTree,
+        s: Arc<ShapeTree>,
     },
     /// `cases t : R`, case analysis of `t`, a value of the enum shape `s`,
     /// into `r`, a function of the shape's snapshots to types in `Sort u`:
     /// each arm, in variant order, a function of its variant's payload to
     /// `r` at the snapshot made of it; the analysis is of type `r t`.
     Cases {
-        s: ShapeTree,
+        s: Arc<ShapeTree>,
         t: Arc<TmTree>,
         r: Arc<TmTree>,
         #[serde(default = "terms::sort_one", skip_serializing_if = "terms::omit_one")]
@@ -311,9 +312,12 @@ pub enum Ty {
     Const {
         arg: Len,
     },
-    /// A logical type in a field or parameter position.
+    /// A type of the logic, `ty`, in a field or parameter position or among
+    /// the arguments of a type, with its form as the source has it.
     Logical {
         ty: LogicalTy,
+        #[serde(default, skip_serializing_if = "Form::omit")]
+        form: Form,
     },
     /// `Any<|I.., ..; A1, ..| T>`, a trait value type (`core.any.type`).
     /// One type binder per entry of `binders`: its bounds, each a trait and
@@ -328,6 +332,66 @@ pub enum Ty {
         logicals: Vec<LogicalTy>,
         body: Box<Ty>,
     },
+}
+
+/// Which type of the logic an argument of a type is (`core.type.logical`), as
+/// far as what it is to proofs doesn't say: the models of two run-time types
+/// can be one type to proofs. Proofs see nothing of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Form {
+    /// What it is to proofs tells all.
+    #[default]
+    Plain,
+    /// `Snap<T>`.
+    Snap { ty: Box<Ty> },
+    /// `ModelOf<T>`.
+    Model { ty: Box<Ty> },
+    /// A type `T` that stands there itself, as in `List<T>`.
+    #[serde(rename = "self")]
+    Itself { ty: Box<Ty> },
+    /// The forms of its arguments that are types, in order: those of
+    /// `List<ModelOf<T>>` are one, `ModelOf<T>`.
+    Parts { forms: Vec<Form> },
+}
+
+impl Form {
+    /// Whether `Plain` may be left out when written ([`Evidence::omit`]).
+    pub fn omit(&self) -> bool {
+        *self == Form::Plain && !terms::as_ids()
+    }
+
+    /// The form with `f` applied to each type in it.
+    pub fn map(&self, f: &mut dyn FnMut(&Ty) -> Ty) -> Form {
+        let mut form = self.clone();
+        form.each_mut(&mut |t| *t = f(t));
+        form
+    }
+
+    pub fn each_mut(&mut self, f: &mut dyn FnMut(&mut Ty)) {
+        match self {
+            Form::Plain => {}
+            Form::Snap { ty } | Form::Model { ty } | Form::Itself { ty } => f(ty),
+            Form::Parts { forms } => forms.iter_mut().for_each(|g| g.each_mut(f)),
+        }
+    }
+
+    /// Whether `p` holds of some type in it.
+    pub fn any(&self, p: &mut dyn FnMut(&Ty) -> bool) -> bool {
+        match self {
+            Form::Plain => false,
+            Form::Snap { ty } | Form::Model { ty } | Form::Itself { ty } => p(ty),
+            Form::Parts { forms } => forms.iter().any(|g| g.any(p)),
+        }
+    }
+}
+
+impl Ty {
+    /// The type of the logic `ty`, which says all of itself.
+    pub fn logical(ty: LogicalTy) -> Ty {
+        let form = Form::Plain;
+        Ty::Logical { ty, form }
+    }
 }
 
 /// A type binder of a trait value type: its bounds and whether it is
@@ -1101,7 +1165,7 @@ impl<'de> Deserialize<'de> for Listed {
 pub type CaseArm = (Option<Vec<String>>, Stmt);
 
 /// `s` of `core.syntax.statements`. A statement holds the rest of its block.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Stmt {
     Var {
@@ -1312,6 +1376,12 @@ impl Bound {
                 .map(|(n, t)| (n.clone(), t.subst_types(types)))
                 .collect(),
         }
+    }
+
+    /// Whether it is the name of a trait and nothing else, in which there is
+    /// nothing to replace.
+    pub fn is_name(&self) -> bool {
+        self.args.is_empty() && self.indices.is_empty() && self.bindings.is_empty()
     }
 
     /// The bound with type parameters replaced and terms substituted in its
@@ -1790,11 +1860,13 @@ pub struct EnumDecl {
     /// may be taken apart instead (`values.drop.derive`).
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub derived_drop: bool,
-    /// The inductive type elaboration declares as its structural model
-    /// (`core.syntax.terms`), over the models of its type arguments: what
+    /// Its structural model type (`core.syntax.terms`): the inductive type
+    /// that elaboration declares for it, applied to those of its type
+    /// parameters' logical variables (each `a`'s snapshot type `a` and
+    /// model type `a::model`) that its fields' models mention. It is what
     /// its values are in a trait's logical members (`core.check.trait`).
     #[serde(default)]
-    pub model: Option<String>,
+    pub model: Option<Tm>,
     /// A union (`types.union`): its tag is logical, so it has no `case`
     /// (`core.check.select`) and holds no tag at run time.
     #[serde(default, skip_serializing_if = "terms::omit_false")]
@@ -1817,6 +1889,11 @@ pub struct StructDecl {
     /// Its logical parameters, each with its type over the type parameters
     /// and those before it.
     pub indices: Vec<(String, LogicalTy)>,
+    /// The logical parameters whose types are propositions, which elaboration
+    /// knows from the source: what tells an exact type nothing is a proof
+    /// (`mach.type`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub proof_indices: Vec<String>,
     pub fields: Vec<(String, Ty)>,
     /// The fields whose types are propositions, which elaboration knows
     /// from the source: a proof field's snapshot is the proof
@@ -1843,11 +1920,13 @@ pub struct StructDecl {
     /// may be taken apart instead (`values.drop.derive`).
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub derived_drop: bool,
-    /// The inductive type elaboration declares as its structural model
-    /// (`core.syntax.terms`), over the models of its type arguments: what
+    /// Its structural model type (`core.syntax.terms`): the inductive type
+    /// that elaboration declares for it, applied to those of its type
+    /// parameters' logical variables (each `a`'s snapshot type `a` and
+    /// model type `a::model`) that its fields' models mention. It is what
     /// its values are in a trait's logical members (`core.check.trait`).
     #[serde(default)]
-    pub model: Option<String>,
+    pub model: Option<Tm>,
     /// Its own model, from its `Model` implementation, which replaces the
     /// structural one wherever the struct is modeled
     /// (`types.logical.model.replace`).
@@ -1874,6 +1953,13 @@ pub struct StructDecl {
 }
 
 impl StructDecl {
+    /// The logical parameters that are no proofs, as positions
+    /// (`Kernel.valueArgs`).
+    pub fn values(&self) -> Vec<usize> {
+        let value = |i: &usize| !self.proof_indices.contains(&self.indices[*i].0);
+        (0..self.indices.len()).filter(value).collect()
+    }
+
     /// The number that the struct is declared aligned to, at the type
     /// arguments `types`, where it is known.
     pub fn align_number(&self, types: &[(String, Ty)]) -> Option<u64> {
@@ -1896,12 +1982,19 @@ impl StructDecl {
 /// variables of the struct's type parameters (each `a`'s snapshot type
 /// `a`, model type `a::model` and model function `a::model_of`), and the
 /// definition that reads a snapshot into it, which takes those variables in
-/// the order of the parameters, then the snapshot.
+/// the order of the parameters, then the variables `bounds` of the
+/// parameters' bounds, which the snapshot's type may name, then the
+/// snapshot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OwnModel {
     pub ty: Tm,
     #[serde(rename = "fn")]
     pub r#fn: String,
+    pub bounds: Vec<String>,
+    /// The form of `ty` over the struct's type parameters
+    /// (`core.type.logical`).
+    #[serde(default, skip_serializing_if = "Form::omit")]
+    pub form: Form,
 }
 
 /// A trait as the logic sees it: the family of the types of its logical
@@ -2100,6 +2193,12 @@ pub struct Program {
     /// constructors and recursor may not be named.
     #[serde(default)]
     pub reserved: LayeredVec<String>,
+    /// The definitions of the `open` logic fns, which proof search reads
+    /// through their bodies (`logic.fn.open`). Core trusts none of it: a
+    /// proof that relies on a body converts by the definition. A stored
+    /// library has it, and a portable program is written without.
+    #[serde(default, skip_serializing_if = "terms::omit_derived")]
+    pub open: LayeredVec<String>,
     /// The trait that is `std`'s language item `scope` (`core.check.enter`),
     /// if the program has it.
     #[serde(default)]
@@ -2261,6 +2360,7 @@ impl Program {
             statics: self.statics.into_suffix(base.statics.len()).collect(),
             bound: self.bound.into_suffix(base.bound.len()).collect(),
             reserved: self.reserved.into_suffix(base.reserved.len()).collect(),
+            open: self.open.into_suffix(base.open.len()).collect(),
             // each scope item is declared once, in the library or the program
             scope_trait: self
                 .scope_trait
@@ -2307,6 +2407,7 @@ impl Program {
             statics,
             bound,
             reserved,
+            open,
             scope_trait: _,
             scope_trait_mut: _,
         } = self;
@@ -2323,6 +2424,7 @@ impl Program {
         statics.share_clients();
         bound.share_clients();
         reserved.share_clients();
+        open.share_clients();
     }
 
     /// Every declaration retained from a checked library, in order.
@@ -2349,6 +2451,7 @@ impl Program {
                 && self.statics.starts_with(&base.statics)
                 && self.bound.starts_with(&base.bound)
                 && self.reserved.starts_with(&base.reserved)
+                && self.open.starts_with(&base.open)
         };
         exactly(extends)
     }
@@ -2384,6 +2487,7 @@ impl Program {
             statics: self.statics.after(&prelude.statics),
             bound: self.bound.after(&prelude.bound),
             reserved: self.reserved.after(&prelude.reserved),
+            open: self.open.after(&prelude.open),
             // each scope item is declared once, in the prelude or the program
             scope_trait: self.scope_trait.or_else(|| prelude.scope_trait.clone()),
             scope_trait_mut: self
@@ -2574,7 +2678,9 @@ mod consts;
 pub mod context;
 pub mod erase;
 pub mod error;
+pub mod exact;
 pub mod fill;
+pub mod form;
 pub mod founded;
 mod functions;
 pub use functions::Functions;

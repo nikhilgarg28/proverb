@@ -57,6 +57,9 @@ def IMode.name : IMode → String
 which types and instances are identified (`RTy` of the compiler). -/
 inductive RTy where
   | int (bits : Nat) (signed : Bool)
+  /-- `usize` and `isize`: laid out as the integers of the target's width,
+  and types of their own, so that code at one is not code at the other. -/
+  | size (bits : Nat) (signed : Bool)
   | bool
   | char
   | float (w : Nat)
@@ -90,6 +93,7 @@ def RTy.isRuntime : RTy → Bool
 
 partial def RTy.show : RTy → String
   | .int b s => (if s then "i" else "u") ++ toString b
+  | .size _ s => if s then "isize" else "usize"
   | .bool => "bool"
   | .char => "char"
   | .float w => s!"f{w}"
@@ -141,7 +145,7 @@ def packageGroups (P : Kernel.Program) (bs : List (List (String × List Kernel.T
 
 /-- The runtime type of a closed, normalized core type. -/
 partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
-  | .int w s _ => pure (.int w s)
+  | .int w s size => pure (if size then .size w s else .int w s)
   | .bool => pure .bool
   | .char => pure .char
   | .float w => pure (.float w)
@@ -166,7 +170,7 @@ partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
   | .assoc .. => throw (unsupported "an associated type with no implementation")
   | .never => pure .never
   | .param _ => throw (unsupported "an unsubstituted type parameter")
-  | .logical _ | .any _ _ (.logical _) => pure .erased
+  | .logical .. | .any _ _ (.logical ..) => pure .erased
   | .any bs _ body => return .package (← rty P body) (← packageGroups P bs)
 
 /-- Whether a runtime type leaves out a type that has no value at run time,
@@ -222,6 +226,7 @@ def closedName (P : Kernel.Program) (g : String) (ts : List Kernel.Ty) (es : Lis
 /-- The core type of a runtime type: what is needed to lay it out. -/
 partial def RTy.toTy : RTy → Kernel.Ty
   | .int b s => .int b s false
+  | .size b s => .int b s true
   | .bool => .bool
   | .char => .char
   | .float w => .float w
@@ -237,7 +242,7 @@ partial def RTy.toTy : RTy → Kernel.Ty
       | .value => .val | .shared => .shr | .mutable => .mut) (ps.map (·.2.toTy)) r.toTy
   | .never => .never
   | .const n => .const (.lit n)
-  | .erased => .logical .none
+  | .erased => .logical .none .plain
   | .table _ | .record _ => panic! "a member table or a record is no type argument"
 
 /-! ## The IR, as trees -/
@@ -1001,7 +1006,7 @@ partial def tyKey : Kernel.Ty → String
   | .assoc I n ts _ _ => s!"assoc {I} {n} (" ++ ", ".intercalate (ts.map tyKey) ++ ")"
   | .never => "never"
   | .param n => s!"param {n}"
-  | .logical _ => "logical"
+  | .logical .. => "logical"
   | .any bs ls body =>
     let b := bs.map fun (bounds, m) => s!"{m} (" ++ ", ".intercalate (bounds.map fun (I, as) =>
       I ++ " (" ++ ", ".intercalate (as.map tyKey) ++ ")") ++ ")"
@@ -1325,8 +1330,8 @@ mutual
 /-- The IR type of a runtime type; none for a logical one. -/
 partial def itype : RTy → RM (Option IType)
   | .erased => pure none
-  | .int 32 false => pure (some .u32)
-  | .int b s => pure (some (.int b s))
+  | .int 32 false | .size 32 false => pure (some .u32)
+  | .int b s | .size b s => pure (some (.int b s))
   | .bool => pure (some .bool)
   | .char => pure (some .char)
   | .float w => pure (some (.float w))
@@ -2100,7 +2105,7 @@ partial def place : Place KTm KTy → LM PlaceL
         pure (.whole (path.then (.payload v (runtimePosition rts i))) ti)
       else pure (.erased ti)
     | .dynPayload l t v => do dynPayloadField P l t v (← liftE (tupleIndex f))
-    | .erased _ => pure (.erased (.logical .none))
+    | .erased _ => pure (.erased (.logical .none .plain))
   | .elem p index _ => do
     let base ← place p
     if let .dyn l (.array e _) := base then
@@ -3865,7 +3870,7 @@ partial def narrow (x : String) (limits : Nat × Nat) (fact : KTm) : Nat × Nat 
 /-- The least and the greatest value that `needs` allows the parameter `x`,
 where they are some of its type's values but not all. -/
 def paramLimits (sig : FnSig KTm KTy) (x : String) (t : RTy) : Option (Nat × Nat) := do
-  let .int w false := t | none
+  let some w := (match t with | .int w false | .size w false => some w | _ => none) | none
   -- A `needs` that takes the name again hides the parameter.
   if sig.needs.any (·.name == x) then none
   let all := (0, 2 ^ w - 1)

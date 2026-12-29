@@ -241,10 +241,11 @@ jobs:
       - name: Explicit proof terms, and the proofs of std and the examples, against Lean's kernel
         working-directory: ${{ steps.validation.outputs.root }}
         run: |
-          (cd lean && lake build proof-kernel term-store proof-library)
+          (cd lean && lake build proof-kernel term-store proof-library frame-check)
           cd compiler
           cargo xtask diff-proof --fuzz 2000
           cargo xtask diff-store --fuzz 2000
+          cargo xtask diff-frames --fuzz 4000
           cargo xtask diff-library
           cargo xtask diff-programs
       - name: The compiler's lexer, parser, name resolution and type checking against their Lean references

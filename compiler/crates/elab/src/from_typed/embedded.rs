@@ -76,8 +76,17 @@ impl SetAside {
     }
 }
 
+/// Whether `f` accepts one of the terms of `a`.
+pub(super) fn parts_of(a: &c::LogicalTy, f: &mut dyn FnMut(Tm) -> bool) -> bool {
+    match a {
+        c::LogicalTy::Ty { r#type } => f(*r#type),
+        c::LogicalTy::Defined { r#type, value } => f(*value) || parts_of(r#type, f),
+        c::LogicalTy::Snap { .. } | c::LogicalTy::None => false,
+    }
+}
+
 /// `a` with each of its terms `t` replaced by `f(t)`.
-fn entry(
+pub(super) fn entry(
     st: &mut Store,
     a: &c::LogicalTy,
     f: &mut dyn FnMut(&mut Store, Tm) -> Tm,

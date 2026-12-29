@@ -95,7 +95,7 @@ partial def key : Ty → String
   | .float w => s!"float {w}"
   | .str => "str"
   | .never => "!"
-  | .logical _ => "logical"
+  | .logical .. => "logical"
 where
   keys (ts : List Ty) : String := ", ".intercalate (ts.map key)
 
@@ -408,7 +408,7 @@ partial def prove (P : Program) (t : Ty) (b : Bound) : Option Ev := do
         pure (Ev.impl i.name types idx reqs)
   -- a binding to a logical type says nothing of what runs
   guard (b.bindings.all fun (n, u) => match normTy P u with
-    | .logical _ => true
+    | .logical .. => true
     | u => normTy P (.assoc b.trait n (t :: args) [] [e]) == u)
   pure e
 

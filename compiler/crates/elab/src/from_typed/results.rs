@@ -4,6 +4,7 @@
 //! binds the checked output after the written gives. Keep source positions
 //! until both the expression and the receiving pattern have been read.
 
+use super::used_params::Used;
 use super::*;
 use proverb_core::chapter13::kernel as k;
 
@@ -130,7 +131,7 @@ impl Types<'_> {
         let mut out = vec![];
         let mut impls = impls.into_iter();
         for ((a, bounds), &u) in names.iter().zip(bounds).zip(types) {
-            let terms = self.arg_terms(node, u)?;
+            let terms = self.arg_terms(node, u, Used::All)?;
             match self.d.ty(u) {
                 t::Ty::Const(_) => out.extend(super::logic::const_vars(a).into_iter().zip(terms)),
                 _ => out.extend(super::logic::type_vars(a).into_iter().zip(terms)),
@@ -154,7 +155,7 @@ impl Types<'_> {
                         for (n, _) in self.env.assoc_terms.get(path).into_iter().flatten() {
                             let x = k::assoc_name(a, &slot, n);
                             let terms =
-                                self.assoc_terms_selected(node, path, args, impls, None, n)?;
+                                self.assoc_terms_selected(node, path, u, args, impls, None, n)?;
                             out.extend(super::logic::type_vars(&x).into_iter().zip(terms));
                         }
                         self.witness_selected(node, path, &[u], args, impls, None)?
@@ -221,15 +222,17 @@ impl Types<'_> {
         if sig.gives.len() != k + proof.map_or(0, |_| 1) {
             return unsupported(node, "a dependent result beside other gives");
         }
-        let mut named: Vec<(String, c::Ty)> = sig.gives[..k]
-            .iter()
-            .map(|(x, a)| (x.clone(), c::Ty::Logical { ty: a.clone() }))
-            .collect();
+        let mut named = Vec::with_capacity(k + parts);
+        for ((x, ty), local) in sig.gives[..k].iter().zip(&f.logical_results) {
+            let form = self.part_form(st, node, f.locals[local.0 as usize].ty)?;
+            let ty = ty.clone();
+            named.push((x.clone(), c::Ty::Logical { ty, form }));
+        }
         let mut runtime = data.into_iter();
         for j in 0..parts {
             if Some(j) == proof {
                 let (x, a) = &sig.gives[k];
-                named.push((x.clone(), c::Ty::Logical { ty: a.clone() }));
+                named.push((x.clone(), c::Ty::logical(a.clone())));
             } else {
                 let Some(u) = runtime.next() else {
                     return unsupported(node, "a dependent result of this shape");
@@ -238,12 +241,7 @@ impl Types<'_> {
                 named.push((format!("${j}"), u));
             }
         }
-        if proof.is_some()
-            && (c::Ty::Logical {
-                ty: sig.gives[k].1.clone(),
-            })
-            .mentions(st, &sig.result)
-        {
+        if proof.is_some() && c::Ty::logical(sig.gives[k].1.clone()).mentions(st, &sig.result) {
             return unsupported(
                 node,
                 "a dependent result whose proof is about its run-time parts",
@@ -926,7 +924,7 @@ impl Body<'_> {
     /// The logical value `t`, of Core type `ty`, defined here: a term for
     /// what `t` reads now, whatever is moved or written after.
     fn settled(&mut self, node: t::NodeId, ty: c::Ty, t: c::Tm) -> R<c::Tm> {
-        let c::Ty::Logical { ty } = ty else {
+        let c::Ty::Logical { ty, .. } = ty else {
             return unsupported(node, "a logical part read from a run-time value");
         };
         let x = self.fresh("part");
@@ -970,6 +968,7 @@ impl Body<'_> {
             let ty = c::Ty::tuple_element(self.st, elems, i).subst(self.st, &[], &at);
             let c::Ty::Logical {
                 ty: c::LogicalTy::Ty { r#type },
+                ..
             } = ty
             else {
                 return unsupported(e.node, "a dependent result returned without its parts");

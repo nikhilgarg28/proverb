@@ -888,6 +888,23 @@ fn lists_and_trees_have_facts() {
     assert_source_returns_42(include_str!("source-runs/facts-about-lists-and-trees.prvb"));
 }
 
+/// The model of a type depends on its arguments' models alone where its
+/// fields do, so a fact about an `Option<Nat>` is one about an
+/// `Option<usize>` (`types.logical.model.structural`).
+#[test]
+fn contracts_speak_of_options_of_numbers() {
+    assert_source_returns_42(include_str!(
+        "source-runs/contracts-on-options-of-numbers.prvb"
+    ));
+}
+
+/// A type with a `Snap<T>` field, or that holds such a type, has a model
+/// that takes its argument's snapshot type too.
+#[test]
+fn models_that_keep_snapshots() {
+    assert_source_returns_42(include_str!("source-runs/models-that-keep-snapshots.prvb"));
+}
+
 /// A logic fn with a measure may match on the value it measures, and its
 /// equation is proved through the `match` (`logic.fn.total`).
 #[test]
@@ -1258,6 +1275,26 @@ fn a_fact_about_a_variable_tells_what_it_says_of_its_definition() {
 #[test]
 fn linear_solves_the_equations_of_many_steps() {
     assert_source_returns_42(include_str!("source-runs/linear-many-steps.prvb"));
+}
+
+/// Checking a body takes no stack for each of its statements. The call of
+/// `least` needs a proof, and the body is copied to hold it.
+#[test]
+fn a_function_may_have_thousands_of_statements() {
+    let steps: String = (0..3000)
+        .map(|k| format!("let _a{k} = same({k}); "))
+        .collect();
+    assert_source_returns_42(&format!(
+        "fn same(x: u32) -> (r: u32) gives(@(r === x)) {{ x }}
+         fn least(x: u32, y: u32) -> u32 needs(@(x <= y)) {{ x }}
+         fn long(x: u32) -> u32 {{ let y = same(x); {steps} least(x, y) }}
+         fn main() -> u32 {{ long(42) }}"
+    ));
+}
+
+#[test]
+fn linear_counts_the_facts_that_can_help() {
+    assert_source_returns_42(include_str!("source-runs/linear-many-masks.prvb"));
 }
 
 /// A loop unrolled by hand names every step, and each is one more unknown for

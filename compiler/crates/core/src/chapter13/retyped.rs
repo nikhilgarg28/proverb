@@ -59,6 +59,7 @@ impl<'a> Retyped<'a> {
             erased_fns,
             bound,
             reserved,
+            open,
             scope_trait,
             scope_trait_mut,
         ) {

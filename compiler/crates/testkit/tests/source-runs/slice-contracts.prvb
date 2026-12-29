@@ -138,7 +138,7 @@ impl Index<usize> for Cell {
 
     type Needs = ();
 
-    logic fn in_bounds(v: ModelOf<Self>, i: ModelOf<usize>) -> Prop {
+    open logic fn in_bounds(v: ModelOf<Self>, i: ModelOf<usize>) -> Prop {
         i === i
     }
 
