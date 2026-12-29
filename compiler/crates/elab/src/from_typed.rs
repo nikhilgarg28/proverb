@@ -216,6 +216,11 @@ pub struct Env {
     #[serde(default)]
     pub(super) semantic_traits: BTreeSet<String>,
     pub lifted_models: BTreeMap<String, String>,
+    /// The permissions declared for a memory's owner, `R<S: Charter, K:
+    /// Owner<Stake = S>, ..>`, beside the memory primitive's own record.
+    /// Each has a copy at a large carrier, as that record has.
+    #[serde(default)]
+    pub(super) carrier_records: BTreeSet<String>,
     /// The logical structs and enums, by path (`core.decl.inductive`).
     pub logical_adts: LayeredMap<String, LogicalAdt>,
     /// The models of runtime structs and enums, by the declaration's path:
@@ -286,6 +291,10 @@ pub struct Env {
     pub scope_trait: Option<String>,
     /// The trait that is the language item "scope_mut", `ScopeMut`.
     pub scope_trait_mut: Option<String>,
+    /// The struct that is the language item "one_thread", `OneThread`: what
+    /// reaches it stays on one thread (`types.class.send`).
+    #[serde(default)]
+    pub one_thread: Option<String>,
     /// Supertraits without arguments bring their own where-bound witnesses.
     #[serde(default)]
     pub simple_supers: LayeredMap<String, Vec<String>>,
@@ -549,10 +558,20 @@ impl Env {
         })
     }
 
+    /// Whether a type is declared for a memory's owner, `R<S: Charter, K:
+    /// Owner<Stake = S>, ..>`. A type's bounds are listed without what they
+    /// say of associated types; the core checks each use of the type.
+    fn carrier_first(&self, d: &t::TypedDecl, ps: &[t::TyParam]) -> bool {
+        matches!((self.memory_interface(), ps), (Some(owner), [s, k, ..])
+            if self.carrier(d, s)
+                && k.bounds.iter().any(|b| d.path_of(b.r#trait) == owner))
+    }
+
     fn memory_record(&self, path: &str) -> bool {
         self.memory_bound
             .as_ref()
             .is_some_and(|(_, _, record)| record == path)
+            || self.carrier_records.contains(path)
     }
 
     // Derive the dependency from the memory primitive's signature:
@@ -1098,6 +1117,7 @@ pub fn drop_sig() -> c::FnSig {
             r#const: false,
             bounds: vec![],
             maybe_linear: false,
+            maybe_local: true,
             copy: false,
             phantom: false,
         }],
@@ -1503,6 +1523,7 @@ impl Env {
             semantic_access: BTreeSet::new(),
             semantic_traits: BTreeSet::new(),
             lifted_models: BTreeMap::new(),
+            carrier_records: BTreeSet::new(),
             logical_adts: LayeredMap::new(),
             models: LayeredMap::new(),
             awaited: BTreeSet::new(),
@@ -1526,6 +1547,7 @@ impl Env {
             fungible: None,
             scope_trait: None,
             scope_trait_mut: None,
+            one_thread: None,
             interfaces: LayeredMap::new(),
             opened: OpenedHelpers::default(),
             contract_calls: LayeredMap::new(),
@@ -1850,6 +1872,9 @@ impl Env {
                     }
                 }
                 t::DeclKind::Struct(s) => {
+                    if d.lang.as_deref() == Some("one_thread") {
+                        env.one_thread = Some(path.to_string());
+                    }
                     aggregates.push(d);
                     if s.logical {
                         env.logical_adts
@@ -1890,18 +1915,31 @@ impl Env {
             }
         }
         env.classify_records(&aggregates);
-        // Only bodyless, erased rules on the primitive's record
-        // can reuse their authority at a concrete semantic carrier.
+        // Only bodyless rules on the primitive's record can reuse their
+        // authority at a concrete semantic carrier: erased ones, and the
+        // steps that the machine has.
         for decl in decls {
             let d = decl.borrow();
             let path = d.path_of(d.path);
             if let t::DeclKind::Fn(f) = &d.kind
                 && f.attrs.trusted
-                && (f.attrs.erase || f.attrs.erased)
+                && (f.attrs.erase
+                    || f.attrs.erased
+                    || (d.lang.as_deref())
+                        .is_some_and(|i| mem_intrinsic(i).is_some() || atomic_op(i).is_some()))
                 && f.body.is_none()
                 && env.carrier_pair(d, &f.type_params).is_some()
             {
                 env.semantic_access.insert(path.to_owned());
+            }
+            if let t::DeclKind::Struct(s) = &d.kind
+                && s.phantom
+                && env.carrier_first(d, &s.type_params)
+                && !env.memory_record(path)
+            {
+                env.lifted_models
+                    .insert(format!("{path}.model"), format!("$semantic.{path}.model"));
+                env.carrier_records.insert(path.to_owned());
             }
         }
         for (d, tr) in &traits {
@@ -3437,6 +3475,8 @@ fn elaborate_with_reads(
                         Some(c::Intrinsic::Mem { op }) => {
                             matches!(op, c::MemOp::SizeOf | c::MemOp::AlignOf)
                         }
+                        // so is an atomic step's (`mach.atomic.step`)
+                        Some(c::Intrinsic::Atomic { .. }) => false,
                         i => i.is_some(),
                     } =>
                 {
@@ -3641,6 +3681,7 @@ fn elaborate_with_reads(
                 phantom: s.phantom,
                 sealed: s.sealed.clone(),
                 align: s.align.as_ref().map(logic::core_len),
+                order: d.lang.as_deref().and_then(atomic_order),
             };
             let special = env.semantic_record(st, &s).map(Box::new);
             Ok(Elaborated::Struct(s, special))
@@ -3774,6 +3815,26 @@ fn elaborate_with_reads(
                             .filter(|n| super_assoc(n).is_some())
                             .map(c::Name::from),
                     )
+                    .collect(),
+                maybe_local: tr.maybe_local,
+                maybe_local_assocs: (tr.assoc_decls.iter())
+                    .filter(|a| a.maybe_local)
+                    .map(|a| (&a.name).into())
+                    .chain(
+                        iface
+                            .iter()
+                            .flat_map(|i| &i.assocs)
+                            .filter(|n| super_assoc(n).is_some())
+                            .map(c::Name::from),
+                    )
+                    .collect(),
+                maybe_linear_params: (tr.type_params.iter())
+                    .filter(|p| p.maybe_linear)
+                    .map(|p| (&p.name).into())
+                    .collect(),
+                maybe_local_params: (tr.type_params.iter())
+                    .filter(|p| p.maybe_local)
+                    .map(|p| (&p.name).into())
                     .collect(),
                 copy_assocs: tr
                     .assoc_decls
@@ -5261,6 +5322,7 @@ pub(crate) fn elaborate_program_over<'b>(
         scalar_align: env.scalar_align,
         scope_trait: env.scope_trait.clone(),
         scope_trait_mut: env.scope_trait_mut.clone(),
+        one_thread: env.one_thread.clone(),
         ..Default::default()
     };
     let mut origins = Vec::new();
@@ -5553,8 +5615,13 @@ fn semantic_memory(
             for (_, (_, t)) in &mut closed.params {
                 lift(env, t);
             }
-            if let c::FnResult::Owned { ty } = &mut closed.ret {
-                lift(env, ty);
+            match &mut closed.ret {
+                c::FnResult::Owned { ty } => lift(env, ty),
+                c::FnResult::Places { components } => {
+                    for (_, ty) in components {
+                        lift(env, ty)
+                    }
+                }
             }
             // Split's premise and join's logical result compare stakes,
             // so their equality lives at the carrier's own universe.
@@ -5702,6 +5769,7 @@ fn declarations_of(p: &c::Program) -> c::Program {
         reserved: p.reserved.clone(),
         scope_trait: p.scope_trait.clone(),
         scope_trait_mut: p.scope_trait_mut.clone(),
+        one_thread: p.one_thread.clone(),
     }
 }
 
@@ -8570,6 +8638,7 @@ impl Types<'_> {
                     r#const: p.r#const,
                     bounds,
                     maybe_linear: p.maybe_linear,
+                    maybe_local: p.maybe_local,
                     copy: p.copy,
                     phantom: false,
                 })
@@ -8748,6 +8817,10 @@ impl Types<'_> {
             // the target's layout constants (`mach.value`)
             Some(item) if f.body.is_none() && mem_intrinsic(item).is_some() => {
                 mem_intrinsic(item).map(|op| c::Intrinsic::Mem { op })
+            }
+            // an atomic step (`mach.atomic`)
+            Some(item) if f.body.is_none() && atomic_op(item).is_some() => {
+                atomic_op(item).map(|op| c::Intrinsic::Atomic { op })
             }
             Some(item) => match intrinsic_of_lang_item(item, self.d.ty(f.ret)) {
                 Some((i, ty))
@@ -9139,10 +9212,43 @@ fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
         "mem.via" | "mem.static_read" => c::MemOp::Via,
         "mem.via_mut" | "mem.static_write" => c::MemOp::ViaMut,
         "mem.load" => c::MemOp::Load,
-        "mem.take" => c::MemOp::Take,
-        "mem.store" => c::MemOp::Store,
+        "mem.take" | "mem.finish" => c::MemOp::Take,
+        "mem.store" | "mem.begin" => c::MemOp::Store,
         "mem.size_of" => c::MemOp::SizeOf,
         "mem.align_of" => c::MemOp::AlignOf,
+        _ => return None,
+    })
+}
+
+/// The atomic step a bodyless function of `foundation::corp::atomic` is, by
+/// its language item (`mach.atomic`).
+fn atomic_op(item: &str) -> Option<c::AtomicOp> {
+    use c::AtomicOp as A;
+    Some(match item.strip_prefix("atomic.")? {
+        "load" => A::Load,
+        "store" => A::Store,
+        "swap" => A::Swap,
+        "compare_exchange" => A::CompareExchange,
+        "fetch_add" => A::Add,
+        "fetch_sub" => A::Sub,
+        "fetch_and" => A::And,
+        "fetch_or" => A::Or,
+        "fetch_xor" => A::Xor,
+        "fetch_min" => A::Min,
+        "fetch_max" => A::Max,
+        "fence" => A::Fence,
+        _ => return None,
+    })
+}
+
+/// The order of atomic steps a struct stands for, by its language item.
+fn atomic_order(item: &str) -> Option<c::Order> {
+    Some(match item.strip_prefix("order.")? {
+        "relaxed" => c::Order::Relaxed,
+        "acquire" => c::Order::Acquire,
+        "release" => c::Order::Release,
+        "acq_rel" => c::Order::AcqRel,
+        "seq_cst" => c::Order::SeqCst,
         _ => return None,
     })
 }

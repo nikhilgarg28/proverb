@@ -344,28 +344,29 @@ pub fn ty(st: &Store, t: &Ty) -> String {
             logicals,
             body,
         } => {
-            let tys = binders
-                .iter()
-                .enumerate()
-                .map(|(i, (bounds, maybe_linear))| {
-                    let bs: Vec<String> = maybe_linear
-                        .then(|| "?Discard".to_string())
-                        .into_iter()
-                        .chain(bounds.iter().map(|(i, args)| {
-                            if args.is_empty() {
-                                i.to_string()
-                            } else {
-                                format!("{i}<{}>", commas(args.iter().map(|x| ty(st, x))))
-                            }
-                        }))
-                        .collect();
-                    let name = super::any_binder(0, i);
-                    if bs.is_empty() {
-                        name
+            let tys = binders.iter().enumerate().map(|(i, (bounds, marks))| {
+                let bs: Vec<String> = [
+                    (marks.maybe_linear, "?Discard"),
+                    (marks.maybe_local, "?Send"),
+                ]
+                .into_iter()
+                .filter(|m| m.0)
+                .map(|m| m.1.to_string())
+                .chain(bounds.iter().map(|(i, args)| {
+                    if args.is_empty() {
+                        i.to_string()
                     } else {
-                        format!("{name}: {}", bs.join(" + "))
+                        format!("{i}<{}>", commas(args.iter().map(|x| ty(st, x))))
                     }
-                });
+                }))
+                .collect();
+                let name = super::any_binder(0, i);
+                if bs.is_empty() {
+                    name
+                } else {
+                    format!("{name}: {}", bs.join(" + "))
+                }
+            });
             let ls = logicals
                 .iter()
                 .enumerate()
@@ -970,6 +971,9 @@ fn ty_param(st: &Store, p: &TyParam) -> String {
     if p.maybe_linear {
         bounds.push("?Discard");
     }
+    if p.maybe_local {
+        bounds.push("?Send");
+    }
     if p.copy {
         bounds.push("Copy");
     }
@@ -1080,6 +1084,21 @@ fn intrinsic(i: Intrinsic) -> String {
             MemOp::ViaMut => "via_mut",
             MemOp::SizeOf => "size_of",
             MemOp::AlignOf => "align_of",
+        }
+        .into(),
+        Intrinsic::Atomic { op } => match op {
+            AtomicOp::Load => "atomic load",
+            AtomicOp::Store => "atomic store",
+            AtomicOp::Swap => "atomic swap",
+            AtomicOp::CompareExchange => "atomic compare_exchange",
+            AtomicOp::Add => "atomic add",
+            AtomicOp::Sub => "atomic sub",
+            AtomicOp::And => "atomic and",
+            AtomicOp::Or => "atomic or",
+            AtomicOp::Xor => "atomic xor",
+            AtomicOp::Min => "atomic min",
+            AtomicOp::Max => "atomic max",
+            AtomicOp::Fence => "atomic fence",
         }
         .into(),
     }
@@ -1203,23 +1222,29 @@ fn enum_decl(st: &Store, e: &EnumDecl) -> String {
 }
 
 fn trait_decl(st: &Store, t: &TraitDecl) -> String {
-    let supers = if t.supers.is_empty() {
+    let params = (t.params.iter())
+        .map(|p| {
+            let marks = [
+                (&t.maybe_linear_params, "?Discard"),
+                (&t.maybe_local_params, "?Send"),
+            ];
+            let marks = marks.iter().filter(|(marked, _)| marked.contains(p));
+            match marks.map(|(_, mark)| *mark).collect::<Vec<_>>() {
+                marks if marks.is_empty() => p.to_string(),
+                marks => format!("{p}: {}", marks.join(" + ")),
+            }
+        })
+        .collect();
+    let mut bounds: Vec<String> = t.supers.iter().map(|x| bound(st, x)).collect();
+    if t.maybe_local {
+        bounds.insert(0, "?Send".to_string());
+    }
+    let supers = if bounds.is_empty() {
         String::new()
     } else {
-        format!(
-            ": {}",
-            t.supers
-                .iter()
-                .map(|x| bound(st, x))
-                .collect::<Vec<_>>()
-                .join(" + ")
-        )
+        format!(": {}", bounds.join(" + "))
     };
-    let mut out = format!(
-        "trait {}{}{supers} {{\n",
-        t.name,
-        generics(t.params.iter().map(|x| x.to_string()).collect(), vec![])
-    );
+    let mut out = format!("trait {}{}{supers} {{\n", t.name, generics(params, vec![]));
     line(
         &mut out,
         1,
@@ -1229,6 +1254,9 @@ fn trait_decl(st: &Store, t: &TraitDecl) -> String {
         let mut bounds = vec![];
         if t.maybe_linear_assocs.contains(n) {
             bounds.push("?Discard".to_string());
+        }
+        if t.maybe_local_assocs.contains(n) {
+            bounds.push("?Send".to_string());
         }
         if t.copy_assocs.contains(n) {
             bounds.push("Copy".to_string());

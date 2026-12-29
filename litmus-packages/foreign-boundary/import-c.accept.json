@@ -1,0 +1,16 @@
+{
+  "question": "Is a block of C declarations written `import c`?",
+  "spec": [
+    "mod.import",
+    "mod.import.language"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "import c \"stdlib.h\" {\n    trusted \"C standard: the absolute value; the least i32 has none\"\n    fn abs(x: i32) -> (r: i32) needs(@(x > -2147483648)) gives(@(r >= 0));\n}\n\npub fn five() -> u32 { let r = abs(5); prove(r >= 0); 5 }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
+  }
+}

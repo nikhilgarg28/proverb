@@ -1174,6 +1174,7 @@ fn values_of_a_type_parameter_are_dropped_at_the_return() {
         bounds: vec![],
         default: None,
         maybe_linear: false,
+        maybe_local: false,
         copy: false,
         logical: false,
     }];
@@ -1208,6 +1209,7 @@ fn generic_opt() -> t::TypedDecl {
                 bounds: vec![],
                 default: None,
                 maybe_linear: false,
+                maybe_local: false,
                 copy: false,
                 logical: false,
             }],
@@ -1260,6 +1262,7 @@ fn a_value_of_a_generic_enum_is_dropped_by_cases() {
         bounds: vec![],
         default: None,
         maybe_linear: false,
+        maybe_local: false,
         copy: false,
         logical: false,
     }];
@@ -1292,6 +1295,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
         bounds: vec![],
         default: None,
         maybe_linear: false,
+        maybe_local: false,
         copy: false,
         logical: false,
     };
@@ -1379,6 +1383,7 @@ fn a_value_of_a_type_parameter_returned_is_not_dropped() {
         bounds: vec![],
         default: None,
         maybe_linear: false,
+        maybe_local: false,
         copy: false,
         logical: false,
     }];
@@ -1397,6 +1402,7 @@ fn generic(mut d: t::TypedDecl) -> t::TypedDecl {
         bounds: vec![],
         default: None,
         maybe_linear: false,
+        maybe_local: false,
         copy: false,
         logical: false,
     }];
@@ -1509,6 +1515,7 @@ fn moving_a_struct_field_out_drops_the_others() {
         bounds: vec![],
         default: None,
         maybe_linear: false,
+        maybe_local: false,
         copy: false,
         logical: false,
     };
@@ -1605,6 +1612,7 @@ fn generic_choice() -> t::TypedDecl {
                 bounds: vec![],
                 default: None,
                 maybe_linear: false,
+                maybe_local: false,
                 copy: false,
                 logical: false,
             }],
@@ -1876,6 +1884,7 @@ fn a_trait_and_its_implementation_reach_core() {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Trait(t::TraitDecl {
+            maybe_local: false,
             indices: vec![],
             locals: vec![],
             type_params: vec![],
@@ -1920,6 +1929,7 @@ fn a_trait_and_its_implementation_reach_core() {
                 }],
                 default: None,
                 maybe_linear: false,
+                maybe_local: false,
                 copy: false,
                 logical: false,
             }],
@@ -2460,6 +2470,7 @@ fn a_model_supertrait_or_bound_asks_nothing() {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Trait(t::TraitDecl {
+            maybe_local: false,
             indices: vec![],
             locals: vec![],
             type_params: vec![],
@@ -3108,6 +3119,7 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
                     bounds: vec![],
                     default: None,
                     maybe_linear: false,
+                    maybe_local: false,
                     copy: false,
                     logical: false,
                 }],
@@ -3988,6 +4000,7 @@ fn semantic_holding_keeps_issuer_binding_seal_and_erasure() {
         copy: false,
         phantom: false,
         maybe_linear: false,
+        maybe_local: false,
     };
     let st = &mut c::new_store();
     // the model at the model types of both parameters
@@ -4012,6 +4025,7 @@ fn semantic_holding_keeps_issuer_binding_seal_and_erasure() {
         phantom: true,
         sealed: Some("lib".into()),
         align: None,
+        order: None,
     };
     // Merely spelling a type Holding cannot opt in.
     assert!(env.semantic_record(st, &source).is_none());
@@ -4118,15 +4132,56 @@ fn semantic_access_is_selected_by_the_memory_item_and_keeps_the_stake() {
         name: "identity".into(),
         ty: trees::prop(st, &key),
     });
+    // A step that gives several places, one of them another permission
+    // declared for the owner.
+    let step = "lib::fetch";
+    e.semantic_access.insert(step.into());
+    e.carrier_records.insert("lib::Taken".into());
+    e.lifted_models.insert(
+        "lib::Taken.model".into(),
+        "$semantic.lib::Taken.model".into(),
+    );
+    let generic = || {
+        vec![
+            c::Ty::Param { name: "S".into() },
+            c::Ty::Param { name: "K".into() },
+        ]
+    };
+    let mut several = sig.clone();
+    several.ret = c::FnResult::Places {
+        components: vec![
+            (false, c::Ty::unit()),
+            (false, holding("lib::Holding", generic().into())),
+            (false, holding("lib::Taken", generic().into())),
+        ],
+    };
     let mut base = c::prelude().clone();
     base.fns.push((path.into(), sig));
+    base.fns.push((step.into(), several));
     assert!(semantic_memory(st, &e, &d, &base, &p).is_empty());
     p.impls.push(charter);
     let instances = semantic_memory(st, &e, &d, &base, &p);
-    let [(name, sig)] = instances.as_slice() else {
-        panic!("one instance")
+    let [(name, sig), (step, several)] = instances.as_slice() else {
+        panic!("one instance of each")
     };
     assert_eq!(name, "$semantic.lib::Ledger.lib::store_at");
+    assert_eq!(step, "$semantic.lib::Ledger.lib::fetch");
+    let at_record = |name| {
+        (
+            false,
+            holding(name, vec![stake.clone(), issuer.clone()].into()),
+        )
+    };
+    assert_eq!(
+        several.ret,
+        c::FnResult::Places {
+            components: vec![
+                (false, c::Ty::unit()),
+                at_record("$semantic.lib::Holding"),
+                at_record("$semantic.lib::Taken"),
+            ]
+        }
+    );
     assert_eq!(sig.type_params.len(), 1);
     assert_eq!(sig.needs.len(), 2);
     let identity = trees::prop_of(st, &sig.needs[1].ty).unwrap();

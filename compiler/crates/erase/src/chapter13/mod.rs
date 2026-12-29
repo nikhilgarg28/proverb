@@ -330,6 +330,12 @@ impl<'p> Cx<'p> {
         }
     }
 
+    /// The signature of a function whose calls are removed (`fn.erase`).
+    pub(crate) fn erased_signature(&self, name: &str) -> Option<&'p c::FnSig> {
+        let sig = &self.p.fns[self.fn_id(name)?].1;
+        sig.erased.then_some(sig)
+    }
+
     pub(crate) fn runtime_signature(&self, i: usize) -> Option<&'p c::FnSig> {
         let sig = &self.p.fns[i].1;
         (!sig.erased).then_some(sig)

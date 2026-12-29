@@ -90,6 +90,8 @@ pub mod option;
 
 pub mod perm;
 
+pub mod thread;
+
 pub mod proof;
 
 pub mod result;
@@ -110,6 +112,9 @@ pub spec mod static_mut;
 
 #[path = "static_mut_impl.prvb"]
 impl mod static_mut;
+
+#[path = "sync/mod.prvb"]
+pub mod sync;
 
 pub mod test;
 

@@ -565,6 +565,7 @@ logic-hole/linear-no-unfold.reject.prvb:7 P0312: reported
 logic-hole/linear-nonlinear.reject.prvb:5 P0312: reported
 logic-hole/linear-omega-shadow.reject.prvb:8 P0312: reported
 logic-hole/match-value-case-fails.reject.prvb:9 P0312: reported
+logic-hole/matched-twice.reject.prvb:11 P0312: reported
 logic-hole/private-witnesses-other-goals-variant-2.reject.prvb:13 P0312: reported
 logic-hole/private-witnesses-other-goals-variant-3.reject.prvb:13 P0312: reported
 logic-hole/proofs-after-calls.reject.prvb:6 P0312: reported

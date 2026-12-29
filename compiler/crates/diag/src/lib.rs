@@ -220,6 +220,14 @@ impl Diagnostic {
         self
     }
 
+    /// A note where there is one.
+    pub fn noted(self, text: Option<String>) -> Self {
+        match text {
+            Some(text) => self.note(text),
+            None => self,
+        }
+    }
+
     pub fn help(mut self, text: impl Into<String>) -> Self {
         self.help.push(Help {
             text: text.into(),

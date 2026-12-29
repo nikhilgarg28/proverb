@@ -193,15 +193,24 @@ pub(crate) fn add_file_wrappers(
         // Every bridge is an ordinary source caller. Only the checked
         // report interface gets an external name in report_exports.
         let needs = item.child(Kind::Needs).map_or("", |n| n.text(text));
+        // A test may name the thread it runs on, `t` of `&Current<t>`, and
+        // its bridge passes that on.
+        let (generics, thread) = item
+            .child(Kind::Generics)
+            .map_or_else(Default::default, |n| {
+                let names = n.children().filter_map(|p| p.child(Kind::Ident));
+                let names: Vec<_> = names.map(|name| name.text(text)).collect();
+                (n.text(text), format!("<{}>", names.join(", ")))
+            });
         let start = text.len() + suffix.len();
         write!(
             suffix,
-            "\npub fn {name}() -> ::std::test::NumericReport {needs} {{ ::std::test::__encode_report("
+            "\npub fn {name}{generics}() -> ::std::test::NumericReport {needs} {{ ::std::test::__encode_report("
         ).unwrap();
         let report_start = (text.len() + suffix.len()) as u32;
         writeln!(
             suffix,
-            "::std::test::Termination::report(self::{test_name}())) }}"
+            "::std::test::Termination::report(self::{test_name}{thread}())) }}"
         )
         .unwrap();
         let end = text.len() + suffix.len();
@@ -462,7 +471,8 @@ fn discover_in(
         if signature.logic
             || node.child(Kind::Extern).is_some()
             || !signature.params.is_empty()
-            || !signature.generics.is_empty()
+            || !(signature.generics.is_empty()
+                || pipeline::takes_thread(resolved, checked, signature))
             || node.child(Kind::Block).is_none()
             || (node.child(Kind::Needs).is_some() && report.is_none())
             || node.child(Kind::Gives).is_some()
@@ -1368,10 +1378,10 @@ pub(crate) fn publish_reports(ir: &mut proverb_erase::Program, tests: &[&Test]) 
 pub(crate) fn host_entry(
     functions: &proverb_elab::entry::Functions<'_>,
     test: &Test,
-    start: &str,
+    grants: &proverb_elab::entry::Grants<'_>,
 ) -> Result<Option<proverb_elab::entry::Entry>> {
     use proverb_elab::entry::{TEST_ENTRY, host_entry};
-    let entry = host_entry(functions, &test.path, start, true).map_err(|roots| {
+    let entry = host_entry(functions, &test.path, grants, true).map_err(|roots| {
         let message = roots.message(&format!("test `{}`", test.name));
         Failure::new(904, message, ROOTS_HELP)
     })?;

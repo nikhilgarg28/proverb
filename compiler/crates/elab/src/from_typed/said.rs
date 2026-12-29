@@ -113,6 +113,7 @@ said! {
         large_types,
         semantic_access,
         semantic_traits,
+        carrier_records,
         decidable,
         unnamed,
     }
@@ -135,6 +136,7 @@ said! {
         fungible,
         scope_trait,
         scope_trait_mut,
+        one_thread,
         bound,
         exists,
         opened,

@@ -81,6 +81,7 @@ fn parameters(ps: &[Generic], trait_scope: bool) -> Result<Vec<model::TypeParame
             name: parameter(trait_scope, index as u32),
             copy: p.copy || counts,
             discard: !p.maybe_linear,
+            send: !p.maybe_local,
         });
     }
     Ok(parameters)
@@ -96,14 +97,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         }
     }
     fn parameter_scope(&self, scope: &FnSig) -> Result<Scope> {
-        if self
-            .reader
-            .node(scope.file, scope.node)
-            .child(K::WhereClause)
-            .is_some()
-        {
-            return Err("unrepresented function requirements".into());
-        }
+        self.function_where_bounds(scope)?;
         self.generic_bounds(scope.file, &scope.generics)?;
         Ok(Scope {
             parameters: parameters(&scope.generics, scope.trait_owner.is_some())?,
@@ -400,7 +394,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             && bound.child(K::Question).is_none()
             && bound.child(K::Bang).is_none()
             && logical_evidence();
-        if logical || matches!(std_name(def), Some(("Copy" | "Discard", _, _))) {
+        if logical || matches!(std_name(def), Some(("Copy" | "Discard" | "Send", _, _))) {
             if path
                 .children()
                 .filter(|n| n.kind() == K::PathSeg)
@@ -446,23 +440,38 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         }
         Ok(())
     }
-    fn check_where_bounds(&self, file: FileId, node: Node<'_>) -> Result<()> {
+    /// `check_where_bounds` of a function. Its `Self` is a parameter in a
+    /// trait, and elsewhere a type that need not be one.
+    fn function_where_bounds(&self, f: &FnSig) -> Result<()> {
+        let trait_self = f.trait_owner.is_some() && f.owner.is_none();
+        self.check_where_bounds(f.file, self.reader.node(f.file, f.node), trait_self)
+    }
+    fn check_where_bounds(&self, file: FileId, node: Node<'_>, trait_self: bool) -> Result<()> {
         // Signature collection puts ordinary trait predicates from
-        // both spellings in the declaration's bounds. A class in a where
-        // clause has no corresponding TraitApplication, so it must not be
-        // silently dropped from the selection query.
+        // both spellings in the declaration's bounds, and a class of a
+        // parameter with the parameter. A class of any other type has no
+        // place in either, so it must not be silently dropped from the
+        // selection query.
         if let Some(clause) = node.child(K::WhereClause) {
             for pred in clause.children().filter(|p| p.kind() == K::WherePred) {
                 let bounds = pred
                     .child(K::Bounds)
                     .ok_or("unrepresented where predicate")?;
+                let of_parameter = crate::items::where_receiver(self.reader, file, pred)
+                    .is_some_and(|def| match def {
+                        Def::Local(l) => l.kind == proverb_resolve::LocalKind::Generic,
+                        Def::SelfType => trait_self,
+                        _ => false,
+                    });
                 for bound in bounds.children().filter(|b| b.kind() == K::Bound) {
                     self.written_bound(file, bound.index())?;
                     let def = bound
                         .child(K::PathType)
                         .and_then(last_segment)
                         .and_then(|n| self.reader.def(file, n.index()));
-                    if !matches!(def, Some(Def::Item(id)) if self.reader.item(id).kind == ItemKind::Interface)
+                    let class = matches!(std_name(def), Some(("Copy" | "Discard" | "Send", _, _)));
+                    if !(class && of_parameter && bound.child(K::Question).is_none())
+                        && !matches!(def, Some(Def::Item(id)) if self.reader.item(id).kind == ItemKind::Interface)
                     {
                         return Err("unrepresented class requirement in a where clause".into());
                     }
@@ -573,11 +582,13 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 // a logical value is copied and dropped freely
                 copy: a.copy || a.logical,
                 discard: a.discard || a.logical,
+                send: a.send,
                 bounds,
             });
         }
         let declaration = model::TraitDecl {
             id,
+            send: !t.local,
             fungible: self.reader.unrecorded().world.is_lang(id, "fungible"),
             scope: self.reader.unrecorded().world.is_lang(id, "scope"),
             parameters: ps,
@@ -602,7 +613,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             let i = selected.0 as usize;
             let imp = &self.sigs.impls[i];
             let node = self.reader.node(imp.file, imp.node);
-            self.check_where_bounds(imp.file, node)?;
+            self.check_where_bounds(imp.file, node, false)?;
             if node
                 .children()
                 .any(|n| n.kind() == K::PathType && n.child(K::ValueArgs).is_some())
@@ -712,7 +723,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         if node.child(K::Params).is_some() {
             return Err("unrepresented data requirements".into());
         }
-        self.check_where_bounds(a.file, node)?;
+        self.check_where_bounds(a.file, node, false)?;
         // an open struct's classes are written in its spec
         let (class_file, class_node) = self.reader.unrecorded().world.attributed(id);
         for b in self
@@ -750,7 +761,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             {
                 continue;
             }
-            if !matches!(std_name(def), Some(("Copy" | "Discard", _, _))) {
+            if !matches!(std_name(def), Some(("Copy" | "Discard" | "Send", _, _))) {
                 return Err("unrepresented data class requirement".into());
             }
         }
@@ -768,8 +779,17 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 fields.push(self.encode(*t, false)?);
             }
         }
+        let (mut one_thread, mut reached) = (false, vec![]);
+        if let Some(row) = self.sigs.reached.get(&id) {
+            one_thread = row.one_thread;
+            for &t in &row.parts {
+                reached.push(self.encode(t, false)?);
+            }
+        }
         Ok(model::DataDecl {
             parameters,
+            one_thread,
+            reached,
             indices: a
                 .generics
                 .iter()
@@ -1188,6 +1208,7 @@ pub(crate) enum RequirementFailure {
     TypeArgument(usize),
     Copy(usize),
     Discard(usize),
+    Send(usize),
     Bound(usize),
     /// finding what meets the bound goes on too long
     Endless(usize),
@@ -1210,7 +1231,7 @@ fn known_logical(sigs: &Sigs, store: &impl ReadTypes, ty: Ty) -> bool {
 
 /// Whether trait `id` requires `wanted` of its receiver, itself or
 /// through its supertraits (`Corp: Typed`).
-fn requires_trait(sigs: &Sigs, id: ItemId, wanted: ItemId, depth: usize) -> bool {
+pub(crate) fn requires_trait(sigs: &Sigs, id: ItemId, wanted: ItemId, depth: usize) -> bool {
     id == wanted
         || depth < 32
             && sigs.traits.get(&id).is_some_and(|t| {
@@ -1235,7 +1256,10 @@ pub fn unsupported_supertrait(
         let supported = matches!(target, Some(Def::Item(id)) if resolved.world.item(id).kind == ItemKind::Interface)
             || (logical_interface
                 && matches!(target, Some(Def::Builtin(i)) if proverb_resolve::names::BUILTIN[i as usize].0 == "Logical"));
-        let represented = supported
+        // the mark is kept with the trait
+        let marks = bound.child(K::Question).is_some()
+            && matches!(target, Some(Def::Builtin(i)) if proverb_resolve::names::BUILTIN[i as usize].0 == "Send");
+        let represented = marks || supported
             && bound.child(K::Question).is_none() && bound.child(K::Bang).is_none()
             && path.is_some_and(|path| path.child(K::ValueArgs).is_none());
         (!represented).then(|| bound.span())
@@ -1447,7 +1471,7 @@ pub(crate) fn contract_classes(
         let imp = &sigs.impls[id.0 as usize];
         if !imp.equalities.is_empty()
             || Builder::new(reader, sigs, store)
-                .check_where_bounds(imp.file, reader.node(imp.file, imp.node))
+                .check_where_bounds(imp.file, reader.node(imp.file, imp.node), false)
                 .is_err()
             || !matches!(
                 parameter_requirements(
@@ -1483,13 +1507,7 @@ pub(crate) fn call_requirements(
     if actual.len() != callee.generics.len() {
         return Err("unresolved generic argument count".into());
     }
-    if reader
-        .node(callee.file, callee.node)
-        .child(K::WhereClause)
-        .is_some()
-    {
-        return Err("unrepresented function prerequisites".into());
-    }
+    Builder::new(reader, sigs, store).function_where_bounds(callee)?;
     parameter_requirements(
         reader,
         sigs,
@@ -1593,6 +1611,9 @@ pub(crate) fn parameter_requirements(
                     return Ok(CallEvidence::Missing(RequirementFailure::Discard(*i)));
                 }
             }
+            if !p.maybe_local && !env.send(t)? {
+                return Ok(CallEvidence::Missing(RequirementFailure::Send(*i)));
+            }
         }
         if direct {
             return Ok(CallEvidence::Satisfied(
@@ -1677,26 +1698,29 @@ pub(crate) fn parameter_requirements(
 pub(crate) enum Class {
     Copy,
     Discard,
+    Send,
+}
+
+/// Which of them it is asked for.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Asked {
+    pub copy: bool,
+    pub discard: bool,
+    pub send: bool,
 }
 
 /// The first of the asked classes that `t` is not known to have.
-fn missing_class(
-    env: &mut Environment<'_>,
-    t: &model::Ty,
-    copy: bool,
-    discard: bool,
-) -> Result<Option<Class>> {
-    if !copy && !discard {
-        return Ok(None);
+fn missing_class(env: &mut Environment<'_>, t: &model::Ty, asked: Asked) -> Result<Option<Class>> {
+    if asked.copy || asked.discard {
+        let c = env.classes(t)?;
+        if asked.copy && !c.copy {
+            return Ok(Some(Class::Copy));
+        }
+        if asked.discard && !c.discard {
+            return Ok(Some(Class::Discard));
+        }
     }
-    let c = env.classes(t)?;
-    Ok(if copy && !c.copy {
-        Some(Class::Copy)
-    } else if discard && !c.discard {
-        Some(Class::Discard)
-    } else {
-        None
-    })
+    Ok((asked.send && !env.send(t)?).then_some(Class::Send))
 }
 
 /// The class an implementation's associated value `ty` lacks of those its
@@ -1708,8 +1732,7 @@ pub(crate) fn associated_value_classes(
     store: &impl Store,
     (file, generics, assumed): (FileId, &[Generic], &[TraitApplication]),
     ty: Ty,
-    copy: bool,
-    discard: bool,
+    asked: Asked,
 ) -> Result<Option<Class>> {
     let mut b = Builder::new(reader, sigs, store);
     b.generic_bounds(file, generics)?;
@@ -1719,7 +1742,7 @@ pub(crate) fn associated_value_classes(
     };
     let t = b.encode(ty, false)?;
     let mut env = Environment::new(b.finish()?, &context);
-    missing_class(&mut env, &t, copy, discard)
+    missing_class(&mut env, &t, asked)
 }
 
 /// Whether `ty`, the default of a declaration's parameter `index`, meets
@@ -1750,9 +1773,15 @@ pub(crate) fn default_requirements(
     if env.well_formed(&t).is_err() {
         return Ok(Some(RequirementFailure::TypeArgument(index)));
     }
-    match missing_class(&mut env, &t, p.copy, !p.maybe_linear)? {
+    let asked = Asked {
+        copy: p.copy,
+        discard: !p.maybe_linear,
+        send: !p.maybe_local,
+    };
+    match missing_class(&mut env, &t, asked)? {
         Some(Class::Copy) => return Ok(Some(RequirementFailure::Copy(index))),
         Some(Class::Discard) => return Ok(Some(RequirementFailure::Discard(index))),
+        Some(Class::Send) => return Ok(Some(RequirementFailure::Send(index))),
         None => {}
     }
     for (i, goal) in goals.iter().enumerate() {

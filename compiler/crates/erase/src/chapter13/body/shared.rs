@@ -253,7 +253,7 @@ pub(crate) fn byte_ptr() -> RTy {
 }
 
 /// Whether a type mentions a type parameter.
-fn mentions_param(t: &Ty) -> bool {
+pub(super) fn mentions_param(t: &Ty) -> bool {
     super::super::ty::any_component(t, &|u| matches!(u, Ty::Param { .. }))
 }
 
@@ -3582,6 +3582,14 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
         InstanceUse::Lends(target, parts) => {
             concrete |= lends_dynamic_parts(cx, target, &parts);
         }
+        // What the pointer points to takes its arguments as its own types
+        // say. A shared body knows only an address for them.
+        InstanceUse::Pointer(local, declared) => {
+            let params = sig.params.iter().filter(|(x, _)| Some(x.as_str()) == local);
+            let mut types = params.map(|(_, (_, t))| t).chain(declared).peekable();
+            // the type of a borrowed place is not written
+            concrete |= types.peek().is_none() || types.any(mentions_param);
+        }
         InstanceUse::TraitValue(..) => {}
     });
     // No program is built with a value of a type that asks for no alignment.
@@ -3639,6 +3647,11 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
             }
         };
         if types.iter().any(mentions_param) {
+            // an atomic step is one machine operation at a known type and
+            // order
+            needs.concrete |= cx
+                .signature(&g)
+                .is_some_and(|sig| matches!(sig.intrinsic, Some(c::Intrinsic::Atomic { .. })));
             let new_table = cx
                 .signature(&g)
                 .and_then(|sig| needs_new_table(cx, &sig.type_params, &types, vec![], &evidence));
