@@ -3,24 +3,66 @@
 //! entries, and what is read from an entry depends on that entry, on those
 //! before it and on the kernel alone.
 
+use super::embedded::Walked;
 use super::laws;
 use super::linear;
-use super::search::{Facts, defined_value, facts_of_entry, prop_of, with_laws};
+use super::search::{Facts, Known, Moved, defined_value, facts_of_entry, prop_of, with_laws};
 use super::term::Tm;
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::kernel::Relations;
 use proverb_store::fx::FxMap;
 use proverb_store::terms::{Layer, Store, keeps_all};
 use std::hash::Hash;
+use std::rc::Rc;
 
-type Entry = (String, c::LogicalTy);
+pub(super) type Entry = (String, c::LogicalTy);
+
+/// What the search keeps.
+#[derive(Default)]
+struct Memory {
+    /// What the terms here are of.
+    lineage: Vec<Layer>,
+    readings: Readings,
+    walked: Walked,
+}
+
+/// `f` with what the search keeps.
+fn keeping<R>(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    f: impl FnOnce(&mut Memory, &mut Store) -> R,
+) -> R {
+    k.keeping(|kept: &mut Memory| {
+        if !st.catch_up(&mut kept.lineage) {
+            let lineage = st.lineage();
+            if !keeps_all(&kept.lineage, &lineage) {
+                *kept = Memory::default();
+            }
+            kept.lineage = lineage;
+        }
+        let out = f(kept, st);
+        st.catch_up(&mut kept.lineage);
+        out
+    })
+}
+
+/// `f` with the last walk of a scope ([`super::embedded`]). What `f` calls
+/// finds none.
+pub(super) fn walked<R>(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    f: impl FnOnce(&mut Store, &mut Walked) -> R,
+) -> R {
+    let mut walked = keeping(k, st, |kept, _| std::mem::take(&mut kept.walked));
+    let out = f(st, &mut walked);
+    keeping(k, st, |kept, _| kept.walked = walked);
+    out
+}
 
 /// What was read in the last scope asked for.
 #[derive(Default)]
 pub(super) struct Readings {
     scope: Vec<Entry>,
-    /// What the terms here are of.
-    lineage: Vec<Layer>,
     /// The definitions in scope that the search reads through, each after how
     /// many entries.
     definitions: Vec<(String, Tm)>,
@@ -31,6 +73,12 @@ pub(super) struct Readings {
     /// entries as were asked about.
     applied: Vec<Vec<(Tm, Tm)>>,
     pub linear: linear::Kept,
+    /// By how many entries, what follows from those alone ([`follows`]).
+    pub forward: Scoped<usize, Rc<Facts>>,
+    pub absurd: Scoped<usize, Option<Tm>>,
+    pub falsity: Scoped<usize, Option<Tm>>,
+    pub known: Scoped<usize, Rc<Known>>,
+    pub moved: Moved,
 }
 
 /// `f` with the readings of the scope `l`.
@@ -40,25 +88,35 @@ pub(super) fn reading<R>(
     l: &[Entry],
     f: impl FnOnce(&mut Readings, &mut Store) -> R,
 ) -> R {
-    k.keeping(|kept: &mut Readings| {
-        kept.enter(k, st, l);
-        let out = f(kept, st);
-        st.catch_up(&mut kept.lineage);
-        out
+    keeping(k, st, |kept, st| {
+        kept.readings.enter(k, st, l);
+        f(&mut kept.readings, st)
     })
+}
+
+/// What follows from the scope `l` whatever the goal is, worked out for the
+/// first goal in `l` and kept in `place` until an entry of `l` goes.
+pub(super) fn follows<T: Clone>(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[Entry],
+    place: fn(&mut Readings) -> &mut Scoped<usize, T>,
+    work_out: impl FnOnce(&mut Store) -> T,
+) -> T {
+    if let Some(kept) = reading(k, st, l, |read, _| place(read).get(l.len())) {
+        return kept;
+    }
+    let found = work_out(st);
+    reading(k, st, l, |read, _| {
+        place(read).insert(l.len(), l.len(), found.clone());
+    });
+    found
 }
 
 impl Readings {
     /// Forgets what the entries that are not in `l` said, and reads the new
     /// ones.
     fn enter(&mut self, k: &c::kernel::Kernel<'_>, st: &mut Store, l: &[Entry]) {
-        if !st.catch_up(&mut self.lineage) {
-            let lineage = st.lineage();
-            if !keeps_all(&self.lineage, &lineage) {
-                *self = Readings::default();
-            }
-            self.lineage = lineage;
-        }
         let shared = self.scope.iter().zip(l).take_while(|(a, b)| a == b).count();
         self.scope.truncate(shared);
         self.facts.truncate(shared);
@@ -67,6 +125,15 @@ impl Readings {
         self.defined_at.truncate(defined);
         self.definitions.truncate(defined);
         self.linear.leave(shared);
+        self.forward.leave(shared);
+        self.absurd.leave(shared);
+        self.falsity.leave(shared);
+        self.known.leave(shared);
+        self.moved.computed.leave(shared);
+        if shared == 0 {
+            // another function's scope
+            self.moved = Moved::default();
+        }
         for (at, (x, a)) in l.iter().enumerate().skip(shared) {
             if let Some(value) = defined_value(k, st, a, &self.definitions) {
                 self.definitions.push((x.clone(), value));
@@ -117,6 +184,10 @@ impl<K, V> Default for Scoped<K, V> {
 impl<K: Copy + Eq + Hash, V: Clone> Scoped<K, V> {
     pub fn get(&self, key: K) -> Option<V> {
         self.of.get(&key).cloned()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.of.is_empty()
     }
 
     /// Keeps the `value` worked out for `key` in a scope of `len` entries.
