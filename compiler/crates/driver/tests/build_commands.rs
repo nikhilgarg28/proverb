@@ -3117,6 +3117,108 @@ fn focused_tests_reuse_the_launcher_and_can_run_from_a_cached_suite() {
 }
 
 #[test]
+fn test_assertion_location_follows_execution_across_edits() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname=\"assertions\"\n");
+    let source = r#"fn check_branch<T: Copy>(c: bool, _value: T) needs(&Abort) {
+    if c {
+        assert(!c);
+    } else {
+        assert(c);
+    }
+}
+fn flip(x: &mut bool) -> bool { x = !x; x }
+#[test] fn branch() needs(Abort) { check_branch(true, 4u32); }
+#[test] fn once() needs(Abort) {
+    let mut bit = false;
+    assert(flip(&mut bit));
+    assert(bit);
+}
+#[test] fn explicit() needs(Abort) { abort!(); }
+"#;
+    let reports = |flags: &[&str], line: usize, expression: &str| {
+        let out = w.run(
+            &[
+                &["test", "--json", "--verify-incremental", "--timings"],
+                flags,
+            ]
+            .concat(),
+        );
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+        assert!(!text(&out).contains("jitter-fallback"), "{}", text(&out));
+        let rows: Vec<_> = serde_json::Deserializer::from_slice(&out.stdout)
+            .into_iter::<Value>()
+            .map(|r| r.unwrap())
+            .filter(|r| r["event"] == "finished")
+            .collect();
+        let get = |name: &str| {
+            rows.iter()
+                .find(|r| r["name"] == name)
+                .unwrap_or_else(|| panic!("missing {name} in {}", text(&out)))
+        };
+        let report = get("branch");
+        assert_eq!(report["status"], "failed", "{report}");
+        let site = &report["assertion"];
+        assert!(
+            site["file"]
+                .as_str()
+                .is_some_and(|s| s.ends_with("src/lib.prvb")),
+            "{report}"
+        );
+        assert_eq!(site["line"], line, "{report}");
+        assert_eq!(site["column"], 9, "{report}");
+        assert_eq!(site["expression"], expression, "{report}");
+        assert_eq!(get("explicit")["status"], "failed");
+        assert!(get("explicit").get("assertion").is_none());
+        assert_eq!(get("once")["status"], "ok");
+    };
+    w.write("src/lib.prvb", source);
+    let text_out = w.run(&["test"]);
+    assert_eq!(text_out.status.code(), Some(1), "{}", text(&text_out));
+    assert!(
+        text(&text_out).contains("src/lib.prvb:3:9: assertion failed: assert(!c)"),
+        "{}",
+        text(&text_out)
+    );
+    reports(&[], 3, "assert(!c)");
+    reports(&["--release"], 3, "assert(!c)");
+    #[cfg(feature = "jitter")]
+    reports(&["--jitter", "--release"], 3, "assert(!c)");
+    // A whitespace-only edit can reuse every lowered instance. A
+    // position cached in native code would point at the wrong line.
+    let command = w.command(&[
+        "test",
+        "--session",
+        "--timings",
+        "--verify-incremental",
+        "branch",
+    ]);
+    let (mut child, mut request) = live_session(command, w.0.join("log"));
+    let (cold, _) = request();
+    assert!(cold.iter().any(|r| r["assertion"]["line"] == 3), "{cold:?}");
+    w.write("src/lib.prvb", &format!("// shifted\n{source}"));
+    let (warm, revision) = request();
+    assert!(warm.iter().any(|r| r["assertion"]["line"] == 4), "{warm:?}");
+    let counts = revision_counts(revision["stages"].as_array().unwrap(), "erased-instance");
+    assert!(
+        !counts.is_empty() && counts.iter().all(|(_, work)| *work == 0),
+        "{counts:?}"
+    );
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+    reports(&[], 4, "assert(!c)");
+    #[cfg(feature = "jitter")]
+    reports(&["--jitter", "--release"], 4, "assert(!c)");
+    let changed = source.replace("check_branch(true, 4u32)", "check_branch(false, 4u32)");
+    w.write("src/lib.prvb", &changed);
+    reports(&[], 5, "assert(c)");
+    reports(&["--release"], 5, "assert(c)");
+    #[cfg(feature = "jitter")]
+    reports(&["--jitter", "--release"], 5, "assert(c)");
+}
+
+#[test]
 fn unit_tests_use_cfg_and_require_a_normal_exit_and_report() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();

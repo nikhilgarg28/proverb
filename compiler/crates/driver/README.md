@@ -232,6 +232,14 @@ runner finishes the selected tests in a failing target. Use `--no-fail-fast` to
 continue to later targets. Failed tests display up to 8 KiB each from their
 separately spooled stdout and stderr. Output from passing tests stays hidden.
 
+When a direct call to the built-in `assert` aborts, the runner also
+reports the file, line, column and source expression of that call when
+available. The JSON `finished` event then has an `assertion` object with
+`file`, `line`, `column` and `expression`. The expression is source code.
+The runner never evaluates it again or formats its operands. Explicit
+aborts and missing or ambiguous source locations retain the process
+diagnostic alone. The optional location has no effect on pass or fail.
+
 For example:
 
 ```sh

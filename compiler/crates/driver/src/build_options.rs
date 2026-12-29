@@ -461,6 +461,15 @@ impl Options {
     pub fn profile(&self) -> &'static str {
         if self.release { "release" } else { "dev" }
     }
+    /// The runner and all its dependencies must share a policy. Overrides
+    /// of std do not promise the built-in assertion's calling convention.
+    pub fn test_erasure(&self) -> proverb_erase::chapter13::Policy {
+        proverb_erase::chapter13::Policy {
+            test_assertions: self.standard.is_none(),
+            ..self.erasure()
+        }
+    }
+
     /// How generic functions are compiled: through shared bodies in dev
     /// builds, specialized in release builds (owner default, 2026-12-09).
     pub fn erasure(&self) -> proverb_erase::chapter13::Policy {
@@ -472,6 +481,7 @@ impl Options {
                 Specialization::AlwaysShare
             },
             entries: Entries::Called,
+            test_assertions: false,
         }
     }
     /// How often a function is checked: once in dev builds, while its proofs
