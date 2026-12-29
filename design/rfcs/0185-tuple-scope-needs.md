@@ -1,4 +1,4 @@
-# RFC 0183: Combining permissions for a tuple scope
+# RFC 0185: Combining permissions for a tuple scope
 
 - **Status:** accepted
 - **Issue:** issues/scope-tuple-needs.md

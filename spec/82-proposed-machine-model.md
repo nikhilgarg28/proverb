@@ -77,7 +77,9 @@ about a type's bytes is available.
 
 r[mach.value.size]
 A type with no run-time representation, that is a logical type or a
-`Phantom` one, takes no bytes and is aligned to 1. An integer or a float
+`Phantom` one, takes no bytes and is aligned to 1. This applies to enums
+too, before the layout of a runtime tag is considered
+([types.class.phantom](80-proposed-permissions-as-structs.md)). An integer or a float
 of `n` bits takes `n / 8` bytes, `bool` takes 1 and `char` takes 4. Each
 has the alignment the target's C gives it, a power of two that is at most
 its size: its size on most targets, but 4 for a `u64` on i686 and 8 for a
@@ -91,9 +93,9 @@ as a struct of its fields, in the same bytes. An enum is a `u32` tag, then
 its variants placed as a union's at the next multiple of their alignment;
 where no variant has bytes it is the tag alone. A struct, tuple, union or
 enum is aligned to the largest alignment in it, and its size is rounded up
-to a multiple of that. One kind of enum has no tag: one without a `repr`
+to a multiple of that. Among the remaining enums, one without a `repr`
 and of exactly two variants, where one has no bytes and the other holds one `Ptr<T>` and
-nothing else with bytes, has the size and alignment of that pointer, and
+nothing else with bytes, has no tag. It has the size and alignment of that pointer, and
 null stands for the variant without bytes. `Option<Ptr<T>>` is one. The
 pointer may be inside structs and tuples whose other fields have no bytes.
 A function pointer does not count, nor does an enum that is stored this way

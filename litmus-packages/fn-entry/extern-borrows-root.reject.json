@@ -1,0 +1,17 @@
+{
+  "question": "May a defined extern ask the foreign caller to lend a root?",
+  "spec": [
+    "fn.entry.roots",
+    "trust.abi.definition"
+  ],
+  "rfc": "0187",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub extern fn decode(x: u32) -> u32 needs(&Abort) { x }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "an entry takes its roots by value"
+  }
+}

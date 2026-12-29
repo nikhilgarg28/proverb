@@ -3,7 +3,7 @@
   "spec": [
     "gen.impl.const"
   ],
-  "rfc": "0178",
+  "rfc": "0184",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",

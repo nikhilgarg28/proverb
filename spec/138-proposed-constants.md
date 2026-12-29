@@ -2,7 +2,7 @@
 
 **This chapter is from
 [RFC 0138](../design/rfcs/0138-constants.md), which the owner accepted on 2026-12-25. It is not built on main yet.**
-[RFC 0178](../design/rfcs/0178-repeated-const-parameters.md) amends `gen.impl.const`.
+[RFC 0184](../design/rfcs/0184-repeated-const-parameters.md) amends `gen.impl.const`.
 Rules marked "revised" replace their namesakes in chapters 2, 3, 7, 15, 17, 23, 31 and 52. Those
 chapters keep their text until the build.
 

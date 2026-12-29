@@ -1,7 +1,8 @@
 # When can an enum lose its tag?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** [Owner decision](../design/decisions/phantom-enum-tag.md)
 - **Rules:** `types.class.phantom`, `erase.phantom`, `types.enum`, `mach.value.size`
 
 ## Question
@@ -46,3 +47,9 @@ values are independent of that choice.
 The Lean model proves that a tag test distinguishing two cases cannot
 factor through one representation. Neither example has been added as
 a decided program.
+
+### 2026-12-29, owner decision in the grounding thread
+
+The owner allows a runtime enum with zero or one variant to derive the
+marker if all fields qualify and it has no explicit representation. The
+tag is omitted. [RFC 0186](../design/rfcs/0186-phantom-enums.md) records the decision.

@@ -1,18 +1,19 @@
 # May a caller discard a proof returned by an erased Share helper?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** [Owner decision](../design/decisions/charter-discarded-proof.md)
 - **Rules:** `perm.deed`, `fn.contract.return`, `fn.erase`, `ops.statement.result`, `types.class.copy.param`
 
 ## Question
 
-Should the decided example that currently expects P0300 instead accept
+Should the example that originally expected P0300 instead accept
 a second call of `read_proof` after the first result is discarded?
 
 ## Evidence
 
 The [accepting example](../litmus/perm-deed/deed-calls-logical-results.accept.prvb)
-and [its variant](../litmus/perm-deed/deed-calls-logical-results-variant-2.reject.prvb)
+and [its variant](../litmus/perm-deed/deed-calls-logical-results-variant-2.accept.prvb)
 differ in the body of `relay` only by adding this statement before the
 existing binding.
 
@@ -24,8 +25,8 @@ let proof = read_proof<R>(asset, value, &share, valid);
 The helper returns the ordinary proof `@(R::valid(value))` that it was
 passed. It reborrows the share and returns no permission. The discarded
 result has no destructor, and no proof inferred from it is used later.
-[Chapter 6](../spec/06-operations.md) allows a semicolon when ordinary
-cleanup succeeds. [Chapter 162](../spec/162-proposed-copy-for-generic-types.md)
+[Chapter 146](../spec/146-proposed-ignored-values.md) revises chapter 6.
+It expressly permits an expression returning a proof as a statement. [Chapter 162](../spec/162-proposed-copy-for-generic-types.md)
 separates the copyable proof from the permission. Both caller and callee
 carry the mark required by [chapter 80](../spec/80-proposed-permissions-as-structs.md).
 
@@ -56,3 +57,10 @@ Lean checks the call graph both ways. Reading the same held share twice
 with a discarded proof in between gives exactly the result of one read.
 This is a projection of the changed statements. The decided verdict has
 not changed.
+
+### 2026-12-29, owner decision in the grounding thread
+
+The owner accepted the additional call. [RFC 0146](../design/rfcs/0146-a-statement-ignores-no-value.md)
+expressly permits proof statements. The previous rejection is now an
+[accepting case](../litmus/perm-deed/deed-calls-logical-results-variant-2.accept.prvb).
+The compiler limitation is [tracked separately](charter-proof-translation.md).

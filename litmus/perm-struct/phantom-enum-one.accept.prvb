@@ -1,0 +1,17 @@
+//~ question: May a single variant containing only a Phantom payload lose its tag?
+//~ spec: types.class.phantom, types.enum, mach.value.size
+//~ rfc: 0186
+
+#[derive(Phantom)]
+struct Token { seal: () }
+
+#[derive(Phantom)]
+enum Seal { Only(Token) }
+
+fn main() -> u32 {
+    let s = Seal::Only(Token { seal: () });
+    match s {
+        Seal::Only(_) => 7,
+    }
+}
+//~ run: main() => 7

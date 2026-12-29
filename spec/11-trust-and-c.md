@@ -177,11 +177,17 @@ must satisfy the conservative entry rules below. Imported C declarations
 remain governed by `trust.import.all-trusted`.
 
 r[trust.abi.definition]
-A defined `extern fn` has no generic parameters and no nonempty `needs`
-block. Its parameters are by value and contain no logical type, even
-nested in a private field. The body is checked without caller-supplied
-proofs or permissions; it may establish logical facts and charters itself
-and call ordinary functions with contracts. Only pure propositions may
+A defined `extern fn` has no generic parameter except the logical
+`t: ThreadId` of [chapter 134](134-proposed-threads.md). Its `needs` may
+list roots by value, each at most once, and the thread entries
+`&Current<t>` and `&mut Suspend`. A borrowed root is an error.
+For a call from outside checked code the caller must hold the listed
+authority. The trusted boundary supplies a fresh instance of each listed
+root for that call ([fn.entry.roots](18-proposed-fungible-contracts.md)).
+The C argument list carries no proofs or permissions. Its parameters are
+by value and contain no logical type, even nested in a private field.
+The body may establish logical facts and charters itself and call
+ordinary functions with contracts. Only pure propositions may
 occur in its `gives` block; permissions and other logical results may not
 cross this boundary. Neither contract block may contain an elision (`..`).
 

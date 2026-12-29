@@ -1,17 +1,13 @@
 {
-  "question": "Does an ordinary defined extern receive a root grant?",
+  "question": "May a foreign caller with authority enter a defined extern that takes Abort by value?",
   "spec": [
     "fn.entry.roots",
     "trust.abi.definition"
   ],
-  "rfc": "0003",
+  "rfc": "0187",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "pub extern fn decode(x: u32) -> u32 needs(Abort) { x }\n"
-  },
-  "error": {
-    "path": "app/src/lib.prvb",
-    "contains": "a defined extern function cannot have needs"
   }
 }

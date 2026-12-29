@@ -1,0 +1,7 @@
+//~ question: May a single variant with an explicit representation derive Phantom?
+//~ spec: types.class.phantom, types.enum, mach.value.size
+//~ rfc: 0186
+
+#[repr(u8)]
+#[derive(Phantom)]
+enum Seal { Only } //~ error[P0264]: an explicit representation requires a tag

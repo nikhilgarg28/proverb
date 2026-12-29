@@ -1,7 +1,8 @@
 # Which foreign entries receive roots?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** [Owner decision](../design/decisions/foreign-root-authority.md)
 - **Rules:** `fn.entry.roots`, `trust.abi.definition`, `perm.root`, `perm.root.duplicate`
 
 ## Question
@@ -11,8 +12,8 @@ root by value at each foreign call? What does the caller have to hold?
 
 ## Evidence
 
-The [decided example](../litmus-packages/fn-entry/extern-cannot-request-root.reject.json)
-rejects `pub extern fn decode(x: u32) -> u32 needs(Abort) { x }` because
+The earlier version of the [example](../litmus-packages/fn-entry/extern-takes-root.accept.json)
+rejected `pub extern fn decode(x: u32) -> u32 needs(Abort) { x }` because
 a defined extern cannot list needs. [RFC 0003](fungible-contracts.md)
 left this to `trust.abi.definition`. The [accepted amendment in chapter 134](../spec/134-proposed-threads.md#existing-rules-this-chapter-would-revise)
 permits taking a root by value, a new one at each call. The signature
@@ -38,7 +39,7 @@ has to pass its arguments normally.
 
 The answer affects the formal admission of exported functions and the
 origin of their roots. It does not affect which receiver a call to
-`duplicate` requires. No decided fixture has changed.
+`duplicate` requires. See the decision below for the revised fixtures.
 
 ## Log
 
@@ -49,3 +50,9 @@ existing example. The separate [provisional note about access to
 `start`](../design/decisions/std-start-builds-the-roots.md) describes
 an implementation concern. It does not authorize an ordinary client
 to manufacture a root.
+
+### 2026-12-29, owner decision in the grounding thread
+
+The caller retains the authority obligation. The boundary supplies a fresh
+root by value at each foreign invocation. The owner requested both examples
+in [RFC 0187](../design/rfcs/0187-foreign-entry-roots.md).
