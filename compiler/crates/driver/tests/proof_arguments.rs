@@ -124,3 +124,77 @@ fn a_block_exports_its_claim_but_not_its_bindings() {
     }
     check(source, None);
 }
+
+#[test]
+fn stated_signatures_cross_package_boundaries_and_keep_captured_values() {
+    let w = Workspace::new();
+    for name in ["facts", "client"] {
+        std::fs::create_dir_all(w.0.join(name).join("src")).unwrap();
+    }
+    w.write("facts/Proverb.toml", "[package]\nname = \"facts\"\n");
+    w.write(
+        "client/Proverb.toml",
+        r#"[package]
+name = "client"
+[dependencies]
+facts = { path = "../facts", public = true }
+"#,
+    );
+    let lib = include_str!("proof_facts.prvb");
+    let client = include_str!("proof_client.prvb");
+    let check = |library: &str, caller: &str, error: Option<&str>| {
+        w.write("facts/src/lib.prvb", library);
+        w.write("client/src/lib.prvb", caller);
+        let out = w.run(&[
+            "check",
+            "--lib",
+            "--manifest-path",
+            "client/Proverb.toml",
+            "--verify-incremental",
+            "--deny-warnings",
+        ]);
+        let shown = String::from_utf8_lossy(&out.stderr);
+        if let Some(code) = error {
+            assert_eq!(out.status.code(), Some(1), "{shown}");
+            assert!(shown.contains(&format!("error[{code}]")), "{shown}");
+        } else {
+            assert!(out.status.success(), "{shown}");
+        }
+    };
+    let edit = |source: &str, old: &str, new: &str| {
+        assert_eq!(source.matches(old).count(), 1, "{old}");
+        source.replace(old, new)
+    };
+    check(lib, client, None);
+    check(lib, client, None);
+    check(&edit(lib, "    x\n}", "    let y = x; y\n}"), client, None);
+    // The function still verifies with a weaker guarantee, its caller must fail.
+    check(&edit(lib, "@(x == r)", "@(x == x)"), client, Some("P0200"));
+    check(&edit(lib, "pub same:", "same:"), client, Some("P0204"));
+    for (old, new, diagnostic) in [
+        ("-> @(b === a)", "-> @(a === b)", Some("P0312")),
+        ("    exact(p.same)", "    exact(_other.same)", Some("P0312")),
+        ("= exact(p.same);", "= exact(_other.same);", Some("P0200")),
+        (
+            "let value # (h) = copy(original);",
+            "let mut value # (h) = copy(original); value = 0u32;",
+            Some("P0200"),
+        ),
+        (
+            "branch(left: u32, right: u32) {\n    if h: left == right {",
+            "branch(mut left: u32, right: u32) {\n    if h: left == right { left = 0u32;",
+            Some("P0200"),
+        ),
+        (
+            "branch(left: u32, right: u32)",
+            "branch(left: i32, right: i32)",
+            None,
+        ),
+        ("    exact(p.same)", "    exact({ p.same })", None),
+        ("exact(give(b, a, h))", "exact({ give(b, a, h) })", None),
+        ("sym(h(0))", "sym(h(1))", Some("P0200")),
+    ] {
+        check(lib, &edit(client, old, new), diagnostic);
+    }
+    check(lib, client, None);
+}

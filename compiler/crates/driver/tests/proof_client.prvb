@@ -1,0 +1,30 @@
+use std::logical::exact;
+use facts::{Pair, copy, give, all};
+
+pub logic fn nested(a: Nat, b: Nat, h: @(b == a)) -> @(b === a) {
+    exact(give(b, a, h))
+}
+
+pub fn returned(original: u32) {
+    let value # (h) = copy(original);
+    let _eq: @(original === value) = exact(h);
+}
+
+pub fn branch(left: u32, right: u32) {
+    if h: left == right {
+        let _eq: @(left === right) = exact(h);
+    }
+}
+
+pub logic fn stored(p: Snap<Pair>, _other: Snap<Pair>) -> @(p.x === p.y) {
+    exact(p.same)
+}
+
+pub fn borrowed(p: &Pair, _other: &Pair) {
+    let _fact: @(p.x === p.y) = exact(p.same);
+}
+
+pub fn applied() {
+    let () # (h) = all();
+    prove!(0 === 0) by std::logical::sym(h(0));
+}
