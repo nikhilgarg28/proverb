@@ -204,6 +204,13 @@ fn solve_grown(
     solve_new(k, st, l, inner, &prop(t), &mut None)
 }
 
+/// How many goals a search may ask for that only chooses what an error says.
+/// Every fact that denies something is a way to a contradiction, and each
+/// starts a search of its own: without a limit this can take far longer than
+/// the search that failed. Of the 26,000 searches that find a proof in std
+/// and the examples, the largest asks for 246.
+const GOALS_FOR_ADVICE: usize = 256;
+
 /// Finds proofs from the facts in scope.
 #[derive(Clone, Copy)]
 pub struct FactSearch;
@@ -224,11 +231,12 @@ impl FactSearch {
         }
         let aside = SetAside::of(k, st, l, a);
         let (l, a) = aside.as_ref().map_or((l, a), |s| (&s.scope, &s.goal));
-        split_needed(k, st, l, prop_of(a)?)
+        k.asking_at_most(GOALS_FOR_ADVICE, || split_needed(k, st, l, prop_of(a)?))
     }
 
     /// Whether the facts rule out the place where [`Self::check`] finds no
-    /// proof of `a`: they contradict each other ([`IMPOSSIBLE`]).
+    /// proof of `a`: they contradict each other ([`IMPOSSIBLE`]), as the
+    /// `unreachable(_)` that this advises finds it.
     fn impossible(
         &self,
         id: u32,
@@ -241,7 +249,9 @@ impl FactSearch {
             return false;
         }
         let falsity = tm!(st, ["False"]);
-        solve_t(k, st, l, falsity).is_some()
+        k.asking_at_most(GOALS_FOR_ADVICE, || {
+            self.check(k, st, l, &prop(falsity)).is_some()
+        })
     }
 
     /// Why there is no [`Self::check`], where the program can do something
@@ -2055,6 +2065,9 @@ fn solve_reporting(
     if let Some(p) = by_a_fact(st, l, stated) {
         return Some(p);
     }
+    if !k.may_ask() {
+        return None;
+    }
     if let Some(p) = field_writeback(k, st, l, stated)
         && has_type(k, st, l, p, a)
     {
@@ -3533,6 +3546,9 @@ pub(super) fn derive(
         && let Some(found) = k.found(l, goal)
     {
         return found;
+    }
+    if !k.may_ask() {
+        return None;
     }
     let found = goal
         .and_then(|goal| by_a_fact(st, l, goal).or_else(|| comparison(k, st, l, goal, &mut None)))
@@ -7727,6 +7743,31 @@ mod comparison_tests {
         assert_eq!(stored_comparison(&k, st, &marked, &target), Some(t));
         let hole = super::super::holes::written_proof(7);
         assert_eq!(solve_id(hole, &k, st, &marked, &target), Err(None));
+    }
+
+    /// A search inside another asks for no more goals than that one has left,
+    /// and what it asks for counts for both.
+    #[test]
+    fn a_search_stops_after_the_goals_it_may_ask_for() {
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, c::prelude());
+        let asks = |n: usize| (0..n).filter(|_| k.may_ask()).count();
+        assert_eq!(asks(9), 9, "no search, no limit");
+        k.asking_at_most(5, || {
+            assert_eq!(k.asking_at_most(2, || asks(4)), 2);
+            assert_eq!(k.keeping_found(|| asks(1)), 1);
+            assert_eq!(k.asking_at_most(7, || asks(9)), 2);
+            assert_eq!(asks(1), 0);
+        });
+        assert_eq!(k.keeping_found(|| asks(9)), 9);
+
+        // a goal that a fact states needs no search
+        let [p, q] = ["P", "Q"].map(|p| tm!(st, [p]));
+        let l = [("h".to_string(), super::prop(p))];
+        k.asking_at_most(0, || {
+            assert_eq!(solve_t(&k, st, &l, p), Some(mk::var(st, "h")));
+            assert_eq!(solve_t(&k, st, &l, q), None);
+        });
     }
 
     #[test]

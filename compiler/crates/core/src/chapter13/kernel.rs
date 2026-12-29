@@ -2465,9 +2465,14 @@ pub struct EnumAt<'t> {
     shape: Option<Shape>,
 }
 
-/// What a proof search found for each goal it asked for, by the scope it
-/// asked in: a proof, or that it has none.
-type Found = crate::intern::FxMap<Rc<[(String, LogicalTy)]>, crate::intern::FxMap<Tm, Option<Tm>>>;
+/// What a proof search found, and how much further it goes.
+struct Found {
+    /// For each goal it asked for, by the scope it asked in: a proof, or
+    /// that it has none.
+    proofs: crate::intern::FxMap<Rc<[(String, LogicalTy)]>, crate::intern::FxMap<Tm, Option<Tm>>>,
+    /// How many more goals it may ask for.
+    left: usize,
+}
 
 /// What a proof search keeps between goals, as the type it chose, and the
 /// type parameters that the goals were under.
@@ -5045,10 +5050,38 @@ impl<'p> Kernel<'p> {
     /// the same for one hole only: a definition admitted later may prove what
     /// had no proof before.
     pub fn keeping_found<T>(&self, search: impl FnOnce() -> T) -> T {
-        let before = self.found.replace(Some(Found::default()));
+        self.asking_at_most(usize::MAX, search)
+    }
+
+    /// [`Self::keeping_found`] for a search that may ask for so many `goals`,
+    /// and for no more than one it is part of has left.
+    pub fn asking_at_most<T>(&self, goals: usize, search: impl FnOnce() -> T) -> T {
+        let before = self.found.take();
+        let whole = before.as_ref().map_or(usize::MAX, |found| found.left);
+        let left = goals.min(whole);
+        self.found.replace(Some(Found {
+            proofs: Default::default(),
+            left,
+        }));
         let out = search();
-        self.found.replace(before);
+        let asked = left - self.found.take().map_or(0, |found| found.left);
+        self.found.replace(before.map(|found| Found {
+            left: whole - asked,
+            ..found
+        }));
         out
+    }
+
+    /// Whether the search of this hole may ask for one more goal, which
+    /// counts as asked for.
+    pub fn may_ask(&self) -> bool {
+        let mut found = self.found.borrow_mut();
+        let Some(found) = found.as_mut() else {
+            return true;
+        };
+        let left = found.left.checked_sub(1);
+        found.left = left.unwrap_or(0);
+        left.is_some()
     }
 
     /// `search` with what it kept the last time, or with a new `T`: that goes
@@ -5072,7 +5105,7 @@ impl<'p> Kernel<'p> {
     /// asked before.
     pub fn found(&self, l: &[(String, LogicalTy)], goal: Tm) -> Option<Option<Tm>> {
         let found = self.found.borrow();
-        found.as_ref()?.get(l)?.get(&goal).copied()
+        found.as_ref()?.proofs.get(l)?.get(&goal).copied()
     }
 
     /// Keep what the search of this hole found for `goal` in the scope `l`.
@@ -5081,10 +5114,10 @@ impl<'p> Kernel<'p> {
         let Some(found) = found.as_mut() else {
             return;
         };
-        if let Some(goals) = found.get_mut(l) {
+        if let Some(goals) = found.proofs.get_mut(l) {
             goals.insert(goal, proof);
         } else {
-            found.insert(l.into(), [(goal, proof)].into_iter().collect());
+            (found.proofs).insert(l.into(), [(goal, proof)].into_iter().collect());
         }
     }
 
