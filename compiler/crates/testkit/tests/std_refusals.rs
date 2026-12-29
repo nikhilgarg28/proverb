@@ -91,6 +91,11 @@ fn borrows_do_not_leave_the_block_that_lends_them() {
 }
 
 #[test]
+fn a_memory_cell_keeps_the_exact_type_of_its_value() {
+    each_is_refused("records.prvb");
+}
+
+#[test]
 fn a_function_that_should_not_pass_fails_this_test() {
     let text = "\
 fn in_bounds(s: &[u32]) needs(@(0 < s.len())) {
@@ -129,4 +134,28 @@ fn unmarked(s: &[u32]) {
     ]
     .map(|(name, problem)| (name.to_string(), problem.map(str::to_string)));
     assert_eq!(found, expected);
+}
+
+#[test]
+fn shared_values_refuse_what_their_contracts_exclude() {
+    each_is_refused("shared.prvb");
+}
+
+/// The proofs behind an atomic step go by what an order says of itself, so
+/// nobody else may declare one, with or without the trait that seals them.
+#[test]
+fn nobody_adds_an_order_of_their_own() {
+    let order = "use foundation::corp::atomic::StepOrder;
+struct Mine {}
+impl StepOrder for Mine { //~ error[P0225]
+    logic fn releases() -> bool { true }
+    logic fn acquires() -> bool { true }
+}
+fn main() {}
+";
+    assert_eq!(wrong(order), None);
+    let seal = "use foundation::corp::atomic::known::Known; //~ error[P0103]
+fn main() {}
+";
+    assert_eq!(wrong(seal), None);
 }

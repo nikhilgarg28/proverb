@@ -149,7 +149,7 @@ def frameAt (sig : FnSig KTm KTy) (types : List Kernel.Ty) (evs : List Kernel.Ev
 
 /-- The type parameters a trait value's binders stand for once opened at
 `names`, with their bounds (`core.any.dyn`). -/
-def binderParams (names : List String) (bs : List (List (String × List Kernel.Ty) × Bool)) : List Kernel.TyParam :=
+def binderParams (names : List String) (bs : List (List (String × List Kernel.Ty) × BinderMarks)) : List Kernel.TyParam :=
   (names.zip bs).map fun (x, (bounds, _)) =>
     { name := x, bounds := bounds.map fun (I, args) => { trait := I, args } }
 
@@ -172,12 +172,12 @@ partial def size (P : Kernel.Program) : Kernel.Ty → Except Stop Nat
   | .int .. | .bool | .char | .float _ | .ptr _ | .fnPtr .. | .externFn .. => pure 1
   | .array T (Len.lit n) => return n * (← size P T)
   | .tuple Ts .. => Ts.foldlM (fun n T => return n + (← size P T)) 0
-  | .never | .logical _ => pure 0
+  | .never | .logical .. => pure 0
   -- One cell for the witnesses, then the body (`core.any.dyn`). The body
   -- meets `gen.any.layout`, so its size does not depend on the witnesses and
   -- is computed with the binders left abstract: a binder held inline in it
   -- has no layout and is stuck.
-  | .any _ _ (.logical _) => pure 0
+  | .any _ _ (.logical ..) => pure 0
   | .any _ _ body => return 1 + (← size P body)
   | T@(.named n _ _ _) => do
     if let some vs := variantsOf P T then
@@ -257,7 +257,7 @@ partial def bytesOf (P : Kernel.Program) : Kernel.Ty → Except Stop (Nat × Nat
     let (s, a) ← bytesOf P T
     pure (n * s, if n * s == 0 then 1 else a)
   | .tuple Ts .. => bytesTuple P Ts
-  | .never | .logical _ => pure (0, 1)
+  | .never | .logical .. => pure (0, 1)
   | T@(.named n _ _ _) => do
     if let some vs := variantsOf P T then
       let ls ← vs.mapM fun v => bytesTuple P v.2
@@ -318,7 +318,7 @@ partial def decodes (P : Kernel.Program) : Kernel.Ty → List Cell → Except St
   | .char, .char _ :: rest | .ptr _, .ptr .. :: rest => pure (true, rest)
   | .fnPtr .., .fn .. :: rest | .externFn .., .fn .. :: rest => pure (true, rest)
   | .never, _ => pure (false, [])
-  | .logical _, cs => pure (true, cs)
+  | .logical .., cs => pure (true, cs)
   | .array T (Len.lit n), cs => do
     let mut rest := cs
     for _ in [0:n] do
@@ -361,7 +361,7 @@ partial def filled (P : Kernel.Program) (b : Nat) : Kernel.Ty → Except Stop (L
     let c := (repeatByte b 32 false).toNat
     pure [if c < 0xD800 ∨ (0xDFFF < c ∧ c < 0x110000) then .char c else .empty]
   | .ptr _ | .fnPtr .. | .externFn .. => pure [.empty]
-  | .never | .logical _ => pure []
+  | .never | .logical .. => pure []
   | .array T (Len.lit n) => do
     let one ← filled P b T
     pure ((List.range n).flatMap fun _ => one)
@@ -473,6 +473,37 @@ def dropFnOf (P : Kernel.Program) : Kernel.Ty → Option (String × List Kernel.
     | some (some f), _ | _, some (some f) => some (f, ts, es)
     | _, _ => none
   | _ => none
+
+/-- Whether two scalars are the same: what `compareExchange` compares. -/
+def sameCell : Cell → Cell → Bool
+  | .int a, .int b => a == b
+  | .bool a, .bool b => a == b
+  | .ptr a x, .ptr b y => a == b && x == y
+  | _, _ => false
+
+/-- What an atomic step leaves where `a` was, given `b` (`mach.atomic`): on
+integers of the width and signedness `int`, or on booleans. -/
+def atomicResult (op : AtomicOp) (int : Option (Nat × Bool)) (a b : Cell) : Option Cell :=
+  match int, a, b with
+  | some (w, s), .int a, .int b =>
+    let arith (o : ArithOp) := match Prim.arith o .wrapping w s a b with
+      | .int n => some (Cell.int n)
+      | _ => none
+    match op with
+    | .add => arith .add
+    | .sub => arith .sub
+    | .and => arith .and
+    | .or => arith .or
+    | .xor => arith .xor
+    | .min => some (.int (if a ≤ b then a else b))
+    | .max => some (.int (if a ≤ b then b else a))
+    | _ => none
+  | none, .bool a, .bool b => match op with
+    | .and => some (.bool (a && b))
+    | .or => some (.bool (a || b))
+    | .xor => some (.bool (a != b))
+    | _ => none
+  | _, _, _ => none
 
 mutual
 
@@ -797,6 +828,39 @@ partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (ar
     pure (.retPlaces [.at l T none])
   | _, _ => stuck "a memory operation with the wrong arguments"
 
+/-- An atomic step (`mach.atomic`) at the type `T` of its place. One thread
+runs, so a step is what it does alone, whatever its order. -/
+partial def atomicOp (P : Kernel.Program) (op : AtomicOp) (args : List Binding) (ins : List Kernel.Ty) : M (List Cell) := do
+  let orders := (ins.take op.own).drop (op.own - op.orders)
+  unless orders.all fun | .named n .. => P.structs.any (fun d => d.name == n && d.order.isSome) | _ => false do
+    stuck "an atomic step whose order is not one"
+  if op == .fence then return []
+  let p :: rest := args | stuck "an atomic step without its place"
+  let some (.ptr T) := ins.head? | stuck "an atomic step without its place"
+  unless T matches .int .. | .bool | .ptr _ do stuck "an atomic step on a value of this type"
+  let [.ptr blk off] ← read P p | stuck "an atomic step on a value that is not a pointer"
+  let l : Loc := ⟨blk, off⟩
+  let _ ← machineRange P T l 1
+  let old ← readCells l 1
+  -- a `store` alone needs no value there
+  if op != .store then
+    let (ok, _) ← liftM (decodes P T old)
+    if !ok then stuck "an atomic step on memory that does not hold a value of its type"
+  let vs ← (rest.take op.values).mapM (read P)
+  match op, old, vs with
+  | .load, _, [] => return old
+  | .store, _, [v] => writeCells l v; return []
+  | .swap, _, [v] => writeCells l v; return old
+  | .compareExchange, [a], [[e], v] =>
+    if sameCell a e then writeCells l v
+    return .bool (sameCell a e) :: old
+  | _, [a], [[b]] =>
+    let int := match T with | .int w s _ => some (w, s) | _ => none
+    let some new := atomicResult op int a b | stuck "an atomic step on values of this type"
+    writeCells l [new]
+    return old
+  | _, _, _ => stuck "an atomic step with the wrong arguments"
+
 /-- Run a function at type arguments with its parameters bound. -/
 partial def callFn (P : Kernel.Program) (g : String) (types : List Kernel.Ty) (evs : List Kernel.Ev)
     (args : List Binding) : M Flow := do
@@ -817,6 +881,7 @@ partial def callFn (P : Kernel.Program) (g : String) (types : List Kernel.Ty) (e
   if let some i := sig.intrinsic then
     let .owned R := sig.ret | stuck "a primitive operation that returns places"
     let ins := sig.params.map fun (_, _, t) => normTy P (t.subst ((sig.typeParams.map TyParam.name).zip types) id id)
+    if let .atomic op := i then return .ret (← atomicOp P op args ins)
     return .ret (← prim i R ins (← args.mapM (read P)))
   let some body := P.bodyOf g | stuck s!"{g} has no body to run"
   let fr : Frame := { frameAt sig types evs with names := (sig.params.map Prod.fst).zip args }
@@ -918,6 +983,18 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
     | some (.retPlaces [b]) => exec P { fr with names := (x, b) :: fr.names } s
     | some (.retPlaces bs) =>
       exec P { fr with names := (x, .parts bs (.tuple [])) :: fr.names } s
+    -- An erased accessor (`fn.erase`): each place has no cells.
+    | none =>
+      let .fn g := f.callee | stuck "an erased accessor of a trait"
+      let some sig := P.fnSig g | stuck s!"no function {g}"
+      let .places cs := sig.ret | stuck "an accessor that yields no place"
+      let callee := frameAt sig (f.types.map (close P fr)) (f.evidence.map (closeEv P fr))
+      let bs ← cs.mapM fun (_, T) => do
+        let T := close P callee T
+        if (← sizeM P T) != 0 then stuck "an erased accessor of a runtime place"
+        pure (Binding.at (← alloc []) T none)
+      let b := match bs with | [b] => b | _ => .parts bs (.tuple [])
+      exec P { fr with names := (x, b) :: fr.names } s
     | _ => stuck "an accessor that yields no place"
   -- `core.check.enter`: calls `enter` on the held place and binds `v`, a new
   -- local of the result's type. `&` and `&mut` pass the same place.
@@ -931,7 +1008,7 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
   -- `core.any.dyn`: the opened type names are bound to the witnesses in the
   -- frame, as a call binds its type arguments; `pack` has no effect.
   -- `core.any.held`: opening a logical trait value has no run-time effect.
-  | .openAny _ (.any _ _ (.logical _)) _ _ body => exec P fr body
+  | .openAny _ (.any _ _ (.logical ..)) _ _ body => exec P fr body
   | .openAny p _ names _ body => do
     let .at l (.any bs _ _) _ ← place P fr p | stuck "an open of a value that is not a trait value"
     let [.types Cs es] ← readCells l 1 | stuck "a trait value with no witnesses"

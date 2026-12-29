@@ -87,7 +87,7 @@ partial def key : Ty → String
   | .param n => n
   | .any bs ls t =>
     let bound := fun (b : String × List Ty) => s!"{b.1}<{keys b.2}>"
-    let binders := bs.map fun b => s!"{b.2} {b.1.map bound}"
+    let binders := bs.map fun b => s!"{b.2.maybeLinear} {b.2.maybeLocal} {b.1.map bound}"
     s!"any<{binders} {ls.length}| {key t}>"
   | .int w s z => s!"int {w} {s} {z}"
   | .bool => "bool"
@@ -95,7 +95,7 @@ partial def key : Ty → String
   | .float w => s!"float {w}"
   | .str => "str"
   | .never => "!"
-  | .logical _ => "logical"
+  | .logical .. => "logical"
 where
   keys (ts : List Ty) : String := ", ".intercalate (ts.map key)
 
@@ -398,7 +398,7 @@ partial def prove (P : Program) (t : Ty) (b : Bound) : Option Ev := do
         pure (Ev.impl i.name types idx reqs)
   -- a binding to a logical type says nothing of what runs
   guard (b.bindings.all fun (n, u) => match normTy P u with
-    | .logical _ => true
+    | .logical .. => true
     | u => normTy P (.assoc b.trait n (t :: args) [] [e]) == u)
   pure e
 

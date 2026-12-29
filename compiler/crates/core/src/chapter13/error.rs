@@ -71,6 +71,8 @@ pub enum Rule {
     CheckFnAddress,
     #[serde(rename = "core.check.hold")]
     CheckHold,
+    #[serde(rename = "core.check.instance")]
+    CheckInstance,
     #[serde(rename = "core.check.hold.exit")]
     CheckHoldExit,
     #[serde(rename = "core.check.join")]
@@ -137,6 +139,8 @@ pub enum Rule {
     SyntaxStatements,
     #[serde(rename = "core.syntax.terms")]
     SyntaxTerms,
+    #[serde(rename = "core.type.exact")]
+    TypeExact,
     #[serde(rename = "elab.hole")]
     ElabHole,
     #[serde(rename = "fn.erase")]
@@ -186,6 +190,7 @@ impl Rule {
             Rule::CheckElement => "core.check.element",
             Rule::CheckEnd => "core.check.end",
             Rule::CheckEnter => "core.check.enter",
+            Rule::CheckInstance => "core.check.instance",
             Rule::CheckEnterPinned => "core.check.enter.pinned",
             Rule::CheckFnAddress => "core.check.fn-address",
             Rule::CheckHold => "core.check.hold",
@@ -223,6 +228,7 @@ impl Rule {
             Rule::SyntaxPlaces => "core.syntax.places",
             Rule::SyntaxStatements => "core.syntax.statements",
             Rule::SyntaxTerms => "core.syntax.terms",
+            Rule::TypeExact => "core.type.exact",
             Rule::ElabHole => "elab.hole",
             Rule::AnyClose => "core.any.close",
             Rule::AnyConstruct => "core.any.construct",

@@ -20,7 +20,7 @@ use std::range::Range;
 use std::cmp::Ordering;
 use std::result::Result;
 
-impl<T: ?Discard> [T] {
+impl<T: ?Discard + ?Send> [T] {
     pub fn is_empty(&self) -> (empty: bool)
         gives(@(empty <==> self.len() === 0), @(!empty ==> 0 < self.len()));
 
@@ -186,7 +186,7 @@ impl<T: ?Discard> [T] {
         );
 }
 
-impl<T: ?Discard + Model> [T] {
+impl<T: ?Discard + ?Send + Model> [T] {
     pub fn swap(&mut self, i: usize, j: usize)
         needs(hi: @(i < self.len()), hj: @(j < self.len()))
         gives(
@@ -302,19 +302,19 @@ impl<T: ?Discard + Model> [T] {
             ),
         );
 
-    pub fn sort_by<F: SliceOrder<T>>(&mut self, mut compare: F)
+    pub fn sort_by<F: ?Send + SliceOrder<T>>(&mut self, mut compare: F)
         gives(
             @(final!(self).len() === self.len()),
             @(permutation(snapshots<T>(snap!(self)), snapshots<T>(snap!(final!(self))))),
         );
 
-    pub fn sort_unstable_by<F: SliceOrder<T>>(&mut self, mut compare: F)
+    pub fn sort_unstable_by<F: ?Send + SliceOrder<T>>(&mut self, mut compare: F)
         gives(
             @(final!(self).len() === self.len()),
             @(permutation(snapshots<T>(snap!(self)), snapshots<T>(snap!(final!(self))))),
         );
 
-    pub fn select_nth_unstable_by<F: SliceOrder<T>>(&mut self, i: usize, cmp: F) -> (
+    pub fn select_nth_unstable_by<F: ?Send + SliceOrder<T>>(&mut self, i: usize, cmp: F) -> (
         a: &mut [T],
         x: &mut T,
         b: &mut [T],
@@ -344,7 +344,7 @@ impl<T: ?Discard + Model> [T] {
         );
 }
 
-impl<T: PartialEq> [T] {
+impl<T: ?Send + PartialEq> [T] {
     pub fn contains(&self, key: &T) -> (found: bool)
         gives(@(!found <==> forall |j: Nat| j < self.len() ==> !(self[j] == key)));
 
@@ -467,7 +467,7 @@ impl<T: PartialEq> [T] {
         );
 }
 
-impl<T: Copy + Model> [T] {
+impl<T: ?Send + Copy + Model> [T] {
     pub fn fill(&mut self, value: T)
         gives(
             @(final!(self).len() === self.len()),
@@ -538,19 +538,25 @@ impl<T: Copy + Model> [T] {
             ),
         );
 
-    pub fn sort_by_key<K: Ord, F: Mapper<T, Output = K, Needs = ()>>(&mut self, key: F)
+    pub fn sort_by_key<K: ?Send + Ord, F: ?Send + Mapper<T, Output = K, Needs = ()>>(
+        &mut self,
+        key: F,
+    )
         gives(
             @(final!(self).len() === self.len()),
             @(permutation(snapshots<T>(snap!(self)), snapshots<T>(snap!(final!(self))))),
         );
 
-    pub fn sort_unstable_by_key<K: Ord, F: Mapper<T, Output = K, Needs = ()>>(&mut self, key: F)
+    pub fn sort_unstable_by_key<K: ?Send + Ord, F: ?Send + Mapper<T, Output = K, Needs = ()>>(
+        &mut self,
+        key: F,
+    )
         gives(
             @(final!(self).len() === self.len()),
             @(permutation(snapshots<T>(snap!(self)), snapshots<T>(snap!(final!(self))))),
         );
 
-    pub fn select_nth_unstable_by_key<K: Ord, F: Mapper<T, Output = K, Needs = ()>>(
+    pub fn select_nth_unstable_by_key<K: ?Send + Ord, F: ?Send + Mapper<T, Output = K, Needs = ()>>(
         &mut self,
         i: usize,
         key: F,
@@ -580,7 +586,7 @@ impl<T: Copy + Model> [T] {
         );
 }
 
-impl<T: Clone> [T] {
+impl<T: ?Send + Clone> [T] {
     pub fn clone_from_slice(&mut self, src: &[T])
         needs(@(self.len() === src.len()))
         gives(
@@ -589,16 +595,18 @@ impl<T: Clone> [T] {
         );
 }
 
-impl<T> [T] {
-    pub fn fill_with<F: Produce<Output = T>>(&mut self, mut f: F)
+impl<T: ?Send> [T] {
+    pub fn fill_with<F: ?Send + Produce<Output = T>>(&mut self, mut f: F)
         needs(&F::Needs)
         gives(@(final!(self).len() === self.len()));
 
-    pub fn partition_point<F: Predicate<T, Needs = ()>>(&self, mut predicate: F) -> (i: usize)
+    pub fn partition_point<F: ?Send + Predicate<T, Needs = ()>>(&self, mut predicate: F) -> (
+        i: usize,
+    )
         gives(@(i <= self.len()));
 }
 
-impl<T: ?Discard> Index<usize> for [T] {
+impl<T: ?Discard + ?Send> Index<usize> for [T] {
     type Output = T;
 
     type Needs = ();
@@ -613,15 +621,17 @@ impl<T: ?Discard> Index<usize> for [T] {
         valid: @(Self::in_bounds(v, i)),
     ) -> ModelOf<Self::Output>;
 
-    fn index<A: Assurance>(&self, i: usize) -> (r: &Self::Output)
+    fn index<A: ?Send + Assurance>(&self, i: usize) -> (r: &Self::Output)
         needs(&Self::Needs, &A::Token, bound: @(A::bound(Self::in_bounds(self, i))))
         gives(valid: @(Self::in_bounds(self, i)), @(r === Self::index_value(self, i, valid)));
 }
 
 // Prove the initial read before the write. Each release proof receives
 // the fresh snapshot that Core uses to restore this element.
-impl<T: ?Discard> IndexMut<usize> for [T] {
-    fn index_mut<A: Assurance>(&mut self, i: usize) -> (r: &mut <Self as Index<usize>>::Output)
+impl<T: ?Discard + ?Send> IndexMut<usize> for [T] {
+    fn index_mut<A: ?Send + Assurance>(&mut self, i: usize) -> (
+        r: &mut <Self as Index<usize>>::Output,
+    )
         needs(
             &<Self as Index<usize>>::Needs,
             &A::Token,
@@ -650,12 +660,12 @@ impl<T: ?Discard> IndexMut<usize> for [T] {
 
 // The bound that a generic caller of `Index` or `IndexMut` needs for a
 // slice, from the ordinary comparison with its length.
-pub fn index_bound<T: Model>(s: &[T], i: usize)
+pub fn index_bound<T: ?Send + Model>(s: &[T], i: usize)
     needs(@(i < s.len()))
     gives(@(<[T] as Index<usize>>::in_bounds(s, i)));
 
 // Array indexing
-impl<T: ?Discard, const N: usize> Index<usize> for [T; N] {
+impl<T: ?Discard + ?Send, const N: usize> Index<usize> for [T; N] {
     type Output = T;
 
     type Needs = ();
@@ -670,15 +680,17 @@ impl<T: ?Discard, const N: usize> Index<usize> for [T; N] {
         valid: @(Self::in_bounds(v, i)),
     ) -> ModelOf<Self::Output>;
 
-    fn index<A: Assurance>(&self, i: usize) -> (r: &Self::Output)
+    fn index<A: ?Send + Assurance>(&self, i: usize) -> (r: &Self::Output)
         needs(&Self::Needs, &A::Token, bound: @(A::bound(Self::in_bounds(self, i))))
         gives(valid: @(Self::in_bounds(self, i)), @(r === Self::index_value(self, i, valid)));
 }
 
 // Prove the initial read before the write. Each release proof receives
 // the fresh snapshot that Core uses to restore this element.
-impl<T: ?Discard, const N: usize> IndexMut<usize> for [T; N] {
-    fn index_mut<A: Assurance>(&mut self, i: usize) -> (r: &mut <Self as Index<usize>>::Output)
+impl<T: ?Discard + ?Send, const N: usize> IndexMut<usize> for [T; N] {
+    fn index_mut<A: ?Send + Assurance>(&mut self, i: usize) -> (
+        r: &mut <Self as Index<usize>>::Output,
+    )
         needs(
             &<Self as Index<usize>>::Needs,
             &A::Token,
@@ -705,19 +717,19 @@ impl<T: ?Discard, const N: usize> IndexMut<usize> for [T; N] {
         );
 }
 
-pub trait CheckIndex: Index<usize> {
+pub trait CheckIndex: ?Send + Index<usize> {
     fn check_index(&self, i: usize) -> (ok: bool)
         gives(@(ok <==> <Self as Index<usize>>::in_bounds(self, i)));
 }
 
-impl<T: ?Discard, const N: usize> CheckIndex for [T; N] {
+impl<T: ?Discard + ?Send, const N: usize> CheckIndex for [T; N] {
     fn check_index(&self, i: usize) -> (ok: bool)
         gives(@(ok <==> <Self as Index<usize>>::in_bounds(self, i)));
 }
 
 // Mirror the list recursion of splice. Opening this definition lets Core
 // compare the proof to the actual release term by computation.
-logic fn overwrite_from<X: Logical + Copy>(xs: List<X>, s: List<X>, i: Nat) -> List<X> {
+logic fn overwrite_from<X: ?Send + Logical + Copy>(xs: List<X>, s: List<X>, i: Nat) -> List<X> {
     match xs {
         List::Nil => s,
         List::Cons(x, rest) => overwrite_from(rest, modify(s, i, |_y: X| x), i + 1),
@@ -729,7 +741,7 @@ logic fn overwrite_from<X: Logical + Copy>(xs: List<X>, s: List<X>, i: Nat) -> L
 
 // Sorting preserves every predicate closed under exchanging two valid
 // positions. The predicates range over snapshots, including duplicates.
-pub logic fn permutation<X: Logical + Copy>(orig: List<X>, xs: List<X>) -> Prop {
+pub logic fn permutation<X: ?Send + Logical + Copy>(orig: List<X>, xs: List<X>) -> Prop {
     forall |p: List<X> -> Prop|
         p(orig)
             ==> (
@@ -748,7 +760,7 @@ pub logic fn permutation<X: Logical + Copy>(orig: List<X>, xs: List<X>) -> Prop 
 }
 
 // Expose the elimination rule without opening the body at a call site.
-pub logic fn preserve_permutation<X: Logical + Copy>(
+pub logic fn preserve_permutation<X: ?Send + Logical + Copy>(
     orig: List<X>,
     xs: List<X>,
     prior: @(permutation(orig, xs)),
@@ -770,36 +782,23 @@ pub logic fn preserve_permutation<X: Logical + Copy>(
                 ==> p(xs)
 );
 
-impl<T: PartialOrd> [T] {
+impl<T: ?Send + PartialOrd> [T] {
     pub fn is_sorted(&self) -> (ok: bool) gives(@(!ok ==> 1 < self.len()));
 }
 
-impl<T: Copy> [T] {
-    pub fn is_sorted_by<F: Compare<T, Output = bool>>(&self, mut compare: F) -> (ok: bool)
+impl<T: ?Send + Copy> [T] {
+    pub fn is_sorted_by<F: ?Send + Compare<T, Output = bool>>(&self, mut compare: F) -> (ok: bool)
         gives(@(!ok ==> 1 < self.len()));
 
-    pub fn is_sorted_by_key<K: PartialOrd, F: Mapper<T, Output = K, Needs = ()>>(
+    pub fn is_sorted_by_key<K: ?Send + PartialOrd, F: ?Send + Mapper<T, Output = K, Needs = ()>>(
         &self,
         mut key: F,
     ) -> (ok: bool)
         gives(@(!ok ==> 1 < self.len()));
 
-    pub fn binary_search_by<F: Mapper<T, Output = Ordering, Needs = ()>>(&self, mut compare: F) -> (
-        r: Result<usize, usize>,
-    )
-        gives(
-            @(
-                match r {
-                    Ok(i) => i < self.len(),
-                    Err(i) => i <= self.len(),
-                }
-            ),
-        );
-
-    pub fn binary_search_by_key<K: Ord + PartialEq, F: Mapper<T, Output = K, Needs = ()>>(
+    pub fn binary_search_by<F: ?Send + Mapper<T, Output = Ordering, Needs = ()>>(
         &self,
-        key: &K,
-        mut extract: F,
+        mut compare: F,
     ) -> (r: Result<usize, usize>)
         gives(
             @(
@@ -809,9 +808,22 @@ impl<T: Copy> [T] {
                 }
             ),
         );
+
+    pub fn binary_search_by_key<
+        K: ?Send + Ord + PartialEq,
+        F: ?Send + Mapper<T, Output = K, Needs = ()>,
+    >(&self, key: &K, mut extract: F) -> (r: Result<usize, usize>)
+        gives(
+            @(
+                match r {
+                    Ok(i) => i < self.len(),
+                    Err(i) => i <= self.len(),
+                }
+            ),
+        );
 }
 
-impl<T: ?Discard + Model + Ord> [T] {
+impl<T: ?Discard + ?Send + Model + Ord> [T] {
     pub fn check_sorted(&self) -> (ok: bool)
         gives(
             @(
@@ -943,14 +955,14 @@ impl<T: ?Discard + Model + Ord> [T] {
         );
 }
 
-pub trait SliceOrder<T: ?Discard> {
+pub trait SliceOrder<T: ?Discard + ?Send>: ?Send {
     fn compare(&mut self, a: &T, b: &T) -> Ordering;
 }
 
 // The only allowed step exchanges adjacent elements in strictly
 // descending order. Predicates can observe both original snapshots,
 // even when the two models compare equal.
-pub logic fn stable_reordering<X: Logical + Copy>(
+pub logic fn stable_reordering<X: ?Send + Logical + Copy>(
     le: (X, X) -> Prop,
     orig: List<X>,
     xs: List<X>,
@@ -975,7 +987,7 @@ pub logic fn stable_reordering<X: Logical + Copy>(
 }
 
 // Expose the elimination rule without opening the body at a call site.
-pub logic fn preserve_stable_reordering<X: Logical + Copy>(
+pub logic fn preserve_stable_reordering<X: ?Send + Logical + Copy>(
     le: (X, X) -> Prop,
     orig: List<X>,
     xs: List<X>,
@@ -1000,7 +1012,7 @@ pub logic fn preserve_stable_reordering<X: Logical + Copy>(
                 ==> p(xs)
 );
 
-pub logic fn selection_write<X: Logical + Copy>(
+pub logic fn selection_write<X: ?Send + Logical + Copy>(
     xs: List<X>,
     i: Nat,
     count: Nat,

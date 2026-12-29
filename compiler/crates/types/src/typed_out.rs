@@ -20,6 +20,7 @@ use crate::check::{Body, CallImpl, exprs, is_place_tuple};
 use crate::constants::ConstValue;
 use crate::items::{Decidable, FnId, FnSig, GenericKind, Mode, Sigs};
 use crate::ty::{Kind, Std, Ty, View};
+use proverb_intern::Name;
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, Resolved};
 use proverb_syntax::hash::FastMap;
 use proverb_syntax::{Kind as K, Node};
@@ -188,7 +189,7 @@ pub fn fn_path(resolved: &Resolved, sigs: &Sigs, id: FnId) -> String {
                 proverb_resolve::lang_attr(file.parsed.tree.node(f.node), &file.text)
             && matches!(
                 item.as_str(),
-                "ref.deref" | "ref_mut.deref_mut" | "ref_mut.freeze"
+                "ref.deref" | "ref_mut.deref" | "ref_mut.deref_mut" | "ref_mut.freeze"
             )
         {
             return format!("${item}");
@@ -320,6 +321,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
         kind: GenericKind::Type,
         opaque_index: None,
         maybe_linear: true,
+        maybe_local: tr.local,
         copy: false,
         logical: false,
         bound_nodes: Vec::new(),
@@ -353,7 +355,13 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
             return unsupported(decl, "a logical associated type");
         }
         // a plain one is its name alone
-        if a.indices.is_empty() && !a.copy && a.discard && !a.logical && a.bounds.is_empty() {
+        if a.indices.is_empty()
+            && !a.copy
+            && a.discard
+            && a.send
+            && !a.logical
+            && a.bounds.is_empty()
+        {
             continue;
         }
         let member = e.node(a.node);
@@ -370,6 +378,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
             indices,
             copy: a.copy,
             maybe_linear: !a.discard,
+            maybe_local: !a.send,
             logical: a.logical,
             bounds,
         });
@@ -399,6 +408,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
     let locals = std::mem::take(&mut e.locals);
     let kind = t::DeclKind::Trait(t::TraitDecl {
         type_params,
+        maybe_local: tr.local,
         indices,
         locals,
         wheres,
@@ -675,8 +685,8 @@ struct Emit<'a> {
     file: FileId,
     text: &'a proverb_syntax::SourceText,
     view: View<'a>,
-    paths: Vec<String>,
-    path_index: FastMap<String, u32>,
+    paths: Vec<Name>,
+    path_index: FastMap<Name, u32>,
     /// The language items among `paths` (`TypedDecl.langs`).
     langs: Vec<(t::PathId, String)>,
     opened_bodies: Vec<t::PathId>,
@@ -1044,8 +1054,12 @@ impl<'a> Emit<'a> {
         path
     }
 
-    fn path(&mut self, p: String) -> t::PathId {
-        t::PathId(intern_entry(&mut self.paths, &mut self.path_index, p))
+    fn path(&mut self, p: impl Into<Name>) -> t::PathId {
+        t::PathId(intern_entry(
+            &mut self.paths,
+            &mut self.path_index,
+            p.into(),
+        ))
     }
 
     fn intern(&mut self, ty: t::Ty) -> t::TyId {
@@ -1777,25 +1791,12 @@ impl<'a> Emit<'a> {
     }
 
     fn is_copy(&self, ty: Ty) -> bool {
-        match self.view.kind(ty) {
-            Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char | Kind::Never => true,
-            Kind::Std(Std::Ptr, _) | Kind::FnPtr(..) => true,
-            Kind::Nat | Kind::LogicInt | Kind::Prop => true,
-            Kind::Tuple(l) => self.view.list(l).iter().all(|t| self.is_copy(*t)),
-            Kind::Array(elem, _) => self.is_copy(elem),
-            Kind::Adt(item, _) => self.sigs.adts.get(&item).is_some_and(|a| a.copy),
-            // a type a pattern opened (after the declaration's own
-            // generics) is not `Copy`: a binder's `Copy` bound is not built
-            Kind::Param(i) => self.generics.get(i as usize).is_some_and(|g| g.copy),
-            Kind::Associated(..) if self.projected_copy.contains(&ty) => true,
-            // an abstract associated type declared `type Out: Copy`
-            Kind::Associated(tr, token, ..) => self
-                .sigs
-                .traits
-                .get(&tr)
-                .is_some_and(|t| t.associated.iter().any(|a| a.token == token && a.copy)),
-            _ => false,
-        }
+        let scope = crate::Scope {
+            generics: self.generics,
+            projected: self.projected_copy,
+            equalities: self.equalities,
+        };
+        crate::is_copy(self.view, self.sigs, scope, ty)
     }
 
     // ---- the declaration ---------------------------------------------
@@ -1896,6 +1897,7 @@ impl<'a> Emit<'a> {
                     bounds: vec![],
                     default: None,
                     maybe_linear: true,
+                    maybe_local: true,
                     copy: false,
                     logical: false,
                     r#const: false,
@@ -2405,8 +2407,14 @@ impl<'a> Emit<'a> {
             written[r].1.is_some_and(|w| {
                 w.kind() != K::ProofType
                     && (crate::items::logical_type_node(&reader, file, w)
-                        || matches!(self.view.kind(parts[r]), Kind::Associated(id, token, ..)
-                            if crate::items::associated_logical(&reader, id, token)))
+                        || match self.view.kind(parts[r]) {
+                            Kind::Associated(id, token, ..) => {
+                                crate::items::associated_logical(&reader, id, token)
+                            }
+                            // a type parameter bound `Logical` (`S: Charter`)
+                            Kind::Param(i) => f.generics.get(i as usize).is_some_and(|g| g.logical),
+                            _ => false,
+                        })
             })
         };
         let last = parts.len().saturating_sub(1);
@@ -2584,6 +2592,11 @@ impl<'a> Emit<'a> {
             }
             source.bindings.push((name.clone(), id));
             let param = format!("$impl{}", aliases.len());
+            let declared = match self.view.kind(projection) {
+                Kind::Associated(tr, token, ..) => (self.sigs.traits.get(&tr))
+                    .and_then(|t| t.associated.iter().find(|a| a.token == token)),
+                _ => None,
+            };
             let mut bounds = Vec::new();
             wheres.retain(|w| {
                 if w.ty == id {
@@ -2597,7 +2610,8 @@ impl<'a> Emit<'a> {
                 name: param.clone(),
                 bounds,
                 default: None,
-                maybe_linear: false,
+                maybe_linear: declared.is_some_and(|a| !a.discard),
+                maybe_local: declared.is_some_and(|a| !a.send),
                 copy: copy.contains(&projection),
                 logical: false,
                 r#const: false,
@@ -2644,6 +2658,7 @@ impl<'a> Emit<'a> {
                 bounds: Vec::new(),
                 default,
                 maybe_linear: g.maybe_linear,
+                maybe_local: g.maybe_local,
                 copy: g.copy,
                 logical: g.logical,
                 r#const: g.kind == GenericKind::Const,

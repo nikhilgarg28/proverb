@@ -45,10 +45,24 @@ instance : FromJson Const where
     if let .ok o := j.getObjVal? "str" then return .str (← o.getObjValAs? String "value")
     throw "not a constant"
 
-deriving instance ToJson, FromJson for ArithOp, CmpOp, OpMode, BitsOp, BytesOp, MemOp, Intrinsic, Mode, Len, CTy
-deriving instance ToJson, FromJson for Ev
+/-- The marks of a trait value's binder are written as whether it is
+`?Discard` alone, unless it is `?Send` too, so programs that do not use the
+mark keep their form. -/
+instance : ToJson BinderMarks where
+  toJson m := if m.maybeLocal then
+      Json.mkObj [("maybeLinear", m.maybeLinear), ("maybeLocal", true)]
+    else m.maybeLinear
 
-/-- A tuple type's `proofs` (RFC 0081) is left out when empty, so other
+instance : FromJson BinderMarks where
+  fromJson? j := match j with
+    | .bool maybeLinear => return { maybeLinear }
+    | j => return { maybeLinear := ← j.getObjValAs? Bool "maybeLinear", maybeLocal := ← j.getObjValAs? Bool "maybeLocal" }
+
+deriving instance ToJson, FromJson for ArithOp, CmpOp, OpMode, BitsOp, BytesOp, MemOp, Order, AtomicOp, Intrinsic, Mode, Len, CTy
+deriving instance ToJson, FromJson for Ev, Form
+
+/-- A tuple type's `proofs` (RFC 0081) is left out when empty, as is the form
+of a type of the logic when it is `plain` (`core.type.logical`), so other
 programs keep their form: `strip` removes an empty one throughout a
 written type, `withProofs` puts one back throughout a type being read. -/
 partial def tupleProofs (put : Bool) : Lean.Json → Lean.Json
@@ -57,12 +71,14 @@ partial def tupleProofs (put : Bool) : Lean.Json → Lean.Json
     let kvs : Std.TreeMap.Raw String Lean.Json compare := kvs.foldl (init := kvs) fun acc k v => acc.insert k (tupleProofs put v)
     -- a tuple's empty `proofs`, and a named or associated type's empty
     -- `evidence` (RFC 0089)
-    let kvs := [("tuple", "proofs"), ("named", "evidence"), ("assoc", "evidence")].foldl (init := kvs)
-      fun kvs (ctor, field) =>
+    let absent := [("tuple", "proofs", Lean.Json.arr #[]), ("named", "evidence", .arr #[]),
+      ("assoc", "evidence", .arr #[]), ("logical", "form", "plain")]
+    let kvs := absent.foldl (init := kvs)
+      fun kvs (ctor, field, empty) =>
         match kvs.get? ctor with
         | some (.obj fs) =>
-          let fs := if put then (if fs.contains field then fs else fs.insert field (.arr #[]))
-            else (if fs.get? field == some (.arr #[]) then fs.erase field else fs)
+          let fs := if put then (if fs.contains field then fs else fs.insert field empty)
+            else (if fs.get? field == some empty then fs.erase field else fs)
           kvs.insert ctor (.obj fs)
         | _ => kvs
     .obj kvs
@@ -79,6 +95,12 @@ instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (Ev Tm
 
 instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (Ev Tm L) where
   fromJson? j := instFromJsonEv.fromJson? (tupleProofs true j)
+
+instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (Form Tm L) where
+  toJson f := tupleProofs false (instToJsonForm.toJson f)
+
+instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (Form Tm L) where
+  fromJson? j := instFromJsonForm.fromJson? (tupleProofs true j)
 
 /-- A bound with no arguments, indices or bindings is written as its trait's
 name; an empty list of any of them is left out. -/
@@ -156,13 +178,14 @@ instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson 
 
 deriving instance ToJson, FromJson for Stmt, NeedsParam, TyParam, Result
 
-/-- A type parameter not bounded `Phantom` is written without the field, as
-is one that is not a const parameter, so programs that use neither keep
+/-- A type parameter not bounded `Phantom` or not marked `?Send` is written
+without that field, as is one that is not a const parameter, so programs that use neither keep
 their form. -/
 instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (TyParam Tm L) where
   toJson q := match instToJsonTyParam.toJson q with
     | .obj kvs =>
       let kvs := if q.phantom then kvs else kvs.erase "phantom"
+      let kvs := if q.maybeLocal then kvs else kvs.erase "maybeLocal"
       .obj (if q.const then kvs else kvs.erase "const")
     | j => j
 
@@ -171,7 +194,7 @@ instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson 
     | .obj kvs =>
       let default (kvs : Std.TreeMap.Raw String Json compare) (k : String) :=
         if kvs.contains k then kvs else kvs.insert k (.bool false)
-      instFromJsonTyParam.fromJson? (.obj (default (default kvs "phantom") "const"))
+      instFromJsonTyParam.fromJson? (.obj (default (default (default kvs "phantom") "maybeLocal") "const"))
     | _ => instFromJsonTyParam.fromJson? j
 
 -- derived after the type parameter instances above, so a signature's
@@ -303,7 +326,20 @@ instance : ToJson Shape := ⟨Shape.toJson⟩
 instance : FromJson Shape := ⟨Shape.fromJson⟩
 instance : ToJson KTms := ⟨fun ts => toJson ts.toList⟩
 instance : FromJson KTms := ⟨fun j => (fromJson? j : Except String (List KTm)).map KTms.ofList⟩
-deriving instance ToJson, FromJson for Datum, KTy, OwnModel, StructDecl, TraitDecl, Impl, StaticDecl
+deriving instance ToJson, FromJson for Datum, KTy, OwnModel
+
+/-- A model type whose form is `plain` is written without it. -/
+instance (priority := high) : ToJson OwnModel where
+  toJson o := match instToJsonOwnModel.toJson o, o.form with
+    | .obj kvs, .plain => .obj (kvs.erase "form")
+    | j, _ => j
+
+instance (priority := high) : FromJson OwnModel where
+  fromJson? j := match j with
+    | .obj kvs => instFromJsonOwnModel.fromJson? (.obj (if kvs.contains "form" then kvs else kvs.insert "form" "plain"))
+    | _ => instFromJsonOwnModel.fromJson? j
+
+deriving instance ToJson, FromJson for StructDecl, TraitDecl, Impl, StaticDecl
 
 instance (priority := high) : ToJson TraitDecl where
   toJson t := match instToJsonTraitDecl.toJson t with
@@ -311,6 +347,10 @@ instance (priority := high) : ToJson TraitDecl where
       let kvs := if t.maybeLinearAssocs.isEmpty then kvs.erase "maybeLinearAssocs" else kvs
       let kvs := if t.copyAssocs.isEmpty then kvs.erase "copyAssocs" else kvs
       let kvs := if t.superDicts.isEmpty then kvs.erase "superDicts" else kvs
+      let kvs := if t.maybeLocal then kvs else kvs.erase "maybeLocal"
+      let kvs := if t.maybeLocalAssocs.isEmpty then kvs.erase "maybeLocalAssocs" else kvs
+      let kvs := if t.maybeLinearParams.isEmpty then kvs.erase "maybeLinearParams" else kvs
+      let kvs := if t.maybeLocalParams.isEmpty then kvs.erase "maybeLocalParams" else kvs
       .obj (if t.assocBounds.isEmpty then kvs.erase "assocBounds" else kvs)
     | j => j
 
@@ -320,6 +360,9 @@ instance (priority := high) : FromJson TraitDecl where
       let kvs := if kvs.contains "assocBounds" then kvs else kvs.insert "assocBounds" (.arr #[])
       let kvs := if kvs.contains "copyAssocs" then kvs else kvs.insert "copyAssocs" (.arr #[])
       let kvs := if kvs.contains "superDicts" then kvs else kvs.insert "superDicts" (.arr #[])
+      let kvs := if kvs.contains "maybeLocal" then kvs else kvs.insert "maybeLocal" (.bool false)
+      let kvs := ["maybeLocalAssocs", "maybeLinearParams", "maybeLocalParams"].foldl (init := kvs) fun kvs k =>
+        if kvs.contains k then kvs else kvs.insert k (.arr #[])
       instFromJsonTraitDecl.fromJson?
         (.obj (if kvs.contains "maybeLinearAssocs" then kvs else kvs.insert "maybeLinearAssocs" (.arr #[])))
     | _ => instFromJsonTraitDecl.fromJson? j
@@ -331,8 +374,10 @@ instance (priority := high) : ToJson StructDecl where
     | .obj kvs =>
       let kvs := if s.cAbi then kvs else kvs.erase "cAbi"
       let kvs := if s.proofs.isEmpty then kvs.erase "proofs" else kvs
+      let kvs := if s.proofIndices.isEmpty then kvs.erase "proofIndices" else kvs
       let kvs := if s.phantom then kvs else kvs.erase "phantom"
       let kvs := if s.align.isSome then kvs else kvs.erase "align"
+      let kvs := if s.order.isSome then kvs else kvs.erase "order"
       .obj (if s.sealed.isSome then kvs else kvs.erase "sealed")
     | j => j
 
@@ -341,8 +386,10 @@ instance (priority := high) : FromJson StructDecl where
     | .obj kvs =>
       let kvs := if kvs.contains "cAbi" then kvs else kvs.insert "cAbi" (.bool false)
       let kvs := if kvs.contains "proofs" then kvs else kvs.insert "proofs" (.arr #[])
+      let kvs := if kvs.contains "proofIndices" then kvs else kvs.insert "proofIndices" (.arr #[])
       let kvs := if kvs.contains "phantom" then kvs else kvs.insert "phantom" (.bool false)
       let kvs := if kvs.contains "align" then kvs else kvs.insert "align" .null
+      let kvs := if kvs.contains "order" then kvs else kvs.insert "order" .null
       instFromJsonStructDecl.fromJson?
         (.obj (if kvs.contains "sealed" then kvs else kvs.insert "sealed" .null))
     | _ => instFromJsonStructDecl.fromJson? j
@@ -395,6 +442,7 @@ structure Exported where
   reserved : List String := []
   scopeTrait : Option String := none
   scopeTraitMut : Option String := none
+  oneThread : Option String := none
   deriving ToJson, FromJson
 
 def Program.exported (P : Program) : Exported :=
@@ -402,14 +450,14 @@ def Program.exported (P : Program) : Exported :=
     inductives := P.inductives, definitions := P.definitions, structs := P.structs, enums := P.enums, traits := P.traits, impls := P.impls
     fns := P.fns
     erasedFns := P.erasedFns, bodies := P.bodies, statics := P.statics, bound := P.bound, reserved := P.reserved,
-    scopeTrait := P.scopeTrait, scopeTraitMut := P.scopeTraitMut }
+    scopeTrait := P.scopeTrait, scopeTraitMut := P.scopeTraitMut, oneThread := P.oneThread }
 
 def Exported.program (env : Lean.Environment) (E : Exported) : Program :=
   { env, pointerWidth? := E.pointerWidth?, scalarAlign := E.scalarAlign?.getD {}
     inductives := E.inductives, definitions := E.definitions, structs := E.structs, enums := E.enums, traits := E.traits, impls := E.impls
     fns := E.fns
     erasedFns := E.erasedFns, bodies := E.bodies, statics := E.statics, bound := E.bound, reserved := E.reserved,
-    scopeTrait := E.scopeTrait, scopeTraitMut := E.scopeTraitMut }
+    scopeTrait := E.scopeTrait, scopeTraitMut := E.scopeTraitMut, oneThread := E.oneThread }
 
 /-- The declarations of `E` after those of `prelude`. The prelude is the
 part every program of a corpus shares (the share rules, the `Charter`
@@ -436,7 +484,8 @@ def Exported.own (E prelude : Exported) : Except String Exported := do
     bound := E.bound
     reserved := ← rest "reserved" E.reserved prelude.reserved
     scopeTrait := if E.scopeTrait == prelude.scopeTrait then none else E.scopeTrait
-    scopeTraitMut := if E.scopeTraitMut == prelude.scopeTraitMut then none else E.scopeTraitMut }
+    scopeTraitMut := if E.scopeTraitMut == prelude.scopeTraitMut then none else E.scopeTraitMut
+    oneThread := if E.oneThread == prelude.oneThread then none else E.oneThread }
 
 /-- A program's own declarations after the prelude's. -/
 def Exported.after (E prelude : Exported) : Exported :=
@@ -455,7 +504,8 @@ def Exported.after (E prelude : Exported) : Exported :=
     reserved := prelude.reserved ++ E.reserved
     -- each scope item is declared once, in the prelude or the program
     scopeTrait := E.scopeTrait <|> prelude.scopeTrait
-    scopeTraitMut := E.scopeTraitMut <|> prelude.scopeTraitMut }
+    scopeTraitMut := E.scopeTraitMut <|> prelude.scopeTraitMut
+    oneThread := E.oneThread <|> prelude.oneThread }
 
 /-- The program's own declarations written as JSON text, read back, and
 put after the prelude. -/
