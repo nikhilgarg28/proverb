@@ -16031,7 +16031,7 @@ fn a_test_calls_the_c_functions_that_a_build_calls() {
     let w = Workspace::new();
     fs::create_dir_all(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"distance\"\n");
-    let source = "use \"stdlib.h\" { trusted \"C17 7.22.6.1\" fn abs(x: i32) -> i32; }\n\
+    let source = "import c \"stdlib.h\" { trusted \"C17 7.22.6.1\" fn abs(x: i32) -> i32; }\n\
                   pub fn distance(x: i32) -> i32 { abs(x) }\n\
                   #[test]\n\
                   fn is_not_negative() needs(Abort) { std::ops::assert(distance(-3) == 3); }\n\
@@ -16104,7 +16104,7 @@ fn native_workspace(app: &str, level: &str) -> Workspace {
     );
     w.write(
         "level/src/lib.prvb",
-        "use \"level.h\" { trusted \"returns a number\" fn host_level() -> u32; }\n\
+        "import c \"level.h\" { trusted \"returns a number\" fn host_level() -> u32; }\n\
          pub fn get() -> u32 { host_level() }\n\
          #[test]\nfn is_forty_two() needs(Abort) { std::ops::assert(get() == 42); }\n",
     );
