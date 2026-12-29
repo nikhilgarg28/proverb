@@ -999,6 +999,59 @@
     }
   },
   "Elaboration": {
+    "WrittenExtra": {
+      "Reference.Validity.WrittenExtra.onExit": ["fresh", "invalidated"],
+      "Reference.Validity.WrittenStatus.assess": ["cleanup", "fields", "labels", "no_exit", "propagate"]
+    },
+    "WrittenLoopCases": {
+      "Reference.Validity.WrittenCarry.inspect": ["assigned_on_return"],
+      "Reference.Validity.WrittenStatus.assess": ["break_exit", "break_header", "continued", "else_write", "first_test", "for_head", "from_for", "indexing", "inner_break", "inside_if", "literal_false", "match_arm", "once", "returned", "stale_index", "unused_loan"]
+    },
+    "WrittenCarry": {
+      "Reference.Validity.WrittenCarry.inspect": ["always", "rejected_at"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.WrittenCarry.inspect": ["accepted"]
+    },
+    "WrittenBridge": {
+      "Reference.Validity.WrittenStatus.assess": ["footprint_iff", "reported", "top_paths", "unchanged", "versioned"]
+    },
+    "WrittenTrace": {
+      "Reference.Validity.WrittenBlock.scan": ["recorded"],
+      "evidence": ["laps", "on_path", "witness"]
+    },
+    "WrittenStatus": {
+      "Reference.Validity.WrittenStatus.assess": ["assessed", "atFalse", "body", "exit", "header"],
+      "Reference.Validity.WrittenStatus.status": ["decided"],
+      "stage": ["stage"]
+    },
+    "WrittenLoop": {
+      "Reference.Validity.WrittenLoop.here": ["reached"],
+      "Reference.Validity.WrittenLoop.routes": ["exact_routes", "outer"]
+    },
+    "WrittenExit": {
+      "Reference.Validity.WrittenRepeat.finish": ["finished", "unchanged"],
+      "evidence": ["after", "arrived", "preserved"]
+    },
+    "WrittenVisits": {
+      "Reference.Validity.WrittenVisits.visits": ["to_top"],
+      "evidence": ["all_visits", "arrival", "back", "restored"]
+    },
+    "WrittenBlock": {
+      "Reference.Validity.WrittenBlock.scan": ["paths"]
+    },
+    "WrittenRepeat": {
+      "Reference.Validity.WrittenRepeat.cycles": ["cycle_mem", "unbounded"],
+      "Reference.Validity.WrittenRepeat.ends": ["end_mem"]
+    },
+    "WrittenRoute": {
+      "Reference.Validity.WrittenRoute.close": ["cleanup"],
+      "Reference.Validity.WrittenRoute.seq": ["sequence"],
+      "evidence": ["choice"]
+    },
+    "WrittenEffect": {
+      "Reference.Validity.WrittenEffect.places": ["exact_places"],
+      "Reference.Validity.WrittenEffect.safe": ["append", "reads", "safe_iff"]
+    },
     "CarryCases": {
       "Reference.Validity.CarryLayout.emit": ["cursor", "indexed", "missed"],
       "Reference.Validity.CarryParameter.issue": ["types"],

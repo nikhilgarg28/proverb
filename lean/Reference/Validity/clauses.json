@@ -4512,11 +4512,40 @@
     }
   },
   "elab.loop.writes": {
-    "open": "Derive paths back and exits from written control flow, determine facts read and prove the full rules for conditions, bodies, exits and nested loops.",
+    "complete": "Track one arbitrary entering fact on written control trees with resolved targets, effects and cleanup scopes. Entry, test, body and false branch are separate. The input uses canonical field paths after alias, array, variant and Merged resolution. Target binding, cleanup discovery, admissibility of transfers and new deductions belong to their source judgments.",
     "parts": [
       {
-        "quote": "At the top it is known if no path back writes a place that it reads.",
-        "scope": "Given the writes on relevant paths, count every descendant of a Merged against its root for the loop boundary. For arbitrary resolved field-write footprints supplied by the control-flow judgment, evidence from before the loop survives at its top exactly when every path back preserves its reads. This remains true for any number of iterations in any order.",
+        "quote": "The *top* of a loop is the point where each pass starts: before the condition of a `while`, before a `for` takes its next item, and before the body of a `loop`. A *path back* starts at the top, stays in the loop, and ends at the top again, from the end of the body or from a `continue` of this loop. Paths follow the written control flow, as in `ops.reachable`: no condition is evaluated, so a write under `if false` is on one.",
+        "scope": "Use written alternatives even for literal guards. A pass starts before the test or next step and repeats by body fallthrough or a continue targeting this label. Terminating paths can cross arbitrarily many nested passes.",
+        "exhaustive": "The independent history relation projects exactly to the finite analysis, by structural induction and induction on arbitrary terminating repetitions. Every finite route has a history and every history has a route. No exit is created by a divergent prefix.",
+        "proofs": [
+          "WrittenRoute.sequence",
+          "WrittenRoute.choice",
+          "WrittenRoute.cleanup",
+          "WrittenRepeat.end_mem",
+          "WrittenRepeat.cycle_mem",
+          "WrittenRepeat.unbounded",
+          "WrittenBlock.paths",
+          "WrittenVisits.back",
+          "WrittenVisits.to_top",
+          "WrittenVisits.all_visits",
+          "WrittenVisits.restored",
+          "WrittenVisits.arrival",
+          "WrittenTrace.on_path",
+          "WrittenTrace.laps",
+          "WrittenTrace.witness",
+          "WrittenTrace.recorded",
+          "WrittenLoop.reached",
+          "WrittenLoopCases.literal_false",
+          "WrittenLoopCases.continued",
+          "WrittenExtra.labels",
+          "WrittenExtra.no_exit"
+        ]
+      },
+      {
+        "quote": "A *fact from before the loop* is one that is known when the loop is first entered, for a `for` after its head is evaluated. At the top it is known if no path back writes a place that it reads. A write that no path back passes does not count there, as one followed by a `return`, by a `?` that leaves the loop, or by a `break` of this loop. It does not count either when a loop around this one comes to it again, since the loop is then entered anew.",
+        "scope": "Evaluate the head once before entry. At the header require preservation only on paths back to this top. A later outer visit is a new entry. Returning, propagating failure and breaking do not themselves return to the header.",
+        "exhaustive": "For each proposition the criterion quantifies over exactly the histories that come back. It agrees with place versions and with the earlier fact table for any summary covering exactly the writes of those paths.",
         "authority": {
           "chapter": "spec/49-proposed-drop-contracts.md",
           "rfc": "0049",
@@ -4532,13 +4561,7 @@
           "VersionLoop.reorder",
           "VersionLoop.repeated",
           "VersionLoop.unwritten",
-          "VersionLoop.written_field"
-        ]
-      },
-      {
-        "quote": "A write that no path back passes does not count there, as one followed by a `return`, by a `?` that leaves the loop, or by a `break` of this loop. It does not count either when a loop around this one comes to it again, since the loop is then entered anew.",
-        "scope": "Select just writes on the supplied back edges and prove the effect on all current propositions. A break, abort or return is not itself a path back.",
-        "proofs": [
+          "VersionLoop.written_field",
           "JoinFactFresh.back",
           "JoinFactFresh.known",
           "JoinFactLoop.back_edge",
@@ -4547,10 +4570,97 @@
           "JoinFactLoop.independent",
           "JoinFactExamples.writes_other",
           "JoinFactExamples.writes",
-          "JoinFactExamples.back_only"
+          "JoinFactExamples.back_only",
+          "WrittenBridge.top_paths",
+          "WrittenBridge.unchanged",
+          "WrittenBridge.footprint_iff",
+          "WrittenBridge.versioned",
+          "WrittenBridge.reported",
+          "WrittenStatus.header",
+          "WrittenLoopCases.indexing",
+          "WrittenLoopCases.break_header",
+          "WrittenLoopCases.from_for",
+          "WrittenLoopCases.inside_if",
+          "WrittenLoopCases.match_arm",
+          "WrittenLoopCases.once",
+          "WrittenLoopCases.stale_index",
+          "WrittenLoopCases.for_head",
+          "WrittenExtra.propagate",
+          "WrittenExtra.labels"
+        ]
+      },
+      {
+        "quote": "After the top a pass knows what any code there would: what a condition, or taking the next item, writes is forgotten in the body, in the first pass too. At the condition-false exit, and at the start of the `else` block, a fact from before the loop is known if neither a path back nor the way from the top to there writes a place that it reads. The code after the loop knows it if no path back writes such a place, and neither does a way from the top to the end of the loop: to a `break`, or through the false condition and the whole `else` block.",
+        "scope": "Account for test and item effects on the first pass too. Distinguish the start of else from the whole natural exit. A local break reaches only the final join. Facts provided by the false condition begin a separate history.",
+        "exhaustive": "On each reachable site the old fact survives exactly if every earlier lap and every path to that site preserves it. The stage distinguishes no arrival, loss and retention for every choice of point and origin. It composes recursively as a nested block.",
+        "proofs": [
+          "WrittenExit.finished",
+          "WrittenExit.unchanged",
+          "WrittenExit.preserved",
+          "WrittenExit.arrived",
+          "WrittenExit.after",
+          "WrittenLoop.reached",
+          "WrittenLoop.exact_routes",
+          "WrittenLoop.outer",
+          "WrittenStatus.decided",
+          "WrittenStatus.assessed",
+          "WrittenStatus.header",
+          "WrittenStatus.body",
+          "WrittenStatus.atFalse",
+          "WrittenStatus.exit",
+          "WrittenLoopCases.first_test",
+          "WrittenLoopCases.returned",
+          "WrittenLoopCases.break_exit",
+          "WrittenLoopCases.else_write",
+          "WrittenLoopCases.inner_break",
+          "WrittenExtra.fresh",
+          "WrittenExtra.invalidated",
+          "WrittenLoopCases.for_head"
+        ]
+      },
+      {
+        "quote": "A path writes a place that it assigns or moves out, that it lends by `&mut`, to a call, a closure or an alias, whether or not anything is written through the loan, and that the end of a scope on it writes, by a `drop` or the exit of a `using`. The scopes that a `continue`, `break` or `return` leaves are on its path. Where only a part of a place is written, `elab.join` and `logic.version` say what counts. The rule is about places alone: a kept binding that the loop assigns, on whichever path, is still proved on entry (`logic.kept.loop`). ``` while i < 10 { let mut j = 0; while j < 5 { if v[i] == j { i = i + 1; return i; } // i < 10 is known in v[i] j = j + 1; } i = i + 1; } ```",
+        "scope": "Collect assignments, moves, all three sources of mutable loans and the writes of drop and using on crossed scopes. Compare all places read by the fact. Separately check the entry of every assigned kept binding, including a write on a returning path.",
+        "exhaustive": "Effect coverage is by constructors, with exact preservation at every version store. The joint stage proves necessary and sufficient admission and exact error conditions for arbitrary typed kept stores. An unmodified ordinary fact cannot waive a kept entry check.",
+        "proofs": [
+          "WrittenEffect.exact_places",
+          "WrittenEffect.safe_iff",
+          "WrittenEffect.reads",
+          "WrittenEffect.append",
+          "WrittenCarry.accepted",
+          "WrittenCarry.rejected_at",
+          "WrittenCarry.always",
+          "WrittenRoute.cleanup",
+          "WrittenTrace.recorded",
+          "WrittenLoopCases.assigned_on_return",
+          "WrittenLoopCases.unused_loan",
+          "WrittenExtra.cleanup",
+          "WrittenExtra.fields",
+          "WrittenLoopCases.indexing"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus-packages/loop-labels/write-in-false-branch.reject.json": "WrittenLoopCases.literal_false",
+      "litmus-packages/loop-labels/write-then-break.reject.json": "WrittenLoopCases.break_exit",
+      "litmus-packages/loop-labels/write-then-leave-else.accept.json": "WrittenLoopCases.returned",
+      "litmus-packages/loop-labels/write-then-repeat.reject.json": "WrittenLoopCases.stale_index",
+      "litmus-packages/loop-labels/write-then-return.accept.json": "WrittenLoopCases.indexing",
+      "litmus-packages/loop-writes/break-after-write.accept.json": "WrittenLoopCases.break_header",
+      "litmus-packages/loop-writes/condition-writes.reject.json": "WrittenLoopCases.first_test",
+      "litmus-packages/loop-writes/continue-after-write.reject.json": "WrittenLoopCases.continued",
+      "litmus-packages/loop-writes/else-writes.reject.json": "WrittenLoopCases.else_write",
+      "litmus-packages/loop-writes/for-head-writes.reject.json": "WrittenLoopCases.for_head",
+      "litmus-packages/loop-writes/for-return.accept.json": "WrittenLoopCases.from_for",
+      "litmus-packages/loop-writes/inner-loop-writes.reject.json": "WrittenLoopCases.inner_break",
+      "litmus-packages/loop-writes/kept-binding-on-leaving-path.reject.json": "WrittenLoopCases.assigned_on_return",
+      "litmus-packages/loop-writes/leave-inside-if.accept.json": "WrittenLoopCases.inside_if",
+      "litmus-packages/loop-writes/leave-inside-match.accept.json": "WrittenLoopCases.match_arm",
+      "litmus-packages/loop-writes/loan-in-loop.reject.json": "WrittenLoopCases.unused_loan",
+      "litmus-packages/loop-writes/never-repeats.accept.json": "WrittenLoopCases.once",
+      "litmus/logic-facts/exits-else-writes-other.accept.prvb": "WrittenExtra.fresh",
+      "litmus/logic-facts/exits-else-writes.reject.prvb": "WrittenExtra.invalidated"
+    }
   },
   "erase.phantom": {
     "complete": "After classification, erase by role at the resolved leaves of values and call boundaries. Separate evaluation and reborrow checks from payload transfer. This judgment takes the class of a type as input. Which runtime enum declarations can acquire that class is tracked under types.class.phantom. Raw borrows remain second class. The stored-reference convention applies to runtime pointer storage, without licensing a new source form.",
@@ -12626,7 +12736,8 @@
           "LoopExitUse.order",
           "LoopExitGives.common",
           "LoopExitPromises.composed",
-          "LoopExitEarlier.leaves"
+          "LoopExitEarlier.leaves",
+          "WrittenBridge.reported"
         ]
       },
       {
@@ -12944,7 +13055,9 @@
           "LoopExitEarlier.matching",
           "LoopExitEarlier.changed",
           "LoopExitEarlier.leaves",
-          "LoopExitEarlier.confined"
+          "LoopExitEarlier.confined",
+          "WrittenExtra.fresh",
+          "WrittenExtra.invalidated"
         ]
       }
     ],
@@ -13809,7 +13922,11 @@
           "CarryLayout.keys",
           "CarryHistory.each_argument",
           "CarryFlow.required_iff",
-          "CarryCases.missed"
+          "CarryCases.missed",
+          "WrittenCarry.accepted",
+          "WrittenCarry.rejected_at",
+          "WrittenCarry.always",
+          "WrittenLoopCases.assigned_on_return"
         ]
       },
       {
@@ -17178,7 +17295,11 @@
           "CarryHistory.from_trace",
           "CarryHistory.stale",
           "CarrySchedule.instantiated",
-          "CarryCases.types"
+          "CarryCases.types",
+          "WrittenEffect.reads",
+          "WrittenBridge.unchanged",
+          "WrittenBridge.versioned",
+          "WrittenExtra.fields"
         ]
       },
       {

@@ -733,6 +733,33 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Which writes make a loop forget a fact
+
+[WrittenTrace](WrittenTrace.lean) records whole effect histories without
+knowing the proposition under review. A path has a destination and can
+take arbitrarily many laps of a nested loop. The
+[finite analysis](WrittenBlock.lean) keeps just the destination and
+whether any write overlapped a read of this particular proposition.
+Every history has its projected result and every reported result has a
+history. A [single dirty lap](WrittenRepeat.lean) suffices to represent
+all repetitions that lose the fact. It cannot manufacture an exit.
+
+[WrittenStatus](WrittenStatus.lean) distinguishes an unreachable point
+from loss and preservation. Entry follows the head of a `for`. The top
+precedes the condition or next item. A break can change the result after
+a loop without affecting the top or the start of `else`.
+[WrittenBridge](WrittenBridge.lean) relates actual paths to place
+versions and the earlier join table. [WrittenCarry](WrittenCarry.lean)
+still checks the entry of every assigned kept binding.
+
+[WrittenLoopCases](WrittenLoopCases.lean) and
+[WrittenExtra](WrittenExtra.lean) cover the 19 linked examples,
+including old evidence versus fresh evidence from the false test.
+Additional controls cover cleanup, propagation, labels, field paths
+and divergence. These are resolved control trees with canonical places,
+loan destinations, crossed scopes and transfer targets. This proof
+does not extract them from source or establish a compiler correspondence.
+
 ### Elaboration of kept loop parameters
 
 [CarryFlow](CarryFlow.lean) derives the assigned keys from the writes on

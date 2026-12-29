@@ -8858,5 +8858,65 @@
         "scope": "A written transport produces a valid parameter argument with the same identity at the full destination type."
       }
     ]
+  },
+  "Written loop paths and incoming evidence": {
+    "rules": [
+      "elab.loop.writes",
+      "logic.facts.exits",
+      "logic.facts.loop-exit",
+      "logic.kept.loop",
+      "logic.version"
+    ],
+    "open": "Connect resolved target and cleanup construction to raw syntax, and compare the concrete elaborator and Core join lists against those paths.",
+    "evidence": [
+      {
+        "proof": "WrittenBridge.unchanged",
+        "rules": [
+          "elab.loop.writes",
+          "logic.version"
+        ],
+        "scope": "Top retention agrees with reading the fact at the entry versions and at the end of each actual path back."
+      },
+      {
+        "proof": "WrittenBridge.versioned",
+        "rules": [
+          "elab.loop.writes",
+          "logic.version"
+        ],
+        "scope": "Any path summary with the same union of back writes gives the same version decision."
+      },
+      {
+        "proof": "WrittenBridge.reported",
+        "rules": [
+          "elab.loop.writes",
+          "logic.facts.exits"
+        ],
+        "scope": "An ordinary incoming proposition agrees with the exit table at the loop top whenever its back edges cover precisely those writes."
+      },
+      {
+        "proof": "WrittenExtra.fresh",
+        "rules": [
+          "elab.loop.writes",
+          "logic.facts.loop-exit"
+        ],
+        "scope": "Although earlier passes changed the old proposition, the false test provides a new fact which survives an unrelated write."
+      },
+      {
+        "proof": "WrittenExtra.invalidated",
+        "rules": [
+          "elab.loop.writes",
+          "logic.facts.loop-exit"
+        ],
+        "scope": "A write to the guard in the else arm invalidates that newly established proof."
+      },
+      {
+        "proof": "WrittenCarry.always",
+        "rules": [
+          "elab.loop.writes",
+          "logic.kept.loop"
+        ],
+        "scope": "Any assigned kept binding requires a correct entry term regardless of the ordinary fact, site, or destination of the assigning path."
+      }
+    ]
   }
 }

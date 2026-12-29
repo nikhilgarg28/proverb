@@ -3389,6 +3389,27 @@ example : RuleTask.apply (some (Transforms.CarryLayout.stage (template chain) he
     .pending = .reject .notReestablished := rfl
 end
 
+section
+open Validity.WrittenLoopCases (returning breaking small plain skip)
+open Validity.CarryCases (family good)
+
+example : RuleTask.apply (some (Transforms.WrittenStatus.stage
+    ⟨breaking,small,.entered,.body⟩)) .pending = .advance (.filled .known) := rfl
+
+example : RuleTask.apply (some (Transforms.WrittenStatus.stage
+    ⟨breaking,small,.entered,.after⟩)) .pending = .advance (.filled .lost) := rfl
+
+example : RuleTask.apply (some (Transforms.WrittenStatus.stage
+    ⟨plain skip,small,.entered,.after⟩)) .pending = .advance (.filled .unreachable) := rfl
+
+example : RuleTask.apply (some (Transforms.WrittenCarry.stage family
+    (⟨returning,small,.entered,.top⟩,good))) .pending = .advance (.filled (.known,[0,1])) := rfl
+
+example : RuleTask.apply (some (Transforms.WrittenCarry.stage family
+    (⟨returning,small,.entered,.top⟩,{good with entry := Validity.CarryCases.here [] [1] 10})))
+    .pending = .reject .entryMismatch := rfl
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -3857,7 +3878,14 @@ run_cmd do
         `Reference.Validity.CarryParameter, `Reference.Validity.CarryGate,
         `Reference.Validity.CarryLayout, `Reference.Validity.CarryHistory,
         `Reference.Validity.CarryFlow, `Reference.Validity.CarryPermission,
-        `Reference.Validity.CarrySchedule, `Reference.Validity.CarryCases].any
+        `Reference.Validity.CarrySchedule, `Reference.Validity.CarryCases,
+        `Reference.Validity.WrittenEffect, `Reference.Validity.WrittenRoute,
+        `Reference.Validity.WrittenRepeat, `Reference.Validity.WrittenBlock,
+        `Reference.Validity.WrittenVisits, `Reference.Validity.WrittenExit,
+        `Reference.Validity.WrittenLoop, `Reference.Validity.WrittenStatus,
+        `Reference.Validity.WrittenTrace, `Reference.Validity.WrittenBridge,
+        `Reference.Validity.WrittenCarry, `Reference.Validity.WrittenLoopCases,
+        `Reference.Validity.WrittenExtra].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do
