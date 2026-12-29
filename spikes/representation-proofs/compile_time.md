@@ -156,3 +156,107 @@ To reproduce the `reuse` samples, set NEW to the first fix and run
 ```sh
 taskset -c 4 python3 "$bench" "$OLD" "$NEW" --samples 31 --std-samples 5 --cases coerce ordinary fixed varied std --timings
 ```
+
+### Release with reuse across bodies
+
+These are paired runs of #914 and `4c5a4e90` after both release builds
+finished, with other test and profiling jobs paused. The second column
+pair is process CPU, including startup. The last pair is elapsed time
+in `chapter13-check` in the same runs. Times are milliseconds.
+
+| Workload | #914 CPU | New CPU | Change | #914 Core | New Core | Change |
+|---|---:|---:|---:|---:|---:|---:|
+| Scalar | 297.36 | 280.72 | −5.59% | 40.34 | 40.21 | −0.33% |
+| Ordinary | 240.25 | 229.57 | −4.44% | 11.06 | 11.22 | +1.45% |
+| Fixed | 316.57 | 295.91 | −6.53% | 53.38 | 52.66 | −1.34% |
+| Varied | 403.25 | 401.07 | −0.54% | 133.91 | 124.85 | −6.77% |
+| Cold std | 13,878.91 | 16,351.78 | +17.82% | – | – | – |
+
+The scalar and varying-length regressions disappeared. On cold std
+only two pairs exceeded 5%, but the ratio of the medians was over
+budget. The median paired increase was 4.77%. Repeat cold std on
+a second CPU with 11 pairs to check that result.
+
+An additional stress test uses two workers. The variation was again
+large. On the fixed workload the median pair showed a 4.25% decrease
+despite the larger median in the new column. Repeat with 31 pairs.
+
+| Two workers | #914 CPU | New CPU | Change | #914 Core | New Core | Change |
+|---|---:|---:|---:|---:|---:|---:|
+| Scalar | 400.54 | 418.13 | +4.39% | 50.89 | 55.47 | +8.99% |
+| Ordinary | 310.38 | 297.51 | −4.15% | 17.65 | 16.13 | −8.59% |
+| Fixed | 666.79 | 728.68 | +9.28% | 124.70 | 142.49 | +14.26% |
+| Varied | 700.84 | 817.89 | +16.70% | 143.40 | 153.35 | +6.94% |
+
+Set NEW to the worker-local fix. The raw samples label these two runs
+`parallel` and `parallel-2` respectively. The suffix indicates a run with
+two workers.
+
+```sh
+taskset -c 3 python3 "$bench" "$OLD" "$NEW" --samples 31 --std-samples 5 --cases coerce ordinary fixed varied std --timings
+taskset -c 2,3 python3 "$bench" "$OLD" "$NEW" --samples 11 --cases coerce ordinary fixed varied --timings --threads 2
+```
+
+### Repeats
+
+On CPU 2 the cold std repeat measured **16,623.60 ms** on #914 and
+**16,305.37 ms** on the pilot (−1.91%). Two of 11 pairs exceeded 5%.
+Pooling the five original pairs on CPU 3 and the 11 repeat pairs yields
+a 0.77% increase in the ratio of medians, and a 1.65% increase in the
+median paired ratio. The cold std slowdown did not reproduce. Keep both
+runs because their spread is large.
+
+The labels are `cold-repeat` and `parallel-2-repeat`, respectively.
+
+```sh
+taskset -c 2 python3 "$bench" "$OLD" "$NEW" --samples 11 --cases std
+taskset -c 2,3 python3 "$bench" "$OLD" "$NEW" --samples 31 --cases coerce ordinary fixed varied --timings --threads 2
+```
+
+| Two workers, 31 pairs | #914 CPU | New CPU | Change | #914 Core | New Core | Change |
+|---|---:|---:|---:|---:|---:|---:|
+| Scalar | 455.35 | 418.87 | −8.01% | 60.70 | 61.74 | +1.71% |
+| Ordinary | 310.45 | 285.70 | −7.97% | 17.79 | 15.92 | −10.48% |
+| Fixed | 486.48 | 489.04 | +0.53% | 96.84 | 97.56 | +0.74% |
+| Varied | 485.18 | 524.79 | +8.16% | 92.86 | 98.43 | +5.99% |
+
+The varied workload with two workers exceeded 5% in 22 of 31 CPU pairs,
+so the wider migration remains on hold at this revision. A further 31
+pairs on that workload measured medians of 632.00 and 691.85 ms CPU.
+Here are the stage samples retained from the JSON reports (`stages-2`).
+The same input and flags apply. This profile reuses a separate checked
+sysroot for each driver. Each invocation uses its own item cache.
+
+| Stage | #914 wall (ms) | New wall (ms) |
+|---|---:|---:|
+| Generic growth | 3.73 | 5.97 |
+| Core | 123.94 | 130.96 |
+| Erase | 44.61 | 75.75 |
+| Backend preparation | 2.09 | 4.90 |
+
+### Instruction cross-check
+
+For each row, the same script input was checked once per release with
+a warm sysroot and a fresh item cache. Cachegrind 3.27.1 counts the whole
+process (`--tool=cachegrind --cache-sim=no --branch-sim=no`). This host
+needed the profiled child to use the fallback read of `/proc/self/auxv`
+for Valgrind to supply guest addresses. Native timings have no such
+setting. Two-worker instruction counts include scheduling and can vary.
+This experiment and the repository's per-stage CI instruction gate
+measure different things.
+
+| Workload | Workers | #914 instructions | Worker reuse | Change |
+|---|---:|---:|---:|---:|
+| Scalar | 1 | 1,296,396,798 | 1,294,370,840 | −0.16% |
+| Ordinary | 1 | 1,081,708,472 | 1,083,340,686 | +0.15% |
+| Fixed | 1 | 1,415,251,699 | 1,417,838,975 | +0.18% |
+| Varied | 1 | 1,772,649,958 | 1,796,470,771 | +1.34% |
+| Fixed | 2 | 1,762,799,160 | 1,768,082,666 | +0.30% |
+| Varied | 2 | 1,774,768,130 | 1,898,651,884 | +6.98% |
+
+The two-worker instruction difference between fixed and varying lengths
+suggests repeated work per type. On a small three-element conversion
+the C backend emitted five function bodies instead of two. The extra
+functions pass arguments and type records to a shared conversion.
+The next optimization can avoid generating those calls after checking
+the entire library body.
