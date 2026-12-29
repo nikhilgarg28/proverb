@@ -4,7 +4,7 @@
 
 use super::check::Chk;
 use super::error::{CoreError, Rule};
-use super::functions::{Body, Functions};
+use super::functions::Body;
 use super::kernel::{lead, usize_max};
 use super::lookup::declared;
 use super::naming::Table;
@@ -295,7 +295,10 @@ impl<'p> Consts<'p> {
             }
             Table::Impl => {
                 let i = &p.impls[i];
-                let decl = i.members.first().map_or(&i.r#trait, |(_, f)| f);
+                let decl = i
+                    .members
+                    .first()
+                    .map_or(i.r#trait.as_str(), |(_, f)| f.as_str());
                 let head = std::iter::once(&i.ty).chain(&i.args);
                 let types = head.chain(i.assoc_tys.iter().map(|(_, t)| t));
                 self.declaration(decl, &i.type_params, types)?;
@@ -309,10 +312,10 @@ impl<'p> Consts<'p> {
         self.declaration(name, &sig.type_params, sig.signature_types())
     }
 
-    pub fn body(&self, job: &Body<'_>) -> Chk<()> {
-        let scope = &job.sig.type_params;
+    /// The body of a function with the type parameters `scope`.
+    pub fn body(&self, scope: &[TyParam], body: &Stmt) -> Chk<()> {
         let mut ok = true;
-        written(job.body, &mut |w| {
+        written(body, &mut |w| {
             ok = ok
                 && match w {
                     Written::Ty(Ty::Const { arg }) | Written::Const(arg) => self.arg(scope, arg),
@@ -321,7 +324,7 @@ impl<'p> Consts<'p> {
         });
         match ok {
             true => Ok(()),
-            false => Err(misplaced().in_decl(job.name)),
+            false => Err(misplaced()),
         }
     }
 }
@@ -336,15 +339,29 @@ fn misplaced() -> CoreError {
     )
 }
 
-/// `core.check.const` for every type the program writes after those of the
-/// checked library `base` it extends. A const parameter has no bounds and no
-/// marks, and a trait's member takes none.
-pub(super) fn consts_ok(
-    functions: &Functions<'_>,
-    st: &mut Store,
-    p: &Program,
-    base: Option<&Program>,
-) -> Chk<()> {
+/// The error of a program whose check ended with `error`: the written
+/// constants of `bodies` are checked before anything else about them, so a
+/// misplaced one is reported first. A check that succeeds has looked at them
+/// where it read each body.
+pub(super) fn first_error<'p>(
+    p: &'p Program,
+    bodies: impl IntoIterator<Item = Body<'p>>,
+    error: CoreError,
+) -> CoreError {
+    let consts = Consts::of(p);
+    let misplaced = |job: Body<'p>| {
+        let checked = consts.body(&job.sig.type_params, &job.body.read());
+        checked.err().map(|e| e.in_decl(job.name))
+    };
+    let mut bodies = bodies.into_iter().filter(|job| !job.checked);
+    bodies.find_map(misplaced).unwrap_or(error)
+}
+
+/// `core.check.const` for every type that the declarations of the program
+/// write, after those of the checked library `base` it extends. A const
+/// parameter has no bounds and no marks, and a trait's member takes none.
+/// What a body writes is checked with the body ([`Consts::body`]).
+pub(super) fn consts_ok(st: &mut Store, p: &Program, base: Option<&Program>) -> Chk<()> {
     let consts = Consts::of(p);
     let after = |n: fn(&Program) -> usize| base.map_or(0, n);
     for (table, rows) in [
@@ -363,5 +380,5 @@ pub(super) fn consts_ok(
     for (name, sig) in sigs {
         consts.signature(name, sig)?;
     }
-    (functions.jobs(base).filter(|job| !job.checked)).try_for_each(|job| consts.body(&job))
+    Ok(())
 }

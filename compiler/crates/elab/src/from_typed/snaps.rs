@@ -101,7 +101,7 @@ impl Env {
             let family = found.iter().filter(same);
             if !(family.clone()).any(|(.., o)| o.is_some_and(|o| o.args == b.args)) {
                 let slot = k::slot_trait(&b.r#trait, family.count());
-                found.push((slot, b.r#trait.clone(), Some(b)));
+                found.push((slot, b.r#trait.to_string(), Some(b)));
             }
         }
         for b in &q.bounds {
@@ -149,7 +149,7 @@ impl Env {
         let mut names: Vec<_> = ps
             .iter()
             .filter(|p| p.any_level)
-            .map(|p| p.name.clone())
+            .map(|p| p.name.to_string())
             .collect();
         for p in ps {
             for (key, iface, bound) in self.slots(p) {

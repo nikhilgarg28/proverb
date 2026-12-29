@@ -1,0 +1,18 @@
+{
+  "question": "May a program give up a claim that isn't known to be to nothing?",
+  "spec": [
+    "corp.trait",
+    "env.birth"
+  ],
+  "rfc": "0174",
+  "issue": "issues/steps-of-claims.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::corp::end_claim;\nuse foundation::logical::Snap;\nuse foundation::mem::{FULL, Loc};\nuse std::heap::{Grant, Slot};\n\nfn lose<T: ?Discard, a: Loc>(full: Grant<T, a, FULL>) {\n    let s: Snap<Slot<T>> = Grant::slot(snap!(full));\n    let claim = full.into_holding(s);\n    end_claim(claim)\n}\n\nfn main() -> u32 { 0 }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove"
+  }
+}

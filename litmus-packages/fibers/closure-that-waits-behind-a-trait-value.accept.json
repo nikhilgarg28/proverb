@@ -1,0 +1,13 @@
+{
+  "question": "May a method with a type parameter of its own be called through a trait value with a closure that waits?",
+  "spec": [
+    "fiber.cut.which"
+  ],
+  "rfc": "0175",
+  "issue": "issues/memory-of-a-waiting-fiber.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::task;\n\ntrait Each {\n    fn each<F: FnMut(u32)>(&self, f: &mut F);\n}\n\nstruct Pair { a: u32, b: u32 }\n\nimpl Each for Pair {\n    fn each<F: FnMut(u32)>(&self, f: &mut F) {\n        f(self.a);\n        f(self.b);\n    }\n}\n\nfn slowly(all: &Any<|S: Each| -> Box<S>>) needs(&mut Suspend) {\n    let Any::<S>(items) = &all;\n    items.each(&mut [&mut Suspend] |n| task::yield_now());\n}\n"
+  }
+}

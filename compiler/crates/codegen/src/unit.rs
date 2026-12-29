@@ -1,7 +1,7 @@
 //! Closed native work items. Numbering is local to an item, in first-use
 //! order. A call or function address imports a name and signature only.
 //! Static operands import an image symbol, including witness tables.
-use super::{Prepared, VerifiedProgram, native_layout};
+use super::{Binding, Prepared, VerifiedProgram, native_layout, validate_binding};
 use proverb_erase::*;
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -12,9 +12,13 @@ use std::sync::{Arc, Mutex, OnceLock};
 /// One function in arenas of its own, with the signatures, types and data
 /// that it refers to.
 #[derive(Debug, PartialEq)]
-pub struct Unit(Program);
+pub struct Unit {
+    program: Program,
+    binding: Option<Binding>,
+}
 
-fn symbol(p: &Program, id: usize) -> String {
+/// What a function is called wherever its unit is.
+pub fn unit_symbol(p: &Program, id: usize) -> String {
     blake3::Hash::from(p.function_symbol(id))
         .to_hex()
         .to_string()
@@ -33,13 +37,18 @@ impl Unit {
 
     /// Local definition first, then imports in first-use order.
     pub fn symbols(&self) -> Vec<String> {
-        (0..self.0.functions.len())
-            .map(|id| symbol(&self.0, id))
+        (0..self.program.functions.len())
+            .map(|id| unit_symbol(&self.program, id))
             .collect()
     }
 
     pub fn program(&self) -> &Program {
-        &self.0
+        &self.program
+    }
+
+    /// What its function is if that has no body.
+    pub fn binding(&self) -> Option<&Binding> {
+        self.binding.as_ref()
     }
 }
 
@@ -56,6 +65,7 @@ pub struct UnitPlan {
 // header and digest to the next revision without pinning old statements.
 struct Recipe {
     header: Program,
+    binding: Option<Binding>,
     relocations: Vec<(usize, usize)>,
     digest: OnceLock<[u8; 32]>,
 }
@@ -71,9 +81,28 @@ pub(super) struct Plans {
     current: Mutex<HashMap<usize, Slot>>,
     // Selected bodies may never be demanded. Their qualification contains
     // neither a plan nor references into the previous arena.
-    qualified: Mutex<HashMap<usize, Qualification>>,
+    qualified: Mutex<Qualified>,
     prior: HashMap<usize, Arc<Recipe>>,
     directory: Mutex<Option<Directory>>,
+}
+
+#[derive(Clone, Default)]
+struct Qualified {
+    bodies: HashMap<usize, Qualification>,
+    /// By function, whether some qualified body has ever referred to it.
+    referred: Vec<bool>,
+}
+
+impl Qualified {
+    fn insert(&mut self, root: usize, body: Qualification, p: &Program) {
+        self.referred.resize(p.functions.len(), false);
+        super::references(&p.functions[root], |reference| {
+            if let super::Reference::Function(id) = reference {
+                self.referred[id] = true;
+            }
+        });
+        self.bodies.insert(root, body);
+    }
 }
 
 struct Resolution {
@@ -82,7 +111,7 @@ struct Resolution {
 }
 
 impl Plans {
-    /// Called only for a verified patch with identical publication overrides.
+    /// Called only for a verified patch, before other publication overrides.
     /// Every number keeps its meaning, and a function that refers to another
     /// declaration than before is in the patch. Initializers never enter
     /// plans.
@@ -126,13 +155,11 @@ impl Plans {
             }
         }
         for id in &patch.functions {
-            if let Some(d) = &mut directory
-                && ir.functions[*id].body.is_some()
-            {
-                d.invalidate(*id, &qualified);
+            if let Some(d) = &mut directory {
+                d.invalidate(*id, &qualified.bodies);
             }
             prior.remove(id);
-            qualified.remove(id);
+            qualified.bodies.remove(id);
         }
         Self {
             index,
@@ -141,6 +168,22 @@ impl Plans {
             qualified: Mutex::new(qualified),
             ..Default::default()
         }
+    }
+
+    /// The same program publishes these functions differently. A unit has the
+    /// linkage of its own function, and none refers to a published one.
+    pub(super) fn republish(&mut self, functions: impl Iterator<Item = usize>) {
+        let qualified = self.qualified.get_mut().expect("qualifications");
+        for id in functions {
+            if qualified.referred.get(id).is_some_and(|&referred| referred) {
+                *self = Self::default();
+                return;
+            }
+            self.prior.remove(&id);
+            qualified.bodies.remove(&id);
+        }
+        self.index.exports = OnceLock::new();
+        *self.directory.get_mut().expect("unit directory") = None;
     }
 
     fn resolve(&self, request: &UnitRequest) -> Resolution {
@@ -163,7 +206,8 @@ impl Plans {
                 });
             }
             reused = false;
-            UnitPlan::localize(request)
+            let (root, binding) = (request.root, request.binding.clone());
+            UnitPlan::localize(&request.source, root, binding, request.qualification)
         });
         Resolution { slot, reused }
     }
@@ -175,6 +219,7 @@ impl Plans {
 pub struct UnitRequest {
     source: Arc<Program>,
     root: usize,
+    binding: Option<Binding>,
     qualification: Qualification,
     reused_qualification: bool,
     plans: Arc<Plans>,
@@ -224,13 +269,31 @@ pub struct ImageDefinition {
 #[derive(PartialEq, Eq)]
 enum ImageWord {
     Function([u8; 32]),
+    Data([u8; 32]),
     Size(u32),
     Align(u32),
     IsPointer(bool),
     Literal(Operand),
 }
 
+/// Layouts that some units of a program needed, for the next ones.
+#[derive(Default)]
+pub struct Layouts(native_layout::SelectedLayouts);
+
 impl ImageData {
+    /// Initialized data that units can read, if it needs nothing but units.
+    pub fn of(verified: &VerifiedProgram, id: usize) -> Option<Self> {
+        let p = &verified.program;
+        let mut layouts = native_layout::SelectedLayouts::new();
+        eligible_data(id, p, &mut layouts)?;
+        let entries = vec![];
+        Some(Self {
+            source: p.clone(),
+            id,
+            data: Arc::new(DataPlan { layouts, entries }),
+        })
+    }
+
     /// Qualification established layouts for both the item and its operands.
     pub fn definition(&self) -> ImageDefinition {
         let layout = |ty| self.layout(ty).expect("qualified initializer layout");
@@ -244,6 +307,7 @@ impl ImageData {
                     Operand::Function(id) => {
                         ImageWord::Function(self.program().function_symbol(*id))
                     }
+                    Operand::Address(id) => ImageWord::Data(self.program().data_symbol(*id)),
                     Operand::SizeOf(t) => ImageWord::Size(layout(*t).size),
                     Operand::AlignOf(t) => ImageWord::Align(layout(*t).align),
                     Operand::IsPointer(t) => ImageWord::IsPointer(self.program().is_pointer(*t)),
@@ -289,23 +353,7 @@ fn selected_data(
     // only through an address or shared argument. Prepared follows
     // function addresses recursively, even through other tables.
     for id in input.emitted_statics() {
-        let data = &p.statics[id];
-        // An image holds constants only: a program that writes a static is
-        // compiled as a whole.
-        if p.writes_static(data) {
-            return None;
-        }
-        eligible_type(data.ty, p, &mut layouts)?;
-        for word in &data.init {
-            match word {
-                Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::IsPointer(t) => {
-                    eligible_type(*t, p, &mut layouts)?
-                }
-                Operand::Function(f) if p.functions[*f].linkage.is_internal() => {}
-                o if literal(o) => {}
-                _ => return None,
-            }
-        }
+        eligible_data(id, p, &mut layouts)?;
     }
     Some(layouts)
 }
@@ -341,27 +389,39 @@ impl DataPlan {
     }
 }
 
+/// What a selected function without a body is. An image has no functions but
+/// those of its program and its runtime.
+fn runtime_binding(input: &Prepared<'_>, root: usize) -> Option<Binding> {
+    let f = &input.program().functions[root];
+    let binding = f.body.is_none().then(|| &input.options().bindings[&f.name]);
+    binding.cloned()
+}
+
 fn qualify(
     verified: &VerifiedProgram,
     root: usize,
+    binding: Option<&Binding>,
     layouts: &mut native_layout::SelectedLayouts,
 ) -> Option<(Qualification, bool)> {
+    if let Some(Binding::External(_)) = binding {
+        return None;
+    }
     let p = &verified.program;
     let table = &verified.plans.qualified;
-    let old = table.lock().expect("qualifications").get(&root).copied();
+    let old = table
+        .lock()
+        .expect("qualifications")
+        .bodies
+        .get(&root)
+        .copied();
     let reused_qualification = old.is_some();
     let qualification = match old {
         Some(q) => q,
         None => {
             // Qualify outside the table lock. All referenced functions
             // still have to be selected and all data checked above.
-            let source = &p.functions[root];
-            source.body?;
-            for ty in std::iter::once(source.result).chain(source.locals.iter().map(|l| l.ty)) {
-                eligible_type(ty, p, layouts)?;
-            }
-            let q = eligible_body(root, p, layouts)?;
-            table.lock().expect("qualifications").insert(root, q);
+            let q = eligible_function(root, p, binding, layouts)?;
+            table.lock().expect("qualifications").insert(root, q, p);
             q
         }
     };
@@ -415,6 +475,8 @@ pub struct UnitCatalog {
     directory: Directory,
     fresh: HashSet<usize>,
     reused: bool,
+    /// Of the selected functions without a body.
+    bindings: HashMap<usize, Binding>,
 }
 
 impl UnitCatalog {
@@ -438,7 +500,8 @@ impl UnitCatalog {
         let mut layouts = native_layout::SelectedLayouts::new();
         let mut fresh = HashSet::new();
         let mut slots = |root| {
-            let (q, hit) = qualify(verified, root, &mut layouts)?;
+            let binding = runtime_binding(input, root);
+            let (q, hit) = qualify(verified, root, binding.as_ref(), &mut layouts)?;
             if !hit {
                 fresh.insert(root);
             }
@@ -457,7 +520,11 @@ impl UnitCatalog {
                 if !p.functions[root].linkage.is_internal() {
                     symbols.external.push(root);
                 }
-                if symbols.functions.insert(symbol(p, root), root).is_some() {
+                if symbols
+                    .functions
+                    .insert(unit_symbol(p, root), root)
+                    .is_some()
+                {
                     return None;
                 }
             }
@@ -471,7 +538,10 @@ impl UnitCatalog {
         };
         directory.data.provision(verified, provision)?;
         *table.lock().expect("unit directory") = Some(directory.clone());
+        let declared = input.selection.declarations.iter();
+        let bindings = declared.filter_map(|&id| Some((id, runtime_binding(input, id)?)));
         Some(Self {
+            bindings: bindings.collect(),
             verified: verified.clone(),
             directory,
             fresh,
@@ -492,7 +562,7 @@ impl UnitCatalog {
             .symbols
             .external
             .iter()
-            .map(move |&i| (&p.functions[i].linkage, symbol(p, i)))
+            .map(move |&i| (&p.functions[i].linkage, unit_symbol(p, i)))
     }
 
     pub fn contains(&self, name: &str) -> bool {
@@ -513,10 +583,12 @@ impl UnitCatalog {
             .plans
             .qualified
             .lock()
-            .expect("qualifications")[&root];
+            .expect("qualifications")
+            .bodies[&root];
         Some(UnitRequest::new(
             &self.verified,
             root,
+            self.bindings.get(&root).cloned(),
             qualification,
             !self.fresh.contains(&root),
         ))
@@ -551,8 +623,9 @@ impl UnitRequest {
         let mut layouts = selected_data(verified, input)?;
         let mut requests = Vec::new();
         for root in input.emitted_functions() {
-            let (qualification, reused) = qualify(verified, root, &mut layouts)?;
-            requests.push(Self::new(verified, root, qualification, reused));
+            let binding = runtime_binding(input, root);
+            let (qualification, reused) = qualify(verified, root, binding.as_ref(), &mut layouts)?;
+            requests.push(Self::new(verified, root, binding, qualification, reused));
         }
         DataPlan::new(input, layouts)?.provision(verified, provision)?;
         Some(requests)
@@ -561,10 +634,12 @@ impl UnitRequest {
     fn new(
         verified: &VerifiedProgram,
         root: usize,
+        binding: Option<Binding>,
         qualification: Qualification,
         reused_qualification: bool,
     ) -> Self {
         Self {
+            binding,
             source: verified.program.clone(),
             plans: verified.plans.clone(),
             root,
@@ -623,7 +698,7 @@ impl UnitRequest {
     }
 
     pub fn symbol(&self) -> String {
-        symbol(&self.source, self.root)
+        unit_symbol(&self.source, self.root)
     }
 
     pub fn is_materialized(&self) -> bool {
@@ -645,6 +720,7 @@ fn scalar(t: &Type) -> bool {
             | Type::Bool
             | Type::U32
             | Type::Char
+            | Type::Float(32 | 64)
             | Type::Integer {
                 bits: 8 | 16 | 32 | 64 | 128,
                 ..
@@ -693,6 +769,57 @@ fn eligible_type(
         _ => return None,
     }
     native_layout::layout_for(t, p, layouts).ok()
+}
+
+fn eligible_function(
+    root: usize,
+    p: &Program,
+    binding: Option<&Binding>,
+    layouts: &mut native_layout::SelectedLayouts,
+) -> Option<Qualification> {
+    let source = &p.functions[root];
+    for ty in std::iter::once(source.result).chain(source.locals.iter().map(|l| l.ty)) {
+        eligible_type(ty, p, layouts)?;
+    }
+    if source.body.is_none() {
+        validate_binding(p, source, binding?).ok()?;
+        return Some(Qualification {
+            has_implicit_types: false,
+            uses_slots: false,
+        });
+    }
+    eligible_body(root, p, layouts)
+}
+
+fn eligible_data(
+    id: usize,
+    p: &Program,
+    layouts: &mut native_layout::SelectedLayouts,
+) -> Option<()> {
+    let data = &p.statics[id];
+    // An image holds constants only: a program that writes a static is
+    // compiled as a whole.
+    if p.writes_static(data) {
+        return None;
+    }
+    eligible_type(data.ty, p, layouts)?;
+    for word in &data.init {
+        match word {
+            Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::IsPointer(t) => {
+                eligible_type(*t, p, layouts)?
+            }
+            Operand::Function(f) if p.functions[*f].linkage.is_internal() => {}
+            // A static without storage has no address in an image.
+            Operand::Address(id) => {
+                let ty = p.statics[*id].ty;
+                eligible_type(ty, p, layouts)?;
+                (layouts.get(&ty)?.size != 0).then_some(())?;
+            }
+            o if literal(o) => {}
+            _ => return None,
+        }
+    }
+    Some(())
 }
 
 fn eligible_body(
@@ -744,6 +871,7 @@ fn eligible_body(
                     | Value::ArrayRepeat(o)
                     | Value::Count(_, o)
                     | Value::CharConversion(o)
+                    | Value::FloatBitConversion(o)
                     | Value::IsNull(o) => operand(o)?,
                     Value::Neg(_, o) | Value::PointerCast(o, _) => operand(o)?,
                     // A flag has a Boolean result. Its conversion target
@@ -757,7 +885,7 @@ fn eligible_body(
                         operand(size)?;
                         operand(align)?;
                     }
-                    Value::Prim(_, _, a, b) | Value::Offset(a, b) => {
+                    Value::Prim(_, _, a, b) | Value::Offset(a, b) | Value::TryAlloc(a, b) => {
                         operand(a)?;
                         operand(b)?;
                     }
@@ -769,8 +897,6 @@ fn eligible_body(
                     _ => return None,
                 }
             }
-            // System calls require the AOT runtime.
-            Stmt::Free(_) => return None,
             Stmt::SlotRelease(o) => {
                 uses_slots = true;
                 operand(o)?;
@@ -786,6 +912,7 @@ fn eligible_body(
             | Stmt::Case(o, _)
             | Stmt::Return(o)
             | Stmt::Assert(o)
+            | Stmt::Free(o)
             | Stmt::Store(_, o) => operand(o)?,
             Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => local(p)?,
             Stmt::Block(_)
@@ -820,6 +947,7 @@ fn implicit(o: &Operand) -> Option<Implicit> {
         }
         Operand::Read(_)
         | Operand::Integer { .. }
+        | Operand::Address(_)
         | Operand::U32(_)
         | Operand::Char(_)
         | Operand::Bool(_)
@@ -829,10 +957,35 @@ fn implicit(o: &Operand) -> Option<Implicit> {
 }
 
 impl UnitPlan {
-    fn localize(request: &UnitRequest) -> Option<Self> {
-        let root = request.root;
-        let p = &*request.source;
-        let source = request.function();
+    /// The unit of one function, which needs a binding if it has no body, if
+    /// units like it need nothing but each other. Unlike a [`UnitRequest`]
+    /// this looks at no other function, and nothing keeps it for the next
+    /// program.
+    pub fn of(
+        verified: &VerifiedProgram,
+        function: usize,
+        binding: Option<&Binding>,
+        layouts: &mut Layouts,
+    ) -> Option<Self> {
+        let p = &verified.program;
+        p.functions[function].linkage.is_internal().then_some(())?;
+        let binding = binding.filter(|_| p.functions[function].body.is_none());
+        let qualification = eligible_function(function, p, binding, &mut layouts.0)?;
+        Self::localize(p, function, binding.cloned(), qualification)
+    }
+
+    /// The functions and the data of the program that it refers to.
+    pub fn references(&self, visit: impl FnMut(super::Reference)) {
+        super::references(&self.source.functions[self.root], visit);
+    }
+
+    fn localize(
+        p: &Arc<Program>,
+        root: usize,
+        binding: Option<Binding>,
+        qualification: Qualification,
+    ) -> Option<Self> {
+        let source = &p.functions[root];
         let mut f = Function {
             name: source.name.clone(),
             linkage: source.linkage.clone(),
@@ -854,7 +1007,7 @@ impl UnitPlan {
             statics: HashMap::new(),
         };
         cx.relocate_symbol(root, 0);
-        if request.qualification.has_implicit_types {
+        if qualification.has_implicit_types {
             // Preserve first occurrence order before signature relocation.
             let mut types = Vec::new();
             for stmt in &source.statements {
@@ -910,10 +1063,11 @@ impl UnitPlan {
         }
         cx.output.functions.insert(0, f);
         Some(Self {
-            source: request.source.clone(),
+            source: p.clone(),
             root,
             recipe: Arc::new(Recipe {
                 header: cx.output,
+                binding,
                 relocations,
                 digest: OnceLock::new(),
             }),
@@ -954,19 +1108,22 @@ impl UnitPlan {
         *self
             .recipe
             .digest
-            .get_or_init(|| fingerprint(&self.recipe.header, self.statements()))
+            .get_or_init(|| fingerprint(&self.recipe, self.statements()))
     }
 
     /// The instance in arenas of its own, as the native backend needs it.
     pub fn unit(&self) -> Unit {
         let mut program = self.recipe.header.clone();
         program.functions[0].statements = self.statements().map(Cow::into_owned).collect();
-        Unit(program)
+        Unit {
+            program,
+            binding: self.recipe.binding.clone(),
+        }
     }
 }
 
 fn fingerprint(
-    header: &Program,
+    recipe: &Recipe,
     statements: impl ExactSizeIterator<Item = impl std::borrow::Borrow<Stmt>>,
 ) -> [u8; 32] {
     // Rust's Hash encoding is build-local. The enclosing cache also
@@ -981,9 +1138,10 @@ fn fingerprint(
             unreachable!("only the whole digest is used")
         }
     }
-    let hasher = blake3::Hasher::new_derive_key("proverb native unit v1");
+    let hasher = blake3::Hasher::new_derive_key("proverb native unit v2");
     let mut h = Digest(BufWriter::with_capacity(4096, hasher));
-    header.hash(&mut h);
+    recipe.header.hash(&mut h);
+    recipe.binding.hash(&mut h);
     statements.len().hash(&mut h);
     for stmt in statements {
         stmt.borrow().hash(&mut h);
@@ -1058,7 +1216,7 @@ impl Localize<'_> {
             return Some(index);
         }
         let f = &self.source.functions[id];
-        if f.body.is_none() || !f.linkage.is_internal() {
+        if !f.linkage.is_internal() {
             return None;
         }
         let mut sig = Function {
@@ -1118,12 +1276,12 @@ impl Localize<'_> {
             Type::U32 => 2,
             Type::Char => 3,
             Type::Integer { .. }
+            | Type::Float(_)
             | Type::Pointer(_)
             | Type::FnPtr(..)
             | Type::Array(..)
             | Type::Slice(_) => self.intern_literal(original)?,
             Type::Struct(_) | Type::Enum(_) => self.output.types.len(),
-            _ => return None,
         };
         self.types.insert(id, TypeId(i));
         match original {
@@ -1318,12 +1476,29 @@ mod tests {
         let mut patch = chapter13::LinkedPatch::default();
         patch.functions.push(leaf.root);
         let next = caller.plans.clone().after_patch(&patch, &caller.source);
-        let saved = next.qualified.lock().unwrap();
+        let saved = &next.qualified.lock().unwrap().bodies;
         assert_eq!(saved.len(), 1);
         assert_eq!(saved[&caller.root], caller.qualification);
         assert!(next.prior.is_empty());
         assert!(next.current.lock().unwrap().is_empty());
-        assert_eq!(caller.plans.qualified.lock().unwrap().len(), 2);
+        assert_eq!(caller.plans.qualified.lock().unwrap().bodies.len(), 2);
+    }
+
+    #[test]
+    fn publishing_a_function_drops_its_plan_and_those_that_refer_to_it() {
+        for (published, kept) in [(0, vec![1]), (1, vec![])] {
+            let (caller, leaf) = plans(false, 42);
+            let ids = [caller.root, leaf.root];
+            assert!(caller.fingerprint() != leaf.fingerprint());
+            let patch = chapter13::LinkedPatch::default();
+            let mut next = caller.plans.clone().after_patch(&patch, &caller.source);
+            assert_eq!(next.prior.len(), 2);
+            next.republish([ids[published]].into_iter());
+            let kept: Vec<_> = kept.into_iter().map(|i: usize| ids[i]).collect();
+            assert_eq!(next.prior.keys().copied().collect::<Vec<_>>(), kept);
+            let qualified = next.qualified.lock().unwrap();
+            assert_eq!(qualified.bodies.keys().copied().collect::<Vec<_>>(), kept);
+        }
     }
 
     #[test]
@@ -1549,7 +1724,7 @@ mod tests {
         // A second edit before launch has no saved qualification left
         // to remove. A failed refresh may not consume the pending check.
         let mut pending = catalog.directory.clone();
-        pending.invalidate(0, &program.plans.qualified.lock().unwrap());
+        pending.invalidate(0, &program.plans.qualified.lock().unwrap().bodies);
         pending.invalidate(0, &HashMap::new());
         assert_eq!(pending.slot_users, 0);
         assert!(pending.clone().refresh(|_| None).is_none());
@@ -1997,7 +2172,7 @@ mod tests {
             &[Type::FnPtr(vec![], TypeId(2)), int]
         );
         assert_eq!(verified.plans.current.lock().unwrap().len(), 1);
-        let leaf = catalog.request(&symbol(&caller.source, 0)).unwrap();
+        let leaf = catalog.request(&unit_symbol(&caller.source, 0)).unwrap();
         assert!(!leaf.qualification.has_implicit_types);
         assert!(!leaf.is_materialized());
     }

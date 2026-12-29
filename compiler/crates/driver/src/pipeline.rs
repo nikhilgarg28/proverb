@@ -1,3 +1,4 @@
+pub(crate) mod additions;
 mod callbacks;
 mod crates;
 mod disk;
@@ -9,15 +10,16 @@ mod sources;
 use crate::{build_options::Options, timings::Timings};
 pub(crate) use callbacks::is_generated;
 use crates::{BridgedCrate, LiveCrate};
-use expansion::{Expanded, ExpansionSession, Live, Outcome, Trace, expand_callbacks};
+use expansion::{Expanded, ExpansionSession, Live, Outcome, Trace, expand_callbacks, expand_once};
 pub(crate) use per_file::PerFile;
+use proverb_c_headers::Concern;
 use proverb_core::chapter13::lookup::declared;
 use proverb_core::generics::instances::{self, Instances};
 use proverb_elab::from_typed::FnOrigins;
 use proverb_resolve::organization::{CrateSession, FileInput, FileSystem, Rows, Sources, Work};
 use proverb_resolve::{Inputs, package::File};
 use proverb_syntax::{Code, Diagnostic, Span};
-pub(crate) use reports::{Diagnostics, Reports, emit, report};
+pub(crate) use reports::{Reports, emit, once, report};
 use sources::PackageFiles;
 pub(crate) use sources::{ModuleParses, SourceEdit};
 use std::borrow::Borrow;
@@ -61,6 +63,12 @@ impl Failure {
         let mut f = Self::new(0, "", "");
         f.reported = true;
         f
+    }
+    /// Shown now, about what `options` select.
+    pub(crate) fn rendered(mut self, options: &Options) -> Self {
+        render_failure(&self, options);
+        self.reported = true;
+        self
     }
 }
 pub type Result<T> = std::result::Result<T, Failure>;
@@ -129,7 +137,6 @@ pub struct Chapter13Source {
     /// against it (`trust.import.check`).
     pub headers: Vec<proverb_c_headers::Probe>,
     pub foreign: proverb_erase::chapter13::Foreign,
-    pub requests: Option<proverb_work::Requests>,
     /// The library's logical declarations, admitted once.
     pub library_kernel: Option<std::sync::Arc<proverb_core::chapter13::kernel::LibraryKernel>>,
     /// Where each function's statements come from in the source.
@@ -160,6 +167,10 @@ pub struct Metadata {
     pub link_arguments: Vec<String>,
     pub cache: Option<crate::cache::TargetCache>,
     pub frontend_key: Option<[u8; 32]>,
+    /// What tells whether the target without its tests needs its own check.
+    pub(crate) additions: Option<additions::TestBuild>,
+    /// The check of the instances the program needs, if it still runs.
+    growth: Growth,
 }
 /// Only a missing runtime binding needs a pending declaration's span.
 /// Live sessions already retain the resolution snapshot. One-shot builds
@@ -206,6 +217,67 @@ impl Metadata {
                 .filter_map(|(name, location)| (name == path).then_some(location))
                 .last(),
         }
+    }
+}
+
+/// The first check of a session's program for functions that are needed at
+/// endless types. It runs beside the check of the bodies, which must not
+/// report anything, nor count as passed, before this one is settled.
+#[derive(Default)]
+struct Growth(std::sync::Mutex<Option<Following>>);
+
+struct Following {
+    found: std::thread::JoinHandle<instances::Checked>,
+    origins: Origins,
+    resolved: std::sync::Arc<proverb_resolve::Resolved>,
+}
+
+/// What a session keeps of these checks. A check that runs holds the lock.
+type KeptInstances = std::sync::Arc<std::sync::Mutex<Instances>>;
+
+impl Growth {
+    fn start(
+        kept: &KeptInstances,
+        program: &proverb_core::chapter13::Program,
+        library: instances::Library,
+        origins: &Origins,
+        resolved: &std::sync::Arc<proverb_resolve::Resolved>,
+    ) -> Self {
+        let (kept, program) = (kept.clone(), program.clone());
+        let check = move || kept.lock().unwrap().check(&program, library);
+        Self(std::sync::Mutex::new(Some(Following {
+            found: std::thread::spawn(check),
+            origins: origins.clone(),
+            resolved: resolved.clone(),
+        })))
+    }
+}
+
+/// Refuse a program that needs a function at endless types.
+fn refuse_growth(
+    found: &instances::Checked,
+    origins: &Origins,
+    resolved: &proverb_resolve::Resolved,
+    json: bool,
+) -> Result<()> {
+    let Some(found) = &found.rejected else {
+        return Ok(());
+    };
+    let (file, d) = proverb_elab::diagnostics::rejected(found, &origins.to_vec(), resolved)?;
+    report(&resolved.world.files, [(file as usize, &d)], json);
+    Err(Failure::reported())
+}
+
+impl Metadata {
+    /// Wait for the check of the instances that the program needs.
+    pub(crate) fn settle_growth(&self, timings: &mut Timings, json: bool) -> Result<()> {
+        let Some(running) = self.growth.0.lock().unwrap().take() else {
+            return Ok(());
+        };
+        let found = timings.measure("generic-growth", || running.found.join());
+        let found = found.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        timings.reuse("finite-instantiation", found.reused, found.followed);
+        refuse_growth(&found, &running.origins, &running.resolved, json)
     }
 }
 
@@ -263,23 +335,27 @@ struct InterfaceRevision {
 fn package_interface(
     resolved: &proverb_resolve::Resolved,
     checked: &proverb_types::Checked,
-    foreign: &mut PerFile<bool>,
+    concerns: &mut PerFile<Concern>,
     options: &Options,
 ) -> Result<PackageInterface> {
     let world = &resolved.world;
-    foreign.update(world, |i, file| {
-        let own = !world.beside_std(proverb_resolve::FileId(i as u32));
-        Ok::<_, Failure>(own && proverb_c_headers::concerns(file))
+    concerns.update(world, |i, file| {
+        let library = world.beside_std(proverb_resolve::FileId(i as u32));
+        Ok::<_, Failure>(match library {
+            true => Concern::default(),
+            false => Concern::of(file),
+        })
     })?;
-    let foreign: Vec<_> = foreign.values().copied().collect();
+    let concerns: Vec<_> = concerns.values().collect();
     let sigs = &checked.sigs;
-    let (headers, errors) = proverb_c_headers::probes(resolved, sigs, options.target.c, &foreign);
+    let (headers, errors) = proverb_c_headers::probes(resolved, sigs, options.target.c, &concerns);
     if !errors.is_empty() {
         let errors = errors.iter().map(|(file, d)| (*file, d));
         report(&resolved.world.files, errors, options.json);
         return Err(Failure::reported());
     }
-    let imports = proverb_c_headers::imports(resolved, sigs, &foreign);
+    let imports = proverb_c_headers::imports(resolved, sigs, &concerns);
+    let foreign: Vec<_> = concerns.iter().map(|concern| concern.any()).collect();
     let foreign = foreign_interface(resolved, sigs, &foreign, options.json)?;
     let main = root_main(resolved, checked)
         .map(|(id, _)| proverb_types::typed_out::fn_path(resolved, &checked.sigs, id));
@@ -388,7 +464,7 @@ fn source_entry(
                     && c.children()
                         .any(|n| n.kind() == K::ContractItem && n.child(K::ProofType).is_some())
                 {
-                    // EntrySource13 checks the resolved root identities, modes
+                    // CheckedMain checks the resolved root identities, modes
                     // and uniqueness. The legacy launcher supplies no roots.
                     Some((c.span(), "an entry may need only root permissions"))
                 } else {
@@ -454,6 +530,8 @@ struct ManifestSources {
     crates: Inputs,
     inputs: Vec<PathBuf>,
     report_wrappers: crate::testing::ReportWrappers,
+    /// The files of the root package as they were selected.
+    source: Rows,
 }
 
 /// The files of a crate that a restart restored a part of. The package is
@@ -496,6 +574,7 @@ fn read_manifest_sources(
         ..Default::default()
     };
     let mut report_wrappers = crate::testing::ReportWrappers::default();
+    let mut source = Rows::default();
     let mut inputs: Vec<_> = package.resolution.inputs.iter().cloned().collect();
     protected.extend(inputs.iter().cloned());
     let pinned = live.as_ref().and_then(|s| s.modules.pin());
@@ -538,7 +617,6 @@ fn read_manifest_sources(
                     && root.as_ref().is_none_or(|r| r.is_new())
             })
             .and_then(|(c, consumer)| Some((c.component_key(options, consumer)?, c)));
-        let sibling = raw.as_ref().and_then(|raw| raw.archive());
         let mut work = None;
         let mut loaded = None::<Work>;
         let parsed_before = parse_recomputed;
@@ -547,7 +625,7 @@ fn read_manifest_sources(
         let files = timings
             .measure("load-modules", || {
                 if let Some((key, cache)) = &restart
-                    && let Some(record) = cache.components(*key,pinned.as_ref().and_then(|e|e.snapshot.as_deref()),sibling.as_ref())
+                    && let Some(record) = cache.components(*key,pinned.as_ref().and_then(|e|e.snapshot.as_deref()))
                     && let Some(slice) = crate::restart::restore(record.clone(),pinned.as_deref(), |path| {
                         if !path.starts_with(dir) {
                             return None;
@@ -640,7 +718,7 @@ fn read_manifest_sources(
             timings
                 .stages
                 .push(serde_json::json!({"stage":"checked-components","ms":0.0,
-                "omitted":omitted,"restored":restored,"pass_threads":projection_threads(options.threads,restored_declarations),"record_bytes":record.bytes_read(),"shared_bytes":record.shared_bytes(),"paged":pinned.is_some(),"interface_lookups":lookups,"name_probes":name_probes,"modules":files.len(),"available_modules":available,"module_records":decoded}));
+                "omitted":omitted,"restored":restored,"pass_threads":projection_threads(options.threads,restored_declarations),"record_bytes":record.bytes_read(),"paged":pinned.is_some(),"interface_lookups":lookups,"name_probes":name_probes,"modules":files.len(),"available_modules":available,"module_records":decoded}));
         } else if let Some((key, cache)) = restart
             && builder.0.len() == files.len()
         {
@@ -665,6 +743,9 @@ fn read_manifest_sources(
         }?;
         if tests {
             report_wrappers.files = bridged.wrappers;
+        }
+        if index == 0 {
+            source = bridged.source;
         }
         trusted.push(bridged.trusted);
         inputs.extend(
@@ -709,7 +790,22 @@ fn read_manifest_sources(
         crates,
         inputs,
         report_wrappers,
+        source,
     })
+}
+
+/// The files of a root package as a build of it selects them.
+pub(crate) fn selected_files(
+    options: &Options,
+    package: PackageInput<'_>,
+    state: &mut FrontendSession,
+    timings: &mut Timings,
+    protected: &mut Vec<PathBuf>,
+) -> Result<Rows> {
+    let graph = package.graph.reachable(package.root);
+    let state = Some(state);
+    let read = read_manifest_sources(None, state, options, &package, &graph, timings, protected)?;
+    Ok(read.source)
 }
 
 /// Whether both loads of a crate found the same.
@@ -841,23 +937,32 @@ pub struct FrontendSession {
     selected: Vec<selection::SelectedFile>,
     interface: Option<InterfaceRevision>,
     discovery: crate::testing::Tests,
-    /// The tests of each file that the filters select, and their bridges.
-    launched: PerFile<Vec<u32>>,
+    /// The tests that the filters select, and their bridges.
     /// Of name resolution and of type checking.
     reports: [Reports; 2],
     /// The files with a declaration that C can see or that is C's.
-    foreign: PerFile<bool>,
+    foreign: PerFile<Concern>,
     expansion: ExpansionSession,
     resolution: proverb_resolve::ResolutionSession,
-    instances: Instances,
+    instances: KeptInstances,
     // TypedDecl owns its local terms. The cache rechecks the target
     // context, numbered namespace and dependencies even after a reset.
     pub(super) bodies: crate::cache::SessionBodies,
     pub(super) terms: Option<proverb_store::terms::Store>,
     elaboration: proverb_elab::from_typed::ElaborationCache,
+    /// Of a target without its tests: how the build with them compares.
+    pub(crate) additions: additions::Kept,
 }
 
 impl FrontendSession {
+    pub(crate) fn new(modules: ModuleParses, bodies: crate::cache::SessionBodies) -> Self {
+        Self {
+            modules,
+            bodies,
+            ..Self::default()
+        }
+    }
+
     /// The position of a function of the program that was loaded last.
     pub(super) fn position(
         &self,
@@ -923,7 +1028,10 @@ pub fn load_in(
     timings: &mut Timings,
     protected: &mut Vec<PathBuf>,
     package: Option<PackageInput<'_>>,
-    mut session: Option<(&crate::testing::HarnessOptions, &mut FrontendSession)>,
+    mut session: Option<(
+        Option<&crate::testing::HarnessOptions>,
+        &mut FrontendSession,
+    )>,
     batch: Option<&mut Instances>,
     consumer: Consumer,
 ) -> Result<Loaded> {
@@ -946,6 +1054,8 @@ pub fn load_in(
                 link_arguments: vec![],
                 cache: None,
                 frontend_key: None,
+                additions: None,
+                growth: Default::default(),
             },
         });
     }
@@ -962,13 +1072,15 @@ pub fn load_in(
     // that a program loaded beside it starts from; not for a library that
     // `--std` names
     let mut prefix = None;
+    // the root package as it was selected, and how many files all have
+    let mut added_from = None;
     let mut link_arguments = vec![];
     let (resolved, inputs) = if let Some(package) = package {
         let graph = package.graph.reachable(package.root);
         link_arguments = crate::native::link_arguments(&graph.units)?;
         // The cache keys on the compiler, whose standard library `--std`
         // replaces, so a build with `--std` is not cached.
-        if options.standard.is_none() {
+        if options.standard.is_none() && options.cache {
             cache = timings.measure("cache-context", || {
                 crate::cache::TargetCache::new(
                     package.resolution,
@@ -983,6 +1095,7 @@ pub fn load_in(
             inputs,
             restored_declarations: restored,
             report_wrappers: wrappers,
+            source,
         } = read_manifest_sources(
             // Consumers requiring full output (including core dumps)
             // must not observe a projected program.
@@ -1001,6 +1114,7 @@ pub fn load_in(
         restored_declarations = restored;
         pass_threads = projection_threads(options.threads, restored);
         report_wrappers = wrappers;
+        added_from = Some((source, crates.files.len()));
         cacheable_sources = cache.is_some()
             && !options.types
             && crates.files.iter().all(|f| f.parsed.diags.is_empty());
@@ -1018,25 +1132,19 @@ pub fn load_in(
         }
         prefix = manifest_prefix(options, timings);
         let start = std::time::Instant::now();
-        let ready = match (session.as_mut(), prefix.as_deref()) {
-            (Some((_, state)), Some(std)) => {
-                let cache = cache.as_ref();
-                let bodies = cache.and_then(|cache| cache.resident(&mut state.bodies));
-                let live = bodies.map(|bodies| Live {
+        let wrappers = &mut report_wrappers.files;
+        let ready = match (session.as_mut(), prefix.as_deref(), cache.as_ref()) {
+            (Some((_, state)), Some(std), Some(cache)) => {
+                let live = Live {
                     resolution: &mut state.resolution,
-                    bodies,
+                    bodies: cache.resident(&mut state.bodies),
+                    cache: Some(cache),
+                    target: options.target,
                     threads: pass_threads,
-                });
-                let wrappers = &mut report_wrappers.files;
+                };
                 (state.expansion).expand(options, std, live, crates, wrappers, timings)
             }
-            (_, prefix) => expand_callbacks(
-                options,
-                prefix,
-                crates,
-                Arc::make_mut(&mut report_wrappers.files).as_mut_slice(),
-                &mut Trace::default(),
-            ),
+            (_, prefix, _) => expand_once(options, prefix, crates, wrappers),
         }?;
         let spent = match &ready {
             Expanded::Resolved(outcome) => outcome.spent,
@@ -1135,13 +1243,9 @@ pub fn load_in(
     if resolved.errors() > 0 {
         return Err(Failure::reported());
     }
-    let roots = session.as_mut().map_or_else(Vec::new, |(flags, state)| {
-        flags.launch_roots(&report_wrappers, &resolved.world, &mut state.launched)
-    });
-    let requests = (!roots.is_empty() && prefix.is_some()).then(proverb_work::Requests::default);
     if let (Some(cache), Some((_, state))) = (cache.as_mut(), session.as_mut()) {
         timings.measure("resident-signature-positions", || {
-            cache.begin_session(&mut state.bodies, &resolved);
+            cache.begin_session(&mut state.bodies, &resolved, pass_threads);
         });
     }
     let export = |prefix: &proverb_types::TypesPrefix, cache| {
@@ -1156,44 +1260,9 @@ pub fn load_in(
             );
             return (proverb_elab::from_typed::Exported::from(checked), reuse);
         };
-        let launch = std::sync::OnceLock::new();
-        let stream = proverb_types::ExportRequests {
-            priorities: requests.as_ref(),
-            indexed: Some(&|ids| {
-                let Some(priorities) = &requests else { return };
-                let keys = launch.get_or_init(|| {
-                    roots
-                        .iter()
-                        .filter_map(|&(file, node)| ids.of(file, node))
-                        .collect::<std::collections::HashSet<_>>()
-                });
-                for &key in keys {
-                    priorities.add(key, proverb_work::Priority::Launch);
-                }
-            }),
-            ready: &|slot, _| {
-                let Some(priorities) = &requests else { return };
-                let keys = launch.get().expect("roots indexed before typing");
-                // Only follow one edge from the original roots. A pull must
-                // never depend on which worker happened to finish first.
-                if keys.contains(&slot.key) {
-                    let mut seen = std::collections::HashSet::new();
-                    for key in slot.callees() {
-                        if !keys.contains(&key) && seen.insert(key) {
-                            priorities.add(key, proverb_work::Priority::Launch);
-                        }
-                    }
-                }
-            },
-        };
-        state.elaboration.export(
-            stream,
-            prefix,
-            &resolved,
-            pass_threads,
-            options.target,
-            cache,
-        )
+        state
+            .elaboration
+            .export(prefix, &resolved, pass_threads, options.target, cache)
     };
     let checked = if let Some(cache) = cache.as_mut().filter(|_| cacheable_sources) {
         let (checked, reuse) = timings.measure("typecheck", || {
@@ -1282,24 +1351,24 @@ pub fn load_in(
     warnings += report_files(types, &mut checked.files.iter().map(|f| &f.diags[..]))?;
     // a warning is stored with the front end's result, so that a run that
     // reuses it reports the warning again (RFC 0050 W1)
-    if warnings > 0
+    if warnings.all > 0
         && let Some(c) = &mut cache
     {
         c.pending_components = None;
     }
-    if warnings > 0 && !options.json {
-        emit(false, crate::warning_count(warnings));
+    if warnings.new > 0 && !options.json {
+        emit(false, crate::warning_count(warnings.new));
     }
     if checked.errors() > 0 {
         return Err(Failure::reported());
     }
-    if options.deny_warnings && warnings > 0 {
-        emit(false, crate::denied_warnings(warnings));
+    if options.deny_warnings && warnings.all > 0 {
+        emit(false, crate::denied_warnings(warnings.all));
         return Err(Failure::reported());
     }
     if let Some(c) = &mut cache
         && let Some(plan) = c.component_builder.take()
-        && warnings == 0
+        && warnings.all == 0
     {
         c.pending_components = timings.measure("snapshot-index", || {
             plan.finish(&resolved, options.test_build)
@@ -1331,6 +1400,18 @@ pub fn load_in(
         }
     }
     source_entry(&resolved, &checked, options)?;
+    let additions = match (&session, added_from, proverb_types::MadeCalls::of(&checked)) {
+        (Some((_, state)), Some((source, files)), Some(calls)) if options.test_build => {
+            Some(additions::TestBuild {
+                resolved: resolved.clone(),
+                files,
+                source,
+                places: state.expansion.places(),
+                calls,
+            })
+        }
+        _ => None,
+    };
     let tests = if options.test_build {
         let mut fresh = Default::default();
         let known = match &mut session {
@@ -1349,7 +1430,7 @@ pub fn load_in(
     } else {
         Default::default()
     };
-    let executable = options.mode != crate::build_options::Mode::Check || options.test_build;
+    let executable = !options.only_checks();
     let pending_std = if !executable {
         PendingStd::None
     } else if session.is_some() {
@@ -1412,13 +1493,9 @@ pub fn load_in(
         Some(timings.measure("std-load", || crate::sysroot::load(options.target))?)
     };
     let mut fresh = None;
-    let (terms, mut replay, instances) = match session {
-        Some((_, s)) => (
-            &mut s.terms,
-            Some(&mut s.elaboration),
-            Some(&mut s.instances),
-        ),
-        None => (&mut fresh, None, batch),
+    let (terms, mut replay, kept) = match session {
+        Some((_, s)) => (&mut s.terms, Some(&mut s.elaboration), Some(&s.instances)),
+        None => (&mut fresh, None, None),
     };
     let st = terms.get_or_insert_with(|| {
         library
@@ -1459,10 +1536,7 @@ pub fn load_in(
             checked,
             &library.env,
             library.base(),
-            proverb_work::Schedule {
-                threads: pass_threads,
-                requests: requests.as_ref(),
-            },
+            pass_threads,
             replay.as_deref_mut(),
             &mut host,
         )
@@ -1558,28 +1632,36 @@ pub fn load_in(
         Some(_) => instances::Library::Checked,
         None => instances::Library::Follow,
     };
-    let tracked = instances.is_some();
-    let found = timings.measure("generic-growth", || match instances {
-        Some(kept) => kept.check(&program, followed),
-        None => Instances::default().check(&program, followed),
+    let beside = kept.filter(|kept| {
+        proverb_work::workers(pass_threads) > 1
+            && !options.verify_incremental
+            && kept.lock().unwrap().is_empty()
     });
-    if tracked {
-        timings.reuse("finite-instantiation", found.reused, found.followed);
-    }
-    if found.kept
-        && options.verify_incremental
-        && timings.measure("verify-growth", || {
-            let fresh = Instances::default().check(&program, followed);
-            fresh.rejected.is_some()
-        })
-    {
-        return Err(Failure::mismatch("generic growth"));
-    }
-    if let Some(found) = &found.rejected {
-        let (file, d) = proverb_elab::diagnostics::rejected(found, &origins.to_vec(), &resolved)?;
-        report(&resolved.world.files, [(file as usize, &d)], options.json);
-        return Err(Failure::reported());
-    }
+    let growth = if let Some(kept) = beside {
+        Growth::start(kept, &program, followed, &origins, &resolved)
+    } else {
+        let mut held = kept.map(|kept| kept.lock().unwrap());
+        let instances = held.as_deref_mut().or(batch);
+        let tracked = instances.is_some();
+        let found = timings.measure("generic-growth", || match instances {
+            Some(kept) => kept.check(&program, followed),
+            None => Instances::default().check(&program, followed),
+        });
+        if tracked {
+            timings.reuse("finite-instantiation", found.reused, found.followed);
+        }
+        if found.kept
+            && options.verify_incremental
+            && timings.measure("verify-growth", || {
+                let fresh = Instances::default().check(&program, followed);
+                fresh.rejected.is_some()
+            })
+        {
+            return Err(Failure::mismatch("generic growth"));
+        }
+        refuse_growth(&found, &origins, &resolved, options.json)?;
+        Growth::default()
+    };
     if let Some(c) = &cache {
         timings.measure("source-artifacts-write", || c.publish_source_artifacts());
     }
@@ -1608,7 +1690,6 @@ pub fn load_in(
                 trust_origins,
                 headers,
                 foreign,
-                requests,
                 library_kernel: library.and_then(|l| l.kernel.clone()),
                 origins: origins.clone(),
                 main,
@@ -1626,6 +1707,8 @@ pub fn load_in(
             link_arguments,
             cache,
             frontend_key,
+            additions,
+            growth,
         },
     })
 }
@@ -1671,9 +1754,7 @@ fn refuse_incomplete(
     options: &Options,
     mut report: impl FnMut(usize, &Diagnostic),
 ) -> Result<()> {
-    if incomplete.is_empty()
-        || options.mode == crate::build_options::Mode::Check && !options.test_build
-    {
+    if incomplete.is_empty() || options.only_checks() {
         return Ok(());
     }
     for (file, d) in incomplete {

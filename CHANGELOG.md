@@ -3,6 +3,14 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-27
+
+### Four more steps for claims (RFC 0174, accepted)
+
+- A claim to nothing can be made and given up, an exchange may use a claim that is only lent, and a lent claim to a state
+  lends its stake (`corp.trait`, `corp.claim`, `env.birth`). Authors of types such as `Arc` need these.
+- On x86-64, a fence for the compiler alone keeps a `Relaxed` read before later stores (`trusted.atomics`).
+
 ## 2026-12-26
 
 ### Asm code for RISC-V (RFC 0172, accepted)
@@ -10,6 +18,11 @@ only the current rules; the history lives here.
 - Asm code can be written for 64-bit RISC-V, `asm riscv64 [a0 = x] { .. }`, with the names of the calling convention.
   There are no flags, an address has no index, and loads and stores ask for alignment (`asm.arch`, `asm.reg`,
   `asm.mem.address`). An assembler that writes one line as two instructions is ruled out (`asm.exact`).
+
+### How a waiting fiber keeps its memory (RFC 0175, accepted)
+
+A function that may wait is cut into pieces, one after each call that may wait, and keeps what it still needs in the fiber's own block. A
+waiting fiber then holds only that, and `std::fiber` can exist on every target. Nothing changes in the source language. Not built.
 
 ### Only a test proves a CPU feature (RFC 0171, accepted)
 
@@ -722,6 +735,20 @@ on main through the landing steps.
   `False`. The owner accepted the RFC on 2026-12-13.
 
 ## 2026-12-12
+
+### `Some`, the static trait value type (RFC 0066)
+
+- `gen.some.*` (new, chapter 23): `Some<|S: B| -> Body>` hides a type
+  where a function's parameter, result or `let` type says so. A result
+  hides one type per function and generic arguments; a parameter is an
+  anonymous type parameter; a `let` has its own opaque type. Hiding is
+  implicit, there is no constructor, and a `Some` has no run-time
+  representation. A compile-time-only function hides a type per call,
+  and in it the opaque type of a `let` or call does not leave its block.
+  The type checker enforces opacity; the core sees hidden types.
+- `syntax.any.type` and `mod.prelude` (revised): `Some` is declared in
+  `std::any`, is in the prelude, and takes the binder form.
+- The owner accepted the RFC on PR #196.
 
 ### Numerals as values of bounded integer types ([RFC 0068](design/rfcs/0068-bounded-integer-numerals.md))
 

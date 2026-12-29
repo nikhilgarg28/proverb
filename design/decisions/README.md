@@ -189,6 +189,7 @@ when it is out of date.
 | [`foundation` holds the basics it needs (the marker traits, `Option`, and the logical basics such as `Nat`, `List` and `Snap`), and `std` re-exports them, as Rust's `core` and `std` do; every `std::` path keeps working. The move is made after #270 lands](foundation-holds-the-basics.md) | 2026-12-19 02:25Z | packages, `mod.prelude` | — |
 | [`foundation` is its own built-in crate from the start (not a `std` module first): the compiler ships it beside `std`, loads it before `std`, and `std` depends on it](foundation-is-its-own-crate.md) | 2026-12-19 01:00Z | `mach.model`, packages | — |
 | [Fractions stay in the Heap's cell permission, with `Ref`/`RefMut` on top](fractions-in-heap-cell-permission.md) | 2026-12-18 03:04Z | `heap.grant` | D156 |
+| [A function that may wait is cut at each call that may wait](functions-that-may-wait-are-cut.md) | 2026-12-27 07:02Z | `fiber.cut`, `fiber.frame` | — |
 | [`Fungible`'s law is an ordinary `fn same(a: &Self, b: &Self)`: two values held at once have equal snapshots](fungible-law-takes-held-values.md) | 2026-12-23 06:08Z | `perm.fungible`, `fn.contract.fungible` | — |
 | [Generated impls in the same file's tree, own text buffer and origin table](generated-impls-in-same-file-tree.md) | 2026-12-15 19:06Z | diagnostics | D84 |
 | [Generic code is checked once for types of every level, as in Lean, so it works at `Heap`: type parameters of types, and those bounded by `Logical`, take types that hold typed memory's records, and all others take ordinary types](generic-code-takes-records.md) | 2026-12-26 10:31Z | `logic.level`, `logic.level.param`, `logic.level.arg`, `core.level`, `core.level.check`, `core.kernel.level` | — |
@@ -371,6 +372,8 @@ when it is out of date.
 | [RFC 0152 accepted: an arena takes its pages from any allocator, can start in a page of the caller's and be emptied, and an `Issuer` says who takes memory back](rfc-0152-accepted.md) | 2026-12-26 04:15Z | `mem.alloc.arena`, `heap.bytes`, `heap.grants`, `mem.alloc.id`, `mem.alloc.trait`, `mem.alloc.block`, `mem.alloc.ledger`, `mem.containers.release`, `perm.fungible.held`, `perm.rules.validate-two.borrowed`, `core.check.trait` | — |
 | [RFC 0160 is accepted: a `Relaxed` step takes a claim only if it could take it whatever deposit lay there](rfc-0160-accepted.md) | 2026-12-26 09:57Z | `mach.atomic.step`, `corp.apart` | — |
 | [RFC 0168 is accepted: atomic reads stay before later stores by a branch that the compiler can't remove](rfc-0168-accepted.md) | 2026-12-26 12:19Z | `mach.thread`, `asm.instr.atomic`, `mod.prelude` | — |
+| [RFC 0174 is accepted: four more trusted steps for claims, and a fence for the compiler alone on x86-64](rfc-0174-accepted.md) | 2026-12-27 03:07Z | `corp.trait`, `corp.claim`, `env.birth`, `trusted.atomics` | — |
+| [RFC 0175 is accepted: how a waiting fiber keeps its memory](rfc-0175-accepted.md) | 2026-12-27 07:27Z | `fiber.memory`, `fiber.cut`, `fiber.frame`, `fiber.trace`, `trusted.fibers` | — |
 | [RFCs 0004-0007, 0009, 0010 accepted (spellings, numerics, organisation, generic declarations, i128, shared reference models)](rfcs-0004-0007-0009-0010-accepted.md) | before 2026-12-08 | ch02-07, 16, 17 | D2 |
 | [RFC 0008 (explicit unfolding) and RFC 0011 (local proof assumptions) proposed, never accepted; ch11/ch16/ch22 cite them](rfcs-0008-0011-proposed-not-accepted.md) | before 2026-12-08 | ch11, 16, 22 | D3 |
 | [RFCs 0028 (grammar), 0029 (patterns), 0035 (comparison chains), 0031 (recursive logical types), 0036 (proof slots), 0038 accepted](rfcs-0028-0029-0031-0035-0036-0038-accepted.md) | 2026-12-09 | ch30, 31, 33, 36, 37, 13 | D12 |
@@ -393,6 +396,14 @@ when it is out of date.
 | [The length of a slice is a `usize` when the program runs too, and LLVM may rely on a slice having at most `isize::MAX` bytes](slice-lengths-are-usize.md) | 2026-12-25 09:59Z | `types.slice`, `core.check.len`, `mach.value.size`, the C, Cranelift and LLVM backends | — |
 | [`union Slot<T> { Uninit, Init(T) }`; one cell permission `Grant<T, a, f>` with `slot: Snap<Slot<T>>`; the memset operation is `write_bytes`](slot-union-and-grant.md) | 2026-12-18 04:58Z-06:08Z | `heap.grant`, `mach.model` | D157 |
 | [Between Proverb functions, arrays of `u8`, `u16` or `u32` of 9 to 32 bytes travel in vector registers](small-number-arrays-in-vector-registers.md) | 2026-12-25 05:26Z | `trust.abi.foreign` | — |
+| [The owner accepted RFC 0066 for static trait values](some-accepted.md) | 2026-12-12 18:58Z | `gen.some.type` | — |
+| [A hidden result type may depend only on generic parameters and Some has no logical binder](some-captures.md) | 2026-12-12 16:01Z | `gen.some.result` | — |
+| [Compile-time values carry their own hidden types and opaque names stay in their block in compile-time-only code](some-compile-time.md) | 2026-12-12 16:03Z | `gen.some.compile-time` | — |
+| [The type checker enforces opacity and Core sees the hidden types](some-core.md) | 2026-12-12 15:31Z | `gen.some.core` | — |
+| [The expected type hides a value implicitly without a constructor or pattern](some-hiding.md) | 2026-12-12 15:16Z | `gen.some.hide` | — |
+| [Some types may appear within parameter, result and let types](some-positions.md) | 2026-12-12 15:13Z | `gen.some.position` | — |
+| [Runtime results share an opaque type at the same generic arguments and compile-time-only calls get fresh ones](some-result-identity.md) | 2026-12-12 15:12Z | `gen.some.identity` | — |
+| [Trait method signatures use associated types and exclude Some](some-trait-methods.md) | 2026-12-12 16:04Z | `gen.some.position` | — |
 | [PROVISIONAL (agent): Require sortedness for natural slice search and return the last match among duplicates](sorted-slice-search.md) | 2026-12-22 | std::slice ordering and search | — |
 | [Decision 10: source prelude unchanged; `use std::logical::pow2;`](source-prelude-unchanged-pow2.md) | 2026-12-15 | ch16 | D94 |
 | [PROVISIONAL (agent): `Bytes::split_at` returns the second part's place and length before the two parts, `Bytes::join` gives the whole the length its caller names, and `Raw::release` returns the block's alignment, source and `Fresh` with its pointer](split-bytes-name-the-parts-first.md) | 2026-12-23 | `heap.bytes`, `env.fresh` | — |

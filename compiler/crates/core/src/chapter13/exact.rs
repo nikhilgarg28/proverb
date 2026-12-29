@@ -472,7 +472,7 @@ pub(super) fn parts_named(
 /// one, with its arguments that are values.
 fn variable<'t>(d: &impl Declarations, st: &mut Store, t: &'t Ty) -> Option<(String, &'t [Tm])> {
     match t {
-        Ty::Param { name } if any_binder_depth(name).is_none() => Some((name.clone(), &[])),
+        Ty::Param { name } if any_binder_depth(name).is_none() => Some((name.to_string(), &[])),
         Ty::Assoc { indices, .. } => Some((d.assoc_var(st, t)?, indices)),
         _ => None,
     }

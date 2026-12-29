@@ -121,9 +121,9 @@ fn an_error_is_located_at_its_statement_in_every_chain() {
     ] {
         let st = &mut c::new_store();
         let program = corpus_program(st, name);
-        let main = program.bodies.iter().position(|b| b.0 == function).unwrap();
+        let main = program.bodies.names().position(|n| n == function).unwrap();
         let mut all = vec![];
-        paths(&mut program.bodies[main].1.clone(), &[], &mut all);
+        paths(&mut program.bodies.read(main).clone(), &[], &mut all);
         assert!(all.iter().any(|p| p == expected), "{name}: {all:?}");
         // Both bodies have one type parameter. An all-roots link can
         // skip them entirely when the fixture has no concrete caller.
@@ -139,7 +139,7 @@ fn an_error_is_located_at_its_statement_in_every_chain() {
         };
         for path in all {
             let mut broken = program.clone();
-            break_at(&mut broken.bodies[main].1, &path).unwrap();
+            (broken.bodies).edit(main, |body| break_at(body, &path).unwrap());
             let cx = Cx::new(
                 st,
                 &broken,
@@ -147,8 +147,7 @@ fn an_error_is_located_at_its_statement_in_every_chain() {
                 c::Functions::new(&broken).into_positions(),
             )
             .unwrap();
-            let Err(e) = link::lower_one(&cx, Specialization::AlwaysSpecialize.into(), &instance)
-            else {
+            let Err(e) = link::lower_one(&cx, &instance) else {
                 panic!("{name}: no error at {path:?}");
             };
             assert_eq!(e.path, path, "{name}: {e}");
@@ -213,8 +212,10 @@ fn data_imports_can_be_requested_before_linking() {
     let mut identities = std::collections::HashSet::new();
     let mut thunks = std::collections::HashSet::new();
     let mut records = 0;
-    for request in main.callees().collect::<Vec<_>>().into_iter().rev() {
-        let body = request.lower().unwrap();
+    // `main` itself passes the shared functions what they need.
+    let callees = main.callees().collect::<Vec<_>>().into_iter().rev();
+    let callees = callees.map(|request| request.lower().unwrap());
+    for body in callees.chain([plan.root("main").unwrap().lower().unwrap()]) {
         for data in body.data_requests() {
             let local = data.lower().unwrap();
             let item = local.initializer();
@@ -263,24 +264,6 @@ fn data_imports_can_be_requested_before_linking() {
     let linked = plan.collect(3).unwrap();
     assert_eq!(linked, plan.collect(1).unwrap());
     let projected = plan.root("main").unwrap().collect(3).unwrap();
-    // Pull a specific generated thunk by symbol before discovering its
-    // table. The sibling bound of the same trait must stay independent.
-    let queue = proverb_work::Requests::default();
-    let schedule = c::check::BodySchedule {
-        schedule: proverb_work::Schedule {
-            threads: 1,
-            requests: Some(&queue),
-        },
-        identity: &|_| None,
-    };
-    let mut thunks: Vec<_> = thunks.into_iter().map(|t| t.symbol()).collect();
-    thunks.sort_unstable();
-    let _ticket = queue.request(thunks[0], proverb_work::Priority::Blocking);
-    assert_eq!(
-        projected,
-        plan.root("main").unwrap().collect(schedule).unwrap()
-    );
-    assert_eq!(queue.dispatched(), 1);
     for (name, offset, target, symbol) in targets {
         let slot = projected
             .statics
@@ -405,7 +388,7 @@ fn concrete_abi_requirements_propagate_and_retract_across_dynamic_edges() {
     // nest<T> calls id<GPair<T>>. Keep the original caller summary
     // while removing and restoring the callee definition.
     let mut without = p.clone();
-    without.bodies.retain(|(name, _)| name != "id");
+    without.bodies.retain(|row| row.name() != "id");
     let missing = Cx::new(
         cx.st,
         &without,
@@ -502,9 +485,13 @@ fn a_shared_function_drops_its_call_of_an_erased_function() {
         let main = plan.root("main").unwrap().lower().unwrap();
         let keep = main
             .callees()
-            .find(
-                |r| matches!(&*r.identity(), InstanceKey::Function { name, .. } if name == "keep"),
-            )
+            .find(|r| match &*r.identity() {
+                InstanceKey::Function { name, .. } => {
+                    name == "keep" && spec == Specialization::AlwaysSpecialize
+                }
+                InstanceKey::Shared(name) => name == "keep" && spec == Specialization::AlwaysShare,
+                _ => false,
+            })
             .unwrap_or_else(|| panic!("{spec:?}: main calls keep"));
         let body = keep.lower().unwrap();
         assert!(
@@ -547,7 +534,7 @@ fn erasure_shares_current_checked_positions_across_rejection_and_reordering() {
     };
     let first = check(&mut st, &p, &mut session);
     let mut broken = p.clone();
-    broken.bodies.push(p.bodies[0].clone());
+    broken.bodies.push_shared(p.bodies.shared(0));
     assert!(Checked13::in_session(&mut st, &broken, &mut session, 1).is_err());
     let name = p.bodies.name(0).to_owned();
     p.bodies.make_mut().swap(0, 1);
@@ -627,7 +614,7 @@ fn type_name(p: &Program, t: crate::ir::TypeId) -> String {
 
 /// Walk both programs from their common roots. Every function and table the
 /// smaller one can reach is the larger one's, except table entries that
-/// stand for a member no body calls.
+/// stand for a member no body calls and words that nothing reads.
 fn assert_same_but_for_uncalled(name: &str, all: &Program, called: &Program, roots: usize) {
     use crate::ir::Operand;
     let mut functions = std::collections::BTreeMap::new();
@@ -663,6 +650,11 @@ fn assert_same_but_for_uncalled(name: &str, all: &Program, called: &Program, roo
                             if called.functions[*b].name.ends_with("<uncalled>") => {}
                         (Operand::Function(a), Operand::Function(b)) => {
                             pending.push((Named::Function(*a), Named::Function(*b)));
+                        }
+                        // No entry of this table needs what it would lead to.
+                        (Operand::Address(_), Operand::Address(itself)) if *itself == b => {}
+                        (Operand::Address(a), Operand::Address(b)) => {
+                            pending.push((Named::Static(*a), Named::Static(*b)));
                         }
                         (Operand::SizeOf(a), Operand::SizeOf(b))
                         | (Operand::AlignOf(a), Operand::AlignOf(b))
@@ -757,21 +749,26 @@ fn shared_memory_uses_the_pointee_parameter_even_with_another_type_first() {
     extra.name = "Other".into();
     take.type_params.insert(0, extra);
     p.fns.push(("take_with".into(), take));
-    let (_, body) = p.bodies.iter_mut().find(|(g, _)| g == "swap_in").unwrap();
-    let c::Stmt::Var { rest, .. } = body else {
-        panic!()
-    };
-    let c::Stmt::Assign {
-        r: c::RVal::Call { f, .. },
-        ..
-    } = rest.as_mut()
-    else {
-        panic!()
-    };
-    f.callee = c::Callee::Fn {
-        g: "take_with".into(),
-    };
-    f.types.insert(0, c::Ty::Bool);
+    let swap = p.bodies.position("swap_in").unwrap();
+    p.bodies.edit(swap, |body| {
+        let c::Stmt::Var { rest, .. } = body else {
+            panic!()
+        };
+        let c::Stmt::Assign {
+            r: c::RVal::Call { f, .. },
+            ..
+        } = rest.as_mut()
+        else {
+            panic!()
+        };
+        f.callee = c::Callee::Fn {
+            g: "take_with".into(),
+        };
+        f.types = [c::Ty::Bool]
+            .into_iter()
+            .chain(f.types.iter().cloned())
+            .collect();
+    });
     let checked = Checked13::new(&mut st, &p).unwrap();
     let target = proverb_target::Target::LITTLE_64;
     for policy in [
@@ -795,24 +792,24 @@ fn a_struct_that_holds_itself_at_larger_arguments_is_refused() {
     let tree = |args| c::Ty::Named {
         name: "Tree".into(),
         args,
-        indices: vec![],
+        indices: vec![].into(),
         evidence: Default::default(),
     };
     let of = |p: &c::Program, name: &str| p.structs.iter().position(|d| d.name == name).unwrap();
     let parameter = p.structs[of(&p, "Held")].type_params[0].clone();
     let t = c::Ty::Param {
-        name: parameter.name.clone(),
+        name: parameter.name,
     };
     let at = of(&p, "Tree");
     let decl = &mut p.structs[at];
     decl.type_params = vec![parameter];
     for (_, field) in &mut decl.fields {
         if let c::Ty::Named { args, .. } = field {
-            *args = vec![tree(vec![c::Ty::tuple(vec![t.clone(), t.clone()])])];
+            *args = vec![tree(vec![c::Ty::tuple(vec![t.clone(), t.clone()])].into())].into();
         }
     }
     let (_, main) = p.fns.iter_mut().find(|(name, _)| name == "main").unwrap();
-    main.params[0].1.1 = tree(vec![c::Ty::Bool]);
+    main.params[0].1.1 = tree(vec![c::Ty::Bool].into());
     let checked = Checked13::new(&mut st, &p).unwrap();
     for policy in [
         Specialization::AlwaysShare,

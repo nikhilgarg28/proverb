@@ -15,6 +15,9 @@ use environment::{Environment, Evidence, Scope};
 use proverb_resolve::{Def, FileId, ItemId, ItemKind};
 use proverb_syntax::hash::FastHasher;
 use proverb_syntax::{Kind as K, Node};
+use std::sync::Arc;
+
+use proverb_layered::List;
 
 pub(crate) use catalog::Catalog;
 use catalog::{Candidates, Declaration};
@@ -136,8 +139,8 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             out.push(model::TraitApplication {
                 interface: model,
                 receiver: model::Ty::Param(parameter(trait_scope, index as u32)),
-                types: vec![],
-                indices: vec![],
+                types: List::new(),
+                indices: List::new(),
             });
         }
         Ok(out)
@@ -162,11 +165,11 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             .map(|b| model::TraitApplication {
                 receiver: model::Ty::Assoc(
                     model,
-                    Box::new(b.receiver.clone()),
-                    vec![],
-                    vec![],
+                    Arc::new(b.receiver.clone()),
+                    List::new(),
+                    List::new(),
                     member,
-                    vec![],
+                    List::new(),
                 ),
                 ..b.clone()
             })
@@ -188,15 +191,15 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             | Kind::Numeral(_)) => model::Ty::Atom(kind),
             Kind::Arrow(a, b) => model::Ty::Apply(
                 model::Data::Arrow,
-                vec![self.encode(a, trait_scope)?, self.encode(b, trait_scope)?],
-                vec![],
+                [self.encode(a, trait_scope)?, self.encode(b, trait_scope)?].into(),
+                List::new(),
             ),
             Kind::Param(i) => model::Ty::Param(parameter(trait_scope, i)),
             Kind::Tuple(l) => {
                 let parts = (0..self.store.read_len(l))
                     .map(|i| self.encode(self.store.read_at(l, i), trait_scope))
                     .collect::<Result<_>>()?;
-                model::Ty::Apply(model::Data::Tuple, parts, vec![])
+                model::Ty::Apply(model::Data::Tuple, parts, List::new())
             }
             Kind::Adt(id, l) => {
                 self.needs.push(id);
@@ -222,7 +225,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                         types.push(self.encode(argument, trait_scope)?);
                     }
                 }
-                model::Ty::Apply(model::Data::Item(id), types, indices)
+                model::Ty::Apply(model::Data::Item(id), types.into(), indices.into())
             }
             Kind::Associated(id, member, l, own) => {
                 let tr = self
@@ -252,23 +255,23 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     .collect();
                 model::Ty::Assoc(
                     id,
-                    Box::new(self.encode(self.store.read_at(l, 0), trait_scope)?),
+                    Arc::new(self.encode(self.store.read_at(l, 0), trait_scope)?),
                     (1..self.store.read_len(l))
                         .map(|i| self.encode(self.store.read_at(l, i), trait_scope))
                         .collect::<Result<_>>()?,
-                    vec![],
+                    List::new(),
                     member,
                     indices,
                 )
             }
-            Kind::Std(Std::Ptr, l) if self.store.read_len(l) == 1 => model::Ty::Ptr(Box::new(
+            Kind::Std(Std::Ptr, l) if self.store.read_len(l) == 1 => model::Ty::Ptr(Arc::new(
                 self.encode(self.store.read_at(l, 0), trait_scope)?,
             )),
             Kind::Array(t, n) => model::Ty::Array(
-                Box::new(self.encode(t, trait_scope)?),
-                Box::new(self.encode(n, trait_scope)?),
+                Arc::new(self.encode(t, trait_scope)?),
+                Arc::new(self.encode(n, trait_scope)?),
             ),
-            Kind::Slice(t) => model::Ty::Slice(Box::new(self.encode(t, trait_scope)?)),
+            Kind::Slice(t) => model::Ty::Slice(Arc::new(self.encode(t, trait_scope)?)),
             Kind::FnPtr(l, r, ext) => {
                 let n = self.store.read_len(l);
                 let mut params = Vec::with_capacity(n);
@@ -299,11 +302,11 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     };
                     params.push((slot(mode), self.encode(p, trait_scope)?));
                 }
-                let ret = Box::new(self.encode(r, trait_scope)?);
+                let ret = Arc::new(self.encode(r, trait_scope)?);
                 if ext {
                     model::Ty::ExternFn(params.into_iter().map(|(_, p)| p).collect(), ret)
                 } else {
-                    model::Ty::FnPtr(params, ret)
+                    model::Ty::FnPtr(params.into(), ret)
                 }
             }
             _ => return Err("source query contains an unresolved or unrepresented type".into()),
@@ -341,8 +344,8 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         Ok(model::TraitApplication {
             interface: a.interface,
             receiver: self.encode(a.receiver, trait_scope)?,
-            types,
-            indices,
+            types: types.into(),
+            indices: indices.into(),
         })
     }
     /// A logical argument by its name to the solver: a parameter, a scope's
@@ -1042,8 +1045,8 @@ fn standard_projections<const N: usize>(
     let goal = model::TraitApplication {
         interface: id,
         receiver: encoded,
-        types: vec![],
-        indices: vec![],
+        types: List::new(),
+        indices: List::new(),
     };
     if env.evidence(&goal).is_err() {
         return Ok(None);
@@ -1056,11 +1059,11 @@ fn standard_projections<const N: usize>(
             .ok_or("unknown associated type")?;
         env.normalize(&model::Ty::Assoc(
             id,
-            Box::new(goal.receiver.clone()),
-            vec![],
-            vec![],
+            Arc::new(goal.receiver.clone()),
+            List::new(),
+            List::new(),
             member.token,
-            own,
+            own.into(),
         ))
     })?;
     let mut projected = [receiver; N];
@@ -1396,15 +1399,29 @@ pub(crate) enum CallEvidence {
 }
 
 /// What meets one requirement of a call.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Picked {
     /// a bound of the caller, or one it implies
     Bound,
-    /// this implementation, at arguments the caller finds by matching
-    Impl(ImplId),
+    /// this implementation, at arguments the caller finds by matching, and
+    /// what meets each of its own requirements, if that is known
+    Impl(ImplId, Option<Vec<Picked>>),
     /// one the compiler provides (`gen.scope.tuple`,
-    /// `perm.fungible.builtin`)
-    Builtin,
+    /// `perm.fungible.builtin`), and what meets it for each component
+    Builtin(Vec<Picked>),
+}
+
+impl Picked {
+    fn of(evidence: &Evidence<'_>) -> Self {
+        let all = |found: &[Evidence<'_>]| found.iter().map(Self::of).collect();
+        match evidence {
+            Evidence::Bound => Self::Bound,
+            Evidence::Components(parts) => Self::Builtin(all(parts)),
+            Evidence::Implementation(selected) => {
+                Self::Impl(selected.declaration.source, Some(all(&selected.nested)))
+            }
+        }
+    }
 }
 
 /// Check class requirements throughout the selected evidence. Matching
@@ -1615,11 +1632,7 @@ pub(crate) fn parameter_requirements(
                     return Ok(CallEvidence::Missing(RequirementFailure::Endless(i)));
                 }
                 Err(_) => return Ok(CallEvidence::Missing(RequirementFailure::Bound(i))),
-                Ok(Evidence::Bound) => picked.push(Picked::Bound),
-                Ok(Evidence::Components) => picked.push(Picked::Builtin),
-                Ok(Evidence::Implementation(selected, _)) => {
-                    picked.push(Picked::Impl(selected.source));
-                }
+                Ok(evidence) => picked.push(Picked::of(&evidence)),
             }
         }
         Ok(CallEvidence::Satisfied(
