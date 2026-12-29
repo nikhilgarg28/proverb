@@ -15,6 +15,7 @@ use crate::{closure_inputs, takes_closure};
 mod by;
 pub(crate) mod chain;
 mod decided;
+mod evidence;
 pub(crate) use decided::decider_site;
 mod patterns;
 mod pointers;
@@ -824,6 +825,9 @@ struct Fcx<'c, 'r> {
     /// The `@(..)` written for a proof local of this body, by its
     /// declaring token: its stated proposition (`logic.call.infer.proposition`).
     stated: FastMap<u32, u32>,
+    /// Claims that refer to a captured state or another declaration.
+    /// Indexed only by a resolved binding or expression in this body.
+    evidence: evidence::Sources,
     /// Field types already checked in logical code. A later proof argument
     /// can use these even when we aren't retaining the whole typed body.
     logical_fields: FastMap<u32, Ty>,
@@ -1269,6 +1273,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             ignored: Vec::new(),
             closure_initializers: FastMap::default(),
             stated: FastMap::default(),
+            evidence: evidence::Sources::default(),
             logical_fields: FastMap::default(),
             loops: Vec::new(),
             try_targets: Vec::new(),
@@ -6645,12 +6650,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let name = first_expr(call).map_or("", |f| f.text(self.text));
             return self.bind_pointer_outputs(list, name, &gives);
         }
-        let Some((target, types)) = self
+        let Some((slot, target, types)) = self
             .calls
             .iter()
+            .enumerate()
             .rev()
-            .find(|call_info| call_info.0 == call.index())
-            .map(|(_, target, types)| (*target, types.clone()))
+            .find(|(_, call_info)| call_info.0 == call.index())
+            .map(|(slot, (_, target, types))| (slot, *target, types.clone()))
         else {
             if let Some(form) = Self::no_operation(call) {
                 let names = match list.child(K::NamedPerms) {
@@ -6709,7 +6715,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .enumerate()
             .filter_map(|(position, entry)| {
                 let name = bindings.get(position).copied().flatten()?;
-                let ty = if entry.child(K::ProofType).is_some() && function.ret_mode == Mode::Val {
+                let ty = if function.ret_mode == Mode::Val
+                    && let Some(proof) = entry.child(K::ProofType)
+                {
+                    self.evidence.returned(name, slot, proof);
                     None
                 } else {
                     let (_, output) = function
@@ -10832,10 +10841,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // proposition this stage does not read yet may still determine a
         // parameter, which elaboration then finds
         let mut all_read = true;
+        let mut pending = Vec::new();
         if f.logic {
             let first = usize::from(receiver.is_none() && f.receiver.is_some());
-            all_read =
-                self.find_from_proofs(n, f, &mut targs, args.get(first..).unwrap_or_default());
+            all_read = self.find_from_proofs(
+                n,
+                f,
+                &mut targs,
+                args.get(first..).unwrap_or_default(),
+                &mut pending,
+            );
         }
         // A dot selects a method on an owner, but the value passed as self
         // must also satisfy any explicit receiver type in its signature.
@@ -10991,6 +11006,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         }
         self.unchecked_args(args.get(params.len()..).unwrap_or_default());
+        // A checked argument now has its selected callee or field, with
+        // substitutions. Never check it a second time to learn a bound.
+        if !pending.is_empty() {
+            self.infer_from_evidence(f, own, &targs, pending);
+        }
         self.logical_arguments_from_impls(f, &targs);
         // An ordinary argument can determine another type through an
         // associated binding, just like a method receiver. Do not use
@@ -11018,6 +11038,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         self.record_input_indices(n, f, &targs);
         if self.cx.locals || self.logic || !f.generics.is_empty() || self.f.ret_mode != Mode::Val {
+            if f.logic && self.tys.kind(f.ret) == Kind::Proof {
+                self.evidence.call(n, self.calls.len());
+            }
             self.calls.push((n.index(), fid, targs.clone()));
         } else if self
             .contract_call
@@ -11047,6 +11070,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         f: &FnSig,
         targs: &mut [Ty],
         args: &[Node<'r>],
+        pending: &mut Vec<(u32, Node<'r>)>,
     ) -> bool {
         let open: Vec<bool> = f
             .generics
@@ -11080,7 +11104,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let Some((stated, needed)) = self.proof_claim(arg, source) else {
                 // A hole, including the goal of a strategy, is known to
                 // supply no terms. An unread proof might still do so.
-                all_read &= source.kind() == K::Hole || strategy::proves_due(source);
+                let hole = source.kind() == K::Hole || strategy::proves_due(source);
+                if matches!(
+                    source.kind(),
+                    K::CallExpr | K::MethodCall | K::FieldExpr | K::PathExpr
+                ) {
+                    pending.push((due, source));
+                }
+                all_read &= hole;
                 continue;
             };
             let due = self.cx.reader.node(f.file, due);
@@ -11097,7 +11128,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     stated
                 };
                 let mut here = vec![None; open.len()];
-                self.match_proposition(f, args, due, stated, &open, &mut here);
+                self.match_proposition(f, args, due, (self.file, stated), &open, &mut here);
                 // A fact the function needs speaks of its arguments as they
                 // came in, and the body may have moved them since. Only the
                 // types are read here; elaboration finds the values.
@@ -11497,7 +11528,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         Some((id, values))
     }
 
-    /// Matches `due`, in `f`'s file, against `stated`, in this one
+    /// Matches `due`, in `f`'s file, against `stated`, in its declaring file
     /// (`logic.call.infer.proposition`): part by part, as written, with
     /// the call's `args` put in for `f`'s parameters. Where `due` names
     /// one of `f`'s `open` logical parameters, the term at that place is
@@ -11508,7 +11539,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         f: &FnSig,
         args: &[Node<'r>],
         due: Node<'r>,
-        stated: Node<'r>,
+        (file, stated): (FileId, Node<'r>),
         open: &[bool],
         found: &mut [Option<Node<'r>>],
     ) {
@@ -11529,14 +11560,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // Never infer from the arguments of an unrelated proposition.
         match (
             self.prop_application(f.file, due),
-            self.prop_application(self.file, stated),
+            self.prop_application(file, stated),
         ) {
             (None, None) => {}
             (Some((p, ds)), Some((q, ss))) if p == q => {
                 let (ds, ss) = (exprs(ds), exprs(ss));
                 if ds.len() == ss.len() {
                     for (d, s) in ds.into_iter().zip(ss) {
-                        self.match_proposition(f, args, d, s, open, found);
+                        self.match_proposition(f, args, d, (file, s), open, found);
                     }
                 }
                 return;
@@ -11546,7 +11577,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if due.kind() != stated.kind() {
             return;
         }
-        let (dt, st) = (reader.text(f.file), reader.text(self.file));
+        let (dt, st) = (reader.text(f.file), reader.text(file));
         let parts = |n: Node<'r>| -> Vec<Node<'r>> { n.children().collect() };
         let (ds, ss) = (parts(due), parts(stated));
         if ds.len() != ss.len() {
@@ -11569,15 +11600,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let same = segments(due)
                 .iter()
                 .zip(segments(stated).iter())
-                .all(|(a, b)| {
-                    match (
-                        reader.def(f.file, a.index()),
-                        reader.def(self.file, b.index()),
-                    ) {
+                .all(
+                    |(a, b)| match (reader.def(f.file, a.index()), reader.def(file, b.index())) {
                         (Some(Def::Local(_)), _) | (_, Some(Def::Local(_))) => false,
                         (x, y) => x.is_some() && x == y,
-                    }
-                });
+                    },
+                );
             if !same || segments(due).len() != segments(stated).len() {
                 return;
             }
@@ -11590,13 +11618,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
             && let [seg] = segments(unparen(ds[0]))[..]
             && let Some(Def::Local(l)) = reader.def(f.file, seg.index())
             && let Some(j) = f.params.iter().position(|p| p.decl == l.decl)
-            && !args.get(j).is_some_and(|&a| self.same_term(a, ss[0]))
+            && (file != self.file || !args.get(j).is_some_and(|&a| self.same_term(a, ss[0])))
         {
             return;
         }
         for (d, s) in ds.into_iter().zip(ss) {
             if !d.is_token() {
-                self.match_proposition(f, args, d, s, open, found);
+                self.match_proposition(f, args, d, (file, s), open, found);
             }
         }
     }
@@ -13021,6 +13049,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     Some(i) => {
                         if !self.field_visible(adt, i) {
                             self.field_not_visible(name_tok, adt, i);
+                        }
+                        if adt.fields[i].proof && model != Some(View::Model) && self.logic {
+                            self.evidence.field(n, id, i, l, model, &self.cx.reader);
                         }
                         // the fields are private to the file that declares
                         // them, so no other file has a selection to keep
@@ -15086,6 +15117,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.check(cond, Some(&cexp));
         }
         self.condition_links(n, cond, "the `else` of this `if let`");
+        if let Some(h) = n.child(K::Ident) {
+            self.evidence.condition(h, cond, then);
+        }
         match els {
             None => {
                 // no `else`: the value is `()`
