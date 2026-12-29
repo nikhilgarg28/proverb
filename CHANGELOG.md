@@ -22,6 +22,13 @@ to generic callers. Conditional evidence remains explicit.
 
 ## 2026-12-27
 
+### Keep mutable slice lengths through release (RFC 0176, accepted)
+
+A proof about a returned mutable slice may use the length at yield.
+Previously the proof had to cover snapshots of any length. Core must
+check preservation of each loan’s length before using its guarantees,
+including a forwarded subrange (`core.check.slice-extent`).
+
 ### Conditional traits with explicit use (RFC 0173, accepted)
 
 - A trait such as `BorrowHash<Q>: Borrow<Q> whenever Self: Hash, Q: Hash` requires the crate

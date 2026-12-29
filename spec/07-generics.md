@@ -43,23 +43,16 @@ member's conditions, subject to `gen.trait.default` and `gen.trait.omission`.
 Generic code uses a law by calling it: `T::trans(a, b, c, ab, bc)`.
 
 ```
-trait TotalOrder: Equiv {                        // implemented by logical types
+trait PartialOrder: PartialEquiv {
     logic fn le(a: Self, b: Self) -> Prop;
-    logic fn le_refl(a: Self) -> @(le(a, a));
-    logic fn le_trans(a: Self, b: Self, c: Self, ab: @(le(a, b)), bc: @(le(b, c))) -> @(le(a, c));
-    logic fn le_total(a: Self, b: Self) -> @(le(a, b) || le(b, a));
-    logic fn le_antisym(a: Self, b: Self, ab: @(le(a, b)), ba: @(le(b, a))) -> @(a == b);
-}
-
-trait Ord: Eq where ModelOf<Self>: TotalOrder {  // implemented by runtime types
-    fn cmp(&self, other: &Self) -> (o: Ordering)
-        gives(@(o !== Greater <==> self <= other), @(o === Equal <==> self == other));
-}
-
-impl Ord for u32 {
-    fn cmp(&self, other: &u32) -> Ordering { .. }    // no law to prove here: the laws are Nat's
+    logic fn le_trans(a: Self, b: Self, c: Self, ab: @(Self::le(a, b)), bc: @(Self::le(b, c))) -> @(Self::le(a, c));
+    logic fn le_antisym(a: Self, b: Self, ab: @(Self::le(a, b)), ba: @(Self::le(b, a))) -> @(a == b);
+    logic fn le_of_equiv(a: Self, b: Self, eq: @(a == b)) -> @(Self::le(a, b) && Self::le(b, a));
 }
 ```
+
+See [the order signatures](logical.md) for the total extension and
+the runtime members that establish the correspondence on each call.
 
 r[gen.trait.contract]
 A trait member's signature is the signature every caller sees, including
@@ -199,7 +192,8 @@ Relations on logical types are traits whose members are logic fns.
 |---|---|
 | `PartialEquiv` | `equiv(a, b) -> Prop`; symmetric and transitive. It is what `==` means on the type |
 | `Equiv: PartialEquiv` | Reflexive as well |
-| `TotalOrder: Equiv` | `le(a, b) -> Prop`; a total order whose two-way case is `equiv` |
+| `PartialOrder: PartialEquiv` | `le(a, b) -> Prop` is transitive. Both directions hold together exactly when `a == b`. |
+| `TotalOrder: Equiv + PartialOrder` | The inherited relation is total. It is reflexive by equivalence. |
 
 The laws hold of every value of the logical type, not only of models that
 some runtime value has. `Int`, `Nat`, `Bool` and the bounded integers
@@ -216,8 +210,8 @@ snapshots, as in `Clone::copy_exact`.
 |---|---|---|
 | `PartialEq` | `Model`, with `ModelOf<Self>: PartialEquiv` | `eq(&self, other)` returns whether the models are equivalent: `r <==> self == other` |
 | `Eq` | `PartialEq`, with `ModelOf<Self>: Equiv` | Nothing more to run |
-| `Ord` | `Eq`, with `ModelOf<Self>: TotalOrder` | `cmp` agrees with the model's order, and is `Equal` exactly when the models are equivalent |
-| `PartialOrd` | `PartialEq` | `partial_cmp` agrees with a partial order on the model |
+| `Ord` | `Eq + PartialOrd`, with `ModelOf<Self>: TotalOrder` | `cmp` agrees with the model's order, and is `Equal` exactly when the models are equivalent |
+| `PartialOrd` | `PartialEq`, with `ModelOf<Self>: PartialOrder` | `partial_cmp` and the four comparisons agree with the model relation (`gen.std.compare`) |
 | `Clone` | `Model` | The clone preserves the model (`r === self`). Under `Self: Copy` it also preserves the snapshot (`snap!(r) === snap!(self)`). |
 | `Hash` | `Model` | A logic fn `trace` gives the sequence of events a model feeds to a hasher. `hash` feeds exactly that, and equivalent models have the same trace |
 
@@ -230,6 +224,27 @@ model identity. A caller also knowing `T: Copy` can prove snapshot identity
 of that same result. A cloned vector may still have another capacity.
 Unequal models may have equal traces. Floats implement `PartialEq` and `PartialOrd` and
 neither `Eq` nor `Ord`; their model is opaque in the logic.
+
+r[gen.std.compare]
+For operands with models `a` and `b`, let `p` mean `le(a,b)` and `q`
+mean `le(b,a)` from the model's single `PartialOrder`. Each result of
+`partial_cmp` establishes the corresponding row, including the equality
+fact. Each implementation proves the contract for every return.
+
+| Result | p | q | a == b |
+|---|---|---|---|
+| `Some(Less)` | true | false | false |
+| `Some(Equal)` | true | true | true |
+| `Some(Greater)` | false | true | false |
+| `None` | false | false | false |
+
+The Boolean results of `lt`, `le`, `gt` and `ge` are respectively
+equivalent to `p && !(a == b)`, `p`, `q && !(a == b)` and `q`.
+An incomparable pair makes all four false. For `Ord`, `cmp` establishes
+the same facts as the row for its result wrapped in `Some`. Totality
+excludes `None`. The two returned orderings must agree for the same
+operand models. This follows from the two contracts and requires no
+further implementation member. Equivalence need not be model identity.
 
 r[gen.std.equality]
 Tuples of up to 12 components ([gen.std.tuple-impl](#gen.std.tuple-impl)),
