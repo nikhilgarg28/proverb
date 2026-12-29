@@ -22,9 +22,11 @@
 
 mod block;
 pub(crate) mod bodies;
+pub use crate::intern::Name;
 use crate::layered::LayeredVec;
 use crate::proof_kernel::Definition;
-pub use bodies::{Bodies, SharedBody};
+pub use bodies::{Bodies, BodyRow, Reading, SharedBody, Uses};
+pub use proverb_layered::List;
 mod signatures;
 use serde::{Deserialize, Serialize};
 pub use signatures::Signatures;
@@ -211,12 +213,12 @@ pub enum Mode {
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Len {
     Lit { n: u64 },
-    Param { name: String },
+    Param { name: Name },
 }
 
 impl Len {
     /// The argument with const parameters replaced (`Len.subst`).
-    pub fn subst(&self, types: &[(String, Ty)]) -> Len {
+    pub fn subst(&self, types: &[(Name, Ty)]) -> Len {
         match self {
             Len::Param { name } => match types.iter().find(|(a, _)| a == name) {
                 Some((_, Ty::Const { arg })) => arg.clone(),
@@ -269,42 +271,42 @@ pub enum Ty {
     /// whose types are propositions, ascending, which elaboration knows
     /// from the source, as a struct's `proofs` (`types.tuple.dependent`).
     Tuple {
-        elems: Vec<Ty>,
+        elems: List<Ty>,
         #[serde(default, skip_serializing_if = "terms::omit_empty")]
-        proofs: Vec<usize>,
+        proofs: List<usize>,
     },
     /// A struct, enum or union at type arguments and indices, with the
     /// evidence of the declaration's bounds there (`core.check.evidence`).
     Named {
-        name: String,
-        args: Vec<Ty>,
-        indices: Vec<Tm>,
+        name: Name,
+        args: List<Ty>,
+        indices: List<Tm>,
         #[serde(default, skip_serializing_if = "Evidence::omit")]
         evidence: Evidence,
     },
     FnPtr {
-        modes: Vec<Mode>,
-        params: Vec<Ty>,
+        modes: List<Mode>,
+        params: List<Ty>,
         ret: Box<Ty>,
     },
     ExternFn {
-        params: Vec<Ty>,
+        params: List<Ty>,
         ret: Box<Ty>,
     },
     /// `I::N<T, U..; u..; t..>`, receiver first, with the receiver's
     /// evidence for the trait, `<X as I>::N[e]`, by which it normalizes
     /// (`core.ty.assoc`, `core.check.evidence`).
     Assoc {
-        r#trait: String,
-        name: String,
-        args: Vec<Ty>,
-        indices: Vec<Tm>,
+        r#trait: Name,
+        name: Name,
+        args: List<Ty>,
+        indices: List<Tm>,
         #[serde(default, skip_serializing_if = "Evidence::omit")]
         evidence: Evidence,
     },
     Never,
     Param {
-        name: String,
+        name: Name,
     },
     /// A const argument among the arguments of a declaration
     /// (`core.syntax.const`). It is the type of nothing: it stands only
@@ -328,14 +330,14 @@ pub enum Ty {
     /// [`any_binder`]`(d, i)`, and logical binder `j` as the variable
     /// [`any_logical`]`(d, j)`.
     Any {
-        binders: Vec<AnyBinder>,
-        logicals: Vec<LogicalTy>,
+        binders: List<AnyBinder>,
+        logicals: List<LogicalTy>,
         body: Box<Ty>,
     },
 }
 
 /// A type binder of a trait value type: its bounds and its marks.
-pub type AnyBinder = (Vec<(String, Vec<Ty>)>, BinderMarks);
+pub type AnyBinder = (List<(Name, List<Ty>)>, BinderMarks);
 
 /// The classes a type binder of a trait value type does not ask for.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -463,7 +465,7 @@ impl Ty {
 /// [`exactly`] tells them apart.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct Evidence(pub Vec<Ev>);
+pub struct Evidence(pub List<Ev>);
 
 impl Evidence {
     pub fn is_empty(&self) -> bool {
@@ -507,6 +509,11 @@ pub fn exactly<R>(compare: impl FnOnce() -> R) -> R {
     }
     let _before = Before(EXACT.replace(true));
     compare()
+}
+
+/// Whether this runs inside [`exactly`].
+fn exact() -> bool {
+    EXACT.get()
 }
 
 /// The name by which a trait value type's body writes its type binder `i`,
@@ -694,12 +701,12 @@ pub enum Operand {
     },
     FnAddr {
         g: String,
-        types: Vec<Ty>,
-        indices: Vec<Tm>,
+        types: List<Ty>,
+        indices: List<Tm>,
         /// The evidence for each bound of `g`'s type parameters at `types`
         /// (`core.check.evidence`).
         #[serde(default)]
-        evidence: Vec<Ev>,
+        evidence: List<Ev>,
     },
 }
 
@@ -739,7 +746,7 @@ pub enum Arg {
 
 /// The parts of a shared tuple of places: a place, or a tuple of parts with
 /// the proofs its type has, in order.
-enum Grouped<'a, T> {
+pub enum Grouped<'a, T> {
     Leaf(T),
     Node {
         parts: Vec<Grouped<'a, T>>,
@@ -749,7 +756,7 @@ enum Grouped<'a, T> {
 
 /// Interpret a shared tuple shape. No leaf can be skipped or used twice
 /// by the encoding. Repeated loans are separate checked places.
-fn group_places<'a, T>(
+pub fn group_places<'a, T>(
     shape: &[usize],
     proofs: &'a [Vec<Tm>],
     mut leaves: impl Iterator<Item = T>,
@@ -786,14 +793,14 @@ pub enum LArg {
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Callee {
     Fn {
-        g: String,
+        g: Name,
     },
     Member {
-        r#trait: String,
-        args: Vec<Ty>,
-        m: String,
+        r#trait: Name,
+        args: List<Ty>,
+        m: Name,
         #[serde(default)]
-        indices: Vec<Tm>,
+        indices: List<Tm>,
     },
 }
 
@@ -809,15 +816,15 @@ pub enum Callee {
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Ev {
     Impl {
-        name: String,
-        types: Vec<Ty>,
-        indices: Vec<Tm>,
-        reqs: Vec<Ev>,
+        name: Name,
+        types: List<Ty>,
+        indices: List<Tm>,
+        reqs: List<Ev>,
     },
     Bound {
         recv: Ty,
         k: usize,
-        via: Vec<usize>,
+        via: List<usize>,
     },
 }
 
@@ -826,14 +833,14 @@ pub enum Ev {
 #[serde(rename_all = "camelCase")]
 pub struct Target {
     pub callee: Callee,
-    pub types: Vec<Ty>,
-    pub indices: Vec<Tm>,
+    pub types: List<Ty>,
+    pub indices: List<Tm>,
     /// The evidence for each bound of the callee's type parameters at
     /// `types`, in declaration order, after, for a trait member, the
     /// receiver's `Self: I` and what the member's default asks beyond it
     /// (`core.check.call`, `core.check.evidence`).
     #[serde(default)]
-    pub evidence: Vec<Ev>,
+    pub evidence: List<Ev>,
 }
 
 impl Target {
@@ -1059,36 +1066,47 @@ impl<'de> Deserialize<'de> for Listed {
 pub type CaseArm = (Option<Vec<String>>, Stmt);
 
 /// `s` of `core.syntax.statements`. A statement holds the rest of its block.
+/// `block` copies, writes and reads it.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    remote = "Self",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum Stmt {
     Var {
         x: String,
         ty: Ty,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     Assign {
         p: Place,
         r: RVal,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     LetE {
         x: String,
         ty: LogicalTy,
         value: Tm,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     Unpack {
         p: Place,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     Destruct {
         p: Place,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     Pack {
         p: Place,
         proofs: Vec<Tm>,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     /// `case o of { V(x..) => s | V => s | .. }`; `h` names the fact in each
@@ -1109,6 +1127,7 @@ pub enum Stmt {
         p: Place,
         v: String,
         proof: Tm,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     /// `select o as V(x..) using t as h; s`, by value: `t` fixes that the
@@ -1120,6 +1139,7 @@ pub enum Stmt {
         proof: Tm,
         h: String,
         binds: Vec<String>,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     Join {
@@ -1127,6 +1147,7 @@ pub enum Stmt {
         listed: Vec<Listed>,
         params: Vec<(String, LogicalTy)>,
         body: Box<Stmt>,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     Jump {
@@ -1141,6 +1162,7 @@ pub enum Stmt {
         exit_listed: Vec<Listed>,
         exit_params: Vec<(String, LogicalTy)>,
         body: Box<Stmt>,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     Continue {
@@ -1166,12 +1188,14 @@ pub enum Stmt {
     },
     EndE {
         x: String,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     /// `clear p; s` (RFC 0032): the plain value in `p` ends, and `p` is
     /// moved-out.
     Clear {
         p: Place,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     /// `bind x := p; s`: the logical value in the place `p`, at the type
@@ -1180,6 +1204,7 @@ pub enum Stmt {
     Bind {
         x: String,
         p: Place,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     Hold {
@@ -1187,6 +1212,7 @@ pub enum Stmt {
         exclusive: bool,
         p: Place,
         apart: Vec<Tm>,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     HoldCall {
@@ -1196,11 +1222,13 @@ pub enum Stmt {
         largs: Vec<LArg>,
         binds: Vec<String>,
         apart: Vec<Tm>,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     Release {
         x: String,
         binds: Vec<String>,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     /// `v := f[key](&x) gives(facts..); s` (`core.check.enter`): the
@@ -1211,6 +1239,7 @@ pub enum Stmt {
         x: String,
         key: String,
         facts: Vec<String>,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     /// `open p: T as <S.., a..> { s }` (`core.any.open`): the trait value
@@ -1221,6 +1250,7 @@ pub enum Stmt {
         ty: Ty,
         types: Vec<String>,
         logicals: Vec<String>,
+        #[serde(with = "block::rest_of_block")]
         body: Box<Stmt>,
     },
 }
@@ -1241,33 +1271,33 @@ pub struct NeedsParam {
 /// left out.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Bound {
-    pub r#trait: String,
-    pub args: Vec<Ty>,
-    pub indices: Vec<Tm>,
-    pub bindings: Vec<(String, Ty)>,
+    pub r#trait: Name,
+    pub args: List<Ty>,
+    pub indices: List<Tm>,
+    pub bindings: List<(Name, Ty)>,
 }
 
 impl Bound {
-    pub fn new(r#trait: impl Into<String>) -> Bound {
+    pub fn new(r#trait: impl Into<Name>) -> Bound {
         Bound {
             r#trait: r#trait.into(),
-            args: vec![],
-            indices: vec![],
-            bindings: vec![],
+            args: List::new(),
+            indices: List::new(),
+            bindings: List::new(),
         }
     }
 
     /// The bound with type parameters in its arguments replaced; its
     /// indices are kept (`Bound.subst`).
-    pub fn subst(&self, types: &[(String, Ty)]) -> Bound {
+    pub fn subst(&self, types: &[(Name, Ty)]) -> Bound {
         Bound {
-            r#trait: self.r#trait.clone(),
+            r#trait: self.r#trait,
             args: self.args.iter().map(|t| t.subst_types(types)).collect(),
             indices: self.indices.clone(),
             bindings: self
                 .bindings
                 .iter()
-                .map(|(n, t)| (n.clone(), t.subst_types(types)))
+                .map(|(n, t)| (*n, t.subst_types(types)))
                 .collect(),
         }
     }
@@ -1283,11 +1313,11 @@ impl Bound {
     pub fn subst_all(
         &self,
         st: &mut proverb_store::terms::Store,
-        types: &[(String, Ty)],
+        types: &[(Name, Ty)],
         terms: &[(String, Tm)],
     ) -> Bound {
         Bound {
-            r#trait: self.r#trait.clone(),
+            r#trait: self.r#trait,
             args: self
                 .args
                 .iter()
@@ -1297,7 +1327,7 @@ impl Bound {
             bindings: self
                 .bindings
                 .iter()
-                .map(|(n, t)| (n.clone(), t.subst(st, types, terms)))
+                .map(|(n, t)| (*n, t.subst(st, types, terms)))
                 .collect(),
         }
     }
@@ -1358,7 +1388,7 @@ impl<'de> Deserialize<'de> for Bound {
             r#trait: String,
             args: Vec<Ty>,
             indices: Vec<Tm>,
-            bindings: Vec<(String, Ty)>,
+            bindings: Vec<(Name, Ty)>,
         }
         if terms::as_ids() {
             let Stored {
@@ -1368,10 +1398,10 @@ impl<'de> Deserialize<'de> for Bound {
                 bindings,
             } = Stored::deserialize(d)?;
             return Ok(Bound {
-                r#trait,
-                args,
-                indices,
-                bindings,
+                r#trait: r#trait.into(),
+                args: args.into(),
+                indices: indices.into(),
+                bindings: bindings.into(),
             });
         }
         #[derive(Deserialize)]
@@ -1385,7 +1415,7 @@ impl<'de> Deserialize<'de> for Bound {
                 #[serde(default)]
                 indices: Vec<Tm>,
                 #[serde(default)]
-                bindings: Vec<(String, Ty)>,
+                bindings: Vec<(Name, Ty)>,
             },
         }
         Ok(match Form::deserialize(d)? {
@@ -1396,10 +1426,10 @@ impl<'de> Deserialize<'de> for Bound {
                 indices,
                 bindings,
             } => Bound {
-                r#trait,
-                args,
-                indices,
-                bindings,
+                r#trait: r#trait.into(),
+                args: args.into(),
+                indices: indices.into(),
+                bindings: bindings.into(),
             },
         })
     }
@@ -1408,7 +1438,7 @@ impl<'de> Deserialize<'de> for Bound {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TyParam {
-    pub name: String,
+    pub name: Name,
     /// `const name: usize`, whose argument is a number (`core.syntax.const`).
     /// It has no bounds and none of the marks below.
     #[serde(default, skip_serializing_if = "terms::omit_false")]
@@ -1435,7 +1465,7 @@ impl TyParam {
     /// The parameter as an argument: what its declaration is applied to at
     /// its own parameters (`TyParam.arg`).
     pub fn arg(&self) -> Ty {
-        let name = self.name.clone();
+        let name = self.name;
         match self.r#const {
             true => Ty::Const {
                 arg: Len::Param { name },
@@ -1893,7 +1923,7 @@ impl StructDecl {
 
     /// The number that the struct is declared aligned to, at the type
     /// arguments `types`, where it is known.
-    pub fn align_number(&self, types: &[(String, Ty)]) -> Option<u64> {
+    pub fn align_number(&self, types: &[(Name, Ty)]) -> Option<u64> {
         match self.align.as_ref()?.subst(types) {
             Len::Lit { n } => Some(n),
             Len::Param { .. } => None,
@@ -1904,7 +1934,7 @@ impl StructDecl {
     /// arguments `types`: that number if it is a
     /// [`proverb_target::alignment`]. No program is built with a value of
     /// the type if it is not.
-    pub fn declared_align(&self, types: &[(String, Ty)]) -> Option<u64> {
+    pub fn declared_align(&self, types: &[(Name, Ty)]) -> Option<u64> {
         self.align_number(types).and_then(proverb_target::alignment)
     }
 }
@@ -1934,7 +1964,7 @@ pub struct TraitDecl {
     pub interface: Tm,
     /// The trait's type parameters after the receiver.
     #[serde(default)]
-    pub params: Vec<String>,
+    pub params: Vec<Name>,
     /// The trait's logical indices, with their types, which may mention
     /// `Self` and `params` (`gen.trait.logical`). A member's signature and
     /// the supertraits may mention them by name; the interface leaves them
@@ -1943,34 +1973,34 @@ pub struct TraitDecl {
     pub indices: Vec<(String, LogicalTy)>,
     /// Its associated types (`core.ty.assoc`).
     #[serde(default)]
-    pub assocs: Vec<String>,
+    pub assocs: Vec<Name>,
     /// Associated types explicitly declared `?Discard` (`gen.assoc.discard`).
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
-    pub maybe_linear_assocs: Vec<String>,
+    pub maybe_linear_assocs: Vec<Name>,
     /// Its `Self` is marked `?Send` (`types.class.send`): it may be
     /// implemented for types without `Send`.
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub maybe_local: bool,
     /// Associated types marked `?Send`.
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
-    pub maybe_local_assocs: Vec<String>,
+    pub maybe_local_assocs: Vec<Name>,
     /// Those of `params` that are marked `?Discard`.
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
-    pub maybe_linear_params: Vec<String>,
+    pub maybe_linear_params: Vec<Name>,
     /// Those of `params` that are marked `?Send`.
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
-    pub maybe_local_params: Vec<String>,
+    pub maybe_local_params: Vec<Name>,
     /// Associated types declared `Copy` (`gen.assoc.copy`).
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
-    pub copy_assocs: Vec<String>,
+    pub copy_assocs: Vec<Name>,
     /// Bounds required of an associated type, over Self and the trait parameters.
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
-    pub assoc_bounds: Vec<(String, Bound)>,
+    pub assoc_bounds: Vec<(Name, Bound)>,
     /// The logical parameters of an associated type that takes them
     /// (`gen.assoc`: `type Inside<k: Key>`), with their types, written over
     /// `Self` and the trait's parameters as a member's signature is.
     #[serde(default)]
-    pub assoc_params: Vec<(String, Vec<(String, Ty)>)>,
+    pub assoc_params: Vec<(Name, Vec<(String, Ty)>)>,
     /// `trait I: I' + ..`: its supertraits, which every implementer also
     /// implements and every bound `a: I` brings (`core.check.trait`).
     #[serde(default)]
@@ -1984,13 +2014,13 @@ pub struct TraitDecl {
     /// Its runtime members, the receiver written as the type parameter
     /// `Self` (`core.syntax.decls`).
     #[serde(default)]
-    pub members: Vec<(String, FnSig)>,
+    pub members: Vec<(Name, FnSig)>,
     /// For a member with a default body, the function that is its body: it
     /// takes `Self: I` and the trait's parameters first, then the member's
     /// own; an implementation that names no function for the member uses
     /// it at its receiver and arguments (`core.check.trait`).
     #[serde(default)]
-    pub defaults: Vec<(String, String)>,
+    pub defaults: Vec<(Name, Name)>,
 }
 
 /// An implementation: the term it gives for the trait's family at the type.
@@ -2023,14 +2053,14 @@ pub struct Impl {
     pub trait_indices: Vec<Tm>,
     /// The associated types it gives.
     #[serde(default)]
-    pub assoc_tys: Vec<(String, Ty)>,
+    pub assoc_tys: Vec<(Name, Ty)>,
     /// For an associated type with logical parameters, the names its
     /// definition binds them to (`type Inside<k: Lifetime> = Ref<k, T>`).
     #[serde(default)]
-    pub assoc_binders: Vec<(String, Vec<String>)>,
+    pub assoc_binders: Vec<(Name, Vec<String>)>,
     /// The function it names for each runtime member.
     #[serde(default)]
-    pub members: Vec<(String, String)>,
+    pub members: Vec<(Name, Name)>,
     /// The evidence that its receiver meets each supertrait of its trait,
     /// in the trait's order, at its head and under its own parameters and
     /// bounds (`core.check.evidence`).
@@ -2040,7 +2070,7 @@ pub struct Impl {
     /// meets each bound the trait declares on it, in the trait's order
     /// (`core.check.evidence`).
     #[serde(default)]
-    pub assoc_evidence: Vec<(String, Vec<Ev>)>,
+    pub assoc_evidence: Vec<(Name, Vec<Ev>)>,
     /// For each member it gives its own function in place of a default that
     /// asks more of an associated type: for each hidden type parameter of
     /// the member, fixed to a projection whose receiver does not meet its
@@ -2184,7 +2214,7 @@ impl Program {
         drop(functions);
         let snaps = self.snaps.clone();
         for (slot, fs) in writes {
-            slot.body_mut(&mut self).fill(st, &snaps, fs);
+            slot.edit(&mut self, |body| body.fill(st, &snaps, fs));
         }
         self
     }
@@ -2205,9 +2235,7 @@ impl Program {
             }
         }
         let mut m = Erased(terms::mk::c(st, "$erased", &[]));
-        for (_, b) in self.function_bodies_mut() {
-            b.map(&mut m);
-        }
+        self.edit_bodies(|_, body| body.map(&mut m));
         self
     }
 

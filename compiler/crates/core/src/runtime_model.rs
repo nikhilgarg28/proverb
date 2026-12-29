@@ -262,6 +262,19 @@ impl EnumTypes {
     pub fn payload(&self) -> Tm {
         self.rest[0]
     }
+
+    /// Every term it holds.
+    pub fn terms(&self) -> impl Iterator<Item = &Tm> {
+        let parts = self
+            .parts
+            .iter()
+            .flat_map(|(fields, family)| [fields, family]);
+        self.variants
+            .iter()
+            .flatten()
+            .chain(parts)
+            .chain(&self.rest)
+    }
 }
 
 /// The types that the payloads of an enum are built from, from the last

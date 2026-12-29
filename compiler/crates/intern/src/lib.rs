@@ -15,9 +15,6 @@ pub fn hash_of(value: &(impl Hash + ?Sized)) -> u64 {
 }
 pub type FxSet<K> = std::collections::HashSet<K, BuildHasherDefault<FxHasher>>;
 
-/// Dense pending job numbers for live priority requests.
-pub type JobPositions = proverb_work::Positions<BuildHasherDefault<FxHasher>>;
-
 /// The one copy of each value that was asked for, for all threads.
 ///
 /// Nothing is ever taken out. So this is for values of which a program has
@@ -127,11 +124,62 @@ impl Name {
         let found = NAMES.find(hash, |other| **other == *text);
         Self(found.unwrap_or_else(|| NAMES.add(hash, text.into())))
     }
+
+    pub fn as_str(self) -> &'static str {
+        &self.0.0.value
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Name {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Text;
+        impl serde::de::Visitor<'_> for Text {
+            type Value = Name;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a string")
+            }
+            fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<Name, E> {
+                Ok(Name::new(text))
+            }
+        }
+        d.deserialize_str(Text)
+    }
+}
+
+impl From<String> for Name {
+    fn from(text: String) -> Self {
+        Self::new(&text)
+    }
 }
 
 impl From<&str> for Name {
     fn from(text: &str) -> Self {
         Self::new(text)
+    }
+}
+
+impl From<&String> for Name {
+    fn from(text: &String) -> Self {
+        Self::new(text)
+    }
+}
+
+impl From<Name> for String {
+    fn from(name: Name) -> Self {
+        name.as_str().into()
+    }
+}
+
+/// In the order of the texts.
+impl Ord for Name {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.as_str().cmp(other.as_str())
+    }
+}
+
+impl PartialOrd for Name {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
     }
 }
 
@@ -154,6 +202,30 @@ impl PartialEq<&str> for Name {
     }
 }
 
+impl PartialEq<String> for Name {
+    fn eq(&self, other: &String) -> bool {
+        **self == **other
+    }
+}
+
+impl PartialEq<Name> for str {
+    fn eq(&self, other: &Name) -> bool {
+        *self == **other
+    }
+}
+
+impl PartialEq<Name> for &str {
+    fn eq(&self, other: &Name) -> bool {
+        **self == **other
+    }
+}
+
+impl PartialEq<Name> for String {
+    fn eq(&self, other: &Name) -> bool {
+        **self == **other
+    }
+}
+
 impl fmt::Debug for Name {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Debug::fmt(&**self, f)
@@ -163,6 +235,16 @@ impl fmt::Debug for Name {
 impl fmt::Display for Name {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self)
+    }
+}
+
+#[test]
+fn a_name_reads_back_as_the_same_one() {
+    for text in ["", "std::perm", "a \"quoted\" name"] {
+        let name = Name::new(text);
+        let stored = serde_json::to_string(&name).unwrap();
+        assert_eq!(stored, serde_json::to_string(text).unwrap());
+        assert_eq!(serde_json::from_str::<Name>(&stored).unwrap(), name);
     }
 }
 

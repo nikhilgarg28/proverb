@@ -4,13 +4,37 @@
 //! of the package stays expanded, so that each round resolves and checks
 //! little more than these functions.
 use super::*;
+use proverb_types::replay::SourceCache;
 
-/// What a session keeps of the stages that expansion reads. Each round is
-/// one more revision for them.
+/// What is kept of the stages that expansion reads. Each round is one more
+/// revision for them.
 pub(in crate::pipeline) struct Live<'a> {
     pub(in crate::pipeline) resolution: &'a mut ResolutionSession,
     pub(in crate::pipeline) bodies: &'a mut ResidentBodies,
+    pub(in crate::pipeline) cache: Option<&'a dyn SourceCache>,
+    pub(in crate::pipeline) target: proverb_target::Target,
     pub(in crate::pipeline) threads: usize,
+}
+
+impl Live<'_> {
+    pub(super) fn reborrow(&mut self) -> Live<'_> {
+        Live {
+            resolution: self.resolution,
+            bodies: self.bodies,
+            ..*self
+        }
+    }
+}
+
+/// The files that the rounds of a whole package are about, beside those
+/// with a callback left.
+#[derive(Default)]
+struct Whole {
+    /// Those whose sources write what looks like a generated name.
+    crowded: Vec<usize>,
+    /// Those that the last round rewrote. None before the first one, which is
+    /// about every file.
+    last: Option<Vec<usize>>,
 }
 
 /// The last revision of an expansion.
@@ -28,11 +52,23 @@ pub(in crate::pipeline) struct Outcome {
 struct Rounds<'a> {
     prefix: &'a proverb_sysroot::Prefix,
     live: Live<'a>,
+    /// For an expansion that follows no earlier one.
+    whole: Option<Whole>,
     reused: bool,
     spent: Duration,
 }
 
-impl Rounds<'_> {
+impl<'a> Rounds<'a> {
+    fn new(prefix: &'a proverb_sysroot::Prefix, live: Live<'a>, whole: Option<Whole>) -> Self {
+        Self {
+            prefix,
+            live,
+            whole,
+            reused: true,
+            spent: Duration::ZERO,
+        }
+    }
+
     fn resolve(&mut self, inputs: &Inputs) -> Arc<Resolved> {
         let start = Instant::now();
         let (std, threads) = (&self.prefix.resolved, self.live.threads);
@@ -40,11 +76,22 @@ impl Rounds<'_> {
         self.spent += start.elapsed();
         self.reused &= reused;
         if resolved.errors() == 0 {
-            (self.live.bodies).advance(&resolved, callbacks::is_generated);
+            (self.live.bodies).advance(&resolved, threads, callbacks::is_generated);
         }
         resolved
     }
 }
+
+impl Outcome {
+    /// Whether nothing is left to expand and nothing is wrong.
+    pub(super) fn is_complete(&self, expansion: &Expansion) -> bool {
+        self.resolved.errors() == 0
+            && self.reports.is_empty()
+            && !requires_expansion(&expansion.to.files)
+    }
+}
+
+const KNOWN: &str = "the signatures of this revision";
 
 impl Expansion {
     /// Follow edits to the inputs, and say whether any function was expanded
@@ -53,7 +100,7 @@ impl Expansion {
         &mut self,
         options: &Options,
         prefix: &proverb_sysroot::Prefix,
-        live: Option<Live<'_>>,
+        live: Live<'_>,
         inputs: &Inputs,
         wrappers: &mut Arc<Vec<FileWrappers>>,
     ) -> Result<Option<(Expanded, bool)>> {
@@ -66,53 +113,82 @@ impl Expansion {
             wrappers.clone_from(&self.to_wrappers);
             return Ok(Some((Expanded::Ready(self.to.clone()), false)));
         }
-        let Some(live) = live else {
-            return Ok(None);
-        };
-        let mut rounds = Rounds {
-            prefix,
-            live,
-            reused: true,
-            spent: Duration::ZERO,
-        };
-        let Some((mut next, mut resolved)) = self.reopen(step, &mut rounds, inputs, wrappers)
-        else {
+        let mut rounds = Rounds::new(prefix, live, None);
+        let Some((mut next, resolved)) = self.reopen(step, &mut rounds, inputs, wrappers) else {
             return Ok(None);
         };
         let open = requires_expansion(&next.to.files);
-        let mut reports = Vec::new();
-        while resolved.errors() == 0 && requires_expansion(&next.to.files) {
-            match next.round(&rounds.live, &resolved) {
-                None => return Ok(None),
-                Some(Ok(true)) => {}
-                // What is wrong is told of the program alone.
-                Some(_) if next.clear() => {}
-                Some(Ok(false)) => break,
-                Some(Err(found)) => {
-                    reports = found;
-                    break;
-                }
-            }
-            // The session takes this revision on in place.
-            drop(resolved);
-            resolved = next.resolve(&mut rounds);
-        }
+        let outcome = next.finish(rounds, resolved);
         // An edit that leaves something to do is not followed: the next one
         // goes on from the last expansion that was complete.
-        if resolved.errors() == 0 && !requires_expansion(&next.to.files) {
+        if outcome.is_complete(&next) {
             *self = next;
             self.verify(options, prefix, inputs, wrappers)?;
             wrappers.clone_from(&self.to_wrappers);
         } else {
             *wrappers = next.to_wrappers;
         }
-        let outcome = Outcome {
+        Ok(Some((Expanded::Resolved(outcome), open)))
+    }
+
+    /// Expand a whole package beside the shipped library, and say what the
+    /// expansion came to.
+    pub(super) fn whole(
+        options: &Options,
+        prefix: &proverb_sysroot::Prefix,
+        live: Live<'_>,
+        inputs: Inputs,
+        wrappers: &Arc<Vec<FileWrappers>>,
+    ) -> Result<(Self, Outcome)> {
+        let files = inputs.files.iter().enumerate();
+        let crowded = files.filter(|(_, file)| callbacks::crowds(file.text.as_str()));
+        let whole = Whole {
+            crowded: crowded.map(|(slot, _)| slot).collect(),
+            last: None,
+        };
+        let mut rounds = Rounds::new(prefix, live, Some(whole));
+        let mut next = Self {
+            from: inputs.clone(),
+            from_wrappers: wrappers.clone(),
+            to: inputs,
+            to_wrappers: wrappers.clone(),
+            trace: Trace::default(),
+        };
+        let resolved = next.resolve(&mut rounds);
+        let outcome = next.finish(rounds, resolved);
+        if outcome.is_complete(&next) {
+            for file in &*next.from.files {
+                next.trace.alias(file);
+            }
+            next.verify(options, prefix, &next.from, &next.from_wrappers)?;
+        }
+        Ok((next, outcome))
+    }
+
+    /// Expand in rounds what is left to expand.
+    fn finish(&mut self, mut rounds: Rounds<'_>, mut resolved: Arc<Resolved>) -> Outcome {
+        let mut reports = Vec::new();
+        while resolved.errors() == 0 && requires_expansion(&self.to.files) {
+            match self.round(&mut rounds, &resolved) {
+                Ok(true) => {}
+                // What is wrong is told of the program alone.
+                _ if self.clear() => {}
+                Ok(false) => break,
+                Err(found) => {
+                    reports = found;
+                    break;
+                }
+            }
+            // The session takes this revision on in place.
+            drop(resolved);
+            resolved = self.resolve(&mut rounds);
+        }
+        Outcome {
             resolved,
             reports,
             reused: rounds.reused,
             spent: rounds.spent,
-        };
-        Ok(Some((Expanded::Resolved(outcome), open)))
+        }
     }
 
     /// Drop what is left of earlier expansions, and say whether anything was.
@@ -232,18 +308,40 @@ impl Expansion {
         Some(owners)
     }
 
-    /// One round for the functions that are back in the source. None if the
-    /// session does not know the signatures of this revision.
+    /// The files that a round is about, by their slots.
+    fn open(&self, whole: Option<&Whole>) -> Vec<usize> {
+        let files = self.to.files.iter().enumerate();
+        let open = files.filter(|(_, file)| file.parsed.tree.has_callbacks());
+        let mut open: Vec<_> = open.map(|(slot, _)| slot).collect();
+        let Some(whole) = whole else {
+            return open;
+        };
+        match &whole.last {
+            Some(written) => {
+                open.extend(written.iter().chain(&whole.crowded));
+                open.sort_unstable();
+                open.dedup();
+                open
+            }
+            None => (0..self.to.files.len()).collect(),
+        }
+    }
+
+    /// One round for the functions that are not expanded yet.
     fn round(
         &mut self,
-        live: &Live<'_>,
+        rounds: &mut Rounds<'_>,
         resolved: &Resolved,
-    ) -> Option<std::result::Result<bool, Vec<(FileId, Diagnostic)>>> {
+    ) -> std::result::Result<bool, Vec<(FileId, Diagnostic)>> {
+        let live = &mut rounds.live;
+        let (std, threads) = (&rounds.prefix.types, live.threads);
+        if live.bodies.signatures(resolved).is_none() {
+            let begun = (live.bodies).begin(std, resolved, threads, live.target, live.cache);
+            begun.expect("a revision without errors");
+        }
         let first = resolved.world.files.len() - self.to.files.len();
-        let open = (self.to.files.iter().enumerate())
-            .filter(|(_, file)| file.parsed.tree.has_callbacks())
-            .map(|(slot, _)| FileId((first + slot) as u32));
-        let files: Vec<_> = open.collect();
+        let open = self.open(rounds.whole.as_ref()).into_iter();
+        let files: Vec<_> = open.map(|slot| FileId((first + slot) as u32)).collect();
         let left = self.trace.left.clone();
         let left = left.iter().enumerate();
         let left = left.filter_map(|(slot, left)| {
@@ -251,17 +349,25 @@ impl Expansion {
         });
         let scope = callbacks::Scope {
             files: &files,
-            functions: &live.bodies.functions(resolved, &files)?,
+            functions: &live.bodies.functions(resolved, &files).expect(KNOWN),
             left: &left.collect::<Vec<_>>(),
-            threads: live.threads,
+            threads,
         };
-        let readers = callbacks::readers(resolved, scope, live.bodies.signatures(resolved)?);
-        let checked = live.bodies.select(resolved, live.threads, &readers)?;
+        let sigs = live.bodies.signatures(resolved).expect(KNOWN);
+        let readers = callbacks::readers(resolved, scope, sigs);
+        let checked = (live.bodies)
+            .select(resolved, threads, &readers)
+            .expect(KNOWN);
+        let before = self.to.files.clone();
         let files = Arc::make_mut(&mut self.to.files).as_mut_slice();
         let wrappers = Arc::make_mut(&mut self.to_wrappers).as_mut_slice();
         let trace = &mut self.trace;
-        Some(super::round(
-            resolved, &checked, scope, files, wrappers, trace,
-        ))
+        let changed = super::round(resolved, &checked, scope, files, wrappers, trace)?;
+        if let Some(whole) = &mut rounds.whole {
+            let slots = before.iter().zip(&*self.to.files).enumerate();
+            let written = slots.filter(|(_, (old, new))| !Arc::ptr_eq(old, new));
+            whole.last = Some(written.map(|(slot, _)| slot).collect());
+        }
+        Ok(changed)
     }
 }
