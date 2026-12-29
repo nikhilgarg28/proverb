@@ -1,6 +1,7 @@
 {
   "question": "Is a `Current` rejected for a type parameter that is not marked `?Send`?",
   "spec": [
+    "foreign.thread.current",
     "types.class.send"
   ],
   "rfc": "0115",

@@ -1,6 +1,7 @@
 {
   "question": "May generic code whose parameter is marked `?Send` borrow a `Current`?",
   "spec": [
+    "foreign.thread.current",
     "types.class.send"
   ],
   "rfc": "0115",

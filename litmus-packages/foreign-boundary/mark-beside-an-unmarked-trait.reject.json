@@ -1,6 +1,7 @@
 {
   "question": "Is `?Send` rejected beside a trait whose `Self` always has `Send`?",
   "spec": [
+    "foreign.thread.current",
     "types.class.send"
   ],
   "rfc": "0115",

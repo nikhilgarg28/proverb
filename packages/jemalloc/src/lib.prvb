@@ -11,7 +11,7 @@ use std::perm::Heap;
 
 const JE: AllocId = AllocId::of<Jemalloc>();
 
-use "jemalloc/jemalloc.h" {
+import c "jemalloc/jemalloc.h" {
     trusted "size fresh bytes at the alignment that the flags name, or null"
     fn mallocx<lg: Nat>(size: usize, flags: i32) -> Option<
         (

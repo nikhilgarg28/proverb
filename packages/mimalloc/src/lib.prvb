@@ -11,7 +11,7 @@ use std::perm::Heap;
 
 const MI: AllocId = AllocId::of<Mimalloc>();
 
-use "mimalloc.h" {
+import c "mimalloc.h" {
     trusted "size fresh bytes at the alignment, or null"
     fn mi_malloc_aligned(size: usize, align: usize) -> Option<
         (
