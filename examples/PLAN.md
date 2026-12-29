@@ -81,8 +81,9 @@ constructor equation for the matched result. Taking another guarantee,
 overwriting the result or mutating the output all fail. The [shorter version](lz4/DIARY.md#removing-both-intermediate-proof-types)
 also checks with `let all = read(room);` and `let copy = right(all);`.
 The compiler preserves the written arity of the right conjunct, so
-an explicit premise still requires a proof. A [separate report](https://github.com/nikhilgarg28/proverb/blob/codex/example-polish/issues/proof-closure-arithmetic.md)
-tracks the type needed for arithmetic on a closure parameter.
+an explicit premise still requires a proof. [The closure fix](https://github.com/nikhilgarg28/proverb/blob/codex/example-polish/issues/proof-closure-arithmetic.md)
+in [#973][polish] takes the type of an arithmetic index from the immediate
+quantifier in a binding, function result or constructor.
 
 A separate test recovers 16
 distinct logical parameters for a lemma whose result just says `true`.

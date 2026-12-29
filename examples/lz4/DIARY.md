@@ -588,10 +588,15 @@ block tests passed with `--verify-incremental`. The claims still
 describe the very same bytes. No proof of general match acceptance
 follows from reducing the amount of proof text.
 
-One remaining rough edge showed up in the [smaller test](https://github.com/nikhilgarg28/proverb/blob/codex/example-polish/issues/proof-closure-arithmetic.md).
+Another rough edge showed up in the [smaller test](https://github.com/nikhilgarg28/proverb/blob/codex/example-polish/issues/proof-closure-arithmetic.md).
 Using `i + 0` in place of the index `i` gave P0300 even after writing
 the type of the proof being applied. Writing `|i: Nat, lo|` fixed it.
 Then `i + 1` failed at the intended proof obligation.
+On [#973](https://github.com/nikhilgarg28/proverb/pull/973) at
+`fdf11f82b` the unannotated closure works when its binding, function
+result or constructor part supplies the quantifier. Changing an imported
+domain to `Int` also invalidated the caller in the incremental test.
+The checker reads the declared type without searching a proof body.
 
 ## Timings
 

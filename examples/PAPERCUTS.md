@@ -65,8 +65,9 @@ For the latter, match the result that came back with `h`. In LZ4 I could
 use the same named proof [in both arms](lz4/DIARY.md#using-the-same-guarantee-in-both-arms).
 In the [latest run](lz4/DIARY.md#removing-both-intermediate-proof-types),
 `let all = read(room);` and `let copy = right(all);` both work.
-The compiler retains any premises the author wrote. Arithmetic
-inside a closure can still need an explicit [parameter type](https://github.com/nikhilgarg28/proverb/blob/codex/example-polish/issues/proof-closure-arithmetic.md).
+The compiler retains any premises the author wrote. For arithmetic
+in closures, [#973][polish] reads the [parameter type](https://github.com/nikhilgarg28/proverb/blob/codex/example-polish/issues/proof-closure-arithmetic.md)
+from the immediate quantified binding, result or constructor part.
 
 ## Which suggestions can share a solution?
 
