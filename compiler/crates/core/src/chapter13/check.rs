@@ -9408,11 +9408,6 @@ impl Session {
             names::body(body.name(), &body.read()).ok()?;
         }
         let consts = super::consts::Consts::of(p);
-        for (&i, &new) in &checks {
-            if new || !retyped.is_empty() {
-                consts.body(&k.functions().ordinary_job(i)).ok()?;
-            }
-        }
         let mut proved = 0;
         for &(i, body) in &functions {
             let (name, sig) = &p.fns[i];
@@ -9468,7 +9463,11 @@ impl Session {
         let count = jobs.len();
         let fills = match check_local(st, k, &impls, jobs, filling, threads, Some(&mut reads)) {
             Ok(fills) => fills,
-            Err(e) => return Some(Err(e)),
+            Err(e) => {
+                let functions = Functions::retained(p, directory);
+                let jobs = checks.keys().map(|&i| functions.ordinary_job(i));
+                return Some(Err(super::consts::first_error(p, jobs, e)));
+            }
         };
         let fresh: crate::intern::FxMap<_, _> = fills
             .iter()
@@ -9623,12 +9622,36 @@ fn check_program_bodies(
         live.assert_replaced(st, p, filling, library, &result);
         return result;
     }
+    let index = function_bodies(p, base)?;
+    names::none_reserved(&index.functions, p, base, threads)?;
+    super::consts::consts_ok(st, p, base)?;
+    check_named(
+        st, p, base, index, filling, library, threads, session, kept_logic,
+    )
+    .map_err(|error| match function_bodies(p, base) {
+        Ok(index) => super::consts::first_error(p, index.jobs, error),
+        Err(_) => error,
+    })
+}
+
+/// [`check_program_bodies`] of a program whose names and written constants
+/// are in order, those in its bodies aside.
+#[allow(clippy::too_many_arguments)]
+fn check_named(
+    st: &mut Store,
+    p: &Program,
+    base: Option<&Program>,
+    index: BodyIndex<'_>,
+    filling: Option<Filling<'_>>,
+    library: Option<&super::kernel::LibraryKernel>,
+    threads: usize,
+    session: Option<&mut Session>,
+    kept_logic: Option<&mut Option<CheckedLogicEnv>>,
+) -> Chk<Indexed> {
     let BodyIndex {
         functions,
         jobs: mut bodies,
-    } = function_bodies(p, base)?;
-    names::none_reserved(&functions, p, base, threads)?;
-    super::consts::consts_ok(&functions, st, p, base)?;
+    } = index;
     let given = p;
     let p = &*super::any::prepare_types(
         &functions,
@@ -9878,6 +9901,7 @@ fn check_job(
     body: &Stmt,
     filling: Option<Filling<'_>>,
 ) -> Chk<BodyResult> {
+    super::consts::Consts::of(k.program).body(&sig.type_params, body)?;
     k.checking(name);
     let result = check_recorded(k, st, sig, body, filling);
     let (signatures, ran) = k.take_reads();
