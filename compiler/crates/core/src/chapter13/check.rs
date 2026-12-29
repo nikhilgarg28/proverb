@@ -8595,7 +8595,7 @@ fn foreign_right(p: &Program, t: &Ty) -> bool {
     };
     args.is_empty()
         && indices.is_empty()
-        && p.structs.iter().find(|s| &s.name == name).is_some_and(|s| {
+        && declared(&p.structs, name).is_some_and(|s| {
             s.phantom
                 && s.sealed.is_some()
                 && s.type_params.is_empty()
@@ -8614,11 +8614,11 @@ fn foreign_right(p: &Program, t: &Ty) -> bool {
 fn foreign_object(p: &Program, t: &Ty) -> bool {
     match t {
         Ty::Param { .. } | Ty::Tuple { .. } | Ty::Array { .. } => true,
-        Ty::Named { name, indices, .. } => match p.structs.iter().find(|s| &s.name == name) {
+        Ty::Named { name, indices, .. } => match declared(&p.structs, name) {
             Some(s) => s.foreign || indices.is_empty() && !s.phantom,
             None => {
-                let declared = p.enums.iter().find(|e| &e.name == name);
-                indices.is_empty() && declared.is_some_and(|e| !e.union && !e.phantom)
+                indices.is_empty()
+                    && declared(&p.enums, name).is_some_and(|e| !e.union && !e.phantom)
             }
         },
         _ => false,
@@ -8638,26 +8638,26 @@ fn foreign_owner(p: &Program, t: &Ty, known: &mut std::collections::HashMap<Stri
     else {
         return false;
     };
-    let declared = |name: &str| p.structs.iter().find(|s| s.name == name);
-    let ([object, rest @ ..], Some(owner)) = (&args[..], declared(name)) else {
+    let row = |name: &str| declared(&p.structs, name);
+    let ([object, rest @ ..], Some(owner)) = (&args[..], row(name)) else {
         return false;
     };
     if !indices.is_empty() {
         return false;
     }
-    let phantom = |name: &str| declared(name).is_some_and(|s| s.phantom);
+    let phantom = |name: &str| row(name).is_some_and(|s| s.phantom);
     if owner.owns_object(phantom) {
         return foreign_value(p, object, known)
             || foreign_object(p, object)
                 && !matches!(object, Ty::Named { name, .. }
-                    if declared(name).is_some_and(|s| s.foreign));
+                    if row(name).is_some_and(|s| s.foreign));
     }
     let Ty::Named { name: target, .. } = object else {
         return false;
     };
     rest.is_empty()
         && owner.owns_foreign()
-        && (declared(target).is_some_and(|s| s.foreign) || foreign_value(p, object, known))
+        && (row(target).is_some_and(|s| s.foreign) || foreign_value(p, object, known))
 }
 
 /// What crosses by value as one pointer, which may be null for an enum such as
@@ -8676,8 +8676,8 @@ fn foreign_pointer(
         return false;
     };
     // one with a tag of its own stores it always (`layout.repr.tag`)
-    let nullable = |e: &EnumDecl| &e.name == name && e.tag.is_none();
-    if !indices.is_empty() || !k.program.enums.iter().any(nullable) {
+    let nullable = |e: &EnumDecl| e.tag.is_none();
+    if !indices.is_empty() || !declared(&k.program.enums, name).is_some_and(nullable) {
         return false;
     }
     match k.variants(st, t).as_deref() {
@@ -8711,10 +8711,7 @@ fn foreign_tagged(
         return false;
     };
     indices.is_empty()
-        && k.program
-            .enums
-            .iter()
-            .any(|e| &e.name == name && e.is_tagged())
+        && declared(&k.program.enums, name).is_some_and(EnumDecl::is_tagged)
         && args.iter().all(|t| {
             matches!(t, Ty::Tuple { elems, .. } if elems.is_empty())
                 || foreign_value(k.program, t, known)

@@ -6296,7 +6296,7 @@ fn a_borrow_is_checked_against_its_header() {
         ),
         (
             "lend(p: &mut pair) -> &[i32]",
-            vec!["a C function cannot return a borrowed slice or text yet"],
+            vec!["a C function cannot return a borrowed slice or text"],
         ),
     ] {
         let out = check(&format!("trusted \"t\" fn {declaration};"));

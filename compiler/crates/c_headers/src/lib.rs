@@ -314,6 +314,14 @@ impl Writer<'_> {
         ));
     }
 
+    fn is_enum(&self, ty: Ty) -> bool {
+        let Kind::Adt(id, _) = self.sigs.interner.global_kind(ty) else {
+            return false;
+        };
+        let adt = self.sigs.adts.get(&id);
+        adt.is_some_and(|adt| adt.kind == AdtKind::Enum && !adt.foreign)
+    }
+
     /// The part of `ty`, as written at `at`, that C sees: a tuple is its
     /// one part with a run-time form, since its logical parts, its proofs
     /// and its permissions are passed to no one.
@@ -500,17 +508,30 @@ impl Writer<'_> {
             Part::One(ret, ty) => self.slots(&f.generics, ret, f.ret_mode, ty, at, &mut slots),
             Part::Several => false,
         };
-        if !slotted {
-            self.no_c_type(at);
+        // Only an exported function returns these, in a struct that its
+        // generated header declares (`foreign.borrow.result`, `foreign.result`).
+        let refused = if slots.len() > params + 1 {
+            Some((
+                "a C function cannot return a borrowed slice or text",
+                "C has one result, and this is a pointer and a length",
+            ))
+        } else if !slotted && self.is_enum(f.ret) {
+            Some((
+                "a C function cannot return an `Option` or `Result` that is not one pointer",
+                "C's header has no type for this enum",
+            ))
+        } else {
+            None
+        };
+        if let Some((message, label)) = refused {
+            self.errors.push(
+                Diagnostic::new(proverb_types::codes::FOREIGN_ENTRY, message, at, label)
+                    .help("Return a plain value or one pointer, and give the rest back through an `&mut` parameter."),
+            );
             return;
         }
-        if slots.len() > params + 1 {
-            self.errors.push(Diagnostic::new(
-                proverb_elab::codes::NOT_YET,
-                "a C function cannot return a borrowed slice or text yet",
-                at,
-                "C has one result, and this is a pointer and a length",
-            ));
+        if !slotted {
+            self.no_c_type(at);
             return;
         }
         let name = f.name.clone();

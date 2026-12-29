@@ -4176,7 +4176,7 @@ def foreignEnumCases : List TraitCase :=
 /-- `foreign.object.foreign`, `foreign.object.fields`: an object that foreign
 code makes is used behind `&`, `&mut` and `Ptr` alone. -/
 def foreignObjectCases : List TraitCase :=
-  let field (x : String) (A : KTm) : String × Ty := (x, .logical (.ty A))
+  let field (x : String) (A : KTm) : String × Ty := (x, .logical (.ty A) .plain)
   let list : StructDecl :=
     { name := "list", foreign := true, fields := [field "len" (c "Nat"), field foreignRest (c "Nat")] }
   let obj : Ty := .named "list" [] [] []
