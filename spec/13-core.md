@@ -1136,10 +1136,16 @@ lists which of its associated types are Copy: a projection of one is
 Copy, and an implementation's type for it must be Copy (gen.assoc.copy). A member with a
 default body names in the trait the function that is the body, over `Self: I`
 and the trait's parameters and then the member's own; `Self` there may be
-linear, since any type may implement the trait, so the body never drops a
+linear, since any type may implement the trait, so the body needs Discard evidence to drop a
 `Self` value; an implementation that
 names no function for the member uses it at its receiver and arguments.
-A trait's logical members are its interface, a family of types over the
+A guarded member takes evidence of its conditions after substitution.
+Check the body with those premises in scope and each use with the
+actual evidence. A guarded logical member can be carried as a separate
+parameter of the declared proof or function type at the selected trait
+application. Its type and value are determined by the declaration and
+checked implementation. It is never an unconditional projection.
+The unguarded logical members form the ordinary interface, a family of types over the
 receiver's model type, the model types of the trait's arguments and of its
 associated types, in that order: in logic a run-time value is its model
 ([types.logical.model.structural](02-types.md)), so an integer is seen as

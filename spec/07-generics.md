@@ -25,7 +25,11 @@ and associated types inherit the trait's visibility under
 r[gen.trait.super]
 A trait may build on others: `trait Eq: PartialEq`. A type that
 implements it must implement those, and a bound by it gives their members.
-A bound may name several traits: `I: Net + Sleep`.
+A bound may name several traits: `I: Net + Sleep`. A supertrait may
+also be a positive compiler-checked bound on types, such as `Copy`.
+Check it at every implementation, even an unused one. A bound by the
+trait supplies that requirement transitively, with all the restrictions
+of the same bound written directly.
 
 r[gen.trait.assoc-bound]
 A trait that builds on another may bound that trait's associated
@@ -33,7 +37,9 @@ type: `trait PartialEq: Model where ModelOf<Self>: PartialEquiv`.
 
 r[gen.trait.laws]
 A trait may declare laws. A law is a member that is a logic fn
-returning a proof. An implementation must define it, which means proving it.
+returning a proof. An implementation must prove it for every instance
+covered by the
+member's conditions, subject to `gen.trait.default` and `gen.trait.omission`.
 Generic code uses a law by calling it: `T::trans(a, b, c, ab, bc)`.
 
 ```
@@ -60,7 +66,10 @@ A trait member's signature is the signature every caller sees, including
 concrete calls. An implementation matches its parameter/result types,
 modes, generic bounds, `needs` and `gives` exactly after Self/associated
 substitution and consistent parameter renaming, and its body is checked
-against that contract. A stronger public guarantee or weaker public
+against that contract. Each supplied method repeats its declared
+method conditions after substitution, even if the implementation
+already implies them. Omission, addition and strengthening of conditions
+are errors. A stronger public guarantee or weaker public
 requirement belongs to a separate ordinary method. Elaboration does not
 adapt a differing source contract into the trait contract.
 

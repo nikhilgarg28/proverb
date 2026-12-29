@@ -7,3 +7,4 @@
 - **Serves:** —
 - **Recorded in:** RFC 0173
 - **Audit:** —
+- **Superseded by:** [Conditions on methods](guarded-methods.md)
