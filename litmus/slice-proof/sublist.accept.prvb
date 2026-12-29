@@ -1,0 +1,12 @@
+//~ question: Does equality of sublists recover the interval when both bounds hold?
+//~ spec: std.logical.ranges
+//~ rfc: 0181
+use std::logical::List;
+use std::logical::range_eq::{RangeEq, from_sublist};
+
+logic fn recover<a: List<Nat>, b: List<Nat>, u: Nat, w: Nat, n: Nat>(
+    same: @(a.sublist(u, u + n) === b.sublist(w, w + n)),
+    left: @(u + n <= a.len()), right: @(w + n <= b.len()),
+) -> @(RangeEq(a, u, b, w, n)) {
+    from_sublist(same, left, right)
+}

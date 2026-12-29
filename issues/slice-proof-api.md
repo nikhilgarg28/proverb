@@ -36,6 +36,13 @@ defining-crate, visibility and duplicate-name rules from RFCs 0006 and
 collision rules. Deferring proof methods keeps the library usable with
 ordinary calls. This decision is independent of accepting the slice API.
 
+Should `sublist(lo, hi)` produce another `List`? I recommend that it
+should. It is total like its constituent operations. A caller wanting
+to recover the original positions and ensure that neither interval
+was clipped can use `RangeEq` and the two conversions. A separate
+type with endpoints would need its own indexing rules and an equality
+distinct from structural equality of the list contents.
+
 ## Log
 
 ### 2026-12-28, review of PR #952
@@ -64,3 +71,10 @@ Revised the proposal to use the standard list index bound across plain
 lists and snapshots. Keep the size proof in the snapshot and reserve
 `.get` for a possible optional read. The rule does not grant an
 implementation on a closed snapshot to user code.
+
+### 2026-12-29, sublists
+
+The draft build proves both conversions with the existing list laws.
+A free function could not unfold a method outside its implementation
+(P0250). The method `sublist_eq` now supplies the equation once. The
+client uses congruence to take the same inner interval on both sides.

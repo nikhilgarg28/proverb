@@ -26,7 +26,7 @@ view is attempted. Existing runtime place capture is unchanged.
 | `xs.len()`, `xs.is_empty()` | the prelude list length, `xs.len() === 0` respectively |
 | `xs[i]` | existing logical list indexing with the obligation `i < xs.len()` |
 | `xs.take(n)`, `xs.drop(n)` | `take_list(n, xs)`, `drop_list(n, xs)` |
-| `xs.subrange(lo, hi)` | `drop_list(lo, take_list(hi, xs))` |
+| `xs.sublist(lo, hi)` | `drop_list(lo, take_list(hi, xs))` |
 | `xs.push(x)` | `join_at(xs, x, List::Nil)` |
 | `xs.set(i, x)` | `modify(xs, i, \|_old: U\| x)` |
 | `xs.modify(i, f)` | `modify(xs, i, f)` |
@@ -42,8 +42,13 @@ returned by `read_at` and brackets are related by
 `foundation::logical::read_is_get`. Its two proof parameters can now
 take the same bound.
 
+`xs.sublist_eq(lo, hi)` proves
+`xs.sublist(lo, hi) === drop_list(lo, take_list(hi, xs))` for any
+natural endpoints. Only the implementation needs to unfold the method.
+A sublist has type `List<U>` and may itself be selected or indexed.
+
 Reserve the method spelling `.get(i)` for a possible optional result.
-The existing free function `get` is unchanged. A subrange uses total
+The existing free function `get` is unchanged. A sublist uses total
 take and drop even for reversed or excessive endpoints. An out-of-range
 set leaves the list unchanged.
 List transformations produce lists without size certificates. A read
@@ -51,7 +56,7 @@ from a snapshot yields an exact `Snap<T>` even if `T` has a lossy model.
 
 r[std.logical.ranges]
 The proposed module `std::logical::range_eq` exports one proposition and
-three checked lemmas. `RangeEq(a, u, b, w, n)` says that the half-open
+three operations and two conversions. `RangeEq(a, u, b, w, n)` says that the half-open
 ranges starting at `u` and `w` both fit and agree at all `n` positions.
 The constructor and signatures below specify the API. The bodies show
 one implementation. They have no special status in the checker.
@@ -135,3 +140,22 @@ unpacking `RangeEq::ByIndex` and using its first two conjuncts with
 the relative bound. Empty ranges at the end are valid. No index is
 inside an empty range. These lemmas relate logical values only. They
 do not prove that a write occurred.
+
+The two conversions below preserve the exact elements. In the reverse
+direction the caller must supply both bounds. A clipped sublist may be
+shorter than the requested count. No equality of element models or
+user-defined comparison can take the place of structural equality.
+
+```proverb-loose
+pub logic fn to_sublist<X: Logical, a: List<X>, u: Nat, b: List<X>, w: Nat, n: Nat>(
+    same: @(RangeEq(a, u, b, w, n)),
+) -> @(a.sublist(u, u + n) === b.sublist(w, w + n)) { .. }
+
+pub logic fn from_sublist<X: Logical, a: List<X>, u: Nat, b: List<X>, w: Nat, n: Nat>(
+    same: @(a.sublist(u, u + n) === b.sublist(w, w + n)),
+    left_fits: @(u + n <= a.len()), right_fits: @(w + n <= b.len()),
+) -> @(RangeEq(a, u, b, w, n)) { .. }
+```
+
+The signatures abbreviate ordinary checked proofs. Neither operation
+is a primitive or an axiom.

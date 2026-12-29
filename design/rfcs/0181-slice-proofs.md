@@ -7,7 +7,7 @@
 ## Summary
 
 Give a captured slice the logical operations of its element list. Use one
-proposition, `RangeEq`, and three operations on its evidence. A call
+proposition, `RangeEq`, with three operations on its evidence. A pair of conversions relates that evidence to equality of sublists. A call
 like `compose(moved, joined)` infers every list, offset and length.
 Both parts are proposals.
 
@@ -61,6 +61,49 @@ a byte, `dst[i]` in a proposition already gives its mathematical value.
 A custom model can forget fields, so preserving a model alone cannot
 establish that a write preserved the stored value. Reserve `.get` for
 an optional read. A proved read uses brackets.
+
+### Selecting part of a list
+
+Use `xs.sublist(lo, hi)` for the contents of a half-open interval. Its
+type is `List<X>`, so the result already has indexing and every other
+list operation. It contains no reference to the original offsets.
+A snapshot of bytes selects a `List<Snap<u8>>`. One extra type for each
+way to construct a list would require the same operations again.
+
+When callers already know the bounds, ordinary equality suffices.
+The following proof uses transitivity directly. No range-specific
+transitivity rule is necessary.
+
+```proverb-loose
+use std::logical::{List, trans};
+
+logic fn via_page<a: List<Nat>, b: List<Nat>, c: List<Nat>, u: Nat, w: Nat, z: Nat, n: Nat>(
+    ab: @(a.sublist(u, u + n) === b.sublist(w, w + n)),
+    bc: @(b.sublist(w, w + n) === c.sublist(z, z + n)),
+) -> @(a.sublist(u, u + n) === c.sublist(z, z + n)) {
+    trans(ab, bc)
+}
+```
+
+The result is a list, so `congr(ab, |s: List<Nat>| s.sublist(i, j))`
+also works for nested selections. To use a range proof this way, call
+`to_sublist(ab)` first. It recovers list equality by structural induction
+on the two lists using their lengths and the element equalities. This
+works without a comparison trait on the elements.
+
+**What equality forgets.** Take two empty lists and select positions
+0 through 2 on both. Both selections are empty. Their equality cannot
+justify a two-element copy or even a read at position zero. The method
+inherits clipping from `take` and `drop`. To recover `RangeEq`, call
+`from_sublist(same, left_fits, right_fits)`. Both bounds matter, even
+at count zero. The build checks both directions and rejects a destination
+that may be short by one. For an API that promises a complete copy,
+return `RangeEq` to keep those facts together.
+
+I would give `s[i..j]` the checked version of the same operation in a
+separate indexing proposal. It would require `i <= j` and `j <= s.len()`.
+This RFC leaves bracket ranges on runtime places alone. The list result
+means there is no second sublist receiver to dispatch on.
 
 ### A split followed by a merge
 
@@ -116,7 +159,7 @@ own loop invariant. No lemma assumes a copy preserves its source.
 | Rule | Examples |
 |---|---|
 | `logic.snapshot.sequence` | `litmus/slice-proof/read.accept.prvb`, `litmus/slice-proof/read.reject.prvb`, `litmus/slice-proof/view.accept.prvb`, `litmus/slice-proof/view.reject.prvb` |
-| `std.logical.ranges` | `litmus/slice-proof/compose.accept.prvb`, `litmus/slice-proof/compose.reject.prvb`, `litmus/slice-proof/join.accept.prvb`, `litmus/slice-proof/join.reject.prvb`, `litmus/slice-proof/at.accept.prvb`, `litmus/slice-proof/at.reject.prvb`, `litmus/slice-proof/empty.accept.prvb`, `litmus/slice-proof/empty.reject.prvb` |
+| `std.logical.ranges` | `litmus/slice-proof/compose.accept.prvb`, `litmus/slice-proof/compose.reject.prvb`, `litmus/slice-proof/join.accept.prvb`, `litmus/slice-proof/join.reject.prvb`, `litmus/slice-proof/at.accept.prvb`, `litmus/slice-proof/at.reject.prvb`, `litmus/slice-proof/empty.accept.prvb`, `litmus/slice-proof/empty.reject.prvb`, `litmus/slice-proof/sublist.accept.prvb`, `litmus/slice-proof/sublist.reject.prvb` |
 
 ## Interactions
 
@@ -154,7 +197,7 @@ could drift from the list API. Use the single-step lookup of proposed
 RFC 0186 with the compiler-owned projection for closed snapshots.
 Direct members and ordinary visibility checks still take priority.
 
-A logical `Range` could group a list, start and length. Methods on that
+A separate logical `Sublist` type could group a list, start and length. Methods on that
 value could calculate its end or read an element. A claim that two
 ranges agree still needs a relation. Its proof carries exactly the
 information needed by `compose`, `join` and `at`.
