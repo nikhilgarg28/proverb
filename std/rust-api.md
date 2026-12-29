@@ -213,11 +213,21 @@ trait with the stated bounds. For example, equality lookup needs only
 | `Borrow` | Keep the distinct equality, hash and ordering conditions. Consider extending preservation and reflection to `PartialEq` pairs if partial comparisons become a use case. That would impose new proofs on existing implementations. |
 | `BorrowMut`, `ToOwned` | Keep the final-view and round-trip laws in their signatures. Both apply unconditionally. |
 | `AsRef` and `Borrow` | A cheap projection need not identify a key. Only add an agreement law if both operations promise the same view. |
-| `TryFrom<T>` with `From<T>` | A law on `TryFrom` under `where Self: From<T>` could require every source to fit and every infallible result to satisfy `preserves`. The existing model predicates make this a small first candidate. Neither conversion needs the other as a prerequisite. |
-| `Iterator` with `FusedIterator` | A law on `Iterator::step` under `where Self: FusedIterator` could require the next step after `None` to produce `None` again. Induction gives permanent exhaustion. Today the marker states no proof. |
+| `TryFrom<T>` with `From<T>` | A law on `TryFrom` under `where Self: From<T>` could require every source to fit and every infallible result to satisfy `preserves`. All 55 integer pairs with both conversions already have these properties. Omission for a guard with type arguments needs compiler support first. |
+| `Iterator` with `FusedIterator` | A law on `Iterator::step` under `where Self: FusedIterator` could require the next step after `None` to produce `None` again. Induction gives permanent exhaustion. The marker supplies no proof. Start by strengthening the step relations that currently accept every transition. |
 | `Iterator` with `ExactSize` | First relate `len()` to a logical count. Then require that a successful step consumes exactly one and an empty step starts at zero. This also needs a contract for `size_hint` before clients can rely on its bounds. |
 | `AddAssign<Rhs>` with `Add<Rhs, Output = Self>` | Both already give the same widened result. A possible extra law concerns agreement of `add_assign_ok` and `add_ok`. Check whether user-defined operators should always share their domains before requiring this. |
 | `From` and `Into` | The free `into` and `try_into` functions already derive the reverse operation. A method condition does not generate a reverse implementation. |
+
+For example, `u8` to `u16` has both conversions. Its `fits` predicate is
+`true`, and `converts` and `preserves` both require model identity.
+In the other direction only `TryFrom` exists. The omission checker
+currently leaves a requirement such as `u8: From<u16>` unresolved
+because the trait takes an argument. A required law would therefore
+demand a proof even for the narrowing conversion. A useful regression
+pair would accept omission here and reject omission for widening.
+A free argument that could acquire an implementation downstream must
+still keep the obligation open.
 
 ## Conversions and hashing
 
