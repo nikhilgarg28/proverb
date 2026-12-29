@@ -368,7 +368,7 @@ pub fn list_ty(e: Tm) -> Tm {
 
 /// `len E xs`.
 pub fn list_len(e: Tm, xs: Tm) -> Tm {
-    apps(c("List.length", &[]), [e, xs])
+    apps(c("List.length", &[1]), [e, xs])
 }
 
 /// What an array's snapshot proves of its list: `fun l => len E l = n`.
@@ -401,7 +401,7 @@ pub fn array_of(e: Tm, xs: Vec<Tm>) -> Tm {
 
 /// The snapshot of `[x; n]` (`Kernel.repeated`).
 pub fn array_repeated(e: Tm, n: Tm, x: Tm) -> Tm {
-    let of = |f| apps(c(f, &[]), [e.clone(), n.clone(), x.clone()]);
+    let of = |f| apps(c(f, &[1]), [e.clone(), n.clone(), x.clone()]);
     let (list, length) = (of("List.replicate"), of("List.length_replicate"));
     array_mk(e, n, list, length)
 }

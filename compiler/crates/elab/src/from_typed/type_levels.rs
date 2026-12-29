@@ -68,15 +68,12 @@ fn initial(d: &t::TypedDecl) -> Signature {
                 .map(|a| a.name.clone()),
         );
     }
-    let sequence = matches!(&d.kind, D::LogicFn(f) if f.body.is_none())
-        && d.lang.as_deref().is_some_and(|n| n.starts_with("list."));
     let all = matches!(d.kind, D::Struct(_) | D::Enum(_) | D::Prop(_));
-    sig.params.extend(params(d).iter().map(|p| {
-        (
-            p.name.clone(),
-            !sequence && !p.r#const && (all || p.logical),
-        )
-    }));
+    sig.params.extend(
+        params(d)
+            .iter()
+            .map(|p| (p.name.clone(), !p.r#const && (all || p.logical))),
+    );
     sig
 }
 
@@ -140,70 +137,6 @@ fn parts(d: &t::TypedDecl, table: &Table, ty: t::TyId, names: &mut BTreeSet<Stri
     }
 }
 
-/// During bootstrap the kernel's list operations have a fixed ABI over
-/// ordinary snapshots. Find the std adapters feeding those arguments,
-/// including indirect calls. Only edges reaching a primitive matter.
-/// Source declarations outside the sysroot use signatures alone.
-fn snapshot_adapters(table: &mut Table, ds: &[&t::TypedDecl]) {
-    struct Calls<'a> {
-        d: &'a t::TypedDecl,
-        calls: Vec<&'a t::Callee>,
-    }
-    impl<'a> Visit<'a> for Calls<'a> {
-        fn tree(&self) -> &'a t::TypedDecl {
-            self.d
-        }
-        fn ty(&mut self, _: t::TyId) {}
-        fn unread(&mut self) {}
-        fn call(&mut self, c: &'a t::Callee) {
-            self.calls.push(c);
-            self.exprs(&c.logical);
-        }
-    }
-    let mut fixed = BTreeSet::new();
-    let mut edges = vec![];
-    for &d in ds {
-        let D::LogicFn(f) = &d.kind else { continue };
-        let path = d.path_of(d.path);
-        if f.body.is_none() && d.lang.as_deref().is_some_and(|n| n.starts_with("list.")) {
-            fixed.insert((path, 0));
-        }
-        if !path.starts_with("std::") || f.type_params.is_empty() {
-            continue;
-        }
-        let Some(body) = &f.body else { continue };
-        let mut uses = Calls { d, calls: vec![] };
-        uses.block(body);
-        for c in uses.calls {
-            for (i, &ty) in c.types.iter().enumerate() {
-                let mut names = BTreeSet::new();
-                parts(d, table, ty, &mut names);
-                for (j, p) in f.type_params.iter().enumerate() {
-                    if names.contains(&p.name) {
-                        edges.push(((d.path_of(c.item), i), (path, j)));
-                    }
-                }
-            }
-        }
-    }
-    loop {
-        let before = fixed.len();
-        for &(to, from) in &edges {
-            if fixed.contains(&to) {
-                fixed.insert(from);
-            }
-        }
-        if before == fixed.len() {
-            break;
-        }
-    }
-    for (path, i) in fixed {
-        if let Some((_, marked)) = table.get_mut(path).and_then(|s| s.params.get_mut(i)) {
-            *marked = false;
-        }
-    }
-}
-
 pub(super) fn classify(table: &mut Table, input: &[impl Borrow<t::TypedDecl>]) {
     // Inherent impls share their path with the type. Each of their
     // methods already carries the impl's parameters in its signature.
@@ -212,7 +145,6 @@ pub(super) fn classify(table: &mut Table, input: &[impl Borrow<t::TypedDecl>]) {
         .map(Borrow::borrow)
         .filter(|d: &&t::TypedDecl| !matches!(&d.kind, D::Impl(i) if i.r#trait.is_none()))
         .collect();
-    let bootstrap = ds.iter().any(|d| d.lang.as_deref() == Some("list.length"));
     let mut owner = BTreeMap::new();
     for &d in &ds {
         let path = d.path_of(d.path);
@@ -337,9 +269,6 @@ pub(super) fn classify(table: &mut Table, input: &[impl Borrow<t::TypedDecl>]) {
             break;
         }
     }
-    if bootstrap {
-        snapshot_adapters(table, &ds);
-    }
     // Members inherit their owner's marks. Their own parameters start
     // ordinary. A restriction in a member signature also binds its owner.
     loop {
@@ -395,7 +324,13 @@ pub(super) fn classify(table: &mut Table, input: &[impl Borrow<t::TypedDecl>]) {
         let D::LogicFn(f) = &d.kind else { continue };
         let path = d.path_of(d.path);
         if owner.contains_key(path)
-            || (d.lang.is_some() && f.body.is_none() && f.attrs.lang.as_deref() != Some("funext"))
+            || (d.lang.is_some()
+                && f.body.is_none()
+                && !f
+                    .attrs
+                    .lang
+                    .as_deref()
+                    .is_some_and(|n| n == "funext" || n.starts_with("list.")))
             || f.type_params.is_empty()
             || !f
                 .type_params
@@ -498,13 +433,9 @@ impl<'a> Walk<'a, '_> {
     }
     fn args(&mut self, path: t::PathId, start: usize, ts: &[t::TyId]) {
         let path_name = self.d.path_of(path);
-        let sequence = self
-            .env
-            .and_then(|env| env.prelude_fns.get(path_name))
-            .is_some_and(|f| matches!(f.as_str(), "List.get" | "List.modify" | "List.length"));
         if let Some(sig) = self.table.get(path_name) {
             for (&ty, (_, marked)) in ts.iter().zip(sig.params.iter().skip(start)) {
-                if !marked || sequence {
+                if !marked {
                     let before = self.problem.is_none();
                     self.require_ordinary(ty);
                     if before && let Some((_, msg)) = &mut self.problem {

@@ -51,10 +51,11 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn main(b: [u8; 2]) -> (result: val bool; pf: Eq.{1} Nat (List.length (PSigma.{1, 0} Nat u8.fits) (PSigma.fst.{1, 0} (List.{1} (PSigma.{1, 0} Nat u8.fits)) @a4cbeec7 b)) 2) {
-    return (true; PSigma.snd.{1, 0} (List.{1} (PSigma.{1, 0} Nat u8.fits)) @a4cbeec7 b)
+fn main(b: [u8; 2]) -> (result: val bool; pf: Eq.{1} Nat (List.length.{1} (PSigma.{1, 0} Nat u8.fits) (PSigma.fst.{1, 0} (List.{1} (PSigma.{1, 0} Nat u8.fits)) @44ebfb76 b)) 2) {
+    return (true; PSigma.snd.{1, 0} (List.{1} (PSigma.{1, 0} Nat u8.fits)) @44ebfb76 b)
 }
 
 @2e0a2f54 := Asset.rec.{1, 1} Nat (fun _: Asset.{1} Nat => Nat) (fun _: Nat => #0) #0
 @0fcaedd3 := fun _: Asset.{1} Nat => @2e0a2f54
-@a4cbeec7 := fun _: List.{1} (PSigma.{1, 0} Nat u8.fits) => Eq.{1} Nat (List.length (PSigma.{1, 0} Nat u8.fits) #0) 2
+@272d872d := Eq.{1} Nat (List.length.{1} (PSigma.{1, 0} Nat u8.fits) #0) 2
+@44ebfb76 := fun _: List.{1} (PSigma.{1, 0} Nat u8.fits) => @272d872d

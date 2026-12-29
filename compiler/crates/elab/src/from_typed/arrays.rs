@@ -72,14 +72,14 @@ fn array_length(
         if let Some([e, old, i, f]) = args_of(st, list, "List.modify")
             && e == m
         {
-            let h = tm!(st, ["List.length_modify" m old i f]);
+            let h = tm!(st, ["List.length_modify" @[1] m old i f]);
             return Some((list_len(st, m, old), h));
         }
         if let Some([e, old, lo, hi, part]) = args_of(st, list, "List.splice")
             && e == m
         {
-            let written = tm!(st, ["List.take" m ["Nat.sub" hi lo] part]);
-            let h = tm!(st, ["List.length_overwrite" m written old lo]);
+            let written = tm!(st, ["List.take" @[1] m ["Nat.sub" hi lo] part]);
+            let h = tm!(st, ["List.length_overwrite" @[1] m written old lo]);
             return Some((list_len(st, m, old), h));
         }
     }
@@ -138,28 +138,34 @@ fn written_length(st: &mut Store, m: Tm, list: Tm) -> Option<(Tm, Tm)> {
         (WRITTEN, &[_, n, x]) => {
             let v = index_numeral(st, n)?;
             let v = mk::nat(st, v);
-            Some((v, tm!(st, ["List.length_replicate" m n x])))
+            Some((v, tm!(st, ["List.length_replicate" @[1] m n x])))
         }
         ("List.modify", &[_, old, i, f]) => {
             let known = written_length(st, m, old)?;
-            let h = tm!(st, ["List.length_modify" m old i f]);
+            let h = tm!(st, ["List.length_modify" @[1] m old i f]);
             let old = list_len(st, m, old);
             Some(through(st, old, h, known))
         }
         ("List.splice", &[_, old, lo, hi, part]) => {
             let (n, h) = written_length(st, m, old)?;
             let is_n = tm!(st, [fun nat ["Eq" @[1] nat {0} n]]);
-            Some((n, tm!(st, ["List.splice_keeps" m is_n old lo hi part h])))
+            Some((
+                n,
+                tm!(st, ["List.splice_keeps" @[1] m is_n old lo hi part h]),
+            ))
         }
         ("List.take", &[_, hi, of]) => {
             let (_, le) = within(st, m, hi, of)?;
             let v = index_numeral(st, hi)?;
-            Some((mk::nat(st, v), tm!(st, ["List.length_take" m of hi le])))
+            Some((
+                mk::nat(st, v),
+                tm!(st, ["List.length_take" @[1] m of hi le]),
+            ))
         }
         ("List.drop", &[_, lo, of]) => {
             let ((n, e), le) = within(st, m, lo, of)?;
             // `len(M, list) + lo = len(M, of)`
-            let h = tm!(st, ["List.length_drop" m lo of le]);
+            let h = tm!(st, ["List.length_drop" @[1] m lo of le]);
             let (old, len) = (list_len(st, m, of), list_len(st, m, list));
             let sum = tm!(st, ["Nat.add" len lo]);
             let body = tm!(st, ["Eq" @[1] nat sum {1}]);
@@ -254,7 +260,7 @@ fn map_keeps_length(st: &mut Store, e: Tm, m: Tm, f: Tm) -> Tm {
     let ih = mk::bound(st, 0);
     let cons_case = Along::new(nat, lhs, rhs, ih).forward(st, body, refl);
     let zero = mk::nat(st, 0);
-    tm!(st, [fun list ["List.rec" @[0] e
+    tm!(st, [fun list ["List.rec" @[1, 0] e
         [fun list claim]
         ["Eq.refl" @[1] nat zero]
         [fun e [fun list [fun claim cons_case]]]

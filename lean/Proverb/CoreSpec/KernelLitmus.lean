@@ -4895,7 +4895,7 @@ def coverCases : List TraitCase :=
   let grid : Ty := .array rows (.lit 2)
   let gridE := seqTy E (arrayRange E (.nat 3))
   let row (t : KTm) (i : Nat) (h : KTm) : KTm :=
-    apps (c "List.get") [gridE, seqList gridE (arrayRange gridE (.nat 2)) t, .nat i, h]
+    apps (c "List.get" [1]) [gridE, seqList gridE (arrayRange gridE (.nat 2)) t, .nat i, h]
   let n : Len := .param "n"
   let wide := arr n
   [ case "an array lent whole as a slice holds what the callee left" left
@@ -4917,7 +4917,7 @@ def coverCases : List TraitCase :=
       (call "take" [.mut (loc "b"), .shr (part (loc "a") 0 2)] "h" [] (done (v "h"))) "core.check.join",
     case "a range of an array read as a slice has the elements of that range"
       (main read (listOf sl (fin "b"))
-        (apps (c "List.drop") [E, .nat 0, apps (c "List.take") [E, .nat 2, listOf three (v "a")]]))
+        (apps (c "List.drop" [1]) [E, .nat 0, apps (c "List.take" [1]) [E, .nat 2, listOf three (v "a")]]))
       (call "take" [.mut (loc "b"), .shr (part (loc "a") 0 2)] "h" [] (done (v "h"))) "ok",
     -- `new` holds and `old` does not: were the array not covered, the
     -- message would name `new`, and the compiler's checker is compared on
@@ -4951,7 +4951,7 @@ def coverCases : List TraitCase :=
       "core.check.apart",
     case "one array of an array lent whole as a slice, not another"
       (main [("a", .mut, grid), ("s", .shr, sl)]
-        (listOf rows (row (fin "a") 1 (apps (c "List.index_lt") [gridE,
+        (listOf rows (row (fin "a") 1 (apps (c "List.index_lt" [1]) [gridE,
           seqList gridE (arrayRange gridE (.nat 2)) (fin "a"), .nat 1, .nat 2, embed (numeralLe 2 2),
           seqProof gridE (arrayRange gridE (.nat 2)) (fin "a")]))) (listOf sl (v "s")))
       (call "take" [.mut (part (.elem (loc "a") (ixc 0) (embed (numeralLe 1 2))) 0 3), .shr (loc "s")]

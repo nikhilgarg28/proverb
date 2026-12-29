@@ -799,7 +799,7 @@ fn models_of_struct_and_enum_values_reduce() {
         body: Arc::new(eq(
             nat.clone(),
             app(
-                app(con("List.length", &[]), pair_s.clone()),
+                app(con("List.length", &[1]), pair_s.clone()),
                 Tm::Bound { i: 0 },
             ),
             num("1"),

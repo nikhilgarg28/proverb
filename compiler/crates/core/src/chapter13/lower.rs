@@ -592,7 +592,7 @@ impl<'a> Lo<'a> {
             // Element reads carry their snapshot type explicitly. The
             // kernel still checks the list, index and bound of the read.
             View::App { .. }
-                if let Some([of, _, _, _]) = self.args_of(t, "List.get", &[])
+                if let Some([of, _, _, _]) = self.args_of(t, "List.get", &[1])
                     && let View::ShapeTy { s } = self.st.tm_view(of) =>
             {
                 Ok((s, At::HERE))

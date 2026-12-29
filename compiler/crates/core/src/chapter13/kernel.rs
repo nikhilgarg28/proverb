@@ -668,7 +668,7 @@ pub fn list_ty(st: &mut Store, e: Tm) -> Tm {
 
 /// `len E xs`.
 pub fn list_len(st: &mut Store, e: Tm, xs: Tm) -> Tm {
-    let f = c(st, "List.length", &[]);
+    let f = c(st, "List.length", &[1]);
     apps(st, f, [e, xs])
 }
 
@@ -6433,6 +6433,20 @@ impl<'p> Kernel<'p> {
                 }
                 Some(1)
             }
+            View::ShapeTy { s } => match st.shape_view(s) {
+                ShapeView::Scalar { r#type } => self.type_level(st, r#type),
+                ShapeView::Proof { .. } => Some(0),
+                ShapeView::Record { fields, .. } => {
+                    let mut level = 1;
+                    for (_, part) in st.parts_items(fields) {
+                        let ty = mk::shape_ty(st, part);
+                        let u = self.type_level(st, ty)?;
+                        level = st.level_max(level, u).ok()?;
+                    }
+                    Some(level)
+                }
+                ShapeView::Named { .. } => Some(1),
+            },
             View::Const { name, levels } => {
                 let name = st.name(name);
                 let ty = declared(&self.program.inductives, name)
@@ -8209,12 +8223,12 @@ impl<'p> Kernel<'p> {
                 // writes have a well-typed old subview.
                 let l = seq_list(st, e, r, *t);
                 let top = mk::nat(st, self.usize_max());
-                let take = c(st, "List.take", &[]);
+                let take = c(st, "List.take", &[1]);
                 let prefix = apps(st, take, [e, *hi, l]);
                 let capped = apps(st, take, [e, top, prefix]);
-                let drop = c(st, "List.drop", &[]);
+                let drop = c(st, "List.drop", &[1]);
                 let sub = apps(st, drop, [e, *lo, capped]);
-                let bound = c(st, "List.range_le", &[]);
+                let bound = c(st, "List.range_le", &[1]);
                 let h = apps(st, bound, [e, *lo, top, prefix]);
                 let sr = slice_range(st, self.usize(), e);
                 seq_mk(st, e, sr, sub, h)
@@ -8253,9 +8267,9 @@ impl<'p> Kernel<'p> {
                 Some((e, r, l, _)) => {
                     let xs = seq_list(st, e, r, *t);
                     let f = mk::lam(st, e, inner);
-                    let modify = c(st, "List.modify", &[]);
+                    let modify = c(st, "List.modify", &[1]);
                     let ys = apps(st, modify, [e, xs, *i, f]);
-                    let keeps = c(st, "List.modify_keeps", &[]);
+                    let keeps = c(st, "List.modify_keeps", &[1]);
                     let h = seq_proof(st, e, r, *t);
                     let h = apps(st, keeps, [e, l, xs, *i, f, h]);
                     seq_mk(st, e, r, ys, h)
@@ -8299,9 +8313,9 @@ impl<'p> Kernel<'p> {
                     let parent = seq_list(st, e, r, *t);
                     let sr = slice_range(st, self.usize(), e);
                     let xs = seq_list(st, e, sr, inner);
-                    let splice = c(st, "List.splice", &[]);
+                    let splice = c(st, "List.splice", &[1]);
                     let ys = apps(st, splice, [e, parent, *lo, *hi, xs]);
-                    let keeps = c(st, "List.splice_keeps", &[]);
+                    let keeps = c(st, "List.splice_keeps", &[1]);
                     let h = seq_proof(st, e, r, *t);
                     let h = apps(st, keeps, [e, l, parent, *lo, *hi, xs, h]);
                     seq_mk(st, e, r, ys, h)
@@ -8368,13 +8382,13 @@ impl<'p> Kernel<'p> {
                 // equates with its list's
                 let h = match n {
                     Some(n) => {
-                        let lt = c(st, "List.index_lt", &[]);
+                        let lt = c(st, "List.index_lt", &[1]);
                         let pf = seq_proof(st, e, r, *t);
                         apps(st, lt, [e, xs, *i, n, h, pf])
                     }
                     None => h,
                 };
-                let get = c(st, "List.get", &[]);
+                let get = c(st, "List.get", &[1]);
                 apps(st, get, [e, xs, *i, h])
             }
             None => mk::unrepresented(st, "an element of a value that is not an array or a slice"),
@@ -8395,13 +8409,13 @@ impl<'p> Kernel<'p> {
                     let sr = slice_range(st, self.usize(), e);
                     return seq_mk(st, e, sr, xs, h);
                 }
-                let (take, drop) = (c(st, "List.take", &[]), c(st, "List.drop", &[]));
+                let (take, drop) = (c(st, "List.take", &[1]), c(st, "List.drop", &[1]));
                 let taken = apps(st, take, [e, *hi, xs]);
                 let sub = apps(st, drop, [e, *lo, taken]);
                 // the range is at most `hi` long, and `hi` fits `usize`
                 let len = list_len(st, e, sub);
                 let max = mk::nat(st, self.usize_max());
-                let range_le = c(st, "List.range_le", &[]);
+                let range_le = c(st, "List.range_le", &[1]);
                 let le = apps(st, range_le, [e, *lo, *hi, xs]);
                 let trans = c(st, "Nat.le_trans", &[]);
                 let h = apps(st, trans, [len, *hi, max, le, f]);
@@ -8610,9 +8624,9 @@ impl<'p> Kernel<'p> {
         let e = self.image(st, u);
         let n = len_term(st, n);
         let r = array_range(st, e, n);
-        let rep = c(st, "List.replicate", &[]);
+        let rep = c(st, "List.replicate", &[1]);
         let xs = apps(st, rep, [e, n, *t]);
-        let len = c(st, "List.length_replicate", &[]);
+        let len = c(st, "List.length_replicate", &[1]);
         let h = apps(st, len, [e, n, *t]);
         seq_mk(st, e, r, xs, h)
     }

@@ -30,6 +30,7 @@ abbrev KT := Proverb.ProofKernel.Term
 abbrev KDef := Proverb.ProofKernel.Definition
 
 structure St where
+  levelParams : List Name := []
   exported : Std.HashSet String := {}
   /-- The constants exported under a name of ours, so later uses name them so. -/
   named : Std.HashMap Name String := {}
@@ -69,6 +70,15 @@ private def levelNat (l : Level) : M Nat := do
   | some n => pure n
   | none => throwError "a universe level that is not a numeral: {l}"
 
+/-- A Lean Type u binder supplies its sort u+1 to Core. -/
+private def sortLevel (l : Level) : M ProofKernel.Univ := do
+  match l.normalize with
+  | .succ (.param n) =>
+    let ps := (← get).levelParams
+    unless ps.contains n do throwError "unbound level {n}"
+    pure (.param (ps.idxOf n))
+  | _ => pure (.num (← levelNat l))
+
 private def app (f : KT) (args : List KT) : KT := args.foldl .app f
 private def c (n : String) : KT := .constant n []
 
@@ -78,13 +88,13 @@ mutual
 partial def term (e : Expr) : M KT := do
   match e with
   | .bvar i => pure (.bound i)
-  | .sort l => pure (.sort (← levelNat l))
+  | .sort l => pure (.sort (← sortLevel l))
   | .lit (.natVal n) => pure (.nat (toString n))
   | .lit (.strVal _) => throwError "a string literal"
   | .mdata _ e => term e
   | .proj s i _ => throwError "a projection {s}.{i}"
   | .fvar _ | .mvar _ => throwError "a free variable"
-  | .const n us => pure (.constant (← constant n us) ((← levelsAt n us).map ProofKernel.Univ.num))
+  | .const n us => pure (.constant (← constant n us) (← levelsAt n us))
   | .lam _ d b _ => pure (.lam (← term d) (← term b))
   | .forallE _ d b _ => pure (.pi (← term d) (← term b))
   | .letE _ t v b _ => pure (.letE (← term t) (← term v) (← term b))
@@ -122,14 +132,16 @@ partial def plain (e : Expr) : M KT := do
 
 /-- The levels a use of `n` carries: a primitive keeps them, an exported
 constant is exported at them. -/
-partial def levelsAt (n : Name) (us : List Level) : M (List Nat) := do
-  -- The mirror PList has a Type 0 parameter. Supply its sort
-  -- explicitly to the universe-polymorphic prelude inductive.
-  let levels ← us.mapM levelNat
-  match listAliases[n]? with
-  | some "List" | some "List.Nil" | some "List.Cons" | some "List.rec" => pure (1 :: levels)
-  | some _ => pure levels
-  | none => pure (if primitiveNames.contains n then levels else [])
+partial def levelsAt (n : Name) (us : List Level) : M (List ProofKernel.Univ) := do
+  -- Lean puts the recursor motive first. Core puts the element sort first.
+  match listAliases[n]?, us with
+  | some "List.rec", [m, u] => pure [← sortLevel (.succ u), ← sortLevel m]
+  | some _, [u] => pure [← sortLevel (.succ u)]
+  | _, _ =>
+    if (← get).named.contains n then us.mapM fun u => sortLevel (.succ u)
+    else if primitiveNames.contains n then us.mapM sortLevel
+    else if us.any (·.hasParam) then pure ((← get).levelParams.zipIdx.map fun (_, i) => .param i)
+    else pure []
 
 /-- The kernel name of the constant `n` at the levels `us`, exporting it
 first when it is not a primitive. -/
@@ -138,8 +150,10 @@ partial def constant (n : Name) (us : List Level) : M String := do
   if let some s := aliases.get? n then return s
   if let some s := listAliases.get? n then return s
   if let some s := (← get).named.get? n then return s
-  let ls ← us.mapM levelNat
-  let key := if ls.isEmpty then s!"lean.{n}" else s!"lean.{n}@{",".intercalate (ls.map toString)}"
+  -- Lean factors out local proofs which inherit the enclosing universes.
+  let generic := us.any (·.hasParam)
+  let arity := (← get).levelParams.length
+  let key := if us.isEmpty then s!"lean.{n}" else s!"lean.{n}@{",".intercalate (us.map toString)}"
   if (← get).exported.contains key then return key
   let info ← getConstInfo n
   let (value, opaqueBody) ← match info with
@@ -156,7 +170,7 @@ partial def constant (n : Name) (us : List Level) : M String := do
   let inst (x : Expr) := x.instantiateLevelParams info.levelParams us
   let type ← term (inst info.type)
   let value ← term (inst value)
-  modify fun s => { s with exported := s.exported.insert key, defs := s.defs.push { name := key, type, value, opaqueBody } }
+  modify fun s => { s with exported := s.exported.insert key, defs := s.defs.push { name := key, type, value, opaqueBody, levelParams? := if generic then some arity else none } }
   return key
 
 end
@@ -169,13 +183,13 @@ def exportAll (names : List (String × Name)) : CoreM (Array KDef) := do
   let go : M Unit := do
     for (ours, n) in names do
       let info ← getConstInfo n
-      unless info.levelParams.isEmpty do throwError "the lemma {n} has universe parameters"
+      modify fun s => { s with levelParams := info.levelParams }
       let type ← term info.type
       let some v := info.value? (allowOpaque := true) | throwError "the lemma {n} has no value"
       let value ← term v
       -- A definition stays transparent, so that deciders over it compute.
       let opaqueBody := !(info matches .defnInfo _)
-      let d : KDef := { name := ours, type, value, opaqueBody }
+      let d : KDef := { name := ours, type, value, opaqueBody, levelParams? := if info.levelParams.isEmpty then none else some info.levelParams.length }
       modify fun s => { s with exported := s.exported.insert ours, named := s.named.insert n ours, defs := s.defs.push d }
   let ((), s) ← go.run {}
   return s.defs

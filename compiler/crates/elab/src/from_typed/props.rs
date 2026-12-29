@@ -358,18 +358,13 @@ impl Types<'_> {
             };
             params.push(ty);
         }
-        // Until the prelude's containers have level arguments of
-        // their own, a variable passed to one must stay at Type 0.
         let sig = self.env.type_levels.get(path);
         let level_slots = binders
             .iter()
             .enumerate()
             .filter_map(|(i, (x, _))| {
                 let marked = sig.is_some_and(|s| s.params.iter().any(|(n, m)| n == x && *m));
-                let ordinary = params
-                    .iter()
-                    .any(|p| matches!(p, c::TmTree::App { .. }) && p.any_var(&|v| v == x));
-                (marked && !ordinary).then_some(i)
+                marked.then_some(i)
             })
             .collect();
         Ok(PropInfo {

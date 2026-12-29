@@ -376,14 +376,63 @@ fn list_access_instantiates_the_premise_at_the_element_level() {
 }
 
 #[test]
-fn an_ordinary_use_in_a_body_cannot_narrow_the_signature() {
-    let report = litmus::report(
-        "use foundation::logical::{List, Nat, length};
-        logic fn size<A: Logical + Copy>(xs: List<A>) -> Nat { length(xs) }",
+fn generic_list_operations() {
+    accepted("use foundation::logical::{List, Nat, length, read_at, modify, project, take_list, drop_list, splice_list};
+    use foundation::typed::Rec;
+    logic fn size<A: Logical + Copy>(xs: List<A>) -> Nat { length(xs) }
+    logic fn first<A: Logical + Copy>(xs: List<A>, h: @(0 < length(xs))) -> A { read_at(xs, 0, h) }
+    logic fn edit<A: Logical + Copy>(xs: List<A>) -> List<A> {
+        let ys = modify(xs, 0, |x: A| x);
+        splice_list(ys, 0, 1, drop_list(0, take_list(1, xs)))
+    }
+    logic fn records(xs: List<Rec>) -> Nat { size(edit(xs)) }
+    logic fn numbers(xs: List<Rec>) -> List<Nat> { project(xs, |_x: Rec| 0) }");
+}
+
+#[test]
+fn generic_logic_regressions() {
+    accepted(include_str!(
+        "../../../../litmus/impl-evidence/generic-logical-supertrait.accept.prvb"
+    ));
+    accepted(include_str!(
+        "../../../../litmus/logic-facts/left-side-in-a-signature.accept.prvb"
+    ));
+    accepted("use std::proof::Goal;
+    struct Pair<A> { a: A, b: Nat }
+    logic fn f<A: Logical + Copy>(p: Pair<A>, x: A, h: @(p.a === x)) -> @(Pair { a: x, b: p.b } === p) {
+        prove!(_) by |g: Goal| g.search(names!())
+    }");
+}
+
+#[test]
+fn list_impl_at_record_level() {
+    accepted(
+        "use foundation::typed::Rec;
+    use foundation::logical::{List,Nat};
+    trait Pr: Logical { logic fn sz(x: Self) -> Nat; }
+    impl<T: Logical + Copy> Pr for List<T> { logic fn sz(x: Self) -> Nat { 0 } }
+    logic fn count(xs: List<Rec>) -> Nat { <List<Rec> as Pr>::sz(xs) }",
     );
-    let error = report
-        .all()
-        .next()
-        .expect("body narrowed a public parameter");
-    assert_eq!(error.code, "P0336", "{}", error.rendered);
+}
+
+#[test]
+fn box_with_phantom_pair() {
+    accepted(
+        "use std::heap::HeapStake; use std::perm::{Heap,Abort};
+    struct P2<S> { n: u32 }
+    fn boxed(t: P2<(HeapStake, u32)>) -> Box<P2<(HeapStake, u32)>, Malloc> needs(&Heap,&Abort) {
+        Box::new(t).or_abort()
+    }",
+    );
+}
+
+#[test]
+fn projection_lemma_has_independent_source_and_target_levels() {
+    accepted(
+        "use foundation::typed::Rec;
+    use foundation::logical::{List, Nat, length, project, project_length};
+    logic fn same_size(xs: List<Rec>, f: Rec -> Nat) -> @(
+        length(project(xs, f)) === length(xs)
+    ) { project_length(xs, f) }",
+    );
 }

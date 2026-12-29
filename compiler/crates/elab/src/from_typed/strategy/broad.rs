@@ -1551,11 +1551,13 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
         let make = apps(logic.st, make, &params);
         // the types of the fields, none a proof or named by another's type
         let mut fields = vec![];
+        let mut sorts = vec![];
         let mut rest = logic.type_of(&b.l, make)?.0;
         while let Some((domain, body)) = pi(logic.st, rest) {
             if !closed(logic.st, domain) || logic.is_prop(&b.l, domain) {
                 return None;
             }
+            sorts.push(logic.k.sort_of(logic.st, &b.l, &domain)?);
             fields.push(domain);
             rest = body;
         }
@@ -1574,7 +1576,7 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
             fields.iter().zip(0..).fold(make, |made, (of, i)| {
                 let arm = mk::bound(st, count - 1 - i);
                 let motive = mk::lam(st, ty, *of);
-                let field = read(st, 1, motive, arm, t);
+                let field = read(st, sorts[i as usize], motive, arm, t);
                 mk::app(st, made, field)
             })
         };

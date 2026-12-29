@@ -7308,7 +7308,7 @@ impl Element {
                 );
                 let h = hole(tr::nat_lt(i.clone(), n.clone()))?;
                 let h = tr::apps(
-                    tr::c("List.index_lt", &[]),
+                    tr::c("List.index_lt", &[1]),
                     [snapshot.clone(), xs.clone(), i.clone(), n, h, pf],
                 );
                 (xs, h)
@@ -7319,7 +7319,7 @@ impl Element {
                 (xs.clone(), hole(tr::nat_lt(i.clone(), len))?)
             }
         };
-        Ok(tr::apps(tr::c("List.get", &[]), [snapshot, xs, i, h]))
+        Ok(tr::apps(tr::c("List.get", &[1]), [snapshot, xs, i, h]))
     }
 }
 
@@ -16884,13 +16884,13 @@ impl<'a> Body<'a> {
         self.ranges.push(self.at);
         self.known(bounds.clone(), &goal, &given);
         let taken = tr::apps(
-            tr::c("List.take", &[]),
+            tr::c("List.take", &[1]),
             [elem.clone(), hi.clone(), list.clone()],
         );
-        let range = tr::apps(tr::c("List.drop", &[]), [elem.clone(), lo.clone(), taken]);
+        let range = tr::apps(tr::c("List.drop", &[1]), [elem.clone(), lo.clone(), taken]);
         let length = tr::nat_op("Nat.add", tr::list_len(elem.clone(), range), lo.clone());
         let by = tr::apps(
-            tr::c("List.length_range", &[]),
+            tr::c("List.length_range", &[1]),
             [elem, list, lo, hi.clone(), len, tr::var(&bounds), fits],
         );
         let x = self.fresh("range");

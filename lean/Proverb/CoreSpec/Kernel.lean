@@ -2011,7 +2011,7 @@ twin of array and slice contents. -/
 def listTy (E : KTm) : KTm := .app (c "List" [1]) E
 
 /-- `List.length E l`. -/
-def listLen (E l : KTm) : KTm := apps (c "List.length") [E, l]
+def listLen (E l : KTm) : KTm := apps (c "List.length" [1]) [E, l]
 
 /-- An array's length as a term. -/
 def lenTm : Len → KTm
@@ -2382,6 +2382,7 @@ private def resultSort : KTerm → ProofKernel.Univ
   | .sort u => u
   | _ => 1
 
+mutual
 /-- Read the sort declared for a type head, substituting the levels of
 this use. The kernel subsequently checks the resulting application. -/
 def Program.typeLevel (P : Program) : KTm → ProofKernel.Univ
@@ -2400,7 +2401,19 @@ def Program.typeLevel (P : Program) : KTm → ProofKernel.Univ
     else if let some d := P.definitions.find? (·.name == n) then putLevel us (resultSort d.type)
     else 1
   | .sort u => .succ u
+  | .shapeTy s => P.shapeLevel s
   | _ => 1
+
+def Program.shapeLevel (P : Program) : Shape → ProofKernel.Univ
+  | .scalar t => P.typeLevel t
+  | .proof _ => 0
+  | .record _ fs => P.fieldsLevel fs
+  | .named .. => 1
+
+def Program.fieldsLevel (P : Program) : Fields → ProofKernel.Univ
+  | .nil => 1
+  | .cons _ s fs => .max (P.shapeLevel s) (P.fieldsLevel fs)
+end
 
 def Program.interfaceAt (P : Program) (t : TraitDecl) (self : KTm) (args assocs dicts : List KTm) : KTm :=
   if t.markedParams.isEmpty && t.markedAssocs.isEmpty then t.dictTy self args assocs dicts else
@@ -3764,7 +3777,7 @@ partial def shapeOf (D : TypeDecls) (L : List (String × KTy)) (bound : List (Op
     | .scalar (.shapeTy inner) => pure inner
     | s => pure s
   -- An indexed record has the element shape carried by the checked read.
-  | .app (.app (.app (.app (.const "List.get" []) (.shapeTy s)) _) _) _ => pure s
+  | .app (.app (.app (.app (.const "List.get" [1]) (.shapeTy s)) _) _) _ => pure s
   | .setField t _ _ => shapeOf D L bound t
   | .record s _ | .variant s _ _ => pure s
   -- a tuple's model, whose type is the snapshot type of its components'
@@ -4733,8 +4746,8 @@ def logic (P : Program) : Logic KTm KTy where
       | some (E, R, L, _) =>
         let l := seqList E R t
         let f := .lam E (g (.bound 0))
-        seqMk E R (apps (c "List.modify") [E, l, i, f])
-          (apps (c "List.modify_keeps") [E, L, l, i, f, seqProof E R t])
+        seqMk E R (apps (c "List.modify" [1]) [E, l, i, f])
+          (apps (c "List.modify_keeps" [1]) [E, L, l, i, f, seqProof E R t])
       | none => .unrepresented "an element of a value that is not an array or a slice"
     -- a payload: a case on the value (`withPayload`)
     | T, t, .payload v, g =>
@@ -4750,12 +4763,12 @@ def logic (P : Program) : Logic KTm KTy where
         -- identity for every checked endpoint and recovers the bound.
         let sr := sliceRange P.usize E
         let top := KTm.nat P.usizeMax
-        let taken := apps (c "List.take") [E, hi, l]
-        let sub := apps (c "List.drop") [E, lo, apps (c "List.take") [E, top, taken]]
-        let old := seqMk E sr sub (apps (c "List.range_le") [E, lo, top, taken])
+        let taken := apps (c "List.take" [1]) [E, hi, l]
+        let sub := apps (c "List.drop" [1]) [E, lo, apps (c "List.take" [1]) [E, top, taken]]
+        let old := seqMk E sr sub (apps (c "List.range_le" [1]) [E, lo, top, taken])
         let xs := seqList E sr (g old)
-        seqMk E R (apps (c "List.splice") [E, l, lo, hi, xs])
-          (apps (c "List.splice_keeps") [E, L, l, lo, hi, xs, seqProof E R t])
+        seqMk E R (apps (c "List.splice" [1]) [E, l, lo, hi, xs])
+          (apps (c "List.splice_keeps" [1]) [E, L, l, lo, hi, xs, seqProof E R t])
       | none => .unrepresented "a range of a value that is not an array or a slice"
     | _, _, .any, _ => .unrepresented "the payload of a trait value"
   len
@@ -4780,9 +4793,9 @@ def logic (P : Program) : Logic KTm KTy where
       -- an array's bound is its type's length, which its proof equates
       -- with its list's
       let h := match n with
-        | some n => apps (c "List.index_lt") [E, l, i, n, h, seqProof E R t]
+        | some n => apps (c "List.index_lt" [1]) [E, l, i, n, h, seqProof E R t]
         | none => h
-      apps (c "List.get") [E, l, i, h]
+      apps (c "List.get" [1]) [E, l, i, h]
     | none => .unrepresented "an element of a value that is not an array or a slice"
   range T t lo hi f :=
     match seqParts P T with
@@ -4795,10 +4808,10 @@ def logic (P : Program) : Logic KTm KTy where
           (apps (c "Nat.le_trans") [listLen E l, n, .nat P.usizeMax,
             apps (c "Nat.le_of_eq'") [listLen E l, n, seqProof E R t], f])
       else
-      let sub := apps (c "List.drop") [E, lo, apps (c "List.take") [E, hi, l]]
+      let sub := apps (c "List.drop" [1]) [E, lo, apps (c "List.take" [1]) [E, hi, l]]
       -- the range is at most `hi` long, and `hi` fits `usize`
       seqMk E (sliceRange P.usize E) sub
-        (apps (c "Nat.le_trans") [listLen E sub, hi, .nat P.usizeMax, apps (c "List.range_le") [E, lo, hi, l], f])
+        (apps (c "Nat.le_trans") [listLen E sub, hi, .nat P.usizeMax, apps (c "List.range_le" [1]) [E, lo, hi, l], f])
     | none => .unrepresented "a range of a value that is not an array or a slice"
   covers := rangeCovers
   indexFits w t :=
@@ -4840,8 +4853,8 @@ def logic (P : Program) : Logic KTm KTy where
   repeated U t n :=
     let E := image P U
     let n := lenTm n
-    seqMk E (arrayRange E n) (apps (c "List.replicate") [E, n, t])
-      (apps (c "List.length_replicate") [E, n, t])
+    seqMk E (arrayRange E n) (apps (c "List.replicate" [1]) [E, n, t])
+      (apps (c "List.length_replicate" [1]) [E, n, t])
   -- an enum's or union's variant: `cases` of `t` into `Bool`, `true` at
   -- `V` and `false` elsewhere, is `true`
   isVariant T t v :=

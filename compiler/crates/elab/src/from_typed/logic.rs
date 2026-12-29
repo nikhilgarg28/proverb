@@ -3516,7 +3516,7 @@ impl Types<'_> {
                 };
                 let mut at = self.generic_args(node, f, &callee, interface)?;
                 at.extend(indices.into_iter().map(|(_, t)| t));
-                Ok((t_::apps(t_::c(f, &[]), at), None))
+                Ok((t_::apps(self.logical_constant(f, &at), at), None))
             }
             Some(t::ImplRef::Bound(by, ty)) => {
                 let (args, dict) = self.bound_witness(node, by, *ty, interface)?;
@@ -4228,7 +4228,7 @@ impl Types<'_> {
                 f.to_string()
             };
             fields.push(t_::apps(
-                t_::c(&field, &[]),
+                t_::c(&field, &vec![1; self.env.function_slots(f).len()]),
                 vars.into_iter().map(|x| c::TmTree::Var { x }),
             ));
         }
@@ -7761,8 +7761,8 @@ impl Types<'_> {
                 t_::nat_le(hi.clone(), n),
             );
             let proof = self.hole(e.node, goal.clone(), "slice bounds", s)?;
-            let taken = t_::apps(t_::c("List.take", &[]), [ty.clone(), hi, xs]);
-            let sub = t_::apps(t_::c("List.drop", &[]), [ty.clone(), lo, taken]);
+            let taken = t_::apps(t_::c("List.take", &[1]), [ty.clone(), hi, xs]);
+            let sub = t_::apps(t_::c("List.drop", &[1]), [ty.clone(), lo, taken]);
             let checked = t_::apps(
                 t_::lam(goal, t_::lam(t_::list_ty(ty.clone()), t_::bound(0))),
                 [proof, sub],
@@ -7809,7 +7809,7 @@ impl Types<'_> {
             );
             (
                 goal,
-                t_::apps(t_::c("List.splice", &[]), [ty.clone(), xs, lo, hi, part]),
+                t_::apps(t_::c("List.splice", &[1]), [ty.clone(), xs, lo, hi, part]),
             )
         } else {
             let at = match &value.kind {
@@ -7831,7 +7831,7 @@ impl Types<'_> {
             let f = t_::lam(ty.clone(), super::holes::shift(&at, 1));
             (
                 t_::nat_lt(lo.clone(), n.clone()),
-                t_::apps(t_::c("List.modify", &[]), [ty.clone(), xs, lo, f]),
+                t_::apps(t_::c("List.modify", &[1]), [ty.clone(), xs, lo, f]),
             )
         };
         let proof = self.hole(e.node, goal.clone(), "slice bounds", s)?;
@@ -8898,7 +8898,10 @@ impl Types<'_> {
                 .filter_map(|&i| args.get(i))
                 .map(|a| self.scoped_level(a))
                 .collect::<Vec<_>>();
-            return t_::at_levels(path, levels);
+            return t_::at_levels(
+                self.env.prelude_fns.get(path).map_or(path, String::as_str),
+                levels,
+            );
         }
         // A language item std declares without a body is the prelude
         // definition it names (`logic_lang_item`): its calls name that
@@ -11877,7 +11880,16 @@ fn default_vars<'a>(
 }
 
 fn prelude_constant(name: &str) -> c::TmTree {
-    t_::c(name, if name == "funext" { &[1, 1] } else { &[] })
+    t_::c(
+        name,
+        if name == "funext" {
+            &[1, 1]
+        } else if name.starts_with("List.") {
+            &[1]
+        } else {
+            &[]
+        },
+    )
 }
 
 /// The prelude definition a logical language item is (`attr(Lang)`): the
@@ -12115,7 +12127,7 @@ fn declarable_models(models: &[&super::LogicalAdt], omitted: &BTreeSet<String>) 
 impl super::Env {
     pub(super) fn function_slots(&self, path: &str) -> &[usize] {
         self.type_levels
-            .get(path)
+            .get(super::holes::signature_of(path))
             .map_or(&[], |sig| &sig.function_slots)
     }
 
@@ -12321,7 +12333,12 @@ impl super::Env {
         {
             *level = self.level_under(carrier, vars);
         }
-        let slots = if name == "funext" {
+        let slots = if matches!(
+            name,
+            "List.length" | "List.get" | "List.modify" | "List.take" | "List.drop" | "List.splice"
+        ) {
+            vec![0]
+        } else if name == "funext" {
             vec![0, 1]
         } else if name == "Eq"
             || name == "Eq.refl"
