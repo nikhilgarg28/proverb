@@ -6947,8 +6947,9 @@ impl<'p> Kernel<'p> {
     /// (`Kernel.scopeContext`). What is asked in a context is asked with
     /// these before it. They are found once for a store and those over it.
     pub fn scope_context(&self, st: &mut Store) -> Rc<[(String, LogicalTy)]> {
-        if let Some(kept) = &*self.context.borrow()
-            && proverb_store::terms::keeps_all(&kept.lineage, &st.lineage())
+        if let Some(kept) = &mut *self.context.borrow_mut()
+            && (st.catch_up(&mut kept.lineage)
+                || proverb_store::terms::keeps_all(&kept.lineage, &st.lineage()))
         {
             return Rc::clone(&kept.variables);
         }
@@ -7094,9 +7095,9 @@ impl<'p> Kernel<'p> {
         let wanted = scope.iter().chain(l);
         let mut tele = self.tele.borrow_mut();
         let tele = &mut *tele;
-        let lineage = st.lineage();
+        let caught_up = st.catch_up(&mut tele.lineage);
         // an entry made in a store that is gone names other terms now
-        if !proverb_store::terms::keeps_all(&tele.lineage, &lineage) {
+        if !caught_up && !proverb_store::terms::keeps_all(&tele.lineage, &st.lineage()) {
             *tele = Telescope::default();
         }
         let p = tele
@@ -7107,16 +7108,19 @@ impl<'p> Kernel<'p> {
             .count();
         let keep = tele.before.get(p).copied().unwrap_or(tele.names.len());
         tele.cut(p, keep);
-        if !proverb_store::terms::grown(&tele.lineage, &lineage) {
-            // what the store's new lineage keeps of the old keeps its id
-            let kept = proverb_store::terms::kept(&tele.lineage, &lineage);
-            let memo = Memo::default();
-            for (_, ids) in &mut tele.ids {
-                (ids.taken).retain(|t, id| t.0.reach().within(kept) && id.reach().within(kept));
-                ids.memo = memo.beside();
+        if !caught_up {
+            let lineage = st.lineage();
+            if !proverb_store::terms::grown(&tele.lineage, &lineage) {
+                // what the store's new lineage keeps of the old keeps its id
+                let kept = proverb_store::terms::kept(&tele.lineage, &lineage);
+                let memo = Memo::default();
+                for (_, ids) in &mut tele.ids {
+                    (ids.taken).retain(|t, id| t.0.reach().within(kept) && id.reach().within(kept));
+                    ids.memo = memo.beside();
+                }
             }
+            tele.lineage = lineage;
         }
-        tele.lineage = lineage;
         let types = program.types();
         let mut bad = false;
         let result = self.with_env(st, |env| {
@@ -7149,7 +7153,7 @@ impl<'p> Kernel<'p> {
                 }
             }
             // the variables just bound are terms of the store as it is now
-            tele.lineage = env.store().lineage();
+            env.store().catch_up(&mut tele.lineage);
             let (scope, ids) = tele.scope(types);
             f(&scope, ids, env)
         });
@@ -8971,7 +8975,7 @@ fn written(env: &mut CheckedLogicEnv, scope: &Scope, t: Id) -> Tm {
 #[derive(Default)]
 struct Ids {
     /// By Core id, those the kernel took in.
-    taken: std::collections::HashMap<Tm, Id>,
+    taken: proverb_store::fx::FxMap<Tm, Id>,
     /// The length of the scope now, and the terms taken at each length, in
     /// order.
     length: usize,

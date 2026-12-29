@@ -43,7 +43,7 @@ pub(super) fn reading<R>(
     k.keeping(|kept: &mut Readings| {
         kept.enter(k, st, l);
         let out = f(kept, st);
-        kept.lineage = st.lineage();
+        st.catch_up(&mut kept.lineage);
         out
     })
 }
@@ -52,8 +52,12 @@ impl Readings {
     /// Forgets what the entries that are not in `l` said, and reads the new
     /// ones.
     fn enter(&mut self, k: &c::kernel::Kernel<'_>, st: &mut Store, l: &[Entry]) {
-        if !keeps_all(&self.lineage, &st.lineage()) {
-            *self = Readings::default();
+        if !st.catch_up(&mut self.lineage) {
+            let lineage = st.lineage();
+            if !keeps_all(&self.lineage, &lineage) {
+                *self = Readings::default();
+            }
+            self.lineage = lineage;
         }
         let shared = self.scope.iter().zip(l).take_while(|(a, b)| a == b).count();
         self.scope.truncate(shared);
