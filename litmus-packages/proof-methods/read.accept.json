@@ -7,6 +7,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "[package]\nname = \"app\"\n",
-    "app/src/lib.prvb": "use std::logical::{List, length, read_at};\nprop Valid(xs: List<Nat>, i: Nat) { InBounds => { i < length(xs) } }\nimpl<xs: List<Nat>, i: Nat> @(Valid(xs, i)) {\n    logic fn value(self) -> Nat {\n        let Valid::InBounds @ bound = self;\n        read_at(xs, i, bound)\n    }\n}\nlogic fn chosen<xs: List<Nat>, i: Nat>(\n    h: @(Valid(xs, i)), end: @(i < length(xs))\n) -> @(h.value() === read_at(xs, i, end)) {\n    let _at = prove!(h.value() === unfold!(h.value()));\n    _\n}\n"
+    "app/src/lib.prvb": "use std::logical::{List, length, read_at};\nprop Valid(xs: List<Nat>, i: Nat) { InBounds => { i < length(xs) } }\nimpl<xs: List<Nat>, i: Nat> @(Valid(xs, i)) {\n    logic fn value(self) -> Nat {\n        let Valid::InBounds @ bound = self;\n        read_at(xs, i, bound)\n    }\n\n    logic fn equation(self, end: @(i < length(xs))) -> @(\n        self.value() === read_at(xs, i, end)\n    ) {\n        let _at = prove!(self.value() === unfold!(self.value()));\n        _\n    }\n}\nlogic fn chosen<xs: List<Nat>, i: Nat>(\n    h: @(Valid(xs, i)), end: @(i < length(xs))\n) -> @(h.value() === read_at(xs, i, end)) {\n    h.equation(end)\n}\n"
   }
 }

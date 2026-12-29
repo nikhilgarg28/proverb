@@ -1,7 +1,9 @@
 {
   "question": "Can a logical result expose a witness hidden inside a proof?",
   "spec": [
-    "logic.proof.member"
+    "logic.proof.member",
+    "logic.prop.match.let",
+    "logic.prop.match.proof"
   ],
   "rfc": "0182",
   "entry": "app",

@@ -35,7 +35,6 @@ at an unsupported form. The same proof written with free lemmas checks,
 including the client that certifies an interior lower bound. Weakening
 the strict left comparison fails inside the prefix proof.
 
-
 ### 2026-12-29, logical results
 
 The free version of `h.value()` reads the list at the index in

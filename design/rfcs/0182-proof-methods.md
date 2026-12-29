@@ -1,6 +1,6 @@
 # RFC 0182: Methods on proofs of declared propositions
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/proof-methods.md
 - **Supersedes:** none
 - **Depends on:** the proof argument rules of [RFC 0088](0088-proof-argument-inference.md), still proposed
@@ -153,9 +153,11 @@ impl<xs: List<Nat>, i: Nat> @(Valid(xs, i)) {
 
 `h.value()` is an ordinary logical `Nat`. One can use it in another
 bound or compare it to a key. The value comes from `xs` and `i`, both
-already named in the type. The proof contributes only a fact. As with
-a free function, a caller needs an opening or a public lemma to relate
-the opaque call to the exact element.
+already named in the type. The proof contributes only a fact. A second
+method on the same family can open `self.value()` in its defining module
+and prove the equation. A free client uses `h.equation(end)`. Even a
+free function in that same module cannot open the member body itself
+(`logic.unfold.lookup`).
 
 Consider instead `Present(x)` with an arm `At(i: Nat) => { i <= x }`.
 A method can return `x`. It cannot unpack the proof and return `i`.
@@ -205,9 +207,9 @@ captured arguments and the equality still required.
 |---|---|
 | `logic.proof.method` | `litmus-packages/proof-methods/uniform.accept.json`, `litmus-packages/proof-methods/uniform.reject.json`, `litmus-packages/proof-methods/owner.accept.json`, `litmus-packages/proof-methods/owner.reject.json` |
 | `logic.proof.member` | `litmus-packages/proof-methods/result.accept.json`, `litmus-packages/proof-methods/result.reject.json`, `litmus-packages/proof-methods/index.accept.json`, `litmus-packages/proof-methods/read.accept.json`, `litmus-packages/proof-methods/witness.reject.json`, `litmus-packages/proof-methods/duplicate.accept.json`, `litmus-packages/proof-methods/duplicate.reject.json` |
-| `logic.proof.result` | `litmus/proof-methods/saved.accept.prvb`, `litmus/proof-methods/saved.reject.prvb` |
+| `logic.proof.result` | `litmus/proof-methods/saved.accept.prvb`, `litmus/proof-methods/saved.reject.prvb`, `litmus-packages/proof-methods/statement.accept.json`, `litmus-packages/proof-methods/statement.reject.json` |
 | `logic.proof.lookup` | `litmus/proof-methods/head.accept.prvb`, `litmus/proof-methods/head.reject.prvb`, `litmus/proof-methods/fact.accept.prvb`, `litmus/proof-methods/fact.reject.prvb`, `litmus-packages/proof-methods/visibility.accept.json`, `litmus-packages/proof-methods/visibility.reject.json` |
-| `logic.proof.apply` | `litmus/proof-methods/agreement.accept.prvb`, `litmus/proof-methods/agreement.reject.prvb`, `litmus/proof-methods/sorted.accept.prvb`, `litmus/proof-methods/sorted.reject.prvb` |
+| `logic.proof.apply` | `litmus/proof-methods/agreement.accept.prvb`, `litmus/proof-methods/agreement.reject.prvb`, `litmus/proof-methods/sorted.accept.prvb`, `litmus/proof-methods/sorted.reject.prvb`, `litmus-packages/proof-methods/free-open.reject.json` |
 
 ## Interactions
 

@@ -1,0 +1,16 @@
+{
+  "question": "Does computing a proposition provide a proof of it?",
+  "spec": [
+    "logic.proof.result"
+  ],
+  "rfc": "0182",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "prop Mark(i: Nat) { Here => { true } }\nimpl<i: Nat> @(Mark(i)) {\n    logic fn statement(self) -> Prop { Mark(i) }\n}\nlogic fn caller<i: Nat>(h: @(Mark(i))) -> @(Mark(i)) { h.statement() }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "expected `@(..)`, found `Prop`"
+  }
+}

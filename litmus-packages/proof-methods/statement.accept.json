@@ -1,0 +1,12 @@
+{
+  "question": "Can a proof method compute a proposition?",
+  "spec": [
+    "logic.proof.result"
+  ],
+  "rfc": "0182",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "prop Mark(i: Nat) { Here => { true } }\nimpl<i: Nat> @(Mark(i)) {\n    logic fn statement(self) -> Prop { Mark(i) }\n}\nlogic fn caller<i: Nat>(h: @(Mark(i))) -> Prop { h.statement() }\n"
+  }
+}
