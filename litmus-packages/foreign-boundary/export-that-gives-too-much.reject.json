@@ -1,0 +1,16 @@
+{
+  "question": "Is an exported function rejected when its body does not prove what it gives?",
+  "spec": [
+    "foreign.definition"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub extern fn percent(x: u32) -> (r: u32) gives(@(r <= 100)) { x }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove the function's guarantee at this return"
+  }
+}

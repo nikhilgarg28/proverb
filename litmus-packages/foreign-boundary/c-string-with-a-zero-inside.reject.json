@@ -1,0 +1,16 @@
+{
+  "question": "Are bytes with a zero in the middle rejected as a C string?",
+  "spec": [
+    "foreign.borrow.text"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::ffi::CStr;\n\npub fn cut() -> usize { CStr::from_bytes(b\"a\\0b\\0\").to_bytes().len() }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no fact in scope proves what this needs"
+  }
+}
