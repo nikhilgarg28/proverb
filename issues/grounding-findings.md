@@ -86,7 +86,8 @@ They are separate from the owner's decisions.
 | `gen.impl.const` | The old array discussion includes fixed-length overlap. RFC 0138 forbids a fixed length in an implementation head. A function may still take a fixed-length array. | [Array chapter](../spec/array.md#const-lengths-in-implementation-heads) and [chapter 138](../spec/138-proposed-constants.md#const-parameters). |
 | `perm.charter` | The all-assets invariant includes empty assets and discard. A proof of that invariant cannot alone establish historical freshness or prevent a defining module from forging a sealed value. | [Trust table](../design/TRUST.md) and [module trust question](deed-forging-in-defining-module.md). |
 | `ops.as.value` and arithmetic | Keep the earlier checked-arithmetic clauses as historical evidence. Their range calculations do not license inserting an extra runtime test under the proved conversion rules. | [Assurance migration](assurance-arithmetic.md) and [clause ledger](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/lean/Reference/Validity/clauses.json). |
-| Error order | Different legal schedules can expose different justified errors. Each must reject the original input. Successful schedules must agree on the full output. | [Stage and schedule contracts](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/lean/Reference/Validity/README.md). This is the owner's validation criterion. |
+| `elab.loop.writes`, `logic.facts.loop-exit` | Distinguish an entering fact from a new proof of the same proposition. Writing `a` on a path back invalidates an old `!(a || b)`. The false test establishes it anew. Writing `a` in `else` invalidates that proof, while writing an unrelated local preserves it. The two examples agree under this reading. | [Loop writes](../spec/132-proposed-loop-writes.md), [checked pair](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/lean/Reference/Validity/WrittenExtra.lean). |
+| Error order | Different legal schedules can expose different justified errors. Each must reject the original input. Successful schedules must agree on the full output. | [Stage and schedule contracts](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/lean/Reference/Validity/README.md). This is the owner's validation criterion. If both entry and a back edge are stale, [the kept-binding check](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/lean/Reference/Validity/CarryGate.lean) reports entry first. Either failure requires rejection. |
 
 ## Implementation findings
 
@@ -124,3 +125,9 @@ Consolidated the findings through the kept-proof judgments, including
 previous decisions, unsettled alternatives, evidence from the examples
 and the separate implementation work. The first review compared the
 issue and decision files changed in both branches with the proof notes.
+
+### 2026-12-29, loop elaboration
+
+Recorded how the false condition can supply fresh evidence after a
+write on an earlier pass. Recorded the diagnostic choice when entry
+and a back edge both fail the kept-binding check.
