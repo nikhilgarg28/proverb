@@ -169,7 +169,7 @@ pub fn rejection<'a>(
         return Err(failure);
     };
     if let Some(Cause::NestedBinding(term)) = &e.cause
-        && let Some((error, node)) = f.failed_annotation(term)
+        && let Some((error, node)) = f.failed_annotation(term, &e.detail)
         && let Some((tree, _)) = file(error.file)
     {
         return Ok((error.file, source_error(&error, tree.node(node.0), tree)));
@@ -179,7 +179,7 @@ pub fn rejection<'a>(
         && let Some((tree, text)) = file(f.file)
     {
         let node = tree.node(at.0);
-        let d = match f.stated_proof(*at) {
+        let d = match f.stated_proof(*at, &e.detail) {
             Some(error) => source_error(&error, node, tree),
             None => failure.at(node, text),
         };
@@ -235,7 +235,65 @@ pub fn rejection<'a>(
         Some(Cause::Hole(id)) => f.origins.guarantees.contains(id),
         _ => false,
     };
+    // A failed hole retains its own identity even inside generated joins.
+    // Only inspect the notes of this declaration, once on rejection.
+    use crate::from_typed::ProofInput;
+    if let Some(Cause::Hole(id)) = &e.cause
+        && !guarantee
+        && let Some((at, goal, left)) = f.origins.proof_inputs.iter().find_map(|site| match site {
+            ProofInput::Hole {
+                id: hole,
+                at,
+                goal,
+                left,
+            } if hole == id => Some((tree.node(at.0), tree.node(goal.0), *left)),
+            _ => None,
+        })
+    {
+        let mut d = failure
+            .render(at)
+            .also(goal.span(), "required by this annotation");
+        // Keep the reason on the hole when the title names its goal.
+        d.primary.text = d.message;
+        d.message = format!("cannot prove `{}`", goal.text(text));
+        if let Some(left) = left {
+            let site = tree.node(left.0);
+            if matches!(site.kind(), Kind::IdentPat | Kind::Ident) {
+                d = d.also(site.span(), "the left side is bound here");
+            }
+        }
+        return Ok((f.file, d));
+    }
     let node = f.origins.node_at(&e.path).unwrap_or(f.decl);
+    if matches!(e.cause, Some(Cause::BindingType))
+        && let Some((at, goal, given)) = f.origins.proof_inputs.iter().find_map(|site| match site {
+            ProofInput::Application {
+                binding,
+                at,
+                goal,
+                given,
+            } if *binding == node => Some((tree.node(at.0), tree.node(goal.0), tree.node(given.0))),
+            _ => None,
+        })
+    {
+        let mut d = Diagnostic::new(
+            Code(failure.code),
+            "this application does not establish the stated proposition",
+            at.span(),
+            "proof applied here",
+        )
+        .also(goal.span(), "expected by this binding")
+        .also(given.span(), "proposition of the proof being applied");
+        // A multi-line label shows only the first line in text mode.
+        for (what, claim) in [("expected", goal), ("given", given)] {
+            if claim.text(text).contains('\n') {
+                let lines = claim.text(text).lines().map(str::trim).collect::<Vec<_>>();
+                d = d.note(format!("{what} `{}`", lines.join(" ")));
+            }
+        }
+        let d = d.help("Check the premises at these arguments and compare the result with the required proposition.");
+        return Ok((f.file, d));
+    }
     let at = tree.node(node.0);
     // The call producing the returned value may have no preconditions.
     // The obligation here belongs to the enclosing function.
@@ -268,7 +326,59 @@ pub fn rejection<'a>(
             "Match the proof of `False` itself, or give an arm for each way the proposition is proved.",
         );
     }
+    if failure.code == crate::codes::PROOF_NOT_FOUND.0
+        && let Some((branch, assignment)) = after_branch(at)
+    {
+        failure.notes.push("A proof declared inside an arm goes out of scope there. A new fact about the current values must have the same form on every path to carry past the branch.".into());
+        failure.help = format!(
+            "Try moving `{}` to the end of each arm that continues, after its last write.",
+            assignment.text(text).trim_end_matches(';'),
+        );
+        let site = branch
+            .child(Kind::If)
+            .or_else(|| branch.child(Kind::Match))
+            .unwrap_or(branch);
+        return Ok((
+            f.file,
+            failure
+                .at(at, text)
+                .also(site.span(), "these paths rejoin before the proof"),
+        ));
+    }
     Ok((f.file, failure.at(at, text)))
+}
+
+/// Only offer the placement hint for an explicit proof assignment
+/// immediately after a choice. Inspect one block on the error path.
+/// In particular a failed call or a failure inside an arm gets no hint.
+fn after_branch(at: Node<'_>) -> Option<(Node<'_>, Node<'_>)> {
+    let statement = match at.kind() {
+        Kind::ExprStmt => at,
+        Kind::AssignExpr => at.parent()?,
+        Kind::Hole => at.parent()?.parent()?,
+        _ => return None,
+    };
+    let assignment = statement.child(Kind::AssignExpr)?;
+    assignment.child(Kind::Hole)?;
+    let block = statement.parent()?;
+    if block.kind() != Kind::Block {
+        return None;
+    }
+    let prev = block
+        .children()
+        .take_while(|n| n.index() != statement.index())
+        .filter(|n| !n.is_token())
+        .last()?;
+    let choice = if prev.kind() == Kind::ExprStmt {
+        prev.children().find(|n| !n.is_token())?
+    } else {
+        prev
+    };
+    match choice.kind() {
+        Kind::IfExpr if choice.child(Kind::Else).is_some() => Some((choice, assignment)),
+        Kind::MatchExpr => Some((choice, assignment)),
+        _ => None,
+    }
 }
 
 /// Source diagnostics for failed premises of the checked program. A

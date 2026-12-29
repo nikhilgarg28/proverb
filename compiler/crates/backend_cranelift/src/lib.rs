@@ -88,6 +88,7 @@ struct Job {
     kind: Kind,
 }
 struct Imports {
+    assertion: Option<Decl>,
     fputs: Decl,
     malloc: Decl,
     aligned_alloc: Decl,
@@ -594,11 +595,15 @@ fn emit_input(
             )
         }
     };
+    let mut reports_assertions = false;
     let mut functions = Declared(Vec::with_capacity(function_ids.len()));
     let mut jobs = Vec::new();
     for &id in &function_ids {
         let f = &p.functions[id];
         let defined = defines(id);
+        if defined && proverb_erase::chapter13::assertions::parameter(f).is_some() {
+            reports_assertions = true;
+        }
         if !defined && lazy.is_none() && part.is_none() {
             continue;
         }
@@ -708,6 +713,11 @@ fn emit_input(
     };
     let (imports, stderr, messages) = if prepared.is_some() {
         let mut imports = Imports {
+            assertion: if reports_assertions {
+                Some(imported("pv_test_assertion", &[I64], None)?)
+            } else {
+                None
+            },
             fputs: imported("fputs", &[I64, I64], Some(I32))?,
             malloc: imported("malloc", &[I64], Some(I64))?,
             free: imported("free", &[I64], None)?,

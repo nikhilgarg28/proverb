@@ -127,9 +127,88 @@ impl<'r> Fcx<'_, 'r> {
             });
             self.logical(|s| s.check(arg, exp.as_ref()));
         }
-        if self.cx.locals {
-            self.prop_types.push((n.index(), types));
+        if (self.cx.locals && !sig.generics.is_empty()) || !sig.bounds.is_empty() {
+            self.prop_types.push((n.index(), prop, types));
         }
+    }
+
+    /// The interfaces of a proposition's bounds are parameters of the
+    /// inductive family (`core.decl.prop`). Resolve them once, with the
+    /// same evidence as a logic call, after argument types have settled.
+    pub(super) fn proposition_evidence(
+        &mut self,
+        node: u32,
+        prop: ItemId,
+        types: &[Ty],
+        implementations: &mut Vec<crate::items::ImplId>,
+    ) -> Vec<super::CallImpl> {
+        use crate::queries::CallEvidence;
+        let sig = &self.cx.sigs.props[&prop];
+        if sig.bounds.is_empty() || types.len() != sig.generics.len() {
+            return vec![];
+        }
+        let span = self.cx.reader.node(self.file, node).span();
+        let mut required = Vec::with_capacity(sig.bounds.len());
+        for b in &sig.bounds {
+            let receiver = self.tys.subst(b.receiver, types);
+            let arguments = b
+                .arguments
+                .iter()
+                .map(|arg| {
+                    let ty = self.tys.subst(*arg, types);
+                    self.resolved_type(ty)
+                })
+                .collect();
+            required.push(crate::items::TraitApplication {
+                interface: b.interface,
+                receiver,
+                arguments,
+            });
+        }
+        let of = self.cx.reader.item(prop);
+        let result = crate::queries::parameter_requirements(
+            &self.cx.reader,
+            self.cx.sigs,
+            &self.tys,
+            &self.f,
+            (of.file, &sig.generics),
+            types,
+            &required,
+        );
+        let picked = match result {
+            Ok(CallEvidence::Missing(failure)) => {
+                let called = crate::items::FnSig {
+                    generics: sig.generics.clone(),
+                    bounds: sig.bounds.clone(),
+                    equalities: sig.equalities.clone(),
+                    logic: true,
+                    ..item_scope(of, sig.result)
+                };
+                self.missing_requirement(span, &called, types, &required, failure);
+                return vec![];
+            }
+            Ok(CallEvidence::Satisfied(_, picked)) => Some(picked),
+            Err(_) => self.direct_evidence(&required, 0),
+        };
+        let Some(found) = picked.and_then(|p| self.call_impls(&required, &p, 0)) else {
+            self.report(Diagnostic::new(
+                codes::GENERIC_REQUIREMENT,
+                format!("the bounds of `{}` are not satisfied", of.name),
+                span,
+                "the required implementation is missing",
+            ));
+            return vec![];
+        };
+        if self.cx.impl_equalities {
+            self.impl_equalities(span, &found);
+        }
+        self.check_associated_equalities(span, &of.name, &sig.equalities, types);
+        if self.cx.locals {
+            for c in &found {
+                c.collect_impls(implementations);
+            }
+        }
+        found
     }
 
     /// The type arguments of the proposition `prop` named by `path`: those
@@ -252,9 +331,15 @@ impl<'r> Fcx<'_, 'r> {
             Some(list) => list.children().filter(|c| !c.is_token()).collect(),
             None => Vec::new(),
         };
-        self.arm_witnesses(built, prop, arm, &args);
+        let types = self.arm_witnesses(built, prop, arm, &args);
         self.logical(|s| {
-            for &h in &given {
+            for (i, &h) in given.iter().enumerate() {
+                if h.kind() == K::ClosureExpr
+                    && given.len() == arm.parts
+                    && let Some(domains) = arm.domains.get(i)
+                {
+                    s.proof_domains = domains.iter().map(|&t| s.tys.subst(t, &types)).collect();
+                }
                 let exp = Exp {
                     ty: proof,
                     why: s.why(h.span(), Reason::Said("a proof of a part of the condition")),
@@ -270,7 +355,13 @@ impl<'r> Fcx<'_, 'r> {
     }
 
     /// The witnesses `args` of the arm `arm` of `prop`, built at `built`.
-    fn arm_witnesses(&mut self, built: Node<'r>, prop: ItemId, arm: &ArmSig, args: &[Node<'r>]) {
+    fn arm_witnesses(
+        &mut self,
+        built: Node<'r>,
+        prop: ItemId,
+        arm: &ArmSig,
+        args: &[Node<'r>],
+    ) -> Vec<Ty> {
         let types = self.fresh_args(self.cx.sigs.props[&prop].generics.len());
         let witnesses: Vec<Ty> = arm
             .witnesses
@@ -281,6 +372,7 @@ impl<'r> Fcx<'_, 'r> {
         let what = format!("the arm `{}::{}`", item.name, arm.name);
         let decl = Some((item.file, arm.span));
         self.logical(|s| s.payload_args(built, args, &witnesses, &what, decl));
+        types
     }
 
     /// `P::Arm` or `P::Arm(e, ..)` at `built`, with no `@` after it: the
@@ -444,7 +536,7 @@ impl<'r> Fcx<'_, 'r> {
         let stated = self.stated_proposition(e)?;
         let p = match stated.child(K::PathType) {
             Some(path) => path,
-            None => unparen(proposition_of(stated)?),
+            None => unparen(proposition_of(&self.cx.reader, self.file, stated)?),
         };
         let path = if p.kind() == K::CallExpr {
             first_expr(p)?
@@ -583,7 +675,7 @@ impl<'r> Fcx<'_, 'r> {
                 format!("this is a `{shown}`"),
             )
             .note("two proofs of one proposition are the same, so a value cannot depend on which one is given")
-            .help("return the value from a function that computes it, and prove what the proof says about it"),
+            .help("compute the value separately and use the witness in a `logic fn` that returns a proof"),
         );
     }
 

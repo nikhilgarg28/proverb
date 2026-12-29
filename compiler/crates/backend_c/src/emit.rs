@@ -543,7 +543,13 @@ impl Emit<'_> {
                 }
             }
             Stmt::Unreachable => self.line("PV_UNREACHABLE();"),
-            Stmt::Abort => self.line("pv_abort(\"explicit abort\");"),
+            Stmt::Abort => {
+                if let Some(local) = proverb_erase::chapter13::assertions::parameter(self.f) {
+                    self.line("extern void pv_test_assertion(uint64_t);");
+                    self.line(format!("pv_test_assertion({});", self.local(local)));
+                }
+                self.line("pv_abort(\"explicit abort\");");
+            }
             Stmt::End(_) => (),
             Stmt::Assert(o) => self.line(format!(
                 "if (!({})) pv_abort(\"assertion failed\");",

@@ -715,6 +715,7 @@ fn leaving_out_uncalled_members_changes_nothing_else() {
         ] {
             let erase = |entries, threads| {
                 let policy = Policy {
+                    test_assertions: false,
                     specialization,
                     entries,
                 };

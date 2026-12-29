@@ -279,6 +279,10 @@ pub struct ArmSig {
     pub witnesses: Vec<LogicalIndex>,
     /// How many parts its condition has (`logic.prop.decl.parts`).
     pub parts: usize,
+    /// Written domains of a leading forall, by condition part. Empty
+    /// unless at least one part can supply types to a proof closure.
+    #[serde(default)]
+    pub domains: Vec<Vec<Ty>>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -3444,6 +3448,29 @@ pub(crate) fn operator<'s>(n: Node<'_>, text: &'s str) -> &'s str {
     &text[first.span().start as usize..last.span().end as usize]
 }
 
+/// The leading parameters of a written universal quantifier. Stop at
+/// the first omitted type. A caller cannot infer the remaining positions
+/// by skipping it. Never unfold a proposition to find more binders.
+pub(crate) fn forall_parameters(n: Node<'_>) -> impl Iterator<Item = (Node<'_>, Node<'_>)> {
+    let mut n = n;
+    while n.kind() == K::ParenExpr
+        && let Some(e) = n.children().find(|e| !e.is_token())
+    {
+        n = e;
+    }
+    (n.kind() == K::QuantExpr && n.child(K::Exists).is_none())
+        .then(|| n.child(K::Params))
+        .flatten()
+        .into_iter()
+        .flat_map(|ps| ps.children())
+        .filter(|p| p.kind() == K::ClosureParam)
+        .map_while(|p| {
+            let name = p.child(K::IdentPat)?.child(K::Ident)?;
+            let ty = p.children().find(|c| is_type_node(c.kind()))?;
+            Some((name, ty))
+        })
+}
+
 /// The parts of an arm's condition (`logic.prop.decl.parts`): the operands
 /// of the chain of `&&` that ends its block, or the whole final expression.
 pub(crate) fn condition_parts<'t>(arm: Node<'t>, text: &str) -> Vec<Node<'t>> {
@@ -4244,6 +4271,50 @@ fn has_witness(sigs: &Sigs, interface: ItemId, found: &mut FastMap<ItemId, bool>
 /// supertraits: `Eq for Option<T>` that of `ModelOf<Option<T>>: Equiv`.
 pub(crate) fn inherit_bounds(sigs: &mut Sigs, resolved: &Resolved) {
     let model = resolved.world.lang_item("model");
+    // Like a logic function, a proposition can pass its parameters to
+    // another definition. Its constructors need the same supertraits.
+    let props = match &sigs.pending {
+        Some(pending) => pending.props.clone(),
+        None => {
+            let mut ids: Vec<_> = sigs
+                .props
+                .unrecorded()
+                .iter()
+                .filter(|(id, p)| {
+                    !p.bounds.is_empty() && !sigs.done(resolved.world.item(**id).file)
+                })
+                .map(|(id, _)| *id)
+                .collect();
+            ids.sort_unstable_by_key(|id| id.0);
+            ids
+        }
+    };
+    for id in props {
+        let p = sigs.props.get_mut(&id).expect("a client's proposition");
+        // The trait cycle check follows this pass. Bound even a malformed
+        // chain whose type arguments keep growing, and never use a partial
+        // list of evidence to check a proposition.
+        if p.arms.is_some()
+            && !add_supers(
+                &mut sigs.interner,
+                &sigs.traits,
+                model,
+                &mut p.bounds,
+                crate::queries::CLOSURE_LIMIT,
+            )
+        {
+            let item = resolved.world.item(id);
+            sigs.diags.push((
+                item.file,
+                Diagnostic::new(
+                    codes::GENERIC_REQUIREMENT,
+                    format!("too many inherited requirements for `{}`", item.name),
+                    item.name_span,
+                    "the bounds exceed the trait requirement limit",
+                ),
+            ));
+        }
+    }
     let mut logical_impls = std::collections::BTreeSet::new();
     for i in sigs.pending_ids() {
         let f = sigs.fns.original_mut(i).expect("a client's function");
@@ -4300,6 +4371,16 @@ fn explicit_supers(
     model: Option<ItemId>,
     bounds: &mut Vec<TraitApplication>,
 ) {
+    add_supers(interner, traits, model, bounds, usize::MAX);
+}
+
+fn add_supers(
+    interner: &mut crate::ty::Interner,
+    traits: &crate::record::ItemTable<TraitSig>,
+    model: Option<ItemId>,
+    bounds: &mut Vec<TraitApplication>,
+    limit: usize,
+) -> bool {
     let mut i = 0;
     while i < bounds.len() {
         let b = &bounds[i];
@@ -4324,12 +4405,20 @@ fn explicit_supers(
             {
                 continue;
             }
+            // A direct cycle already has a dedicated diagnostic (P0247).
+            if parent.interface == bounds[i - 1].interface {
+                continue;
+            }
             let bound = parent.instantiate(interner, &args);
             if !bounds.contains(&bound) {
+                if bounds.len() >= limit {
+                    return false;
+                }
                 bounds.insert(i, bound);
             }
         }
     }
+    true
 }
 
 /// A logical signature names a run-time type parameter only through its
@@ -5154,7 +5243,11 @@ fn proposition(
         filled: None,
         equalities: Vec::new(),
     };
-    let mut parameters = |of| -> Vec<LogicalIndex> {
+    fn parameters<'r, S: Store>(
+        of: Node<'r>,
+        text: &str,
+        lower: &mut Lower<'_, 'r, S>,
+    ) -> Vec<LogicalIndex> {
         written_parameters(of)
             .map(|(name, written)| LogicalIndex {
                 name: name.text(text).to_owned(),
@@ -5162,17 +5255,30 @@ fn proposition(
                 ty: lower.ty(written),
             })
             .collect()
-    };
-    let params = parameters(decl);
+    }
+    let params = parameters(decl, text, &mut lower);
     let arms = decl.child(K::LBrace).map(|_| {
         written_arms(decl)
             .filter_map(|arm| {
                 let name = arm.child(K::Ident)?;
+                let witnesses = parameters(arm, text, &mut lower);
+                let parts = condition_parts(arm, text);
+                let mut domains = Vec::new();
+                for (i, &part) in parts.iter().enumerate() {
+                    let inputs: Vec<_> = forall_parameters(part)
+                        .map(|(_, written)| lower.ty(written))
+                        .collect();
+                    if !inputs.is_empty() {
+                        domains.resize_with(i + 1, Vec::new);
+                        domains[i] = inputs;
+                    }
+                }
                 Some(ArmSig {
                     name: name.text(text).to_owned(),
                     span: name.span(),
-                    witnesses: parameters(arm),
-                    parts: condition_parts(arm, text).len(),
+                    witnesses,
+                    parts: parts.len(),
+                    domains,
                 })
             })
             .collect()
@@ -5412,6 +5518,11 @@ impl PropSig {
         let witnesses = arms.flat_map(|a| &mut a.witnesses);
         for index in self.params.iter_mut().chain(witnesses) {
             index.ty = mv(index.ty);
+        }
+        for arm in self.arms.iter_mut().flatten() {
+            for ty in arm.domains.iter_mut().flatten() {
+                *ty = mv(*ty);
+            }
         }
         self.result = mv(self.result);
         map_bounds(&mut self.bounds, &mut self.equalities, mv);

@@ -84,7 +84,7 @@ pub(super) fn verify_projection(
         // two with every entry present.
         let policy = Policy {
             entries: Entries::All,
-            ..options.erasure()
+            ..options.test_erasure()
         };
         let plan = Erasure::new(checked, options.target, policy);
         let (mut whole, mut projected) = plan

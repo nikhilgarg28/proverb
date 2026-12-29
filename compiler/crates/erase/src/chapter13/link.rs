@@ -33,6 +33,9 @@ pub(super) fn lower_one(cx: &Cx<'_>, policy: Policy, inst: &Instance) -> Result<
         e.function = Some(inst.name.to_string());
         e
     })?;
+    if policy.test_assertions {
+        super::assertions::instrument(cx, inst, &mut item);
+    }
     let slots = &mut item.slots;
     slots.receivers = (slots.tables.iter())
         .map(|(_, t, evidence)| cx.closed_type(t, evidence))

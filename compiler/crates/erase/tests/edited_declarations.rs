@@ -30,6 +30,7 @@ fn every_declaration_comes_goes_and_changes_beside_kept_code() {
             Entries::Called
         };
         let policy = Policy {
+            test_assertions: false,
             specialization,
             entries,
         };

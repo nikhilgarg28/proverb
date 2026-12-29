@@ -604,6 +604,7 @@ fn check(root: &Path) -> bool {
         .chain([proverb_elab::from_typed::UNUSED_NEED].iter())
         .chain(
             [
+                proverb_syntax::Code::warning(7),
                 proverb_syntax::Code(900),
                 proverb_syntax::Code(901),
                 proverb_syntax::Code(902),

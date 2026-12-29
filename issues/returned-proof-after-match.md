@@ -1,0 +1,58 @@
+# Recover the proposition of an applied call guarantee inside a match
+
+- **Kind:** task
+- **Status:** open
+- **Blocks:** using decoder evidence without restating its full type
+- **Rules:** `fn.contract.return`, `logic.match.refine`, `logic.capture`
+
+## Reproducer
+
+In the [LZ4 decoder client](https://github.com/nikhilgarg28/proverb/blob/b21f5a35f/crucible/lz4/DIARY.md#where-the-language-helped-and-got-in-the-way),
+bind the quantified guarantee with `#`, match the option and use the
+application as an inferred proof inside a proof expression. The observed
+P0300 was “a proof of a fact a call returned here”. Giving the guarantee
+a typed local before the match worked. Simply binding the proof or
+applying a result-independent bound inside an arm passed in isolation.
+
+The following reduction fails without a match or a buffer.
+
+```proverb-loose
+fn give() gives(@(forall |i: Nat| i === i)) {}
+
+fn use_it() {
+    let () # (h) = give();
+    prove!(0 === 0) by std::logical::sym(h(0));
+}
+```
+
+The error points to `h(0)`. All three of these alternatives check.
+
+- Supply `h(0)` directly as the proof.
+- Bind `let named: @(forall |i: Nat| i === i) = h;` and pass `named(0)` to `sym`.
+- Bind `let at_zero: @(0 === 0) = h(0);` and pass `at_zero` to `sym`.
+
+## Done when
+
+Recover the result proposition when the next lemma needs it. Check
+the reduced case and retain an option-dependent regression as well.
+Preserve original snapshots and the option arm.
+Test that the wrong arm and a later mutated buffer cannot supply the fact.
+If the exact pattern already works, keep a positive regression and record
+which reduction removed the failure.
+
+## Log
+
+### 2026-12-28, PR #952
+
+Found while writing the [five examples](https://github.com/nikhilgarg28/proverb/pull/952) with the driver from `6537054ed`.
+
+### 2026-12-28, PR #961
+
+The `sym` example gives P0300 on `6537054ed` both with and without a
+preceding option match. Changing the goal to `0 === 1` in the typed
+control gives P0200. In `from_typed/logic.rs`, `apply_proof` can defer
+the result proposition of an open proof until filling. The
+`ApplyProof` case of `proof_type` requests that proposition earlier.
+The reduction isolates that timing problem. Simply removing the
+typed proof binding from today's `unpack` gave P0200 instead, so the
+full decoder also needs checking after the smaller case works.

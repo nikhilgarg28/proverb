@@ -77,6 +77,21 @@ pub fn string_value(token: &str) -> Option<String> {
     Some(text)
 }
 
+/// The bytes of a byte string. Copy unescaped source bytes verbatim.
+/// An escape always contributes one byte, including above 0x7f.
+pub fn byte_string_value(token: &str) -> Option<Vec<u8>> {
+    let mut rest = token.strip_prefix("b\"")?.strip_suffix('"')?;
+    let mut bytes = Vec::with_capacity(rest.len());
+    while let Some((plain, escape)) = rest.split_once('\\') {
+        bytes.extend_from_slice(plain.as_bytes());
+        let (consumed, value) = decode_escape(escape, true);
+        bytes.push(u8::try_from(value.ok()?).ok()?);
+        rest = &escape[consumed..];
+    }
+    bytes.extend_from_slice(rest.as_bytes());
+    Some(bytes)
+}
+
 /// Return the value of a character or byte token: `'a'`, `'\\n'`, `b'a'`.
 pub fn char_value(token: &str) -> Option<char> {
     let byte = token.starts_with('b');
@@ -970,6 +985,19 @@ mod tests {
             kinds("a >>= b || c"),
             [Ident, Gt, Gt, Eq, Ident, Pipe, Pipe, Ident, Eof]
         );
+    }
+
+    #[test]
+    fn byte_string_escapes_produce_exactly_one_byte() {
+        assert_eq!(byte_string_value(r#"b"""#), Some(vec![]));
+        assert_eq!(
+            byte_string_value(r#"b"a\0\x00\x80\xff\n\\\"""#),
+            Some(vec![b'a', 0, 0, 128, 255, b'\n', b'\\', b'"'])
+        );
+        assert_eq!(byte_string_value(r#"b"\xzz""#), None);
+        assert_eq!(byte_string_value(r#"b"\u{e9}""#), None);
+        assert_eq!(string_value(r#""\xff""#), None);
+        assert_eq!(string_value(r#""\u{e9}""#).as_deref(), Some("é"));
     }
 
     #[test]
