@@ -7514,8 +7514,8 @@ fn an_entry_asks_only_for_the_thread_it_runs_on() {
         ),
         (
             "() needs(&Suspend)",
-            "takes its roots by value",
-            "takes its roots by value",
+            "takes `Suspend` with `&mut`",
+            "takes `Suspend` with `&mut`",
         ),
         (
             "<t: ThreadId>() needs(Current<t>)",

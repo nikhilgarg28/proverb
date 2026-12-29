@@ -172,13 +172,15 @@ struct Thread<'a> {
 }
 
 /// How an entry's `needs` breaks `fn.entry.roots`: it may hold roots, by
-/// value, each at most once.
+/// value, each at most once, and what its thread lends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Roots {
     /// A root is borrowed.
     ByValue,
     /// A root is listed twice.
     Once,
+    /// `Suspend` is not borrowed with `&mut`.
+    Suspend,
 }
 
 impl Roots {
@@ -187,6 +189,7 @@ impl Roots {
         match self {
             Roots::ByValue => format!("{entry} takes its roots by value"),
             Roots::Once => format!("{entry} may list each root once"),
+            Roots::Suspend => format!("{entry} takes `Suspend` with `&mut`"),
         }
     }
 }
@@ -239,6 +242,7 @@ pub fn host_entry(
             args.push(match (kept.local, mode) {
                 (CURRENT, c::Mode::Shr) => c::Arg::Shr { p },
                 (SUSPEND, c::Mode::Mut) => c::Arg::Mut { p },
+                (SUSPEND, _) => return Err(Roots::Suspend),
                 _ => return Ok(None),
             });
             if lent
