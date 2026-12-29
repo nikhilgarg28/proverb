@@ -53,14 +53,8 @@ fn main() -> (result: val usize; pf: Eq.{1} Nat (PSigma.fst.{1, 0} Nat u64.fits 
     var a: [u32; 4];
     a := array<u32>[1u32, 2u32, 3u32, 4u32];
     var r: usize;
-    r := len(&a[1u64..3u64; @a1ec85d7]);
+    r := len(&a[1u64..3u64; @91101158]);
     return (copy r; Eq.refl.{1} Nat 2)
 }
 
-@d15af1f2 := fun _: Nat.le 1 (Nat.add 1 #0) => Nat.le.step 1 (Nat.add 1 #1) #0
-@0bf6a13b := fun _: Nat => @d15af1f2
-@aa42ce7f := Nat.rec.{0} (fun _: Nat => Nat.le 1 (Nat.add 1 #0)) (Nat.le.refl 1) @0bf6a13b 2
-@5ff8a6ce := fun _: Nat.le 3 (Nat.add 3 #0) => Nat.le.step 3 (Nat.add 3 #1) #0
-@9b5c2301 := fun _: Nat => @5ff8a6ce
-@08abddb6 := Nat.rec.{0} (fun _: Nat => Nat.le 3 (Nat.add 3 #0)) (Nat.le.refl 3) @9b5c2301 1
-@a1ec85d7 := And.intro (Nat.le 1 3) (Nat.le 3 4) @aa42ce7f @08abddb6
+@91101158 := And.intro (Nat.le 1 3) (Nat.le 3 4) (Nat.ble.sound 1 3 (Eq.refl.{1} Bool Bool.true)) (Nat.ble.sound 3 4 (Eq.refl.{1} Bool Bool.true))

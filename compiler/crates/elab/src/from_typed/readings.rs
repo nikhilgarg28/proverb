@@ -3,10 +3,12 @@
 //! entries, and what is read from an entry depends on that entry, on those
 //! before it and on the kernel alone.
 
+use super::laws;
 use super::linear;
-use super::search::{Facts, defined_value, facts_of_entry, with_laws};
+use super::search::{Facts, defined_value, facts_of_entry, prop_of, with_laws};
 use super::term::Tm;
 use proverb_core::chapter13 as c;
+use proverb_core::chapter13::kernel::Relations;
 use proverb_store::fx::FxMap;
 use proverb_store::terms::{Layer, Store, keeps_all};
 use std::hash::Hash;
@@ -25,6 +27,9 @@ pub(super) struct Readings {
     defined_at: Vec<usize>,
     /// By entry, the facts it states.
     facts: Vec<Box<Facts>>,
+    /// By entry, the relations it applies ([`laws::applied`]), of as many
+    /// entries as were asked about.
+    applied: Vec<Vec<(Tm, Tm)>>,
     pub linear: linear::Kept,
 }
 
@@ -38,7 +43,7 @@ pub(super) fn reading<R>(
     k.keeping(|kept: &mut Readings| {
         kept.enter(k, st, l);
         let out = f(kept, st);
-        kept.lineage = st.lineage();
+        st.catch_up(&mut kept.lineage);
         out
     })
 }
@@ -47,12 +52,17 @@ impl Readings {
     /// Forgets what the entries that are not in `l` said, and reads the new
     /// ones.
     fn enter(&mut self, k: &c::kernel::Kernel<'_>, st: &mut Store, l: &[Entry]) {
-        if !keeps_all(&self.lineage, &st.lineage()) {
-            *self = Readings::default();
+        if !st.catch_up(&mut self.lineage) {
+            let lineage = st.lineage();
+            if !keeps_all(&self.lineage, &lineage) {
+                *self = Readings::default();
+            }
+            self.lineage = lineage;
         }
         let shared = self.scope.iter().zip(l).take_while(|(a, b)| a == b).count();
         self.scope.truncate(shared);
         self.facts.truncate(shared);
+        self.applied.truncate(shared);
         let defined = self.defined_at.partition_point(|at| *at < shared);
         self.defined_at.truncate(defined);
         self.definitions.truncate(defined);
@@ -66,6 +76,17 @@ impl Readings {
             self.facts.push(facts.into());
             self.scope.push((x.clone(), a.clone()));
         }
+    }
+
+    /// Each of the relations `known` that the entries apply, with a value it
+    /// is applied to, in the order of the entries.
+    pub fn applied(&mut self, st: &mut Store, known: &Relations) -> impl Iterator<Item = (Tm, Tm)> {
+        for (_, a) in &self.scope[self.applied.len()..] {
+            let fact = prop_of(a);
+            let found = fact.map(|t| laws::applied(st, known, t));
+            self.applied.push(found.unwrap_or_default());
+        }
+        self.applied.iter().flatten().copied()
     }
 
     /// The facts that the entries from the `from`th on state, newest first,

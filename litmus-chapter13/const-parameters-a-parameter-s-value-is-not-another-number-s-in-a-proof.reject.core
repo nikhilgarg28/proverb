@@ -184,11 +184,9 @@ fn main() -> (result: val u8) {
     var n: usize;
     n := count<4>(&b) -> (same);
     var agreed: ();
-    agreed := agree<; %1, @43713223>(; same);
+    agreed := agree<; %1, @670bb895>(; same);
     return (0u8)
 }
 
-@4f0eaffa := fun _: Nat.le 5 (Nat.add 5 #0) => Nat.le.step 5 (Nat.add 5 #1) #0
-@dc30acfc := fun _: Nat => @4f0eaffa
-@2ae0a5ed := Nat.rec.{0} (fun _: Nat => Nat.le 5 (Nat.add 5 #0)) (Nat.le.refl 5) @dc30acfc 18446744073709551610
-@43713223 := PSigma.mk.{1, 0} Nat u64.fits 5 @2ae0a5ed
+@cfa9a931 := Nat.ble.sound 5 18446744073709551615 (Eq.refl.{1} Bool Bool.true)
+@670bb895 := PSigma.mk.{1, 0} Nat u64.fits 5 @cfa9a931

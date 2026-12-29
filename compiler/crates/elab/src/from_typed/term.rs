@@ -407,18 +407,19 @@ impl Sought {
     }
 }
 
-/// Whether `sought` occurs in `t`, with what was seen of the parts of other
-/// terms in `seen`.
-pub(super) fn holds(st: &Store, t: Tm, sought: Sought, seen: &mut FxMap<Id, bool>) -> bool {
-    fn go(st: &Store, id: Id, sought: Sought, seen: &mut FxMap<Id, bool>) -> bool {
-        if sought.is_not_in(st, id) {
+/// Whether one of `sought` occurs in `t`, with what was seen of the parts of
+/// other terms in `seen`.
+pub(super) fn holds(st: &Store, t: Tm, sought: &[Sought], seen: &mut FxMap<Id, bool>) -> bool {
+    fn go(st: &Store, id: Id, sought: &[Sought], seen: &mut FxMap<Id, bool>) -> bool {
+        if sought.iter().all(|s| s.is_not_in(st, id)) {
             return false;
         }
         if let Some(&found) = seen.get(&id) {
             return found;
         }
-        let mut found = id == sought.term.0
-            || c::terms::is_tm(st, id) && after(st, Tm::from(id), sought.term).is_some();
+        let mut found = sought.iter().any(|s| {
+            id == s.term.0 || c::terms::is_tm(st, id) && after(st, Tm::from(id), s.term).is_some()
+        });
         if !found {
             st.children(id, &mut |c| found = found || go(st, c, sought, seen));
         }
