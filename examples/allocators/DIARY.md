@@ -290,6 +290,32 @@ checks the span in text and JSON after moving the call and after
 removing the hole. With a good call and a false bound, the error
 moves to the bound.
 
+### How much does reporting the right call cost?
+
+I reduced the two proofs of disjoint intervals to equalities to isolate
+the error path. In the [driver test](https://github.com/nikhilgarg28/proverb/blob/a3231ae9c/compiler/crates/driver/tests/build_commands.rs#L15383)
+insert `let h0: @(x === y) = first;`, then `let h1: @(x === y) = h0;`
+and so on. Pass the last name twice to `trans`. For the good case pass
+`second` as its second argument. Leave the proof of `0 < 1` after it.
+
+The release drivers at `6537054ed` and `a3231ae9c` agreed on every
+verdict. The latter reported the bad call at column 28 at every size.
+These are medians of process CPU time in ms, one thread pinned to a CPU,
+four alternating pairs per row after a warmup. The times include startup.
+
+| Aliases | Valid, main | Valid, #973 | Invalid, main | Invalid, #973 |
+|---:|---:|---:|---:|---:|
+| 16 | 184 | 181 | 158 | 163 |
+| 32 | 183 | 166 | 168 | 170 |
+| 64 | 180 | 174 | 196 | 209 |
+| 128 | 189 | 173 | 348 | 367 |
+
+At 512 aliases a separate single run took 5,664 and 5,712 ms for
+the error. The time was in `chapter13-frontend`. Deleting just the
+subsequent hole brought that down to 231 and 161 ms. Keeping the
+hole but making each alias name `first` directly took 168 and 163 ms.
+The change to the diagnostic alone left this cost in place.
+
 ## Measurements
 
 Five samples of `python3 examples/bench.py allocators --samples 5 --json`

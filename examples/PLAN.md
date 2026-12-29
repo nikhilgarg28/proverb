@@ -238,6 +238,35 @@ The slowdown did not repeat. Even CPU time varied widely under load.
 Use instruction counts to check small changes. These measurements
 exclude the later proof location and length changes.
 
+### Fresh, unchanged and edited programs
+
+At `a3231ae9c` I ran two sets of eight alternating pairs against
+`6537054ed` on the same CPU with `--edit --cpu --json`. Each set had a
+separate warmup. This includes the benchmark entry points. Both drivers
+checked 140 typed bodies fresh across the five packages, reused all
+140 unchanged and recomputed just the five edited bodies after the
+changes. The [scenario runner](check_scenarios.py) separately checked
+the nine omitted proofs and five mutated implementations on this build.
+
+| Median paired change across five programs | Fresh | Unchanged | One edit per package |
+|---|---:|---:|---:|
+| CPU, first eight pairs | +0.79% | −4.60% | −0.67% |
+| CPU, second eight pairs | −2.02% | +4.73% | −1.52% |
+| CPU, all sixteen | −1.29% | +2.67% | −0.67% |
+| Elapsed, all sixteen | +1.10% | +2.67% | −1.22% |
+| Elapsed range in ms | −728 to +423 | −840 to +1,952 | −1,307 to +2,202 |
+| Type checking alone in ms | −1.29 | −3.27 | −0.68 |
+| Core checking alone in ms | +21.66 | +214.02 | −58.91 |
+
+On unchanged inputs, core checking was slower in ten pairs. Its
+changes ranged from −638 to +1,881 ms. The CPU change switched sign
+between runs. This shared machine could not resolve a small regression.
+The [instruction gate][cost-gate] passed on the same commit. The
+largest increases were +1.59% per std line and +0.46% on `long`.
+The [allocator diagnostic](allocators/DIARY.md#how-much-does-reporting-the-right-call-cost)
+also exposed a slow rejection on both compilers when a bad proof
+followed a long chain of local aliases.
+
 ### One proof supplying many arguments
 
 I used a single proposition `Binding(x0, …, xN)` over natural numbers
@@ -302,6 +331,7 @@ for reviewing the PRs. The repository's existing gates still apply.
   a backstop. Investigate repeatable smaller regressions too.
 
 [polish]: https://github.com/nikhilgarg28/proverb/pull/973
+[cost-gate]: https://github.com/nikhilgarg28/proverb/actions/runs/52441233090/job/162225057494
 [examples]: https://github.com/nikhilgarg28/proverb/pull/952
 [slices]: https://github.com/nikhilgarg28/proverb/pull/962
 [slice-build]: https://github.com/nikhilgarg28/proverb/pull/971
