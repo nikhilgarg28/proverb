@@ -1,6 +1,6 @@
 //~ question: Can the scope of a moved local end?
 //~ spec: values.moved
-
+//~ rfc: 0200
 struct R { n: u32 }
 fn consume(r: R) {}
 fn run(r: R) {

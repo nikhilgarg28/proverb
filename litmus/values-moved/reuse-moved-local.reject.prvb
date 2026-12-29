@@ -1,6 +1,6 @@
 //~ question: Can a moved local be passed by value again?
 //~ spec: values.moved
-
+//~ rfc: 0200
 struct R { n: u32 }
 fn consume(r: R) {}
 fn run(r: R) {
