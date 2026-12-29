@@ -46,6 +46,32 @@ impl<T: ?Discard, E: ?Discard> Result<T, E> {
         }
     }
 
+    pub fn inspect(self, f: |&T|) -> (r: Self) where T: Discard gives(@(r === self)) {
+        match &self {
+            Ok(x) => f(&x),
+            Err(_) => {},
+        }
+        self
+    }
+
+    pub fn inspect_err(self, f: |&E|) -> (r: Self) where E: Discard gives(@(r === self)) {
+        match &self {
+            Ok(_) => {},
+            Err(e) => f(&e),
+        }
+        self
+    }
+
+    pub fn unwrap_err(self) -> (e: E)
+        needs(@(matches!(self, Err(_))))
+        gives(@(snap!(self) === Err(snap!(e))))
+    {
+        match self {
+            Ok(_) => unreachable(_),
+            Err(e) => e,
+        }
+    }
+
     // proved: the precondition is about the shape of the value (`ops.split`)
     pub fn unwrap(self) -> (x: T)
         needs(@(matches!(self, Ok(_))))
@@ -63,6 +89,191 @@ impl<T: ?Discard, E: ?Discard> Result<T, E> {
         match self {
             Ok(x) => x,
             Err(_) => abort(),
+        }
+    }
+}
+
+impl<T: ?Discard, E> Result<T, E> {
+    pub fn ok(self) -> (r: Option<T>)
+        gives(
+            @(
+                r
+                    === match self {
+                        Ok(x) => Some(x),
+                        Err(_) => None,
+                    }
+            ),
+        )
+    {
+        match self {
+            Ok(x) => Some(x),
+            Err(_) => None,
+        }
+    }
+}
+
+impl<T, E: ?Discard> Result<T, E> {
+    pub fn err(self) -> (r: Option<E>)
+        gives(
+            @(
+                r
+                    === match self {
+                        Ok(_) => None,
+                        Err(e) => Some(e),
+                    }
+            ),
+        )
+    {
+        match self {
+            Ok(_) => None,
+            Err(e) => Some(e),
+        }
+    }
+}
+
+impl<T: ?Discard, E: ?Discard> Result<Result<T, E>, E> {
+    pub fn flatten(self) -> (r: Result<T, E>)
+        gives(
+            @(
+                r
+                    === match self {
+                        Ok(inner) => inner,
+                        Err(e) => Err(e),
+                    }
+            ),
+        )
+    {
+        match self {
+            Ok(inner) => inner,
+            Err(e) => Err(e),
+        }
+    }
+}
+
+impl<T: ?Discard, E: ?Discard> Result<Option<T>, E> {
+    pub fn transpose(self) -> Option<Result<T, E>> {
+        match self {
+            Ok(value) => match value {
+                Some(x) => Some(Ok(x)),
+                None => None,
+            },
+            Err(e) => Some(Err(e)),
+        }
+    }
+}
+
+impl<T, E> Result<T, E> {
+    pub fn unwrap_or(self, fallback: T) -> (r: T)
+        gives(
+            @(
+                r
+                    === match self {
+                        Ok(x) => x,
+                        Err(_) => fallback,
+                    }
+            ),
+        )
+    {
+        match self {
+            Ok(x) => x,
+            Err(_) => fallback,
+        }
+    }
+
+    pub fn and<U>(self, other: Result<U, E>) -> (r: Result<U, E>)
+        gives(
+            @(
+                r
+                    === match self {
+                        Ok(_) => other,
+                        Err(e) => Err(e),
+                    }
+            ),
+        )
+    {
+        match self {
+            Ok(_) => other,
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn or<F>(self, other: Result<T, F>) -> (r: Result<T, F>)
+        gives(
+            @(
+                r
+                    === match self {
+                        Ok(x) => Ok(x),
+                        Err(_) => other,
+                    }
+            ),
+        )
+    {
+        match self {
+            Ok(x) => Ok(x),
+            Err(_) => other,
+        }
+    }
+
+    pub fn map<U = T>(self, f: |T| -> U) -> Result<U, E> {
+        match self {
+            Ok(x) => Ok(f(x)),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn map_err<F = E>(self, f: |E| -> F) -> Result<T, F> {
+        match self {
+            Ok(x) => Ok(x),
+            Err(e) => Err(f(e)),
+        }
+    }
+
+    pub fn map_or_else<U = T>(self, fallback: |E| -> U, f: |T| -> U) -> U {
+        match self {
+            Ok(x) => f(x),
+            Err(e) => fallback(e),
+        }
+    }
+
+    pub fn map_or<U>(self, fallback: U, f: |T| -> U) -> U {
+        match self {
+            Ok(x) => f(x),
+            Err(_) => fallback,
+        }
+    }
+
+    pub fn unwrap_or_else(self, f: |E| -> T) -> T {
+        match self {
+            Ok(x) => x,
+            Err(e) => f(e),
+        }
+    }
+
+    pub fn and_then<U>(self, f: |T| -> Result<U, E>) -> Result<U, E> {
+        match self {
+            Ok(x) => f(x),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn or_else<F>(self, f: |E| -> Result<T, F>) -> Result<T, F> {
+        match self {
+            Ok(x) => Ok(x),
+            Err(e) => f(e),
+        }
+    }
+
+    pub fn is_ok_and(self, f: |T| -> bool) -> bool {
+        match self {
+            Ok(x) => f(x),
+            Err(_) => false,
+        }
+    }
+
+    pub fn is_err_and(self, f: |E| -> bool) -> bool {
+        match self {
+            Ok(_) => false,
+            Err(e) => f(e),
         }
     }
 }
@@ -435,3 +646,6 @@ impl<T: ?Discard, E: ?Discard> Try for Result<T, E> {
         Err(x.error)
     }
 }
+
+#[cfg(test)]
+mod tests;

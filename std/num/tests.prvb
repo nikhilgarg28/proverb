@@ -1636,3 +1636,35 @@ fn value_known() -> TestResult {
         Err(_e) => expect(false),
     }
 }
+
+#[test]
+fn unsigned_boundaries() -> TestResult {
+    expect(
+        255u8.checked_add(1).is_none() && 254u8.checked_add(1).unwrap_or(0) == 255
+            && 1u8.checked_sub(2).is_none()
+            && 7u8.checked_sub(3).unwrap_or(0) == 4
+            && 255u8.saturating_add(1) == 255
+            && 0u8.saturating_sub(1) == 0
+            && 1u8.abs_diff(255) == 254
+            && 255u8.abs_diff(1) == 254
+            && u64::MAX.checked_add(1).is_none()
+            && u32::BITS == 32u32,
+    )
+}
+
+#[test]
+fn signed_extrema() -> TestResult {
+    expect(
+        i8::MIN.is_negative() && !0i8.is_negative() && i64::MAX.is_positive() && !0i64.is_positive()
+            && i8::MIN.signum() == -1i8
+            && 0i32.signum() == 0
+            && i64::MAX.signum() == 1,
+    )
+}
+
+#[test]
+fn boolean_choices() -> TestResult {
+    let mut flag = false;
+    flag.toggle();
+    expect(flag && false.then_some(5u32).is_none() && true.ok_or(6u32).is_ok())
+}

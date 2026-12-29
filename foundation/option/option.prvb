@@ -64,6 +64,250 @@ impl<T: ?Discard> Option<T> {
     }
 }
 
+impl<T: ?Discard> Option<T> {
+    pub fn inspect(self, f: |&T|) -> (r: Self) where T: Discard gives(@(r === self)) {
+        match &self {
+            Some(x) => f(&x),
+            None => {},
+        }
+        self
+    }
+
+    pub fn take(&mut self) -> (old: Self) gives(@(old === self), @(final!(self) === None)) {
+        let old = self;
+        self = None;
+        old
+    }
+
+    pub fn replace(&mut self, value: T) -> (old: Self)
+        gives(@(old === self), @(final!(self) === Some(value)))
+    {
+        let old = self;
+        self = Some(value);
+        old
+    }
+}
+
+impl<T: ?Discard> Option<Option<T>> {
+    pub fn flatten(self) -> (r: Option<T>)
+        gives(
+            @(
+                r
+                    === match self {
+                        Some(inner) => inner,
+                        None => None,
+                    }
+            ),
+        )
+    {
+        match self {
+            Some(inner) => inner,
+            None => None,
+        }
+    }
+}
+
+impl<T: ?Discard, U: ?Discard> Option<(T, U)> {
+    pub fn unzip(self) -> (Option<T>, Option<U>) {
+        match self {
+            Some(pair) => {
+                let (x, y) = pair;
+                (Some(x), Some(y))
+            },
+            None => (None, None),
+        }
+    }
+}
+
+impl<T> Option<T> {
+    pub fn insert(&mut self, value: T) -> (r: &mut T)
+        gives(@(r === value), @(final!(self) === Some(final!(r))))
+    {
+        self = Some(value);
+        match &mut self {
+            Some(x) => x,
+            None => unreachable(_),
+        }
+    }
+
+    pub fn get_or_insert(&mut self, value: T) -> (r: &mut T)
+        gives(
+            @(
+                r
+                    === match self {
+                        Some(x) => x,
+                        None => value,
+                    }
+            ),
+            @(final!(self) === Some(final!(r))),
+        )
+    {
+        match &mut self {
+            Some(x) => x,
+            None => self.insert(value),
+        }
+    }
+
+    pub fn get_or_insert_with(&mut self, f: || -> T) -> (r: &mut T)
+        gives(@(final!(self) === Some(final!(r))))
+    {
+        match &mut self {
+            Some(x) => x,
+            None => self.insert(f()),
+        }
+    }
+
+    pub fn take_if(&mut self, f: |&mut T| -> bool) -> Self {
+        let remove = match &mut self {
+            Some(x) => f(&mut x),
+            None => false,
+        };
+        if remove {
+            self.take()
+        } else {
+            None
+        }
+    }
+
+    pub fn unwrap_or(self, fallback: T) -> (r: T)
+        gives(
+            @(
+                r
+                    === match self {
+                        Some(x) => x,
+                        None => fallback,
+                    }
+            ),
+        )
+    {
+        match self {
+            Some(x) => x,
+            None => fallback,
+        }
+    }
+
+    pub fn or(self, other: Self) -> (r: Self)
+        gives(
+            @(
+                r
+                    === match self {
+                        Some(x) => Some(x),
+                        None => other,
+                    }
+            ),
+        )
+    {
+        match self {
+            Some(x) => Some(x),
+            None => other,
+        }
+    }
+
+    pub fn and<U>(self, other: Option<U>) -> (r: Option<U>)
+        gives(
+            @(
+                r
+                    === match self {
+                        Some(_) => other,
+                        None => None,
+                    }
+            ),
+        )
+    {
+        match self {
+            Some(_) => other,
+            None => None,
+        }
+    }
+
+    pub fn map<U = T>(self, f: |T| -> U) -> Option<U> {
+        match self {
+            Some(x) => Some(f(x)),
+            None => None,
+        }
+    }
+
+    pub fn map_or_else<U = T>(self, fallback: || -> U, f: |T| -> U) -> U {
+        match self {
+            Some(x) => f(x),
+            None => fallback(),
+        }
+    }
+
+    pub fn map_or<U>(self, fallback: U, f: |T| -> U) -> U {
+        match self {
+            Some(x) => f(x),
+            None => fallback,
+        }
+    }
+
+    pub fn and_then<U>(self, f: |T| -> Option<U>) -> Option<U> {
+        match self {
+            Some(x) => f(x),
+            None => None,
+        }
+    }
+
+    pub fn is_some_and(self, f: |T| -> bool) -> bool {
+        match self {
+            Some(x) => f(x),
+            None => false,
+        }
+    }
+
+    pub fn is_none_or(self, f: |T| -> bool) -> bool {
+        match self {
+            Some(x) => f(x),
+            None => true,
+        }
+    }
+
+    pub fn filter(self, f: |&T| -> bool) -> Self {
+        match self {
+            Some(x) => if f(&x) {
+                Some(x)
+            } else {
+                None
+            },
+            None => None,
+        }
+    }
+
+    pub fn unwrap_or_else(self, fallback: || -> T) -> T {
+        match self {
+            Some(x) => x,
+            None => fallback(),
+        }
+    }
+
+    pub fn or_else(self, fallback: || -> Self) -> Self {
+        match self {
+            Some(x) => Some(x),
+            None => fallback(),
+        }
+    }
+
+    pub fn xor(self, other: Self) -> Self {
+        match self {
+            Some(x) => match other {
+                Some(_) => None,
+                None => Some(x),
+            },
+            None => other,
+        }
+    }
+
+    pub fn zip<U>(self, other: Option<U>) -> Option<(T, U)> {
+        match self {
+            Some(x) => match other {
+                Some(y) => Some((x, y)),
+                None => None,
+            },
+            None => None,
+        }
+    }
+}
+
 impl<T: ?Discard + PartialEq> PartialEquiv for ModelOf<Option<T>> {
     logic fn equiv(a: Self, b: Self) -> Prop {
         match a {

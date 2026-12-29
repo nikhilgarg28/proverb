@@ -1,0 +1,51 @@
+use std::cmp::{Ordering, min, max};
+use std::test::{TestResult, expect};
+
+#[test]
+fn ordering() -> TestResult {
+    expect(
+        Ordering::Less.is_lt() && Ordering::Greater.is_gt() && Ordering::Equal.is_le()
+            && Ordering::Equal.is_ge()
+            && Ordering::Less.is_ne()
+            && !Ordering::Equal.is_ne()
+            && Ordering::Greater.reverse().is_lt()
+            && Ordering::Equal.then(Ordering::Greater).is_gt()
+            && Ordering::Equal.is_eq(),
+    )
+}
+
+#[test]
+fn extrema() -> TestResult {
+    expect(min(8u32, 3u32) == 3 && max(3u32, 8u32) == 8)
+}
+
+struct Entry {
+    value: u32,
+}
+
+impl std::clone::Clone for Entry {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        Entry { value: self.value }
+    }
+}
+
+#[test]
+fn clone_from_replaces_the_destination() -> TestResult {
+    let mut a = Entry { value: 1 };
+    let b = Entry { value: 2 };
+    std::clone::clone_from(&mut a, &b);
+    expect(a.value == 2 && b.value == 2)
+}
+
+#[test]
+fn half_open_ranges() -> TestResult {
+    let r = 2u32..5u32;
+    let start = 2u32;
+    let end = 5u32;
+    let reversed = 5u32..2u32;
+    let empty = 2u32..2u32;
+    expect(
+        r.contains(&start) && !r.contains(&end) && !r.is_empty() && reversed.is_empty()
+            && empty.is_empty(),
+    )
+}

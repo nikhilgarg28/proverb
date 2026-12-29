@@ -58,9 +58,31 @@ use std::ops::{
 use std::cmp::{PartialOrd, Ord, Ordering};
 
 impl i128 {
+    pub const BITS: u32 = 128u32;
+
     pub const MIN: i128 = -170141183460469231731687303715884105728i128;
 
     pub const MAX: i128 = 170141183460469231731687303715884105727i128;
+
+    pub fn is_positive(self) -> (r: bool) gives(@(r <==> (self > 0))) {
+        self > 0i128
+    }
+
+    pub fn is_negative(self) -> (r: bool) gives(@(r <==> (self < 0))) {
+        self < 0i128
+    }
+
+    pub fn signum(self) -> (r: i128)
+        gives(@((self > 0 ==> r === 1) && (self < 0 ==> r === -1) && (self === 0 ==> r === 0)))
+    {
+        if self == 0i128 {
+            0i128
+        } else if self > 0i128 {
+            1i128
+        } else {
+            -1i128
+        }
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.i128" })]
@@ -1329,9 +1351,31 @@ impl ReadAscii for i128 {
 }
 
 impl i16 {
+    pub const BITS: u32 = 16u32;
+
     pub const MIN: i16 = -32768i16;
 
     pub const MAX: i16 = 32767i16;
+
+    pub fn is_positive(self) -> (r: bool) gives(@(r <==> (self > 0))) {
+        self > 0i16
+    }
+
+    pub fn is_negative(self) -> (r: bool) gives(@(r <==> (self < 0))) {
+        self < 0i16
+    }
+
+    pub fn signum(self) -> (r: i16)
+        gives(@((self > 0 ==> r === 1) && (self < 0 ==> r === -1) && (self === 0 ==> r === 0)))
+    {
+        if self == 0i16 {
+            0i16
+        } else if self > 0i16 {
+            1i16
+        } else {
+            -1i16
+        }
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.i16" })]
@@ -2520,9 +2564,31 @@ impl ReadAscii for i16 {
 }
 
 impl i32 {
+    pub const BITS: u32 = 32u32;
+
     pub const MIN: i32 = -2147483648i32;
 
     pub const MAX: i32 = 2147483647i32;
+
+    pub fn is_positive(self) -> (r: bool) gives(@(r <==> (self > 0))) {
+        self > 0i32
+    }
+
+    pub fn is_negative(self) -> (r: bool) gives(@(r <==> (self < 0))) {
+        self < 0i32
+    }
+
+    pub fn signum(self) -> (r: i32)
+        gives(@((self > 0 ==> r === 1) && (self < 0 ==> r === -1) && (self === 0 ==> r === 0)))
+    {
+        if self == 0i32 {
+            0i32
+        } else if self > 0i32 {
+            1i32
+        } else {
+            -1i32
+        }
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.i32" })]
@@ -3742,9 +3808,31 @@ impl ReadAscii for i32 {
 }
 
 impl i64 {
+    pub const BITS: u32 = 64u32;
+
     pub const MIN: i64 = -9223372036854775808i64;
 
     pub const MAX: i64 = 9223372036854775807i64;
+
+    pub fn is_positive(self) -> (r: bool) gives(@(r <==> (self > 0))) {
+        self > 0i64
+    }
+
+    pub fn is_negative(self) -> (r: bool) gives(@(r <==> (self < 0))) {
+        self < 0i64
+    }
+
+    pub fn signum(self) -> (r: i64)
+        gives(@((self > 0 ==> r === 1) && (self < 0 ==> r === -1) && (self === 0 ==> r === 0)))
+    {
+        if self == 0i64 {
+            0i64
+        } else if self > 0i64 {
+            1i64
+        } else {
+            -1i64
+        }
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.i64" })]
@@ -4992,9 +5080,31 @@ impl ReadAscii for i64 {
 }
 
 impl i8 {
+    pub const BITS: u32 = 8u32;
+
     pub const MIN: i8 = -128i8;
 
     pub const MAX: i8 = 127i8;
+
+    pub fn is_positive(self) -> (r: bool) gives(@(r <==> (self > 0))) {
+        self > 0i8
+    }
+
+    pub fn is_negative(self) -> (r: bool) gives(@(r <==> (self < 0))) {
+        self < 0i8
+    }
+
+    pub fn signum(self) -> (r: i8)
+        gives(@((self > 0 ==> r === 1) && (self < 0 ==> r === -1) && (self === 0 ==> r === 0)))
+    {
+        if self == 0i8 {
+            0i8
+        } else if self > 0i8 {
+            1i8
+        } else {
+            -1i8
+        }
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.i8" })]
@@ -6161,9 +6271,31 @@ impl ReadAscii for i8 {
 }
 
 impl isize {
+    pub const BITS: u32 = 64u32;
+
     pub const MIN: isize = -9223372036854775808isize;
 
     pub const MAX: isize = 9223372036854775807isize;
+
+    pub fn is_positive(self) -> (r: bool) gives(@(r <==> (self > 0))) {
+        self > 0isize
+    }
+
+    pub fn is_negative(self) -> (r: bool) gives(@(r <==> (self < 0))) {
+        self < 0isize
+    }
+
+    pub fn signum(self) -> (r: isize)
+        gives(@((self > 0 ==> r === 1) && (self < 0 ==> r === -1) && (self === 0 ==> r === 0)))
+    {
+        if self == 0isize {
+            0isize
+        } else if self > 0isize {
+            1isize
+        } else {
+            -1isize
+        }
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.isize" })]
@@ -7417,9 +7549,21 @@ impl ReadAscii for isize {
 }
 
 impl u128 {
+    pub const BITS: u32 = 128u32;
+
     pub const MIN: u128 = 0u128;
 
     pub const MAX: u128 = 340282366920938463463374607431768211455u128;
+
+    pub fn abs_diff(self, other: u128) -> (r: u128)
+        gives(@((self >= other ==> r + other === self) && (self < other ==> r + self === other)))
+    {
+        if self < other {
+            other - self
+        } else {
+            self - other
+        }
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.u128" })]
@@ -7435,7 +7579,11 @@ impl u128 {
             ),
         )
     {
-        ..
+        if b > 340282366920938463463374607431768211455u128 - self {
+            None
+        } else {
+            Some(self + b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.u128" })]
@@ -7450,7 +7598,11 @@ impl u128 {
             ),
         )
     {
-        ..
+        if b > 340282366920938463463374607431768211455u128 - self {
+            340282366920938463463374607431768211455u128
+        } else {
+            self + b
+        }
     }
 
     #[attr(Lang { item: "intrinsic.sub.wrapping.u128" })]
@@ -7467,7 +7619,11 @@ impl u128 {
             ),
         )
     {
-        ..
+        if self < b {
+            None
+        } else {
+            Some(self - b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.sub.overflowing.u128" })]
@@ -7477,7 +7633,11 @@ impl u128 {
     pub fn saturating_sub(self, b: u128) -> (r: u128)
         gives(@((self >= b ==> r + b === self) && (self < b ==> r === 0)))
     {
-        ..
+        if self < b {
+            0u128
+        } else {
+            self - b
+        }
     }
 
     #[attr(Lang { item: "intrinsic.mul.wrapping.u128" })]
@@ -8601,9 +8761,21 @@ impl ReadAscii for u128 {
 }
 
 impl u16 {
+    pub const BITS: u32 = 16u32;
+
     pub const MIN: u16 = 0u16;
 
     pub const MAX: u16 = 65535u16;
+
+    pub fn abs_diff(self, other: u16) -> (r: u16)
+        gives(@((self >= other ==> r + other === self) && (self < other ==> r + self === other)))
+    {
+        if self < other {
+            other - self
+        } else {
+            self - other
+        }
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.u16" })]
@@ -8619,7 +8791,11 @@ impl u16 {
             ),
         )
     {
-        ..
+        if b > 65535u16 - self {
+            None
+        } else {
+            Some(self + b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.u16" })]
@@ -8634,7 +8810,11 @@ impl u16 {
             ),
         )
     {
-        ..
+        if b > 65535u16 - self {
+            65535u16
+        } else {
+            self + b
+        }
     }
 
     #[attr(Lang { item: "intrinsic.sub.wrapping.u16" })]
@@ -8651,7 +8831,11 @@ impl u16 {
             ),
         )
     {
-        ..
+        if self < b {
+            None
+        } else {
+            Some(self - b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.sub.overflowing.u16" })]
@@ -8661,7 +8845,11 @@ impl u16 {
     pub fn saturating_sub(self, b: u16) -> (r: u16)
         gives(@((self >= b ==> r + b === self) && (self < b ==> r === 0)))
     {
-        ..
+        if self < b {
+            0u16
+        } else {
+            self - b
+        }
     }
 
     #[attr(Lang { item: "intrinsic.mul.wrapping.u16" })]
@@ -9657,9 +9845,21 @@ impl ReadAscii for u16 {
 }
 
 impl u32 {
+    pub const BITS: u32 = 32u32;
+
     pub const MIN: u32 = 0u32;
 
     pub const MAX: u32 = 4294967295u32;
+
+    pub fn abs_diff(self, other: u32) -> (r: u32)
+        gives(@((self >= other ==> r + other === self) && (self < other ==> r + self === other)))
+    {
+        if self < other {
+            other - self
+        } else {
+            self - other
+        }
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.u32" })]
@@ -9675,7 +9875,11 @@ impl u32 {
             ),
         )
     {
-        ..
+        if b > 4294967295u32 - self {
+            None
+        } else {
+            Some(self + b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.u32" })]
@@ -9690,7 +9894,11 @@ impl u32 {
             ),
         )
     {
-        ..
+        if b > 4294967295u32 - self {
+            4294967295u32
+        } else {
+            self + b
+        }
     }
 
     #[attr(Lang { item: "intrinsic.sub.wrapping.u32" })]
@@ -9707,7 +9915,11 @@ impl u32 {
             ),
         )
     {
-        ..
+        if self < b {
+            None
+        } else {
+            Some(self - b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.sub.overflowing.u32" })]
@@ -9717,7 +9929,11 @@ impl u32 {
     pub fn saturating_sub(self, b: u32) -> (r: u32)
         gives(@((self >= b ==> r + b === self) && (self < b ==> r === 0)))
     {
-        ..
+        if self < b {
+            0u32
+        } else {
+            self - b
+        }
     }
 
     #[attr(Lang { item: "intrinsic.mul.wrapping.u32" })]
@@ -10715,9 +10931,21 @@ impl ReadAscii for u32 {
 }
 
 impl u64 {
+    pub const BITS: u32 = 64u32;
+
     pub const MIN: u64 = 0u64;
 
     pub const MAX: u64 = 18446744073709551615u64;
+
+    pub fn abs_diff(self, other: u64) -> (r: u64)
+        gives(@((self >= other ==> r + other === self) && (self < other ==> r + self === other)))
+    {
+        if self < other {
+            other - self
+        } else {
+            self - other
+        }
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.u64" })]
@@ -10733,7 +10961,11 @@ impl u64 {
             ),
         )
     {
-        ..
+        if b > 18446744073709551615u64 - self {
+            None
+        } else {
+            Some(self + b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.u64" })]
@@ -10748,7 +10980,11 @@ impl u64 {
             ),
         )
     {
-        ..
+        if b > 18446744073709551615u64 - self {
+            18446744073709551615u64
+        } else {
+            self + b
+        }
     }
 
     #[attr(Lang { item: "intrinsic.sub.wrapping.u64" })]
@@ -10765,7 +11001,11 @@ impl u64 {
             ),
         )
     {
-        ..
+        if self < b {
+            None
+        } else {
+            Some(self - b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.sub.overflowing.u64" })]
@@ -10775,7 +11015,11 @@ impl u64 {
     pub fn saturating_sub(self, b: u64) -> (r: u64)
         gives(@((self >= b ==> r + b === self) && (self < b ==> r === 0)))
     {
-        ..
+        if self < b {
+            0u64
+        } else {
+            self - b
+        }
     }
 
     #[attr(Lang { item: "intrinsic.mul.wrapping.u64" })]
@@ -11842,9 +12086,21 @@ impl ReadAscii for u64 {
 }
 
 impl u8 {
+    pub const BITS: u32 = 8u32;
+
     pub const MIN: u8 = 0u8;
 
     pub const MAX: u8 = 255u8;
+
+    pub fn abs_diff(self, other: u8) -> (r: u8)
+        gives(@((self >= other ==> r + other === self) && (self < other ==> r + self === other)))
+    {
+        if self < other {
+            other - self
+        } else {
+            self - other
+        }
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.u8" })]
@@ -11860,7 +12116,11 @@ impl u8 {
             ),
         )
     {
-        ..
+        if b > 255u8 - self {
+            None
+        } else {
+            Some(self + b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.u8" })]
@@ -11870,7 +12130,11 @@ impl u8 {
     pub fn saturating_add(self, b: u8) -> (r: u8)
         gives(@((self + b < pow(2, 8) ==> r === self + b) && (self + b >= pow(2, 8) ==> r === 255)))
     {
-        ..
+        if b > 255u8 - self {
+            255u8
+        } else {
+            self + b
+        }
     }
 
     #[attr(Lang { item: "intrinsic.sub.wrapping.u8" })]
@@ -11886,7 +12150,11 @@ impl u8 {
             ),
         )
     {
-        ..
+        if self < b {
+            None
+        } else {
+            Some(self - b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.sub.overflowing.u8" })]
@@ -11896,7 +12164,11 @@ impl u8 {
     pub fn saturating_sub(self, b: u8) -> (r: u8)
         gives(@((self >= b ==> r + b === self) && (self < b ==> r === 0)))
     {
-        ..
+        if self < b {
+            0u8
+        } else {
+            self - b
+        }
     }
 
     #[attr(Lang { item: "intrinsic.mul.wrapping.u8" })]
@@ -12879,9 +13151,21 @@ impl ReadAscii for u8 {
 }
 
 impl usize {
+    pub const BITS: u32 = 64u32;
+
     pub const MIN: usize = 0usize;
 
     pub const MAX: usize = 18446744073709551615usize;
+
+    pub fn abs_diff(self, other: usize) -> (r: usize)
+        gives(@((self >= other ==> r + other === self) && (self < other ==> r + self === other)))
+    {
+        if self < other {
+            other - self
+        } else {
+            self - other
+        }
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.usize" })]
@@ -12897,7 +13181,11 @@ impl usize {
             ),
         )
     {
-        ..
+        if b > 18446744073709551615usize - self {
+            None
+        } else {
+            Some(self + b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.usize" })]
@@ -12912,7 +13200,11 @@ impl usize {
             ),
         )
     {
-        ..
+        if b > 18446744073709551615usize - self {
+            18446744073709551615usize
+        } else {
+            self + b
+        }
     }
 
     #[attr(Lang { item: "intrinsic.sub.wrapping.usize" })]
@@ -12929,7 +13221,11 @@ impl usize {
             ),
         )
     {
-        ..
+        if self < b {
+            None
+        } else {
+            Some(self - b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.sub.overflowing.usize" })]
@@ -12939,7 +13235,11 @@ impl usize {
     pub fn saturating_sub(self, b: usize) -> (r: usize)
         gives(@((self >= b ==> r + b === self) && (self < b ==> r === 0)))
     {
-        ..
+        if self < b {
+            0usize
+        } else {
+            self - b
+        }
     }
 
     #[attr(Lang { item: "intrinsic.mul.wrapping.usize" })]
@@ -14065,6 +14365,64 @@ impl Ord for bool {
 }
 
 impl bool {
+    pub fn then_some<T>(self, value: T) -> (r: Option<T>)
+        gives(
+            @(
+                r
+                    === if self {
+                        Some(value)
+                    } else {
+                        None
+                    }
+            ),
+        )
+    {
+        if self {
+            Some(value)
+        } else {
+            None
+        }
+    }
+
+    pub fn then<T>(self, f: || -> T) -> Option<T> {
+        if self {
+            Some(f())
+        } else {
+            None
+        }
+    }
+
+    pub fn ok_or<E>(self, error: E) -> (r: Result<(), E>)
+        gives(
+            @(
+                r
+                    === if self {
+                        Ok(())
+                    } else {
+                        Err(error)
+                    }
+            ),
+        )
+    {
+        if self {
+            Ok(())
+        } else {
+            Err(error)
+        }
+    }
+
+    pub fn ok_or_else<E>(self, error: || -> E) -> Result<(), E> {
+        if self {
+            Ok(())
+        } else {
+            Err(error())
+        }
+    }
+
+    pub fn toggle(&mut self) gives(@(final!(self) === !self)) {
+        self = !self;
+    }
+
     logic fn order_le(a: bool, b: bool) -> @(
         <bool as TotalOrder>::le(a, b) <==> (a === false || b === true)
     ) {
