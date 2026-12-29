@@ -13098,378 +13098,490 @@ std/tuple.prvb:
   9477:25 decided: @(..)
   9551:25 answer: Option<Ordering>
 std/hash.prvb:
-  17:22 self: Self, held by `&mut`
-  17:28 word: u8
-  21:23 self: Self, held by `&mut`
-  21:29 word: u16
+  21:22 self: Self, held by `&mut`
+  21:28 word: u8
   25:23 self: Self, held by `&mut`
-  25:29 word: u32
-  29:25 self: Self, held by `&mut`
-  29:31 word: usize
-  33:24 self: Self, held by `&mut`
-  33:30 word: u128
-  47:13 high: u64
-  48:13 low: u64
-  49:13 a: <Self as Model>::M
-  51:13 b: <Self as Model>::M
-  53:13 l: Nat
-  54:13 _e: @(..)
-  59:22 self: Self, held by `&mut`
-  59:28 word: i8
-  70:13 bits: u64
-  71:13 fits: @(..)
-  72:13 before: <Self as Model>::M
-  73:13 step: @(..)
-  73:33 n: u64
-  77:23 self: Self, held by `&mut`
-  77:29 word: i16
-  88:13 bits: u64
-  89:13 fits: @(..)
-  90:13 before: <Self as Model>::M
-  91:13 step: @(..)
-  91:33 n: u64
-  95:23 self: Self, held by `&mut`
-  95:29 word: i32
-  106:13 bits: u64
-  107:13 fits: @(..)
-  108:13 before: <Self as Model>::M
-  109:13 step: @(..)
-  109:33 n: u64
-  113:23 self: Self, held by `&mut`
-  113:29 word: i64
-  124:13 bits: u64
-  125:13 fits: @(..)
-  126:13 before: <Self as Model>::M
-  127:13 step: @(..)
-  127:33 n: u64
-  131:25 self: Self, held by `&mut`
-  131:31 word: isize
-  142:13 bits: u64
-  143:13 fits: @(..)
-  144:13 before: <Self as Model>::M
-  145:13 step: @(..)
-  145:33 n: u64
-  149:24 self: Self, held by `&mut`
-  149:30 word: i128
-  174:13 bits: u128
-  175:13 fits: @(..)
-  180:13 before: <Self as Model>::M
-  181:13 step: @(..)
-  184:18 n: u128
-  195:19 self: Self, held by `&mut`
-  195:25 bytes: [u8], held by `&`
-  196:13 before: <Self as Model>::M
-  197:13 whole: List<Nat>
-  200:18 x: Snap<u8>
-  202:17 i: usize
-  203:17 bound: @(..)
-  204:17 rest: @(..)
-  205:38 xs: List<Nat>
-  208:17 split: @(..)
-  211:17 old: <Self as Model>::M
-  213:17 next: @(..)
-  230:13 end: @(..)
-  234:41 state: <H as Model>::M
-  234:60 events: List<Nat>
-  237:20 word: Nat
-  237:26 rest: List<Nat>
-  251:30 data: [Self], held by `&`
-  251:45 state: H, held by `&mut`
-  254:13 before: <H as Model>::M
-  255:13 whole: List<<Self as Model>::M>
-  258:18 x: Snap<Self>
-  260:17 i: usize
-  261:17 bound: @(..)
-  262:17 rest: @(..)
-  266:38 xs: List<<Self as Model>::M>
-  269:17 split: @(..)
-  273:17 old: <H as Model>::M
-  275:17 next: @(..)
-  292:13 end: @(..)
-  300:25 a: <u64 as Model>::M
-  300:43 b: <u64 as Model>::M
-  300:61 eq: @(..)
-  303:13 e: @(..)
-  307:20 x: Nat
-  311:25 self: u64, held by `&`
-  311:31 state: H, held by `&mut`
-  318:36 s: <H as Model>::M
-  318:51 xs: List<Nat>
-  338:5 builder: B, held by `&`
-  339:5 value: T
-  340:7 r: u64
-  343:13 state: H
-  344:9 init: @(..)
-  345:9 started: @(..)
-  345:46 s: H
-  347:9 r: u64
-  348:9 e: @(..)
-  349:9 q: @(..)
-  349:37 s: H
-  360:22 r: DefaultHasher
-  366:19 s: <DefaultHasher as Model>::M
-  366:37 word: Nat
-  370:23 self: DefaultHasher, held by `&mut`
-  370:29 word: u64
-  371:13 next: u128
-  375:21 s: <DefaultHasher as Model>::M
-  379:16 self: DefaultHasher, held by `&`
-  379:26 r: u64
-  389:22 builder: <DefaultBuilder as Model>::M
-  393:22 self: DefaultBuilder, held by `&`
-  393:32 h: DefaultHasher
-  397:27 self: DefaultBuilder, held by `&`
-  397:33 value: T
-  397:47 r: u64
-  400:13 xs: List<Nat>
-  401:13 r: u64
-  402:13 q: @(..)
-  403:17 g: Goal
-  422:20 h: DefaultHasher
-  432:22 builder: <BuildHasherDefault<H> as Model>::M
-  436:22 self: BuildHasherDefault<H>, held by `&`
-  436:32 h: H
-  440:27 self: BuildHasherDefault<H>, held by `&`
-  440:33 value: T
-  440:47 r: u64
-  443:13 xs: List<Nat>
-  444:13 r: u64
-  445:13 q: @(..)
-  446:17 g: Goal
-  471:25 a: <bool as Model>::M
-  471:43 b: <bool as Model>::M
-  471:61 eq: @(..)
-  474:13 e: @(..)
-  478:20 x: bool
-  486:25 self: bool, held by `&`
-  486:31 state: H, held by `&mut`
-  497:42 s: <H as Model>::M
-  497:57 tag: Nat
-  497:67 xs: List<Nat>
-  500:19 g: Goal
-  504:5 a: <H as Model>::M
-  505:5 b: <H as Model>::M
-  506:5 c: <H as Model>::M
-  507:5 tag: Nat
-  508:5 xs: List<Nat>
-  509:5 h: @(..)
-  510:5 k: @(..)
-  512:9 e: @(..)
-  512:37 s: <H as Model>::M
-  516:31 state: H, held by `&mut`
-  516:46 tag: u64
-  516:56 v: T, held by `&`
-  519:9 a: <H as Model>::M
-  521:9 b: <H as Model>::M
-  523:9 _eq: @(..)
-  527:25 a: <Option<T> as Model>::M
-  527:43 b: <Option<T> as Model>::M
-  527:61 eq: @(..)
-  533:22 y: <T as Model>::M
-  535:18 x: <T as Model>::M
+  25:29 word: u16
+  29:23 self: Self, held by `&mut`
+  29:29 word: u32
+  33:25 self: Self, held by `&mut`
+  33:31 word: usize
+  37:24 self: Self, held by `&mut`
+  37:30 word: u128
+  51:13 high: u64
+  52:13 low: u64
+  53:13 a: <Self as Model>::M
+  55:13 b: <Self as Model>::M
+  57:13 l: Nat
+  58:13 _e: @(..)
+  63:22 self: Self, held by `&mut`
+  63:28 word: i8
+  74:13 bits: u64
+  75:13 fits: @(..)
+  76:13 before: <Self as Model>::M
+  77:13 step: @(..)
+  77:33 n: u64
+  81:23 self: Self, held by `&mut`
+  81:29 word: i16
+  92:13 bits: u64
+  93:13 fits: @(..)
+  94:13 before: <Self as Model>::M
+  95:13 step: @(..)
+  95:33 n: u64
+  99:23 self: Self, held by `&mut`
+  99:29 word: i32
+  110:13 bits: u64
+  111:13 fits: @(..)
+  112:13 before: <Self as Model>::M
+  113:13 step: @(..)
+  113:33 n: u64
+  117:23 self: Self, held by `&mut`
+  117:29 word: i64
+  128:13 bits: u64
+  129:13 fits: @(..)
+  130:13 before: <Self as Model>::M
+  131:13 step: @(..)
+  131:33 n: u64
+  135:25 self: Self, held by `&mut`
+  135:31 word: isize
+  146:13 bits: u64
+  147:13 fits: @(..)
+  148:13 before: <Self as Model>::M
+  149:13 step: @(..)
+  149:33 n: u64
+  153:24 self: Self, held by `&mut`
+  153:30 word: i128
+  178:13 bits: u128
+  179:13 fits: @(..)
+  184:13 before: <Self as Model>::M
+  185:13 step: @(..)
+  188:18 n: u128
+  199:19 self: Self, held by `&mut`
+  199:25 bytes: [u8], held by `&`
+  200:13 before: <Self as Model>::M
+  201:13 whole: List<Nat>
+  204:18 x: Snap<u8>
+  206:17 i: usize
+  207:17 bound: @(..)
+  208:17 rest: @(..)
+  209:38 xs: List<Nat>
+  212:17 split: @(..)
+  215:17 old: <Self as Model>::M
+  217:17 next: @(..)
+  234:13 end: @(..)
+  238:41 state: <H as Model>::M
+  238:60 events: List<Nat>
+  241:20 word: Nat
+  241:26 rest: List<Nat>
+  255:30 data: [Self], held by `&`
+  255:45 state: H, held by `&mut`
+  258:13 before: <H as Model>::M
+  259:13 whole: List<<Self as Model>::M>
+  262:18 x: Snap<Self>
+  264:17 i: usize
+  265:17 bound: @(..)
+  266:17 rest: @(..)
+  270:38 xs: List<<Self as Model>::M>
+  273:17 split: @(..)
+  277:17 old: <H as Model>::M
+  279:17 next: @(..)
+  296:13 end: @(..)
+  304:25 a: <u64 as Model>::M
+  304:43 b: <u64 as Model>::M
+  304:61 eq: @(..)
+  307:13 e: @(..)
+  311:20 x: Nat
+  315:25 self: u64, held by `&`
+  315:31 state: H, held by `&mut`
+  322:36 s: <H as Model>::M
+  322:51 xs: List<Nat>
+  342:5 builder: B, held by `&`
+  343:5 value: T
+  344:7 r: u64
+  347:13 state: H
+  348:9 init: @(..)
+  349:9 started: @(..)
+  349:46 s: H
+  351:9 r: u64
+  352:9 e: @(..)
+  353:9 q: @(..)
+  353:37 s: H
+  364:22 r: DefaultHasher
+  370:19 s: <DefaultHasher as Model>::M
+  370:37 word: Nat
+  374:23 self: DefaultHasher, held by `&mut`
+  374:29 word: u64
+  375:13 next: u128
+  379:21 s: <DefaultHasher as Model>::M
+  383:16 self: DefaultHasher, held by `&`
+  383:26 r: u64
+  393:22 builder: <DefaultBuilder as Model>::M
+  397:22 self: DefaultBuilder, held by `&`
+  397:32 h: DefaultHasher
+  401:27 self: DefaultBuilder, held by `&`
+  401:33 value: T
+  401:47 r: u64
+  404:13 xs: List<Nat>
+  405:13 r: u64
+  406:13 q: @(..)
+  407:17 g: Goal
+  426:20 h: DefaultHasher
+  436:22 builder: <BuildHasherDefault<H> as Model>::M
+  440:22 self: BuildHasherDefault<H>, held by `&`
+  440:32 h: H
+  444:27 self: BuildHasherDefault<H>, held by `&`
+  444:33 value: T
+  444:47 r: u64
+  447:13 xs: List<Nat>
+  448:13 r: u64
+  449:13 q: @(..)
+  450:17 g: Goal
+  475:25 a: <bool as Model>::M
+  475:43 b: <bool as Model>::M
+  475:61 eq: @(..)
+  478:13 e: @(..)
+  482:20 x: bool
+  490:25 self: bool, held by `&`
+  490:31 state: H, held by `&mut`
+  501:42 s: <H as Model>::M
+  501:57 tag: Nat
+  501:67 xs: List<Nat>
+  504:19 g: Goal
+  508:5 a: <H as Model>::M
+  509:5 b: <H as Model>::M
+  510:5 c: <H as Model>::M
+  511:5 tag: Nat
+  512:5 xs: List<Nat>
+  513:5 h: @(..)
+  514:5 k: @(..)
+  516:9 e: @(..)
+  516:37 s: <H as Model>::M
+  520:31 state: H, held by `&mut`
+  520:46 tag: u64
+  520:56 v: T, held by `&`
+  523:9 a: <H as Model>::M
+  525:9 b: <H as Model>::M
+  527:9 _eq: @(..)
+  531:25 a: <Option<T> as Model>::M
+  531:43 b: <Option<T> as Model>::M
+  531:61 eq: @(..)
   537:22 y: <T as Model>::M
-  538:25 k: @(..)
-  539:25 e: @(..)
-  540:35 g: Goal
-  546:20 x: <Option<T> as Model>::M
-  549:18 v: <T as Model>::M
-  553:25 self: Option<T>, held by `&`
-  553:31 state: H, held by `&mut`
-  558:18 v: T, held by `&`
-  564:25 a: <Result<T, E> as Model>::M
-  564:43 b: <Result<T, E> as Model>::M
-  564:61 eq: @(..)
-  568:16 x: <T as Model>::M
-  569:20 y: <T as Model>::M
-  570:25 k: @(..)
-  571:25 e: @(..)
-  572:35 g: Goal
-  574:21 y: <E as Model>::M
-  576:17 x: <E as Model>::M
-  577:20 y: <T as Model>::M
+  539:18 x: <T as Model>::M
+  541:22 y: <T as Model>::M
+  542:25 k: @(..)
+  543:25 e: @(..)
+  544:35 g: Goal
+  550:20 x: <Option<T> as Model>::M
+  553:18 v: <T as Model>::M
+  557:25 self: Option<T>, held by `&`
+  557:31 state: H, held by `&mut`
+  562:18 v: T, held by `&`
+  568:25 a: <Result<T, E> as Model>::M
+  568:43 b: <Result<T, E> as Model>::M
+  568:61 eq: @(..)
+  572:16 x: <T as Model>::M
+  573:20 y: <T as Model>::M
+  574:25 k: @(..)
+  575:25 e: @(..)
+  576:35 g: Goal
   578:21 y: <E as Model>::M
-  579:25 k: @(..)
-  580:25 e: @(..)
-  581:35 g: Goal
-  587:20 x: <Result<T, E> as Model>::M
-  589:16 v: <T as Model>::M
-  590:17 e: <E as Model>::M
-  594:25 self: Result<T, E>, held by `&`
-  594:31 state: H, held by `&mut`
-  598:16 v: T, held by `&`
-  599:17 e: E, held by `&`
-  605:25 a: <u8 as Model>::M
-  605:43 b: <u8 as Model>::M
-  605:61 eq: @(..)
-  608:13 e: @(..)
-  612:20 x: Nat
-  616:25 self: u8, held by `&`
-  616:31 state: H, held by `&mut`
-  624:25 a: <u16 as Model>::M
-  624:43 b: <u16 as Model>::M
-  624:61 eq: @(..)
-  627:13 e: @(..)
-  631:20 x: Nat
-  635:25 self: u16, held by `&`
-  635:31 state: H, held by `&mut`
-  643:25 a: <u32 as Model>::M
-  643:43 b: <u32 as Model>::M
-  643:61 eq: @(..)
-  646:13 e: @(..)
-  650:20 x: Nat
-  654:25 self: u32, held by `&`
-  654:31 state: H, held by `&mut`
-  662:25 a: <usize as Model>::M
-  662:43 b: <usize as Model>::M
-  662:61 eq: @(..)
-  665:13 e: @(..)
-  669:20 x: Nat
-  673:25 self: usize, held by `&`
-  673:31 state: H, held by `&mut`
-  681:25 a: <i8 as Model>::M
-  681:43 b: <i8 as Model>::M
-  681:61 eq: @(..)
-  684:13 e: @(..)
-  688:20 x: Int
-  692:25 self: i8, held by `&`
-  692:31 state: H, held by `&mut`
-  700:25 a: <i16 as Model>::M
-  700:43 b: <i16 as Model>::M
-  700:61 eq: @(..)
-  703:13 e: @(..)
-  707:20 x: Int
-  711:25 self: i16, held by `&`
-  711:31 state: H, held by `&mut`
-  719:25 a: <i32 as Model>::M
-  719:43 b: <i32 as Model>::M
-  719:61 eq: @(..)
-  722:13 e: @(..)
-  726:20 x: Int
-  730:25 self: i32, held by `&`
-  730:31 state: H, held by `&mut`
-  738:25 a: <i64 as Model>::M
-  738:43 b: <i64 as Model>::M
-  738:61 eq: @(..)
-  741:13 e: @(..)
-  745:20 x: Int
-  749:25 self: i64, held by `&`
-  749:31 state: H, held by `&mut`
-  757:25 a: <isize as Model>::M
-  757:43 b: <isize as Model>::M
-  757:61 eq: @(..)
-  760:13 e: @(..)
-  764:20 x: Int
-  768:25 self: isize, held by `&`
-  768:31 state: H, held by `&mut`
-  776:25 a: <i128 as Model>::M
-  776:43 b: <i128 as Model>::M
-  776:61 eq: @(..)
-  779:13 e: @(..)
-  783:20 x: Int
-  801:25 self: i128, held by `&`
-  801:31 state: H, held by `&mut`
-  809:25 a: <u128 as Model>::M
-  809:43 b: <u128 as Model>::M
-  809:61 eq: @(..)
-  812:13 e: @(..)
-  816:20 x: Nat
-  820:25 self: u128, held by `&`
-  820:31 state: H, held by `&mut`
-  827:41 s: <H as Model>::M
-  827:56 xs: List<Nat>
-  827:71 h: @(..)
-  831:36 g: Goal
-  832:20 x: Nat
-  832:23 rest: List<Nat>
-  833:17 l: @(..)
-  840:5 a: <H as Model>::M
-  841:5 b: <H as Model>::M
-  842:5 done: <H as Model>::M
-  843:5 x: Nat
-  844:5 xs: List<Nat>
-  845:5 ys: List<Nat>
-  846:5 h: @(..)
-  847:5 split: @(..)
-  848:5 step: @(..)
-  850:9 l: @(..)
-  850:27 v: List<Nat>
-  851:9 r: @(..)
-  851:26 s: <H as Model>::M
-  856:51 s: <H as Model>::M
-  856:66 xs: List<<T as Model>::M>
-  861:20 x: <T as Model>::M
-  861:23 rest: List<<T as Model>::M>
-  866:5 s: <H as Model>::M
-  867:5 x: <T as Model>::M
-  868:5 xs: List<<T as Model>::M>
-  870:19 g: Goal
-  874:5 s: <H as Model>::M
-  875:5 xs: List<<T as Model>::M>
-  876:5 h: @(..)
-  879:36 g: Goal
-  880:20 x: <T as Model>::M
-  880:23 rest: List<<T as Model>::M>
-  881:17 l: @(..)
-  888:5 a: <H as Model>::M
-  889:5 b: <H as Model>::M
-  890:5 done: <H as Model>::M
-  891:5 x: <T as Model>::M
-  892:5 xs: List<<T as Model>::M>
-  893:5 ys: List<<T as Model>::M>
-  894:5 h: @(..)
-  895:5 split: @(..)
-  896:5 step: @(..)
-  898:9 l: @(..)
-  898:27 v: List<<T as Model>::M>
-  899:9 r: @(..)
-  899:26 s: <H as Model>::M
-  903:33 s: <H as Model>::M
-  903:48 a: List<Nat>
-  903:62 b: List<Nat>
-  908:17 g: Goal
-  909:20 x: Nat
-  909:23 xs: List<Nat>
-  910:17 next: @(..)
-  911:27 g: Goal
-  917:5 s: <H as Model>::M
-  918:5 m: <H as Model>::M
-  919:5 r: <H as Model>::M
-  920:5 x: List<Nat>
-  921:5 y: List<Nat>
-  922:5 p: @(..)
-  923:5 q: @(..)
-  925:9 t: @(..)
-  925:23 v: <H as Model>::M
-  930:20 x: <(A, B) as Model>::M
-  934:25 a: <(A, B) as Model>::M
-  934:43 b: <(A, B) as Model>::M
-  934:61 eq: @(..)
-  937:13 pair: @(..)
-  938:13 x: @(..)
-  939:13 y: @(..)
-  940:23 g: Goal
-  943:25 self: (A, B), held by `&`
-  943:31 state: H, held by `&mut`
-  946:13 start: <H as Model>::M
-  948:13 mid: <H as Model>::M
-  950:13 done: @(..)
-  964:20 x: <() as Model>::M
-  968:25 a: <() as Model>::M
-  968:43 b: <() as Model>::M
-  968:61 eq: @(..)
-  971:23 g: Goal
-  974:25 self: (), held by `&`
-  974:31 state: H, held by `&mut`
-  977:13 e: @(..)
-  978:17 g: Goal
-  983:20 x: <(A,) as Model>::M
-  987:25 a: <(A,) as Model>::M
-  987:43 b: <(A,) as Model>::M
-  987:61 eq: @(..)
-  990:13 e: @(..)
-  991:23 g: Goal
-  994:25 self: (A,), held by `&`
-  994:31 state: H, held by `&mut`
+  580:17 x: <E as Model>::M
+  581:20 y: <T as Model>::M
+  582:21 y: <E as Model>::M
+  583:25 k: @(..)
+  584:25 e: @(..)
+  585:35 g: Goal
+  591:20 x: <Result<T, E> as Model>::M
+  593:16 v: <T as Model>::M
+  594:17 e: <E as Model>::M
+  598:25 self: Result<T, E>, held by `&`
+  598:31 state: H, held by `&mut`
+  602:16 v: T, held by `&`
+  603:17 e: E, held by `&`
+  609:25 a: <u8 as Model>::M
+  609:43 b: <u8 as Model>::M
+  609:61 eq: @(..)
+  612:13 e: @(..)
+  616:20 x: Nat
+  620:25 self: u8, held by `&`
+  620:31 state: H, held by `&mut`
+  628:25 a: <u16 as Model>::M
+  628:43 b: <u16 as Model>::M
+  628:61 eq: @(..)
+  631:13 e: @(..)
+  635:20 x: Nat
+  639:25 self: u16, held by `&`
+  639:31 state: H, held by `&mut`
+  647:25 a: <u32 as Model>::M
+  647:43 b: <u32 as Model>::M
+  647:61 eq: @(..)
+  650:13 e: @(..)
+  654:20 x: Nat
+  658:25 self: u32, held by `&`
+  658:31 state: H, held by `&mut`
+  666:25 a: <usize as Model>::M
+  666:43 b: <usize as Model>::M
+  666:61 eq: @(..)
+  669:13 e: @(..)
+  673:20 x: Nat
+  677:25 self: usize, held by `&`
+  677:31 state: H, held by `&mut`
+  685:25 a: <i8 as Model>::M
+  685:43 b: <i8 as Model>::M
+  685:61 eq: @(..)
+  688:13 e: @(..)
+  692:20 x: Int
+  696:25 self: i8, held by `&`
+  696:31 state: H, held by `&mut`
+  704:25 a: <i16 as Model>::M
+  704:43 b: <i16 as Model>::M
+  704:61 eq: @(..)
+  707:13 e: @(..)
+  711:20 x: Int
+  715:25 self: i16, held by `&`
+  715:31 state: H, held by `&mut`
+  723:25 a: <i32 as Model>::M
+  723:43 b: <i32 as Model>::M
+  723:61 eq: @(..)
+  726:13 e: @(..)
+  730:20 x: Int
+  734:25 self: i32, held by `&`
+  734:31 state: H, held by `&mut`
+  742:25 a: <i64 as Model>::M
+  742:43 b: <i64 as Model>::M
+  742:61 eq: @(..)
+  745:13 e: @(..)
+  749:20 x: Int
+  753:25 self: i64, held by `&`
+  753:31 state: H, held by `&mut`
+  761:25 a: <isize as Model>::M
+  761:43 b: <isize as Model>::M
+  761:61 eq: @(..)
+  764:13 e: @(..)
+  768:20 x: Int
+  772:25 self: isize, held by `&`
+  772:31 state: H, held by `&mut`
+  780:25 a: <i128 as Model>::M
+  780:43 b: <i128 as Model>::M
+  780:61 eq: @(..)
+  783:13 e: @(..)
+  787:20 x: Int
+  805:25 self: i128, held by `&`
+  805:31 state: H, held by `&mut`
+  813:25 a: <u128 as Model>::M
+  813:43 b: <u128 as Model>::M
+  813:61 eq: @(..)
+  816:13 e: @(..)
+  820:20 x: Nat
+  824:25 self: u128, held by `&`
+  824:31 state: H, held by `&mut`
+  831:41 s: <H as Model>::M
+  831:56 xs: List<Nat>
+  831:71 h: @(..)
+  835:36 g: Goal
+  836:20 x: Nat
+  836:23 rest: List<Nat>
+  837:17 l: @(..)
+  844:5 a: <H as Model>::M
+  845:5 b: <H as Model>::M
+  846:5 done: <H as Model>::M
+  847:5 x: Nat
+  848:5 xs: List<Nat>
+  849:5 ys: List<Nat>
+  850:5 h: @(..)
+  851:5 split: @(..)
+  852:5 step: @(..)
+  854:9 l: @(..)
+  854:27 v: List<Nat>
+  855:9 r: @(..)
+  855:26 s: <H as Model>::M
+  860:51 s: <H as Model>::M
+  860:66 xs: List<<T as Model>::M>
+  865:20 x: <T as Model>::M
+  865:23 rest: List<<T as Model>::M>
+  870:5 s: <H as Model>::M
+  871:5 x: <T as Model>::M
+  872:5 xs: List<<T as Model>::M>
+  874:19 g: Goal
+  878:5 s: <H as Model>::M
+  879:5 xs: List<<T as Model>::M>
+  880:5 h: @(..)
+  883:36 g: Goal
+  884:20 x: <T as Model>::M
+  884:23 rest: List<<T as Model>::M>
+  885:17 l: @(..)
+  892:5 a: <H as Model>::M
+  893:5 b: <H as Model>::M
+  894:5 done: <H as Model>::M
+  895:5 x: <T as Model>::M
+  896:5 xs: List<<T as Model>::M>
+  897:5 ys: List<<T as Model>::M>
+  898:5 h: @(..)
+  899:5 split: @(..)
+  900:5 step: @(..)
+  902:9 l: @(..)
+  902:27 v: List<<T as Model>::M>
+  903:9 r: @(..)
+  903:26 s: <H as Model>::M
+  907:33 s: <H as Model>::M
+  907:48 a: List<Nat>
+  907:62 b: List<Nat>
+  912:17 g: Goal
+  913:20 x: Nat
+  913:23 xs: List<Nat>
+  914:17 next: @(..)
+  915:27 g: Goal
+  921:5 s: <H as Model>::M
+  922:5 m: <H as Model>::M
+  923:5 r: <H as Model>::M
+  924:5 x: List<Nat>
+  925:5 y: List<Nat>
+  926:5 p: @(..)
+  927:5 q: @(..)
+  929:9 t: @(..)
+  929:23 v: <H as Model>::M
+  934:20 x: <(A, B) as Model>::M
+  938:25 a: <(A, B) as Model>::M
+  938:43 b: <(A, B) as Model>::M
+  938:61 eq: @(..)
+  941:13 pair: @(..)
+  942:13 x: @(..)
+  943:13 y: @(..)
+  944:23 g: Goal
+  947:25 self: (A, B), held by `&`
+  947:31 state: H, held by `&mut`
+  950:13 start: <H as Model>::M
+  952:13 mid: <H as Model>::M
+  954:13 done: @(..)
+  968:20 x: <() as Model>::M
+  972:25 a: <() as Model>::M
+  972:43 b: <() as Model>::M
+  972:61 eq: @(..)
+  975:23 g: Goal
+  978:25 self: (), held by `&`
+  978:31 state: H, held by `&mut`
+  981:13 e: @(..)
+  982:17 g: Goal
+  987:20 x: <(A,) as Model>::M
+  991:25 a: <(A,) as Model>::M
+  991:43 b: <(A,) as Model>::M
+  991:61 eq: @(..)
+  994:13 e: @(..)
+  995:23 g: Goal
+  998:25 self: (A,), held by `&`
+  998:31 state: H, held by `&mut`
+std/hash/sip.prvb:
+  19:26 k0: Nat
+  19:35 k1: Nat
+  29:26 k0: u64
+  29:35 k1: u64
+  29:48 r: SipHasher13
+  30:13 r: SipHasher13
+  37:13 h: @(..)
+  38:17 g: Goal
+  42:18 x: Nat
+  42:26 n: Nat
+  42:34 k: Nat
+  46:15 x: u64
+  46:23 n: u32
+  46:31 k: u32
+  46:43 r: u64
+  50:13 a: u64
+  51:13 b: u64
+  52:13 h: @(..)
+  53:13 j: @(..)
+  54:13 r: u64
+  55:13 p: @(..)
+  56:13 q: @(..)
+  57:17 g: Goal
+  58:13 t: @(..)
+  59:17 g: Goal
+  63:12 x: u64
+  63:20 n: u32
+  63:28 k: u32
+  63:36 y: u64
+  63:48 r: u64
+  67:13 a: u64
+  68:13 eq: @(..)
+  69:13 h: @(..)
+  69:42 v: u64
+  75:19 s: <SipHasher13 as Model>::M
+  85:18 self: SipHasher13
+  85:28 r: SipHasher13
+  86:13 a: u64
+  87:13 c: u64
+  88:13 r: SipHasher13
+  89:13 h: @(..)
+  90:17 g: Goal
+  94:20 s: <SipHasher13 as Model>::M
+  104:16 self: SipHasher13
+  104:26 r: SipHasher13
+  105:13 a: u64
+  106:13 b: u64
+  107:13 d: u64
+  108:13 r: SipHasher13
+  109:13 h: @(..)
+  110:17 g: Goal
+  114:21 s: <SipHasher13 as Model>::M
+  124:18 self: SipHasher13
+  124:28 r: SipHasher13
+  125:13 b: u64
+  126:13 c: u64
+  127:13 d: u64
+  128:13 r: SipHasher13
+  129:13 h: @(..)
+  130:17 g: Goal
+  134:23 s: <SipHasher13 as Model>::M
+  138:14 self: SipHasher13
+  138:24 r: SipHasher13
+  139:13 r: SipHasher13
+  140:13 h: @(..)
+  141:17 g: Goal
+  147:26 t: <SipHasher13 as Model>::M
+  147:44 word: Nat
+  151:15 self: SipHasher13
+  151:21 word: u64
+  151:36 r: SipHasher13
+  152:13 r: SipHasher13
+  159:13 h: @(..)
+  160:17 g: Goal
+  164:24 s: <SipHasher13 as Model>::M
+  164:42 word: Nat
+  171:15 self: SipHasher13
+  171:21 word: u64
+  171:36 r: SipHasher13
+  172:13 t: SipHasher13
+  179:13 r: SipHasher13
+  180:13 h: @(..)
+  181:17 g: Goal
+  185:19 t: <SipHasher13 as Model>::M
+  189:17 self: SipHasher13
+  189:27 r: SipHasher13
+  190:13 r: SipHasher13
+  197:13 h: @(..)
+  198:17 g: Goal
+  202:18 v: <SipHasher13 as Model>::M
+  206:15 self: SipHasher13
+  206:25 r: u64
+  207:13 r: u64
+  208:13 h: @(..)
+  208:57 g: Goal
+  212:25 s: <SipHasher13 as Model>::M
+  213:13 t: <SipHasher13 as Model>::M
+  214:13 u: <SipHasher13 as Model>::M
+  218:12 self: SipHasher13
+  218:22 r: u64
+  219:13 t: SipHasher13
+  220:13 r: u64
+  221:13 h: @(..)
+  222:17 g: Goal
+  233:19 s: <SipHasher13 as Model>::M
+  233:37 word: Nat
+  237:23 self: SipHasher13, held by `&mut`
+  237:29 word: u64
+  241:21 s: <SipHasher13 as Model>::M
+  245:16 self: SipHasher13, held by `&`
+  245:26 r: u64
 std/iter/api.prvb:
   43:22 self: Self
   47:14 self: Self
@@ -18713,957 +18825,968 @@ std/collections_impl.prvb:
   72:36 x: Snap<Entry<K, V>>
   73:9 old: V
   75:9 new_entry: Snap<Entry<K, V>>
-  91:31 key: Q, held by `&`
-  91:40 seed: u64
-  92:13 state: DefaultHasher
-  94:9 a: u64
-  95:9 x: u64
-  96:9 y: u64
-  100:10 hash: u64
-  100:21 mask: usize
-  112:18 mask: usize
-  116:16 hash: u64
-  116:27 mask: usize
-  117:9 word: usize
-  121:13 hash: u64
-  121:24 mask: usize
-  122:9 shift: u32
-  123:9 bit: usize
-  131:43 slots: Vec<usize, A>, held by `&`
-  131:66 hash: u64
-  132:9 n: usize
-  136:9 mask: usize
-  137:9 home: usize
-  138:9 bit: usize
-  144:37 slots: Vec<usize, A>, held by `&mut`
-  144:64 pos: usize
-  144:76 hash: u64
-  144:87 link: usize
-  147:9 n: usize
-  148:9 mask: usize
-  149:9 home: usize
-  150:9 bit: usize
-  152:13 cell: usize, held by `&mut`
-  156:13 marker: usize, held by `&mut`
-  162:36 slots: Vec<usize, A>, held by `&mut`
-  162:63 pos: usize
-  162:75 mask: usize
-  162:88 link: usize
-  166:9 cell: usize, held by `&mut`
-  167:9 resident: usize
-  171:37 slots: Vec<usize, A>
-  171:65 alloc: A, held by `&mut`
-  172:13 old: Vec<usize, A>
-  179:36 slots: Vec<usize, A>, held by `&`
-  179:59 hash: u64
-  180:9 n: usize
-  184:9 mask: usize
-  185:13 pos: usize
-  186:13 left: usize
-  202:5 slots: Vec<usize, A>, held by `&mut`
-  203:5 entries: Vec<Entry<K, V>, A>, held by `&`
-  204:5 target: usize
-  206:18 alloc: A, held by `&mut`
-  208:9 old: usize
-  215:13 j: usize
-  220:13 i: usize
-  222:13 hash: u64
-  223:13 pos: usize
-  236:5 slots: Vec<usize, A>, held by `&mut`
-  237:5 entries: Vec<Entry<K, V>, A>, held by `&`
-  238:5 hash: u64
-  239:5 pos: usize
-  241:18 alloc: A, held by `&mut`
-  243:9 n: usize
-  247:9 target: usize
-  251:18 size: usize
-  262:22 self: Snap<HashMap<K, V, A>>
-  266:21 s: Snap<HashMap<K, V, A>>
-  267:23 g: Goal
-  270:18 r: HashMap<K, V, A>
-  280:18 seed: u64
-  280:33 r: HashMap<K, V, A>
-  287:13 s: HashMap<K, V, A>
-  288:13 eq: @(..)
-  289:13 n: @(..)
-  290:38 xs: List<Snap<Entry<K, V>>>
-  291:13 empty: @(..)
-  295:13 self: HashMap<K, V, A>, held by `&`
-  295:23 r: usize
-  298:13 actual: @(..)
-  299:13 n: @(..)
-  304:18 self: HashMap<K, V, A>, held by `&`
-  304:28 r: bool
-  313:14 self: HashMap<K, V, A>, held by `&`
-  313:20 key: K, held by `&`
-  313:29 hash: u64
-  313:44 r: Result<Hit, usize>
-  316:20 hit: Hit
-  319:33 h: @(..)
-  327:13 n: usize
-  331:13 mask: usize
-  332:17 pos: usize
-  333:17 left: usize
-  334:13 count: usize
-  335:13 tag: usize
-  337:17 word: usize
-  338:17 link: usize
-  346:21 i: usize
-  347:21 h: @(..)
-  348:21 e: Entry<K, V>, held by `&`
-  350:25 stored: @(..)
-  351:25 matched: @(..)
-  352:25 ok: @(..)
-  357:30 x: Snap<Entry<K, V>>
-  360:25 all: @(..)
-  361:33 b: @(..)
-  364:26 _b: @(..)
-  375:9 xs: List<Snap<Entry<K, V>>>
-  376:9 key: <K as Model>::M
-  377:9 value: Snap<V>
-  378:9 hit: @(..)
-  380:17 i: Nat
-  383:29 h: @(..)
-  388:13 rule: @(..)
-  391:29 i: Nat
-  394:41 h: @(..)
-  399:27 g: Goal
-  403:18 self: HashMap<K, V, A>, held by `&`
-  403:24 key: K, held by `&`
-  403:37 r: Option<usize>
-  406:22 i: usize
-  406:37 v: Snap<V>
-  409:33 p: @(..)
-  416:13 hash: u64
-  422:16 hit: Hit
-  423:21 i: usize
-  424:21 ok: @(..)
-  427:26 xs: List<Snap<Entry<K, V>>>
-  428:41 p: @(..)
-  431:21 b: @(..)
-  432:21 law: @(..)
-  433:29 p: @(..)
-  436:21 e: Snap<Entry<K, V>>
-  437:21 matched: @(..)
-  438:21 at: @(..)
-  439:21 located: @(..)
-  440:29 v: Snap<V>
-  447:18 self: HashMap<K, V, A>, held by `&`
-  447:24 i: usize
-  447:38 e: Entry<K, V>
-  448:15 h: @(..)
-  454:13 eq: @(..)
-  456:13 size: @(..)
-  458:13 e: Entry<K, V>, held by `&`
-  459:13 all: @(..)
-  460:21 p: @(..)
-  463:14 _p: @(..)
-  464:13 yes: @(..)
-  467:18 xs: List<Snap<Entry<K, V>>>
-  467:55 p: @(..)
-  471:13 found: @(..)
-  472:13 same: @(..)
-  473:13 at: @(..)
-  478:9 xs: List<Snap<Entry<K, V>>>
-  479:9 i: Nat
-  480:9 key: <K as Model>::M
-  481:9 e: Snap<Entry<K, V>>
-  482:9 h: @(..)
-  483:9 eq: @(..)
-  484:9 law: @(..)
-  484:24 p: @(..)
-  486:13 same: @(..)
-  487:13 value: @(..)
-  488:43 x: Snap<Entry<K, V>>
-  489:13 both: @(..)
-  490:21 p: @(..)
-  493:14 _p: @(..)
-  494:13 found: @(..)
-  495:21 j: Nat
-  498:33 p: @(..)
-  503:23 g: Goal
-  506:13 self: HashMap<K, V, A>, held by `&`
-  506:19 key: K, held by `&`
-  506:32 r: Option<V>
-  510:22 v: Snap<V>
-  517:18 i: usize
-  518:21 e: Entry<K, V>, held by `&`
-  519:21 stored: @(..)
-  520:21 found: @(..)
-  536:22 self: HashMap<K, V, A>, held by `&`
-  536:28 key: K, held by `&`
-  536:41 r: bool
-  538:30 v: Snap<V>
-  539:30 v: Snap<V>
-  543:18 i: usize
-  544:21 e: Entry<K, V>, held by `&`
-  545:21 stored: @(..)
-  546:21 found: @(..)
-  556:21 hit: @(..)
-  557:29 v: Snap<V>
-  559:21 present: @(..)
-  560:29 v: Snap<V>
-  568:42 self: HashMap<K, V, A>, held by `&`
-  568:48 key: Q, held by `&`
-  568:61 r: Option<V>
-  572:22 v: Snap<V>
-  572:36 k: <K as Model>::M
-  579:13 hash: u64
-  583:13 n: usize
-  587:13 mask: usize
-  588:17 pos: usize
-  589:17 left: usize
-  590:13 count: usize
-  591:13 tag: usize
-  593:17 word: usize
-  594:17 link: usize
-  602:21 i: usize
-  603:21 e: Entry<K, V>, held by `&`
-  604:21 q: Q, held by `&`
-  606:25 h: @(..)
-  607:25 eq: @(..)
-  608:25 value: @(..)
-  611:69 x: Snap<Entry<K, V>>
-  612:25 myself: @(..)
-  613:25 same: @(..)
-  618:30 x: Snap<Entry<K, V>>
-  621:25 both: @(..)
-  622:33 p: @(..)
-  627:26 _p: @(..)
-  628:25 hit: @(..)
-  629:33 j: Nat
-  632:45 h: @(..)
-  641:25 present: @(..)
-  643:39 g: Goal
-  644:25 view: @(..)
-  646:25 found: @(..)
-  649:30 xs: List<Snap<Entry<K, V>>>
-  652:25 image: @(..)
-  653:25 yes: @(..)
-  654:25 matched: @(..)
-  655:53 z: Q
-  656:25 positioned: @(..)
-  666:25 at: @(..)
-  669:30 xs: List<Snap<Entry<K, V>>>
-  677:25 seen: @(..)
-  680:30 m: Map<<K as Model>::M, Snap<V>>
-  683:25 stored: @(..)
-  691:25 hit_key: @(..)
-  692:33 k: <K as Model>::M
-  707:9 xs: List<Snap<Entry<K, V>>>
-  708:9 ys: List<Snap<Entry<K, V>>>
-  709:9 k: <K as Model>::M
-  710:9 old: Snap<V>
-  711:9 v: Snap<V>
-  717:25 i: Nat
-  720:37 h: @(..)
-  724:49 e: Snap<Entry<K, V>>
-  734:9 xs: List<Snap<Entry<K, V>>>
-  735:9 ys: List<Snap<Entry<K, V>>>
-  736:9 k: Snap<K>
-  737:9 v: Snap<V>
-  738:9 pair0: Snap<(K, V)>
-  739:9 r: Snap<Result<Option<V>, (K, V)>>
-  742:16 prior: Snap<Option<V>>
-  743:22 old: Snap<V>
-  746:17 pair: Snap<(K, V)>
-  750:24 self: HashMap<K, V, A>, held by `&mut`
-  750:30 key: K
-  750:38 value: V
-  750:52 r: Result<Option<V>, (K, V)>
-  751:22 alloc: A, held by `&mut`
-  754:20 prior: Snap<Option<V>>
-  755:26 old: Snap<V>
-  785:21 pair: Snap<(K, V)>
-  791:13 before: Snap<HashMap<K, V, A>>
-  792:13 k: Snap<K>
-  793:13 v: Snap<V>
-  794:13 r: Result<Option<V>, (K, V)>
-  795:13 left: @(..)
-  797:13 right: @(..)
-  800:17 pair: (K, V)
-  801:21 same: @(..)
-  802:21 unchanged: @(..)
-  806:42 xs: List<Snap<Entry<K, V>>>
-  812:16 prior: Option<V>
-  814:25 added: @(..)
-  816:25 end: @(..)
-  820:25 extended: @(..)
-  827:38 m: Map<<K as Model>::M, Snap<V>>
-  831:25 present: @(..)
-  834:30 m: Map<<K as Model>::M, Snap<V>>
-  839:22 old: V
-  840:25 changed: @(..)
-  849:9 a: Snap<HashMap<K, V, A>>
-  850:9 b: Snap<HashMap<K, V, A>>
-  851:9 k: <K as Model>::M
-  852:9 old: Snap<V>
-  853:9 v: Snap<V>
-  854:9 h: @(..)
-  859:13 rule: @(..)
-  872:27 g: Goal
-  873:13 facts: @(..)
-  874:13 l: @(..)
-  875:13 r: @(..)
-  876:13 t: @(..)
-  879:18 m: Map<<K as Model>::M, Snap<V>>
-  890:13 q: @(..)
-  893:18 m: Map<<K as Model>::M, Snap<V>>
-  901:26 self: HashMap<K, V, A>, held by `&mut`
-  901:32 key: K
-  901:40 value: V
-  901:54 r: Result<Option<V>, (K, V)>
-  902:22 alloc: A, held by `&mut`
-  905:20 prior: Snap<Option<V>>
-  906:26 old: Snap<V>
-  924:21 pair: Snap<(K, V)>
-  929:13 before: Snap<HashMap<K, V, A>>
-  930:13 k: Snap<K>
-  931:13 v: Snap<V>
-  932:13 pair0: Snap<(K, V)>
-  933:13 r: Result<Option<V>, (K, V)>
-  934:13 left: @(..)
-  935:13 right: @(..)
-  937:13 concrete: @(..)
-  946:27 g: Goal
-  947:13 start: @(..)
-  959:18 xs: List<Snap<Entry<K, V>>>
-  969:13 end: @(..)
-  981:18 ys: List<Snap<Entry<K, V>>>
-  991:13 promise: @(..)
-  1001:24 prior: Snap<Option<V>>
-  1002:30 old: Snap<V>
-  1013:25 pair: Snap<(K, V)>
-  1016:27 g: Goal
-  1017:13 guarantee: @(..)
-  1023:24 self: HashMap<K, V, A>, held by `&mut`
-  1023:30 key: K
-  1023:38 value: V
-  1023:52 r: Result<Option<V>, (K, V)>
-  1024:22 alloc: A, held by `&mut`
-  1027:20 prior: Snap<Option<V>>
-  1028:26 old: Snap<V>
-  1046:21 pair: Snap<(K, V)>
-  1051:13 hash: u64
-  1053:16 hit: Hit
-  1054:21 i: usize
-  1055:21 xs: List<Snap<Entry<K, V>>>
-  1056:21 h: @(..)
-  1057:21 law: @(..)
-  1058:29 p: @(..)
-  1061:21 same: @(..)
-  1062:21 fresh: Snap<V>
-  1063:21 change: Change<K, V>
-  1064:21 new_entry: Snap<Entry<K, V>>
-  1065:21 old: V
-  1066:21 b: @(..)
-  1067:21 changed: @(..)
-  1068:21 kept: @(..)
-  1069:29 x: Snap<Entry<K, V>>
-  1074:21 both: @(..)
-  1075:29 p: @(..)
-  1079:41 x: Snap<Entry<K, V>>
-  1085:22 _p: @(..)
-  1086:21 done: @(..)
-  1087:29 j: Nat
-  1090:41 p: @(..)
-  1094:53 x: Snap<Entry<K, V>>
-  1103:21 prior: Snap<Entry<K, V>>
-  1104:21 read: @(..)
-  1105:21 oldv: @(..)
-  1106:21 update: @(..)
-  1111:21 abstract_change: @(..)
-  1127:21 updated: @(..)
-  1129:35 g: Goal
-  1132:17 free: usize
-  1133:21 pos: usize
-  1137:21 e: Entry<K, V>
-  1138:21 entry: Snap<Entry<K, V>>
-  1139:21 old: List<Snap<Entry<K, V>>>
-  1143:29 hit: @(..)
-  1144:37 x: Snap<Entry<K, V>>
-  1149:29 more: @(..)
-  1156:43 g: Goal
-  1159:25 rejected: Entry<K, V>
-  1165:19 self: HashMap<K, V, A>, held by `&mut`
-  1173:17 i: usize
-  1178:13 eq: @(..)
-  1180:13 none: @(..)
-  1181:13 size: @(..)
-  1182:40 xs: List<Snap<Entry<K, V>>>
-  1183:13 nil: @(..)
-  1184:13 empty: @(..)
-  1187:15 self: HashMap<K, V, A>
-  1187:27 alloc: A, held by `&mut`
-  1188:23 slots: Vec<usize, A>
-  1188:30 entries: Vec<Entry<K, V>, A>
-  1188:45 _seed: u64
-  1190:17 data: Vec<Entry<K, V>, A>
-  1199:41 a: List<X>
-  1199:53 b: List<X>
-  1199:65 i: Nat
-  1199:73 h: @(..)
-  1204:17 n: @(..)
-  1207:20 x: X
-  1207:23 rest: List<X>
-  1209:31 g: Goal
-  1211:21 step: @(..)
-  1212:21 size: @(..)
-  1213:21 ih: @(..)
-  1214:21 j: Nat
-  1215:21 next: @(..)
-  1218:35 g: Goal
-  1221:22 k: Nat
-  1231:5 xs: List<X>
-  1232:5 a: List<X>
-  1233:5 b: List<X>
-  1234:5 i: Nat
-  1235:5 eq: @(..)
-  1236:5 h: @(..)
-  1237:5 k: @(..)
-  1239:9 after: List<X>
-  1240:9 first: X
-  1241:9 one: @(..)
-  1241:26 ys: List<X>
-  1242:9 two: @(..)
-  1243:9 three: @(..)
-  1243:44 ys: List<X>
-  1244:9 four: @(..)
-  1249:5 xs: List<X>
-  1250:5 a: List<X>
-  1251:5 last: X
-  1252:5 i: Nat
-  1253:5 eq: @(..)
-  1254:5 h: @(..)
-  1255:5 k: @(..)
-  1257:9 before: @(..)
-  1257:29 ys: List<X>
-  1258:9 tail: List<X>
-  1259:9 moved: @(..)
-  1259:27 n: Nat
-  1264:36 slots: Vec<usize, A>, held by `&`
-  1264:59 hash: u64
-  1264:70 link: usize
-  1265:9 n: usize
-  1269:9 mask: usize
-  1270:13 pos: usize
-  1271:13 left: usize
-  1273:13 here: usize
-  1290:5 slots: Vec<usize, A>, held by `&mut`
-  1291:5 entries: Vec<Entry<K, V>, A>, held by `&`
-  1292:5 removed: usize
-  1294:9 n: usize
-  1298:9 mask: usize
-  1299:13 hole: usize
-  1301:13 pos: usize
-  1302:13 left: usize
-  1304:13 word: usize
-  1305:13 link: usize
-  1312:13 home: usize
-  1324:5 xs: List<X>
-  1325:5 i: Nat
-  1326:5 h: @(..)
-  1327:5 empty: @(..)
-  1329:9 n: @(..)
-  1330:9 zero: @(..)
-  1330:30 ys: List<X>
-  1336:49 entries: Vec<Entry<K, V>, A>, held by `&mut`
-  1336:84 i: usize
-  1337:5 e: Entry<K, V>
-  1339:11 h: @(..)
-  1350:9 xs: List<Snap<Entry<K, V>>>
-  1353:17 nope: @(..)
-  1356:14 last: Entry<K, V>
-  1357:17 front: List<Snap<Entry<K, V>>>
-  1358:17 split: @(..)
-  1360:21 k: @(..)
-  1361:21 same: @(..)
-  1371:21 tail: Snap<Entry<K, V>>
-  1372:21 frozen: @(..)
-  1373:21 p: @(..)
-  1374:21 old: Entry<K, V>
-  1375:21 changed: @(..)
-  1376:21 front_eq: @(..)
-  1377:21 precise: @(..)
-  1378:21 n0: @(..)
-  1378:41 zs: List<Snap<Entry<K, V>>>
-  1379:21 n1: @(..)
-  1380:21 n2: @(..)
-  1381:21 n3: @(..)
-  1381:42 zs: List<Snap<Entry<K, V>>>
-  1382:21 shortened: @(..)
-  1383:21 step: @(..)
-  1400:21 end: @(..)
-  1401:21 same: @(..)
-  1403:21 step: @(..)
-  1416:20 s: Snap<HashMap<K, V, A>>
-  1417:33 xs: List<Snap<Entry<K, V>>>
-  1420:26 self: HashMap<K, V, A>, held by `&mut`
-  1420:32 key: K, held by `&`
-  1420:45 r: Option<Entry<K, V>>
-  1423:22 e: Snap<Entry<K, V>>
-  1439:13 before: Snap<HashMap<K, V, A>>
-  1440:13 r: Option<Entry<K, V>>
-  1441:13 a: @(..)
-  1443:13 b: @(..)
-  1445:13 left: @(..)
-  1446:13 right: @(..)
-  1449:18 e: Entry<K, V>
-  1450:21 stored: @(..)
-  1451:21 present: @(..)
-  1454:26 xs: List<Snap<Entry<K, V>>>
-  1457:21 matched: @(..)
-  1458:21 delta: @(..)
-  1461:21 change: @(..)
-  1470:21 old_eq: @(..)
-  1473:38 xs: List<Snap<Entry<K, V>>>
-  1475:21 new_eq: @(..)
-  1480:39 xs: List<Snap<Entry<K, V>>>
-  1482:21 first: @(..)
-  1485:26 m: Map<<K as Model>::M, Snap<V>>
-  1494:21 second: @(..)
-  1497:26 m: Map<<K as Model>::M, Snap<V>>
-  1508:21 mid: @(..)
-  1509:21 same: @(..)
-  1511:21 kept: @(..)
-  1515:42 xs: List<Snap<Entry<K, V>>>
-  1524:20 self: HashMap<K, V, A>, held by `&mut`
-  1524:26 key: K, held by `&`
-  1524:39 r: Option<V>
-  1527:22 old: Snap<V>
-  1543:18 e: Entry<K, V>
-  1548:24 self: HashMap<K, V, A>, held by `&mut`
-  1548:30 key: K, held by `&`
-  1548:43 r: Option<Entry<K, V>>
-  1551:22 e: Snap<Entry<K, V>>
-  1566:13 hash: u64
-  1569:16 hit: Hit
-  1570:21 i: usize
-  1571:21 n: usize
-  1572:21 pos: usize
-  1573:21 last_hash: u64
-  1574:21 moved: usize
-  1582:21 xs: List<Snap<Entry<K, V>>>
-  1583:21 h: @(..)
-  1584:21 law: @(..)
-  1585:29 p: @(..)
-  1588:21 same: @(..)
-  1589:21 e: Entry<K, V>
-  1590:21 eq: @(..)
-  1591:21 found: @(..)
-  1593:21 matched: @(..)
-  1596:26 x: Snap<Entry<K, V>>
-  1599:21 at: @(..)
-  1600:21 bound: @(..)
-  1602:21 removed: @(..)
-  1613:25 mask: usize
-  1625:23 m: Map<X, Y>
-  1625:32 i: Nat
-  1625:40 k: X
-  1625:46 v: Y
-  1625:52 hit: @(..)
-  1628:13 witness: @(..)
-  1628:32 j: Nat
-  1629:23 g: Goal
-  1633:62 xs: List<X>
-  1633:75 f: X -> Y
-  1640:5 xs: List<X>
-  1641:5 f: X -> Y
-  1642:5 i: Nat
-  1643:5 b: @(..)
-  1644:5 t: @(..)
-  1646:9 a: @(..)
-  1647:9 c: @(..)
-  1648:9 h: @(..)
-  1649:9 k: @(..)
-  1650:9 eq: @(..)
-  1651:9 step: @(..)
-  1658:60 xs: List<X>
-  1658:73 x: X
-  1658:79 f: X -> Y
-  1663:36 g: Goal
-  1664:20 _y: X
-  1664:24 ys: List<X>
-  1665:17 ih: @(..)
-  1666:27 g: Goal
-  1672:5 xs: List<X>
-  1673:5 i: Nat
-  1674:5 x: X
-  1675:5 f: X -> Y
-  1676:5 b: @(..)
-  1680:17 zero: @(..)
-  1683:20 y: X
-  1683:23 ys: List<X>
-  1685:21 a: @(..)
-  1686:21 b: @(..)
-  1687:31 g: Goal
-  1689:21 step: @(..)
-  1690:21 a: @(..)
-  1691:21 b: @(..)
-  1692:21 size: @(..)
-  1693:21 ih: @(..)
-  1694:31 g: Goal
-  1702:23 g: Goal
-  1705:19 xs: List<(X, Y)>
-  1706:23 g: Goal
-  1709:21 xs: List<(X, Y)>
-  1709:39 k: X
-  1709:45 v: Y
-  1713:23 g: Goal
-  1716:22 xs: List<(X, Y)>
-  1716:40 i: Nat
-  1716:48 k: X
-  1716:54 v: Y
-  1719:23 g: Goal
-  1725:9 xs: List<(X, Y)>
-  1726:9 i: Nat
-  1727:9 k: X
-  1728:9 v: Y
-  1729:9 stored: X
-  1730:9 b: @(..)
-  1731:9 eq: @(..)
-  1732:9 matches: @(..)
-  1734:13 key: @(..)
-  1734:65 p: (X, Y)
-  1735:13 value: @(..)
-  1735:63 p: (X, Y)
-  1736:13 all: @(..)
-  1737:21 h: @(..)
-  1739:14 _h: @(..)
-  1740:23 g: Goal
-  1745:22 s: Snap<HashMap<K, V, A>>
-  1746:23 g: Goal
-  1749:26 xs: List<Snap<Entry<K, V>>>
-  1751:43 e: Snap<Entry<K, V>>
-  1753:23 g: Goal
-  1756:25 s: Snap<HashMap<K, V, A>>
-  1756:40 h: @(..)
-  1759:13 a: @(..)
-  1760:13 b: @(..)
-  1760:27 xs: List<Snap<Entry<K, V>>>
-  1761:13 c: @(..)
-  1762:13 d: @(..)
-  1766:23 s: Snap<HashMap<K, V, A>>
-  1767:13 xs: List<Snap<Entry<K, V>>>
-  1768:13 f: Snap<Entry<K, V>> -> (<K as Model>::M, Snap<V>)
-  1768:18 e: Snap<Entry<K, V>>
-  1769:13 eq: @(..)
-  1770:13 a: @(..)
-  1770:28 m: Map<<K as Model>::M, Snap<V>>
-  1775:9 xs: List<Snap<Entry<K, V>>>
-  1776:9 i: Nat
-  1777:9 k: <K as Model>::M
-  1778:9 e: Snap<Entry<K, V>>
-  1779:9 b: @(..)
-  1780:9 eq: @(..)
-  1781:9 matches: @(..)
-  1783:13 f: Snap<Entry<K, V>> -> (<K as Model>::M, Snap<V>)
-  1783:18 x: Snap<Entry<K, V>>
-  1784:13 size: @(..)
-  1785:13 p: @(..)
-  1786:13 a: @(..)
-  1787:13 c: @(..)
-  1788:13 d: @(..)
-  1801:14 m: Map<<K as Model>::M, Snap<V>>
-  1806:27 xs: List<Snap<Entry<K, V>>>
-  1806:56 e: Snap<Entry<K, V>>
-  1810:13 f: Snap<Entry<K, V>> -> (<K as Model>::M, Snap<V>)
-  1810:18 x: Snap<Entry<K, V>>
-  1811:13 a: @(..)
-  1812:13 b: @(..)
-  1812:47 ps: List<(<K as Model>::M, Snap<V>)>
-  1813:13 c: @(..)
-  1814:13 d: @(..)
-  1817:18 m: Map<<K as Model>::M, Snap<V>>
-  1823:9 xs: List<Snap<Entry<K, V>>>
-  1824:9 i: Nat
-  1825:9 e: Snap<Entry<K, V>>
-  1826:9 b: @(..)
-  1831:13 f: Snap<Entry<K, V>> -> (<K as Model>::M, Snap<V>)
-  1831:18 x: Snap<Entry<K, V>>
-  1832:13 a: @(..)
-  1833:13 p: @(..)
-  1834:49 ps: List<(<K as Model>::M, Snap<V>)>
-  1835:13 c: @(..)
-  1836:13 d: @(..)
-  1839:18 m: Map<<K as Model>::M, Snap<V>>
-  1847:9 s: Snap<HashMap<K, V, A>>
-  1848:9 i: Nat
-  1849:9 k: <K as Model>::M
-  1850:9 e: Snap<Entry<K, V>>
-  1851:9 b: @(..)
-  1852:9 eq: @(..)
-  1853:9 matches: @(..)
-  1855:13 direct: @(..)
-  1858:14 m: Map<<K as Model>::M, Snap<V>>
-  1864:9 s: Snap<HashMap<K, V, A>>
-  1865:9 i: Nat
-  1866:9 k: <K as Model>::M
-  1867:9 e: Snap<Entry<K, V>>
-  1868:9 b: @(..)
-  1869:9 eq: @(..)
-  1870:9 law: @(..)
-  1871:21 p: @(..)
-  1875:13 same: @(..)
-  1876:13 matches: @(..)
-  1876:39 x: Snap<Entry<K, V>>
-  1877:13 indexed: @(..)
-  1882:44 xs: List<X>
-  1882:57 i: Nat
-  1882:65 x: X
-  1882:71 b: @(..)
-  1887:17 zero: @(..)
-  1890:20 y: X
-  1890:23 ys: List<X>
-  1892:21 a: @(..)
-  1893:21 one: @(..)
-  1893:37 zs: List<X>
-  1894:21 two: @(..)
-  1895:21 three: @(..)
-  1896:21 z: @(..)
-  1897:21 four: @(..)
-  1897:38 n: Nat
-  1898:21 five: @(..)
-  1905:30 zs: List<X>
-  1910:21 j: Nat
-  1911:21 step: @(..)
-  1912:21 size: @(..)
-  1913:21 ih: @(..)
-  1914:21 a: @(..)
-  1915:21 shifted: @(..)
-  1917:21 one: @(..)
-  1917:37 zs: List<X>
-  1918:21 two: @(..)
-  1918:45 n: Nat
-  1919:21 three: @(..)
-  1920:21 four: @(..)
-  1920:41 n: Nat
-  1921:21 five: @(..)
-  1921:49 zs: List<X>
-  1929:5 xs: List<X>
-  1930:5 i: Nat
-  1931:5 x: X
-  1932:5 b: @(..)
-  1933:5 p: @(..)
-  1941:9 m: Map<X, Y>
-  1942:9 after: Map<X, Y>
-  1943:9 i: Nat
-  1944:9 k: X
-  1945:9 stored: X
-  1946:9 old: Y
-  1947:9 v: Y
-  1948:9 hit: @(..)
-  1949:9 matches: @(..)
-  1950:9 change: @(..)
-  1952:13 key: @(..)
-  1952:28 x: X
-  1955:13 witness: @(..)
-  1956:21 j: Nat
-  1958:33 x: X
-  1960:23 g: Goal
-  1966:9 xs: List<Snap<Entry<K, V>>>
-  1967:9 ys: List<Snap<Entry<K, V>>>
-  1968:9 k: Snap<K>
-  1969:9 v: Snap<V>
-  1970:9 h: @(..)
-  1975:13 rule: @(..)
-  1978:29 e: Snap<Entry<K, V>>
-  1981:27 g: Goal
-  1982:29 e: Snap<Entry<K, V>>
-  1982:34 facts: @(..)
-  1983:13 eq: @(..)
-  1984:13 n: @(..)
-  1985:13 count: @(..)
-  1985:32 zs: List<Snap<Entry<K, V>>>
-  1986:13 b: @(..)
-  1987:13 found: @(..)
-  1988:13 same: @(..)
-  1989:13 at: @(..)
-  1990:13 hit: @(..)
-  1991:13 change: @(..)
-  1993:28 zs: List<Snap<Entry<K, V>>>
-  1996:13 k0: @(..)
-  1997:13 v0: @(..)
-  1998:13 a: @(..)
-  1998:28 kk: Snap<K>
-  1999:13 c: @(..)
-  1999:28 vv: Snap<V>
-  2000:13 added: @(..)
-  2001:13 d: @(..)
-  2001:28 kk: Snap<K>
-  2002:13 bound: @(..)
-  2002:32 vv: Snap<V>
-  2009:9 xs: List<Snap<Entry<K, V>>>
-  2010:9 ys: List<Snap<Entry<K, V>>>
-  2011:9 k: <K as Model>::M
-  2012:9 old: Snap<V>
-  2013:9 v: Snap<V>
-  2014:9 i: Nat
-  2015:9 b: @(..)
-  2016:9 prior: Snap<Entry<K, V>>
-  2017:9 read: @(..)
-  2018:9 matches: @(..)
-  2019:9 same: @(..)
-  2020:9 e: Snap<Entry<K, V>>
-  2021:9 update: @(..)
-  2029:13 key: @(..)
-  2030:13 val: @(..)
-  2031:13 eq: @(..)
-  2032:13 prev: @(..)
-  2033:13 index: @(..)
-  2033:34 a: Snap<V>
-  2034:13 before: @(..)
-  2035:13 matches2: @(..)
-  2035:41 kk: Snap<K>
-  2036:13 n: @(..)
-  2037:13 bound: @(..)
-  2038:13 found: @(..)
-  2039:13 pos: @(..)
-  2040:13 s: @(..)
-  2043:18 zs: List<Snap<Entry<K, V>>>
-  2046:13 new: @(..)
-  2046:31 a: Snap<V>
-  2047:13 after: @(..)
-  2048:13 change: @(..)
-  2050:28 zs: List<Snap<Entry<K, V>>>
-  2053:13 write: @(..)
-  2056:29 a: Snap<V>
-  2058:13 replaced: @(..)
-  2078:9 before: Map<X, Y>
-  2079:9 after: Map<X, Y>
-  2080:9 k: X
-  2081:9 v: Y
-  2082:9 i: Nat
-  2083:9 found: @(..)
-  2084:9 step: @(..)
-  2086:13 event: @(..)
-  2087:21 j: Nat
-  2089:23 g: Goal
-  2094:27 xs: List<Snap<Entry<K, V>>>
-  2097:13 f: Snap<Entry<K, V>> -> (<K as Model>::M, Snap<V>)
-  2097:18 e: Snap<Entry<K, V>>
-  2098:13 a: @(..)
-  2098:47 m: Map<<K as Model>::M, Snap<V>>
-  2103:9 xs: List<Snap<Entry<K, V>>>
-  2104:9 front: List<Snap<Entry<K, V>>>
-  2105:9 i: Nat
-  2106:9 last: Snap<Entry<K, V>>
-  2107:9 split: @(..)
-  2108:9 end: @(..)
-  2110:13 before: @(..)
-  2112:31 zs: List<Snap<Entry<K, V>>>
-  2115:13 size: @(..)
-  2120:9 xs: List<Snap<Entry<K, V>>>
-  2121:9 front: List<Snap<Entry<K, V>>>
-  2122:9 ys: List<Snap<Entry<K, V>>>
-  2123:9 i: Nat
-  2124:9 last: Snap<Entry<K, V>>
-  2125:9 split: @(..)
-  2126:9 bound: @(..)
-  2127:9 moved: @(..)
-  2129:13 before: @(..)
-  2131:31 zs: List<Snap<Entry<K, V>>>
-  2134:13 size: @(..)
-  2135:13 after: @(..)
-  2137:31 zs: List<Snap<Entry<K, V>>>
-  2145:5 slot: Entry<K, V>, held by `&mut`
-  2146:5 last: Entry<K, V>
-  2147:5 xs: List<Snap<Entry<K, V>>>
-  2148:5 i: Nat
-  2149:7 old: Entry<K, V>
-  2150:11 b: @(..)
-  2156:9 old: Entry<K, V>
-  2162:22 m: Map<X, Y>
-  2162:31 i: Nat
-  2162:39 k: X
-  2162:45 v: Y
-  2162:51 found: @(..)
-  2165:25 h: @(..)
-  2169:13 rule: @(..)
-  2174:37 h: @(..)
-  2178:27 g: Goal
-  2182:23 m: Map<X, Y>
-  2182:32 k: X
-  2182:38 v: Y
-  2182:44 hit: @(..)
-  2183:17 i: Nat
-  2185:13 rule: @(..)
-  2185:55 i: Nat
-  2186:17 g: Goal
-  2191:9 m: Map<X, Y>
-  2192:9 i: Nat
-  2193:9 k: X
-  2194:9 stored: X
-  2195:9 value: Y
-  2196:9 found: @(..)
-  2197:9 different: @(..)
-  2198:20 v: Y
-  2199:13 fact: @(..)
-  2200:13 b: @(..)
-  2201:13 p: @(..)
-  2202:21 h: @(..)
-  2205:13 known: @(..)
-  2206:13 entry: (X, Y)
-  2207:13 stored_match: @(..)
-  2208:13 left: @(..)
-  2209:10 v: Y
-  2209:17 hit: @(..)
-  2210:17 fact: @(..)
-  2211:17 q: @(..)
-  2212:25 h: @(..)
-  2215:17 other: @(..)
-  2216:17 other_match: @(..)
-  2217:17 yes: @(..)
-  2224:9 m: Map<X, Y>
-  2225:9 k: X
-  2226:9 n: Nat
-  2227:9 size: @(..)
-  2228:9 missed: @(..)
-  2228:27 i: Nat
-  2228:53 v: Y
-  2229:20 v: Y
-  2230:13 count: @(..)
-  2231:17 g: Goal
-  2232:10 v: Y
-  2232:17 hit: @(..)
-  2233:33 i: Nat
-  2233:38 found: @(..)
-  2234:17 b: @(..)
-  2235:17 no: @(..)
-  2242:21 self: HashMap<K, V, A>, held by `&`
-  2242:27 key: K, held by `&`
-  2242:40 r: Option<V>
-  2246:22 v: Snap<V>
-  2247:33 v: Snap<V>
-  2252:18 v: V
-  2255:13 n: usize
-  2256:17 i: usize
-  2257:17 missed: @(..)
-  2258:21 j: Nat
-  2259:35 v: Snap<V>
-  2261:14 _j: _
-  2261:18 _h: _
-  2261:22 _v: _
-  2263:17 e: Entry<K, V>, held by `&`
-  2264:17 same: bool
-  2266:21 found: @(..)
-  2267:21 present: @(..)
-  2277:21 different: @(..)
-  2278:22 _h: _
-  2279:29 _yes: @(..)
-  2282:21 none: @(..)
-  2292:21 next: @(..)
-  2293:29 j: Nat
-  2295:41 v: Snap<V>
-  2297:22 j: Nat
-  2297:25 _b: _
-  2300:29 eq: @(..)
-  2303:30 t: usize
-  2303:46 v: Snap<V>
-  2312:13 done: @(..)
-  2318:18 j: _
-  2318:21 _b: _
-  2318:25 v: _
+  94:31 key: Q, held by `&`
+  94:40 hashing: Hashing
+  96:26 seed: u64
+  97:24 k0: u64
+  97:28 k1: u64
+  98:21 state: SipHasher13
+  108:39 key: Q, held by `&`
+  108:48 seed: u64
+  109:13 state: DefaultHasher
+  111:9 a: u64
+  112:9 x: u64
+  113:9 y: u64
+  117:10 hash: u64
+  117:21 mask: usize
+  129:18 mask: usize
+  133:16 hash: u64
+  133:27 mask: usize
+  134:9 word: usize
+  138:13 hash: u64
+  138:24 mask: usize
+  139:9 shift: u32
+  140:9 bit: usize
+  148:43 slots: Vec<usize, A>, held by `&`
+  148:66 hash: u64
+  149:9 n: usize
+  153:9 mask: usize
+  154:9 home: usize
+  155:9 bit: usize
+  161:37 slots: Vec<usize, A>, held by `&mut`
+  161:64 pos: usize
+  161:76 hash: u64
+  161:87 link: usize
+  164:9 n: usize
+  165:9 mask: usize
+  166:9 home: usize
+  167:9 bit: usize
+  169:13 cell: usize, held by `&mut`
+  173:13 marker: usize, held by `&mut`
+  179:36 slots: Vec<usize, A>, held by `&mut`
+  179:63 pos: usize
+  179:75 mask: usize
+  179:88 link: usize
+  183:9 cell: usize, held by `&mut`
+  184:9 resident: usize
+  188:37 slots: Vec<usize, A>
+  188:65 alloc: A, held by `&mut`
+  189:13 old: Vec<usize, A>
+  196:36 slots: Vec<usize, A>, held by `&`
+  196:59 hash: u64
+  197:9 n: usize
+  201:9 mask: usize
+  202:13 pos: usize
+  203:13 left: usize
+  219:5 slots: Vec<usize, A>, held by `&mut`
+  220:5 entries: Vec<Entry<K, V>, A>, held by `&`
+  221:5 target: usize
+  223:18 alloc: A, held by `&mut`
+  225:9 old: usize
+  232:13 j: usize
+  237:13 i: usize
+  239:13 hash: u64
+  240:13 pos: usize
+  253:5 slots: Vec<usize, A>, held by `&mut`
+  254:5 entries: Vec<Entry<K, V>, A>, held by `&`
+  255:5 hash: u64
+  256:5 pos: usize
+  258:18 alloc: A, held by `&mut`
+  260:9 n: usize
+  264:9 target: usize
+  268:18 size: usize
+  279:22 self: Snap<HashMap<K, V, A>>
+  283:21 s: Snap<HashMap<K, V, A>>
+  284:23 g: Goal
+  287:18 r: HashMap<K, V, A>
+  297:18 seed: u64
+  297:33 r: HashMap<K, V, A>
+  307:18 k0: u64
+  307:27 k1: u64
+  307:40 r: HashMap<K, V, A>
+  317:19 hashing: Hashing
+  317:41 r: HashMap<K, V, A>
+  324:13 s: HashMap<K, V, A>
+  325:13 eq: @(..)
+  326:13 n: @(..)
+  327:38 xs: List<Snap<Entry<K, V>>>
+  328:13 empty: @(..)
+  332:13 self: HashMap<K, V, A>, held by `&`
+  332:23 r: usize
+  335:13 actual: @(..)
+  336:13 n: @(..)
+  341:18 self: HashMap<K, V, A>, held by `&`
+  341:28 r: bool
+  350:14 self: HashMap<K, V, A>, held by `&`
+  350:20 key: K, held by `&`
+  350:29 hash: u64
+  350:44 r: Result<Hit, usize>
+  353:20 hit: Hit
+  356:33 h: @(..)
+  364:13 n: usize
+  368:13 mask: usize
+  369:17 pos: usize
+  370:17 left: usize
+  371:13 count: usize
+  372:13 tag: usize
+  374:17 word: usize
+  375:17 link: usize
+  383:21 i: usize
+  384:21 h: @(..)
+  385:21 e: Entry<K, V>, held by `&`
+  387:25 stored: @(..)
+  388:25 matched: @(..)
+  389:25 ok: @(..)
+  394:30 x: Snap<Entry<K, V>>
+  397:25 all: @(..)
+  398:33 b: @(..)
+  401:26 _b: @(..)
+  412:9 xs: List<Snap<Entry<K, V>>>
+  413:9 key: <K as Model>::M
+  414:9 value: Snap<V>
+  415:9 hit: @(..)
+  417:17 i: Nat
+  420:29 h: @(..)
+  425:13 rule: @(..)
+  428:29 i: Nat
+  431:41 h: @(..)
+  436:27 g: Goal
+  440:18 self: HashMap<K, V, A>, held by `&`
+  440:24 key: K, held by `&`
+  440:37 r: Option<usize>
+  443:22 i: usize
+  443:37 v: Snap<V>
+  446:33 p: @(..)
+  453:13 hash: u64
+  459:16 hit: Hit
+  460:21 i: usize
+  461:21 ok: @(..)
+  464:26 xs: List<Snap<Entry<K, V>>>
+  465:41 p: @(..)
+  468:21 b: @(..)
+  469:21 law: @(..)
+  470:29 p: @(..)
+  473:21 e: Snap<Entry<K, V>>
+  474:21 matched: @(..)
+  475:21 at: @(..)
+  476:21 located: @(..)
+  477:29 v: Snap<V>
+  484:18 self: HashMap<K, V, A>, held by `&`
+  484:24 i: usize
+  484:38 e: Entry<K, V>
+  485:15 h: @(..)
+  491:13 eq: @(..)
+  493:13 size: @(..)
+  495:13 e: Entry<K, V>, held by `&`
+  496:13 all: @(..)
+  497:21 p: @(..)
+  500:14 _p: @(..)
+  501:13 yes: @(..)
+  504:18 xs: List<Snap<Entry<K, V>>>
+  504:55 p: @(..)
+  508:13 found: @(..)
+  509:13 same: @(..)
+  510:13 at: @(..)
+  515:9 xs: List<Snap<Entry<K, V>>>
+  516:9 i: Nat
+  517:9 key: <K as Model>::M
+  518:9 e: Snap<Entry<K, V>>
+  519:9 h: @(..)
+  520:9 eq: @(..)
+  521:9 law: @(..)
+  521:24 p: @(..)
+  523:13 same: @(..)
+  524:13 value: @(..)
+  525:43 x: Snap<Entry<K, V>>
+  526:13 both: @(..)
+  527:21 p: @(..)
+  530:14 _p: @(..)
+  531:13 found: @(..)
+  532:21 j: Nat
+  535:33 p: @(..)
+  540:23 g: Goal
+  543:13 self: HashMap<K, V, A>, held by `&`
+  543:19 key: K, held by `&`
+  543:32 r: Option<V>
+  547:22 v: Snap<V>
+  554:18 i: usize
+  555:21 e: Entry<K, V>, held by `&`
+  556:21 stored: @(..)
+  557:21 found: @(..)
+  573:22 self: HashMap<K, V, A>, held by `&`
+  573:28 key: K, held by `&`
+  573:41 r: bool
+  575:30 v: Snap<V>
+  576:30 v: Snap<V>
+  580:18 i: usize
+  581:21 e: Entry<K, V>, held by `&`
+  582:21 stored: @(..)
+  583:21 found: @(..)
+  593:21 hit: @(..)
+  594:29 v: Snap<V>
+  596:21 present: @(..)
+  597:29 v: Snap<V>
+  605:42 self: HashMap<K, V, A>, held by `&`
+  605:48 key: Q, held by `&`
+  605:61 r: Option<V>
+  609:22 v: Snap<V>
+  609:36 k: <K as Model>::M
+  616:13 hash: u64
+  620:13 n: usize
+  624:13 mask: usize
+  625:17 pos: usize
+  626:17 left: usize
+  627:13 count: usize
+  628:13 tag: usize
+  630:17 word: usize
+  631:17 link: usize
+  639:21 i: usize
+  640:21 e: Entry<K, V>, held by `&`
+  641:21 q: Q, held by `&`
+  643:25 h: @(..)
+  644:25 eq: @(..)
+  645:25 value: @(..)
+  648:69 x: Snap<Entry<K, V>>
+  649:25 myself: @(..)
+  650:25 same: @(..)
+  655:30 x: Snap<Entry<K, V>>
+  658:25 both: @(..)
+  659:33 p: @(..)
+  664:26 _p: @(..)
+  665:25 hit: @(..)
+  666:33 j: Nat
+  669:45 h: @(..)
+  678:25 present: @(..)
+  680:39 g: Goal
+  681:25 view: @(..)
+  683:25 found: @(..)
+  686:30 xs: List<Snap<Entry<K, V>>>
+  689:25 image: @(..)
+  690:25 yes: @(..)
+  691:25 matched: @(..)
+  692:53 z: Q
+  693:25 positioned: @(..)
+  703:25 at: @(..)
+  706:30 xs: List<Snap<Entry<K, V>>>
+  714:25 seen: @(..)
+  717:30 m: Map<<K as Model>::M, Snap<V>>
+  720:25 stored: @(..)
+  728:25 hit_key: @(..)
+  729:33 k: <K as Model>::M
+  744:9 xs: List<Snap<Entry<K, V>>>
+  745:9 ys: List<Snap<Entry<K, V>>>
+  746:9 k: <K as Model>::M
+  747:9 old: Snap<V>
+  748:9 v: Snap<V>
+  754:25 i: Nat
+  757:37 h: @(..)
+  761:49 e: Snap<Entry<K, V>>
+  771:9 xs: List<Snap<Entry<K, V>>>
+  772:9 ys: List<Snap<Entry<K, V>>>
+  773:9 k: Snap<K>
+  774:9 v: Snap<V>
+  775:9 pair0: Snap<(K, V)>
+  776:9 r: Snap<Result<Option<V>, (K, V)>>
+  779:16 prior: Snap<Option<V>>
+  780:22 old: Snap<V>
+  783:17 pair: Snap<(K, V)>
+  787:24 self: HashMap<K, V, A>, held by `&mut`
+  787:30 key: K
+  787:38 value: V
+  787:52 r: Result<Option<V>, (K, V)>
+  788:22 alloc: A, held by `&mut`
+  791:20 prior: Snap<Option<V>>
+  792:26 old: Snap<V>
+  822:21 pair: Snap<(K, V)>
+  828:13 before: Snap<HashMap<K, V, A>>
+  829:13 k: Snap<K>
+  830:13 v: Snap<V>
+  831:13 r: Result<Option<V>, (K, V)>
+  832:13 left: @(..)
+  834:13 right: @(..)
+  837:17 pair: (K, V)
+  838:21 same: @(..)
+  839:21 unchanged: @(..)
+  843:42 xs: List<Snap<Entry<K, V>>>
+  849:16 prior: Option<V>
+  851:25 added: @(..)
+  853:25 end: @(..)
+  857:25 extended: @(..)
+  864:38 m: Map<<K as Model>::M, Snap<V>>
+  868:25 present: @(..)
+  871:30 m: Map<<K as Model>::M, Snap<V>>
+  876:22 old: V
+  877:25 changed: @(..)
+  886:9 a: Snap<HashMap<K, V, A>>
+  887:9 b: Snap<HashMap<K, V, A>>
+  888:9 k: <K as Model>::M
+  889:9 old: Snap<V>
+  890:9 v: Snap<V>
+  891:9 h: @(..)
+  896:13 rule: @(..)
+  909:27 g: Goal
+  910:13 facts: @(..)
+  911:13 l: @(..)
+  912:13 r: @(..)
+  913:13 t: @(..)
+  916:18 m: Map<<K as Model>::M, Snap<V>>
+  927:13 q: @(..)
+  930:18 m: Map<<K as Model>::M, Snap<V>>
+  938:26 self: HashMap<K, V, A>, held by `&mut`
+  938:32 key: K
+  938:40 value: V
+  938:54 r: Result<Option<V>, (K, V)>
+  939:22 alloc: A, held by `&mut`
+  942:20 prior: Snap<Option<V>>
+  943:26 old: Snap<V>
+  961:21 pair: Snap<(K, V)>
+  966:13 before: Snap<HashMap<K, V, A>>
+  967:13 k: Snap<K>
+  968:13 v: Snap<V>
+  969:13 pair0: Snap<(K, V)>
+  970:13 r: Result<Option<V>, (K, V)>
+  971:13 left: @(..)
+  972:13 right: @(..)
+  974:13 concrete: @(..)
+  983:27 g: Goal
+  984:13 start: @(..)
+  996:18 xs: List<Snap<Entry<K, V>>>
+  1006:13 end: @(..)
+  1018:18 ys: List<Snap<Entry<K, V>>>
+  1028:13 promise: @(..)
+  1038:24 prior: Snap<Option<V>>
+  1039:30 old: Snap<V>
+  1050:25 pair: Snap<(K, V)>
+  1053:27 g: Goal
+  1054:13 guarantee: @(..)
+  1060:24 self: HashMap<K, V, A>, held by `&mut`
+  1060:30 key: K
+  1060:38 value: V
+  1060:52 r: Result<Option<V>, (K, V)>
+  1061:22 alloc: A, held by `&mut`
+  1064:20 prior: Snap<Option<V>>
+  1065:26 old: Snap<V>
+  1083:21 pair: Snap<(K, V)>
+  1088:13 hash: u64
+  1090:16 hit: Hit
+  1091:21 i: usize
+  1092:21 xs: List<Snap<Entry<K, V>>>
+  1093:21 h: @(..)
+  1094:21 law: @(..)
+  1095:29 p: @(..)
+  1098:21 same: @(..)
+  1099:21 fresh: Snap<V>
+  1100:21 change: Change<K, V>
+  1101:21 new_entry: Snap<Entry<K, V>>
+  1102:21 old: V
+  1103:21 b: @(..)
+  1104:21 changed: @(..)
+  1105:21 kept: @(..)
+  1106:29 x: Snap<Entry<K, V>>
+  1111:21 both: @(..)
+  1112:29 p: @(..)
+  1116:41 x: Snap<Entry<K, V>>
+  1122:22 _p: @(..)
+  1123:21 done: @(..)
+  1124:29 j: Nat
+  1127:41 p: @(..)
+  1131:53 x: Snap<Entry<K, V>>
+  1140:21 prior: Snap<Entry<K, V>>
+  1141:21 read: @(..)
+  1142:21 oldv: @(..)
+  1143:21 update: @(..)
+  1148:21 abstract_change: @(..)
+  1164:21 updated: @(..)
+  1166:35 g: Goal
+  1169:17 free: usize
+  1170:21 pos: usize
+  1174:21 e: Entry<K, V>
+  1175:21 entry: Snap<Entry<K, V>>
+  1176:21 old: List<Snap<Entry<K, V>>>
+  1180:29 hit: @(..)
+  1181:37 x: Snap<Entry<K, V>>
+  1186:29 more: @(..)
+  1193:43 g: Goal
+  1196:25 rejected: Entry<K, V>
+  1202:19 self: HashMap<K, V, A>, held by `&mut`
+  1210:17 i: usize
+  1215:13 eq: @(..)
+  1217:13 none: @(..)
+  1218:13 size: @(..)
+  1219:40 xs: List<Snap<Entry<K, V>>>
+  1220:13 nil: @(..)
+  1221:13 empty: @(..)
+  1224:15 self: HashMap<K, V, A>
+  1224:27 alloc: A, held by `&mut`
+  1225:23 slots: Vec<usize, A>
+  1225:30 entries: Vec<Entry<K, V>, A>
+  1225:48 _hashing: Hashing
+  1227:17 data: Vec<Entry<K, V>, A>
+  1236:41 a: List<X>
+  1236:53 b: List<X>
+  1236:65 i: Nat
+  1236:73 h: @(..)
+  1241:17 n: @(..)
+  1244:20 x: X
+  1244:23 rest: List<X>
+  1246:31 g: Goal
+  1248:21 step: @(..)
+  1249:21 size: @(..)
+  1250:21 ih: @(..)
+  1251:21 j: Nat
+  1252:21 next: @(..)
+  1255:35 g: Goal
+  1258:22 k: Nat
+  1268:5 xs: List<X>
+  1269:5 a: List<X>
+  1270:5 b: List<X>
+  1271:5 i: Nat
+  1272:5 eq: @(..)
+  1273:5 h: @(..)
+  1274:5 k: @(..)
+  1276:9 after: List<X>
+  1277:9 first: X
+  1278:9 one: @(..)
+  1278:26 ys: List<X>
+  1279:9 two: @(..)
+  1280:9 three: @(..)
+  1280:44 ys: List<X>
+  1281:9 four: @(..)
+  1286:5 xs: List<X>
+  1287:5 a: List<X>
+  1288:5 last: X
+  1289:5 i: Nat
+  1290:5 eq: @(..)
+  1291:5 h: @(..)
+  1292:5 k: @(..)
+  1294:9 before: @(..)
+  1294:29 ys: List<X>
+  1295:9 tail: List<X>
+  1296:9 moved: @(..)
+  1296:27 n: Nat
+  1301:36 slots: Vec<usize, A>, held by `&`
+  1301:59 hash: u64
+  1301:70 link: usize
+  1302:9 n: usize
+  1306:9 mask: usize
+  1307:13 pos: usize
+  1308:13 left: usize
+  1310:13 here: usize
+  1327:5 slots: Vec<usize, A>, held by `&mut`
+  1328:5 entries: Vec<Entry<K, V>, A>, held by `&`
+  1329:5 removed: usize
+  1331:9 n: usize
+  1335:9 mask: usize
+  1336:13 hole: usize
+  1338:13 pos: usize
+  1339:13 left: usize
+  1341:13 word: usize
+  1342:13 link: usize
+  1349:13 home: usize
+  1361:5 xs: List<X>
+  1362:5 i: Nat
+  1363:5 h: @(..)
+  1364:5 empty: @(..)
+  1366:9 n: @(..)
+  1367:9 zero: @(..)
+  1367:30 ys: List<X>
+  1373:49 entries: Vec<Entry<K, V>, A>, held by `&mut`
+  1373:84 i: usize
+  1374:5 e: Entry<K, V>
+  1376:11 h: @(..)
+  1387:9 xs: List<Snap<Entry<K, V>>>
+  1390:17 nope: @(..)
+  1393:14 last: Entry<K, V>
+  1394:17 front: List<Snap<Entry<K, V>>>
+  1395:17 split: @(..)
+  1397:21 k: @(..)
+  1398:21 same: @(..)
+  1408:21 tail: Snap<Entry<K, V>>
+  1409:21 frozen: @(..)
+  1410:21 p: @(..)
+  1411:21 old: Entry<K, V>
+  1412:21 changed: @(..)
+  1413:21 front_eq: @(..)
+  1414:21 precise: @(..)
+  1415:21 n0: @(..)
+  1415:41 zs: List<Snap<Entry<K, V>>>
+  1416:21 n1: @(..)
+  1417:21 n2: @(..)
+  1418:21 n3: @(..)
+  1418:42 zs: List<Snap<Entry<K, V>>>
+  1419:21 shortened: @(..)
+  1420:21 step: @(..)
+  1437:21 end: @(..)
+  1438:21 same: @(..)
+  1440:21 step: @(..)
+  1453:20 s: Snap<HashMap<K, V, A>>
+  1454:33 xs: List<Snap<Entry<K, V>>>
+  1457:26 self: HashMap<K, V, A>, held by `&mut`
+  1457:32 key: K, held by `&`
+  1457:45 r: Option<Entry<K, V>>
+  1460:22 e: Snap<Entry<K, V>>
+  1476:13 before: Snap<HashMap<K, V, A>>
+  1477:13 r: Option<Entry<K, V>>
+  1478:13 a: @(..)
+  1480:13 b: @(..)
+  1482:13 left: @(..)
+  1483:13 right: @(..)
+  1486:18 e: Entry<K, V>
+  1487:21 stored: @(..)
+  1488:21 present: @(..)
+  1491:26 xs: List<Snap<Entry<K, V>>>
+  1494:21 matched: @(..)
+  1495:21 delta: @(..)
+  1498:21 change: @(..)
+  1507:21 old_eq: @(..)
+  1510:38 xs: List<Snap<Entry<K, V>>>
+  1512:21 new_eq: @(..)
+  1517:39 xs: List<Snap<Entry<K, V>>>
+  1519:21 first: @(..)
+  1522:26 m: Map<<K as Model>::M, Snap<V>>
+  1531:21 second: @(..)
+  1534:26 m: Map<<K as Model>::M, Snap<V>>
+  1545:21 mid: @(..)
+  1546:21 same: @(..)
+  1548:21 kept: @(..)
+  1552:42 xs: List<Snap<Entry<K, V>>>
+  1561:20 self: HashMap<K, V, A>, held by `&mut`
+  1561:26 key: K, held by `&`
+  1561:39 r: Option<V>
+  1564:22 old: Snap<V>
+  1580:18 e: Entry<K, V>
+  1585:24 self: HashMap<K, V, A>, held by `&mut`
+  1585:30 key: K, held by `&`
+  1585:43 r: Option<Entry<K, V>>
+  1588:22 e: Snap<Entry<K, V>>
+  1603:13 hash: u64
+  1606:16 hit: Hit
+  1607:21 i: usize
+  1608:21 n: usize
+  1609:21 pos: usize
+  1610:21 last_hash: u64
+  1611:21 moved: usize
+  1619:21 xs: List<Snap<Entry<K, V>>>
+  1620:21 h: @(..)
+  1621:21 law: @(..)
+  1622:29 p: @(..)
+  1625:21 same: @(..)
+  1626:21 e: Entry<K, V>
+  1627:21 eq: @(..)
+  1628:21 found: @(..)
+  1630:21 matched: @(..)
+  1633:26 x: Snap<Entry<K, V>>
+  1636:21 at: @(..)
+  1637:21 bound: @(..)
+  1639:21 removed: @(..)
+  1650:25 mask: usize
+  1662:23 m: Map<X, Y>
+  1662:32 i: Nat
+  1662:40 k: X
+  1662:46 v: Y
+  1662:52 hit: @(..)
+  1665:13 witness: @(..)
+  1665:32 j: Nat
+  1666:23 g: Goal
+  1670:62 xs: List<X>
+  1670:75 f: X -> Y
+  1677:5 xs: List<X>
+  1678:5 f: X -> Y
+  1679:5 i: Nat
+  1680:5 b: @(..)
+  1681:5 t: @(..)
+  1683:9 a: @(..)
+  1684:9 c: @(..)
+  1685:9 h: @(..)
+  1686:9 k: @(..)
+  1687:9 eq: @(..)
+  1688:9 step: @(..)
+  1695:60 xs: List<X>
+  1695:73 x: X
+  1695:79 f: X -> Y
+  1700:36 g: Goal
+  1701:20 _y: X
+  1701:24 ys: List<X>
+  1702:17 ih: @(..)
+  1703:27 g: Goal
+  1709:5 xs: List<X>
+  1710:5 i: Nat
+  1711:5 x: X
+  1712:5 f: X -> Y
+  1713:5 b: @(..)
+  1717:17 zero: @(..)
+  1720:20 y: X
+  1720:23 ys: List<X>
+  1722:21 a: @(..)
+  1723:21 b: @(..)
+  1724:31 g: Goal
+  1726:21 step: @(..)
+  1727:21 a: @(..)
+  1728:21 b: @(..)
+  1729:21 size: @(..)
+  1730:21 ih: @(..)
+  1731:31 g: Goal
+  1739:23 g: Goal
+  1742:19 xs: List<(X, Y)>
+  1743:23 g: Goal
+  1746:21 xs: List<(X, Y)>
+  1746:39 k: X
+  1746:45 v: Y
+  1750:23 g: Goal
+  1753:22 xs: List<(X, Y)>
+  1753:40 i: Nat
+  1753:48 k: X
+  1753:54 v: Y
+  1756:23 g: Goal
+  1762:9 xs: List<(X, Y)>
+  1763:9 i: Nat
+  1764:9 k: X
+  1765:9 v: Y
+  1766:9 stored: X
+  1767:9 b: @(..)
+  1768:9 eq: @(..)
+  1769:9 matches: @(..)
+  1771:13 key: @(..)
+  1771:65 p: (X, Y)
+  1772:13 value: @(..)
+  1772:63 p: (X, Y)
+  1773:13 all: @(..)
+  1774:21 h: @(..)
+  1776:14 _h: @(..)
+  1777:23 g: Goal
+  1782:22 s: Snap<HashMap<K, V, A>>
+  1783:23 g: Goal
+  1786:26 xs: List<Snap<Entry<K, V>>>
+  1788:43 e: Snap<Entry<K, V>>
+  1790:23 g: Goal
+  1793:25 s: Snap<HashMap<K, V, A>>
+  1793:40 h: @(..)
+  1796:13 a: @(..)
+  1797:13 b: @(..)
+  1797:27 xs: List<Snap<Entry<K, V>>>
+  1798:13 c: @(..)
+  1799:13 d: @(..)
+  1803:23 s: Snap<HashMap<K, V, A>>
+  1804:13 xs: List<Snap<Entry<K, V>>>
+  1805:13 f: Snap<Entry<K, V>> -> (<K as Model>::M, Snap<V>)
+  1805:18 e: Snap<Entry<K, V>>
+  1806:13 eq: @(..)
+  1807:13 a: @(..)
+  1807:28 m: Map<<K as Model>::M, Snap<V>>
+  1812:9 xs: List<Snap<Entry<K, V>>>
+  1813:9 i: Nat
+  1814:9 k: <K as Model>::M
+  1815:9 e: Snap<Entry<K, V>>
+  1816:9 b: @(..)
+  1817:9 eq: @(..)
+  1818:9 matches: @(..)
+  1820:13 f: Snap<Entry<K, V>> -> (<K as Model>::M, Snap<V>)
+  1820:18 x: Snap<Entry<K, V>>
+  1821:13 size: @(..)
+  1822:13 p: @(..)
+  1823:13 a: @(..)
+  1824:13 c: @(..)
+  1825:13 d: @(..)
+  1838:14 m: Map<<K as Model>::M, Snap<V>>
+  1843:27 xs: List<Snap<Entry<K, V>>>
+  1843:56 e: Snap<Entry<K, V>>
+  1847:13 f: Snap<Entry<K, V>> -> (<K as Model>::M, Snap<V>)
+  1847:18 x: Snap<Entry<K, V>>
+  1848:13 a: @(..)
+  1849:13 b: @(..)
+  1849:47 ps: List<(<K as Model>::M, Snap<V>)>
+  1850:13 c: @(..)
+  1851:13 d: @(..)
+  1854:18 m: Map<<K as Model>::M, Snap<V>>
+  1860:9 xs: List<Snap<Entry<K, V>>>
+  1861:9 i: Nat
+  1862:9 e: Snap<Entry<K, V>>
+  1863:9 b: @(..)
+  1868:13 f: Snap<Entry<K, V>> -> (<K as Model>::M, Snap<V>)
+  1868:18 x: Snap<Entry<K, V>>
+  1869:13 a: @(..)
+  1870:13 p: @(..)
+  1871:49 ps: List<(<K as Model>::M, Snap<V>)>
+  1872:13 c: @(..)
+  1873:13 d: @(..)
+  1876:18 m: Map<<K as Model>::M, Snap<V>>
+  1884:9 s: Snap<HashMap<K, V, A>>
+  1885:9 i: Nat
+  1886:9 k: <K as Model>::M
+  1887:9 e: Snap<Entry<K, V>>
+  1888:9 b: @(..)
+  1889:9 eq: @(..)
+  1890:9 matches: @(..)
+  1892:13 direct: @(..)
+  1895:14 m: Map<<K as Model>::M, Snap<V>>
+  1901:9 s: Snap<HashMap<K, V, A>>
+  1902:9 i: Nat
+  1903:9 k: <K as Model>::M
+  1904:9 e: Snap<Entry<K, V>>
+  1905:9 b: @(..)
+  1906:9 eq: @(..)
+  1907:9 law: @(..)
+  1908:21 p: @(..)
+  1912:13 same: @(..)
+  1913:13 matches: @(..)
+  1913:39 x: Snap<Entry<K, V>>
+  1914:13 indexed: @(..)
+  1919:44 xs: List<X>
+  1919:57 i: Nat
+  1919:65 x: X
+  1919:71 b: @(..)
+  1924:17 zero: @(..)
+  1927:20 y: X
+  1927:23 ys: List<X>
+  1929:21 a: @(..)
+  1930:21 one: @(..)
+  1930:37 zs: List<X>
+  1931:21 two: @(..)
+  1932:21 three: @(..)
+  1933:21 z: @(..)
+  1934:21 four: @(..)
+  1934:38 n: Nat
+  1935:21 five: @(..)
+  1942:30 zs: List<X>
+  1947:21 j: Nat
+  1948:21 step: @(..)
+  1949:21 size: @(..)
+  1950:21 ih: @(..)
+  1951:21 a: @(..)
+  1952:21 shifted: @(..)
+  1954:21 one: @(..)
+  1954:37 zs: List<X>
+  1955:21 two: @(..)
+  1955:45 n: Nat
+  1956:21 three: @(..)
+  1957:21 four: @(..)
+  1957:41 n: Nat
+  1958:21 five: @(..)
+  1958:49 zs: List<X>
+  1966:5 xs: List<X>
+  1967:5 i: Nat
+  1968:5 x: X
+  1969:5 b: @(..)
+  1970:5 p: @(..)
+  1978:9 m: Map<X, Y>
+  1979:9 after: Map<X, Y>
+  1980:9 i: Nat
+  1981:9 k: X
+  1982:9 stored: X
+  1983:9 old: Y
+  1984:9 v: Y
+  1985:9 hit: @(..)
+  1986:9 matches: @(..)
+  1987:9 change: @(..)
+  1989:13 key: @(..)
+  1989:28 x: X
+  1992:13 witness: @(..)
+  1993:21 j: Nat
+  1995:33 x: X
+  1997:23 g: Goal
+  2003:9 xs: List<Snap<Entry<K, V>>>
+  2004:9 ys: List<Snap<Entry<K, V>>>
+  2005:9 k: Snap<K>
+  2006:9 v: Snap<V>
+  2007:9 h: @(..)
+  2012:13 rule: @(..)
+  2015:29 e: Snap<Entry<K, V>>
+  2018:27 g: Goal
+  2019:29 e: Snap<Entry<K, V>>
+  2019:34 facts: @(..)
+  2020:13 eq: @(..)
+  2021:13 n: @(..)
+  2022:13 count: @(..)
+  2022:32 zs: List<Snap<Entry<K, V>>>
+  2023:13 b: @(..)
+  2024:13 found: @(..)
+  2025:13 same: @(..)
+  2026:13 at: @(..)
+  2027:13 hit: @(..)
+  2028:13 change: @(..)
+  2030:28 zs: List<Snap<Entry<K, V>>>
+  2033:13 k0: @(..)
+  2034:13 v0: @(..)
+  2035:13 a: @(..)
+  2035:28 kk: Snap<K>
+  2036:13 c: @(..)
+  2036:28 vv: Snap<V>
+  2037:13 added: @(..)
+  2038:13 d: @(..)
+  2038:28 kk: Snap<K>
+  2039:13 bound: @(..)
+  2039:32 vv: Snap<V>
+  2046:9 xs: List<Snap<Entry<K, V>>>
+  2047:9 ys: List<Snap<Entry<K, V>>>
+  2048:9 k: <K as Model>::M
+  2049:9 old: Snap<V>
+  2050:9 v: Snap<V>
+  2051:9 i: Nat
+  2052:9 b: @(..)
+  2053:9 prior: Snap<Entry<K, V>>
+  2054:9 read: @(..)
+  2055:9 matches: @(..)
+  2056:9 same: @(..)
+  2057:9 e: Snap<Entry<K, V>>
+  2058:9 update: @(..)
+  2066:13 key: @(..)
+  2067:13 val: @(..)
+  2068:13 eq: @(..)
+  2069:13 prev: @(..)
+  2070:13 index: @(..)
+  2070:34 a: Snap<V>
+  2071:13 before: @(..)
+  2072:13 matches2: @(..)
+  2072:41 kk: Snap<K>
+  2073:13 n: @(..)
+  2074:13 bound: @(..)
+  2075:13 found: @(..)
+  2076:13 pos: @(..)
+  2077:13 s: @(..)
+  2080:18 zs: List<Snap<Entry<K, V>>>
+  2083:13 new: @(..)
+  2083:31 a: Snap<V>
+  2084:13 after: @(..)
+  2085:13 change: @(..)
+  2087:28 zs: List<Snap<Entry<K, V>>>
+  2090:13 write: @(..)
+  2093:29 a: Snap<V>
+  2095:13 replaced: @(..)
+  2115:9 before: Map<X, Y>
+  2116:9 after: Map<X, Y>
+  2117:9 k: X
+  2118:9 v: Y
+  2119:9 i: Nat
+  2120:9 found: @(..)
+  2121:9 step: @(..)
+  2123:13 event: @(..)
+  2124:21 j: Nat
+  2126:23 g: Goal
+  2131:27 xs: List<Snap<Entry<K, V>>>
+  2134:13 f: Snap<Entry<K, V>> -> (<K as Model>::M, Snap<V>)
+  2134:18 e: Snap<Entry<K, V>>
+  2135:13 a: @(..)
+  2135:47 m: Map<<K as Model>::M, Snap<V>>
+  2140:9 xs: List<Snap<Entry<K, V>>>
+  2141:9 front: List<Snap<Entry<K, V>>>
+  2142:9 i: Nat
+  2143:9 last: Snap<Entry<K, V>>
+  2144:9 split: @(..)
+  2145:9 end: @(..)
+  2147:13 before: @(..)
+  2149:31 zs: List<Snap<Entry<K, V>>>
+  2152:13 size: @(..)
+  2157:9 xs: List<Snap<Entry<K, V>>>
+  2158:9 front: List<Snap<Entry<K, V>>>
+  2159:9 ys: List<Snap<Entry<K, V>>>
+  2160:9 i: Nat
+  2161:9 last: Snap<Entry<K, V>>
+  2162:9 split: @(..)
+  2163:9 bound: @(..)
+  2164:9 moved: @(..)
+  2166:13 before: @(..)
+  2168:31 zs: List<Snap<Entry<K, V>>>
+  2171:13 size: @(..)
+  2172:13 after: @(..)
+  2174:31 zs: List<Snap<Entry<K, V>>>
+  2182:5 slot: Entry<K, V>, held by `&mut`
+  2183:5 last: Entry<K, V>
+  2184:5 xs: List<Snap<Entry<K, V>>>
+  2185:5 i: Nat
+  2186:7 old: Entry<K, V>
+  2187:11 b: @(..)
+  2193:9 old: Entry<K, V>
+  2199:22 m: Map<X, Y>
+  2199:31 i: Nat
+  2199:39 k: X
+  2199:45 v: Y
+  2199:51 found: @(..)
+  2202:25 h: @(..)
+  2206:13 rule: @(..)
+  2211:37 h: @(..)
+  2215:27 g: Goal
+  2219:23 m: Map<X, Y>
+  2219:32 k: X
+  2219:38 v: Y
+  2219:44 hit: @(..)
+  2220:17 i: Nat
+  2222:13 rule: @(..)
+  2222:55 i: Nat
+  2223:17 g: Goal
+  2228:9 m: Map<X, Y>
+  2229:9 i: Nat
+  2230:9 k: X
+  2231:9 stored: X
+  2232:9 value: Y
+  2233:9 found: @(..)
+  2234:9 different: @(..)
+  2235:20 v: Y
+  2236:13 fact: @(..)
+  2237:13 b: @(..)
+  2238:13 p: @(..)
+  2239:21 h: @(..)
+  2242:13 known: @(..)
+  2243:13 entry: (X, Y)
+  2244:13 stored_match: @(..)
+  2245:13 left: @(..)
+  2246:10 v: Y
+  2246:17 hit: @(..)
+  2247:17 fact: @(..)
+  2248:17 q: @(..)
+  2249:25 h: @(..)
+  2252:17 other: @(..)
+  2253:17 other_match: @(..)
+  2254:17 yes: @(..)
+  2261:9 m: Map<X, Y>
+  2262:9 k: X
+  2263:9 n: Nat
+  2264:9 size: @(..)
+  2265:9 missed: @(..)
+  2265:27 i: Nat
+  2265:53 v: Y
+  2266:20 v: Y
+  2267:13 count: @(..)
+  2268:17 g: Goal
+  2269:10 v: Y
+  2269:17 hit: @(..)
+  2270:33 i: Nat
+  2270:38 found: @(..)
+  2271:17 b: @(..)
+  2272:17 no: @(..)
+  2279:21 self: HashMap<K, V, A>, held by `&`
+  2279:27 key: K, held by `&`
+  2279:40 r: Option<V>
+  2283:22 v: Snap<V>
+  2284:33 v: Snap<V>
+  2289:18 v: V
+  2292:13 n: usize
+  2293:17 i: usize
+  2294:17 missed: @(..)
+  2295:21 j: Nat
+  2296:35 v: Snap<V>
+  2298:14 _j: _
+  2298:18 _h: _
+  2298:22 _v: _
+  2300:17 e: Entry<K, V>, held by `&`
+  2301:17 same: bool
+  2303:21 found: @(..)
+  2304:21 present: @(..)
+  2314:21 different: @(..)
+  2315:22 _h: _
+  2316:29 _yes: @(..)
+  2319:21 none: @(..)
+  2329:21 next: @(..)
+  2330:29 j: Nat
+  2332:41 v: Snap<V>
+  2334:22 j: Nat
+  2334:25 _b: _
+  2337:29 eq: @(..)
+  2340:30 t: usize
+  2340:46 v: Snap<V>
+  2349:13 done: @(..)
+  2355:18 j: _
+  2355:21 _b: _
+  2355:25 v: _
 std/heap/heap_impl.prvb:
   6:64 e: @(..)
   6:79 f: @(..)

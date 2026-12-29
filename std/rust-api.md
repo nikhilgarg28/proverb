@@ -94,8 +94,8 @@ type arguments, for example `Some(2u32).map<bool>(|n| n > 0)`.
 | ffi and any | Target-specific C aliases and existential trait values | C strings need termination and lifetime proofs. Rust-style runtime type identification and downcasting need a type identity design. |
 | [borrow](borrow.prvb) | Borrow, BorrowMut, ToOwned, Cow and checked key compatibility | Blanket implementations and container views |
 | [convert](convert.prvb) | From, Into, TryFrom, TryInto, AsRef, AsMut, identity and Infallible | Automatic reverse implementations for user types |
-| [collections](collections.prvb) | Logical Map, resizable HashMap, get, get_checked, get_borrowed, contains_key, position, entry_at, try_insert, remove, remove_entry, clear and deinit. Supports move-only values. | The get methods copy the value. Use position and entry_at to borrow it instead. Randomized hashing, mutable values, entry API, iterators and completeness proofs for fast misses remain open. |
-| [hash](hash.prvb) | Hash, Hasher, BuildHasher, DefaultHasher, BuildHasherDefault and DefaultBuilder | Longer tuples, container implementations, text, derive and randomized builders |
+| [collections](collections.prvb) | Logical Map, resizable HashMap, with_keys, get, get_checked, get_borrowed, contains_key, position, entry_at, try_insert, remove, remove_entry, clear and deinit. Supports move-only values. | The get methods copy the value. Use position and entry_at to borrow it instead. Automatic key generation, mutable values, entry API, iterators and completeness proofs for fast misses remain open. |
+| [hash](hash.prvb) | Hash, Hasher, BuildHasher, DefaultHasher, SipHasher13, BuildHasherDefault and DefaultBuilder | Longer tuples, container implementations, text, derive and randomized builders |
 | [text](text.prvb) | Byte length and emptiness of str, UTF-8 validation, checked character boundaries, `String<A>` with an explicit allocator type. The owned constructor reuses the buffer and returns it intact on error. | [Shared str conversions](../issues/text-byte-views.md), character iteration, growth, automatic disposal |
 | fmt | Reserved name | The module still needs an implementation. |
 | test | Test reports, expect and termination | Rich assertion messages depend on formatting. |
@@ -201,16 +201,29 @@ The model currently allows repeated keys. A fast miss alone supplies no
 absence proof. A successful append proves the edit without proving that
 the old view lacked an equivalent key.
 
-Use trusted keys. The default hash is deterministic. `with_seed` changes the
-layout but cannot separate keys that collide in the hasher. The
-[comparison with Rust](../perf/hash-map/README.md) exercises integer keys.
-The [execution test](../compiler/crates/testkit/tests/source-runs/hash-map.prvb)
-also covers colliding keys, repeated deletion and allocation failure.
+For untrusted input, use `HashMap::with_keys(k0, k1)` with a fresh,
+unpredictable private 128-bit key supplied by the caller. This selects
+[SipHash-1-3](hash/sip.prvb) for the entire event stream, including
+borrowed lookups. Distinct keys that emit identical traces remain
+indistinguishable to every hasher, so give custom keys a well-framed
+trace that covers all fields used in equality.
+
+`new` and `with_seed` are deterministic constructors for trusted inputs.
+The latter changes the placement of an existing digest. It keeps all
+collisions of the underlying polynomial accumulator. Automatic key
+generation awaits the runtime's Random permission.
+
+The [comparison with Rust](../perf/hash-map/README.md) exercises both
+hashing modes. The [execution test](../compiler/crates/testkit/tests/source-runs/hash-map.prvb)
+checks word-stream vectors against Rust, collisions, borrowed queries,
+repeated deletion and allocation failure.
 
 ### Ordered lookup
 
 Use `s.is_sorted()` for the executable check and `@(sorted(snap!(s)))`
-for the proof. Import `std::slice::sorted`. Every earlier element must be
+for the proof. Import `std::slice::sorted`. The snapshot carries a
+length bound alongside the list returned by `snapshots<T>(snap!(s))`.
+The ordering applies to the model of each element. Every earlier element must be
 at most every later one. The proof can be passed through a function's
 `needs`, produced by either sort, or built with `sorted_intro`. Use
 `sorted_pairs` to get the comparison at any two ordered positions.
@@ -350,6 +363,14 @@ no promise about the returned state.
 `DefaultBuilder` starts each stream at zero. The polynomial accumulator
 is deterministic and intended for trusted data. It offers no defense
 against deliberate collisions.
+
+`SipHasher13::new_with_keys(k0, k1)` implements `Hasher` over Proverb
+events. Each event contributes eight little-endian bytes. For example,
+`write_u8(1)` contributes the same event as `write_u64(1)`. A Rust
+byte-slice hash can use different framing. The checked contract specifies
+the initial state, every word transition and the final digest. Resistance
+to deliberate collisions relies on the algorithm, key source and trace
+design.
 
 ## Where a literal port would break a guarantee
 

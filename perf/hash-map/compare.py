@@ -3,6 +3,7 @@
 import argparse
 from pathlib import Path
 import re
+import secrets
 from statistics import median
 import subprocess
 from tempfile import TemporaryDirectory
@@ -12,8 +13,47 @@ HERE = Path(__file__).resolve().parent
 STD = HERE.parents[1] / "std"
 
 
-def render(extension, n, passes, rounds, misses, mixed):
+def render(extension, n, passes, rounds, misses, mixed, kind="scalar", keys=None):
     source = (HERE / ("bench." + extension)).read_text()
+
+    def replace(old, new):
+        nonlocal source
+        if source.count(old) != 1:
+            raise ValueError(f"benchmark template changed at {old}")
+        source = source.replace(old, new)
+
+    if keys is not None and extension == "prvb":
+        replace("HashMap::new()", f"HashMap::with_keys({keys[0]}u64, {keys[1]}u64)")
+    if kind == "pair":
+        replace("fn key(i: u64) -> u64", "fn key(i: u64) -> (u64, u64)")
+
+        suffix = "u64" if extension == "prvb" else ""
+        value = f"i.wrapping_mul(11400714819323198485{suffix})"
+        replace(value, f"(i >> 8, {value})")
+        if extension == "prvb":
+            replace("HashMap<u64, u64, Malloc>", "HashMap<(u64, u64), u64, Malloc>")
+            replace("i >> 8,", "i >> 8u32,")
+    if kind == "loaded":
+        # n is three times a power of two. The stride is coprime to n.
+        replace("40503", "40501")
+        replace("& n.wrapping_sub(1)", "% n")
+    if kind == "churn":
+        if extension == "prvb":
+            replace(
+                "checksum = checksum.wrapping_add(m.get(&q).unwrap_or(1u64));",
+                """let old = match m.remove(&q) { Some(x) => x, None => std::ops::abort() };
+            let fresh = m.try_insert(q, old).or_abort();
+            if fresh.is_some() {
+                m.deinit();
+                return 0;
+            }
+            checksum = checksum.wrapping_add(old);""")
+        else:
+            replace(
+                "checksum = checksum.wrapping_add(m.get(&q).copied().unwrap_or(1));",
+                """let old = m.remove(&q).unwrap();
+            assert!(m.insert(q, old).is_none());
+            checksum = checksum.wrapping_add(old);""")
     one_pass = n if misses else n * (n - 1) // 2
     if mixed:
         # Even indices contribute their value and odd indices contribute one.
@@ -30,10 +70,10 @@ def render(extension, n, passes, rounds, misses, mixed):
     return source.replace("137436921856u64", f"{expected}u64")
 
 
-def build(directory, args, passes, rounds, misses, mixed):
+def build(directory, args, size, passes, rounds, misses, mixed, kind):
     for ext in ("rs", "prvb"):
         (directory / ("bench." + ext)).write_text(
-            render(ext, args.size, passes, rounds, misses, mixed)
+            render(ext, size, passes, rounds, misses, mixed, kind, args.keys)
         )
     rust = directory / "rust"
     subprocess.run(
@@ -67,22 +107,42 @@ def main():
     parser.add_argument("--proverb", default="proverb")
     parser.add_argument("--size", type=int, default=65536)
     parser.add_argument("--samples", type=int, default=7)
+    parser.add_argument("--keyed", action="store_true",
+                        help="supply a fresh 128-bit benchmark key to Proverb at build time")
+    parser.add_argument("--extended", action="store_true",
+                        help="also test pair keys, 75 percent load and removal/reinsertion")
+    parser.add_argument("--only", choices=["growth", "hits", "misses", "mixed", "pair", "loaded", "churn"])
     args = parser.parse_args()
+    args.keys = (secrets.randbits(64), secrets.randbits(64)) if args.keyed else None
     n = args.size
     if n <= 0 or n & (n - 1) or args.samples <= 0:
         parser.error("size must be a power of two and samples must be positive")
-    print(f"{n} keys, {args.samples} samples, median milliseconds")
-    print("workload      rounds  passes   Proverb      Rust   ratio")
-    for name, passes, rounds, misses, mixed in (
+    if args.extended or args.only in ("loaded", "pair", "churn"):
+        if n < 2:
+            parser.error("extended workloads need at least two keys")
+    print("Proverb:", "SipHash-1-3 with a build-time test key" if args.keyed else "deterministic")
+    print(f"{args.samples} samples, median milliseconds")
+    print("workload        keys  rounds  passes   Proverb      Rust   ratio")
+    cases = [
         ("growth", 0, max(1, 2**21 // n), False, False),
         ("hits", max(1, 2**22 // n), 1, False, False),
         ("misses", max(1, 2**22 // n), 1, True, False),
         ("mixed", max(1, 2**22 // n), 1, False, True),
-    ):
+    ]
+    if args.extended or args.only:
+        cases.extend([
+            ("pair", max(1, 2**22 // n), 1, False, True),
+            ("loaded", max(1, 2**22 // (3 * n // 2)), 1, False, True),
+            ("churn", max(1, 2**20 // n), 1, False, False),
+        ])
+    for name, passes, rounds, misses, mixed in cases:
+        if args.only and name != args.only:
+            continue
+        size = 3 * n // 2 if name == "loaded" else n
         with TemporaryDirectory() as tmp:
-            pair = build(Path(tmp), args, passes, rounds, misses, mixed)
+            pair = build(Path(tmp), args, size, passes, rounds, misses, mixed, name)
             p, r = time_pair(pair, args.samples)
-            print(f"{name:12} {rounds:7} {passes:7} {p:9.2f} {r:9.2f} {p / r:6.2f}",
+            print(f"{name:12} {size:7} {rounds:7} {passes:7} {p:9.2f} {r:9.2f} {p / r:6.2f}",
                   flush=True)
 
 

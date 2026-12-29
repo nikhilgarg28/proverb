@@ -26,3 +26,32 @@ default hasher. This comparison covers integer workloads with trusted keys.
 It does not measure hash-flood resistance, memory consumption, or long keys.
 At the default size the Proverb directory is half full. Other loads and
 allocators can change the results.
+
+## Keyed and extended runs
+
+Run `python3 perf/hash-map/compare.py --keyed --extended --samples 15`
+with the same compiler as above. Drop `--keyed` to run the same cases
+with the deterministic hasher. Use `--only churn` to isolate one row.
+
+`--keyed` draws two 64-bit test words from Python's system random source
+once per invocation. The generated programs use `HashMap::with_keys`.
+The key is embedded in the benchmark binary and reused across processes.
+Treat it as public. This measures the cost of keyed hashing and excludes
+entropy acquisition. Rust initializes its normal RandomState at runtime.
+The measurements do not establish security, and constant keys can allow
+the optimizer to precompute part of initialization.
+
+`--extended` adds three workloads.
+
+* Pair uses two-word keys with a shared first component for each group
+  of 256 keys. Half the queries miss.
+* Loaded uses 1.5 times the requested key count. This fills Proverb's
+  directory to 75% at the default size. The query stride is coprime to
+  the larger count. Half the queries miss.
+* Churn removes each binding and immediately reinserts it with the
+  returned value. Both implementations require successful removal,
+  fresh insertion and the expected sum of the removed values.
+
+The first four rows use scalar keys. In every case compilation and a
+warmup run precede timing. For a stable comparison keep the machine
+idle and pin the driver to one CPU where supported.

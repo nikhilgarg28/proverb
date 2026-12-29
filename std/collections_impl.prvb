@@ -1,6 +1,6 @@
 // Implementation of the collections spec. The directory stores one-based
 // dense indices. Rebuilding it moves neither keys nor values.
-use std::hash::{Hasher, DefaultHasher};
+use std::hash::{Hasher, DefaultHasher, SipHasher13};
 use std::proof::Goal;
 use std::vec::Vec;
 use foundation::logical::{
@@ -82,13 +82,30 @@ fn overwrite<K, V>(
 struct HashMap<K: Hash, V, A: ?Discard + Allocator> {
     slots: Vec<usize, A>,
     entries: Vec<Entry<K, V>, A>,
-    seed: u64,
+    hashing: Hashing,
+}
+
+#[derive(Copy)]
+enum Hashing {
+    Trusted(u64),
+    Keyed(u64, u64),
+}
+
+fn digest<Q: ?Discard + Hash>(key: &Q, hashing: Hashing) -> u64 {
+    match hashing {
+        Hashing::Trusted(seed) => trusted_digest(&key, seed),
+        Hashing::Keyed(k0, k1) => {
+            let mut state = SipHasher13::new_with_keys(k0, k1);
+            key.hash(&mut state);
+            state.finish()
+        },
+    }
 }
 
 // Spread the high bits (including those of aligned keys) before masking
 // by the directory size. The SplitMix64 finalizer is a permutation.
 // A caller-supplied seed varies the layout. This is not a keyed hash.
-fn digest<Q: ?Discard + Hash>(key: &Q, seed: u64) -> u64 {
+fn trusted_digest<Q: ?Discard + Hash>(key: &Q, seed: u64) -> u64 {
     let mut state = DefaultHasher::new();
     key.hash(&mut state);
     let a = state.finish() ^ seed;
@@ -284,7 +301,27 @@ impl<K: Hash, V, A: ?Discard + Allocator> HashMap<K, V, A> {
             @(Self::view(snap!(r)) === Map<ModelOf<K>, Snap<V>>::empty()),
         )
     {
-        let s = Self { slots: Vec::new(), entries: Vec::new(), seed };
+        Self::empty_with(Hashing::Trusted(seed))
+    }
+
+    fn with_keys(k0: u64, k1: u64) -> (r: Self)
+        gives(
+            @(Self::entries(snap!(r)) === List::Nil),
+            @(len(Self::entries(snap!(r))) === 0),
+            @(Self::view(snap!(r)) === Map<ModelOf<K>, Snap<V>>::empty()),
+        )
+    {
+        Self::empty_with(Hashing::Keyed(k0, k1))
+    }
+
+    fn empty_with(hashing: Hashing) -> (r: Self)
+        gives(
+            @(Self::entries(snap!(r)) === List::Nil),
+            @(len(Self::entries(snap!(r))) === 0),
+            @(Self::view(snap!(r)) === Map<ModelOf<K>, Snap<V>>::empty()),
+        )
+    {
+        let s = Self { slots: Vec::new(), entries: Vec::new(), hashing };
         let eq = Self::expose(snap!(s));
         let n: @(len(Self::entries(snap!(s))) === len(Vec::elems(snap!(s.entries)))) =
             std::logical::congr(eq, |xs: List<Snap<Entry<K, V>>>| len(xs));
@@ -413,7 +450,7 @@ impl<K: Hash, V, A: ?Discard + Allocator> HashMap<K, V, A> {
             }),
         )
     {
-        let hash = digest(&key, self.seed);
+        let hash = digest(&key, self.hashing);
         if !might_contain(&self.slots, hash) {
             return None;
         }
@@ -576,7 +613,7 @@ impl<K: Hash, V, A: ?Discard + Allocator> HashMap<K, V, A> {
             }),
         )
     {
-        let hash = digest(&key, self.seed);
+        let hash = digest(&key, self.hashing);
         if !might_contain(&self.slots, hash) {
             return None;
         }
@@ -1048,7 +1085,7 @@ impl<K: Hash, V, A: ?Discard + Allocator> HashMap<K, V, A> {
             }),
         )
     {
-        let hash = digest(&key, self.seed);
+        let hash = digest(&key, self.hashing);
         match self.find(&key, hash) {
             Ok(hit) => {
                 let i = hit.index;
@@ -1185,7 +1222,7 @@ impl<K: Hash, V, A: ?Discard + Allocator> HashMap<K, V, A> {
     }
 
     fn deinit(self) needs(alloc: &mut A) {
-        let HashMap { slots, entries, seed: _seed } = self;
+        let HashMap { slots, entries, hashing: _hashing } = self;
         release(slots);
         let mut data = entries;
         data.clear();
@@ -1563,7 +1600,7 @@ impl<K: Hash, V, A: ?Discard + Allocator> HashMap<K, V, A> {
             }),
         )
     {
-        let hash = digest(&key, self.seed);
+        let hash = digest(&key, self.hashing);
         match self.find(&key, hash) {
             Err(_) => None,
             Ok(hit) => {

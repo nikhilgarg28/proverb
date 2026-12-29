@@ -42,7 +42,7 @@ explicit paths in the crate root.
 | [`borrow`](borrow.prvb) | Borrowed views, comparison and hash compatibility proofs, owned round trips and copy on write |
 | [`convert`](convert.prvb) | Owned and checked conversions, identity and borrowed slice views |
 | [`collections`](collections.prvb) and [implementation](collections_impl.prvb) | Logical Map, resizable HashMap, borrowed and checked lookups, fallible insertion, removal and dense entry access |
-| [`hash`](hash.prvb) | Logical event traces, streaming hashers and a deterministic builder |
+| [`hash`](hash.prvb) | Logical event traces, streaming hashers, keyed SipHash-1-3 and a deterministic builder |
 | [`text`](text.prvb) | UTF-8 validation, character boundaries, `str::is_empty` and owned `String<A>` with explicit disposal |
 | `fmt` | Planned module |
 

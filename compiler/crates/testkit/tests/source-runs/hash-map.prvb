@@ -1,6 +1,7 @@
 //~ exit 42
 use std::collections::HashMap;
 use std::logical::Map;
+use std::hash::{Hasher, SipHasher13};
 use foundation::logical;
 use foundation::mem::{is_pow2, pow2_is_pow2};
 use std::alloc::{Allocator, Arena, Issuer, NoPages};
@@ -26,7 +27,7 @@ fn full() -> bool needs(heap: &Heap) {
 }
 
 fn borrowed_view() -> bool needs(&Heap, &Abort) {
-    let mut m: HashMap<(u32,), u32, Malloc> = HashMap::new();
+    let mut m: HashMap<(u32,), u32, Malloc> = HashMap::with_keys(7, 13);
     let one = 1u32;
     let other = 17u32;
     let miss = 33u32;
@@ -104,6 +105,43 @@ fn remove(m: &mut HashMap<u32, u32, Malloc>, k: &u32) -> Option<u32> {
     }
 }
 
+// Rust 1.101 SipHasher13::write on the little-endian bytes of each
+// event. Check repeated finish, continuation and the length-byte wrap.
+fn vectors() -> bool {
+    let mut h = SipHasher13::new_with_keys(506097522914230528, 1084818905618843912);
+    let mut ok = h.finish() == 12370263754033579228u64;
+    let mut word = 506097522914230528u64;
+    let mut i = 0u32;
+    while i < 33 {
+        h.write_u64(word);
+        i += 1;
+        word = word.wrapping_add(578721382704613384u64);
+        let value = h.finish();
+        ok = ok && value == h.finish();
+        if i == 1 {
+            ok = ok && value == 3931806377309739662u64;
+        }
+        if i == 2 {
+            ok = ok && value == 14722228812742953830u64;
+        }
+        if i == 3 {
+            ok = ok && value == 17610392524184394892u64;
+        }
+        if i == 31 {
+            ok = ok && value == 9072269686281173130u64;
+        }
+        if i == 32 {
+            ok = ok && value == 8481375746327962480u64;
+        }
+        if i == 33 {
+            ok = ok && value == 5189444956968014265u64;
+        }
+    }
+    let mut other = SipHasher13::new_with_keys(u64::MAX, 123);
+    other.write_u64(506097522914230528);
+    ok && other.finish() == 2579199803770269561u64
+}
+
 fn main() -> u32 needs(Heap, Abort) {
     let mut m: HashMap<u32, u32, Malloc> = HashMap::new();
     let a = 1u32;
@@ -138,8 +176,10 @@ fn main() -> u32 needs(Heap, Abort) {
     let _ = m.try_insert(b, 42).or_abort();
     let value = m.get(&b).unwrap_or(0);
     m.deinit();
-    if proofs && empty && fresh && other && old && found && cleared && full() && borrowed_view()
-        && collisions()
+    if vectors() && proofs && empty && fresh && other && old && found && cleared && full()
+        && borrowed_view()
+        && collisions(HashMap::with_seed(117))
+        && collisions(HashMap::with_keys(0, 1))
         && move_values()
         && churn()
         && limited() {
@@ -149,15 +189,14 @@ fn main() -> u32 needs(Heap, Abort) {
     }
 }
 
-// Every key feeds the same digest, (65 * 1000003 + 1). With seed
+// With DefaultHasher every key feeds the same digest, (65 * 1000003 + 1). With seed
 // 117 the low seven mixed bits are all ones. The cluster starts in
 // the last slot and wraps at each directory size up to 128.
 fn colliding(i: u32) -> (u32, u32) needs(@(i <= 64)) {
     (i, (64u32 - i).wrapping_mul(1000003))
 }
 
-fn collisions() -> bool needs(&Heap, &Abort) {
-    let mut m: HashMap<(u32, u32), u32, Malloc> = HashMap::with_seed(117);
+fn collisions(mut m: HashMap<(u32, u32), u32, Malloc>) -> bool needs(&Heap, &Abort) {
     let mut i = 0u32;
     let mut ok = true;
     while i < 64 {
