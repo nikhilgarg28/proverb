@@ -1,7 +1,7 @@
 # Three clients of the same range proof
 
 The [local module](range_eq.prvb) uses the free calls from the
-[reference build](https://github.com/nikhilgarg28/proverb/pull/971)
+[draft build](https://github.com/nikhilgarg28/proverb/pull/971)
 of [RFC 0181](https://github.com/nikhilgarg28/proverb/pull/962).
 It checks on `6537054ed` without new syntax, axioms or std changes.
 Each patch is an experiment against the corresponding example.
@@ -26,6 +26,44 @@ The library still has to establish the physical bounds where the
 | [B+ tree](bplus.patch) | Reassemble the suffix, then join it to the prefix | Size transport and a read at the current index | 4 |
 | [LZ4](lz4.patch) | Chain the history through each write | Overlapping matches need a recurrence on the current output | 10 |
 | [Allocator](allocators.patch) | Carry any disjoint interval through two operations | Showing disjointness and the value painted inside | 6 |
+
+## Taking the lemmas from std
+
+On [#971](https://github.com/nikhilgarg28/proverb/pull/971) at
+`c26d92154`, I applied the same patches in a second copy. I omitted
+the local file and the three `mod range_eq;` declarations, including
+the two public declarations. I changed every path to that module,
+including the tree's independent client, to `std::logical::range_eq`.
+The library clients use the same call arguments. One example is
+`let both: @(RangeEq(old, j, last, j, 1)) = compose(first, second);`.
+
+| Package | Reused on an unchanged library check | Passing tests |
+|---|---:|---:|
+| Tree | 21/21 | 4 |
+| Allocator | 23/23 | 6 |
+| LZ4 | 11/11 | 10 |
+
+I used a fresh `check --lib --threads 1 --deny-warnings` and repeated
+it with `--verify-incremental`. The tests used
+`test --json --verify-incremental -j 1`. These are typed-body counts.
+Each result was compared with a fresh check. I also rebuilt both copies
+using the entry points [below](#erasure-and-cost). Each pair of C files
+was byte-identical. The tree emitted 82,929 bytes, the allocator 90,220
+and LZ4 68,929. This comparison isolates moving the lemmas into std.
+
+The draft also proves that `to_sublist(same)` gives equality of
+contents. With `same: @(RangeEq(a, u, b, w, n))` the result is
+`@(a.sublist(u, u + n) === b.sublist(w, w + n))`. The result type of
+a selection is an ordinary list. The [nested client](https://github.com/nikhilgarg28/proverb/blob/4e0dabfab/compiler/crates/driver/tests/slice_proof_calls.prvb)
+uses congruence to take the same inner interval on both sides. Giving
+the right selection a different offset failed.
+
+In the reverse direction, `from_sublist(eq, left_fits, right_fits)`
+needs both bounds. Two empty lists selected from zero to two both
+produce an empty list. The equality holds but no element can be read.
+Allowing one extra position on the right failed in the driver test.
+For a split and merge I would return `RangeEq` and let the caller
+decide when to drop those bounds.
 
 ## Reproduce
 
