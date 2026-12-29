@@ -3162,10 +3162,10 @@ fn tuple_order_requires_evidence_for_the_reverse_direction() {
     expect_accepted(include_str!("../../elab/tests/tuple-logical-order.prvb"));
     let report = litmus::report(
         r#"
-        use std::logical::TotalOrder;
+        use std::logical::PartialOrder;
         logic fn reverse(a: (Nat, Nat), b: (Nat, Nat),
-            ab: @(<(Nat, Nat) as TotalOrder>::le(a, b)))
-            -> @(<(Nat, Nat) as TotalOrder>::le(b, a)) { _ }
+            ab: @(<(Nat, Nat) as PartialOrder>::le(a, b)))
+            -> @(<(Nat, Nat) as PartialOrder>::le(b, a)) { _ }
     "#,
     );
     let error = report.all().next().expect("reversed an arbitrary order");
@@ -3186,7 +3186,7 @@ fn structural_order_has_a_nominal_receiver_and_checked_laws() {
     let carrier = r#"
 impl<T: ?Discard + PartialEq + Eq> Tagged<T> {
     logic fn trespass(a: ModelOf<Tagged<T>>) -> Prop {
-        unfold!(<ModelOf<Tagged<T>> as TotalOrder>::le(a, a))
+        unfold!(<ModelOf<Tagged<T>> as PartialOrder>::le(a, a))
     }
 }
 "#;
@@ -3253,8 +3253,8 @@ fn sum_models_order_the_payload_but_do_not_reverse_inequalities() {
     expect_accepted(source);
     let reverse = r#"
 logic fn reverse_order(a: ModelOf<Option<u8>>, b: ModelOf<Option<u8>>,
-    ab: @(<ModelOf<Option<u8>> as TotalOrder>::le(a, b)))
-    -> @(<ModelOf<Option<u8>> as TotalOrder>::le(b, a)) { ab }
+    ab: @(<ModelOf<Option<u8>> as PartialOrder>::le(a, b)))
+    -> @(<ModelOf<Option<u8>> as PartialOrder>::le(b, a)) { ab }
 "#;
     expect_source_error(&format!("{source}{reverse}"), "P0312");
 }
@@ -3302,8 +3302,8 @@ fn comparison_direction_distinguishes_strict_order_and_ties() {
         source.replace("Ordering::Greater => false", "Ordering::Greater => true"),
         source.replace("Ordering::Equal => false", "Ordering::Equal => true"),
         source.replace(
-            "!<ModelOf<T> as TotalOrder>::le(y, x)",
-            "!<ModelOf<T> as TotalOrder>::le(x, y)",
+            "!<ModelOf<T> as PartialOrder>::le(y, x)",
+            "!<ModelOf<T> as PartialOrder>::le(x, y)",
         ),
     ] {
         assert_ne!(claim, source);
@@ -3314,17 +3314,17 @@ fn comparison_direction_distinguishes_strict_order_and_ties() {
 #[test]
 fn explicit_model_in_logic_functions_uses_no_dictionary_slot() {
     let source = r#"
-use std::logical::{ModelOf, TotalOrder};
+use std::logical::{ModelOf, PartialOrder, TotalOrder};
 logic fn keep<T: ?Discard + Model>(x: ModelOf<T>) -> ModelOf<T> { x }
 logic fn nested<T: ?Discard + Model>(x: ModelOf<T>) -> ModelOf<T> { keep<T>(x) }
 logic fn diagonal<T: ?Discard + Model + Ord>(x: ModelOf<T>) -> @(
-    <ModelOf<T> as TotalOrder>::le(x, x)
+    <ModelOf<T> as PartialOrder>::le(x, x)
 ) {
     <ModelOf<T> as TotalOrder>::le_refl(x)
 }
 fn example(n: u8) {
     let _image: Nat = nested<u8>(n);
-    let _order: @(<Nat as TotalOrder>::le(n, n)) = diagonal<u8>(n);
+    let _order: @(<Nat as PartialOrder>::le(n, n)) = diagonal<u8>(n);
 }
 "#;
     expect_accepted(source);

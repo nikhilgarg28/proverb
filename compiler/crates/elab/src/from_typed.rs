@@ -3519,7 +3519,7 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
 fn list_model_relation(lang: &str) -> bool {
     matches!(
         lang,
-        "logic.partial_equiv" | "logic.equiv" | "logic.exact_equiv" | "logic.total_order"
+        "logic.partial_equiv" | "logic.equiv" | "logic.exact_equiv" | "logic.partial_order" | "logic.total_order"
     )
 }
 
@@ -17285,7 +17285,7 @@ impl<'a> Body<'a> {
                     if let Some(laws) = self.tys.env.parameter_laws.get(tr) {
                         for (m, _) in laws {
                             if self.tys.env.law_required(path, i, j, tr, m) {
-                                indices.push(self.tys.law_value(node, tr, m, r, None)?);
+                                indices.push(self.tys.law_value(node, tr, m, r, None, true)?);
                             }
                         }
                     }

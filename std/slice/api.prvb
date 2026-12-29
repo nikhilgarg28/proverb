@@ -10,7 +10,7 @@ use std::logical::{
     drop_list,
     splice_list,
     to_nat,
-    TotalOrder,
+    PartialOrder,
     join_at,
 };
 use std::clone::Clone;
@@ -818,7 +818,7 @@ impl<T: ?Discard + Model + Ord> [T] {
                                 ==> forall |k: Nat|
                                     k < j
                                         ==> k < self.len()
-                                            ==> <ModelOf<T> as TotalOrder>::le(self[k], self[j])
+                                            ==> <ModelOf<T> as PartialOrder>::le(self[k], self[j])
                     )
             ),
         );
@@ -831,7 +831,7 @@ impl<T: ?Discard + Model + Ord> [T] {
                         ==> forall |k: Nat|
                             k < j
                                 ==> k < self.len()
-                                    ==> <ModelOf<T> as TotalOrder>::le(self[k], self[j])
+                                    ==> <ModelOf<T> as PartialOrder>::le(self[k], self[j])
             ),
         )
         gives(
@@ -840,23 +840,27 @@ impl<T: ?Discard + Model + Ord> [T] {
                     && (
                         forall |k: Nat|
                             k < i
-                                ==> k < self.len() ==> <ModelOf<T> as TotalOrder>::le(self[k], key)
+                                ==> k < self.len()
+                                    ==> <ModelOf<T> as PartialOrder>::le(self[k], key)
                     )
                     && (
                         forall |k: Nat|
                             i < k
-                                ==> k < self.len() ==> !<ModelOf<T> as TotalOrder>::le(self[k], key)
+                                ==> k < self.len()
+                                    ==> !<ModelOf<T> as PartialOrder>::le(self[k], key)
                     ),
                 Err(i) => i <= self.len()
                     && (
                         forall |k: Nat|
                             k < i
-                                ==> k < self.len() ==> !<ModelOf<T> as TotalOrder>::le(key, self[k])
+                                ==> k < self.len()
+                                    ==> !<ModelOf<T> as PartialOrder>::le(key, self[k])
                     )
                     && (
                         forall |k: Nat|
                             i <= k
-                                ==> k < self.len() ==> !<ModelOf<T> as TotalOrder>::le(self[k], key)
+                                ==> k < self.len()
+                                    ==> !<ModelOf<T> as PartialOrder>::le(self[k], key)
                     ),
             }),
         );
@@ -869,7 +873,7 @@ impl<T: ?Discard + Model + Ord> [T] {
                         ==> forall |k: Nat|
                             k < j
                                 ==> k < final!(self).len()
-                                    ==> <ModelOf<T> as TotalOrder>::le(
+                                    ==> <ModelOf<T> as PartialOrder>::le(
                                         final!(self)[k],
                                         final!(self)[j],
                                     )
@@ -878,7 +882,7 @@ impl<T: ?Discard + Model + Ord> [T] {
             @(permutation(snapshots<T>(snap!(self)), snapshots<T>(snap!(final!(self))))),
             @(
                 stable_reordering(
-                    |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                    |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                         T::model(pair.0),
                         T::model(pair.1),
                     ),
@@ -896,7 +900,7 @@ impl<T: ?Discard + Model + Ord> [T] {
                         ==> forall |k: Nat|
                             k < j
                                 ==> k < final!(self).len()
-                                    ==> <ModelOf<T> as TotalOrder>::le(
+                                    ==> <ModelOf<T> as PartialOrder>::le(
                                         final!(self)[k],
                                         final!(self)[j],
                                     )
@@ -916,8 +920,8 @@ impl<T: ?Discard + Model + Ord> [T] {
                     join_at(snapshots<T>(snap!(a)), snap!(x), snapshots<T>(snap!(b))),
                 )
             ),
-            @(forall |k: Nat| k < a.len() ==> <ModelOf<T> as TotalOrder>::le(a[k], x)),
-            @(forall |k: Nat| k < b.len() ==> <ModelOf<T> as TotalOrder>::le(x, b[k])),
+            @(forall |k: Nat| k < a.len() ==> <ModelOf<T> as PartialOrder>::le(a[k], x)),
+            @(forall |k: Nat| k < b.len() ==> <ModelOf<T> as PartialOrder>::le(x, b[k])),
             @(final!(self).len() === self.len()),
             @(
                 snapshots<T>(snap!(final!(self)))

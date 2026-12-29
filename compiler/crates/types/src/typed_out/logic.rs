@@ -1979,8 +1979,47 @@ impl<'a> Emit<'a> {
         // (`logic.decide.forms`)
         if self.body.calls.contains_key(&n.index()) {
             let (sig, callee) = self.any_callee(n)?;
-            let args = vec![self.term(a)?, self.term(b)?];
+            let mut args = vec![self.term(a)?, self.term(b)?];
             let token = self.operator_token(n);
+            if matches!(token, Some(">" | ">=")) {
+                args.swap(0, 1);
+            }
+            if matches!(token, Some("<" | ">")) {
+                let Some(site) = n.children().find(|c| c.is_token()) else {
+                    return unsupported(n, "a strict comparison without its operator");
+                };
+                let (eq_sig, eq) = self.any_callee(site)?;
+                let ty = self.intern(t::Ty::Prop);
+                let prop = |kind| t::Expr {
+                    node: t::NodeId(n.index()),
+                    ty,
+                    role: t::Role::Prop,
+                    kind,
+                };
+                let le = prop(t::ExprKind::Call {
+                    needs: self.call_needs(n, sig, &callee.types)?,
+                    callee,
+                    args: args.clone(),
+                });
+                // Only le reverses its operands. The equality in the gt
+                // contract keeps the source argument order.
+                if token == Some(">") {
+                    args.swap(0, 1);
+                }
+                let same = prop(t::ExprKind::Call {
+                    needs: self.call_needs(site, eq_sig, &eq.types)?,
+                    callee: eq,
+                    args,
+                });
+                let different = prop(t::ExprKind::LogicOp {
+                    op: L::Not,
+                    args: vec![same],
+                });
+                return Ok(t::ExprKind::LogicOp {
+                    op: L::And,
+                    args: vec![le, different],
+                });
+            }
             let call = if matches!(token, Some("===" | "!==")) {
                 t::ExprKind::Same { callee, args }
             } else {

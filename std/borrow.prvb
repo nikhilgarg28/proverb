@@ -1,7 +1,7 @@
 use std::proof::Goal;
 use std::logical::{
     ModelOf,
-    TotalOrder,
+    PartialOrder,
     congr,
     subst,
     List,
@@ -46,15 +46,15 @@ pub trait Borrow<Q: ?Sized + ?Discard + Model>: ?Sized + Model {
     logic fn preserves_le(
         a: ModelOf<Self>,
         b: ModelOf<Self>,
-        h: @(<ModelOf<Self> as TotalOrder>::le(a, b)),
-    ) -> @(<ModelOf<Q> as TotalOrder>::le(Self::view(a), Self::view(b)))
+        h: @(<ModelOf<Self> as PartialOrder>::le(a, b)),
+    ) -> @(<ModelOf<Q> as PartialOrder>::le(Self::view(a), Self::view(b)))
     where Self: Ord, Q: Ord;
 
     logic fn reflects_le(
         a: ModelOf<Self>,
         b: ModelOf<Self>,
-        h: @(<ModelOf<Q> as TotalOrder>::le(Self::view(a), Self::view(b))),
-    ) -> @(<ModelOf<Self> as TotalOrder>::le(a, b))
+        h: @(<ModelOf<Q> as PartialOrder>::le(Self::view(a), Self::view(b))),
+    ) -> @(<ModelOf<Self> as PartialOrder>::le(a, b))
     where Self: Ord, Q: Ord;
 }
 
@@ -150,8 +150,8 @@ impl<T: ?Discard> Borrow<T> for (T,) {
     logic fn preserves_le(
         a: ModelOf<Self>,
         b: ModelOf<Self>,
-        h: @(<ModelOf<Self> as TotalOrder>::le(a, b)),
-    ) -> @(<ModelOf<T> as TotalOrder>::le(Self::view(a), Self::view(b)))
+        h: @(<ModelOf<Self> as PartialOrder>::le(a, b)),
+    ) -> @(<ModelOf<T> as PartialOrder>::le(Self::view(a), Self::view(b)))
     where Self: Ord, T: Ord
     {
         prove!(_) by |g: Goal| g.open(names!(Self::view)).open(names!(Self::view)).check()
@@ -160,14 +160,14 @@ impl<T: ?Discard> Borrow<T> for (T,) {
     logic fn reflects_le(
         a: ModelOf<Self>,
         b: ModelOf<Self>,
-        h: @(<ModelOf<T> as TotalOrder>::le(Self::view(a), Self::view(b))),
-    ) -> @(<ModelOf<Self> as TotalOrder>::le(a, b))
+        h: @(<ModelOf<T> as PartialOrder>::le(Self::view(a), Self::view(b))),
+    ) -> @(<ModelOf<Self> as PartialOrder>::le(a, b))
     where Self: Ord, T: Ord
     {
         let x: @(Self::view(a) === a.0) = prove!(_) by |g: Goal| g.open(names!(Self::view)).check();
         let y: @(Self::view(b) === b.0) = prove!(_) by |g: Goal| g.open(names!(Self::view)).check();
-        let p = subst(x, |z: ModelOf<T>| <ModelOf<T> as TotalOrder>::le(z, Self::view(b)), h);
-        subst(y, |z: ModelOf<T>| <ModelOf<T> as TotalOrder>::le(a.0, z), p)
+        let p = subst(x, |z: ModelOf<T>| <ModelOf<T> as PartialOrder>::le(z, Self::view(b)), h);
+        subst(y, |z: ModelOf<T>| <ModelOf<T> as PartialOrder>::le(a.0, z), p)
     }
 }
 
@@ -210,8 +210,8 @@ impl Borrow<bool> for bool {
         congr(e, |a: bool| Self::trace(a))
     }
 
-    logic fn preserves_le(a: bool, b: bool, h: @(<bool as TotalOrder>::le(a, b))) -> @(
-        <bool as TotalOrder>::le(Self::view(a), Self::view(b))
+    logic fn preserves_le(a: bool, b: bool, h: @(<bool as PartialOrder>::le(a, b))) -> @(
+        <bool as PartialOrder>::le(Self::view(a), Self::view(b))
     )
     where Self: Ord, bool: Ord
     {
@@ -221,14 +221,14 @@ impl Borrow<bool> for bool {
     logic fn reflects_le(
         a: bool,
         b: bool,
-        h: @(<bool as TotalOrder>::le(Self::view(a), Self::view(b))),
-    ) -> @(<bool as TotalOrder>::le(a, b))
+        h: @(<bool as PartialOrder>::le(Self::view(a), Self::view(b))),
+    ) -> @(<bool as PartialOrder>::le(a, b))
     where Self: Ord, bool: Ord
     {
         let x: @(Self::view(a) === a) = prove!(_) by |g: Goal| g.open(names!(Self::view)).check();
         let y: @(Self::view(b) === b) = prove!(_) by |g: Goal| g.open(names!(Self::view)).check();
-        let p = subst(x, |z: bool| <bool as TotalOrder>::le(z, Self::view(b)), h);
-        subst(y, |z: bool| <bool as TotalOrder>::le(a, z), p)
+        let p = subst(x, |z: bool| <bool as PartialOrder>::le(z, Self::view(b)), h);
+        subst(y, |z: bool| <bool as PartialOrder>::le(a, z), p)
     }
 }
 
@@ -244,8 +244,22 @@ impl BorrowMut<bool> for bool {
 }
 
 impl Clone for bool {
-    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+    logic fn is_clone(x: Snap<Self>, r: Snap<Self>) -> Prop {
+        r === x
+    }
+
+    fn clone(&self) -> (r: Self)
+        gives(@(r === self), @(unfold!(Self::is_clone(snap!(self), snap!(r)))))
+    {
         self
+    }
+
+    logic fn copy_exact<x: Snap<Self>, r: Snap<Self>>(h: @(unfold!(Self::is_clone(x, r)))) -> @(
+        r === x
+    )
+    where Self: Copy
+    {
+        h
     }
 }
 
@@ -304,8 +318,22 @@ impl BorrowMut<char> for char {
 }
 
 impl Clone for char {
-    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+    logic fn is_clone(x: Snap<Self>, r: Snap<Self>) -> Prop {
+        r === x
+    }
+
+    fn clone(&self) -> (r: Self)
+        gives(@(r === self), @(unfold!(Self::is_clone(snap!(self), snap!(r)))))
+    {
         self
+    }
+
+    logic fn copy_exact<x: Snap<Self>, r: Snap<Self>>(h: @(unfold!(Self::is_clone(x, r)))) -> @(
+        r === x
+    )
+    where Self: Copy
+    {
+        h
     }
 }
 
@@ -328,13 +356,33 @@ pub enum Cow<R, O> {
 // Copy the handle without reading the referent. Cloning an owned value
 // preserves its model, including information its borrowed view may omit.
 impl<k: Lifetime, T: ?Discard> Clone for Ref<k, T> {
-    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+    logic fn is_clone(x: Snap<Self>, r: Snap<Self>) -> Prop {
+        r === x
+    }
+
+    fn clone(&self) -> (r: Self)
+        gives(@(r === self), @(unfold!(Self::is_clone(snap!(self), snap!(r)))))
+    {
         self
+    }
+
+    logic fn copy_exact<x: Snap<Self>, r: Snap<Self>>(h: @(unfold!(Self::is_clone(x, r)))) -> @(
+        r === x
+    )
+    where Self: Copy
+    {
+        h
     }
 }
 
 impl<R: Clone, O: Clone> Clone for Cow<R, O> {
-    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+    logic fn is_clone(x: Snap<Self>, r: Snap<Self>) -> Prop {
+        true
+    }
+
+    fn clone(&self) -> (r: Self)
+        gives(@(r === self), @(unfold!(Self::is_clone(snap!(self), snap!(r)))))
+    {
         match &self {
             Cow::Borrowed(x) => Cow::Borrowed(x.clone()),
             Cow::Owned(o) => Cow::Owned(o.clone()),

@@ -4351,6 +4351,80 @@ fn has_witness(sigs: &Sigs, interface: ItemId, found: &mut FastMap<ItemId, bool>
     known
 }
 
+/// A bound on the model of Self may itself need dictionaries. A trait
+/// such as `Compared: Eq where ModelOf<Self>: TotalOrder` inherits the
+/// equivalence witnesses through Eq, but must also carry the partial
+/// order used by TotalOrder. Put each missing simple parent before the
+/// field that uses it. Walk only declared edges, once per declaration.
+fn model_where_supers(sigs: &Sigs, tr: &TraitSig, model: ItemId) -> Option<Vec<TraitApplication>> {
+    let is_self = |ty| matches!(sigs.interner.global_kind(ty), Kind::Param(0));
+    let on_model = |b: &TraitApplication| {
+        matches!(sigs.interner.global_kind(b.receiver), Kind::Associated(id, _, args, _)
+            if id == model && sigs.interner.global_list(args).first().is_some_and(|t| is_self(*t)))
+            && b.arguments.is_empty()
+    };
+    if !tr.bounds.iter().any(on_model) {
+        return None;
+    }
+    let parents = |t: &TraitSig| {
+        t.bounds
+            .iter()
+            .filter(|b| is_self(b.receiver) && b.arguments.is_empty())
+            .map(|b| b.interface)
+            .collect::<Vec<_>>()
+    };
+    let mut todo = parents(tr);
+    let mut seen = std::collections::HashSet::new();
+    let mut available = std::collections::HashSet::new();
+    while let Some(id) = todo.pop() {
+        if seen.insert(id)
+            && let Some(parent) = sigs.traits.get(&id)
+        {
+            todo.extend(parents(parent));
+            available.extend(
+                parent
+                    .bounds
+                    .iter()
+                    .filter(|b| on_model(b))
+                    .map(|b| b.interface),
+            );
+        }
+    }
+    // A written field keeps its own slot even if a supertrait supplies
+    // the same witness (for example Hash's explicit Equiv requirement).
+    let mut inherited: Vec<_> = available.iter().copied().collect();
+    while let Some(id) = inherited.pop() {
+        if let Some(t) = sigs.traits.get(&id) {
+            inherited.extend(parents(t).into_iter().filter(|id| available.insert(*id)));
+        }
+    }
+    let mut out = Vec::new();
+    let mut emitted = std::collections::HashSet::new();
+    for b in &tr.bounds {
+        if !on_model(b) || available.contains(&b.interface) {
+            out.push(b.clone());
+            continue;
+        }
+        // A postorder walk also handles diamonds and malformed cycles.
+        let mut stack = vec![(b.interface, false)];
+        while let Some((id, ready)) = stack.pop() {
+            if ready {
+                out.push(TraitApplication {
+                    interface: id,
+                    receiver: b.receiver,
+                    arguments: vec![],
+                });
+            } else if !available.contains(&id) && emitted.insert(id) {
+                stack.push((id, true));
+                if let Some(t) = sigs.traits.get(&id) {
+                    stack.extend(parents(t).into_iter().map(|i| (i, false)));
+                }
+            }
+        }
+    }
+    (out.len() > tr.bounds.len()).then_some(out)
+}
+
 /// The bounds that a logic definition has by the supertraits of its own.
 ///
 /// Such a definition is a kernel term, closed or, for an implementation's
@@ -4364,6 +4438,13 @@ fn has_witness(sigs: &Sigs, interface: ItemId, found: &mut FastMap<ItemId, bool>
 /// supertraits: `Eq for Option<T>` that of `ModelOf<Option<T>>: Equiv`.
 pub(crate) fn inherit_bounds(sigs: &mut Sigs, resolved: &Resolved) {
     let model = resolved.world.lang_item("model");
+    if let Some(model) = model {
+        for id in sigs.pending_traits() {
+            if let Some(bounds) = model_where_supers(sigs, &sigs.traits[&id], model) {
+                sigs.traits.get_mut(&id).expect("pending trait").bounds = bounds;
+            }
+        }
+    }
     let mut logical_impls = std::collections::BTreeSet::new();
     for i in sigs.pending_ids() {
         let f = sigs.fns.original_mut(i).expect("a client's function");
