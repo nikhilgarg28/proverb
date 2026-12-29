@@ -2,7 +2,7 @@
 
 ## Two different meanings of "the keys survived"
 
-I started with the [page scenario](src/spec.prvb#L59). Split a full page
+I started with the [page scenario](src/spec.prvb#L71). Split a full page
 at any interior position, then put the two parts back together. A caller
 should be able to choose any rank and recover the original key there.
 This even makes sense for a page full of duplicate keys, so I didn't ask
@@ -37,7 +37,7 @@ example here uses the existing list primitives.
 
 ## How much can two scans tell us?
 
-I wanted a property of the public tree itself. [Partition](src/spec.prvb#L74)
+I wanted a property of the public tree itself. [Partition](src/spec.prvb#L86)
 scans `[0, pivot)` and `[pivot, high)` into unrelated buffers. Every key
 in the first result is strictly smaller than every key in the second,
 even if a buffer fills halfway through a leaf.
@@ -186,7 +186,58 @@ failed at exactly that proof. Passing the preserved prefix instead of
 the second copy to `compose` failed too. All four tests passed after
 repair. The split and merge entry produced identical C.
 
-## Measurements
+## Proving scan membership
+
+I replaced the value being written by `low`. The old proof passed.
+The bounds held and adjacent scans still had disjoint outputs. With a
+tree of even keys, scanning from 9 could return 9.
+
+My first fix also passed a bad experiment. I put `member(t, x) -> Prop`
+in the public signature and defined it privately. Replacing its body
+by `true` still verified the program and passed all five tests. The
+only signal was two unused parameters. The implementation could now
+choose what the property meant.
+
+The [spec](src/spec.prvb#L49) defines `Member` itself. Its witness
+names an active child of the root, a used slot in that child and the
+key read there. Both reads also need physical bounds. The spec names
+`Child`, so I made the type public and left its fields private. The
+[client](tests/index.prvb#L189) needs none of those details. It uses
+`hits(0, _)` and `bounds(0, _)` to justify returning the single key
+in its buffer. A successful result now means the tree stores that key.
+
+The two nested arrays took more work than the loop. A full slice of
+an array has the right contents, but its list of snapshots must be
+mapped through the element model. I needed to transport both the
+length and the particular read across the equality of the two lists.
+I could reuse `same_length` and `cell` for both arrays. Supplying
+`ModelOf<Child>` once was enough for the checker to infer both list
+arguments from the equality. The bound in `cell` depends on the list,
+so the proof quantifies over the bound before substituting.
+
+I had to name intermediate values. Using a field of a model call
+directly gave P0300. Binding the model to `tree` and using
+`tree.root` worked. A named `page_keys` let the read helper talk
+about the list without repeatedly expanding the model. Changing
+either read to slot zero then gave P0312 at its `from_slice` binding.
+
+The [runner](../check_scenarios.py) checks both sides of the contract.
+Writing `low` and claiming it was the stored value fails at the leaf
+read. Replacing just the membership guarantee by `true` lets the
+library check and breaks the outside caller at `Some(out[0])`. Both
+fail with P0312. Skipping the inclusive lower endpoint still verifies
+and fails the vector oracle. Even an empty scan satisfies membership.
+
+All five tests passed with incremental verification in both profiles,
+including queries on a tree built from twenty even keys. The local
+range patch passed all five too. In eight alternating pairs of
+single-threaded library checks against `7036d471c`, the median paired
+CPU cost rose by 40 ms fresh and 131 ms on an unchanged check.
+Individual fresh differences ranged from −269 to +187 ms. Unchanged
+checks reused 26/26 typed bodies, up from 21/21. The release benchmark
+object and executable were byte-identical.
+
+## Original measurements
 
 Five samples of `python3 examples/bench.py bplus --samples 5 --json` on
 the [shared setup](../PROGRAMS.md#measurements-for-04-and-05) gave a median

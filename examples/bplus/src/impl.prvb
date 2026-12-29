@@ -182,6 +182,7 @@ logic fn reassembled(
 }
 
 logic fn extend(
+    t: ModelOf<Tree>,
     old: Page,
     k: Nat,
     v: Snap<u32>,
@@ -190,11 +191,13 @@ logic fn extend(
     fits: @(k < length(old)),
     lower: @(lo <= u32::model(v)),
     upper: @(u32::model(v) < hi),
+    _in: @(Member(t, u32::model(v))),
     prior: @(
         forall |j: Nat|
             j < k
                 ==> forall |b: @(j < length(old))|
                     lo <= u32::model(read_at(old, j, b)) && u32::model(read_at(old, j, b)) < hi
+                        && Member(t, u32::model(read_at(old, j, b)))
     ),
 ) -> @(
     forall |j: Nat|
@@ -203,6 +206,10 @@ logic fn extend(
                 lo <= u32::model(read_at(std::logical::modify(old, k, |_x: Snap<u32>| v), j, a))
                     && u32::model(read_at(std::logical::modify(old, k, |_x: Snap<u32>| v), j, a))
                         < hi
+                    && Member(
+                        t,
+                        u32::model(read_at(std::logical::modify(old, k, |_x: Snap<u32>| v), j, a)),
+                    )
 ) {
     let next = std::logical::modify(old, k, |_x: Snap<u32>| v);
     let _same_len = std::logical::modified_length(old, k, |_x: Snap<u32>| v);
@@ -212,39 +219,64 @@ logic fn extend(
             let b: @(j < length(old)) = _;
             let eq: @(read_at(next, j, q) === read_at(old, j, b)) =
                 kept(old, k, |_x: Snap<u32>| v, j)(_, b, q);
-            subst(sym(eq), |x: Snap<u32>| lo <= u32::model(x) && u32::model(x) < hi, prior(j, _, b))
+            subst(
+                sym(eq),
+                |x: Snap<u32>| lo <= u32::model(x) && u32::model(x) < hi
+                    && Member(t, u32::model(x)),
+                prior(j, _, b),
+            )
         } else {
             let _index: @(j === k) = _;
             let _put: @(read_at(next, k, still) === v) =
                 written(old, k, |_x: Snap<u32>| v)(fits, still);
             let same: @(read_at(next, j, q) === v) = prove!(_) by |g: Goal| g.search(names!());
-            let ok: @(lo <= u32::model(v) && u32::model(v) < hi) = _;
-            subst(sym(same), |x: Snap<u32>| lo <= u32::model(x) && u32::model(x) < hi, ok)
+            let ok: @(lo <= u32::model(v) && u32::model(v) < hi && Member(t, u32::model(v))) = _;
+            subst(
+                sym(same),
+                |x: Snap<u32>| lo <= u32::model(x) && u32::model(x) < hi
+                    && Member(t, u32::model(x)),
+                ok,
+            )
         }
     }
 }
 
-// Keep the interval proof with the output cursor. Only the newly
-// written slot needs the two comparisons made by the scanner.
-fn push(out: &mut [u32], at: usize, key: u32, low: u32, high: u32)
+// Keep both guarantees with the cursor. Earlier outputs keep their
+// witnesses. The new slot needs a leaf witness and two comparisons.
+fn push(tree: &Tree, out: &mut [u32], at: usize, key: u32, low: u32, high: u32)
     needs(
         @(at < out.len()),
         @(low <= key),
         @(key < high),
-        @(forall |j: Nat| j < at ==> j < out.len() ==> (low <= out[j] && out[j] < high)),
+        @(Member(model!(tree), key)),
+        @(
+            forall |j: Nat|
+                j < at
+                    ==> j < out.len()
+                        ==> (low <= out[j] && out[j] < high && Member(model!(tree), out[j]))
+        ),
     )
     gives(
         @(final!(out).len() === out.len()),
         @(
             forall |j: Nat|
                 j < at + 1
-                    ==> j < final!(out).len() ==> (low <= final!(out)[j] && final!(out)[j] < high)
+                    ==> j < final!(out).len()
+                        ==> (
+                            low <= final!(out)[j] && final!(out)[j] < high
+                                && Member(model!(tree), final!(out)[j])
+                        )
         ),
     )
 {
     let old = snapshots(snap!(out));
     let _len: @(length(old) === out.len()) = _;
-    let prior: @(forall |j: Nat| j < at ==> j < out.len() ==> (low <= out[j] && out[j] < high)) = _;
+    let prior: @(
+        forall |j: Nat|
+            j < at
+                ==> j < out.len()
+                    ==> (low <= out[j] && out[j] < high && Member(model!(tree), out[j]))
+    ) = _;
     let k = model!(at);
     let v = snap!(key);
     let lo = model!(low);
@@ -254,15 +286,20 @@ fn push(out: &mut [u32], at: usize, key: u32, low: u32, high: u32)
             j < k
                 ==> forall |b: @(j < length(old))|
                     lo <= u32::model(read_at(old, j, b)) && u32::model(read_at(old, j, b)) < hi
+                        && Member(model!(tree), u32::model(read_at(old, j, b)))
     ) =
         |j, p, q| {
             let _info = prior(j, p, q);
             prove!(_) by |g: Goal| g.search(names!())
         };
     out[at] = key;
-    let more = extend(old, k, v, lo, hi, _, _, _, prev);
+    let t = Tree::model(snap!(tree));
+    let more = extend(t, old, k, v, lo, hi, _, _, _, _, prev);
     let _range: @(
-        forall |j: Nat| j < at + 1 ==> j < out.len() ==> (low <= out[j] && out[j] < high)
+        forall |j: Nat|
+            j < at + 1
+                ==> j < out.len()
+                    ==> (low <= out[j] && out[j] < high && Member(model!(tree), out[j]))
     ) =
         |j, p, q| {
             let _info = more(j, p, q);
@@ -275,12 +312,15 @@ fn scan(tree: &Tree, low: u32, high: u32, out: &mut [u32]) -> (written: usize)
         @(final!(out).len() === out.len()),
         @(written <= out.len()),
         @(forall |j: Nat| j < written ==> (low <= final!(out)[j] && final!(out)[j] < high)),
+        @(forall |j: Nat| j < written ==> Member(model!(tree), final!(out)[j])),
     )
 {
+    let t = Tree::model(snap!(tree));
     let n = tree.count;
     if n == 0 || n > 16 || low >= high {
         let _empty: @(forall |j: Nat| j < 0 ==> (low <= out[j] && out[j] < high)) =
             |_j, _h| unreachable(_);
+        let _none: @(forall |j: Nat| j < 0 ==> Member(t, out[j])) = |_j, _h| unreachable(_);
         return 0;
     }
     let cap = out.len();
@@ -288,21 +328,47 @@ fn scan(tree: &Tree, low: u32, high: u32, out: &mut [u32]) -> (written: usize)
     let mut i = super::index::descend(&tree, low, n);
     let mut room: @(used <= cap && out.len() === cap) = _;
     let mut valid: @(
-        forall |j: Nat| j < used ==> j < out.len() ==> (low <= out[j] && out[j] < high)
+        forall |j: Nat|
+            j < used ==> j < out.len() ==> (low <= out[j] && out[j] < high && Member(t, out[j]))
     ) =
         |_j, _h, _b| unreachable(_);
     while i < n {
-        let page = tree.root[i];
+        let page = child(&tree, i);
         let mut j = 0usize;
         while j < page.used && j < 8 {
-            let key = page.keys[j];
+            let key = read_key(&page, j);
             if key >= high || used == cap {
                 let _done: @(forall |p: Nat| p < used ==> (low <= out[p] && out[p] < high)) =
-                    |p, h| valid(p, h, _);
+                    |p, h| {
+                        let _facts = valid(p, h, _);
+                        _
+                    };
+                let _hits: @(forall |p: Nat| p < used ==> Member(t, out[p])) =
+                    |p, h| {
+                        let _facts = valid(p, h, _);
+                        _
+                    };
                 return used;
             }
             if low <= key {
-                let _ # (_, more) = push(&mut out, used, key, low, high);
+                let row = Child::model(snap!(page));
+                let found: @Found(t, i, row) = _;
+                let Found::Here @ (in_root, same) = found;
+                let keys: @(row.keys === page_keys(row)) = prove!(_)
+                    by |g: Goal| g.open(names!(page_keys)).check();
+                let size: @(length(row.keys) === 8) = same_length<Nat>(sym(keys), 8, _);
+                let stored: @(key === read_at<Nat>(page_keys(row), j, _)) = prove!(_)
+                    by |g: Goal| g.check();
+                let actual = cell<Nat>(sym(keys), model!(j), model!(key), _, _, stored);
+                let _fact: @Member(t, key) = Member::At(model!(i), model!(j), row) @ (
+                    _,
+                    in_root,
+                    same,
+                    _,
+                    _,
+                    actual,
+                );
+                let _ # (_, more) = push(&tree, &mut out, used, key, low, high);
                 used += 1;
                 valid = more;
                 room = _;
@@ -312,7 +378,15 @@ fn scan(tree: &Tree, low: u32, high: u32, out: &mut [u32]) -> (written: usize)
         i += 1;
     }
     let _done: @(forall |p: Nat| p < used ==> (low <= out[p] && out[p] < high)) =
-        |p, h| valid(p, h, _);
+        |p, h| {
+            let _facts = valid(p, h, _);
+            _
+        };
+    let _hits: @(forall |p: Nat| p < used ==> Member(t, out[p])) =
+        |p, h| {
+            let _facts = valid(p, h, _);
+            _
+        };
     used
 }
 
@@ -344,4 +418,81 @@ fn partition(tree: &Tree, pivot: u32, high: u32, left: &mut [u32], right: &mut [
                 _
             }
         };
+}
+
+use std::logical::{project, project_length, project_read};
+
+// The array and its full slice have the same model. Transport the
+// length and the read at one position along that equality.
+logic fn same_length<T: Logical + Copy, a: List<T>, b: List<T>>(
+    eq: @(a === b),
+    n: Nat,
+    size: @(length(a) === n),
+) -> @(length(b) === n) {
+    subst(eq, |xs: List<T>| length(xs) === n, size)
+}
+
+logic fn cell<T: Logical + Copy, a: List<T>, b: List<T>>(
+    eq: @(a === b),
+    i: Nat,
+    x: T,
+    before: @(i < length(a)),
+    after: @(i < length(b)),
+    read: @(x === read_at(a, i, before)),
+) -> @(x === read_at(b, i, after)) {
+    let same: @(forall |h: @(i < length(b))| x === read_at(b, i, h)) =
+        subst(eq, |s: List<T>| forall |p: @(i < length(s))| x === read_at(s, i, p), |_p| read);
+    same(after)
+}
+
+logic fn page_keys(page: ModelOf<Child>) -> List<Nat> {
+    page.keys
+}
+
+prop Found(t: ModelOf<Tree>, i: Nat, page: ModelOf<Child>) {
+    Here => {
+        i < length(t.root) && page === read_at<ModelOf<Child>>(t.root, i, _)
+    }
+}
+
+fn child(t: &Tree, i: usize) -> (row: Child)
+    needs(@(i < 16))
+    gives(@Found(model!(t), i, model!(row)))
+{
+    let tree = Tree::model(snap!(t));
+    let s = &t.root.as_slice();
+    let source = project(snapshots(snap!(s)), |v: Snap<Child>| Child::model(v));
+    let _proj = project_length(snapshots(snap!(s)), |v: Snap<Child>| Child::model(v));
+    let _size: @(length(source) === 16) = _;
+    let _eq: @(source === tree.root) = _;
+    let _len: @(length(tree.root) === 16) = same_length<ModelOf<Child>>(_eq, 16, _size);
+    let page = s[i];
+    let _read =
+        project_read(snapshots(snap!(s)), |v: Snap<Child>| Child::model(v), model!(i))(_, _);
+    let from_slice: @(model!(page) === read_at<ModelOf<Child>>(source, i, _)) = _;
+    let _page: @(model!(page) === read_at<ModelOf<Child>>(tree.root, i, _)) =
+        cell<ModelOf<Child>>(_eq, model!(i), Child::model(snap!(page)), _, _, from_slice);
+    let _present: @Found(model!(t), i, model!(page)) = Found::Here @ (_, _page);
+    page
+}
+
+fn read_key(page: &Child, j: usize) -> (x: u32)
+    needs(@(j < 8))
+    gives(
+        @(length(page_keys(model!(page))) === 8),
+        @(x === read_at<Nat>(page_keys(model!(page)), j, _)),
+    )
+{
+    let keys = &page.keys.as_slice();
+    let values = project(snapshots(snap!(keys)), |v: Snap<u32>| u32::model(v));
+    let _bound = project_length(snapshots(snap!(keys)), |v: Snap<u32>| u32::model(v));
+    let _eight: @(length(values) === 8) = _;
+    let contents: @(values === page_keys(model!(page))) = prove!(_)
+        by |g: std::proof::Goal| g.open(names!(page_keys)).check();
+    let _key_len = same_length<Nat>(contents, 8, _eight);
+    let x = keys[j];
+    let _at = project_read(snapshots(snap!(keys)), |v: Snap<u32>| u32::model(v), model!(j))(_, _);
+    let from_slice: @(x === read_at<Nat>(values, j, _)) = _;
+    let _kx = cell<Nat>(contents, model!(j), model!(x), _, _, from_slice);
+    x
 }

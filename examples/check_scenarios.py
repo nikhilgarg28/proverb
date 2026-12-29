@@ -216,6 +216,54 @@ def reject_late_fit(driver, root, path, edited):
     print("allocators missing first-fit guarantee caught in first_fit", flush=True)
 
 
+def reject_invented_key(driver, root):
+    """A value in the interval is insufficient. Require evidence of a used slot."""
+    path = root / "src" / "impl.prvb"
+    source = path.read_bytes()
+    start = source.index(b"let stored: @(key ===")
+    end = source.index(b"used += 1;", start)
+    # Change the value and its claimed witness, leaving the scan bounds intact.
+    original = source[start:end]
+    changed, count = re.subn(rb"\bkey\b", b"low", original)
+    if count != 4:
+        raise ValueError("expected the read, membership claim and write")
+    edited = source[:start] + changed + source[end:]
+    require_rejection(driver, root, path, edited, edited.index(b"prove!(_)", start))
+    print("bplus invented in-range value rejected at the leaf read", flush=True)
+
+    # Keep the number of guarantees and the implementation intact. Only
+    # the last public claim changes, so hits(0, _) still has the same arity.
+    spec = root / "src" / "spec.prvb"
+    public = spec.read_bytes()
+    post = b"j < written ==> Member(model!(tree), final!(out)[j])"
+    if source.count(post) != 1 or public.count(post) != 1:
+        raise ValueError("expected the membership guarantee of scan")
+    for file, content in [(spec, public), (path, source)]:
+        file.write_bytes(content.replace(post, b"j < written ==> true"))
+    manifest = root / "Proverb.toml"
+    subprocess.run([driver, "check", "--lib", "--manifest-path", manifest], check=True)
+    client = root / "tests" / "index.prvb"
+    index = client.read_bytes()
+    goal = index.index(b"Some(out[0])", index.index(b"fn first_in_range("))
+    result = subprocess.run(
+        [driver, "test", "--manifest-path", manifest, "--test", "index", "--json"],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    )
+    expect_rejection_at(result, client, goal)
+    spec.write_bytes(public)
+    path.write_bytes(source)
+    print("bplus missing membership guarantee caught at the external return", flush=True)
+
+
+def expect_rejection_at(result, path, goal):
+    errors = [json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")]
+    if result.returncode != 1 or not any(
+        e.get("code") == "P0312" and Path(e["file"]) == path and e["primary"]["start"] == goal
+        for e in errors
+    ):
+        raise RuntimeError(f"expected P0312 in {path} at {goal}, got\n{result.stdout}")
+
+
 def require_rejection(driver, root, path, edited, goal):
     source = path.read_bytes()
     path.write_bytes(edited)
@@ -223,12 +271,7 @@ def require_rejection(driver, root, path, edited, goal):
         [driver, "check", "--lib", "--manifest-path", root / "Proverb.toml", "--json"],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
     )
-    errors = [json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")]
-    if result.returncode != 1 or not any(
-        e.get("code") == "P0312" and Path(e["file"]) == path and e["primary"]["start"] == goal
-        for e in errors
-    ):
-        raise RuntimeError(f"expected P0312 in {path} at {goal}, got\n{result.stdout}")
+    expect_rejection_at(result, path, goal)
     path.write_bytes(source)
 
 
@@ -248,6 +291,8 @@ def exercise(driver, package, proofs):
         if package == "lz4":
             reject_cut_extension(driver, root)
             reject_length_only(driver, root)
+        if package == "bplus":
+            reject_invented_key(driver, root)
         if package == "json":
             reject_always_none(driver, root)
         edited = source.replace(original, replacement)

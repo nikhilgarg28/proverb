@@ -184,3 +184,38 @@ fn vector_oracle() needs(Abort) {
         step += 1;
     }
 }
+
+// This client can promise membership with only one slot of output space.
+fn first_in_range(tree: &bplus::Tree, low: u32, high: u32) -> (r: Option<u32>)
+    gives(
+        @(
+            match r {
+                None => true,
+                Some(k) => bplus::api::Member(model!(tree), k) && low <= k && k < high,
+            }
+        ),
+    )
+{
+    let mut one = [0u32; 1];
+    let mut out = &mut one[..];
+    let n # (_, _, bounds, hits) = bplus::scan(&tree, low, high, &mut out);
+    if n == 0 {
+        return None;
+    }
+    let _bounds = bounds(0, _);
+    let _present = hits(0, _);
+    Some(out[0])
+}
+
+#[test]
+fn first_across_pages() needs(Abort) {
+    let mut t = bplus::new();
+    let mut i = 0u32;
+    while i < 20 {
+        assert(bplus::insert(&mut t, i + i) == Some(true));
+        i += 1;
+    }
+    assert(first_in_range(&t, 9, 20) == Some(10));
+    assert(first_in_range(&t, 10, 12) == Some(10));
+    assert(first_in_range(&t, 11, 12).is_none());
+}

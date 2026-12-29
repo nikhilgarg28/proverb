@@ -31,11 +31,13 @@ of operations, for arbitrary slice lengths, contents and valid cuts.
 The original leaf retains inactive bytes after a split. The proof relies
 only on its active prefix.
 
-Every scan result lies in the requested half-open interval. In particular,
-two scans meeting at a pivot cannot return a key in common. These facts
-hold on return. Global tree ordering, the set of keys recovered after
-updates, and completeness of scans are checked by [tests](tests/index.prvb).
-The [diary](DIARY.md) shows a boundary mistake that passed the proofs.
+Every scan result lies in the requested half-open interval and occurs in
+a used slot of an active leaf. Two scans meeting at a pivot cannot
+return a key in common. The [one-slot client](tests/index.prvb#L189)
+carries the membership guarantee out of the scanner. Global ordering,
+the effect of updates and completeness of scans are still checked by
+[tests](tests/index.prvb). The [diary](DIARY.md#proving-scan-membership)
+shows which mistakes the proofs catch.
 
 ## Checks
 

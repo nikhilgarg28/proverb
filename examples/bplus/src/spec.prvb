@@ -1,6 +1,6 @@
-use super::Tree;
+use super::{Tree, Child};
 pub use super::index::{new, leaves, insert, remove, contains};
-use std::logical::{List, Model, length, snapshots, read_at};
+use std::logical::{List, Model, ModelOf, length, snapshots, read_at};
 
 pub type Page = List<Snap<u32>>;
 
@@ -44,14 +44,26 @@ pub logic fn reassembled(
     joined: @Run(right, 0, after, cut, length(right)),
 ) -> @Run(before, 0, after, 0, length(before));
 
+// A used slot of a leaf reachable from this root holds the key.
+
+pub prop Member(t: ModelOf<Tree>, x: Nat) {
+    At(i: Nat, j: Nat, page: ModelOf<Child>) => {
+        i < t.count && i < length(t.root) && page === read_at<ModelOf<Child>>(t.root, i, _)
+            && j < page.used
+            && j < length(page.keys)
+            && x === read_at<Nat>(page.keys, j, _)
+    }
+}
+
 // Scan [low, high) in key order, stopping when the buffer fills.
-// The proof covers the bounds of each result. The vector oracle checks
+// The proof covers membership and bounds. The vector oracle checks
 // order, duplicates and missing keys across page boundaries.
 pub fn scan(tree: &Tree, low: u32, high: u32, out: &mut [u32]) -> (written: usize)
     gives(
         @(final!(out).len() === out.len()),
         @(written <= out.len()),
         @(forall |j: Nat| j < written ==> (low <= final!(out)[j] && final!(out)[j] < high)),
+        @(forall |j: Nat| j < written ==> Member(model!(tree), final!(out)[j])),
     );
 
 // Scenario template. Proverb checks the completed copy in impl.prvb.

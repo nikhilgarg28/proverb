@@ -212,7 +212,7 @@ public operations separate from any private representation lemma.
 | Hash map | [Proved for unequal keys](hashmap/DIARY.md#keeping-another-key-readable), including colliding deletions. Absence of a removed key needs a separate law and a condition on duplicates. |
 | JSON | [Proved for singleton counters](json/DIARY.md#making-success-part-of-the-spec) with room for the digits. The external caller also constructs requests independently. |
 | LZ4 | [Proved for both encoders](lz4/DIARY.md#a-round-trip-for-every-literal-length) at every fitting input length. Compressed blocks with matches still need acceptance tests. |
-| B+ tree | Every eligible key appears exactly once in the scan, in order and subject to the result limit. |
+| B+ tree | [Proved membership](bplus/DIARY.md#proving-scan-membership) of every emitted key. Next, prove that the scan returns the ordered prefix of eligible keys up to the buffer limit. |
 | Allocator | [Proved first fit](allocators/DIARY.md#proving-first-fit) for every permitted width. A client can use a released block to bound the next result. |
 
 ### 6. Evaluate proof tests and specification mutation
@@ -222,6 +222,8 @@ all ten functions outside eleven proof blocks. A deletion to `Empty`
 used to pass the verifier and fail the client. It now fails at the proof
 of passage through the changed slot. A second mutation leaves the
 deleted entry in place. That still verifies and fails a client.
+The tree rejects an invented key at the leaf read. Removing only
+the membership promise breaks the one-slot client at its return.
 The allocator now rejects a later fit at the return. Withholding
 the ordering guarantee alone breaks the first-fit scenario.
 LZ4 now checks a scenario without holes. Withholding the public

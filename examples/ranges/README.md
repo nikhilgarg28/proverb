@@ -23,7 +23,7 @@ The library still has to establish the physical bounds where the
 
 | Client | What became simpler | What stayed local | Tests passed |
 |---|---|---|---:|
-| [B+ tree](bplus.patch) | Reassemble the suffix, then join it to the prefix | Size transport and a read at the current index | 4 |
+| [B+ tree](bplus.patch) | Reassemble the suffix, then join it to the prefix | Size transport and a read at the current index | 5 |
 | [LZ4](lz4.patch) | Chain the history through each write | Overlapping matches need a recurrence on the current output | 10 |
 | [Allocator](allocators.patch) | Carry any disjoint interval through two operations | Showing disjointness and the value painted inside | 6 |
 
