@@ -292,17 +292,25 @@ pub struct Rec {
     _seal: (),
     pub copyable: bool,
     pub width: Nat,
+    // Is it the record of a place for atomic steps? Then nothing reads the
+    // place plainly while a step may be made there.
+    pub steps: bool,
 }
 
 // The footprint of an old record is needed even when the next write has
 // a different type. Only this module may supply the width to the constructor.
 #[attr(Lang { item: "typed.record.mk" })]
-logic fn pack_record<T: ?Discard + ?Send>(v: Snap<T>, copyable: bool, width: Nat) -> Rec {
+logic fn pack_record<T: ?Discard + ?Send>(
+    v: Snap<T>,
+    copyable: bool,
+    width: Nat,
+    steps: bool,
+) -> Rec {
     ..
 }
 
 pub logic fn rec_of<T: ?Discard + ?Send>(v: Snap<T>, copyable: bool) -> Rec {
-    pack_record<T>(v, copyable, layout_size<T>())
+    pack_record<T>(v, copyable, layout_size<T>(), false)
 }
 
 // The type that the record of a place for atomic steps on a `T` is of. It is
@@ -315,7 +323,7 @@ struct AtomicPlace<T: Typed> {
 // value, which only a step can learn (`mach.atomic.step`). No value of a
 // program has this record, so no plain access of the place has a proof.
 pub logic fn atomic_rec<T: Typed>() -> Rec {
-    pack_record<AtomicPlace<T>>(snap!(AtomicPlace { _seal: () }), false, layout_size<T>())
+    pack_record<AtomicPlace<T>>(snap!(AtomicPlace { _seal: () }), false, layout_size<T>(), true)
 }
 
 // What atomic steps read and write: a number, or a pointer.
@@ -328,6 +336,16 @@ pub enum Word {
 pub logic fn record_width<T: ?Discard + ?Send>(v: Snap<T>, cp: bool) -> @(
     rec_of(v, cp).width === layout_size<T>()
 ) {
+    _
+}
+
+pub logic fn record_plain<T: ?Discard + ?Send>(v: Snap<T>, cp: bool) -> @(
+    rec_of(v, cp).steps === false
+) {
+    _
+}
+
+pub logic fn record_steps<T: Typed>() -> @(atomic_rec<T>().steps === true) {
     _
 }
 

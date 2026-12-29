@@ -14657,6 +14657,29 @@ logic fn used_right(
     logical::subst(swap, |z: HeapStake| used((v.recs)(l), (z.cell)(l), w) === true, one)
 }
 
+// Two cells that are not one.
+logic fn cells_apart(
+    v: View,
+    x: HeapStake,
+    y: HeapStake,
+    b: Addr,
+    l: Loc,
+    w: Nat,
+    m: Loc,
+    u: Nat,
+    h: @(agrees(v, hjoin(x, y))),
+    hx: @(sides_have((x.cell)(l), w) === true),
+    hy: @(sides_have((y.cell)(m), u) === true),
+    at: @(reaches(l, w, b)),
+    to: @(reaches(m, u, b)),
+    two: @(typed::same(l, m) === false),
+) -> @(true === false) {
+    let u2 = used_left(v, x, y, l, w, hx);
+    let u3 = used_right(v, x, y, m, u, hy);
+    let all: @(unfold!(apart(v, hjoin(x, y).cell))) = books_apart(v, hjoin(x, y), h);
+    both_reach(l, w, m, u, b, at, to, all(l)(w)(m)(u)(u2)(u3)(two))
+}
+
 // Two cells, one of them held whole.
 logic fn cell_and_cell(
     v: View,
@@ -14691,10 +14714,7 @@ logic fn cell_and_cell(
         )
     } else {
         let u1 = whole_has((x.cell)(l), w, _);
-        let u2: @(used((v.recs)(l), (hjoin(x, y).cell)(l), w) === true) = used_left(v, x, y, l, w, u1);
-        let u3: @(used((v.recs)(m), (hjoin(x, y).cell)(m), u) === true) = used_right(v, x, y, m, u, _);
-        let all: @(unfold!(apart(v, hjoin(x, y).cell))) = books_apart(v, hjoin(x, y), h);
-        both_reach(l, w, m, u, b, _, _, all(l)(w)(m)(u)(u2)(u3)(_))
+        cells_apart(v, x, y, b, l, w, m, u, h, u1, _, _, _, _)
     }
 }
 
@@ -14937,5 +14957,246 @@ logic fn change_more(
                 }
             },
         },
+    }
+}
+
+// One side of a cell lets its holder read the cell plainly, or make atomic
+// steps on it, as the record there says. Never both, since the other side may
+// be with somebody else.
+logic fn part_is(p: CellPart, w: Nat, steps: bool) -> bool {
+    match p {
+        CellPart::Nothing => false,
+        CellPart::Whole(sz, _, s) => match s {
+            Option::None => false,
+            Option::Some(r) => if decide!(sz === w) {
+                decide!(r.steps === steps)
+            } else {
+                false
+            },
+        },
+        CellPart::Bad => false,
+    }
+}
+
+logic fn sides_are(p: CellSides, w: Nat, steps: bool) -> bool {
+    either(part_is(p.left, w, steps), part_is(p.right, w, steps))
+}
+
+logic fn part_is_has(p: CellPart, w: Nat, steps: bool) -> @(
+    part_is(p, w, steps) === true ==> part_has(p, w) === true
+) {
+    match p {
+        CellPart::Nothing => |h| h,
+        CellPart::Bad => |_h| _,
+        CellPart::Whole(sz, _, s) => match s {
+            Option::None => |h| absurd(part_has(p, w) === true, prove!(_) by |g: Goal| g.search(names!(part_is))),
+            Option::Some(_) => if decide!(sz === w) {
+                |_h| _
+            } else {
+                |h| absurd(part_has(p, w) === true, prove!(_) by |g: Goal| g.search(names!(part_is)))
+            },
+        },
+    }
+}
+
+logic fn sides_are_have(p: CellSides, w: Nat, steps: bool) -> @(
+    sides_are(p, w, steps) === true ==> sides_have(p, w) === true
+) {
+    either_map(
+        part_is(p.left, w, steps),
+        part_is(p.right, w, steps),
+        part_has(p.left, w),
+        part_has(p.right, w),
+        part_is_has(p.left, w, steps),
+        part_is_has(p.right, w, steps),
+    )
+}
+
+logic fn steps_of(s: Option<Rec>) -> bool {
+    match s {
+        Option::None => false,
+        Option::Some(r) => r.steps,
+    }
+}
+
+logic fn is_steps(
+    sz: Nat,
+    al: Nat,
+    s: Option<Rec>,
+    w: Nat,
+    steps: bool,
+    h: @(part_is(CellPart::Whole(sz, al, s), w, steps) === true),
+) -> @(steps_of(s) === steps) {
+    match s {
+        Option::None => absurd(
+            steps_of(Option::None) === steps,
+            prove!(_) by |g: Goal| g.search(names!(part_is)),
+        ),
+        Option::Some(_) => prove!(_) by |g: Goal| g.search(names!(part_is, steps_of)),
+    }
+}
+
+// The two sides of a cell name one record, so they can't be for both.
+logic fn parts_differ(
+    b: Option<Block>,
+    r: Option<Rec>,
+    off: Nat,
+    p: CellPart,
+    q: CellPart,
+    w: Nat,
+    u: Nat,
+    hp: @(part_is(p, w, false) === true),
+    hq: @(part_is(q, u, true) === true),
+    one: @(piece_ok(b, r, off, p)),
+    two: @(piece_ok(b, r, off, q)),
+) -> @(true === false) {
+    match p {
+        CellPart::Nothing => prove!(_) by |g: Goal| g.search(names!(part_is)),
+        CellPart::Bad => prove!(_) by |g: Goal| g.search(names!(part_is)),
+        CellPart::Whole(_sz, _al, s) => match q {
+            CellPart::Nothing => prove!(_) by |g: Goal| g.search(names!(part_is)),
+            CellPart::Bad => prove!(_) by |g: Goal| g.search(names!(part_is)),
+            CellPart::Whole(_sy, _am, t) => {
+                let first: @(steps_of(s) === false) = is_steps(_sz, _al, s, w, false, hp);
+                let second: @(steps_of(t) === true) = is_steps(_sy, _am, t, u, true, hq);
+                let e1: @(r === s) = prove!(_) by |g: Goal| g.search(names!(piece_ok));
+                let e2: @(r === t) = prove!(_) by |g: Goal| g.search(names!(piece_ok));
+                let st: @(s === t) = logical::trans(logical::sym(e1), e2);
+                let both: @(steps_of(t) === false) =
+                    logical::subst(st, |z: Option<Rec>| steps_of(z) === false, first);
+                let no: @(false === true) = logical::trans(logical::sym(both), second);
+                unreachable(_)
+            }
+        },
+    }
+}
+
+// One stake reads a cell plainly and another makes steps there.
+logic fn sides_differ(
+    b: Option<Block>,
+    r: Option<Rec>,
+    off: Nat,
+    p: CellSides,
+    q: CellSides,
+    w: Nat,
+    u: Nat,
+    hp: @(sides_are(p, w, false) === true),
+    hq: @(sides_are(q, u, true) === true),
+    one: @(cell_ok(b, r, off, p)),
+    two: @(cell_ok(b, r, off, q)),
+) -> @(true === false) {
+    let k1: @(piece_ok(b, r, off, p.left) && piece_ok(b, r, off, p.right)) = one;
+    let k2: @(piece_ok(b, r, off, q.left) && piece_ok(b, r, off, q.right)) = two;
+    if part_is(p.left, w, false) {
+        if part_is(q.left, u, true) {
+            parts_differ(b, r, off, p.left, q.left, w, u, _, _, _, _)
+        } else {
+            let other: @(part_is(q.right, u, true) === true) = prove!(_)
+                by |g: Goal| g.search(names!(sides_are, either));
+            parts_differ(b, r, off, p.left, q.right, w, u, _, other, _, _)
+        }
+    } else {
+        let mine: @(part_is(p.right, w, false) === true) = prove!(_)
+            by |g: Goal| g.search(names!(sides_are, either));
+        if part_is(q.left, u, true) {
+            parts_differ(b, r, off, p.right, q.left, w, u, mine, _, _, _)
+        } else {
+            let other: @(part_is(q.right, u, true) === true) = prove!(_)
+                by |g: Goal| g.search(names!(sides_are, either));
+            parts_differ(b, r, off, p.right, q.right, w, u, mine, other, _, _)
+        }
+    }
+}
+
+logic fn uses_cell(x: HeapStake, b: Addr, l: Loc, w: Nat, steps: bool) -> Prop {
+    sides_are((x.cell)(l), w, steps) === true && reaches(l, w, b)
+}
+
+// Some cell with `b` in it is one that `x` may read plainly, or step on.
+logic fn may_use(x: HeapStake, b: Addr, steps: bool) -> Prop {
+    exists |l: Loc| exists |w: Nat| uses_cell(x, b, l, w, steps)
+}
+
+logic fn use_looks(x: HeapStake, b: Addr, steps: bool, h: @(may_use(x, b, steps))) -> @(
+    may_look(x, b)
+) {
+    let some: @(exists |l: Loc| exists |w: Nat| uses_cell(x, b, l, w, steps)) = h;
+    match some {
+        Exists::Witness(l) @ more => match more {
+            Exists::Witness(w) @ at => {
+                let c: @(sides_are((x.cell)(l), w, steps) === true && reaches(l, w, b)) = at;
+                let side = sides_are_have((x.cell)(l), w, steps)(_);
+                let one: @(reads_cell(x, b, l, w)) = _;
+                let in_w: @(exists |w: Nat| reads_cell(x, b, l, w)) = Exists::Witness(w) @ one;
+                let in_l: @(exists |l: Loc| exists |w: Nat| reads_cell(x, b, l, w)) =
+                    Exists::Witness(l) @ in_w;
+                let found: @(unfold!(may_look(x, b))) = Or::Right @ in_l;
+                found
+            }
+        },
+    }
+}
+
+// Nobody reads a cell plainly where somebody else makes steps.
+logic fn use_apart(
+    v: View,
+    x: HeapStake,
+    y: HeapStake,
+    b: Addr,
+    h: @(agrees(v, hjoin(x, y))),
+    hx: @(may_use(x, b, false)),
+    hy: @(may_use(y, b, true)),
+) -> @(true === false) {
+    let kx: @(exists |l: Loc| exists |w: Nat| uses_cell(x, b, l, w, false)) = hx;
+    let ky: @(exists |l: Loc| exists |w: Nat| uses_cell(y, b, l, w, true)) = hy;
+    match kx {
+        Exists::Witness(l) @ xl => match xl {
+            Exists::Witness(w) @ xw => match ky {
+                Exists::Witness(m) @ ym => match ym {
+                    Exists::Witness(u) @ yu => cells_differ(v, x, y, b, l, w, m, u, h, xw, yu),
+                },
+            },
+        },
+    }
+}
+
+logic fn cells_differ(
+    v: View,
+    x: HeapStake,
+    y: HeapStake,
+    b: Addr,
+    l: Loc,
+    w: Nat,
+    m: Loc,
+    u: Nat,
+    h: @(agrees(v, hjoin(x, y))),
+    hx: @(uses_cell(x, b, l, w, false)),
+    hy: @(uses_cell(y, b, m, u, true)),
+) -> @(true === false) {
+    let c: @(sides_are((x.cell)(l), w, false) === true && reaches(l, w, b)) = hx;
+    let d: @(sides_are((y.cell)(m), u, true) === true && reaches(m, u, b)) = hy;
+    if typed::same(l, m) {
+        let e = typed::same_eq(l, m, _);
+        let here: @(sides_are((y.cell)(l), u, true) === true) =
+            logical::subst(logical::sym(e), |q: Loc| sides_are((y.cell)(q), u, true) === true, _);
+        let turned: @(agrees(v, hjoin(y, x))) =
+            logical::subst(hcomm(x, y), |z: HeapStake| agrees(v, z), h);
+        sides_differ(
+            (v.blocks)(l.addr().blk),
+            (v.recs)(l),
+            l.addr().off,
+            (x.cell)(l),
+            (y.cell)(l),
+            w,
+            u,
+            _,
+            here,
+            books_cell(v, x, agrees_drop(v, x, y, h), l),
+            books_cell(v, y, agrees_drop(v, y, x, turned), l),
+        )
+    } else {
+        let hl = sides_are_have((x.cell)(l), w, false)(_);
+        let hm = sides_are_have((y.cell)(m), u, true)(_);
+        cells_apart(v, x, y, b, l, w, m, u, h, hl, hm, _, _, _)
     }
 }
