@@ -5491,9 +5491,140 @@ partial def entry (K : Logic KTm KTy) (P : Program) (result loan : Bool)
 
 end MatchParts
 
+namespace Protection
+
+abbrev Field := String × Ty
+
+/-- No implicit decomposition of a nominal or abstract type. A logical
+argument is erased data in the Core grammar. A runtime permission,
+including one with only logical fields, has its own nominal type. -/
+inductive Treatment where
+  | data
+  | pure
+  | intact
+  | refuse
+  deriving DecidableEq
+
+def treatment : Ty → Treatment
+  | .int .. | .bool | .char | .float .. => .data
+  | .logical (.ty _) _ | .tuple [] _ => .pure
+  | .ptr .. | .named .. | .param .. | .tuple .. | .array .. | .assoc .. => .intact
+  | .never | .const .. | .any .. | .slice .. | .str | .fnPtr .. | .externFn ..
+  | .logical .. => .refuse
+
+/-- The compiler's output indexes the original values. An empty
+occurrence list is different from failure to classify. -/
+def select (i : Nat) : List Field → Option (List (Nat × Ty))
+  | [] => some []
+  | (_, t) :: fs => do
+    let rest ← select (i+1) fs
+    match treatment t with
+    | .refuse => none
+    | .data | .pure => return rest
+    | .intact => return (i,t) :: rest
+
+/-- No caller supplied bit can open a nominal barrier. The fixed-layout
+record rule also excludes sealed declarations outside their own scope.
+An unknown representation is only eligible as an intact slot. -/
+def opens (d : StructDecl) : Bool :=
+  d.fixedLayout && !d.cAbi && d.plain && !d.linear && d.drop.isNone && !d.phantom
+
+/-- Independently check the ordinary Core classification before a
+field can be omitted. Opaque and unknown types never need this test. -/
+def checkedLeaf (P : Program) (t : Ty) : Bool :=
+  match treatment t with
+  | .data | .pure => isCopy P t && isPlain P t
+  | _ => true
+
+def record (P : Program) (m : Option String) (t : Ty) : Option (List (Nat × Ty)) := do
+  let .named name .. := t | none
+  let d ← P.structs.find? (·.name == name)
+  if opens d && !isSealedFrom P t m then
+    let fs ← fieldsOf P t
+    if fs.all (fun f => checkedLeaf P f.2) then select 0 fs else none
+  else none
+
+/-- Layout of a pointer does not depend on what it points to. An enum
+payload counts as a struct in its own right. -/
+def components (P : Program) (t : Ty) : Option (List Ty) := do
+  match t with
+  | .array elem _ => return [elem]
+  | .tuple elements _ => return elements
+  | .named name .. =>
+    if let some variants := variantsOf P t then
+      let d ← P.enums.find? (·.name == name)
+      return d.tag.toList ++ variants.map (fun v => .tuple v.2 [])
+    return (← fieldsOf P t).map Prod.snd
+  | .int .. | .bool | .char | .float .. | .ptr .. | .logical (.ty _) _ => return []
+  | .never | .const .. | .any .. | .slice .. | .str | .fnPtr .. | .externFn ..
+  | .logical .. | .param .. | .assoc .. => none
+
+/-- A finite derivation bounds the depth. Refuse symbolic or incomplete
+layouts here, and do not use a fallback size. -/
+def fitsAt (P : Program) : Nat → Ty → Bool
+  | 0, _ => false
+  | fuel+1, t =>
+    match Storage.bytesOf P t, components P t with
+    | .ok (n,_), some children => decide (n ≤ P.maxSize) && children.all (fitsAt P fuel)
+    | _, _ => false
+
+/-- Restrict the initial rule to primitive data or accessible records
+whose fields have no opaque occurrences. A unit field has no children.
+A scalar contributes one typed leaf at offset zero. -/
+def exposed (K : Logic KTm KTy) (P : Program) (m : Option String) (T : Ty)
+    (v : KTm) : Option (List (Ty × KTm)) := do
+  match treatment T with
+  | .data => return [(T,v)]
+  | .intact =>
+    let [] ← record P m T | none
+    let fs ← fieldsOf P T
+    return fs.filterMap fun (n,t) =>
+      if treatment t == .data then some (t,K.part v (.field n)) else none
+  | _ => none
+
+/-- The name in a hand-written Core program could belong to another
+definition. Only a sealed proposition can have an image introduction.
+The checker never reads the private value of an opaque definition. -/
+def relationType : Nat → ProofKernel.Term → Bool
+  | 0, .sort 0 => true
+  | n+1, .pi _ rest => relationType n rest
+  | _, _ => false
+
+def installed (P : Program) : Bool :=
+  (P.definitions.find? (·.name == "foundation::mem::reinterprets")).any
+    fun d => d.opaqueBody && relationType 18 d.type
+
+/-- This supplies a conditional theorem. The proof argument itself
+still checks at the original proposition in both judgments. -/
+def introduction (K : Logic KTm KTy) (P : Program) (m : Option String)
+    (σ : Inst KTm KTy) (goal : KTy) : Option KTy := do
+  let .ty p := goal | none
+  let ("foundation::mem::reinterprets",args) ← MatchParts.call p [] | none
+  guard (args.length == 18 && installed P)
+  let find (t : KTm) := σ.types.find? fun (_, T) => exactTerm P T == t
+  let (_, A) ← find (← args[4]?)
+  let (_, B) ← find (← args[12]?)
+  let (x,y) := (← args[16]?, ← args[17]?)
+  guard (MatchParts.relation P "foundation::mem::reinterprets" A B [x,y] == p)
+  guard (fitsAt P 64 A && fitsAt P 64 B)
+  if A == B then return .ty (.pi (eq (image P A) x y) (p.lift 1 0))
+  let layout ← (Storage.bytesOf P A).toOption
+  guard (layout == (← (Storage.bytesOf P B).toOption))
+  let left ← exposed K P m A x
+  let right ← exposed K P m B y
+  guard (left.length == right.length)
+  let goals ← (left.zip right).mapM fun ((t,a),(u,b)) => do
+    guard (t == u)
+    return eq (image P t) a b
+  return .ty (.pi (MatchParts.all goals) (p.lift 1 0))
+
+end Protection
+
 def logic (P : Program) : Logic KTm KTy :=
   let K := baseLogic P
-  { K with partsEntry := fun result loan m L σ a => (MatchParts.entry K P result loan m L σ a).getD a }
+  { K with
+    partsEntry := fun result loan m L σ a => (MatchParts.entry K P result loan m L σ a).getD a
+    imageIntro := Protection.introduction K P }
 
 mutual
 /-- A runtime type determines its entry once it has no type parameter or

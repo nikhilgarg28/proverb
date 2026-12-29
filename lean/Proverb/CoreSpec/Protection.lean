@@ -9,43 +9,13 @@ also preserves its type and provenance). This never authorizes a load.
 -/
 namespace Proverb.CoreSpec.Kernel.Protection
 
-abbrev Field := String × Ty
-
-/-- No implicit decomposition of a nominal or abstract type. A logical
-argument is erased data in the Core grammar. A runtime permission,
-including one with only logical fields, has its own nominal type. -/
-inductive Treatment where
-  | data
-  | pure
-  | intact
-  | refuse
-  deriving DecidableEq
-
-def treatment : Ty → Treatment
-  | .int .. | .bool | .char | .float .. => .data
-  | .logical (.ty _) _ => .pure
-  | .ptr .. | .named .. | .param .. | .tuple .. | .array .. | .assoc .. => .intact
-  | .never | .const .. | .any .. | .slice .. | .str | .fnPtr .. | .externFn ..
-  | .logical .. => .refuse
-
 /-- An independent account of duties. A full value of an opaque type
 may carry *any* finite sequence, including several equal duties and
 occurrences with no stake. The slot index distinguishes equal fields.
 Rejecting a type is always safe. -/
 def duties {α : Type} (atSlot : Nat → Ty → List α) (i : Nat) : Ty → List α
-  | .int .. | .bool | .char | .float .. | .logical (.ty _) _ => []
+  | .int .. | .bool | .char | .float .. | .logical (.ty _) _ | .tuple [] _ => []
   | t => atSlot i t
-
-/-- The compiler's output indexes the original values. An empty
-occurrence list is different from failure to classify. -/
-def select (i : Nat) : List Field → Option (List (Nat × Ty))
-  | [] => some []
-  | (_, t) :: fs => do
-    let rest ← select (i+1) fs
-    match treatment t with
-    | .refuse => none
-    | .data | .pure => return rest
-    | .intact => return (i,t) :: rest
 
 def held {α : Type} (atSlot : Nat → Ty → List α) (i : Nat) : List Field → List α
   | [] => []
@@ -55,6 +25,7 @@ private theorem leaf {α : Type} (f : Nat → Ty → List α) (i : Nat) (t : Ty)
     (ok : treatment t ≠ .refuse) :
     duties f i t = if treatment t = .intact then f i t else [] := by
   cases t <;> try rfl
+  case tuple ts ps => cases ts <;> rfl
   case logical ty form => cases ty <;> simp_all [treatment, duties]
   all_goals simp [treatment] at ok
 
@@ -76,27 +47,6 @@ theorem complete {α : Type} (f : Nat → Ty → List α) (fs : List Field)
         subst plan
         rw [held, leaf f i t (by simp [a])]
         simp [a, r]
-
-/-- No caller supplied bit can open a nominal barrier. The fixed-layout
-record rule also excludes sealed declarations outside their own scope.
-An unknown representation is only eligible as an intact slot. -/
-def opens (d : StructDecl) : Bool :=
-  d.fixedLayout && !d.cAbi && d.plain && !d.linear && d.drop.isNone && !d.phantom
-
-/-- Independently check the ordinary Core classification before a
-field can be omitted. Opaque and unknown types never need this test. -/
-def checkedLeaf (P : Program) (t : Ty) : Bool :=
-  match treatment t with
-  | .data | .pure => isCopy P t && isPlain P t
-  | _ => true
-
-def record (P : Program) (m : Option String) (t : Ty) : Option (List (Nat × Ty)) := do
-  let .named name .. := t | none
-  let d ← P.structs.find? (·.name == name)
-  if opens d && !isSealedFrom P t m then
-    let fs ← fieldsOf P t
-    if fs.all (fun f => checkedLeaf P f.2) then select 0 fs else none
-  else none
 
 theorem shield (d : StructDecl)
     (h : d.linear = true ∨ d.drop ≠ none ∨ d.phantom = true ∨ d.plain = false ∨ d.cAbi = true) :

@@ -23,6 +23,39 @@ private def barriers (base : Program) : Bool := Id.run do
   unless inspect {header with sealed := some "vault"} (some "vault") == some [] do return false
   return true
 
+private def introductions (base : Program) : Bool := Id.run do
+  let sealedRecord := { header with fields := [("n",word),("seal",.tuple [] [])], sealed := some "vault" }
+  let rec telescope (n : Nat) : Proverb.ProofKernel.Term :=
+    match n with
+    | 0 => .sort 0
+    | k+1 => .pi (.sort 0) (telescope k)
+  let relation : Proverb.ProofKernel.Definition :=
+    {name := "foundation::mem::reinterprets", type := telescope 18,
+     value := .constant "True" [], opaqueBody := true}
+  let P := {base with structs := [sealedRecord], definitions := [relation]}
+  let K := logic P
+  let dst := named "Header"
+  let σ : Inst KTm KTy := {types := [("A",word),("B",dst)]}
+  let goal := fun y => MatchParts.relation P "foundation::mem::reinterprets" word dst [.var "x",y]
+  let p := goal (.var "y")
+  if (K.imageIntro (some "client") σ (.ty p)).isSome then return false
+  for ds in [[], [{relation with opaqueBody := false}], [{relation with type := telescope 17}]] do
+    let changed := {P with definitions := ds}
+    if ((logic changed).imageIntro (some "vault") σ (.ty p)).isSome then return false
+  let intro := K.imageIntro (some "vault") σ
+  let some (.ty (.pi cond result)) := intro (.ty p) | return false
+  unless cond == eq (image P word) (.var "x") (K.part (.var "y") (.field "n"))
+      && result == p.lift 1 0 do return false
+  -- The binder is about this witness, never a convenient alternative.
+  if intro (.ty (goal (.var "z"))) == intro (.ty p) then return false
+  let some (_,args) := MatchParts.call p [] | return false
+  let forged := apps (c "foundation::mem::reinterprets") (args.set 0 (c "Bool"))
+  if (intro (.ty forged)).isSome then return false
+  let protectedDecl := {sealedRecord with fields := [("n",word),("seal",.tuple [.tuple [] []] [])]}
+  let Q := {P with structs := [protectedDecl]}
+  let altered := MatchParts.relation Q "foundation::mem::reinterprets" word dst [.var "x",.var "y"]
+  return ((logic Q).imageIntro (some "vault") σ (.ty altered)).isNone
+
 private def nested (base : Program) : Bool := Id.run do
   let decl (name : String) (ty : Ty) : StructDecl :=
     {name, fixedLayout := true, plain := true, coerceField := some 0,
@@ -97,6 +130,7 @@ def main : IO UInt32 := do
   let env ← Proverb.ProofKernel.initial
   let P : Program := {env}
   unless barriers P do IO.println "FAIL nominal barriers"; return 1
+  unless introductions P do IO.println "FAIL scoped image theorem"; return 1
   unless nested P do IO.println "FAIL nested proof witnesses"; return 1
   unless bounds P do IO.println "FAIL recursive layout bounds"; return 1
   unless samples do IO.println "FAIL ordered occurrences"; return 1

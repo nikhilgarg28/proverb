@@ -170,11 +170,13 @@ The absolute clock times depend on the host.
 
 ## Production checks after the experiment
 
-The fixed-input study above stays pinned. Nine modules on this branch
+The fixed-input study above stays pinned. Ten modules on this branch
 test the proposed compiler boundary against current Core and the machine.
 
-* [Protection](../../lean/Proverb/CoreSpec/Protection.lean) classifies
-  record fields after substitution. A nominal or abstract field remains
+* [Protection](../../lean/Proverb/CoreSpec/Protection.lean) proves the
+  [kernel classifier](../../lean/Proverb/CoreSpec/Kernel.lean) complete
+  on record fields after substitution. Unit has no subobjects. Every
+  other tuple remains intact, even if all its elements have size zero. A nominal or abstract field remains
   one whole slot. The proof quantifies over an arbitrary ordered list of
   duties inside each slot, including duplicates.
 * [ProtectedMove](../../lean/Proverb/CoreSpec/ProtectedMove.lean) compares
@@ -198,7 +200,15 @@ test the proposed compiler boundary against current Core and the machine.
   image. Its consuming request uses a unique result predicate. The
   [Proverb prototype](Witness.prvb) checks the direct, structural and byte
   proof construction without extracting a value from a proposition.
-  Supplying the existence and representation lemmas is separate work.
+* [Consuming](../../lean/Proverb/CoreSpec/Consuming.lean) derives a
+  request for realized records from the structural parts of chapter 111
+  and from an initialized writer paired with a reader. The latter must
+  have empty protected sequences on both sides. A reader alone cannot
+  identify every admitted source image with its encoding. For a bare
+  scalar, `DataView.scalar` uses one typed field at offset zero.
+  `transport_parts` extends the original encoding result to arbitrary
+  padding with a separate decoder law for each operand. Every typed
+  part contributes its own sequence of marks, even at size zero.
 * [SharedProjection](../../lean/Proverb/CoreSpec/SharedProjection.lean)
   composes projections and proves each read from the original live place,
   its stakes and a frame. The raw read preserves the memory. At a fixed
@@ -243,12 +253,13 @@ proverb check spikes/representation-proofs/Witness.prvb --offline --threads 1
 proverb check spikes/representation-proofs/Headers.prvb --offline --threads 1
 ```
 
-The production check audits each public theorem and tries eight changes
+The production check audits each public theorem and tries nine changes
 in temporary files. It drops the mandatory seal, shifts a ghost to the
 next field, permits copying a marked record, drops opaque objects from
 the field correspondence,
 removes the incoming holding, makes the first write win, allows a
-component list to stand in for a whole record and permits a move wrapper
+component list to stand in for a whole record, weakens the source writer
+to a reader and permits a move wrapper
 to return a different local. A proof of composition
 alone did not catch the first-write-wins change. The theorem about the owner on
 close after a list of writes does.

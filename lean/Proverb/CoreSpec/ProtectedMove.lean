@@ -21,6 +21,7 @@ theorem skip_copy (P : Program) (t : Ty) (normal : normTy P t = t)
   unfold isCopy isPlain
   rw [isCopyF, isPlainF, normal]
   cases t <;> first | exact ⟨rfl,rfl⟩ | simp [treatment] at skip
+  case tuple ts ps => cases ts <;> simp_all
 
 variable {S : Setting} {P : Program}
 
@@ -51,7 +52,7 @@ def WellFormed (P : Program) (read : SlotValues S D) (i : Nat) : List Field → 
     (read i t).ty = t ∧ checkedLeaf P t = true ∧
     (isCopy P t = true → S.Vs.copyable (S.Vs.ghost (read i t).value)) ∧
     (match t with
-     | .int .. | .char | .bool | .float .. | .logical .. => (read i t).duties = []
+     | .int .. | .char | .bool | .float .. | .logical .. | .tuple [] _ => (read i t).duties = []
      | _ => True) ∧
     WellFormed P read (i+1) rest
 
@@ -77,7 +78,9 @@ theorem accounted (read : SlotValues S D) (i : Nat) (fs : List Field)
           rcases sk with e | e <;> simp [checkedLeaf, e] at checked <;> exact checked.1
         have free := S.gst_copy _ (copy canCopy)
         have no : (read i t).duties = [] := by
-          cases t <;> first | exact extras | simp [treatment] at sk
+          cases t with
+          | tuple ts _ => cases ts <;> first | exact extras | simp [treatment] at sk
+          | _ => first | exact extras | simp [treatment] at sk
         have eq : ps = plan := by
           rcases sk with ht | ht <;> simpa [select,e,ht] using h
         subst plan

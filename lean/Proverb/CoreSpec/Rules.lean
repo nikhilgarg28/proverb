@@ -207,7 +207,8 @@ inductive LArgsOk (loan : Bool) : State Tm LT → Inst Tm LT → List (LArg Tm L
     List (NeedsParam LT) → Inst Tm LT → Prop
   | nil {S σ} : LArgsOk loan S σ [] [] σ
   | term {S σ σ2 t q as qs} :
-      K.hasType S.logic t (K.partsEntry false loan S.module S.logic σ (K.subst σ q.ty)) →
+      (let A := K.partsEntry false loan S.module S.logic σ (K.subst σ q.ty)
+       K.hasType (S.imageScope K σ A).logic t A) →
       LArgsOk loan S (σ.bind q.name t) as qs σ2 →
       LArgsOk loan S σ (.term t :: as) (q :: qs) σ2
 

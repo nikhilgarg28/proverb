@@ -92,24 +92,25 @@ def fieldMachine (S : Setting) (C : Books S) : Setting where
 which Core can copy must already be copyable by the original machine.
 The type of a scalar or logical field has no place for extra rights. -/
 def Payload : Ty → Type
-  | .int .. | .bool | .char | .float .. | .logical .. => Unit
+  | .int .. | .bool | .char | .float .. | .logical .. | .tuple [] _ => Unit
   | _ => List Mark
 
 def extraMarks : (t : Ty) → Payload t → List Mark
-  | .int .. | .bool | .char | .float .. | .logical .. => fun _ => []
-  | .ptr .. | .named .. | .tuple .. | .array .. | .assoc .. | .param ..
+  | .int .. | .bool | .char | .float .. | .logical .. | .tuple [] _ => fun _ => []
+  | .ptr .. | .named .. | .tuple (_ :: _) _ | .array .. | .assoc .. | .param ..
   | .slice .. | .str | .never | .externFn .. | .fnPtr .. | .any .. | .const .. => id
 
 /-- Preserve a nominal occurrence even when the ghost is empty. This
 definition is independent of the selector and its lookup of indices. -/
 def signals (t : Ty) (p : Payload t) : List Mark :=
   match t with
-  | .int .. | .bool | .char | .float .. | .logical .. => []
+  | .int .. | .bool | .char | .float .. | .logical .. | .tuple [] _ => []
   | u => .seal u :: extraMarks u p
 
 theorem protected_seal (t : Ty) (p : Payload t) (h : treatment t = .intact) :
     signals t p = .seal t :: extraMarks t p := by
   cases t <;> try rfl
+  case tuple ts ps => cases ts <;> first | rfl | simp [treatment] at h
   case logical ty form => cases ty <;> simp [treatment] at h
   all_goals simp [treatment] at h
 
@@ -152,7 +153,9 @@ theorem fieldAt_wf (C : Books S) (src : SourceFields P S) (i : Nat) (fs : List F
     refine ⟨rfl,checked (n,t) (by simp),?_,?_,ih _ (fun f hf => checked f (by simp [hf]))⟩
     · intro copy
       exact ⟨(src i t).copy copy, by simp [fieldAt, fieldMachine, fieldCodec]⟩
-    · cases t <;> first | rfl | trivial
+    · cases t with
+      | tuple ts _ => cases ts <;> first | rfl | trivial
+      | _ => first | rfl | trivial
 
 /-- Assemble a realization from the declaration, the neutral physical
 carrier and typed inputs. Neither a total nor the selection is an input. -/

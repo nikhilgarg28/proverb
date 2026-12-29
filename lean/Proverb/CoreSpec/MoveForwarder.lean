@@ -7,6 +7,12 @@ Standalone Core erasure has no prebuilt prefix and keeps every call. -/
 namespace Proverb.CoreSpec.Erase.MoveForwarder
 open Proverb.CoreSpec.Kernel
 
+/-- Binding a checked snapshot or a local proof does not consume,
+borrow or create a runtime operand. Other statements stay visible. -/
+def strip : Stmt KTm KTy → Stmt KTm KTy
+  | .letE _ _ _ rest => strip rest
+  | s => s
+
 /-- A forwarding body has exactly one runtime operand, one direct call
 and one returned temporary. Logical arguments have already checked.
 The type parameters must occur in the original order. -/
@@ -16,8 +22,9 @@ def inner (s : FnSig KTm KTy) (body : Stmt KTm KTy) : Option String := do
   let [(param,.val,.param src)] := s.params | none
   let .owned (.param dst) := s.ret | none
   guard (a.name == src && b.name == dst)
-  let .var tmp (.param t) (.assign (.loc lhs)
-        (.call f [.val (.move (.loc x))] _ _ []) (.ret (.move (.loc rhs)) _)) := body | none
+  let .var tmp (.param t) rest := strip body | none
+  let .assign (.loc lhs) (.call f [.val (.move (.loc x))] _ _ []) ret := strip rest | none
+  let .ret (.move (.loc rhs)) _ := strip ret | none
   guard (tmp == lhs && tmp == rhs && tmp != param && x == param && t == dst)
   let .fn g := f.callee | none
   let [.param u,.param v] := f.types | none
@@ -48,6 +55,8 @@ private def body (first result : String) : Stmt KTm KTy :=
     (.ret (.move (.loc result)) []))
 private def primitive : String → Option Intrinsic := fun _ => some (.mem .coerce)
 #guard folds primitive testSig (body "X" "r")
+#guard folds primitive testSig (.letE "a0" (.ty (c "Nat")) (.nat 0) (body "X" "r"))
+#guard !folds primitive testSig (.letE "a0" (.ty (c "Nat")) (.nat 0) (body "X" "a"))
 #guard !folds primitive testSig (body "X" "a")
 #guard !folds primitive testSig (body "Y" "r")
 #guard !folds primitive testSig (.var "extra" .bool (body "X" "r"))

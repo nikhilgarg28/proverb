@@ -1,3 +1,4 @@
+import Proverb.Machine.Coerce
 import Proverb.CoreSpec.RecordProjection
 import Proverb.Coerce
 import Proverb.Machine.ByteViews
@@ -79,5 +80,145 @@ theorem request_bytes {A B : Type} {u : Ty} (src : Writer S.Vs (lower x.ty) A)
   intro b read
   obtain ⟨y,ty,val,clear⟩ := right b
   exact ⟨y,ty,val,bytes_transport src dst left val ty size free clear read⟩
+
+end Proverb.CoreSpec.Kernel.Protection
+
+namespace Proverb.CoreSpec.Kernel.Protection
+open Proverb.Machine Proverb.Machine.Charter
+
+variable {P : Program} {S : Setting} {D : Type} {lower : Ty → S.Vs.Ty}
+    {caller : Option String}
+
+/-- The first explicit introduction opens only records with no protected
+slots. Scalars have no declaration to open. Both describe the same kind
+of field sequence. The unit contributes an empty sequence by construction. -/
+structure DataView (P : Program) (S : Setting) (D : Type) (lower : Ty → S.Vs.Ty) where
+  ty : Ty
+  val : S.Vs.V
+  fields : List (Occurrence S D)
+  fits : ∃ n, fitsAt P n ty = true
+  layout : Storage.bytesOf P ty = .ok (S.Vs.size (lower ty), S.Vs.align (lower ty))
+  free : S.gst (S.Vs.ghost val) = empty
+  decoder : ∀ bs : List AByte, bs.length = S.Vs.size (lower ty) →
+    (S.Vs.decode (lower ty) bs (S.Vs.ghost val) = some val ↔ fieldReads lower bs 0 fields)
+
+def DataView.ofRecord (x : Endpoint P S D lower caller) (law : FieldDecoder x)
+    (noSlots : x.plan = []) : DataView P S D lower where
+  ty := x.ty
+  val := x.val
+  fields := x.runtimeFields
+  fits := x.fits
+  layout := x.layout
+  free := by
+    have h := (x.repr.keeps x.checked).1
+    rw [noSlots] at h
+    exact h
+  decoder := fun bs len => (law bs).trans (and_iff_right len)
+
+/-- This constructor uses the ordinary Copy law for a primitive. There
+is no test for an empty holding that would admit a nominal marker. -/
+def DataView.scalar (t : Ty) (v : S.Vs.V) (_leaf : treatment t = .data)
+    (copy : S.Vs.copyable (S.Vs.ghost v))
+    (bound : ∃ n, fitsAt P n t = true)
+    (size : Storage.bytesOf P t = .ok (S.Vs.size (lower t), S.Vs.align (lower t))) :
+    DataView P S D lower where
+  ty := t
+  val := v
+  fields := [⟨t,v,[]⟩]
+  fits := bound
+  layout := size
+  free := S.gst_copy _ copy
+  decoder := by
+    intro bs len
+    have pos := S.Vs.align_pos (lower t)
+    have off : Storage.alignUp 0 (S.Vs.align (lower t)) = 0 := by
+      unfold Storage.alignUp
+      rw [Nat.div_eq_of_lt (by omega), Nat.zero_mul]
+    simp [fieldReads, off, ← len]
+
+theorem DataView.transfer (x y : DataView P S D lower)
+    (layout : Storage.bytesOf P x.ty = Storage.bytesOf P y.ty)
+    (same : x.fields = y.fields)
+    (bs : List AByte) (len : bs.length = S.Vs.size (lower x.ty))
+    (read : S.Vs.decode (lower x.ty) bs (S.Vs.ghost x.val) = some x.val)
+    (mem : Mem S.Vs) (frame : Holding S.F)
+    (inv : Inv S ⟨mem,join (S.gst (S.Vs.ghost x.val)) frame⟩) :
+    S.Vs.decode (lower y.ty) bs (S.Vs.ghost y.val) = some y.val ∧
+      Inv S ⟨mem,join (S.gst (S.Vs.ghost y.val)) frame⟩ := by
+  rw [x.layout,y.layout] at layout
+  injection layout with pair
+  apply And.intro
+  · apply (y.decoder bs (len.trans (congrArg Prod.fst pair))).mpr
+    rw [← same]
+    exact (x.decoder bs len).mp read
+  · rw [y.free,← x.free]
+    exact inv
+
+end Proverb.CoreSpec.Kernel.Protection
+
+namespace Proverb.CoreSpec.Kernel.Protection
+open Proverb.Machine Proverb.Machine.Charter
+
+variable {K : Coerce.Basis} {S : Setting} {D : Type}
+
+/-- A leaf decoder takes its own subimage, including any padding.
+Consume one cell even at size zero. An empty array marker has no
+payload, whereas a base type of size zero still has a typed value. -/
+def partReads (accepts : (t : K.B) → K.Val t → List AByte → Prop) :
+    List (Coerce.Cell K) → List AByte → Prop
+  | [], bs => bs = []
+  | ⟨.none _, _⟩ :: rest, bs => partReads accepts rest bs
+  | ⟨.base t, v⟩ :: rest, bs =>
+    K.size t ≤ bs.length ∧ accepts t v (bs.take (K.size t)) ∧
+    partReads accepts rest (bs.drop (K.size t))
+
+/-- Strengthen the original canonical encoding model with an independent
+decoder law for each endpoint. A proof about canonical bytes alone does
+not satisfy this law. -/
+structure PartLaw (V : Values) (enc : PartEncoding K V)
+    (accepts : (t : K.B) → K.Val t → List AByte → Prop)
+    (A : Coerce.Shape K) (t : V.Ty) extends PartEncoding.Realizes enc A t where
+  decoder : ∀ a bs, V.decode t bs (V.ghost (repr a)) = some (repr a) ↔
+    partReads accepts (A.parts a) bs
+
+variable {enc : PartEncoding K S.Vs} {accepts : (t : K.B) → K.Val t → List AByte → Prop}
+    {A B : Coerce.Shape K} {s t : S.Vs.Ty}
+
+/-- The transport premise of structural_move, including the erased
+obligations and the original holding in any frame. The sequence of
+marks is independent of whether any individual mark carries a stake. -/
+theorem transport_parts (src : PartLaw S.Vs enc accepts A s)
+    (dst : PartLaw S.Vs enc accepts B t)
+    (marks : (u : K.B) → K.Val u → List D)
+    {a : A.Val} {b : B.Val} (same : Coerce.Same A B a b) :
+    (∀ bs, S.Vs.decode s bs (S.Vs.ghost (src.repr a)) = some (src.repr a) →
+      S.Vs.decode t bs (S.Vs.ghost (dst.repr b)) = some (dst.repr b)) ∧
+    Coerce.fields marks A a = Coerce.fields marks B b ∧
+    (∀ mem : Mem S.Vs, ∀ frame : Holding S.F,
+      Inv S ⟨mem,join (S.gst (S.Vs.ghost (src.repr a))) frame⟩ →
+      Inv S ⟨mem,join (S.gst (S.Vs.ghost (dst.repr b))) frame⟩) := by
+  refine ⟨?_, Coerce.same_fields marks same, ?_⟩
+  · intro bs h
+    apply (dst.decoder b bs).mpr
+    rw [← show A.parts a = B.parts b from same]
+    exact (src.decoder a bs).mp h
+  · intro mem frame inv
+    have ghost := (PartEncoding.same_encoding src.toRealizes dst.toRealizes same).2
+    rw [← ghost]
+    exact inv
+
+/-- The source validity premise supplies the witness. Proofs about the
+entire structural key, including the type of an empty part, need no
+enumeration of intermediate values. -/
+theorem structural_move (src : PartLaw S.Vs enc accepts A s)
+    (dst : PartLaw S.Vs enc accepts B t) (marks : (u : K.B) → K.Val u → List D)
+    {a : A.Val} (valid : Coerce.Takes A B a) :
+    ∃ b, Coerce.Same A B a b ∧ (∀ c, Coerce.Same A B a c → b = c) ∧
+      Coerce.fields marks A a = Coerce.fields marks B b ∧
+      ∀ bs, S.Vs.decode s bs (S.Vs.ghost (src.repr a)) = some (src.repr a) →
+        S.Vs.decode t bs (S.Vs.ghost (dst.repr b)) = some (dst.repr b) := by
+  obtain ⟨b,same⟩ := valid
+  obtain ⟨read,parts,_⟩ := transport_parts (S := S) src dst marks same
+  exact ⟨b,same,fun _ => Coerce.parts_one same,parts,read⟩
 
 end Proverb.CoreSpec.Kernel.Protection

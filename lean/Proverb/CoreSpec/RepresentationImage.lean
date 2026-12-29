@@ -9,30 +9,6 @@ even when no value of the element occurs in the actual image.
 namespace Proverb.CoreSpec.Kernel.Protection
 open Proverb.Machine Proverb.Machine.Charter
 
-/-- Layout of a pointer does not depend on what it points to. An enum
-payload counts as a struct in its own right. -/
-def components (P : Program) (t : Ty) : Option (List Ty) := do
-  match t with
-  | .array elem _ => return [elem]
-  | .tuple elements _ => return elements
-  | .named name .. =>
-    if let some variants := variantsOf P t then
-      let d ← P.enums.find? (·.name == name)
-      return d.tag.toList ++ variants.map (fun v => .tuple v.2 [])
-    return (← fieldsOf P t).map Prod.snd
-  | .int .. | .bool | .char | .float .. | .ptr .. | .logical (.ty _) _ => return []
-  | .never | .const .. | .any .. | .slice .. | .str | .fnPtr .. | .externFn ..
-  | .logical .. | .param .. | .assoc .. => none
-
-/-- A finite derivation bounds the depth. Refuse symbolic or incomplete
-layouts here, and do not use a fallback size. -/
-def fitsAt (P : Program) : Nat → Ty → Bool
-  | 0, _ => false
-  | fuel+1, t =>
-    match Storage.bytesOf P t, components P t with
-    | .ok (n,_), some children => decide (n ≤ P.maxSize) && children.all (fitsAt P fuel)
-    | _, _ => false
-
 theorem fitsAt_iff (P : Program) (fuel : Nat) (t : Ty) :
     fitsAt P (fuel+1) t = true ↔
     ∃ n a children, Storage.bytesOf P t = .ok (n,a) ∧ n ≤ P.maxSize ∧

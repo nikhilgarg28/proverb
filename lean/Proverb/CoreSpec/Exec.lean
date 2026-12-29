@@ -1015,8 +1015,9 @@ def largs (loan : Bool) (S : State Tm LT) : List (LArg Tm LT) → List (NeedsPar
   | .term t :: as, q :: qs, σ => do
     let A := K.subst σ q.ty
     let A := K.partsEntry false loan S.module S.logic σ A
-    let t ← termHere K O S t A
-    need (O.hasType S.logic t A)
+    let localScope := S.imageScope K σ A
+    let t ← termHere K O localScope t A
+    need (O.hasType localScope.logic t A)
       (err "core.check.call" s!"the term for {q.name} does not check")
     largs loan S as qs (σ.bind q.name t)
   | _, _, _ => throw (err "core.check.call" "the logical arguments do not match the needs block")
