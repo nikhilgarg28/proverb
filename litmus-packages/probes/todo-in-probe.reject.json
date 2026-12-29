@@ -1,0 +1,16 @@
+{
+  "question": "May a probe reach its claim through `todo!()`?",
+  "spec": [
+    "ops.todo"
+  ],
+  "rfc": "0194",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "#[probe]\nfn low(x: u32) {\n    if x != 0 { todo!(); }\n    prove!(x === 0);\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "only in code that runs"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "question": "May a hole stand for a number?",
+  "spec": [
+    "mod.spec.hole"
+  ],
+  "rfc": "0194",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub fn one() -> u32 { get(...) }\n    pub fn get(x: u32) -> (r: u32) gives(@(r === x));\n}\nimpl mod m {\n    fn get(x: u32) -> (r: u32) gives(@(r === x)) { x }\n    fn one() -> u32 { get(1) }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "`...` awaits its token in the parser (RFC 0194)"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "stands for a proof"
+  }
+}

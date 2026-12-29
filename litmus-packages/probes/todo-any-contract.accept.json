@@ -1,0 +1,12 @@
+{
+  "question": "May `todo!()` stand for a body whatever the contract, without `&Abort`?",
+  "spec": [
+    "ops.todo"
+  ],
+  "rfc": "0194",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub fn half(x: u32) -> (r: u32) gives(@(r + r === x)) { todo!() }\n"
+  }
+}

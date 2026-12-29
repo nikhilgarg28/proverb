@@ -1,0 +1,19 @@
+{
+  "question": "May a claim in a spec open a function whose body only the implementation has?",
+  "spec": [
+    "test.probe.closed"
+  ],
+  "rfc": "0194",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub logic fn positive(x: Nat) -> Prop;\n    #[probe]\n    fn law(x: u32) {\n        prove!(unfold!(positive(model!(x)))) by ...;\n    }\n}\nimpl mod m {\n    logic fn positive(x: Nat) -> Prop { x + 1 > 0 }\n    #[probe]\n    fn law(x: u32) {\n        prove!(unfold!(positive(model!(x)))) by { _ };\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "`...` awaits its token in the parser (RFC 0194)"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "is not written in the spec"
+  }
+}

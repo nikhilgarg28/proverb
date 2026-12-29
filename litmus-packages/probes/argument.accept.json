@@ -1,0 +1,15 @@
+{
+  "question": "May a hole stand for a proof argument, in an ordinary function of the spec?",
+  "spec": [
+    "mod.spec.hole"
+  ],
+  "rfc": "0194",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub logic fn same(x: Nat, h: @(x === x)) -> @(x === x) { h }\n    pub logic fn twice(x: Nat) -> @(x === x) { same(x, ...) }\n}\nimpl mod m {\n    logic fn twice(x: Nat) -> @(x === x) { same(x, _) }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "`...` awaits its token in the parser (RFC 0194)"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "question": "May `todo!()` stand for a proof?",
+  "spec": [
+    "ops.todo"
+  ],
+  "rfc": "0194",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "logic fn zero(x: Nat) -> @(x === 0) { todo!() }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "only in code that runs"
+  }
+}

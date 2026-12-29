@@ -1,0 +1,12 @@
+{
+  "question": "May a module without a spec have a probe with parameters?",
+  "spec": [
+    "test.probe"
+  ],
+  "rfc": "0194",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "fn next(x: u32) -> (r: u32) needs(@(x < 100)) gives(@(r === x + 1)) { x + 1 }\n\n#[probe]\nfn two(x: u32) needs(@(x < 99)) {\n    let a = next(x);\n    let b = next(a);\n    prove!(b === x + 2);\n}\n"
+  }
+}

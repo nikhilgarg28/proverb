@@ -1,0 +1,15 @@
+{
+  "question": "May a hole stand for the proof that a call needs?",
+  "spec": [
+    "mod.spec.hole"
+  ],
+  "rfc": "0194",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub fn half(x: u32) -> (r: u32) needs(@(x < 10)) gives(@(r <= x));\n    #[probe]\n    fn smaller(x: u32) needs(@(x < 5)) {\n        let r = half(x) # (...);\n        prove!(r <= x);\n    }\n}\nimpl mod m {\n    fn half(x: u32) -> (r: u32) needs(@(x < 10)) gives(@(r <= x)) { x / 2 }\n    #[probe]\n    fn smaller(x: u32) needs(@(x < 5)) {\n        let r = half(x) # (prove!(_) by linear);\n        prove!(r <= x);\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "`...` awaits its token in the parser (RFC 0194)"
+  }
+}

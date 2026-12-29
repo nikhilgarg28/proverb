@@ -1,0 +1,16 @@
+{
+  "question": "May configuration remove a false claim from a probe before it is checked?",
+  "spec": [
+    "test.probe"
+  ],
+  "rfc": "0194",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "#[probe]\nfn low(x: u32) {\n    prove!(x === x);\n    #[cfg(false)]\n    prove!(x === 0);\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "configuration in a probe"
+  }
+}

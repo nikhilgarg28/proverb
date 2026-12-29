@@ -1,0 +1,16 @@
+{
+  "question": "May a probe claim nothing?",
+  "spec": [
+    "test.probe"
+  ],
+  "rfc": "0194",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "#[probe]\nfn low(_x: u32) { }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "claims nothing"
+  }
+}
