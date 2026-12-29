@@ -236,7 +236,7 @@ impl Int {
 pub trait Project: Logical {
     type Target: Logical;
 
-    logic fn view(self) -> Target;
+    logic fn projection(self) -> Target;
 
-    logic fn injective(a: Self, b: Self, same: @(a.view() === b.view())) -> @(a === b);
+    logic fn injective(a: Self, b: Self, same: @(a.projection() === b.projection())) -> @(a === b);
 }

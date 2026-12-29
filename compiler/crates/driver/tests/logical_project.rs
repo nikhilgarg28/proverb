@@ -23,7 +23,7 @@ fn checked_one_step_view() {
     let good = include_str!("logical_project.prvb");
     run(good, None);
     run(
-        &good.replace("i < len(x.view())", "i <= len(x.view())"),
+        &good.replace("i < len(x.projection())", "i <= len(x.projection())"),
         Some("P0312"),
     );
     run(

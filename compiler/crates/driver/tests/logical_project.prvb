@@ -9,13 +9,19 @@ pub struct Bounded<T: Logical> {
 impl<T: Logical> Project for Bounded<T> {
     type Target = List<T>;
 
-    logic fn view(self) -> List<T> {
+    logic fn projection(self) -> List<T> {
         self.data
     }
 
-    logic fn injective(a: Bounded<T>, b: Bounded<T>, same: @(a.view() === b.view())) -> @(a === b) {
-        let left: @(a.view() === a.data) = prove!(a.view() === unfold!(a.view()));
-        let right: @(b.view() === b.data) = prove!(b.view() === unfold!(b.view()));
+    logic fn injective(
+        a: Bounded<T>,
+        b: Bounded<T>,
+        same: @(a.projection() === b.projection()),
+    ) -> @(a === b) {
+        let left: @(a.projection() === a.data) = prove!(a.projection() === unfold!(a.projection()));
+        let right: @(b.projection() === b.data) = prove!(
+            b.projection() === unfold!(b.projection())
+        );
         let fields: @(a.data === b.data) = trans(sym(left), trans(same, right));
         let all: @(
             forall |h: @(length(b.data) <= usize::MAX)| a === Bounded { data: b.data, fits: h }
@@ -31,7 +37,9 @@ impl<T: Logical> Project for Bounded<T> {
 }
 
 // The client uses the law without knowing how the view is represented.
-pub logic fn recover<A: Project>(a: A, b: A, h: @(a.view() === b.view())) -> @(a === b) {
+pub logic fn recover<A: Project>(a: A, b: A, h: @(a.projection() === b.projection())) -> @(
+    a === b
+) {
     A::injective(a, b, h)
 }
 
@@ -40,8 +48,9 @@ pub logic fn count<T: Logical>(w: Bounded<T>) -> Nat {
 }
 
 impl<T: Logical> Bounded<T> {
-    pub logic fn bound(self) -> @(length(self.view()) <= usize::MAX) {
-        let e: @(self.data === self.view()) = sym(prove!(self.view() === unfold!(self.view())));
+    pub logic fn bound(self) -> @(length(self.projection()) <= usize::MAX) {
+        let e: @(self.data === self.projection()) =
+            sym(prove!(self.projection() === unfold!(self.projection())));
         subst(e, |xs: List<T>| length(xs) <= usize::MAX, self.fits)
     }
 }
@@ -58,7 +67,11 @@ pub logic fn size<X: Project<Target = List<Nat>>>(x: X) -> Nat {
     length(x)
 }
 
-pub logic fn at<X: Project<Target = List<Nat>>>(x: X, i: Nat, h: @(i < len(x.view()))) -> Nat {
+pub logic fn at<X: Project<Target = List<Nat>>>(
+    x: X,
+    i: Nat,
+    h: @(i < len(x.projection())),
+) -> Nat {
     x[i]
 }
 
@@ -89,16 +102,20 @@ pub logic fn nested<X: Project<Target = List<Nat>>>(x: X) -> Nat {
     length(id(x))
 }
 
-pub logic fn compare<X: Project<Target = List<Nat>>>(x: X) -> @(length(x) === length(x.view())) {
-    _
-}
-
-pub logic fn at_eq<X: Project<Target = List<Nat>>>(x: X, i: Nat, h: @(i < len(x.view()))) -> @(
-    x[i] === x.view()[i]
+pub logic fn compare<X: Project<Target = List<Nat>>>(x: X) -> @(
+    length(x) === length(x.projection())
 ) {
     _
 }
 
-pub logic fn m_eq<X: Project<Target = Dest>>(x: X) -> @(x.number() === x.view().number()) {
+pub logic fn at_eq<X: Project<Target = List<Nat>>>(
+    x: X,
+    i: Nat,
+    h: @(i < len(x.projection())),
+) -> @(x[i] === x.projection()[i]) {
+    _
+}
+
+pub logic fn m_eq<X: Project<Target = Dest>>(x: X) -> @(x.number() === x.projection().number()) {
     _
 }

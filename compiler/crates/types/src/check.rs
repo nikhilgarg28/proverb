@@ -3044,7 +3044,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let member = *tr
             .methods
             .iter()
-            .find(|m| sigs.fns[m.0 as usize].name == "view")?;
+            .find(|m| sigs.fns[m.0 as usize].name == "projection")?;
         let evidence = self.member_impls(member, &[source])?;
         let written = self.tys.subst(sigs.fns[member.0 as usize].ret, &[source]);
         let result = crate::projection::call_output(sigs, &mut self.tys, written, &evidence, false);
