@@ -170,25 +170,53 @@ impl Catalog {
     }
 
     fn close(&self, reader: &Reader<'_>, sigs: &Sigs, id: ItemId) -> Closure {
+        self.walk(reader, sigs, id, true)
+            // What a walk that ends early has read depends on where it ends,
+            // and so on the closures known by then, which differ from run to
+            // run. Without them it is always the same.
+            .or_else(|| self.walk(reader, sigs, id, false))
+            .expect("a walk that reuses nothing always ends in a closure")
+    }
+
+    /// The closure of `id`. With `reuse`, a closure without error that is
+    /// known already stands for all that its declaration comes to: many
+    /// declarations come to the same large traits. Then `None` says that a
+    /// declaration is not represented.
+    fn walk(&self, reader: &Reader<'_>, sigs: &Sigs, id: ItemId, reuse: bool) -> Option<Closure> {
+        let is_trait = |id: &ItemId| sigs.traits.contains_key(id);
+        // whether a struct's or enum's values can be dropped in part, and
+        // the sets of traits in error
+        let mut reads = vec![Dep::Item(id)];
+        reads.extend(sigs.drop_trait.map(Dep::ImplsOfTrait));
         let mut reached = vec![id];
         let mut seen = FastSet::from_iter([id]);
+        let mut walked = vec![];
         let mut represented = Ok(());
         let mut next = 0;
-        while let Some(&id) = reached.get(next) {
+        while let Some(&at) = reached.get(next) {
             next += 1;
-            let node = self.node(reader, sigs, id);
+            let node = self.node(reader, sigs, at);
+            if reuse
+                && let Some(known) = node.closure.get()
+                && known.verdict.is_ok()
+            {
+                // the revision of a struct or enum is covered, as below
+                let own = Dep::Item(at);
+                let covered = |d: &&Dep| **d != own || is_trait(&at);
+                reads.extend(known.reads.iter().filter(covered).copied());
+                continue;
+            }
+            walked.push(at);
             if let Err(e) = &node.declaration {
+                if reuse {
+                    return None;
+                }
                 represented = Err(e.clone());
                 break;
             }
             reached.extend(node.needs.iter().filter(|id| seen.insert(**id)));
         }
-        reached.truncate(next);
-        // whether a struct's or enum's values can be dropped in part, and
-        // the sets of traits in error
-        let mut reads = vec![Dep::Item(id)];
-        reads.extend(sigs.drop_trait.map(Dep::ImplsOfTrait));
-        for &id in reached.iter().filter(|id| sigs.traits.contains_key(id)) {
+        for &id in walked.iter().filter(|id| is_trait(id)) {
             reads.extend([Dep::Item(id), Dep::Derived(0), Dep::Derived(1)]);
             // every type has a model, whatever implements the trait
             if Some(id) != sigs.model_trait {
@@ -197,10 +225,10 @@ impl Catalog {
         }
         reads.sort_unstable();
         reads.dedup();
-        Closure {
-            verdict: represented.and_then(|()| self.check(sigs, &reached)),
+        Some(Closure {
+            verdict: represented.and_then(|()| self.check(sigs, &walked)),
             reads: reads.into(),
-        }
+        })
     }
 
     /// Check declarations that are all represented, with all they need among
