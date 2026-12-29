@@ -6391,6 +6391,23 @@ impl Types<'_> {
             ));
         }
         let at = self.snapshot(e, s)?;
+        // As for a generic product, expose its public constructor to
+        // proof search while retaining each field's model conversion.
+        if let t::DeclKind::Fn(f) = &self.d.kind
+            && !f.opaque.is_empty()
+            && matches!(self.d.ty(e.ty), t::Ty::Adt { .. })
+        {
+            let node = match place.kind {
+                t::ExprKind::Local(x) => f.locals[x.0 as usize].node,
+                _ => place.node,
+            };
+            if f.opaque
+                .binary_search_by_key(&node, |p| p.0)
+                .is_ok_and(|i| !f.opaque[i].1.witness)
+            {
+                return self.model_by_fields(e.node, e.ty, at);
+            }
+        }
         self.model_of(e.node, e.ty, at)
     }
 

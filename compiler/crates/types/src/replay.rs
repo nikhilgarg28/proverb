@@ -1588,7 +1588,7 @@ pub(crate) struct CheckedBody {
     opened: Vec<crate::check::BodyOpened>,
     /// the hidden types of a `Some` result
     hidden: Option<Vec<Ty>>,
-    let_hidden: Vec<(u32, Ty, bool)>,
+    let_hidden: Vec<(u32, Ty, bool, bool)>,
     summaries: Vec<(Span, String, String)>,
     /// warnings about the body (RFC 0050 W1: stored with the result),
     /// with spans from the declaration's start
@@ -1743,7 +1743,7 @@ pub(crate) fn encode_body(
     let let_hidden = body
         .let_hidden
         .iter()
-        .map(|&(p, t, copy)| (p, ty(t), copy))
+        .map(|&(p, t, copy, linear)| (p, ty(t), copy, linear))
         .collect();
     let prop_types = sorted(&body.prop_types)
         .into_iter()
@@ -2059,7 +2059,7 @@ pub(crate) fn decode_body(
         .collect::<Option<_>>()?;
     let let_hidden = let_hidden
         .into_iter()
-        .map(|(p, t, copy)| Some((p, ty(t)?, copy)))
+        .map(|(p, t, copy, linear)| Some((p, ty(t)?, copy, linear)))
         .collect::<Option<Vec<_>>>()?;
     let pats = pats
         .into_iter()

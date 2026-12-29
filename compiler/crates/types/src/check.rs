@@ -599,8 +599,8 @@ pub struct Body {
     /// a generic parameter after the signature's, by parameter index.
     pub opened: Vec<BodyOpened>,
     /// Each type parameter a `let`'s `Some` makes, with the type it hides
-    /// (`gen.some.let`), by parameter, and whether the binder promises Copy.
-    pub let_hidden: Vec<(u32, Ty, bool)>,
+    /// (`gen.some.let`), by parameter, with its Copy and ?Discard marks.
+    pub let_hidden: Vec<(u32, Ty, bool, bool)>,
     /// Fully resolved trait value constructions, sorted by call node.
     /// A missing entry cannot be elaborated.
     pub constructions: Vec<BodyConstruction>,
@@ -5376,7 +5376,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 opened,
                 let_hidden: let_hidden
                     .into_iter()
-                    .map(|(i, ty)| (i, ty, self.f.generics[i as usize].copy))
+                    .map(|(i, ty)| {
+                        let g = &self.f.generics[i as usize];
+                        (i, ty, g.copy, g.maybe_linear)
+                    })
                     .collect(),
                 constructions,
             }),
@@ -15723,6 +15726,23 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if let Some(p) = n.children().find(|c| is_pattern(c.kind())) {
             self.pattern(p, ty, mode);
             self.require_consumed_kept(value, mode, p, ty);
+            // The implicit wildcard on the failure path owns a
+            // temporary, whereas a place stays available to the caller.
+            if !self.logic
+                && mode == Mode::Val
+                && value.is_some_and(|v| self.consumes_temporary(v))
+                && self.opaque_linear(ty)
+            {
+                self.report(
+                    Diagnostic::new(
+                        codes::LINEAR_UNBOUND,
+                        "a failed pattern would discard a linear temporary",
+                        p.span(),
+                        "left unbound on failure",
+                    )
+                    .help("use a match that consumes the value on every path"),
+                );
+            }
             self.link_types.push((n.index(), ty));
         }
         // `let p # (st) = it.next()`: its call's proofs (`ops.for.place`)

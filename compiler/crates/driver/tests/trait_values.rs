@@ -368,3 +368,101 @@ fn main() {}
         "{error}"
     );
 }
+
+#[test]
+fn linear_some_is_consumed_field_by_field_on_every_path() {
+    let w = Workspace::new();
+    let prelude = "
+trait Show { fn show(&self) -> u32; fn end(self); }
+impl Show for u32 { fn show(&self) -> u32 { self } fn end(self) {} }
+struct L<T: ?Discard> { v: T, n: u32 }
+fn nd() -> Some<|S: Show + ?Discard| -> S> { 1u32 }
+fn stop<T: Show + ?Discard>(t: T) { t.end() }
+fn pass<T: ?Discard>(t:T)->T{t}
+";
+    for (body, code) in [
+        ("let x=L {v:nd(), n:1}; stop(x.v);", ""),
+        ("let x=L {v:nd(), n:1}; let L {v,n}=x; stop(v);", ""),
+        (
+            "let mut x=L {v:nd(), n:1}; stop(x.v); x.v=nd(); stop(x.v);",
+            "",
+        ),
+        ("let x=nd(); if x.show()==1 {stop(x);} else {stop(x);}", ""),
+        ("let x=nd(); if x.show()==1 {stop(x);}", "P0311"),
+        ("let x=nd(); match x.show(){1=>stop(x), _=>{}}", "P0311"),
+        ("let x=nd(); while x.show()==1 {stop(x);}", "P0311"),
+        ("let x=nd(); let y=x.show()==1 && {stop(x); true};", "P0311"),
+        ("let mut t=nd(); {let r=&mut t; r=nd();} stop(t);", "P0311"),
+        ("if let None = Some(nd()) {}", "P0245"),
+        (
+            "let x:Some<|S: Show + ?Discard| -> S> = 1u32; let n=L {v:x,n:1}.n;",
+            "P0311",
+        ),
+        (
+            "let x:Some<|S: Show + ?Discard| -> S> = 1u32; let n=pass((x,2u32)).1;",
+            "P0311",
+        ),
+    ] {
+        w.write("main.prvb", format!("{prelude} fn main() {{ {body} }}"));
+        let out = w.run(&["check", "main.prvb"]);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success() == code.is_empty() && err.contains(code) && !err.contains("P09"),
+            "{body}: {err}"
+        );
+    }
+}
+
+#[test]
+fn some_proofs_use_public_facts_and_abstract_snapshots() {
+    let w = Workspace::new();
+    for hidden in ["()", "3u32"] {
+        for (body, ok) in [
+            ("let b=same(a); prove!(b === a); prove!(a === b);", true),
+            ("let b=same(a); let c=same(b); prove!(c === a);", true),
+            ("let b=if n==1 {a} else {a}; prove!(b === a);", true),
+            (
+                "let b=same(a); let x=W {v:a}; let y=W {v:b}; prove!(x === y);",
+                true,
+            ),
+            ("let x=(); prove!(a === a && x === ());", true),
+            ("let b=mk(); need(&a,&b,_);", false),
+            ("let b=mk(); let h: @(a === b) = _;", false),
+            ("let b=mk(); prove!(n === 1u32 ==> a === b);", false),
+            ("let b=mk(); prove!(forall |n: Nat| a === b);", false),
+            ("let b=mk(); prove!(!!(a === b));", false),
+            ("let b=mk(); prove!(id(snap!(a)) === id(snap!(b)));", false),
+        ] {
+            w.write(
+                "main.prvb",
+                format!(
+                    "
+fn mk() -> Some<|S: Copy| -> S> {{ {hidden} }}
+fn same<T: Copy>(x: T) -> (r: T) gives(@(r === x)) {{ x }}
+fn need<T>(x: &T, y: &T, _h: @(x === y)) {{}}
+struct W<T> {{v:T}}
+logic fn id<T: Logical + Copy>(x:T)->T {{x}}
+fn f(n:u32) {{let a=mk(); {body} }}
+fn main() {{}}
+"
+                ),
+            );
+            let out = w.run(&["check", "main.prvb"]);
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                out.status.success() == ok && (ok || err.contains("P0312")) && !err.contains("P09"),
+                "{hidden}, {body}: {err}"
+            );
+        }
+    }
+    w.write(
+        "main.prvb",
+        r#"#[derive(Copy)]
+struct Empty {}
+fn mk() -> Some<|S:Copy|->S> { Empty {} }
+fn main(){let a=mk();let b=mk();prove!(a===b);}
+"#,
+    );
+    let out = w.run(&["check", "main.prvb"]);
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("P0312"));
+}

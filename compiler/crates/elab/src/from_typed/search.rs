@@ -447,10 +447,6 @@ fn check_scope(
 
 pub(super) const END_FACT: &str = "$end.";
 
-/// A goal about a source-level opaque type. Its concrete model may have
-/// extra definitional equalities unavailable to callers.
-pub(super) const OPAQUE_EQUALITY: &str = "$opaque.eq.";
-
 /// The marker fact `{WRITTEN_FACT}{n}.{x}` (a `True`, erased) names the
 /// written proof `x` that the hole `n` of [`super::holes::written_proof`] stands
 /// for.
@@ -547,40 +543,153 @@ fn unrepresented(st: &Store, a: &c::LogicalTy) -> bool {
     })
 }
 
-/// Search the unmarked parts normally. At an opaque equality allow a
-/// stated fact or identity of the two terms, without converting distinct
-/// terms through the private model of the witness.
-fn opaque_goal(
-    k: &c::kernel::Kernel<'_>,
-    st: &mut Store,
-    l: &[(String, c::LogicalTy)],
-    goal: Tm,
-    name: &str,
-) -> Option<Tm> {
-    if !l.iter().any(|(x, _)| x.starts_with(name)) {
-        return check(k, st, l, &prop(goal), &mut None);
+/// Generalize snapshots in a temporary proof context, then specialize the
+/// resulting term before Core checks it. Neither the abstract types nor
+/// the variables standing for model images become assumptions in Core.
+#[derive(Default)]
+struct AbstractSnapshots {
+    scope: Vec<(String, c::LogicalTy)>,
+    types: Vec<(Tm, Tm)>,
+    images: Vec<(Tm, Tm)>,
+    values: Vec<Sym>,
+    back: Vec<(Sym, Tm)>,
+}
+
+impl AbstractSnapshots {
+    fn parameter(&mut self, st: &mut Store, concrete: Tm, ty: Tm) -> Tm {
+        let name = format!("$abstract{}", self.back.len());
+        self.scope.push((name.clone(), prop(ty)));
+        self.back.push((st.sym(&name), concrete));
+        mk::var(st, &name)
     }
-    if let Some(h) = by_a_fact(st, l, goal) {
-        return Some(h);
-    }
-    let (head, _, args) = spine(st, goal)?;
-    let side = |st: &mut Store, p, i| opaque_goal(k, st, l, p, &format!("{name}{i}"));
-    match (head, &args[..]) {
-        ("Eq", &[_, a, b]) if a == b => reflexivity(k, st, l, goal),
-        ("And", &[p, q]) => {
-            let hp = side(st, p, 0)?;
-            let hq = side(st, q, 1)?;
-            Some(tm!(st, ["And.intro" p q hp hq]))
+
+    fn capture(st: &mut Store, l: &[(String, c::LogicalTy)], goal: &c::LogicalTy) -> Option<Self> {
+        use c::LogicalTy as L;
+        let mut out = Self::default();
+        if !l.iter().any(|(name, _)| name.starts_with("$opaque")) {
+            return None;
         }
-        ("Or", &[p, q]) => {
-            if let Some(h) = side(st, p, 0) {
-                Some(tm!(st, ["Or.inl" p q h]))
-            } else {
-                let h = side(st, q, 1)?;
-                Some(tm!(st, ["Or.inr" p q h]))
+        let mut sources = vec![];
+        // A join may bind another name to an existing snapshot. Its
+        // model must denote the same abstract value through either name.
+        let mut aliases = Vec::new();
+        for (name, ty) in l {
+            if let L::Defined { value, .. } = ty
+                && matches!(st.tm_view(*value), View::Var { .. })
+                && !name.starts_with("$opaque")
+            {
+                let root = terms::subst(st, *value, &aliases);
+                aliases.push((st.sym(name), root));
             }
         }
-        _ => None,
+        for (name, ty) in l {
+            if !name.starts_with("$opaque") {
+                continue;
+            }
+            let L::Defined { r#type, value } = ty else {
+                continue;
+            };
+            let concrete = match **r#type {
+                L::Ty { r#type } => r#type,
+                L::Snap { s } => mk::shape_ty(st, s),
+                _ => continue,
+            };
+            let image = name.ends_with(".model");
+            if !image {
+                let View::Var { x } = st.tm_view(*value) else {
+                    continue;
+                };
+                out.values.push(x);
+                sources.push((name.as_str(), *value));
+            }
+            let abstract_ty = match out.types.iter().find(|(t, _)| *t == concrete) {
+                Some((_, t)) => *t,
+                None => {
+                    let sort = mk::sort(st, 1);
+                    let t = out.parameter(st, concrete, sort);
+                    out.types.push((concrete, t));
+                    t
+                }
+            };
+            if image && !out.images.iter().any(|(v, _)| v == value) {
+                let root = terms::subst(st, *value, &aliases);
+                let x = match out.images.iter().find(|(v, _)| *v == root) {
+                    Some((_, x)) => *x,
+                    None => {
+                        let x = out.parameter(st, root, abstract_ty);
+                        out.images.push((root, x));
+                        x
+                    }
+                };
+                out.images.push((*value, x));
+                // Generic contracts compose the conversion as a lambda.
+                // Its beta-reduced image denotes this same model value.
+                if let Some(source) = name.strip_suffix(".model")
+                    && let Some((_, t)) = sources.iter().find(|(n, _)| *n == source)
+                {
+                    out.images.push((mk::model(st, *t, concrete), x));
+                }
+            }
+        }
+        if out.values.is_empty() || !out.depends(st, prop_of(goal)?) {
+            return None;
+        }
+        for (x, t) in l {
+            if !x.starts_with("$opaque") {
+                let var = st.sym(x);
+                let ty = out.generalize(st, t, out.values.contains(&var));
+                out.scope.push((x.clone(), ty));
+            }
+        }
+        Some(out)
+    }
+
+    fn depends(&self, st: &Store, t: Tm) -> bool {
+        terms::any_var(st, t, &|v| self.values.iter().any(|x| st.name(*x) == v))
+    }
+
+    fn term(&self, st: &mut Store, t: Tm) -> Tm {
+        replace(st, t, &|_, _| false, &mut |st, part, _| {
+            // Do not change unrelated propositions in the same context.
+            if matches!(st.tm_view(part), View::App { .. }) {
+                if !self.depends(st, part) && spine(st, part).is_some_and(|(h, _, _)| h == "Eq") {
+                    return Some(part);
+                }
+                let reduced = beta_head(st, part);
+                if reduced != part && self.depends(st, part) {
+                    return Some(self.term(st, reduced));
+                }
+            }
+            self.images
+                .iter()
+                .chain(&self.types)
+                .find(|(a, _)| *a == part)
+                .map(|(_, b)| *b)
+        })
+    }
+
+    fn generalize(&self, st: &mut Store, t: &c::LogicalTy, hidden: bool) -> c::LogicalTy {
+        use c::LogicalTy as L;
+        match t {
+            L::Ty { r#type } if hidden || self.depends(st, *r#type) => prop(self.term(st, *r#type)),
+            L::Snap { s } if hidden => {
+                let ty = mk::shape_ty(st, *s);
+                let ty = self.term(st, ty);
+                entry(st, ty)
+            }
+            L::Defined { r#type, value } => {
+                let hidden = hidden || self.depends(st, *value);
+                L::Defined {
+                    r#type: self.generalize(st, r#type, hidden).into(),
+                    value: if hidden {
+                        self.term(st, *value)
+                    } else {
+                        *value
+                    },
+                }
+            }
+            _ => t.clone(),
+        }
     }
 }
 
@@ -659,17 +768,16 @@ impl c::check::Search for FactSearch {
         };
         let kernel = context.kernel;
         let l = visible(l);
+        if let Some(view) = AbstractSnapshots::capture(st, &l, a) {
+            let goal = view.generalize(st, a, false);
+            let AbstractSnapshots { scope, back, .. } = view;
+            let proof = self.solve_or_why(context, st, &scope, &goal)?;
+            kernel.check(st, &scope, &proof, &goal).map_err(|_| None)?;
+            return Ok(terms::subst(st, proof, &back));
+        }
         if let Some(request) = context.request {
             let proof = super::strategy::prove(self, kernel, st, &l, request, a);
             return proof.map_err(Some);
-        }
-        if l.last()
-            .is_some_and(|(x, _)| x.starts_with(OPAQUE_EQUALITY))
-        {
-            let name = format!("{OPAQUE_EQUALITY}{id}.");
-            if l.iter().any(|(x, _)| x.starts_with(&name)) {
-                return opaque_goal(kernel, st, &l, prop_of(a).ok_or(None)?, &name).ok_or(None);
-            }
         }
         let found = solve_id(id, kernel, st, &l, a);
         // The kernel reads no goal about such a value, so a proof found

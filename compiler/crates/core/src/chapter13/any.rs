@@ -1153,13 +1153,16 @@ pub fn field_definitions(st: &mut Store, p: &Program, base: &Program) -> Vec<Def
     for d in p.enums.iter().skip(base.enums.len()) {
         collect(d.variants.iter().flat_map(|v| &v.1), &mut nodes);
     }
-    let k = Kernel::new(st, p);
+    // Only projection normalization is needed here. Constructing a
+    // kernel would admit the entire library again on every elaboration,
+    // including programs with no trait value fields.
+    let impls = super::kernel::Impls::new(p, &[]);
     let mut seen = std::collections::BTreeSet::new();
     nodes
         .into_iter()
         .filter(|t| matches!(t, Ty::Any { .. }))
         .filter_map(|t| {
-            let (s, holes) = any_skeleton(&k.norm_ty(st, t))?;
+            let (s, holes) = any_skeleton(&impls.norm_ty(st, t))?;
             (seen.insert(s.clone()) && base.definitions.position(&any_const(&s)).is_none())
                 .then(|| any_definition(&s, holes.len()))
         })

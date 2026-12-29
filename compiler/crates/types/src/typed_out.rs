@@ -654,6 +654,8 @@ pub fn emit_impl(
 #[derive(Default)]
 struct Extra(std::cell::OnceCell<Box<(crate::ty::Interner, Extra)>>);
 
+type OpaquePaths = Vec<Vec<String>>;
+
 struct Emit<'a> {
     owner: Option<crate::items::ImplId>,
     projecting: Vec<Ty>,
@@ -1585,7 +1587,8 @@ impl<'a> Emit<'a> {
                     .ok_or_else(|| Unsupported::new(at.index(), "a type parameter out of place"));
             }
             Kind::Param(i) if i as usize >= self.generics.len() => {
-                if let Some(&(_, hidden, _)) = self.body.let_hidden.iter().find(|(p, _, _)| *p == i)
+                if let Some(&(_, hidden, _, _)) =
+                    self.body.let_hidden.iter().find(|(p, _, _, _)| *p == i)
                 {
                     return self.ty_in(at, hidden, args);
                 }
@@ -1932,23 +1935,49 @@ impl<'a> Emit<'a> {
     }
 
     fn opaque_use(&self, ty: Ty) -> Option<t::OpaqueUse> {
-        let mut linear = Vec::new();
+        let linear = self.opaque_paths(ty, None, &mut vec![])?;
+        Some(t::OpaqueUse {
+            witness: matches!(self.view.kind(ty), Kind::Opaque(..) | Kind::Param(_)),
+            by_move: !self.is_copy(ty),
+            linear,
+        })
+    }
+
+    /// Follow the declared fields of a product. Its arguments alone do not
+    /// tell us which field owns a value, or how many fields contain one.
+    fn opaque_paths(
+        &self,
+        ty: Ty,
+        args: Option<&[Option<OpaquePaths>]>,
+        active: &mut Vec<ItemId>,
+    ) -> Option<OpaquePaths> {
+        let mut paths = vec![];
+        let mut field = |name: &str, inner: Vec<Vec<String>>| {
+            for mut path in inner {
+                path.insert(0, name.to_owned());
+                paths.push(path);
+            }
+        };
         match self.view.kind(ty) {
             Kind::Opaque(f, k, _) => {
                 if self.sigs.fns[f.0 as usize].opaques[k as usize].maybe_linear {
-                    linear.push(vec![]);
+                    paths.push(vec![]);
                 }
             }
-            Kind::Param(i) if self.body.let_hidden.iter().any(|(p, _, _)| *p == i) => {}
+            Kind::Param(i) => {
+                if let Some(args) = args {
+                    return args.get(i as usize)?.clone();
+                }
+                if self.body.let_hidden.iter().find(|p| p.0 == i)?.3 {
+                    paths.push(vec![]);
+                }
+            }
             Kind::Tuple(l) => {
                 let mut found = false;
                 for (i, &part) in self.view.list(l).iter().enumerate() {
-                    if let Some(u) = self.opaque_use(part) {
+                    if let Some(inner) = self.opaque_paths(part, args, active) {
                         found = true;
-                        for mut path in u.linear {
-                            path.insert(0, i.to_string());
-                            linear.push(path);
-                        }
+                        field(&i.to_string(), inner);
                     }
                 }
                 if !found {
@@ -1957,30 +1986,46 @@ impl<'a> Emit<'a> {
             }
             Kind::Adt(id, l) => {
                 let a = self.sigs.adts.get(&id)?;
-                let mut found = false;
-                for (g, &t) in a.generics.iter().zip(self.view.list(l)) {
-                    if let Some(u) = self.opaque_use(t) {
-                        found = true;
-                        if g.maybe_linear && !u.linear.is_empty() {
-                            linear.push(vec![]);
-                        }
-                    }
-                }
-                if !found {
+                let parts: Vec<_> = self
+                    .view
+                    .list(l)
+                    .iter()
+                    .map(|&t| self.opaque_paths(t, args, active))
+                    .collect();
+                if parts.iter().all(Option::is_none) {
                     return None;
+                }
+                if a.generics
+                    .iter()
+                    .zip(&parts)
+                    .any(|(g, u)| g.maybe_linear && u.as_ref().is_some_and(|p| !p.is_empty()))
+                {
+                    if !active.contains(&id)
+                        && a.kind == crate::items::AdtKind::Struct
+                        && !a.fields.is_empty()
+                        && !a.not_discard
+                        && self.sigs.drop_impl(id).is_none()
+                    {
+                        active.push(id);
+                        for f in &a.fields {
+                            if let Some(inner) = self.opaque_paths(f.ty, Some(&parts), active) {
+                                field(&f.name, inner);
+                            }
+                        }
+                        active.pop();
+                    } else {
+                        paths.push(vec![]);
+                    }
                 }
             }
             Kind::Array(t, _) => {
-                if !self.opaque_use(t)?.linear.is_empty() {
-                    linear.push(vec![])
+                if !self.opaque_paths(t, args, active)?.is_empty() {
+                    paths.push(vec![]);
                 }
             }
             _ => return None,
         }
-        Some(t::OpaqueUse {
-            by_move: !self.is_copy(ty),
-            linear,
-        })
+        Some(paths)
     }
 
     fn opaque_uses(&self) -> Vec<(t::NodeId, t::OpaqueUse)> {

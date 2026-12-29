@@ -2583,7 +2583,7 @@ pub fn closure_inputs<'a>(
 #[derive(Clone, Copy)]
 pub struct Scope<'a> {
     /// Local opaque parameters and the Copy promises at their binding sites.
-    pub let_hidden: &'a [(u32, Ty, bool)],
+    pub let_hidden: &'a [(u32, Ty, bool, bool)],
     pub generics: &'a [items::Generic],
     /// the associated types its `where` declares `Copy`
     pub projected: &'a [Ty],
@@ -2765,7 +2765,7 @@ impl<'a> Copies<'a> {
                 scope
                     .let_hidden
                     .iter()
-                    .find(|(id, _, _)| *id == p)
+                    .find(|(id, _, _, _)| *id == p)
                     .map(|x| x.2)
             }),
             Open::Best(found) => note(found, Need::Param(p)),

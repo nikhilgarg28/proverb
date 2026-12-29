@@ -12969,42 +12969,6 @@ impl<'a> Body<'a> {
         }
     }
 
-    /// A hidden representation can be a singleton. Keep its eta rule
-    /// private even when equality occurs inside a larger proposition.
-    /// Like a written proof, the marker is erased and scoped to the hole.
-    fn mark_opaque_equalities(&mut self, p: &t::Expr, name: &str) {
-        let t::ExprKind::LogicOp { op, args } = &p.kind else {
-            return;
-        };
-        match op {
-            t::LogicOp::StrictEq | t::LogicOp::Eq
-                if args.iter().any(|a| self.opaque_operand(a)) =>
-            {
-                self.let_fact(
-                    name.to_owned(),
-                    &c::tree::c("True", &[]),
-                    &c::tree::c("True.intro", &[]),
-                );
-            }
-            t::LogicOp::And | t::LogicOp::Or => {
-                for (i, arg) in args.iter().enumerate() {
-                    self.mark_opaque_equalities(arg, &format!("{name}{i}"));
-                }
-            }
-            _ => {}
-        }
-    }
-
-    fn opaque_operand(&self, e: &t::Expr) -> bool {
-        match &e.kind {
-            t::ExprKind::Model(p) | t::ExprKind::Snap(p) | t::ExprKind::Use { place: p, .. } => {
-                self.opaque_operand(p)
-            }
-            t::ExprKind::Local(x) => self.source_use(self.locals[x.0 as usize].node).is_some(),
-            _ => self.source_use(e.node).is_some(),
-        }
-    }
-
     fn source_use(&self, node: t::NodeId) -> Option<&t::OpaqueUse> {
         self.opaque
             .binary_search_by_key(&node, |p| p.0)
@@ -13019,23 +12983,44 @@ impl<'a> Body<'a> {
         };
         paths
             .iter()
-            .filter(|path| path.starts_with(prefix))
-            .any(|path| {
-                if self.seg.flow.whole.contains(x) {
-                    return true;
-                }
-                let Some(mut fields) = self.seg.flow.open.get(x) else {
-                    return false;
-                };
-                for field in path {
-                    match fields.get(field) {
-                        Some(Part::Moved) => return false,
-                        Some(Part::Open(next)) => fields = next,
-                        None => return true,
-                    }
-                }
-                true
-            })
+            .any(|path| path.starts_with(prefix) && Self::path_live(&self.seg.flow, x, path))
+    }
+
+    fn path_live(flow: &Flow, x: &str, path: &[String]) -> bool {
+        if flow.whole.contains(x) {
+            return true;
+        }
+        let Some(mut fields) = flow.open.get(x) else {
+            return false;
+        };
+        for field in path {
+            match fields.get(field) {
+                Some(Part::Moved) => return false,
+                Some(Part::Open(next)) => fields = next,
+                None => return true,
+            }
+        }
+        true
+    }
+
+    /// Agreement can forget a place that is only initialized on some
+    /// paths. Forgetting an outstanding linear obligation would drop it.
+    fn agree_linear(&self, scope: &[String], arrivals: &[Flow]) -> R<Flow> {
+        let flow = agree(scope, arrivals);
+        if self.opaque_linear.is_empty() {
+            return Ok(flow);
+        }
+        for x in scope {
+            if let Some(paths) = self.opaque_linear.get(x)
+                && paths.iter().any(|path| {
+                    !Self::path_live(&flow, x, path)
+                        && arrivals.iter().any(|a| Self::path_live(a, x, path))
+                })
+            {
+                return Err(self.unconsumed_linear());
+            }
+        }
+        Ok(flow)
     }
 
     /// Drop `x` if it is an owned local, whole, of a type that is not plain
@@ -13570,6 +13555,12 @@ impl<'a> Body<'a> {
         dest: Dest,
     ) -> R<()> {
         let ty = self.ty(place)?;
+        if self
+            .source_use(place.node)
+            .is_some_and(|u| !u.linear.is_empty())
+        {
+            return Err(self.unconsumed_linear());
+        }
         let old = self.temp(ty);
         // The place changes too: a join after this lists it.
         self.wrote(&p);
@@ -14137,7 +14128,7 @@ impl<'a> Body<'a> {
     /// (`values.open.join`); with what they wrote on the way from here of the
     /// whole ones, each place with a fresh name for its value.
     fn merge(&mut self, base: &[String], arrivals: &[Flow]) -> R<(Flow, Vec<c::Listed>)> {
-        let flow = agree(base, arrivals);
+        let flow = self.agree_linear(base, arrivals)?;
         // A hold an alias names is a place too: one written on some path
         // takes the join's value like a local (`core.check.join`).
         let holds = self
@@ -15408,9 +15399,46 @@ impl<'a> Body<'a> {
         if let K::Return(_) | K::Break { .. } | K::Continue { .. } = e.kind {
             self.leaving = Some(e.node);
         }
+        // Record the origin of the snapshot at its definition, before
+        // subsequent calls and control flow introduce other logical names.
+        let hidden = match &dest {
+            Dest::Place(p @ c::Place::Loc { .. }, _)
+                if self.source_use(e.node).is_some_and(|u| u.witness) =>
+            {
+                Some(p.clone())
+            }
+            _ => None,
+        };
         let r = self
             .declare_passed_on(e.node)
             .and_then(|()| self.expr_at(e, dest));
+        if r.is_ok()
+            && !self.ended()
+            && let Some(p) = hidden
+            && let Some(t) = self.place_snapshot(&p)
+            && let Ok(snap) = self.tys.snapshot_type(e.node, e.ty)
+            && let Ok(model) = self.tys.model_type(e.node, e.ty)
+        {
+            let value = self.id(&t);
+            let ty = self.id(&snap);
+            let x = self.fresh("opaque");
+            self.push(Frame::LetE {
+                x: x.clone(),
+                ty: search::entry(self.st, ty),
+                value,
+            });
+            if snap != model
+                && let Ok(image) = self.tys.model_of(e.node, e.ty, t)
+            {
+                let value = self.id(&image);
+                let ty = self.id(&model);
+                self.push(Frame::LetE {
+                    x: format!("{x}.model"),
+                    ty: search::entry(self.st, ty),
+                    value,
+                });
+            }
+        }
         self.leaving = leaving;
         self.at = outer;
         r
@@ -15817,7 +15845,11 @@ impl<'a> Body<'a> {
                         };
                     }
                     if let c::Place::Loc { x } = &p
-                        && self.linear_left(x, &[])
+                        && (self.linear_left(x, &[])
+                            || (!self.owned.contains_key(x)
+                                && self
+                                    .source_use(place.node)
+                                    .is_some_and(|u| !u.linear.is_empty())))
                     {
                         return Err(self.unconsumed_linear());
                     }
@@ -16545,7 +16577,7 @@ impl<'a> Body<'a> {
             let (params, child) = r?;
             let mut seen = vec![head.clone()];
             seen.extend(cx.conts.iter().cloned());
-            let mut next = agree(&base.scope, &seen);
+            let mut next = self.agree_linear(&base.scope, &seen)?;
             // what a pass writes is added below, once the passes are known
             next.written = base.written.clone();
             let more: Vec<t::LocalId> = cx
@@ -16779,6 +16811,10 @@ impl<'a> Body<'a> {
                 let p = self.place(place)?;
                 Ok(match mode {
                     t::UseMode::Copy => c::Operand::Copy { p },
+                    t::UseMode::Move if self.opaque.is_empty() => {
+                        self.moved(e.node, &p)?;
+                        c::Operand::Move { p }
+                    }
                     t::UseMode::Move => {
                         // A dependent field type may read the whole owner.
                         // Capture it before moving the field unpacks that owner.
@@ -18781,11 +18817,6 @@ impl<'a> Body<'a> {
                     None if opened.is_empty() => self.hole_at(e.node)?,
                     None => holes::written(prop.clone(), self.hole_at(e.node)?),
                 };
-                if let c::TmTree::Hole { id } = &value
-                    && !self.opaque.is_empty()
-                {
-                    self.mark_opaque_equalities(p, &format!("{}{id}.", search::OPAQUE_EQUALITY));
-                }
                 (prop, value, opened)
             }
             _ => {

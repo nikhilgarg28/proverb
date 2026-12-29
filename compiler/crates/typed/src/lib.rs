@@ -323,6 +323,10 @@ pub enum Decidable {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OpaqueUse {
+    /// This value is itself the hidden parameter, rather than a
+    /// container with a public constructor and hidden arguments.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub witness: bool,
     pub by_move: bool,
     /// Product paths which must be consumed, even for plain representations.
     pub linear: Vec<Vec<String>>,
