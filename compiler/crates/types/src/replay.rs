@@ -1493,7 +1493,7 @@ pub(crate) fn lists_at(content: Revision) -> Revision {
 pub(crate) fn entry_at(content: Revision, dependencies: Revision) -> Revision {
     let mut hash = Hasher::new();
     // Cached bodies retain the selected primitive operation and operand.
-    hash.update(b"typed entry v3");
+    hash.update(b"typed entry v4");
     hash.update(&content);
     hash.update(&dependencies);
     finish(hash)
@@ -1503,6 +1503,7 @@ pub(crate) fn entry_at(content: Revision, dependencies: Revision) -> Revision {
 /// each bound.
 type EncodedCall = (
     u32,
+    Option<Ty>,
     FnId,
     Vec<Ty>,
     Option<Vec<crate::check::CallImpl>>,
@@ -1684,7 +1685,13 @@ pub(crate) fn encode_body(
         .collect::<Option<_>>()?;
     let calls: Vec<EncodedCall> = sorted(&body.calls)
         .into_iter()
-        .map(|(&index, call)| {
+        .map(|(&index, call)| (index, None, call))
+        .chain(
+            sorted(&body.views)
+                .into_iter()
+                .map(|(&index, (target, call))| (index, Some(*target), call)),
+        )
+        .map(|(index, target, call)| {
             if !call.callback_inputs.is_empty() {
                 return None;
             }
@@ -1699,6 +1706,7 @@ pub(crate) fn encode_body(
             };
             Some((
                 node(index)?,
+                target.map(&mut ty),
                 call.function,
                 call.arguments.iter().copied().map(&mut ty).collect(),
                 impls,
@@ -1785,7 +1793,7 @@ pub(crate) fn encode_body(
     let calls: Vec<EncodedCall> = calls
         .into_iter()
         .map(
-            |(node, function, arguments, impls, contract, output_names, agreements)| {
+            |(node, target, function, arguments, impls, contract, output_names, agreements)| {
                 let impls = match impls {
                     Some(impls) => Some(
                         impls
@@ -1797,6 +1805,7 @@ pub(crate) fn encode_body(
                 };
                 Some((
                     node,
+                    target,
                     fn_name(function)?,
                     arguments,
                     impls,
@@ -1995,10 +2004,10 @@ pub(crate) fn decode_body(
             ))
         })
         .collect::<Option<_>>()?;
-    let calls: FastMap<u32, BodyCall> = calls
+    let calls: Vec<_> = calls
         .into_iter()
         .map(
-            |(index, function, arguments, impls, contract, output_names, agreements)| {
+            |(index, target, function, arguments, impls, contract, output_names, agreements)| {
                 let function = fn_of(function)?;
                 let impls = match impls {
                     Some(impls) => Some(
@@ -2021,6 +2030,10 @@ pub(crate) fn decode_body(
                 };
                 Some((
                     node(index)?,
+                    match target {
+                        Some(t) => Some(ty(t)?),
+                        None => None,
+                    },
                     BodyCall {
                         // Only unexpanded literals have provisional context.
                         callback_inputs: vec![],
@@ -2072,7 +2085,22 @@ pub(crate) fn decode_body(
             (span.end <= decl.span().end).then_some((span, name, ty))
         })
         .collect::<Option<_>>()?;
-    let callees = calls.iter().map(|(&node, c)| (node, c.function)).collect();
+    let callees = calls
+        .iter()
+        .map(|(node, _, c)| (*node, c.function))
+        .collect();
+    let mut views = FastMap::default();
+    let calls = calls
+        .into_iter()
+        .filter_map(|(node, target, call)| {
+            if let Some(target) = target {
+                views.insert(node, (target, call));
+                None
+            } else {
+                Some((node, call))
+            }
+        })
+        .collect();
     let body = Some(Body {
         local: into.into_local(),
         exprs,
@@ -2080,6 +2108,7 @@ pub(crate) fn decode_body(
         scopes,
         locals,
         calls,
+        views,
         implementations,
         call_input_indices,
         passed_names,

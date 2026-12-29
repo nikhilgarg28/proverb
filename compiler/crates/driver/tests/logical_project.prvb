@@ -1,0 +1,90 @@
+use std::logical::{List, Project, subst, length, trans, sym, len};
+
+#[derive(Logical)]
+pub struct Bounded<T: Logical> {
+    data: List<T>,
+    fits: @(length(data) <= usize::MAX),
+}
+
+impl<T: Logical> Project for Bounded<T> {
+    type Target = List<T>;
+
+    logic fn view(self) -> List<T> {
+        self.data
+    }
+
+    logic fn injective(a: Bounded<T>, b: Bounded<T>, same: @(a.view() === b.view())) -> @(a === b) {
+        let left: @(a.view() === a.data) = prove!(a.view() === unfold!(a.view()));
+        let right: @(b.view() === b.data) = prove!(b.view() === unfold!(b.view()));
+        let fields: @(a.data === b.data) = trans(sym(left), trans(same, right));
+        let all: @(
+            forall |h: @(length(b.data) <= usize::MAX)| a === Bounded { data: b.data, fits: h }
+        ) =
+            subst(
+                fields,
+                |xs: List<T>| forall |h: @(length(xs) <= usize::MAX)|
+                    a === Bounded { data: xs, fits: h },
+                |_h| _,
+            );
+        all(b.fits)
+    }
+}
+
+// The client uses the law without knowing how the view is represented.
+pub logic fn recover<A: Project>(a: A, b: A, h: @(a.view() === b.view())) -> @(a === b) {
+    A::injective(a, b, h)
+}
+
+pub logic fn count<T: Logical>(w: Bounded<T>) -> Nat {
+    length(w)
+}
+
+impl<T: Logical> Bounded<T> {
+    pub logic fn bound(self) -> @(length(self.view()) <= usize::MAX) {
+        let e: @(self.data === self.view()) = sym(prove!(self.view() === unfold!(self.view())));
+        subst(e, |xs: List<T>| length(xs) <= usize::MAX, self.fits)
+    }
+}
+
+pub logic fn checked<T: Logical>(xs: List<T>, fits: @(length(xs) <= usize::MAX)) -> Bounded<T> {
+    Bounded { data: xs, fits: _ }
+}
+
+pub logic fn client<T: Logical>(w: Bounded<T>) -> @(length(w) <= usize::MAX) {
+    w.bound()
+}
+
+pub logic fn size<X: Project<Target = List<Nat>>>(x: X) -> Nat {
+    length(x)
+}
+
+pub logic fn at<X: Project<Target = List<Nat>>>(x: X, i: Nat, h: @(i < len(x.view()))) -> Nat {
+    x[i]
+}
+
+#[derive(Logical)]
+pub struct Dest {
+    n: Nat,
+}
+
+impl Dest {
+    pub logic fn number(self) -> Nat {
+        self.n
+    }
+}
+
+pub logic fn number<X: Project<Target = Dest>>(x: X) -> Nat {
+    x.number()
+}
+
+pub logic fn id<T: Logical>(x: T) -> T {
+    x
+}
+
+pub logic fn preserve<X: Project<Target = List<Nat>>>(x: X) -> X {
+    id(x)
+}
+
+pub logic fn nested<X: Project<Target = List<Nat>>>(x: X) -> Nat {
+    length(id(x))
+}

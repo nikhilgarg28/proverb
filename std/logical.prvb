@@ -229,3 +229,14 @@ impl Int {
         prove!(_) by |g: Goal| g.search(names!(<Int as TotalOrder>::le))
     }
 }
+
+// A canonical, lossless logical view. The evidence is checked once at
+// the implementation and remains available to generic clients.
+#[attr(Lang { item: "logic.project" })]
+pub trait Project: Logical {
+    type Target: Logical;
+
+    logic fn view(self) -> Target;
+
+    logic fn injective(a: Self, b: Self, same: @(a.view() === b.view())) -> @(a === b);
+}

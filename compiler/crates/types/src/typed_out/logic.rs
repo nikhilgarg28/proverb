@@ -520,7 +520,21 @@ impl<'a> Emit<'a> {
     /// A term of logical code; a `bool` where a proposition is expected
     /// is that proposition, `b === true` (`types.logical.bool`).
     pub(super) fn term(&mut self, n: Node<'a>) -> R<t::Expr> {
-        let e = self.term_as_written(n)?;
+        let mut e = self.term_as_written(n)?;
+        if let Some((target, call)) = self.body.views.get(&n.index()) {
+            let (_, callee) = self.selected_callee(n, call)?;
+            let ty = self.ty(n, *target)?;
+            e = t::Expr {
+                node: t::NodeId(n.index()),
+                ty,
+                role: self.role(ty),
+                kind: t::ExprKind::Call {
+                    callee,
+                    args: vec![e],
+                    needs: vec![],
+                },
+            };
+        }
         Ok(self.as_expected(n, e))
     }
 

@@ -2849,6 +2849,14 @@ impl<'a> Emit<'a> {
         let Some(call) = body.calls.get(&n.index()) else {
             return unsupported(n, "a call the compiler could not resolve to a function");
         };
+        self.selected_callee(n, call)
+    }
+
+    fn selected_callee(
+        &mut self,
+        n: Node<'a>,
+        call: &crate::check::BodyCall,
+    ) -> R<(&'a FnSig, t::Callee)> {
         let sig = &self.sigs.fns[call.function.0 as usize];
         let Some(found) = &call.impls else {
             return unsupported(

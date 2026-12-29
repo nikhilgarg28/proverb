@@ -450,6 +450,9 @@ pub struct Body {
     pub locals: FastMap<u32, BodyLocal>,
     /// Resolved declaration and inferred arguments retained for elaboration.
     pub calls: FastMap<u32, BodyCall>,
+    /// A single erased call *around* an expression. The expression
+    /// itself may already be a call at the very same syntax node.
+    pub views: FastMap<u32, (Ty, BodyCall)>,
     /// Concrete dictionaries needed by checked calls and operators in this body.
     pub implementations: Vec<ImplId>,
     /// Opaque argument positions fixed before unifying the call's result.
@@ -639,6 +642,15 @@ impl CallImpl {
             },
         })
     }
+}
+
+/// Already selected from the source alone. Never call lookup again
+/// on the target to find a second conversion (logic.project.use).
+struct LogicalView {
+    member: FnId,
+    argument: Ty,
+    target: Ty,
+    evidence: Vec<CallImpl>,
 }
 
 const CMP_PARTIAL_EQ: &str = "cmp.partial_eq";
@@ -863,6 +875,7 @@ struct Fcx<'c, 'r> {
     /// `Body::unwritten`
     unwritten: Vec<u32>,
     calls: Vec<(u32, FnId, Vec<Ty>)>,
+    views: Vec<(u32, LogicalView)>,
     /// What each parameter of a call stands for in its signature's types,
     /// by the call's node, where the call's `needs` entries mention one
     /// (`types.param.index`, `fn.contract.entries`)
@@ -1285,6 +1298,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             scopes: Vec::new(),
             unwritten: Vec::new(),
             calls: Vec::new(),
+            views: Vec::new(),
             call_values: FastMap::default(),
             contract_call: None,
             named_value: None,
@@ -2996,6 +3010,38 @@ impl<'c, 'r> Fcx<'c, 'r> {
         d
     }
 
+    /// Query just the standard Project member, without invoking
+    /// method lookup or resolving a trait by its source spelling.
+    fn logical_view(&mut self, source: Ty) -> Option<LogicalView> {
+        let sigs = self.cx.sigs;
+        match self.kind(source) {
+            Kind::Adt(id, _) if sigs.adts.get(&id)?.logical => {}
+            Kind::Param(_) | Kind::Associated(..) => {}
+            _ => return None,
+        }
+        let id = self.cx.reader.std().lang_item("logic.project")?;
+        let tr = sigs.traits.get(&id)?;
+        let member = *tr
+            .methods
+            .iter()
+            .find(|m| sigs.fns[m.0 as usize].name == "view")?;
+        let evidence = self.member_impls(member, &[source])?;
+        let written = self.tys.subst(sigs.fns[member.0 as usize].ret, &[source]);
+        let result = crate::projection::call_output(sigs, &mut self.tys, written, &evidence, false);
+        let target = self.resolved_type(result);
+        (target != source
+            && !matches!(
+                self.kind(target),
+                Kind::Unknown | Kind::Error | Kind::Var(_)
+            ))
+        .then_some(LogicalView {
+            member,
+            argument: source,
+            target,
+            evidence,
+        })
+    }
+
     fn expect(&mut self, n: Node<'r>, found: Ty, exp: Option<&Exp<'r>>) {
         // a projection known here is its value, as `<u32 as Model>::M` is
         // `Nat` (`types.logical.model.replace`)
@@ -3040,8 +3086,27 @@ impl<'c, 'r> Fcx<'c, 'r> {
             && !(self.logic && self.numbers_known(found, ety))
             && !self.unify(found, ety)
             && !self.own_model(found, ety)
-            && !(self.logic && self.stands_for(found, ety))
         {
+            // Only a positional argument with a known outer type can
+            // request a view. A generic formal still takes the source.
+            // Do this before stands_for: that fallback defers *runtime*
+            // parameters' abstract models to elaboration. A Project
+            // parameter is logical and already has its exact type.
+            if self.logic
+                && matches!(exp.why.as_ref().map(|w| &w.reason), Some(Reason::Param(_)))
+                && !matches!(
+                    self.kind(ety),
+                    Kind::Var(_) | Kind::Proof | Kind::Unknown | Kind::Error
+                )
+                && let Some(view) = self.logical_view(found)
+            {
+                if self.unify(view.target, ety) {
+                    self.views.push((n.index(), view));
+                    return;
+                }
+            } else if self.logic && self.stands_for(found, ety) {
+                return;
+            }
             self.mismatch(
                 n,
                 &Exp {
@@ -4875,7 +4940,42 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 call_contracts.push(Vec::new());
             }
         }
-        let callees = calls.iter().map(|(node, f, _)| (*node, *f)).collect();
+        let mut views = FastMap::default();
+        let mut selected = vec![];
+        for (node, view) in std::mem::take(&mut self.views) {
+            let argument = self.final_type(view.argument);
+            let target = self.final_type(view.target);
+            let evidence = view
+                .evidence
+                .into_iter()
+                .map(|v| {
+                    v.collect_impls(&mut selected);
+                    v.map_types(&mut |t| Some(self.final_type(t)))
+                        .expect("a selected view has final types")
+                })
+                .collect();
+            views.insert(
+                node,
+                (
+                    target,
+                    BodyCall {
+                        function: view.member,
+                        arguments: vec![argument],
+                        impls: Some(evidence),
+                        callback_inputs: vec![],
+                        contract: vec![],
+                        output_names: vec![],
+                        agreements: vec![],
+                    },
+                ),
+            );
+        }
+        retain_implementations(&mut implementations, selected);
+        let callees = calls
+            .iter()
+            .map(|(node, f, _)| (*node, *f))
+            .chain(views.iter().map(|(&node, (_, view))| (node, view.function)))
+            .collect();
         let mut locals: Vec<(Span, String, String)> = Vec::new();
         let all: Vec<(Span, String, Ty, Mode)> = self
             .locals
@@ -5036,6 +5136,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 pats,
                 locals,
                 calls,
+                views,
                 implementations,
                 call_input_indices: self.call_input_indices,
                 passed_names: self.passed_names,
@@ -12588,6 +12689,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 _ => {}
             }
         }
+        // Choose the receiver once, then use normal visibility,
+        // ambiguity and argument checks. A bad direct call never
+        // falls back to the view.
+        let rty = if self.logic
+            && self.cx.sigs.derived_method(&name).is_none()
+            && !self.has_own_method(rty, &name)
+            && let Some(view) = self.logical_view(rty)
+            && self.has_own_method(view.target, &name)
+        {
+            let target = view.target;
+            self.views.push((recv.index(), view));
+            target
+        } else {
+            rty
+        };
         // a method of a derived trait, which every type has, where the
         // type has none of its own by that name (`gen.impl.no-blanket`)
         if let Some(fid) = self.cx.sigs.derived_method(&name)
@@ -13185,6 +13301,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // in logical code an array, a slice or std's `List` is indexed by
         // a `Nat`, as `List`'s `get` (`logic.index`)
         if self.logic && idx.kind() != K::RangeExpr {
+            let bty = if !matches!(self.kind(bty), Kind::Array(..) | Kind::Slice(_))
+                && !matches!(self.kind(bty), Kind::Adt(id, _) if self.cx.reader.is_lang(id, "list"))
+                && let Some(view) = self.logical_view(bty)
+                && matches!(self.kind(view.target), Kind::Adt(id, _) if self.cx.reader.is_lang(id, "list"))
+            {
+                let target = view.target;
+                self.views.push((base.index(), view));
+                target
+            } else {
+                bty
+            };
             let elem = match self.kind(bty) {
                 Kind::Array(e, _) | Kind::Slice(e) => Some(e),
                 Kind::Adt(id, l) if self.cx.reader.is_lang(id, "list") => match self.tys.list(l) {
