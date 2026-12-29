@@ -66,6 +66,8 @@ pub fn reset(tags: &mut [u8])
         @Free(snapshots(snap!(final!(tags))), 0, tags.len()),
     );
 
+// First fit. Every other aligned free block starts at or after the result.
+// Both predicates on a candidate refer to the map before we paint it.
 pub fn take(tags: &mut [u8], width: u8) -> (result: Option<usize>)
     needs(@(0 < width), @(width <= 64), @(tags.len() <= 64))
     gives(
@@ -75,7 +77,9 @@ pub fn take(tags: &mut [u8], width: u8) -> (result: Option<usize>)
                 Some(p) => p + width <= tags.len() && Grid(0, width, p)
                     && Free(snapshots(snap!(tags)), p, width)
                     && Live(snapshots(snap!(final!(tags))), p, width)
-                    && Outside(snapshots(snap!(tags)), snapshots(snap!(final!(tags))), p, width),
+                    && Outside(snapshots(snap!(tags)), snapshots(snap!(final!(tags))), p, width)
+                    && forall |q: Nat|
+                        Grid(0, width, q) ==> Free(snapshots(snap!(tags)), q, width) ==> p <= q,
                 None => final!(tags) === tags && !Fit(snapshots(snap!(tags)), 0, width),
             }
         ),
@@ -176,4 +180,27 @@ fn reclaim(width: u8) needs(@(0 < width), @(width <= 64)) {
             std::ops::unreachable(_)
         };
     prove!(base === 0);
+}
+
+// A caller can supply any aligned free offset as an upper bound.
+#[cfg(false)]
+fn first_fit(tags: &mut [u8], width: u8, limit: usize)
+    needs(
+        @(0 < width),
+        @(width <= 64),
+        @(tags.len() <= 64),
+        @Grid(0, width, limit),
+        @Free(snapshots(snap!(tags)), limit, width),
+    )
+{
+    let m = snapshots(snap!(tags));
+    let _fit = reusable(m, 0, model!(width), model!(limit), _, _);
+    let Some(chosen) =
+        take(&mut tags, width) else {
+            std::ops::unreachable(_)
+        };
+    prove!(chosen <= limit)
+        by {
+            todo
+        };
 }

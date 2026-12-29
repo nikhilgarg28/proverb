@@ -22,7 +22,7 @@ the payload to its caller. There is no raw memory access.
 
 ## Checked guarantees
 
-A successful search returns an aligned block that was entirely free,
+A successful search returns the **lowest** aligned block that was entirely free,
 marks it live, and leaves every tag outside it unchanged. Failure leaves
 the entire map unchanged and rules out **every** fitting aligned block.
 The proof applies to the selected width. Ask the policy for the width
@@ -32,7 +32,10 @@ The [scenarios](src/spec.prvb) prove disjointness of two successful
 allocations and recovery of the entire arena after an allocation and
 release. The [client](tests/arena.prvb) can reuse a freed block to
 establish success of a subsequent search, even in a fragmented arena.
-These are guarantees on return. The tests also check first-fit ordering.
+In the [first-fit scenario](src/spec.prvb#L187), a caller that knows any
+aligned free offset can rule out failure and bound the result by that
+offset. The client uses the released address as its bound. These are
+guarantees on return.
 
 The metadata is ordinary caller-owned data. Callers must preserve it
 between operations. An offset carries no generation or owner identity.

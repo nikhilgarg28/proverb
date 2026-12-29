@@ -116,13 +116,34 @@ logic fn neither(
     }
 }
 
+// The recursive call only examined the tail of the grid. A candidate
+// at its head contradicts the failed check of that block.
+logic fn advance(
+    m: Map,
+    start: Nat,
+    w: Nat,
+    p: Nat,
+    busy: @(!Free(m, start, w)),
+    later: @(forall |q: Nat| Grid(start + w, w, q) ==> Free(m, q, w) ==> p <= q),
+) -> @(forall |q: Nat| Grid(start, w, q) ==> Free(m, q, w) ==> p <= q) {
+    |q, pos, empty| match pos {
+        Grid::Here @ eq => {
+            let here = std::logical::subst(sym(eq), |i: Nat| Free(m, i, w), empty);
+            unreachable(busy(here))
+        },
+        Grid::Next @ tail => later(q, tail, empty),
+    }
+}
+
 // Each recursive call advances by one block. At most 64 bytes are tracked.
 fn find(tags: &[u8], start: usize, w: usize) -> (r: Option<usize>)
     needs(@(0 < w), @(start <= tags.len()), @(tags.len() <= 64))
     gives(
         @(
             match r {
-                Some(p) => Grid(start, w, p) && Free(snapshots(snap!(tags)), p, w),
+                Some(p) => Grid(start, w, p) && Free(snapshots(snap!(tags)), p, w)
+                    && forall |q: Nat|
+                        Grid(start, w, q) ==> Free(snapshots(snap!(tags)), q, w) ==> p <= q,
                 None => !Fit(snapshots(snap!(tags)), start, w),
             }
         ),
@@ -136,11 +157,14 @@ fn find(tags: &[u8], start: usize, w: usize) -> (r: Option<usize>)
     }
     if vacant(&tags, start, w) {
         let _step: @Grid(start, w, start) = Grid::Here @ _;
+        let _first: @(forall |q: Nat| Grid(start, w, q) ==> Free(m, q, w) ==> start <= q) =
+            |q, pos, _empty| monotone(model!(start), model!(w), q, pos);
         return Some(start);
     }
     match find(&tags, start + w, w) {
         Some(p) => {
             let _step: @Grid(start, w, p) = Grid::Next @ _;
+            let _first = advance(m, model!(start), model!(w), model!(p), _, _);
             Some(p)
         },
         None => {
@@ -287,7 +311,9 @@ fn take(tags: &mut [u8], width: u8) -> (result: Option<usize>)
                 Some(p) => p + width <= tags.len() && Grid(0, width, p)
                     && Free(snapshots(snap!(tags)), p, width)
                     && Live(snapshots(snap!(final!(tags))), p, width)
-                    && Outside(snapshots(snap!(tags)), snapshots(snap!(final!(tags))), p, width),
+                    && Outside(snapshots(snap!(tags)), snapshots(snap!(final!(tags))), p, width)
+                    && forall |q: Nat|
+                        Grid(0, width, q) ==> Free(snapshots(snap!(tags)), q, width) ==> p <= q,
                 None => final!(tags) === tags && !Fit(snapshots(snap!(tags)), 0, width),
             }
         ),
@@ -601,4 +627,29 @@ fn reclaim(width: u8) needs(@(0 < width), @(width <= 64)) {
             std::ops::unreachable(_)
         };
     prove!(base === 0);
+}
+
+// A caller can supply any aligned free offset as an upper bound.
+fn first_fit(tags: &mut [u8], width: u8, limit: usize)
+    needs(
+        @(0 < width),
+        @(width <= 64),
+        @(tags.len() <= 64),
+        @Grid(0, width, limit),
+        @Free(snapshots(snap!(tags)), limit, width),
+    )
+{
+    let m = snapshots(snap!(tags));
+    let _fit = reusable(m, 0, model!(width), model!(limit), _, _);
+    let Some(chosen) =
+        take(&mut tags, width) else {
+            std::ops::unreachable(_)
+        };
+    prove!(chosen <= limit)
+        by {
+            let first: @(
+                forall |q: Nat| Grid(0, width, q) ==> Free(m, q, width) ==> chosen <= q
+            ) = _;
+            first(model!(limit), _, _)
+        };
 }

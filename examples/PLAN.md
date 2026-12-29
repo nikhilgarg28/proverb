@@ -212,15 +212,17 @@ public operations separate from any private representation lemma.
 | JSON | [Proved for singleton counters](json/DIARY.md#making-success-part-of-the-spec) with room for the digits. The external caller also constructs requests independently. |
 | LZ4 | [Proved for both encoders](lz4/DIARY.md#a-round-trip-for-every-literal-length) at every fitting input length. Compressed blocks with matches still need acceptance tests. |
 | B+ tree | Every eligible key appears exactly once in the scan, in order and subject to the result limit. |
-| Allocator | Name the placement policy and show that an earlier fitting block cannot be skipped if first fit is promised. |
+| Allocator | [Proved first fit](allocators/DIARY.md#proving-first-fit) for every permitted width. A client can use a released block to bound the next result. |
 
 ### 6. Evaluate proof tests and specification mutation
 
 [The scenario runner](PROGRAMS.md#checking-the-scenarios) now compares
-all nine functions outside ten proof blocks. A deletion to `Empty`
+all ten functions outside eleven proof blocks. A deletion to `Empty`
 used to pass the verifier and fail the client. It now fails at the proof
 of passage through the changed slot. A second mutation leaves the
 deleted entry in place. That still verifies and fails a client.
+The allocator now rejects a later fit at the return. Withholding
+the ordering guarantee alone breaks the first-fit scenario.
 LZ4 now checks a scenario without holes. Withholding the public
 byte guarantee breaks that client at its second claim. Cutting off
 an extension after one 255 fails inside the length reader.
@@ -297,7 +299,7 @@ can handle several holes and has **one** elapsed time.
 | JSON | 37 | 34 | 705 | 489 / 773 | [`quad`](json/src/strings.prvb#L262) |
 | Map | 35 | 11 | 139 | 72 / 131 | [`probe`](hashmap/src/lib.prvb#L208) |
 | Tree | 21 | 18 | 271 | 119 / 313 | [`copy_keys`](bplus/src/impl.prvb#L63) |
-| Allocator | 23 | 11 | 236 | 132 / 290 | [`paint`](allocators/src/impl.prvb#L227) and `take` |
+| Allocator | 23 | 11 | 236 | 132 / 290 | [`paint`](allocators/src/impl.prvb#L251) and `take` |
 | LZ4 | 11 | 7 | 258 | 112 / 329 | [`unpack`](lz4/src/impl.prvb#L127) |
 
 The four underscores in JSON's `Hex::Digit` had four distinct byte

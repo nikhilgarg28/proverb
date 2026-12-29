@@ -12,10 +12,23 @@ class ScenarioTests(unittest.TestCase):
         self.impl = (src / "impl.prvb").read_bytes()
 
     def test_nested_block_in_a_proof(self):
-        start, end = compare("hashmap", self.spec, self.impl)[0]
+        first, *rest = compare("hashmap", self.spec, self.impl)
+        start, end = first
         opening = self.impl.index(b"{", start, end)
-        changed = self.impl[:opening + 1] + b"\n            { _ }" + self.impl[opening + 1:]
-        self.assertEqual(len(compare("hashmap", self.spec, changed)), 2)
+        inserted = b"\n            { _ }"
+        changed = self.impl[:opening + 1] + inserted + self.impl[opening + 1:]
+        shifted = [(start, end + len(inserted))]
+        shifted.extend((a + len(inserted), b + len(inserted)) for a, b in rest)
+        self.assertEqual(compare("hashmap", self.spec, changed), shifted)
+
+    def test_protected_first_fit_claim(self):
+        src = HERE / "allocators" / "src"
+        spec = (src / "spec.prvb").read_bytes()
+        impl = (src / "impl.prvb").read_bytes()
+        compare("allocators", spec, impl)
+        weaker = impl.replace(b"prove!(chosen <= limit)", b"prove!(chosen <= chosen)")
+        with self.assertRaisesRegex(ValueError, "first_fit"):
+            compare("allocators", spec, weaker)
 
     def test_protected_bytes_and_unfilled_holes(self):
         for old, new in (

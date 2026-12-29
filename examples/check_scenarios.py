@@ -16,7 +16,7 @@ SCENARIOS = {
     "lz4": {"encode_then_decode": 1, "long_roundtrip": 0},
     "json": {"locate_then_emit": 1},
     "bplus": {"round_trip": 1, "partition": 1},
-    "allocators": {"two_sizes": 1, "reclaim": 2},
+    "allocators": {"two_sizes": 1, "reclaim": 2, "first_fit": 1},
 }
 TEMPLATE = re.compile(rb"(?m)^#\[cfg\(false\)\]\nfn (\w+)\b")
 HOLE = re.compile(rb"(?m)^( +)by \{\n\1    (todo)\n\1\};")
@@ -82,8 +82,8 @@ def compare(package, spec, impl):
     return proofs
 
 
-# Each change is permitted by the current contracts and violates a separately
-# tested behavior. If a stronger contract catches one, revisit this expectation.
+# Each change used to verify and fail a separate client. Require a failure
+# at the precise proof obligation once a stronger contract catches it.
 MUTATIONS = {
     "hashmap": ("lib", "let marker: Slot<K, V> = Slot::Deleted;",
                 "if i == 0 { return Some(v); }\n            let marker: Slot<K, V> = Slot::Deleted;",
@@ -194,6 +194,28 @@ def reject_length_only(driver, root):
     print("lz4 length alone failed at the byte equality in long_roundtrip", flush=True)
 
 
+def reject_late_fit(driver, root, path, edited):
+    """Check both the private search and the public contract used by a caller."""
+    later = edited.index(b"return Some(p);", edited.index(b"let _next:"))
+    require_rejection(driver, root, path, edited, later)
+    print("allocators skipping a fitting block rejected at the later return", flush=True)
+
+    spec = root / "src" / "spec.prvb"
+    public = spec.read_bytes()
+    source = path.read_bytes()
+    post = b"""
+                    && forall |q: Nat|
+                        Grid(0, width, q) ==> Free(snapshots(snap!(tags)), q, width) ==> p <= q"""
+    if public.count(post) != 1 or source.count(post) != 1:
+        raise ValueError("expected the first-fit guarantee of take")
+    weaker = source.replace(post, b"")
+    goal = weaker.index(b"first: @(", weaker.index(b"fn first_fit("))
+    spec.write_bytes(public.replace(post, b""))
+    require_rejection(driver, root, path, weaker, goal)
+    spec.write_bytes(public)
+    print("allocators missing first-fit guarantee caught in first_fit", flush=True)
+
+
 def require_rejection(driver, root, path, edited, goal):
     source = path.read_bytes()
     path.write_bytes(edited)
@@ -228,7 +250,11 @@ def exercise(driver, package, proofs):
             reject_length_only(driver, root)
         if package == "json":
             reject_always_none(driver, root)
-        path.write_text(source.replace(original, replacement))
+        edited = source.replace(original, replacement)
+        if package == "allocators":
+            reject_late_fit(driver, root, path, edited.encode())
+            return
+        path.write_text(edited)
         check_client(driver, root, client, True)
         print(f"{package} mutation verified and {client} caught it", flush=True)
 

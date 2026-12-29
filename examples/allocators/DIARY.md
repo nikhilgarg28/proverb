@@ -11,39 +11,39 @@ The [spec](src/spec.prvb) uses two small inductive propositions. `Grid`
 names the candidate positions reached by stepping one width at a time.
 `Fit` says this candidate is free or a later one fits. The implementation
 can return `None` only if it can refute `Fit` and leave the map unchanged.
-The [search](src/impl.prvb#L119) mirrors those two cases. A failed probe
+The [search](src/impl.prvb#L139) mirrors those two cases. A failed probe
 supplies a particular occupied byte. Running out of space rules out a
 whole remaining class of candidates.
 
-I was especially happy with the [outside caller](tests/arena.prvb#L16).
+I was especially happy with the [outside caller](tests/arena.prvb#L17).
 After an allocation it keeps the position proof. After a release it has
-fresh evidence that the span is free. [reusable](src/impl.prvb#L463)
+fresh evidence that the span is free. [reusable](src/impl.prvb#L489)
 combines them to show that a second search of this width must succeed.
 It works even if other blocks already occupy the arena. It needn't get
 the same offset back.
 
 ## Avoiding a circular test
 
-The [first scenario](src/spec.prvb#L130) takes a proof that the first
+The [first scenario](src/spec.prvb#L134) takes a proof that the first
 request fits. Two successful allocations can't overlap. The same byte
 would have to be both zero and a live head or continuation marker. The
 middle snapshot is important here. The second allocation's precondition
 and the first allocation's result describe exactly that state.
 
 I still wanted a test where the caller owes no facts about a hidden
-allocator state. [Reclaim](src/spec.prvb#L155) starts with a local array
+allocator state. [Reclaim](src/spec.prvb#L159) starts with a local array
 and an arbitrary width from 1 to 64. It resets the arena, takes that many
 bytes, releases them, and demands **all 64 bytes at offset zero**.
 This caught a missing requirement in my first draft. Knowing only that
 the released span became free left room for either operation to damage
 some other byte.
 
-I added `Outside` to both operations. The [proof](src/impl.prvb#L538)
+I added `Outside` to both operations. The [proof](src/impl.prvb#L564)
 uses release's guarantee inside the span and chains the two unchanged-byte
 proofs everywhere else. That one invariant did more for the user-facing
 claim than any extra facts about the search order.
 
-## Which mistakes survive?
+## Which mistakes survived the original contract?
 
 | Change in a scratch copy | Outcome |
 |---|---|
@@ -54,9 +54,8 @@ claim than any extra facts about the search order.
 | Reverse the operands of the remaining-space comparison and flip the inequality | Verified and all six tests passed |
 | Remove each of the three proof blocks individually | P0312 at each goal |
 
-The search contract permits any fitting block. The tests demand the
-lowest one. If address order matters to clients, the next public fact
-should rule out earlier free candidates.
+The original contract permitted any fitting block. The bitmap tests
+demanded the lowest one. I have since [added that guarantee](#proving-first-fit).
 
 There is also a limit to what a `Live` proof buys. It describes current
 metadata. Two clients holding the same old offset don't thereby own two
@@ -146,8 +145,8 @@ Both produced P0312. After restoring the original, the incremental check
 with warnings denied and all six client tests passed. This exercises
 the proof of reclamation. Reapplying the patch to a clean checkout,
 I checked that the two functions differed from their templates only
-inside five proof blocks. Omitting any one failed at its goal. Choosing
-the highest fitting address still verified. The `buddy_bitmap` test
+inside five proof blocks. Omitting any one failed at its goal. At that
+revision, choosing the highest fitting address still verified. The `buddy_bitmap` test
 caught that change, since the contract leaves the choice of placement
 open for smaller blocks.
 
@@ -410,7 +409,57 @@ verification passed and the C executable ran successfully.
 ## Repeating the experiment
 
 Run `python3 examples/check_scenarios.py --mutations --package allocators`
-from the repository root. On `6537054ed` the original passed and each
-omitted proof failed at its goal. The [mutated program](../check_scenarios.py)
-verified and `buddy_bitmap` failed.
-Choosing the highest fitting address satisfies the allocation guarantees. The bitmap client separately enforces first fit.
+from the repository root. The [runner](../check_scenarios.py) now checks
+both changes below, along with all four proof omissions.
+
+## Proving first fit
+
+The bitmap oracle used to catch a real gap. If the first two slots were
+free, I could return the second, mark it live and leave the rest of the
+map alone. All the old guarantees held. For the new [contract](src/spec.prvb#L71)
+I added one statement about the map **before** the allocation.
+
+```proverb-loose
+forall |q: Nat|
+    Grid(0, width, q) ==> Free(snapshots(snap!(tags)), q, width) ==> p <= q
+```
+
+`p` is the returned address. The existing guarantees already make it a
+candidate. The new one says it is at most every candidate. Reading the
+map after painting would remove the chosen block from that comparison.
+
+[The search](src/impl.prvb#L139) makes the same promise starting at any
+offset. The successful head case just uses the existing proof that grid
+positions never go backwards. After a failed probe, [advance](src/impl.prvb#L121)
+splits a candidate's grid proof. The head contradicts the failed probe.
+The tail is exactly the evidence the recursive result needs. I liked
+that the induction followed the candidate's proof and required no
+second bitmap or arithmetic about multiples.
+
+The [scenario](src/spec.prvb#L187) supplies an arbitrary aligned free
+offset. The old `reusable` lemma rules out failure. A bare
+`prove!(chosen <= limit)` gave P0312. I had to name the quantified
+guarantee and apply it to the limit. That meant repeating the whole
+formula in [the proof](src/impl.prvb#L633). Our [external client](tests/arena.prvb#L17)
+does the same after releasing `p`. The next address is at most `p`,
+even if the arena was fragmented.
+
+| Controlled edit | Result on `6537054ed` |
+|---|---|
+| Prefer a later fitting block, including its valid alignment proof | P0312 at the later return |
+| Keep the search intact and drop just the public ordering clause from both signatures | P0312 where the scenario asks for that clause |
+| Omit each of the four scenario proofs separately | P0312 at the corresponding goal |
+
+All six client tests passed with incremental verification in both
+profiles. The LLVM release benchmark executable was byte-for-byte
+identical before and after the change. In eight alternating pairs of
+one-worker library checks, fresh checking went from 23 to 25 typed
+bodies and unchanged checking reused all of them. Median CPU time was
+1,222 vs 961 ms fresh and 982 vs 1,058 ms unchanged. The individual
+differences changed sign under concurrent work. I would repeat these
+on an idle machine before drawing a timing conclusion.
+
+I also refreshed the [fresh-arena patch](initial.patch). Its three
+scenario copies matched outside six proof blocks, and the patched
+library passed `check --lib --deny-warnings --verify-incremental` on
+the inference draft at `1582d2c86`.

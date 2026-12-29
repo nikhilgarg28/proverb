@@ -21,7 +21,7 @@ them tell you which facts and theorems a caller can use.
 | LZ4 | [Round-trip any fitting literal payload](lz4/src/spec.prvb) | [Use the full decoder](lz4/src/impl.prvb#L363) | [Prove the bytes and test extension boundaries](lz4/tests/blocks.prvb#L190) |
 | JSON | [Require success on a family of counters](json/src/spec.prvb) | [Identify the last matching field](json/src/impl.prvb#L69) | [Return a length with no failure case](json/tests/documents.prvb#L292) |
 | B+ tree | [Separate adjacent scans](bplus/src/spec.prvb) | [Reassemble a leaf and partition ranges](bplus/src/impl.prvb#L319) | [Recover the key at any rank](bplus/tests/index.prvb) |
-| Allocators | [Allocate and release any width](allocators/src/spec.prvb) | [Recover all 64 bytes](allocators/src/impl.prvb#L568) | [Reuse an aligned span in a fragmented arena](allocators/tests/arena.prvb) |
+| Allocators | [Allocate and release any width](allocators/src/spec.prvb) | [Recover all 64 bytes](allocators/src/impl.prvb#L594) | [Reuse an aligned span in a fragmented arena](allocators/tests/arena.prvb) |
 
 Each package pairs a public `spec mod api` with an `impl mod api` over
 the existing algorithms. The compiler checks the public contracts, theorem
@@ -40,7 +40,7 @@ python3 examples/check_scenarios.py --mutations
 python3 examples/check_scenarios.py --mutations --package json --driver /path/to/proverb
 ```
 
-The first command compares nine functions byte for byte outside ten
+The first command compares ten functions byte for byte outside eleven
 `todo` replacements. It checks the signatures, calls and claims, including
 whitespace. The long LZ4 scenario has no holes. Its two claims
 verify directly. The [script](check_scenarios.py) expects the layout used here.
@@ -59,11 +59,11 @@ of `project` with `None` and requires P0312 at that return. LZ4 rejects
 a truncated length reader. Separately, removing the public byte
 guarantee must break the byte claim in the long scenario.
 
-Finally the script restores the proofs and makes one algorithm change
-per program from the table below. Each altered program still verified,
-and a named client failed in each case. This identifies a property that
-a caller cannot deduce from the public guarantees. A future proof that
-rules out a mutation will require revisiting the experiment.
+The allocator now rejects a later fitting block. Dropping only the
+ordering guarantee must also break the caller in `first_fit`.
+For the other four programs the script restores the proofs, makes
+the change below and requires verification to succeed and a named
+client to fail. Each is a behavior the public guarantees still leave open.
 
 ## Field notes
 
@@ -72,13 +72,13 @@ deliberately break the implementation in a scratch copy. A wrong program
 that still checks shows where the contract stops. An equivalent rewrite
 that fails tells us something different about proof search.
 
-| Diary | What the proof establishes | A bug that still checked |
+| Diary | What the proof establishes | Mutation result |
 |---|---|---|
 | [01 · LZ4](lz4/DIARY.md) | Successful decoding accounts for the entire block and each output byte. Literal-only blocks with room must succeed | Rejecting every block that needs a match |
 | [02 · JSON](json/DIARY.md) | A counter with room for its digits must project successfully. Every success yields the last matching field compacted | Rejecting nonempty keys after the counter path misses |
 | [03 · Hash map](hashmap/DIARY.md) | A successful write survives any number of inserts and removals on unequal keys | Returning the old value at slot zero without removing it |
 | [04 · B+ tree](bplus/DIARY.md) | Split and merge preserve every key at its rank. Results of adjacent scans cannot overlap | Skipping the inclusive lower bound |
-| [05 · Allocators](allocators/DIARY.md) | A failed search rules out all aligned fits. A reset arena is fully reusable after a take and release | Returning the highest fitting offset instead of the lowest |
+| [05 · Allocators](allocators/DIARY.md) | A search takes the first aligned fit or rules them all out. Release restores availability | Returning a later fitting offset now fails verification |
 
 All five programs use the proofs in client packages. The diaries include
 counterexamples, equivalent rewrites and reduced compiler cases.
