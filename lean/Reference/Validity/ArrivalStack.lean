@@ -20,7 +20,8 @@ def view (pre : Bool) (s : State) : Shape :=
 
 -- spec: values.open.join
 theorem viewed (pre : Bool) (s : State) : view pre s = .whole ↔ Full pre s := by
-  cases pre <;> simp [view,Full]
+  rcases s with ⟨w,b⟩
+  cases pre <;> cases w <;> cases b <;> simp [view,Full]
 
 -- spec: values.open.join
 def Every (pre : Bool) (xs : List State) := xs ≠ [] ∧ ∀ s ∈ xs, Full pre s
@@ -46,7 +47,7 @@ def Holds (pre : Bool) (xs : List State) (b : Bool) :=
 theorem joined (pre : Bool) (xs : List State) (b : Bool) :
     label pre xs = .ok b ↔ Holds pre xs b := by
   rw [label,exclude_success,Except.ok.injEq,eq_comm (b := b),Bool.eq_iff_iff (a := b)]
-  simp [Holds,Every,Full,List.all_eq_true]
+  cases pre <;> simp [Holds,Every,Full,List.all_eq_true,-List.all_eq_false]
 
 -- spec: values.open.join
 def stage (pre : Bool) : Stage (List State) Bool Unit :=

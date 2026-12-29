@@ -43,11 +43,16 @@ def Owes (d : Duty) (s : Option Shape) (e : Option Shape) (c : Cleanup) :=
 theorem due (d : Duty) (s e : Option Shape) (c : Cleanup) :
     emit d s e = c ↔ Owes d s e c := by
   unfold emit
-  split <;> cases c <;> simp [Owes]
-  · constructor <;> assumption
-  · intro _; assumption
-  · rename_i no
-    intro h a b; exact False.elim (no h a b)
+  split
+  · cases c <;> simp [Owes]
+  · cases c <;> simp [Owes]
+  · rename_i first second
+    have ns : ¬ (d = .supplied ∧ s = some .moved ∧ e = some .whole) :=
+      fun h => first h.1 h.2.1 h.2.2
+    have no : ¬ (d = .own ∧ s = some .moved ∧ e = some .whole) :=
+      fun h => second h.1 h.2.1 h.2.2
+    simp only [Owes,ns,no]
+    cases c <;> simp
 
 -- spec: values.open.join
 theorem per_edge (d : Duty) (s : Option Shape) (xs : Edges) (cs : List Cleanup) :

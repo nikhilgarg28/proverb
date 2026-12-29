@@ -30,11 +30,11 @@ def Promised (i : Input) (thenValue elseValue : Nat) :=
 
 -- spec: values.open.join
 def agrees (i : Input) (x y : Nat) :=
-  fields i x y == ((if i.condition then i.left else i.right),i.left,i.kept)
+  decide (fields i x y = ((if i.condition then i.left else i.right),i.left,i.kept))
 
 -- spec: values.open.join
 theorem faithful (i : Input) (x y : Nat) : agrees i x y = true ↔ Promised i x y := by
-  simp [agrees,fields,Promised]
+  simp only [agrees,decide_eq_true_eq,fields,Promised,Prod.mk.injEq]
 
 -- spec: values.open.join
 theorem initialized :
