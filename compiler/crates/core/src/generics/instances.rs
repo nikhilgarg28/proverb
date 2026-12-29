@@ -16,8 +16,10 @@
 //! need no evidence of their own then.
 //!
 //! What a check finds is kept for the next one. An instance is followed again
-//! only if what its function's body asks for has changed.
+//! only if what its function's body asks for has changed, or a declaration
+//! that it reads.
 mod declared;
+mod edited;
 mod types;
 
 use crate::chapter13::error::{CoreError, Rule};
@@ -163,16 +165,15 @@ impl Instances {
     pub fn check(&mut self, p: &Program, library: Library) -> Checked {
         if let Some(kept) = self.0.take().filter(|k| k.serves(p, library)) {
             let mut follow = Follow::new(p, *kept, NESTING, INSTANCES);
-            if follow.revise() {
-                let rejected = follow.run().err();
+            // What is kept may be more than the program needs. Only a check
+            // from the start may refuse it, and say why.
+            if follow.revise() && follow.run_all().is_ok() {
                 let followed = follow.followed;
-                // What is kept may be more than the program needs. Only a
-                // check from the start may refuse it.
-                if rejected.is_none() && !follow.kept.stale() {
+                if !follow.kept.stale() {
                     let reused = follow.kept.instances.len() - followed;
                     self.0 = Some(Box::new(follow.kept));
                     return Checked {
-                        rejected,
+                        rejected: None,
                         kept: true,
                         followed,
                         reused,
@@ -264,8 +265,13 @@ struct Kept {
     traits_read: FxMap<Sym, Arc<Trait>>,
     declared_ids: FxMap<Sym, (bool, u32)>,
     declared_read: FxMap<Sym, Arc<Declared>>,
-    /// Those of the program, then the built-in ones.
+    /// Those of the program and the built-in ones, by the numbers that they
+    /// got when they were first seen.
     implementations: Vec<Option<Arc<Implementation>>>,
+    /// The number of each row of `Program::impls`, and the row of each
+    /// number.
+    rows: Vec<u32>,
+    places: Vec<u32>,
     by_head: FxMap<(Sym, Head), Vec<u32>>,
     scope_trait: Option<Sym>,
 
@@ -308,10 +314,6 @@ impl Kept {
         self.library == library
             && self.library_fns.same_library(&p.fns)
             && self.library_bodies.same_library(&p.bodies)
-            && self.structs == p.structs
-            && self.enums == p.enums
-            && self.traits == p.traits
-            && self.impls == p.impls
             && self.scope_trait.map(|s| self.types.name(s)) == p.scope_trait.as_deref()
     }
 
@@ -475,6 +477,8 @@ impl<'p> Follow<'p> {
             declared_ids: FxMap::default(),
             declared_read: FxMap::default(),
             implementations: vec![None; p.impls.len()],
+            rows: (0..p.impls.len() as u32).collect(),
+            places: (0..p.impls.len() as u32).collect(),
             by_head: FxMap::default(),
             scope_trait,
             scopes: vec![none.clone()],
@@ -552,10 +556,13 @@ impl<'p> Follow<'p> {
         self.todo.extend(roots.rev());
     }
 
-    /// Bring what is kept up to date with the program's functions. False if
-    /// it can't be: a function has other type parameters, or none runs under
-    /// its name any more.
+    /// Bring what is kept up to date with the program. False if it can't be:
+    /// a trait is another one now, or a function has other type parameters,
+    /// or none runs under its name any more.
     fn revise(&mut self) -> bool {
+        let Some(reached) = self.revise_declarations() else {
+            return false;
+        };
         let touched = self.kept.place_changed(self.p);
         let mut changed: FxSet<FnId> = FxSet::default();
         for s in touched {
@@ -591,6 +598,18 @@ impl<'p> Follow<'p> {
                 self.at_unknown(name);
             }
         }
+        let lives = |f: &Self, g: FnId| f.kept.functions[g as usize].at.is_some();
+        for f in reached.starts {
+            let runs = self.kept.functions[f as usize].callable == Some(Kind::Runs);
+            if runs && lives(self, f) {
+                let name = self.name(f).to_string();
+                self.at_unknown(&name);
+            }
+        }
+        for i in reached.implementations {
+            self.inherited(i);
+        }
+        changed.extend(reached.bodies.into_iter().filter(|&f| lives(self, f)));
         self.start_with_asked();
         if !changed.is_empty() {
             for i in 0..self.kept.instances.len() {
@@ -981,7 +1000,8 @@ impl<'p> Follow<'p> {
             return imp.clone();
         }
         let p = self.p;
-        let imp = Arc::new(self.read_implementation(&p.impls[i as usize]));
+        let row = self.kept.places[i as usize];
+        let imp = Arc::new(self.read_implementation(&p.impls[row as usize]));
         self.kept.implementations[i as usize] = Some(imp.clone());
         imp
     }
@@ -1165,6 +1185,7 @@ impl<'p> Follow<'p> {
                 let imp = Arc::new(self.scope_of_tuples(i, n));
                 let c = self.kept.implementations.len() as u32;
                 self.kept.implementations.push(Some(imp));
+                self.kept.places.push(u32::MAX);
                 self.kept.by_head.entry((i, head)).or_default().push(c);
                 found = self.applies(c, args, scope).map(|env| (c, env));
             }
@@ -1571,7 +1592,7 @@ impl<'p> Follow<'p> {
         self.ask(f, types, scope);
     }
 
-    /// The default methods that the implementation number `i` inherits, if it
+    /// The default methods that the implementation in row `i` inherits, if it
     /// meets the bounds that they have beyond the trait's.
     fn inherited(&mut self, i: usize) {
         let p = self.p;
@@ -1599,7 +1620,7 @@ impl<'p> Follow<'p> {
     /// own, except for one that stands for an associated type of an earlier
     /// one, which is that type (`gen.trait.where`).
     fn inherits(&mut self, i: usize, imp: &c::Impl, f: FnId) -> Option<(Vec<Id>, Scope)> {
-        let read = self.implementation_at(i as u32);
+        let read = self.implementation_at(self.kept.rows[i]);
         let own = self.unknown_named(&imp.name, &read.params);
         let mut scope = self.unknown(&read.params, &own, &own, EMPTY);
         let lead = self.close_list(read.head, &own, scope);
