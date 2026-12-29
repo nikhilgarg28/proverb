@@ -1,0 +1,12 @@
+{
+  "question": "Can two independent replacements use different proofs and spacing?",
+  "spec": [
+    "mod.spec.proof-test.copy"
+  ],
+  "rfc": "0190",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    #[proof_test]\n    fn both(x: u32) {\n        prove!(x === x) by { todo };\n        if x == 0 { prove!(x === 0) by { todo }; }\n    }\n}\nimpl mod m {\n    #[proof_test]\n    fn both(x: u32) {\n        prove!(x === x) by { _ };\n        // This arm has another fact.\n        if x == 0 {\n            prove!(x === 0) by { let h: @(x === 0) = _; h };\n        }\n    }\n}\n"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "question": "Can a test with no markers still require a complete checked copy?",
+  "spec": [
+    "mod.spec.proof-test"
+  ],
+  "rfc": "0190",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    #[proof_test]\n    fn law(x: u32) { prove!(x === x); }\n}\nimpl mod m {\n    #[proof_test]\n    fn law(x: u32) { prove!(x === x); }\n}\n"
+  }
+}

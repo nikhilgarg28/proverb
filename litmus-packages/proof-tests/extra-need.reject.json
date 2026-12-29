@@ -1,0 +1,16 @@
+{
+  "question": "Can the copy restrict the domain by adding a precondition?",
+  "spec": [
+    "mod.spec.proof-test.copy"
+  ],
+  "rfc": "0190",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    #[proof_test]\n    fn law(x: u32) { prove!(x === x) by { todo }; }\n}\nimpl mod m {\n    #[proof_test]\n    fn law(x: u32) needs(@(x === 0)) { prove!(x === x) by { _ }; }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "differs from the proof test"
+  }
+}
