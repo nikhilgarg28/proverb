@@ -15657,3 +15657,9 @@ impl u8 {
         self = self.to_ascii_uppercase();
     }
 }
+
+impl str {
+    pub fn is_empty(&self) -> (r: bool) gives(@(r <==> self.len() === 0)) {
+        self.len() == 0
+    }
+}

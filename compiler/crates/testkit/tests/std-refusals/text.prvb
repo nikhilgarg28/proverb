@@ -1,0 +1,23 @@
+use std::text::{is_char_boundary, utf8, utf8_check, String};
+
+fn unchecked_bytes(s: &[u8]) -> bool {
+    is_char_boundary(&s, 0) //~ error[P0312]
+}
+
+fn failure_is_not_a_witness(s: &[u8]) {
+    match utf8_check(&s) {
+        Ok(_) => (),
+        Err(_) => {
+            let _ok: @(utf8(s)) = _; //~ error[P0312]
+        },
+    }
+}
+
+fn no_mutable_bytes(s: &mut String<Malloc>) -> (r: &mut [u8]) {
+    &mut s.as_bytes() //~ error[P0210]
+}
+
+fn arbitrary_cut(s: &[u8], i: usize) needs(@(utf8(s)), @(i <= s.len())) {
+    let front = &s[..i];
+    let _valid: @(utf8(front)) = _; //~ error[P0312]
+}

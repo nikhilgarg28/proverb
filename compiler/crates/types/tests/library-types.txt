@@ -8538,6 +8538,8 @@ std/prim.prvb:
   15646:54 r: bool
   15652:38 self: u8, held by `&mut`
   15656:38 self: u8, held by `&mut`
+  15662:22 self: str, held by `&`
+  15662:32 r: bool
 std/ascii/api.prvb:
   21:24 b: Nat
   34:24 b: Nat
@@ -15085,6 +15087,307 @@ std/test.prvb:
   56:24 report: Report
   59:24 failure: TestFailure
   64:15 condition: bool
+std/text.prvb:
+  29:20 b: Nat
+  41:19 b: u8
+  41:30 r: u8
+  43:13 proof: @(..)
+  43:58 g: Goal
+  46:13 proof: @(..)
+  46:58 g: Goal
+  49:13 proof: @(..)
+  49:58 g: Goal
+  52:13 proof: @(..)
+  52:58 g: Goal
+  57:21 b: Nat
+  69:20 b: u8
+  69:31 r: u8
+  71:13 proof: @(..)
+  71:59 g: Goal
+  74:13 proof: @(..)
+  74:59 g: Goal
+  77:13 proof: @(..)
+  77:59 g: Goal
+  80:13 proof: @(..)
+  80:59 g: Goal
+  85:15 b: Nat
+  99:14 b: u8
+  99:25 r: u8
+  101:13 proof: @(..)
+  101:53 g: Goal
+  104:13 proof: @(..)
+  104:53 g: Goal
+  107:13 proof: @(..)
+  107:53 g: Goal
+  110:13 proof: @(..)
+  110:65 g: Goal
+  113:13 proof: @(..)
+  113:64 g: Goal
+  118:21 s: Nat
+  118:29 b: Nat
+  148:20 s: u8
+  148:27 b: u8
+  148:38 r: u8
+  151:17 proof: @(..)
+  152:21 g: Goal
+  155:17 proof: @(..)
+  156:21 g: Goal
+  161:17 proof: @(..)
+  162:21 g: Goal
+  165:17 proof: @(..)
+  166:21 g: Goal
+  171:17 proof: @(..)
+  172:21 g: Goal
+  175:17 proof: @(..)
+  176:21 g: Goal
+  181:17 proof: @(..)
+  182:21 g: Goal
+  185:17 proof: @(..)
+  186:21 g: Goal
+  190:13 proof: @(..)
+  190:62 g: Goal
+  195:23 s: Nat
+  195:31 b: Nat
+  207:22 s: u8
+  207:29 b: u8
+  207:40 r: u8
+  209:13 proof: @(..)
+  210:17 g: Goal
+  213:13 proof: @(..)
+  214:17 g: Goal
+  217:13 proof: @(..)
+  218:17 g: Goal
+  221:13 proof: @(..)
+  222:17 g: Goal
+  227:21 s: Nat
+  227:29 b: Nat
+  239:20 s: u8
+  239:27 b: u8
+  239:38 r: u8
+  241:13 proof: @(..)
+  242:17 g: Goal
+  245:13 proof: @(..)
+  245:62 g: Goal
+  248:13 proof: @(..)
+  249:17 g: Goal
+  252:13 proof: @(..)
+  252:62 g: Goal
+  257:15 s: Nat
+  257:23 bytes: List<Nat>
+  260:20 b: Nat
+  260:23 tail: List<Nat>
+  264:19 bytes: List<Nat>
+  268:20 s: Nat
+  268:28 b: Nat
+  268:36 xs: List<Nat>
+  271:19 g: Goal
+  274:19 s: Nat
+  274:27 xs: List<Nat>
+  274:42 h: @(..)
+  276:36 g: Goal
+  277:20 x: Nat
+  277:23 rest: List<Nat>
+  278:17 l: @(..)
+  285:5 a: Nat
+  286:5 b: Nat
+  287:5 done: Nat
+  288:5 x: Nat
+  289:5 xs: List<Nat>
+  290:5 ys: List<Nat>
+  291:5 h: @(..)
+  292:5 split: @(..)
+  293:5 step: @(..)
+  295:9 l: @(..)
+  295:27 v: List<Nat>
+  296:9 r: @(..)
+  296:26 s: Nat
+  305:19 bytes: [u8], held by `&`
+  305:37 r: Result<(), Utf8Error>
+  313:9 whole: List<Nat>
+  313:66 x: Snap<u8>
+  314:13 i: usize
+  315:13 state: u8
+  316:13 bound: @(..)
+  317:13 remaining: @(..)
+  318:34 xs: List<Nat>
+  321:13 next: u8
+  322:13 advanced: @(..)
+  340:9 end: @(..)
+  341:9 result: @(..)
+  342:9 rule: @(..)
+  343:13 g: Goal
+  355:19 xs: List<Nat>
+  355:34 s: Nat
+  355:42 i: Nat
+  360:17 left: @(..)
+  361:17 empty: @(..)
+  362:30 k: Nat
+  362:89 _k: _
+  363:17 right: @(..)
+  371:20 x: Nat
+  371:23 rest: List<Nat>
+  372:14 k: Nat
+  379:21 e: @(..)
+  380:27 t: Nat
+  382:14 k: Nat
+  383:21 first: @(..)
+  384:21 ih: @(..)
+  386:35 t: Nat
+  394:23 s: Nat
+  394:31 x: Nat
+  394:39 bad: @(..)
+  395:9 high: @(..)
+  397:13 step: @(..)
+  397:61 g: Goal
+  400:13 a: @(..)
+  401:17 g: Goal
+  402:13 b: @(..)
+  403:17 g: Goal
+  404:13 c: @(..)
+  404:58 g: Goal
+  407:13 hi: @(..)
+  408:13 step: @(..)
+  408:61 g: Goal
+  413:23 xs: List<Nat>
+  416:20 x: Nat
+  416:23 rest: List<Nat>
+  417:17 next: @(..)
+  420:36 t: Nat
+  428:5 s: Nat
+  429:5 x: Nat
+  430:5 rest: List<Nat>
+  431:5 lead_byte: @(..)
+  432:5 valid: @(..)
+  437:13 next: @(..)
+  438:27 g: Goal
+  440:17 high: @(..)
+  441:27 g: Goal
+  443:13 bad: @(..)
+  446:36 t: Nat
+  453:5 xs: List<Nat>
+  454:5 i: Nat
+  455:5 x: Nat
+  456:5 rest: List<Nat>
+  457:5 valid: @(..)
+  458:5 cut: @(..)
+  459:5 lead_byte: @(..)
+  461:9 ok: @(..)
+  461:50 g: Goal
+  462:9 suffix: @(..)
+  463:9 found: @(..)
+  463:29 ys: List<Nat>
+  464:9 left: @(..)
+  465:9 right: @(..)
+  465:40 s: Nat
+  466:19 g: Goal
+  470:5 xs: List<Nat>
+  471:5 i: Nat
+  472:5 valid: @(..)
+  473:5 empty: @(..)
+  475:9 ok: @(..)
+  475:50 g: Goal
+  476:9 suffix: @(..)
+  477:9 left: @(..)
+  478:9 right: @(..)
+  479:19 g: Goal
+  484:5 xs: List<Snap<u8>>
+  485:5 i: Nat
+  486:5 bound: @(..)
+  487:5 front: @(..)
+  487:45 x: Snap<u8>
+  488:5 back: @(..)
+  488:44 x: Snap<u8>
+  490:51 x: Snap<u8>
+  491:67 x: Snap<u8>
+  493:9 ys: List<Nat>
+  493:27 x: Snap<u8>
+  494:9 first: @(..)
+  494:35 x: Snap<u8>
+  495:9 last: @(..)
+  495:34 x: Snap<u8>
+  496:9 left: @(..)
+  497:9 size: @(..)
+  497:36 x: Snap<u8>
+  498:9 whole: @(..)
+  499:22 n: Nat
+  500:9 right: @(..)
+  500:43 zs: List<Nat>
+  501:9 l: @(..)
+  501:31 zs: List<Nat>
+  502:9 r: @(..)
+  502:32 zs: List<Nat>
+  510:25 bytes: [u8], held by `&`
+  510:39 i: usize
+  510:53 r: bool
+  519:26 x: Snap<u8>
+  528:26 x: Snap<u8>
+  537:9 whole: List<Nat>
+  537:66 x: Snap<u8>
+  540:13 b: u8
+  542:17 split: @(..)
+  544:17 views: @(..)
+  549:17 split: @(..)
+  551:17 views: @(..)
+  557:17 split: @(..)
+  558:17 views: @(..)
+  575:24 self: Snap<String<A>>
+  579:21 s: Snap<String<A>>
+  580:23 g: Goal
+  583:22 r: String<A>
+  584:13 buf: Vec<u8, A>
+  585:13 valid: @(..)
+  585:60 x: Snap<u8>
+  586:17 g: Goal
+  587:13 s: String<A>
+  588:13 eq: @(..)
+  589:17 g: Goal
+  593:17 buf: Vec<u8, A>, held by `&`
+  593:39 r: bool
+  594:62 x: Snap<u8>
+  596:13 s: [u8], held by `&`
+  597:13 same: @(..)
+  600:21 valid: @(..)
+  600:68 x: Snap<u8>
+  603:26 xs: List<Snap<u8>>
+  603:64 x: Snap<u8>
+  609:21 bad: @(..)
+  609:67 x: Snap<u8>
+  612:26 xs: List<Snap<u8>>
+  612:65 x: Snap<u8>
+  621:22 buf: Vec<u8, A>
+  621:43 r: Result<String<A>, Vec<u8, A>>
+  624:20 s: Snap<String<A>>
+  625:62 x: Snap<u8>
+  626:21 v: Snap<Vec<u8, A>>
+  627:63 x: Snap<u8>
+  632:17 text: String<A>
+  633:17 eq: @(..)
+  640:17 self: String<A>, held by `&`
+  640:27 n: usize
+  641:13 eq: @(..)
+  642:13 size: @(..)
+  643:24 xs: List<Snap<u8>>
+  647:22 self: String<A>, held by `&`
+  647:32 r: bool
+  648:13 eq: @(..)
+  649:13 size: @(..)
+  650:24 xs: List<Snap<u8>>
+  654:22 self: String<A>, held by `&`
+  654:32 s: [u8]
+  657:13 eq: @(..)
+  658:13 s: [u8], held by `&`
+  659:13 same: @(..)
+  660:13 ok: @(..)
+  663:18 xs: List<Snap<u8>>
+  663:56 x: Snap<u8>
+  669:23 self: String<A>
+  669:33 v: Vec<u8, A>
+  672:13 eq: @(..)
+  673:22 buf: Vec<u8, A>
+  673:34 _valid: @(..)
+  677:19 self: String<A>
+  677:31 alloc: A, held by `&mut`
+  678:17 buf: Vec<u8, A>
 std/alloc_impl.prvb:
   7:38 p: Ptr<u8>
   7:54 raw: Raw<a, n>

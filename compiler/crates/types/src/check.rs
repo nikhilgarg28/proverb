@@ -9998,6 +9998,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         | Kind::LogicInt
                         | Kind::Bool
                         | Kind::Char
+                        | Kind::Str
                         | Kind::Float(_)
                         | Kind::Tuple(_)) => {
                             let shown = self.show(receiver);
@@ -12676,6 +12677,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             kind @ (Kind::Int(_)
             | Kind::Bool
             | Kind::Char
+            | Kind::Str
             | Kind::Float(_)
             | Kind::Tuple(_)
             | Kind::Array(..)
