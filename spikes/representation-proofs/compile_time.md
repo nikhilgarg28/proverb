@@ -260,3 +260,69 @@ the C backend emitted five function bodies instead of two. The extra
 functions pass arguments and type records to a shared conversion.
 The next optimization can avoid generating those calls after checking
 the entire library body.
+
+## Erasing the checked forwarder
+
+Release `8908b9c9` keeps the same ordinary method, strategy and independent
+comparison. After checking it can lower a call directly to the inner
+move. Inspect the whole runtime body, type parameter order, argument
+and return temporary. Only use declarations and bodies from the immutable
+prefix of the current program. Standalone erasure and editable client
+functions keep the ordinary path. Never infer permission to do a move
+from the optimization. [The regression](../../compiler/crates/driver/tests/coerce.rs)
+counts function definitions before C optimization. It failed on
+`4c5a4e90` with five instead of two.
+
+The first 31-pair profile of the two-worker varied workload after this
+change (`fold-stages-2`) measured 518.73 and 485.51 ms of process CPU.
+These are medians of separate runs from the earlier profile. Compare the
+columns within each run.
+
+| Stage | #914 wall (ms) | Folded wall (ms) | Change in ms |
+|---|---:|---:|---:|
+| Generic growth | 3.31 | 4.22 | +0.91 |
+| Core | 102.56 | 94.03 | −8.54 |
+| Erase | 37.05 | 35.87 | −1.18 |
+| Backend preparation | 1.44 | 1.80 | +0.36 |
+
+The largest regression was in erasure. The generic growth and backend
+preparation timers in this run remain higher in percentage terms. The
+method still forwards to another generic function in checked Core.
+These are wall-clock observations in a stress program. The pilot budget
+uses whole-driver CPU and investigates the stage measurements alongside
+it. The CI instruction gate must still be checked independently.
+
+Reproduce the stage profile and the two-worker repeat (`fold-2`) with
+
+```sh
+taskset -c 2,3 python3 "$bench" "$OLD" "$NEW" --samples 31 --cases varied --threads 2 --timings --stage generic-growth --stage erase --stage backend-prepare
+taskset -c 2,3 python3 "$bench" "$OLD" "$NEW" --samples 31 --cases coerce ordinary fixed varied --threads 2 --timings
+```
+
+| Two workers, 31 pairs | #914 CPU | Folded CPU | Change | #914 Core | Folded Core | Change |
+|---|---:|---:|---:|---:|---:|---:|
+| Scalar | 462.85 | 450.18 | −2.74% | 65.43 | 67.86 | +3.72% |
+| Ordinary | 273.63 | 265.87 | −2.84% | 14.40 | 14.22 | −1.27% |
+| Fixed | 465.34 | 465.05 | −0.06% | 99.28 | 90.28 | −9.07% |
+| Varied | 510.52 | 476.39 | −6.68% | 97.50 | 95.61 | −1.93% |
+
+The one-worker rerun (`fold`) used the same release at `8908b9c9`.
+Times in both tables are milliseconds. The paired raw samples include
+the Core wall timer even when it is close to the limit.
+
+```sh
+taskset -c 3 python3 "$bench" "$OLD" "$NEW" --samples 31 --std-samples 7 --cases coerce ordinary fixed varied std --timings
+```
+
+| One worker, 31 pairs | #914 CPU | Folded CPU | Change | #914 Core | Folded Core | Change |
+|---|---:|---:|---:|---:|---:|---:|
+| Scalar | 260.81 | 250.07 | −4.12% | 34.67 | 36.38 | +4.93% |
+| Ordinary | 261.40 | 230.19 | −11.94% | 12.17 | 11.76 | −3.40% |
+| Fixed | 312.33 | 292.70 | −6.28% | 51.49 | 52.80 | +2.53% |
+| Varied | 370.73 | 350.11 | −5.56% | 119.48 | 111.77 | −6.45% |
+
+The fresh std check took 13.826 s and 12.280 s over seven pairs
+(−11.18%). Two control samples took more than 22 s. Retain both and
+avoid inferring a speedup from this noisy run. The largest positive
+Core delta in the two release comparisons was +4.93%. No measured
+whole-driver workload needed an exception to the 5% budget.

@@ -158,3 +158,18 @@ Each body in the parallel checker has a local store. A regression found
 reuses keys independent of terms and type parameters across bodies
 within a worker. Both sibling stores then added zero terms. The test
 still checks each result against the original comparison.
+
+### 2026-12-29, release and protected-part gates
+
+The owner retained the 5% budget. The [repeat on 8908b9c9](../spikes/representation-proofs/compile_time.md)
+covers one and two workers. Forwarding a checked move during erasure
+removed the repeated specialization. Varied lengths now take 5.56%
+less CPU with one worker and 6.68% less with two. The largest Core
+increase was 4.93%. Cold std stayed within budget as well. The stage
+profile includes small increases in generic growth and backend preparation.
+Keep those visible when repeating the measurements after migration.
+
+Continue with consuming proofs for the admitted fragment. The gate on
+protected parts covers the records described above. Each additional
+decomposition still needs its own justification. The result gives no
+authority to open a protected value or to change a live place.
