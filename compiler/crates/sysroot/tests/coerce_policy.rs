@@ -95,6 +95,24 @@ fn foundation_matches_the_original_table() {
             Box::new(Step::Field(Side::Target, Box::new(Step::Identical)))
         ))
     );
+    // Omitting a literal can turn an impossible regroup into a
+    // speculative join. When that join fails replay the caller's fact
+    // must still be available, in either direction.
+    for (inner, total) in [(2, 5), (0, 0)] {
+        let nested = fixed(fixed(Ty::Bool, inner), 3);
+        let flat = fixed(Ty::Bool, total);
+        let known = [(nested.clone(), flat.clone())];
+        let mut cx = At {
+            known: &known,
+            store: &mut *cx.store,
+            ..cx
+        };
+        for (x, y) in [(&nested, &flat), (&flat, &nested)] {
+            assert_eq!(compare(&mut cx, x, y), Ok(Step::Fact));
+            assert_eq!(propose(&mut cx, x, y), Some(Step::Fact));
+        }
+    }
+
     let shapes = [
         common,
         public,
