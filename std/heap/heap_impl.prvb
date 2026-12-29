@@ -3033,7 +3033,21 @@ logic fn focus_store<T: ?Discard + ?Send>(
                 copyable<T>(),
                 clear,
                 frame,
-                may_beside(x, frame, b, layout_size<T>(), Access::Write, corp::takes_allow<Heap, T>(x, b, old, copyable<T>(), clear, take_cell_ok<T>(b, filled<T>(old), old, filled_is<T>(old)))),
+                may_beside(
+                    x,
+                    frame,
+                    b,
+                    layout_size<T>(),
+                    Access::Write,
+                    corp::takes_allow<Heap, T>(
+                        x,
+                        b,
+                        old,
+                        copyable<T>(),
+                        clear,
+                        take_cell_ok<T>(b, filled<T>(old), old, filled_is<T>(old)),
+                    ),
+                ),
                 take_cell_ok<T>(b, filled<T>(old), old, filled_is<T>(old)),
             ),
             corp::stores_frame<Heap, T>(
@@ -3043,7 +3057,21 @@ logic fn focus_store<T: ?Discard + ?Send>(
                 copyable<T>(),
                 y,
                 frame,
-                may_beside(clear, frame, b, layout_size<T>(), Access::Write, corp::stores_allow<Heap, T>(clear, b, v, copyable<T>(), y, store_cell_ok<T>(b, filled<T>(v), v, filled_is<T>(v)))),
+                may_beside(
+                    clear,
+                    frame,
+                    b,
+                    layout_size<T>(),
+                    Access::Write,
+                    corp::stores_allow<Heap, T>(
+                        clear,
+                        b,
+                        v,
+                        copyable<T>(),
+                        y,
+                        store_cell_ok<T>(b, filled<T>(v), v, filled_is<T>(v)),
+                    ),
+                ),
                 store_cell_ok<T>(b, filled<T>(v), v, filled_is<T>(v)),
             ),
         )
@@ -5396,7 +5424,20 @@ logic fn part_reads<T: ?Discard + ?Send>(
             v,
             copyable<T>(),
             frame,
-            may_beside(x, frame, b, layout_size<T>(), Access::Read, corp::reads_allow<Heap, T>(x, b, v, copyable<T>(), portion_reads<T>(b, filled<T>(v), f, side, v, filled_is<T>(v)))),
+            may_beside(
+                x,
+                frame,
+                b,
+                layout_size<T>(),
+                Access::Read,
+                corp::reads_allow<Heap, T>(
+                    x,
+                    b,
+                    v,
+                    copyable<T>(),
+                    portion_reads<T>(b, filled<T>(v), f, side, v, filled_is<T>(v)),
+                ),
+            ),
             portion_reads<T>(b, filled<T>(v), f, side, v, filled_is<T>(v)),
         );
     prove!(_) by |g: Goal| g.substitute().check()
@@ -13465,7 +13506,14 @@ logic fn portion_reads<T: ?Discard + ?Send>(
             old,
             copyable<T>(),
             p,
-            part_plain(sz, al, rec_of(old, copyable<T>()), f, side, typed::record_plain<T>(old, copyable<T>())),
+            part_plain(
+                sz,
+                al,
+                rec_of(old, copyable<T>()),
+                f,
+                side,
+                typed::record_plain<T>(old, copyable<T>()),
+            ),
             |w: View| |
                 h: @(cell_ok((w.blocks)(a.addr().blk), (w.recs)(a), a.addr().off, p)),
             | part_sees((w.blocks)(a.addr().blk), (w.recs)(a), a.addr().off, sz, al, r, f, side, h),
@@ -14550,14 +14598,20 @@ impl BytePart {
             BytePart::Bad => match p {
                 BytePart::Nothing => BytePart::ok_bad(b, off, is_raw(Self::join(p, q)) === true)(h),
                 BytePart::Bad => BytePart::ok_bad(b, off, is_raw(Self::join(p, q)) === true)(h),
-                BytePart::Held(_, _, _) => BytePart::ok_bad(b, off, is_raw(Self::join(p, q)) === true)(h),
+                BytePart::Held(_, _, _) => BytePart::ok_bad(
+                    b,
+                    off,
+                    is_raw(Self::join(p, q)) === true,
+                )(h),
             },
             BytePart::Held(_, _, _) => match p {
-                BytePart::Nothing => unreachable(
-                    prove!(_) by |g: Goal| g.search(names!(is_raw))
-                ),
+                BytePart::Nothing => unreachable(prove!(_) by |g: Goal| g.search(names!(is_raw))),
                 BytePart::Bad => BytePart::ok_bad(b, off, is_raw(Self::join(p, q)) === true)(h),
-                BytePart::Held(_, _, _) => BytePart::ok_bad(b, off, is_raw(Self::join(p, q)) === true)(h),
+                BytePart::Held(_, _, _) => BytePart::ok_bad(
+                    b,
+                    off,
+                    is_raw(Self::join(p, q)) === true,
+                )(h),
             },
         }
     }
@@ -14576,7 +14630,7 @@ impl BytePart {
                     BytePart::Held(_, _, _) => _,
                 },
                 Carve::Cells(_, _, _) => unreachable(
-                    prove!(_) by |g: Goal| g.search(names!(is_raw))
+                    prove!(_) by |g: Goal| g.search(names!(is_raw)),
                 ),
             },
         }
@@ -14786,7 +14840,8 @@ logic fn raw_and_cell(
     let k: @(sides_have((y.cell)(l), w) === true && reaches(l, w, b)) = hy;
     let c: @(w !== 0 && typed::covers(l.addr(), w, b) === true) = _;
     let u3 = used_right(v, x, y, l, w, _);
-    let all: @(unfold!(placed(v, hjoin(x, y).cell, hjoin(x, y).byte))) = books_placed(v, hjoin(x, y), h);
+    let all: @(unfold!(placed(v, hjoin(x, y).cell, hjoin(x, y).byte))) =
+        books_placed(v, hjoin(x, y), h);
     let yes: @(allows((hjoin(x, y).byte)(b), l, w) === true) = all(l)(w)(b)(u3)(_);
     let no = BytePart::raw_bare((x.byte)(b), (y.byte)(b), l, w, hx);
     prove!(_) by |g: Goal| g.search(names!(hbyte))
@@ -14806,11 +14861,12 @@ logic fn may_both(x: HeapStake, b: Addr, h: @(may_change(x, b))) -> @(may_look(x
                     let side = whole_has((x.cell)(l), w, _);
                     let one: @(reads_cell(x, b, l, w)) = _;
                     let in_w: @(exists |w: Nat| reads_cell(x, b, l, w)) = Exists::Witness(w) @ one;
-                    let in_l: @(exists |l: Loc| exists |w: Nat| reads_cell(x, b, l, w)) =
-                        Exists::Witness(l) @ in_w;
+                    let in_l: @(
+                        exists |l: Loc| exists |w: Nat| reads_cell(x, b, l, w)
+                    ) = Exists::Witness(l) @ in_w;
                     let found: @(unfold!(may_look(x, b))) = Or::Right @ in_l;
                     found
-                }
+                },
             },
         },
     }
@@ -14886,7 +14942,13 @@ logic fn look_inside(v: View, x: HeapStake, b: Addr, h: @(agrees(v, x)), k: @(ma
 ) {
     let open: @(unfold!(may_look(x, b))) = k;
     match open {
-        Or::Left @ raw => raw_live((v.blocks)(b.blk), b.off, (x.byte)(b), raw, books_byte(v, x, h, b)),
+        Or::Left @ raw => raw_live(
+            (v.blocks)(b.blk),
+            b.off,
+            (x.byte)(b),
+            raw,
+            books_byte(v, x, h, b),
+        ),
         Or::Right @ some => match some {
             Exists::Witness(l) @ more => match more {
                 Exists::Witness(w) @ at => {
@@ -14898,7 +14960,7 @@ logic fn look_inside(v: View, x: HeapStake, b: Addr, h: @(agrees(v, x)), k: @(ma
                     let all: @(unfold!(inside(v, x.cell))) = books_inside(v, x, h);
                     let live = all(l)(w)(use_);
                     prove!(_) by |g: Goal| g.search(names!(holds_byte))
-                }
+                },
             },
         },
     }
@@ -14925,8 +14987,8 @@ logic fn born_changes(i: Nat, n: Nat, al: Nat, off: Nat, h: @(off < n)) -> @(
     let whole = typed::span_some(n, _);
     let at = typed::covers_of(Addr { blk: i, off: 0 }, n, Addr { blk: i, off: off }, _, _, _);
     let held = hborn_byte(i, n, al, Addr { blk: i, off: off });
-    let raw: @(is_raw((hborn(i, n, al).byte)(Addr { blk: i, off: off })) === true) =
-        prove!(_) by |g: Goal| g.search(names!(is_raw, fill));
+    let raw: @(is_raw((hborn(i, n, al).byte)(Addr { blk: i, off: off })) === true) = prove!(_)
+        by |g: Goal| g.search(names!(is_raw, fill));
     let found: @(unfold!(may_change(hborn(i, n, al), Addr { blk: i, off: off }))) = Or::Left @ raw;
     found
 }
@@ -14944,7 +15006,8 @@ logic fn look_more(
     match open {
         Or::Left @ raw => {
             let ok = books_byte(v, hjoin(x, y), h, b);
-            let kept = BytePart::raw_more((v.blocks)(b.blk), b.off, (x.byte)(b), (y.byte)(b), raw, ok);
+            let kept =
+                BytePart::raw_more((v.blocks)(b.blk), b.off, (x.byte)(b), (y.byte)(b), raw, ok);
             let there_: @(is_raw((hjoin(x, y).byte)(b)) === true) = kept;
             let found: @(unfold!(may_look(hjoin(x, y), b))) = Or::Left @ there_;
             found
@@ -14956,13 +15019,15 @@ logic fn look_more(
                     let side: @(sides_have((hjoin(x, y).cell)(l), w) === true) =
                         CellSides::have_part((x.cell)(l), (y.cell)(l), w)(_);
                     let one: @(reads_cell(hjoin(x, y), b, l, w)) = _;
-                    let in_w: @(exists |w: Nat| reads_cell(hjoin(x, y), b, l, w)) =
-                        Exists::Witness(w) @ one;
-                    let in_l: @(exists |l: Loc| exists |w: Nat| reads_cell(hjoin(x, y), b, l, w)) =
-                        Exists::Witness(l) @ in_w;
+                    let in_w: @(exists |w: Nat| reads_cell(hjoin(x, y), b, l, w)) = Exists::Witness(
+                        w,
+                    ) @ one;
+                    let in_l: @(
+                        exists |l: Loc| exists |w: Nat| reads_cell(hjoin(x, y), b, l, w)
+                    ) = Exists::Witness(l) @ in_w;
                     let found: @(unfold!(may_look(hjoin(x, y), b))) = Or::Right @ in_l;
                     found
-                }
+                },
             },
         },
     }
@@ -14989,7 +15054,8 @@ logic fn change_more(
     match open {
         Or::Left @ raw => {
             let ok = books_byte(v, hjoin(x, y), h, b);
-            let kept = BytePart::raw_more((v.blocks)(b.blk), b.off, (x.byte)(b), (y.byte)(b), raw, ok);
+            let kept =
+                BytePart::raw_more((v.blocks)(b.blk), b.off, (x.byte)(b), (y.byte)(b), raw, ok);
             let there_: @(is_raw((hjoin(x, y).byte)(b)) === true) = kept;
             let found: @(unfold!(may_change(hjoin(x, y), b))) = Or::Left @ there_;
             found
@@ -15001,13 +15067,15 @@ logic fn change_more(
                     let side: @(both_have((hjoin(x, y).cell)(l), w)) =
                         both_more((x.cell)(l), (y.cell)(l), w, _);
                     let one: @(writes_cell(hjoin(x, y), b, l, w)) = _;
-                    let in_w: @(exists |w: Nat| writes_cell(hjoin(x, y), b, l, w)) =
-                        Exists::Witness(w) @ one;
-                    let in_l: @(exists |l: Loc| exists |w: Nat| writes_cell(hjoin(x, y), b, l, w)) =
-                        Exists::Witness(l) @ in_w;
+                    let in_w: @(
+                        exists |w: Nat| writes_cell(hjoin(x, y), b, l, w)
+                    ) = Exists::Witness(w) @ one;
+                    let in_l: @(
+                        exists |l: Loc| exists |w: Nat| writes_cell(hjoin(x, y), b, l, w)
+                    ) = Exists::Witness(l) @ in_w;
                     let found: @(unfold!(may_change(hjoin(x, y), b))) = Or::Right @ in_l;
                     found
-                }
+                },
             },
         },
     }
@@ -15042,11 +15110,17 @@ logic fn part_is_has(p: CellPart, w: Nat, steps: bool) -> @(
         CellPart::Nothing => |h| h,
         CellPart::Bad => |_h| _,
         CellPart::Whole(sz, _, s) => match s {
-            Option::None => |h| absurd(part_has(p, w) === true, prove!(_) by |g: Goal| g.search(names!(part_is))),
+            Option::None => |h| absurd(
+                part_has(p, w) === true,
+                prove!(_) by |g: Goal| g.search(names!(part_is)),
+            ),
             Option::Some(_) => if decide!(sz === w) {
                 |_h| _
             } else {
-                |h| absurd(part_has(p, w) === true, prove!(_) by |g: Goal| g.search(names!(part_is)))
+                |h| absurd(
+                    part_has(p, w) === true,
+                    prove!(_) by |g: Goal| g.search(names!(part_is)),
+                )
             },
         },
     }
@@ -15119,7 +15193,7 @@ logic fn parts_differ(
                     logical::subst(st, |z: Option<Rec>| steps_of(z) === false, first);
                 let no: @(false === true) = logical::trans(logical::sym(both), second);
                 unreachable(_)
-            }
+            },
         },
     }
 }
@@ -15181,11 +15255,12 @@ logic fn use_looks(x: HeapStake, b: Addr, steps: bool, h: @(may_use(x, b, steps)
                 let side = sides_are_have((x.cell)(l), w, steps)(_);
                 let one: @(reads_cell(x, b, l, w)) = _;
                 let in_w: @(exists |w: Nat| reads_cell(x, b, l, w)) = Exists::Witness(w) @ one;
-                let in_l: @(exists |l: Loc| exists |w: Nat| reads_cell(x, b, l, w)) =
-                    Exists::Witness(l) @ in_w;
+                let in_l: @(
+                    exists |l: Loc| exists |w: Nat| reads_cell(x, b, l, w)
+                ) = Exists::Witness(l) @ in_w;
                 let found: @(unfold!(may_look(x, b))) = Or::Right @ in_l;
                 found
-            }
+            },
         },
     }
 }
@@ -15265,9 +15340,7 @@ logic fn heap_allows(x: HeapStake, b: Addr, a: Access) -> Prop {
     }
 }
 
-logic fn there_some(b: Option<Block>, h: @(there(b) === true)) -> @(
-    matches!(b, Option::Some(_))
-) {
+logic fn there_some(b: Option<Block>, h: @(there(b) === true)) -> @(matches!(b, Option::Some(_))) {
     match b {
         Option::None => prove!(_) by |g: Goal| g.search(names!(there)),
         Option::Some(_) => _,
@@ -15465,12 +15538,14 @@ logic fn use_more(
                         books_cell(v, hjoin(x, y), h, l),
                     );
                 let one: @(uses_cell(hjoin(x, y), b, l, w, steps)) = _;
-                let in_w: @(exists |w: Nat| uses_cell(hjoin(x, y), b, l, w, steps)) =
-                    Exists::Witness(w) @ one;
-                let in_l: @(exists |l: Loc| exists |w: Nat| uses_cell(hjoin(x, y), b, l, w, steps)) =
-                    Exists::Witness(l) @ in_w;
+                let in_w: @(
+                    exists |w: Nat| uses_cell(hjoin(x, y), b, l, w, steps)
+                ) = Exists::Witness(w) @ one;
+                let in_l: @(
+                    exists |l: Loc| exists |w: Nat| uses_cell(hjoin(x, y), b, l, w, steps)
+                ) = Exists::Witness(l) @ in_w;
                 in_l
-            }
+            },
         },
     }
 }
@@ -15488,12 +15563,16 @@ logic fn read_more(
             let ok = books_byte(v, hjoin(x, y), h, b);
             let kept: @(is_raw((hjoin(x, y).byte)(b)) === true) =
                 BytePart::raw_more((v.blocks)(b.blk), b.off, (x.byte)(b), (y.byte)(b), raw, ok);
-            let found: @(is_raw((hjoin(x, y).byte)(b)) === true || may_use(hjoin(x, y), b, false)) = Or::Left @ kept;
+            let found: @(
+                is_raw((hjoin(x, y).byte)(b)) === true || may_use(hjoin(x, y), b, false)
+            ) = Or::Left @ kept;
             found
         }
         Or::Right @ r => {
             let kept = use_more(v, x, y, b, false, h, r);
-            let found: @(is_raw((hjoin(x, y).byte)(b)) === true || may_use(hjoin(x, y), b, false)) = Or::Right @ kept;
+            let found: @(
+                is_raw((hjoin(x, y).byte)(b)) === true || may_use(hjoin(x, y), b, false)
+            ) = Or::Right @ kept;
             found
         },
     }
@@ -15563,8 +15642,15 @@ logic fn may_beside(
                     in_,
                 );
             let own: @(hbooks(v, hjoin(hjoin(x, frame), rest))) = h;
-            let two = agrees_drop(v, hjoin(x, frame), rest, agrees_of(v, hjoin(hjoin(x, frame), rest), own));
-            let found: @(heap_allows(hjoin(x, frame), b, c)) = allows_more(v, x, frame, b, c, two, mine);
+            let two =
+                agrees_drop(
+                    v,
+                    hjoin(x, frame),
+                    rest,
+                    agrees_of(v, hjoin(hjoin(x, frame), rest), own),
+                );
+            let found: @(heap_allows(hjoin(x, frame), b, c)) =
+                allows_more(v, x, frame, b, c, two, mine);
             found
         },
     )
@@ -15619,8 +15705,9 @@ logic fn whole_may(a: Loc, sz: Nat, al: Nat, r: Option<Rec>) -> @(
             let near = reaches_of(a, sz, b, some, in_);
             let one: @(writes_cell(x, b, a, sz)) = _;
             let in_w: @(exists |w: Nat| writes_cell(x, b, a, w)) = Exists::Witness(sz) @ one;
-            let in_l: @(exists |l: Loc| exists |w: Nat| writes_cell(x, b, l, w)) =
-                Exists::Witness(a) @ in_w;
+            let in_l: @(exists |l: Loc| exists |w: Nat| writes_cell(x, b, l, w)) = Exists::Witness(
+                a,
+            ) @ in_w;
             let found: @(unfold!(may_change(x, b))) = Or::Right @ in_l;
             let given: @(heap_allows(x, b, Access::Write)) = found;
             given
@@ -15645,8 +15732,9 @@ logic fn cell_used(
     let near = reaches_of(a, sz, b, some, in_);
     let one: @(uses_cell(x, b, a, sz, steps)) = _;
     let in_w: @(exists |w: Nat| uses_cell(x, b, a, w, steps)) = Exists::Witness(sz) @ one;
-    let in_l: @(exists |l: Loc| exists |w: Nat| uses_cell(x, b, l, w, steps)) =
-        Exists::Witness(a) @ in_w;
+    let in_l: @(exists |l: Loc| exists |w: Nat| uses_cell(x, b, l, w, steps)) = Exists::Witness(
+        a,
+    ) @ in_w;
     in_l
 }
 
@@ -15698,7 +15786,9 @@ logic fn cell_may<T: ?Discard + ?Send>(
     al: Nat,
     r: Option<Rec>,
     width: @(sz === layout_size<T>()),
-) -> @(corp::may<Heap>(one_cell(a, CellSides::whole(sz, al, r)), a, layout_size<T>(), Access::Write)) {
+) -> @(
+    corp::may<Heap>(one_cell(a, CellSides::whole(sz, al, r)), a, layout_size<T>(), Access::Write)
+) {
     logical::subst(
         width,
         |n: Nat| corp::may<Heap>(one_cell(a, CellSides::whole(sz, al, r)), a, n, Access::Write),
@@ -15724,12 +15814,22 @@ logic fn whole_is(sz: Nat, al: Nat, r: Rec, steps: bool, h: @(r.steps === steps)
     sides_are(CellSides::whole(sz, al, Option::Some(r)), sz, steps) === true
 ) {
     let one = is_part(sz, al, r, steps, h);
-    left_is(CellPart::Whole(sz, al, Option::Some(r)), CellPart::Whole(sz, al, Option::Some(r)), sz, steps, one)
+    left_is(
+        CellPart::Whole(sz, al, Option::Some(r)),
+        CellPart::Whole(sz, al, Option::Some(r)),
+        sz,
+        steps,
+        one,
+    )
 }
 
-logic fn left_is(p: CellPart, q: CellPart, w: Nat, steps: bool, h: @(part_is(p, w, steps) === true)) -> @(
-    sides_are(CellSides { left: p, right: q }, w, steps) === true
-) {
+logic fn left_is(
+    p: CellPart,
+    q: CellPart,
+    w: Nat,
+    steps: bool,
+    h: @(part_is(p, w, steps) === true),
+) -> @(sides_are(CellSides { left: p, right: q }, w, steps) === true) {
     let e: @(either(part_is(p, w, steps), part_is(q, w, steps)) === true) =
         logical::subst(
             logical::sym(h),
@@ -15739,9 +15839,13 @@ logic fn left_is(p: CellPart, q: CellPart, w: Nat, steps: bool, h: @(part_is(p, 
     e
 }
 
-logic fn right_is(p: CellPart, q: CellPart, w: Nat, steps: bool, h: @(part_is(q, w, steps) === true)) -> @(
-    sides_are(CellSides { left: p, right: q }, w, steps) === true
-) {
+logic fn right_is(
+    p: CellPart,
+    q: CellPart,
+    w: Nat,
+    steps: bool,
+    h: @(part_is(q, w, steps) === true),
+) -> @(sides_are(CellSides { left: p, right: q }, w, steps) === true) {
     let e: @(either(part_is(p, w, steps), part_is(q, w, steps)) === true) =
         logical::subst(
             logical::sym(h),
@@ -15767,24 +15871,33 @@ logic fn is_part(sz: Nat, al: Nat, r: Rec, steps: bool, h: @(r.steps === steps))
     prove!(_) by |g: Goal| g.simplify(names!(part_is)).check()
 }
 
-logic fn part_plain(
-    sz: Nat,
-    al: Nat,
-    r: Rec,
-    f: Frac,
-    side: Side,
-    h: @(r.steps === false),
-) -> @(sides_are(part(sz, al, Option::Some(r), f, side), sz, false) === true) {
+logic fn part_plain(sz: Nat, al: Nat, r: Rec, f: Frac, side: Side, h: @(r.steps === false)) -> @(
+    sides_are(part(sz, al, Option::Some(r), f, side), sz, false) === true
+) {
     let one = is_part(sz, al, r, false, h);
     let all = whole_is(sz, al, r, false, h);
     if is_full(f) {
         prove!(_) by |g: Goal| g.search(names!(part))
     } else {
         if side.first {
-            let two = left_is(CellPart::Whole(sz, al, Option::Some(r)), CellPart::Nothing, sz, false, one);
+            let two =
+                left_is(
+                    CellPart::Whole(sz, al, Option::Some(r)),
+                    CellPart::Nothing,
+                    sz,
+                    false,
+                    one,
+                );
             prove!(_) by |g: Goal| g.simplify(names!(part)).check()
         } else {
-            let two = right_is(CellPart::Nothing, CellPart::Whole(sz, al, Option::Some(r)), sz, false, one);
+            let two =
+                right_is(
+                    CellPart::Nothing,
+                    CellPart::Whole(sz, al, Option::Some(r)),
+                    sz,
+                    false,
+                    one,
+                );
             prove!(_) by |g: Goal| g.simplify(names!(part)).check()
         }
     }

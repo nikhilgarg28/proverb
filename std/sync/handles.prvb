@@ -6739,10 +6739,14 @@ pub logic fn at_counts(s: Loc, b: Addr) -> Prop {
         || covers(second(s).addr(), layout_size<usize>(), b) === true
 }
 
-pub logic fn is_at_counts(s: Loc, b: Addr, h: @(
-    covers(s.addr(), layout_size<usize>(), b) === true
-        || covers(second(s).addr(), layout_size<usize>(), b) === true
-)) -> @(at_counts(s, b)) {
+pub logic fn is_at_counts(
+    s: Loc,
+    b: Addr,
+    h: @(
+        covers(s.addr(), layout_size<usize>(), b) === true
+            || covers(second(s).addr(), layout_size<usize>(), b) === true
+    ),
+) -> @(at_counts(s, b)) {
     h
 }
 
@@ -6803,9 +6807,17 @@ pub logic fn part_allows(x: Part, b: Addr, a: Access) -> Prop {
     }
 }
 
-logic fn only_there(o: Lying, q: Lying, b: Addr, i: Info, p: Option<Nat>, w: @(may_write(o, b)), h: @(
-    phase(lie(o, q), i, p)
-)) -> @(q === Lying::None && p !== Option::None && (p === Option::Some(1) ==> !at_counts(i.strong, b))) {
+logic fn only_there(
+    o: Lying,
+    q: Lying,
+    b: Addr,
+    i: Info,
+    p: Option<Nat>,
+    w: @(may_write(o, b)),
+    h: @(phase(lie(o, q), i, p)),
+) -> @(
+    q === Lying::None && p !== Option::None && (p === Option::Some(1) ==> !at_counts(i.strong, b))
+) {
     match o {
         Lying::None => {
             let no: @(true === false) = w;
@@ -6853,9 +6865,14 @@ logic fn some_not_none(k: Nat, e: @(Option::Some(k) === Option::None)) -> @(fals
 }
 
 // Beside others there is still one, and it is to the same block.
-logic fn many_there(n: Nat, j: Info, d: Many, i: Info, m: Nat, h: @(count(add(Many::Some(n, j), d), i, m))) -> @(
-    m >= 1 && j === i
-) {
+logic fn many_there(
+    n: Nat,
+    j: Info,
+    d: Many,
+    i: Info,
+    m: Nat,
+    h: @(count(add(Many::Some(n, j), d), i, m)),
+) -> @(m >= 1 && j === i) {
     match d {
         Many::None => {
             let f: @(m === n + 1 && j === i) = h;
@@ -6879,9 +6896,15 @@ logic fn many_there(n: Nat, j: Info, d: Many, i: Info, m: Nat, h: @(count(add(Ma
     }
 }
 
-logic fn reads_there(c: Many, d: Many, b: Addr, i: Info, m: Nat, r: @(may_read(c, b)), h: @(
-    count(add(c, d), i, m)
-)) -> @(m >= 1 && !at_counts(i.strong, b)) {
+logic fn reads_there(
+    c: Many,
+    d: Many,
+    b: Addr,
+    i: Info,
+    m: Nat,
+    r: @(may_read(c, b)),
+    h: @(count(add(c, d), i, m)),
+) -> @(m >= 1 && !at_counts(i.strong, b)) {
     match c {
         Many::None => {
             let no: @(true === false) = r;
@@ -6901,9 +6924,15 @@ logic fn reads_there(c: Many, d: Many, b: Addr, i: Info, m: Nat, r: @(may_read(c
     }
 }
 
-logic fn steps_there(c: Many, d: Many, b: Addr, i: Info, m: Nat, r: @(may_step(c, b)), h: @(
-    count(add(c, d), i, m)
-)) -> @(m >= 1 && at_counts(i.strong, b)) {
+logic fn steps_there(
+    c: Many,
+    d: Many,
+    b: Addr,
+    i: Info,
+    m: Nat,
+    r: @(may_step(c, b)),
+    h: @(count(add(c, d), i, m)),
+) -> @(m >= 1 && at_counts(i.strong, b)) {
     match c {
         Many::None => {
             let no: @(true === false) = r;
@@ -6955,9 +6984,15 @@ logic fn none_off(p: Option<Nat>, goal: Prop, e: @(p === Option::None)) -> @(
     |d: @(p !== Option::None)| unreachable(d(e))
 }
 
-logic fn fits_alone(p: Option<Nat>, n: Nat, m: Nat, t: Nat, clean: Prop, full: Prop, h: @(
-    fits(p, n, m, t, clean, full)
-)) -> @(
+logic fn fits_alone(
+    p: Option<Nat>,
+    n: Nat,
+    m: Nat,
+    t: Nat,
+    clean: Prop,
+    full: Prop,
+    h: @(fits(p, n, m, t, clean, full)),
+) -> @(
     (p !== Option::None ==> n === 0) && (p !== Option::None ==> p !== Option::Some(1) ==> m === 0)
 ) {
     match p {
@@ -7041,19 +7076,7 @@ logic fn write_beside(
                     let g = steps_there(y.owners, d, at, i, n, l, owners);
                     none_and_some(n, none, _)
                 },
-                Or::Right @ l => step_beside(
-                    y.weaks,
-                    e,
-                    at,
-                    i,
-                    p,
-                    m,
-                    l,
-                    weaks,
-                    there,
-                    apart,
-                    z1,
-                ),
+                Or::Right @ l => step_beside(y.weaks, e, at, i, p, m, l, weaks, there, apart, z1),
             }
         },
     }
@@ -7132,8 +7155,7 @@ logic fn read_beside_step(
         },
         Or::Right @ l => {
             let g = steps_there(y.weaks, x.weaks, at, shell(i), m, l, weaks);
-            let s: @(at_counts(i.strong, at)) =
-                        subst(shell_start(i), |z: Loc| at_counts(z, at), _);
+            let s: @(at_counts(i.strong, at)) = subst(shell_start(i), |z: Loc| at_counts(z, at), _);
             unreachable(_)
         },
     }
@@ -7143,7 +7165,12 @@ logic fn shell_start(i: Info) -> @(shell(i).strong === i.strong) {
     _
 }
 
-logic fn refute_counts(i: Info, at: Addr, h: @(at_counts(i.strong, at)), n: @(!at_counts(i.strong, at))) -> @False {
+logic fn refute_counts(
+    i: Info,
+    at: Addr,
+    h: @(at_counts(i.strong, at)),
+    n: @(!at_counts(i.strong, at)),
+) -> @False {
     n(h)
 }
 
@@ -7195,7 +7222,21 @@ logic fn state_apart(
             },
             Access::Write => {
                 let w: @(may_write(y.only, at)) = l;
-                write_alone(b, r, y, x, at, Access::Read, i, p, n, m, w, k, state_turn(b, r, x, y, i, p, n, m, h))
+                write_alone(
+                    b,
+                    r,
+                    y,
+                    x,
+                    at,
+                    Access::Read,
+                    i,
+                    p,
+                    n,
+                    m,
+                    w,
+                    k,
+                    state_turn(b, r, x, y, i, p, n, m, h),
+                )
             },
             Access::Atomic => {
                 let w: @(may_read(x.owners, at)) = k;
@@ -7207,11 +7248,38 @@ logic fn state_apart(
             Access::Read => {
                 let w: @(may_read(y.owners, at)) = l;
                 let z: @(may_step(x.owners, at) || may_step(x.weaks, at)) = k;
-                read_beside_step(b, r, y, x, at, i, p, n, m, w, z, state_turn(b, r, x, y, i, p, n, m, h))
+                read_beside_step(
+                    b,
+                    r,
+                    y,
+                    x,
+                    at,
+                    i,
+                    p,
+                    n,
+                    m,
+                    w,
+                    z,
+                    state_turn(b, r, x, y, i, p, n, m, h),
+                )
             },
             Access::Write => {
                 let w: @(may_write(y.only, at)) = l;
-                write_alone(b, r, y, x, at, Access::Atomic, i, p, n, m, w, k, state_turn(b, r, x, y, i, p, n, m, h))
+                write_alone(
+                    b,
+                    r,
+                    y,
+                    x,
+                    at,
+                    Access::Atomic,
+                    i,
+                    p,
+                    n,
+                    m,
+                    w,
+                    k,
+                    state_turn(b, r, x, y, i, p, n, m, h),
+                )
             },
             Access::Atomic => {
                 let no: @(false === true) = bad;
@@ -7267,7 +7335,12 @@ logic fn add_empty(a: Many, b: Many, e: @(add(a, b) === Many::None)) -> @(a === 
             Many::Some(m, j) => if h: classical!(i === j) {
                 let l = add_same(n, m, i);
                 let g: @(add(Many::Some(n, i), Many::Some(m, j)) === Many::Some(n + m + 1, i)) =
-                    subst(h, |z: Info| add(Many::Some(n, i), Many::Some(m, z)) === Many::Some(n + m + 1, i), l);
+                    subst(
+                        h,
+                        |z: Info| add(Many::Some(n, i), Many::Some(m, z))
+                            === Many::Some(n + m + 1, i),
+                        l,
+                    );
                 let no: @(Many::Some(n + m + 1, i) === Many::None) =
                     subst(g, |z: Many| z === Many::None, e);
                 unreachable(_)
@@ -7282,9 +7355,9 @@ logic fn add_empty(a: Many, b: Many, e: @(add(a, b) === Many::None)) -> @(a === 
             },
         },
         Many::Clash => {
-                let no: @(Many::Clash === Many::None) = e;
-                unreachable(_)
-            },
+            let no: @(Many::Clash === Many::None) = e;
+            unreachable(_)
+        },
     }
 }
 
@@ -7450,7 +7523,9 @@ pub logic fn allowed_apart(
     }
 }
 
-pub logic fn born_allows(n: Nat, al: Nat, b: Addr) -> @(part_allows(newborn(n, al), b, Access::Write)) {
+pub logic fn born_allows(n: Nat, al: Nat, b: Addr) -> @(
+    part_allows(newborn(n, al), b, Access::Write)
+) {
     let w = zero_writes(vacant(n, al, nowhere(), nowhere()), b);
     let given: @(part_allows(newborn(n, al), b, Access::Write)) = w;
     given

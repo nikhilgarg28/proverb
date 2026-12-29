@@ -414,12 +414,7 @@ pub trait Corp: ?Send + Typed where Self::Stake: Charter {
 
 // Whenever `x` is out, it allows the access `c` to each of the `size` bytes
 // at `a` (`corp.apart`).
-pub logic fn may<K: ?Send + Corp>(
-    x: <K as Corp>::Stake,
-    a: Loc,
-    size: Nat,
-    c: Access,
-) -> Prop {
+pub logic fn may<K: ?Send + Corp>(x: <K as Corp>::Stake, a: Loc, size: Nat, c: Access) -> Prop {
     forall |v: View|
         forall |rest: <K as Corp>::Stake|
             forall |b: Addr|
@@ -437,8 +432,7 @@ pub logic fn may_of<K: ?Send + Corp>(
             forall |rest: <K as Corp>::Stake|
                 forall |b: Addr|
                     K::books(v, <<K as Corp>::Stake as Charter>::join(x, rest))
-                        ==> size !== 0
-                            ==> covers(a.addr(), size, b) === true ==> K::allows(x, b, c)
+                        ==> size !== 0 ==> covers(a.addr(), size, b) === true ==> K::allows(x, b, c)
     ),
 ) -> @(may<K>(x, a, size, c)) {
     h
@@ -1161,7 +1155,9 @@ pub logic fn takes_frame<K: ?Send + Corp, T: ?Discard + ?Send>(
     cp: bool,
     y: <K as Corp>::Stake,
     frame: <K as Corp>::Stake,
-    more: @(may<K>(<<K as Corp>::Stake as Charter>::join(x, frame), a, layout_size<T>(), Access::Write)),
+    more: @(
+        may<K>(<<K as Corp>::Stake as Charter>::join(x, frame), a, layout_size<T>(), Access::Write)
+    ),
     ok: @(takes<K, T>(x, a, v, cp, y)),
 ) -> @(
     takes<K, T>(
@@ -1258,7 +1254,9 @@ pub logic fn stores_frame<K: ?Send + Corp, T: ?Discard + ?Send>(
     cp: bool,
     y: <K as Corp>::Stake,
     frame: <K as Corp>::Stake,
-    more: @(may<K>(<<K as Corp>::Stake as Charter>::join(x, frame), a, layout_size<T>(), Access::Write)),
+    more: @(
+        may<K>(<<K as Corp>::Stake as Charter>::join(x, frame), a, layout_size<T>(), Access::Write)
+    ),
     ok: @(stores<K, T>(x, a, v, cp, y)),
 ) -> @(
     stores<K, T>(
@@ -1620,7 +1618,9 @@ pub logic fn reads_frame<K: ?Send + Corp, T: ?Discard + ?Send>(
     v: Snap<T>,
     cp: bool,
     frame: <K as Corp>::Stake,
-    more: @(may<K>(<<K as Corp>::Stake as Charter>::join(x, frame), a, layout_size<T>(), Access::Read)),
+    more: @(
+        may<K>(<<K as Corp>::Stake as Charter>::join(x, frame), a, layout_size<T>(), Access::Read)
+    ),
     ok: @(reads<K, T>(x, a, v, cp)),
 ) -> @(reads<K, T>(<<K as Corp>::Stake as Charter>::join(x, frame), a, v, cp)) {
     let all: @(unfold!(reads<K, T>(x, a, v, cp))) = ok;

@@ -1088,7 +1088,13 @@ logic fn weak_down<T: ?Discard + ?Send>(
     let o = second_offset(plan<T>(a, s), _);
     let same: @(second(a) === second(j.strong)) = _;
     let h: @(steps_at<Counted, usize>(one(second(a).addr().blk, weak(j)), second(a))) =
-        steps_here(weak(j), j, second(a), weak_sees(j, second(a), atomic_rec<usize>(), at), weak_to(j, second(a), _));
+        steps_here(
+            weak(j),
+            j,
+            second(a),
+            weak_sees(j, second(a), atomic_rec<usize>(), at),
+            weak_to(j, second(a), _),
+        );
     let k: @(
         steps<Counted>(
             second(a),
@@ -2788,7 +2794,13 @@ logic fn owner_waits<T: ?Discard + ?Send>(
         second_there<T>(a, s, ok, held_in(k));
     let same: @(second(a) === second(j.strong)) = _;
     let h: @(steps_at<Counted, usize>(one(second(a).addr().blk, owner(j)), second(a))) =
-        steps_here(owner(j), j, second(a), owner_sees(j, second(a), atomic_rec<usize>(), at), owner_to(j, second(a), _));
+        steps_here(
+            owner(j),
+            j,
+            second(a),
+            owner_sees(j, second(a), atomic_rec<usize>(), at),
+            owner_to(j, second(a), _),
+        );
     let u: @(
         steps<Counted>(
             second(a),
@@ -2873,7 +2885,13 @@ logic fn wait_again<T: ?Discard + ?Send>(
         second_there<T>(a, s, ok, Option::None);
     let same: @(second(a) === second(j.strong)) = _;
     let h: @(steps_at<Counted, usize>(one(second(a).addr().blk, weak(j)), second(a))) =
-        steps_here(weak(j), j, second(a), weak_sees(j, second(a), atomic_rec<usize>(), at), weak_to(j, second(a), _));
+        steps_here(
+            weak(j),
+            j,
+            second(a),
+            weak_sees(j, second(a), atomic_rec<usize>(), at),
+            weak_to(j, second(a), _),
+        );
     let u: @(
         steps<Counted>(
             second(a),

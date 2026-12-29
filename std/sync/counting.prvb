@@ -6217,9 +6217,7 @@ pub logic fn steps_here(
     l: Loc,
     s: @(sees(p, x, l, atomic_rec<usize>())),
     u: @(to_count(p, l)),
-) -> @(
-    steps_at<Counted, usize>(one(l.addr().blk, p), l)
-) {
+) -> @(steps_at<Counted, usize>(one(l.addr().blk, p), l)) {
     steps_at_of<Counted, usize>(
         one(l.addr().blk, p),
         l,
@@ -6896,8 +6894,7 @@ logic fn one_may(
     size: Nat,
     c: Access,
     h: @(
-        forall |b: Addr|
-            size !== 0 ==> covers(l.addr(), size, b) === true ==> part_allows(p, b, c)
+        forall |b: Addr| size !== 0 ==> covers(l.addr(), size, b) === true ==> part_allows(p, b, c)
     ),
 ) -> @(may<Counted>(one(l.addr().blk, p), l, size, c)) {
     may_of<Counted>(
@@ -6939,9 +6936,13 @@ logic fn alone_may(n: Nat, j: Info, l: Loc, size: Nat, no: @(n !== 1)) -> @(
 }
 
 // The value lies behind the counts.
-logic fn off_counts(k: Plan, size: Nat, b: Addr, s: @(sane(k)), i: @(
-    covers(spot(k).addr(), size, b) === true
-)) -> @(!at_counts(k.start, b)) {
+logic fn off_counts(
+    k: Plan,
+    size: Nat,
+    b: Addr,
+    s: @(sane(k)),
+    i: @(covers(spot(k).addr(), size, b) === true),
+) -> @(!at_counts(k.start, b)) {
     let w: @(unfold!(sane(k))) = s;
     let o = offs(k, s);
     let v = covers_is(spot(k).addr(), size, b, i);
@@ -7025,9 +7026,13 @@ pub logic fn weak_to(j: Info, l: Loc, h: @(l === j.strong || l === second(j.stro
     given
 }
 
-logic fn count_covers(s: Loc, l: Loc, b: Addr, u: @(l === s || l === second(s)), i: @(
-    covers(l.addr(), layout_size<usize>(), b) === true
-)) -> @(at_counts(s, b)) {
+logic fn count_covers(
+    s: Loc,
+    l: Loc,
+    b: Addr,
+    u: @(l === s || l === second(s)),
+    i: @(covers(l.addr(), layout_size<usize>(), b) === true),
+) -> @(at_counts(s, b)) {
     match u {
         Or::Left @ e => {
             let h: @(covers(s.addr(), layout_size<usize>(), b) === true) =
@@ -7042,9 +7047,13 @@ logic fn count_covers(s: Loc, l: Loc, b: Addr, u: @(l === s || l === second(s)),
     }
 }
 
-logic fn count_steps(c: Many, l: Loc, b: Addr, u: @(count_of(c, l)), i: @(
-    covers(l.addr(), layout_size<usize>(), b) === true
-)) -> @(may_step(c, b)) {
+logic fn count_steps(
+    c: Many,
+    l: Loc,
+    b: Addr,
+    u: @(count_of(c, l)),
+    i: @(covers(l.addr(), layout_size<usize>(), b) === true),
+) -> @(may_step(c, b)) {
     match c {
         Many::None => {
             let no: @(true === false) = u;
