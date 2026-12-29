@@ -263,6 +263,13 @@ impl FactSearch {
         if let Some(fact) = self.split_needed(id, k, st, l, a) {
             return Some(Why::Note(split_advice(st, fact, names).into()));
         }
+        if let Some(goal) = prop_of(a)
+            && let Some(("foundation::mem::partition_fits", _, _)) = spine(st, goal)
+        {
+            return Some(Why::Note(
+                "the checker cannot prove that both the live prefix and the full capacity fit. Check both count bounds and both byte totals, or supply their proofs with `partition_by_counts`".into(),
+            ));
+        }
         let why = stopped(id, k, st, l, a)?;
         why.by_its_size_or_form().then(|| note(&why))
     }
