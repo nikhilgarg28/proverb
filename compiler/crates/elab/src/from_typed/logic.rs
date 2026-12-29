@@ -28,7 +28,7 @@ use proverb_core::chapter13::lookup::declared;
 use proverb_core::chapter13::tree as t_;
 use proverb_core::shared::SharedTm;
 use proverb_typed as t;
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
@@ -134,10 +134,8 @@ pub(super) struct Scope<'s> {
     /// Oriented equalities active in the continuation, in the order
     /// written (`logic.rewrite.compare`).
     rewrites: Vec<Rewrite>,
-    /// The values of the `let`s in scope that bind a value, not a proof:
-    /// the position of the binder in `binders` and the value over the
-    /// binders before it, as [`Self::evaluated`] reads them.
-    let_values: Vec<(usize, c::TmTree)>,
+    /// Logical value bindings, ordered by position in `binders`.
+    let_values: Vec<LetValue>,
     /// In a lemma that recurses on a proof (`logic.fn.total.prop`), the
     /// recursion and the smaller names in scope, the innermost last.
     recursion: Option<Recursion>,
@@ -175,24 +173,41 @@ struct Rewrite {
     follows: bool,
 }
 
+/// Retain the initializer already used by the Core let. Expanding each
+/// one as it is bound can double the previous term at each step: a
+/// checked call mentions its argument in both a value and a premise.
+/// Only a rewrite needs to see through these names.
+struct LetValue {
+    pos: usize,
+    init: Arc<c::TmTree>,
+    expanded: OnceCell<c::TmTree>,
+}
+
 /// `t`, a term where `s` stands, evaluated as a rewrite compares
 /// (`logic.rewrite.compare`): each variable a `let` in scope defines is its
 /// value, and arithmetic on `Nat` numerals is its numeral.
 fn evaluated(t: &c::TmTree, s: &Scope) -> c::TmTree {
-    let n = s.binders.len();
-    let t = if s.let_values.is_empty() {
-        t.clone()
-    } else {
-        super::holes::map_free(t, 0, &|j, d| {
-            if (j as usize) < n {
-                let pos = n - 1 - j as usize;
-                if let Some((_, v)) = s.let_values.iter().find(|(p, _)| *p == pos) {
-                    return super::holes::shift(v, (n - pos) as u32 + d);
-                }
+    evaluate_at(t, s.binders.len(), &s.let_values)
+}
+
+fn evaluate_at(t: &c::TmTree, n: usize, lets: &[LetValue]) -> c::TmTree {
+    if lets.is_empty() {
+        return fold_numerals(t);
+    }
+    let t = super::holes::map_free(t, 0, &|j, d| {
+        if (j as usize) < n {
+            let pos = n - 1 - j as usize;
+            if let Ok(i) = lets.binary_search_by_key(&pos, |b| b.pos) {
+                // An initializer can only refer to earlier bindings.
+                let b = &lets[i];
+                let value = b
+                    .expanded
+                    .get_or_init(|| evaluate_at(&b.init, pos, &lets[..i]));
+                return super::holes::shift(value, (n - pos) as u32 + d);
             }
-            c::TmTree::Bound { i: j + d }
-        })
-    };
+        }
+        c::TmTree::Bound { i: j + d }
+    });
     fold_numerals(&t)
 }
 
@@ -10616,9 +10631,13 @@ impl Types<'_> {
         };
         let expect = expect.map(|g| super::holes::shift(g, 1));
         let defines = !matches!(self.d.ty(e.ty), t::Ty::Proof(_));
+        let value = Arc::new(value);
         if defines {
-            let v = evaluated(&value, s);
-            s.let_values.push((s.binders.len(), v));
+            s.let_values.push(LetValue {
+                pos: s.binders.len(),
+                init: value.clone(),
+                expanded: OnceCell::new(),
+            });
         }
         // What a name without a written type proves is what its value proves.
         let known = s.inferred.len();
@@ -10636,7 +10655,7 @@ impl Types<'_> {
         let body = body?;
         Ok(c::TmTree::LetE {
             ty: Arc::new(ty),
-            value: Arc::new(value),
+            value,
             body: Arc::new(body),
         })
     }
@@ -13336,6 +13355,29 @@ mod specialization_tests {
             assert_eq!((slot.id, slot.node), (i, node));
             assert!(!call.constants().contains("inner"));
         }
+    }
+
+    #[test]
+    fn a_rewrite_evaluates_only_the_lets_it_reads_at_their_original_depth() {
+        use c::tree::{bound, lam, nat, nat_op};
+        let binding = |pos, term| LetValue {
+            pos,
+            init: Arc::new(term),
+            expanded: OnceCell::new(),
+        };
+        // x, a = 2, unused = x, b = a + 3, c = x. Use b and c under a lambda.
+        let lets = [
+            binding(1, nat(2)),
+            binding(2, bound(1)),
+            binding(3, nat_op("Nat.add", bound(1), nat(3))),
+            binding(4, bound(3)),
+        ];
+        let term = lam(t_::c("Nat", &[]), nat_op("Nat.add", bound(2), bound(1)));
+        let want = lam(t_::c("Nat", &[]), nat_op("Nat.add", nat(5), bound(5)));
+        assert_eq!(evaluate_at(&term, 5, &lets), want);
+        assert!(lets[1].expanded.get().is_none());
+        assert_eq!(lets[2].expanded.get(), Some(&nat(5)));
+        assert_eq!(evaluate_at(&bound(1), 6, &lets), bound(5));
     }
 
     #[test]
