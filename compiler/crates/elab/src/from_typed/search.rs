@@ -3109,7 +3109,7 @@ impl<'a> Moves<'a> {
             for ((e, premises), named) in by_equation.skip(done) {
                 let (left, seen) =
                     named.get_or_insert_with(|| (Sought::new(st, e.t), FxMap::default()));
-                if !holds(st, t, *left, seen) {
+                if !holds(st, t, &[*left], seen) {
                     continue;
                 }
                 let Some((at, body)) = moved_once(st, t, e) else {
@@ -3118,9 +3118,9 @@ impl<'a> Moves<'a> {
                 let moved = e.forward(st, body, pf);
                 if let Some((k, l)) = self.scope
                     && (premises
-                        .get_or_insert_with(|| Premises::of(st, l, e.t))
+                        .get_or_insert_with(|| Premises::of(st, l, *left, seen))
                         .used(st, t)
-                        || shapes_name(st, t, e.t))
+                        || shapes_name(st, t, e.t, *left, seen))
                     && !has_type(k, st, l, moved, &prop(at))
                 {
                     continue;
@@ -3142,14 +3142,20 @@ impl<'a> Moves<'a> {
 /// of the scope, which share most of what they are made of.
 struct Premises {
     /// the premises' variables
-    stating: Vec<Tm>,
+    stating: Vec<Sought>,
     /// whether a part of a fact uses one
     uses: FxMap<Id, bool>,
 }
 
 impl Premises {
-    /// The premises of `l` that state something of `x`.
-    fn of(st: &mut Store, l: &[(String, c::LogicalTy)], x: Tm) -> Premises {
+    /// The premises of `l` that state something of `x`, with which parts of
+    /// facts name it.
+    fn of(
+        st: &mut Store,
+        l: &[(String, c::LogicalTy)],
+        x: Sought,
+        named: &mut FxMap<Id, bool>,
+    ) -> Premises {
         fn stated(st: &Store, a: &c::LogicalTy) -> Option<Tm> {
             match a {
                 c::LogicalTy::Ty { r#type } => Some(*r#type),
@@ -3162,11 +3168,11 @@ impl Premises {
                 _ => None,
             }
         }
-        let mut names = FxMap::default();
         let mut stating = vec![];
         for (h, a) in l {
-            if stated(st, a).is_some_and(|p| any_part(st, p, &mut names, &mut |t| t == x)) {
-                stating.push(mk::var(st, h));
+            if stated(st, a).is_some_and(|p| holds(st, p, &[x], named)) {
+                let h = mk::var(st, h);
+                stating.push(Sought::new(st, h));
             }
         }
         Premises {
@@ -3180,13 +3186,16 @@ impl Premises {
     /// kernel answers nothing in a scope with such a fact.
     fn used(&mut self, st: &Store, t: Tm) -> bool {
         let Premises { stating, uses } = self;
-        !stating.is_empty() && any_part(st, t, uses, &mut |t| stating.contains(&t))
+        !stating.is_empty() && holds(st, t, stating, uses)
     }
 }
 
 /// Whether the type of a snapshot that `t` writes out names `x`: `t` may
 /// also name a value of that type, whose type stays when `x` is replaced.
-fn shapes_name(st: &mut Store, t: Tm, x: Tm) -> bool {
+/// `sought` is `x`, with which parts of facts name it.
+fn shapes_name(st: &mut Store, t: Tm, x: Tm, sought: Sought, named: &mut FxMap<Id, bool>) -> bool {
+    // a value written out is no part that names its type
+    let is_type = matches!(st.tm_view(x), View::ShapeTy { .. });
     let mut shapes = vec![];
     each(st, t, value_parts, &mut |t| {
         if let View::ShapeTy { s } | View::Record { s, .. } | View::Variant { s, .. } =
@@ -3194,7 +3203,7 @@ fn shapes_name(st: &mut Store, t: Tm, x: Tm) -> bool {
         {
             shapes.push(s);
         }
-        false
+        !is_type && !holds(st, t, &[sought], named)
     });
     shapes.into_iter().any(|s| {
         let ty = mk::shape_ty(st, s);
