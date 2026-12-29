@@ -1,0 +1,7 @@
+//~ question: Does taking an array apart permit moving an indexed element?
+//~ spec: ops.pat.array.whole
+//~ rfc: 0176
+
+struct Job { id: u32 }
+fn take(a: [Job; 2]) -> Job { a[0] } //~ error[P0314]: cannot move out of an array element
+fn main() {}
