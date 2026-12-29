@@ -3091,6 +3091,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         for (i, p) in f.params.iter().enumerate() {
             let span = self.cx.reader.node(self.file, p.decl).span();
+            if let Some(proof) = p.proof_type {
+                self.stated.insert(p.decl, proof);
+            }
             // its type with earlier parameters as their locals
             let ty = self.f.params[i].ty;
             self.locals.insert(
@@ -11072,23 +11075,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
         args: &[Node<'r>],
         pending: &mut Vec<evidence::Pending<'r>>,
     ) -> bool {
-        let open: Vec<bool> = f
-            .generics
-            .iter()
-            .enumerate()
-            .map(|(i, g)| {
-                g.kind == GenericKind::Logical
-                    && g.opaque_index.is_none()
-                    && targs
-                        .get(i)
-                        .is_some_and(|&t| matches!(self.kind(t), Kind::Var(_)))
-            })
-            .collect();
-        if !open.contains(&true) {
+        let Some(mut here) = self.proof_slots(f, targs) else {
             return true;
-        }
+        };
         let mut all_read = true;
-        let mut found: Vec<Option<Node<'r>>> = vec![None; open.len()];
+        let mut found: Vec<Option<Node<'r>>> = vec![None; f.generics.len()];
         let mut agreements = Vec::new();
         for (j, (p, &arg)) in f.params.iter().zip(args).enumerate() {
             let Some(due) = p.proof_type else {
@@ -11127,14 +11118,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 } else {
                     stated
                 };
-                let mut here = vec![None; open.len()];
-                self.match_proposition(f, args, due, (self.file, stated), &open, &mut here);
+                self.match_proposition(f, args, due, (self.file, stated), &mut here);
                 // A fact the function needs speaks of its arguments as they
                 // came in, and the body may have moved them since. Only the
                 // types are read here; elaboration finds the values.
                 if needed {
-                    for (i, at) in here.into_iter().enumerate() {
-                        if let Some(at) = at.filter(|&at| !self.binds_inside(at, scope)) {
+                    for (i, at) in here.drain() {
+                        if !self.binds_inside(at, scope) {
                             self.unify_logical_type(f, i, at, targs);
                         }
                     }
@@ -11143,10 +11133,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 // a term that mentions a variable bound inside the
                 // proposition is not in scope at the call
-                for (i, (slot, at)) in found.iter_mut().zip(here).enumerate() {
-                    let Some(at) = at.filter(|&at| !self.binds_inside(at, scope)) else {
+                for (i, at) in here.drain() {
+                    if self.binds_inside(at, scope) {
                         continue;
-                    };
+                    }
+                    let slot = &mut found[i];
                     match slot {
                         None => *slot = Some(at),
                         // a later place: the obligation that it is the
@@ -11478,13 +11469,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Some(Def::Local(l)) = self.cx.reader.def(self.file, seg.index()) else {
             return None;
         };
-        let at = self
-            .f
-            .params
-            .iter()
-            .find(|p| p.decl == l.decl)
-            .and_then(|p| p.proof_type)
-            .or_else(|| self.stated.get(&l.decl).copied())?;
+        let &at = self.stated.get(&l.decl)?;
         Some(self.cx.reader.node(self.file, at))
     }
 
@@ -11540,21 +11525,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
         args: &[Node<'r>],
         due: Node<'r>,
         (file, stated): (FileId, Node<'r>),
-        open: &[bool],
-        found: &mut [Option<Node<'r>>],
+        found: &mut evidence::Slots<'r>,
     ) {
         let reader = &self.cx.reader;
         let (due, stated) = (unparen(due), unparen(stated));
         if let Some(decl) = index_binding(reader, f.file, due) {
-            if let Some(i) = f
-                .generics
-                .iter()
-                .position(|g| g.decl == decl && g.kind == GenericKind::Logical)
-                && open.get(i) == Some(&true)
-                && found[i].is_none()
-            {
-                found[i] = Some(stated);
-            }
+            found.record(f, decl, stated);
             return;
         }
         // Never infer from the arguments of an unrelated proposition.
@@ -11567,7 +11543,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let (ds, ss) = (exprs(ds), exprs(ss));
                 if ds.len() == ss.len() {
                     for (d, s) in ds.into_iter().zip(ss) {
-                        self.match_proposition(f, args, d, (file, s), open, found);
+                        self.match_proposition(f, args, d, (file, s), found);
                     }
                 }
                 return;
@@ -11624,7 +11600,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         for (d, s) in ds.into_iter().zip(ss) {
             if !d.is_token() {
-                self.match_proposition(f, args, d, (file, s), open, found);
+                self.match_proposition(f, args, d, (file, s), found);
             }
         }
     }

@@ -13,6 +13,37 @@ pub(super) struct Pending<'r> {
     pub(super) arg: Node<'r>,
 }
 
+/// Reused across all proof arguments of a call. Only visit the slots
+/// actually mentioned by each proposition. Clearing a dense row for each
+/// argument would make a lemma with N separate witnesses quadratic.
+pub(super) struct Slots<'r> {
+    open: Vec<bool>,
+    by_decl: Option<FastMap<u32, usize>>,
+    hits: Vec<(usize, Node<'r>)>,
+}
+
+impl<'r> Slots<'r> {
+    pub(super) fn record(&mut self, f: &FnSig, decl: u32, at: Node<'r>) {
+        let i = match &self.by_decl {
+            Some(index) => index.get(&decl).copied(),
+            None => f
+                .generics
+                .iter()
+                .position(|g| g.decl == decl && g.kind == GenericKind::Logical),
+        };
+        if let Some(i) = i
+            && self.open[i]
+        {
+            self.open[i] = false;
+            self.hits.push((i, at));
+        }
+    }
+
+    pub(super) fn drain(&mut self) -> impl Iterator<Item = (usize, Node<'r>)> + '_ {
+        self.hits.drain(..).inspect(|&(i, _)| self.open[i] = true)
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Origin {
     Condition {
@@ -96,6 +127,39 @@ impl Sources {
 }
 
 impl<'r> Fcx<'_, 'r> {
+    pub(super) fn proof_slots(&self, f: &FnSig, targs: &[Ty]) -> Option<Slots<'r>> {
+        let open: Vec<_> = f
+            .generics
+            .iter()
+            .enumerate()
+            .map(|(i, g)| {
+                g.kind == GenericKind::Logical
+                    && g.opaque_index.is_none()
+                    && targs
+                        .get(i)
+                        .is_some_and(|&ty| matches!(self.kind(ty), Kind::Var(_)))
+            })
+            .collect();
+        if !open.contains(&true) {
+            return None;
+        }
+        // For a short signature the fixed-size scan is cheaper than a map.
+        let by_decl = (open.len() > 8).then(|| {
+            let mut index = FastMap::default();
+            for (i, g) in f.generics.iter().enumerate() {
+                if g.kind == GenericKind::Logical {
+                    index.entry(g.decl).or_insert(i);
+                }
+            }
+            index
+        });
+        Some(Slots {
+            open,
+            by_decl,
+            hits: Vec::new(),
+        })
+    }
+
     /// Read only a source that checking this body has already selected.
     /// A name is keyed by declaration, never by spelling.
     fn evidence_claim(&self, source: Node<'r>) -> Option<(Origin, FileId, Node<'r>)> {
@@ -269,18 +333,9 @@ impl<'r> Fcx<'_, 'r> {
         targs: &mut [Ty],
         pending: Vec<Pending<'r>>,
     ) {
-        let open: Vec<_> = f
-            .generics
-            .iter()
-            .enumerate()
-            .map(|(i, g)| {
-                g.kind == GenericKind::Logical
-                    && g.opaque_index.is_none()
-                    && targs
-                        .get(i)
-                        .is_some_and(|&ty| matches!(self.kind(ty), Kind::Var(_)))
-            })
-            .collect();
+        let Some(mut found) = self.proof_slots(f, targs) else {
+            return;
+        };
         for Pending {
             due: proof,
             source,
@@ -299,10 +354,9 @@ impl<'r> Fcx<'_, 'r> {
             else {
                 continue;
             };
-            let mut found = vec![None; open.len()];
-            self.match_proposition(f, args, due, (file, claim), &open, &mut found);
-            for (i, at) in found.into_iter().enumerate() {
-                let (Some(at), Some(Some(lt))) = (at, f.logical_tys.get(i)) else {
+            self.match_proposition(f, args, due, (file, claim), &mut found);
+            for (i, at) in found.drain() {
+                let Some(Some(lt)) = f.logical_tys.get(i) else {
                     continue;
                 };
                 let binding = (!bindings.is_empty())
