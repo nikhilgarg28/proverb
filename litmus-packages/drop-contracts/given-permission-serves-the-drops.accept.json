@@ -1,0 +1,14 @@
+{
+  "question": "May a function's drops still borrow a permission that the function gives, and does it leave whole?",
+  "spec": [
+    "values.drop.before-gives",
+    "values.drop.order"
+  ],
+  "rfc": "0049",
+  "issue": "issues/drop-needs-and-gives.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::alloc::{Arena, ArenaKey, Malloc};\n\npub fn back(m: Malloc) -> u32 gives(Malloc) { 1 }\npub fn end<k: ArenaKey>(a: Arena<k, Malloc>, v: Vec<u8, Arena<k, Malloc>>) gives(Arena<k, Malloc>) {}\n"
+  }
+}

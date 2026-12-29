@@ -1,0 +1,24 @@
+//~ question: May an identity be an index of its type, as an arena's ledger is?
+//~ spec: core.check.trait
+//~ rfc: 0152
+
+use foundation::logical::Nat;
+use std::proof::Goal;
+
+trait Issues {
+    logic fn id() -> Nat;
+}
+
+struct Pool<k: Nat> {}
+
+impl<k: Nat> Issues for Pool<k> {
+    logic fn id() -> Nat { k }
+}
+
+impl<k: Nat> Pool<k> {
+    logic fn id_is() -> @(<Self as Issues>::id() === k) {
+        prove!(_) by |g: Goal| g.open(names!(<Self as Issues>::id)).check()
+    }
+}
+
+fn main() -> u32 { 0 }

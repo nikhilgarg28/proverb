@@ -74,7 +74,7 @@ impl Names<'_> {
 
 impl Naming {
     /// Note what the row `at` holds now, with the `proofs` found for it.
-    /// Terms among the first `library` nodes of the store hold no name of
+    /// The nodes at the first `library` places of the store hold no name of
     /// the program's own.
     pub fn set<'t>(
         &mut self,
@@ -98,7 +98,8 @@ impl Naming {
         let ids = written.ids;
         let mut seen = FxSet::default();
         for id in ids {
-            let mut enter = |id: Id| id.0 >= library && seen.insert(id);
+            let own = |id: Id| id.place().is_none_or(|place| place >= library);
+            let mut enter = |id: Id| own(id) && seen.insert(id);
             st.names_in(id, &mut enter, &mut |name| names.add(name));
         }
         let found: Box<[u32]> = names.found.into_iter().collect();

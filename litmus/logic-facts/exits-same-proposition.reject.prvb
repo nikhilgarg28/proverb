@@ -1,0 +1,12 @@
+//~ question: Is a fact unknown after an `if` whose branches state it in different forms?
+//~ rfc: 0155
+//~ spec: logic.facts.exits, elab.join
+
+fn f(n: u32, c: bool) {
+    if c {
+        if n < 5 {} else { return; }
+    } else {
+        if n >= 5 { return; }
+    }
+    prove!(n < 5); //~ error[P0312]: cannot prove `(n < 5)`
+}

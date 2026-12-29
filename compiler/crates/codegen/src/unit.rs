@@ -218,6 +218,7 @@ pub struct ImageDataKey {
 pub struct ImageDefinition {
     layout: native_layout::Layout,
     words: Vec<ImageWord>,
+    variants: Vec<usize>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -249,6 +250,7 @@ impl ImageData {
                     other => ImageWord::Literal(other.clone()),
                 })
                 .collect(),
+            variants: self.item().variants.clone(),
         }
     }
 
@@ -288,6 +290,11 @@ fn selected_data(
     // function addresses recursively, even through other tables.
     for id in input.emitted_statics() {
         let data = &p.statics[id];
+        // An image holds constants only: a program that writes a static is
+        // compiled as a whole.
+        if p.writes_static(data) {
+            return None;
+        }
         eligible_type(data.ty, p, &mut layouts)?;
         for word in &data.init {
             match word {
@@ -1029,6 +1036,7 @@ impl Localize<'_> {
             name: source.name.clone(),
             ty: self.ty(source.ty)?,
             init: vec![],
+            variants: vec![],
         };
         let index = self.output.statics.len();
         if let Some(&key) = self.source.generated_data.get(&id) {
@@ -1687,6 +1695,7 @@ mod tests {
             name: name.to_string(),
             ty: TypeId(0),
             init: vec![Operand::U32(value)],
+            variants: vec![],
         };
         let mut statics = vec![data("left", 20), data("right", value)];
         if shift {
@@ -1912,6 +1921,7 @@ mod tests {
                 discard: true,
                 has_erased_fields: false,
                 align: None,
+                shared_writes: false,
                 fields: (0..entries)
                     .map(|i| Field {
                         name: format!("get{i}"),
@@ -1923,6 +1933,7 @@ mod tests {
                 name: "ops".into(),
                 ty,
                 init: vec![address; entries],
+                variants: vec![],
             });
             Operand::Read(Place::static_(0).field(entries - 1))
         } else {
@@ -2111,6 +2122,7 @@ mod tests {
                 discard: true,
                 has_erased_fields: false,
                 align: None,
+                shared_writes: false,
                 fields,
             });
             // Start at the pointer so localization must reuse the nominal

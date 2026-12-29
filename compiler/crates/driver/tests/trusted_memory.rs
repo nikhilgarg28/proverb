@@ -13,7 +13,8 @@ use foundation::mem::Loc;
 use std::ffi::c_void;
 use std::mem::Ptr;
 
-const LIBC: AllocId = AllocId::named(1);
+struct Libc {}
+const LIBC: AllocId = AllocId::of<Libc>();
 
 use "stdlib.h" {
     trusted "aligned_alloc(3): size fresh bytes, or null"
@@ -50,19 +51,20 @@ use foundation::mem::Loc;
 use std::ffi::c_void;
 use std::mem::Ptr;
 
-const LIBC: AllocId = AllocId::named(100);
+struct Libc {}
+const LIBC: AllocId = AllocId::of<Libc>();
 
 use "stdlib.h" {
     trusted "calloc(3), which this program assumes does not fail"
-    fn calloc(count: usize, size: usize) -> (a: Loc, p: Ptr<c_void>, f: Fresh<a, 8, 16, {AllocId::named(100)}>);
+    fn calloc(count: usize, size: usize) -> (a: Loc, p: Ptr<c_void>, f: Fresh<a, 8, 16, {AllocId::of<Libc>()}>);
     trusted "malloc(3)"
-    fn malloc(size: usize) -> Option<(a: Loc, p: Ptr<c_void>, f: Fresh<a, 8, 16, {AllocId::named(100)}>)>;
+    fn malloc(size: usize) -> Option<(a: Loc, p: Ptr<c_void>, f: Fresh<a, 8, 16, {AllocId::of<Libc>()}>)>;
     trusted "free(3)"
     fn free<a: Loc>(p: Ptr<c_void>, f: Fresh<a, 8, 16, LIBC>);
 }
 
 #[derive(!Discard)]
-struct Block<a: Loc> { p: Ptr<c_void>, f: Fresh<a, 8, 16, {AllocId::named(100)}> }
+struct Block<a: Loc> { p: Ptr<c_void>, f: Fresh<a, 8, 16, {AllocId::of<Libc>()}> }
 
 fn at_once() -> u32 { let (_a, p, f) = calloc(1, 8); free(p, f); 2 }
 fn kept_whole() -> u32 { let r = calloc(1, 8); let (_a, p, f) = r; free(p, f); 3 }
@@ -239,7 +241,7 @@ fn a_prototype_is_compared_by_its_run_time_parts() {
         format!(
             "use foundation::corp::{{AllocId, Fresh}};\nuse foundation::mem::Loc;\n\
              use std::ffi::{{c_char, c_ulong, c_void}};\nuse std::mem::Ptr;\n\
-             const POOL: AllocId = AllocId::named(2);\n\
+             struct Pool {{}} const POOL: AllocId = AllocId::of<Pool>();\n\
              use \"pool.h\" {{\n    trusted \"a block\"\n    fn pool_get(n: c_ulong) -> {result};\n}}\n\
              fn main() -> u32 {{ 42 }}\n"
         )

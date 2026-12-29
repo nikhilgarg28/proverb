@@ -22,7 +22,7 @@ pub use foundation::corp::AllocId;
 pub use std::arena::{Arena, ArenaKey};
 
 // The C library's allocator, as the source of a `Fresh`.
-pub const SYS: AllocId = AllocId::named(0);
+pub const SYS: AllocId = AllocId::of<Malloc>();
 
 // Who takes a block back: the C allocator that a `Fresh` names, or the
 // allocator written in Proverb that keeps this ledger. `Nobody` hands out

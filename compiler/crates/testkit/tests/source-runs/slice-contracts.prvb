@@ -1,0 +1,478 @@
+//~ exit 42
+// Callers of std's slices from another crate. They have only the public
+// contracts, so each proof below says that a contract promises enough.
+use std::clone::Clone;
+use std::iter::Produce;
+use std::logical::{
+    List,
+    Model,
+    ModelOf,
+    TotalOrder,
+    join_at,
+    kept,
+    length,
+    modify,
+    read_at,
+    snapshots,
+    subst,
+    sym,
+    to_nat,
+    written,
+};
+use std::ops::{Assurance, Index, IndexMut};
+use std::slice::{permutation, selection_write, stable_reordering};
+
+fn snapshot_write<T: Copy>(s: &mut [T], i: usize, v: T) needs(@(i < s.len())) {
+    let old: List<Snap<T>> = snapshots<T>(snap!(s));
+    let value: Snap<T> = snap!(v);
+    s[i] = v;
+    let after: List<Snap<T>> = snapshots<T>(snap!(s));
+    let h: @(i < s.len()) = _;
+    let element = s[i];
+    let _read: @(snap!(element) === read_at(after, i, h)) = _;
+    let _update: @(after === modify(old, i, |_x: Snap<T>| value)) = _;
+}
+
+logic fn same_cell<T: Logical + Copy>(
+    xs: List<T>,
+    i: Nat,
+    x: T,
+    before: @(i < length(xs)),
+    after: @(i < length(modify(xs, i, |_t: T| x))),
+) -> @(read_at(modify(xs, i, |_t: T| x), i, after) === x) {
+    let law: @(
+        forall |b: @(i < length(xs))|
+            forall |a: @(i < length(modify(xs, i, |_t: T| x)))|
+                read_at(modify(xs, i, |_t: T| x), i, a) === (|_t: T| x)(read_at(xs, i, b))
+    ) =
+        written(xs, i, |_t: T| x);
+    law(before, after)
+}
+
+logic fn other_cell<T: Logical + Copy>(
+    xs: List<T>,
+    i: Nat,
+    x: T,
+    j: Nat,
+    diff: @(!(j === i)),
+    before: @(j < length(xs)),
+    after: @(j < length(modify(xs, i, |_t: T| x))),
+) -> @(read_at(modify(xs, i, |_t: T| x), j, after) === read_at(xs, j, before)) {
+    let law: @(
+        !(j === i)
+            ==> forall |b: @(j < length(xs))|
+                forall |a: @(j < length(modify(xs, i, |_t: T| x)))|
+                    read_at(modify(xs, i, |_t: T| x), j, a) === read_at(xs, j, b)
+    ) =
+        kept(xs, i, |_t: T| x, j);
+    law(diff, before, after)
+}
+
+fn write<T: Copy>(s: &mut [T], i: usize, v: T, j: usize)
+    needs(hi: @(i < s.len()), hj: @(j < s.len()), apart: @(!(j === i)))
+{
+    let old: List<Snap<T>> = snapshots<T>(snap!(s));
+    let value: Snap<T> = snap!(v);
+    let saved = s[j];
+    s[i] = v;
+    let cur = s[i];
+    let other = s[j];
+    let a: @(i < s.len()) = _;
+    let b: @(j < s.len()) = _;
+    let _same: @(snap!(cur) === value) = same_cell(old, model!(i), value, hi, a);
+    let _kept: @(snap!(other) === snap!(saved)) =
+        other_cell(old, model!(i), value, model!(j), apart, hj, b);
+}
+
+fn forward<T: IndexMut<I>, I>(v: &mut T, i: I) -> (r: &mut <T as Index<I>>::Output)
+    needs(&<T as Index<I>>::Needs, &(), valid: @(T::in_bounds(v, i)))
+    gives(
+        @(forall |j: ModelOf<I>| T::in_bounds(v, j) ==> !(j === i) ==> T::in_bounds(final!(v), j)),
+        @(
+            forall |j: ModelOf<I>|
+                !(j === i)
+                    ==> forall |before: @(T::in_bounds(v, j))|
+                        forall |after: @(T::in_bounds(final!(v), j))|
+                            T::index_value(final!(v), j, after) === T::index_value(v, j, before)
+        ),
+    )
+{
+    v.index_mut(i)
+}
+
+fn bracket_forward<T: IndexMut<I>, I>(v: &mut T, i: I) -> (r: &mut <T as Index<I>>::Output)
+    needs(&<T as Index<I>>::Needs, &(), valid: @(T::in_bounds(v, i)))
+    gives(
+        @(forall |j: ModelOf<I>| T::in_bounds(v, j) ==> !(j === i) ==> T::in_bounds(final!(v), j)),
+        @(
+            forall |j: ModelOf<I>|
+                !(j === i)
+                    ==> forall |before: @(T::in_bounds(v, j))|
+                        forall |after: @(T::in_bounds(final!(v), j))|
+                            T::index_value(final!(v), j, after) === T::index_value(v, j, before)
+        ),
+    )
+{
+    v[i]
+}
+
+fn direct<A: Assurance>(s: &[u32], i: usize) -> &u32
+    needs(&(), &A::Token, b: @(A::bound(<[u32] as Index<usize>>::in_bounds(s, i))))
+{
+    <[u32] as Index<usize>>::index<A>(&s, i)
+}
+
+fn direct_mut<A: Assurance>(s: &mut [u32], i: usize) -> &mut u32
+    needs(&(), &A::Token, b: @(A::bound(<[u32] as Index<usize>>::in_bounds(s, i))))
+{
+    <[u32] as IndexMut<usize>>::index_mut<A>(&mut s, i)
+}
+
+// Every index aliases one cell. This container cannot promise independence.
+struct Cell {
+    value: u32,
+}
+
+impl Index<usize> for Cell {
+    type Output = u32;
+
+    type Needs = ();
+
+    logic fn in_bounds(v: ModelOf<Self>, i: ModelOf<usize>) -> Prop {
+        i === i
+    }
+
+    logic fn index_value(
+        v: ModelOf<Self>,
+        i: ModelOf<usize>,
+        valid: @(Self::in_bounds(v, i)),
+    ) -> ModelOf<Self::Output> {
+        v.value
+    }
+
+    fn index<A: Assurance>(&self, i: usize) -> (r: &Self::Output)
+        needs(&Self::Needs, &A::Token, bound: @(A::bound(Self::in_bounds(self, i))))
+        gives(valid: @(Self::in_bounds(self, i)), @(r === Self::index_value(self, i, valid)))
+    {
+        let ok: @(Self::in_bounds(self, i)) = prove!(unfold!(Self::in_bounds(self, i)));
+        let v = prove!(Self::index_value(self, i, ok) === unfold!(Self::index_value(self, i, ok)));
+        self.value # (ok, sym(v))
+    }
+}
+
+logic fn observe<T: Index<I>, I>(v: ModelOf<T>, i: ModelOf<I>, h: @(T::in_bounds(v, i))) -> ModelOf<
+    T::Output,
+> {
+    T::index_value(v, i, h)
+}
+
+logic fn observe_after<T: IndexMut<I>, I>(
+    v: ModelOf<T>,
+    i: ModelOf<I>,
+    h: @(T::in_bounds(v, i)),
+) -> ModelOf<T::Output> {
+    T::index_value(v, i, h)
+}
+
+fn read<T: Copy>(s: &[T], i: usize) -> (v: T) needs(@(i < s.len())) gives(@(v === s[i])) {
+    s[i]
+}
+
+fn reborrow<T: ?Discard>(s: &[T], mid: usize) -> (a: &[T], b: &[T])
+    needs(@(mid <= s.len()))
+    gives(@(a === s[..mid]), @(b === s[mid..]))
+{
+    let (l, r) = &s.split_at(mid);
+    (l, r)
+}
+
+fn release_prefix<T: ?Discard>(s: &mut [T], cut: usize) -> (x: &mut [T])
+    needs(@(cut <= s.len()))
+    gives(@(x.len() === cut), @(final!(s).len() === s.len()))
+{
+    let (a, _b) = &mut s.split_at_mut(cut);
+    a
+}
+
+fn filled<T: Copy>(s: &mut [T], x: T)
+    gives(
+        @(final!(s).len() === s.len()),
+        @(forall |j: Nat| j < final!(s).len() ==> final!(s)[j] === x),
+    )
+{
+    s.fill(x);
+}
+
+fn copied<T: Copy>(s: &mut [T], src: &[T])
+    needs(@(s.len() === src.len()))
+    gives(
+        @(final!(s).len() === s.len()),
+        @(forall |j: Nat| j < src.len() ==> final!(s)[j] === src[j]),
+    )
+{
+    s.copy_from_slice(&src);
+}
+
+logic fn flip_bound(n: Nat, i: Nat, m: Nat, e: @(n === m), b: @(i < m)) -> @(i < n) {
+    subst(sym(e), |k: Nat| i < k, b)
+}
+
+fn swapped<T: ?Discard + Model>(a: &mut [T], b: &mut [T])
+    needs(@(a.len() === b.len()))
+    gives(
+        @(final!(a).len() === a.len()),
+        @(final!(b).len() === b.len()),
+        @(forall |i: Nat| i < b.len() ==> final!(a)[i] === b[i]),
+        @(forall |i: Nat| i < a.len() ==> final!(b)[i] === a[i]),
+    )
+{
+    a.swap_with_slice(&mut b);
+}
+
+fn copied_overlapping<T: Copy + Model>(s: &mut [T])
+    needs(@(4 <= s.len()))
+    gives(
+        @(final!(s).len() === s.len()),
+        @(final!(s)[0] === s[0]),
+        @(final!(s)[1] === s[0]),
+        @(final!(s)[2] === s[1]),
+        @(final!(s)[3] === s[2]),
+    )
+{
+    let old: List<Snap<T>> = snapshots<T>(snap!(s));
+    let before: @(4 <= length(old)) = _;
+    s.copy_within(0..3, 1);
+    let now: List<Snap<T>> = snapshots<T>(snap!(s));
+    let size: @(length(now) === length(old)) = _;
+    let after: @(4 <= length(now)) = _;
+    let kept: @(
+        forall |k: Nat|
+            (k < 1 || 1 + 3 <= k + 0)
+                ==> forall |a: @(k < length(now))|
+                    forall |b: @(k < length(old))| read_at(now, k, a) === read_at(old, k, b)
+    ) = _;
+    let moved: @(
+        forall |k: Nat|
+            forall |j: Nat|
+                0 <= j
+                    ==> j < 3
+                        ==> k + 0 === j + 1
+                            ==> forall |a: @(k < length(now))|
+                                forall |b: @(j < length(old))|
+                                    read_at(now, k, a) === read_at(old, j, b)
+    ) = _;
+    let n0: @(0 < length(now)) = _;
+    let n1: @(1 < length(now)) = _;
+    let n2: @(2 < length(now)) = _;
+    let n3: @(3 < length(now)) = _;
+    let o0: @(0 < length(old)) = _;
+    let o1: @(1 < length(old)) = _;
+    let o2: @(2 < length(old)) = _;
+    let first: @(read_at(now, 0, n0) === read_at(old, 0, o0)) = kept(0, _, n0, o0);
+    let second: @(read_at(now, 1, n1) === read_at(old, 0, o0)) = moved(1, 0, _, _, _, n1, o0);
+    let third: @(read_at(now, 2, n2) === read_at(old, 1, o1)) = moved(2, 1, _, _, _, n2, o1);
+    let fourth: @(read_at(now, 3, n3) === read_at(old, 2, o2)) = moved(3, 2, _, _, _, n3, o2);
+}
+
+fn left_once<T: ?Discard + Model>(s: &mut [T])
+    needs(@(3 === s.len()))
+    gives(@(final!(s).len() === s.len()), @(final!(s)[0] === s[1]), @(final!(s)[2] === s[0]))
+{
+    let old: List<Snap<T>> = snapshots<T>(snap!(s));
+    let three: @(3 === length(old)) = _;
+    s.rotate_left(1);
+    let now: List<Snap<T>> = snapshots<T>(snap!(s));
+    let size: @(length(now) === length(old)) = _;
+    let matched: @(
+        forall |i: Nat|
+            forall |a: @(i < length(old))|
+                forall |j: Nat|
+                    forall |b: @(j < length(old))|
+                        (i + 1 === j || i + 1 === j + length(old))
+                            ==> T::model(
+                                read_at(now, i, flip_bound(length(now), i, length(old), size, a)),
+                            )
+                                === T::model(read_at(old, j, b))
+    ) = _;
+    () # (size, matched(0, _, 1, _, _), matched(2, _, 0, _, _))
+}
+
+fn right_once<T: ?Discard + Model>(s: &mut [T])
+    needs(@(3 === s.len()))
+    gives(@(final!(s).len() === s.len()), @(final!(s)[0] === s[2]), @(final!(s)[1] === s[0]))
+{
+    let old: List<Snap<T>> = snapshots<T>(snap!(s));
+    let three: @(3 === length(old)) = _;
+    s.rotate_right(1);
+    let now: List<Snap<T>> = snapshots<T>(snap!(s));
+    let size: @(length(now) === length(old)) = _;
+    let matched: @(
+        forall |i: Nat|
+            forall |a: @(i < length(old))|
+                forall |j: Nat|
+                    forall |b: @(j < length(old))|
+                        (j + 1 === i || j + 1 === i + length(old))
+                            ==> T::model(
+                                read_at(now, i, flip_bound(length(now), i, length(old), size, a)),
+                            )
+                                === T::model(read_at(old, j, b))
+    ) = _;
+    () # (size, matched(0, _, 2, _, _), matched(1, _, 0, _, _))
+}
+
+fn swap_owned<T: ?Discard + Model>(s: &mut [T], i: usize, j: usize)
+    needs(@(i < s.len()), @(j < s.len()))
+    gives(
+        @(final!(s).len() === s.len()),
+        @(final!(s)[j] === s[i]),
+        @(final!(s) === s.update(i, s[j]).update(j, s[i])),
+    )
+{
+    s.swap(i, j);
+}
+
+fn sort_owned<T: Ord + Model>(s: &mut [T]) {
+    s.sort();
+    s.sort_unstable();
+}
+
+fn forward_selection<T: ?Discard + Model + Ord>(s: &mut [T], i: usize) -> (
+    a: &mut [T],
+    x: &mut T,
+    b: &mut [T],
+)
+    needs(@(i < s.len()))
+    gives(
+        @(a.len() === i),
+        @(b.len() + (i + 1) === s.len()),
+        @(
+            permutation(
+                snapshots<T>(snap!(s)),
+                join_at(snapshots<T>(snap!(a)), snap!(x), snapshots<T>(snap!(b))),
+            )
+        ),
+        @(forall |k: Nat| k < a.len() ==> <ModelOf<T> as TotalOrder>::le(a[k], x)),
+        @(forall |k: Nat| k < b.len() ==> <ModelOf<T> as TotalOrder>::le(x, b[k])),
+        @(final!(s).len() === s.len()),
+        @(
+            snapshots<T>(snap!(final!(s)))
+                === selection_write(
+                    join_at(snapshots<T>(snap!(a)), snap!(x), snapshots<T>(snap!(b))),
+                    i,
+                    to_nat(s.len() - (i + 1)),
+                    snapshots<T>(snap!(final!(a))),
+                    snap!(final!(x)),
+                    snapshots<T>(snap!(final!(b))),
+                )
+        ),
+    )
+{
+    s.select_nth_unstable(i)
+}
+
+fn cloned_model<T: Clone>(s: &mut [T], src: &[T])
+    needs(@(s.len() === src.len()))
+    gives(
+        @(final!(s).len() === s.len()),
+        @(forall |j: Nat| j < src.len() ==> final!(s)[j] === src[j]),
+    )
+{
+    s.clone_from_slice(&src)
+}
+
+fn generated_length<T, F: Produce<Output = T>>(s: &mut [T], f: F)
+    needs(&F::Needs)
+    gives(@(final!(s).len() === s.len()))
+{
+    s.fill_with(f)
+}
+
+// The proof transfers to a caller using only the public contract.
+fn keep_elements<T: ?Discard + Model + Ord>(s: &mut [T])
+    gives(
+        @(final!(s).len() === s.len()),
+        @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
+        @(
+            stable_reordering(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                    T::model(pair.0),
+                    T::model(pair.1),
+                ),
+                snapshots<T>(snap!(s)),
+                snapshots<T>(snap!(final!(s))),
+            )
+        ),
+    )
+{
+    s.sort()
+}
+
+fn hit(s: &[u32], key: &u32) {
+    if !s.check_sorted() {
+        return;
+    }
+    match s.binary_search(&key) {
+        Ok(i) => {
+            let safe: @(i < s.len()) = _;
+            let equal: @(i < s.len() ==> s[i] == key) = _;
+            let _equal: @(s[i] == key) = equal(safe);
+        },
+        Err(i) => {
+            let _cut: @(i <= s.len()) = _;
+        },
+    }
+}
+
+// Reuse the certificate on an unchanged, possibly linear slice. The
+// caller can instantiate the cut proofs at arbitrary in-bounds positions.
+fn boundaries<T: ?Discard + Model + Ord>(s: &[T], x: &T, y: &T) {
+    if !s.check_sorted() {
+        return;
+    }
+    match s.binary_search(&x) {
+        Ok(i) => {
+            let _upto: @(
+                forall |k: Nat| k < i ==> k < s.len() ==> <ModelOf<T> as TotalOrder>::le(s[k], x)
+            ) = _;
+            let _after: @(
+                forall |k: Nat| i < k ==> k < s.len() ==> !<ModelOf<T> as TotalOrder>::le(s[k], x)
+            ) = _;
+        },
+        Err(i) => {
+            let _lower: @(
+                forall |k: Nat| k < i ==> k < s.len() ==> !<ModelOf<T> as TotalOrder>::le(x, s[k])
+            ) = _;
+            let _upper: @(
+                forall |k: Nat| i <= k ==> k < s.len() ==> !<ModelOf<T> as TotalOrder>::le(s[k], x)
+            ) = _;
+        },
+    }
+    let _again = s.binary_search(&y);
+}
+
+// Both natural operations supply the certificate directly to a search.
+fn search_after_sort<T: ?Discard + Model + Ord>(s: &mut [T], x: &T) {
+    s.sort();
+    let _hit = s.binary_search(&x);
+    s.sort_unstable();
+    let _also = s.binary_search(&x);
+}
+
+fn main() -> u32 {
+    let a = [3u32, 42u32, 5u32];
+    let s = &a[1..2];
+    if !a[0..0].is_empty() {
+        return 1;
+    }
+    if s.is_empty() {
+        return 2;
+    }
+    if s.first() != 42 || s.last() != 42 {
+        return 3;
+    }
+    if 0usize < s.len() {
+        read(&s, 0)
+    } else {
+        4
+    }
+}

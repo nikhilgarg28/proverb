@@ -1,11 +1,8 @@
 exit: 1
-error[P0312]: cannot prove the function's guarantee at this return
- --> app/main.prvb:7:5
+error[P0291]: `Quad` has no value in proofs, because its field `parts` is an array
+ --> app/main.prvb:6:40
   |
-7 |     Node { value: x, next: None }
-  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
-  |
-  = the function promises `gives(@(n.value === x))`
-  = the compiler does not support facts about values of this type yet, such as a type that contains itself
-help: Prove the guarantee before returning or supply its proof at the return.
+6 | fn value(q: &Quad) -> (v: u32) gives(@(v === q.value)) {
+  |                                        ^^^^^^^^^^^^^ here
+help: State the fact about a part of the value that does not contain `Quad`, or hold `Quad` in a container that proofs can follow, such as `Box`, `Option` or `Vec`.
 

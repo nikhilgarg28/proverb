@@ -1,0 +1,20 @@
+{
+  "question": "Can a C function that waits be declared with data that has to stay on one thread?",
+  "spec": [
+    "suspend.foreign"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::rc::Rc;\n\nimport c \"db.h\" {\n    trusted \"waits for the server's answer\"\n    fn db_wait(n: Ptr<Rc<u32>>) needs(&mut Suspend, &Host);\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0150: the example uses syntax that is not parsed yet; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Send"
+  }
+}

@@ -50,19 +50,6 @@ pub struct TargetCache {
     usage: Mutex<Usage>,
 }
 
-pub(crate) fn proof_search(_cache: Option<&TargetCache>) -> proverb_elab::from_typed::ProofSearch {
-    #[cfg(feature = "kv")]
-    if let Some(cache) = _cache
-        && let Some(db) = cache.db
-    {
-        return proverb_elab::from_typed::ProofSearch::with_plans(crate::kv::LinearPlans {
-            db,
-            context: cache.item_context,
-        });
-    }
-    proverb_elab::from_typed::FactSearch
-}
-
 // A rebuild can replace the path while this revision is running.
 // /proc/self/exe pins the running executable on Linux. A private scoped
 // pool lets BLAKE3 split the exact same stream across available CPUs.
@@ -87,7 +74,6 @@ fn mapped_identity(path: &Path) -> Option<Digest> {
     hash.update_mmap_rayon(path).ok()?;
     Some(*hash.finalize().as_bytes())
 }
-
 pub(crate) fn compiler() -> Option<Digest> {
     compiler_identity(false)
 }

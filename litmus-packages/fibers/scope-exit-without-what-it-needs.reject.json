@@ -1,0 +1,17 @@
+{
+  "question": "Can a block be entered whose end needs a permission that the function lacks?",
+  "spec": [
+    "ops.using.needs"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::fiber;\n\nfn start() needs(&Schedule, &Abort) {\n    using fiber::group() as mut g { let _ = g.spawn(|| ()).or_abort(); }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Suspend"
+  }
+}

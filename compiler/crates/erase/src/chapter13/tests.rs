@@ -133,6 +133,7 @@ fn an_error_is_located_at_its_statement_in_every_chain() {
             key: Key::from(InstanceKey::Function {
                 name: function.into(),
                 arguments: vec![ty::RTy::bool()],
+                chosen: vec![],
             }),
             evidence: vec![].into(),
         };
@@ -173,7 +174,7 @@ fn a_request_can_follow_a_generic_edge_without_collecting_the_program() {
     .unwrap();
     assert!(plan.root("get_or").is_none());
     let main = plan.root("main").unwrap().lower().unwrap();
-    let callee = main.callees().find(|r| matches!(&*r.identity(), InstanceKey::Function { name, arguments } if name == "get_or" && !arguments.is_empty())).unwrap();
+    let callee = main.callees().find(|r| matches!(&*r.identity(), InstanceKey::Function { name, arguments, .. } if name == "get_or" && !arguments.is_empty())).unwrap();
     let single = callee.lower().unwrap();
     let projected = callee.collect(3).unwrap();
     assert_eq!(projected, callee.collect(1).unwrap());

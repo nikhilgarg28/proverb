@@ -1,0 +1,239 @@
+// Each function needs or claims more than the contracts of std's arrays and
+// iterators over slices give.
+use std::array::Scoped;
+use std::iter::{Generate, Iter, Iterator};
+use std::lifetime::{Alive, Lifetime, Ref, RefMut, project_index, project_range};
+use std::ops::{Index, IndexMut};
+use std::option::Option;
+
+fn suffix_is_the_whole<k: Lifetime>(s: RefMut<k, [u32]>) -> (x: RefMut<k, [u32]>)
+    needs(&Alive<k>)
+    gives(@(snap!(x) === snap!(s)))
+{
+    let mut it = s.iter_mut();
+    let _first = it.next();
+    it.into_slice() //~ error[P0312]
+}
+
+fn shared_suffix_is_the_whole<k: Lifetime>(s: Ref<k, [u32]>) -> (x: Ref<k, [u32]>)
+    needs(&Alive<k>)
+    gives(@(x === s))
+{
+    let mut it = s.iter();
+    let _first = it.next();
+    it.as_slice() //~ error[P0312]
+}
+
+fn range_is_the_whole<k: Lifetime>(s: Ref<k, [u32]>, end: usize) -> (x: Option<Ref<k, [u32]>>)
+    needs(&Alive<k>)
+    gives(
+        @(
+            match x {
+                Some(v) => v === s,
+                None => true,
+            }
+        ),
+    )
+{
+    project_range(s, 0, end) //~ error[P0312]
+}
+
+fn range_runs_backward<k: Lifetime>(s: Ref<k, [u32]>) needs(&Alive<k>) {
+    let _bad = project_range(s, 2, 1); //~ error[P0312]
+}
+
+fn iterator_starts_done(s: &mut [u32]) {
+    using s.lend_mut() as r {
+        let it = r.iter_mut();
+        let _wrong: @(model!(it).source.done === true) = _; //~ error[P0312]
+    }
+}
+
+fn step_changes_nothing<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>>>(
+    it: &mut Iter<Scoped<k, A, F>, A>,
+) -> (x: Option<A>)
+    needs(&Alive<k>)
+    gives(@(model!(final!(it)).source === model!(it).source))
+{
+    it.next() //~ error[P0312]
+}
+
+fn iterator_never_ends<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>>>(
+    it: &mut Iter<Scoped<k, A, F>, A>,
+) -> (x: Option<A>)
+    needs(&Alive<k>)
+    gives(@(model!(final!(it)).source.done === false))
+{
+    it.next() //~ error[P0312]
+}
+
+fn index_always_hits<k: Lifetime>(s: Ref<k, [u32]>, i: usize) -> (x: Option<Ref<k, u32>>)
+    needs(&Alive<k>)
+    gives(
+        @(
+            match x {
+                Some(_) => true,
+                None => false,
+            }
+        ),
+    )
+{
+    project_index(s, i) //~ error[P0312]
+}
+
+fn index_gives_another<k: Lifetime>(s: Ref<k, [u32]>, i: usize, other: Ref<k, u32>) -> (
+    x: Option<Ref<k, u32>>,
+)
+    needs(&Alive<k>)
+    gives(
+        @(
+            match x {
+                Some(v) => v === other,
+                None => true,
+            }
+        ),
+    )
+{
+    project_index(s, i) //~ error[P0312]
+}
+
+fn mutable_range_past_the_end(s: &mut [u32]) {
+    let _rest = &mut s[1..]; //~ error[P0312]
+}
+
+fn iterator_starts_at_one(s: &[u32]) {
+    using s.lend() as r {
+        let it = r.iter();
+        let _wrong: @(it.source.pos === 1) = _; //~ error[P0312]
+    }
+}
+
+fn step_stays_at_zero(s: &[u32]) {
+    using s.lend() as r {
+        let mut it = r.iter();
+        let _item = it.next();
+        let _wrong: @(it.source.pos === 0) = _; //~ error[P0312]
+    }
+}
+
+fn first_after_the_end(s: &[u32]) {
+    let end = &s[s.len()..];
+    let (_x, _tail) = &end.split_first(); //~ error[P0312]
+}
+
+fn loan_changes_nothing(s: &mut [u32]) -> (r: &mut [u32]) gives(@(final!(s) === s)) {
+    s[0..] //~ error[P0312]
+}
+
+fn view_changes_nothing(a: &mut [u32; 2]) -> (s: &mut [u32]) gives(@(final!(a) === a)) {
+    a.as_mut_slice() //~ error[P0312]
+}
+
+fn read_at_the_length(s: &[u32]) {
+    for _i in 0usize..s.len() {
+        let _x = s[s.len()]; //~ error[P0312]
+    }
+}
+
+fn read_up_to_any(s: &[u32], n: usize) {
+    for i in 0usize..n {
+        let _x = s[i]; //~ error[P0312]
+    }
+}
+
+fn windows_of_nothing(s: &[u32]) {
+    using s.lend() as r {
+        let _it = r.windows(0); //~ error[P0312]
+    }
+}
+
+fn chunks_of_nothing(s: &[u32]) {
+    using s.lend() as r {
+        let _it = r.chunks(0); //~ error[P0312]
+    }
+}
+
+fn rchunks_of_nothing(s: &[u32]) {
+    using s.lend() as r {
+        let _it = r.rchunks(0); //~ error[P0312]
+    }
+}
+
+fn chunks_exact_of_nothing(s: &[u32]) {
+    using s.lend() as r {
+        let _it = r.chunks_exact(0); //~ error[P0312]
+    }
+}
+
+fn rchunks_exact_of_nothing(s: &[u32]) {
+    using s.lend() as r {
+        let _it = r.rchunks_exact(0); //~ error[P0312]
+    }
+}
+
+fn chunks_mut_of_nothing(s: &mut [u32]) {
+    using s.lend_mut() as r {
+        let _it = r.chunks_mut(0); //~ error[P0312]
+    }
+}
+
+fn rchunks_mut_of_nothing(s: &mut [u32]) {
+    using s.lend_mut() as r {
+        let _it = r.rchunks_mut(0); //~ error[P0312]
+    }
+}
+
+fn chunks_exact_mut_of_nothing(s: &mut [u32]) {
+    using s.lend_mut() as r {
+        let _it = r.chunks_exact_mut(0); //~ error[P0312]
+    }
+}
+
+fn rchunks_exact_mut_of_nothing(s: &mut [u32]) {
+    using s.lend_mut() as r {
+        let _it = r.rchunks_exact_mut(0); //~ error[P0312]
+    }
+}
+
+fn split_first_of_any(a: &[u32]) {
+    let (_x, _r) = &a.split_first(); //~ error[P0312]
+}
+
+fn split_last_mut_of_any(a: &mut [u32]) {
+    let (_x, _r) = &mut a.split_last_mut(); //~ error[P0312]
+}
+
+fn range_past_the_end(a: &[u32]) {
+    let _r = &a[1..]; //~ error[P0312]
+}
+
+fn index_mut_without_a_bound(a: &mut [u32; 2], i: usize) needs(&()) {
+    <[u32; 2] as IndexMut<usize>>::index_mut(&mut a, i) = 42; //~ error[P0312]
+}
+
+fn index_without_a_bound<T: Index<I>, I>(a: &T, i: I) -> &T::Output needs(&T::Needs, &()) {
+    &a[i] //~ error[P0312]
+}
+
+fn index_mut_by_any<T: IndexMut<I>, I>(a: &mut T, i: I) -> &mut <T as Index<I>>::Output
+    needs(&<T as Index<I>>::Needs, &())
+{
+    &mut a[i] //~ error[P0312]
+}
+
+// Making an exclusive iterator uses the reference up.
+fn iterate_twice(s: &mut [u32]) {
+    using s.lend_mut() as r {
+        let _first = r.iter_mut();
+        let _second = r.iter_mut(); //~ error[P0310]
+    }
+}
+
+// Taking what is left uses the iterator up, even before its first step.
+fn take_the_rest_twice(s: &mut [u32]) {
+    using s.lend_mut() as r {
+        let it = r.iter_mut();
+        let _first = it.into_slice();
+        let _second = it.into_slice(); //~ error[P0310]
+    }
+}

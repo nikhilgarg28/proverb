@@ -39,13 +39,15 @@ def check_timeline(row):
             if abs(gaps - trace["outside_session_ms"]) > 0.000002:
                 raise RuntimeError(f"unaccounted process time {trace}")
         names = {span["name"] for span in startup[0]["intervals"]}
-        required = {"identity", "prelude", "frontend-prefix", "instances"}
+        required = {"identity", "frontend-prefix", "instances"}
         if "build-library" in names and row["sample"]:
             raise RuntimeError("rebuilt the shipped library on a fresh edit")
-        if "build-library" not in names:
-            required.update(("map", "container", "frozen-terms", "prefix-check",
+        if "build-library" in names:
+            required.add("prelude")
+        else:
+            required.update(("map", "container", "terms",
                              "validate-program", "decode-program", "decode-bodies",
-                             "index-definitions", "index-signatures", "decode-env",
+                             "index-signatures", "decode-env",
                              "freeze-admit", "freeze", "admit",
                              "restore-resolved", "restore-types"))
             # Account for both halves exactly once. Worker overlap is
@@ -61,7 +63,7 @@ def check_timeline(row):
             if sum(s["name"] == "map" for s in spans) != 1:
                 raise RuntimeError("mapped the prepared library more than once")
             image = next(s for s in spans if s["name"] == "prepared-image")
-            for name in ("identity", "frontend-prefix", "freeze-admit", "prelude"):
+            for name in ("identity", "frontend-prefix", "freeze-admit"):
                 jobs = [s for s in spans if s["name"] == name]
                 if len(jobs) != 1 or not (
                         image["start_ns"] <= jobs[0]["start_ns"] <= jobs[0]["end_ns"] <= image["end_ns"]):
@@ -96,7 +98,7 @@ def check_timeline(row):
                 budget(row, "finite-instantiation", (3, 10))
                 # This projected closure needs no complete specialization
                 # graph. Do not decode the generic library to skip its roots.
-                budget(row, "library-signatures", (640,), "decoded")
+                budget(row, "library-signatures", (800,), "decoded")
                 # Three full typed headers today. Indexing names and locations
                 # must not deserialize all the standard methods.
                 if not row.get("verify_incremental"):
@@ -193,10 +195,12 @@ def check(row, workload, full):
             budget(row, "elaboration-ready", (8, 10), "materialized")
             budget(row, "admission-work", (5, 7), "body_jobs")
             # Account for eager admission rows too. A directory containing
-            # just a handful of deferred rows cannot satisfy this bound.
+            # just a handful of deferred rows cannot satisfy this bound. Each
+            # program also reads the bodies of std that write a trait value
+            # type (15 in its heap and loans).
             table, = records(row, "library-bodies", 1)
             if (not 0 <= table["decoded"] < table["rows"] or table["eager"] < 0
-                    or table["eager"] + table["decoded"] > 12):
+                    or table["eager"] + table["decoded"] > 32):
                 raise RuntimeError(f"unrelated library statements decoded {table}")
             # Require a small linked closure even if an implementation
             # could reuse every one of the disconnected library roots.

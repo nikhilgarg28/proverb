@@ -1,0 +1,37 @@
+error[P0200]: a closure in logic has no `needs`
+ --> app/main.prvb:4:46
+  |
+4 | logic fn one_more(x: Nat) -> Nat { twice(|y| needs(&Abort) { y + 1 }, x) }
+  |                                              ^^^^^^^^^^^^^ no call supplies this
+help: only a closure that runs may have `needs`; here, list what the proof uses as parameters
+
+error[P0200]: a closure in logic has no `needs`
+ --> app/main.prvb:7:44
+  |
+7 | logic fn wrong(x: Nat) -> Nat { twice(|_y| needs(&Abort) { true }, x) }
+  |                                            ^^^^^^^^^^^^^ no call supplies this
+help: only a closure that runs may have `needs`; here, list what the proof uses as parameters
+
+error[P0200]: expected `Nat`, found `bool`
+ --> app/main.prvb:7:60
+  |
+7 | logic fn wrong(x: Nat) -> Nat { twice(|_y| needs(&Abort) { true }, x) }
+  |                                                          -------- the function's result type
+  |                                                            ^^^^ this is `bool`
+
+warning[W0003]: `n` is never used
+  --> app/main.prvb:10:42
+   |
+10 |     let h: @(forall |n: Nat| n === n) = |n| needs(&Abort) { _ };
+   |                                          ^ unused name
+help: begin the name with `_`, or remove it
+   |
+10 |     let h: @(forall |n: Nat| n === n) = |_n| needs(&Abort) { _ };
+
+error[P0200]: a closure in logic has no `needs`
+  --> app/main.prvb:10:45
+   |
+10 |     let h: @(forall |n: Nat| n === n) = |n| needs(&Abort) { _ };
+   |                                             ^^^^^^^^^^^^^ no call supplies this
+help: only a closure that runs may have `needs`; here, list what the proof uses as parameters
+

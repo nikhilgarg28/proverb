@@ -1,0 +1,9 @@
+//~ question: Does what a call needs in an ordinary function use symmetry and transitivity of ==?
+//~ spec: logic.hole.laws
+
+fn turned(a: &Option<u32>, b: &Option<u32>) needs(@(b == a)) {}
+fn step(a: &Option<u32>, c: &Option<u32>) needs(@(a == c)) {}
+fn f(a: &Option<u32>, b: &Option<u32>, c: &Option<u32>) needs(@(a == b), @(b == c)) {
+    turned(&a, &b);
+    step(&a, &c);
+}

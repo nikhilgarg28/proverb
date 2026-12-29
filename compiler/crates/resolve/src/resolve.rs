@@ -3465,8 +3465,7 @@ impl<'w> R<'w> {
     fn coherence(&mut self, iface: Node<'w>, iface_def: Def, ty: Node<'w>, ty_def: Def) {
         // A structural model belongs to the module of the modeled type.
         // The type checker rejects projections with replacement models.
-        let (ty, ty_def) = if matches!(self.canonical(iface_def), Def::Item(id) if self.w.is_model_relation(id))
-            && matches!(self.canonical(ty_def), Def::Planned(i) if PLANNED[i as usize].0 == "ModelOf")
+        let (ty, ty_def) = if matches!(self.canonical(ty_def), Def::Planned(i) if PLANNED[i as usize].0 == "ModelOf")
             && let Some(inner) = ty
                 .children()
                 .filter_map(|s| s.child(Kind::GenericArgs))
@@ -3846,8 +3845,27 @@ impl<'w> R<'w> {
             // half of a tree is tokens, which hold nothing to resolve
             if !c.is_token() {
                 self.walk(c);
+            } else if c.kind() == Kind::LeftOut {
+                self.left_out(c);
             }
         }
+    }
+
+    /// The names in a branch that configuration leaves out are not looked
+    /// up, but an import that has one of them counts as used (`cfg.helpers`).
+    fn left_out(&mut self, n: Node<'w>) {
+        let mut used = Vec::new();
+        for word in n.left_out_words(&self.f.text) {
+            for ty in [false, true] {
+                for block in &self.blocks {
+                    block.lookup(word, ty);
+                }
+                let imports = &self.w.imports;
+                imports.lookup(self.w, self.f.module, word, ty, self.id, &mut used);
+            }
+        }
+        let used = used.into_iter().map(|origin| (n.index(), origin));
+        self.used_imports.extend(used);
     }
 
     /// A called path: a value, or an alias of a trait value type, which
@@ -4227,6 +4245,8 @@ impl<'w> R<'w> {
                             }
                         }
                         Kind::Params => self.params(c, LocalKind::Param),
+                        // what each call supplies (`fn.closure.needs`)
+                        Kind::Needs => self.contract(c),
                         Kind::Param | Kind::ClosureParam => {
                             if n.kind() == Kind::ClosureType && entry_has_bounds(c) {
                                 self.error(

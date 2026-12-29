@@ -933,9 +933,37 @@ impl Fx<'_, '_> {
         &mut self,
         op: c::MemOp,
         types: &[Ty],
+        ret: &FnResult,
         args: &[CArg],
         dest: Option<Operand>,
     ) -> Result<Value> {
+        use c::MemOp::{StaticMark, StaticStorage, StaticUnmark};
+        if matches!(op, StaticMark | StaticStorage | StaticUnmark) {
+            let Some(CArg::Shr { p }) = args.first() else {
+                return Err(unsupported("a step on a static mut without its place"));
+            };
+            let PlaceL::Dyn(l, t) = self.place(p)? else {
+                return Err(unsupported("a step on a static mut of a known type"));
+            };
+            let fields = self.cx.struct_fields(&t)?;
+            let [_, (storage, _), (mark, _)] = fields.as_slice() else {
+                return Err(unsupported("an invalid static mut"));
+            };
+            if op == StaticStorage {
+                let PlaceL::Dyn(s, slot) = self.dyn_field(l, &t, storage)? else {
+                    return Err(unsupported("a static mut without its storage"));
+                };
+                let PlaceL::Dyn(at, _) = self.dyn_payload_field(s, &slot, 1, 0)? else {
+                    return Err(unsupported("a static mut without its storage"));
+                };
+                self.write_pointer(dest, Value::Use(Operand::Read(Place::local(at))))?;
+                return Ok(Value::Use(Operand::Unit));
+            }
+            let PlaceL::Whole(mark, _) = self.dyn_field(l, &t, mark)? else {
+                return Err(unsupported("a static mut without its mark"));
+            };
+            return self.mark_static(op, mark.then(FULL), ret);
+        }
         if op == c::MemOp::PtrCast {
             let ([t, u], [p]) = (types, args) else {
                 return Err(unsupported("invalid pointer cast"));
@@ -1382,10 +1410,18 @@ impl Fx<'_, '_> {
                             return Err(unsupported("a memory operation without a pointer"));
                         };
                         return self
-                            .mem_dyn(op, std::slice::from_ref(target.as_ref()), args, dest)
+                            .mem_dyn(
+                                op,
+                                std::slice::from_ref(target.as_ref()),
+                                &closed.ret,
+                                args,
+                                dest,
+                            )
                             .map(Some);
                     }
-                    return self.mem_dyn(op, &types, args, dest).map(Some);
+                    let subst = bind(&sig.type_params, &types)?;
+                    let closed = close_sig_in(self.cx, sig, &subst, &self.scope);
+                    return self.mem_dyn(op, &types, &closed.ret, args, dest).map(Some);
                 }
                 if sig.intrinsic.is_some() {
                     return Err(unsupported("a primitive operation at a type parameter"));

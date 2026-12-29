@@ -7,10 +7,10 @@
 // frees takes it through `needs(&mut A)`, and reading and writing
 // elements needs none. A zero-sized `T` takes no memory.
 
-use foundation::logical::{List, Nat, Snap, append, get, len, set};
+use foundation::logical::{List, Nat, Snap, append, get, len, set, snapshots};
 use foundation::mem::{layout_align, layout_size};
-use std::alloc::{Allocator, Issuer, Malloc};
-use std::perm::{Abort, Heap};
+use std::alloc::{Allocator, Issuer};
+use std::perm::Heap;
 
 // Linear until `Drop` may take `needs` (RFC 0049): then `drop` drops the
 // elements and gives the block back to `A`.
@@ -34,7 +34,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
     pub fn capacity(&self) -> (n: usize) gives(@(len(Self::elems(snap!(self))) <= n));
 
     // Appends `x`, or gives `x` back if the allocator has no room.
-    pub fn try_push(&mut self, x: T) -> (r: Result<(), T>)
+    pub fn push(&mut self, x: T) -> (r: Result<(), T>)
         needs(&Heap, alloc: &mut A)
         gives(
             @(
@@ -81,6 +81,18 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
             @(len(Self::elems(snap!(final!(self)))) === len(Self::elems(snap!(self)))),
         );
 
+    // The elements as a slice, in place.
+    pub fn as_slice(&self) -> (s: &[T])
+        gives(@(snapshots<T>(snap!(s)) === Self::elems(snap!(self))));
+
+    // The elements as an exclusive slice, in place. Their number stays.
+    pub fn as_mut_slice(&mut self) -> (s: &mut [T])
+        gives(
+            @(snapshots<T>(snap!(s)) === Self::elems(snap!(self))),
+            @(Self::elems(snap!(final!(self))) === snapshots<T>(snap!(final!(s)))),
+            @(len(Self::elems(snap!(final!(self)))) === len(Self::elems(snap!(self)))),
+        );
+
     // Reuse an empty buffer without touching the allocator. Equal widths
     // preserve capacity, including the synthetic zero-sized allocation.
     pub fn retype_empty<U: ?Discard>(self) -> (v: Vec<U, A>)
@@ -112,17 +124,20 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
     pub fn deinit(self) needs(alloc: &mut A, @(Self::elems(snap!(self)) === List::Nil));
 }
 
-impl<T: ?Discard> Vec<T, Malloc> {
-    // Appends `x`; ends the run if the system has no room
-    // (`mem.alloc.failure`).
-    pub fn push(&mut self, x: T)
-        needs(&Heap, &Abort, alloc: &mut Malloc)
+// Elements that can be copied.
+impl<T: Copy, A: ?Discard + Allocator> Vec<T, A> {
+    // Appends a copy of each element of `xs`, or changes nothing if the
+    // allocator has no room for all of them.
+    pub fn extend_from_slice(&mut self, xs: &[T]) -> (r: Result<(), ()>)
+        needs(&Heap, alloc: &mut A)
         gives(
             @(
-                Self::elems(snap!(final!(self)))
-                    === append(Self::elems(snap!(self)), List::Cons(snap!(x), List::Nil))
+                match snap!(r) {
+                    Ok(_) => Self::elems(snap!(final!(self)))
+                        === append(Self::elems(snap!(self)), snapshots<T>(snap!(xs))),
+                    Err(_) => Self::elems(snap!(final!(self))) === Self::elems(snap!(self)),
+                }
             ),
-            @(len(Self::elems(snap!(final!(self)))) === len(Self::elems(snap!(self))) + 1),
         );
 }
 

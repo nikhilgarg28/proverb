@@ -1,0 +1,19 @@
+//~ question: Can a cell be made from the bytes a using block lends, and the bytes given back at its end?
+//~ spec: mem.block.raw, mem.block
+//~ rfc: 0128
+
+use foundation::corp::Fresh;
+use std::mem::{INLINE, MemBlock};
+
+fn main() -> u32 {
+    let mut page = MemBlock<64, 16>::new();
+    using<b> &mut page as q {
+        let cell = MemBlock<64, 16>::from_raw<b>(q);
+        let (d, _q) # (block, _at) = MemBlock::into_raw(cell);
+        let same: @(d === b) = _;
+        let _back: Fresh<b, 64, 16, INLINE> = block by same;
+    }
+    42
+}
+
+//~ run: main() => 42

@@ -166,6 +166,7 @@ fn checked<'p>(
         store,
         program,
         &proverb_elab::from_typed::FactSearch,
+        proverb_core::chapter13::check::Passes::Two,
         lib.kernel.as_deref(),
         workers,
     )
@@ -211,9 +212,9 @@ fn declared(
         program.bodies.push((entry, body));
     }
     let instances = Instances::default().check(&program, Library::Checked);
-    if let Some(found) = instances.too_deep {
+    if let Some(found) = instances.rejected {
         return Err(Rejection::Instances(Box::new(
-            proverb_elab::diagnostics::too_deep(&found, &origins, resolved),
+            proverb_elab::diagnostics::rejected(&found, &origins, resolved),
         )));
     }
     Ok((store, program, origins))
@@ -231,7 +232,7 @@ fn elaborate(
         resolved,
         typed,
         &lib.env,
-        &lib.program,
+        lib.base(),
         workers.into(),
         None,
     )?;

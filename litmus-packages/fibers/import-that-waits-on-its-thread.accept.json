@@ -1,0 +1,16 @@
+{
+  "question": "Can a C function that waits stay on the thread of its caller?",
+  "spec": [
+    "suspend.foreign"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::rc::Rc;\nuse std::thread::{Current, ThreadId};\n\nimport c \"window.h\" {\n    trusted \"waits for the next event of the window, which belongs to this thread\"\n    fn window_wait<t: ThreadId>(n: Ptr<Rc<u32>>) needs(&mut Suspend, &Current<t>, &Host);\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0150: the example uses syntax that is not parsed yet; this is paper source."
+  }
+}

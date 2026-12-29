@@ -1319,6 +1319,7 @@ fn check(
     batch: Option<&std::cell::OnceCell<LibraryInstances>>,
     flags: &HarnessOptions,
 ) -> Result<proverb_codegen::VerifiedProgram> {
+    crate::build::check_headers(&input.source, loaded, options, timings, None)?;
     // Diagnose invalid declarations before the generated call can
     // fail (e.g. trying to forward the same root twice). The bridge
     // is still checked normally before we publish any entry.
@@ -1590,7 +1591,11 @@ fn build(
     scratch: &Scratch,
     timings: &mut Timings,
 ) -> Result<Runner> {
-    let artifacts = artifacts::TestArtifacts::new(loaded.cache.as_ref(), options.release);
+    let artifacts = artifacts::TestArtifacts::new(
+        loaded.cache.as_ref(),
+        options.release,
+        &loaded.link_arguments,
+    );
     let native = proverb_backend_cranelift::NativeOptions {
         optimize: options.release,
         retain_ir: false,
@@ -1625,8 +1630,7 @@ fn build(
     }));
     timings.mark("runner-lookup");
     let interface = checked.interface();
-    let mut bindings = proverb_codegen::Options::model_memory();
-    bindings.threads = options.threads;
+    let bindings = crate::build::bindings(loaded, options);
     let roots = loaded.tests.roots(checked, tests);
     let prepared = timings
         .measure("test-native-prepare", || {

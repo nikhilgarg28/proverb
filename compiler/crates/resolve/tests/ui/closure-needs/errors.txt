@@ -1,0 +1,14 @@
+error[P0100]: nothing named `a` is in scope
+  --> app/main.prvb:13:12
+   |
+12 |     let n = call(|x| needs(a: &Abort) { x });
+   |                            - a permission or proof `a` is declared here, and its scope has ended
+13 |     shown(&a);
+   |            ^ not found
+
+error[P0100]: nothing named `Absent` is in scope
+  --> app/main.prvb:21:39
+   |
+21 | fn missing() -> u32 { call(|x| needs(&Absent) { x }) }
+   |                                       ^^^^^^ not found
+

@@ -53,6 +53,13 @@ impl Tokens {
         self.tokens.is_empty()
     }
 
+    /// Whether one of the tokens is the identifier `name`.
+    pub fn mentions(&self, name: &str) -> bool {
+        (self.tokens.iter()).any(|t| {
+            t.kind == Kind::Ident && self.spellings[t.start as usize..t.end as usize] == *name
+        })
+    }
+
     /// The length of the text the tokens are spelled in, separators
     /// included: where the next splice starts.
     pub fn text_len(&self) -> u32 {

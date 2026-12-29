@@ -1,0 +1,124 @@
+use foundation::corp::{AllocId, Fresh};
+use foundation::logical;
+use foundation::logical::Nat;
+use foundation::mem::{Loc, is_pow2};
+use foundation::marker::Ambient;
+use foundation::perm::Fungible;
+use std::alloc::{Allocator, Issuer, Raw};
+use std::heap::{Bytes};
+use std::ffi::c_void;
+use std::perm::Heap;
+
+const MI: AllocId = AllocId::of<Mimalloc>();
+
+use "mimalloc.h" {
+    trusted "size fresh bytes at the alignment, or null"
+    fn mi_malloc_aligned(size: usize, align: usize) -> Option<
+        (
+            a: Loc,
+            n: Nat,
+            al: Nat,
+            p: Ptr<c_void>,
+            f: Fresh<a, n, al, MI>,
+            at: @(p.loc() === a && n === size && al === align),
+        ),
+    >
+        needs(@(size > 0 && is_pow2(align)));
+
+    trusted "takes back a block that mimalloc gave"
+    fn mi_free<a: Loc, n: Nat, al: Nat>(p: Ptr<c_void>, f: Fresh<a, n, al, MI>)
+        needs(@(p.loc() === a));
+}
+
+#[derive(Ambient)]
+pub struct Mimalloc {}
+
+impl Fungible for Mimalloc {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        _
+    }
+}
+
+impl Mimalloc {
+    logic fn id_is() -> @(<Mimalloc as Allocator>::id() === Issuer::Direct(MI)) {
+        prove!(<Mimalloc as Allocator>::id() === unfold!(<Mimalloc as Allocator>::id()))
+    }
+}
+
+fn reserve(size: usize, align: usize) -> Option<
+    (
+        a: Loc,
+        n: Nat,
+        raw: Raw<a, n>,
+        h: @(n === size && raw.ticket.issuer() === Mimalloc::id() && raw.bytes.align() >= align),
+    ),
+>
+    needs(&Heap, @(size > 0 && is_pow2(align)))
+{
+    match mi_malloc_aligned(size, align) {
+        None => None,
+        Some((a, n, al, p, f, at)) => {
+            let asked: @(al === align) = _;
+            let power: @(is_pow2(al)) = logical::subst(logical::sym(asked), |x: Nat| is_pow2(x), _);
+            let raw =
+                Raw<a, n>::adopt<
+                    al,
+                    {
+                        MI
+                    },
+                >(p.cast<u8>());
+            let direct: @(raw.ticket.issuer() === Issuer::Direct(MI)) = _;
+            let source: @(Mimalloc::id() === Issuer::Direct(MI)) = Mimalloc::id_is();
+            let _whose: @(raw.ticket.issuer() === Mimalloc::id()) =
+                logical::trans(direct, logical::sym(source));
+            let _sized: @(n === size) = _;
+            let of: @(raw.bytes.align() === al) = _;
+            let _wide: @(raw.bytes.align() >= align) = _;
+            Some((a, n, raw, _))
+        },
+    }
+}
+
+fn give_back<a: Loc, n: Nat>(raw: Raw<a, n>)
+    needs(@(n > 0 && raw.ticket.issuer() === Mimalloc::id()))
+{
+    let al: Nat = Bytes::block_align(snap!(raw.bytes));
+    let source: @(Mimalloc::id() === Issuer::Direct(MI)) = Mimalloc::id_is();
+    let whose: @(raw.ticket.issuer() === Issuer::Direct(MI)) = logical::trans(_, source);
+    let (p, f) =
+        raw
+            .release<
+                {
+                    al
+                },
+                {
+                    MI
+                },
+            >();
+    mi_free(p.cast<c_void>(), f)
+}
+
+impl Allocator for Mimalloc {
+    logic fn id() -> Issuer {
+        Issuer::Direct(MI)
+    }
+
+    fn alloc(&mut self, size: usize, align: usize) -> Option<
+        (
+            a: Loc,
+            n: Nat,
+            raw: Raw<a, n>,
+            h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
+        ),
+    >
+        needs(&Heap, @(size > 0 && is_pow2(align)))
+    {
+        reserve(size, align)
+    }
+
+    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
+        needs(@(n > 0 && raw.ticket.issuer() === Self::id()))
+    {
+        give_back(raw)
+    }
+}

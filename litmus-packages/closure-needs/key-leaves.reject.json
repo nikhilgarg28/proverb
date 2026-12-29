@@ -10,9 +10,6 @@
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
     "app/main.prvb": "use std::lifetime::Alive;\n\nfn leak(limit: &u32) {\n    let mut kept = None;\n    using<k> limit.lend() as r {\n        kept = Some(|x: u32| needs(&Alive<k>) { x });\n    }\n}\n"
   },
-  "unparsed": {
-    "app/main.prvb": "RFC 0133: `needs` on a closure is not parsed yet; this is paper source."
-  },
   "error": {
     "path": "app/main.prvb",
     "contains": "`k`"
