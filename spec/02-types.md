@@ -350,8 +350,22 @@ A permission is move-only or linear, never `Copy`.
 ## Type parameters
 
 r[types.param.type]
-A type parameter ranges over types and may be bounded by traits
-(chapter 7).
+A type parameter ranges over sized types unless its declaration says
+`T: ?Sized`. Trait receivers and associated types have the same default.
+Write `trait View: ?Sized` to relax it for `Self`, or `type Target: ?Sized`
+to relax it for a projection. The choice is independent of `?Discard`.
+A bound on a parameter does not relax its default. An argument may use
+the opt-out through an explicit or inferred application only when the
+corresponding parameter permits it (P0263). This also applies when the
+argument occurs only in another bound or a handle.
+
+A parameter that may denote a slice or text can be borrowed and observed
+in logic. Moving, copying, replacing, storing or passing the whole value
+by value requires evidence that it is sized. A `Copy` bound supplies it.
+Apply the same check to abstract projections and default bodies, and to
+each implementation's receiver, arguments and associated definitions.
+A borrow carries no evidence that the underlying place has a fixed
+layout (chapter 7, [core.ctx.unsized](13-core.md)).
 
 r[types.param.discard]
 A type parameter is `Discard` unless it is marked `T: ?Discard`. A marked
