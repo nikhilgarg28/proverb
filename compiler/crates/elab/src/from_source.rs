@@ -210,11 +210,6 @@ fn collect_trees<T>(trees: Vec<(u32, Result<T, typed_out::Unsupported>)>) -> Res
                     SourceMessage::Plain("logical code cannot call a runtime function"),
                     "Call a logic fn here, or compute the value in runtime code and pass it in.",
                 ),
-                Some(SourceProblem::UnrestrictedLogicalCarrier) => (
-                    crate::codes::NOT_YET.0,
-                    SourceMessage::Plain("a pure logic function needs Copy evidence for this logical type parameter"),
-                    "This type could be a permission. Add a Copy bound if only copyable values are needed.",
-                ),
                 Some(SourceProblem::MissingRecordIndices) => (
                     proverb_types::codes::WRONG_COUNT.0,
                     SourceMessage::Plain("this record type requires logical indices"),
@@ -919,6 +914,17 @@ mod tests {
             }
         };
         assert_eq!(result.is_ok(), valid, "{text}: {result:?}");
+    }
+
+    #[test]
+    fn logical_parameters_can_be_reused_without_a_copy_bound() {
+        check_logical_definition(
+            "#[derive(Logical)] struct Key { at: Nat }
+             logic fn keep<T: Logical>(x: T) -> T { x }
+             logic fn twice<T: Logical>(x: T) -> (T, T) { (keep(x), x) }
+             logic fn use_key(k: Key) -> (Key, Key) { twice(k) }",
+            true,
+        );
     }
 
     #[test]
