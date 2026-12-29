@@ -509,6 +509,8 @@ pub struct Store {
     /// The empty list, the one most often asked for, where the store or one
     /// under it has it.
     empty: Option<List>,
+    /// The single ordinary universe argument, used by equality and lists.
+    ordinary: Option<List>,
 }
 
 impl Default for Store {
@@ -521,6 +523,7 @@ impl Default for Store {
             names: Interned::default(),
             lists: Interned::default(),
             empty: None,
+            ordinary: None,
         }
     }
 }
@@ -572,10 +575,12 @@ impl Store {
         let mut below = base.below.clone();
         below.counts = base.counts();
         let empty = base.empty;
+        let ordinary = base.ordinary;
         below.sealed.push(base);
         Store {
             below,
             empty,
+            ordinary,
             ..Store::default()
         }
     }
@@ -618,6 +623,7 @@ impl Store {
             names: self.names.clone(),
             lists: self.lists.clone(),
             empty: self.empty,
+            ordinary: self.ordinary,
         }
     }
 
@@ -659,6 +665,7 @@ impl Store {
             self.lists.add(base.lists, hash, list);
         }
         self.empty = self.empty.or(over.empty);
+        self.ordinary = self.ordinary.or(over.ordinary);
     }
 
     /// How much it holds, with what is below it.
@@ -713,11 +720,14 @@ impl Store {
     }
 
     /// The interned list `items`.
+    #[inline]
     pub fn list(&mut self, items: &[u32]) -> List {
-        match self.empty {
-            Some(empty) if items.is_empty() => empty,
-            _ => self.any_list(items),
+        match items {
+            [] => self.empty,
+            [1] => self.ordinary,
+            _ => None,
         }
+        .unwrap_or_else(|| self.any_list(items))
     }
     fn any_list(&mut self, items: &[u32]) -> List {
         let hash = Interned::hash(items);
@@ -731,8 +741,10 @@ impl Store {
             }
         }
         let list = List(self.lists.add(base, hash, items.into()));
-        if items.is_empty() {
-            self.empty = Some(list);
+        match items {
+            [] => self.empty = Some(list),
+            [1] => self.ordinary = Some(list),
+            _ => {}
         }
         list
     }
@@ -977,6 +989,7 @@ impl Store {
     ///
     /// # Panics
     /// When `id` is a Core node: the kernel is only given its own terms.
+    #[inline]
     pub fn view(&self, id: Id) -> View {
         self.kernel_view(id).expect("a kernel term")
     }

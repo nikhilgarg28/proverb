@@ -119,8 +119,9 @@ impl Store {
             lists: interned(items.into_iter().map(Into::into))?,
             ..Store::default()
         };
-        let none: &[u32] = &[];
-        store.empty = store.lists.find(0, Interned::hash(none), none).map(List);
+        let find = |us: &[u32]| store.lists.find(0, Interned::hash(us), us).map(List);
+        store.empty = find(&[]);
+        store.ordinary = find(&[1]);
         store.read_nodes(words)?;
         Ok(store)
     }

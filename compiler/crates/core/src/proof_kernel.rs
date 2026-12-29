@@ -831,6 +831,7 @@ impl Kernel {
         }
         Ok(self.store.list(&levels))
     }
+    #[inline]
     fn binders(&self, id: Id) -> u32 {
         match id.place() {
             Some(_) => self.needs(id).binders,
@@ -1435,30 +1436,32 @@ impl Kernel {
         if values.is_empty() || depth >= self.binders(e) {
             return Ok(e);
         }
+        // A bound variable is a direct lookup. Its replacement already
+        // shares the work of opening earlier lets, and shifting has its own
+        // cache. Reserve the substitution table for compound terms.
+        if let Some(i) = e.bound() {
+            let outer = (i - depth) as usize;
+            if outer >= values.len() {
+                return Ok(self.store.bound(i - values.len() as u32));
+            }
+            let at = values.len() - 1 - outer;
+            let value = match by.before.get(at) {
+                None => values[at],
+                Some(&list) => {
+                    let outside = Put {
+                        values: &values[..at],
+                        list,
+                        before: &by.before[..at],
+                    };
+                    self.put(values[at], outside, 0)?
+                }
+            };
+            return self.shift(value, depth, 0);
+        }
         if let Some(&v) = self.instantiated.get(&(e, by.list, depth)) {
             return Ok(v);
         }
         let node = match self.node(e) {
-            Node::Bound(i) => {
-                // not below `depth`: `e` needs more binders than that
-                let outer = (i - depth) as usize;
-                if outer < values.len() {
-                    let at = values.len() - 1 - outer;
-                    let value = match by.before.get(at) {
-                        None => values[at],
-                        Some(&list) => {
-                            let outside = Put {
-                                values: &values[..at],
-                                list,
-                                before: &by.before[..at],
-                            };
-                            self.put(values[at], outside, 0)?
-                        }
-                    };
-                    return self.shift(value, depth, 0);
-                }
-                Node::Bound(i - values.len() as u32)
-            }
             Node::App(f, args) => {
                 let out = self.map_call(f, args, |k, e| k.put(e, by, depth))?;
                 self.instantiated.insert((e, by.list, depth), out);

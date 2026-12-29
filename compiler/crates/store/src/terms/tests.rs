@@ -431,6 +431,21 @@ fn a_leaf_reaches_its_name_and_its_list() {
 }
 
 #[test]
+fn ordinary_levels_keep_their_id_across_layers_and_reload() {
+    let mut base = Store::new();
+    let other = base.list(&[2]);
+    let mut child = Store::over_sealed(base.seal());
+    let ordinary = child.list(&[1]);
+    assert_ne!(ordinary, other);
+    let mut joined = Store::over_sealed(child.seal());
+    assert_eq!(joined.list(&[1]), ordinary);
+    let mut read = Store::read(&joined.write()).unwrap();
+    assert_eq!(read.list(&[1]), ordinary);
+    assert_eq!(read.items(other), &[2]);
+    assert_eq!(read.items(ordinary), &[1]);
+}
+
+#[test]
 fn stores_layer_over_sealed_stores() {
     let mut lib = Store::new();
     let nat = lib.constant("Nat", &[]);
