@@ -737,6 +737,10 @@ fn callback(
     // What the body has from its arguments and captures, and whether it can
     // use each other than as shared.
     let mut provided = given_types;
+    let declared = proverb_types::Scope {
+        generics: scope.params,
+        ..proverb_types::Scope::of(owner)
+    };
     for entry in entries {
         let borrowed = matches!(
             entry.mode,
@@ -771,7 +775,7 @@ fn callback(
                 });
                 continue;
             }
-            copy &= proverb_types::is_copy(view, sigs, scope.params, ty) == Some(true);
+            copy &= proverb_types::is_copy(view, sigs, declared, ty);
             let field = Tokens::invented(format!("_{prefix}Held{at}"), written, src);
             fields.splice(&quote!([field] ":" [spelled] ","));
             init.splice(&quote!([field] ":" [value] ","));
@@ -815,10 +819,6 @@ fn callback(
         let value = Tokens::capture(token, src);
         let field = capture_name(token, src, &prefix);
         let t = indices.spell(&view, local.ty, scope.params, site, token, Place::Field)?;
-        let declared = proverb_types::Scope {
-            generics: scope.params,
-            ..proverb_types::Scope::of(owner)
-        };
         let field_copy = proverb_types::is_copy(view, sigs, declared, local.ty);
         copy &= field_copy;
         fields.splice(&quote!([field] ":" [t] ","));
