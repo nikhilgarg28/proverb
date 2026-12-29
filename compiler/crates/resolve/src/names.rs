@@ -139,8 +139,6 @@ pub const PLANNED: &[(&str, &str, Standing)] = &[
     // `Seq` is ordinary library code (RFC 0020), not yet written.
     ("Seq", "logical", Standing::Type),
     ("VecIn", "vec", Standing::Type),
-    ("String", "text", Standing::Type),
-    ("StringIn", "text", Standing::Type),
     ("StaticStr", "text", Standing::Type),
     ("CStr", "text", Standing::Type),
     ("CString", "text", Standing::Type),

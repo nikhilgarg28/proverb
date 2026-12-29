@@ -1,5 +1,488 @@
-// Text.
-//
-// Still to be written here: `String`, `StringIn`, `StaticStr`, `CStr` and
-// `CString`. Until then the compiler finds these names here with no
-// declaration (`issues/compiler-reads-std.md`).
+// UTF-8 over byte slices (text.str.valid, text.bytes). A position in a
+// string counts bytes, including embedded zeroes.
+use std::logical::{
+    List,
+    length,
+    len,
+    drop_list,
+    drop_zero,
+    project,
+    snapshots,
+    congr,
+    subst,
+    trans,
+    sym,
+};
+use std::proof::Goal;
+use std::alloc::Allocator;
+use std::vec::Vec;
+
+// States 1..3 count remaining ordinary continuation bytes. States 4..7
+// narrow the first continuation after E0, ED, F0 and F4 respectively.
+// This excludes overlong forms, surrogates and values beyond U+10FFFF.
+// State 8 is a permanent error. Only state 0 accepts end of input.
+logic fn lead_four(b: Nat) -> Nat {
+    if decide!(b < 241) {
+        6
+    } else if decide!(b < 244) {
+        3
+    } else if decide!(b < 245) {
+        7
+    } else {
+        8
+    }
+}
+
+fn read_lead_four(b: u8) -> (r: u8) gives(@(r === lead_four(b))) {
+    if b < 241 {
+        let proof: @(lead_four(b) === 6) = prove!(_) by |g: Goal| g.search(names!(lead_four));
+        6
+    } else if b < 244 {
+        let proof: @(lead_four(b) === 3) = prove!(_) by |g: Goal| g.search(names!(lead_four));
+        3
+    } else if b < 245 {
+        let proof: @(lead_four(b) === 7) = prove!(_) by |g: Goal| g.search(names!(lead_four));
+        7
+    } else {
+        let proof: @(lead_four(b) === 8) = prove!(_) by |g: Goal| g.search(names!(lead_four));
+        8
+    }
+}
+
+logic fn lead_three(b: Nat) -> Nat {
+    if decide!(b < 225) {
+        4
+    } else if decide!(b < 237) {
+        2
+    } else if decide!(b < 238) {
+        5
+    } else {
+        2
+    }
+}
+
+fn read_lead_three(b: u8) -> (r: u8) gives(@(r === lead_three(b))) {
+    if b < 225 {
+        let proof: @(lead_three(b) === 4) = prove!(_) by |g: Goal| g.search(names!(lead_three));
+        4
+    } else if b < 237 {
+        let proof: @(lead_three(b) === 2) = prove!(_) by |g: Goal| g.search(names!(lead_three));
+        2
+    } else if b < 238 {
+        let proof: @(lead_three(b) === 5) = prove!(_) by |g: Goal| g.search(names!(lead_three));
+        5
+    } else {
+        let proof: @(lead_three(b) === 2) = prove!(_) by |g: Goal| g.search(names!(lead_three));
+        2
+    }
+}
+
+logic fn lead(b: Nat) -> Nat {
+    if decide!(b < 128) {
+        0
+    } else if decide!(b < 194) {
+        8
+    } else if decide!(b < 224) {
+        1
+    } else if decide!(b < 240) {
+        lead_three(b)
+    } else {
+        lead_four(b)
+    }
+}
+
+fn read_lead(b: u8) -> (r: u8) gives(@(r === lead(b))) {
+    if b < 128 {
+        let proof: @(lead(b) === 0) = prove!(_) by |g: Goal| g.search(names!(lead));
+        0
+    } else if b < 194 {
+        let proof: @(lead(b) === 8) = prove!(_) by |g: Goal| g.search(names!(lead));
+        8
+    } else if b < 224 {
+        let proof: @(lead(b) === 1) = prove!(_) by |g: Goal| g.search(names!(lead));
+        1
+    } else if b < 240 {
+        let proof: @(lead(b) === lead_three(b)) = prove!(_) by |g: Goal| g.search(names!(lead));
+        read_lead_three(b)
+    } else {
+        let proof: @(lead(b) === lead_four(b)) = prove!(_) by |g: Goal| g.search(names!(lead));
+        read_lead_four(b)
+    }
+}
+
+logic fn restricted(s: Nat, b: Nat) -> Nat {
+    if decide!(s < 5) {
+        if decide!(b < 160) {
+            8
+        } else {
+            1
+        }
+    } else if decide!(s < 6) {
+        if decide!(b < 160) {
+            1
+        } else {
+            8
+        }
+    } else if decide!(s < 7) {
+        if decide!(b < 144) {
+            8
+        } else {
+            2
+        }
+    } else if decide!(s < 8) {
+        if decide!(b < 144) {
+            2
+        } else {
+            8
+        }
+    } else {
+        8
+    }
+}
+
+fn read_restricted(s: u8, b: u8) -> (r: u8) gives(@(r === restricted(s, b))) {
+    if s < 5 {
+        if b < 160 {
+            let proof: @(restricted(s, b) === 8) = prove!(_)
+                by |g: Goal| g.search(names!(restricted));
+            8
+        } else {
+            let proof: @(restricted(s, b) === 1) = prove!(_)
+                by |g: Goal| g.search(names!(restricted));
+            1
+        }
+    } else if s < 6 {
+        if b < 160 {
+            let proof: @(restricted(s, b) === 1) = prove!(_)
+                by |g: Goal| g.search(names!(restricted));
+            1
+        } else {
+            let proof: @(restricted(s, b) === 8) = prove!(_)
+                by |g: Goal| g.search(names!(restricted));
+            8
+        }
+    } else if s < 7 {
+        if b < 144 {
+            let proof: @(restricted(s, b) === 8) = prove!(_)
+                by |g: Goal| g.search(names!(restricted));
+            8
+        } else {
+            let proof: @(restricted(s, b) === 2) = prove!(_)
+                by |g: Goal| g.search(names!(restricted));
+            2
+        }
+    } else if s < 8 {
+        if b < 144 {
+            let proof: @(restricted(s, b) === 2) = prove!(_)
+                by |g: Goal| g.search(names!(restricted));
+            2
+        } else {
+            let proof: @(restricted(s, b) === 8) = prove!(_)
+                by |g: Goal| g.search(names!(restricted));
+            8
+        }
+    } else {
+        let proof: @(restricted(s, b) === 8) = prove!(_) by |g: Goal| g.search(names!(restricted));
+        8
+    }
+}
+
+logic fn continuation(s: Nat, b: Nat) -> Nat {
+    if decide!(s < 2) {
+        0
+    } else if decide!(s < 3) {
+        1
+    } else if decide!(s < 4) {
+        2
+    } else {
+        restricted(s, b)
+    }
+}
+
+fn read_continuation(s: u8, b: u8) -> (r: u8) gives(@(r === continuation(s, b))) {
+    if s < 2 {
+        let proof: @(continuation(s, b) === 0) = prove!(_)
+            by |g: Goal| g.search(names!(continuation));
+        0
+    } else if s < 3 {
+        let proof: @(continuation(s, b) === 1) = prove!(_)
+            by |g: Goal| g.search(names!(continuation));
+        1
+    } else if s < 4 {
+        let proof: @(continuation(s, b) === 2) = prove!(_)
+            by |g: Goal| g.search(names!(continuation));
+        2
+    } else {
+        let proof: @(continuation(s, b) === restricted(s, b)) = prove!(_)
+            by |g: Goal| g.search(names!(continuation));
+        read_restricted(s, b)
+    }
+}
+
+logic fn next_state(s: Nat, b: Nat) -> Nat {
+    if decide!(s < 1) {
+        lead(b)
+    } else if decide!(b < 128) {
+        8
+    } else if decide!(b < 192) {
+        continuation(s, b)
+    } else {
+        8
+    }
+}
+
+fn read_next_state(s: u8, b: u8) -> (r: u8) gives(@(r === next_state(s, b))) {
+    if s < 1 {
+        let proof: @(next_state(s, b) === lead(b)) = prove!(_)
+            by |g: Goal| g.search(names!(next_state));
+        read_lead(b)
+    } else if b < 128 {
+        let proof: @(next_state(s, b) === 8) = prove!(_) by |g: Goal| g.search(names!(next_state));
+        8
+    } else if b < 192 {
+        let proof: @(next_state(s, b) === continuation(s, b)) = prove!(_)
+            by |g: Goal| g.search(names!(next_state));
+        read_continuation(s, b)
+    } else {
+        let proof: @(next_state(s, b) === 8) = prove!(_) by |g: Goal| g.search(names!(next_state));
+        8
+    }
+}
+
+logic fn scan(s: Nat, bytes: List<Nat>) -> Nat {
+    match bytes {
+        List::Nil => s,
+        List::Cons(b, tail) => scan(next_state(s, b), tail),
+    }
+}
+
+pub logic fn utf8(bytes: List<Nat>) -> Prop {
+    scan(0, bytes) === 0
+}
+
+logic fn scan_cons(s: Nat, b: Nat, xs: List<Nat>) -> @(
+    scan(s, List::Cons(b, xs)) === scan(next_state(s, b), xs)
+) {
+    prove!(_) by |g: Goal| g.open(names!(scan)).check()
+}
+
+logic fn scan_end(s: Nat, xs: List<Nat>, h: @(length(xs) === 0)) -> @(scan(s, xs) === s) {
+    match xs {
+        List::Nil => prove!(_) by |g: Goal| g.open(names!(scan)).check(),
+        List::Cons(x, rest) => {
+            let l: @(length(List::Cons(x, rest)) === length(rest) + 1) = _;
+            unreachable(_)
+        },
+    }
+}
+
+logic fn scan_step(
+    a: Nat,
+    b: Nat,
+    done: Nat,
+    x: Nat,
+    xs: List<Nat>,
+    ys: List<Nat>,
+    h: @(scan(a, xs) === done),
+    split: @(xs === List::Cons(x, ys)),
+    step: @(b === next_state(a, x)),
+) -> @(scan(b, ys) === done) {
+    let l = congr(split, |v: List<Nat>| scan(a, v));
+    let r = congr(step, |s: Nat| scan(s, ys));
+    trans(r, trans(sym(scan_cons(a, x, ys)), trans(sym(l), h)))
+}
+
+pub enum Utf8Error {
+    Invalid,
+    Truncated,
+}
+
+pub fn utf8_check(bytes: &[u8]) -> (r: Result<(), Utf8Error>)
+    gives(
+        @(match r {
+            Ok(_) => utf8(bytes),
+            Err(_) => !utf8(bytes),
+        }),
+    )
+{
+    let whole: List<Nat> = project(snapshots<u8>(snap!(bytes)), |x: Snap<u8>| u8::model(x));
+    let mut i = 0usize;
+    let mut state = 0u8;
+    let mut bound: @(i <= bytes.len()) = _;
+    let mut remaining: @(scan(state, drop_list<Nat>(i, bytes)) === scan(0, bytes)) =
+        congr(drop_zero(whole), |xs: List<Nat>| scan(0, xs));
+    while i < bytes.len() {
+        std::num::rest_opens<u8>(&bytes, i);
+        let next = read_next_state(state, bytes[i]);
+        let advanced =
+            scan_step(
+                model!(state),
+                model!(next),
+                scan(0, whole),
+                model!(bytes[i]),
+                drop_list<Nat>(model!(i), whole),
+                drop_list<Nat>(model!(i) + 1, whole),
+                remaining,
+                _,
+                _,
+            );
+        state = next;
+        i += 1;
+        bound = _;
+        remaining = _;
+    }
+    std::num::at_end<u8>(&bytes, i);
+    let end = scan_end(model!(state), drop_list<Nat>(model!(i), whole), _);
+    let result: @(scan(0, bytes) === state) = trans(sym(remaining), end);
+    let rule: @(utf8(bytes) <==> scan(0, bytes) === 0) = prove!(_)
+        by |g: Goal| g.open(names!(utf8)).check();
+    if state == 0 {
+        Ok(())
+    } else if state == 8 {
+        Err(Utf8Error::Invalid)
+    } else {
+        Err(Utf8Error::Truncated)
+    }
+}
+
+// In well-formed UTF-8, only continuation bytes (10xxxxxx) are inside
+// a character. The byte just past the last character is a boundary too.
+pub fn is_char_boundary(bytes: &[u8], i: usize) -> (r: bool)
+    needs(@(utf8(bytes)))
+    gives(
+        @(i < bytes.len() ==> r ==> (bytes[i] < 128 || 192 <= bytes[i])),
+        @(i < bytes.len() ==> !r ==> 128 <= bytes[i] && bytes[i] < 192),
+        @(bytes.len() <= i ==> (r <==> i === bytes.len())),
+    )
+{
+    if i < bytes.len() {
+        let b = bytes[i];
+        if b < 128 {
+            return true;
+        } else if b < 192 {
+            return false;
+        } else {
+            return true;
+        }
+    } else {
+        i == bytes.len()
+    }
+}
+
+// Bytes are private. No operation returns a mutable byte view.
+
+#[derive(!Discard)]
+pub struct String<A: ?Discard + Allocator> {
+    buf: Vec<u8, A>,
+    valid: @(utf8(project(Vec::elems(snap!(buf)), |x: Snap<u8>| u8::model(x)))),
+}
+
+impl<A: ?Discard + Allocator> String<A> {
+    pub logic fn elems(self: Snap<Self>) -> List<Snap<u8>> {
+        Vec::elems(self.buf)
+    }
+
+    logic fn expose(s: Snap<Self>) -> @(Self::elems(s) === Vec::elems(s.buf)) {
+        prove!(_) by |g: Goal| g.open(names!(Self::elems)).check()
+    }
+
+    pub fn new() -> (r: Self) gives(@(Self::elems(snap!(r)) === List::Nil)) {
+        let buf: Vec<u8, A> = Vec::new();
+        let valid: @(utf8(project(Vec::elems(snap!(buf)), |x: Snap<u8>| u8::model(x)))) = prove!(_)
+            by |g: Goal| g.search(names!(utf8, scan));
+        let s = Self { buf, valid };
+        let eq: @(Self::elems(snap!(s)) === List::Nil) = prove!(_)
+            by |g: Goal| g.open(names!(Self::elems)).check();
+        s
+    }
+
+    fn validate(buf: &Vec<u8, A>) -> (r: bool)
+        gives(@(r <==> utf8(project(Vec::elems(snap!(buf)), |x: Snap<u8>| u8::model(x)))))
+    {
+        let s = &buf.as_slice();
+        let same: @(snapshots<u8>(snap!(s)) === Vec::elems(snap!(buf))) = _;
+        match utf8_check(&s) {
+            Ok(_) => {
+                let valid: @(utf8(project(Vec::elems(snap!(buf)), |x: Snap<u8>| u8::model(x)))) =
+                    subst(
+                        same,
+                        |xs: List<Snap<u8>>| utf8(project(xs, |x: Snap<u8>| u8::model(x))),
+                        _,
+                    );
+                true
+            },
+            Err(_) => {
+                let bad: @(!utf8(project(Vec::elems(snap!(buf)), |x: Snap<u8>| u8::model(x)))) =
+                    subst(
+                        same,
+                        |xs: List<Snap<u8>>| !utf8(project(xs, |x: Snap<u8>| u8::model(x))),
+                        _,
+                    );
+                false
+            },
+        }
+    }
+
+    // Validate in place. On failure the caller gets the same buffer back.
+    pub fn from_utf8(buf: Vec<u8, A>) -> (r: Result<Self, Vec<u8, A>>)
+        gives(
+            @(match snap!(r) {
+                Ok(s) => Self::elems(s) === Vec::elems(snap!(buf))
+                    && utf8(project(Vec::elems(snap!(buf)), |x: Snap<u8>| u8::model(x))),
+                Err(v) => v === snap!(buf)
+                    && !utf8(project(Vec::elems(snap!(buf)), |x: Snap<u8>| u8::model(x))),
+            }),
+        )
+    {
+        if Self::validate(&buf) {
+            let text = Self { buf, valid: _ };
+            let eq = Self::expose(snap!(text));
+            Ok(text)
+        } else {
+            Err(buf)
+        }
+    }
+
+    pub fn len(&self) -> (n: usize) gives(@(n === len(Self::elems(snap!(self))))) {
+        let eq = Self::expose(snap!(self));
+        let size: @(len(Self::elems(snap!(self))) === len(Vec::elems(snap!(self.buf)))) =
+            congr(eq, |xs: List<Snap<u8>>| len(xs));
+        self.buf.len()
+    }
+
+    pub fn is_empty(&self) -> (r: bool) gives(@(r <==> len(Self::elems(snap!(self))) === 0)) {
+        let eq = Self::expose(snap!(self));
+        let size: @(len(Self::elems(snap!(self))) === len(Vec::elems(snap!(self.buf)))) =
+            congr(eq, |xs: List<Snap<u8>>| len(xs));
+        self.buf.is_empty()
+    }
+
+    pub fn as_bytes(&self) -> (s: &[u8])
+        gives(@(snapshots<u8>(snap!(s)) === Self::elems(snap!(self))), @(utf8(s)))
+    {
+        let eq = Self::expose(snap!(self));
+        let s = &self.buf.as_slice();
+        let same: @(snapshots<u8>(snap!(s)) === Vec::elems(snap!(self.buf))) = _;
+        let ok: @(utf8(s)) =
+            subst(
+                sym(same),
+                |xs: List<Snap<u8>>| utf8(project(xs, |x: Snap<u8>| u8::model(x))),
+                self.valid,
+            );
+        &s
+    }
+
+    pub fn into_bytes(self) -> (v: Vec<u8, A>)
+        gives(@(Vec::elems(snap!(v)) === Self::elems(snap!(self))))
+    {
+        let eq = Self::expose(snap!(self));
+        let String { buf, valid: _valid } = self;
+        buf
+    }
+
+    pub fn deinit(self) needs(alloc: &mut A) {
+        let mut buf = self.into_bytes();
+        buf.clear();
+        buf.deinit();
+    }
+}

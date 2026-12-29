@@ -45,6 +45,9 @@ pub fn combined_primitives(template: &str, little_endian: bool, pointer_width: u
     // So do the methods that only bytes have.
     out.push('\n');
     out.push_str(include_str!("../../../../std/prim-u8.template"));
+    // str is declared by std::prim. Its inherent methods belong here too.
+    out.push('\n');
+    out.push_str(include_str!("../../../../std/prim-str.template"));
     out
 }
 
