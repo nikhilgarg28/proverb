@@ -116,6 +116,10 @@ pub(super) struct Scope<'s> {
     /// In a statement only, implicit needs of logical calls outside
     /// binders. These must be checked even if unfolding removes the call.
     pub(super) prerequisites: Option<Vec<(u32, t::NodeId, c::TmTree)>>,
+    /// An open runtime guarantee applied inside a match may have a
+    /// different outer form once its result is known. Ask for its
+    /// checked statement before filling the application.
+    pub(super) case_heads: Option<Vec<(String, String)>>,
     /// The proofs a `rewrite` has bound again (`logic.rewrite.compare`):
     /// the local, the depth of `binders` it is bound at, and its rewritten
     /// proposition over the binders before it; the newest of a local is
@@ -158,6 +162,7 @@ struct Proofs {
     holes: usize,
     next_id: Option<u32>,
     prerequisites: usize,
+    case_heads: usize,
     strategies: usize,
 }
 
@@ -610,6 +615,7 @@ impl<'s> Scope<'s> {
             goal_is_type: false,
             openings: vec![],
             prerequisites: None,
+            case_heads: None,
             rewritten: vec![],
             let_values: vec![],
             unnamed: vec![],
@@ -801,6 +807,7 @@ impl<'s> Scope<'s> {
             holes: self.holes.as_ref().map_or(0, Vec::len),
             next_id: self.next_id,
             prerequisites: self.prerequisites.as_ref().map_or(0, Vec::len),
+            case_heads: self.case_heads.as_ref().map_or(0, Vec::len),
             strategies: self.strategies.len(),
         }
     }
@@ -808,6 +815,9 @@ impl<'s> Scope<'s> {
     /// Forgets the proofs left since `before`, with the terms that left
     /// them: a term is lowered again under a fact.
     fn drop_proofs_after(&mut self, before: Proofs) {
+        if let Some(heads) = &mut self.case_heads {
+            heads.truncate(before.case_heads);
+        }
         self.asked = before.asked;
         self.next_id = before.next_id;
         self.strategies.truncate(before.strategies);
@@ -5842,6 +5852,16 @@ impl Types<'_> {
     ) -> R<(c::TmTree, Option<c::TmTree>)> {
         let mut value = self.term(proof, s)?;
         if self.open_proof(proof, s) {
+            if let Some(heads) = &mut s.case_heads
+                && let Some(next) = &mut s.next_id
+                && let c::TmTree::Var { x } = &value
+                && !args.is_empty()
+            {
+                let name = format!("$applied{next}");
+                *next += 1;
+                heads.push((name.clone(), x.clone()));
+                value = c::TmTree::Var { x: name };
+            }
             for a in args {
                 let t = match a.kind {
                     t::ExprKind::Hole => {
@@ -8874,6 +8894,10 @@ impl Types<'_> {
         }
         let mut found = vec![];
         let mut open = false;
+        let selected = s.case_heads.is_some()
+            && args
+                .iter()
+                .any(|a| matches!(a.kind, t::ExprKind::ApplyProof { .. }) && self.open_proof(a, s));
         for (x, v) in solved {
             let v = match v {
                 Some(v) => v,
@@ -8881,7 +8905,7 @@ impl Types<'_> {
                 // type wanted where the call stands determines: the call
                 // is written at its type, for the search to match
                 // (`elab.hole`).
-                None if x.starts_with(OPEN_TYPE) => {
+                None if x.starts_with(OPEN_TYPE) && !selected => {
                     return unsupported(e.node, "a type argument its arguments do not determine");
                 }
                 None if s.holes.is_none()

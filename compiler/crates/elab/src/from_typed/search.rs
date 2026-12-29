@@ -545,6 +545,65 @@ fn continued(
     let e = known_constructors(k, st, l, 0, &[])
         .into_iter()
         .find(|e| e.t == branch)?;
+    at_constructor(k, st, l, given, h, e)
+}
+
+/// A written proof used as a function in a match arm, distinct from
+/// the continuation fact of `?`. This prefix cannot be a source name.
+pub(super) const APPLIED: &str = "$apply.";
+
+/// Recover one named proof's outer binder. The proof may already
+/// take arguments. Otherwise transport it once, using only an equation
+/// about the value inspected by its outer match (`ops.match.facts`).
+/// No other proof, even of the desired goal, may stand in for `h`.
+fn applied(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    h: &str,
+) -> Option<(Tm, Tm)> {
+    let given = prop_of(c::kernel::lookup(l.iter(), h)?)?;
+    if pi(st, given).is_some() {
+        return Some((given, mk::var(st, h)));
+    }
+    let target = match st.tm_view(given) {
+        View::Cases { t, .. } => t,
+        View::App { args, .. } if is_rec(st, given) => {
+            let major = *st.args_items(args).last()?;
+            modeled(st, major).unwrap_or(major)
+        }
+        _ => return None,
+    };
+    let e = l.iter().rev().find_map(|(name, ty)| {
+        let [ty, x, y] = eq_parts(st, prop_of(ty)?)?;
+        let other = if x == target {
+            y
+        } else if y == target {
+            x
+        } else {
+            return None;
+        };
+        if !case_pattern(k, st, other) || occurs(st, target, other) {
+            return None;
+        }
+        let e = Along::new(ty, x, y, mk::var(st, name));
+        Some(if target == x { e } else { e.back(st) })
+    })?;
+    let (prop, proof) = at_constructor(k, st, l, given, h, e)?;
+    pi(st, prop)?;
+    Some((prop, proof))
+}
+
+/// Move `h` along the selected constructor equation with a checked
+/// equality eliminator and compute the resulting statement.
+fn at_constructor(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    given: Tm,
+    h: &str,
+    e: Along,
+) -> Option<(Tm, Tm)> {
     let body = abstract_term(st, given, e.t, 1)?;
     let prop = rewrite_term(st, given, e.t, e.v)?;
     let h = mk::var(st, h);
@@ -736,7 +795,11 @@ impl c::check::Search for FactSearch {
         let l = visible(l);
         match st.tm_view(*value) {
             View::Hole { id } if super::holes::is_written(id) => {
-                let (prop, proof) = continued(context.kernel, st, &l, written_name(id, &l)?)?;
+                let name = written_name(id, &l)?;
+                let (prop, proof) = match name.strip_prefix(APPLIED) {
+                    Some(h) => applied(context.kernel, st, &l, h),
+                    None => continued(context.kernel, st, &l, name),
+                }?;
                 Some((prop, vec![(id, proof)]))
             }
             _ if c::terms::hole(st, *value).is_some() => None,
@@ -799,7 +862,9 @@ fn complete_holes(
         // A result may say nothing about some of its parameters. Read
         // the arguments first, with their actual captured propositions.
         let mut solved = FxMap::default();
-        captured_arguments(k, st, l, value, &mut solved);
+        if !captured_arguments(k, st, l, value, &mut solved) {
+            return Err(None);
+        }
         let arguments = value.holes(st);
         if has_holes(st, ty) {
             let of_call: FxMap<_, _> = arguments.iter().map(|&(id, _)| (id, ())).collect();
@@ -852,32 +917,64 @@ fn captured_arguments(
     l: &[(String, c::LogicalTy)],
     value: Tm,
     solved: &mut FxMap<u32, Tm>,
-) {
+) -> bool {
     let View::App { f, args } = st.tm_view(value) else {
-        return;
+        return true;
     };
     let args = st.args_items(args);
     if !args
         .iter()
         .any(|&a| matches!(st.tm_view(a), View::Hole { .. }))
     {
-        return;
+        return true;
     }
     let Some((mut ty, _)) = k.type_of(st, l, &f) else {
-        return;
+        return true;
     };
+    // A type parameter must come from an argument, never from the
+    // result annotation. Logical values still have their usual fallback.
+    let mut types = Vec::new();
     let locals: FxMap<_, _> = l.iter().map(|(name, ty)| (name.as_str(), ty)).collect();
     for (j, &arg) in args.iter().enumerate() {
         let Some((domain, body)) = pi(st, ty) else {
             break;
         };
         ty = body;
-        let View::Var { x } = st.tm_view(arg) else {
+        if let View::Hole { id } = st.tm_view(arg) {
+            if matches!(st.tm_view(domain), View::Sort { u: 1.. }) {
+                types.push(id);
+            }
+            continue;
+        }
+        let (head, actuals) = match st.tm_view(arg) {
+            View::App { f, args } if matches!(st.tm_view(f), View::Var { .. }) => {
+                (f, st.args_items(args))
+            }
+            _ => (arg, TmIds::new()),
+        };
+        let View::Var { x } = st.tm_view(head) else {
             continue;
         };
-        let Some(given) = locals.get(st.name(x)).and_then(|ty| prop_of(ty)) else {
+        let Some(mut given) = locals.get(st.name(x)).and_then(|ty| prop_of(ty)) else {
             continue;
         };
+        if !actuals.is_empty() {
+            // Peel the binders once, then substitute into just the body.
+            // A candidate mentioning a premise hole cannot escape.
+            let Some(body) = actuals
+                .iter()
+                .try_fold(given, |t, _| pi(st, t).map(|(_, b)| b))
+            else {
+                continue;
+            };
+            given = c::terms::map_free(st, body, 0, &mut |st, i, depth| match actuals
+                .len()
+                .checked_sub(i as usize + 1)
+            {
+                Some(j) => shift(st, actuals[j], depth),
+                None => mk::bound(st, i - actuals.len() as u32 + depth),
+            });
+        }
         let slot = |st: &Store, term, depth| {
             let View::Bound { i } = st.tm_view(term) else {
                 return None;
@@ -890,6 +987,7 @@ fn captured_arguments(
         };
         first_order_match(st, domain, given, &slot, solved);
     }
+    types.iter().all(|id| solved.contains_key(id))
 }
 
 /// Read the first candidate at a parameter position. A term containing

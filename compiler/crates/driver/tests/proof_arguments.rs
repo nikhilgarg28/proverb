@@ -44,6 +44,31 @@ fn proof_arguments_preserve_order_scope_and_versions() {
         ),
         ("out[0] = byte;", "out[0] = 0;", "P0200"),
         (
+            "arbitrary<Nat>(identity(0))",
+            "arbitrary(identity(0))",
+            "P0312",
+        ),
+        (
+            "None => return,",
+            "None => { let _bad: @(byte === out[0]) = sym(prefix(0, _, _)); },",
+            "P0200",
+        ),
+        (
+            "let result # (_, prefix) = emit(byte, &mut out, enabled);",
+            "let mut result # (_, prefix) = emit(byte, &mut out, enabled);\n    result = Some(1usize);",
+            "P0200",
+        ),
+        (
+            "let _selected:",
+            "out[0] = 0;\n                let _selected:",
+            "P0200",
+        ),
+        (
+            "let result # (_, prefix)",
+            "let result # (prefix, _)",
+            "P0200",
+        ),
+        (
             "let _eq: @(byte === out[0])",
             "out[0] = 0;\n                let _eq: @(byte === out[0])",
             "P0200",

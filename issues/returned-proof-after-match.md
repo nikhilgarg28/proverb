@@ -1,7 +1,8 @@
 # Recover the proposition of an applied call guarantee inside a match
 
 - **Kind:** task
-- **Status:** open
+- **Status:** closed
+- **Closed by:** PR #974
 - **Blocks:** using decoder evidence without restating its full type
 - **Rules:** `fn.contract.return`, `logic.match.refine`, `logic.capture`
 
@@ -65,7 +66,7 @@ checks a conditional prefix after matching `Some(size)` and binding the
 quantified claim explicitly. The test rejects a claim in the other arm
 and rejects a write to the output between the call and the claim.
 
-Two changes exposed distinct failures on `87d6f734e`.
+Two changes still expose a gap.
 
 - Name the second guarantee directly with `let result # (_, copied) =
   emit(byte, &mut out, enabled);`, match `result` and remove the typed
@@ -76,6 +77,10 @@ Two changes exposed distinct failures on `87d6f734e`.
   guarantee as `let copy = right(all);`. The call
   `sym(copy(j, h, _, _))` inside `Payload::Literals` gives P0300.
   Specifying `sym<Nat>` gets as far as the constructor, then P0312.
+
+Keep the issue open. Recovering the type of an unconditional binder
+does not extract the selected arm of a conditional or the proposition
+behind an unannotated alias.
 
 ### 2026-12-29, recovering a conjunct
 
@@ -94,3 +99,24 @@ byte or mutating the buffer before the read fails with P0200. An
 explicit implication in the source retains its premise.
 
 Keep the issue open for the guarantee named directly with `#`.
+
+### 2026-12-29, applying the returned proof
+
+A named `#` guarantee whose outer statement is a match now applies in
+the corresponding result arm. For example, the [driver
+client](../compiler/crates/driver/tests/proof_arguments.prvb) calls
+`sym(prefix(0, _, _))` without restating the type of `prefix`. The
+elaborator selects one constructor equation about that same scrutinee
+and transports the named proof along it. Core checks the transport and
+the applications. If the statement already takes arguments, use it
+unchanged. No unrelated goal or library implementation is consulted.
+
+Both arms of the LZ4 decoder now accept `read(room)` from the same
+`let decoded # (_, read, _) = decode(&input, &mut out);`. Taking the
+third guarantee instead fails. In the smaller client the wrong arm,
+a reassigned result, swapping guarantees, a different byte and an
+intervening write all fail. An unrelated match cannot determine a type
+argument that is missing from the applied proof.
+
+There is a [separate follow-up](proof-argument-through-inferred-conjunction.md)
+for omitting the intermediate conjunction's annotation too.

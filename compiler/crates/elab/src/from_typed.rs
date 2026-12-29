@@ -18952,6 +18952,7 @@ impl<'a> Body<'a> {
         s.parts = parts;
         s.entry = self.entry_params();
         s.prerequisites = Some(vec![]);
+        s.case_heads = (!self.match_depths.is_empty()).then(Vec::new);
         s.stated = Some(&self.stated);
         let mut term = read(&self.tys, &mut s)?;
         let openings = mem::take(&mut s.openings);
@@ -18963,8 +18964,14 @@ impl<'a> Body<'a> {
             proof: c::TmTree::Hole { id },
         });
         let needs = needs.collect();
+        let heads = s.case_heads.take();
         let (next, strategies) = s.numbered();
         self.numbered(next, strategies);
+        for (name, source) in heads.into_iter().flatten() {
+            let (_, proof) = self.written_hole_id(&format!("{}{source}", search::APPLIED));
+            let statement = self.hole();
+            self.let_known(name, statement, proof);
+        }
         holes::set_apart(&mut term, own, &mut self.next_id);
         Ok(Read {
             term,

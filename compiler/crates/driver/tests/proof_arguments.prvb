@@ -142,3 +142,33 @@ pub fn match_copy(byte: u8, out: &mut [u8], enabled: bool) needs(@(0 < out.len()
         },
     }
 }
+
+// The guarantee itself starts with a match. Use the proof named on
+// the call, without first stating the type of the successful prefix.
+pub fn returned_prefix(byte: u8, out: &mut [u8], enabled: bool) needs(@(0 < out.len())) {
+    let result # (_, prefix) = emit(byte, &mut out, enabled);
+    match result {
+        None => return,
+        Some(n) => {
+            if 0 < n {
+                let _selected: @(byte === out[0]) = sym(prefix(0, _, _));
+            }
+        },
+    }
+}
+
+// A result annotation cannot supply a type argument absent from
+// the applied proof. Its explicit form still works in an unrelated arm.
+logic fn arbitrary<T: Logical, p: Prop>(_proof: @p) -> @(forall |x: T| x === x) {
+    |_x| _
+}
+
+pub fn unrelated(choice: Option<usize>) {
+    let () # (identity) = all();
+    match choice {
+        None => { return; },
+        Some(_n) => {
+            let _claim: @(forall |x: Nat| x === x) = arbitrary<Nat>(identity(0));
+        },
+    }
+}
