@@ -470,6 +470,27 @@ to `v` and supplying one more argument. An explicit `g.check()` named
 key and value. The hint helped me find the application without making
 the checker try every possible instantiation.
 
+## Inferring the length of a snapshot
+
+The [lookup](src/lib.prvb#L242) captures the slots before probing. On the
+first [projection build](https://github.com/nikhilgarg28/proverb/pull/993)
+I could prove an equation about the length and still get P0203 when I
+named the very same length one line earlier.
+
+```proverb
+let xs = snapshots<Slot<K, V>>(snap!(slots));
+let n = xs.len();
+let size: @(n === slots.len()) = _;
+```
+
+The checker saw a proof annotation on the last line. On the second line
+it began in a runtime function with no annotation to say which kind of
+method to look for. The type of `xs` already answers that question.
+Using it fixed the three failures in the map. The full library checked
+with the replacement. In a small [control](https://github.com/nikhilgarg28/proverb/blob/codex/build-project/compiler/crates/driver/tests/logical_slice_view.prvb),
+the length of the captured slice and the length of the explicit list
+agree. Adding one to the claimed length still fails with P0312.
+
 ## Timings
 
 In the [shared run](../PROGRAMS.md#measurements) the median check was

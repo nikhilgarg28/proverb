@@ -76,11 +76,14 @@ the same cache.
 
 [Conditional evidence in the decoder](lz4/DIARY.md#how-much-of-the-decoder-proof-can-i-omit)
 remains open. Preserve the positive typed version, wrong-arm and
-wrong-buffer controls while addressing it. A second test needs 16
+wrong-buffer controls while addressing it. A second test recovers 16
 distinct logical parameters for a lemma whose result just says `true`.
-Keep scaling checks separate for the number of arguments, chain depth
-and reuse of one named proof. Compare the resulting kernel terms and
-costs against explicit calls.
+A [width experiment][inference-build] showed that declaring a lemma
+alone could cost almost as much as declaring and calling it. Indexing
+names once per signature cut the measured work for a 128-parameter
+declaration from 1,008 million to 251 million debug instructions. This
+count covers typed output and elaboration. Measure final checking
+separately and retain explicit arguments as the control.
 
 [The decision record](../issues/proof-argument-inference.md) settles the
 phase for matching and the obligation when two arguments disagree.
@@ -94,15 +97,38 @@ Use `List<T>` in public signatures. On [#993][project-build], write
 `snap!(s).len()` and `snap!(s)[i]` for a slice snapshot. The snapshot
 retains its machine-size bound and yields `Snap<T>` at a valid index.
 A logical model may forget fields that a copy proof has to preserve.
-Keep `length_is_len` at the boundary with older `read_at` contracts.
-Migrate those contracts and check their callers before retiring `length`.
+In a function returning the size of a `List<Snap<u8>>`, `xs.len()`,
+`len(xs)` and `length(xs)` produced byte-for-byte identical output
+from `proverb elab --core`. For a `Snap<[u8]>`, `s.len()` and
+`snapshots(s).len()` also produced identical output. Existing
+`read_at` contracts work without a conversion proof. See the [allocator bound](allocators/DIARY.md#using-one-list-length)
+and the [map local](hashmap/DIARY.md#inferring-the-length-of-a-snapshot)
+for why a test inside a proof was insufficient.
 
-Prove that equal projections recover the original values of a bounded
-list. Check explicit substitution, then the proposed field rule. Reject a
-different tag, missing field evidence, a second implicit projection and
-an index equal to the length. Compare fresh and incremental results
-after a changed bound and after recovery. Time the same clients with
-explicit and implicit calls. Keep each conversion to one checked step.
+In copies of the five packages I replaced 226 calls in `src/` and
+seven in `tests/`. For example, the split contract now states
+`cut + final!(right).len() === snap!(page).len()`. I left the
+element reads alone. The resulting libraries all passed
+`proverb check --lib --deny-warnings` on the projection draft.
+On a second pass with `--verify-incremental` all five agreed with a
+fresh check. The incremental paths reused 127 of 127 typed bodies.
+This saves type checking work. It does not imply the kernel skipped
+their proofs. The [scenario check](check_scenarios.py) counted the same
+nine proof replacements before and after the change. All 37 tests
+passed across the five packages. The examples still use the original
+spelling so they can run on main until the draft lands.
+
+On a local build combining the drafts, a bounded list's projection
+law checked both with an explicit substitution and with the proposed
+field rule. Adding a second data field or withholding the equality of
+the stored lists made the proof fail. A call to `s.subrange(lo, hi)`
+on a slice snapshot agreed with the same call on its explicit list.
+With `--verify-incremental`, the warm check reused all 21 typed bodies.
+Changing `i < x.len()` to `i <= x.len()` recomputed five bodies and
+failed at the read. Restoring the bound reused all 21.
+
+Time the same clients with explicit and implicit calls. Keep each
+conversion to one checked step.
 
 ### 4. Finish slice composition, sublists and logical indexing
 

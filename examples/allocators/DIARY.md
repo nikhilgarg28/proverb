@@ -257,6 +257,29 @@ Run all four forms on Linux with the linked driver on `PATH`.
 python3 -B examples/allocators/compare_repeats.py --samples 5
 ```
 
+## Using one list length
+
+I tried changing the 26 `length(m)` calls in the allocator to `m.len()`
+on [the projection draft](https://github.com/nikhilgarg28/proverb/pull/993).
+The [live block](src/spec.prvb#L13) is the smallest place to see why a
+method that returns the right number can still be awkward.
+
+```proverb
+0 < width && at + width <= m.len() && u8::model(read_at(m, at, _)) === width
+```
+
+There is room for a nonempty block, so its first byte exists. At
+`d5a73c6f3`, the hole in `read_at` nevertheless failed with P0312.
+The arithmetic gave me `at < len(m)`. The read needed `at < length(m)`.
+Those were independently defined counts. I would have had to get
+`length_is_len(m)` into scope just to state the public proposition.
+
+The draft now resolves the method and both free names to the same
+prelude definition. This statement checked unchanged. The proof that
+we can reclaim all 64 bytes after one allocation and release also
+checked. All six runtime tests passed. The [compiler test](https://github.com/nikhilgarg28/proverb/blob/codex/build-project/compiler/crates/driver/tests/logical_slice_view.rs)
+also tries to read at `xs.len()`. That still fails with P0312.
+
 ## Preserving disjoint intervals
 
 I changed [the frame](../ranges/allocators.patch) to promise exact
