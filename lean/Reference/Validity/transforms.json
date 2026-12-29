@@ -140,6 +140,12 @@
     }
   },
   "Core checking": {
+    "EntryIssue": {
+      "Reference.Validity.Stage.check": ["possible"],
+      "evidence": ["entitled", "exact_grant", "exactly_once", "no_authority", "provenance"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.EntryIssue.issue": ["issued"]
+    },
     "ElideReturns": {
       "Reference.Validity.Stage.check": ["assembly"],
       "evidence": ["justified", "pure_call", "silent", "trusted_only"]
@@ -1081,6 +1087,9 @@
     }
   },
   "Execution": {
+    "EntryHistory": {
+      "evidence": ["advance", "different", "fresh", "issue_step", "repeat_call", "simulated"]
+    },
     "ElideRun": {
       "Reference.Validity.ElideRun.run": ["first", "preserved", "result"],
       "evidence": ["silent"]
@@ -3010,6 +3019,37 @@
     }
   },
   "Source checking": {
+    "EntryExamples": {
+      "Reference.Validity.Stage.check": ["again", "borrowed_main", "borrows", "elided_gives", "elided_needs", "explicit_guard", "input_proof", "launcher", "needs_proof", "plain", "private_proof", "proof_main", "results", "takes", "threaded", "twice"],
+      "evidence": ["required"],
+      "stage": ["direct"]
+    },
+    "EntryRoute": {
+      "Reference.Validity.Stage.check": ["checked", "missing", "same"],
+      "evidence": ["requirements"],
+      "stage": ["route", "stage"],
+      "verdict Reference.Validity.EntryRoute.dispatch": ["dispatched"],
+      "verdict Reference.Validity.EntryRoute.select": ["selected"]
+    },
+    "EntryBody": {
+      "Reference.Validity.Stage.check": ["ordinary"],
+      "evidence": ["erased", "local_proof", "no_proof", "projected"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.EntryBody.verify": ["verified"]
+    },
+    "EntrySignature": {
+      "Reference.Validity.EntrySignature.plain": ["classified"],
+      "evidence": ["boundary", "no_elision", "private_field", "projects"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.EntrySignature.check": ["checked"]
+    },
+    "EntryRequirements": {
+      "Reference.Validity.EntryRequirements.permitted": ["allowed"],
+      "Reference.Validity.Stage.check": ["borrow", "duplicate"],
+      "evidence": ["exact_roots"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.EntryRequirements.check": ["checked"]
+    },
     "GrantLibrary": {
       "Reference.Validity.Stage.check": ["direct", "root", "wrapper"],
       "evidence": ["backing"],

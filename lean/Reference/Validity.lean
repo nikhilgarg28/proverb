@@ -824,6 +824,13 @@ import Reference.Validity.ElideCases
 import Reference.Validity.EnumMarker
 import Reference.Validity.EnumLayout
 import Reference.Validity.EnumExamples
+import Reference.Validity.EntryRequirements
+import Reference.Validity.EntrySignature
+import Reference.Validity.EntryBody
+import Reference.Validity.EntryRoute
+import Reference.Validity.EntryIssue
+import Reference.Validity.EntryHistory
+import Reference.Validity.EntryExamples
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases

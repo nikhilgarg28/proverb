@@ -8416,5 +8416,61 @@
         "scope": "Every valid variant selection on an admitted runtime enum gives the same answer as the first arm. There is no valid selection on a zero-variant declaration."
       }
     ]
+  },
+  "Authority and grant on foreign entry": {
+    "rules": [
+      "fn.entry.roots",
+      "perm.root",
+      "perm.root.duplicate",
+      "trust.abi.definition"
+    ],
+    "open": "Derive entry selection, layouts, ordinary body checks and each call site from full program stages. The foreign authority obligation remains in the trust table.",
+    "evidence": [
+      {
+        "proof": "EntryRoute.checked",
+        "rules": [
+          "fn.entry.roots",
+          "trust.abi.definition"
+        ],
+        "scope": "An ordinary call to the same definition succeeds just when ordinary discharge supplies its complete frame. It never produces an external grant."
+      },
+      {
+        "proof": "EntryIssue.exactly_once",
+        "rules": [
+          "fn.entry.roots",
+          "trust.abi.definition",
+          "perm.root"
+        ],
+        "scope": "At the private construction site, one token exists for each listed root by value. No thread loan or unlisted kind contributes a token."
+      },
+      {
+        "proof": "EntryIssue.provenance",
+        "rules": [
+          "fn.entry.roots",
+          "trust.abi.definition",
+          "perm.root",
+          "perm.root.duplicate"
+        ],
+        "scope": "After arbitrary root duplications a foreign batch contains exactly the declared root kinds and every one is covered by the caller assumption."
+      },
+      {
+        "proof": "EntryHistory.repeat_call",
+        "rules": [
+          "fn.entry.roots",
+          "trust.abi.definition",
+          "perm.root"
+        ],
+        "scope": "Two admitted invocations of the same target preserve the root list and create distinct occurrences even across arbitrarily many intervening grants."
+      },
+      {
+        "proof": "EntryExamples.required",
+        "rules": [
+          "fn.entry.roots",
+          "trust.abi.definition",
+          "perm.root"
+        ],
+        "scope": "A by-value Abort call satisfies the boundary contract with the required authority and cannot satisfy it without that authority."
+      }
+    ]
   }
 }

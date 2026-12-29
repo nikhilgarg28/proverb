@@ -3167,6 +3167,42 @@ example : RuleTask.apply (some (Transforms.EnumLayout.stage ⟨3,false,.variants
     .pending = .advance (.filled (.ordinary 3)) := rfl
 end
 
+section
+open Validity.EntryExamples (decode unary mainAbort direct)
+open Validity.RootCases (owner launch)
+
+example : RuleTask.apply (some (Transforms.EntryIssue.stage owner launch
+    (.defined false (decode .take)))) .pending =
+    .advance (.filled [.root .abort]) := rfl
+
+example : RuleTask.apply (some (Transforms.EntryIssue.stage owner launch
+    (.defined true (decode .shared)))) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.EntryIssue.stage owner launch
+    (.other ⟨none,[.root .take .abort]⟩))) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.EntryRoute.route
+    (direct (Validity.PermissionPlanCases.ctx [])) mainAbort .checked))
+    .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.EntryRoute.stage
+    (.main [4] ⟨none,[]⟩))) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.EntryRequirements.stage
+    ⟨some 1,[.suspend .mutable,.current .shared 1,.root .take .heap]⟩))
+    .pending = .advance (.filled [.heap]) := rfl
+
+example : RuleTask.apply (some (Transforms.EntrySignature.stage
+    {unary with gives := [.proposition 8]})) .pending =
+    .advance (.filled ⟨[],[8]⟩) := rfl
+
+example : RuleTask.apply (some (Transforms.EntrySignature.stage
+    {unary with extras := [0]})) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.EntrySignature.stage
+    {unary with inputs := [⟨.shared,.data 32⟩]})) .pending = .reject () := rfl
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -3602,7 +3638,11 @@ run_cmd do
         `Reference.Validity.ElideRun, `Reference.Validity.ElidePipeline,
         `Reference.Validity.ElideCases,
         `Reference.Validity.EnumMarker, `Reference.Validity.EnumLayout,
-        `Reference.Validity.EnumExamples].any
+        `Reference.Validity.EnumExamples,
+        `Reference.Validity.EntryRequirements, `Reference.Validity.EntrySignature,
+        `Reference.Validity.EntryBody, `Reference.Validity.EntryRoute,
+        `Reference.Validity.EntryIssue, `Reference.Validity.EntryHistory,
+        `Reference.Validity.EntryExamples].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

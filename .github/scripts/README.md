@@ -106,6 +106,12 @@ The scope job checks the proposed tree even on design-only changes.
   from the semantic witness map. Review the translation when a program
   changes. Executing a program against
   the checker is tracked separately.
+* When a companion RFC replaces disputed package examples, pin the old
+  inputs under `replaces` and the new inputs under `sha256`. Each map
+  uses paths and SHA-256 digests. Before acceptance the old files stay
+  disputed and the review stays open. After acceptance the old paths must
+  be absent and every replacement needs its own theorem mapping. A mixed
+  set, a changed input or an RFC that omits the rule fails the audit.
 * The model job adds the output of `cargo xtask rfcs --rules-json` via
   `--provenance`. The spec ID sets must agree. A proposal alone does
   not justify a proof claim about the current language. Each row includes

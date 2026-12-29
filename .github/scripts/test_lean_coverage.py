@@ -688,6 +688,56 @@ throw (CoreSpec.err rule "detail")
         with self.assertRaisesRegex(ValueError, 'cite this clause'):
             audit.active_review('a.b', dict(rec, companion=dict(extra, witnesses={no: 'Demo.other'})))
 
+    def test_package_verdict_change_requires_both_exact_revisions(self):
+        base = self.put('litmus/demo/start.accept.prvb', '//~ spec: a.b')
+        old = 'litmus-packages/demo/old.reject.json'
+        yes = 'litmus-packages/demo/new.accept.json'
+        no = 'litmus-packages/demo/borrow.reject.json'
+        sources = {p: json.dumps(dict(spec=['a.b'], question=p)) for p in [old, yes, no]}
+        digests = {p: hashlib.sha256(s.encode()).hexdigest() for p, s in sources.items()}
+        rows = {audit.VALIDITY + 'Demo.lean': [dict(kind='theorem', name='go', rules=['a.b'])]}
+        part = dict(quote='Old.', scope='All.', exhaustive='All inputs.', proofs=['Demo.go'])
+        other = dict(rfc='0012', part=0, quote='New.', complete='Accepted.',
+                     replaces={old: digests[old]}, sha256={p: digests[p] for p in [yes, no]},
+                     witnesses={yes: 'Demo.go', no: 'Demo.go'})
+        rec = dict(parts=[part], open='Pending.', witnesses={base: 'Demo.go'}, companion=other)
+
+        def check(text):
+            row = dict(english=text)
+            audit.attach_clauses({'a.b': row}, rows, {'a.b': rec}, {audit.CLAUSES: '{}'})
+            return row
+
+        self.put(old, sources[old])
+        before = check('Old.')
+        self.assertEqual(before['disputedExamples'], [old])
+        self.assertNotIn('complete', before)
+        self.assertNotIn(old, before['witnesses'])
+        self.put(old, sources[old] + ' ')
+        with self.assertRaisesRegex(ValueError, 'reviewed package'):
+            check('Old.')
+        self.put(old, sources[old])
+        self.put(yes, sources[yes])
+        with self.assertRaisesRegex(ValueError, 'other revision'):
+            check('Old.')
+        self.put('design/rfcs/0012-demo.md',
+                 '- **Status:** accepted\n## Design\nNew.\n## Rules\n| `a.b` | Both |\n')
+        with self.assertRaisesRegex(ValueError, 'other revision'):
+            check('New.')
+        (self.root / old).unlink()
+        with self.assertRaisesRegex(ValueError, 'reviewed package'):
+            check('New.')
+        self.put(no, sources[yes])
+        with self.assertRaisesRegex(ValueError, 'reviewed package'):
+            check('New.')
+        self.put(no, sources[no])
+        after = check('New.')
+        self.assertEqual(set(after['witnesses']), {base, yes, no})
+        self.assertIn('complete', after)
+        self.assertNotIn('disputedExamples', after)
+        other['sha256'].pop(no)
+        with self.assertRaisesRegex(ValueError, 'invalid package replacement'):
+            check('New.')
+
     def test_only_a_complete_accepted_revision_closes_an_open_clause(self):
         yes = self.put('litmus/demo/yes.accept.prvb', '//~ spec: a.b')
         no = 'litmus/demo/no.reject.prvb'

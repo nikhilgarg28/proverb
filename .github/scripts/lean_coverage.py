@@ -443,6 +443,29 @@ def decided_examples(key, other):
     return True
 
 
+def package_replacement(key, record, accepted):
+    """Pin both sides of a package verdict change to the reviewed inputs."""
+    other = record['companion']
+    old, new = other['replaces'], other['sha256']
+    require(isinstance(old, dict) and old and isinstance(new, dict)
+            and new.keys() == other['witnesses'].keys()
+            and old.keys().isdisjoint(new)
+            and old.keys().isdisjoint(record['witnesses'])
+            and old.keys().isdisjoint(record.get('resolutionRejections', {})),
+            f'{key}: invalid package replacement sets')
+    for files, active in [(old, not accepted), (new, accepted)]:
+        for name, digest in files.items():
+            require(re.fullmatch(r'litmus-packages/(?:[\w-]+/)*[\w-]+\.(?:accept|reject)\.json', name)
+                    and isinstance(digest, str) and re.fullmatch(r'[0-9a-f]{64}', digest),
+                    f'{key}: invalid replacement package or digest')
+            path = ROOT / name
+            if active:
+                require(path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == digest,
+                        f'{key}: reviewed package missing or changed: {name}')
+            else:
+                require(not path.exists(), f'{key}: package belongs to the other revision: {name}')
+
+
 def active_review(key, record):
     """Keep a shared proof set across a design PR and its implementation.
 
@@ -457,7 +480,8 @@ def active_review(key, record):
     replaces = isinstance(other, dict) and other.keys() == fields | {'replaces', 'complete'}
     examples = replaces or isinstance(other, dict) and other.keys() == fields
     rfc = {'rfc', 'part', 'quote', 'witnesses'}
-    closes = isinstance(other, dict) and other.keys() == rfc | {'complete'}
+    packages = isinstance(other, dict) and other.keys() == rfc | {'complete', 'replaces', 'sha256'}
+    closes = packages or isinstance(other, dict) and other.keys() == rfc | {'complete'}
     require(isinstance(other, dict) and (examples or closes or other.keys() == rfc)
             and ('open' if replaces or closes else 'complete') in record
             and (not closes or ('complete' not in record and isinstance(other['complete'], str)
@@ -496,9 +520,13 @@ def active_review(key, record):
             review['witnesses'] = {**record['witnesses'], **extra}
         return review
     number = other['rfc']
-    if not accepted_design(number, key):
+    accepted = bool(accepted_design(number, key))
+    if not accepted:
         require(not list((ROOT / 'design/rfcs').glob(f'{number}-*.md')),
                 f'{key}: companion RFC must be accepted and name this rule')
+    if packages:
+        package_replacement(key, record, accepted)
+    if not accepted:
         return review
     # A later RFC can settle a previously underspecified premise. Its
     # judgment covers the new rule only after acceptance and the ordinary

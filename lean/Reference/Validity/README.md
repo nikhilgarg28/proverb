@@ -733,6 +733,40 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Authority on foreign entry
+
+Start with a selected function and its complete resolved signature.
+[EntryRequirements](EntryRequirements.lean) separates by-value roots from
+thread loans. [EntrySignature](EntrySignature.lean) traverses the whole
+parameter and result tree, including private fields. The C value layout
+check has its own rule. [EntryBody](EntryBody.lean) gives the ordinary
+body judgment exactly the declared context. Propositions in `gives` are
+goals for the body and facts for Proverb callers. They never enter the C
+prototype. An explicit guard can establish a proof for an internal call.
+
+[EntryRoute](EntryRoute.lean) distinguishes the designated launcher and
+test harness, defined externs including callbacks, and other functions.
+Calling any of them from Proverb still requires ordinary discharge.
+[EntryIssue](EntryIssue.lean) checks the exact grant at the private
+construction site. For a foreign invocation the trust table separately
+requires authority for every listed item. The model takes that premise
+from the caller. It cannot check foreign code. Even after arbitrary
+duplications every root in the batch has that authority.
+
+[EntryHistory](EntryHistory.lean) indexes batches by their position in a
+proof history. Repeating a call gives the same kinds in the same order
+with fresh occurrences. Positions have no runtime representation.
+The simulation lemma covers the five independently supplied root kinds
+given their resolved identities. It excludes any roots merely lent to
+the simulation by its caller.
+
+[EntryExamples](EntryExamples.lean) covers all seven entry packages and
+eight extern cases under the companion RFC 0187. These sets overlap.
+The two rule reviews remain open on the base branch with its disputed
+rejection. The combined audit requires the exact replacement files and
+the revised text. It checks semantic projections independently of compiler
+or interpreter correspondence.
+
 ### Phantom enum layout
 
 [The owner decision](https://github.com/nikhilgarg28/proverb/blob/grounding-design/design/rfcs/0186-phantom-enums.md)
