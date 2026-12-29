@@ -1,0 +1,17 @@
+{
+  "question": "Can a function start a thread without saying so?",
+  "spec": [
+    "perm.root.spawn"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::thread::{spawn, Thread};\n\nfn quiet(a: u32) -> Thread<u32> needs(&Abort) {\n    spawn([a] || a.wrapping_mul(a)).or_abort()\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Spawn"
+  }
+}

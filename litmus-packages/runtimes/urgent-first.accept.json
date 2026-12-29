@@ -1,0 +1,14 @@
+{
+  "question": "Can a program choose which of its fibers runs next?",
+  "spec": [
+    "rt.parts",
+    "rt.policy"
+  ],
+  "rfc": "0151",
+  "issue": "issues/runtimes-io-and-simulation.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::fiber::{Policy, Queue, Returned, Runnable};\n\n#[derive(!Discard)]\npub struct UrgentFirst<F: ?Send + ?Discard + Runnable> { urgent: Queue<F>, rest: Queue<F> }\n\nimpl<F: ?Send + ?Discard + Runnable> Policy<F> for UrgentFirst<F> {\n    fn ready(&mut self, f: F) {\n        if f.priority() > 0 { self.urgent.push_back(f) } else { self.rest.push_back(f) }\n    }\n    fn next(&mut self) -> Option<F> {\n        match self.urgent.pop_front() { Some(f) => Some(f), None => self.rest.pop_front() }\n    }\n    fn end(self, back: &mut Returned<F>) {\n        let UrgentFirst { urgent, rest } = self;\n        urgent.end(&mut back);\n        rest.end(&mut back);\n    }\n}\n"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "question": "Is a vector dropped where its allocator is in scope and what that needs is not?",
+  "spec": [
+    "mem.alloc.needs",
+    "mem.containers.drop"
+  ],
+  "rfc": "0049",
+  "issue": "issues/drop-needs-and-gives.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::alloc::{Allocator, Arena, ArenaKey, Issuer, Malloc, Raw};\nuse foundation::logical::{Nat, sym, trans};\nuse foundation::mem::{Loc, is_pow2};\nuse foundation::perm::Fungible;\nuse std::perm::Heap;\nuse std::vec::Vec;\n\n// Lends at most 4096 bytes at a time, from an arena that others use too.\npub struct Small<k: ArenaKey> {}\n\nimpl<k: ArenaKey> Small<k> {\n    logic fn id_is() -> @(<Small<k> as Allocator>::id() === <Arena<k, Malloc> as Allocator>::id()) {\n        prove!(<Small<k> as Allocator>::id() === unfold!(<Small<k> as Allocator>::id()))\n    }\n}\n\nimpl<k: ArenaKey> Fungible for Small<k> {\n    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }\n}\n\nimpl<k: ArenaKey> Allocator for Small<k> {\n    type Needs = ();\n    type NeedsMut = Arena<k, Malloc>;\n\n    logic fn id() -> Issuer { <Arena<k, Malloc> as Allocator>::id() }\n\n    fn alloc(&mut self, size: usize, align: usize)\n        -> Option<(a: Loc, n: Nat, raw: Raw<a, n>, h: @(n === size\n            && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align))>\n        needs(&Heap, &Needs, arena: &mut NeedsMut, @(size > 0 && is_pow2(align)))\n    {\n        if size > 4096 { None } else { match arena.alloc(size, align) {\n            None => None,\n            Some((a, n, raw, h)) => {\n                let from: @(raw.ticket.issuer() === <Arena<k, Malloc> as Allocator>::id()) = _;\n                let ours: @(raw.ticket.issuer() === <Small<k> as Allocator>::id()) = trans(from, sym(Small<k>::id_is()));\n                let sized: @(n === size && raw.bytes.align() >= align) = _;\n                Some((a, n, raw, _))\n            }\n        } }\n    }\n\n    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)\n        needs(&Needs, arena: &mut NeedsMut, @(n > 0 && raw.ticket.issuer() === Self::id()))\n    {\n        let ours: @(raw.ticket.issuer() === <Small<k> as Allocator>::id()) = _;\n        let from: @(raw.ticket.issuer() === <Arena<k, Malloc> as Allocator>::id()) = trans(ours, Small<k>::id_is());\n        arena.free(raw)\n    }\n}\n\npub fn close<k: ArenaKey>(v: Vec<u8, Small<k>>) needs(&mut Small<k>) {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "is dropped here and its `drop` needs `&mut Arena"
+  }
+}

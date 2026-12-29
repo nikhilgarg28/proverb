@@ -1,0 +1,14 @@
+{
+  "question": "May a type that contains itself through a vector derive its Drop?",
+  "spec": [
+    "mem.containers.drop",
+    "values.drop.derive"
+  ],
+  "rfc": "0049",
+  "issue": "issues/drop-needs-and-gives.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::alloc::Malloc;\n\n#[derive(Drop)]\npub struct Tree { value: u32, kids: Vec<Tree, Malloc> }\npub fn cut(t: Tree) needs(&mut Malloc) {}\n"
+  }
+}

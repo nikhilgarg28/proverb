@@ -1,0 +1,18 @@
+//~ question: May generic code give a pair of its logical type parameters to a generic function?
+//~ spec: mach.type.records, mach.type.arg
+//~ rfc: 0166
+
+use foundation::logical::{List, len};
+
+// no part of the pair names another, so it does not matter which types the two are
+logic fn count<A: Logical + Copy, B: Logical + Copy>(xs: List<(A, B)>) -> Nat {
+    len<(A, B)>(xs)
+}
+
+logic fn one() -> Nat {
+    count<Nat, Nat>(List::Cons((1, 2), List::Nil))
+}
+
+fn main() -> u32 {
+    0
+}

@@ -30,11 +30,11 @@ use proverb_core::chapter13::error::{Unfound, Why};
 use proverb_core::chapter13::terms::{Terms, View, instantiate, mk};
 use proverb_core::chapter13::tree::{app as applied, apps as applied_to, nat};
 use proverb_core::proof_kernel::Term;
-use proverb_store::terms::Store;
+use proverb_store::terms::{PAYLOADS, Store};
 
 use c::TmTree as Tree;
 
-use super::search::{self, ProofSearch, by_compute, has_type, prop, prop_of};
+use super::search::{self, FactSearch, by_compute, has_type, prop, prop_of};
 use super::term::{
     Along, At, Tm, args_of, bind_var, bool_const, bool_eq, bool_value, head_const, is_const, konst,
     occurs, pi, spine, tm,
@@ -314,7 +314,7 @@ struct Host<'a, 'p> {
     logic: Logic<'a, 'p>,
     /// The hole it fills.
     hole: u32,
-    search: &'a ProofSearch,
+    search: &'a FactSearch,
     /// The crate being checked.
     within: String,
     /// `foundation::proof::`, the module of the types.
@@ -341,7 +341,7 @@ struct Host<'a, 'p> {
 /// The proof of `want` that the strategy of `hole` finds, a hole applied to
 /// its [`request`].
 pub(super) fn prove(
-    search: &ProofSearch,
+    search: &FactSearch,
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
@@ -360,7 +360,7 @@ pub(super) fn prove(
     };
     let mut strategy = *strategy;
     let direct = match mk::as_const(st, strategy) {
-        Some(LINEAR) => match linear::prove_id(k, st, l, want, search.plans()) {
+        Some(LINEAR) => match linear::prove(k, st, l, want) {
             Ok(proof) => return Ok(proof),
             Err(why) => Some(("linear", Some(why.reason()))),
         },
@@ -493,7 +493,7 @@ impl Host<'_, '_> {
     /// `t` in the context `l`, as the kernel writes it: a variable counts
     /// those of `l` after it, and one of the type parameters all of `l`.
     fn lowered(&mut self, l: &[(String, c::LogicalTy)], t: Tm) -> R<Term> {
-        let l = [self.logic.outer.as_slice(), l].concat();
+        let l = [&*self.logic.outer, l].concat();
         let lowered = self.logic.k.lowered_in(self.logic.st, &l, t);
         lowered.map_err(|_| Stop::Broken("a strategy of this form"))
     }
@@ -809,7 +809,7 @@ impl Host<'_, '_> {
             return Err(broken());
         };
         let number = |t| match self.logic.st.tm_view(t) {
-            View::Nat { n } => self.logic.st.name(n).parse().ok(),
+            View::Nat { n } => self.logic.st.digits(n).parse().ok(),
             _ => None,
         };
         let numbers = number(arity).zip(number(recursive));
@@ -1326,11 +1326,11 @@ impl Host<'_, '_> {
                 .and_then(|i| self.goals.iter().find_map(|g| g.l.get(i)))
                 .map(|(x, _)| Form::Local(self.logic.st.sym(x))),
             "Bound" => index(0)?
-                .and_then(|i| u32::try_from(i).ok())
+                .and_then(|i| u32::try_from(i).ok().filter(|i| *i < PAYLOADS))
                 .map(Form::Bound),
             "Number" => {
                 let n = m.read_number(fields[0])?.to_string();
-                Some(Form::Number(self.logic.st.sym(&n)))
+                Some(Form::Number(self.logic.st.numeral(&n)))
             }
             "Name" => {
                 let id = self.id(m, fields[0])?;
@@ -1382,7 +1382,7 @@ impl Host<'_, '_> {
             }
             Form::Bound(i) => ("Bound", number(m, i as usize)),
             Form::Number(n) => {
-                let n = self.logic.st.name(n).parse().unwrap_or_default();
+                let n = self.logic.st.digits(n).parse().unwrap_or_default();
                 let n = m.number(n);
                 ("Number", vec![m.done(n)])
             }
@@ -1697,7 +1697,7 @@ impl Host<'_, '_> {
             }
             "linear" => {
                 let (k, st) = (self.logic.k, &mut *self.logic.st);
-                let proof = linear::prove_id(k, st, &l, want, self.search.plans());
+                let proof = linear::prove(k, st, &l, want);
                 ("linear", proof.ok())
             }
             _ => {

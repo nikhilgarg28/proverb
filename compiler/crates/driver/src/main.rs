@@ -13,6 +13,7 @@ mod manifest;
 mod native;
 mod package_graph;
 mod pipeline;
+mod restart;
 mod sysroot;
 mod testing;
 mod timings;
@@ -67,6 +68,13 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 const PAGES: &[(&str, &str)] = &include!(concat!(env!("OUT_DIR"), "/pages.rs"));
 
 fn main() -> ExitCode {
+    let status = dispatch(timings::monotonic_ns());
+    #[cfg(feature = "kv")]
+    kv::shutdown();
+    status
+}
+
+fn dispatch(main_ns: Option<u64>) -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     #[cfg(feature = "jitter")]
     if args == ["--image-worker"] {
@@ -85,7 +93,7 @@ fn main() -> ExitCode {
         Some("remove" | "rm") => manifest::edit::command(false, &args[1..]),
         Some("update") => update_lock(&args[1..]),
         Some("features") => feature_report::command(&args[1..]),
-        Some("test") => testing::command(&args[1..]),
+        Some("test") => testing::command(&args[1..], main_ns),
         Some("std") => sysroot::command(&args[1..]),
         Some("fmt") => fmt::run(&args[1..]),
         Some("parse") => parse_files(&args[1..]),
@@ -425,13 +433,10 @@ fn examine(
     if matches!(stage, SourceStage::Resolve) && detail {
         print!("{}", resolved.dump());
     }
-    for (index, file) in resolved.files.iter().enumerate() {
-        for diagnostic in &file.diags {
-            pipeline::report_source(resolved, index, diagnostic, options.json);
-        }
-    }
+    let files = resolved.files.iter().map(|f| &f.diags[..]);
+    let mut warnings = report_files(resolved, files, options.json);
     if matches!(stage, SourceStage::Resolve) || resolved.errors() > 0 {
-        return outcome(resolved.errors(), resolved.warnings(), options);
+        return outcome(resolved.errors(), warnings, options);
     }
     if matches!(stage, SourceStage::Typecheck) {
         let checked =
@@ -439,8 +444,8 @@ fn examine(
         if detail {
             print!("{}", checked.dump(resolved));
         }
-        report_types(resolved, &checked, options.json);
-        let warnings = resolved.warnings() + checked.warnings();
+        let files = checked.files.iter().map(|f| &f.diags[..]);
+        warnings += report_files(resolved, files, options.json);
         return outcome(checked.errors(), warnings, options);
     }
     unreachable!("elaboration uses the source pipeline")
@@ -463,14 +468,14 @@ fn explain(code: Option<&String>) -> ExitCode {
     }
 }
 
-fn report_types(
+/// Print what a stage found in each file, and count the warnings.
+fn report_files<'d>(
     resolved: &proverb_resolve::Resolved,
-    checked: &proverb_types::Checked,
+    files: impl Iterator<Item = &'d [proverb_syntax::Diagnostic]>,
     json: bool,
-) {
-    for (index, file) in checked.files.iter().enumerate() {
-        for diagnostic in &file.diags {
-            pipeline::report_source(resolved, index, diagnostic, json);
-        }
-    }
+) -> usize {
+    let diagnostics = files
+        .enumerate()
+        .flat_map(|(file, ds)| ds.iter().map(move |d| (file, d)));
+    pipeline::report(&resolved.world.files, diagnostics, json)
 }

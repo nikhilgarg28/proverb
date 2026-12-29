@@ -166,6 +166,7 @@ fn checked<'p>(
         store,
         program,
         &proverb_elab::from_typed::FactSearch,
+        proverb_core::chapter13::check::Passes::Two,
         lib.kernel.as_deref(),
         workers,
     )
@@ -200,7 +201,8 @@ fn declared(
         // a root taken otherwise than once by value leaves `main` itself the
         // entry, which entry validation rejects
         .and_then(|s| {
-            proverb_elab::entry::host_entry(&program, &main, s)
+            let functions = proverb_elab::entry::Functions::of(&program);
+            proverb_elab::entry::host_entry(&functions, &main, s, false)
                 .ok()
                 .flatten()
         })
@@ -230,7 +232,7 @@ fn elaborate(
         resolved,
         typed,
         &lib.env,
-        &lib.program,
+        lib.base(),
         workers.into(),
         None,
     )?;

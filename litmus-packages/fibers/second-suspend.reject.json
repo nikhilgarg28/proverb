@@ -1,0 +1,17 @@
+{
+  "question": "Can a function make a second `Suspend` for itself?",
+  "spec": [
+    "perm.suspend"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn two() needs(s: &mut Suspend) { let other = s.duplicate(); }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "duplicate"
+  }
+}

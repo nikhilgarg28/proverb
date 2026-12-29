@@ -1,159 +1,142 @@
-//! The template runs alone on one thread. It never calls guest code.
-//! Only fork here, after exec and outside Tokio and LLVM callbacks.
-use super::wire::{self, Call, Event, Header, Init, Outcome};
-use crate::{
-    Bytes, Timings,
-    orc::{Resolver, Session},
-    timing::Trace,
-};
-use anyhow::{Context, Result, bail, ensure};
+//! The process that every test is forked from. It has the space's memory
+//! mapped, runs on one thread and never calls compiled code itself, so each
+//! test starts from the same state.
+use super::wire::{Event, Socket};
+use crate::link::RUNTIME;
+use crate::space::{Addresses, map_slots, map_space};
+use anyhow::{Context, Result, ensure};
 use rustix::process::{self, Resource, Rlimit, Signal};
 use std::{
     cell::OnceCell,
-    io::{self, Read},
-    os::{
-        fd::{AsFd, AsRawFd},
-        unix::net::UnixStream,
-    },
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    io,
+    os::fd::{AsFd, AsRawFd, OwnedFd},
 };
 
-struct Remote {
-    socket: Mutex<UnixStream>,
-    gates: std::sync::OnceLock<crate::orc::Gates>,
-    log: Option<Timings>,
-    notify: AtomicBool,
+// The Linux x86-64 compiler runtime supplies the same 128-bit division
+// helpers used by native objects linked ahead of time.
+unsafe extern "C" {
+    fn __udivti3(a: u128, b: u128) -> u128;
+    fn __divti3(a: i128, b: i128) -> i128;
+    fn __umodti3(a: u128, b: u128) -> u128;
+    fn __modti3(a: i128, b: i128) -> i128;
 }
-impl Resolver for Remote {
-    fn data(&self, name: &str) -> Result<Option<crate::orc::Allocation>> {
-        let mut socket = self.socket.lock().unwrap();
-        wire::send(&mut *socket, &Event::Data(name.into()))?;
-        let (size, align, functions): (usize, usize, Vec<(u32, String)>) =
-            wire::recv(&mut *socket)?;
-        let mut allocation = crate::orc::Allocation::new(size, align)?;
-        socket.read_exact(allocation.contents())?;
-        if align > crate::revision::MAX_SECTION_ALIGN {
-            allocation.relocate(
-                &functions,
-                self.gates.get().context("image gates unavailable")?,
-            )?;
-        } else {
-            allocation.functions = functions;
-        }
-        Ok(Some(allocation))
-    }
-    fn observe_links(&self) -> bool {
-        self.notify.load(Ordering::Relaxed)
-    }
-    fn linked(&self) {
-        // Single-threaded guest, only one outstanding Need. No reply is
-        // required: the application can resume while the template links.
-        let mut io = self.socket.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = wire::send(&mut *io, &Event::Ready);
-    }
-    fn timings(&self) -> Option<&Timings> {
-        self.log.as_ref()
-    }
-    fn declared(&self, names: &[&str]) -> Result<Vec<bool>> {
-        // The host checks roots, entries, data relocations and object imports against
-        // the pinned revision before sending them. Need is checked again.
-        Ok(vec![true; names.len()])
-    }
-    fn fetch(&self, name: &str, trace: Trace) -> Result<Bytes> {
-        let mut socket = self.socket.lock().unwrap();
-        wire::send(&mut *socket, &Event::Need(name.into()))?;
-        let header: Header = wire::recv(&mut *socket)?;
-        if let (Some(t), Some(row)) = (trace, header.stage) {
-            t.import(row);
-        }
-        if let Some(error) = header.error {
-            bail!("{error}")
-        }
-        ensure!(header.size <= wire::MAX, "oversized object");
-        let mut bytes = vec![0; header.size];
-        socket.read_exact(&mut bytes)?;
-        Ok(bytes.into())
-    }
-}
-impl Remote {
-    fn done(&self, result: Result<Outcome>, loaded: Vec<String>) -> Result<()> {
-        let events = self.log.as_ref().map(Timings::take).unwrap_or_default();
-        wire::send(
-            &mut *self.socket.lock().unwrap(),
-            &Event::Done {
-                value: result.map_err(|e| format!("{e:#}")),
-                loaded,
-                events,
-            },
-        )?;
-        Ok(())
+
+fn addresses() -> Addresses {
+    let runtime = RUNTIME.map(|name| match name {
+        "jitter_abort" => abort_guest as *const () as u64,
+        "memcpy" => libc::memcpy as *const () as u64,
+        "memmove" => libc::memmove as *const () as u64,
+        "memset" => libc::memset as *const () as u64,
+        "__udivti3" => __udivti3 as *const () as u64,
+        "__divti3" => __divti3 as *const () as u64,
+        "__umodti3" => __umodti3 as *const () as u64,
+        "__modti3" => __modti3 as *const () as u64,
+        _ => unreachable!("{name} has no address"),
+    });
+    Addresses {
+        missing: missing as *const () as u64,
+        runtime,
     }
 }
 
-// A failed lazy call must never return a fabricated value to guest code.
-// Keep the session accessible until _exit, including from the error stub.
 thread_local! {
-    static GUEST:OnceCell<(Session,Arc<Remote>)>=const{OnceCell::new()};
-}
-extern "C" fn fatal(_: u64) -> u64 {
-    GUEST.with(|slot| {
-        if let Some((session, remote)) = slot.get() {
-            let error = session
-                .check_error()
-                .err()
-                .unwrap_or_else(|| anyhow::anyhow!("lazy resolution failed"));
-            let _ = remote.done(Err(error), session.take_names());
-        }
-    });
-    unsafe { libc::_exit(1) }
+    /// The connection of this run.
+    static HOST: OnceCell<Socket> = const { OnceCell::new() };
 }
 
-// An explicit language-level abort carries the embedding compiler's
-// diagnostic payload. Report only from the disposable child, and never
-// turn a pending resolution error into an ordinary guest failure.
+/// Tell the compiler something. A run without a compiler has nothing left to
+/// do.
+fn with_host<T>(tell: impl FnOnce(&Socket) -> io::Result<T>) -> T {
+    HOST.with(|host| {
+        let host = host.get().expect("the connection of a run");
+        // SAFETY: Ends this process at once.
+        tell(host).unwrap_or_else(|_| unsafe { libc::_exit(1) })
+    })
+}
+
+/// Where a function is that had no address when it was called. The compiler
+/// ends this process when there is none.
+extern "C" fn find(function: u32) -> u64 {
+    with_host(|host| {
+        host.send(&Event::Need(function).words(), &[])?;
+        let ([address], []) = host.recv()?;
+        Ok(address)
+    })
+}
+
+/// What the gate of a function without an address jumps to, with its number
+/// in r11. It asks for the address, and calls it with the same arguments.
+#[unsafe(naked)]
+unsafe extern "C" fn missing() {
+    std::arch::naked_asm!(
+        "push rbp",
+        "mov rbp, rsp",
+        "push rdi",
+        "push rsi",
+        "push rdx",
+        "push rcx",
+        "push r8",
+        "push r9",
+        "push rax",
+        "push r10",
+        "sub rsp, 128",
+        "movups [rsp], xmm0",
+        "movups [rsp + 16], xmm1",
+        "movups [rsp + 32], xmm2",
+        "movups [rsp + 48], xmm3",
+        "movups [rsp + 64], xmm4",
+        "movups [rsp + 80], xmm5",
+        "movups [rsp + 96], xmm6",
+        "movups [rsp + 112], xmm7",
+        "mov edi, r11d",
+        "call {find}",
+        "mov r11, rax",
+        "movups xmm0, [rsp]",
+        "movups xmm1, [rsp + 16]",
+        "movups xmm2, [rsp + 32]",
+        "movups xmm3, [rsp + 48]",
+        "movups xmm4, [rsp + 64]",
+        "movups xmm5, [rsp + 80]",
+        "movups xmm6, [rsp + 96]",
+        "movups xmm7, [rsp + 112]",
+        "add rsp, 128",
+        "pop r10",
+        "pop rax",
+        "pop r9",
+        "pop r8",
+        "pop rcx",
+        "pop rdx",
+        "pop rsi",
+        "pop rdi",
+        "pop rbp",
+        "jmp r11",
+        find = sym find,
+    )
+}
+
+/// An abort that the program asked for, with what its compiler wants to
+/// know about it.
 extern "C" fn abort_guest(payload: u64) -> ! {
-    GUEST.with(|slot| {
-        if let Some((session, remote)) = slot.get() {
-            let result = session.check_error().map(|_| Outcome::Abort(payload));
-            let _ = remote.done(result, session.take_names());
-        }
-    });
+    with_host(|host| host.send(&Event::Abort(payload).words(), &[]));
     std::process::abort()
 }
 
-fn identify(parent: process::Pid, socket: &UnixStream) -> Result<()> {
+/// Run one function in a process of its own.
+fn guest(parent: process::Pid, host: Socket, slots: &OwnedFd, call: [u64; 2]) -> Result<()> {
     process::set_parent_process_death_signal(Some(Signal::KILL))?;
-    ensure!(process::getppid() == Some(parent), "template stopped");
+    ensure!(process::getppid() == Some(parent), "the worker stopped");
     let pid = process::pidfd_open(process::getpid(), process::PidfdFlags::empty())?;
-    wire::pass(socket, &pid, wire::PID)?;
-    drop(pid);
+    // Whoever may have to end this process can do so from now on.
+    host.send(&[0], &[pid.as_fd()])?;
+    // SAFETY: The worker leaves these addresses free.
+    unsafe { map_slots(slots)? };
+    HOST.with(|cell| cell.set(host).is_ok());
+    let [entry, argument] = call;
+    // SAFETY: The compiler linked a function of this type at that address.
+    let entry = unsafe { std::mem::transmute::<u64, extern "C" fn(u64) -> u64>(entry) };
+    let result = Event::Return(entry(argument));
+    with_host(|host| host.send(&result.words(), &[]));
     Ok(())
-}
-
-fn guest(
-    parent: process::Pid,
-    socket: UnixStream,
-    session: Session,
-    remote: Arc<Remote>,
-) -> Result<()> {
-    identify(parent, &socket)?;
-    // Discard the inherited template control stream before admitting a call.
-    *remote.socket.lock().unwrap() = socket;
-    let call: Call = wire::recv(&mut *remote.socket.lock().unwrap())?;
-    remote.notify.store(call.promote, Ordering::Relaxed);
-    GUEST.with(|slot| {
-        let (session, remote) = slot.get_or_init(|| (session, remote));
-        match session.run(&call.entry, vec![call.arg]) {
-            Ok(execution) => remote.done(
-                Ok(Outcome::Return(execution.results[0])),
-                execution.materialized,
-            ),
-            Err(err) => remote.done(Err(err), session.take_names()),
-        }
-    })
 }
 
 fn limit(resource: Resource, requested: u64) -> Result<()> {
@@ -171,129 +154,60 @@ fn limit(resource: Resource, requested: u64) -> Result<()> {
     Ok(())
 }
 
-/// Address space mapped before the worker does any work. The host's allocator
-/// can reserve a large arena before `main` and commit little of it, so the
-/// limit bounds what the image maps on top.
+/// The memory mapped so far. The allocator can reserve a large part before
+/// `main`, and the space is large too, so the limit is on what comes on top.
 fn mapped() -> Result<u64> {
     let statm = std::fs::read_to_string("/proc/self/statm")?;
     let pages = statm.split(' ').next().context("reading mapped size")?;
     Ok(pages.parse::<u64>()? * rustix::param::page_size() as u64)
 }
 
-/// Internal entry point for the matching Jitter executable.
+/// What an executable does that was started with `--image-worker`.
 ///
 /// # Safety
-/// Must run immediately after exec, single-threaded, with the trusted host
-/// connected to stdin. Never invoke from an async runtime.
+/// Must run immediately after exec, on the only thread, with the trusted
+/// host connected to stdin. Never invoke from an async runtime.
 pub unsafe fn worker_main() -> Result<()> {
-    let mut socket = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
+    let host = Socket::from(io::stdin().as_fd().try_clone_to_owned()?);
     let null = std::fs::File::open("/dev/null")?;
     if unsafe { libc::dup2(null.as_raw_fd(), libc::STDIN_FILENO) } < 0 {
         return Err(io::Error::last_os_error().into());
     }
     drop(null);
-    let init: Init = wire::recv(&mut socket)?;
+    let ([memory_bytes], [text]) = host.recv()?;
+    // SAFETY: Nothing in this process has asked for these addresses.
+    unsafe { map_space(&text)? };
+    drop(text);
     limit(Resource::Core, 0)?;
-    limit(Resource::As, init.memory_bytes.saturating_add(mapped()?))?;
-    let remote = Arc::new(Remote {
-        socket: Mutex::new(socket),
-        gates: Default::default(),
-        log: init.timed.then(Timings::default),
-        notify: AtomicBool::new(false),
-    });
-    let session = Session::with_runtime(remote.clone(), fatal, Some(abort_guest))?;
-    // No zombies. The host monitors each child directly through its pidfd.
+    limit(Resource::As, memory_bytes.saturating_add(mapped()?))?;
+    // No zombies. The host follows each process through its pidfd.
     if unsafe { libc::signal(libc::SIGCHLD, libc::SIG_IGN) } == libc::SIG_ERR {
         return Err(io::Error::last_os_error().into());
     }
     ensure!(
         std::fs::read_dir("/proc/self/task")?.count() == 1,
-        "template must be single threaded"
+        "a worker has one thread"
     );
-    if !init.factory {
-        return image(session, remote, init.roots);
-    }
+    let Addresses { missing, runtime } = addresses();
+    host.send(&[&[missing][..], &runtime].concat(), &[])?;
 
-    // A blank factory never loads guest objects. Descendants mutate only
-    // their own copy of ORC state. Exec, LLVM setup and limits are shared.
-    ensure!(init.roots.is_empty(), "factory cannot prelink");
-    wire::send(&mut *remote.socket.lock().unwrap(), &true)?;
     let parent = process::getpid();
     loop {
-        let Some((tag, fd)) = receive(&remote)? else {
-            return Ok(());
+        let (call, [peer, slots]) = match host.recv() {
+            Ok(request) => request,
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
+            Err(e) => return Err(e).context("receiving a request"),
         };
-        ensure!(tag == wire::IMAGE, "unknown factory command");
+        // No runtime, locks or other threads exist in this process, and the
+        // new one ends without unwinding into this loop.
         match unsafe { libc::fork() } {
+            // Dropping the socket tells the host.
             -1 => continue,
             0 => {
-                let result = (|| -> Result<()> {
-                    let mut socket = UnixStream::from(fd);
-                    identify(parent, &socket)?;
-                    wire::send(&mut socket, &process::getpid().as_raw_nonzero().get())?;
-                    let roots = wire::recv(&mut socket)?;
-                    *remote.socket.lock().unwrap() = socket;
-                    image(session, remote, roots)
-                })();
+                let result = guest(parent, peer.into(), &slots, call);
                 unsafe { libc::_exit(i32::from(result.is_err())) }
             }
-            _ => drop(fd),
-        }
-    }
-}
-
-fn receive(remote: &Remote) -> Result<Option<(u8, std::os::fd::OwnedFd)>> {
-    loop {
-        match wire::receive(&*remote.socket.lock().unwrap()) {
-            Ok(pair) => return Ok(Some(pair)),
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
-            Err(e) => return Err(e).context("receive worker socket"),
-        }
-    }
-}
-
-fn image(mut session: Session, remote: Arc<Remote>, roots: Vec<String>) -> Result<()> {
-    let (zeroed, names): (Vec<crate::Zeroed>, Vec<String>) =
-        wire::recv(&mut *remote.socket.lock().unwrap())?;
-    // Never reenter ORC from the data generator to look up a gate.
-    match session.prepare_data(&zeroed, names) {
-        Ok(gates) => ensure!(remote.gates.set(gates).is_ok(), "duplicate image setup"),
-        Err(error) => return remote.done(Err(error), session.take_names()),
-    }
-    for symbol in roots {
-        if let Err(e) = session.prelink(&symbol) {
-            return remote.done(Err(e), session.take_names());
-        }
-    }
-    remote.done(Ok(Outcome::Return(0)), session.take_names())?;
-    let parent = process::getpid();
-    loop {
-        let Some((tag, fd)) = receive(&remote)? else {
-            return Ok(());
-        };
-        if tag == wire::PROMOTE {
-            // Service a private promotion stream to completion before another
-            // fork. Never read object payloads from the descriptor channel.
-            let mut stream = UnixStream::from(fd);
-            let name: String = wire::recv(&mut stream)?;
-            std::mem::swap(&mut *remote.socket.lock().unwrap(), &mut stream);
-            let result = session.prelink(&name);
-            let reply = remote.done(result.map(|_| Outcome::Return(0)), session.take_names());
-            std::mem::swap(&mut *remote.socket.lock().unwrap(), &mut stream);
-            reply?;
-            continue;
-        }
-        ensure!(tag == wire::FORK, "unknown image command");
-        // No runtime, locks or background LLVM work in this process. All
-        // child branches terminate with _exit, never unwinding into the loop.
-        match unsafe { libc::fork() } {
-            -1 => continue, // Dropping the test socket returns EOF to this caller.
-            0 => {
-                let result = guest(parent, fd.into(), session, remote);
-                unsafe { libc::_exit(i32::from(result.is_err())) }
-            }
-            _ => drop(fd),
+            _ => {}
         }
     }
 }

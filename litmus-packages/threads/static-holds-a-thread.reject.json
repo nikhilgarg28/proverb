@@ -1,0 +1,17 @@
+{
+  "question": "Can a global hold a thread that nobody then joins?",
+  "spec": [
+    "static.shared.class"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::Mutex;\nuse std::thread::Thread;\n\nstatic WORKER: Mutex<Option<Thread<u32>>> = None;\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Thread"
+  }
+}

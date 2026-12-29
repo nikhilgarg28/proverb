@@ -1,0 +1,16 @@
+{
+  "question": "Does a C function that reads the clock itself list `&Host` too?",
+  "spec": [
+    "trust.import.roots.direct"
+  ],
+  "rfc": "0151",
+  "issue": "issues/runtimes-io-and-simulation.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "import c \"own_clock.h\" {\n    trusted \"reads the clock of the system\"\n    fn own_now() -> u64 needs(&Clock, &Host);\n}\n\nfn age(born: u64) -> u64 needs(&Clock, &Host) { own_now().wrapping_sub(born) }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0151: the example uses syntax that is not parsed yet; this is paper source."
+  }
+}

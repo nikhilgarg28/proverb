@@ -29,6 +29,8 @@ machine/birth-foreign-grant.reject.prvb: Loc
 machine/birth-own-permission.accept.prvb: Addr a
 machine/birth-wrapped-grant.reject.prvb: Loc a
 machine/claim-swap-states.reject.prvb: std
+machine/closure-beside-a-stake.accept.prvb: v
+machine/closure-over-a-claim.reject.prvb: v
 machine/corp-empty-books.reject.prvb: foundation foundation foundation Addr Loc
 machine/corp-invalid-born.reject.prvb: foundation foundation foundation Addr Loc
 machine/free-while-init.reject.prvb: std::heap std::heap std::heap
@@ -128,6 +130,9 @@ types-static/static-of-pointer.reject.prvb: Static
 types-static/text-address-for-c.accept.prvb: Static
 types-static/unsized-type-argument.reject.prvb: Static
 values-alias/alias-per-iteration.accept.prvb: Cell
+values-match/guard-on-typed-contract-variant-2.reject.prvb: P0017
+values-match/guard-on-typed-contract-variant-3.reject.prvb: P0017
+values-match/guard-on-typed-contract.reject.prvb: P0017
 values-match/match-moves-per-arm.accept.prvb: Stack Node
 values-match/named-arm-proofs-variant-2.reject.prvb: P0101 h P0101
 values-match/named-arm-proofs-variant-3.reject.prvb: h

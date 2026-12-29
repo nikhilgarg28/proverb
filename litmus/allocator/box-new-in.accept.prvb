@@ -7,7 +7,7 @@ use std::boxed::Box;
 use std::perm::Heap;
 
 fn boxed<A: Allocator>(x: u32) -> u32 needs(&Heap, &mut A) {
-    match Box<u32, A>::try_new_in(x) {
+    match Box<u32, A>::new(x) {
         Ok(b) => *b,              // b drops here: its value, then its memory, back to the A the call needs
         Err(x) => x,
     }

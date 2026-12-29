@@ -1,0 +1,14 @@
+//~ question: Is a statement rejected if it ignores a `Result` that may be discarded?
+//~ spec: ops.statement.value
+//~ rfc: 0146
+
+fn store(x: u32) -> Result<(), u32> {
+    if x < 10 { Ok(()) } else { Err(x) }
+}
+
+fn main() -> u32 {
+    store(40); //~ error[P0289]: `Result<(), u32>`
+    0
+}
+
+//~ if-run: the failure goes unnoticed

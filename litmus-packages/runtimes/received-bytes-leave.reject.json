@@ -1,0 +1,17 @@
+{
+  "question": "Can the bytes of a shared buffer be used after their block?",
+  "spec": [
+    "std.io.receive"
+  ],
+  "rfc": "0151",
+  "issue": "issues/runtimes-io-and-simulation.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::io::IoError;\nuse std::net::TcpStream;\n\nfn count(conn: &mut TcpStream) -> Result<usize, IoError> needs(&mut Suspend) {\n    let kept = using conn.receive()? as data { data };\n    Ok(kept.len())\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`data`"
+  }
+}

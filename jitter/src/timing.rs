@@ -1,5 +1,4 @@
 //! Opt-in timings. Each request has its own clock, including coalesced waiters.
-use crate::Priority;
 use serde::{Deserialize, Serialize};
 use std::{
     sync::{Arc, Mutex},
@@ -9,45 +8,24 @@ use std::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Origin {
-    /// The application reached a cold ORC call stub.
+    /// A run called a function that had no address yet.
     Lazy,
-    /// A body linked in a shared image before any tests start.
+    /// A body linked for an image before any run starts.
     Prelink,
-    /// A successful child fault led to linking in the parent.
-    Promotion,
-    /// An explicit object request without linking.
-    Demand,
-    Prefetch,
-}
-impl From<Priority> for Origin {
-    fn from(priority: Priority) -> Self {
-        match priority {
-            Priority::Demand => Self::Demand,
-            Priority::Prefetch => Self::Prefetch,
-        }
-    }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Source {
-    Native,
-    Erased,
-    Compiler,
+    Stored,
+    Emitted,
+    /// Another request made it, which this one waited for.
     Joined,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Stages {
-    /// Time from request until the shard takes the message.
-    pub queue_ns: u64,
-    pub native_lookup_ns: u64,
-    pub ir_lookup_ns: u64,
-    pub compiler_ns: u64,
-    pub codegen_queue_ns: u64,
+    pub lookup_ns: u64,
     pub codegen_ns: u64,
-    pub cache_write_ns: u64,
-    /// Only populated for a follower awaiting an existing job.
-    pub shared_wait_ns: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -55,10 +33,10 @@ pub struct Timing {
     pub function: String,
     pub origin: Origin,
     pub source: Option<Source>,
-    /// Time to successful object delivery, including queueing and handoff.
+    /// From the request until the object was there.
     pub object_ns: Option<u64>,
-    /// From receipt of an object through the ORC Ready notification.
-    pub orc_ns: Option<u64>,
+    /// From receipt of an object until every run can call the body.
+    pub link_ns: Option<u64>,
     /// Request to completion, or time to failure for a failed request.
     pub total_ns: u64,
     pub stages: Stages,
@@ -85,7 +63,7 @@ impl Timings {
             origin,
             source: None,
             object_ns: None,
-            orc_ns: None,
+            link_ns: None,
             total_ns: 0,
             stages: Stages::default(),
             error: None,
@@ -111,38 +89,18 @@ impl Probe {
     fn update(&self, f: impl FnOnce(&mut Timing)) {
         f(&mut self.row.lock().unwrap_or_else(|e| e.into_inner()));
     }
-    pub(crate) fn import(&self, host: Timing) {
-        self.update(|row| {
-            row.stages = host.stages;
-            row.source = host.source;
-        });
-    }
-    pub(crate) fn dequeue(&self) {
-        let elapsed = ns(self.start.elapsed());
-        self.update(|row| row.stages.queue_ns = elapsed);
-    }
     pub(crate) fn source(&self, value: Source) {
         self.update(|r| r.source = Some(value));
     }
     pub(crate) fn object(&self) {
         let elapsed = ns(self.start.elapsed());
-        self.update(|row| {
-            row.object_ns = Some(elapsed);
-            if row.source == Some(Source::Joined) && row.stages.shared_wait_ns == 0 {
-                row.stages.shared_wait_ns = elapsed.saturating_sub(row.stages.queue_ns);
-            }
-        });
+        self.update(|row| row.object_ns = Some(elapsed));
     }
     pub(crate) fn finish(&self, error: Option<String>) {
         let elapsed = ns(self.start.elapsed());
         let mut row = self.row.lock().unwrap_or_else(|e| e.into_inner()).clone();
         row.total_ns = elapsed;
-        if row.origin == Origin::Lazy {
-            row.orc_ns = row.object_ns.map(|n| elapsed.saturating_sub(n));
-        }
-        if row.source == Some(Source::Joined) && row.object_ns.is_none() {
-            row.stages.shared_wait_ns = elapsed.saturating_sub(row.stages.queue_ns);
-        }
+        row.link_ns = row.object_ns.map(|n| elapsed.saturating_sub(n));
         row.error = error;
         self.log
             .0
