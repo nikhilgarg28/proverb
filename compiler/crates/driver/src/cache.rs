@@ -21,6 +21,10 @@ pub(crate) struct SessionBodies {
 }
 
 impl SessionBodies {
+    pub(crate) fn prepare(&mut self, threads: usize) {
+        self.bodies.prepare(threads);
+    }
+
     pub(crate) fn portable_candidates(&self) -> Self {
         Self {
             context: self.context,

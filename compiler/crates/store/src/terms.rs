@@ -539,6 +539,20 @@ impl Store {
         (sealed.chain([self])).flat_map(move |s| s.merged.iter().copied().chain([own(s)]))
     }
 
+    /// Brings `lineage` up to this store as it is, where it is this store's
+    /// own from before it grew: everything made under it keeps its meaning.
+    /// Leaves another store's as it is, and says so with `false`.
+    pub fn catch_up(&self, lineage: &mut [Layer]) -> bool {
+        match lineage.last_mut() {
+            // the layers under a store stay as they are
+            Some(own) if own.serial == self.serial => {
+                own.counts = self.counts();
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// An empty store over `base`, sealed: what `base` holds keeps its
     /// ids, and what this store adds is numbered after them.
     pub fn over_sealed(base: Arc<Store>) -> Store {

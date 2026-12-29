@@ -88,6 +88,7 @@ pub fn read(text: &str) -> Result<Chapter13> {
     Ok(Chapter13 {
         store,
         program,
+        logic: None,
         target,
         source: Chapter13Source {
             main,
@@ -116,6 +117,7 @@ pub fn elaborate(
         mut program,
         source,
         target,
+        logic: _,
     } = core;
     crate::build::check_chapter13(
         &source,
@@ -176,6 +178,7 @@ pub fn erase(
         program,
         source,
         target,
+        logic: _,
     } = read(text).map_err(|e| ("P0900", e.message))?;
     let checked = Checked13::verifying_parallel(
         &mut store,

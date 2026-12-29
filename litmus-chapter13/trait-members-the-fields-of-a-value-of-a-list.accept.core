@@ -57,18 +57,15 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn main(x: &Chain) -> (result: val bool; p0: @e5f3bec7, p1: @74ae5ea9, p2: Eq.{1} Snap(Maybe<Snap(Held<Snap(Chain)>)>) Chain{@a28fff20, x.next}.next x.next) {
-    return (true; @7dd6d923, @c64523b9, Eq.refl.{1} Snap(Maybe<Snap(Held<Snap(Chain)>)>) Chain{@a28fff20, x.next}.next)
+fn main(x: &Chain) -> (result: val bool; p0: @7e0cecf3, p1: @2df474bc, p2: Eq.{1} Snap(Maybe<Snap(Held<Snap(Chain)>)>) Chain{@4e1004cc, x.next}.next x.next) {
+    return (true; @275191fc, @c21bdda2, Eq.refl.{1} Snap(Maybe<Snap(Held<Snap(Chain)>)>) Chain{@4e1004cc, x.next}.next)
 }
 
-@5ff8a6ce := fun _: Nat.le 3 (Nat.add 3 #0) => Nat.le.step 3 (Nat.add 3 #1) #0
-@9b5c2301 := fun _: Nat => @5ff8a6ce
-@803674d0 := Nat.rec.{0} (fun _: Nat => Nat.le 3 (Nat.add 3 #0)) (Nat.le.refl 3) @9b5c2301 252
-@a28fff20 := PSigma.mk.{1, 0} Nat u8.fits 3 @803674d0
-@30a2eaaa := Chain{@a28fff20, Maybe<Snap(Held<Snap(Chain)>)>::None()}
-@eb18582f := @30a2eaaa.v
-@e5f3bec7 := Eq.{1} (PSigma.{1, 0} Nat u8.fits) @eb18582f @a28fff20
-@8c3a3c9a := @30a2eaaa.next
-@74ae5ea9 := Eq.{1} Snap(Maybe<Snap(Held<Snap(Chain)>)>) @8c3a3c9a Maybe<Snap(Held<Snap(Chain)>)>::None()
-@7dd6d923 := Eq.refl.{1} (PSigma.{1, 0} Nat u8.fits) @eb18582f
-@c64523b9 := Eq.refl.{1} Snap(Maybe<Snap(Held<Snap(Chain)>)>) @8c3a3c9a
+@4e1004cc := PSigma.mk.{1, 0} Nat u8.fits 3 (Nat.ble.sound 3 255 (Eq.refl.{1} Bool Bool.true))
+@b53b1ceb := Chain{@4e1004cc, Maybe<Snap(Held<Snap(Chain)>)>::None()}
+@326c9b54 := @b53b1ceb.v
+@7e0cecf3 := Eq.{1} (PSigma.{1, 0} Nat u8.fits) @326c9b54 @4e1004cc
+@9bb4c527 := @b53b1ceb.next
+@2df474bc := Eq.{1} Snap(Maybe<Snap(Held<Snap(Chain)>)>) @9bb4c527 Maybe<Snap(Held<Snap(Chain)>)>::None()
+@275191fc := Eq.refl.{1} (PSigma.{1, 0} Nat u8.fits) @326c9b54
+@c21bdda2 := Eq.refl.{1} Snap(Maybe<Snap(Held<Snap(Chain)>)>) @9bb4c527

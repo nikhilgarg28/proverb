@@ -601,41 +601,10 @@ pub fn int_ty(st: &mut Store, width: u32, signed: bool) -> Tm {
     apps(st, sigma, [ty, range])
 }
 
-/// `value <= max` for two numerals, by the recursor at `d := max - value`.
+/// `value <= max` for two numerals, decided by computation.
 pub(super) fn numeral_le(value: u128, max: u128) -> Term {
-    let v = knat(value);
-    let le = |hi: Term| kapps(kc("Nat.le", &[]), [v.clone(), hi]);
-    let add = |d: Term| kapps(kc("Nat.add", &[]), [v.clone(), d]);
-    let motive = Term::Lam {
-        domain: Box::new(kc("Nat", &[])),
-        body: Box::new(le(add(Term::Bound { index: 0 }))),
-    };
-    let step = Term::Lam {
-        domain: Box::new(kc("Nat", &[])),
-        body: Box::new(Term::Lam {
-            domain: Box::new(le(add(Term::Bound { index: 0 }))),
-            body: Box::new(kapps(
-                kc("Nat.le.step", &[]),
-                [
-                    v.clone(),
-                    add(Term::Bound { index: 1 }),
-                    Term::Bound { index: 0 },
-                ],
-            )),
-        }),
-    };
-    kapps(
-        kc("Nat.rec", &[0]),
-        [
-            motive,
-            Term::App {
-                r#fn: Box::new(kc("Nat.le.refl", &[])),
-                arg: Box::new(v.clone()),
-            },
-            step,
-            knat(max.saturating_sub(value)),
-        ],
-    )
+    let yes = kapps(kc("Eq.refl", &[1]), [kc("Bool", &[]), kc("Bool.true", &[])]);
+    kapps(kc("Nat.ble.sound", &[]), [knat(value), knat(max), yes])
 }
 
 /// The snapshot of an integer constant. A value out of range gives a term the
@@ -2467,9 +2436,16 @@ pub struct EnumAt<'t> {
     shape: Option<Shape>,
 }
 
-/// What a proof search found for each goal it asked for, by the scope it
-/// asked in: a proof, or that it has none.
-type Found = crate::intern::FxMap<Rc<[(String, LogicalTy)]>, crate::intern::FxMap<Tm, Option<Tm>>>;
+/// A goal's proof, or that it has none.
+type ProofOf = crate::intern::FxMap<Tm, Option<Tm>>;
+
+/// What a proof search found, and how much further it goes.
+struct Found {
+    /// The goals it asked for, by the scope it asked in.
+    proofs: crate::intern::FxMap<Rc<[(String, LogicalTy)]>, ProofOf>,
+    /// How many more goals it may ask for.
+    left: usize,
+}
 
 /// What a proof search keeps between goals, as the type it chose, and the
 /// type parameters that the goals were under.
@@ -5050,10 +5026,38 @@ impl<'p> Kernel<'p> {
     /// the same for one hole only: a definition admitted later may prove what
     /// had no proof before.
     pub fn keeping_found<T>(&self, search: impl FnOnce() -> T) -> T {
-        let before = self.found.replace(Some(Found::default()));
+        self.asking_at_most(usize::MAX, search)
+    }
+
+    /// [`Self::keeping_found`] for a search that may ask for so many `goals`,
+    /// and for no more than one it is part of has left.
+    pub fn asking_at_most<T>(&self, goals: usize, search: impl FnOnce() -> T) -> T {
+        let before = self.found.take();
+        let whole = before.as_ref().map_or(usize::MAX, |found| found.left);
+        let left = goals.min(whole);
+        self.found.replace(Some(Found {
+            proofs: Default::default(),
+            left,
+        }));
         let out = search();
-        self.found.replace(before);
+        let asked = left - self.found.take().map_or(0, |found| found.left);
+        self.found.replace(before.map(|found| Found {
+            left: whole - asked,
+            ..found
+        }));
         out
+    }
+
+    /// Whether the search of this hole may ask for one more goal, which
+    /// counts as asked for.
+    pub fn may_ask(&self) -> bool {
+        let mut found = self.found.borrow_mut();
+        let Some(found) = found.as_mut() else {
+            return true;
+        };
+        let left = found.left.checked_sub(1);
+        found.left = left.unwrap_or(0);
+        left.is_some()
     }
 
     /// `search` with what it kept the last time, or with a new `T`: that goes
@@ -5077,7 +5081,7 @@ impl<'p> Kernel<'p> {
     /// asked before.
     pub fn found(&self, l: &[(String, LogicalTy)], goal: Tm) -> Option<Option<Tm>> {
         let found = self.found.borrow();
-        found.as_ref()?.get(l)?.get(&goal).copied()
+        found.as_ref()?.proofs.get(l)?.get(&goal).copied()
     }
 
     /// Keep what the search of this hole found for `goal` in the scope `l`.
@@ -5086,10 +5090,10 @@ impl<'p> Kernel<'p> {
         let Some(found) = found.as_mut() else {
             return;
         };
-        if let Some(goals) = found.get_mut(l) {
+        if let Some(goals) = found.proofs.get_mut(l) {
             goals.insert(goal, proof);
         } else {
-            found.insert(l.into(), [(goal, proof)].into_iter().collect());
+            (found.proofs).insert(l.into(), [(goal, proof)].into_iter().collect());
         }
     }
 
@@ -6985,8 +6989,9 @@ impl<'p> Kernel<'p> {
     /// (`Kernel.scopeContext`). What is asked in a context is asked with
     /// these before it. They are found once for a store and those over it.
     pub fn scope_context(&self, st: &mut Store) -> Rc<[(String, LogicalTy)]> {
-        if let Some(kept) = &*self.context.borrow()
-            && proverb_store::terms::keeps_all(&kept.lineage, &st.lineage())
+        if let Some(kept) = &mut *self.context.borrow_mut()
+            && (st.catch_up(&mut kept.lineage)
+                || proverb_store::terms::keeps_all(&kept.lineage, &st.lineage()))
         {
             return Rc::clone(&kept.variables);
         }
@@ -7132,9 +7137,9 @@ impl<'p> Kernel<'p> {
         let wanted = scope.iter().chain(l);
         let mut tele = self.tele.borrow_mut();
         let tele = &mut *tele;
-        let lineage = st.lineage();
+        let caught_up = st.catch_up(&mut tele.lineage);
         // an entry made in a store that is gone names other terms now
-        if !proverb_store::terms::keeps_all(&tele.lineage, &lineage) {
+        if !caught_up && !proverb_store::terms::keeps_all(&tele.lineage, &st.lineage()) {
             *tele = Telescope::default();
         }
         let p = tele
@@ -7145,16 +7150,19 @@ impl<'p> Kernel<'p> {
             .count();
         let keep = tele.before.get(p).copied().unwrap_or(tele.names.len());
         tele.cut(p, keep);
-        if !proverb_store::terms::grown(&tele.lineage, &lineage) {
-            // what the store's new lineage keeps of the old keeps its id
-            let kept = proverb_store::terms::kept(&tele.lineage, &lineage);
-            let memo = Memo::default();
-            for (_, ids) in &mut tele.ids {
-                (ids.taken).retain(|t, id| t.0.reach().within(kept) && id.reach().within(kept));
-                ids.memo = memo.beside();
+        if !caught_up {
+            let lineage = st.lineage();
+            if !proverb_store::terms::grown(&tele.lineage, &lineage) {
+                // what the store's new lineage keeps of the old keeps its id
+                let kept = proverb_store::terms::kept(&tele.lineage, &lineage);
+                let memo = Memo::default();
+                for (_, ids) in &mut tele.ids {
+                    (ids.taken).retain(|t, id| t.0.reach().within(kept) && id.reach().within(kept));
+                    ids.memo = memo.beside();
+                }
             }
+            tele.lineage = lineage;
         }
-        tele.lineage = lineage;
         let types = program.types();
         let mut bad = false;
         let result = self.with_env(st, |env| {
@@ -7187,7 +7195,8 @@ impl<'p> Kernel<'p> {
                 }
             }
             // the variables just bound are terms of the store as it is now
-            tele.lineage = env.store().lineage();
+            let same = env.store().catch_up(&mut tele.lineage);
+            assert!(same, "the store worked in is the one just looked at");
             let (scope, ids) = tele.scope(types);
             f(&scope, ids, env)
         });
@@ -9044,7 +9053,7 @@ fn written(env: &mut CheckedLogicEnv, scope: &Scope, t: Id) -> Tm {
 #[derive(Default)]
 struct Ids {
     /// By Core id, those the kernel took in.
-    taken: std::collections::HashMap<Tm, Id>,
+    taken: proverb_store::fx::FxMap<Tm, Id>,
     /// The length of the scope now, and the terms taken at each length, in
     /// order.
     length: usize,

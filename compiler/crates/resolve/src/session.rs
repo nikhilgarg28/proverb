@@ -308,14 +308,32 @@ struct Snapshot {
     imports: usize,
     /// How many names use each module-level import.
     import_uses: Vec<u32>,
+    /// What was given out last. With `broken`, the rest is still of the
+    /// revision before it.
     resolved: Arc<Resolved>,
+    broken: Option<Broken>,
+}
+
+/// How to take a revision with an error back. The next one is compared with
+/// the last that has none.
+struct Broken {
+    world: edit::Undo,
+    names: edit::OldNames,
+    /// What the revision was made from.
+    inputs: Inputs,
+    sources: Vec<Arc<Source>>,
+    epoch: Option<DeclarationEpoch>,
+    revision: Option<BodyRevision>,
 }
 
 impl ResolutionSession {
     /// Give the files of the revision resolved last the addresses that they
     /// have in it, to compare with a resolution that knows nothing of it.
     pub fn address(&self, inputs: &mut Inputs) {
-        let sources = self.0.as_ref().map_or(&[][..], |last| &last.sources);
+        let sources = self.0.as_ref().map_or(&[][..], |last| match &last.broken {
+            Some(broken) => &broken.sources,
+            None => &last.sources,
+        });
         for (i, file) in Arc::make_mut(&mut inputs.files).iter_mut().enumerate() {
             let tree = &mut Arc::make_mut(file).parsed.tree;
             let source = sources.get(i);
@@ -333,13 +351,15 @@ impl ResolutionSession {
         threads: usize,
     ) -> (Arc<Resolved>, bool) {
         assert!(inputs.crates.iter().all(|c| !c.standard));
+        // Somebody still holds a broken revision if it does not mend.
+        self.0 = (self.0.take()).and_then(|mut last| last.mend().is_some().then_some(last));
         let last = self.0.as_mut();
         let mut last = last.filter(|s| Arc::ptr_eq(&std.identity, &s.prefix));
         let (given, changes) = Snapshot::sources(last.as_deref(), &inputs, threads);
         let followed = match (&mut last, &changes) {
             (Some(last), Some(changes)) => {
                 last.advance(&given, changes).is_some()
-                    || last.follow(&given, changes, threads).is_some()
+                    || last.follow(&given, changes, &inputs, threads).is_some()
             }
             _ => false,
         };
@@ -354,7 +374,9 @@ impl ResolutionSession {
                 let first = snapshot.resolved.world.files.len() - given.len();
                 snapshot.resolved.assert_same(first, &whole(None));
             }
-            (snapshot.sources, snapshot.inputs) = (given, inputs);
+            if snapshot.broken.is_none() {
+                (snapshot.sources, snapshot.inputs) = (given, inputs);
+            }
             return (snapshot.resolved.clone(), true);
         }
         let last = last.filter(|last| last.is_dense());
@@ -405,6 +427,7 @@ impl ResolutionSession {
             sources: given,
             import_uses,
             resolved: resolved.clone(),
+            broken: None,
         });
         (resolved, false)
     }
@@ -495,14 +518,23 @@ impl Snapshot {
 
     /// Take where each module of the revision that was followed is declared.
     fn place_modules(&mut self, inputs: &Inputs) {
-        let mut files = self.inputs.files.iter().zip(&*inputs.files);
-        if files.all(|(a, b)| Arc::ptr_eq(a, b) || a.module == b.module) {
-            return;
-        }
         let resolved = Arc::get_mut(&mut self.resolved).expect("it was followed in place");
-        let first = resolved.world.files.len() - inputs.files.len();
-        let modules = inputs.files.iter().map(|file| &file.module);
-        resolved.world.place_modules(first, modules);
+        place_modules(&mut resolved.world, &self.inputs, inputs);
+    }
+
+    /// Go back to the last revision without an error. None if the one that
+    /// has an error is still in use.
+    fn mend(&mut self) -> Option<()> {
+        if self.broken.is_none() {
+            return Some(());
+        }
+        let resolved = Arc::get_mut(&mut self.resolved)?;
+        let broken = self.broken.take()?;
+        place_modules(&mut resolved.world, &broken.inputs, &self.inputs);
+        broken.names.restore(resolved);
+        broken.world.restore(&mut resolved.world);
+        (resolved.epoch, resolved.revision) = (broken.epoch, broken.revision);
+        Some(())
     }
 
     /// Whether most numbers of items and imports are those of ones that are
@@ -536,8 +568,15 @@ impl Snapshot {
     }
 
     /// Advance to the revision `given`, whatever differs. None, with nothing
-    /// changed, if it has an error, or something that this does not follow.
-    fn follow(&mut self, given: &[Arc<Source>], changes: &[Change], threads: usize) -> Option<()> {
+    /// changed, if it has something that this does not follow. After one
+    /// with an error, `broken` says how to go back.
+    fn follow(
+        &mut self,
+        given: &[Arc<Source>],
+        changes: &[Change],
+        inputs: &Inputs,
+        threads: usize,
+    ) -> Option<()> {
         if !self.is_dense() {
             return None;
         }
@@ -555,10 +594,25 @@ impl Snapshot {
         };
         let anchors = self.anchors.clone();
         let mut edit = edit::Edit::new(&mut resolved.world, last, given, anchors, threads);
-        let found = (edit.run(changes)).and_then(|found| {
-            let changes = edit.changes(&found)?;
-            Some((found, changes))
-        });
+        let found = match edit.run(changes) {
+            Some(found) if found.has_errors => {
+                let world = edit.keep();
+                let uses = found.uses(&self.import_uses, resolved.world.imports.places.len());
+                let names = found.stood(resolved);
+                found.record(resolved, first, &uses);
+                self.broken = Some(Broken {
+                    world,
+                    names,
+                    inputs: inputs.clone(),
+                    sources: given.to_vec(),
+                    epoch: resolved.epoch.take(),
+                    revision: resolved.revision.take(),
+                });
+                return Some(());
+            }
+            Some(found) => edit.changes(&found).map(|changes| (found, changes)),
+            None => None,
+        };
         let Some((found, changes)) = found else {
             edit.undo();
             return None;
@@ -569,10 +623,7 @@ impl Snapshot {
             self.items[i] = ids;
         }
         let imports = resolved.world.imports.places.len();
-        self.import_uses.resize(imports, 0);
-        for (&leaf, &uses) in &found.import_uses {
-            self.import_uses[leaf] = uses;
-        }
+        self.import_uses = found.uses(&self.import_uses, imports);
         found.record(resolved, first, &self.import_uses);
 
         let (moved, declarations) = summary(changes);
@@ -636,6 +687,9 @@ impl Snapshot {
                     change: change.clone(),
                 },
             ));
+        }
+        if revisions.is_empty() {
+            return Some(());
         }
         // Resolve against the new files, and put the old ones back on a miss.
         let swap = |resolved: &mut Resolved, revisions: &mut [(FileId, Revision)]| {
@@ -726,6 +780,16 @@ impl FileChange {
             bodies,
         })
     }
+}
+
+/// Say where each module is declared, if `to` differs from `from` in that.
+fn place_modules(world: &mut super::World, from: &Inputs, to: &Inputs) {
+    let mut files = from.files.iter().zip(&*to.files);
+    if files.all(|(a, b)| Arc::ptr_eq(a, b) || a.module == b.module) {
+        return;
+    }
+    let first = world.files.len() - to.files.len();
+    world.place_modules(first, to.files.iter().map(|file| &file.module));
 }
 
 /// Where the text of these files moved, and what became of their
