@@ -88,3 +88,17 @@ pub logic fn preserve<X: Project<Target = List<Nat>>>(x: X) -> X {
 pub logic fn nested<X: Project<Target = List<Nat>>>(x: X) -> Nat {
     length(id(x))
 }
+
+pub logic fn compare<X: Project<Target = List<Nat>>>(x: X) -> @(length(x) === length(x.view())) {
+    _
+}
+
+pub logic fn at_eq<X: Project<Target = List<Nat>>>(x: X, i: Nat, h: @(i < len(x.view()))) -> @(
+    x[i] === x.view()[i]
+) {
+    _
+}
+
+pub logic fn m_eq<X: Project<Target = Dest>>(x: X) -> @(x.number() === x.view().number()) {
+    _
+}

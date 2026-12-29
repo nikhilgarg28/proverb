@@ -18,7 +18,7 @@ fn slice_snapshot_as_list() {
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
-    let bad = check(&good.replace("s[i]", "s[s.len()]"));
+    let bad = check(&good.replace("    s[i]", "    s[s.len()]"));
     let diag = String::from_utf8_lossy(&bad.stderr);
     assert!(!bad.status.success() && diag.contains("P0312"), "{diag}");
 }
