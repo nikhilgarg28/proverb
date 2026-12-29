@@ -3014,7 +3014,7 @@ logic fn focus_store<T: ?Discard>(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-logic fn indexed_shape<A: Logical + Copy>(
+logic fn indexed_shape<A: Logical>(
     xs: List<A>,
     i: Nat,
     x: A,
@@ -3025,7 +3025,7 @@ logic fn indexed_shape<A: Logical + Copy>(
     prove!(_) by search
 }
 
-logic fn set_parts<A: Logical + Copy>(
+logic fn set_parts<A: Logical>(
     xs: List<A>,
     i: Nat,
     x: A,
@@ -3819,7 +3819,7 @@ fn recount<T: ?Discard, a: Loc, k: Nat, f: Frac>(g: Grants<T, a, k, f>, n: Nat) 
 
 // At the initial cut, taking nothing and skipping nothing are both
 // independent of the list's representation and of its element type.
-logic fn take_start<A: Logical + Copy>(xs: List<A>) -> @(logical::take(xs, 0) === List::Nil) {
+logic fn take_start<A: Logical>(xs: List<A>) -> @(logical::take(xs, 0) === List::Nil) {
     match xs {
         List::Nil => logical::take_nil<A>(0),
         List::Cons(x, rest) => logical::take_cons_zero(x, rest, 0, _),
@@ -3853,7 +3853,7 @@ logic fn move_start<T: ?Discard>(
 
 // Reassemble the head and remainder from the two contracts of split_at
 // followed by the contract of single. No inspection of erased data.
-logic fn head_split<A: Logical + Copy>(
+logic fn head_split<A: Logical>(
     xs: List<A>,
     first: List<A>,
     x: A,
@@ -3880,7 +3880,7 @@ logic fn live_head<T: ?Discard>(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-logic fn free_head<A: Logical + Copy>(
+logic fn free_head<A: Logical>(
     xs: List<A>,
     x: A,
     rest: List<A>,
@@ -3893,7 +3893,7 @@ logic fn free_head<A: Logical + Copy>(
 
 // The two cuts used to put an initialized prefix back over fresh spare
 // capacity. The suffix remains uninitialized at every capacity.
-logic fn cut_append<X: Logical + Copy>(xs: List<X>, ys: List<X>) -> @(
+logic fn cut_append<X: Logical>(xs: List<X>, ys: List<X>) -> @(
     logical::take(append(xs, ys), len(xs)) === xs && skip(append(xs, ys), len(xs)) === ys
 ) {
     match xs {
@@ -3926,7 +3926,7 @@ logic fn cut_append<X: Logical + Copy>(xs: List<X>, ys: List<X>) -> @(
 
 // A bounded replacement keeps the length and reads back the incoming
 // value. The two cuts witness the unchanged prefix and suffix.
-logic fn suffix_of_parts<X: Logical + Copy>(
+logic fn suffix_of_parts<X: Logical>(
     xs: List<X>,
     i: Nat,
     left: List<X>,
@@ -3939,7 +3939,7 @@ logic fn suffix_of_parts<X: Logical + Copy>(
     prove!(_) by search
 }
 
-logic fn replaced_len<X: Logical + Copy>(xs: List<X>, i: Nat, v: X, bound: @(i < len(xs))) -> @(
+logic fn replaced_len<X: Logical>(xs: List<X>, i: Nat, v: X, bound: @(i < len(xs))) -> @(
     len(set(xs, i, v)) === len(xs)
 ) {
     let left = logical::take(xs, i);
@@ -3951,7 +3951,7 @@ logic fn replaced_len<X: Logical + Copy>(xs: List<X>, i: Nat, v: X, bound: @(i <
     prove!(_) by |g: Goal| g.substitute().simplify(names!(len_append, len_cons)).check()
 }
 
-logic fn replaced_value<X: Logical + Copy>(
+logic fn replaced_value<X: Logical>(
     xs: List<X>,
     i: Nat,
     v: X,
@@ -3967,7 +3967,7 @@ logic fn replaced_value<X: Logical + Copy>(
     logical::get_from_suffix(ys, i, v, right, after, suffix)
 }
 
-logic fn free_append<X: Logical + Copy>(
+logic fn free_append<X: Logical>(
     xs: List<X>,
     ys: List<X>,
     v: X,
@@ -3987,7 +3987,7 @@ logic fn free_append<X: Logical + Copy>(
     }
 }
 
-logic fn free_parts<X: Logical + Copy>(
+logic fn free_parts<X: Logical>(
     xs: List<X>,
     ys: List<X>,
     v: X,
@@ -4014,7 +4014,7 @@ logic fn free_parts<X: Logical + Copy>(
     }
 }
 
-logic fn free_split<X: Logical + Copy>(
+logic fn free_split<X: Logical>(
     all: List<X>,
     front: List<X>,
     back: List<X>,
@@ -4029,7 +4029,7 @@ logic fn free_split<X: Logical + Copy>(
     free_parts(front, back, v, joined)
 }
 
-logic fn advance_empty<A: Logical + Copy>(
+logic fn advance_empty<A: Logical>(
     xs: List<A>,
     x: A,
     ys: List<A>,
@@ -4059,7 +4059,7 @@ logic fn advance_empty<A: Logical + Copy>(
     }
 }
 
-logic fn at_cut<A: Logical + Copy>(
+logic fn at_cut<A: Logical>(
     l: List<A>,
     xs: List<A>,
     k: Nat,
@@ -4082,7 +4082,7 @@ logic fn live_at_cut<T: ?Discard>(
     prove!(_) by |g: Goal| g.search(names!(at_cut))
 }
 
-logic fn free_at_cut<A: Logical + Copy>(
+logic fn free_at_cut<A: Logical>(
     l: List<A>,
     xs: List<A>,
     k: Nat,
@@ -4114,7 +4114,7 @@ logic fn at_cell<T: ?Discard>(
 
 // Reading the transferred prefix followed by the remaining live values
 // recovers the same sequence after the cut advances by one.
-logic fn advance_values<A: Logical + Copy>(xs: List<A>, x: A, ys: List<A>, zs: List<A>) -> @(
+logic fn advance_values<A: Logical>(xs: List<A>, x: A, ys: List<A>, zs: List<A>) -> @(
     append(logical::take(append(xs, List::Cons(x, ys)), len(xs) + 1), zs)
         === append(xs, List::Cons(x, zs))
 ) {
@@ -4163,7 +4163,7 @@ logic fn rejoined_count(
     _
 }
 
-logic fn singleton_as<A: Logical + Copy>(
+logic fn singleton_as<A: Logical>(
     one: List<A>,
     y: A,
     x: A,
@@ -4173,7 +4173,7 @@ logic fn singleton_as<A: Logical + Copy>(
     prove!(_) by search
 }
 
-logic fn joined_one<A: Logical + Copy>(
+logic fn joined_one<A: Logical>(
     l: List<A>,
     x: A,
     r: List<A>,
@@ -4189,7 +4189,7 @@ logic fn joined_one<A: Logical + Copy>(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-logic fn move_prefix<A: Logical + Copy>(
+logic fn move_prefix<A: Logical>(
     xs: List<A>,
     l: List<A>,
     i: Nat,
@@ -4202,7 +4202,7 @@ logic fn move_prefix<A: Logical + Copy>(
     prove!(_) by search
 }
 
-logic fn move_order<A: Logical + Copy>(
+logic fn move_order<A: Logical>(
     xs: List<A>,
     ys: List<A>,
     i: Nat,
@@ -4273,21 +4273,21 @@ logic fn move_next<T: ?Discard>(
 
 // The final cut has no remaining suffix. Take and skip name the
 // complete range and the empty list respectively, even when n is zero.
-logic fn skip_end<A: Logical + Copy>(xs: List<A>, n: Nat, h: @(len(xs) === n)) -> @(
+logic fn skip_end<A: Logical>(xs: List<A>, n: Nat, h: @(len(xs) === n)) -> @(
     skip(xs, n) === List::Nil
 ) {
     let size: @(len(skip(xs, n)) + n === len(xs)) = len_skip(xs, n, _);
     logical::len_zero(skip(xs, n), _)
 }
 
-logic fn append_end<A: Logical + Copy>(xs: List<A>) -> @(append(xs, List::Nil) === xs) {
+logic fn append_end<A: Logical>(xs: List<A>) -> @(append(xs, List::Nil) === xs) {
     match xs {
         List::Nil => prove!(_) by |g: Goal| g.open(names!(append_cons)).check(),
         List::Cons(_x, _rest) => prove!(_) by |g: Goal| g.open(names!(append_cons)).check(),
     }
 }
 
-logic fn take_end<A: Logical + Copy>(xs: List<A>, n: Nat, h: @(len(xs) === n)) -> @(
+logic fn take_end<A: Logical>(xs: List<A>, n: Nat, h: @(len(xs) === n)) -> @(
     logical::take(xs, n) === xs
 ) {
     let joined: @(append(logical::take(xs, n), skip(xs, n)) === xs) = take_skip(xs, n);
@@ -4299,7 +4299,7 @@ logic fn take_end<A: Logical + Copy>(xs: List<A>, n: Nat, h: @(len(xs) === n)) -
     logical::trans(sym(whole), joined)
 }
 
-logic fn move_end<A: Logical + Copy>(
+logic fn move_end<A: Logical>(
     xs: List<A>,
     ys: List<A>,
     i: Nat,
@@ -4607,7 +4607,7 @@ fn move_cells<T: ?Discard, a: Loc, b: Loc, n: Nat>(
 }
 
 // A cut one past the last live element, shared by push and pop.
-logic fn cut_last<X: Logical + Copy>(xs: List<X>, x: X, rest: List<X>) -> @(
+logic fn cut_last<X: Logical>(xs: List<X>, x: X, rest: List<X>) -> @(
     logical::take(append(xs, List::Cons(x, rest)), len(xs) + 1)
         === append(xs, List::Cons(x, List::Nil))
 ) {
@@ -4667,7 +4667,7 @@ logic fn pop_live<T: ?Discard>(
     }
 }
 
-logic fn cuts_before<X: Logical + Copy>(
+logic fn cuts_before<X: Logical>(
     xs: List<X>,
     x: X,
     tail: List<X>,
@@ -4680,7 +4680,7 @@ logic fn cuts_before<X: Logical + Copy>(
     prove!(_) by search
 }
 
-logic fn cuts_after<X: Logical + Copy>(
+logic fn cuts_after<X: Logical>(
     xs: List<X>,
     x: X,
     tail: List<X>,
@@ -4696,7 +4696,7 @@ logic fn cuts_after<X: Logical + Copy>(
     prove!(_) by search
 }
 
-logic fn cuts_of<X: Logical + Copy>(
+logic fn cuts_of<X: Logical>(
     xs: List<X>,
     x: X,
     tail: List<X>,
@@ -4823,7 +4823,7 @@ logic fn prefix_snoc<T: ?Discard>(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-logic fn free_again<X: Logical + Copy>(
+logic fn free_again<X: Logical>(
     xs: List<X>,
     x: X,
     tail: List<X>,
@@ -5055,7 +5055,7 @@ logic fn moved_prefix<T: ?Discard>(
     prove!(_) by search
 }
 
-logic fn join_empty<X: Logical + Copy>(
+logic fn join_empty<X: Logical>(
     xs: List<X>,
     ys: List<X>,
     all: List<X>,
@@ -5068,7 +5068,7 @@ logic fn join_empty<X: Logical + Copy>(
     prove!(_) by search
 }
 
-logic fn free_as<X: Logical + Copy>(
+logic fn free_as<X: Logical>(
     xs: List<X>,
     ys: List<X>,
     v: X,
@@ -6650,7 +6650,7 @@ logic fn flip_entry(a: Option<Rec>, b: Option<Rec>, e: @(a === b)) -> @(b === a)
     _
 }
 
-logic fn flip<T: Logical + Copy>(a: T, b: T, e: @(a === b)) -> @(b === a) {
+logic fn flip<T: Logical>(a: T, b: T, e: @(a === b)) -> @(b === a) {
     _
 }
 
