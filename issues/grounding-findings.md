@@ -48,6 +48,7 @@ one another.
 | `elab.join`, `core.check.join`, `logic.version` | The type of `p.inner.data` mentions `p.inner.count`. Listing `p.inner` preserves the old term for `p.y`. Listing the whole local gives it a fresh projection. | [Which write reaches the join and how does the old fact survive?](join-nested-dependent-field.md) |
 | `life.types`, `types.static`, `types.param.type`, `types.slice`, `text.str` | Chapter 10 permits `Ref<k, [u8]>`. The closed list of exceptions to P0263 excludes that very argument. The same issue affects references to text and mutable slices. | [Which declarations admit unsized referents?](unsized-reference-arguments.md) |
 | `core.check.element`, `core.check.len` | Unsigned 64-bit endpoints 0 and 3 fit numerically on a 32-bit target. The executable range judgment restricts the type width. The declarative one omits this guard. | [Which operand types are admissible in Core?](core-index-widths.md) |
+| `elab.table`, `core.check.replace`, `core.check.assign`, `core.syntax.none` | Both chapters cover an initialized plain field. One calls for replacement, the other for direct initialization. The latter requires emptying the place first. The existing `clear` has no chapter 13 rule, as CORE-7 also records. | [Which Core program is the canonical translation?](plain-place-lowering.md) |
 
 ## Example conflicts
 
@@ -119,6 +120,7 @@ They are separate from the owner's decisions.
 | `core.check.element`, `core.check.case`, `core.check.call.part` | Permission to branch by borrow still requires an enum. A slice range itself cannot satisfy that premise. The direct element place cannot be unpacked even if a dependent field would require opening. A separately held name is checked under the hold rules. | [Core cases, holds and projections](../spec/13-core.md). |
 | `values.element.move`, `mach.assign`, `core.check.replace`, `elab.element` | The comment in the positive assignment case says the old element drops first. The accepted rule installs the replacement first. Core replace also evaluates the operand before its index operands. The older source question about when to evaluate index expressions remains distinct from the order of storage and destruction. | [Example](../litmus/values-element/assign-element.accept.prvb), [owner decision](../design/decisions/assignment-installs-then-drops.md), [Core operand order](../design/rfcs/0067-replace-in-place.md), [older source question](indexed-assignment-evaluation-order.md). |
 | `core.check.call.part`, `core.check.element` | An old fact alone cannot restrict the fresh variable. The unchanged sibling still projects to its old term. Re-reading a symbolic update may need a list theorem even when the indices match. Different terms do not prove different values. | [Content terms](../design/rfcs/0106-whole-array-loans.md), [history proof](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/lean/Reference/Validity/PartHistory.lean). |
+| `core.check.call.part`, `core.check.merged`, `values.open.assign`, `values.drop.call` | RFC 0049 overrides an ordinary sibling reading for Merged components. For an assignment, separately check the destructor in the updated context even if its old value has Discard. The later install-before-drop decision supersedes RFC 0067’s old field order. | [Amendments](../spec/49-proposed-drop-contracts.md), [assignment order](../design/rfcs/0082-machine-model.md). |
 
 ## Implementation findings
 
@@ -134,6 +136,7 @@ language. A linked fix identifies the work, independently of merge status.
 | Array implementation heads | Checking elements but skipping lengths admitted forbidden fixed values. [Fix #946](https://github.com/nikhilgarg28/proverb/pull/946). |
 | Share transport | With two changed indices and one proof the front end reaches Core and reports P0907 instead of a source mismatch. [Diagnostic task](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/issues/kept-permission-transport.md). |
 | Loop exit cleanup | A loop with one break that moves a droppable local and another that leaves it whole should drop the latter value before the join. [Existing compiler report](loop-exit-moved-on-one-path.md). |
+| Lean lookup and axiom audit | The existing Core local lookup imports classical choice transitively through Lean's ordered String instances. The new generic replacement decisions have a separate constructive check. The [Core specialization](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/lean/Reference/Validity/ReplaceCore.lean) has an [additional dependency check](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/lean/Reference/TransformationTests.lean). This does not imply any source language law of excluded middle. |
 
 ## Verification and scope
 
@@ -227,3 +230,10 @@ of the comparison rule. No decided program or expected outcome changed.
 Recorded the endpoint type discrepancy, the intersections with case and
 unpack, and the stale assignment comment. Kept expression evaluation,
 Core operand evaluation and destruction order separate.
+
+
+### 2026-12-29, assignment lowering
+
+Linked the missing clear statement to the older consistency audit and
+recorded the distinct output programs prescribed for a plain field.
+Recorded the effect of the contract amendments on assignment and loans.
