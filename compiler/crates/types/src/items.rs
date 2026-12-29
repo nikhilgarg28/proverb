@@ -4361,9 +4361,18 @@ fn model_where_supers(sigs: &Sigs, tr: &TraitSig, model: ItemId) -> Option<Vec<T
             );
         }
     }
+    // A written field keeps its own slot even if a supertrait supplies
+    // the same witness (for example Hash's explicit Equiv requirement).
+    let mut inherited: Vec<_> = available.iter().copied().collect();
+    while let Some(id) = inherited.pop() {
+        if let Some(t) = sigs.traits.get(&id) {
+            inherited.extend(parents(t).into_iter().filter(|id| available.insert(*id)));
+        }
+    }
     let mut out = Vec::new();
+    let mut emitted = std::collections::HashSet::new();
     for b in &tr.bounds {
-        if !on_model(b) {
+        if !on_model(b) || available.contains(&b.interface) {
             out.push(b.clone());
             continue;
         }
@@ -4376,7 +4385,7 @@ fn model_where_supers(sigs: &Sigs, tr: &TraitSig, model: ItemId) -> Option<Vec<T
                     receiver: b.receiver,
                     arguments: vec![],
                 });
-            } else if available.insert(id) {
+            } else if !available.contains(&id) && emitted.insert(id) {
                 stack.push((id, true));
                 if let Some(t) = sigs.traits.get(&id) {
                     stack.extend(parents(t).into_iter().map(|i| (i, false)));
@@ -4384,7 +4393,7 @@ fn model_where_supers(sigs: &Sigs, tr: &TraitSig, model: ItemId) -> Option<Vec<T
             }
         }
     }
-    (out != tr.bounds).then_some(out)
+    (out.len() > tr.bounds.len()).then_some(out)
 }
 
 /// The bounds that a logic definition has by the supertraits of its own.
