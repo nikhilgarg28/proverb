@@ -1689,6 +1689,29 @@ foundation/logical/mod.prvb:
   2515:13 dec: @(..)
   2516:13 before: @(..)
   2517:13 next: @(..)
+  2525:27 self: List<T>
+  2529:23 self: List<T>
+  2529:29 n: Nat
+  2533:23 self: List<T>
+  2533:29 n: Nat
+  2537:27 self: List<T>
+  2537:33 lo: Nat
+  2537:42 hi: Nat
+  2541:23 self: List<T>
+  2541:29 value: T
+  2545:22 self: List<T>
+  2545:28 i: Nat
+  2545:36 value: T
+  2546:26 _old: T
+  2549:25 self: List<T>
+  2549:31 i: Nat
+  2549:39 f: T -> T
+  2553:25 self: List<T>
+  2553:31 lo: Nat
+  2553:40 hi: Nat
+  2553:49 ys: List<T>
+  2557:45 self: List<T>
+  2557:51 f: T -> M
   781:19 a: List<T>
   781:19 b: List<T>
   781:19 a0: T
