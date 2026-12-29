@@ -7762,7 +7762,7 @@ mod comparison_tests {
         assert_eq!(k.keeping_found(|| asks(9)), 9);
 
         // a goal that a fact states needs no search
-        let [p, q] = ["P", "Q"].map(|p| tm!(st, [p]));
+        let (p, q) = (tm!(st, ["P"]), tm!(st, ["Q"]));
         let l = [("h".to_string(), super::prop(p))];
         k.asking_at_most(0, || {
             assert_eq!(solve_t(&k, st, &l, p), Some(mk::var(st, "h")));
