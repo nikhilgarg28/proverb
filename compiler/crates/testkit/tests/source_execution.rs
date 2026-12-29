@@ -51,6 +51,11 @@ fn a_snapshot_type_names_the_implementation_of_a_parameter_s_bound() {
 }
 
 #[test]
+fn main_acts_on_the_thread_it_runs_on() {
+    assert_source_returns_42(include_str!("source-runs/entry-thread.prvb"));
+}
+
+#[test]
 fn part_of_a_block_is_a_cell_and_the_whole_goes_back() {
     assert_source_returns_42(include_str!("source-runs/split-bytes.prvb"));
 }
@@ -63,6 +68,21 @@ fn an_arena_lends_from_its_first_page_and_from_later_ones() {
 #[test]
 fn lists_grow_in_an_arena_and_in_an_arena_inside_it() {
     assert_source_returns_42(include_str!("source-runs/arena-vec.prvb"));
+}
+
+#[test]
+fn atomic_steps_wrap_around_and_go_by_the_sign() {
+    assert_source_returns_42(include_str!("source-runs/atomic-steps.prvb"));
+}
+
+#[test]
+fn the_last_owner_gets_the_value_and_the_last_handle_frees_the_block() {
+    assert_source_returns_42(include_str!("source-runs/arc-owners.prvb"));
+}
+
+#[test]
+fn two_owners_change_one_number() {
+    assert_source_returns_42(include_str!("source-runs/arc-of-atomic.prvb"));
 }
 
 #[test]

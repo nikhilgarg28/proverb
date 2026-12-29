@@ -128,3 +128,17 @@ fn kept(x: Keeps<Local>) {
 fn pointer(x: fn(Local) -> Local) {
     away(x)
 }
+
+struct Job<A: ?Send> {
+    parts: (u32, [Pair<u8, A>; 2]),
+}
+
+// the note goes through each part
+fn deep(x: Job<Local>) {
+    away(x)
+}
+
+// a model holds no value
+use std::logical::ModelOf;
+logic fn size<M: Logical>(_x: M) -> Nat { 1 }
+logic fn model_size<T: ?Send>(x: ModelOf<T>) -> Nat { size(x) }

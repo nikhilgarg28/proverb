@@ -31,7 +31,7 @@ trait Tagged {
     fn tag(x: &Self) -> (result: val bool);
 }
 
-trait Uses<P> {
+trait Uses<P: Tagged> {
     interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
 }
 

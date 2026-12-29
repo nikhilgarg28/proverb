@@ -372,6 +372,10 @@ def intrinsic : CoreSpec.Intrinsic → String
       | .staticMark => "static_mark" | .staticStorage => "static_storage" | .staticUnmark => "static_unmark"
       | .freshEmpty => "fresh_empty"
       | .sizeOf => "size_of" | .alignOf => "align_of"
+  | .atomic op => "atomic " ++ match op with
+      | .load => "load" | .store => "store" | .swap => "swap" | .compareExchange => "compare_exchange"
+      | .add => "add" | .sub => "sub" | .and => "and" | .or => "or" | .xor => "xor"
+      | .min => "min" | .max => "max" | .fence => "fence"
   | .bits op => match op with
       | .countOnes => "count_ones" | .countZeros => "count_zeros" | .leadingZeros => "leading_zeros"
       | .trailingZeros => "trailing_zeros" | .rotateLeft => "rotate_left" | .rotateRight => "rotate_right"

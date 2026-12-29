@@ -885,7 +885,16 @@ impl<'p> Cx<'p> {
             Ty::Bool => RTyKind::Bool,
             Ty::Char => RTyKind::Char,
             Ty::Float { width } => RTyKind::Float(*width),
-            Ty::Ptr { target } => RTyKind::Ptr(self.rty(target)?),
+            // A pointer has a run-time part also where its target has none
+            // (`mach.value`: such a value has no bytes); it points at `()`.
+            Ty::Ptr { target } => {
+                let target = self.rty(target)?;
+                RTyKind::Ptr(if target.is_runtime() {
+                    target
+                } else {
+                    RTy::unit()
+                })
+            }
             Ty::Array { elem, len } => RTyKind::Array(self.rty(elem)?, number(len)?),
             Ty::Const { arg } => RTyKind::Const(number(arg)?),
             Ty::Slice { elem } => RTyKind::Slice(self.rty(elem)?),

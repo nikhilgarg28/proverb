@@ -150,7 +150,11 @@ partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
   | .bool => pure .bool
   | .char => pure .char
   | .float w => pure (.float w)
-  | .ptr t => return .ptr (← rty P t)
+  -- A pointer has a run-time part also where its target has none
+  -- (`mach.value`: such a value has no bytes); it points at `()`.
+  | .ptr t => do
+    let r ← rty P t
+    return .ptr (if r.isRuntime then r else .tuple [])
   | .array t (.lit n) => return .array (← rty P t) n
   | .const (.lit n) => pure (.const n)
   | .array _ (.param _) | .const (.param _) => throw (unsupported "an unsubstituted const parameter")
@@ -410,6 +414,15 @@ inductive IStmt where
   /-- Free every slot made since the mark was taken. -/
   | slotRelease (mark : IOperand)
   | free (ptr : IOperand)
+  /-- An atomic step at a place of an integer, a `bool` or a pointer
+  (`mach.atomic`). `old` receives the value found there; `value` is what the
+  step writes or combines with it. -/
+  | atomic (op : AtomicOp) (order : Order) (old : Option IPlace) (at_ : IPlace) (value : Option IOperand)
+  /-- Write `new` if the place holds `expected`: `done` receives whether it
+  did, and `old` what it held. `failed` is the order when it did not. -/
+  | compareExchange (order failed : Order) (done old at_ : IPlace) (expected new : IOperand)
+  /-- A fence of an order other than `relaxed`. -/
+  | fence (order : Order)
   deriving Inhabited
 
 structure IFunction where
@@ -1198,7 +1211,9 @@ def needsSpecializing (forced : List String) (f : Target KTm KTy) : Bool :=
   | some (g, ts, params, s, evs) =>
     let dynamic := ts.any mentionsParam
     let throughTable := g.isNone
-    (dynamic && g.any forced.contains) ||
+    -- an atomic step is one machine operation at a known type and order
+    let atomic := g.any fun g => (runtimeSig P g).any (·.intrinsic matches some (.atomic _))
+    (dynamic && (atomic || g.any forced.contains)) ||
     ((dynamic || throughTable) && (params.zip ts).any fun (p, u) =>
       !(u matches .param _) &&
         (boundRefs P p).any fun b => mentionsParam u || (boundAt P b params s evs).args.any mentionsParam)
@@ -2498,6 +2513,61 @@ def markStatic (i : Intrinsic) (mark : IPlace) (ret : Result KTm KTy) : LM IValu
   emit (.assign mark (.use (.bool true)))
   return .struct (← liftE (rty P t)).show [.read ⟨free, []⟩]
 
+/-- The order that a type is (`mach.atomic`). -/
+def orderOf (t : Kernel.Ty) : LM Order := do
+  let .named n .. := t | throwE (unsupported "an atomic step whose order is not known")
+  match (P.structs.find? (·.name == n)).bind (·.order) with
+  | some o => pure o
+  | none => throwE (unsupported "an atomic step whose order is not one")
+
+/-- An atomic step (`mach.atomic`) at the types `ins` of its parameters. The
+first arguments are the pointer and the values; its orders are types, and
+nothing after them has a run-time part. A `relaxed` fence does nothing. -/
+def atomicStep (op : AtomicOp) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as : List IArg) : LM IValue := do
+  let orders ← ((ins.take op.own).drop (op.own - op.orders)).mapM (orderOf P)
+  let .owned ret := ret | throwE (unsupported "an atomic step that returns places")
+  let some order := orders.head? | throwE (unsupported "an atomic step without its order")
+  let result (os : List IOperand) : LM IValue := do
+    let rt ← liftE (rty P ret)
+    match rt, os with
+    | .erased, _ | .tuple [] .., _ => return .use .unit
+    | .tuple .., _ | .named .., _ => return .struct rt.show os
+    | _, [o] => return .use o
+    | _, _ => throwE (unsupported "an atomic step with the wrong result")
+  if op == .fence then
+    if order != .relaxed then emit (.fence order)
+    return ← result []
+  let some (.ptr T) := ins.head? | throwE (unsupported "an atomic step without its place")
+  let known := match T with
+    | .int w .. => w ≤ 64
+    | .bool => !(op matches .add | .sub | .min | .max)
+    | .ptr _ => (op matches .load | .store | .swap | .compareExchange)
+    | _ => false
+  if !known then throwE (unsupported "an atomic step on a value of this type")
+  -- a load neither leaves anything nor does a store take anything
+  let loads (o : Order) := !(o matches .release | .acqRel)
+  let fits := match op with
+    | .load => loads order
+    | .store => !(order matches .acquire | .acqRel)
+    | .compareExchange => (orders.drop 1).all loads
+    | _ => true
+  if !fits then throwE (unsupported "an atomic step that has no such order")
+  let os ← (as.take (1 + op.values)).mapM fun
+    | .value o => pure o
+    | _ => throwE (unsupported "an atomic step on a borrowed place")
+  let p :: vs := os | throwE (unsupported "an atomic step without its place")
+  let at_ ← pointee p
+  if op == .store then
+    emit (.atomic op order none at_ vs.head?)
+    return ← result []
+  let old : IPlace := ⟨← liftM (temp (← liftE (rty P T))), []⟩
+  if let (.compareExchange, [_, failed], [expected, new]) := (op, orders, vs) then
+    let done : IPlace := ⟨← liftM (temp .bool), []⟩
+    emit (.compareExchange order failed done old at_ expected new)
+    return ← result [.read done, .read old]
+  emit (.atomic op order (some old) at_ vs.head?)
+  result [.read old]
+
 /-- A primitive operation: its runtime arguments are its operands, and its
 proofs, if any, are erased already (`core.check.prim`). An overflowing
 operation gives the pair of its wrapped result and whether the exact one
@@ -2509,6 +2579,7 @@ def intrinsic (i : Intrinsic) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as 
   if i matches .abort then
     emit .abort
     return .use .unit
+  if let .atomic op := i then return ← atomicStep P op ins ret as
   if i matches .mem .leaveInline then return .use .unit
   if i matches .mem .staticMark | .mem .staticStorage | .mem .staticUnmark then
     let (some S, [.shared place]) := (ins.head?, as)
@@ -3506,10 +3577,36 @@ def holdShared (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM 
   holdSharedFn P x g sig types evs as
   pure true
 
+/-- `hold x = f(..)` of an erased accessor (`fn.erase`): the call is
+removed, and `x` names places that have no run-time part. False where `f`
+is not erased. -/
+def holdErased (x : String) (f : Target KTm KTy) : LM Bool := do
+  let types ← f.types.mapM fun t => liftM (closeTy P t)
+  let evs ← f.evidence.mapM fun e => liftM (closeEv P e)
+  let (g, types, evs) ← match f.callee with
+    | .fn g => pure (g, types, evs)
+    | .member I args m _ => do
+      let args ← args.mapM fun t => liftM (closeTy P t)
+      -- A bound's member has no implementation chosen in a shared body.
+      if args.any mentionsParam then return false
+      liftE (memberFn P I args m types evs)
+  let some sig := P.fnSig g | return false
+  if !sig.erased then return false
+  let s ← liftE (bindTypes sig.typeParams types)
+  let (_, ret) := closeSigEv P sig sig.typeParams s (evidenceFor sig.typeParams evs) (← getThe Fx).scope
+  let .places comps := ret | throwE (unsupported "a hold of a call that yields no place")
+  for (_, t) in comps do
+    if (← liftE (rty P t)).isRuntime then throwE (unsupported "an erased accessor of a runtime place")
+  setName x (match comps with
+    | [(_, t)] => .erased t
+    | _ => .split (comps.map fun _ => none) (.tuple (comps.map (·.2))))
+  return true
+
 def holdCall (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM Unit := do
+  if ← holdErased P x f then return
   if ← holdShared P x f as then return
   let some (g, types, evs, params, ret, i) ← targetEv P f
-    | throwE (unsupported "an erased accessor")
+    | throwE (unsupported "a call of a function the program does not declare")
   if (← getThe Fx).shares g types evs then
     let some sig := sharedSig P g
       | throwE (unsupported "a call of a function the program does not declare")
@@ -4706,6 +4803,12 @@ partial def IStmt.json : IStmt → Json
   | .setBytes a b n => tagged "setBytes" (arr [a.json, b.json, n.json])
   | .free o => tagged "free" o.json
   | .slotRelease o => tagged "slotRelease" o.json
+  | .atomic op order old at_ v => tagged "atomic" (arr [toJson op, toJson order,
+      match old with | some p => p.json | none => Json.null, at_.json,
+      match v with | some o => o.json | none => Json.null])
+  | .compareExchange order failed done old at_ e n => tagged "compareExchange" (arr [toJson order,
+      toJson failed, done.json, old.json, at_.json, e.json, n.json])
+  | .fence order => tagged "fence" (toJson order)
 
 def IProgram.json (p : IProgram) : Json :=
   Json.mkObj [

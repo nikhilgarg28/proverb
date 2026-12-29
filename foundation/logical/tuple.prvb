@@ -68,7 +68,7 @@ impl PartialEq for () {
 
 impl Eq for () {}
 
-impl<A0: ?Discard + logical::PartialEquiv> logical::PartialEquiv for (A0,) {
+impl<A0: ?Discard + ?Send + logical::PartialEquiv> logical::PartialEquiv for (A0,) {
     logic fn equiv(a: Self, b: Self) -> Prop {
         a.0 == b.0
     }
@@ -101,7 +101,7 @@ impl<A0: ?Discard + logical::PartialEquiv> logical::PartialEquiv for (A0,) {
     }
 }
 
-impl<A0: ?Discard + logical::Equiv> logical::Equiv for (A0,) {
+impl<A0: ?Discard + ?Send + logical::Equiv> logical::Equiv for (A0,) {
     logic fn refl(a: Self) -> @(a == a) {
         let r: @(a.0 == a.0) = {
             let e0: @(a.0 == a.0) = A0::refl(a.0);
@@ -112,7 +112,7 @@ impl<A0: ?Discard + logical::Equiv> logical::Equiv for (A0,) {
     }
 }
 
-impl<A0: ?Discard + logical::ExactEquiv> logical::ExactEquiv for (A0,) {
+impl<A0: ?Discard + ?Send + logical::ExactEquiv> logical::ExactEquiv for (A0,) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
         let h_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h;
         let h1: @(a.0 == b.0) = h_open;
@@ -123,7 +123,7 @@ impl<A0: ?Discard + logical::ExactEquiv> logical::ExactEquiv for (A0,) {
     }
 }
 
-impl<A0: ?Discard + logical::DecidableEq> logical::DecidableEq for (A0,) {
+impl<A0: ?Discard + ?Send + logical::DecidableEq> logical::DecidableEq for (A0,) {
     logic fn same(a: Self, b: Self) -> bool {
         decide!(a.0 === b.0)
     }
@@ -138,18 +138,18 @@ impl<A0: ?Discard + logical::DecidableEq> logical::DecidableEq for (A0,) {
     }
 }
 
-impl<A0: ?Discard + PartialEq> PartialEq for (A0,) {
+impl<A0: ?Discard + ?Send + PartialEq> PartialEq for (A0,) {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
         let r # h = self.0.eq(&other.0);
         return r # (h);
     }
 }
 
-impl<A0: ?Discard + Eq> Eq for (A0,) {}
+impl<A0: ?Discard + ?Send + Eq> Eq for (A0,) {}
 
 impl<
-    A0: ?Discard + logical::PartialEquiv,
-    A1: ?Discard + logical::PartialEquiv,
+    A0: ?Discard + ?Send + logical::PartialEquiv,
+    A1: ?Discard + ?Send + logical::PartialEquiv,
 > logical::PartialEquiv for (A0, A1) {
     logic fn equiv(a: Self, b: Self) -> Prop {
         a.0 == b.0 && a.1 == b.1
@@ -193,7 +193,10 @@ impl<
     }
 }
 
-impl<A0: ?Discard + logical::Equiv, A1: ?Discard + logical::Equiv> logical::Equiv for (A0, A1) {
+impl<
+    A0: ?Discard + ?Send + logical::Equiv,
+    A1: ?Discard + ?Send + logical::Equiv,
+> logical::Equiv for (A0, A1) {
     logic fn refl(a: Self) -> @(a == a) {
         let r: @(a.0 == a.0 && a.1 == a.1) = {
             let e0: @(a.0 == a.0) = A0::refl(a.0);
@@ -207,8 +210,8 @@ impl<A0: ?Discard + logical::Equiv, A1: ?Discard + logical::Equiv> logical::Equi
 }
 
 impl<
-    A0: ?Discard + logical::ExactEquiv,
-    A1: ?Discard + logical::ExactEquiv,
+    A0: ?Discard + ?Send + logical::ExactEquiv,
+    A1: ?Discard + ?Send + logical::ExactEquiv,
 > logical::ExactEquiv for (A0, A1) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
         let h_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h;
@@ -224,8 +227,8 @@ impl<
 }
 
 impl<
-    A0: ?Discard + logical::DecidableEq,
-    A1: ?Discard + logical::DecidableEq,
+    A0: ?Discard + ?Send + logical::DecidableEq,
+    A1: ?Discard + ?Send + logical::DecidableEq,
 > logical::DecidableEq for (A0, A1) {
     logic fn same(a: Self, b: Self) -> bool {
         decide!(a.0 === b.0 && a.1 === b.1)
@@ -244,19 +247,19 @@ impl<
     }
 }
 
-impl<A0: ?Discard + PartialEq, A1: ?Discard + PartialEq> PartialEq for (A0, A1) {
+impl<A0: ?Discard + ?Send + PartialEq, A1: ?Discard + ?Send + PartialEq> PartialEq for (A0, A1) {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
         let r # h = equals_2(&self.0, &other.0, &self.1, &other.1);
         return r # (h);
     }
 }
 
-impl<A0: ?Discard + Eq, A1: ?Discard + Eq> Eq for (A0, A1) {}
+impl<A0: ?Discard + ?Send + Eq, A1: ?Discard + ?Send + Eq> Eq for (A0, A1) {}
 
 impl<
-    A0: ?Discard + logical::PartialEquiv,
-    A1: ?Discard + logical::PartialEquiv,
-    A2: ?Discard + logical::PartialEquiv,
+    A0: ?Discard + ?Send + logical::PartialEquiv,
+    A1: ?Discard + ?Send + logical::PartialEquiv,
+    A2: ?Discard + ?Send + logical::PartialEquiv,
 > logical::PartialEquiv for (A0, A1, A2) {
     logic fn equiv(a: Self, b: Self) -> Prop {
         a.0 == b.0 && a.1 == b.1 && a.2 == b.2
@@ -311,9 +314,9 @@ impl<
 }
 
 impl<
-    A0: ?Discard + logical::Equiv,
-    A1: ?Discard + logical::Equiv,
-    A2: ?Discard + logical::Equiv,
+    A0: ?Discard + ?Send + logical::Equiv,
+    A1: ?Discard + ?Send + logical::Equiv,
+    A2: ?Discard + ?Send + logical::Equiv,
 > logical::Equiv for (A0, A1, A2) {
     logic fn refl(a: Self) -> @(a == a) {
         let r: @(a.0 == a.0 && a.1 == a.1 && a.2 == a.2) = {
@@ -330,9 +333,9 @@ impl<
 }
 
 impl<
-    A0: ?Discard + logical::ExactEquiv,
-    A1: ?Discard + logical::ExactEquiv,
-    A2: ?Discard + logical::ExactEquiv,
+    A0: ?Discard + ?Send + logical::ExactEquiv,
+    A1: ?Discard + ?Send + logical::ExactEquiv,
+    A2: ?Discard + ?Send + logical::ExactEquiv,
 > logical::ExactEquiv for (A0, A1, A2) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
         let h_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h;
@@ -351,9 +354,9 @@ impl<
 }
 
 impl<
-    A0: ?Discard + logical::DecidableEq,
-    A1: ?Discard + logical::DecidableEq,
-    A2: ?Discard + logical::DecidableEq,
+    A0: ?Discard + ?Send + logical::DecidableEq,
+    A1: ?Discard + ?Send + logical::DecidableEq,
+    A2: ?Discard + ?Send + logical::DecidableEq,
 > logical::DecidableEq for (A0, A1, A2) {
     logic fn same(a: Self, b: Self) -> bool {
         decide!(a.0 === b.0 && a.1 === b.1 && a.2 === b.2)
@@ -373,24 +376,28 @@ impl<
     }
 }
 
-impl<A0: ?Discard + PartialEq, A1: ?Discard + PartialEq, A2: ?Discard + PartialEq> PartialEq for (
-    A0,
-    A1,
-    A2,
-) {
+impl<
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+> PartialEq for (A0, A1, A2) {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
         let r # h = equals_3(&self.0, &other.0, &self.1, &other.1, &self.2, &other.2);
         return r # (h);
     }
 }
 
-impl<A0: ?Discard + Eq, A1: ?Discard + Eq, A2: ?Discard + Eq> Eq for (A0, A1, A2) {}
+impl<A0: ?Discard + ?Send + Eq, A1: ?Discard + ?Send + Eq, A2: ?Discard + ?Send + Eq> Eq for (
+    A0,
+    A1,
+    A2,
+) {}
 
 impl<
-    A0: ?Discard + logical::PartialEquiv,
-    A1: ?Discard + logical::PartialEquiv,
-    A2: ?Discard + logical::PartialEquiv,
-    A3: ?Discard + logical::PartialEquiv,
+    A0: ?Discard + ?Send + logical::PartialEquiv,
+    A1: ?Discard + ?Send + logical::PartialEquiv,
+    A2: ?Discard + ?Send + logical::PartialEquiv,
+    A3: ?Discard + ?Send + logical::PartialEquiv,
 > logical::PartialEquiv for (A0, A1, A2, A3) {
     logic fn equiv(a: Self, b: Self) -> Prop {
         a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3
@@ -455,10 +462,10 @@ impl<
 }
 
 impl<
-    A0: ?Discard + logical::Equiv,
-    A1: ?Discard + logical::Equiv,
-    A2: ?Discard + logical::Equiv,
-    A3: ?Discard + logical::Equiv,
+    A0: ?Discard + ?Send + logical::Equiv,
+    A1: ?Discard + ?Send + logical::Equiv,
+    A2: ?Discard + ?Send + logical::Equiv,
+    A3: ?Discard + ?Send + logical::Equiv,
 > logical::Equiv for (A0, A1, A2, A3) {
     logic fn refl(a: Self) -> @(a == a) {
         let r: @(a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3) = {
@@ -477,10 +484,10 @@ impl<
 }
 
 impl<
-    A0: ?Discard + logical::ExactEquiv,
-    A1: ?Discard + logical::ExactEquiv,
-    A2: ?Discard + logical::ExactEquiv,
-    A3: ?Discard + logical::ExactEquiv,
+    A0: ?Discard + ?Send + logical::ExactEquiv,
+    A1: ?Discard + ?Send + logical::ExactEquiv,
+    A2: ?Discard + ?Send + logical::ExactEquiv,
+    A3: ?Discard + ?Send + logical::ExactEquiv,
 > logical::ExactEquiv for (A0, A1, A2, A3) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
         let h_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h;
@@ -502,10 +509,10 @@ impl<
 }
 
 impl<
-    A0: ?Discard + logical::DecidableEq,
-    A1: ?Discard + logical::DecidableEq,
-    A2: ?Discard + logical::DecidableEq,
-    A3: ?Discard + logical::DecidableEq,
+    A0: ?Discard + ?Send + logical::DecidableEq,
+    A1: ?Discard + ?Send + logical::DecidableEq,
+    A2: ?Discard + ?Send + logical::DecidableEq,
+    A3: ?Discard + ?Send + logical::DecidableEq,
 > logical::DecidableEq for (A0, A1, A2, A3) {
     logic fn same(a: Self, b: Self) -> bool {
         decide!(a.0 === b.0 && a.1 === b.1 && a.2 === b.2 && a.3 === b.3)
@@ -526,10 +533,10 @@ impl<
 }
 
 impl<
-    A0: ?Discard + PartialEq,
-    A1: ?Discard + PartialEq,
-    A2: ?Discard + PartialEq,
-    A3: ?Discard + PartialEq,
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+    A3: ?Discard + ?Send + PartialEq,
 > PartialEq for (A0, A1, A2, A3) {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
         let r # h =
@@ -538,19 +545,19 @@ impl<
     }
 }
 
-impl<A0: ?Discard + Eq, A1: ?Discard + Eq, A2: ?Discard + Eq, A3: ?Discard + Eq> Eq for (
-    A0,
-    A1,
-    A2,
-    A3,
-) {}
+impl<
+    A0: ?Discard + ?Send + Eq,
+    A1: ?Discard + ?Send + Eq,
+    A2: ?Discard + ?Send + Eq,
+    A3: ?Discard + ?Send + Eq,
+> Eq for (A0, A1, A2, A3) {}
 
 impl<
-    A0: ?Discard + logical::PartialEquiv,
-    A1: ?Discard + logical::PartialEquiv,
-    A2: ?Discard + logical::PartialEquiv,
-    A3: ?Discard + logical::PartialEquiv,
-    A4: ?Discard + logical::PartialEquiv,
+    A0: ?Discard + ?Send + logical::PartialEquiv,
+    A1: ?Discard + ?Send + logical::PartialEquiv,
+    A2: ?Discard + ?Send + logical::PartialEquiv,
+    A3: ?Discard + ?Send + logical::PartialEquiv,
+    A4: ?Discard + ?Send + logical::PartialEquiv,
 > logical::PartialEquiv for (A0, A1, A2, A3, A4) {
     logic fn equiv(a: Self, b: Self) -> Prop {
         a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4
@@ -627,11 +634,11 @@ impl<
 }
 
 impl<
-    A0: ?Discard + logical::Equiv,
-    A1: ?Discard + logical::Equiv,
-    A2: ?Discard + logical::Equiv,
-    A3: ?Discard + logical::Equiv,
-    A4: ?Discard + logical::Equiv,
+    A0: ?Discard + ?Send + logical::Equiv,
+    A1: ?Discard + ?Send + logical::Equiv,
+    A2: ?Discard + ?Send + logical::Equiv,
+    A3: ?Discard + ?Send + logical::Equiv,
+    A4: ?Discard + ?Send + logical::Equiv,
 > logical::Equiv for (A0, A1, A2, A3, A4) {
     logic fn refl(a: Self) -> @(a == a) {
         let r: @(a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4) = {
@@ -653,11 +660,11 @@ impl<
 }
 
 impl<
-    A0: ?Discard + logical::ExactEquiv,
-    A1: ?Discard + logical::ExactEquiv,
-    A2: ?Discard + logical::ExactEquiv,
-    A3: ?Discard + logical::ExactEquiv,
-    A4: ?Discard + logical::ExactEquiv,
+    A0: ?Discard + ?Send + logical::ExactEquiv,
+    A1: ?Discard + ?Send + logical::ExactEquiv,
+    A2: ?Discard + ?Send + logical::ExactEquiv,
+    A3: ?Discard + ?Send + logical::ExactEquiv,
+    A4: ?Discard + ?Send + logical::ExactEquiv,
 > logical::ExactEquiv for (A0, A1, A2, A3, A4) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
         let h_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h;
@@ -682,11 +689,11 @@ impl<
 }
 
 impl<
-    A0: ?Discard + logical::DecidableEq,
-    A1: ?Discard + logical::DecidableEq,
-    A2: ?Discard + logical::DecidableEq,
-    A3: ?Discard + logical::DecidableEq,
-    A4: ?Discard + logical::DecidableEq,
+    A0: ?Discard + ?Send + logical::DecidableEq,
+    A1: ?Discard + ?Send + logical::DecidableEq,
+    A2: ?Discard + ?Send + logical::DecidableEq,
+    A3: ?Discard + ?Send + logical::DecidableEq,
+    A4: ?Discard + ?Send + logical::DecidableEq,
 > logical::DecidableEq for (A0, A1, A2, A3, A4) {
     logic fn same(a: Self, b: Self) -> bool {
         decide!(a.0 === b.0 && a.1 === b.1 && a.2 === b.2 && a.3 === b.3 && a.4 === b.4)
@@ -707,11 +714,11 @@ impl<
 }
 
 impl<
-    A0: ?Discard + PartialEq,
-    A1: ?Discard + PartialEq,
-    A2: ?Discard + PartialEq,
-    A3: ?Discard + PartialEq,
-    A4: ?Discard + PartialEq,
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+    A3: ?Discard + ?Send + PartialEq,
+    A4: ?Discard + ?Send + PartialEq,
 > PartialEq for (A0, A1, A2, A3, A4) {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
         let r # h =
@@ -732,20 +739,20 @@ impl<
 }
 
 impl<
-    A0: ?Discard + Eq,
-    A1: ?Discard + Eq,
-    A2: ?Discard + Eq,
-    A3: ?Discard + Eq,
-    A4: ?Discard + Eq,
+    A0: ?Discard + ?Send + Eq,
+    A1: ?Discard + ?Send + Eq,
+    A2: ?Discard + ?Send + Eq,
+    A3: ?Discard + ?Send + Eq,
+    A4: ?Discard + ?Send + Eq,
 > Eq for (A0, A1, A2, A3, A4) {}
 
 impl<
-    A0: ?Discard + logical::PartialEquiv,
-    A1: ?Discard + logical::PartialEquiv,
-    A2: ?Discard + logical::PartialEquiv,
-    A3: ?Discard + logical::PartialEquiv,
-    A4: ?Discard + logical::PartialEquiv,
-    A5: ?Discard + logical::PartialEquiv,
+    A0: ?Discard + ?Send + logical::PartialEquiv,
+    A1: ?Discard + ?Send + logical::PartialEquiv,
+    A2: ?Discard + ?Send + logical::PartialEquiv,
+    A3: ?Discard + ?Send + logical::PartialEquiv,
+    A4: ?Discard + ?Send + logical::PartialEquiv,
+    A5: ?Discard + ?Send + logical::PartialEquiv,
 > logical::PartialEquiv for (A0, A1, A2, A3, A4, A5) {
     logic fn equiv(a: Self, b: Self) -> Prop {
         a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
@@ -851,12 +858,12 @@ impl<
 }
 
 impl<
-    A0: ?Discard + logical::Equiv,
-    A1: ?Discard + logical::Equiv,
-    A2: ?Discard + logical::Equiv,
-    A3: ?Discard + logical::Equiv,
-    A4: ?Discard + logical::Equiv,
-    A5: ?Discard + logical::Equiv,
+    A0: ?Discard + ?Send + logical::Equiv,
+    A1: ?Discard + ?Send + logical::Equiv,
+    A2: ?Discard + ?Send + logical::Equiv,
+    A3: ?Discard + ?Send + logical::Equiv,
+    A4: ?Discard + ?Send + logical::Equiv,
+    A5: ?Discard + ?Send + logical::Equiv,
 > logical::Equiv for (A0, A1, A2, A3, A4, A5) {
     logic fn refl(a: Self) -> @(a == a) {
         let r: @(
@@ -885,12 +892,12 @@ impl<
 }
 
 impl<
-    A0: ?Discard + logical::ExactEquiv,
-    A1: ?Discard + logical::ExactEquiv,
-    A2: ?Discard + logical::ExactEquiv,
-    A3: ?Discard + logical::ExactEquiv,
-    A4: ?Discard + logical::ExactEquiv,
-    A5: ?Discard + logical::ExactEquiv,
+    A0: ?Discard + ?Send + logical::ExactEquiv,
+    A1: ?Discard + ?Send + logical::ExactEquiv,
+    A2: ?Discard + ?Send + logical::ExactEquiv,
+    A3: ?Discard + ?Send + logical::ExactEquiv,
+    A4: ?Discard + ?Send + logical::ExactEquiv,
+    A5: ?Discard + ?Send + logical::ExactEquiv,
 > logical::ExactEquiv for (A0, A1, A2, A3, A4, A5) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
         let h_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h;
@@ -920,12 +927,12 @@ impl<
 }
 
 impl<
-    A0: ?Discard + logical::DecidableEq,
-    A1: ?Discard + logical::DecidableEq,
-    A2: ?Discard + logical::DecidableEq,
-    A3: ?Discard + logical::DecidableEq,
-    A4: ?Discard + logical::DecidableEq,
-    A5: ?Discard + logical::DecidableEq,
+    A0: ?Discard + ?Send + logical::DecidableEq,
+    A1: ?Discard + ?Send + logical::DecidableEq,
+    A2: ?Discard + ?Send + logical::DecidableEq,
+    A3: ?Discard + ?Send + logical::DecidableEq,
+    A4: ?Discard + ?Send + logical::DecidableEq,
+    A5: ?Discard + ?Send + logical::DecidableEq,
 > logical::DecidableEq for (A0, A1, A2, A3, A4, A5) {
     logic fn same(a: Self, b: Self) -> bool {
         decide!(
@@ -962,12 +969,12 @@ impl<
 }
 
 impl<
-    A0: ?Discard + PartialEq,
-    A1: ?Discard + PartialEq,
-    A2: ?Discard + PartialEq,
-    A3: ?Discard + PartialEq,
-    A4: ?Discard + PartialEq,
-    A5: ?Discard + PartialEq,
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+    A3: ?Discard + ?Send + PartialEq,
+    A4: ?Discard + ?Send + PartialEq,
+    A5: ?Discard + ?Send + PartialEq,
 > PartialEq for (A0, A1, A2, A3, A4, A5) {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
         let r # h =
@@ -990,22 +997,22 @@ impl<
 }
 
 impl<
-    A0: ?Discard + Eq,
-    A1: ?Discard + Eq,
-    A2: ?Discard + Eq,
-    A3: ?Discard + Eq,
-    A4: ?Discard + Eq,
-    A5: ?Discard + Eq,
+    A0: ?Discard + ?Send + Eq,
+    A1: ?Discard + ?Send + Eq,
+    A2: ?Discard + ?Send + Eq,
+    A3: ?Discard + ?Send + Eq,
+    A4: ?Discard + ?Send + Eq,
+    A5: ?Discard + ?Send + Eq,
 > Eq for (A0, A1, A2, A3, A4, A5) {}
 
 impl<
-    A0: ?Discard + logical::PartialEquiv,
-    A1: ?Discard + logical::PartialEquiv,
-    A2: ?Discard + logical::PartialEquiv,
-    A3: ?Discard + logical::PartialEquiv,
-    A4: ?Discard + logical::PartialEquiv,
-    A5: ?Discard + logical::PartialEquiv,
-    A6: ?Discard + logical::PartialEquiv,
+    A0: ?Discard + ?Send + logical::PartialEquiv,
+    A1: ?Discard + ?Send + logical::PartialEquiv,
+    A2: ?Discard + ?Send + logical::PartialEquiv,
+    A3: ?Discard + ?Send + logical::PartialEquiv,
+    A4: ?Discard + ?Send + logical::PartialEquiv,
+    A5: ?Discard + ?Send + logical::PartialEquiv,
+    A6: ?Discard + ?Send + logical::PartialEquiv,
 > logical::PartialEquiv for (A0, A1, A2, A3, A4, A5, A6) {
     logic fn equiv(a: Self, b: Self) -> Prop {
         a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
@@ -1144,13 +1151,13 @@ impl<
 }
 
 impl<
-    A0: ?Discard + logical::Equiv,
-    A1: ?Discard + logical::Equiv,
-    A2: ?Discard + logical::Equiv,
-    A3: ?Discard + logical::Equiv,
-    A4: ?Discard + logical::Equiv,
-    A5: ?Discard + logical::Equiv,
-    A6: ?Discard + logical::Equiv,
+    A0: ?Discard + ?Send + logical::Equiv,
+    A1: ?Discard + ?Send + logical::Equiv,
+    A2: ?Discard + ?Send + logical::Equiv,
+    A3: ?Discard + ?Send + logical::Equiv,
+    A4: ?Discard + ?Send + logical::Equiv,
+    A5: ?Discard + ?Send + logical::Equiv,
+    A6: ?Discard + ?Send + logical::Equiv,
 > logical::Equiv for (A0, A1, A2, A3, A4, A5, A6) {
     logic fn refl(a: Self) -> @(a == a) {
         let r: @(
@@ -1186,13 +1193,13 @@ impl<
 }
 
 impl<
-    A0: ?Discard + logical::ExactEquiv,
-    A1: ?Discard + logical::ExactEquiv,
-    A2: ?Discard + logical::ExactEquiv,
-    A3: ?Discard + logical::ExactEquiv,
-    A4: ?Discard + logical::ExactEquiv,
-    A5: ?Discard + logical::ExactEquiv,
-    A6: ?Discard + logical::ExactEquiv,
+    A0: ?Discard + ?Send + logical::ExactEquiv,
+    A1: ?Discard + ?Send + logical::ExactEquiv,
+    A2: ?Discard + ?Send + logical::ExactEquiv,
+    A3: ?Discard + ?Send + logical::ExactEquiv,
+    A4: ?Discard + ?Send + logical::ExactEquiv,
+    A5: ?Discard + ?Send + logical::ExactEquiv,
+    A6: ?Discard + ?Send + logical::ExactEquiv,
 > logical::ExactEquiv for (A0, A1, A2, A3, A4, A5, A6) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
         let h_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h;
@@ -1229,13 +1236,13 @@ impl<
 }
 
 impl<
-    A0: ?Discard + logical::DecidableEq,
-    A1: ?Discard + logical::DecidableEq,
-    A2: ?Discard + logical::DecidableEq,
-    A3: ?Discard + logical::DecidableEq,
-    A4: ?Discard + logical::DecidableEq,
-    A5: ?Discard + logical::DecidableEq,
-    A6: ?Discard + logical::DecidableEq,
+    A0: ?Discard + ?Send + logical::DecidableEq,
+    A1: ?Discard + ?Send + logical::DecidableEq,
+    A2: ?Discard + ?Send + logical::DecidableEq,
+    A3: ?Discard + ?Send + logical::DecidableEq,
+    A4: ?Discard + ?Send + logical::DecidableEq,
+    A5: ?Discard + ?Send + logical::DecidableEq,
+    A6: ?Discard + ?Send + logical::DecidableEq,
 > logical::DecidableEq for (A0, A1, A2, A3, A4, A5, A6) {
     logic fn same(a: Self, b: Self) -> bool {
         decide!(
@@ -1278,13 +1285,13 @@ impl<
 }
 
 impl<
-    A0: ?Discard + PartialEq,
-    A1: ?Discard + PartialEq,
-    A2: ?Discard + PartialEq,
-    A3: ?Discard + PartialEq,
-    A4: ?Discard + PartialEq,
-    A5: ?Discard + PartialEq,
-    A6: ?Discard + PartialEq,
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+    A3: ?Discard + ?Send + PartialEq,
+    A4: ?Discard + ?Send + PartialEq,
+    A5: ?Discard + ?Send + PartialEq,
+    A6: ?Discard + ?Send + PartialEq,
 > PartialEq for (A0, A1, A2, A3, A4, A5, A6) {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
         let r # h =
@@ -1309,24 +1316,24 @@ impl<
 }
 
 impl<
-    A0: ?Discard + Eq,
-    A1: ?Discard + Eq,
-    A2: ?Discard + Eq,
-    A3: ?Discard + Eq,
-    A4: ?Discard + Eq,
-    A5: ?Discard + Eq,
-    A6: ?Discard + Eq,
+    A0: ?Discard + ?Send + Eq,
+    A1: ?Discard + ?Send + Eq,
+    A2: ?Discard + ?Send + Eq,
+    A3: ?Discard + ?Send + Eq,
+    A4: ?Discard + ?Send + Eq,
+    A5: ?Discard + ?Send + Eq,
+    A6: ?Discard + ?Send + Eq,
 > Eq for (A0, A1, A2, A3, A4, A5, A6) {}
 
 impl<
-    A0: ?Discard + logical::PartialEquiv,
-    A1: ?Discard + logical::PartialEquiv,
-    A2: ?Discard + logical::PartialEquiv,
-    A3: ?Discard + logical::PartialEquiv,
-    A4: ?Discard + logical::PartialEquiv,
-    A5: ?Discard + logical::PartialEquiv,
-    A6: ?Discard + logical::PartialEquiv,
-    A7: ?Discard + logical::PartialEquiv,
+    A0: ?Discard + ?Send + logical::PartialEquiv,
+    A1: ?Discard + ?Send + logical::PartialEquiv,
+    A2: ?Discard + ?Send + logical::PartialEquiv,
+    A3: ?Discard + ?Send + logical::PartialEquiv,
+    A4: ?Discard + ?Send + logical::PartialEquiv,
+    A5: ?Discard + ?Send + logical::PartialEquiv,
+    A6: ?Discard + ?Send + logical::PartialEquiv,
+    A7: ?Discard + ?Send + logical::PartialEquiv,
 > logical::PartialEquiv for (A0, A1, A2, A3, A4, A5, A6, A7) {
     logic fn equiv(a: Self, b: Self) -> Prop {
         a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
@@ -1503,14 +1510,14 @@ impl<
 }
 
 impl<
-    A0: ?Discard + logical::Equiv,
-    A1: ?Discard + logical::Equiv,
-    A2: ?Discard + logical::Equiv,
-    A3: ?Discard + logical::Equiv,
-    A4: ?Discard + logical::Equiv,
-    A5: ?Discard + logical::Equiv,
-    A6: ?Discard + logical::Equiv,
-    A7: ?Discard + logical::Equiv,
+    A0: ?Discard + ?Send + logical::Equiv,
+    A1: ?Discard + ?Send + logical::Equiv,
+    A2: ?Discard + ?Send + logical::Equiv,
+    A3: ?Discard + ?Send + logical::Equiv,
+    A4: ?Discard + ?Send + logical::Equiv,
+    A5: ?Discard + ?Send + logical::Equiv,
+    A6: ?Discard + ?Send + logical::Equiv,
+    A7: ?Discard + ?Send + logical::Equiv,
 > logical::Equiv for (A0, A1, A2, A3, A4, A5, A6, A7) {
     logic fn refl(a: Self) -> @(a == a) {
         let r: @(
@@ -1554,14 +1561,14 @@ impl<
 }
 
 impl<
-    A0: ?Discard + logical::ExactEquiv,
-    A1: ?Discard + logical::ExactEquiv,
-    A2: ?Discard + logical::ExactEquiv,
-    A3: ?Discard + logical::ExactEquiv,
-    A4: ?Discard + logical::ExactEquiv,
-    A5: ?Discard + logical::ExactEquiv,
-    A6: ?Discard + logical::ExactEquiv,
-    A7: ?Discard + logical::ExactEquiv,
+    A0: ?Discard + ?Send + logical::ExactEquiv,
+    A1: ?Discard + ?Send + logical::ExactEquiv,
+    A2: ?Discard + ?Send + logical::ExactEquiv,
+    A3: ?Discard + ?Send + logical::ExactEquiv,
+    A4: ?Discard + ?Send + logical::ExactEquiv,
+    A5: ?Discard + ?Send + logical::ExactEquiv,
+    A6: ?Discard + ?Send + logical::ExactEquiv,
+    A7: ?Discard + ?Send + logical::ExactEquiv,
 > logical::ExactEquiv for (A0, A1, A2, A3, A4, A5, A6, A7) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
         let h_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h;
@@ -1608,14 +1615,14 @@ impl<
 }
 
 impl<
-    A0: ?Discard + logical::DecidableEq,
-    A1: ?Discard + logical::DecidableEq,
-    A2: ?Discard + logical::DecidableEq,
-    A3: ?Discard + logical::DecidableEq,
-    A4: ?Discard + logical::DecidableEq,
-    A5: ?Discard + logical::DecidableEq,
-    A6: ?Discard + logical::DecidableEq,
-    A7: ?Discard + logical::DecidableEq,
+    A0: ?Discard + ?Send + logical::DecidableEq,
+    A1: ?Discard + ?Send + logical::DecidableEq,
+    A2: ?Discard + ?Send + logical::DecidableEq,
+    A3: ?Discard + ?Send + logical::DecidableEq,
+    A4: ?Discard + ?Send + logical::DecidableEq,
+    A5: ?Discard + ?Send + logical::DecidableEq,
+    A6: ?Discard + ?Send + logical::DecidableEq,
+    A7: ?Discard + ?Send + logical::DecidableEq,
 > logical::DecidableEq for (A0, A1, A2, A3, A4, A5, A6, A7) {
     logic fn same(a: Self, b: Self) -> bool {
         decide!(
@@ -1662,14 +1669,14 @@ impl<
 }
 
 impl<
-    A0: ?Discard + PartialEq,
-    A1: ?Discard + PartialEq,
-    A2: ?Discard + PartialEq,
-    A3: ?Discard + PartialEq,
-    A4: ?Discard + PartialEq,
-    A5: ?Discard + PartialEq,
-    A6: ?Discard + PartialEq,
-    A7: ?Discard + PartialEq,
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+    A3: ?Discard + ?Send + PartialEq,
+    A4: ?Discard + ?Send + PartialEq,
+    A5: ?Discard + ?Send + PartialEq,
+    A6: ?Discard + ?Send + PartialEq,
+    A7: ?Discard + ?Send + PartialEq,
 > PartialEq for (A0, A1, A2, A3, A4, A5, A6, A7) {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
         let r # h =
@@ -1696,26 +1703,26 @@ impl<
 }
 
 impl<
-    A0: ?Discard + Eq,
-    A1: ?Discard + Eq,
-    A2: ?Discard + Eq,
-    A3: ?Discard + Eq,
-    A4: ?Discard + Eq,
-    A5: ?Discard + Eq,
-    A6: ?Discard + Eq,
-    A7: ?Discard + Eq,
+    A0: ?Discard + ?Send + Eq,
+    A1: ?Discard + ?Send + Eq,
+    A2: ?Discard + ?Send + Eq,
+    A3: ?Discard + ?Send + Eq,
+    A4: ?Discard + ?Send + Eq,
+    A5: ?Discard + ?Send + Eq,
+    A6: ?Discard + ?Send + Eq,
+    A7: ?Discard + ?Send + Eq,
 > Eq for (A0, A1, A2, A3, A4, A5, A6, A7) {}
 
 impl<
-    A0: ?Discard + logical::PartialEquiv,
-    A1: ?Discard + logical::PartialEquiv,
-    A2: ?Discard + logical::PartialEquiv,
-    A3: ?Discard + logical::PartialEquiv,
-    A4: ?Discard + logical::PartialEquiv,
-    A5: ?Discard + logical::PartialEquiv,
-    A6: ?Discard + logical::PartialEquiv,
-    A7: ?Discard + logical::PartialEquiv,
-    A8: ?Discard + logical::PartialEquiv,
+    A0: ?Discard + ?Send + logical::PartialEquiv,
+    A1: ?Discard + ?Send + logical::PartialEquiv,
+    A2: ?Discard + ?Send + logical::PartialEquiv,
+    A3: ?Discard + ?Send + logical::PartialEquiv,
+    A4: ?Discard + ?Send + logical::PartialEquiv,
+    A5: ?Discard + ?Send + logical::PartialEquiv,
+    A6: ?Discard + ?Send + logical::PartialEquiv,
+    A7: ?Discard + ?Send + logical::PartialEquiv,
+    A8: ?Discard + ?Send + logical::PartialEquiv,
 > logical::PartialEquiv for (A0, A1, A2, A3, A4, A5, A6, A7, A8) {
     logic fn equiv(a: Self, b: Self) -> Prop {
         a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
@@ -1935,15 +1942,15 @@ impl<
 }
 
 impl<
-    A0: ?Discard + logical::Equiv,
-    A1: ?Discard + logical::Equiv,
-    A2: ?Discard + logical::Equiv,
-    A3: ?Discard + logical::Equiv,
-    A4: ?Discard + logical::Equiv,
-    A5: ?Discard + logical::Equiv,
-    A6: ?Discard + logical::Equiv,
-    A7: ?Discard + logical::Equiv,
-    A8: ?Discard + logical::Equiv,
+    A0: ?Discard + ?Send + logical::Equiv,
+    A1: ?Discard + ?Send + logical::Equiv,
+    A2: ?Discard + ?Send + logical::Equiv,
+    A3: ?Discard + ?Send + logical::Equiv,
+    A4: ?Discard + ?Send + logical::Equiv,
+    A5: ?Discard + ?Send + logical::Equiv,
+    A6: ?Discard + ?Send + logical::Equiv,
+    A7: ?Discard + ?Send + logical::Equiv,
+    A8: ?Discard + ?Send + logical::Equiv,
 > logical::Equiv for (A0, A1, A2, A3, A4, A5, A6, A7, A8) {
     logic fn refl(a: Self) -> @(a == a) {
         let r: @(
@@ -1996,15 +2003,15 @@ impl<
 }
 
 impl<
-    A0: ?Discard + logical::ExactEquiv,
-    A1: ?Discard + logical::ExactEquiv,
-    A2: ?Discard + logical::ExactEquiv,
-    A3: ?Discard + logical::ExactEquiv,
-    A4: ?Discard + logical::ExactEquiv,
-    A5: ?Discard + logical::ExactEquiv,
-    A6: ?Discard + logical::ExactEquiv,
-    A7: ?Discard + logical::ExactEquiv,
-    A8: ?Discard + logical::ExactEquiv,
+    A0: ?Discard + ?Send + logical::ExactEquiv,
+    A1: ?Discard + ?Send + logical::ExactEquiv,
+    A2: ?Discard + ?Send + logical::ExactEquiv,
+    A3: ?Discard + ?Send + logical::ExactEquiv,
+    A4: ?Discard + ?Send + logical::ExactEquiv,
+    A5: ?Discard + ?Send + logical::ExactEquiv,
+    A6: ?Discard + ?Send + logical::ExactEquiv,
+    A7: ?Discard + ?Send + logical::ExactEquiv,
+    A8: ?Discard + ?Send + logical::ExactEquiv,
 > logical::ExactEquiv for (A0, A1, A2, A3, A4, A5, A6, A7, A8) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
         let h_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h;
@@ -2061,15 +2068,15 @@ impl<
 }
 
 impl<
-    A0: ?Discard + logical::DecidableEq,
-    A1: ?Discard + logical::DecidableEq,
-    A2: ?Discard + logical::DecidableEq,
-    A3: ?Discard + logical::DecidableEq,
-    A4: ?Discard + logical::DecidableEq,
-    A5: ?Discard + logical::DecidableEq,
-    A6: ?Discard + logical::DecidableEq,
-    A7: ?Discard + logical::DecidableEq,
-    A8: ?Discard + logical::DecidableEq,
+    A0: ?Discard + ?Send + logical::DecidableEq,
+    A1: ?Discard + ?Send + logical::DecidableEq,
+    A2: ?Discard + ?Send + logical::DecidableEq,
+    A3: ?Discard + ?Send + logical::DecidableEq,
+    A4: ?Discard + ?Send + logical::DecidableEq,
+    A5: ?Discard + ?Send + logical::DecidableEq,
+    A6: ?Discard + ?Send + logical::DecidableEq,
+    A7: ?Discard + ?Send + logical::DecidableEq,
+    A8: ?Discard + ?Send + logical::DecidableEq,
 > logical::DecidableEq for (A0, A1, A2, A3, A4, A5, A6, A7, A8) {
     logic fn same(a: Self, b: Self) -> bool {
         decide!(
@@ -2140,15 +2147,15 @@ impl<
 }
 
 impl<
-    A0: ?Discard + PartialEq,
-    A1: ?Discard + PartialEq,
-    A2: ?Discard + PartialEq,
-    A3: ?Discard + PartialEq,
-    A4: ?Discard + PartialEq,
-    A5: ?Discard + PartialEq,
-    A6: ?Discard + PartialEq,
-    A7: ?Discard + PartialEq,
-    A8: ?Discard + PartialEq,
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+    A3: ?Discard + ?Send + PartialEq,
+    A4: ?Discard + ?Send + PartialEq,
+    A5: ?Discard + ?Send + PartialEq,
+    A6: ?Discard + ?Send + PartialEq,
+    A7: ?Discard + ?Send + PartialEq,
+    A8: ?Discard + ?Send + PartialEq,
 > PartialEq for (A0, A1, A2, A3, A4, A5, A6, A7, A8) {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
         let r # h =
@@ -2177,28 +2184,28 @@ impl<
 }
 
 impl<
-    A0: ?Discard + Eq,
-    A1: ?Discard + Eq,
-    A2: ?Discard + Eq,
-    A3: ?Discard + Eq,
-    A4: ?Discard + Eq,
-    A5: ?Discard + Eq,
-    A6: ?Discard + Eq,
-    A7: ?Discard + Eq,
-    A8: ?Discard + Eq,
+    A0: ?Discard + ?Send + Eq,
+    A1: ?Discard + ?Send + Eq,
+    A2: ?Discard + ?Send + Eq,
+    A3: ?Discard + ?Send + Eq,
+    A4: ?Discard + ?Send + Eq,
+    A5: ?Discard + ?Send + Eq,
+    A6: ?Discard + ?Send + Eq,
+    A7: ?Discard + ?Send + Eq,
+    A8: ?Discard + ?Send + Eq,
 > Eq for (A0, A1, A2, A3, A4, A5, A6, A7, A8) {}
 
 impl<
-    A0: ?Discard + logical::PartialEquiv,
-    A1: ?Discard + logical::PartialEquiv,
-    A2: ?Discard + logical::PartialEquiv,
-    A3: ?Discard + logical::PartialEquiv,
-    A4: ?Discard + logical::PartialEquiv,
-    A5: ?Discard + logical::PartialEquiv,
-    A6: ?Discard + logical::PartialEquiv,
-    A7: ?Discard + logical::PartialEquiv,
-    A8: ?Discard + logical::PartialEquiv,
-    A9: ?Discard + logical::PartialEquiv,
+    A0: ?Discard + ?Send + logical::PartialEquiv,
+    A1: ?Discard + ?Send + logical::PartialEquiv,
+    A2: ?Discard + ?Send + logical::PartialEquiv,
+    A3: ?Discard + ?Send + logical::PartialEquiv,
+    A4: ?Discard + ?Send + logical::PartialEquiv,
+    A5: ?Discard + ?Send + logical::PartialEquiv,
+    A6: ?Discard + ?Send + logical::PartialEquiv,
+    A7: ?Discard + ?Send + logical::PartialEquiv,
+    A8: ?Discard + ?Send + logical::PartialEquiv,
+    A9: ?Discard + ?Send + logical::PartialEquiv,
 > logical::PartialEquiv for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9) {
     logic fn equiv(a: Self, b: Self) -> Prop {
         a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
@@ -2466,16 +2473,16 @@ impl<
 }
 
 impl<
-    A0: ?Discard + logical::Equiv,
-    A1: ?Discard + logical::Equiv,
-    A2: ?Discard + logical::Equiv,
-    A3: ?Discard + logical::Equiv,
-    A4: ?Discard + logical::Equiv,
-    A5: ?Discard + logical::Equiv,
-    A6: ?Discard + logical::Equiv,
-    A7: ?Discard + logical::Equiv,
-    A8: ?Discard + logical::Equiv,
-    A9: ?Discard + logical::Equiv,
+    A0: ?Discard + ?Send + logical::Equiv,
+    A1: ?Discard + ?Send + logical::Equiv,
+    A2: ?Discard + ?Send + logical::Equiv,
+    A3: ?Discard + ?Send + logical::Equiv,
+    A4: ?Discard + ?Send + logical::Equiv,
+    A5: ?Discard + ?Send + logical::Equiv,
+    A6: ?Discard + ?Send + logical::Equiv,
+    A7: ?Discard + ?Send + logical::Equiv,
+    A8: ?Discard + ?Send + logical::Equiv,
+    A9: ?Discard + ?Send + logical::Equiv,
 > logical::Equiv for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9) {
     logic fn refl(a: Self) -> @(a == a) {
         let r: @(
@@ -2538,16 +2545,16 @@ impl<
 }
 
 impl<
-    A0: ?Discard + logical::ExactEquiv,
-    A1: ?Discard + logical::ExactEquiv,
-    A2: ?Discard + logical::ExactEquiv,
-    A3: ?Discard + logical::ExactEquiv,
-    A4: ?Discard + logical::ExactEquiv,
-    A5: ?Discard + logical::ExactEquiv,
-    A6: ?Discard + logical::ExactEquiv,
-    A7: ?Discard + logical::ExactEquiv,
-    A8: ?Discard + logical::ExactEquiv,
-    A9: ?Discard + logical::ExactEquiv,
+    A0: ?Discard + ?Send + logical::ExactEquiv,
+    A1: ?Discard + ?Send + logical::ExactEquiv,
+    A2: ?Discard + ?Send + logical::ExactEquiv,
+    A3: ?Discard + ?Send + logical::ExactEquiv,
+    A4: ?Discard + ?Send + logical::ExactEquiv,
+    A5: ?Discard + ?Send + logical::ExactEquiv,
+    A6: ?Discard + ?Send + logical::ExactEquiv,
+    A7: ?Discard + ?Send + logical::ExactEquiv,
+    A8: ?Discard + ?Send + logical::ExactEquiv,
+    A9: ?Discard + ?Send + logical::ExactEquiv,
 > logical::ExactEquiv for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
         let h_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h;
@@ -2614,16 +2621,16 @@ impl<
 }
 
 impl<
-    A0: ?Discard + logical::DecidableEq,
-    A1: ?Discard + logical::DecidableEq,
-    A2: ?Discard + logical::DecidableEq,
-    A3: ?Discard + logical::DecidableEq,
-    A4: ?Discard + logical::DecidableEq,
-    A5: ?Discard + logical::DecidableEq,
-    A6: ?Discard + logical::DecidableEq,
-    A7: ?Discard + logical::DecidableEq,
-    A8: ?Discard + logical::DecidableEq,
-    A9: ?Discard + logical::DecidableEq,
+    A0: ?Discard + ?Send + logical::DecidableEq,
+    A1: ?Discard + ?Send + logical::DecidableEq,
+    A2: ?Discard + ?Send + logical::DecidableEq,
+    A3: ?Discard + ?Send + logical::DecidableEq,
+    A4: ?Discard + ?Send + logical::DecidableEq,
+    A5: ?Discard + ?Send + logical::DecidableEq,
+    A6: ?Discard + ?Send + logical::DecidableEq,
+    A7: ?Discard + ?Send + logical::DecidableEq,
+    A8: ?Discard + ?Send + logical::DecidableEq,
+    A9: ?Discard + ?Send + logical::DecidableEq,
 > logical::DecidableEq for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9) {
     logic fn same(a: Self, b: Self) -> bool {
         decide!(
@@ -2700,16 +2707,16 @@ impl<
 }
 
 impl<
-    A0: ?Discard + PartialEq,
-    A1: ?Discard + PartialEq,
-    A2: ?Discard + PartialEq,
-    A3: ?Discard + PartialEq,
-    A4: ?Discard + PartialEq,
-    A5: ?Discard + PartialEq,
-    A6: ?Discard + PartialEq,
-    A7: ?Discard + PartialEq,
-    A8: ?Discard + PartialEq,
-    A9: ?Discard + PartialEq,
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+    A3: ?Discard + ?Send + PartialEq,
+    A4: ?Discard + ?Send + PartialEq,
+    A5: ?Discard + ?Send + PartialEq,
+    A6: ?Discard + ?Send + PartialEq,
+    A7: ?Discard + ?Send + PartialEq,
+    A8: ?Discard + ?Send + PartialEq,
+    A9: ?Discard + ?Send + PartialEq,
 > PartialEq for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9) {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
         let r # h =
@@ -2740,30 +2747,30 @@ impl<
 }
 
 impl<
-    A0: ?Discard + Eq,
-    A1: ?Discard + Eq,
-    A2: ?Discard + Eq,
-    A3: ?Discard + Eq,
-    A4: ?Discard + Eq,
-    A5: ?Discard + Eq,
-    A6: ?Discard + Eq,
-    A7: ?Discard + Eq,
-    A8: ?Discard + Eq,
-    A9: ?Discard + Eq,
+    A0: ?Discard + ?Send + Eq,
+    A1: ?Discard + ?Send + Eq,
+    A2: ?Discard + ?Send + Eq,
+    A3: ?Discard + ?Send + Eq,
+    A4: ?Discard + ?Send + Eq,
+    A5: ?Discard + ?Send + Eq,
+    A6: ?Discard + ?Send + Eq,
+    A7: ?Discard + ?Send + Eq,
+    A8: ?Discard + ?Send + Eq,
+    A9: ?Discard + ?Send + Eq,
 > Eq for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9) {}
 
 impl<
-    A0: ?Discard + logical::PartialEquiv,
-    A1: ?Discard + logical::PartialEquiv,
-    A2: ?Discard + logical::PartialEquiv,
-    A3: ?Discard + logical::PartialEquiv,
-    A4: ?Discard + logical::PartialEquiv,
-    A5: ?Discard + logical::PartialEquiv,
-    A6: ?Discard + logical::PartialEquiv,
-    A7: ?Discard + logical::PartialEquiv,
-    A8: ?Discard + logical::PartialEquiv,
-    A9: ?Discard + logical::PartialEquiv,
-    A10: ?Discard + logical::PartialEquiv,
+    A0: ?Discard + ?Send + logical::PartialEquiv,
+    A1: ?Discard + ?Send + logical::PartialEquiv,
+    A2: ?Discard + ?Send + logical::PartialEquiv,
+    A3: ?Discard + ?Send + logical::PartialEquiv,
+    A4: ?Discard + ?Send + logical::PartialEquiv,
+    A5: ?Discard + ?Send + logical::PartialEquiv,
+    A6: ?Discard + ?Send + logical::PartialEquiv,
+    A7: ?Discard + ?Send + logical::PartialEquiv,
+    A8: ?Discard + ?Send + logical::PartialEquiv,
+    A9: ?Discard + ?Send + logical::PartialEquiv,
+    A10: ?Discard + ?Send + logical::PartialEquiv,
 > logical::PartialEquiv for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10) {
     logic fn equiv(a: Self, b: Self) -> Prop {
         a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
@@ -3084,17 +3091,17 @@ impl<
 }
 
 impl<
-    A0: ?Discard + logical::Equiv,
-    A1: ?Discard + logical::Equiv,
-    A2: ?Discard + logical::Equiv,
-    A3: ?Discard + logical::Equiv,
-    A4: ?Discard + logical::Equiv,
-    A5: ?Discard + logical::Equiv,
-    A6: ?Discard + logical::Equiv,
-    A7: ?Discard + logical::Equiv,
-    A8: ?Discard + logical::Equiv,
-    A9: ?Discard + logical::Equiv,
-    A10: ?Discard + logical::Equiv,
+    A0: ?Discard + ?Send + logical::Equiv,
+    A1: ?Discard + ?Send + logical::Equiv,
+    A2: ?Discard + ?Send + logical::Equiv,
+    A3: ?Discard + ?Send + logical::Equiv,
+    A4: ?Discard + ?Send + logical::Equiv,
+    A5: ?Discard + ?Send + logical::Equiv,
+    A6: ?Discard + ?Send + logical::Equiv,
+    A7: ?Discard + ?Send + logical::Equiv,
+    A8: ?Discard + ?Send + logical::Equiv,
+    A9: ?Discard + ?Send + logical::Equiv,
+    A10: ?Discard + ?Send + logical::Equiv,
 > logical::Equiv for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10) {
     logic fn refl(a: Self) -> @(a == a) {
         let r: @(
@@ -3168,17 +3175,17 @@ impl<
 }
 
 impl<
-    A0: ?Discard + logical::ExactEquiv,
-    A1: ?Discard + logical::ExactEquiv,
-    A2: ?Discard + logical::ExactEquiv,
-    A3: ?Discard + logical::ExactEquiv,
-    A4: ?Discard + logical::ExactEquiv,
-    A5: ?Discard + logical::ExactEquiv,
-    A6: ?Discard + logical::ExactEquiv,
-    A7: ?Discard + logical::ExactEquiv,
-    A8: ?Discard + logical::ExactEquiv,
-    A9: ?Discard + logical::ExactEquiv,
-    A10: ?Discard + logical::ExactEquiv,
+    A0: ?Discard + ?Send + logical::ExactEquiv,
+    A1: ?Discard + ?Send + logical::ExactEquiv,
+    A2: ?Discard + ?Send + logical::ExactEquiv,
+    A3: ?Discard + ?Send + logical::ExactEquiv,
+    A4: ?Discard + ?Send + logical::ExactEquiv,
+    A5: ?Discard + ?Send + logical::ExactEquiv,
+    A6: ?Discard + ?Send + logical::ExactEquiv,
+    A7: ?Discard + ?Send + logical::ExactEquiv,
+    A8: ?Discard + ?Send + logical::ExactEquiv,
+    A9: ?Discard + ?Send + logical::ExactEquiv,
+    A10: ?Discard + ?Send + logical::ExactEquiv,
 > logical::ExactEquiv for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
         let h_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h;
@@ -3256,17 +3263,17 @@ impl<
 }
 
 impl<
-    A0: ?Discard + logical::DecidableEq,
-    A1: ?Discard + logical::DecidableEq,
-    A2: ?Discard + logical::DecidableEq,
-    A3: ?Discard + logical::DecidableEq,
-    A4: ?Discard + logical::DecidableEq,
-    A5: ?Discard + logical::DecidableEq,
-    A6: ?Discard + logical::DecidableEq,
-    A7: ?Discard + logical::DecidableEq,
-    A8: ?Discard + logical::DecidableEq,
-    A9: ?Discard + logical::DecidableEq,
-    A10: ?Discard + logical::DecidableEq,
+    A0: ?Discard + ?Send + logical::DecidableEq,
+    A1: ?Discard + ?Send + logical::DecidableEq,
+    A2: ?Discard + ?Send + logical::DecidableEq,
+    A3: ?Discard + ?Send + logical::DecidableEq,
+    A4: ?Discard + ?Send + logical::DecidableEq,
+    A5: ?Discard + ?Send + logical::DecidableEq,
+    A6: ?Discard + ?Send + logical::DecidableEq,
+    A7: ?Discard + ?Send + logical::DecidableEq,
+    A8: ?Discard + ?Send + logical::DecidableEq,
+    A9: ?Discard + ?Send + logical::DecidableEq,
+    A10: ?Discard + ?Send + logical::DecidableEq,
 > logical::DecidableEq for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10) {
     logic fn same(a: Self, b: Self) -> bool {
         decide!(
@@ -3349,17 +3356,17 @@ impl<
 }
 
 impl<
-    A0: ?Discard + PartialEq,
-    A1: ?Discard + PartialEq,
-    A2: ?Discard + PartialEq,
-    A3: ?Discard + PartialEq,
-    A4: ?Discard + PartialEq,
-    A5: ?Discard + PartialEq,
-    A6: ?Discard + PartialEq,
-    A7: ?Discard + PartialEq,
-    A8: ?Discard + PartialEq,
-    A9: ?Discard + PartialEq,
-    A10: ?Discard + PartialEq,
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+    A3: ?Discard + ?Send + PartialEq,
+    A4: ?Discard + ?Send + PartialEq,
+    A5: ?Discard + ?Send + PartialEq,
+    A6: ?Discard + ?Send + PartialEq,
+    A7: ?Discard + ?Send + PartialEq,
+    A8: ?Discard + ?Send + PartialEq,
+    A9: ?Discard + ?Send + PartialEq,
+    A10: ?Discard + ?Send + PartialEq,
 > PartialEq for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10) {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
         let r # h =
@@ -3392,32 +3399,32 @@ impl<
 }
 
 impl<
-    A0: ?Discard + Eq,
-    A1: ?Discard + Eq,
-    A2: ?Discard + Eq,
-    A3: ?Discard + Eq,
-    A4: ?Discard + Eq,
-    A5: ?Discard + Eq,
-    A6: ?Discard + Eq,
-    A7: ?Discard + Eq,
-    A8: ?Discard + Eq,
-    A9: ?Discard + Eq,
-    A10: ?Discard + Eq,
+    A0: ?Discard + ?Send + Eq,
+    A1: ?Discard + ?Send + Eq,
+    A2: ?Discard + ?Send + Eq,
+    A3: ?Discard + ?Send + Eq,
+    A4: ?Discard + ?Send + Eq,
+    A5: ?Discard + ?Send + Eq,
+    A6: ?Discard + ?Send + Eq,
+    A7: ?Discard + ?Send + Eq,
+    A8: ?Discard + ?Send + Eq,
+    A9: ?Discard + ?Send + Eq,
+    A10: ?Discard + ?Send + Eq,
 > Eq for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10) {}
 
 impl<
-    A0: ?Discard + logical::PartialEquiv,
-    A1: ?Discard + logical::PartialEquiv,
-    A2: ?Discard + logical::PartialEquiv,
-    A3: ?Discard + logical::PartialEquiv,
-    A4: ?Discard + logical::PartialEquiv,
-    A5: ?Discard + logical::PartialEquiv,
-    A6: ?Discard + logical::PartialEquiv,
-    A7: ?Discard + logical::PartialEquiv,
-    A8: ?Discard + logical::PartialEquiv,
-    A9: ?Discard + logical::PartialEquiv,
-    A10: ?Discard + logical::PartialEquiv,
-    A11: ?Discard + logical::PartialEquiv,
+    A0: ?Discard + ?Send + logical::PartialEquiv,
+    A1: ?Discard + ?Send + logical::PartialEquiv,
+    A2: ?Discard + ?Send + logical::PartialEquiv,
+    A3: ?Discard + ?Send + logical::PartialEquiv,
+    A4: ?Discard + ?Send + logical::PartialEquiv,
+    A5: ?Discard + ?Send + logical::PartialEquiv,
+    A6: ?Discard + ?Send + logical::PartialEquiv,
+    A7: ?Discard + ?Send + logical::PartialEquiv,
+    A8: ?Discard + ?Send + logical::PartialEquiv,
+    A9: ?Discard + ?Send + logical::PartialEquiv,
+    A10: ?Discard + ?Send + logical::PartialEquiv,
+    A11: ?Discard + ?Send + logical::PartialEquiv,
 > logical::PartialEquiv for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11) {
     logic fn equiv(a: Self, b: Self) -> Prop {
         a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
@@ -3796,18 +3803,18 @@ impl<
 }
 
 impl<
-    A0: ?Discard + logical::Equiv,
-    A1: ?Discard + logical::Equiv,
-    A2: ?Discard + logical::Equiv,
-    A3: ?Discard + logical::Equiv,
-    A4: ?Discard + logical::Equiv,
-    A5: ?Discard + logical::Equiv,
-    A6: ?Discard + logical::Equiv,
-    A7: ?Discard + logical::Equiv,
-    A8: ?Discard + logical::Equiv,
-    A9: ?Discard + logical::Equiv,
-    A10: ?Discard + logical::Equiv,
-    A11: ?Discard + logical::Equiv,
+    A0: ?Discard + ?Send + logical::Equiv,
+    A1: ?Discard + ?Send + logical::Equiv,
+    A2: ?Discard + ?Send + logical::Equiv,
+    A3: ?Discard + ?Send + logical::Equiv,
+    A4: ?Discard + ?Send + logical::Equiv,
+    A5: ?Discard + ?Send + logical::Equiv,
+    A6: ?Discard + ?Send + logical::Equiv,
+    A7: ?Discard + ?Send + logical::Equiv,
+    A8: ?Discard + ?Send + logical::Equiv,
+    A9: ?Discard + ?Send + logical::Equiv,
+    A10: ?Discard + ?Send + logical::Equiv,
+    A11: ?Discard + ?Send + logical::Equiv,
 > logical::Equiv for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11) {
     logic fn refl(a: Self) -> @(a == a) {
         let r: @(
@@ -3893,18 +3900,18 @@ impl<
 }
 
 impl<
-    A0: ?Discard + logical::ExactEquiv,
-    A1: ?Discard + logical::ExactEquiv,
-    A2: ?Discard + logical::ExactEquiv,
-    A3: ?Discard + logical::ExactEquiv,
-    A4: ?Discard + logical::ExactEquiv,
-    A5: ?Discard + logical::ExactEquiv,
-    A6: ?Discard + logical::ExactEquiv,
-    A7: ?Discard + logical::ExactEquiv,
-    A8: ?Discard + logical::ExactEquiv,
-    A9: ?Discard + logical::ExactEquiv,
-    A10: ?Discard + logical::ExactEquiv,
-    A11: ?Discard + logical::ExactEquiv,
+    A0: ?Discard + ?Send + logical::ExactEquiv,
+    A1: ?Discard + ?Send + logical::ExactEquiv,
+    A2: ?Discard + ?Send + logical::ExactEquiv,
+    A3: ?Discard + ?Send + logical::ExactEquiv,
+    A4: ?Discard + ?Send + logical::ExactEquiv,
+    A5: ?Discard + ?Send + logical::ExactEquiv,
+    A6: ?Discard + ?Send + logical::ExactEquiv,
+    A7: ?Discard + ?Send + logical::ExactEquiv,
+    A8: ?Discard + ?Send + logical::ExactEquiv,
+    A9: ?Discard + ?Send + logical::ExactEquiv,
+    A10: ?Discard + ?Send + logical::ExactEquiv,
+    A11: ?Discard + ?Send + logical::ExactEquiv,
 > logical::ExactEquiv for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
         let h_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h;
@@ -3994,18 +4001,18 @@ impl<
 }
 
 impl<
-    A0: ?Discard + logical::DecidableEq,
-    A1: ?Discard + logical::DecidableEq,
-    A2: ?Discard + logical::DecidableEq,
-    A3: ?Discard + logical::DecidableEq,
-    A4: ?Discard + logical::DecidableEq,
-    A5: ?Discard + logical::DecidableEq,
-    A6: ?Discard + logical::DecidableEq,
-    A7: ?Discard + logical::DecidableEq,
-    A8: ?Discard + logical::DecidableEq,
-    A9: ?Discard + logical::DecidableEq,
-    A10: ?Discard + logical::DecidableEq,
-    A11: ?Discard + logical::DecidableEq,
+    A0: ?Discard + ?Send + logical::DecidableEq,
+    A1: ?Discard + ?Send + logical::DecidableEq,
+    A2: ?Discard + ?Send + logical::DecidableEq,
+    A3: ?Discard + ?Send + logical::DecidableEq,
+    A4: ?Discard + ?Send + logical::DecidableEq,
+    A5: ?Discard + ?Send + logical::DecidableEq,
+    A6: ?Discard + ?Send + logical::DecidableEq,
+    A7: ?Discard + ?Send + logical::DecidableEq,
+    A8: ?Discard + ?Send + logical::DecidableEq,
+    A9: ?Discard + ?Send + logical::DecidableEq,
+    A10: ?Discard + ?Send + logical::DecidableEq,
+    A11: ?Discard + ?Send + logical::DecidableEq,
 > logical::DecidableEq for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11) {
     logic fn same(a: Self, b: Self) -> bool {
         decide!(
@@ -4094,18 +4101,18 @@ impl<
 }
 
 impl<
-    A0: ?Discard + PartialEq,
-    A1: ?Discard + PartialEq,
-    A2: ?Discard + PartialEq,
-    A3: ?Discard + PartialEq,
-    A4: ?Discard + PartialEq,
-    A5: ?Discard + PartialEq,
-    A6: ?Discard + PartialEq,
-    A7: ?Discard + PartialEq,
-    A8: ?Discard + PartialEq,
-    A9: ?Discard + PartialEq,
-    A10: ?Discard + PartialEq,
-    A11: ?Discard + PartialEq,
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+    A3: ?Discard + ?Send + PartialEq,
+    A4: ?Discard + ?Send + PartialEq,
+    A5: ?Discard + ?Send + PartialEq,
+    A6: ?Discard + ?Send + PartialEq,
+    A7: ?Discard + ?Send + PartialEq,
+    A8: ?Discard + ?Send + PartialEq,
+    A9: ?Discard + ?Send + PartialEq,
+    A10: ?Discard + ?Send + PartialEq,
+    A11: ?Discard + ?Send + PartialEq,
 > PartialEq for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11) {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
         let r # h =
@@ -4140,18 +4147,18 @@ impl<
 }
 
 impl<
-    A0: ?Discard + Eq,
-    A1: ?Discard + Eq,
-    A2: ?Discard + Eq,
-    A3: ?Discard + Eq,
-    A4: ?Discard + Eq,
-    A5: ?Discard + Eq,
-    A6: ?Discard + Eq,
-    A7: ?Discard + Eq,
-    A8: ?Discard + Eq,
-    A9: ?Discard + Eq,
-    A10: ?Discard + Eq,
-    A11: ?Discard + Eq,
+    A0: ?Discard + ?Send + Eq,
+    A1: ?Discard + ?Send + Eq,
+    A2: ?Discard + ?Send + Eq,
+    A3: ?Discard + ?Send + Eq,
+    A4: ?Discard + ?Send + Eq,
+    A5: ?Discard + ?Send + Eq,
+    A6: ?Discard + ?Send + Eq,
+    A7: ?Discard + ?Send + Eq,
+    A8: ?Discard + ?Send + Eq,
+    A9: ?Discard + ?Send + Eq,
+    A10: ?Discard + ?Send + Eq,
+    A11: ?Discard + ?Send + Eq,
 > Eq for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11) {}
 
 // Equality of a longer tuple: the first difference decides, and after an
@@ -4174,7 +4181,7 @@ logic fn last_agrees(
     _
 }
 
-logic fn same_2<A0: ?Discard + PartialEq, A1: ?Discard + PartialEq>(
+logic fn same_2<A0: ?Discard + ?Send + PartialEq, A1: ?Discard + ?Send + PartialEq>(
     a0: ModelOf<A0>,
     b0: ModelOf<A0>,
     a1: ModelOf<A1>,
@@ -4183,7 +4190,7 @@ logic fn same_2<A0: ?Discard + PartialEq, A1: ?Discard + PartialEq>(
     a0 == b0 && a1 == b1
 }
 
-fn equals_2<A0: ?Discard + PartialEq, A1: ?Discard + PartialEq>(
+fn equals_2<A0: ?Discard + ?Send + PartialEq, A1: ?Discard + ?Send + PartialEq>(
     a0: &A0,
     b0: &A0,
     a1: &A1,
@@ -4218,7 +4225,11 @@ fn equals_2<A0: ?Discard + PartialEq, A1: ?Discard + PartialEq>(
     }
 }
 
-logic fn same_3<A0: ?Discard + PartialEq, A1: ?Discard + PartialEq, A2: ?Discard + PartialEq>(
+logic fn same_3<
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+>(
     a0: ModelOf<A0>,
     b0: ModelOf<A0>,
     a1: ModelOf<A1>,
@@ -4229,14 +4240,11 @@ logic fn same_3<A0: ?Discard + PartialEq, A1: ?Discard + PartialEq, A2: ?Discard
     a0 == b0 && a1 == b1 && a2 == b2
 }
 
-fn equals_3<A0: ?Discard + PartialEq, A1: ?Discard + PartialEq, A2: ?Discard + PartialEq>(
-    a0: &A0,
-    b0: &A0,
-    a1: &A1,
-    b1: &A1,
-    a2: &A2,
-    b2: &A2,
-) -> (r: bool)
+fn equals_3<
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+>(a0: &A0, b0: &A0, a1: &A1, b1: &A1, a2: &A2, b2: &A2) -> (r: bool)
     gives(@(r <==> a0 == b0 && a1 == b1 && a2 == b2))
 {
     let first # h = equals_2(&a0, &b0, &a1, &b1);
@@ -4267,10 +4275,10 @@ fn equals_3<A0: ?Discard + PartialEq, A1: ?Discard + PartialEq, A2: ?Discard + P
 }
 
 logic fn same_4<
-    A0: ?Discard + PartialEq,
-    A1: ?Discard + PartialEq,
-    A2: ?Discard + PartialEq,
-    A3: ?Discard + PartialEq,
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+    A3: ?Discard + ?Send + PartialEq,
 >(
     a0: ModelOf<A0>,
     b0: ModelOf<A0>,
@@ -4285,10 +4293,10 @@ logic fn same_4<
 }
 
 fn equals_4<
-    A0: ?Discard + PartialEq,
-    A1: ?Discard + PartialEq,
-    A2: ?Discard + PartialEq,
-    A3: ?Discard + PartialEq,
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+    A3: ?Discard + ?Send + PartialEq,
 >(a0: &A0, b0: &A0, a1: &A1, b1: &A1, a2: &A2, b2: &A2, a3: &A3, b3: &A3) -> (r: bool)
     gives(@(r <==> a0 == b0 && a1 == b1 && a2 == b2 && a3 == b3))
 {
@@ -4320,11 +4328,11 @@ fn equals_4<
 }
 
 logic fn same_5<
-    A0: ?Discard + PartialEq,
-    A1: ?Discard + PartialEq,
-    A2: ?Discard + PartialEq,
-    A3: ?Discard + PartialEq,
-    A4: ?Discard + PartialEq,
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+    A3: ?Discard + ?Send + PartialEq,
+    A4: ?Discard + ?Send + PartialEq,
 >(
     a0: ModelOf<A0>,
     b0: ModelOf<A0>,
@@ -4341,11 +4349,11 @@ logic fn same_5<
 }
 
 fn equals_5<
-    A0: ?Discard + PartialEq,
-    A1: ?Discard + PartialEq,
-    A2: ?Discard + PartialEq,
-    A3: ?Discard + PartialEq,
-    A4: ?Discard + PartialEq,
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+    A3: ?Discard + ?Send + PartialEq,
+    A4: ?Discard + ?Send + PartialEq,
 >(a0: &A0, b0: &A0, a1: &A1, b1: &A1, a2: &A2, b2: &A2, a3: &A3, b3: &A3, a4: &A4, b4: &A4) -> (
     r: bool,
 )
@@ -4379,12 +4387,12 @@ fn equals_5<
 }
 
 logic fn same_6<
-    A0: ?Discard + PartialEq,
-    A1: ?Discard + PartialEq,
-    A2: ?Discard + PartialEq,
-    A3: ?Discard + PartialEq,
-    A4: ?Discard + PartialEq,
-    A5: ?Discard + PartialEq,
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+    A3: ?Discard + ?Send + PartialEq,
+    A4: ?Discard + ?Send + PartialEq,
+    A5: ?Discard + ?Send + PartialEq,
 >(
     a0: ModelOf<A0>,
     b0: ModelOf<A0>,
@@ -4403,12 +4411,12 @@ logic fn same_6<
 }
 
 fn equals_6<
-    A0: ?Discard + PartialEq,
-    A1: ?Discard + PartialEq,
-    A2: ?Discard + PartialEq,
-    A3: ?Discard + PartialEq,
-    A4: ?Discard + PartialEq,
-    A5: ?Discard + PartialEq,
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+    A3: ?Discard + ?Send + PartialEq,
+    A4: ?Discard + ?Send + PartialEq,
+    A5: ?Discard + ?Send + PartialEq,
 >(
     a0: &A0,
     b0: &A0,
@@ -4453,13 +4461,13 @@ fn equals_6<
 }
 
 logic fn same_7<
-    A0: ?Discard + PartialEq,
-    A1: ?Discard + PartialEq,
-    A2: ?Discard + PartialEq,
-    A3: ?Discard + PartialEq,
-    A4: ?Discard + PartialEq,
-    A5: ?Discard + PartialEq,
-    A6: ?Discard + PartialEq,
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+    A3: ?Discard + ?Send + PartialEq,
+    A4: ?Discard + ?Send + PartialEq,
+    A5: ?Discard + ?Send + PartialEq,
+    A6: ?Discard + ?Send + PartialEq,
 >(
     a0: ModelOf<A0>,
     b0: ModelOf<A0>,
@@ -4480,13 +4488,13 @@ logic fn same_7<
 }
 
 fn equals_7<
-    A0: ?Discard + PartialEq,
-    A1: ?Discard + PartialEq,
-    A2: ?Discard + PartialEq,
-    A3: ?Discard + PartialEq,
-    A4: ?Discard + PartialEq,
-    A5: ?Discard + PartialEq,
-    A6: ?Discard + PartialEq,
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+    A3: ?Discard + ?Send + PartialEq,
+    A4: ?Discard + ?Send + PartialEq,
+    A5: ?Discard + ?Send + PartialEq,
+    A6: ?Discard + ?Send + PartialEq,
 >(
     a0: &A0,
     b0: &A0,
@@ -4535,14 +4543,14 @@ fn equals_7<
 }
 
 logic fn same_8<
-    A0: ?Discard + PartialEq,
-    A1: ?Discard + PartialEq,
-    A2: ?Discard + PartialEq,
-    A3: ?Discard + PartialEq,
-    A4: ?Discard + PartialEq,
-    A5: ?Discard + PartialEq,
-    A6: ?Discard + PartialEq,
-    A7: ?Discard + PartialEq,
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+    A3: ?Discard + ?Send + PartialEq,
+    A4: ?Discard + ?Send + PartialEq,
+    A5: ?Discard + ?Send + PartialEq,
+    A6: ?Discard + ?Send + PartialEq,
+    A7: ?Discard + ?Send + PartialEq,
 >(
     a0: ModelOf<A0>,
     b0: ModelOf<A0>,
@@ -4565,14 +4573,14 @@ logic fn same_8<
 }
 
 fn equals_8<
-    A0: ?Discard + PartialEq,
-    A1: ?Discard + PartialEq,
-    A2: ?Discard + PartialEq,
-    A3: ?Discard + PartialEq,
-    A4: ?Discard + PartialEq,
-    A5: ?Discard + PartialEq,
-    A6: ?Discard + PartialEq,
-    A7: ?Discard + PartialEq,
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+    A3: ?Discard + ?Send + PartialEq,
+    A4: ?Discard + ?Send + PartialEq,
+    A5: ?Discard + ?Send + PartialEq,
+    A6: ?Discard + ?Send + PartialEq,
+    A7: ?Discard + ?Send + PartialEq,
 >(
     a0: &A0,
     b0: &A0,
@@ -4658,15 +4666,15 @@ fn equals_8<
 }
 
 logic fn same_9<
-    A0: ?Discard + PartialEq,
-    A1: ?Discard + PartialEq,
-    A2: ?Discard + PartialEq,
-    A3: ?Discard + PartialEq,
-    A4: ?Discard + PartialEq,
-    A5: ?Discard + PartialEq,
-    A6: ?Discard + PartialEq,
-    A7: ?Discard + PartialEq,
-    A8: ?Discard + PartialEq,
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+    A3: ?Discard + ?Send + PartialEq,
+    A4: ?Discard + ?Send + PartialEq,
+    A5: ?Discard + ?Send + PartialEq,
+    A6: ?Discard + ?Send + PartialEq,
+    A7: ?Discard + ?Send + PartialEq,
+    A8: ?Discard + ?Send + PartialEq,
 >(
     a0: ModelOf<A0>,
     b0: ModelOf<A0>,
@@ -4692,15 +4700,15 @@ logic fn same_9<
 }
 
 fn equals_9<
-    A0: ?Discard + PartialEq,
-    A1: ?Discard + PartialEq,
-    A2: ?Discard + PartialEq,
-    A3: ?Discard + PartialEq,
-    A4: ?Discard + PartialEq,
-    A5: ?Discard + PartialEq,
-    A6: ?Discard + PartialEq,
-    A7: ?Discard + PartialEq,
-    A8: ?Discard + PartialEq,
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+    A3: ?Discard + ?Send + PartialEq,
+    A4: ?Discard + ?Send + PartialEq,
+    A5: ?Discard + ?Send + PartialEq,
+    A6: ?Discard + ?Send + PartialEq,
+    A7: ?Discard + ?Send + PartialEq,
+    A8: ?Discard + ?Send + PartialEq,
 >(
     a0: &A0,
     b0: &A0,
@@ -4794,16 +4802,16 @@ fn equals_9<
 }
 
 logic fn same_10<
-    A0: ?Discard + PartialEq,
-    A1: ?Discard + PartialEq,
-    A2: ?Discard + PartialEq,
-    A3: ?Discard + PartialEq,
-    A4: ?Discard + PartialEq,
-    A5: ?Discard + PartialEq,
-    A6: ?Discard + PartialEq,
-    A7: ?Discard + PartialEq,
-    A8: ?Discard + PartialEq,
-    A9: ?Discard + PartialEq,
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+    A3: ?Discard + ?Send + PartialEq,
+    A4: ?Discard + ?Send + PartialEq,
+    A5: ?Discard + ?Send + PartialEq,
+    A6: ?Discard + ?Send + PartialEq,
+    A7: ?Discard + ?Send + PartialEq,
+    A8: ?Discard + ?Send + PartialEq,
+    A9: ?Discard + ?Send + PartialEq,
 >(
     a0: ModelOf<A0>,
     b0: ModelOf<A0>,
@@ -4832,16 +4840,16 @@ logic fn same_10<
 }
 
 fn equals_10<
-    A0: ?Discard + PartialEq,
-    A1: ?Discard + PartialEq,
-    A2: ?Discard + PartialEq,
-    A3: ?Discard + PartialEq,
-    A4: ?Discard + PartialEq,
-    A5: ?Discard + PartialEq,
-    A6: ?Discard + PartialEq,
-    A7: ?Discard + PartialEq,
-    A8: ?Discard + PartialEq,
-    A9: ?Discard + PartialEq,
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+    A3: ?Discard + ?Send + PartialEq,
+    A4: ?Discard + ?Send + PartialEq,
+    A5: ?Discard + ?Send + PartialEq,
+    A6: ?Discard + ?Send + PartialEq,
+    A7: ?Discard + ?Send + PartialEq,
+    A8: ?Discard + ?Send + PartialEq,
+    A9: ?Discard + ?Send + PartialEq,
 >(
     a0: &A0,
     b0: &A0,
@@ -4961,17 +4969,17 @@ fn equals_10<
 }
 
 logic fn same_11<
-    A0: ?Discard + PartialEq,
-    A1: ?Discard + PartialEq,
-    A2: ?Discard + PartialEq,
-    A3: ?Discard + PartialEq,
-    A4: ?Discard + PartialEq,
-    A5: ?Discard + PartialEq,
-    A6: ?Discard + PartialEq,
-    A7: ?Discard + PartialEq,
-    A8: ?Discard + PartialEq,
-    A9: ?Discard + PartialEq,
-    A10: ?Discard + PartialEq,
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+    A3: ?Discard + ?Send + PartialEq,
+    A4: ?Discard + ?Send + PartialEq,
+    A5: ?Discard + ?Send + PartialEq,
+    A6: ?Discard + ?Send + PartialEq,
+    A7: ?Discard + ?Send + PartialEq,
+    A8: ?Discard + ?Send + PartialEq,
+    A9: ?Discard + ?Send + PartialEq,
+    A10: ?Discard + ?Send + PartialEq,
 >(
     a0: ModelOf<A0>,
     b0: ModelOf<A0>,
@@ -5003,17 +5011,17 @@ logic fn same_11<
 }
 
 fn equals_11<
-    A0: ?Discard + PartialEq,
-    A1: ?Discard + PartialEq,
-    A2: ?Discard + PartialEq,
-    A3: ?Discard + PartialEq,
-    A4: ?Discard + PartialEq,
-    A5: ?Discard + PartialEq,
-    A6: ?Discard + PartialEq,
-    A7: ?Discard + PartialEq,
-    A8: ?Discard + PartialEq,
-    A9: ?Discard + PartialEq,
-    A10: ?Discard + PartialEq,
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+    A3: ?Discard + ?Send + PartialEq,
+    A4: ?Discard + ?Send + PartialEq,
+    A5: ?Discard + ?Send + PartialEq,
+    A6: ?Discard + ?Send + PartialEq,
+    A7: ?Discard + ?Send + PartialEq,
+    A8: ?Discard + ?Send + PartialEq,
+    A9: ?Discard + ?Send + PartialEq,
+    A10: ?Discard + ?Send + PartialEq,
 >(
     a0: &A0,
     b0: &A0,
@@ -5142,18 +5150,18 @@ fn equals_11<
 }
 
 logic fn same_12<
-    A0: ?Discard + PartialEq,
-    A1: ?Discard + PartialEq,
-    A2: ?Discard + PartialEq,
-    A3: ?Discard + PartialEq,
-    A4: ?Discard + PartialEq,
-    A5: ?Discard + PartialEq,
-    A6: ?Discard + PartialEq,
-    A7: ?Discard + PartialEq,
-    A8: ?Discard + PartialEq,
-    A9: ?Discard + PartialEq,
-    A10: ?Discard + PartialEq,
-    A11: ?Discard + PartialEq,
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+    A3: ?Discard + ?Send + PartialEq,
+    A4: ?Discard + ?Send + PartialEq,
+    A5: ?Discard + ?Send + PartialEq,
+    A6: ?Discard + ?Send + PartialEq,
+    A7: ?Discard + ?Send + PartialEq,
+    A8: ?Discard + ?Send + PartialEq,
+    A9: ?Discard + ?Send + PartialEq,
+    A10: ?Discard + ?Send + PartialEq,
+    A11: ?Discard + ?Send + PartialEq,
 >(
     a0: ModelOf<A0>,
     b0: ModelOf<A0>,
@@ -5188,18 +5196,18 @@ logic fn same_12<
 }
 
 fn equals_12<
-    A0: ?Discard + PartialEq,
-    A1: ?Discard + PartialEq,
-    A2: ?Discard + PartialEq,
-    A3: ?Discard + PartialEq,
-    A4: ?Discard + PartialEq,
-    A5: ?Discard + PartialEq,
-    A6: ?Discard + PartialEq,
-    A7: ?Discard + PartialEq,
-    A8: ?Discard + PartialEq,
-    A9: ?Discard + PartialEq,
-    A10: ?Discard + PartialEq,
-    A11: ?Discard + PartialEq,
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+    A3: ?Discard + ?Send + PartialEq,
+    A4: ?Discard + ?Send + PartialEq,
+    A5: ?Discard + ?Send + PartialEq,
+    A6: ?Discard + ?Send + PartialEq,
+    A7: ?Discard + ?Send + PartialEq,
+    A8: ?Discard + ?Send + PartialEq,
+    A9: ?Discard + ?Send + PartialEq,
+    A10: ?Discard + ?Send + PartialEq,
+    A11: ?Discard + ?Send + PartialEq,
 >(
     a0: &A0,
     b0: &A0,

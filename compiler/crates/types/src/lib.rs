@@ -2171,7 +2171,7 @@ fn declaration_reports(
     threads: usize,
 ) -> Vec<(FileId, Diagnostic)> {
     type Pass = fn(&Reader<'_>, &Sigs) -> Vec<(FileId, Diagnostic)>;
-    const PASSES: [Pass; 13] = [
+    const PASSES: [Pass; 14] = [
         erased_signatures,
         growth::check,
         own_clashes,
@@ -2183,6 +2183,7 @@ fn declaration_reports(
         defaults::check,
         foreign::trusted_roots,
         births::check,
+        births::current,
         contract_permissions,
         send::check,
     ];
@@ -3462,6 +3463,10 @@ fn associated_classes(
                 span,
                 format!("`{shown}` {what}"),
             );
+            let lacks = matches!(missing, Ok(Some(queries::Class::Send)))
+                .then(|| send::why_declared(reader, sigs, &imp.generics, value))
+                .flatten();
+            let d = d.noted(lacks);
             let at = reader.node(tr.file, declared.node).span();
             let d = if tr.file == imp.file {
                 d.also(at, "declared here")

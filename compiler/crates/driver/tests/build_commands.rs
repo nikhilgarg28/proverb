@@ -5116,6 +5116,41 @@ fn a_standard_library_directory_replaces_the_built_in_one() {
     assert!(text(&out).contains("missing"), "{}", text(&out));
 }
 
+/// The proofs of `Arc` need the order that each of its steps names
+/// (`mach.atomic.step`): with a weaker one, std isn't accepted.
+#[test]
+fn a_weaker_order_in_arc_is_refused() {
+    let weaker = [
+        // what the other owners did comes before the last one drops
+        ("            Release {},", "            Relaxed {},"),
+        ("fence_acquiring(Acquire {}, more)", "acquired(more)"),
+        // a new owner sees the value that the others wrote
+        ("            Acquire {},", "            Relaxed {},"),
+    ];
+    std::thread::scope(|threads| {
+        for (order, weak) in weaker {
+            threads.spawn(move || {
+                let w = Workspace::new();
+                let std = w.0.join("std");
+                copy_sources(
+                    concat!(env!("CARGO_MANIFEST_DIR"), "/../../../std").as_ref(),
+                    &std,
+                );
+                let arc = std.join("sync/arc_impl.prvb");
+                let text = fs::read_to_string(&arc).unwrap();
+                assert_eq!(text.matches(order).count(), 1, "`{order}` in {arc:?}");
+                fs::write(&arc, text.replace(order, weak)).unwrap();
+                w.write("main.prvb", "fn main() {}\n");
+                let out = w.run(&["check", "--std", "std", "main.prvb"]);
+                let message = String::from_utf8_lossy(&out.stderr);
+                assert!(!out.status.success(), "`{weak}` is accepted");
+                assert!(message.contains("arc_impl.prvb"), "{message}");
+                assert!(message.contains("P0312"), "{message}");
+            });
+        }
+    });
+}
+
 /// A body that depends on the whole program is checked again after every
 /// edit of it. The examples use closures, scopes, loops and trait values.
 #[test]
@@ -7431,6 +7466,67 @@ fn chapter13_test_entries_only_grant_explicit_roots() {
         "{}",
         text(&caller)
     );
+}
+
+#[test]
+fn an_entry_asks_only_for_the_thread_it_runs_on() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname=\"suite\"\n");
+    let edit = |signature: &str| {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "use std::perm::{{Abort, Heap}}; use std::thread::{{Current, ThreadId}}; \
+             fn on<t: ThreadId>() needs(&Current<t>) {{}} #[test] fn check{signature} {{}}"
+            ),
+        );
+    };
+    for signature in [
+        "<t: ThreadId>() needs(&Current<t>)",
+        "<t: ThreadId>() needs(Heap, &Current<t>, Abort)",
+    ] {
+        edit(signature);
+        success(w.run(&["test"]));
+        w.write("main.prvb", format!(
+            "use std::perm::{{Abort, Heap}}; use std::thread::{{Current, ThreadId}}; fn main{signature} {{}}"
+        ));
+        success(w.run(&["check", "--executable", "main.prvb"]));
+    }
+    for (signature, test, main) in [
+        (
+            "<t: ThreadId>()",
+            "without arguments",
+            "but the thread it runs on",
+        ),
+        ("<T>()", "without arguments", "but the thread it runs on"),
+        (
+            "<t: ThreadId, u: ThreadId>() needs(&Current<t>, &Current<u>)",
+            "without arguments",
+            "but the thread it runs on",
+        ),
+        (
+            "<t: ThreadId>() needs(&Current<t>, &Heap)",
+            "takes its roots by value",
+            "takes its roots by value",
+        ),
+        (
+            "<t: ThreadId>() needs(Current<t>)",
+            "only lends its `Current`",
+            "only lends its `Current`",
+        ),
+    ] {
+        edit(signature);
+        let out = w.run(&["test"]);
+        assert!(!out.status.success());
+        assert!(text(&out).contains(test), "{signature}: {}", text(&out));
+        w.write("main.prvb", format!(
+            "use std::perm::{{Abort, Heap}}; use std::thread::{{Current, ThreadId}}; fn main{signature} {{}}"
+        ));
+        let out = w.run(&["check", "--executable", "main.prvb"]);
+        assert!(!out.status.success());
+        assert!(text(&out).contains(main), "{signature}: {}", text(&out));
+    }
 }
 
 #[test]

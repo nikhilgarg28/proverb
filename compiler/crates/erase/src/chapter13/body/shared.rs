@@ -253,7 +253,7 @@ pub(crate) fn byte_ptr() -> RTy {
 }
 
 /// Whether a type mentions a type parameter.
-fn mentions_param(t: &Ty) -> bool {
+pub(super) fn mentions_param(t: &Ty) -> bool {
     super::super::ty::any_component(t, &|u| matches!(u, Ty::Param { .. }))
 }
 
@@ -3639,6 +3639,11 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
             }
         };
         if types.iter().any(mentions_param) {
+            // an atomic step is one machine operation at a known type and
+            // order
+            needs.concrete |= cx
+                .signature(&g)
+                .is_some_and(|sig| matches!(sig.intrinsic, Some(c::Intrinsic::Atomic { .. })));
             let new_table = cx
                 .signature(&g)
                 .and_then(|sig| needs_new_table(cx, &sig.type_params, &types, vec![], &evidence));

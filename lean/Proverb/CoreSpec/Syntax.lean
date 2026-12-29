@@ -578,6 +578,44 @@ def MemOp.lendsBytes : MemOp → Bool
   | .enterInline | .inlineBytes => true
   | _ => false
 
+/-- The orders of an atomic step (`mach.atomic`), those of C++20. -/
+inductive Order where
+  | relaxed | acquire | release | acqRel | seqCst
+  deriving Repr, DecidableEq, Inhabited
+
+/-- An atomic step (`mach.atomic`). All but `fence` are at the pointer that is
+their first argument, on an integer, a `bool` or a pointer:
+- `load(p) -> T`, `store(p, v)`, and `swap(p, v) -> T`, which gives the old
+  value;
+- `compareExchange(p, expected, v) -> (bool, T)` writes `v` if the place holds
+  `expected`, and tells whether it did and what the place held;
+- the others leave the old value combined with `v` and give the old value.
+  `add` and `sub` wrap.
+
+Each takes its order after these, as a value of a type parameter: a struct
+declared to be that order (`StructDecl.order`). `compareExchange` takes a
+second one, for when it only loads. -/
+inductive AtomicOp where
+  | load | store | swap | compareExchange
+  | add | sub | and | or | xor | min | max
+  | fence
+  deriving Repr, DecidableEq, Inhabited
+
+/-- How many values of the place's type the step takes. -/
+def AtomicOp.values : AtomicOp → Nat
+  | .load | .fence => 0
+  | .compareExchange => 2
+  | _ => 1
+
+/-- How many orders the step takes. -/
+def AtomicOp.orders : AtomicOp → Nat
+  | .compareExchange => 2
+  | _ => 1
+
+/-- How many of the step's parameters have a run-time part or are orders. -/
+def AtomicOp.own (op : AtomicOp) : Nat :=
+  (if op == .fence then 0 else 1) + op.values + op.orders
+
 /-- The primitive operation a bodyless function is (`core.check.prim`).
 Elaboration sets it from the standard library item's language attribute,
 and erasure maps it to the machine operation; nothing reads a function's
@@ -606,6 +644,7 @@ inductive Intrinsic where
   the parameter's type: only `std` can build an `Abort` (`perm.struct`). -/
   | abort
   | mem (op : MemOp)
+  | atomic (op : AtomicOp)
   deriving Repr, DecidableEq, Inhabited
 
 /-- The operation takes a proof that its result is exact. -/

@@ -621,9 +621,18 @@ impl<'p> Fx<'_, 'p> {
     /// The function a target names, its type arguments, the evidence for its
     /// bounds there, and its declaration, or nothing for an erased function.
     fn resolve(&mut self, f: &c::Target) -> Result<Option<Called<'p>>> {
+        let (g, types, evs) = self.callee_at(f)?;
+        let Some(sig) = self.read_sig(&g) else {
+            return Ok(None);
+        };
+        Ok(Some(Called { g, types, evs, sig }))
+    }
+
+    /// The function a target names, its type arguments and its evidence.
+    fn callee_at(&self, f: &c::Target) -> Result<Resolved3> {
         let types: c::List<Ty> = f.types.iter().map(|t| self.close(t)).collect();
         let evs: c::List<c::Ev> = f.evidence.iter().map(|e| self.close_evidence(e)).collect();
-        let (g, types, evs) = match &f.callee {
+        Ok(match &f.callee {
             Callee::Fn { g } => (*g, types, evs),
             Callee::Member {
                 r#trait, args, m, ..
@@ -631,11 +640,7 @@ impl<'p> Fx<'_, 'p> {
                 let args: Vec<Ty> = args.iter().map(|t| self.close(t)).collect();
                 member_fn(self.cx, r#trait, &args, m, types, evs)?
             }
-        };
-        let Some(sig) = self.read_sig(&g) else {
-            return Ok(None);
-        };
-        Ok(Some(Called { g, types, evs, sig }))
+        })
     }
 
     /// The signature of what a call runs, at its type arguments.
@@ -652,6 +657,41 @@ impl<'p> Fx<'_, 'p> {
         };
         let sig = self.signature_at(&f)?;
         Ok(Some((f.g.to_string(), f.types, f.evs, sig)))
+    }
+
+    /// `hold x = f(..)` of an erased accessor (`fn.erase`): the call is
+    /// removed, and `x` names places that have no run-time part. False
+    /// where `f` is not erased.
+    fn hold_erased(&mut self, x: &str, f: &c::Target) -> Result<bool> {
+        // A bound's member has no implementation chosen in a shared body.
+        if let Callee::Member { args, .. } = &f.callee
+            && args.iter().any(|t| shared::mentions_param(&self.close(t)))
+        {
+            return Ok(false);
+        }
+        let (g, types, evs) = self.callee_at(f)?;
+        let Some(sig) = self.cx.erased_signature(&g) else {
+            return Ok(false);
+        };
+        let sig = std::borrow::Cow::Borrowed(sig);
+        let sig = self.signature_at(&Called { g, types, evs, sig })?;
+        let FnResult::Places { components } = &sig.ret else {
+            return Err(unsupported("a hold of a call that yields no place"));
+        };
+        for (_, t) in components {
+            if self.rty(t)?.is_runtime() {
+                return Err(unsupported("an erased accessor of a runtime place"));
+            }
+        }
+        let bind = match components.as_slice() {
+            [(_, t)] => Bind::Erased(t.clone()),
+            _ => Bind::Split(
+                vec![None; components.len()],
+                Ty::tuple(components.iter().map(|c| c.1.clone()).collect()),
+            ),
+        };
+        self.names.insert(x.to_string(), bind);
+        Ok(true)
     }
 
     fn args(&mut self, params: &[(String, (CMode, Ty))], args: &[CArg]) -> Result<Vec<Arg>> {
@@ -1247,6 +1287,128 @@ impl<'p> Fx<'_, 'p> {
         Ok(Value::Struct(self.type_id(rt).0, vec![Operand::Read(x)]))
     }
 
+    /// The order that a type is (`Erase.orderOf`, `mach.atomic`).
+    fn order_of(&self, t: &Ty) -> Result<c::Order> {
+        let Ty::Named { name, .. } = t else {
+            return Err(unsupported("an atomic step whose order is not known"));
+        };
+        declared(&self.cx.p.structs, name)
+            .and_then(|d| d.order)
+            .ok_or_else(|| unsupported("an atomic step whose order is not one"))
+    }
+
+    /// An atomic step (`Erase.atomicStep`, `mach.atomic`) at the types `ins`
+    /// of its parameters. The first arguments are the pointer and the values;
+    /// its orders are types, and nothing after them has a run-time part. A
+    /// `relaxed` fence does nothing.
+    fn atomic_step(
+        &mut self,
+        op: c::AtomicOp,
+        ins: &[Ty],
+        ret: &FnResult,
+        args: Vec<Arg>,
+    ) -> Result<Value> {
+        use c::{AtomicOp as A, Order as O};
+        let first = op.places() + op.values();
+        let orders = (ins.iter().skip(first).take(op.orders()))
+            .map(|t| self.order_of(t))
+            .collect::<Result<Vec<_>>>()?;
+        let Some(&order) = orders.first() else {
+            return Err(unsupported("an atomic step without its order"));
+        };
+        if op == A::Fence {
+            if order != O::Relaxed {
+                self.emit(Stmt::Fence(order));
+            }
+            return self.atomic_result(ret, vec![]);
+        }
+        let Some(Ty::Ptr { target }) = ins.first() else {
+            return Err(unsupported("an atomic step without its place"));
+        };
+        let known = match &**target {
+            Ty::Int { width, .. } => *width <= 64,
+            Ty::Bool => !matches!(op, A::Add | A::Sub | A::Min | A::Max),
+            Ty::Ptr { .. } => matches!(op, A::Load | A::Store | A::Swap | A::CompareExchange),
+            _ => false,
+        };
+        if !known {
+            return Err(unsupported("an atomic step on a value of this type"));
+        }
+        // a load leaves nothing, and a store takes nothing
+        let loads = |o: &O| !matches!(o, O::Release | O::AcqRel);
+        let fits = match op {
+            A::Load => loads(&order),
+            A::Store => !matches!(order, O::Acquire | O::AcqRel),
+            A::CompareExchange => orders[1..].iter().all(loads),
+            _ => true,
+        };
+        if !fits {
+            return Err(unsupported("an atomic step that has no such order"));
+        }
+        let mut operands = (args.into_iter().take(first))
+            .map(|a| match a {
+                Arg::Value(o) => Ok(o),
+                _ => Err(unsupported("an atomic step on a borrowed place")),
+            })
+            .collect::<Result<Vec<_>>>()?
+            .into_iter();
+        let Some(Operand::Read(p)) = operands.next() else {
+            return Err(unsupported(
+                "an atomic step on a pointer that is not read from a place",
+            ));
+        };
+        let at = p.then(Proj::Deref);
+        let value = operands.next();
+        if op == A::Store {
+            self.emit(Stmt::Atomic {
+                op,
+                order,
+                old: None,
+                at,
+                value,
+            });
+            return self.atomic_result(ret, vec![]);
+        }
+        let old = Place::local(self.temp(self.rty(target)?));
+        if let (A::CompareExchange, [_, failed], Some(expected), Some(new)) =
+            (op, orders.as_slice(), value.clone(), operands.next())
+        {
+            let done = Place::local(self.temp(RTy::bool()));
+            self.emit(Stmt::CompareExchange {
+                order,
+                failed: *failed,
+                done: done.clone(),
+                old: old.clone(),
+                at,
+                expected,
+                new,
+            });
+            return self.atomic_result(ret, vec![Operand::Read(done), Operand::Read(old)]);
+        }
+        self.emit(Stmt::Atomic {
+            op,
+            order,
+            old: Some(old.clone()),
+            at,
+            value,
+        });
+        self.atomic_result(ret, vec![Operand::Read(old)])
+    }
+
+    /// What an atomic step gives: `parts` are the parts of `ret` that have a
+    /// run-time form.
+    fn atomic_result(&mut self, ret: &FnResult, parts: Vec<Operand>) -> Result<Value> {
+        if parts.is_empty() {
+            return Ok(Value::Use(Operand::Unit));
+        }
+        let rt = result_rty(self.cx, ret)?;
+        match (&*rt, parts.as_slice()) {
+            (RTyKind::Tuple(_), _) => Ok(Value::Struct(self.type_id(rt).0, parts)),
+            (_, [o]) => Ok(Value::Use(o.clone())),
+            _ => Err(unsupported("an atomic step with the wrong result")),
+        }
+    }
+
     /// A primitive operation: its runtime arguments are its operands, and
     /// its proofs, if any, are erased already (`core.check.prim`).
     /// Mark the storage of a `static mut` as held, giving whether it was
@@ -1274,6 +1436,9 @@ impl<'p> Fx<'_, 'p> {
         ret: &FnResult,
         args: Vec<Arg>,
     ) -> Result<Value> {
+        if let c::Intrinsic::Atomic { op } = i {
+            return self.atomic_step(op, ins, ret, args);
+        }
         if let c::Intrinsic::Mem {
             op: c::MemOp::LeaveInline,
         } = i
@@ -2082,12 +2247,14 @@ impl<'p> Fx<'_, 'p> {
         args: &[CArg],
         out: &mut Vec<StmtId>,
     ) -> Result<()> {
-        if self.hold_shared(x, f, args, out)? {
+        if self.hold_erased(x, f)? || self.hold_shared(x, f, args, out)? {
             return Ok(());
         }
         let start = self.stmts.len();
         let Some(f) = self.resolve(f)? else {
-            return Err(unsupported("an erased accessor"));
+            return Err(unsupported(
+                "a call of a function the program does not declare",
+            ));
         };
         if self.cx.shares(&f.g, &f.sig, &f.types, &f.evs) {
             let sig = shared_sig(self.cx, Some(f.sig))?;

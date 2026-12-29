@@ -3372,6 +3372,8 @@ fn elaborate_with_reads(
                         Some(c::Intrinsic::Mem { op }) => {
                             matches!(op, c::MemOp::SizeOf | c::MemOp::AlignOf)
                         }
+                        // so is an atomic step's (`mach.atomic.step`)
+                        Some(c::Intrinsic::Atomic { .. }) => false,
                         i => i.is_some(),
                     } =>
                 {
@@ -3600,6 +3602,7 @@ fn elaborate_with_reads(
                 phantom: s.phantom,
                 sealed: s.sealed.clone(),
                 align: s.align.as_ref().map(logic::core_len),
+                order: d.lang.as_deref().and_then(atomic_order),
             };
             Ok(Elaborated::Struct(s))
         }
@@ -8503,6 +8506,10 @@ impl Types<'_> {
             Some(item) if f.body.is_none() && mem_intrinsic(item).is_some() => {
                 mem_intrinsic(item).map(|op| c::Intrinsic::Mem { op })
             }
+            // an atomic step (`mach.atomic`)
+            Some(item) if f.body.is_none() && atomic_op(item).is_some() => {
+                atomic_op(item).map(|op| c::Intrinsic::Atomic { op })
+            }
             Some(item) => match intrinsic_of_lang_item(item, self.d.ty(f.ret)) {
                 Some((i, ty))
                     if f.body.is_none()
@@ -8921,10 +8928,43 @@ fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
         "mem.via" | "mem.static_read" => c::MemOp::Via,
         "mem.via_mut" | "mem.static_write" => c::MemOp::ViaMut,
         "mem.load" => c::MemOp::Load,
-        "mem.take" => c::MemOp::Take,
-        "mem.store" => c::MemOp::Store,
+        "mem.take" | "mem.finish" => c::MemOp::Take,
+        "mem.store" | "mem.begin" => c::MemOp::Store,
         "mem.size_of" => c::MemOp::SizeOf,
         "mem.align_of" => c::MemOp::AlignOf,
+        _ => return None,
+    })
+}
+
+/// The atomic step a bodyless function of `foundation::corp::atomic` is, by
+/// its language item (`mach.atomic`).
+fn atomic_op(item: &str) -> Option<c::AtomicOp> {
+    use c::AtomicOp as A;
+    Some(match item.strip_prefix("atomic.")? {
+        "load" => A::Load,
+        "store" => A::Store,
+        "swap" => A::Swap,
+        "compare_exchange" => A::CompareExchange,
+        "fetch_add" => A::Add,
+        "fetch_sub" => A::Sub,
+        "fetch_and" => A::And,
+        "fetch_or" => A::Or,
+        "fetch_xor" => A::Xor,
+        "fetch_min" => A::Min,
+        "fetch_max" => A::Max,
+        "fence" => A::Fence,
+        _ => return None,
+    })
+}
+
+/// The order of atomic steps a struct stands for, by its language item.
+fn atomic_order(item: &str) -> Option<c::Order> {
+    Some(match item.strip_prefix("order.")? {
+        "relaxed" => c::Order::Relaxed,
+        "acquire" => c::Order::Acquire,
+        "release" => c::Order::Release,
+        "acq_rel" => c::Order::AcqRel,
+        "seq_cst" => c::Order::SeqCst,
         _ => return None,
     })
 }

@@ -5714,6 +5714,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         failure: crate::queries::RequirementFailure,
     ) {
         use crate::queries::RequirementFailure as F;
+        let lacks = match failure {
+            F::Send(i) => self.why_local(arguments[i]),
+            _ => None,
+        };
         let (message, label, note, help, declaration) = match failure {
             F::Copy(i) | F::Discard(i) | F::Send(i) => {
                 let class = match failure {
@@ -5805,7 +5809,23 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let d = Diagnostic::new(codes::GENERIC_REQUIREMENT, message, span, label);
         let d = self.point(d, callee.file, declaration, note).help(help);
-        self.report(d);
+        self.report(d.noted(lacks));
+    }
+
+    /// Why `t` lacks `Send` (`types.class.send`), for a note.
+    fn why_local(&mut self, t: Ty) -> Option<String> {
+        let t = self.zonk(t);
+        let (cx, f) = (self.cx, &self.f);
+        let show = |s: &Types<'_>, t| crate::show_in(&cx.reader, s, &f.generics, t);
+        crate::send::why(
+            &cx.reader,
+            cx.sigs,
+            &mut self.tys,
+            Some(f),
+            &f.generics,
+            t,
+            show,
+        )
     }
 
     // ---- statements ------------------------------------------------------
@@ -14698,6 +14718,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
     ) {
         use crate::queries::RequirementFailure as F;
         let shown = self.show(any);
+        let lacks = match failure {
+            F::Send(i) => self.why_local(witnesses[i]),
+            _ => None,
+        };
         let (message, i) = match failure {
             F::Endless(k) => {
                 self.endless_requirement(&required[k].1, span);
@@ -14756,6 +14780,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .note(format!(
                 "a value of `{shown}` hides a type that satisfies the bound of `{name}`"
             ))
+            .noted(lacks)
             .help(help),
         );
     }
