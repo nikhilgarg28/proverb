@@ -11394,9 +11394,39 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let claim = first_expr(source)?;
             return (unparen(claim).kind() != K::Hole).then_some((claim, false));
         }
-        let proof = self.stated_proposition(source)?;
-        let claim = proposition_of(&self.cx.reader, self.file, proof)?;
-        Some((claim, self.is_needed_fact(source)))
+        if let Some(proof) = self.stated_proposition(source) {
+            let claim = proposition_of(&self.cx.reader, self.file, proof)?;
+            return Some((claim, self.is_needed_fact(source)));
+        }
+
+        // Inference precedes checking the argument, so a declaration
+        // inside this block is not in `stated` yet. Read just its written
+        // annotation. Visit direct statements along the same tail path,
+        // never initializers, and identify the binding by resolution.
+        let mut block = unparen(arg);
+        if block.kind() != K::Block || source.kind() != K::PathExpr {
+            return None;
+        }
+        let [seg] = segments(source)[..] else {
+            return None;
+        };
+        let reader = &self.cx.reader;
+        let Some(Def::Local(local)) = reader.def(self.file, seg.index()) else {
+            return None;
+        };
+        while block.kind() == K::Block {
+            for stmt in block.children().filter(|c| c.kind() == K::LetStmt) {
+                if let Some(pat) = stmt.child(K::IdentPat)
+                    && let Some(id) = pat.child(K::Ident)
+                    && id.index() == local.decl
+                {
+                    let claim = proposition_of(reader, self.file, stmt.proof_annotation()?)?;
+                    return Some((claim, false));
+                }
+            }
+            block = unparen(block_tail(block)?);
+        }
+        None
     }
 
     /// The proof type written for what `arg` names: a parameter or a local of
