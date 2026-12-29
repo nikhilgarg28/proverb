@@ -1,68 +1,5 @@
-// Reference program for RFC 0181. These are local definitions. The
-// client uses the current explicit projections and a typed intermediate.
-use std::logical::{List, length, read_at, trans};
-
-pub prop RangeEq<X: Logical + Copy>(a: List<X>, u: Nat, b: List<X>, w: Nat, n: Nat) {
-    ByIndex => {
-        u + n <= length(a) && w + n <= length(b)
-            && forall |i: Nat|
-                i < n ==> read_at(a, u + i, _) === read_at(b, w + i, _)
-    }
-}
-
-pub logic fn compose<
-    X: Logical + Copy,
-    a: List<X>, u: Nat,
-    b: List<X>, w: Nat,
-    c: List<X>, z: Nat, n: Nat
->(
-    ab: @(RangeEq(a, u, b, w, n)),
-    bc: @(RangeEq(b, w, c, z, n)),
-) -> @(RangeEq(a, u, c, z, n)) {
-    let RangeEq::ByIndex @ (a_fits, _, left) = ab;
-    let RangeEq::ByIndex @ (_, c_fits, right) = bc;
-    RangeEq::ByIndex @ (a_fits, c_fits, |i: Nat, h: @(i < n)| {
-        let ab_i: @(read_at(a, u + i, _) === read_at(b, w + i, _)) = left(i, h);
-        let bc_i: @(read_at(b, w + i, _) === read_at(c, z + i, _)) = right(i, h);
-        trans(ab_i, bc_i)
-    })
-}
-
-pub logic fn join<
-    X: Logical + Copy,
-    a: List<X>, u: Nat, b: List<X>, w: Nat, m: Nat, p: Nat, q: Nat, n: Nat
->(
-    left: @(RangeEq(a, u, b, w, m)),
-    right: @(RangeEq(a, p, b, q, n)),
-) -> @(RangeEq(a, u, b, w, m + n)) needs(@(u + m === p), @(w + m === q)) {
-    let RangeEq::ByIndex @ (_, _, first) = left;
-    let RangeEq::ByIndex @ (_, _, second) = right;
-    RangeEq::ByIndex @ (_, _, |i, _p| {
-        if decide!(i < m) {
-            first(i, _)
-        } else {
-            let j: Nat = i - m;
-            let _ix: @(p + j === u + i) = _;
-            let _iy: @(q + j === w + i) = _;
-            let _same = second(j, _);
-            prove!(_) by |g: std::proof::Goal| g.search(names!())
-        }
-    })
-}
-
-pub logic fn at<
-    X: Logical + Copy,
-    a: List<X>, u: Nat,
-    b: List<X>, w: Nat, n: Nat, j: Nat
->(
-    same: @(RangeEq(a, u, b, w, n)),
-    inside: @(j < n),
-) -> @(read_at(a, u + j, _) === read_at(b, w + j, _))
-    needs(@(u + j < length(a)), @(w + j < length(b)))
-{
-    let RangeEq::ByIndex @ (_, _, cells) = same;
-    cells(j, inside)
-}
+use std::logical::{List, length, read_at, snapshots, congr};
+use std::logical::range_eq::{RangeEq, compose, join, at, to_sublist, from_sublist};
 
 logic fn empty<a: List<Nat>, b: List<Nat>>()
     -> @(RangeEq(a, length(a), b, length(b), 0))
@@ -107,9 +44,9 @@ logic fn reassembled<
 }
 
 logic fn byte<s: Snap<[u8]>, i: Nat>(
-    bound: @(i < length(std::logical::snapshots<u8>(s))),
+    bound: @(i < length(snapshots<u8>(s))),
 ) -> Snap<u8> {
-    read_at(std::logical::snapshots<u8>(s), i, bound)
+    read_at(snapshots<u8>(s), i, bound)
 }
 
 logic fn use_list_methods(a: List<Nat>, b: List<Nat>) -> List<Nat> {
@@ -117,4 +54,27 @@ logic fn use_list_methods(a: List<Nat>, b: List<Nat>) -> List<Nat> {
     let part = a.take(4).drop(1).sublist(0, 2);
     let edited = part.push(0).set(1, 2).modify(0, |x: Nat| x + 1);
     edited.splice(0, 1, b).project(|x: Nat| x + 1)
+}
+
+// The intermediate list need not have an element comparison.
+logic fn selected<X: Logical + Copy, a: List<X>, b: List<X>, u: Nat, w: Nat, n: Nat>(
+    ab: @(RangeEq(a, u, b, w, n)),
+) -> @(a.sublist(u, u + n) === b.sublist(w, w + n)) {
+    to_sublist(ab)
+}
+
+logic fn recover<a: List<Nat>, b: List<Nat>, u: Nat, w: Nat, n: Nat>(
+    ab: @(a.sublist(u, u + n) === b.sublist(w, w + n)),
+    af: @(u + n <= length(a)), bf: @(w + n <= length(b)),
+) -> @(RangeEq(a, u, b, w, n)) {
+    from_sublist(ab, af, bf)
+}
+
+// Nesting is ordinary congruence, even if the inner interval is empty.
+logic fn nested<a: List<Nat>, b: List<Nat>, u: Nat, w: Nat, n: Nat>(
+    ab: @(RangeEq(a, u, b, w, n)),
+    i: Nat, j: Nat,
+) -> @(a.sublist(u, u + n).sublist(i, j) === b.sublist(w, w + n).sublist(i, j)) {
+    let whole: @(a.sublist(u, u + n) === b.sublist(w, w + n)) = to_sublist(ab);
+    congr(whole, |xs: List<Nat>| xs.sublist(i, j))
 }

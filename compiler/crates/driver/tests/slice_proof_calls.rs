@@ -1,12 +1,12 @@
-//! RFC 0181 baseline. Exercise the existing language without injecting
-//! lemmas into std or making snapshot methods available to the caller.
+//! RFC 0181. Check the std interface, then exercise the same source
+//! across a mutable package boundary to test incremental invalidation.
 
 #[path = "common/workspace.rs"]
 mod workspace;
 use workspace::Workspace;
 
 #[test]
-fn local_range_lemmas_check_both_offsets_and_the_end_of_the_range() {
+fn standard_range_lemmas_check_both_offsets_and_the_end_of_the_range() {
     let workspace = Workspace::new();
     let good = include_str!("slice_proof_calls.prvb");
     let check = |source: &str| {
@@ -53,7 +53,23 @@ fn local_range_lemmas_check_both_offsets_and_the_end_of_the_range() {
             "one past the slice",
             good.replace("bound: @(i < length", "bound: @(i <= length"),
         ),
+        (
+            "clipped destination cannot recover the requested count",
+            good.replace("bf: @(w + n <= length(b))", "bf: @(w + n <= length(b) + 1)")
+                .replace(
+                    "from_sublist(ab, af, bf)",
+                    "from_sublist<Nat, a, u, b, w, n>(ab, af, _)",
+                ),
+        ),
+        (
+            "different inner offsets",
+            good.replace(
+                "b.sublist(w, w + n).sublist(i, j)",
+                "b.sublist(w, w + n).sublist(i + 1, j)",
+            ),
+        ),
     ] {
+        assert_ne!(source, good, "{change} must exercise its edit");
         let result = check(&source);
         let error = String::from_utf8_lossy(&result.stderr);
         assert!(
@@ -80,10 +96,8 @@ facts = { path = "../facts", public = true }
     );
     // Use the same proofs as the local control, across a public boundary.
     let source = include_str!("slice_proof_calls.prvb");
-    let (lib, calls) = source.split_at(source.find("logic fn empty").unwrap());
-    let client = format!(
-        "use std::logical::{{List, length, read_at}};\nuse facts::{{RangeEq, compose, join, at}};\n{calls}"
-    );
+    let lib = include_str!("../../../../std/range_eq.prvb");
+    let client = source.replace("std::logical::range_eq::", "facts::");
     let check = |lib: &str, app: &str, error: Option<&str>| {
         w.write("facts/src/lib.prvb", lib);
         w.write("client/src/lib.prvb", app);
