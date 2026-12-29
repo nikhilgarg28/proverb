@@ -1899,7 +1899,11 @@ impl<'a> Emit<'a> {
             // a struct written in logic is built there, as a logical
             // value: its fields are terms (a closure among them)
             let built = m == Mode::Val && a.kind() == K::StructExpr;
-            args.push(if logical || built {
+            // A selected view is itself a logical call. This includes
+            // nominal targets such as List, whose compact kind alone
+            // does not distinguish logical from runtime records.
+            let projected = self.body.views.contains_key(&a.index());
+            args.push(if logical || built || projected {
                 // a logical value has no place: `&v` passed to a borrowed
                 // parameter is `v` itself, as a borrowed parameter of a
                 // logical type reads its argument's value
