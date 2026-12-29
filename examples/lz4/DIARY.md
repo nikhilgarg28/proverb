@@ -156,6 +156,24 @@ round-trip proof show `out[x20] === input[x20]`. I can tell the two
 buffers apart now. I still have to work out what `x20` stands for.
 
 
+### Finding a pending body before linking
+
+After [#973](https://github.com/nikhilgarg28/proverb/pull/973) supplied
+`checked_add`, I tried a different method with a pending implementation.
+
+```proverb
+fn helper() { let _answer = 2u32.checked_sub(1u32); }
+fn main() { helper(); }
+```
+
+`proverb check` now reports W0007 on the call and shows the corresponding
+declaration in `std/prim.prvb`. With `--deny-warnings` it fails. If I
+remove the call to `helper` or remove `main` entirely, the same helper
+still checks even with warnings denied. I can keep experimenting with
+a signature and find out as soon as the executable would need its body.
+The driver tests also move the call between lines, check JSON after
+the edit and confirm that `build` still rejects the reachable case.
+
 ### Runtime and checking cost
 
 A small refactor to help the checker made a big difference to generated

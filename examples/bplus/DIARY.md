@@ -121,6 +121,24 @@ equality and individual reads, given equal lengths. The driver tests
 exercise a custom element model that ignores a serial number. Two arrays
 can compare equal while retaining distinct serials after the call.
 
+I also checked that asking for the contract does not expand the array.
+I substituted 0, 2, 64, 32,768 and 262,144 for `N` in this one-file test
+and ran `proverb check --threads 1 --deny-warnings` five times per case.
+
+```proverb
+fn same(a: &[u32; N], b: &[u32; N]) -> (r: bool)
+    gives(@(r <==> a == b))
+{
+    a == b
+}
+```
+
+Every length checked. Changing only the body to `a != b` gave P0312 at
+every length. From 2 to 262,144, median process CPU time went from 126 to
+124 ms for success and 118 to 116 ms for failure. The 64-element positive
+case was noisier at 179 ms. This measures the client's proof. Comparing
+two equal arrays at runtime still visits every element.
+
 ## Carrying a bound through a branch
 
 I retested [the descent](src/index.prvb#L18) on
