@@ -16818,17 +16818,13 @@ impl<'a> Body<'a> {
                 let p = self.place(place)?;
                 Ok(match mode {
                     t::UseMode::Copy => c::Operand::Copy { p },
-                    t::UseMode::Move if self.opaque.is_empty() => {
-                        self.moved(e.node, &p)?;
-                        c::Operand::Move { p }
-                    }
                     t::UseMode::Move => {
                         // A dependent field type may read the whole owner.
                         // Capture it before moving the field unpacks that owner.
                         let ty = self.ty(e)?;
                         self.note_opaque_read(e.node, &p);
                         self.moved(e.node, &p)?;
-                        // The opaque source type may hide Copy. Core sees
+                        // An opaque or associated type may hide Copy. Core sees
                         // the representation and forbids moving a Copy
                         // place, so read it once and consume the source.
                         if self.copy(&ty) {

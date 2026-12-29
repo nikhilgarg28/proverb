@@ -498,3 +498,27 @@ fn main() {{}}
         );
     }
 }
+
+#[test]
+fn a_fixed_associated_item_can_be_copy_without_an_opaque_result() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        r#"
+fn sum<I: Iterator<Item = u32>>(source: I) -> u32 needs(&I::Needs) {
+    let mut total = 0u32;
+    for x in source {
+        total = total.wrapping_add(x);
+    }
+    total
+}
+fn main() {}
+"#,
+    );
+    let out = w.run(&["check", "main.prvb"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
