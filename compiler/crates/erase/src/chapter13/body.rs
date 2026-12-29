@@ -771,7 +771,7 @@ impl Fx<'_, '_> {
         if rt == RTy::unit() || !rt.is_runtime() {
             return Ok(self.empty_place());
         }
-        let tuple = Place::local(self.temp(rt.clone()));
+        let tuple = Place::local(self.temp(rt));
         let sid = self.type_id(rt).0;
         let values = parts.iter().cloned().map(Operand::Read).collect();
         self.emit(Stmt::Assign(tuple.clone(), Value::Struct(sid, values)));
@@ -3299,7 +3299,7 @@ impl Fx<'_, '_> {
                 let place = held(slice).element(Index::Literal(0));
                 self.emit(Stmt::Assign(first.clone(), Value::Address(place)));
                 let pointer = RTy::ptr(self.rty(target)?);
-                let to = self.type_id(pointer.clone());
+                let to = self.type_id(pointer);
                 let text = Place::local(self.temp(pointer));
                 let cast = Value::PointerCast(Operand::Read(first), to);
                 self.emit(Stmt::Assign(text.clone(), cast));
@@ -3309,7 +3309,7 @@ impl Fx<'_, '_> {
                 let whole = RTy::ptr(self.types[self.locals[text.local.0].ty.0]);
                 let address = Place::local(self.temp(whole));
                 self.emit(Stmt::Assign(address.clone(), Value::Address(held(text))));
-                let to = self.type_id(bytes.clone());
+                let to = self.type_id(bytes);
                 let first = Place::local(self.temp(bytes));
                 let cast = Value::PointerCast(Operand::Read(address), to);
                 self.emit(Stmt::Assign(first.clone(), cast));
