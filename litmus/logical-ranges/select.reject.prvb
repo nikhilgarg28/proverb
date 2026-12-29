@@ -1,0 +1,11 @@
+//~ question: Does an upper bound suffice without endpoint order?
+//~ spec: logic.index.sublist
+//~ rfc: 0189
+use std::logical::List;
+
+logic fn part<X: Logical>(xs: List<X>, lo: Nat, hi: Nat,
+    fits: @(hi <= xs.len()),
+) -> List<X> {
+    xs[lo..hi] //~ error[P0312]: no fact in scope proves what this needs
+}
+//~ if-run: a reversed interval could pass as a complete selection

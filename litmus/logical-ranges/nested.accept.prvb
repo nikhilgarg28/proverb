@@ -1,0 +1,9 @@
+//~ question: Can a selected list be indexed using its own length?
+//~ spec: logic.index.sublist
+//~ rfc: 0189
+use std::logical::List;
+
+logic fn again(xs: List<Nat>, hi: Nat, fits: @(hi <= xs.len())) -> List<Nat> {
+    let prefix = xs[..hi];
+    prefix[0..prefix.len()]
+}

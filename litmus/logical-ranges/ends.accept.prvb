@@ -1,0 +1,10 @@
+//~ question: Are the whole list, a prefix and an empty suffix at the end valid?
+//~ spec: logic.index.sublist
+//~ rfc: 0189
+use std::logical::List;
+
+logic fn ends(xs: List<Nat>) -> List<Nat> {
+    let all = xs[..];
+    let _prefix = xs[..xs.len()];
+    all[all.len()..]
+}
