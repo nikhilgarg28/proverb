@@ -1,0 +1,19 @@
+{
+  "question": "May a total implementation omit the partial comparison?",
+  "spec": [
+    "gen.std.logical",
+    "gen.std",
+    "gen.std.compare",
+    "logic.eq.equiv"
+  ],
+  "rfc": "0184",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::cmp::{Ord, PartialOrd, Ordering};\nuse std::logical::{ModelOf, PartialOrder};\nstruct Id { n: u32 }\nimpl Model for Id {\n    type M = Nat;\n    logic fn model(s: Snap<Self>) -> Nat { u32::model(s.n) }\n}\nimpl PartialEq for Id {\n    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) { self.n == other.n }\n}\nimpl Eq for Id {}\nimpl Ord for Id {\n    fn cmp(&self, other: &Self) -> (r: Ordering)\n        gives(\n            @(match r {\n                Ordering::Less => <ModelOf<Self> as PartialOrder>::le(self, other)\n                    && !<ModelOf<Self> as PartialOrder>::le(other, self)\n                    && !(self == other),\n                Ordering::Equal => self == other && <ModelOf<Self> as PartialOrder>::le(self, other)\n                    && <ModelOf<Self> as PartialOrder>::le(other, self),\n                Ordering::Greater => <ModelOf<Self> as PartialOrder>::le(other, self)\n                    && !<ModelOf<Self> as PartialOrder>::le(self, other)\n                    && !(self == other),\n            }),\n        ) { self.n.cmp(&other.n) }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "PartialOrd"
+  }
+}

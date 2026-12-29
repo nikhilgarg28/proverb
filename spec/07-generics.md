@@ -190,7 +190,8 @@ Relations on logical types are traits whose members are logic fns.
 |---|---|
 | `PartialEquiv` | `equiv(a, b) -> Prop`; symmetric and transitive. It is what `==` means on the type |
 | `Equiv: PartialEquiv` | Reflexive as well |
-| `TotalOrder: Equiv` | `le(a, b) -> Prop`; a total order whose two-way case is `equiv` |
+| `PartialOrder: PartialEquiv` | `le(a, b) -> Prop` is transitive. Both directions hold together exactly when `a == b`. |
+| `TotalOrder: Equiv + PartialOrder` | The inherited relation is total and decidable. It is reflexive by equivalence. |
 
 The laws hold of every value of the logical type, not only of models that
 some runtime value has. `Int`, `Nat`, `Bool` and the bounded integers
@@ -208,8 +209,8 @@ the model's relation and are proved once, on the model type.
 |---|---|---|
 | `PartialEq` | `Model`, with `ModelOf<Self>: PartialEquiv` | `eq(&self, other)` returns whether the models are equivalent: `r <==> self == other` |
 | `Eq` | `PartialEq`, with `ModelOf<Self>: Equiv` | Nothing more to run |
-| `Ord` | `Eq`, with `ModelOf<Self>: TotalOrder` | `cmp` agrees with the model's order, and is `Equal` exactly when the models are equivalent |
-| `PartialOrd` | `PartialEq` | `partial_cmp` agrees with a partial order on the model |
+| `Ord` | `Eq + PartialOrd`, with `ModelOf<Self>: TotalOrder` | `cmp` agrees with the model's order, and is `Equal` exactly when the models are equivalent |
+| `PartialOrd` | `PartialEq`, with `ModelOf<Self>: PartialOrder` | `partial_cmp` and the four comparisons agree with the model relation (`gen.std.compare`) |
 | `Clone` | `Model` | The clone's model is the same as the original's: `r === self` |
 | `Hash` | `Model` | A logic fn `trace` gives the sequence of events a model feeds to a hasher. `hash` feeds exactly that, and equivalent models have the same trace |
 
@@ -217,6 +218,27 @@ the model's relation and are proved once, on the model type.
 not the snapshot: a cloned vector may have another capacity. Unequal models
 may have equal traces. Floats implement `PartialEq` and `PartialOrd` and
 neither `Eq` nor `Ord`; their model is opaque in the logic.
+
+r[gen.std.compare]
+For operands with models `a` and `b`, let `p` mean `le(a,b)` and `q`
+mean `le(b,a)` from the model's single `PartialOrder`. Each result of
+`partial_cmp` establishes the corresponding row, including the equality
+fact. Each implementation proves the contract for every return.
+
+| Result | p | q | a == b |
+|---|---|---|---|
+| `Some(Less)` | true | false | false |
+| `Some(Equal)` | true | true | true |
+| `Some(Greater)` | false | true | false |
+| `None` | false | false | false |
+
+The Boolean results of `lt`, `le`, `gt` and `ge` are respectively
+equivalent to `p && !(a == b)`, `p`, `q && !(a == b)` and `q`.
+An incomparable pair makes all four false. For `Ord`, `cmp` establishes
+the same facts as the row for its result wrapped in `Some`. Totality
+excludes `None`. The two returned orderings must agree for the same
+operand models. This follows from the two contracts and requires no
+further implementation member. Equivalence need not be model identity.
 
 r[gen.std.equality]
 Tuples of up to 12 components ([gen.std.tuple-impl](#gen.std.tuple-impl)),
