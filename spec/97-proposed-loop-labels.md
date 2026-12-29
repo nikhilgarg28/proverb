@@ -109,9 +109,9 @@ next pass. The scopes that `break 'a` leaves end as at
 The end of the block is a merge (`elab.join`) of its own last statement, if
 that can finish, and of every `break 'a`. Where only one of these ways
 arrives, all that it knows of the value and the places is known after the
-block. Where several do, what each knows of its own value is lost, unlike
-after an `if` (`elab.join.value`), and a `gives` cannot speak of the
-value either (`ops.loop.gives`). Places are there as
+block. Where several do, only what every arriving path knows is
+known after the block (`logic.facts.exits`), as at an `if`. A `gives`
+cannot speak of the value (`ops.loop.gives`). Places are there as
 `values.open.join` says. A kept binding that some path assigns is a proof
 after the block if every path that arrives proves its template there. A
 fact from before the block stays known unless some path that arrives writes
@@ -248,8 +248,7 @@ the end of a labeled block (`ops.block.label`), each place written on some
 path that arrives there", and "assigned in some branch" and "known in only
 one branch" read "assigned on some such path" and "known on only one
 path". Which writes count is said by RFC 0132, accepted.
-`elab.join.value` stays about `if` alone. The table
-of chapter 14 gains the row "`'a: { body }` followed by more code | A join
+The table of chapter 14 gains the row "`'a: { body }` followed by more code | A join
 point that the end of `body` and each `break 'a` jump to".
 
 `syntax.lex.contextual`, revised: `needs` has its meaning also after the

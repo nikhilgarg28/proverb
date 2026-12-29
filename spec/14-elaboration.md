@@ -152,11 +152,6 @@ A plain local that is available on only some paths is merged as
 unavailable under `values.open.join`; it is not given a whole content
 parameter. Later source uses are diagnosed before core checking.
 
-r[elab.join.value]
-For a place written in the branches of an `if c`, the join point also
-receives the fact that the place's content equals `if c { t1 } else { t2 }`
-of its contents at the two jumps.
-
 r[elab.dict]
 Dictionary passing and specialization are two compilations of the same
 checked core program, chosen after it is checked. The core program has no

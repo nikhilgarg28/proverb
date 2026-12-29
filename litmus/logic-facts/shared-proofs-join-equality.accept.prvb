@@ -1,0 +1,8 @@
+//~ question: Can each branch return a value with a proof that it equals a conditional expression?
+//~ spec: logic.facts.exits
+
+fn f(c: bool, y: u32, z: u32) -> u32 {
+    let (x, h): (x: u32, @(x === if c { y } else { z })) = if c { (y, _) } else { (z, _) };
+    prove!(x === if c { y } else { z });
+    x
+}

@@ -209,6 +209,7 @@ when it is out of date.
 | [`_` uses a fact with two sides, `p \|\| q` or an `if`, only where the other facts rule one side out; it never proves a goal once for each side](hole-uses-a-side-only-when-the-other-is-impossible.md) | 2026-12-23 07:41Z | `logic.hole.ruled-out`, `logic.hole.fact` (RFC 0104, H2) | — |
 | [Element indices that evaluate to the same snapshot always overlap](identical-mutable-element-indices.md) | 2026-12-29 | `values.exclusive.elements` | — |
 | [An `if` on `cfg!` leaves out the branch that is not selected, and no signature contains `cfg!`](if-cfg-leaves-out-the-other-branch.md) | 2026-12-24 19:39Z | `cfg.helpers`, `cfg.placement` (proposed revisions) | — |
+| [Only common facts survive an if join](if-joins-keep-common-facts.md) | 2026-12-29 | `elab.join`, `logic.facts.exits`, `ops.block.label` | — |
 | [Impls on structural models (`ModelOf<Option<T>>`); `Maybe<T>` a separate logical type (RFC 0072)](impls-on-structural-models.md) | 2026-12-13 03:58Z | ch07 | D72 |
 | [Impls may restate contracts with their own logic fns unfolded (same contract); concrete callers see it](impls-restate-contracts-unfolded.md) | 2026-12-09 | ch41 | D33 |
 | [Impls restate full trait signatures, contracts included](impls-restate-full-trait-signatures.md) | 2026-12-09 | ch07 | D22 |
