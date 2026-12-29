@@ -1031,3 +1031,287 @@ logic fn cut_range<A: IntoBytes>(
     let view = project_view(xs, |v: Snap<A>| <A as Model>::model(v), lo, hi, ordered, bound);
     trans(sym(view), seen)
 }
+
+use foundation::mem::{byte_slice, reads_bytes, reads_one, same_list};
+use std::logical::Exists;
+
+// Projecting a byte to its natural number loses no information.
+logic fn inject(
+    a: Snap<[u8]>,
+    b: Snap<[u8]>,
+    same: @(
+        project(snapshots(a), |v: Snap<u8>| v.as_nat())
+            === project(snapshots(b), |v: Snap<u8>| v.as_nat())
+    ),
+) -> @(<[u8] as IntoBytes>::bytes(a) === <[u8] as IntoBytes>::bytes(b)) {
+    let x = snapshots(a);
+    let y = snapshots(b);
+    let f = |v: Snap<u8>| v.as_nat();
+    let _xy: @(project(x, f) === project(y, f)) = same;
+    let _la = project_length(x, f);
+    let _lb = project_length(y, f);
+    let pointwise: @(
+        forall |j: Nat|
+            forall |p: @(j < length(x))|
+                forall |q: @(j < length(y))| read_at(x, j, p) === read_at(y, j, q)
+    ) =
+        |j, p, q| {
+            let a: @(j < length(project(x, f))) = _;
+            let b: @(j < length(project(y, f))) = _;
+            let _left = project_read(x, f, j)(p, a);
+            let _right = project_read(y, f, j)(q, b);
+            let px = project(x, f);
+            let py = project(y, f);
+            let both: @(forall |p: @(j < length(py))| read_at(px, j, a) === read_at(py, j, p)) =
+                subst(
+                    _xy,
+                    |z: List<Nat>| forall |h: @(j < length(z))|
+                        read_at(px, j, a) === read_at(z, j, h),
+                    |_a| _,
+                );
+            let _both = both(b);
+            let _same: @(read_at(x, j, p).as_nat() === read_at(y, j, q).as_nat()) =
+                trans(sym(_left), trans(_both, _right));
+            foundation::mem::same_u8(read_at(x, j, p), read_at(y, j, q), _same)
+        };
+    let same_size = congr(_xy, |l: List<Nat>| length(l));
+    let eq = same_list(x)(y, trans(sym(_la), trans(same_size, _lb)), pointwise);
+    trans(byte_slice(a), trans(eq, sym(byte_slice(b))))
+}
+
+logic fn recover_snapshot<T: ?Discard + IntoBytes + TryFromBytes>(
+    input: Snap<T>,
+    dest: List<Nat>,
+    out: ModelOf<T>,
+    f: @(layout_fits<T>()),
+    valid: @(fits<T>(value_size<T>(input))),
+    copied: @(
+        forall |x: Snap<[u8]>|
+            project(snapshots(x), |v: Snap<u8>| v.as_nat()) === dest
+                ==> <[u8] as IntoBytes>::bytes(x) === T::bytes(input)
+    ),
+    b: Snap<[u8]>,
+    rest: @(
+        exists |y: Snap<T>|
+            project(snapshots(b), |v: Snap<u8>| v.as_nat()) === dest
+                && <T as Model>::model(y) === out
+                && T::reads(<[u8] as IntoBytes>::bytes(b), y)
+    ),
+) -> @(<T as Model>::model(input) === out) {
+    let Exists::Witness(y) @ facts = rest;
+    let _both: @(
+        project(snapshots(b), |v: Snap<u8>| v.as_nat()) === dest && <T as Model>::model(y) === out
+            && T::reads(<[u8] as IntoBytes>::bytes(b), y)
+    ) = facts;
+    let input_eq: @(project(snapshots(b), |v: Snap<u8>| v.as_nat()) === dest) = _;
+    let model_eq: @(<T as Model>::model(y) === out) = _;
+    let dec: @(T::reads(<[u8] as IntoBytes>::bytes(b), y)) = _;
+    let bytes = copied(b, input_eq);
+    let typed = subst(bytes, |z: List<Snap<u8>>| T::reads(z, y), dec);
+    let identity = reads_one<T>(T::bytes(input), input, y, reads_bytes<T>(input, valid), typed, f);
+    trans(congr(identity, |z: Snap<T>| <T as Model>::model(z)), model_eq)
+}
+
+logic fn eliminate<X: Logical + Copy>(
+    pred: X -> Prop,
+    q: Prop,
+    witness: @(exists |x: X| pred(x)),
+    k: @(forall |x: X| pred(x) ==> q),
+) -> @(q) {
+    let Exists::Witness(x) @ h = witness;
+    k(x, h)
+}
+
+logic fn recover_model<T: ?Discard + IntoBytes + TryFromBytes>(
+    input: Snap<T>,
+    dest: List<Nat>,
+    out: ModelOf<T>,
+    f: @(layout_fits<T>()),
+    valid: @(fits<T>(value_size<T>(input))),
+    copied: @(
+        forall |x: Snap<[u8]>|
+            project(snapshots(x), |v: Snap<u8>| v.as_nat()) === dest
+                ==> <[u8] as IntoBytes>::bytes(x) === T::bytes(input)
+    ),
+    read: @(reads_model<[u8], T>(dest, out)),
+) -> @(<T as Model>::model(input) === out) {
+    let goal = <T as Model>::model(input) === out;
+    eliminate<Snap<[u8]>>(
+        |x: Snap<[u8]>| exists |y: Snap<T>|
+            project(snapshots(x), |v: Snap<u8>| v.as_nat()) === dest
+                && <T as Model>::model(y) === out
+                && T::reads(<[u8] as IntoBytes>::bytes(x), y),
+        goal,
+        subst(
+            prove!(reads_model<[u8], T>(dest, out) === unfold!(reads_model<[u8], T>(dest, out))),
+            |p: Prop| p,
+            read,
+        ),
+        |b, rest| recover_snapshot<T>(input, dest, out, f, valid, copied, b, rest),
+    )
+}
+
+logic fn read_back<T: ?Discard + IntoBytes + TryFromBytes>(
+    input: Snap<T>,
+    dest: Snap<[u8]>,
+    out: ModelOf<T>,
+    f: @(layout_fits<T>()),
+    valid: @(fits<T>(value_size<T>(input))),
+    copied: @(<[u8] as IntoBytes>::bytes(dest) === T::bytes(input)),
+    read: @(reads_model<[u8], T>(project(snapshots(dest), |v: Snap<u8>| v.as_nat()), out)),
+) -> @(<T as Model>::model(input) === out) {
+    let d = project(snapshots(dest), |v: Snap<u8>| v.as_nat());
+    recover_model<T>(input, d, out, f, valid, |b, eq| trans(inject(b, dest, eq), copied), read)
+}
+
+// Keep the slice model explicit. Its elements have independent projections.
+logic fn recover_slice_snapshot<T: IntoBytes + TryFromBytes>(
+    input: Snap<[T]>,
+    dest: List<Nat>,
+    out: List<ModelOf<T>>,
+    f: @(layout_fits<[T]>()),
+    valid: @(fits<[T]>(value_size<[T]>(input))),
+    copied: @(
+        forall |x: Snap<[u8]>|
+            project(snapshots(x), |v: Snap<u8>| v.as_nat()) === dest
+                ==> <[u8] as IntoBytes>::bytes(x) === <[T] as IntoBytes>::bytes(input)
+    ),
+    b: Snap<[u8]>,
+    rest: @(
+        exists |y: Snap<[T]>|
+            project(snapshots(b), |v: Snap<u8>| v.as_nat()) === dest
+                && std::logical::project(
+                    std::logical::snapshots(y),
+                    |item: Snap<T>| <T as Model>::model(item),
+                )
+                    === out
+                && <[T] as TryFromBytes>::reads(<[u8] as IntoBytes>::bytes(b), y)
+    ),
+) -> @(
+    std::logical::project(std::logical::snapshots(input), |item: Snap<T>| <T as Model>::model(item))
+        === out
+) {
+    eliminate<Snap<[T]>>(
+        |y: Snap<[T]>| project(snapshots(b), |v: Snap<u8>| v.as_nat()) === dest
+            && std::logical::project(
+                std::logical::snapshots(y),
+                |item: Snap<T>| <T as Model>::model(item),
+            )
+                === out
+            && <[T] as TryFromBytes>::reads(<[u8] as IntoBytes>::bytes(b), y),
+        std::logical::project(
+            std::logical::snapshots(input),
+            |item: Snap<T>| <T as Model>::model(item),
+        )
+            === out,
+        rest,
+        |y, facts| {
+            let _both: @(
+                project(snapshots(b), |v: Snap<u8>| v.as_nat()) === dest
+                    && std::logical::project(
+                        std::logical::snapshots(y),
+                        |item: Snap<T>| <T as Model>::model(item),
+                    )
+                        === out
+                    && <[T] as TryFromBytes>::reads(<[u8] as IntoBytes>::bytes(b), y)
+            ) = facts;
+            let input_eq: @(project(snapshots(b), |v: Snap<u8>| v.as_nat()) === dest) = _;
+            let model_eq: @(
+                std::logical::project(
+                    std::logical::snapshots(y),
+                    |item: Snap<T>| <T as Model>::model(item),
+                )
+                    === out
+            ) = _;
+            let dec: @(<[T] as TryFromBytes>::reads(<[u8] as IntoBytes>::bytes(b), y)) = _;
+            let bytes = copied(b, input_eq);
+            let typed = subst(bytes, |z: List<Snap<u8>>| <[T] as TryFromBytes>::reads(z, y), dec);
+            let identity =
+                reads_one<[T]>(
+                    <[T] as IntoBytes>::bytes(input),
+                    input,
+                    y,
+                    reads_bytes<[T]>(input, valid),
+                    typed,
+                    f,
+                );
+            trans(
+                congr(
+                    identity,
+                    |z: Snap<[T]>| std::logical::project(
+                        std::logical::snapshots(z),
+                        |item: Snap<T>| <T as Model>::model(item),
+                    ),
+                ),
+                model_eq,
+            )
+        },
+    )
+}
+
+logic fn recover_slice_model<T: IntoBytes + TryFromBytes>(
+    input: Snap<[T]>,
+    dest: List<Nat>,
+    out: List<ModelOf<T>>,
+    f: @(layout_fits<[T]>()),
+    valid: @(fits<[T]>(value_size<[T]>(input))),
+    copied: @(
+        forall |x: Snap<[u8]>|
+            project(snapshots(x), |v: Snap<u8>| v.as_nat()) === dest
+                ==> <[u8] as IntoBytes>::bytes(x) === <[T] as IntoBytes>::bytes(input)
+    ),
+    read: @(reads_model<[u8], [T]>(dest, out)),
+) -> @(
+    std::logical::project(std::logical::snapshots(input), |item: Snap<T>| <T as Model>::model(item))
+        === out
+) {
+    let goal =
+        std::logical::project(
+            std::logical::snapshots(input),
+            |item: Snap<T>| <T as Model>::model(item),
+        )
+            === out;
+    eliminate<Snap<[u8]>>(
+        |x: Snap<[u8]>| exists |y: Snap<[T]>|
+            project(snapshots(x), |v: Snap<u8>| v.as_nat()) === dest
+                && std::logical::project(
+                    std::logical::snapshots(y),
+                    |item: Snap<T>| <T as Model>::model(item),
+                )
+                    === out
+                && <[T] as TryFromBytes>::reads(<[u8] as IntoBytes>::bytes(x), y),
+        goal,
+        subst(
+            prove!(
+                reads_model<[u8], [T]>(dest, out) === unfold!(reads_model<[u8], [T]>(dest, out))
+            ),
+            |p: Prop| p,
+            read,
+        ),
+        |b, rest| recover_slice_snapshot<T>(input, dest, out, f, valid, copied, b, rest),
+    )
+}
+
+logic fn read_back_slice<T: IntoBytes + TryFromBytes>(
+    input: Snap<[T]>,
+    dest: Snap<[u8]>,
+    out: List<ModelOf<T>>,
+    f: @(layout_fits<[T]>()),
+    valid: @(fits<[T]>(value_size<[T]>(input))),
+    copied: @(<[u8] as IntoBytes>::bytes(dest) === <[T] as IntoBytes>::bytes(input)),
+    read: @(reads_model<[u8], [T]>(project(snapshots(dest), |v: Snap<u8>| v.as_nat()), out)),
+) -> @(
+    std::logical::project(std::logical::snapshots(input), |item: Snap<T>| <T as Model>::model(item))
+        === out
+) {
+    let d = project(snapshots(dest), |v: Snap<u8>| v.as_nat());
+    recover_slice_model<T>(
+        input,
+        d,
+        out,
+        f,
+        valid,
+        |b, eq| trans(inject(b, dest, eq), copied),
+        read,
+    )
+}

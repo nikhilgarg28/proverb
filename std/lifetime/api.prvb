@@ -976,3 +976,41 @@ impl<k: Lifetime, A: IntoBytes + FromBytes> RefMut<k, [A]> {
         }
     }
 }
+
+use foundation::mem::{layout_fits, fits, value_size};
+
+// A typed view of bytes copied from a value has the same model.
+// The byte slice model determines its bytes, even if T's model loses information.
+pub logic fn read_back<T: ?Discard + IntoBytes + TryFromBytes>(
+    input: Snap<T>,
+    dest: Snap<[u8]>,
+    out: ModelOf<T>,
+    f: @(layout_fits<T>()),
+    valid: @(fits<T>(value_size<T>(input))),
+    copied: @(<[u8] as IntoBytes>::bytes(dest) === T::bytes(input)),
+    read: @(
+        reads_model<[u8], T>(
+            std::logical::project(std::logical::snapshots(dest), |v: Snap<u8>| v.as_nat()),
+            out,
+        )
+    ),
+) -> @(<T as Model>::model(input) === out);
+
+// Keep the slice model explicit. Its elements have independent projections.
+pub logic fn read_back_slice<T: IntoBytes + TryFromBytes>(
+    input: Snap<[T]>,
+    dest: Snap<[u8]>,
+    out: std::logical::List<ModelOf<T>>,
+    f: @(layout_fits<[T]>()),
+    valid: @(fits<[T]>(value_size<[T]>(input))),
+    copied: @(<[u8] as IntoBytes>::bytes(dest) === <[T] as IntoBytes>::bytes(input)),
+    read: @(
+        reads_model<[u8], [T]>(
+            std::logical::project(std::logical::snapshots(dest), |v: Snap<u8>| v.as_nat()),
+            out,
+        )
+    ),
+) -> @(
+    std::logical::project(std::logical::snapshots(input), |item: Snap<T>| <T as Model>::model(item))
+        === out
+);

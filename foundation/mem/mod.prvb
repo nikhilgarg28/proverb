@@ -4243,43 +4243,37 @@ fn select(x: u8, limit: u8, a: u8, b: u8) -> (v: u8) gives(@(v === below(x, limi
 // 8 rejects. E0, ED, F0 and F4 enter 4..7 to exclude overlong sequences,
 // surrogate code points and values beyond U+10FFFF on the next byte.
 
-logic fn leader(b: Nat) -> Nat {
+logic fn non_ascii(b: Nat) -> Nat {
     below(
         b,
-        128,
-        0,
+        194,
+        8,
         below(
             b,
-            194,
-            8,
+            224,
+            1,
             below(
                 b,
-                224,
-                1,
+                225,
+                4,
                 below(
                     b,
-                    225,
-                    4,
+                    237,
+                    2,
                     below(
                         b,
-                        237,
-                        2,
-                        below(
-                            b,
-                            238,
-                            5,
-                            below(
-                                b,
-                                240,
-                                2,
-                                below(b, 241, 6, below(b, 244, 3, below(b, 245, 7, 8))),
-                            ),
-                        ),
+                        238,
+                        5,
+                        below(b, 240, 2, below(b, 241, 6, below(b, 244, 3, below(b, 245, 7, 8)))),
                     ),
                 ),
             ),
         ),
     )
+}
+
+logic fn leader(b: Nat) -> Nat {
+    below(b, 128, 0, non_ascii(b))
 }
 
 fn run_leader(b: u8) -> (r: u8) gives(@(r === leader(b))) {
@@ -4320,6 +4314,7 @@ fn run_leader(b: u8) -> (r: u8) gives(@(r === leader(b))) {
                 ),
             ),
         );
+    let _suffix = prove!(non_ascii(b) === unfold!(non_ascii(b)));
     let _equation = prove!(leader(b) === unfold!(leader(b)));
     let _answer: @(out === leader(b)) = prove!(_) by |g: Goal| g.substitute().check();
     out
@@ -4396,7 +4391,38 @@ logic fn advance(s: Nat, b: Nat) -> Nat {
     below(s, 1, leader(b), below(b, 128, 8, below(b, 192, continuation(s, b), 8)))
 }
 
+logic fn low_byte(x: Nat, bound: Nat, yes: Nat, no: Nat, h: @(x < bound)) -> @(
+    below(x, bound, yes, no) === yes
+) {
+    let open = prove!(below(x, bound, yes, no) === unfold!(below(x, bound, yes, no)));
+    let low: @(decide!(x < bound) === true) = _;
+    subst(
+        low,
+        |q: bool| below(x, bound, yes, no)
+            === if q {
+                yes
+            } else {
+                no
+            },
+        open,
+    )
+}
+
+logic fn ascii_step(s: Nat, b: Nat, _a: @(s === 0), _b: @(b < 128)) -> @(advance(s, b) === 0) {
+    let suffix = non_ascii(b);
+    let head = low_byte(b, 128, 0, suffix, _);
+    let front: @(leader(b) === 0) = prove!(_) by |g: Goal| g.open(names!(leader)).check();
+    let tail = below(b, 128, 8, below(b, 192, continuation(s, b), 8));
+    let first = low_byte(s, 1, leader(b), tail, _);
+    prove!(_) by |g: Goal| g.open(names!(advance)).check()
+}
+
 fn run_advance(s: u8, b: u8) -> (r: u8) gives(@(r === advance(s, b))) {
+    // Only at a code point boundary may an ASCII byte skip both tables.
+    if s == 0 && b < 128 {
+        let _ascii = ascii_step(model!(s), model!(b), _, _);
+        return 0;
+    }
     let out =
         select(s, 1, run_leader(b), select(b, 128, 8, select(b, 192, run_continuation(s, b), 8)));
     let _equation = prove!(advance(s, b) === unfold!(advance(s, b)));
@@ -5118,7 +5144,7 @@ pub logic fn with_length(n: Prop, p: Prop, yes: bool, _length: @(n), _checked: @
 }
 
 #[attr(Lang { item: "bytes.same_u8" })]
-logic fn same_u8(x: Snap<u8>, y: Snap<u8>, _h: @(x.as_nat() === y.as_nat())) -> @(x === y) {
+pub logic fn same_u8(x: Snap<u8>, y: Snap<u8>, _h: @(x.as_nat() === y.as_nat())) -> @(x === y) {
     ..
 }
 
@@ -5169,7 +5195,7 @@ logic fn unique_u32(
     same_u32(x, y, _n)
 }
 
-logic fn same_list<X: Logical + Copy>(xs: List<X>) -> @(
+pub logic fn same_list<X: Logical + Copy>(xs: List<X>) -> @(
     forall |ys: List<X>|
         length(xs) === length(ys)
             ==> (
