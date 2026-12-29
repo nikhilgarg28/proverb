@@ -1256,8 +1256,22 @@ impl BorrowMut<{T}> for {T} {
 }
 
 impl std::clone::Clone for {T} {
-    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+    logic fn is_clone(x: Snap<Self>, r: Snap<Self>) -> Prop {
+        r === x
+    }
+
+    fn clone(&self) -> (r: Self)
+        gives(@(r === self), @(unfold!(Self::is_clone(snap!(self), snap!(r)))))
+    {
         self
+    }
+
+    logic fn copy_exact<x: Snap<Self>, r: Snap<Self>>(
+        h: @(unfold!(Self::is_clone(x, r))),
+    ) -> @(r === x)
+    where Self: Copy
+    {
+        h
     }
 }
 

@@ -244,8 +244,22 @@ impl BorrowMut<bool> for bool {
 }
 
 impl Clone for bool {
-    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+    logic fn is_clone(x: Snap<Self>, r: Snap<Self>) -> Prop {
+        r === x
+    }
+
+    fn clone(&self) -> (r: Self)
+        gives(@(r === self), @(unfold!(Self::is_clone(snap!(self), snap!(r)))))
+    {
         self
+    }
+
+    logic fn copy_exact<x: Snap<Self>, r: Snap<Self>>(h: @(unfold!(Self::is_clone(x, r)))) -> @(
+        r === x
+    )
+    where Self: Copy
+    {
+        h
     }
 }
 
@@ -304,8 +318,22 @@ impl BorrowMut<char> for char {
 }
 
 impl Clone for char {
-    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+    logic fn is_clone(x: Snap<Self>, r: Snap<Self>) -> Prop {
+        r === x
+    }
+
+    fn clone(&self) -> (r: Self)
+        gives(@(r === self), @(unfold!(Self::is_clone(snap!(self), snap!(r)))))
+    {
         self
+    }
+
+    logic fn copy_exact<x: Snap<Self>, r: Snap<Self>>(h: @(unfold!(Self::is_clone(x, r)))) -> @(
+        r === x
+    )
+    where Self: Copy
+    {
+        h
     }
 }
 
@@ -328,13 +356,33 @@ pub enum Cow<R, O> {
 // Copy the handle without reading the referent. Cloning an owned value
 // preserves its model, including information its borrowed view may omit.
 impl<k: Lifetime, T: ?Discard> Clone for Ref<k, T> {
-    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+    logic fn is_clone(x: Snap<Self>, r: Snap<Self>) -> Prop {
+        r === x
+    }
+
+    fn clone(&self) -> (r: Self)
+        gives(@(r === self), @(unfold!(Self::is_clone(snap!(self), snap!(r)))))
+    {
         self
+    }
+
+    logic fn copy_exact<x: Snap<Self>, r: Snap<Self>>(h: @(unfold!(Self::is_clone(x, r)))) -> @(
+        r === x
+    )
+    where Self: Copy
+    {
+        h
     }
 }
 
 impl<R: Clone, O: Clone> Clone for Cow<R, O> {
-    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+    logic fn is_clone(x: Snap<Self>, r: Snap<Self>) -> Prop {
+        true
+    }
+
+    fn clone(&self) -> (r: Self)
+        gives(@(r === self), @(unfold!(Self::is_clone(snap!(self), snap!(r)))))
+    {
         match &self {
             Cow::Borrowed(x) => Cow::Borrowed(x.clone()),
             Cow::Owned(o) => Cow::Owned(o.clone()),

@@ -186,7 +186,13 @@ impl Produce for Count {
 }
 
 impl Clone for Parcel {
-    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+    logic fn is_clone(x: Snap<Self>, r: Snap<Self>) -> Prop {
+        true
+    }
+
+    fn clone(&self) -> (r: Self)
+        gives(@(r === self), @(unfold!(Self::is_clone(snap!(self), snap!(r)))))
+    {
         Parcel { value: self.value }
     }
 }

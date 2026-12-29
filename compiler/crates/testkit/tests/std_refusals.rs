@@ -222,3 +222,39 @@ logic fn separate<K: Borrow<u32>>(x: ModelOf<K>) {
         panic!("missing Hash bound {failure}");
     }
 }
+
+#[test]
+fn clone_checks_the_model_and_the_copy_law_independently() {
+    let source = include_str!("source-runs/clone.prvb");
+    let (reading, _) = source.split_once("struct Cached").unwrap();
+    // A model-preserving reset of the hidden tag violates snapshot identity.
+    let reset = reading.replace(
+        "        self\n",
+        "        Reading { value: self.value, tag: 0 } //~ error[P0312]\n",
+    );
+    // The trivial predicate cannot justify the Copy law.
+    let weak = reading
+        .replacen("        r === x\n", "        true\n", 1)
+        .replace("        h\n", "        h //~ error[P0312]\n");
+    // A non-Copy implementation still owes identity of the public model.
+    let value = source.replace(
+        "Cached { value: self.value, tag: 0 }",
+        "Cached { value: 0, tag: 0 } //~ error[P0312]",
+    );
+    let missing = source
+        .replace(
+            "impl Clone for Cached {",
+            "impl Clone for Cached { //~ error[P0225]",
+        )
+        .replace("struct Cached {", "#[derive(Copy)]\nstruct Cached {");
+    for (case, program) in [
+        ("tag", reset),
+        ("law", weak),
+        ("value", value),
+        ("missing", missing),
+    ] {
+        if let Some(failure) = wrong(&program) {
+            panic!("{case} {failure}");
+        }
+    }
+}

@@ -3437,9 +3437,19 @@ impl Types<'_> {
         let mut inst = vec![];
         let mut bind = |formal: &str,
                         actual: Option<&str>,
+                        argument: Option<t::TyId>,
                         image: c::TmTree,
                         ground: Option<String>|
          -> R<()> {
+            // Snap<P> is bound by P itself, independently of P::model.
+            // A Copy guard does not identify these two representations.
+            if names.contains(formal) {
+                let snapshot = match argument {
+                    None => c::TmTree::Var { x: a.to_owned() },
+                    Some(u) => self.snapshot_type(node, u)?,
+                };
+                inst.push((formal.to_owned(), snapshot));
+            }
             let model = k::model_name(formal);
             let prefix = k::dict_name(formal, "");
             for x in &names {
@@ -3490,6 +3500,7 @@ impl Types<'_> {
         bind(
             "Self",
             Some(a),
+            None,
             c::TmTree::Var {
                 x: self.model_var(a),
             },
@@ -3503,6 +3514,7 @@ impl Types<'_> {
             bind(
                 p,
                 actual,
+                Some(*u),
                 self.image(node, *u)?,
                 super::ground_receiver(self.d, *u),
             )?;
@@ -3517,6 +3529,7 @@ impl Types<'_> {
         name: &str,
         r: &t::ImplRef,
         interface: Option<&str>,
+        as_evidence: bool,
     ) -> R<c::TmTree> {
         match r {
             t::ImplRef::Bound(by, ty) if self.d.path_of(by.r#trait) == tr => {
@@ -3547,8 +3560,16 @@ impl Types<'_> {
                     impls: impls.clone(),
                     agree: vec![],
                 };
+                // A direct call sees the concrete signature. Passing a law
+                // through a bound needs the checked adapter back to the
+                // trait signature, just like a field of the dictionary.
+                let field = if as_evidence && self.env.restated.contains(f) {
+                    super::restate::name(f)
+                } else {
+                    f.to_string()
+                };
                 Ok(t_::apps(
-                    t_::c(f, &[]),
+                    t_::c(&field, &[]),
                     self.arguments_at(node, f, &callee, interface, Some(self.d.path_of(*path)))?,
                 ))
             }
@@ -8226,6 +8247,9 @@ impl Types<'_> {
         use t::ExprKind as K;
         match &e.kind {
             K::Use { place, .. } => self.snapshot(place, s),
+            // A logical argument spelled snap!(p) already denotes the
+            // snapshot, including when Snap<bool> reduces to bool.
+            K::Snap(inner) => self.snap(e, inner, s),
             K::ConstParam(n) => {
                 let [number, fits] = const_vars(n).map(|x| t_::var(&x));
                 Ok(t_::usize_snap(self.env.pointer_width, number, fits))
@@ -9236,7 +9260,14 @@ impl Types<'_> {
             && let Some((_, ty)) = laws.iter().find(|(n, _)| n == &m.name)
             && let Some(r) = callee.impls.first()
         {
-            let f = self.law_value(e.node, &m.r#trait, &m.name, r, s.interface.as_deref())?;
+            let f = self.law_value(
+                e.node,
+                &m.r#trait,
+                &m.name,
+                r,
+                s.interface.as_deref(),
+                false,
+            )?;
             let ty = match r {
                 t::ImplRef::Bound(by, u) => {
                     let Some(a) = self.bound_param(*u) else {
@@ -9696,7 +9727,7 @@ impl Types<'_> {
                 if let Some(laws) = self.env.parameter_laws.get(tr) {
                     for (m, _) in laws {
                         if self.env.law_required(path, slot, j, tr, m) {
-                            proofs.push(self.law_value(node, tr, m, r, interface)?);
+                            proofs.push(self.law_value(node, tr, m, r, interface, true)?);
                         }
                     }
                 }
