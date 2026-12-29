@@ -347,7 +347,8 @@ impl Target<'_> {
         };
         let reference = crate::build::proof_reference(source, options, timings, st, program);
         let live = self.live.get_or_insert_with(|| Admission {
-            session: LiveSession::with_search(FactSearch, self.library.kernel.as_deref()),
+            session: LiveSession::with_search(FactSearch, self.library.kernel.as_deref())
+                .with_passes(options.passes()),
             unused: Default::default(),
         });
         let result = timings.measure("chapter13-check", || {

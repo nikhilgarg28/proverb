@@ -1,0 +1,87 @@
+def wrap_model: @371766ed := @063c6621
+
+#[plain]
+struct Pair { a: bool, b: bool }
+
+#[plain]
+struct Tag<; a: Nat> { b: bool }
+
+struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
+
+#[plain]
+struct Abort { _seal: () }
+
+#[plain]
+struct Tok { _seal: () }
+
+#[linear]
+struct LinTok { _seal: () }
+
+#[plain]
+struct Wrap<T> { v: T }
+
+enum Opt { None, Some(bool) }
+
+trait Flag {
+    interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
+    type Out;
+    fn get(x: &Self) -> (result: val bool);
+}
+
+trait Pick<R> {
+    interface := fun _: Sort 1 => fun _: Sort 1 => #0;
+    fn pick(x: &Self) -> (result: val bool);
+}
+
+impl Flag for Pair {
+    witness := Bool.true;
+    type Out = bool;
+    get = pair_get;
+}
+
+impl Pick<Wrap<u8>> for Pair {
+    witness := WrapM.mk Nat 0;
+    pick = pair_get;
+}
+
+fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
+
+fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
+
+fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn takes_true<; p: True>() -> (result: val bool);
+
+fn fresh_tag() -> (result: val Tag<; k>; k: Nat);
+
+#[intrinsic(abort)]
+fn abort(_: &Abort) -> (result: val !);
+
+#[erased]
+fn pass(t: Tok) -> (result: val Tok);
+
+fn pair_get(x: &Pair) -> (result: val bool) {
+    return (copy x.a)
+}
+
+fn main(p: Pair) -> (result: val bool) {
+    var r: bool;
+    r := Pick<Pair, Wrap<u8>>::pick(&p);
+    return (copy r)
+}
+
+@02402ba2 := (_: (_: Sort 1) -> ExactType) -> (_: (_: Sort 1) -> ExactType) -> (_: Wrap.snap #7) -> #7
+@9fa466c4 := (_: (_: Sort 1) -> ExactType) -> @02402ba2
+@e0c4f0e4 := (_: (_: Sort 1) -> ExactType) -> @9fa466c4
+@de10a983 := (_: Layout 9223372036854775807) -> @e0c4f0e4
+@a210e776 := (_: (_: #1) -> #1) -> @de10a983
+@c02ffb8c := (_: Sort 1) -> @a210e776
+@371766ed := (_: Sort 1) -> @c02ffb8c
+@d3d59a43 := fun _: (_: Sort 1) -> ExactType => fun _: Wrap.snap #7 => #6 (Wrap.snap.get#v #8 #0)
+@e43f9892 := fun _: (_: Sort 1) -> ExactType => @d3d59a43
+@ad51fbc9 := fun _: (_: Sort 1) -> ExactType => @e43f9892
+@25493ddc := fun _: (_: Sort 1) -> ExactType => @ad51fbc9
+@cbd80022 := fun _: Layout 9223372036854775807 => @25493ddc
+@d7b27ede := fun _: (_: #1) -> #1 => @cbd80022
+@e296bc67 := fun _: Sort 1 => @d7b27ede
+@063c6621 := fun _: Sort 1 => @e296bc67

@@ -222,9 +222,9 @@ impl<'e, 'p> LocalBody<'e, 'p> {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize)]
 pub enum DataKey {
     Static(String),
-    Record(super::RuntimeType),
+    Record(super::ClosedType),
     Members {
-        receiver: super::RuntimeType,
+        receiver: super::ClosedType,
         bound: Vec<u8>,
     },
 }
@@ -242,7 +242,7 @@ impl DataKey {
 
     pub(super) fn members(
         st: &proverb_store::terms::Store,
-        receiver: super::RuntimeType,
+        receiver: super::ClosedType,
         bound: &c::Bound,
     ) -> Result<Self> {
         // Use the Core tree encoding, including terms inside types. Keep
@@ -288,8 +288,8 @@ impl<'b, 'e, 'p> DataRequest<'b, 'e, 'p> {
         let cx = &self.plan.cx;
         match self.item {
             DataRef::Static(name) => Ok(DataKey::Static(name.into())),
-            DataRef::Record(t) => Ok(DataKey::Record(cx.rty(t)?)),
-            DataRef::Members(bound, t, _) => DataKey::members(cx.st, cx.rty(t)?, bound),
+            DataRef::Record(t) => Ok(DataKey::Record(cx.closed_type(t, &[])?)),
+            DataRef::Members(bound, t, e) => DataKey::members(cx.st, cx.closed_type(t, e)?, bound),
         }
     }
 
@@ -297,10 +297,12 @@ impl<'b, 'e, 'p> DataRequest<'b, 'e, 'p> {
         let cx = &self.plan.cx;
         let recipe = match self.item {
             DataRef::Static(name) => super::data::source(cx, &cx.statics[cx.static_ids[name]])?,
-            DataRef::Record(t) => super::data::table(cx, &Table::Record, t, &[], cx.rty(t)?)?,
+            DataRef::Record(t) => {
+                super::data::table(cx, &Table::Record, t, &[], &cx.closed_type(t, &[])?)?
+            }
             DataRef::Members(bound, t, e) => {
                 let table = Table::Members(bound.clone().into());
-                super::data::table(cx, &table, t, e, cx.rty(t)?)?
+                super::data::table(cx, &table, t, e, &cx.closed_type(t, e)?)?
             }
         };
         Ok(LocalData {
@@ -343,7 +345,7 @@ mod tests {
             let mut bound = c::Bound::new("Trait");
             bound.indices.push(c::terms::mk::nat(&mut st, value));
             assert_eq!(c::print::bound(&st, &bound), "Trait");
-            DataKey::members(&st, RuntimeType::bool(), &bound).unwrap()
+            DataKey::members(&st, RuntimeType::bool().into(), &bound).unwrap()
         };
         assert_eq!(key(false, 9261), key(true, 9261));
         assert_ne!(key(false, 9261), key(false, 9262));

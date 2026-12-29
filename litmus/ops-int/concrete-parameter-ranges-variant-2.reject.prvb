@@ -9,7 +9,7 @@ fn check<T>(tag: T, byte: u8, delta: &i8, count: usize, enabled: bool) -> (r: u8
     needs(@(enabled === true))
     gives(@(r === byte))
 {
-    tag;
+    let _ = tag;
     prove(enabled === true);
     unsigned(snap!(byte));
     signed(snap!(delta));
@@ -22,6 +22,6 @@ fn check<T>(tag: T, byte: u8, delta: &i8, count: usize, enabled: bool) -> (r: u8
 
 fn main() -> u8 {
     let delta: i8 = -128;
-    check(true, 255u8, &delta, 0usize, false); //~ error[P0312]: cannot prove the condition required by this call
+    let _ = check(true, 255u8, &delta, 0usize, false); //~ error[P0312]: cannot prove the condition required by this call
     check(65535u16, 42u8, &delta, 0usize, false)
 }

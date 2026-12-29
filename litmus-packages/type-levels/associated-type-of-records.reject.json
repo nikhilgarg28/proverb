@@ -1,0 +1,18 @@
+{
+  "question": "May an associated type without a logical bound be a type that holds a record?",
+  "spec": [
+    "logic.level.param",
+    "logic.level.arg",
+    "core.level.check"
+  ],
+  "rfc": "0159",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::typed::Rec;\n\nstruct Note { count: u32, seen: Rec }\n\ntrait Source { type Item; }\n\nstruct Notes {}\n\nimpl Source for Notes { type Item = Note; }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Note` holds a typed record"
+  }
+}
