@@ -1,0 +1,11 @@
+struct Item { n: u32 }
+
+fn take_first(a: [Item; 2]) -> u32 {
+    let [x, _] = a;
+    x.n
+}
+
+fn borrow_first(a: &[Item; 2]) -> u32 {
+    let [x, _] = &a;
+    x.n
+}
