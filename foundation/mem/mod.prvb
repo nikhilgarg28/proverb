@@ -985,7 +985,8 @@ pub trait IntoBytes: ByteRepresentation {
         )
         gives(@(B::reads(Self::bytes(snap!(self)), snap!(b))))
     {
-        take_representation<Self, B>(self) # (size, valid)
+        let cert = byte_certificate<Self, B>(snap!(self), size, valid);
+        take_representation<Self, B>(self) # (size, valid, cert)
     }
 
     fn try_transmute<B: TryFromBytes>(self) -> (r: Result<B, Self>)
@@ -1109,11 +1110,56 @@ fn borrow_view_mut<A: ?Discard + IntoBytes + FromBytes, B: ?Discard + IntoBytes 
         @(A::reads(B::bytes(snap!(final!(b))), snap!(final!(a)))),
     );
 
-// The consuming operation moves its source. A checked field uses the
-// same representation copy through a borrow of its byte slice.
+// For a fitted layout, the reader class supplies completeness. The
+// writer and reader together supply transport on equal extents. Use
+// the two laws only at the selected source and destination types.
+logic fn byte_certificate<A: ?Discard + IntoBytes, B: TryFromBytes>(
+    a: Snap<A>,
+    size: @(layout_size<A>() === layout_size<B>()),
+    valid: @(B::valid(A::bytes(a))),
+) -> @(
+    layout_fits<A>() ==> layout_fits<B>()
+        ==> (B::valid(A::bytes(a)) ==> (exists |b: Snap<B>| B::reads(A::bytes(a), b)))
+        ==> (layout_size<A>() === layout_size<B>() ==>
+            (forall |b: Snap<B>| B::reads(A::bytes(a), b) ==> reinterprets<A, B>(a, b)))
+        ==> request<B>(
+            |b: Snap<B>| reinterprets<A, B>(a, b),
+            |b: Snap<B>| B::reads(A::bytes(a), b),
+        )
+) {
+    |_fa: @(layout_fits<A>())| |fb: @(layout_fits<B>())|
+        |complete: @(B::valid(A::bytes(a)) ==> (exists |b: Snap<B>| B::reads(A::bytes(a), b)))|
+            |transfer: @(layout_size<A>() === layout_size<B>() ==>
+                (forall |b: Snap<B>| B::reads(A::bytes(a), b) ==> reinterprets<A, B>(a, b)))|
+                request_bytes<B>(
+                    A::bytes(a),
+                    |b: Snap<B>| reinterprets<A, B>(a, b),
+                    transfer(size),
+                    complete(valid),
+                    fb,
+                )
+}
+
+// The class-specific entry to the consuming move. Specialize the
+// selector to reads. A borrowed byte slice still uses a separate load.
 #[attr(Lang { item: "mem.transmute" })]
 fn take_representation<A: ?Discard + IntoBytes, B: TryFromBytes>(a: A) -> (b: B)
-    needs(@(layout_size<A>() === layout_size<B>()), @(B::valid(A::bytes(snap!(a)))))
+    needs(
+        @(layout_size<A>() === layout_size<B>()),
+        @(B::valid(A::bytes(snap!(a)))),
+        @(
+            layout_fits<A>() ==> layout_fits<B>()
+                ==> (B::valid(A::bytes(snap!(a))) ==>
+                    (exists |x: Snap<B>| B::reads(A::bytes(snap!(a)), x)))
+                ==> (layout_size<A>() === layout_size<B>() ==>
+                    (forall |x: Snap<B>|
+                        B::reads(A::bytes(snap!(a)), x) ==> reinterprets<A, B>(snap!(a), x)))
+                ==> request<B>(
+                    |x: Snap<B>| reinterprets<A, B>(snap!(a), x),
+                    |x: Snap<B>| B::reads(A::bytes(snap!(a)), x),
+                )
+        ),
+    )
     gives(@(B::reads(A::bytes(snap!(a)), snap!(b))));
 
 #[attr(Lang { item: "mem.read_representation" })]

@@ -209,6 +209,13 @@ test the proposed compiler boundary against current Core and the machine.
   `transport_parts` extends the original encoding result to arbitrary
   padding with a separate decoder law for each operand. Every typed
   part contributes its own sequence of marks, even at size zero.
+  In Foundation, the private byte entry still checks size and validity
+  and now also checks the proof that the two class laws imply a unique
+  move. These laws are reader completeness for a fitted layout and
+  transport from a writer to that reader for this extent. The argument
+  is conditional. Retain the private entry while checking how the class
+  dictionaries establish those laws. In particular, `sound` goes from
+  `reads` to `valid`, and cannot prove the converse.
 * [SharedProjection](../../lean/Proverb/CoreSpec/SharedProjection.lean)
   composes projections and proves each read from the original live place,
   its stakes and a frame. The raw read preserves the memory. At a fixed
@@ -219,7 +226,19 @@ test the proposed compiler boundary against current Core and the machine.
   takes each decoder's own field law. Equal runtime fields and layout
   imply agreement on all images, including noncanonical padding, and
   preservation of the protected list. The source place then supplies
-  bounds and alignment for a read of the target.
+  bounds and alignment for a read of the target. At power-of-two
+  alignments the proof allows weakening, including at a nonzero byte
+  offset. A single read through the parent can justify two projections
+  without equating the witnesses. Only two original observations have
+  to agree.
+* [LoanCount](../../lean/Proverb/CoreSpec/LoanCount.lean) derives the
+  result length from the ordered parts of a checked slice loan. A join
+  multiplies by an integral ratio and a cut divides without remainder.
+  Both conclusions use the positive count per element even for empty
+  arrays and zero-sized values. The interpreter uses natural numbers.
+  Erasure cancels matching factors before multiplication, so large
+  intermediate products need not fit in a machine word. Neither
+  calculation decides whether the caller may construct a view.
 * [WriteProjection](../../lean/Proverb/CoreSpec/WriteProjection.lean)
   composes lenses and proves that a completed replacement of a whole
   record lowers to a raw read and write. The owner receives the new
