@@ -1,0 +1,9 @@
+//~ question: Can a nominal head override the blanket when its bounds differ?
+//~ spec: gen.impl.no-blanket, gen.impl.indexed, core.check.impl.indexed
+//~ rfc: 0185
+
+trait Eligible {}
+trait Tag<Q> {}
+
+impl<T: Eligible> Tag<T> for T {}
+impl Tag<u32> for u32 {} //~ error[P0235]: the heads overlap at u32, regardless of Eligible

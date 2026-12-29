@@ -1,0 +1,14 @@
+//~ question: Can a keyed blanket force comparisons to open ordinary arguments?
+//~ spec: gen.impl.no-blanket, gen.impl.indexed, core.check.impl.indexed
+//~ rfc: 0185
+
+struct Tag<T> {
+    inner: T,
+}
+struct Wrap<T> {
+    inner: T,
+}
+trait View<Q> {}
+
+impl<T> View<Tag<T>> for T {}
+impl<T> View<T> for Wrap<T> {} //~ error[P0238]: the ordinary head has no fixed argument key

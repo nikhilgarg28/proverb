@@ -1,0 +1,7 @@
+//~ question: May a forwarding bound swap the argument and receiver?
+//~ spec: core.check.impl.founded, core.check.impl.indexed
+//~ rfc: 0185
+
+trait FromItem<T> {}
+trait IntoItem<U> {}
+impl<T, U: FromItem<T>> IntoItem<U> for T {} //~ error[P0236]: the prerequisite changes the receiver without decreasing the goal

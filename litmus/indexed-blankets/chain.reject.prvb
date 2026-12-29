@@ -1,0 +1,10 @@
+//~ question: May two distinct forwarding edges form a chain?
+//~ spec: core.check.impl.founded, core.check.impl.indexed
+//~ rfc: 0185
+
+trait First {}
+trait Second {}
+trait Third {}
+
+impl<T: First> Second for T {}
+impl<T: Second> Third for T {} //~ error[P0236]: Third to Second to First would take two equal-size steps
