@@ -1,0 +1,10 @@
+//~ question: Does a proposition count as data even next to evidence for it?
+//~ spec: logic.hole.struct
+//~ rfc: 0185
+//~ if-run: No runtime effect. Proof irrelevance would be applied to propositions themselves.
+#[derive(Logical)]
+struct Claim { n: Nat, condition: Prop, ok: @condition }
+
+logic fn equal(a: Claim, b: Claim, h: @(a.n === b.n)) -> @(a === b) {
+    _ //~ error[P0312]: no fact in scope proves what this needs
+}

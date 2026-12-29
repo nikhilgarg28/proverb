@@ -1,0 +1,9 @@
+//~ question: Can a proof of equality of the payloads identify two refinements?
+//~ spec: logic.hole.struct
+//~ rfc: 0185
+#[derive(Logical)]
+struct Positive { n: Nat, pos: @(0 < n) }
+
+logic fn equal(a: Positive, b: Positive, h: @(a.n === b.n)) -> @(a === b) {
+    _
+}
