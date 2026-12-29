@@ -1,6 +1,7 @@
 {
   "question": "Is a `Current` rejected as the context of a callback?",
   "spec": [
+    "foreign.thread.current",
     "types.class.send",
     "foreign.thread.other"
   ],

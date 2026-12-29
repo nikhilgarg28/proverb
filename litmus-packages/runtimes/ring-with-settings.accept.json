@@ -1,0 +1,14 @@
+{
+  "question": "Can a program set up the driver that uses io_uring?",
+  "spec": [
+    "rt.parts",
+    "std.io.linux"
+  ],
+  "rfc": "0151",
+  "issue": "issues/runtimes-io-and-simulation.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::fiber::{run_with, Fifo};\nuse std::io::IoError;\nuse std::os::linux::Uring;\n\nfn start() -> Result<u32, IoError> needs(&mut Suspend, &Spawn, &Host) {\n    let ring = Uring::new()?.entries(4096);\n    Ok(run_with(Fifo::new(), ring, || 7u32))\n}\n"
+  }
+}

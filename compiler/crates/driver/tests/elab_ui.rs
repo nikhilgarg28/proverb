@@ -1,7 +1,8 @@
 //! Each directory of `tests/elab-ui` holds one package (`app` or
-//! `example`) checked as a single-file package. What it reports and the
-//! exit status are recorded in `result.txt`. Run with `BLESS=1` to record
-//! what is produced now.
+//! `example`), checked with its manifest if it has one and as a
+//! single-file package otherwise. What it reports and the exit status are
+//! recorded in `result.txt`. Run with `BLESS=1` to record what is produced
+//! now.
 
 #[path = "common/workspace.rs"]
 #[allow(dead_code)]
@@ -26,14 +27,22 @@ fn check(case: &Path) -> String {
         .into_iter()
         .find(|p| p.is_dir())
         .unwrap_or_else(|| panic!("{}: no package directory", case.display()));
-    let cache = workspace::Workspace::new();
-    let output = Command::new(env!("CARGO_BIN_EXE_proverb"))
-        .current_dir(case)
-        .env("PROVERB_CACHE_DIR", &cache.0)
-        .args(["check", "--threads", "1"])
-        .arg(package.strip_prefix(case).unwrap().join("main.prvb"))
-        .output()
-        .unwrap();
+    let work = workspace::Workspace::new();
+    let manifest = package.join("Proverb.toml").exists();
+    let (output, directory) = if manifest {
+        // A package writes its build output beside its manifest.
+        copy(&package, &work.0);
+        (work.run(&["check", "--threads", "1"]), &*work.0)
+    } else {
+        let output = Command::new(env!("CARGO_BIN_EXE_proverb"))
+            .current_dir(case)
+            .env("PROVERB_CACHE_DIR", &work.0)
+            .args(["check", "--threads", "1"])
+            .arg(package.strip_prefix(case).unwrap().join("main.prvb"))
+            .output()
+            .unwrap();
+        (output, case)
+    };
     format!(
         "exit: {}\n{}{}",
         output
@@ -43,7 +52,19 @@ fn check(case: &Path) -> String {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     )
-    .replace(&format!("{}/", case.display()), "")
+    .replace(&format!("{}/", directory.display()), "")
+}
+
+fn copy(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for path in sorted(from) {
+        let to = to.join(path.file_name().unwrap());
+        if path.is_dir() {
+            copy(&path, &to);
+        } else {
+            fs::copy(&path, &to).unwrap();
+        }
+    }
 }
 
 #[test]
@@ -64,4 +85,59 @@ fn packages_check_as_recorded() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// An editor applies a suggested change by its byte offsets. Expansion
+/// moves and copies code near closures, and the offsets are in the file as
+/// it is written.
+#[test]
+fn suggested_changes_near_closures_apply_to_the_file() {
+    let source = "\
+fn twice(f: |&u32| -> u32, n: u32) -> u32 {
+    let spare = n;
+    f(n).wrapping_add(f(&n))
+}
+fn main() -> i32 {
+    let k = 4u32; let limit = 9u32;
+    let a = twice([&k] |x| { let kept = x; k }, &limit); let b = k;
+    let _c = twice([limit] |x| { let more = 1u32; x }, limit); let d = 'é'; let e = k;
+    0i32
+}
+";
+    let work = workspace::Workspace::new();
+    fs::create_dir(work.0.join("src")).unwrap();
+    work.write("Proverb.toml", "[package]\nname = \"changes\"\n");
+    work.write("src/main.prvb", source);
+    let output = work.run(&["check", "--json"]);
+    let mut edits = Vec::new();
+    for line in String::from_utf8(output.stdout).unwrap().lines() {
+        let diagnostic: serde_json::Value = serde_json::from_str(line).unwrap();
+        for help in diagnostic["help"].as_array().unwrap() {
+            for edit in help["edits"].as_array().unwrap() {
+                let at = |key: &str| edit[key].as_u64().unwrap() as usize;
+                let replacement = edit["replacement"].as_str().unwrap().to_owned();
+                edits.push((at("start")..at("end"), replacement));
+            }
+        }
+    }
+    edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
+    let mut fixed = source.to_owned();
+    for (range, replacement) in edits {
+        fixed.replace_range(range, &replacement);
+    }
+    assert_eq!(
+        fixed,
+        "\
+fn twice(f: |&u32| -> u32, n: u32) -> u32 {
+    let _spare = n;
+    f(&n).wrapping_add(f(&n))
+}
+fn main() -> i32 {
+    let k = 4u32; let limit = 9u32;
+    let _a = twice([&k] |x| { let _kept = x; k }, limit); let _b = k;
+    let _c = twice([limit] |x| { let _more = 1u32; x }, limit); let _d = 'é'; let _e = k;
+    0i32
+}
+"
+    );
 }

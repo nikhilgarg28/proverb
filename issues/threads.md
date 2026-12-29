@@ -1,7 +1,8 @@
 # Native threads
 
 - **Kind:** design
-- **Status:** later
+- **Status:** closed
+- **Closed by:** the owner's acceptance of RFC 0134, 2026-12-26
 
 ## Question
 
@@ -37,3 +38,14 @@ to settle:
 - on aarch64, pairs such as `ldxr` and `stxr`. What the CPU watches between them can be an implied
   register, as the flags are. Little may stand between the two;
 - that no proof says a lock is ever obtained.
+
+### 2026-12-26, proposed
+
+[RFC 0134](../design/rfcs/0134-threads-and-shared-memory.md) proposes threads, atomics, locks and shared
+statics, and answers each point above. Its choices are in
+[threads-and-shared-memory.md](threads-and-shared-memory.md). This issue closes when it is accepted.
+
+### 2026-12-26, closed
+
+The owner accepted RFC 0134 (08:30 UTC, [decision](../design/decisions/rfc-0134-accepted.md)). The build is followed in
+[threads-and-shared-memory.md](threads-and-shared-memory.md).

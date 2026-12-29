@@ -1,0 +1,34 @@
+// A call that borrows its captures gets a copy of the function it calls.
+// What is wrong in that function is reported once.
+fn twice(f: |u32| -> u32, n: u32) -> u32 {
+    let spare = n;
+    f(f(n), n)
+}
+
+fn add(a: u32, b: u32) -> u32 { a.wrapping_add(b) }
+
+struct Cell {
+    n: u32,
+}
+
+impl Cell {
+    fn bump(&mut self, by: u32) -> u32 {
+        let _ = twice([&mut self] |x| {
+            self.n = self.n.wrapping_add(x);
+            self.m
+        }, by);
+        twice([&self, by] |x| add(self.n, x == by), by)
+    }
+}
+
+fn main() -> i32 {
+    let mut k = 4u32;
+    let limit = 9u32;
+    let _a = twice([&mut k, limit] |x| {
+        k = x;
+        limit
+    }, k);
+    let _b = twice([&k, &limit] |x| x.wrapping_add(k), 'x');
+    let _c = Cell { n: k }.bump(limit);
+    0i32
+}

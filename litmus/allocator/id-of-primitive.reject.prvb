@@ -1,0 +1,18 @@
+//~ question: May a crate name its own C allocator by a primitive type?
+//~ spec: mem.alloc.origin, env.fresh
+//~ rfc: 0143
+
+use foundation::corp::{AllocId, Fresh};
+use foundation::mem::Loc;
+use std::ffi::c_void;
+
+const POOL: AllocId = AllocId::of<u32>();
+
+use "pool.h" {
+    trusted "takes back a block"
+    fn pool_put<a: Loc>(p: Ptr<c_void>, f: Fresh<a, 64, 16, POOL>); //~ error[P0290]: names a type that no crate owns
+}
+
+fn main() {}
+
+//~ if-run: another library that picked `u32` too could take these blocks

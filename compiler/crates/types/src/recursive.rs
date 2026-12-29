@@ -74,18 +74,35 @@ fn walk(store: &Interner, sigs: &Sigs, t: Ty, place: Place, f: &mut impl FnMut(T
     }
 }
 
-/// The P0239 errors of every logical struct and enum not yet checked.
+/// The P0239 errors of every logical struct and enum still to go through.
 pub(crate) fn check(sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let store = &sigs.interner;
-    let mut adts: Vec<ItemId> = sigs
-        .adts
-        .iter()
-        .filter(|(_, a)| a.logical && a.kind != crate::items::AdtKind::Union)
-        .map(|(id, _)| *id)
-        .collect();
-    adts.sort_by_key(|id| id.0);
-    let parts: HashMap<ItemId, Vec<(Ty, Span)>> =
-        adts.iter().map(|id| (*id, parts(sigs, *id))).collect();
+    let logical = |id: &ItemId| {
+        let a = sigs.adts.get(id);
+        a.is_some_and(|a| a.logical && a.kind != crate::items::AdtKind::Union)
+    };
+    let pending: Vec<ItemId> = sigs.pending_adts().into_iter().filter(logical).collect();
+    // with those that they mention, in turn
+    let mut parts: HashMap<ItemId, Vec<(Ty, Span)>> = HashMap::new();
+    let mut todo = pending.clone();
+    while let Some(id) = todo.pop() {
+        if parts.contains_key(&id) {
+            continue;
+        }
+        let own = self::parts(sigs, id);
+        for &(t, _) in &own {
+            walk(store, sigs, t, Place::Whole, &mut |t, _| {
+                if let Kind::Adt(c, _) = store.global_kind(t)
+                    && logical(&c)
+                {
+                    todo.push(c);
+                }
+            });
+        }
+        parts.insert(id, own);
+    }
+    let mut adts: Vec<ItemId> = parts.keys().copied().collect();
+    adts.sort_unstable_by_key(|id| id.0);
 
     // which parameters each declaration uses only as a self-reference may
     // be used: the largest such assignment, so that `List<A>` inside
@@ -130,11 +147,8 @@ pub(crate) fn check(sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = Vec::new();
     // which logical declarations each mentions, for `.mutual`
     let mut mentions: HashMap<ItemId, Vec<(ItemId, Span)>> = HashMap::new();
-    for id in &adts {
+    for id in &pending {
         let a = &sigs.adts[id];
-        if sigs.done(a.file) {
-            continue;
-        }
         let mut reported = false;
         for &(t, span) in &parts[id] {
             walk(store, sigs, t, Place::Whole, &mut |t, place| {
@@ -190,12 +204,10 @@ pub(crate) fn check(sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
         }
     }
 
-    // a cycle through other declarations (`types.logical.recursive.mutual`)
-    for id in &adts {
+    // a cycle through other declarations (`types.logical.recursive.mutual`),
+    // which name each other, so that all of them are pending
+    for id in &pending {
         let a = &sigs.adts[id];
-        if sigs.done(a.file) {
-            continue;
-        }
         let Some(first) = mentions.get(id) else {
             continue;
         };

@@ -1,0 +1,6 @@
+[package]
+name = "mimalloc"
+version = "0.1.0"
+
+[native.mimalloc]
+link = "mimalloc"

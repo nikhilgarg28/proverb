@@ -1,0 +1,20 @@
+{
+  "question": "Can such a handle leave if the fiber uses what is lent for longer than the group lasts?",
+  "spec": [
+    "fiber.group"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::fiber;\n\nfn late(a: &u32) -> u32 needs(&mut Suspend, &Schedule, &Abort) {\n    using<k> a.lend() as x {\n        let f = using fiber::scoped_group<k>() as mut g {\n            g.spawn([x] || needs(&Alive<k>) { x.* }).or_abort()\n        };\n        f.join()\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0150: the example uses syntax that is not parsed yet; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`f`"
+  }
+}

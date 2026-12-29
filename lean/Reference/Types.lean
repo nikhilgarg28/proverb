@@ -88,11 +88,15 @@ inductive Ty where
   | bound (depth i : Nat)
   /-- `fn(P1, .., Pn) -> R` (`fn.pointer`), or `extern fn(..) -> R` when
   `ext` (`fn.pointer.extern`): its parameters, each a type or a `lent` one,
-  and its result. -/
+  then the entries of its `needs` and of its `gives`, each an `entry`, and
+  its result. -/
   | fnPtr (params : List Ty) (ret : Ty) (ext : Bool)
   /-- A parameter of a function pointer type passed by `&`, or by `&mut`
   when `mut_`. Only in a `fnPtr`'s parameter list. -/
   | lent (t : Ty) (mut_ : Bool)
+  /-- An entry of a function pointer type's `gives`, or of its `needs`: a
+  type or a `lent` one. Only in a `fnPtr`'s list, after the parameters. -/
+  | entry (t : Ty) (gives : Bool)
   deriving BEq, Inhabited, Repr
 
 /-- A const argument's number. -/
@@ -175,6 +179,7 @@ partial def Ty.text : Ty → String
   | .fnPtr ps r ext =>
     (if ext then "extern " else "") ++ "fn(" ++ ", ".intercalate (ps.map Ty.text) ++ ") -> " ++ r.text
   | .lent t m => (if m then "&mut " else "&") ++ t.text
+  | .entry t g => (if g then "gives " else "needs ") ++ t.text
 
 /-- Replace each parameter by its argument. A binder is not a parameter:
 only the parameters around a trait value type are replaced. -/
@@ -195,6 +200,7 @@ partial def Ty.subst (args : Array Ty) : Ty → Ty
   | .equal a b => .equal (a.subst args) (b.subst args)
   | .fnPtr ps r ext => .fnPtr (ps.map (Ty.subst args)) (r.subst args) ext
   | .lent t m => .lent (t.subst args) m
+  | .entry t g => .entry (t.subst args) g
   | t => t
 
 /-- `t` with each binder `depth` or more trait value types out moved `by`
@@ -216,6 +222,7 @@ partial def Ty.shift (by_ : Nat) (cutoff : Nat := 0) : Ty → Ty
   | .equal a b => .equal (a.shift by_ cutoff) (b.shift by_ cutoff)
   | .fnPtr ps r ext => .fnPtr (ps.map (Ty.shift by_ cutoff)) (r.shift by_ cutoff) ext
   | .lent t m => .lent (t.shift by_ cutoff) m
+  | .entry t g => .entry (t.shift by_ cutoff) g
   | t => t
 
 /-- `t`, a part of a trait value type, with that type's binders, `depth`
@@ -239,6 +246,7 @@ partial def Ty.instantiate (witnesses : Array Ty) (depth : Nat := 0) : Ty → Ty
   | .equal a b => .equal (a.instantiate witnesses depth) (b.instantiate witnesses depth)
   | .fnPtr ps r ext => .fnPtr (ps.map (Ty.instantiate witnesses depth)) (r.instantiate witnesses depth) ext
   | .lent t m => .lent (t.instantiate witnesses depth) m
+  | .entry t g => .entry (t.instantiate witnesses depth) g
   | t => t
 
 /-- Where binder `i`, `depth` trait value types out, occurs in `t`: outside
@@ -248,7 +256,7 @@ partial def Ty.occurrences (depth i : Nat) (inside : Bool := false) : Ty → Boo
   | .bound d j => if d == depth && j == i then (if inside then (false, true, false) else (true, false, false)) else (false, false, false)
   | .tuple ts | .adt _ ts | .trait _ ts | .hidden ts _ => all ts depth inside
   | .assoc _ _ ts => all ts depth true
-  | .array t _ | .slice t | .hiddenValue t | .ptr t | .snap t | .lent t _ => t.occurrences depth i inside
+  | .array t _ | .slice t | .hiddenValue t | .ptr t | .snap t | .lent t _ | .entry t _ => t.occurrences depth i inside
   | .arrow a b | .equal a b => all [a, b] depth inside
   | .fnPtr ps r _ => all (ps ++ [r]) depth inside
   | .any bs body => all (bs ++ [body]) (depth + 1) inside
@@ -624,7 +632,7 @@ partial def unrepresentedIndices (w : World) (scope : Array Generic) : Ty → Bo
       args.any (unrepresentedIndices w scope)
   | .tuple parts | .hidden parts _ | .trait _ parts => parts.any (unrepresentedIndices w scope)
   | .any parts body => parts.any (unrepresentedIndices w scope) || unrepresentedIndices w scope body
-  | .array t _ | .slice t | .ptr t | .snap t | .hiddenValue t | .lent t _ => unrepresentedIndices w scope t
+  | .array t _ | .slice t | .ptr t | .snap t | .hiddenValue t | .lent t _ | .entry t _ => unrepresentedIndices w scope t
   | .assoc key member args => associatedHasIndices w key member || args.any (unrepresentedIndices w scope)
   | .equal a b => unrepresentedIndices w scope a || unrepresentedIndices w scope b
   | .fnPtr ps r _ => ps.any (unrepresentedIndices w scope) || unrepresentedIndices w scope r
@@ -809,6 +817,23 @@ def proofAnnotation (f : SFile) (n : Nat) : Option Nat := do
   let t ← (f.nodes n).find? (fun c => isType (f.kind c))
   let inner := f.unparenthesized t
   if f.kind inner == "ProofType" then some inner else none
+
+/-- The parts of a function's result that are themselves proofs, where
+`final!` may stand (`fn.contract.final`). -/
+def resultProofs (f : SFile) (decl : Nat) : Array Nat :=
+  match f.child decl "Ret" with
+  | none => #[]
+  | some ret =>
+    match proofAnnotation f ret with
+    | some proof => #[proof]
+    | none =>
+      match f.child ret "NamedRet" with
+      | some named => (f.nodes named).filterMap (proofAnnotation f)
+      | none =>
+        match f.child ret "TupleType" with
+        | some tuple => ((f.nodes (f.unparenthesized tuple)).map f.unparenthesized).filter
+            (f.kind · == "ProofType")
+        | none => #[]
 
 /-- Class markers and logical bounds follow resolved declaration identity. -/
 def hasClass (w : World) (fi n : Nat) (name : String) : Bool :=
@@ -1262,7 +1287,7 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
     let parts := f.nodes n
     .array (readTy w sc parts[0]! busy) ((parts[1]?.map (constArg w sc)).getD .unknown)
   | "SliceType" => .slice (readTy w sc (f.nodes n)[0]! busy)
-  -- `fn(P1, .., Pn) -> R` (`fn.pointer`): a parameter keeps its mode, and
+  -- `fn(P1, .., Pn) -> R needs(..) gives(..)` (`fn.pointer`): a parameter keeps its mode, and
   -- the result is `()` when it is not written; a C function takes its
   -- parameters by value (`trust.abi.definition`)
   | "FnType" => Id.run do
@@ -1279,6 +1304,15 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
         let inner := ((f.nodes c)[0]?).map (readTy w sc · busy) |>.getD .unknown
         params := params ++ [.lent inner (f.has c "Mut")]
       else params := params ++ [readTy w sc c busy]
+    -- an entry keeps its mode, as a parameter does
+    for (clause, gives) in [("Needs", false), ("Gives", true)] do
+      let some c := f.child n clause | continue
+      for e in (f.nodes c).filter (f.kind · == "ContractItem") do
+        let some t := (f.nodes e).find? (fun c => isType (f.kind c)) | continue
+        let ty := if f.kind t == "RefType" then
+            Ty.lent (((f.nodes t)[0]?).map (readTy w sc · busy) |>.getD .unknown) (f.has t "Mut")
+          else readTy w sc t busy
+        params := params ++ [.entry ty gives]
     return .fnPtr params result ext
   -- a mode is not part of a type (`values.modes.syntax`)
   | "RefType" => .error
@@ -1708,9 +1742,8 @@ def modeTy (w : World) (sc : TyScope) (n : Nat) : Mode × Ty :=
   else (.val, readTy w sc n)
 
 /-- A contract entry of type `()`, by value or borrowed (`fn.contract.unit`):
-its mode, or none for any other entry. A conditional entry is not one. -/
+its mode, or none for any other entry. -/
 def unitNeed (f : SFile) (entry : Nat) : Option Mode := do
-  if f.has entry "If" then none
   let reference := f.child entry "RefType"
   let tuple ← f.child (reference.getD entry) "TupleType"
   let tuple := f.unparenthesized tuple

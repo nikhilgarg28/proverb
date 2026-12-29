@@ -46,9 +46,10 @@ instance : FromJson Const where
     throw "not a constant"
 
 deriving instance ToJson, FromJson for ArithOp, CmpOp, OpMode, BitsOp, BytesOp, MemOp, Intrinsic, Mode, Len, CTy
-deriving instance ToJson, FromJson for Ev
+deriving instance ToJson, FromJson for Ev, Form
 
-/-- A tuple type's `proofs` (RFC 0081) is left out when empty, so other
+/-- A tuple type's `proofs` (RFC 0081) is left out when empty, as is the form
+of a type of the logic when it is `plain` (`core.type.logical`), so other
 programs keep their form: `strip` removes an empty one throughout a
 written type, `withProofs` puts one back throughout a type being read. -/
 partial def tupleProofs (put : Bool) : Lean.Json → Lean.Json
@@ -57,12 +58,14 @@ partial def tupleProofs (put : Bool) : Lean.Json → Lean.Json
     let kvs : Std.TreeMap.Raw String Lean.Json compare := kvs.foldl (init := kvs) fun acc k v => acc.insert k (tupleProofs put v)
     -- a tuple's empty `proofs`, and a named or associated type's empty
     -- `evidence` (RFC 0089)
-    let kvs := [("tuple", "proofs"), ("named", "evidence"), ("assoc", "evidence")].foldl (init := kvs)
-      fun kvs (ctor, field) =>
+    let absent := [("tuple", "proofs", Lean.Json.arr #[]), ("named", "evidence", .arr #[]),
+      ("assoc", "evidence", .arr #[]), ("logical", "form", "plain")]
+    let kvs := absent.foldl (init := kvs)
+      fun kvs (ctor, field, empty) =>
         match kvs.get? ctor with
         | some (.obj fs) =>
-          let fs := if put then (if fs.contains field then fs else fs.insert field (.arr #[]))
-            else (if fs.get? field == some (.arr #[]) then fs.erase field else fs)
+          let fs := if put then (if fs.contains field then fs else fs.insert field empty)
+            else (if fs.get? field == some empty then fs.erase field else fs)
           kvs.insert ctor (.obj fs)
         | _ => kvs
     .obj kvs
@@ -79,6 +82,12 @@ instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (Ev Tm
 
 instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (Ev Tm L) where
   fromJson? j := instFromJsonEv.fromJson? (tupleProofs true j)
+
+instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (Form Tm L) where
+  toJson f := tupleProofs false (instToJsonForm.toJson f)
+
+instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (Form Tm L) where
+  fromJson? j := instFromJsonForm.fromJson? (tupleProofs true j)
 
 /-- A bound with no arguments, indices or bindings is written as its trait's
 name; an empty list of any of them is left out. -/
@@ -100,18 +109,32 @@ instance {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (Bound Tm L) where
       pure { trait, args, indices, bindings }
 
 /-- A listed place is the pair `[x, v]`, or `[x, v, t]` when its variable
-is defined as `t`, so joins that define nothing keep their form. -/
+is defined as `t`, so joins that define nothing keep their form. A field
+`x.f` below the local is `[x, f]`. -/
 instance {Tm : Type} [ToJson Tm] : ToJson (Listed Tm) where
-  toJson xv := match xv.value with
-    | none => Json.arr #[toJson xv.place, toJson xv.var]
-    | some t => Json.arr #[toJson xv.place, toJson xv.var, toJson t]
+  toJson xv :=
+    let at_ := if xv.fields.isEmpty then toJson xv.place else toJson (xv.place :: xv.fields)
+    match xv.value with
+    | none => Json.arr #[at_, toJson xv.var]
+    | some t => Json.arr #[at_, toJson xv.var, toJson t]
 
 instance {Tm : Type} [FromJson Tm] : FromJson (Listed Tm) where
   fromJson? j := do
+    let path (x : Json) : Except String (String × List String) :=
+      match x with
+      | .str x => pure (x, [])
+      | x => do
+        let place :: fields := (← Lean.fromJson? x : List String)
+          | throw "a listed place names no local"
+        pure (place, fields)
     let xs ← j.getArr?
     match xs.toList with
-    | [x, v] => pure { place := ← Lean.fromJson? x, var := ← Lean.fromJson? v }
-    | [x, v, t] => pure { place := ← Lean.fromJson? x, var := ← Lean.fromJson? v, value := some (← Lean.fromJson? t) }
+    | [x, v] => do
+      let (place, fields) ← path x
+      pure { place, fields, var := ← Lean.fromJson? v }
+    | [x, v, t] => do
+      let (place, fields) ← path x
+      pure { place, fields, var := ← Lean.fromJson? v, value := some (← Lean.fromJson? t) }
     | _ => throw "a listed place is not a pair or a triple"
 
 deriving instance ToJson, FromJson for Place, Operand, Arg, LArg, Callee,
@@ -289,7 +312,20 @@ instance : ToJson Shape := ⟨Shape.toJson⟩
 instance : FromJson Shape := ⟨Shape.fromJson⟩
 instance : ToJson KTms := ⟨fun ts => toJson ts.toList⟩
 instance : FromJson KTms := ⟨fun j => (fromJson? j : Except String (List KTm)).map KTms.ofList⟩
-deriving instance ToJson, FromJson for Datum, KTy, OwnModel, StructDecl, TraitDecl, Impl, StaticDecl
+deriving instance ToJson, FromJson for Datum, KTy, OwnModel
+
+/-- A model type whose form is `plain` is written without it. -/
+instance (priority := high) : ToJson OwnModel where
+  toJson o := match instToJsonOwnModel.toJson o, o.form with
+    | .obj kvs, .plain => .obj (kvs.erase "form")
+    | j, _ => j
+
+instance (priority := high) : FromJson OwnModel where
+  fromJson? j := match j with
+    | .obj kvs => instFromJsonOwnModel.fromJson? (.obj (if kvs.contains "form" then kvs else kvs.insert "form" "plain"))
+    | _ => instFromJsonOwnModel.fromJson? j
+
+deriving instance ToJson, FromJson for StructDecl, TraitDecl, Impl, StaticDecl
 
 instance (priority := high) : ToJson TraitDecl where
   toJson t := match instToJsonTraitDecl.toJson t with
@@ -317,6 +353,7 @@ instance (priority := high) : ToJson StructDecl where
     | .obj kvs =>
       let kvs := if s.cAbi then kvs else kvs.erase "cAbi"
       let kvs := if s.proofs.isEmpty then kvs.erase "proofs" else kvs
+      let kvs := if s.proofIndices.isEmpty then kvs.erase "proofIndices" else kvs
       let kvs := if s.phantom then kvs else kvs.erase "phantom"
       let kvs := if s.align.isSome then kvs else kvs.erase "align"
       .obj (if s.sealed.isSome then kvs else kvs.erase "sealed")
@@ -327,6 +364,7 @@ instance (priority := high) : FromJson StructDecl where
     | .obj kvs =>
       let kvs := if kvs.contains "cAbi" then kvs else kvs.insert "cAbi" (.bool false)
       let kvs := if kvs.contains "proofs" then kvs else kvs.insert "proofs" (.arr #[])
+      let kvs := if kvs.contains "proofIndices" then kvs else kvs.insert "proofIndices" (.arr #[])
       let kvs := if kvs.contains "phantom" then kvs else kvs.insert "phantom" (.bool false)
       let kvs := if kvs.contains "align" then kvs else kvs.insert "align" .null
       instFromJsonStructDecl.fromJson?

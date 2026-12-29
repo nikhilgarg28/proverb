@@ -5,7 +5,8 @@
 use foundation::corp::{AllocId, Fresh};
 use std::mem::Ptr;
 
-const POOL: AllocId = AllocId::named(100);
+struct Pool {}
+const POOL: AllocId = AllocId::of<Pool>();
 const MINE: AllocId = (POOL);
 
 use "pool.h" {

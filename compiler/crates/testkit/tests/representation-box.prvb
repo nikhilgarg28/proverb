@@ -29,7 +29,9 @@ fn main() -> u32 needs(Heap, Abort) {
             let al: @(layout_align<Packet>() === layout_align<Live>()) = _;
             let history: Nat -> Prop = |i: Nat| i === 42;
             let packet = Packet { bits: 42u32, history };
-            let boxed = Box::new(packet);
+            let put = snap!(packet);
+            let boxed: Box<Packet, Malloc> = Box::new(packet).or_abort();
+            let _kept: @(Box::value(snap!(boxed)) === put) = _;
             let valid: @(Box::value(snap!(boxed)).bits.as_nat() !== 0) = _;
             let live = Live::boxed(boxed) # (valid, sz, al);
             let Packet { bits, history: _history } = live.into_inner().encode();

@@ -381,7 +381,8 @@ mod tests {
                 function("export", Linkage::Export("export".into()), zero()),
                 function("entry", Linkage::Internal, Value::Call(3, vec![])),
                 function("callee", Linkage::Internal, zero()),
-            ],
+            ]
+            .into(),
             ..Program::default()
         };
         let options = Options::default();

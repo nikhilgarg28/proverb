@@ -6,7 +6,7 @@ pub struct Box3 { base: Rect, depth: u32 }
 
 pub fn volume<T: Copy>(b: &Box3, scale: T) -> (v: u32)
     needs(room: Budget(b.depth), @(b.depth > 0))
-    gives(left: Budget(v) if v > 0)
+    gives(left: Budget(v))
 {
     let base = geo::Shape::Oblong(b.base);
     let depth = b.depth;

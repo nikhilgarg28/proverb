@@ -41,34 +41,49 @@ impl Record {
     }
 
     /// `context |- term : ty` was accepted.
-    pub(super) fn typed(&self, k: &Kernel, context: &Context, term: Id, ty: Id) {
-        self.with(|r| r.typed(&k.store, context, term, ty));
+    pub(super) fn typed(&self, k: &mut Kernel, context: &Context, term: Id, ty: Id) -> Result<()> {
+        if self.0.is_none() {
+            return Ok(());
+        }
+        let variables = &context.variables;
+        let (term, ty) = (k.close(term, variables, 0)?, k.close(ty, variables, 0)?);
+        let mut entries = vec![];
+        for (i, &variable) in variables.iter().enumerate() {
+            let Node::Local(_, domain, value) = k.node(variable) else {
+                unreachable!("a telescope holds variables")
+            };
+            let mut close = |e| k.close(e, &variables[..i], 0);
+            entries.push((close(domain)?, value.map(close).transpose()?));
+        }
+        self.with(|r| r.typed(&k.store, &entries, term, ty));
+        Ok(())
     }
 
     /// `context |- left = right` was accepted.
     pub(super) fn equal(
         &self,
         k: &mut Kernel,
-        context: &mut Context,
+        context: &Context,
         left: Id,
         right: Id,
     ) -> Result<()> {
         if self.0.is_none() {
             return Ok(());
         }
-        let ty = k.infer(context, left)?;
-        let levels = [k.sort_of(context, ty)?];
+        let ty = k.infer(left)?;
+        let levels = [k.sort_of(ty)?];
         let refl = k.mk_constant("Eq.refl", &levels);
         let proof = k.apps(refl, &[ty, left]);
         let eq = k.mk_constant("Eq", &levels);
         let equation = k.apps(eq, &[ty, left, right]);
-        self.typed(k, context, proof, equation);
-        Ok(())
+        self.typed(k, context, proof, equation)
     }
 }
 
 impl Judgements {
-    fn typed(&mut self, from: &Store, context: &Context, term: Id, ty: Id) {
+    /// A judgement whose bound variables are those of `entries`, the types
+    /// and values of its context, each under the ones before it.
+    fn typed(&mut self, from: &Store, entries: &[(Id, Option<Id>)], term: Id, ty: Id) {
         let lineage = from.lineage();
         if !matches!(&self.copying, Some((of, _)) if grown(of, &lineage)) {
             self.copying = Some((lineage, Copying::new(from, &self.store)));
@@ -77,7 +92,7 @@ impl Judgements {
         let mut copy = |to: &mut Store, id| to.copy(from, id, copying);
         let st = &mut self.store;
         let (mut term, mut ty) = (copy(st, term), copy(st, ty));
-        for &(domain, value, _) in context.entries.iter().rev() {
+        for &(domain, value) in entries.iter().rev() {
             let domain = copy(st, domain);
             (term, ty) = match value {
                 None => (st.lam(domain, term), st.pi(domain, ty)),
