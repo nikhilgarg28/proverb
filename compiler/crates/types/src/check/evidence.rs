@@ -7,6 +7,12 @@
 use super::*;
 use proverb_resolve::LocalKind;
 
+pub(super) struct Pending<'r> {
+    pub(super) due: u32,
+    pub(super) source: Node<'r>,
+    pub(super) arg: Node<'r>,
+}
+
 #[derive(Clone, Copy)]
 enum Origin {
     Condition {
@@ -184,12 +190,84 @@ impl<'r> Fcx<'_, 'r> {
         Some(self.scalar_model(ty, false).unwrap_or(ty))
     }
 
+    /// An application of a quantified guarantee consumes one written
+    /// binder or premise for each argument. Only an actual argument can
+    /// supply a caller term. The rest of the contract describes captured
+    /// values and stays in the proof itself.
+    fn applied_claim(
+        &mut self,
+        source: Node<'r>,
+        bindings: &mut FastMap<u32, (Node<'r>, Ty)>,
+    ) -> Option<(Origin, FileId, Node<'r>)> {
+        if source.kind() != K::CallExpr {
+            return None;
+        }
+        let callee = unparen(first_expr(source)?);
+        let (origin, file, mut claim) = self.evidence_claim(callee)?;
+        let Origin::Signature {
+            slot,
+            proof: Some(_),
+        } = origin
+        else {
+            return None;
+        };
+        let (_, id, _) = self.calls.get(slot)?;
+        let sig = &self.cx.sigs.fns[id.0 as usize];
+        let actuals = exprs(source.child(K::Args)?);
+        let mut actuals = actuals.into_iter().peekable();
+        while actuals.peek().is_some() {
+            claim = unparen(claim);
+            if claim.kind() == K::BinExpr && claim.child(K::Implies).is_some() {
+                actuals.next();
+                claim = *exprs(claim).get(1)?;
+                continue;
+            }
+            if claim.kind() != K::QuantExpr || claim.child(K::Forall).is_none() {
+                return None;
+            }
+            for p in claim
+                .child(K::Params)?
+                .children()
+                .filter(|n| n.kind() == K::ClosureParam)
+            {
+                let arg = actuals.next()?;
+                let Some(name) = p.child(K::IdentPat).and_then(|p| p.child(K::Ident)) else {
+                    continue;
+                };
+                let ty = p.children().find(|n| is_type_node(n.kind()))?;
+                if ty.kind() != K::PathType || ty.child(K::ValueArgs).is_some() {
+                    continue;
+                }
+                // Lower the written type in the signature's namespace,
+                // with no indices, defaults or diagnostics from the caller.
+                let mut diagnostics = vec![];
+                let mut lower = self.type_lowerer();
+                lower.file = file;
+                lower.generics = &sig.generics;
+                lower.scoped_indices = None;
+                lower.body_locals = false;
+                lower.self_ty = sig.self_ty;
+                lower.trait_context = None;
+                lower.extra_bounds = &[];
+                lower.filled = None;
+                lower.diags = &mut diagnostics;
+                let ty = lower.ty(ty);
+                if diagnostics.is_empty() {
+                    let ty = self.tys.subst(ty, &self.calls[slot].2);
+                    bindings.insert(name.index(), (arg, ty));
+                }
+            }
+            claim = first_expr(claim)?;
+        }
+        Some((origin, file, claim))
+    }
+
     pub(super) fn infer_from_evidence(
         &mut self,
         f: &FnSig,
         args: &[Node<'r>],
-        targs: &[Ty],
-        pending: Vec<(u32, Node<'r>)>,
+        targs: &mut [Ty],
+        pending: Vec<Pending<'r>>,
     ) {
         let open: Vec<_> = f
             .generics
@@ -203,8 +281,17 @@ impl<'r> Fcx<'_, 'r> {
                         .is_some_and(|&ty| matches!(self.kind(ty), Kind::Var(_)))
             })
             .collect();
-        for (proof, source) in pending {
-            let Some((origin, file, claim)) = self.evidence_claim(source) else {
+        for Pending {
+            due: proof,
+            source,
+            arg,
+        } in pending
+        {
+            let mut bindings = FastMap::default();
+            let Some((origin, file, claim)) = self
+                .evidence_claim(source)
+                .or_else(|| self.applied_claim(source, &mut bindings))
+            else {
                 continue;
             };
             let Some(due) =
@@ -215,13 +302,34 @@ impl<'r> Fcx<'_, 'r> {
             let mut found = vec![None; open.len()];
             self.match_proposition(f, args, due, (file, claim), &open, &mut found);
             for (i, at) in found.into_iter().enumerate() {
-                if let Some(at) = at
-                    && let Some(Some(lt)) = f.logical_tys.get(i)
-                    && let Some(ty) = self.evidence_type(origin, file, at)
-                {
-                    let lt = self.tys.subst(*lt, targs);
-                    self.unify(lt, ty);
-                }
+                let (Some(at), Some(Some(lt))) = (at, f.logical_tys.get(i)) else {
+                    continue;
+                };
+                let binding = (!bindings.is_empty())
+                    .then(|| index_binding(&self.cx.reader, file, unparen(at)))
+                    .flatten()
+                    .and_then(|decl| bindings.get(&decl).copied());
+                let ty = match binding {
+                    Some((value, ty)) => {
+                        // A local introduced in this block is out of scope at
+                        // the enclosing call. A hole supplies no argument.
+                        if matches!(self.kind(targs[i]), Kind::Var(_))
+                            && matches!(unparen(value).kind(), K::PathExpr | K::Lit)
+                            && !self.binds_inside(value, arg)
+                        {
+                            targs[i] = self.value_argument(value);
+                        }
+                        ty
+                    }
+                    None => {
+                        let Some(ty) = self.evidence_type(origin, file, at) else {
+                            continue;
+                        };
+                        ty
+                    }
+                };
+                let lt = self.tys.subst(*lt, targs);
+                self.unify(lt, ty);
             }
         }
     }

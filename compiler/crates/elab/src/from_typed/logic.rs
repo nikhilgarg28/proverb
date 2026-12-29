@@ -9554,6 +9554,16 @@ impl Types<'_> {
     /// terms: a proof's proposition (a lemma's, from its signature), or a
     /// value's logical type.
     fn arg_type(&self, a: &t::Expr, t: &c::TmTree, s: &mut Scope) -> R<c::TmTree> {
+        // A block with no statements introduces no binders. Its lowered
+        // value is the tail's value, so its proof type belongs to that
+        // expression too, including a lemma result or a stored proof.
+        let mut a = a;
+        while let t::ExprKind::Block(block) = &a.kind
+            && block.stmts.is_empty()
+            && let Some(tail) = block.tail.as_deref()
+        {
+            a = tail;
+        }
         match self.d.ty(a.ty) {
             t::Ty::Proof(_) => self.proof_type(a, t, s),
             _ => self.logical_type(a.node, a.ty),

@@ -11009,7 +11009,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // A checked argument now has its selected callee or field, with
         // substitutions. Never check it a second time to learn a bound.
         if !pending.is_empty() {
-            self.infer_from_evidence(f, own, &targs, pending);
+            self.infer_from_evidence(f, own, &mut targs, pending);
         }
         self.logical_arguments_from_impls(f, &targs);
         // An ordinary argument can determine another type through an
@@ -11070,7 +11070,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         f: &FnSig,
         targs: &mut [Ty],
         args: &[Node<'r>],
-        pending: &mut Vec<(u32, Node<'r>)>,
+        pending: &mut Vec<evidence::Pending<'r>>,
     ) -> bool {
         let open: Vec<bool> = f
             .generics
@@ -11109,7 +11109,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     source.kind(),
                     K::CallExpr | K::MethodCall | K::FieldExpr | K::PathExpr
                 ) {
-                    pending.push((due, source));
+                    pending.push(evidence::Pending { due, source, arg });
                 }
                 all_read &= hole;
                 continue;
@@ -13049,8 +13049,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     Some(i) => {
                         if !self.field_visible(adt, i) {
                             self.field_not_visible(name_tok, adt, i);
-                        }
-                        if adt.fields[i].proof && model != Some(View::Model) && self.logic {
+                        } else if adt.fields[i].proof && model != Some(View::Model) {
                             self.evidence.field(n, id, i, l, model, &self.cx.reader);
                         }
                         // the fields are private to the file that declares
