@@ -11098,6 +11098,7 @@ impl Types<'_> {
         let mut domains = vec![];
         let mut opened = vec![];
         let mut locals: Vec<t::LocalId> = vec![];
+        let mut bind_indices = Self::index_binders(f);
         // a struct's own model function reads the snapshot alone: its
         // implementation's indices, which the snapshot does not depend on,
         // are not its parameters (`types.logical.model.replace`)
@@ -11124,7 +11125,7 @@ impl Types<'_> {
                 opened.push(std::mem::take(&mut s.openings));
                 result
             })?;
-            let d = self.bind_index_names(f, &locals, d, 0);
+            let d = bind_indices(&locals, d, 0);
             let (holes, openings) = (scope.holes.unwrap_or_default(), opened.last_mut());
             let openings = openings.expect("those of this binder");
             domains.push(proofs.name(d, &domains, &holes, openings));
@@ -11139,7 +11140,7 @@ impl Types<'_> {
                 opened.push(std::mem::take(&mut s.openings));
                 result
             })?;
-            let r#type = self.bind_index_names(f, &locals, r#type, 0);
+            let r#type = bind_indices(&locals, r#type, 0);
             let (holes, openings) = (scope.holes.unwrap_or_default(), opened.last_mut());
             let openings = openings.expect("those of this binder");
             domains.push(proofs.name(r#type, &domains, &holes, openings));
@@ -11168,7 +11169,7 @@ impl Types<'_> {
         // Like a parameter's type, the result's may read the binders before
         // it: an indexed member does (`ModelOf<Self::Inside<{k}>>`), and so
         // do a snapshot's proof fields.
-        let ret = self.bind_index_names(f, &locals, ret, 0);
+        let ret = bind_indices(&locals, ret, 0);
         let path = self.d.path_of(self.d.path);
         if with_body && let Some((imp, tr, calls)) = self.env.law_calls.get(path) {
             let inst = self.law_instance(node, imp, tr)?;
@@ -11398,7 +11399,7 @@ impl Types<'_> {
                 };
                 // Record literals and typed lets also carry snapshot shapes.
                 // A recursive body's extra binder is inside the parameters.
-                body = self.bind_index_names(f, &locals, body, u32::from(measure.is_some()));
+                body = bind_indices(&locals, body, u32::from(measure.is_some()));
                 // A `Nat` body of a fn returning `Int` is that `Int`.
                 let body_ty = b.tail.as_ref().map(|t| t.ty).unwrap_or(b.ty);
                 if self.sort(node, f.ret).ok() == Some(Sort::Int)
@@ -11619,30 +11620,45 @@ impl Types<'_> {
         }
     }
 
-    /// `t`, a term under the binders of `locals` and `depth` more, with
-    /// each of `locals` that a term still names, as the index terms of a
-    /// snapshot's proof fields do (`Self::snapshot_shape`), read as its
-    /// binder.
-    fn bind_index_names(
-        &self,
-        f: &t::FnDecl,
-        locals: &[t::LocalId],
-        t: c::TmTree,
-        depth: u32,
-    ) -> c::TmTree {
-        if locals.is_empty() {
-            return t;
-        }
-        let names: Vec<(String, u32)> = locals
-            .iter()
-            .rev()
-            .zip(0..)
-            .map(|(x, i)| (super::local_name(f, x.0 as usize), i))
-            .collect();
-        if t.any_var(&|x| names.iter().any(|(y, _)| y == x)) {
-            t.bind_names(&names, depth)
-        } else {
-            t
+    /// Close names in snapshot indices over the parameters in scope.
+    /// The same table serves each growing prefix, then the result and
+    /// the body. Save positions from the beginning so adding a binder
+    /// never renumbers the earlier ones.
+    fn index_binders(f: &t::FnDecl) -> impl FnMut(&[t::LocalId], c::TmTree, u32) -> c::TmTree {
+        let mut index = proverb_store::fx::FxMap::default();
+        let mut indexed = 0;
+        let mut written = None;
+        move |locals, term, depth| {
+            if locals.is_empty() || !term.any_var(&|_| true) {
+                return term;
+            }
+            // As for local_name, only local declarations count towards
+            // shadowing here. Include intervening locals, even when the
+            // logical signature omits them. Never scan the function body.
+            let names = written.get_or_insert_with(|| {
+                let end = f
+                    .generic
+                    .iter()
+                    .map(|(x, _)| *x)
+                    .chain(f.params.iter().map(|p| p.local))
+                    .chain(f.needs.iter().map(|p| p.local))
+                    .map(|x| x.0 as usize + 1)
+                    .max()
+                    .unwrap_or(0);
+                super::names_for(&[], &f.locals[..end.min(f.locals.len())])
+            });
+            for &local in &locals[indexed..] {
+                index.insert(std::mem::take(&mut names[local.0 as usize]), indexed);
+                indexed += 1;
+            }
+            term.map(depth, &mut |part, d| match part {
+                c::TmTree::Var { x } => t_::Part::Is(
+                    index
+                        .get(x)
+                        .map(|&pos| t_::bound((locals.len() - 1 - pos) as u32 + d)),
+                ),
+                _ => t_::Part::Within,
+            })
         }
     }
 
@@ -11693,10 +11709,18 @@ impl Types<'_> {
         s: &mut Scope,
         f: impl FnOnce(&mut Scope) -> R<T>,
     ) -> R<T> {
-        match xs.split_first() {
-            None => f(s),
-            Some((x, rest)) => s.under(Some(*x), |s| self.under_all(rest, s, f)),
+        if xs.is_empty() {
+            return f(s);
         }
+        // No work occurs between these binders. Enter the entire prefix
+        // as one scope, with the same restoration as Scope::under.
+        let before = s.binders.len();
+        let outer = std::mem::take(&mut s.openings);
+        s.binders.extend(xs.iter().copied().map(Some));
+        let result = f(s);
+        s.binders.truncate(before);
+        s.openings = outer;
+        result
     }
 
     pub(super) fn d_fn_local(&self, node: t::NodeId, x: t::LocalId) -> R<t::LocalDecl> {
