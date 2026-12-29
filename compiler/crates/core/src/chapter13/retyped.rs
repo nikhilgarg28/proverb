@@ -61,6 +61,7 @@ impl<'a> Retyped<'a> {
             open,
             scope_trait,
             scope_trait_mut,
+            one_thread,
         ) {
             return None;
         }
@@ -285,8 +286,9 @@ impl Naming {
             Table::Erased => set!(p.erased_fns),
             Table::Body => match p.bodies.get(i) {
                 Some(row) => {
-                    let found = proofs.get(&row.0).into_iter().flat_map(BodyFills::terms);
-                    self.set(st, library, at, row, found)
+                    let found = proofs.get(row.name()).into_iter();
+                    let found = found.flat_map(BodyFills::terms);
+                    self.set(st, library, at, &*row.read(), found)
                 }
                 None => self.remove(at),
             },

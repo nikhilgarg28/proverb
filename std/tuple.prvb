@@ -37,7 +37,7 @@ impl Ord for () {
     }
 }
 
-impl<A0: ?Discard + PartialOrd> PartialOrd for (A0,) {
+impl<A0: ?Discard + ?Send + PartialOrd> PartialOrd for (A0,) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         match &self {
             (a0,) => match &other {
@@ -47,7 +47,7 @@ impl<A0: ?Discard + PartialOrd> PartialOrd for (A0,) {
     }
 }
 
-impl<A0: ?Discard + Ord> Ord for (A0,) {
+impl<A0: ?Discard + ?Send + Ord> Ord for (A0,) {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
             @(
@@ -70,7 +70,7 @@ impl<A0: ?Discard + Ord> Ord for (A0,) {
     }
 }
 
-impl<A0: ?Discard + PartialOrd, A1: ?Discard + PartialOrd> PartialOrd for (A0, A1) {
+impl<A0: ?Discard + ?Send + PartialOrd, A1: ?Discard + ?Send + PartialOrd> PartialOrd for (A0, A1) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         match &self {
             (a0, a1) => match &other {
@@ -83,7 +83,7 @@ impl<A0: ?Discard + PartialOrd, A1: ?Discard + PartialOrd> PartialOrd for (A0, A
     }
 }
 
-impl<A0: ?Discard + Ord, A1: ?Discard + Ord> Ord for (A0, A1) {
+impl<A0: ?Discard + ?Send + Ord, A1: ?Discard + ?Send + Ord> Ord for (A0, A1) {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
             @(
@@ -107,9 +107,9 @@ impl<A0: ?Discard + Ord, A1: ?Discard + Ord> Ord for (A0, A1) {
 }
 
 impl<
-    A0: ?Discard + PartialOrd,
-    A1: ?Discard + PartialOrd,
-    A2: ?Discard + PartialOrd,
+    A0: ?Discard + ?Send + PartialOrd,
+    A1: ?Discard + ?Send + PartialOrd,
+    A2: ?Discard + ?Send + PartialOrd,
 > PartialOrd for (A0, A1, A2) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         match &self {
@@ -126,7 +126,11 @@ impl<
     }
 }
 
-impl<A0: ?Discard + Ord, A1: ?Discard + Ord, A2: ?Discard + Ord> Ord for (A0, A1, A2) {
+impl<A0: ?Discard + ?Send + Ord, A1: ?Discard + ?Send + Ord, A2: ?Discard + ?Send + Ord> Ord for (
+    A0,
+    A1,
+    A2,
+) {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
             @(
@@ -155,10 +159,10 @@ impl<A0: ?Discard + Ord, A1: ?Discard + Ord, A2: ?Discard + Ord> Ord for (A0, A1
 }
 
 impl<
-    A0: ?Discard + PartialOrd,
-    A1: ?Discard + PartialOrd,
-    A2: ?Discard + PartialOrd,
-    A3: ?Discard + PartialOrd,
+    A0: ?Discard + ?Send + PartialOrd,
+    A1: ?Discard + ?Send + PartialOrd,
+    A2: ?Discard + ?Send + PartialOrd,
+    A3: ?Discard + ?Send + PartialOrd,
 > PartialOrd for (A0, A1, A2, A3) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         match &self {
@@ -178,12 +182,12 @@ impl<
     }
 }
 
-impl<A0: ?Discard + Ord, A1: ?Discard + Ord, A2: ?Discard + Ord, A3: ?Discard + Ord> Ord for (
-    A0,
-    A1,
-    A2,
-    A3,
-) {
+impl<
+    A0: ?Discard + ?Send + Ord,
+    A1: ?Discard + ?Send + Ord,
+    A2: ?Discard + ?Send + Ord,
+    A3: ?Discard + ?Send + Ord,
+> Ord for (A0, A1, A2, A3) {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
             @(
@@ -222,11 +226,11 @@ impl<A0: ?Discard + Ord, A1: ?Discard + Ord, A2: ?Discard + Ord, A3: ?Discard + 
 }
 
 impl<
-    A0: ?Discard + PartialOrd,
-    A1: ?Discard + PartialOrd,
-    A2: ?Discard + PartialOrd,
-    A3: ?Discard + PartialOrd,
-    A4: ?Discard + PartialOrd,
+    A0: ?Discard + ?Send + PartialOrd,
+    A1: ?Discard + ?Send + PartialOrd,
+    A2: ?Discard + ?Send + PartialOrd,
+    A3: ?Discard + ?Send + PartialOrd,
+    A4: ?Discard + ?Send + PartialOrd,
 > PartialOrd for (A0, A1, A2, A3, A4) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         match &self {
@@ -250,11 +254,11 @@ impl<
 }
 
 impl<
-    A0: ?Discard + Ord,
-    A1: ?Discard + Ord,
-    A2: ?Discard + Ord,
-    A3: ?Discard + Ord,
-    A4: ?Discard + Ord,
+    A0: ?Discard + ?Send + Ord,
+    A1: ?Discard + ?Send + Ord,
+    A2: ?Discard + ?Send + Ord,
+    A3: ?Discard + ?Send + Ord,
+    A4: ?Discard + ?Send + Ord,
 > Ord for (A0, A1, A2, A3, A4) {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
@@ -339,12 +343,12 @@ impl<
 }
 
 impl<
-    A0: ?Discard + PartialOrd,
-    A1: ?Discard + PartialOrd,
-    A2: ?Discard + PartialOrd,
-    A3: ?Discard + PartialOrd,
-    A4: ?Discard + PartialOrd,
-    A5: ?Discard + PartialOrd,
+    A0: ?Discard + ?Send + PartialOrd,
+    A1: ?Discard + ?Send + PartialOrd,
+    A2: ?Discard + ?Send + PartialOrd,
+    A3: ?Discard + ?Send + PartialOrd,
+    A4: ?Discard + ?Send + PartialOrd,
+    A5: ?Discard + ?Send + PartialOrd,
 > PartialOrd for (A0, A1, A2, A3, A4, A5) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         match &self {
@@ -371,12 +375,12 @@ impl<
 }
 
 impl<
-    A0: ?Discard + Ord,
-    A1: ?Discard + Ord,
-    A2: ?Discard + Ord,
-    A3: ?Discard + Ord,
-    A4: ?Discard + Ord,
-    A5: ?Discard + Ord,
+    A0: ?Discard + ?Send + Ord,
+    A1: ?Discard + ?Send + Ord,
+    A2: ?Discard + ?Send + Ord,
+    A3: ?Discard + ?Send + Ord,
+    A4: ?Discard + ?Send + Ord,
+    A5: ?Discard + ?Send + Ord,
 > Ord for (A0, A1, A2, A3, A4, A5) {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
@@ -469,13 +473,13 @@ impl<
 }
 
 impl<
-    A0: ?Discard + PartialOrd,
-    A1: ?Discard + PartialOrd,
-    A2: ?Discard + PartialOrd,
-    A3: ?Discard + PartialOrd,
-    A4: ?Discard + PartialOrd,
-    A5: ?Discard + PartialOrd,
-    A6: ?Discard + PartialOrd,
+    A0: ?Discard + ?Send + PartialOrd,
+    A1: ?Discard + ?Send + PartialOrd,
+    A2: ?Discard + ?Send + PartialOrd,
+    A3: ?Discard + ?Send + PartialOrd,
+    A4: ?Discard + ?Send + PartialOrd,
+    A5: ?Discard + ?Send + PartialOrd,
+    A6: ?Discard + ?Send + PartialOrd,
 > PartialOrd for (A0, A1, A2, A3, A4, A5, A6) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         match &self {
@@ -505,13 +509,13 @@ impl<
 }
 
 impl<
-    A0: ?Discard + Ord,
-    A1: ?Discard + Ord,
-    A2: ?Discard + Ord,
-    A3: ?Discard + Ord,
-    A4: ?Discard + Ord,
-    A5: ?Discard + Ord,
-    A6: ?Discard + Ord,
+    A0: ?Discard + ?Send + Ord,
+    A1: ?Discard + ?Send + Ord,
+    A2: ?Discard + ?Send + Ord,
+    A3: ?Discard + ?Send + Ord,
+    A4: ?Discard + ?Send + Ord,
+    A5: ?Discard + ?Send + Ord,
+    A6: ?Discard + ?Send + Ord,
 > Ord for (A0, A1, A2, A3, A4, A5, A6) {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
@@ -612,14 +616,14 @@ impl<
 }
 
 impl<
-    A0: ?Discard + PartialOrd,
-    A1: ?Discard + PartialOrd,
-    A2: ?Discard + PartialOrd,
-    A3: ?Discard + PartialOrd,
-    A4: ?Discard + PartialOrd,
-    A5: ?Discard + PartialOrd,
-    A6: ?Discard + PartialOrd,
-    A7: ?Discard + PartialOrd,
+    A0: ?Discard + ?Send + PartialOrd,
+    A1: ?Discard + ?Send + PartialOrd,
+    A2: ?Discard + ?Send + PartialOrd,
+    A3: ?Discard + ?Send + PartialOrd,
+    A4: ?Discard + ?Send + PartialOrd,
+    A5: ?Discard + ?Send + PartialOrd,
+    A6: ?Discard + ?Send + PartialOrd,
+    A7: ?Discard + ?Send + PartialOrd,
 > PartialOrd for (A0, A1, A2, A3, A4, A5, A6, A7) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         match &self {
@@ -652,14 +656,14 @@ impl<
 }
 
 impl<
-    A0: ?Discard + Ord,
-    A1: ?Discard + Ord,
-    A2: ?Discard + Ord,
-    A3: ?Discard + Ord,
-    A4: ?Discard + Ord,
-    A5: ?Discard + Ord,
-    A6: ?Discard + Ord,
-    A7: ?Discard + Ord,
+    A0: ?Discard + ?Send + Ord,
+    A1: ?Discard + ?Send + Ord,
+    A2: ?Discard + ?Send + Ord,
+    A3: ?Discard + ?Send + Ord,
+    A4: ?Discard + ?Send + Ord,
+    A5: ?Discard + ?Send + Ord,
+    A6: ?Discard + ?Send + Ord,
+    A7: ?Discard + ?Send + Ord,
 > Ord for (A0, A1, A2, A3, A4, A5, A6, A7) {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
@@ -768,15 +772,15 @@ impl<
 }
 
 impl<
-    A0: ?Discard + PartialOrd,
-    A1: ?Discard + PartialOrd,
-    A2: ?Discard + PartialOrd,
-    A3: ?Discard + PartialOrd,
-    A4: ?Discard + PartialOrd,
-    A5: ?Discard + PartialOrd,
-    A6: ?Discard + PartialOrd,
-    A7: ?Discard + PartialOrd,
-    A8: ?Discard + PartialOrd,
+    A0: ?Discard + ?Send + PartialOrd,
+    A1: ?Discard + ?Send + PartialOrd,
+    A2: ?Discard + ?Send + PartialOrd,
+    A3: ?Discard + ?Send + PartialOrd,
+    A4: ?Discard + ?Send + PartialOrd,
+    A5: ?Discard + ?Send + PartialOrd,
+    A6: ?Discard + ?Send + PartialOrd,
+    A7: ?Discard + ?Send + PartialOrd,
+    A8: ?Discard + ?Send + PartialOrd,
 > PartialOrd for (A0, A1, A2, A3, A4, A5, A6, A7, A8) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         match &self {
@@ -812,15 +816,15 @@ impl<
 }
 
 impl<
-    A0: ?Discard + Ord,
-    A1: ?Discard + Ord,
-    A2: ?Discard + Ord,
-    A3: ?Discard + Ord,
-    A4: ?Discard + Ord,
-    A5: ?Discard + Ord,
-    A6: ?Discard + Ord,
-    A7: ?Discard + Ord,
-    A8: ?Discard + Ord,
+    A0: ?Discard + ?Send + Ord,
+    A1: ?Discard + ?Send + Ord,
+    A2: ?Discard + ?Send + Ord,
+    A3: ?Discard + ?Send + Ord,
+    A4: ?Discard + ?Send + Ord,
+    A5: ?Discard + ?Send + Ord,
+    A6: ?Discard + ?Send + Ord,
+    A7: ?Discard + ?Send + Ord,
+    A8: ?Discard + ?Send + Ord,
 > Ord for (A0, A1, A2, A3, A4, A5, A6, A7, A8) {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
@@ -937,16 +941,16 @@ impl<
 }
 
 impl<
-    A0: ?Discard + PartialOrd,
-    A1: ?Discard + PartialOrd,
-    A2: ?Discard + PartialOrd,
-    A3: ?Discard + PartialOrd,
-    A4: ?Discard + PartialOrd,
-    A5: ?Discard + PartialOrd,
-    A6: ?Discard + PartialOrd,
-    A7: ?Discard + PartialOrd,
-    A8: ?Discard + PartialOrd,
-    A9: ?Discard + PartialOrd,
+    A0: ?Discard + ?Send + PartialOrd,
+    A1: ?Discard + ?Send + PartialOrd,
+    A2: ?Discard + ?Send + PartialOrd,
+    A3: ?Discard + ?Send + PartialOrd,
+    A4: ?Discard + ?Send + PartialOrd,
+    A5: ?Discard + ?Send + PartialOrd,
+    A6: ?Discard + ?Send + PartialOrd,
+    A7: ?Discard + ?Send + PartialOrd,
+    A8: ?Discard + ?Send + PartialOrd,
+    A9: ?Discard + ?Send + PartialOrd,
 > PartialOrd for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         match &self {
@@ -985,16 +989,16 @@ impl<
 }
 
 impl<
-    A0: ?Discard + Ord,
-    A1: ?Discard + Ord,
-    A2: ?Discard + Ord,
-    A3: ?Discard + Ord,
-    A4: ?Discard + Ord,
-    A5: ?Discard + Ord,
-    A6: ?Discard + Ord,
-    A7: ?Discard + Ord,
-    A8: ?Discard + Ord,
-    A9: ?Discard + Ord,
+    A0: ?Discard + ?Send + Ord,
+    A1: ?Discard + ?Send + Ord,
+    A2: ?Discard + ?Send + Ord,
+    A3: ?Discard + ?Send + Ord,
+    A4: ?Discard + ?Send + Ord,
+    A5: ?Discard + ?Send + Ord,
+    A6: ?Discard + ?Send + Ord,
+    A7: ?Discard + ?Send + Ord,
+    A8: ?Discard + ?Send + Ord,
+    A9: ?Discard + ?Send + Ord,
 > Ord for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9) {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
@@ -1119,17 +1123,17 @@ impl<
 }
 
 impl<
-    A0: ?Discard + PartialOrd,
-    A1: ?Discard + PartialOrd,
-    A2: ?Discard + PartialOrd,
-    A3: ?Discard + PartialOrd,
-    A4: ?Discard + PartialOrd,
-    A5: ?Discard + PartialOrd,
-    A6: ?Discard + PartialOrd,
-    A7: ?Discard + PartialOrd,
-    A8: ?Discard + PartialOrd,
-    A9: ?Discard + PartialOrd,
-    A10: ?Discard + PartialOrd,
+    A0: ?Discard + ?Send + PartialOrd,
+    A1: ?Discard + ?Send + PartialOrd,
+    A2: ?Discard + ?Send + PartialOrd,
+    A3: ?Discard + ?Send + PartialOrd,
+    A4: ?Discard + ?Send + PartialOrd,
+    A5: ?Discard + ?Send + PartialOrd,
+    A6: ?Discard + ?Send + PartialOrd,
+    A7: ?Discard + ?Send + PartialOrd,
+    A8: ?Discard + ?Send + PartialOrd,
+    A9: ?Discard + ?Send + PartialOrd,
+    A10: ?Discard + ?Send + PartialOrd,
 > PartialOrd for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         match &self {
@@ -1173,17 +1177,17 @@ impl<
 }
 
 impl<
-    A0: ?Discard + Ord,
-    A1: ?Discard + Ord,
-    A2: ?Discard + Ord,
-    A3: ?Discard + Ord,
-    A4: ?Discard + Ord,
-    A5: ?Discard + Ord,
-    A6: ?Discard + Ord,
-    A7: ?Discard + Ord,
-    A8: ?Discard + Ord,
-    A9: ?Discard + Ord,
-    A10: ?Discard + Ord,
+    A0: ?Discard + ?Send + Ord,
+    A1: ?Discard + ?Send + Ord,
+    A2: ?Discard + ?Send + Ord,
+    A3: ?Discard + ?Send + Ord,
+    A4: ?Discard + ?Send + Ord,
+    A5: ?Discard + ?Send + Ord,
+    A6: ?Discard + ?Send + Ord,
+    A7: ?Discard + ?Send + Ord,
+    A8: ?Discard + ?Send + Ord,
+    A9: ?Discard + ?Send + Ord,
+    A10: ?Discard + ?Send + Ord,
 > Ord for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10) {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
@@ -1316,18 +1320,18 @@ impl<
 }
 
 impl<
-    A0: ?Discard + PartialOrd,
-    A1: ?Discard + PartialOrd,
-    A2: ?Discard + PartialOrd,
-    A3: ?Discard + PartialOrd,
-    A4: ?Discard + PartialOrd,
-    A5: ?Discard + PartialOrd,
-    A6: ?Discard + PartialOrd,
-    A7: ?Discard + PartialOrd,
-    A8: ?Discard + PartialOrd,
-    A9: ?Discard + PartialOrd,
-    A10: ?Discard + PartialOrd,
-    A11: ?Discard + PartialOrd,
+    A0: ?Discard + ?Send + PartialOrd,
+    A1: ?Discard + ?Send + PartialOrd,
+    A2: ?Discard + ?Send + PartialOrd,
+    A3: ?Discard + ?Send + PartialOrd,
+    A4: ?Discard + ?Send + PartialOrd,
+    A5: ?Discard + ?Send + PartialOrd,
+    A6: ?Discard + ?Send + PartialOrd,
+    A7: ?Discard + ?Send + PartialOrd,
+    A8: ?Discard + ?Send + PartialOrd,
+    A9: ?Discard + ?Send + PartialOrd,
+    A10: ?Discard + ?Send + PartialOrd,
+    A11: ?Discard + ?Send + PartialOrd,
 > PartialOrd for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         match &self {
@@ -1375,18 +1379,18 @@ impl<
 }
 
 impl<
-    A0: ?Discard + Ord,
-    A1: ?Discard + Ord,
-    A2: ?Discard + Ord,
-    A3: ?Discard + Ord,
-    A4: ?Discard + Ord,
-    A5: ?Discard + Ord,
-    A6: ?Discard + Ord,
-    A7: ?Discard + Ord,
-    A8: ?Discard + Ord,
-    A9: ?Discard + Ord,
-    A10: ?Discard + Ord,
-    A11: ?Discard + Ord,
+    A0: ?Discard + ?Send + Ord,
+    A1: ?Discard + ?Send + Ord,
+    A2: ?Discard + ?Send + Ord,
+    A3: ?Discard + ?Send + Ord,
+    A4: ?Discard + ?Send + Ord,
+    A5: ?Discard + ?Send + Ord,
+    A6: ?Discard + ?Send + Ord,
+    A7: ?Discard + ?Send + Ord,
+    A8: ?Discard + ?Send + Ord,
+    A9: ?Discard + ?Send + Ord,
+    A10: ?Discard + ?Send + Ord,
+    A11: ?Discard + ?Send + Ord,
 > Ord for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11) {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
@@ -1575,7 +1579,7 @@ impl TotalOrder for () {
     }
 }
 
-impl<A: ?Discard + TotalOrder> TotalOrder for (A,) {
+impl<A: ?Discard + ?Send + TotalOrder> TotalOrder for (A,) {
     logic fn le(a: Self, b: Self) -> Prop {
         A::le(a.0, b.0)
     }
@@ -1625,7 +1629,7 @@ impl<A: ?Discard + TotalOrder> TotalOrder for (A,) {
 // A pair compares its second components only when the first ones
 // compare in both directions. Keep the propositional case splits
 // separate from the component laws.
-impl<A: ?Discard + TotalOrder, B: ?Discard + TotalOrder> TotalOrder for (A, B) {
+impl<A: ?Discard + ?Send + TotalOrder, B: ?Discard + ?Send + TotalOrder> TotalOrder for (A, B) {
     logic fn le(a: Self, b: Self) -> Prop {
         A::le(a.0, b.0) && (A::le(b.0, a.0) ==> B::le(a.1, b.1))
     }
@@ -2533,7 +2537,12 @@ impl<
 // Whether `r` is how `a` and `b` compare, as the contract of `Ord::cmp`
 // states it. `same` is whether they are equal: `Ord` takes that from
 // `PartialEq`, not from the order.
-logic fn compares<T: TotalOrder + Copy>(a: T, b: T, same: Prop, r: ModelOf<Ordering>) -> Prop {
+logic fn compares<T: ?Send + TotalOrder + Copy>(
+    a: T,
+    b: T,
+    same: Prop,
+    r: ModelOf<Ordering>,
+) -> Prop {
     match r {
         Ordering::Less => T::le(a, b) && !T::le(b, a) && !same,
         Ordering::Equal => same && T::le(a, b) && T::le(b, a),
@@ -2542,7 +2551,7 @@ logic fn compares<T: TotalOrder + Copy>(a: T, b: T, same: Prop, r: ModelOf<Order
 }
 
 // How `a` and `b` compare, once the result is known to be `c`.
-logic fn at<T: TotalOrder + Copy>(
+logic fn at<T: ?Send + TotalOrder + Copy>(
     a: T,
     b: T,
     same: Prop,
@@ -2557,7 +2566,7 @@ logic fn at<T: TotalOrder + Copy>(
 // A longer tuple is ordered as the pair of its prefix and its last
 // component. Each case is proved once, on such a pair, where `s` says
 // that the prefixes are equal and `t` that the last components are.
-logic fn prefix_less<P: TotalOrder + Copy, L: TotalOrder + Copy>(
+logic fn prefix_less<P: ?Send + TotalOrder + Copy, L: ?Send + TotalOrder + Copy>(
     p: P,
     q: P,
     x: L,
@@ -2577,7 +2586,7 @@ logic fn prefix_less<P: TotalOrder + Copy, L: TotalOrder + Copy>(
     both
 }
 
-logic fn prefix_greater<P: TotalOrder + Copy, L: TotalOrder + Copy>(
+logic fn prefix_greater<P: ?Send + TotalOrder + Copy, L: ?Send + TotalOrder + Copy>(
     p: P,
     q: P,
     x: L,
@@ -2598,7 +2607,7 @@ logic fn prefix_greater<P: TotalOrder + Copy, L: TotalOrder + Copy>(
     both
 }
 
-logic fn last_less<P: TotalOrder + Copy, L: TotalOrder + Copy>(
+logic fn last_less<P: ?Send + TotalOrder + Copy, L: ?Send + TotalOrder + Copy>(
     p: P,
     q: P,
     x: L,
@@ -2620,7 +2629,7 @@ logic fn last_less<P: TotalOrder + Copy, L: TotalOrder + Copy>(
     both
 }
 
-logic fn last_equal<P: TotalOrder + Copy, L: TotalOrder + Copy>(
+logic fn last_equal<P: ?Send + TotalOrder + Copy, L: ?Send + TotalOrder + Copy>(
     p: P,
     q: P,
     x: L,
@@ -2641,7 +2650,7 @@ logic fn last_equal<P: TotalOrder + Copy, L: TotalOrder + Copy>(
     both
 }
 
-logic fn last_greater<P: TotalOrder + Copy, L: TotalOrder + Copy>(
+logic fn last_greater<P: ?Send + TotalOrder + Copy, L: ?Send + TotalOrder + Copy>(
     p: P,
     q: P,
     x: L,
@@ -2664,7 +2673,7 @@ logic fn last_greater<P: TotalOrder + Copy, L: TotalOrder + Copy>(
 }
 
 // After a tie, the last component decides.
-logic fn last_decides<P: TotalOrder + Copy, L: TotalOrder + Copy>(
+logic fn last_decides<P: ?Send + TotalOrder + Copy, L: ?Send + TotalOrder + Copy>(
     p: P,
     q: P,
     x: L,
@@ -2689,7 +2698,7 @@ logic fn models_2<A0: Logical + Copy, A1: Logical + Copy>(a0: A0, a1: A1) -> (A0
     (a0, a1)
 }
 
-logic fn same_2<A0: ?Discard + PartialEq, A1: ?Discard + PartialEq>(
+logic fn same_2<A0: ?Discard + ?Send + PartialEq, A1: ?Discard + ?Send + PartialEq>(
     a0: ModelOf<A0>,
     b0: ModelOf<A0>,
     a1: ModelOf<A1>,
@@ -2698,9 +2707,12 @@ logic fn same_2<A0: ?Discard + PartialEq, A1: ?Discard + PartialEq>(
     a0 == b0 && a1 == b1
 }
 
-fn compare_2<A0: ?Discard + Ord, A1: ?Discard + Ord>(a0: &A0, b0: &A0, a1: &A1, b1: &A1) -> (
-    r: Ordering,
-)
+fn compare_2<A0: ?Discard + ?Send + Ord, A1: ?Discard + ?Send + Ord>(
+    a0: &A0,
+    b0: &A0,
+    a1: &A1,
+    b1: &A1,
+) -> (r: Ordering)
     gives(@(compares<(ModelOf<A0>, ModelOf<A1>)>((a0, a1), (b0, b1), a0 == b0 && a1 == b1, r)))
 {
     let first # h = a0.cmp(&b0);
@@ -2765,7 +2777,11 @@ logic fn models_3<A0: Logical + Copy, A1: Logical + Copy, A2: Logical + Copy>(
     (a0, a1, a2)
 }
 
-logic fn same_3<A0: ?Discard + PartialEq, A1: ?Discard + PartialEq, A2: ?Discard + PartialEq>(
+logic fn same_3<
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+>(
     a0: ModelOf<A0>,
     b0: ModelOf<A0>,
     a1: ModelOf<A1>,
@@ -2776,7 +2792,7 @@ logic fn same_3<A0: ?Discard + PartialEq, A1: ?Discard + PartialEq, A2: ?Discard
     a0 == b0 && a1 == b1 && a2 == b2
 }
 
-fn compare_3<A0: ?Discard + Ord, A1: ?Discard + Ord, A2: ?Discard + Ord>(
+fn compare_3<A0: ?Discard + ?Send + Ord, A1: ?Discard + ?Send + Ord, A2: ?Discard + ?Send + Ord>(
     a0: &A0,
     b0: &A0,
     a1: &A1,
@@ -2859,10 +2875,10 @@ logic fn models_4<A0: Logical + Copy, A1: Logical + Copy, A2: Logical + Copy, A3
 }
 
 logic fn same_4<
-    A0: ?Discard + PartialEq,
-    A1: ?Discard + PartialEq,
-    A2: ?Discard + PartialEq,
-    A3: ?Discard + PartialEq,
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+    A3: ?Discard + ?Send + PartialEq,
 >(
     a0: ModelOf<A0>,
     b0: ModelOf<A0>,
@@ -2876,16 +2892,12 @@ logic fn same_4<
     a0 == b0 && a1 == b1 && a2 == b2 && a3 == b3
 }
 
-fn compare_4<A0: ?Discard + Ord, A1: ?Discard + Ord, A2: ?Discard + Ord, A3: ?Discard + Ord>(
-    a0: &A0,
-    b0: &A0,
-    a1: &A1,
-    b1: &A1,
-    a2: &A2,
-    b2: &A2,
-    a3: &A3,
-    b3: &A3,
-) -> (r: Ordering)
+fn compare_4<
+    A0: ?Discard + ?Send + Ord,
+    A1: ?Discard + ?Send + Ord,
+    A2: ?Discard + ?Send + Ord,
+    A3: ?Discard + ?Send + Ord,
+>(a0: &A0, b0: &A0, a1: &A1, b1: &A1, a2: &A2, b2: &A2, a3: &A3, b3: &A3) -> (r: Ordering)
     gives(
         @(
             compares<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>)>(
@@ -2962,11 +2974,11 @@ logic fn models_5<
 }
 
 logic fn same_5<
-    A0: ?Discard + PartialEq,
-    A1: ?Discard + PartialEq,
-    A2: ?Discard + PartialEq,
-    A3: ?Discard + PartialEq,
-    A4: ?Discard + PartialEq,
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+    A3: ?Discard + ?Send + PartialEq,
+    A4: ?Discard + ?Send + PartialEq,
 >(
     a0: ModelOf<A0>,
     b0: ModelOf<A0>,
@@ -2983,11 +2995,11 @@ logic fn same_5<
 }
 
 fn compare_5<
-    A0: ?Discard + Ord,
-    A1: ?Discard + Ord,
-    A2: ?Discard + Ord,
-    A3: ?Discard + Ord,
-    A4: ?Discard + Ord,
+    A0: ?Discard + ?Send + Ord,
+    A1: ?Discard + ?Send + Ord,
+    A2: ?Discard + ?Send + Ord,
+    A3: ?Discard + ?Send + Ord,
+    A4: ?Discard + ?Send + Ord,
 >(a0: &A0, b0: &A0, a1: &A1, b1: &A1, a2: &A2, b2: &A2, a3: &A3, b3: &A3, a4: &A4, b4: &A4) -> (
     r: Ordering,
 )
@@ -3068,12 +3080,12 @@ logic fn models_6<
 }
 
 logic fn same_6<
-    A0: ?Discard + PartialEq,
-    A1: ?Discard + PartialEq,
-    A2: ?Discard + PartialEq,
-    A3: ?Discard + PartialEq,
-    A4: ?Discard + PartialEq,
-    A5: ?Discard + PartialEq,
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+    A3: ?Discard + ?Send + PartialEq,
+    A4: ?Discard + ?Send + PartialEq,
+    A5: ?Discard + ?Send + PartialEq,
 >(
     a0: ModelOf<A0>,
     b0: ModelOf<A0>,
@@ -3092,12 +3104,12 @@ logic fn same_6<
 }
 
 fn compare_6<
-    A0: ?Discard + Ord,
-    A1: ?Discard + Ord,
-    A2: ?Discard + Ord,
-    A3: ?Discard + Ord,
-    A4: ?Discard + Ord,
-    A5: ?Discard + Ord,
+    A0: ?Discard + ?Send + Ord,
+    A1: ?Discard + ?Send + Ord,
+    A2: ?Discard + ?Send + Ord,
+    A3: ?Discard + ?Send + Ord,
+    A4: ?Discard + ?Send + Ord,
+    A5: ?Discard + ?Send + Ord,
 >(
     a0: &A0,
     b0: &A0,
@@ -3237,13 +3249,13 @@ logic fn models_7<
 }
 
 logic fn same_7<
-    A0: ?Discard + PartialEq,
-    A1: ?Discard + PartialEq,
-    A2: ?Discard + PartialEq,
-    A3: ?Discard + PartialEq,
-    A4: ?Discard + PartialEq,
-    A5: ?Discard + PartialEq,
-    A6: ?Discard + PartialEq,
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+    A3: ?Discard + ?Send + PartialEq,
+    A4: ?Discard + ?Send + PartialEq,
+    A5: ?Discard + ?Send + PartialEq,
+    A6: ?Discard + ?Send + PartialEq,
 >(
     a0: ModelOf<A0>,
     b0: ModelOf<A0>,
@@ -3264,13 +3276,13 @@ logic fn same_7<
 }
 
 fn compare_7<
-    A0: ?Discard + Ord,
-    A1: ?Discard + Ord,
-    A2: ?Discard + Ord,
-    A3: ?Discard + Ord,
-    A4: ?Discard + Ord,
-    A5: ?Discard + Ord,
-    A6: ?Discard + Ord,
+    A0: ?Discard + ?Send + Ord,
+    A1: ?Discard + ?Send + Ord,
+    A2: ?Discard + ?Send + Ord,
+    A3: ?Discard + ?Send + Ord,
+    A4: ?Discard + ?Send + Ord,
+    A5: ?Discard + ?Send + Ord,
+    A6: ?Discard + ?Send + Ord,
 >(
     a0: &A0,
     b0: &A0,
@@ -3436,14 +3448,14 @@ logic fn models_8<
 }
 
 logic fn same_8<
-    A0: ?Discard + PartialEq,
-    A1: ?Discard + PartialEq,
-    A2: ?Discard + PartialEq,
-    A3: ?Discard + PartialEq,
-    A4: ?Discard + PartialEq,
-    A5: ?Discard + PartialEq,
-    A6: ?Discard + PartialEq,
-    A7: ?Discard + PartialEq,
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+    A3: ?Discard + ?Send + PartialEq,
+    A4: ?Discard + ?Send + PartialEq,
+    A5: ?Discard + ?Send + PartialEq,
+    A6: ?Discard + ?Send + PartialEq,
+    A7: ?Discard + ?Send + PartialEq,
 >(
     a0: ModelOf<A0>,
     b0: ModelOf<A0>,
@@ -3466,14 +3478,14 @@ logic fn same_8<
 }
 
 fn compare_8<
-    A0: ?Discard + Ord,
-    A1: ?Discard + Ord,
-    A2: ?Discard + Ord,
-    A3: ?Discard + Ord,
-    A4: ?Discard + Ord,
-    A5: ?Discard + Ord,
-    A6: ?Discard + Ord,
-    A7: ?Discard + Ord,
+    A0: ?Discard + ?Send + Ord,
+    A1: ?Discard + ?Send + Ord,
+    A2: ?Discard + ?Send + Ord,
+    A3: ?Discard + ?Send + Ord,
+    A4: ?Discard + ?Send + Ord,
+    A5: ?Discard + ?Send + Ord,
+    A6: ?Discard + ?Send + Ord,
+    A7: ?Discard + ?Send + Ord,
 >(
     a0: &A0,
     b0: &A0,
@@ -3720,15 +3732,15 @@ logic fn models_9<
 }
 
 logic fn same_9<
-    A0: ?Discard + PartialEq,
-    A1: ?Discard + PartialEq,
-    A2: ?Discard + PartialEq,
-    A3: ?Discard + PartialEq,
-    A4: ?Discard + PartialEq,
-    A5: ?Discard + PartialEq,
-    A6: ?Discard + PartialEq,
-    A7: ?Discard + PartialEq,
-    A8: ?Discard + PartialEq,
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+    A3: ?Discard + ?Send + PartialEq,
+    A4: ?Discard + ?Send + PartialEq,
+    A5: ?Discard + ?Send + PartialEq,
+    A6: ?Discard + ?Send + PartialEq,
+    A7: ?Discard + ?Send + PartialEq,
+    A8: ?Discard + ?Send + PartialEq,
 >(
     a0: ModelOf<A0>,
     b0: ModelOf<A0>,
@@ -3754,15 +3766,15 @@ logic fn same_9<
 }
 
 fn compare_9<
-    A0: ?Discard + Ord,
-    A1: ?Discard + Ord,
-    A2: ?Discard + Ord,
-    A3: ?Discard + Ord,
-    A4: ?Discard + Ord,
-    A5: ?Discard + Ord,
-    A6: ?Discard + Ord,
-    A7: ?Discard + Ord,
-    A8: ?Discard + Ord,
+    A0: ?Discard + ?Send + Ord,
+    A1: ?Discard + ?Send + Ord,
+    A2: ?Discard + ?Send + Ord,
+    A3: ?Discard + ?Send + Ord,
+    A4: ?Discard + ?Send + Ord,
+    A5: ?Discard + ?Send + Ord,
+    A6: ?Discard + ?Send + Ord,
+    A7: ?Discard + ?Send + Ord,
+    A8: ?Discard + ?Send + Ord,
 >(
     a0: &A0,
     b0: &A0,
@@ -4031,16 +4043,16 @@ logic fn models_10<
 }
 
 logic fn same_10<
-    A0: ?Discard + PartialEq,
-    A1: ?Discard + PartialEq,
-    A2: ?Discard + PartialEq,
-    A3: ?Discard + PartialEq,
-    A4: ?Discard + PartialEq,
-    A5: ?Discard + PartialEq,
-    A6: ?Discard + PartialEq,
-    A7: ?Discard + PartialEq,
-    A8: ?Discard + PartialEq,
-    A9: ?Discard + PartialEq,
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+    A3: ?Discard + ?Send + PartialEq,
+    A4: ?Discard + ?Send + PartialEq,
+    A5: ?Discard + ?Send + PartialEq,
+    A6: ?Discard + ?Send + PartialEq,
+    A7: ?Discard + ?Send + PartialEq,
+    A8: ?Discard + ?Send + PartialEq,
+    A9: ?Discard + ?Send + PartialEq,
 >(
     a0: ModelOf<A0>,
     b0: ModelOf<A0>,
@@ -4069,16 +4081,16 @@ logic fn same_10<
 }
 
 fn compare_10<
-    A0: ?Discard + Ord,
-    A1: ?Discard + Ord,
-    A2: ?Discard + Ord,
-    A3: ?Discard + Ord,
-    A4: ?Discard + Ord,
-    A5: ?Discard + Ord,
-    A6: ?Discard + Ord,
-    A7: ?Discard + Ord,
-    A8: ?Discard + Ord,
-    A9: ?Discard + Ord,
+    A0: ?Discard + ?Send + Ord,
+    A1: ?Discard + ?Send + Ord,
+    A2: ?Discard + ?Send + Ord,
+    A3: ?Discard + ?Send + Ord,
+    A4: ?Discard + ?Send + Ord,
+    A5: ?Discard + ?Send + Ord,
+    A6: ?Discard + ?Send + Ord,
+    A7: ?Discard + ?Send + Ord,
+    A8: ?Discard + ?Send + Ord,
+    A9: ?Discard + ?Send + Ord,
 >(
     a0: &A0,
     b0: &A0,
@@ -4387,17 +4399,17 @@ logic fn models_11<
 }
 
 logic fn same_11<
-    A0: ?Discard + PartialEq,
-    A1: ?Discard + PartialEq,
-    A2: ?Discard + PartialEq,
-    A3: ?Discard + PartialEq,
-    A4: ?Discard + PartialEq,
-    A5: ?Discard + PartialEq,
-    A6: ?Discard + PartialEq,
-    A7: ?Discard + PartialEq,
-    A8: ?Discard + PartialEq,
-    A9: ?Discard + PartialEq,
-    A10: ?Discard + PartialEq,
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+    A3: ?Discard + ?Send + PartialEq,
+    A4: ?Discard + ?Send + PartialEq,
+    A5: ?Discard + ?Send + PartialEq,
+    A6: ?Discard + ?Send + PartialEq,
+    A7: ?Discard + ?Send + PartialEq,
+    A8: ?Discard + ?Send + PartialEq,
+    A9: ?Discard + ?Send + PartialEq,
+    A10: ?Discard + ?Send + PartialEq,
 >(
     a0: ModelOf<A0>,
     b0: ModelOf<A0>,
@@ -4429,17 +4441,17 @@ logic fn same_11<
 }
 
 fn compare_11<
-    A0: ?Discard + Ord,
-    A1: ?Discard + Ord,
-    A2: ?Discard + Ord,
-    A3: ?Discard + Ord,
-    A4: ?Discard + Ord,
-    A5: ?Discard + Ord,
-    A6: ?Discard + Ord,
-    A7: ?Discard + Ord,
-    A8: ?Discard + Ord,
-    A9: ?Discard + Ord,
-    A10: ?Discard + Ord,
+    A0: ?Discard + ?Send + Ord,
+    A1: ?Discard + ?Send + Ord,
+    A2: ?Discard + ?Send + Ord,
+    A3: ?Discard + ?Send + Ord,
+    A4: ?Discard + ?Send + Ord,
+    A5: ?Discard + ?Send + Ord,
+    A6: ?Discard + ?Send + Ord,
+    A7: ?Discard + ?Send + Ord,
+    A8: ?Discard + ?Send + Ord,
+    A9: ?Discard + ?Send + Ord,
+    A10: ?Discard + ?Send + Ord,
 >(
     a0: &A0,
     b0: &A0,
@@ -4771,18 +4783,18 @@ logic fn models_12<
 }
 
 logic fn same_12<
-    A0: ?Discard + PartialEq,
-    A1: ?Discard + PartialEq,
-    A2: ?Discard + PartialEq,
-    A3: ?Discard + PartialEq,
-    A4: ?Discard + PartialEq,
-    A5: ?Discard + PartialEq,
-    A6: ?Discard + PartialEq,
-    A7: ?Discard + PartialEq,
-    A8: ?Discard + PartialEq,
-    A9: ?Discard + PartialEq,
-    A10: ?Discard + PartialEq,
-    A11: ?Discard + PartialEq,
+    A0: ?Discard + ?Send + PartialEq,
+    A1: ?Discard + ?Send + PartialEq,
+    A2: ?Discard + ?Send + PartialEq,
+    A3: ?Discard + ?Send + PartialEq,
+    A4: ?Discard + ?Send + PartialEq,
+    A5: ?Discard + ?Send + PartialEq,
+    A6: ?Discard + ?Send + PartialEq,
+    A7: ?Discard + ?Send + PartialEq,
+    A8: ?Discard + ?Send + PartialEq,
+    A9: ?Discard + ?Send + PartialEq,
+    A10: ?Discard + ?Send + PartialEq,
+    A11: ?Discard + ?Send + PartialEq,
 >(
     a0: ModelOf<A0>,
     b0: ModelOf<A0>,
@@ -4817,18 +4829,18 @@ logic fn same_12<
 }
 
 fn compare_12<
-    A0: ?Discard + Ord,
-    A1: ?Discard + Ord,
-    A2: ?Discard + Ord,
-    A3: ?Discard + Ord,
-    A4: ?Discard + Ord,
-    A5: ?Discard + Ord,
-    A6: ?Discard + Ord,
-    A7: ?Discard + Ord,
-    A8: ?Discard + Ord,
-    A9: ?Discard + Ord,
-    A10: ?Discard + Ord,
-    A11: ?Discard + Ord,
+    A0: ?Discard + ?Send + Ord,
+    A1: ?Discard + ?Send + Ord,
+    A2: ?Discard + ?Send + Ord,
+    A3: ?Discard + ?Send + Ord,
+    A4: ?Discard + ?Send + Ord,
+    A5: ?Discard + ?Send + Ord,
+    A6: ?Discard + ?Send + Ord,
+    A7: ?Discard + ?Send + Ord,
+    A8: ?Discard + ?Send + Ord,
+    A9: ?Discard + ?Send + Ord,
+    A10: ?Discard + ?Send + Ord,
+    A11: ?Discard + ?Send + Ord,
 >(
     a0: &A0,
     b0: &A0,

@@ -29,8 +29,8 @@ fn own_bodies(
         .filled(st, fills)
         .bodies
         .iter()
-        .filter(|(n, _)| own.contains(n))
-        .cloned()
+        .filter(|row| own.contains(row.name()))
+        .map(|row| (row.name().to_owned(), row.read().clone()))
         .collect();
     out.sort_by(|a, b| a.0.cmp(&b.0));
     out
@@ -113,15 +113,8 @@ fn logic_definitions_do_not_depend_on_the_number_of_workers(
         let mut on = |workers: usize| {
             let checked = check_with_locals(&resolved, 1);
             assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-            let made = chapter13_program_parallel(
-                st,
-                &resolved,
-                checked,
-                view,
-                library,
-                workers.into(),
-                None,
-            );
+            let made =
+                chapter13_program_parallel(st, &resolved, checked, view, library, workers, None);
             made.map(|(p, _)| p).map_err(|stop| stop.why)
         };
         let one = on(1);

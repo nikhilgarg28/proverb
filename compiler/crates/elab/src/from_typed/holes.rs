@@ -615,7 +615,6 @@ pub(super) fn each<W, F: FnOnce() -> W + Send, T: Send>(
     let Ok(()) = proverb_work::ordered_with(
         jobs,
         threads,
-        |i| [i as u8; 32],
         || {
             let (worker, job) = (fork(sealed.clone()), &job);
             move || {

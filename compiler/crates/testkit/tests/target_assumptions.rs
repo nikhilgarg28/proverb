@@ -8,6 +8,8 @@ fn target(bits: u32) -> Target {
     )
 }
 
+#[path = "common/clang.rs"]
+mod clang;
 #[path = "common/source.rs"]
 mod source;
 
@@ -158,49 +160,9 @@ fn main() -> u32 {{
     )
 }
 
-/// What the C compiler of `triple` says of the program's C. Clang compiles
-/// for every target and has the headers that belong to the compiler; the C
-/// library's are declared here, since a machine has only its own.
+/// What the C compiler of `triple` says of the program's C.
 fn cross_compile(triple: &str, c: &str) -> Result<(), String> {
-    use std::io::Write;
-    let dir = tempfile::tempdir().unwrap();
-    for (name, text) in [
-        (
-            "stdlib.h",
-            "#include <stddef.h>\nvoid *malloc(size_t); void *aligned_alloc(size_t, size_t); void free(void *);\n_Noreturn void abort(void); _Noreturn void exit(int);\n",
-        ),
-        (
-            "string.h",
-            "#include <stddef.h>\nvoid *memcpy(void *, const void *, size_t); void *memmove(void *, const void *, size_t);\nvoid *memset(void *, int, size_t); int memcmp(const void *, const void *, size_t);\n",
-        ),
-        (
-            "stdio.h",
-            "typedef struct file FILE; extern FILE *stderr;\nint fprintf(FILE *, const char *, ...); int fputs(const char *, FILE *); int fputc(int, FILE *);\n",
-        ),
-    ] {
-        std::fs::write(dir.path().join(name), text).unwrap();
-    }
-    let mut child = std::process::Command::new("clang")
-        .args([
-            "-std=c11",
-            "-ffreestanding",
-            "-nostdlibinc",
-            "-fsyntax-only",
-        ])
-        .arg(format!("--target={triple}"))
-        .arg("-I")
-        .arg(dir.path())
-        .args(["-x", "c", "-"])
-        .stdin(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("clang compiles C for other targets");
-    child.stdin.take().unwrap().write_all(c.as_bytes()).unwrap();
-    let out = child.wait_with_output().unwrap();
-    match out.status.success() {
-        true => Ok(()),
-        false => Err(String::from_utf8_lossy(&out.stderr).into_owned()),
-    }
+    clang::compile(triple, &["-fsyntax-only"], c).map(|_| ())
 }
 
 /// The checker, the backends and the target's C compiler give every type one

@@ -53,7 +53,9 @@ logic fn vacuous(n: Nat, p: Prop, none: @(n === 0)) -> @(n > 0 ==> p) {
     _
 }
 
-logic fn no_elements<X: Logical + Copy>(l: List<X>, none: @(l === List::Nil)) -> @(len(l) === 0) {
+logic fn no_elements<X: ?Send + Logical + Copy>(l: List<X>, none: @(l === List::Nil)) -> @(
+    len(l) === 0
+) {
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
@@ -105,7 +107,7 @@ logic fn pow2_at(x: Nat, y: Nat, e: @(x === y), h: @(is_pow2(y))) -> @(is_pow2(x
     prove!(_) by search
 }
 
-logic fn pushed<X: Logical + Copy>(
+logic fn pushed<X: ?Send + Logical + Copy>(
     before: List<X>,
     ready: List<X>,
     after: List<X>,
@@ -117,7 +119,7 @@ logic fn pushed<X: Logical + Copy>(
 }
 
 // One element more at the end of `before` is one more in the count.
-logic fn grown_len<X: Logical + Copy>(
+logic fn grown_len<X: ?Send + Logical + Copy>(
     before: List<X>,
     after: List<X>,
     x: X,
@@ -127,7 +129,7 @@ logic fn grown_len<X: Logical + Copy>(
     prove!(_) by search
 }
 
-logic fn replaced_len<X: Logical + Copy>(
+logic fn replaced_len<X: ?Send + Logical + Copy>(
     before: List<X>,
     after: List<X>,
     i: Nat,
@@ -186,7 +188,7 @@ fn advance(
 }
 
 // Pass the proofs unpacked from Vec directly. Only the grant is consumed.
-fn insert_cell<T: ?Discard, a: Loc, n: Nat>(
+fn insert_cell<T: ?Discard + ?Send, a: Loc, n: Nat>(
     p: Ptr<T>,
     g: Grants<T, a, n, FULL>,
     i: usize,
@@ -251,7 +253,7 @@ fn room_after_growth(
     (len, spare)
 }
 
-logic fn moved_prefix<T: ?Discard>(
+logic fn moved_prefix<T: ?Discard + ?Send>(
     xs: List<Snap<Slot<T>>>,
     ys: List<Snap<Slot<T>>>,
     before: List<Snap<Slot<T>>>,
@@ -264,7 +266,7 @@ logic fn moved_prefix<T: ?Discard>(
     prove!(_) by search
 }
 
-fn move_run<T: ?Discard, a: Loc, b: Loc, n: Nat, m: Nat, k: Nat>(
+fn move_run<T: ?Discard + ?Send, a: Loc, b: Loc, n: Nat, m: Nat, k: Nat>(
     src: Ptr<T>,
     dst: Ptr<T>,
     count: usize,
@@ -354,7 +356,7 @@ logic fn grown_bytes(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-logic fn same_live<T: ?Discard>(
+logic fn same_live<T: ?Discard + ?Send>(
     xs: List<Snap<Slot<T>>>,
     ys: List<Snap<Slot<T>>>,
     same: @(xs === ys),
@@ -395,7 +397,7 @@ logic fn same_loc(x: Loc, y: Loc, a: Loc, cast: @(x === y), at: @(y === a)) -> @
 
 // An empty model forces the initialized prefix to have length zero.
 // Only then may deinit give the whole range back as uninitialized.
-logic fn zero_length<X: Logical + Copy>(
+logic fn zero_length<X: ?Send + Logical + Copy>(
     xs: List<X>,
     n: Nat,
     size: @(len(xs) === n),
@@ -404,14 +406,14 @@ logic fn zero_length<X: Logical + Copy>(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-logic fn skip_zero<X: Logical + Copy>(xs: List<X>) -> @(skip(xs, 0) === xs) {
+logic fn skip_zero<X: ?Send + Logical + Copy>(xs: List<X>) -> @(skip(xs, 0) === xs) {
     match xs {
         List::Nil => logical::skip_nil<X>(0),
         List::Cons(x, rest) => logical::skip_cons_zero(x, rest, 0, _),
     }
 }
 
-logic fn all_empty<X: Logical + Copy>(
+logic fn all_empty<X: ?Send + Logical + Copy>(
     xs: List<X>,
     ys: List<X>,
     v: X,
@@ -421,7 +423,7 @@ logic fn all_empty<X: Logical + Copy>(
     prove!(_) by search
 }
 
-logic fn empty_slots<X: Logical + Copy>(
+logic fn empty_slots<X: ?Send + Logical + Copy>(
     xs: List<X>,
     n: Nat,
     hole: X,
@@ -436,7 +438,7 @@ logic fn empty_slots<X: Logical + Copy>(
 }
 
 #[derive(!Discard)]
-struct MovedRun<T: ?Discard, a: Loc, capacity: Nat> {
+struct MovedRun<T: ?Discard + ?Send, a: Loc, capacity: Nat> {
     len: usize,
     l: Nat,
     counted: @(l === len),
@@ -446,7 +448,7 @@ struct MovedRun<T: ?Discard, a: Loc, capacity: Nat> {
     run: LiveRun<T, a, capacity, l>,
 }
 
-impl<T: ?Discard, a: Loc, capacity: Nat> MovedRun<T, a, capacity> {
+impl<T: ?Discard + ?Send, a: Loc, capacity: Nat> MovedRun<T, a, capacity> {
     logic fn elems(self: Snap<Self>) -> List<Snap<T>> {
         LiveRun::elems(self.run)
     }
@@ -454,7 +456,7 @@ impl<T: ?Discard, a: Loc, capacity: Nat> MovedRun<T, a, capacity> {
 
 // The first `len` of `cap` cells hold the elements, the rest are empty.
 // A zero-sized `T` has the largest capacity and a block of no bytes.
-struct Vec<T: ?Discard, A: ?Discard + Allocator> {
+struct Vec<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> {
     ptr: Ptr<T>,
     a: Loc,
     at: @(ptr.loc() === a),
@@ -482,7 +484,7 @@ struct Vec<T: ?Discard, A: ?Discard + Allocator> {
 
 // A vector without its allocator's type: the same parts, and the receipt says
 // who takes the block back.
-struct Parts<T: ?Discard> {
+struct Parts<T: ?Discard + ?Send> {
     ptr: Ptr<T>,
     a: Loc,
     at: @(ptr.loc() === a),
@@ -508,7 +510,7 @@ struct Parts<T: ?Discard> {
     level: @(ticket.align() === rest.block_align()),
 }
 
-impl<T: ?Discard> Parts<T> {
+impl<T: ?Discard + ?Send> Parts<T> {
     logic fn elems(self: Snap<Self>) -> List<Snap<T>> {
         LiveRun::elems(self.run)
     }
@@ -611,7 +613,7 @@ logic fn issued_to(
 }
 
 // The values the cells hold, in order.
-logic fn values<T: ?Discard>(l: List<Snap<Slot<T>>>) -> List<Snap<T>> {
+logic fn values<T: ?Discard + ?Send>(l: List<Snap<Slot<T>>>) -> List<Snap<T>> {
     match l {
         List::Nil => List::Nil,
         List::Cons(s, more) => match s {
@@ -621,7 +623,7 @@ logic fn values<T: ?Discard>(l: List<Snap<Slot<T>>>) -> List<Snap<T>> {
     }
 }
 
-logic fn prepend_eq<X: Logical + Copy>(
+logic fn prepend_eq<X: ?Send + Logical + Copy>(
     x: X,
     after: List<X>,
     before: List<X>,
@@ -631,7 +633,7 @@ logic fn prepend_eq<X: Logical + Copy>(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-logic fn prepend_step<X: Logical + Copy>(
+logic fn prepend_step<X: ?Send + Logical + Copy>(
     xs: List<X>,
     ys: List<X>,
     after: List<X>,
@@ -644,7 +646,7 @@ logic fn prepend_step<X: Logical + Copy>(
     prove!(_) by search
 }
 
-logic fn values_prepend<T: ?Discard>(
+logic fn values_prepend<T: ?Discard + ?Send>(
     s: Snap<Slot<T>>,
     after: List<Snap<Slot<T>>>,
     before: List<Snap<Slot<T>>>,
@@ -680,7 +682,7 @@ logic fn values_prepend<T: ?Discard>(
 
 // Extracting the elements commutes with adding one initialized slot.
 // This equality serves both push and pop.
-logic fn values_snoc<T: ?Discard>(
+logic fn values_snoc<T: ?Discard + ?Send>(
     xs: List<Snap<Slot<T>>>,
     last: Snap<Slot<T>>,
     v: Snap<T>,
@@ -705,7 +707,7 @@ logic fn values_snoc<T: ?Discard>(
     }
 }
 
-logic fn values_step<T: ?Discard>(
+logic fn values_step<T: ?Discard + ?Send>(
     s: Snap<Slot<T>>,
     rest: List<Snap<Slot<T>>>,
     h: @(matches!(s, Slot::Init(_))),
@@ -722,7 +724,7 @@ logic fn values_step<T: ?Discard>(
 }
 
 // Filtering out empty slots cannot shorten an initialized prefix.
-logic fn values_len<T: ?Discard>(l: List<Snap<Slot<T>>>, h: @(all_init(l))) -> @(
+logic fn values_len<T: ?Discard + ?Send>(l: List<Snap<Slot<T>>>, h: @(all_init(l))) -> @(
     len(values(l)) === len(l)
 ) {
     match l {
@@ -742,7 +744,7 @@ logic fn values_len<T: ?Discard>(l: List<Snap<Slot<T>>>, h: @(all_init(l))) -> @
 }
 
 // Keep the list reasoning independent of the full Vec snapshot.
-logic fn same_values<T: ?Discard>(
+logic fn same_values<T: ?Discard + ?Send>(
     xs: List<Snap<Slot<T>>>,
     ys: List<Snap<Slot<T>>>,
     h: @(xs === ys),
@@ -750,7 +752,7 @@ logic fn same_values<T: ?Discard>(
     _
 }
 
-logic fn appended_values<T: ?Discard>(
+logic fn appended_values<T: ?Discard + ?Send>(
     xs: List<Snap<Slot<T>>>,
     ys: List<Snap<Slot<T>>>,
     x: Snap<T>,
@@ -762,7 +764,7 @@ logic fn appended_values<T: ?Discard>(
 }
 
 // Keep arithmetic on the run independent of the allocator and receipt.
-logic fn prefix_len<T: ?Discard>(
+logic fn prefix_len<T: ?Discard + ?Send>(
     slots: List<Snap<Slot<T>>>,
     l: Nat,
     c: Nat,
@@ -776,7 +778,7 @@ logic fn prefix_len<T: ?Discard>(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
+impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
     logic fn elems(self: Snap<Self>) -> List<Snap<T>> {
         LiveRun::elems(self.run)
     }
@@ -1181,7 +1183,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
 
     // Reuse an empty buffer without touching the allocator. Equal widths
     // preserve capacity, including the synthetic zero-sized allocation.
-    fn retype_empty<U: ?Discard>(self) -> (v: Vec<U, A>)
+    fn retype_empty<U: ?Discard + ?Send>(self) -> (v: Vec<U, A>)
         needs(
             @(Self::elems(snap!(self)) === List::Nil),
             width: @(layout_size<T>() === layout_size<U>()),
@@ -1244,7 +1246,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
 
     // The old live prefix is gone. Only this helper sees the empty run
     // and the receipt together while changing the element type.
-    fn reissue_buffer<U: ?Discard>(
+    fn reissue_buffer<U: ?Discard + ?Send>(
         a: Loc,
         n: Nat,
         c: Nat,
@@ -1663,7 +1665,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
     }
 }
 
-impl<T, A: ?Discard + Allocator> Vec<T, A> {
+impl<T: ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
     fn clear(&mut self)
         gives(
             @(Self::elems(snap!(final!(self))) === List::Nil),
@@ -1682,7 +1684,7 @@ impl<T, A: ?Discard + Allocator> Vec<T, A> {
 }
 
 // Replacing a live element has no effect on spare capacity.
-logic fn split_set<X: Logical + Copy>(
+logic fn split_set<X: ?Send + Logical + Copy>(
     xs: List<X>,
     l: Nat,
     i: Nat,
@@ -1732,7 +1734,7 @@ logic fn split_set<X: Logical + Copy>(
     }
 }
 
-logic fn values_cons<T: ?Discard>(
+logic fn values_cons<T: ?Discard + ?Send>(
     s: Snap<Slot<T>>,
     x: Snap<T>,
     rest: List<Snap<Slot<T>>>,
@@ -1741,7 +1743,7 @@ logic fn values_cons<T: ?Discard>(
     _
 }
 
-logic fn update_known<T: ?Discard>(
+logic fn update_known<T: ?Discard + ?Send>(
     old: Snap<Slot<T>>,
     x: Snap<T>,
     rest: List<Snap<Slot<T>>>,
@@ -1785,7 +1787,7 @@ logic fn update_known<T: ?Discard>(
     }
 }
 
-logic fn update_step<T: ?Discard>(
+logic fn update_step<T: ?Discard + ?Send>(
     s: Snap<Slot<T>>,
     rest: List<Snap<Slot<T>>>,
     i: Nat,
@@ -1812,7 +1814,7 @@ logic fn update_step<T: ?Discard>(
     }
 }
 
-logic fn update_live<T: ?Discard>(
+logic fn update_live<T: ?Discard + ?Send>(
     xs: List<Snap<Slot<T>>>,
     i: Nat,
     v: Snap<T>,
@@ -1845,7 +1847,7 @@ logic fn update_live<T: ?Discard>(
 }
 
 // At each initialized index the two suffixes name the same element.
-logic fn same_head<T: ?Discard>(xs: List<Snap<Slot<T>>>, vs: List<Snap<T>>) -> Prop {
+logic fn same_head<T: ?Discard + ?Send>(xs: List<Snap<Slot<T>>>, vs: List<Snap<T>>) -> Prop {
     match xs {
         List::Nil => false,
         List::Cons(s, _) => match vs {
@@ -1855,7 +1857,7 @@ logic fn same_head<T: ?Discard>(xs: List<Snap<Slot<T>>>, vs: List<Snap<T>>) -> P
     }
 }
 
-logic fn head_pair<T: ?Discard>(
+logic fn head_pair<T: ?Discard + ?Send>(
     slot: Snap<Slot<T>>,
     x: Snap<T>,
     rest: List<Snap<Slot<T>>>,
@@ -1873,7 +1875,7 @@ logic fn head_pair<T: ?Discard>(
     }
 }
 
-logic fn head_known<T: ?Discard>(
+logic fn head_known<T: ?Discard + ?Send>(
     slot: Snap<Slot<T>>,
     x: Snap<T>,
     rest: List<Snap<Slot<T>>>,
@@ -1891,7 +1893,7 @@ logic fn head_known<T: ?Discard>(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-logic fn head_step<T: ?Discard>(
+logic fn head_step<T: ?Discard + ?Send>(
     s: Snap<Slot<T>>,
     rest: List<Snap<Slot<T>>>,
     tail: List<Snap<Slot<T>>>,
@@ -1910,7 +1912,7 @@ logic fn head_step<T: ?Discard>(
     }
 }
 
-logic fn head_at<T: ?Discard>(
+logic fn head_at<T: ?Discard + ?Send>(
     xs: List<Snap<Slot<T>>>,
     l: Nat,
     i: Nat,
@@ -1952,7 +1954,7 @@ logic fn head_at<T: ?Discard>(
     }
 }
 
-logic fn read_heads<T: ?Discard>(
+logic fn read_heads<T: ?Discard + ?Send>(
     xs: List<Snap<Slot<T>>>,
     vs: List<Snap<T>>,
     i: Nat,
@@ -1984,7 +1986,7 @@ logic fn read_heads<T: ?Discard>(
     }
 }
 
-logic fn selected<T: ?Discard>(
+logic fn selected<T: ?Discard + ?Send>(
     xs: List<Snap<Slot<T>>>,
     l: Nat,
     vs: List<Snap<T>>,
@@ -2029,14 +2031,14 @@ logic fn prefix_fits(
     _
 }
 
-logic fn slot_or<T: ?Discard>(s: Snap<Slot<T>>, fallback: Snap<T>) -> Snap<T> {
+logic fn slot_or<T: ?Discard + ?Send>(s: Snap<Slot<T>>, fallback: Snap<T>) -> Snap<T> {
     match s {
         Slot::Uninit => fallback,
         Slot::Init(x) => x,
     }
 }
 
-logic fn slot_or_of<T: ?Discard>(
+logic fn slot_or_of<T: ?Discard + ?Send>(
     s: Snap<Slot<T>>,
     x: Snap<T>,
     v: Snap<T>,
@@ -2048,16 +2050,16 @@ logic fn slot_or_of<T: ?Discard>(
 // What a run's claim says of its `n` slots: the first `l` hold values and
 // the others are empty. Every write through the run has to keep it.
 #[derive(Phantom)]
-struct Live<T: ?Discard> {
+struct Live<T: ?Discard + ?Send> {
     slots: List<Snap<Slot<T>>>,
 }
 
-logic fn live_shape<T: ?Discard>(slots: List<Snap<Slot<T>>>, n: Nat, l: Nat) -> Prop {
+logic fn live_shape<T: ?Discard + ?Send>(slots: List<Snap<Slot<T>>>, n: Nat, l: Nat) -> Prop {
     len(slots) === n && all_init(logical::take(slots, l))
         && every_is(skip(slots, l), snap!(Slot::Uninit))
 }
 
-impl<T: ?Discard> State<HeapStake, (Loc, Nat, Nat)> for Live<T> {
+impl<T: ?Discard + ?Send> State<HeapStake, (Loc, Nat, Nat)> for Live<T> {
     logic fn holds(self: Snap<Self>, i: (Loc, Nat, Nat)) -> Prop {
         live_shape<T>(self.slots, i.1, i.2)
     }
@@ -2068,7 +2070,7 @@ impl<T: ?Discard> State<HeapStake, (Loc, Nat, Nat)> for Live<T> {
 }
 
 #[derive(!Discard)]
-struct LiveRun<T: ?Discard, a: Loc, n: Nat, l: Nat> {
+struct LiveRun<T: ?Discard + ?Send, a: Loc, n: Nat, l: Nat> {
     claim: corp::Claim<
         Heap,
         (Loc, Nat, Nat),
@@ -2079,7 +2081,7 @@ struct LiveRun<T: ?Discard, a: Loc, n: Nat, l: Nat> {
     >,
 }
 
-logic fn updated_prefix<X: Logical + Copy>(
+logic fn updated_prefix<X: ?Send + Logical + Copy>(
     xs: List<X>,
     l: Nat,
     i: Nat,
@@ -2091,7 +2093,7 @@ logic fn updated_prefix<X: Logical + Copy>(
     _
 }
 
-logic fn kept_suffix<X: Logical + Copy>(
+logic fn kept_suffix<X: ?Send + Logical + Copy>(
     xs: List<X>,
     l: Nat,
     i: Nat,
@@ -2103,7 +2105,7 @@ logic fn kept_suffix<X: Logical + Copy>(
     _
 }
 
-logic fn updated_run<T: ?Discard>(
+logic fn updated_run<T: ?Discard + ?Send>(
     xs: List<Snap<Slot<T>>>,
     ys: List<Snap<Slot<T>>>,
     l: Nat,
@@ -2133,7 +2135,7 @@ logic fn updated_run<T: ?Discard>(
     prove!(_) by |g: Goal| g.substitute().open(names!(updated_prefix, kept_suffix)).check()
 }
 
-logic fn updated_live<T: ?Discard>(
+logic fn updated_live<T: ?Discard + ?Send>(
     xs: List<Snap<Slot<T>>>,
     ys: List<Snap<Slot<T>>>,
     l: Nat,
@@ -2147,7 +2149,7 @@ logic fn updated_live<T: ?Discard>(
     _
 }
 
-logic fn updated_spare<T: ?Discard>(
+logic fn updated_spare<T: ?Discard + ?Send>(
     xs: List<Snap<Slot<T>>>,
     ys: List<Snap<Slot<T>>>,
     l: Nat,
@@ -2161,7 +2163,7 @@ logic fn updated_spare<T: ?Discard>(
     _
 }
 
-logic fn updated_elems<T: ?Discard>(
+logic fn updated_elems<T: ?Discard + ?Send>(
     xs: List<Snap<Slot<T>>>,
     ys: List<Snap<Slot<T>>>,
     l: Nat,
@@ -2175,7 +2177,7 @@ logic fn updated_elems<T: ?Discard>(
     _
 }
 
-logic fn shape_of<T: ?Discard>(
+logic fn shape_of<T: ?Discard + ?Send>(
     slots: List<Snap<Slot<T>>>,
     n: Nat,
     l: Nat,
@@ -2186,35 +2188,35 @@ logic fn shape_of<T: ?Discard>(
     _
 }
 
-logic fn live_state<T: ?Discard>(slots: List<Snap<Slot<T>>>) -> Snap<Live<T>> {
+logic fn live_state<T: ?Discard + ?Send>(slots: List<Snap<Slot<T>>>) -> Snap<Live<T>> {
     Live { slots: slots }
 }
 
-logic fn state_slots<T: ?Discard>(slots: List<Snap<Slot<T>>>) -> @(
+logic fn state_slots<T: ?Discard + ?Send>(slots: List<Snap<Slot<T>>>) -> @(
     live_state<T>(slots).slots === slots
 ) {
     _
 }
 
 // The state after `v` is written in slot `i`.
-logic fn live_filled<T: ?Discard>(c: Snap<Live<T>>, i: Nat, v: Snap<T>) -> Snap<Live<T>> {
+logic fn live_filled<T: ?Discard + ?Send>(c: Snap<Live<T>>, i: Nat, v: Snap<T>) -> Snap<Live<T>> {
     live_state<T>(set(c.slots, i, filled<T>(v)))
 }
 
-logic fn filled_slots<T: ?Discard>(c: Snap<Live<T>>, i: Nat, v: Snap<T>) -> @(
+logic fn filled_slots<T: ?Discard + ?Send>(c: Snap<Live<T>>, i: Nat, v: Snap<T>) -> @(
     live_filled<T>(c, i, v).slots === set(c.slots, i, filled<T>(v))
 ) {
     state_slots<T>(set(c.slots, i, filled<T>(v)))
 }
 
-logic fn live_elems<T: ?Discard>(c: Snap<Live<T>>, l: Nat) -> List<Snap<T>> {
+logic fn live_elems<T: ?Discard + ?Send>(c: Snap<Live<T>>, l: Nat) -> List<Snap<T>> {
     values(logical::take(c.slots, l))
 }
 
 // Any value may be written over one of the first `l`: the shape holds
 // again, the element is replaced and the length is not. `d` is the state
 // after the write.
-logic fn write_kept<T: ?Discard>(
+logic fn write_kept<T: ?Discard + ?Send>(
     c: Snap<Live<T>>,
     d: Snap<Live<T>>,
     n: Nat,
@@ -2249,7 +2251,7 @@ logic fn write_kept<T: ?Discard>(
     _
 }
 
-logic fn write_shape<T: ?Discard>(
+logic fn write_shape<T: ?Discard + ?Send>(
     c: Snap<Live<T>>,
     d: Snap<Live<T>>,
     a: Loc,
@@ -2269,7 +2271,7 @@ logic fn write_shape<T: ?Discard>(
     shape
 }
 
-logic fn may_write_live<T: ?Discard>(
+logic fn may_write_live<T: ?Discard + ?Send>(
     c: Snap<Live<T>>,
     a: Loc,
     n: Nat,
@@ -2337,7 +2339,7 @@ logic fn may_write_live<T: ?Discard>(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-logic fn may_read_live<T: ?Discard>(
+logic fn may_read_live<T: ?Discard + ?Send>(
     c: Snap<Live<T>>,
     a: Loc,
     n: Nat,
@@ -2361,7 +2363,7 @@ logic fn may_read_live<T: ?Discard>(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-logic fn live_within<T: ?Discard>(
+logic fn live_within<T: ?Discard + ?Send>(
     c: Snap<Live<T>>,
     a: Loc,
     n: Nat,
@@ -2376,7 +2378,7 @@ logic fn live_within<T: ?Discard>(
 }
 
 // What any write leaves of the elements.
-logic fn replaces<T: ?Discard>(
+logic fn replaces<T: ?Discard + ?Send>(
     c: Snap<Live<T>>,
     es: List<Snap<T>>,
     n: Nat,
@@ -2415,7 +2417,7 @@ logic fn replaces<T: ?Discard>(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-logic fn replaced_at<T: ?Discard>(
+logic fn replaced_at<T: ?Discard + ?Send>(
     c: Snap<Live<T>>,
     d: Snap<Live<T>>,
     n: Nat,
@@ -2436,7 +2438,7 @@ logic fn replaced_at<T: ?Discard>(
     _
 }
 
-logic fn shape_parts<T: ?Discard>(
+logic fn shape_parts<T: ?Discard + ?Send>(
     c: Snap<Live<T>>,
     a: Loc,
     n: Nat,
@@ -2451,7 +2453,7 @@ logic fn shape_parts<T: ?Discard>(
     open
 }
 
-logic fn shape_count<T: ?Discard>(
+logic fn shape_count<T: ?Discard + ?Send>(
     c: Snap<Live<T>>,
     a: Loc,
     n: Nat,
@@ -2462,7 +2464,7 @@ logic fn shape_count<T: ?Discard>(
     _
 }
 
-logic fn shape_full<T: ?Discard>(
+logic fn shape_full<T: ?Discard + ?Send>(
     c: Snap<Live<T>>,
     a: Loc,
     n: Nat,
@@ -2473,7 +2475,7 @@ logic fn shape_full<T: ?Discard>(
     _
 }
 
-logic fn shape_empty<T: ?Discard>(
+logic fn shape_empty<T: ?Discard + ?Send>(
     c: Snap<Live<T>>,
     a: Loc,
     n: Nat,
@@ -2484,7 +2486,7 @@ logic fn shape_empty<T: ?Discard>(
     _
 }
 
-impl<T: ?Discard, a: Loc, n: Nat, l: Nat> LiveRun<T, a, n, l> {
+impl<T: ?Discard + ?Send, a: Loc, n: Nat, l: Nat> LiveRun<T, a, n, l> {
     logic fn slots(self: Snap<Self>) -> List<Snap<Slot<T>>> {
         self.claim.state.slots
     }
@@ -2543,7 +2545,7 @@ logic fn below_cap(i: Nat, l: Nat, c: Nat, h: @(i < l), b: @(l <= c)) -> @(i < c
     _
 }
 
-fn pack_run<T: ?Discard, a: Loc, n: Nat>(
+fn pack_run<T: ?Discard + ?Send, a: Loc, n: Nat>(
     cells: Grants<T, a, n, FULL>,
     l: Nat,
     full: @(all_init(logical::take(cells.slots(), l))),
@@ -2579,7 +2581,7 @@ fn pack_run<T: ?Discard, a: Loc, n: Nat>(
     out
 }
 
-logic fn made_slots<T: ?Discard>(
+logic fn made_slots<T: ?Discard + ?Send>(
     c: Snap<Live<T>>,
     slots: List<Snap<Slot<T>>>,
     e: @(c === live_state<T>(slots)),
@@ -2588,7 +2590,7 @@ logic fn made_slots<T: ?Discard>(
     prove!(_) by search
 }
 
-logic fn shape_at<T: ?Discard>(
+logic fn shape_at<T: ?Discard + ?Send>(
     c: Snap<Live<T>>,
     a: Loc,
     slots: List<Snap<Slot<T>>>,
@@ -2606,7 +2608,7 @@ logic fn shape_at<T: ?Discard>(
     shape
 }
 
-logic fn full_is<T: ?Discard>(
+logic fn full_is<T: ?Discard + ?Send>(
     xs: List<Snap<Slot<T>>>,
     ys: List<Snap<Slot<T>>>,
     l: Nat,
@@ -2616,7 +2618,7 @@ logic fn full_is<T: ?Discard>(
     prove!(_) by search
 }
 
-logic fn empty_is<T: ?Discard>(
+logic fn empty_is<T: ?Discard + ?Send>(
     xs: List<Snap<Slot<T>>>,
     ys: List<Snap<Slot<T>>>,
     l: Nat,
@@ -2626,7 +2628,7 @@ logic fn empty_is<T: ?Discard>(
     prove!(_) by search
 }
 
-fn unpack_run<T: ?Discard, a: Loc, n: Nat, l: Nat>(run: LiveRun<T, a, n, l>) -> (
+fn unpack_run<T: ?Discard + ?Send, a: Loc, n: Nat, l: Nat>(run: LiveRun<T, a, n, l>) -> (
     cells: Grants<T, a, n, FULL>,
 )
     gives(
@@ -2668,11 +2670,11 @@ logic fn prefix_index(i: Nat, l: Nat, n: Nat, h: @(i < l), size: @(n === l)) -> 
     _
 }
 
-logic fn same_prefix<X: Logical + Copy>(xs: X) -> @(xs === xs) {
+logic fn same_prefix<X: ?Send + Logical + Copy>(xs: X) -> @(xs === xs) {
     _
 }
 
-fn run_at<T: ?Discard, a: Loc, n: Nat, l: Nat>(
+fn run_at<T: ?Discard + ?Send, a: Loc, n: Nat, l: Nat>(
     ptr: Ptr<T>,
     g: &LiveRun<T, a, n, l>,
     i: usize,
@@ -2747,7 +2749,7 @@ fn run_at<T: ?Discard, a: Loc, n: Nat, l: Nat>(
 }
 
 // Each of the first `l` cells can be read, so they are a slice.
-fn run_slice<T: ?Discard, a: Loc, n: Nat, l: Nat>(
+fn run_slice<T: ?Discard + ?Send, a: Loc, n: Nat, l: Nat>(
     ptr: Ptr<T>,
     g: &LiveRun<T, a, n, l>,
     count: usize,
@@ -2793,7 +2795,7 @@ fn run_slice<T: ?Discard, a: Loc, n: Nat, l: Nat>(
 
 // Element `j` of a live run can be read where `p`, the start of the run,
 // says that it is.
-logic fn may_read_elem<T: ?Discard>(
+logic fn may_read_elem<T: ?Discard + ?Send>(
     c: Snap<Live<T>>,
     a: Loc,
     n: Nat,
@@ -2822,7 +2824,7 @@ logic fn may_read_elem<T: ?Discard>(
     may_read_live<T>(c, a, n, l, p.elem<T>(j), j, get(vs, j) # (bound), _, index, element)
 }
 
-fn run_at_mut<T: ?Discard, a: Loc, n: Nat, l: Nat>(
+fn run_at_mut<T: ?Discard + ?Send, a: Loc, n: Nat, l: Nat>(
     ptr: Ptr<T>,
     g: &mut LiveRun<T, a, n, l>,
     i: usize,
@@ -2930,7 +2932,7 @@ fn run_at_mut<T: ?Discard, a: Loc, n: Nat, l: Nat>(
 }
 
 // The pointer to slot `i` of a run that starts at `ptr`.
-fn element_at<T: ?Discard, a: Loc, n: Nat, l: Nat>(
+fn element_at<T: ?Discard + ?Send, a: Loc, n: Nat, l: Nat>(
     ptr: Ptr<T>,
     g: &LiveRun<T, a, n, l>,
     i: usize,
@@ -2960,7 +2962,7 @@ fn element_at<T: ?Discard, a: Loc, n: Nat, l: Nat>(
 
 // Move the boundary between the live prefix and spare suffix along
 // an equality of lengths. The cells themselves do not change.
-logic fn live_at_length<T: ?Discard>(
+logic fn live_at_length<T: ?Discard + ?Send>(
     xs: List<Snap<Slot<T>>>,
     i: Nat,
     j: Nat,
@@ -2970,7 +2972,7 @@ logic fn live_at_length<T: ?Discard>(
     prove!(_) by search
 }
 
-logic fn spare_at_length<T: ?Discard>(
+logic fn spare_at_length<T: ?Discard + ?Send>(
     xs: List<Snap<Slot<T>>>,
     i: Nat,
     j: Nat,
@@ -2980,7 +2982,7 @@ logic fn spare_at_length<T: ?Discard>(
     prove!(_) by search
 }
 
-logic fn one_more<T: ?Discard>(
+logic fn one_more<T: ?Discard + ?Send>(
     xs: List<Snap<Slot<T>>>,
     ys: List<Snap<Slot<T>>>,
     i: Nat,
@@ -3001,7 +3003,7 @@ logic fn one_more<T: ?Discard>(
 
 // The heap operations relate the underlying slots. Transport that
 // equality through the two run wrappers before returning either run.
-logic fn run_added<T: ?Discard, a: Loc, n: Nat, i: Nat, j: Nat>(
+logic fn run_added<T: ?Discard + ?Send, a: Loc, n: Nat, i: Nat, j: Nat>(
     longer: Snap<LiveRun<T, a, n, i>>,
     shorter: Snap<LiveRun<T, a, n, j>>,
     xs: List<Snap<Slot<T>>>,
@@ -3023,7 +3025,7 @@ logic fn run_added<T: ?Discard, a: Loc, n: Nat, i: Nat, j: Nat>(
 
 // Append entirely within the run. The allocator and receipt play no
 // part in the relation between the two sequences.
-fn push_run<T: ?Discard, a: Loc, n: Nat, k: Nat>(
+fn push_run<T: ?Discard + ?Send, a: Loc, n: Nat, k: Nat>(
     ptr: Ptr<T>,
     run: LiveRun<T, a, n, k>,
     i: usize,
@@ -3089,7 +3091,7 @@ fn retreat(
     (len, l, spare)
 }
 
-fn pop_run<T: ?Discard, a: Loc, n: Nat, k: Nat>(
+fn pop_run<T: ?Discard + ?Send, a: Loc, n: Nat, k: Nat>(
     ptr: Ptr<T>,
     run: LiveRun<T, a, n, k>,
     i: usize,
@@ -3144,24 +3146,24 @@ fn pop_run<T: ?Discard, a: Loc, n: Nat, k: Nat>(
 // Writing a whole row of elements.
 
 // The slots that hold `vs`.
-logic fn full<T: ?Discard>(vs: List<Snap<T>>) -> List<Snap<Slot<T>>> {
+logic fn full<T: ?Discard + ?Send>(vs: List<Snap<T>>) -> List<Snap<Slot<T>>> {
     match vs {
         List::Nil => List::Nil,
         List::Cons(v, rest) => List::Cons(filled<T>(v), full(rest)),
     }
 }
 
-logic fn full_nil<T: ?Discard>() -> @(full<T>(List::Nil) === List::Nil) {
+logic fn full_nil<T: ?Discard + ?Send>() -> @(full<T>(List::Nil) === List::Nil) {
     prove!(full<T>(List::Nil) === unfold!(full<T>(List::Nil)))
 }
 
-logic fn full_cons<T: ?Discard>(v: Snap<T>, rest: List<Snap<T>>) -> @(
+logic fn full_cons<T: ?Discard + ?Send>(v: Snap<T>, rest: List<Snap<T>>) -> @(
     full(List::Cons(v, rest)) === List::Cons(filled<T>(v), full(rest))
 ) {
     prove!(_) by |g: Goal| g.simplify(names!(full)).check()
 }
 
-logic fn full_len<T: ?Discard>(vs: List<Snap<T>>) -> @(len(full(vs)) === len(vs)) {
+logic fn full_len<T: ?Discard + ?Send>(vs: List<Snap<T>>) -> @(len(full(vs)) === len(vs)) {
     match vs {
         List::Nil => prove!(_) by |g: Goal| g.simplify(names!(full_nil, logical::len_nil)).check(),
         List::Cons(v, rest) => {
@@ -3174,7 +3176,7 @@ logic fn full_len<T: ?Discard>(vs: List<Snap<T>>) -> @(len(full(vs)) === len(vs)
     }
 }
 
-logic fn full_append<T: ?Discard>(a: List<Snap<T>>, v: Snap<T>) -> @(
+logic fn full_append<T: ?Discard + ?Send>(a: List<Snap<T>>, v: Snap<T>) -> @(
     full(append(a, List::Cons(v, List::Nil)))
         === append(full(a), List::Cons(filled<T>(v), List::Nil))
 ) {
@@ -3193,13 +3195,13 @@ logic fn full_append<T: ?Discard>(a: List<Snap<T>>, v: Snap<T>) -> @(
 }
 
 // `xs` with the values `ws` written over its first `j` slots.
-logic fn over<T: ?Discard>(xs: List<Snap<Slot<T>>>, ws: List<Snap<T>>, j: Nat) -> List<
+logic fn over<T: ?Discard + ?Send>(xs: List<Snap<Slot<T>>>, ws: List<Snap<T>>, j: Nat) -> List<
     Snap<Slot<T>>,
 > {
     append(full(logical::take(ws, j)), skip(xs, j))
 }
 
-logic fn over_start<T: ?Discard>(xs: List<Snap<Slot<T>>>, ws: List<Snap<T>>) -> @(
+logic fn over_start<T: ?Discard + ?Send>(xs: List<Snap<Slot<T>>>, ws: List<Snap<T>>) -> @(
     over(xs, ws, 0) === xs
 ) {
     let none: @(logical::take(ws, 0) === List::Nil) = match ws {
@@ -3214,7 +3216,7 @@ logic fn over_start<T: ?Discard>(xs: List<Snap<Slot<T>>>, ws: List<Snap<T>>) -> 
 }
 
 // One step of writing: slot `j` gets element `j`, and the rest stays.
-logic fn over_step<T: ?Discard>(
+logic fn over_step<T: ?Discard + ?Send>(
     xs: List<Snap<Slot<T>>>,
     ws: List<Snap<T>>,
     j: Nat,
@@ -3248,7 +3250,7 @@ logic fn over_step<T: ?Discard>(
     prove!(_) by |g: Goal| g.simplify(names!(over)).check()
 }
 
-logic fn set_after<X: Logical + Copy>(
+logic fn set_after<X: ?Send + Logical + Copy>(
     front: List<X>,
     back: List<X>,
     x: X,
@@ -3264,7 +3266,7 @@ logic fn set_after<X: Logical + Copy>(
 }
 
 // The slots after every element is written.
-logic fn over_all<T: ?Discard>(
+logic fn over_all<T: ?Discard + ?Send>(
     xs: List<Snap<Slot<T>>>,
     ws: List<Snap<T>>,
     l: Nat,
@@ -3288,7 +3290,7 @@ logic fn over_all<T: ?Discard>(
     prove!(_) by |g: Goal| g.simplify(names!(over)).check()
 }
 
-logic fn values_full<T: ?Discard>(vs: List<Snap<T>>) -> @(values(full(vs)) === vs) {
+logic fn values_full<T: ?Discard + ?Send>(vs: List<Snap<T>>) -> @(values(full(vs)) === vs) {
     match vs {
         List::Nil => {
             let none = full_nil<T>();
@@ -3304,11 +3306,11 @@ logic fn values_full<T: ?Discard>(vs: List<Snap<T>>) -> @(values(full(vs)) === v
 }
 
 // The state of a run after `ws` is written over its first `j` cells.
-logic fn row<T: ?Discard>(c: Snap<Live<T>>, ws: List<Snap<T>>, j: Nat) -> Snap<Live<T>> {
+logic fn row<T: ?Discard + ?Send>(c: Snap<Live<T>>, ws: List<Snap<T>>, j: Nat) -> Snap<Live<T>> {
     live_state<T>(over(c.slots, ws, j))
 }
 
-logic fn row_slots<T: ?Discard>(
+logic fn row_slots<T: ?Discard + ?Send>(
     c: Snap<Live<T>>,
     ws: List<Snap<T>>,
     j: Nat,
@@ -3319,14 +3321,16 @@ logic fn row_slots<T: ?Discard>(
     logical::trans(logical::congr(is, |x: Snap<Live<T>>| x.slots), made)
 }
 
-logic fn row_start<T: ?Discard>(c: Snap<Live<T>>, ws: List<Snap<T>>) -> @(row<T>(c, ws, 0) === c) {
+logic fn row_start<T: ?Discard + ?Send>(c: Snap<Live<T>>, ws: List<Snap<T>>) -> @(
+    row<T>(c, ws, 0) === c
+) {
     let start = over_start<T>(c.slots, ws);
     let back: @(live_state<T>(c.slots) === c) = _;
     logical::trans(logical::congr(start, |s: List<Snap<Slot<T>>>| live_state<T>(s)), back)
 }
 
 // The state after element `j` is one write away from the state before it.
-logic fn row_step<T: ?Discard>(
+logic fn row_step<T: ?Discard + ?Send>(
     c: Snap<Live<T>>,
     ws: List<Snap<T>>,
     j: Nat,
@@ -3349,7 +3353,7 @@ logic fn row_step<T: ?Discard>(
     )
 }
 
-logic fn row_next<T: ?Discard>(
+logic fn row_next<T: ?Discard + ?Send>(
     c: Snap<Live<T>>,
     a: Loc,
     n: Nat,
@@ -3383,7 +3387,7 @@ logic fn row_next<T: ?Discard>(
     )
 }
 
-logic fn row_holds<T: ?Discard>(
+logic fn row_holds<T: ?Discard + ?Send>(
     c: Snap<Live<T>>,
     a: Loc,
     n: Nat,
@@ -3415,7 +3419,7 @@ logic fn row_holds<T: ?Discard>(
 }
 
 // Before element `j` is written, its cell still holds the old one.
-logic fn row_old<T: ?Discard>(
+logic fn row_old<T: ?Discard + ?Send>(
     c: Snap<Live<T>>,
     ws: List<Snap<T>>,
     j: Nat,
@@ -3450,7 +3454,7 @@ logic fn row_old<T: ?Discard>(
     logical::get_from_suffix(d.slots, j, s, rest, bound, shown)
 }
 
-logic fn row_writes<T: ?Discard>(
+logic fn row_writes<T: ?Discard + ?Send>(
     c: Snap<Live<T>>,
     a: Loc,
     n: Nat,
@@ -3536,7 +3540,7 @@ logic fn row_writes<T: ?Discard>(
     )
 }
 
-logic fn row_allowed<T: ?Discard>(
+logic fn row_allowed<T: ?Discard + ?Send>(
     c: Snap<Live<T>>,
     a: Loc,
     n: Nat,
@@ -3611,7 +3615,7 @@ logic fn row_allowed<T: ?Discard>(
 }
 
 // A run whose first `l` cells were all written holds what was written.
-logic fn row_elems<T: ?Discard>(
+logic fn row_elems<T: ?Discard + ?Send>(
     c: Snap<Live<T>>,
     d: Snap<Live<T>>,
     l: Nat,
@@ -3635,7 +3639,7 @@ logic fn row_elems<T: ?Discard>(
     logical::trans(logical::congr(front, |x: List<Snap<Slot<T>>>| values(x)), values_full<T>(ws))
 }
 
-logic fn row_ends<T: ?Discard>(
+logic fn row_ends<T: ?Discard + ?Send>(
     c: Snap<Live<T>>,
     vs: List<Snap<T>>,
     l: Nat,
@@ -3658,7 +3662,7 @@ logic fn row_ends<T: ?Discard>(
 }
 
 // Each of the first `l` cells can be written, so they are an exclusive slice.
-fn run_slice_mut<T: ?Discard, a: Loc, n: Nat, l: Nat>(
+fn run_slice_mut<T: ?Discard + ?Send, a: Loc, n: Nat, l: Nat>(
     ptr: Ptr<T>,
     g: &mut LiveRun<T, a, n, l>,
     count: usize,
@@ -3705,7 +3709,7 @@ fn run_slice_mut<T: ?Discard, a: Loc, n: Nat, l: Nat>(
 }
 
 // The elements of a run after one more is written behind them.
-logic fn copied_step<T: ?Discard>(
+logic fn copied_step<T: ?Discard + ?Send>(
     held: List<Snap<T>>,
     now: List<Snap<T>>,
     next: List<Snap<T>>,
@@ -3736,7 +3740,7 @@ logic fn copied_step<T: ?Discard>(
     )
 }
 
-logic fn append_join<X: Logical + Copy>(a: List<X>, b: List<X>, c: List<X>) -> @(
+logic fn append_join<X: ?Send + Logical + Copy>(a: List<X>, b: List<X>, c: List<X>) -> @(
     append(append(a, b), c) === append(a, append(b, c))
 ) {
     match a {
@@ -3748,7 +3752,7 @@ logic fn append_join<X: Logical + Copy>(a: List<X>, b: List<X>, c: List<X>) -> @
     }
 }
 
-logic fn copied_none<T: ?Discard>(held: List<Snap<T>>, vs: List<Snap<T>>) -> @(
+logic fn copied_none<T: ?Discard + ?Send>(held: List<Snap<T>>, vs: List<Snap<T>>) -> @(
     held === append(held, logical::take(vs, 0))
 ) {
     let none: @(logical::take(vs, 0) === List::Nil) = match vs {
@@ -3760,7 +3764,7 @@ logic fn copied_none<T: ?Discard>(held: List<Snap<T>>, vs: List<Snap<T>>) -> @(
     )
 }
 
-logic fn append_none<X: Logical + Copy>(a: List<X>) -> @(append(a, List::Nil) === a) {
+logic fn append_none<X: ?Send + Logical + Copy>(a: List<X>) -> @(append(a, List::Nil) === a) {
     match a {
         List::Nil => logical::append_nil<X>(List::Nil),
         List::Cons(x, rest) => {
@@ -3774,7 +3778,7 @@ logic fn append_none<X: Logical + Copy>(a: List<X>) -> @(append(a, List::Nil) ==
 }
 
 // The elements of a run, from the slots that it is known to have.
-logic fn held_by<T: ?Discard, a: Loc, n: Nat, l: Nat>(
+logic fn held_by<T: ?Discard + ?Send, a: Loc, n: Nat, l: Nat>(
     run: Snap<LiveRun<T, a, n, l>>,
     xs: List<Snap<Slot<T>>>,
     is: @(xs === LiveRun::slots(run)),
@@ -3784,7 +3788,7 @@ logic fn held_by<T: ?Discard, a: Loc, n: Nat, l: Nat>(
     exact
 }
 
-logic fn copied_start<T: ?Discard>(
+logic fn copied_start<T: ?Discard + ?Send>(
     slots: List<Snap<Slot<T>>>,
     held: List<Snap<T>>,
     vs: List<Snap<T>>,
@@ -3799,7 +3803,7 @@ logic fn copied_start<T: ?Discard>(
 }
 
 // One element more is written, for the lists that `extend_run` keeps.
-logic fn copied_more<T: ?Discard>(
+logic fn copied_more<T: ?Discard + ?Send>(
     old: List<Snap<Slot<T>>>,
     new: List<Snap<Slot<T>>>,
     held: List<Snap<T>>,
@@ -3835,7 +3839,7 @@ logic fn copied_more<T: ?Discard>(
 }
 
 // Writes a copy of each element of `xs` behind the first `k` cells.
-fn extend_run<T: Copy, a: Loc, n: Nat, k: Nat>(
+fn extend_run<T: ?Send + Copy, a: Loc, n: Nat, k: Nat>(
     ptr: Ptr<T>,
     run: LiveRun<T, a, n, k>,
     start: usize,
@@ -3926,7 +3930,7 @@ fn extend_run<T: Copy, a: Loc, n: Nat, k: Nat>(
     out
 }
 
-logic fn copied_all<T: ?Discard>(
+logic fn copied_all<T: ?Discard + ?Send>(
     slots: List<Snap<Slot<T>>>,
     held: List<Snap<T>>,
     vs: List<Snap<T>>,
@@ -3947,7 +3951,7 @@ logic fn copied_all<T: ?Discard>(
 }
 
 // Elements that can be copied.
-impl<T: Copy, A: ?Discard + Allocator> Vec<T, A> {
+impl<T: ?Send + Copy, A: ?Discard + ?Send + Allocator> Vec<T, A> {
     fn extend_from_slice(&mut self, xs: &[T]) -> (r: Result<(), ()>)
         needs(&Heap, alloc: &mut A)
         gives(
@@ -4064,7 +4068,7 @@ impl<T: Copy, A: ?Discard + Allocator> Vec<T, A> {
 
 // What `v[i]` reads is the vector's slice, whose elements it has.
 
-logic fn model_length<T: ?Discard>(l: List<Snap<T>>, n: Nat, counted: @(n === len(l))) -> @(
+logic fn model_length<T: ?Discard + ?Send>(l: List<Snap<T>>, n: Nat, counted: @(n === len(l))) -> @(
     n === length(project(l, |x: Snap<T>| <T as Model>::model(x)))
 ) {
     logical::trans(
@@ -4076,14 +4080,14 @@ logic fn model_length<T: ?Discard>(l: List<Snap<T>>, n: Nat, counted: @(n === le
     )
 }
 
-impl<T: ?Discard, A: ?Discard + Allocator> Model for Vec<T, A> {
+impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Model for Vec<T, A> {
     logic fn model(s: Snap<Self>) -> List<ModelOf<T>> {
         project(LiveRun::elems(s.run), |x: Snap<T>| <T as Model>::model(x))
     }
 }
 
 // What a slice of a vector's elements shows is what the vector shows.
-impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
+impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
     logic fn counted(self: Snap<Self>) -> @(
         length(<Self as Model>::model(self)) === len(Self::elems(self))
     ) {
@@ -4196,7 +4200,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
     }
 }
 
-impl<T: ?Discard, A: ?Discard + Allocator> Index<usize> for Vec<T, A> {
+impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Index<usize> for Vec<T, A> {
     fn index<S: Assurance>(&self, i: usize) -> (r: &Self::Output)
         needs(&Self::Needs, &S::Token, bound: @(S::bound(Self::in_bounds(self, i))))
         gives(valid: @(Self::in_bounds(self, i)), @(r === Self::index_value(self, i, valid)))
@@ -4234,7 +4238,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Index<usize> for Vec<T, A> {
     }
 }
 
-impl<T: ?Discard, A: ?Discard + Allocator> IndexMut<usize> for Vec<T, A> {
+impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> IndexMut<usize> for Vec<T, A> {
     fn index_mut<S: Assurance>(&mut self, i: usize) -> (r: &mut <Self as Index<usize>>::Output)
         needs(
             &<Self as Index<usize>>::Needs,

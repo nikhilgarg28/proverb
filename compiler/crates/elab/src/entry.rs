@@ -6,9 +6,15 @@
 //! each root it takes, by value (`fn.entry.roots`), and returns
 //! what `main` returns. A user cannot write the name, so it never clashes
 //! with a declaration, and `main` keeps its own name for diagnostics.
+//!
+//! `main` may also have a logical parameter `t: ThreadId` and the entry
+//! `&Current<t>`, for the thread that the host calls it on
+//! (`thread.current`). `$entry` makes that `Current`, which only std's own
+//! module can, lends it to `main`, and ends it when `main` has returned.
 
-use proverb_core::chapter13 as c;
+use proverb_core::chapter13::{self as c, List, terms::mk};
 use proverb_core::intern::FxMap;
+use proverb_store::terms::Store;
 
 /// The name of the host entry, when a program has one.
 pub const HOST_ENTRY: &str = "$entry";
@@ -100,6 +106,66 @@ impl<'a> Functions<'a> {
     }
 }
 
+/// What std declares for the start of a program, by the names in Core.
+#[derive(Clone, Debug)]
+pub struct Start {
+    /// The trusted function that grants the roots.
+    grant: String,
+    /// `ThreadId`, `Current` and the module that seals it.
+    thread: Option<[String; 3]>,
+}
+
+impl Start {
+    pub fn new(resolved: &proverb_resolve::Resolved, sigs: &proverb_types::Sigs) -> Option<Self> {
+        use proverb_types::typed_out::{fn_path, item_path};
+        let world = &resolved.world;
+        let grant = sigs.fn_of_item.get(&world.lang_item("start")?)?;
+        let thread = || {
+            let (id, current) = (world.lang_item("thread_id")?, world.lang_item("current")?);
+            let module = world.module(world.item(current).module).path.join("::");
+            let path = |item| item_path(resolved, sigs, item);
+            Some([path(id), path(current), module])
+        };
+        Some(Self {
+            grant: fn_path(resolved, sigs, *grant),
+            thread: thread(),
+        })
+    }
+
+    /// What an entry can hand out, with its terms in the program's store.
+    pub fn grants(&self, st: &mut Store) -> Grants<'_> {
+        let thread = self.thread.as_ref().map(|[id, current, module]| {
+            // Code can't tell one `ThreadId` from another, so any will do.
+            let (make, number) = (mk::c(st, &format!("{id}.mk"), &[]), mk::nat(st, 0));
+            Thread {
+                id: mk::c(st, id, &[]),
+                value: mk::app(st, make, number),
+                current,
+                module,
+            }
+        });
+        Grants {
+            start: &self.grant,
+            thread,
+        }
+    }
+}
+
+/// What the host entry of a program can give to `main`.
+pub struct Grants<'a> {
+    start: &'a str,
+    thread: Option<Thread<'a>>,
+}
+
+/// The thread that the host calls the entry on.
+struct Thread<'a> {
+    /// The type `ThreadId`, and its value for this thread.
+    id: c::Tm,
+    value: c::Tm,
+    current: &'a str,
+    module: &'a str,
+}
+
 /// How an entry's `needs` breaks `fn.entry.roots`: it may hold roots, by
 /// value, each at most once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,22 +186,32 @@ impl Roots {
     }
 }
 
-/// The host entry for `main`, given the Core names of `main` and of `std`'s
-/// `start`: `None` when `main` takes nothing, or takes a parameter that is
-/// not a root, which entry selection then reports on `main` itself. With
-/// `any_result`, `main` can return any Copy value, as a test's report bridge
-/// does; the checker rejects a result that is not Copy.
+/// The local of `$entry` that holds the roots, the thread's `Current`, and
+/// what `main` returns.
+const ROOTS: &str = "roots";
+const CURRENT: &str = "current";
+const OUT: &str = "out";
+
+fn local(x: &str) -> c::Place {
+    c::Place::Loc { x: x.into() }
+}
+
+/// The host entry for `main`, a Core name: `None` when `main` takes nothing,
+/// or takes a parameter that the host can't give, which entry selection then
+/// reports on `main` itself. With `any_result`, `main` can return any Copy
+/// value, as a test's report bridge does; the checker rejects a result that
+/// is not Copy.
 pub fn host_entry(
     functions: &Functions<'_>,
     main: &str,
-    start: &str,
+    grants: &Grants<'_>,
     any_result: bool,
 ) -> Result<Option<(c::FnSig, c::Stmt)>, Roots> {
     let main_sig = functions.signature(main);
     let Some(main_sig) = main_sig.filter(|sig| !sig.params.is_empty()) else {
         return Ok(None);
     };
-    let Some(grant) = functions.signature(start) else {
+    let Some(grant) = functions.signature(grants.start) else {
         return Ok(None);
     };
     let c::FnResult::Owned {
@@ -145,9 +221,19 @@ pub fn host_entry(
         return Ok(None);
     };
     let mut taken = vec![false; roots.len()];
+    let mut thread = None;
+    let mut args = Vec::with_capacity(main_sig.params.len());
     for (_, (mode, ty)) in &main_sig.params {
+        if let c::Ty::Named { name, .. } = ty
+            && let Some(own) = grants.thread.as_ref().filter(|own| own.current == name)
+        {
+            if *mode != c::Mode::Shr || thread.replace(own).is_some() {
+                return Ok(None);
+            }
+            args.push(c::Arg::Shr { p: local(CURRENT) });
+            continue;
+        }
         let Some(i) = roots.iter().position(|root| root == ty) else {
-            // not a root: entry selection reports it
             return Ok(None);
         };
         if *mode != c::Mode::Val {
@@ -156,36 +242,98 @@ pub fn host_entry(
         if std::mem::replace(&mut taken[i], true) {
             return Err(Roots::Once);
         }
-    }
-    Ok(granting(main_sig, roots, main, start, any_result))
-}
-
-/// The host entry once `main`'s parameters are known to be roots, each
-/// taken once by value.
-fn granting(
-    main_sig: &c::FnSig,
-    roots: &[c::Ty],
-    main: &str,
-    start: &str,
-    any_result: bool,
-) -> Option<(c::FnSig, c::Stmt)> {
-    if main_sig.params.is_empty() {
-        return None;
-    }
-    let granted = c::Place::Loc { x: "roots".into() };
-    let args = main_sig
-        .params
-        .iter()
-        .filter_map(|(_, (_, ty))| roots.iter().position(|root| root == ty))
-        .map(|i| c::Arg::Val {
+        args.push(c::Arg::Val {
             o: c::Operand::Move {
                 p: c::Place::Field {
-                    p: Box::new(granted.clone()),
+                    p: Box::new(local(ROOTS)),
                     f: i.to_string(),
                 },
             },
-        })
-        .collect::<Vec<_>>();
+        });
+    }
+    // Of the logical parameters, the host knows only the thread it runs on.
+    let indices = match (&main_sig.generic[..], thread) {
+        ([], None) => vec![],
+        ([(_, c::LogicalTy::Ty { r#type })], Some(own)) if *r#type == own.id => vec![own.value],
+        _ => return Ok(None),
+    };
+    let current = match thread {
+        Some(own) => match own.current(functions.program) {
+            Some(current) => Some((own, current)),
+            None => return Ok(None),
+        },
+        None => None,
+    };
+    let roots = taken.contains(&true).then_some((grants.start, &roots[..]));
+    Ok(granting(
+        main_sig, main, args, indices, roots, current, any_result,
+    ))
+}
+
+impl Thread<'_> {
+    /// The type of this thread's `Current`, and the types of its fields,
+    /// which hold nothing and are Copy.
+    fn current(&self, program: &c::Program) -> Option<Fields> {
+        let declared = |name: &str| program.structs.iter().find(|s| s.name == name);
+        let fields = &declared(self.current)?.fields;
+        let empty = |ty: &c::Ty| match ty {
+            c::Ty::Named { name, .. } => {
+                declared(name).is_some_and(|s| s.copy && s.fields.is_empty())
+            }
+            _ => false,
+        };
+        let ty = c::Ty::Named {
+            name: self.current.into(),
+            args: List::new(),
+            indices: vec![self.value].into(),
+            evidence: Default::default(),
+        };
+        (fields.iter().all(|(_, ty)| empty(ty))).then(|| (ty, fields.clone()))
+    }
+}
+
+fn call(g: &str, indices: Vec<c::Tm>, args: Vec<c::Arg>) -> c::RVal {
+    c::RVal::Call {
+        f: c::Target {
+            callee: c::Callee::Fn { g: g.into() },
+            types: List::new(),
+            indices: indices.into(),
+            evidence: List::new(),
+        },
+        args,
+        largs: vec![],
+        binds: vec![],
+        apart: vec![],
+    }
+}
+
+/// `let x: ty = r; rest`
+fn bind(x: &str, ty: c::Ty, r: c::RVal, rest: c::Stmt) -> c::Stmt {
+    c::Stmt::Var {
+        x: x.into(),
+        ty,
+        rest: Box::new(c::Stmt::Assign {
+            p: local(x),
+            r,
+            rest: Box::new(rest),
+        }),
+    }
+}
+
+/// A struct type, and the name and type of each of its fields.
+type Fields = (c::Ty, Vec<(String, c::Ty)>);
+
+/// The host entry that gives `main` these arguments: the `roots` that this
+/// function grants, and the `current` of the thread that it runs on.
+fn granting(
+    main_sig: &c::FnSig,
+    main: &str,
+    args: Vec<c::Arg>,
+    indices: Vec<c::Tm>,
+    roots: Option<(&str, &[c::Ty])>,
+    current: Option<(&Thread<'_>, Fields)>,
+    any_result: bool,
+) -> Option<(c::FnSig, c::Stmt)> {
     // an executable's `main` returns the unit or a `u32`, both Copy;
     // entry selection reports any other result on `main` itself
     let c::FnResult::Owned { ty: out } = &main_sig.ret else {
@@ -199,44 +347,45 @@ fn granting(
     if !any_result && !unit_or_int {
         return None;
     }
-    let call = |g: &str, args| c::RVal::Call {
-        f: c::Target {
-            callee: c::Callee::Fn { g: g.into() },
-            types: vec![],
-            indices: vec![],
-            evidence: vec![],
-        },
-        args,
-        largs: vec![],
-        binds: vec![],
-        apart: vec![],
+    let mut body = c::Stmt::Ret {
+        o: c::Operand::Copy { p: local(OUT) },
+        gives: vec![],
     };
-    let result = c::Place::Loc { x: "out".into() };
-    let body = c::Stmt::Var {
-        x: "roots".into(),
-        ty: c::Ty::tuple(roots.to_vec()),
-        rest: Box::new(c::Stmt::Assign {
-            p: granted.clone(),
-            r: call(start, vec![]),
-            // each root moved to `main` is a part of the granted tuple:
-            // open it first (`core.check.unpack`)
-            rest: Box::new(c::Stmt::Unpack {
-                p: granted.clone(),
-                rest: Box::new(c::Stmt::Var {
-                    x: "out".into(),
-                    ty: out.clone(),
-                    rest: Box::new(c::Stmt::Assign {
-                        p: result.clone(),
-                        r: call(main, args),
-                        rest: Box::new(c::Stmt::Ret {
-                            o: c::Operand::Copy { p: result },
-                            gives: vec![],
-                        }),
-                    }),
-                }),
-            }),
-        }),
-    };
+    if current.is_some() {
+        body = c::Stmt::Destruct {
+            p: local(CURRENT),
+            rest: Box::new(body),
+        };
+    }
+    body = bind(OUT, out.clone(), call(main, indices, args), body);
+    let module = current.as_ref().map(|(own, _)| own.module.to_owned());
+    if let Some((_, (ty, fields))) = current {
+        let made = |ty: &c::Ty, fields| c::RVal::Struct {
+            ty: ty.clone(),
+            fields,
+            logical: vec![],
+        };
+        // No source name has a `$`.
+        let part = |name: &str| format!("${name}");
+        let parts = fields.iter().map(|(name, _)| {
+            let p = local(&part(name));
+            (name.clone(), c::Operand::Copy { p })
+        });
+        body = bind(CURRENT, ty.clone(), made(&ty, parts.collect()), body);
+        for (name, ty) in fields.iter().rev() {
+            body = bind(&part(name), ty.clone(), made(ty, vec![]), body);
+        }
+    }
+    if let Some((start, roots)) = roots {
+        // each root moved to `main` is a part of the granted tuple:
+        // open it first (`core.check.unpack`)
+        let open = c::Stmt::Unpack {
+            p: local(ROOTS),
+            rest: Box::new(body),
+        };
+        let granted = c::Ty::tuple(roots.to_vec());
+        body = bind(ROOTS, granted, call(start, vec![], vec![]), open);
+    }
     let entry = c::FnSig {
         type_params: vec![],
         generic: vec![],
@@ -251,7 +400,7 @@ fn granting(
         erased: false,
         intrinsic: None,
         closed: vec![],
-        module: None,
+        module,
     };
     Some((entry, body))
 }
