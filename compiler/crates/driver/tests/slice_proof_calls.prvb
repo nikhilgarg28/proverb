@@ -1,0 +1,80 @@
+use std::logical::{List, length, len, read_at, snapshots, congr};
+use std::logical::range_eq::{RangeEq, compose, join, at, to_sublist, from_sublist};
+
+logic fn empty<a: List<Nat>, b: List<Nat>>()
+    -> @(RangeEq(a, length(a), b, length(b), 0))
+{
+    RangeEq::ByIndex @ (_, _, |_i, _h| unreachable(_))
+}
+
+logic fn chain<
+    a: List<Nat>, b: List<Nat>, c: List<Nat>, n: Nat
+>(
+    ab: @(RangeEq(a, 0, b, 0, n)), bc: @(RangeEq(b, 0, c, 0, n)),
+) -> @(RangeEq(a, 0, c, 0, n)) {
+    compose(ab, bc)
+}
+
+logic fn adjacent<
+    a: List<Nat>, b: List<Nat>, m: Nat, n: Nat
+>(
+    first: @(RangeEq(a, 0, b, 0, m)), next: @(RangeEq(a, m, b, m, n)),
+) -> @(RangeEq(a, 0, b, 0, m + n)) {
+    join(first, next)
+}
+
+logic fn lookup<
+    a: List<Nat>, b: List<Nat>, n: Nat, i: Nat
+>(
+    same: @(RangeEq(a, 0, b, 0, n)), inside: @(i < n),
+    l: @(0 + i < len(a)), r: @(0 + i < len(b)),
+) -> @(a[0 + i] === b[0 + i]) {
+    at(same, inside)
+}
+
+logic fn reassembled<
+    before: List<Snap<u32>>, right: List<Snap<u32>>, after: List<Snap<u32>>, cut: Nat
+>(
+    moved: @(RangeEq(before, cut, right, 0, length(right))),
+    kept: @(RangeEq(before, 0, after, 0, cut)),
+    joined: @(RangeEq(right, 0, after, cut, length(right))),
+) -> @(RangeEq(before, 0, after, 0, cut + length(right))) {
+    let suffix: @(RangeEq(before, cut, after, cut, length(right))) = compose(moved, joined);
+    join(kept, suffix)
+}
+
+logic fn byte<s: Snap<[u8]>, i: Nat>(
+    bound: @(i < length(snapshots<u8>(s))),
+) -> Snap<u8> {
+    read_at(snapshots<u8>(s), i, bound)
+}
+
+logic fn use_list_methods(a: List<Nat>, b: List<Nat>) -> List<Nat> {
+    let _empty: Prop = b.is_empty();
+    let part = a.take(4).drop(1).sublist(0, 2);
+    let edited = part.push(0).set(1, 2).modify(0, |x: Nat| x + 1);
+    edited.splice(0, 1, b).project(|x: Nat| x + 1)
+}
+
+// The intermediate list need not have an element comparison.
+logic fn selected<X: Logical + Copy, a: List<X>, b: List<X>, u: Nat, w: Nat, n: Nat>(
+    ab: @(RangeEq(a, u, b, w, n)),
+) -> @(a.sublist(u, u + n) === b.sublist(w, w + n)) {
+    to_sublist(ab)
+}
+
+logic fn recover<a: List<Nat>, b: List<Nat>, u: Nat, w: Nat, n: Nat>(
+    ab: @(a.sublist(u, u + n) === b.sublist(w, w + n)),
+    af: @(u + n <= length(a)), bf: @(w + n <= length(b)),
+) -> @(RangeEq(a, u, b, w, n)) {
+    from_sublist(ab, af, bf)
+}
+
+// Nesting is ordinary congruence, even if the inner interval is empty.
+logic fn nested<a: List<Nat>, b: List<Nat>, u: Nat, w: Nat, n: Nat>(
+    ab: @(RangeEq(a, u, b, w, n)),
+    i: Nat, j: Nat,
+) -> @(a.sublist(u, u + n).sublist(i, j) === b.sublist(w, w + n).sublist(i, j)) {
+    let whole: @(a.sublist(u, u + n) === b.sublist(w, w + n)) = to_sublist(ab);
+    congr(whole, |xs: List<Nat>| xs.sublist(i, j))
+}

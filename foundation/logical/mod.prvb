@@ -2518,3 +2518,50 @@ pub logic fn induction(
         subst(dec, p, next)
     }
 }
+
+// RFC 0181. Define the operations once on List, so the same methods
+// work after a one-step view. The index bound still uses list.len.
+impl<T: Logical + Copy> List<T> {
+    pub logic fn is_empty(self) -> Prop {
+        len(self) === 0
+    }
+
+    pub logic fn take(self, n: Nat) -> List<T> {
+        take_list(n, self)
+    }
+
+    pub logic fn drop(self, n: Nat) -> List<T> {
+        drop_list(n, self)
+    }
+
+    pub logic fn sublist(self, lo: Nat, hi: Nat) -> List<T> {
+        drop_list(lo, take_list(hi, self))
+    }
+
+    pub logic fn push(self, value: T) -> List<T> {
+        join_at(self, value, List::Nil)
+    }
+
+    pub logic fn set(self, i: Nat, value: T) -> List<T> {
+        modify(self, i, |_old: T| value)
+    }
+
+    pub logic fn modify(self, i: Nat, f: T -> T) -> List<T> {
+        modify(self, i, f)
+    }
+
+    pub logic fn splice(self, lo: Nat, hi: Nat, ys: List<T>) -> List<T> {
+        splice_list(self, lo, hi, ys)
+    }
+
+    pub logic fn project<M: Logical + Copy>(self, f: T -> M) -> List<M> {
+        project(self, f)
+    }
+
+    // Let callers use the prelude take/drop laws without opening a method.
+    pub logic fn sublist_eq(self, lo: Nat, hi: Nat) -> @(
+        self.sublist(lo, hi) === drop_list(lo, take_list(hi, self))
+    ) {
+        prove!(self.sublist(lo, hi) === unfold!(self.sublist(lo, hi)))
+    }
+}

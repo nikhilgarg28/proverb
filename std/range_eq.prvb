@@ -1,0 +1,213 @@
+use std::logical::{List, length, len, read_at, sym, trans};
+use foundation::logical::read_is_get;
+
+// The count fits at both starts. Every pair of corresponding elements is identical.
+pub prop RangeEq<X: Logical + Copy>(a: List<X>, u: Nat, b: List<X>, w: Nat, n: Nat) {
+    ByIndex => {
+        u + n <= length(a) && w + n <= length(b)
+            && forall |i: Nat| i < n ==> read_at(a, u + i, _) === read_at(b, w + i, _)
+    }
+}
+
+// Follow the same interval through a second copy.
+pub logic fn compose<
+    X: Logical + Copy,
+    a: List<X>,
+    u: Nat,
+    b: List<X>,
+    w: Nat,
+    c: List<X>,
+    z: Nat,
+    n: Nat,
+>(ab: @(RangeEq(a, u, b, w, n)), bc: @(RangeEq(b, w, c, z, n))) -> @(RangeEq(a, u, c, z, n)) {
+    let RangeEq::ByIndex @ (a_fits, _, left) = ab;
+    let RangeEq::ByIndex @ (_, c_fits, right) = bc;
+    RangeEq::ByIndex @ (
+        a_fits,
+        c_fits,
+        |i: Nat, h: @(i < n)| {
+            let ab_i: @(read_at(a, u + i, _) === read_at(b, w + i, _)) = left(i, h);
+            let bc_i: @(read_at(b, w + i, _) === read_at(c, z + i, _)) = right(i, h);
+            trans(ab_i, bc_i)
+        },
+    )
+}
+
+// Adjacency is required in both lists.
+pub logic fn join<
+    X: Logical + Copy,
+    a: List<X>,
+    u: Nat,
+    b: List<X>,
+    w: Nat,
+    m: Nat,
+    p: Nat,
+    q: Nat,
+    n: Nat,
+>(left: @(RangeEq(a, u, b, w, m)), right: @(RangeEq(a, p, b, q, n))) -> @(
+    RangeEq(a, u, b, w, m + n)
+)
+    needs(@(u + m === p), @(w + m === q))
+{
+    let RangeEq::ByIndex @ (_, _, first) = left;
+    let RangeEq::ByIndex @ (_, _, second) = right;
+    RangeEq::ByIndex @ (
+        _,
+        _,
+        |i, _p| {
+            if decide!(i < m) {
+                first(i, _)
+            } else {
+                let j: Nat = i - m;
+                let _ix: @(p + j === u + i) = _;
+                let _iy: @(q + j === w + i) = _;
+                let _same = second(j, _);
+                prove!(_) by |g: std::proof::Goal| g.search(names!())
+            }
+        },
+    )
+}
+
+// Read at a relative position. The result mentions two bounded reads.
+pub logic fn at<X: Logical + Copy, a: List<X>, u: Nat, b: List<X>, w: Nat, n: Nat, j: Nat>(
+    same: @(RangeEq(a, u, b, w, n)),
+    inside: @(j < n),
+) -> @(a[u + j] === b[w + j])
+    needs(@(u + j < len(a)), @(w + j < len(b)))
+{
+    let RangeEq::ByIndex @ (_, _, cells) = same;
+    // Translate the copy contract once so callers can use bracket reads.
+    let left = read_is_get(a, u + j, _, _);
+    let right = read_is_get(b, w + j, _, _);
+    trans(sym(left), trans(cells(j, inside), right))
+}
+
+// Structural equality works even if X has no user comparison.
+logic fn list_ext<X: Logical + Copy>(
+    a: List<X>,
+    b: List<X>,
+    h: @(length(a) === length(b)),
+    same: @(
+        forall |i: Nat|
+            forall |j: @(i < length(b))|
+                forall |k: @(i < length(a))| read_at(a, i, k) === read_at(b, i, j)
+    ),
+) -> @(a === b) {
+    match a {
+        List::Nil => match b {
+            List::Nil => _,
+            List::Cons(_y, ys) => {
+                let n: @(length(a) === 0) = _;
+                let m: @(length(b) === length(ys) + 1) = _;
+                unreachable(_)
+            },
+        },
+        List::Cons(x, xs) => match b {
+            List::Nil => {
+                let n: @(length(a) === length(xs) + 1) = _;
+                let m: @(length(b) === 0) = _;
+                unreachable(_)
+            }
+            List::Cons(y, ys) => {
+                let n: @(length(a) === length(xs) + 1) = _;
+                let m: @(length(b) === length(ys) + 1) = _;
+                let head: @(x === y) = same(0, _, _);
+                let rest: @(
+                    forall |i: Nat|
+                        forall |j: @(i < length(ys))|
+                            forall |k: @(i < length(xs))| read_at(xs, i, k) === read_at(ys, i, j)
+                ) =
+                    |i: Nat, _j, _k| same(i + 1, _, _);
+                let tail = list_ext(xs, ys, _, rest);
+                _
+            },
+        },
+    }
+}
+
+use std::logical::{view_length, take_list, drop_list, take_length, take_index, drop_index};
+
+logic fn read_sublist<X: Logical + Copy>(
+    a: List<X>,
+    lo: Nat,
+    hi: Nat,
+    i: Nat,
+    ordered: @(lo <= hi),
+    end: @(hi <= length(a)),
+    at: @(i < length(a.sublist(lo, hi))),
+    index: @(lo + i < length(a)),
+) -> @(read_at(a.sublist(lo, hi), i, at) === read_at(a, lo + i, index)) {
+    let fits: @(length(take_list(hi, a)) === hi) = take_length(a, hi)(end);
+    let body: @(a.sublist(lo, hi) === drop_list(lo, take_list(hi, a))) = a.sublist_eq(lo, hi);
+    let size: @(length(drop_list(lo, take_list(hi, a))) + lo === hi) =
+        view_length(a, lo, hi, ordered, end);
+    let same_length: @(length(a.sublist(lo, hi)) === length(drop_list(lo, take_list(hi, a)))) =
+        std::logical::congr(body, |xs: List<X>| length(xs));
+
+    let left: @(
+        read_at(drop_list(lo, take_list(hi, a)), i, _) === read_at(take_list(hi, a), i + lo, _)
+    ) =
+        drop_index(take_list(hi, a), lo)(i, _, _);
+    let right: @(read_at(take_list(hi, a), i + lo, _) === read_at(a, i + lo, _)) =
+        take_index(a, hi)(i + lo, _, _);
+    let same: @(lo + i === i + lo) = _;
+    prove!(_) by |g: std::proof::Goal| g.search(names!())
+}
+
+logic fn sublist_length<X: Logical + Copy>(
+    a: List<X>,
+    lo: Nat,
+    hi: Nat,
+    ordered: @(lo <= hi),
+    end: @(hi <= length(a)),
+) -> @(length(a.sublist(lo, hi)) + lo === hi) {
+    let body: @(a.sublist(lo, hi) === drop_list(lo, take_list(hi, a))) = a.sublist_eq(lo, hi);
+    let measured: @(
+        length(a.sublist(lo, hi)) + lo === length(drop_list(lo, take_list(hi, a))) + lo
+    ) =
+        std::logical::congr(body, |xs: List<X>| length(xs) + lo);
+    trans(measured, view_length(a, lo, hi, ordered, end))
+}
+
+// Equal bounded intervals have equal contents, including empty intervals.
+pub logic fn to_sublist<X: Logical + Copy, a: List<X>, u: Nat, b: List<X>, w: Nat, n: Nat>(
+    same: @(RangeEq(a, u, b, w, n)),
+) -> @(a.sublist(u, u + n) === b.sublist(w, w + n)) {
+    let RangeEq::ByIndex @ (af, bf, cells) = same;
+    let la: @(length(a.sublist(u, u + n)) + u === u + n) = sublist_length(a, u, u + n, _, af);
+    let lb: @(length(b.sublist(w, w + n)) + w === w + n) = sublist_length(b, w, w + n, _, bf);
+    list_ext(
+        a.sublist(u, u + n),
+        b.sublist(w, w + n),
+        _,
+        |i: Nat, j, k| {
+            let l: @(read_at(a.sublist(u, u + n), i, k) === read_at(a, u + i, _)) =
+                read_sublist(a, u, u + n, i, _, af, k, _);
+            let m: @(read_at(a, u + i, _) === read_at(b, w + i, _)) = cells(i, _);
+            let r: @(read_at(b.sublist(w, w + n), i, j) === read_at(b, w + i, _)) =
+                read_sublist(b, w, w + n, i, _, bf, j, _);
+            trans(l, trans(m, std::logical::sym(r)))
+        },
+    )
+}
+
+// Sublist clips at the end. Equality alone cannot recover the two bounds.
+pub logic fn from_sublist<X: Logical + Copy, a: List<X>, u: Nat, b: List<X>, w: Nat, n: Nat>(
+    same: @(a.sublist(u, u + n) === b.sublist(w, w + n)),
+    af: @(u + n <= length(a)),
+    bf: @(w + n <= length(b)),
+) -> @(RangeEq(a, u, b, w, n)) {
+    let la: @(length(a.sublist(u, u + n)) + u === u + n) = sublist_length(a, u, u + n, _, af);
+    let lb: @(length(b.sublist(w, w + n)) + w === w + n) = sublist_length(b, w, w + n, _, bf);
+    RangeEq::ByIndex @ (
+        af,
+        bf,
+        |i: Nat, inside: @(i < n)| {
+            let l: @(read_at(a.sublist(u, u + n), i, _) === read_at(a, u + i, _)) =
+                read_sublist(a, u, u + n, i, _, af, _, _);
+            let r: @(read_at(b.sublist(w, w + n), i, _) === read_at(b, w + i, _)) =
+                read_sublist(b, w, w + n, i, _, bf, _, _);
+            prove!(_) by |g: std::proof::Goal| g.search(names!())
+        },
+    )
+}
