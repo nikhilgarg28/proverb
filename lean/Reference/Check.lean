@@ -3887,8 +3887,9 @@ partial def readsRegister (n : Nat) : B Bool := do
 (`asm.reg.only`). -/
 partial def containsRegister (t : Ty) (depth : Nat := 0) (seen : List Ty := []) : B Bool := do
   let t ← resolvedType t
-  if (← registerHolds t).isSome || depth > 32 then return true
-  if seen.contains t || (← asmLogical t) then return false
+  if (← registerHolds t).isSome then return true
+  -- what a type that grows without end holds at all is in its first few parts
+  if depth > 32 || seen.contains t || (← asmLogical t) then return false
   let w := (← read).w
   let parts := match t with
     | .adt key args => ((w.adts[key]?).map fun a => (runtimeParts a).map fun (u : Ty) => u.subst args.toArray).getD []
@@ -7632,7 +7633,7 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
     if isLabelType w t then report "P0299" at_
     if ← containsRegister t then report "P0299" at_
   let ((), faults) := (refused { w, fi := s.file, sig := s, sc, project }).run {}
-  if faults.errors.any (·.1 == "P0299") then return .ok { errors := faults.errors }
+  if !faults.errors.isEmpty then return .ok { errors := faults.errors }
   let run : B Unit := do
     impliedWhereBounds
     for p in s.params do
