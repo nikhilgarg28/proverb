@@ -517,8 +517,13 @@ fn build_run_statuses_profiles_and_stage_timings() {
 #[test]
 fn proof_timings_locate_real_work_even_after_a_rejected_edit() {
     let w = Workspace::new();
-    let src =
-        "pub fn read(xs: &[u8], i: usize) -> u8\n    needs(@(i < xs.len()))\n{\n    xs[i]\n}\n";
+    let src = r#"pub fn read(xs: &[u8], i: usize) -> u8
+    needs(@(i < xs.len()))
+{
+    let _pair: @(i === i) = std::logical::trans<Nat, i, i, i>(_, _);
+    xs[i]
+}
+"#;
     let args = ["check", "main.prvb", "--timings-json", "time.json"];
     let stage = || {
         let report: Value =
@@ -570,6 +575,22 @@ fn proof_timings_locate_real_work_even_after_a_rejected_edit() {
         assert!(body["work_ms"].as_f64().unwrap() >= 0.0);
         assert!(body["file"].as_str().unwrap().ends_with("main.prvb"));
         assert_eq!(body["declaration"]["line"], i + 1);
+        let group = body["requests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["holes"].as_array().unwrap().len() == 2)
+            .unwrap_or_else(|| panic!("{body}"));
+        let mut starts = vec![];
+        for item in group["holes"].as_array().unwrap() {
+            let span = &item["source"];
+            assert_eq!(span["line"], i + 4, "{body}");
+            let start = span["start"].as_u64().unwrap() as usize;
+            let end = span["end"].as_u64().unwrap() as usize;
+            assert_eq!(&edited[start..end], "_");
+            starts.push(start);
+        }
+        assert_ne!(starts[0], starts[1]);
         let site = body["requests"]
             .as_array()
             .unwrap()
@@ -579,7 +600,7 @@ fn proof_timings_locate_real_work_even_after_a_rejected_edit() {
                     .as_array()
                     .unwrap()
                     .iter()
-                    .any(|hole| hole["source"]["line"] == i + 4)
+                    .any(|hole| hole["source"]["line"] == i + 5)
             })
             .unwrap_or_else(|| panic!("{body}"));
         assert_eq!(site["kind"], "solve");

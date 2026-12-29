@@ -9344,7 +9344,8 @@ pub struct Origins {
     /// The ranges whose bounds are stated as facts, each fact's statement
     /// having the range as its node.
     pub ranges: Vec<t::NodeId>,
-    /// Where the strategy that fills a hole is written.
+    /// Where a strategy or a proof argument left to the default
+    /// strategy is written. The latter can be part of a larger term.
     pub strategies: BTreeMap<u32, t::NodeId>,
     pub(crate) proof_inputs: Vec<ProofInput>,
     /// The holes of written proofs a return compares with the declared

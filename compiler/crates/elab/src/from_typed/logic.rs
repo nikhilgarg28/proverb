@@ -6246,7 +6246,15 @@ impl Types<'_> {
         };
         let within = crate_of(self.d.path_of(self.d.path));
         let strategy = match self.d.strategy(node) {
-            None => return Ok(c::TmTree::Hole { id }),
+            None => {
+                // Bare arguments of a constructor or a lemma can take
+                // longer than a written strategy. Keep their own sites,
+                // even when one request solves several holes together.
+                if s.next_id.is_some() {
+                    s.strategies.push((id, node));
+                }
+                return Ok(c::TmTree::Hole { id });
+            }
             Some(t::Strategy::Compute) => t_::c(COMPUTE, &[]),
             Some(t::Strategy::Linear) => t_::c(LINEAR, &[]),
             Some(t::Strategy::Run(e)) => {
