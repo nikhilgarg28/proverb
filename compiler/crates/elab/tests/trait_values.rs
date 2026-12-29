@@ -243,18 +243,17 @@ const ACCEPT: &[(&str, &str, &[&str])] = &[
         }",
         &["open x:", "return places"],
     ),
-];
-
-/// Forms elaboration does not take apart yet, with what it says.
-const UNSUPPORTED: &[(&str, &str)] = &[(
-    "fn guarded(x: Shown, b: bool) -> u32 {
+    (
+        "guarded",
+        "fn guarded(x: Shown, b: bool) -> u32 {
             match &x {
                 Any::<S>(h) if b => shown(&h),
-                Any::<S>(h) => shown(&h),
+                Any::<T>(h) => shown(&h),
             }
         }",
-    "two trait value patterns on one value",
-)];
+        &["open x:", "shown<S>("],
+    ),
+];
 
 #[test]
 fn trait_values_reach_the_chapter13_checker() {
@@ -399,14 +398,4 @@ fn trait_values_reach_the_chapter13_checker() {
     }
 
     assert!(missing.is_empty(), "{}", missing.join("\n"));
-    for (text, why) in UNSUPPORTED {
-        let source = format!("{DECLS}\n{text}\n");
-        let resolved = resolve(PackageSource::from_example(&source));
-        let checked = check_with_locals(&resolved, 1);
-        assert_eq!(checked.errors(), 0, "{text} type checks");
-        match chapter13_program_after(st, &resolved, &checked, &view, &std) {
-            Ok(_) => panic!("{text}: elaborated"),
-            Err(s) => assert!(s.why.contains(why), "{text}: {}", s.why),
-        }
-    }
 }

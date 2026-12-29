@@ -1655,7 +1655,23 @@ impl<'a> Emit<'a> {
                             .map(|p| (p.1, None)),
                         _ => None,
                     };
-                    if let Some((hidden, params)) = hidden {
+                    // Only normalize runtime storage. Logical types and
+                    // permission projections must retain their public
+                    // bounds even when the witness uses the unit type.
+                    if let Some((hidden, params)) = hidden
+                        && let Some(a) = self
+                            .sigs
+                            .traits
+                            .get(&item)
+                            .and_then(|tr| tr.associated.iter().find(|a| a.token == member))
+                        && !a.logical
+                        && !crate::queries::fungible_projection(
+                            &crate::items::Reader::new(self.resolved),
+                            self.sigs,
+                            item,
+                            a,
+                        )
+                    {
                         let mut store =
                             crate::ty::Types::resume(&self.sigs.interner, self.view.local.clone());
                         *base = match params {
