@@ -422,6 +422,7 @@ pub trait Coerce {
 #[derive(Logical)]
 enum Shape {
     Opaque(Nat),
+    Record(Nat, Nat),
     Wrapper(Nat, Shape),
     Fixed(Nat, Nat, Nat, Shape),
     Slice(Nat, Shape),
@@ -438,6 +439,7 @@ enum Route {
     Missing,
     Same,
     ById,
+    Record,
     Given,
     Source(Route),
     Target(Route),
@@ -449,6 +451,7 @@ enum Route {
 logic fn shape_id(t: Shape) -> Nat {
     match t {
         Shape::Opaque(k) => k,
+        Shape::Record(k, _) => k,
         Shape::Wrapper(k, _) => k,
         Shape::Fixed(k, _, _, _) => k,
         Shape::Slice(k, _) => k,
@@ -465,6 +468,18 @@ logic fn contains_pair(edges: Evidence, a: Nat, b: Nat) -> bool {
         } else {
             contains_pair(more, a, b)
         },
+    }
+}
+
+// Record keys are issued only when the caller can open both records.
+// The key compares ordered field types, offsets, size and alignment.
+logic fn same_record(x: Shape, y: Shape) -> bool {
+    match x {
+        Shape::Record(_, a) => match y {
+            Shape::Record(_, b) => decide!(a === b),
+            _ => false,
+        },
+        _ => false,
     }
 }
 
@@ -615,7 +630,9 @@ logic fn coerce_route(fuel: Nat, x: Shape, y: Shape, ids: Evidence, facts: Evide
         if found_route(direct) {
             direct
         } else {
-            let fallback = if contains_pair(facts, shape_id(x), shape_id(y)) {
+            let fallback = if same_record(x, y) {
+                Route::Record
+            } else if contains_pair(facts, shape_id(x), shape_id(y)) {
                 Route::Given
             } else {
                 Route::Missing

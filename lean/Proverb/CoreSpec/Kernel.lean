@@ -5193,6 +5193,103 @@ def atRange (P : Program) (m : Option String) (u b : Ty) (o : KTm) : Option KTm 
 
 end Common
 
+namespace Protection
+
+abbrev Field := String × Ty
+
+/-- No implicit decomposition of a nominal or abstract type. A logical
+argument is erased data in the Core grammar. A runtime permission,
+including one with only logical fields, has its own nominal type. -/
+inductive Treatment where
+  | data
+  | pure
+  | intact
+  | refuse
+  deriving DecidableEq
+
+def treatment : Ty → Treatment
+  | .int .. | .bool | .char | .float .. => .data
+  | .logical (.ty _) _ | .tuple [] _ => .pure
+  | .ptr .. | .named .. | .param .. | .tuple .. | .array .. | .assoc .. => .intact
+  | .never | .const .. | .any .. | .slice .. | .str | .fnPtr .. | .externFn ..
+  | .logical .. => .refuse
+
+/-- The compiler's output indexes the original values. An empty
+occurrence list is different from failure to classify. -/
+def select (i : Nat) : List Field → Option (List (Nat × Ty))
+  | [] => some []
+  | (_, t) :: fs => do
+    let rest ← select (i+1) fs
+    match treatment t with
+    | .refuse => none
+    | .data | .pure => return rest
+    | .intact => return (i,t) :: rest
+
+/-- No caller supplied bit can open a nominal barrier. The fixed-layout
+record rule also excludes sealed declarations outside their own scope.
+An unknown representation is only eligible as an intact slot. -/
+def opens (d : StructDecl) : Bool :=
+  d.fixedLayout && !d.cAbi && d.plain && !d.linear && d.drop.isNone && !d.phantom
+
+/-- Independently check the ordinary Core classification before a
+field can be omitted. Opaque and unknown types never need this test. -/
+def checkedLeaf (P : Program) (t : Ty) : Bool :=
+  match treatment t with
+  | .data | .pure => isCopy P t && isPlain P t
+  | _ => true
+
+def record (P : Program) (m : Option String) (t : Ty) : Option (List (Nat × Ty)) := do
+  let .named name .. := t | none
+  let d ← P.structs.find? (·.name == name)
+  if opens d && !isSealedFrom P t m then
+    let fs ← fieldsOf P t
+    if fs.all (fun f => checkedLeaf P f.2) then select 0 fs else none
+  else none
+
+/-- Layout of a pointer does not depend on what it points to. An enum
+payload counts as a struct in its own right. -/
+def components (P : Program) (t : Ty) : Option (List Ty) := do
+  match t with
+  | .array elem _ => return [elem]
+  | .tuple elements _ => return elements
+  | .named name .. =>
+    if let some variants := variantsOf P t then
+      let d ← P.enums.find? (·.name == name)
+      return d.tag.toList ++ variants.map (fun v => .tuple v.2 [])
+    return (← fieldsOf P t).map Prod.snd
+  | .int .. | .bool | .char | .float .. | .ptr .. | .logical (.ty _) _ => return []
+  | .never | .const .. | .any .. | .slice .. | .str | .fnPtr .. | .externFn ..
+  | .logical .. | .param .. | .assoc .. => none
+
+/-- A finite derivation bounds the depth. Refuse symbolic or incomplete
+layouts here, and do not use a fallback size. -/
+def fitsAt (P : Program) : Nat → Ty → Bool
+  | 0, _ => false
+  | fuel+1, t =>
+    match Storage.bytesOf P t, components P t with
+    | .ok (n,_), some children => decide (n ≤ P.maxSize) && children.all (fitsAt P fuel)
+    | _, _ => false
+
+/-- A caller can name a key only for an accessible record with no
+dependencies, protocol boundary or protected fields. Type sequence
+fixes each offset by Storage.bytesTuple. Include the final alignment
+and size, even for a zero-sized record. -/
+def recordKey (P : Program) (m : Option String) (t : Ty) :
+    Option ((Nat × Nat) × List Ty) := do
+  let .named n .. := t | none
+  let d ← P.structs.find? (·.name == n)
+  guard (d.proofs.isEmpty && d.indices.isEmpty && d.coerceField.isNone)
+  let [] ← record P m t | none
+  let ts := (← fieldsOf P t).map Prod.snd
+  guard (ts.all fun u => (treatment u == .data || u == .tuple [] []))
+  guard (fitsAt P 64 t)
+  return (← (Storage.bytesOf P t).toOption, ts)
+
+def matchRecords (P : Program) (m : Option String) (A B : Ty) : Bool :=
+  (recordKey P m A).any fun key => recordKey P m B == some key
+
+end Protection
+
 /-! ## The table of coerce.match
 
 The comparison determines a derivation before considering any of the
@@ -5201,7 +5298,7 @@ not authorize a different comparison. -/
 namespace MatchParts
 
 inductive Row where
-  | same | byId | given
+  | same | byId | given | record
   | each (next : Row)
   | field (source : Bool) (next : Row)
   | group (join : Bool) (n : Len) (next : Row)
@@ -5293,6 +5390,7 @@ partial def compare (P : Program) (m : Option String) (L : Facts) (A B : Ty) : O
     if let some r := recurse T U then return .group true n r
   if let some (U, n, T) := group B A then
     if let some r := recurse T U then return .group false n r
+  if Protection.matchRecords P m A B then return .record
   guard (known P L false A B)
   return .given
 
@@ -5369,6 +5467,14 @@ def corresponding (K : Logic KTm KTy) (P : Program) (m : Option String) :
     if image P A == image P B then some (eq (image P A) x y)
     else some (relation P sameParts A B [x, y])
   | .given, A, B, x, y => some (relation P sameParts A B [x, y])
+  | .record, A, B, x, y => do
+    let left ← fieldsOf P A
+    let right ← fieldsOf P B
+    guard (left.length == right.length)
+    let goals ← (left.zip right).mapM fun ((f,T),(g,U)) => do
+      guard (T == U)
+      return eq (image P T) (K.part x (.field f)) (K.part y (.field g))
+    return all goals
   | .field true r, A, B, x, y => do
     let (_, f, T) ← field P m A
     corresponding K P m r T B (K.part x (.field f)) y
@@ -5402,7 +5508,7 @@ def corresponding (K : Logic KTm KTy) (P : Program) (m : Option String) :
 def conditions (K : Logic KTm KTy) (P : Program) (m : Option String) (loan : Bool) (kind : String) :
     Row → Ty → Ty → Option KTm → Option (Option Built × List KTm)
   | .same, _, _, x => some (x.map (fun value => { value }), [])
-  | .byId, _, _, _ => some (none, [])
+  | .byId, _, _, _ | .record, _, _, _ => some (none, [])
   | .given, A, B, x => do
     if kind == coerces then return (none, [])
     let args ← if kind == takes then do pure [← x] else pure []
@@ -5492,81 +5598,6 @@ partial def entry (K : Logic KTm KTy) (P : Program) (result loan : Bool)
 end MatchParts
 
 namespace Protection
-
-abbrev Field := String × Ty
-
-/-- No implicit decomposition of a nominal or abstract type. A logical
-argument is erased data in the Core grammar. A runtime permission,
-including one with only logical fields, has its own nominal type. -/
-inductive Treatment where
-  | data
-  | pure
-  | intact
-  | refuse
-  deriving DecidableEq
-
-def treatment : Ty → Treatment
-  | .int .. | .bool | .char | .float .. => .data
-  | .logical (.ty _) _ | .tuple [] _ => .pure
-  | .ptr .. | .named .. | .param .. | .tuple .. | .array .. | .assoc .. => .intact
-  | .never | .const .. | .any .. | .slice .. | .str | .fnPtr .. | .externFn ..
-  | .logical .. => .refuse
-
-/-- The compiler's output indexes the original values. An empty
-occurrence list is different from failure to classify. -/
-def select (i : Nat) : List Field → Option (List (Nat × Ty))
-  | [] => some []
-  | (_, t) :: fs => do
-    let rest ← select (i+1) fs
-    match treatment t with
-    | .refuse => none
-    | .data | .pure => return rest
-    | .intact => return (i,t) :: rest
-
-/-- No caller supplied bit can open a nominal barrier. The fixed-layout
-record rule also excludes sealed declarations outside their own scope.
-An unknown representation is only eligible as an intact slot. -/
-def opens (d : StructDecl) : Bool :=
-  d.fixedLayout && !d.cAbi && d.plain && !d.linear && d.drop.isNone && !d.phantom
-
-/-- Independently check the ordinary Core classification before a
-field can be omitted. Opaque and unknown types never need this test. -/
-def checkedLeaf (P : Program) (t : Ty) : Bool :=
-  match treatment t with
-  | .data | .pure => isCopy P t && isPlain P t
-  | _ => true
-
-def record (P : Program) (m : Option String) (t : Ty) : Option (List (Nat × Ty)) := do
-  let .named name .. := t | none
-  let d ← P.structs.find? (·.name == name)
-  if opens d && !isSealedFrom P t m then
-    let fs ← fieldsOf P t
-    if fs.all (fun f => checkedLeaf P f.2) then select 0 fs else none
-  else none
-
-/-- Layout of a pointer does not depend on what it points to. An enum
-payload counts as a struct in its own right. -/
-def components (P : Program) (t : Ty) : Option (List Ty) := do
-  match t with
-  | .array elem _ => return [elem]
-  | .tuple elements _ => return elements
-  | .named name .. =>
-    if let some variants := variantsOf P t then
-      let d ← P.enums.find? (·.name == name)
-      return d.tag.toList ++ variants.map (fun v => .tuple v.2 [])
-    return (← fieldsOf P t).map Prod.snd
-  | .int .. | .bool | .char | .float .. | .ptr .. | .logical (.ty _) _ => return []
-  | .never | .const .. | .any .. | .slice .. | .str | .fnPtr .. | .externFn ..
-  | .logical .. | .param .. | .assoc .. => none
-
-/-- A finite derivation bounds the depth. Refuse symbolic or incomplete
-layouts here, and do not use a fallback size. -/
-def fitsAt (P : Program) : Nat → Ty → Bool
-  | 0, _ => false
-  | fuel+1, t =>
-    match Storage.bytesOf P t, components P t with
-    | .ok (n,_), some children => decide (n ≤ P.maxSize) && children.all (fitsAt P fuel)
-    | _, _ => false
 
 /-- Restrict the initial rule to primitive data or accessible records
 whose fields have no opaque occurrences. A unit field has no children.

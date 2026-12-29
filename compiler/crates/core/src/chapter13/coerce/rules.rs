@@ -250,6 +250,24 @@ impl Rules<'_, '_> {
                 }
                 Some(k::eq(st, ty, x, y))
             }
+            Step::Record => {
+                let left = self.k.fields_of_named(st, a)?;
+                let right = self.k.fields_of_named(st, b)?;
+                if left.len() != right.len() {
+                    return None;
+                }
+                let mut goals = Vec::with_capacity(left.len());
+                for ((f, t), (g, u)) in left.into_iter().zip(right) {
+                    if t != u {
+                        return None;
+                    }
+                    let ty = self.k.image(st, &t);
+                    let v = self.k.part(st, &x, &RProj::Field(f));
+                    let w = self.k.part(st, &y, &RProj::Field(g));
+                    goals.push(k::eq(st, ty, v, w));
+                }
+                Some(all(st, goals))
+            }
             Step::Fact => Some(self.relation(SAME, a, b, &[x, y])),
             Step::Field(Side::Source, rest) => {
                 let (f, t, _) = self.field(a)?;
@@ -357,7 +375,7 @@ impl Rules<'_, '_> {
         let st = &mut *self.st;
         match step {
             Step::Identical => Some(x.map(Built::new)),
-            Step::TypeId => Some(None),
+            Step::TypeId | Step::Record => Some(None),
             Step::Fact => {
                 if kind != COERCES {
                     goals.push(self.relation(kind, a, b, x.as_slice()));

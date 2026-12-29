@@ -45,23 +45,85 @@ pub(super) struct Opened {
     tables: Vec<(String, LocalId)>,
 }
 
-// Visibility has already been checked at the call site. Recompute the
-// grouping after substitution, including for a generic fact about private types.
+// A checked loan establishes equality of the ordered parts. Only
+// the count per element survives in a descriptor (Run.regroup).
 struct Concrete<'a, 'p>(&'a Cx<'p>);
 
-impl c::coerce::Context for Concrete<'_, '_> {
-    fn field(&mut self, t: &Ty) -> Option<Ty> {
-        self.payload(t).map(|(_, t)| t)
+/// Cancel factors before multiplying. A zero-sized nested array can
+/// have more parts than u64::MAX even when the ratio fits in a word.
+fn count_change(mut source: Vec<u64>, mut target: Vec<u64>) -> Option<(Op, u64)> {
+    for s in &mut source {
+        for d in &mut target {
+            if *s == 1 {
+                break;
+            }
+            let (mut a, mut b) = (*s, *d);
+            while b != 0 {
+                (a, b) = (b, a % b);
+            }
+            *s /= a;
+            *d /= a;
+        }
     }
-    fn same_type_id(&self, _: &Ty, _: &Ty) -> bool {
-        false
-    }
-    fn coerces(&self, _: &Ty, _: &Ty) -> bool {
-        false
+    let s = source.into_iter().try_fold(1u64, u64::checked_mul)?;
+    let d = target.into_iter().try_fold(1u64, u64::checked_mul)?;
+    match (s, d) {
+        (n @ 1.., 1) => Some((Op::Mul, n)),
+        (1, n @ 1..) => Some((Op::Div, n)),
+        _ => None,
     }
 }
 
+#[test]
+fn only_the_ratio_of_part_counts_must_fit() {
+    assert!(matches!(count_change(vec![], vec![]), Some((Op::Mul, 1))));
+    assert!(matches!(
+        count_change(vec![6, 10], vec![4, 5]),
+        Some((Op::Mul, 3))
+    ));
+    assert!(matches!(
+        count_change(vec![4, 5], vec![6, 10]),
+        Some((Op::Div, 3))
+    ));
+    let big = u64::MAX;
+    assert!(matches!(
+        count_change(vec![big, big, 2], vec![big, big]),
+        Some((Op::Mul, 2))
+    ));
+    assert!(count_change(vec![6], vec![4]).is_none());
+    assert!(count_change(vec![big, 2], vec![]).is_none());
+}
+
 impl Concrete<'_, '_> {
+    /// Each base record and empty-array marker contributes one, regardless
+    /// of its byte size. Descend only through an array or a payload.
+    fn factors(&self, mut t: Ty) -> Result<Vec<u64>> {
+        let mut factors = vec![];
+        loop {
+            match t {
+                Ty::Array {
+                    len: c::Len::Lit { n: 0 },
+                    ..
+                } => break,
+                Ty::Array {
+                    elem,
+                    len: c::Len::Lit { n },
+                } => {
+                    factors.push(n);
+                    t = *elem;
+                }
+                Ty::Array { .. } => {
+                    return Err(unsupported("a non-concrete structural array length"));
+                }
+                _ => match self.payload(&t) {
+                    Some((_, field)) => t = field,
+                    None => break,
+                },
+            }
+        }
+        Ok(factors)
+    }
+
     fn payload(&self, t: &Ty) -> Option<(String, Ty)> {
         let Ty::Named { name, .. } = t else {
             return None;
@@ -1113,7 +1175,6 @@ impl Fx<'_, '_> {
     /// The outer count changes by the array length of a join or cut,
     /// even if each element occupies zero bytes.
     pub(super) fn hold_coerce(&mut self, x: &str, types: &[Ty], args: &[CArg]) -> Result<()> {
-        use c::coerce::{Side, Step};
         let ([a, b], [CArg::Shr { p } | CArg::Mut { p }]) = (types, args) else {
             return Err(unsupported("invalid coerce"));
         };
@@ -1123,7 +1184,7 @@ impl Fx<'_, '_> {
         let PlaceL::Whole(src, _) = self.place(p)? else {
             return Err(unsupported("a split descriptor"));
         };
-        let (src, _) = self.descriptor_path(src, a.clone())?;
+        let (src, source_elem) = self.descriptor_path(src, a.clone())?;
         let desc = Place::local(self.temp(self.rty(b)?));
         let (dst, elem) = self.descriptor_path(desc.clone(), b.clone())?;
         let len = self.temp(self.cx.usize_rty());
@@ -1131,20 +1192,13 @@ impl Fx<'_, '_> {
             Place::local(len),
             Value::Len(src.clone(), self.cx.target.pointer_width.bits()),
         ));
-        let mut row = c::coerce::compare(&mut Concrete(self.cx), a, b)
-            .map_err(|_| unsupported("incompatible concrete parts"))?;
-        while let Step::Field(_, next) = row {
-            row = *next;
-        }
-        if let Step::Group(side, stride, _) = row {
-            let c::Len::Lit { n: n @ 1.. } = stride else {
-                return Err(unsupported("a group without a positive concrete length"));
-            };
-            let op = if side == Side::Source {
-                Op::Mul
-            } else {
-                Op::Div
-            };
+        let concrete = Concrete(self.cx);
+        let (op, n) = count_change(
+            concrete.factors(source_elem)?,
+            concrete.factors(elem.clone())?,
+        )
+        .ok_or_else(|| unsupported("incompatible structural part counts"))?;
+        if n != 1 {
             self.emit(Stmt::Assign(
                 Place::local(len),
                 Value::Prim(

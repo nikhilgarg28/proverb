@@ -872,3 +872,37 @@ fn main() {}
         "expected logical type",
     );
 }
+
+#[test]
+fn a_padded_record_is_one_part_even_when_field_names_change() {
+    runs::runs(
+        r#"
+use foundation::mem::Coerce;
+
+#[repr(C)] struct Local { kind: u8, id: u32 }
+#[repr(C)] struct Wire { tag: u8, value: u32 }
+
+fn change(x: Local) -> (y: Wire)
+    gives(@(snap!(y).tag === snap!(x).kind), @(snap!(y).value === snap!(x).id))
+{
+    x.coerce()
+}
+
+fn headers(xs: &[Local]) -> (ys: &[Wire])
+    gives(@(xs.len() === ys.len()))
+{
+    xs.coerce_ref()
+}
+
+fn main() -> u32 {
+    let v = change(Local { kind: 3, id: 42 });
+    let records = [Local { kind: 5, id: 1 }, Local { kind: 3, id: 42 }];
+    let view = &headers(&records[..]);
+    if view.len() != 2 { return 1; }
+    if view[1].tag != v.tag { return 2; }
+    if view[0].value != 1 { return 3; }
+    view[1].value
+}
+"#,
+    );
+}

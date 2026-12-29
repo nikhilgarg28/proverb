@@ -18,6 +18,7 @@ pub enum Side {
 pub enum Step {
     Identical,
     TypeId,
+    Record,
     Elements(Box<Step>),
     Field(Side, Box<Step>),
     /// The side containing the nested array, and its inner length.
@@ -31,6 +32,9 @@ pub trait Context {
     fn field(&mut self, ty: &Ty) -> Option<Ty>;
     fn same_type_id(&self, a: &Ty, b: &Ty) -> bool;
     fn coerces(&self, a: &Ty, b: &Ty) -> bool;
+    fn records(&mut self, _a: &Ty, _b: &Ty) -> bool {
+        false
+    }
 }
 
 /// The facts available at the entry, without an attempt at proof search.
@@ -46,6 +50,43 @@ fn either(facts: &[(Ty, Ty)], a: &Ty, b: &Ty) -> bool {
     facts
         .iter()
         .any(|(x, y)| (x == a && y == b) || (x == b && y == a))
+}
+
+/// The exact sequence determines each offset under C layout. Include
+/// final size and alignment to account for explicit over-alignment.
+/// Neither field names nor bytes in the gaps identify the record.
+type RecordKey = ((u128, u128), Vec<Ty>);
+
+impl At<'_, '_> {
+    fn record_key(&mut self, ty: &Ty) -> Option<RecordKey> {
+        use super::{
+            layout,
+            protection::{self, Treatment},
+        };
+        let Ty::Named { name, .. } = ty else {
+            return None;
+        };
+        let d = declared(&self.kernel.program.structs, name)?;
+        if !d.proofs.is_empty()
+            || !d.indices.is_empty()
+            || d.coerce_field.is_some()
+            || !protection::record(self.kernel, self.store, self.module, ty)?.is_empty()
+        {
+            return None;
+        }
+        let fields = self.kernel.fields_of_named(self.store, ty)?;
+        let mut types = Vec::with_capacity(fields.len());
+        for (_, t) in fields {
+            if protection::treatment(&t) != Treatment::Data
+                && !matches!(&t, Ty::Tuple {elems, ..} if elems.is_empty())
+            {
+                return None;
+            }
+            types.push(t);
+        }
+        let extent = layout::dimensions(&mut self.kernel.layout_declarations(self.store), ty)?;
+        Some((extent, types))
+    }
 }
 
 impl Context for At<'_, '_> {
@@ -85,6 +126,11 @@ impl Context for At<'_, '_> {
 
     fn coerces(&self, a: &Ty, b: &Ty) -> bool {
         either(self.known, a, b)
+    }
+
+    fn records(&mut self, a: &Ty, b: &Ty) -> bool {
+        self.record_key(a)
+            .is_some_and(|key| self.record_key(b) == Some(key))
     }
 }
 
@@ -198,6 +244,9 @@ pub fn compare(cx: &mut impl Context, a: &Ty, b: &Ty) -> Result<Step, Mismatch> 
                 Err(pair) => mismatch = Some(pair),
             }
         }
+    }
+    if cx.records(a, b) {
+        return Ok(Step::Record);
     }
     if cx.coerces(a, b) {
         return Ok(Step::Fact);

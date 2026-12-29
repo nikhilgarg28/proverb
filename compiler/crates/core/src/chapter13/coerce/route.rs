@@ -8,6 +8,7 @@ use proverb_store::terms::Store;
 #[derive(Default)]
 struct Inputs {
     types: Vec<Ty>,
+    records: Vec<super::RecordKey>,
     lengths: Vec<Len>,
     fuel: usize,
 }
@@ -41,6 +42,10 @@ impl Inputs {
             };
             let Some(child) = child else {
                 let k = mk::nat(cx.store, id);
+                if let Some(record) = cx.record_key(&t) {
+                    let id = mk::nat(cx.store, key(&mut self.records, &record));
+                    break call(cx.store, "foundation::mem::Shape.Record", [k, id]);
+                }
                 break call(cx.store, "foundation::mem::Shape.Opaque", [k]);
             };
             spine.push(id);
@@ -155,6 +160,7 @@ fn replay(cx: &mut At<'_, '_>, a: &Ty, b: &Ty, plan: Tm) -> Option<Step> {
     match (tag, &args[..]) {
         ("Same", []) if a == b => Some(Step::Identical),
         ("ById", []) if cx.same_type_id(a, b) => Some(Step::TypeId),
+        ("Record", []) => cx.records(a, b).then_some(Step::Record),
         ("Given", []) if cx.coerces(a, b) => Some(Step::Fact),
         ("Source", [p]) => {
             let x = cx.field(a)?;

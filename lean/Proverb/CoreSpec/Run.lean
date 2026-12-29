@@ -1,4 +1,5 @@
 import Proverb.CoreSpec.Kernel
+import Proverb.CoreSpec.LoanCount
 import Proverb.CoreSpec.Prim
 
 /-!
@@ -629,18 +630,35 @@ def payload (P : Kernel.Program) (T : Kernel.Ty) : Option (String × Kernel.Ty) 
 def payloadLen (P : Kernel.Program) (T : Kernel.Ty) (f : String) (n : Option Nat) : Option Nat :=
   if n.isSome && (payload P T).any (·.1 == f) then n else none
 
-/-- Recompute only the outer count of a loan, after specialization.
-The checker has already enforced visibility at the call site. -/
+/-- The positive part count of one element after substitution. A
+record has one part, as does the marker for an array of length zero.
+Neither case requires consulting field visibility. -/
+partial def partCount (P : Kernel.Program) (T : Kernel.Ty) : Except String Nat := do
+  match T with
+  | .array _ (.lit 0) => return 1
+  | .array t (.lit (n+1)) => return (n+1) * (← partCount P t)
+  | .array .. => throw "non-concrete structural array length"
+  | _ =>
+    if let some (_,t) := payload P T then partCount P t
+    else return 1
+
+partial def elementParts (P : Kernel.Program) (T : Kernel.Ty) : Except String Nat := do
+  match T with
+  | .slice t => partCount P t
+  | .str => return 1
+  | _ =>
+    if let some (_,t) := payload P T then elementParts P t
+    else throw "expected a structural descriptor"
+
+/-- Use the count consequence of a checked loan (Protection.loan_count).
+No second search or change of visibility takes place during erasure. -/
 def regroup (P : Kernel.Program) (T U : Kernel.Ty) : Except String (Option (Bool × Nat)) := do
-  let openP := {P with structs := P.structs.map fun s => {s with sealed := none}}
-  let some row := MatchParts.compare openP none [] T U
-    | throw "incompatible concrete parts"
-  let rec count : MatchParts.Row → Except String (Option (Bool × Nat))
-    | .field _ next => count next
-    | .group join (.lit (n+1)) _ => pure (some (join, n+1))
-    | .group .. => throw "a group without a positive concrete length"
-    | _ => pure none
-  count row
+  let a ← elementParts P T
+  let b ← elementParts P U
+  if a == b then return none
+  let some change := Kernel.Protection.countChange a b
+    | throw "incompatible structural part counts"
+  return some change
 
 def borrowParts (P : Kernel.Program) (src : Binding) (U : Kernel.Ty) : M Binding := do
   let (T, len) ← src.object

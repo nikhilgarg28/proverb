@@ -56,6 +56,17 @@ private def introductions (base : Program) : Bool := Id.run do
   let altered := MatchParts.relation Q "foundation::mem::reinterprets" word dst [.var "x",.var "y"]
   return ((logic Q).imageIntro (some "vault") σ (.ty altered)).isNone
 
+private def recordsAgree (base : Program) : Bool := Id.run do
+  let other := {header with name := "Other", fields := [("tag",.int 8 false false),("n",word)]}
+  let check := fun d => MatchParts.compare {base with structs := [header,d]} none []
+    (.slice (named "Header")) (.slice (named "Other"))
+  let some (.each .record) := check other | return false
+  for d in [{other with sealed := some "vault"}, {other with drop := some "bye"},
+            {other with fields := [("tag",.int 8 false false),("n",.int 32 true false)]},
+            {other with fields := [("n",word),("tag",.int 8 false false)]}] do
+    if (check d).isSome then return false
+  return true
+
 private def nested (base : Program) : Bool := Id.run do
   let decl (name : String) (ty : Ty) : StructDecl :=
     {name, fixedLayout := true, plain := true, coerceField := some 0,
@@ -131,6 +142,7 @@ def main : IO UInt32 := do
   let P : Program := {env}
   unless barriers P do IO.println "FAIL nominal barriers"; return 1
   unless introductions P do IO.println "FAIL scoped image theorem"; return 1
+  unless recordsAgree P do IO.println "FAIL record key"; return 1
   unless nested P do IO.println "FAIL nested proof witnesses"; return 1
   unless bounds P do IO.println "FAIL recursive layout bounds"; return 1
   unless samples do IO.println "FAIL ordered occurrences"; return 1

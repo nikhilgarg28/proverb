@@ -10,7 +10,7 @@ LEAN = Path(__file__).resolve().parents[2] / "lean"
 CORE = LEAN / "Proverb/CoreSpec"
 MODULES = ("Protection", "ProtectedMove", "RecordTranslation", "RepresentationImage",
            "SharedProjection", "RecordProjection", "WriteProjection", "ReleaseGuard",
-           "MoveForwarder", "Consuming")
+           "MoveForwarder", "Consuming", "LoanCount")
 PREFIX = "Proverb.CoreSpec.Kernel.Protection."
 STANDARD = {"propext", "Classical.choice", "Quot.sound"}
 
@@ -36,7 +36,7 @@ def audit(tmp):
     if len(names) != len(set(names)) or not names:
         raise SystemExit("Expected distinct public theorem names")
     path = tmp / "Axioms.lean"
-    path.write_text("import Proverb.CoreSpec.Consuming\nimport Proverb.CoreSpec.MoveForwarder\n"
+    path.write_text("import Proverb.CoreSpec.LoanCount\nimport Proverb.CoreSpec.Consuming\nimport Proverb.CoreSpec.MoveForwarder\n"
                     "import Proverb.CoreSpec.ReleaseGuard\nimport Proverb.CoreSpec.RecordTranslation\n"
                     + "".join(f"#print axioms {n}\n" for n in names))
     result = check(path)
