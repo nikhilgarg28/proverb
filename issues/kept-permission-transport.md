@@ -35,6 +35,16 @@ P0200 on line 10 and its mark should become `reported`. Compare the one-
 and two-proof cases in
 [KeptDeedWritten](../lean/Reference/Validity/KeptDeedWritten.lean).
 
+## Source coverage
+
+The validity proofs start with typed ownership slots. The separate Lean
+source pipeline must still load the permission library and reach the
+assignment before these can count as source witnesses.
+
+- Lean pending `litmus/logic-kept/permission-hole.reject.prvb` — reject a missing share at the initializer, after resolving the imported types.
+- Lean pending `litmus/logic-kept/permission-index.reject.prvb` — reject the incomplete index change at the assignment after resolving the proof.
+- Lean pending `litmus/logic-kept/permission-index.accept.prvb` — check the matching case through the same source path.
+
 ## Log
 
 ### 2026-12-29, PR #933
