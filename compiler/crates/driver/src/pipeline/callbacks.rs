@@ -828,7 +828,7 @@ fn callback(
         let beside = lent && !borrowed && mentioned(declaration);
         if beside
             && (entry.mode != captures::Mode::Owned
-                || proverb_types::is_copy(view, sigs, scope.params, local.ty) != Some(true))
+                || !proverb_types::is_copy(view, sigs, declared, local.ty))
         {
             return None;
         }

@@ -292,8 +292,12 @@ pub(super) fn lower(
                     && let Some((name, declaration, local)) = local
                     && facts.iter().any(|fact| fact.mentions(declaration))
                 {
-                    let copy = proverb_types::is_copy(view, &checked.sigs, scope.params, local.ty);
-                    if entry.child(K::Mut).is_some() || copy != Some(true) || escapes {
+                    let declared = proverb_types::Scope {
+                        generics: scope.params,
+                        ..proverb_types::Scope::of(f)
+                    };
+                    let copy = proverb_types::is_copy(view, &checked.sigs, declared, local.ty);
+                    if entry.child(K::Mut).is_some() || !copy || escapes {
                         return None;
                     }
                     let alias = alias_of(name.index(), entry);
