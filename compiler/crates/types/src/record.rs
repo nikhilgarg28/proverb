@@ -460,16 +460,6 @@ pub fn sorted_set<S: serde::Serializer, K: Serialize + Ord>(
     serializer.collect_seq(keys)
 }
 
-/// A map with a random hash, written in key order.
-pub fn sorted_map<S: serde::Serializer, K: Serialize + Ord, T: Serialize>(
-    map: &std::collections::HashMap<K, T>,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    let mut entries: Vec<_> = map.iter().collect();
-    entries.sort_unstable_by_key(|entry| entry.0);
-    serializer.collect_map(entries)
-}
-
 /// The declarations of items, by item.
 pub type ItemTable<T> = Map<ItemKey, T>;
 

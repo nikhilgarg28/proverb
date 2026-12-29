@@ -13,7 +13,6 @@ use std::sync::Arc;
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Rest {
     held_inline: finite::HeldInline,
-    #[serde(serialize_with = "record::sorted_map")]
     reached: send::Table,
     #[serde(serialize_with = "record::sorted_set")]
     invalid_associated_traits: std::collections::HashSet<ItemId>,
