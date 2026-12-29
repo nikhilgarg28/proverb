@@ -1,0 +1,175 @@
+// Threads: the bodies of thread.prvb. What a started thread does is ordinary
+// code. Only `start` and `wait` are trusted.
+
+use std::alloc::Malloc;
+use std::boxed::Box;
+use std::logical::subst;
+
+impl<t: ThreadId> Fungible for Current<t> {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        _
+    }
+}
+
+impl Fungible for Suspend {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        _
+    }
+}
+
+impl Fungible for Spawn {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        let one = Heap::same(&a.heap, &b.heap);
+        _
+    }
+}
+
+struct Thread<R: ?Discard> {
+    thread: Running<Finished<R>>,
+}
+
+struct Running<R: ?Discard> {
+    at: Ptr<u8>,
+}
+
+// What a thread is started with: its job, and an empty room for the result,
+// so that a thread that runs never lacks the memory for it.
+#[derive(!Discard)]
+struct Packet<J: ?Discard, R: ?Discard> {
+    job: J,
+    room: Box<Option<R>, Malloc>,
+    empty: @(Box::value(snap!(room)) === Option::None),
+}
+
+// What a thread leaves behind: the room with its result, `out`.
+#[derive(!Discard)]
+struct Finished<R: ?Discard> {
+    out: Snap<R>,
+    room: Box<Option<R>, Malloc>,
+    full: @(Box::value(snap!(room)) === Option::Some(out)),
+}
+
+// What each started thread runs. The thread is new, so its `Current` and its
+// right to wait are made here, and end here.
+fn enter<J: ?Discard + Job>(packet: Box<Packet<J, <J as Job>::Output>, Malloc>) -> Finished<
+    <J as Job>::Output,
+> {
+    let Packet { job, room, empty } = packet.into_inner();
+    let t: ThreadId = ThreadId { number: 0 };
+    let current: Current<t> = Current { _stays: OneThread {} };
+    let mut suspend = Suspend { _stays: OneThread {} };
+    let out = job.run<t>() # (&current, &mut suspend);
+    let Current { _stays: _ } = current;
+    let Suspend { _stays: _ } = suspend;
+    fill(room, out, empty)
+}
+
+fn fill<R: ?Discard>(
+    empty: Box<Option<R>, Malloc>,
+    result: R,
+    vacant: @(Box::value(snap!(empty)) === Option::None),
+) -> Finished<R> {
+    let (old, storage) = empty.into_parts();
+    end_none(old, _);
+    let out = snap!(result);
+    Finished { out, room: storage.fill(Some(result)), full: _ }
+}
+
+// Ends an option that holds no value.
+fn end_none<R: ?Discard>(nothing: Option<R>, is: @(snap!(nothing) === Option::None)) {
+    match nothing {
+        None => {}
+        Some(_x) => unreachable(_),
+    }
+}
+
+fn spawn<J: ?Discard + Closed + Job>(job: J) -> (r: Result<Thread<<J as Job>::Output>, J>)
+    needs(spawn: &Spawn)
+    gives(
+        @(
+            match snap!(r) {
+                Result::Ok(_) => true,
+                Result::Err(j) => j === snap!(job),
+            }
+        ),
+    )
+{
+    let heap = &spawn.heap;
+    match Box<Option<<J as Job>::Output>, Malloc>::new(None) {
+        Err(none) => {
+            end_none(none, _);
+            Err(job)
+        }
+        Ok(room) => match begin(enter, job, room, _) {
+            Ok(thread) => Ok(Thread { thread }),
+            Err(kept) => Err(kept),
+        },
+    }
+}
+
+// Starts a thread that runs `enter` with this job and this room for its
+// result.
+fn begin<J: ?Discard, R: ?Discard>(
+    enter: fn(Box<Packet<J, R>, Malloc>) -> Finished<R>,
+    job: J,
+    room: Box<Option<R>, Malloc>,
+    vacant: @(Box::value(snap!(room)) === Option::None),
+) -> (r: Result<Running<Finished<R>>, J>)
+    needs(spawn: &Spawn)
+    gives(
+        @(
+            match snap!(r) {
+                Result::Ok(_) => true,
+                Result::Err(j) => j === snap!(job),
+            }
+        ),
+    )
+{
+    let heap = &spawn.heap;
+    let given = snap!(job);
+    let packet = Packet { job, room, empty: vacant };
+    let whole = snap!(packet);
+    let holds: @(whole.job === given) = _;
+    match Box::new(packet) {
+        Err(unboxed) => {
+            let same: @(snap!(unboxed) === whole) = _;
+            Err(unpack(unboxed))
+        }
+        Ok(full) => {
+            let boxed = snap!(full);
+            let inside: @(Box::value(boxed) === whole) = _;
+            match start(enter, full) {
+                Ok(thread) => Ok(thread),
+                Err(refused) => {
+                    let returned: @(boxed === snap!(refused)) = _;
+                    let holds: @(Box::value(snap!(refused)) === whole) =
+                        subst(returned, |b| Box::value(b) === whole, inside);
+                    let unboxed = refused.into_inner();
+                    let same: @(snap!(unboxed) === whole) = _;
+                    Err(unpack(unboxed))
+                },
+            }
+        },
+    }
+}
+
+// The job of a packet that no thread has taken.
+fn unpack<J: ?Discard, R: ?Discard>(packet: Packet<J, R>) -> (job: J)
+    gives(@(snap!(job) === snap!(packet).job))
+{
+    let Packet { job, room, empty } = packet;
+    let none = room.into_inner();
+    let is: @(snap!(none) === Option::None) = _;
+    end_none(none, is);
+    job
+}
+
+impl<R: ?Discard> Thread<R> {
+    fn join(self) -> R needs(&mut Suspend) {
+        let Thread { thread } = self;
+        let Finished { out, room, full } = wait(thread);
+        let result = room.into_inner();
+        let is: @(snap!(result) === Option::Some(out)) = _;
+        result.unwrap()
+    }
+}
