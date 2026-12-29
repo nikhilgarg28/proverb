@@ -111,16 +111,15 @@ def oracle (w : World) : Oracle Term SortOf where
   erasable _ := false
   var := some ∘ Term.var
 
-def checkedStatus (p : Input) : Status := Id.run do
-  let task := program logic search p
+def checkedCore (p : Input) (task : Work (Body Term SortOf)) : Status := Id.run do
   match task.result with
   | .accept body =>
-    if task.used.contains "elab.join.value" then
-      return some (.gap "elab.join.value")
     match checkFn logic (declarations logic p.world) (oracle p.world) (p.header.sig logic) body with
-    | .ok _ => return none
+    | .ok _ => return if task.used.contains "elab.join.value" then some (.gap "elab.join.value") else none
     | .error e => return some (.modelError s!"Core at {e.path}: {e}")
   | out => return status out
+
+def checkedStatus (p : Input) : Status := checkedCore p (program logic search p)
 
 def verdict (ps : List Input) : Status := ps.findSome? checkedStatus
 

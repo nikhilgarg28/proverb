@@ -185,35 +185,6 @@ def need (cs : List (String × Nat)) : Parser Need := do
   if let some n := cs.lookup y then return .bound x n
   return .lt x y
 
-abbrev Bindings := List (String × String)
-
--- Resolve the initializer before introducing the new binder.
-def resolve (p : String) (layer : Layer (Bindings → Tree)) (env : Bindings) : Tree :=
-  let name := fun x => (env.lookup x).getD x
-  let fresh := fun x => if (env.lookup x).isSome then "$local." ++ p else x
-  let use : Atom → Atom := fun a => match a with
-    | .localVar x => .localVar (name x)
-    | .field x f => .field (name x) f
-    | .applied f x => .applied f (name x)
-    | .element x i => .element (name x) i
-    | _ => a
-  match layer with
-  | .transfer d => .transfer d
-  | .loop _ b k => .loop (b env) (k env)
-  | .done => .done
-  | .implicitReturn => .implicitReturn
-  | .afterTerminal t k => .afterTerminal (t env) (k env)
-  | .ret a => .ret (use a)
-  | .bind x a k => .bind (fresh x) (use a) (k ((x,fresh x)::env))
-  | .pending x t k => .pending (fresh x) t (k ((x,fresh x)::env))
-  | .assign x a k => .assign (name x) (use a) (k env)
-  | .statement a k => .statement (use a) (k env)
-  | .call f x k => .call f (name x) (k env)
-  | .elements f x i j k => .elements f (name x) (name i) (name j) (k env)
-  | .branch c a b k => .branch (name c) (a env) (b env) (k env)
-  | .tailIf c a b => .tailIf (name c) (a env) (b env)
-  | .valueIf c a b d k => .valueIf (name c) (use a) (use b) d (k env)
-
 def parse (cs : List (String × Nat)) : Parser (List Input) := do
   let mut w : World := {}
   let mut fs : List (String × Header × Tree) := []

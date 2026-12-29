@@ -110,10 +110,10 @@ def exercise (p : Input) (tags : List String) : Bool :=
 -- The interface review gates use the ordinary pipeline, with only the
 -- source registry varied, and a check-only site with two contributors.
 def lessThanTen : Rule Nat Unit :=
-  ⟨"A", fun _ => true, fun n => {checks := [("allowed",decide (n < 10))]}⟩
+  ⟨"A", fun _ => true, fun n => {checks := [("allowed",decide (n < 10))]}, ["allowed"]⟩
 
 def even : Rule Nat Unit :=
-  ⟨"B", fun _ => true, fun n => {checks := [("allowed",n % 2 == 0)]}⟩
+  ⟨"B", fun _ => true, fun n => {checks := [("allowed",n % 2 == 0)]}, ["allowed"]⟩
 
 def checkBoth (n : Nat) (rules : List (Rule Nat Unit)) : Status :=
   status (((RuleSite.check .typing "test" ["allowed"] n rules).run allRules Work.done).result)

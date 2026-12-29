@@ -41,6 +41,7 @@ def LowerInput.indices (K : Logic T L) (input : LowerInput T L) : Option (T × T
 -- spec: values.exclusive.elements
 def valuesExclusiveElements (K : Logic T L) : Rule (LowerInput T L) (LowerAnswer T) where
   id := "values.exclusive.elements"
+  checkParts := ["indices can separate"]
   applies input := (input.indices K).isSome
   says input := match input.indices K with
     | some (a,b) =>
@@ -82,6 +83,7 @@ def coreAt (p id : String) := Node.at .core p id
 -- spec: elab.hole
 def elabHole (K : Logic T L) : Rule (LowerInput T L) (LowerAnswer T) where
   id := "elab.hole"
+  checkParts := ["no counterexample"]
   applies input := match input.node with | .refute .. => true | _ => false
   says input := match input.node with
     | .refute q h => {checks := [("no counterexample",!counter K h q)]}

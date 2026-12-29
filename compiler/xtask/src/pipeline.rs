@@ -44,7 +44,7 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 /// The program's elaboration, or the stage it stops at and why.
-fn elaborate_source(
+pub(crate) fn elaborate_source(
     st: &mut proverb_store::terms::Store,
     text: &str,
 ) -> Result<c::Program, (&'static str, String)> {

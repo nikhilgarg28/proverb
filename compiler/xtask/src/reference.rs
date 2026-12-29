@@ -256,7 +256,8 @@ fn package_json(
                 }
                 _ => None,
             };
-            json!({ "path": path, "text": text, "elems": elems, "block": block })
+            json!({ "path": path, "text": text, "elems": elems, "block": block,
+                    "syntaxErrors": parsed.diags.len() })
         })
         .collect();
     json!({ "name": p.name, "standard": p.standard, "files": files })
@@ -817,6 +818,76 @@ fn theirs(v: &Value) -> BTreeMap<String, Answer> {
         out.insert(c["name"].as_str().unwrap_or("").to_string(), a);
     }
     out
+}
+
+/// Export only the compiler trees. The shared rule model derives its
+/// own binding IDs and types, and runs independently of compiler answers.
+pub fn shared_input(root: &Path, out: &Path, filter: Option<&str>, fixtures: bool) -> bool {
+    let mut kinds = Vec::new();
+    let mut cases = Vec::new();
+    let directory = if fixtures {
+        "lean/Reference/finish"
+    } else {
+        "litmus"
+    };
+    for path in repo::files(&root.join(directory), "prvb") {
+        let name = repo::rel(root, &path);
+        if filter.is_some_and(|needle| !name.contains(needle)) {
+            continue;
+        }
+        let source = match fs::read_to_string(&path) {
+            Ok(source) => source,
+            Err(e) => {
+                eprintln!("cannot read {name}: {e}");
+                return false;
+            }
+        };
+        let packages = PackageSource::from_example(&source);
+        let packages: Vec<_> = packages
+            .iter()
+            .map(|package| package_json(package, &mut kinds, None))
+            .collect();
+        cases.push(json!({ "name": name, "packages": packages }));
+    }
+    let value = json!({
+        "kinds": kinds.iter().map(|(name, _)| name).collect::<Vec<_>>(),
+        "tokens": kinds.iter().map(|(_, token)| token).collect::<Vec<_>>(),
+        "cases": cases,
+    });
+    if let Err(e) = fs::write(out, value.to_string()) {
+        eprintln!("cannot write {}: {e}", out.display());
+        return false;
+    }
+    true
+}
+
+/// Run the compiler through source elaboration, stopping before Core
+/// checking or hole filling. The input lists the cases the model read.
+pub fn shared_lower(root: &Path, list: &Path, out: &Path) -> bool {
+    fn answers(root: &Path, list: &Path) -> Result<Value, Box<dyn std::error::Error>> {
+        let names: Vec<String> = serde_json::from_str(&fs::read_to_string(list)?)?;
+        let mut replies = BTreeMap::new();
+        for name in names {
+            let source = fs::read_to_string(root.join(&name))?;
+            let mut store = proverb_core::chapter13::new_store();
+            let result = match crate::pipeline::elaborate_source(&mut store, &source) {
+                Ok(_) => json!({ "verdict": "accept", "detail": [] }),
+                Err((stage, why)) => json!({ "verdict": "reject", "detail": [stage, why] }),
+            };
+            replies.insert(name, result);
+        }
+        Ok(json!(replies))
+    }
+    match answers(root, list).and_then(|value| {
+        fs::write(out, value.to_string())?;
+        Ok(())
+    }) {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!("shared-lower: {e}");
+            false
+        }
+    }
 }
 
 /// Compare the stage with its reference. `filter` keeps only the cases

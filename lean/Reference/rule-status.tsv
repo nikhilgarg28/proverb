@@ -55,18 +55,18 @@ compile.modules	outside the fragment
 compile.overflow	outside the fragment
 compile.proofs	outside the fragment
 const.compile	outside the fragment
-const.eval	outside the fragment
+const.eval	partly	Reference.Shared.JsonInput.lengthDecl	Evaluates the small usize length expression and bounds it. Other constant evaluation is deferred.
 const.eval.order	outside the fragment
 const.eval.supplied	outside the fragment
-const.expr	outside the fragment
+const.expr	partly	Reference.Shared.JsonInput.lengthDecl	Handles a decimal literal and a sum of two such literals. Other constant expressions are deferred.
 const.impl	outside the fragment
-const.item	outside the fragment
+const.item	partly	Reference.Shared.JsonInput.lengthDecl	Reads usize length declarations in a single file. Other constant types are deferred.
 const.local	outside the fragment
 const.logical.place	outside the fragment
 const.proof	outside the fragment
 const.target	outside the fragment
 const.trait	outside the fragment
-const.use	outside the fragment
+const.use	partly	Reference.Shared.JsonInput.lengthAtom	Constant names work as array lengths and needs bounds. Runtime constant operands are deferred.
 core.any.close	outside the fragment
 core.any.construct	outside the fragment
 core.any.dyn	outside the fragment
@@ -233,7 +233,7 @@ elab.join	partly	Reference.Shared.elabJoin	Listed local roots and inherited fact
 elab.join.value	applies, not modelled		Two arriving arms and a written local require a conditional snapshot fact.
 elab.kept	outside the fragment
 elab.local	outside the fragment
-elab.loop.writes	outside the fragment
+elab.loop.writes	partly	Reference.Shared.Tree.written	Lists writes for plain loops. It does not distinguish writes on the back edges from exit-only writes.
 elab.perm-search	outside the fragment
 elab.receiver.exit	outside the fragment
 elab.receiver.extent	outside the fragment
@@ -472,11 +472,11 @@ life.types	outside the fragment
 logic.call.infer	outside the fragment
 logic.call.infer.agree	outside the fragment
 logic.call.infer.proposition	outside the fragment
-logic.capture	outside the fragment
+logic.capture	partly	Reference.Shared.logicVersion	Uses snapshots of the current contents in the represented calls and bounds. Explicit forms and other capture sites are deferred.
 logic.capture.perm	outside the fragment
 logic.choice	outside the fragment
 logic.classical	outside the fragment
-logic.classify	outside the fragment
+logic.classify	partly	Reference.Shared.Sample.oracle	Separates the fragment's snapshot types and proposition types. General logical and permission classes are deferred.
 logic.decide	outside the fragment
 logic.decide.computes	outside the fragment
 logic.decide.decider	outside the fragment
@@ -487,15 +487,15 @@ logic.decide.forms	outside the fragment
 logic.decide.itself	outside the fragment
 logic.decide.known	outside the fragment
 logic.decide.range	outside the fragment
-logic.eq	outside the fragment
+logic.eq	applies, not modelled		Swap contracts give equality of element contents. General logical equality, substitution and rewrite are deferred.
 logic.eq.equiv	outside the fragment
 logic.eq.replace	outside the fragment
 logic.eq.use	outside the fragment
-logic.facts.exits	outside the fragment
+logic.facts.exits	partly	Reference.Shared.reconcile	Carries the represented entry needs through joins and ignores terminal arms. General fact intersection is absent.
 logic.facts.flow	partly	Reference.Shared.logicFactsFlow	Boolean arm facts.
 logic.facts.flow.named	outside the fragment
 logic.facts.loop-exit	outside the fragment
-logic.final.pending	outside the fragment
+logic.final.pending	applies, not modelled		Mutable element calls produce final observations. Restrictions on pending final values are unmodelled.
 logic.fn	outside the fragment
 logic.fn.kinds	outside the fragment
 logic.fn.lemma	outside the fragment
@@ -513,19 +513,19 @@ logic.hole	partly	Reference.Shared.logicHole	Kernel checking of supplied terms. 
 logic.hole.fact	partly	Reference.Shared.logicHoleFact	Known index facts and symmetry supplied by the sample search. General fact inference is deferred.
 logic.hole.goal	outside the fragment
 logic.hole.laws	outside the fragment
-logic.hole.length	outside the fragment
-logic.hole.linear	outside the fragment
-logic.hole.linear.certificate	outside the fragment
-logic.hole.linear.facts	outside the fragment
-logic.hole.linear.fail	outside the fragment
-logic.hole.linear.goal	outside the fragment
-logic.hole.linear.method	outside the fragment
-logic.hole.linear.never	outside the fragment
-logic.hole.linear.split	outside the fragment
-logic.hole.narrow	outside the fragment
+logic.hole.length	partly	Reference.Shared.Goal.prop	An array-index obligation uses the literal length from the array type. General proof search is deferred.
+logic.hole.linear	applies, not modelled		Represented bounds and inequality reach the named linear assumption, which the sample does not supply.
+logic.hole.linear.certificate	applies, not modelled		Array bounds can need a generated linear certificate. No generator or certificate rule is supplied.
+logic.hole.linear.facts	applies, not modelled		Facts from needs can be relevant to linear. The solver's relevance closure is unmodelled.
+logic.hole.linear.fail	applies, not modelled		Represented goals can stop at linear. The spec's diagnostic evidence is unmodelled.
+logic.hole.linear.goal	applies, not modelled		Represented comparisons can reach linear. Its negated-goal semantics are unmodelled.
+logic.hole.linear.method	applies, not modelled		Represented numeric goals can require linear. The integer refutation procedure is unmodelled.
+logic.hole.linear.never	applies, not modelled		Relevant hypotheses can reach the named linear assumption. Its operation restrictions are unmodelled.
+logic.hole.linear.split	applies, not modelled		The element separation fact is a disequality. The solver's splitting is unmodelled.
+logic.hole.narrow	partly	Reference.Shared.fill	Search considers a fact, compute, then linear. The sample solver has no compute or linear backend.
 logic.hole.principle	outside the fragment
 logic.hole.ruled-out	outside the fragment
-logic.hole.store	outside the fragment
+logic.hole.store	partly	Reference.Shared.fill	Offers a term and requires it to typecheck before lowering. Separate proof persistence is deferred.
 logic.if	outside the fragment
 logic.index.list	outside the fragment
 logic.kept	outside the fragment
@@ -539,7 +539,7 @@ logic.match.rest	outside the fragment
 logic.matches	outside the fragment
 logic.matches.use	outside the fragment
 logic.ops.total	outside the fragment
-logic.prop	outside the fragment
+logic.prop	partly	Reference.Shared.Header.sig	Models needs propositions and proof parameters. First-class proof values are deferred.
 logic.prop.build	outside the fragment
 logic.prop.build.parts	outside the fragment
 logic.prop.decl	outside the fragment
@@ -549,7 +549,7 @@ logic.prop.decl.recursive	outside the fragment
 logic.prop.decl.uniform	outside the fragment
 logic.prop.exists	outside the fragment
 logic.prop.forall	outside the fragment
-logic.prop.forms	outside the fragment
+logic.prop.forms	partly	Reference.Shared.Need.prop	Models strict comparison and disequality in needs. Other forms are deferred.
 logic.prop.match	outside the fragment
 logic.prop.match.let	outside the fragment
 logic.prop.match.parts	outside the fragment
@@ -574,7 +574,7 @@ logic.strategy.run	outside the fragment
 logic.strategy.search	outside the fragment
 logic.strategy.steps	outside the fragment
 logic.strategy.term	outside the fragment
-logic.theory	outside the fragment
+logic.theory	applies, not modelled		Needs create proof obligations. The fast fragment's sample logic is not the language proof kernel.
 logic.transport	outside the fragment
 logic.unfold.application	outside the fragment
 logic.unfold.checked	outside the fragment
@@ -750,7 +750,7 @@ ops.for.iter	outside the fragment
 ops.for.kept	outside the fragment
 ops.for.lend	outside the fragment
 ops.for.place	outside the fragment
-ops.index	outside the fragment
+ops.index	applies, not modelled		Built-in array element inputs bypass accessor-trait selection. The dispatch rule is unmodelled.
 ops.int.bit-methods	outside the fragment
 ops.int.bits	outside the fragment
 ops.int.bytes	outside the fragment
@@ -792,13 +792,13 @@ ops.pat.refutable	outside the fragment
 ops.pat.slice	outside the fragment
 ops.precedence	outside the fragment
 ops.precedence.chain	outside the fragment
-ops.proved.flow	outside the fragment
+ops.proved.flow	partly	Reference.Shared.fill	Proves simple index obligations from facts in scope. Numeric guards and general proof search are deferred.
 ops.range	outside the fragment
 ops.reachable	partly	Reference.Shared.opsReachable	Written return, if, break, continue and loop. The preceding terminal is absent from the diagnostic.
 ops.receiver.lend	outside the fragment
 ops.receiver.only	outside the fragment
 ops.result-facts	outside the fragment
-ops.split	outside the fragment
+ops.split	partly	Reference.Shared.fill	Index obligations are proved before Core calls and no runtime check is emitted. Other operations are deferred.
 ops.statement.result	partly	Reference.Shared.opsStatementResult	Non-unit conditional statement results. Explicitly discarded results are deferred.
 ops.statement.value	partly	Reference.Shared.opsStatementValue	Unit checks for represented expression statements and calls.
 ops.try	outside the fragment
@@ -1082,10 +1082,10 @@ types.array	partly	Reference.Shared.typesArray	Fixed arrays with resolved length
 types.borrow.still	outside the fragment
 types.class.copy	partly	Reference.Shared.typesClassCopy	Record fields and Drop incompatibility. Generic and permission clauses are deferred.
 types.class.copy.param	outside the fragment
-types.class.default	outside the fragment
-types.class.derive	outside the fragment
-types.class.derive.compiler	outside the fragment
-types.class.discard	outside the fragment
+types.class.default	partly	Reference.Shared.World.copies	An ordinary record is moved by value unless it explicitly derives Copy.
+types.class.derive	partly	Reference.Shared.JsonInput.convert	Reads the compiler's derive(Copy) syntax. Other derives are outside the fragment.
+types.class.derive.compiler	partly	Reference.Shared.typesClassCopy	Checks Copy field requirements and rejects an own Drop. Other class checks are deferred.
+types.class.discard	partly	Reference.Shared.clean	The admitted records may be let go, emitting cleanup for records with Drop. Linear declarations are deferred.
 types.class.discard.fields	outside the fragment
 types.class.discard.param	outside the fragment
 types.class.literal	outside the fragment
@@ -1107,9 +1107,9 @@ types.group.snapshot	outside the fragment
 types.literal.range	partly	Reference.Shared.typesLiteralRange	Fixed-width integer literals.
 types.logical	outside the fragment
 types.logical.held	outside the fragment
-types.logical.model	outside the fragment
+types.logical.model	partly	Reference.Shared.Sample.logic	Uses the stock part and index models. User Model implementations are outside the fragment.
 types.logical.model.replace	outside the fragment
-types.logical.model.structural	outside the fragment
+types.logical.model.structural	partly	Reference.Shared.Sample.logic	Uses field and element projections for records and arrays. General structural models are deferred.
 types.logical.model.visibility	outside the fragment
 types.logical.opaque	outside the fragment
 types.logical.recursive	outside the fragment
@@ -1118,9 +1118,9 @@ types.logical.recursive.mutual	outside the fragment
 types.logical.recursive.nested	outside the fragment
 types.logical.recursive.uniform	outside the fragment
 types.logical.size	outside the fragment
-types.logical.snapshot	outside the fragment
+types.logical.snapshot	partly	Reference.Shared.Sample.logic	Uses snapshots of scalar, record and array content through the Core logic interface.
 types.logical.snapshot.closed	outside the fragment
-types.logical.snapshot.int	outside the fragment
+types.logical.snapshot.int	partly	Reference.Shared.Sample.logic	Represents bounded integer snapshots and the index model. Other integer logic functions are absent.
 types.logical.snapshot.perm	outside the fragment
 types.never	outside the fragment
 types.owner	outside the fragment
@@ -1149,7 +1149,7 @@ types.static.read	outside the fragment
 types.struct	partly	Reference.Shared.typesStruct	Access to copyable named fields. Full struct and field construction is deferred.
 types.struct.dependent	outside the fragment
 types.struct.literal	partly	Reference.Shared.typesStructLiteral	Field completeness and uniqueness. Aggregate packing is deferred.
-types.target.proofs	outside the fragment
+types.target.proofs	partly	Reference.Shared.counter	Enforces the 64-bit unsigned range for candidate index counterexamples. Target-width proofs are absent.
 types.tuple	outside the fragment
 types.tuple.dependent	outside the fragment
 types.union	outside the fragment
@@ -1166,52 +1166,52 @@ values.alias.tuple	outside the fragment
 values.alias.whole	outside the fragment
 values.drop	partly	Reference.Shared.valuesDrop	Whole owned record drops planned at scope exit and on splitting edges. General permissions and drop glue are deferred.
 values.drop.before-gives	outside the fragment
-values.drop.call	outside the fragment
+values.drop.call	partly	Reference.Shared.closeAt	Emits a drop-glue call for a whole record. Drop contracts and other exit kinds are deferred.
 values.drop.contract	outside the fragment
 values.drop.derive	outside the fragment
 values.drop.discard	outside the fragment
 values.drop.discharges	outside the fragment
 values.drop.fields	outside the fragment
-values.drop.fields-out	outside the fragment
-values.drop.order	outside the fragment
+values.drop.fields-out	applies, not modelled		Drop bodies are read, but the fragment does not model cleanup of live fields inside an opened receiver.
+values.drop.order	partly	Reference.Shared.endOrder	Orders function and arm cleanup newest first. Permission and gives ordering are deferred.
 values.drop.param	outside the fragment
-values.drop.trait	outside the fragment
+values.drop.trait	partly	Reference.Shared.JsonInput.convert	Recognizes the single drop method and mutable receiver. Trait resolution and other signature diagnostics are deferred.
 values.drop.union	outside the fragment
 values.element.move	partly	Reference.Shared.valuesElementMove	Built-in fixed arrays. By-value element copying is deferred.
-values.exclusive	outside the fragment
+values.exclusive	partly	Reference.Shared.valuesExclusiveElements	Checks simultaneous mutable accesses to the same array. General conflicts between modes and places are deferred.
 values.exclusive.elements	partly	Reference.Shared.valuesExclusiveElements	Two mutable elements of a fixed array. Identical-index rejection is tracked in issues/identical-element-proof.md.
-values.exclusive.extent	outside the fragment
+values.exclusive.extent	partly	Reference.Shared.lower	The two element loans exist for one call and write back on return. Other borrow extents are deferred.
 values.exclusive.fields	outside the fragment
 values.local	partly	Reference.Shared.valuesLocal	Initialized immutable locals and scalar call initializers. Deferred initialization and mutable locals are deferred.
-values.local.scope	outside the fragment
+values.local.scope	partly	Reference.Shared.resolve	Initializers resolve before the new binder. Shadowed locals keep distinct binding identities.
 values.match.assign	outside the fragment
 values.match.modes	outside the fragment
 values.match.move	outside the fragment
 values.match.place	outside the fragment
-values.modes	outside the fragment
+values.modes	partly	Reference.Shared.initial	Models value and mutable-borrow access in the initial state. Other modes and positions are deferred.
 values.modes.bare	partly	Reference.Shared.valuesModesBare	Copy and move of bare locals. Moved-local rejection is tracked in issues/moved-local-use-rule.md.
 values.modes.call-site	partly	Reference.Shared.valuesModesCallSite	One value argument or two mutable elements. Generic and permission arguments are deferred.
-values.modes.meaning	outside the fragment
+values.modes.meaning	partly	Reference.Shared.logicVersion	Threads updated contents back to the parent place after a mutable element call.
 values.modes.operators	outside the fragment
-values.modes.syntax	outside the fragment
-values.modes.where	outside the fragment
+values.modes.syntax	partly	Reference.Shared.JsonInput.parameter	Reads value and mutable-borrow parameters from the CST. Other positions are deferred.
+values.modes.where	partly	Reference.Shared.valuesModesCallSite	Checks value and mutable argument modes against parameters. Borrowed results and captures are deferred.
 values.moved	partly	Reference.Shared.valuesMoved	Approved wording in PR #951. Checks whole locals outside split joins.
-values.open	outside the fragment
+values.open	partly	Reference.Shared.Selected.wrap	Emits the opening for moving the sole ordinary field. General partially open places are deferred.
 values.open.assign	outside the fragment
-values.open.borrowed	outside the fragment
-values.open.close	outside the fragment
+values.open.borrowed	partly	Reference.Shared.Sample.checkedCore	The executable Core check requires borrowed parameters to be returned whole. Broader mutable borrow exits are deferred.
+values.open.close	applies, not modelled		A whole use after a partial move needs the closing check. General closing and partial values are absent.
 values.open.dependent	outside the fragment
 values.open.enum	outside the fragment
 values.open.join	partly	Reference.Shared.valuesOpenJoin	Whole/moved arrivals and use after a split. Partial shapes and holds are deferred.
 values.open.move	partly	Reference.Shared.valuesOpenMove	Moving the sole field of a record. Multi-field partial moves are deferred.
 values.open.owned	partly	Reference.Shared.valuesOpenOwned	Owned field moves forbidden for records with Drop. Accessor cases are deferred.
-values.open.sound	outside the fragment
-values.open.use	outside the fragment
+values.open.sound	applies, not modelled		The fragment can emit unpack. No shared-state invariant yet proves that open places cannot be observed.
+values.open.use	applies, not modelled		A second use after a field move can reach an open place. Using the other initialized fields is absent.
 values.place	partly	Reference.Shared.valuesPlace	Local variables, fields and their types. General place construction is deferred.
 values.place.fresh	outside the fragment
 values.place.fresh.known	outside the fragment
 values.place.fresh.rest	outside the fragment
 values.place.tuple	outside the fragment
 values.place.tuple.proofs	outside the fragment
-values.second-class	outside the fragment
+values.second-class	partly	Reference.Shared.JsonInput.ty	Reference syntax is confined to supported parameter and call positions. General second-class diagnostics are absent.
 values.second-class.consequence	outside the fragment

@@ -92,6 +92,35 @@ def Tree.fold (alg : String → Layer α → α) (p : String) : Tree → α
   | .assign x a k => alg p (.assign x a (k.fold alg (p ++ ".next")))
   | .valueIf c a b d k => alg p (.valueIf c a b d (k.fold alg (p ++ ".next")))
 
+abbrev Bindings := List (String × String)
+
+-- Resolve the initializer before introducing the new binder.
+def resolve (p : String) (layer : Layer (Bindings → Tree)) (env : Bindings) : Tree :=
+  let name := fun x => (env.lookup x).getD x
+  let fresh := fun x => if (env.lookup x).isSome then "$local." ++ p else x
+  let use : Atom → Atom := fun a => match a with
+    | .localVar x => .localVar (name x)
+    | .field x f => .field (name x) f
+    | .applied f x => .applied f (name x)
+    | .element x i => .element (name x) i
+    | _ => a
+  match layer with
+  | .transfer d => .transfer d
+  | .loop _ b k => .loop (b env) (k env)
+  | .done => .done
+  | .implicitReturn => .implicitReturn
+  | .afterTerminal t k => .afterTerminal (t env) (k env)
+  | .ret a => .ret (use a)
+  | .bind x a k => .bind (fresh x) (use a) (k ((x,fresh x)::env))
+  | .pending x t k => .pending (fresh x) t (k ((x,fresh x)::env))
+  | .assign x a k => .assign (name x) (use a) (k env)
+  | .statement a k => .statement (use a) (k env)
+  | .call f x k => .call f (name x) (k env)
+  | .elements f x i j k => .elements f (name x) (name i) (name j) (k env)
+  | .branch c a b k => .branch (name c) (a env) (b env) (k env)
+  | .tailIf c a b => .tailIf (name c) (a env) (b env)
+  | .valueIf c a b d k => .valueIf (name c) (use a) (use b) d (k env)
+
 def atType (p rule : String) := Node.at .typing p rule
 
 inductive TypeSite where
@@ -114,6 +143,7 @@ structure TypeInput where
 -- spec: ops.reachable
 def opsReachable : Rule TypeInput Ty where
   id := "ops.reachable"
+  checkParts := ["statement reachable"]
   applies input := match input.node with
     | .statement .done | .statement .implicitReturn | .statement (.afterTerminal ..) => false
     | .statement _ => true
@@ -123,6 +153,7 @@ def opsReachable : Rule TypeInput Ty where
 -- spec: types.primitive
 def typesPrimitive : Rule TypeInput Ty where
   id := "types.primitive"
+  checkParts := ["type agreement", "contract operand types"]
   applies input := match input.node with
     | .atom .unit | .atom (.bool _) | .atom (.num ..) | .expect .. | .need _ => true
     | _ => false
@@ -139,6 +170,7 @@ def typesPrimitive : Rule TypeInput Ty where
 -- spec: types.literal.range
 def typesLiteralRange : Rule TypeInput Ty where
   id := "types.literal.range"
+  checkParts := ["literal fits"]
   applies input := match input.node with | .atom (.num ..) => true | _ => false
   says input := match input.node with
     | .atom (.num n b s) => {checks := [("literal fits",fits n b s)]}
@@ -147,6 +179,7 @@ def typesLiteralRange : Rule TypeInput Ty where
 -- spec: ops.int.neg
 def opsIntNeg : Rule TypeInput Ty where
   id := "ops.int.neg"
+  checkParts := ["signed negation"]
   applies input := match input.node with | .atom (.negativeUnsigned ..) => true | _ => false
   says _ := {checks := [("signed negation",false)]}
 
@@ -161,6 +194,7 @@ def valuesPlace : Rule TypeInput Ty where
 -- spec: values.modes.call-site
 def valuesModesCallSite : Rule TypeInput Ty where
   id := "values.modes.call-site"
+  checkParts := ["argument modes and types"]
   applies input := match input.node with | .call .. => true | _ => false
   says input := match input.node with
     | .call f args => match input.world.functions.lookup f with
@@ -173,6 +207,7 @@ def valuesModesCallSite : Rule TypeInput Ty where
 -- spec: types.struct.literal
 def typesStructLiteral : Rule TypeInput Ty where
   id := "types.struct.literal"
+  checkParts := ["literal fields"]
   applies input := match input.node with | .atom (.construct ..) => true | _ => false
   says input := match input.node with
     | .atom (.construct t fs) => match input.world.records.lookup t with
@@ -186,6 +221,7 @@ def typesStructLiteral : Rule TypeInput Ty where
 -- spec: values.element.move
 def valuesElementMove : Rule TypeInput Ty where
   id := "values.element.move"
+  checkParts := ["element can be copied"]
   applies input := match input.node with | .atom (.element ..) => true | _ => false
   says input := match input.node with
     | .atom a => {checks := [("element can be copied",(atomType input.world input.locals a).any input.world.copyTy)]}
@@ -194,6 +230,7 @@ def valuesElementMove : Rule TypeInput Ty where
 -- spec: types.array
 def typesArray : Rule TypeInput Ty where
   id := "types.array"
+  checkParts := ["array element type"]
   applies input := match input.node with | .array _ => true | _ => false
   says input := match input.node with
     | .array x => match input.locals.lookup x with
@@ -204,6 +241,7 @@ def typesArray : Rule TypeInput Ty where
 -- spec: ops.statement.value
 def opsStatementValue : Rule TypeInput Ty where
   id := "ops.statement.value"
+  checkParts := ["statement result"]
   applies input := match input.node with | .ignored _ false => true | _ => false
   says input := match input.node with
     | .ignored t _ => {checks := [("statement result",t == .unit)]}
@@ -212,6 +250,7 @@ def opsStatementValue : Rule TypeInput Ty where
 -- spec: ops.statement.result
 def opsStatementResult : Rule TypeInput Ty where
   id := "ops.statement.result"
+  checkParts := ["statement result"]
   applies input := match input.node with | .ignored _ true => true | _ => false
   says input := match input.node with
     | .ignored t _ => {checks := [("statement result",t == .unit)]}
@@ -220,6 +259,7 @@ def opsStatementResult : Rule TypeInput Ty where
 -- spec: types.class.copy
 def typesClassCopy : Rule TypeInput Ty where
   id := "types.class.copy"
+  checkParts := ["Copy declaration"]
   applies input := match input.node with | .record _ => true | _ => false
   says input := match input.node with
     | .record x => match input.world.records.lookup x with
@@ -232,6 +272,7 @@ def uniqueNames (names : List String) := names.eraseDups.length == names.length
 -- spec: mod.names.collision
 def modNamesCollision : Rule TypeInput Ty where
   id := "mod.names.collision"
+  checkParts := ["distinct declarations"]
   applies i := match i.node with | .declarations => true | _ => false
   says i := {checks := [("distinct declarations",
     uniqueNames (i.world.functions.map Prod.fst) &&
@@ -253,6 +294,7 @@ def finiteRecord (w : World) : Nat → List String → String → Bool
 -- spec: types.decl.finite
 def typesDeclFinite : Rule TypeInput Ty where
   id := "types.decl.finite"
+  checkParts := ["finite inline records"]
   applies i := match i.node with | .declarations => true | _ => false
   says i := {checks := [("finite inline records", i.world.records.all fun (x,_) =>
     finiteRecord i.world (i.world.records.length + 1) [] x)]}

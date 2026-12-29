@@ -11,6 +11,7 @@ structure Rule (Input Answer : Type) where
   id : String
   applies : Input → Bool
   says : Input → Claims Answer
+  checkParts : List String := []
 
 namespace RuleSite
 
@@ -147,11 +148,14 @@ def run [DecidableEq α] (stage : Stage) (site : String) (required : List String
     (input : ι) (rules : List (Rule ι α)) : Build (List (String × α)) := ⟨fun enabled k =>
   let claims := (rules.filter fun r => enabled r.id && r.applies input).map fun r => (r.id,r.says input)
   let atSite := Node.at stage site
+  let observed := fun (id,c) => c.checks.map fun (part,passed) => CheckResult.mk id part passed
+  let summary := fun id => {atSite id with checks := claims.flatMap observed}
   match resolve required claims with
-  | .error (.reject (id::ids)) => .reject {atSite id with otherRules := ids}
+  | .error (.reject (id::ids)) => .reject {summary id with otherRules := ids}
   | .error (.reject []) => .blocked (atSite "") (.modelError "empty rejection")
-  | .error (.gap why) => .blocked (atSite "") why
-  | .ok answers => claims.foldr (fun (id,_) rest => .advance (atSite id) rest) (k answers)⟩
+  | .error (.gap why) => .blocked (summary "") why
+  | .ok answers => claims.foldr
+      (fun (id,c) rest => .advance {atSite id with checks := observed (id,c)} rest) (k answers)⟩
 
 def check [DecidableEq α] (stage : Stage) (site : String) (parts : List String)
     (input : ι) (rules : List (Rule ι α)) : Build Unit :=

@@ -12,14 +12,21 @@ inductive Stage where
   | typing | source | lower | core
   deriving DecidableEq, Repr
 
+structure CheckResult where
+  rule : String
+  part : String
+  passed : Bool
+  deriving DecidableEq, Repr
+
 structure Node where
   stage : Stage
   site : String
   rule : String
   otherRules : List String := []
+  checks : List CheckResult := []
   deriving DecidableEq, Repr
 
-def Node.at (stage : Stage) (site rule : String) : Node := ⟨stage,site,rule,[]⟩
+def Node.at (stage : Stage) (site rule : String) : Node := ⟨stage,site,rule,[],[]⟩
 
 inductive Gap where
   | unmodelled (reason : String)
@@ -149,6 +156,11 @@ def used : Work α → List String
   | .done _ | .blocked .. => []
   | .advance n k | .evidence n _ k => n.rule :: used k
   | .reject n => [n.rule]
+
+def checked : Work α → List CheckResult
+  | .advance n k | .evidence n _ k => n.checks ++ checked k
+  | .reject n | .blocked n _ => n.checks
+  | .done _ => []
 
 def Ready : Work α → Prop
   | .done _ | .reject _ | .blocked .. => True

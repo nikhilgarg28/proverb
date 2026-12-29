@@ -63,6 +63,23 @@ fn main() -> ExitCode {
                 args.iter().any(|a| a == "--allow-design-and-build"),
             )
         }
+        Some("shared-input") => match args.get(1) {
+            Some(out) => reference::shared_input(
+                &root,
+                std::path::Path::new(out),
+                flag(&args, "--only").as_deref(),
+                args.iter().any(|arg| arg == "--fixtures"),
+            ),
+            None => usage(),
+        },
+        Some("shared-lower") => match (args.get(1), args.get(2)) {
+            (Some(list), Some(out)) => reference::shared_lower(
+                &root,
+                std::path::Path::new(list),
+                std::path::Path::new(out),
+            ),
+            _ => usage(),
+        },
         Some("lean-compare") => match args.get(1) {
             Some(stage) if stage == "erase" => lean_erase::compare(
                 &root,
@@ -193,6 +210,8 @@ fn usage() -> bool {
          \x20 diff-unfolding         logical body access against Lean\n\
          \x20 diff-run [--core] [--corpus <dir>]  litmus-chapter13 mains: erasure and C, Cranelift, LLVM against Lean's run\n\
          \x20 diff-run --fuzz <n> [--seed <s>]   the same for n random programs, from seed s (default 0)\n\
+         \x20 shared-input <output.json> [--only <text>] [--fixtures]\n\
+         \x20 shared-lower <case-list.json> <output.json>\n\
          \x20 lean-compare <stage> [--only <text>] [--verbose]\n\
          \x20                           a stage against its Lean reference (resolve, types, instances, ..)\n\
          \x20 bench [--record] [--note <text>] [--only <program>]\n\

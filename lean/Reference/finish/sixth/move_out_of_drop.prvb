@@ -1,0 +1,6 @@
+struct A { n: u32 }
+impl Drop for A { fn drop(&mut self) {} }
+struct B { a: A }
+impl Drop for B { fn drop(&mut self) {} }
+fn eat(a: A) {}
+fn run(b: B) { eat(b.a); }

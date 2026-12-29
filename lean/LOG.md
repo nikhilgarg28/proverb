@@ -1819,3 +1819,39 @@ A fresh reader of RFC 0175 showed that it didn't cover cut functions. New are:
 
 Not in the model: blocks that are added when one is full, and that a lent
 variable lies below the extent, which the checker asks for all the same.
+
+## Shared fragment verdicts
+
+Build the existing compiler tools once, then run the shared rules on the
+compiler's syntax trees from the repository root.
+
+```sh
+(cd compiler && cargo build -p xtask -p proverb-driver)
+python3 lean/shared-verdict.py core --out /tmp/shared-before.json
+# After editing a rule:
+python3 lean/shared-verdict.py core --baseline /tmp/shared-before.json
+```
+
+Select `typing`, `source` or `lower` to stop at that stage. Use `--only`
+to filter paths or `--fixtures` for the review examples. Pass
+`--proverb compiler/target/debug/proverb` to compare every readable program
+with the compiler. The compiler performs source checks during elaboration
+and its pre-Core output can contain holes. The report identifies the
+compiler boundary used for each comparison.
+
+The verdict runner uses the executable Core checker with the fragment's
+logic. This checker is unproved. The `lake build ElabTests` target builds
+the separate `FnChecks` certificates and rule-removal tests. An unsupported
+case records the first fragment restriction encountered. A gap records a
+missing rule or capability after the adapter could read the program.
+
+The JSON report records the cases that reach each rule and the cases that
+pass or fail each declared check. An isolated failure is a rejection where
+one observed check fails and its rule is the sole reported reason. A check
+with no such case is untested by that criterion. The report does not
+instrument the executable Core checker's internal checks.
+
+`Reference/rule-status.tsv` links rules to definitions. The test driver
+checks `Reference/rule-revisions.tsv` and names the linked Lean definitions
+when their English changes. After reviewing the rule and model together,
+record the new revision with `python3 lean/rule_inventory.py --refresh RULE`.

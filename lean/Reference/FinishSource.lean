@@ -162,6 +162,7 @@ def arrivingShapes (w : World) (s : Flow T L) (edges : At (Flow T L)) :=
 -- spec: values.open.join
 def valuesOpenJoin : Rule (SourceInput T L) (SourceAnswer T L) where
   id := "values.open.join"
+  checkParts := ["place availability", "join agreement"]
   applies input := match input.node with
     | .join _ edges => (arrivingShapes input.world input.old.flow edges).isSome
     | .place x _ => input.old.joined.contains x && moved input.old.flow x
@@ -197,6 +198,7 @@ def valuesModesBare : Rule (SourceInput T L) (SourceAnswer T L) where
 -- spec: values.moved
 def valuesMoved : Rule (SourceInput T L) (SourceAnswer T L) where
   id := "values.moved"
+  checkParts := ["place availability"]
   applies i := match i.node with
     | .place x _ => !i.old.joined.contains x && moved i.old.flow x
     | _ => false
@@ -207,6 +209,7 @@ abbrev SourceRules (T L : Type) := List (Rule (SourceInput T L) (SourceAnswer T 
 -- spec: values.open.owned
 def valuesOpenOwned : Rule (SourceInput T L) (SourceAnswer T L) where
   id := "values.open.owned"
+  checkParts := ["owned field access"]
   applies i := match i.node with | .field .. => true | _ => false
   says i := match i.node with
     | .field x f =>
@@ -253,6 +256,7 @@ def valuesLocal : Rule (SourceInput T L) (SourceAnswer T L) where
 -- spec: ops.loop
 def opsLoop : Rule (SourceInput T L) (SourceAnswer T L) where
   id := "ops.loop"
+  checkParts := ["loop target"]
   applies i := match i.node with | .transfer _ | .loop _ => true | _ => false
   says i := match i.node with
     | .transfer _ => {checks := [("loop target",i.old.inLoop)]}
