@@ -99,11 +99,11 @@ to a private body. Keep implementation changes in the paired build PR.
 | Bounds at branch joins | [The tree descent](bplus/DIARY.md#carrying-a-bound-through-a-branch) now gets the proof placement hint on [#973][polish]. A broken arm fails where it is written. The short-circuit JSON cursor remains a separate test for operand facts. |
 | Option match in an explicit proof | The [allocator proof](allocators/DIARY.md#starting-with-a-fresh-arena) uses the existing [explicit case rule](../design/decisions/explicit-value-cases.md). [#973][polish] checks both arms, a named equation and a payload. Missing or stale premises fail. |
 | Generic proposition with a logical trait member | [Four driver tests in #973][polish] cover a downstream caller, missing and mismatched bounds, a growing cycle and a live slot. All nine map tests passed with the [private witness](hashmap/visible.patch). Reuse [#902][hash] for equal-key hash laws. |
-| Array contents and comparisons | The [fresh arena](allocators/initial.patch) uses `repeated_at` from [#973][polish]. Driver tests cover arbitrary elements, an empty array, an interior slice and a stale read after a write. Investigate the [cost of the literal bound](allocators/DIARY.md#cost-of-spelling-the-bound) on successful and rejected inputs. Keep the existing checked length theorem and avoid expanding the list. Check fixed-array equality through the comparison interface, including unequal elements and lengths. Reuse [#941][borrow] for views and test whether it closes the const-capacity gap. |
+| Array contents and comparisons | The [fresh arena](allocators/initial.patch) uses `repeated_at` from [#973][polish]. Driver tests cover arbitrary elements, an empty array, an interior slice and a stale read after a write. Investigate the [cost of the literal bound](allocators/DIARY.md#cost-of-spelling-the-bound) on successful and rejected inputs. Keep the existing checked length theorem and avoid expanding the list. The [B+ tree scan test](bplus/DIARY.md#comparing-a-complete-scan-buffer) exercises the checked fixed-array comparison in [#973][polish], including an intentionally wrong final cell. Reuse [#941][borrow] for views and test whether it closes the const-capacity gap. |
 | Proof failures | The two [proof failure examples][polish] now keep their source locations, including after edits. The [LZ4 test](lz4/DIARY.md#reading-the-failed-round-trip) retains binder and buffer names. Driver tests distinguish earlier values and name facts outside the goal. Ambiguous closures still need work. Show a matching `forall` and its missing argument. [P0232][polish] now suggests extracting a proof helper. Check text and JSON after shifting the source. |
 | Tests and linking | Preserve the executed assertion's file, line and predicate without double evaluation. Warn on reachable pending bodies using the existing dependency graph. Keep unreachable bodies and specification-only checking usable. |
 | Proof transport | Try reusable congruence and cursor lemmas with `subst` and `congr`. Reduce frame and copy proofs to the range operations. Keep a separate fill-value fact. Check an overlapping LZ4 match and a cursor that actually moved. |
-| Performance and conventions | Report expensive functions and obligations on demand. Measure unchanged core work separately from typed-body reuse. Compare equivalent generated loops after refactoring. Document `&mut` places, explicit discards and the benchmark's `Heap` constraint. |
+| Performance and conventions | Report expensive functions and obligations on demand. Measure unchanged core work separately from typed-body reuse. Compare equivalent generated loops after refactoring. The [guide](README.md#coming-from-rust) covers `&mut` places, discarded results and the `Heap` constraint. |
 
 ### 5. Test specification adequacy independently
 
@@ -138,6 +138,16 @@ differences and the smallest and largest differences in milliseconds.
 Use `--json` to keep driver hashes and the individual stage reports.
 Use `--package json` to isolate one workload. This measures checking
 only. Run the client tests and incremental suite separately.
+
+At `e0a30a909` on [#973][polish], the five-package paired median
+difference against `6537054ed` was +2.23% fresh and +1.85% unchanged
+in six rounds during another build. Repeating for eight rounds with
+that build finished gave +0.50% and −2.31%. The paired totals varied
+by −582 to +315 ms fresh and −250 to +71 ms unchanged. The type checker
+alone moved by +0.92 and +0.17 ms in the second run. These measurements
+cover the diagnostic changes through that commit. They exclude the
+later array comparison. Each of the nine proof omissions and all five
+implementation mutations were detected at the same revision.
 
 **Target zero overhead on unchanged code.** These are engineering targets
 for reviewing the PRs. The repository's existing gates still apply.

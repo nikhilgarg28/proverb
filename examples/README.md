@@ -28,6 +28,18 @@ Run `python3 examples/check_scenarios.py` from the repository root to
 compare the copies. Add `--mutations` to [repeat the proof and client
 experiments](PROGRAMS.md#checking-the-scenarios).
 
+## Coming from Rust
+
+- A parameter such as `pos: &mut usize` already names the place. Write
+  `pos += 1`. Dereferencing it again produces P0206. See
+  [the LZ4 length reader](lz4/src/lib.prvb#L20).
+- To ignore an ordinary discardable result, write `let _ = digits(&input, &mut pos);`.
+  The call still advances the cursor. A bare value statement gets P0289.
+  See [the JSON number parser](json/src/tokens.prvb#L148).
+- A defined `extern fn` cannot declare a `Heap` requirement. The
+  [map benchmark](hashmap/src/main.prvb#L8) uses inline arrays and grows
+  into a larger array explicitly. The capacity proof is checked at the call.
+
 ## Iterators and modules
 
 [Iterator integration tests](iterators/tests/std_chain.prvb) use the bundled

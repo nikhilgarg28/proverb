@@ -83,7 +83,7 @@ gave P0312. Pulling the sibling choice into `pair_start` with a result
 bound was an effective way to carry a fact out of another branch.
 
 A Rust habit that didn't transfer was comparing a whole array in a test.
-This reduced example gives P0300 at the comparison.
+On `6537054ed` this reduced example gives P0300 at the comparison.
 
 ```proverb
 fn same(a: [u32; 2]) -> bool { a == [1u32, 2] }
@@ -94,6 +94,32 @@ otherwise straightforward. It compares both complete and clipped ranges
 after each of 1,200 operations. The small hand-built cases were worth
 keeping. They make it clear which update causes a split, redistribution,
 merge or capacity failure.
+
+## Comparing a complete scan buffer
+
+On [#973](https://github.com/nikhilgarg28/proverb/pull/973) at `ec9eb3097`,
+I replaced the loop in `split_borrow_then_merge` with a single comparison.
+The second scan writes only four keys. Checking the last two slots caught
+a mistake that the old first-and-fourth checks would have missed.
+
+```proverb
+assert(part == [5u32, 6, 7, 8, 7, 8]);
+```
+
+All four tests passed with `--verify-incremental`. Changing the final
+`8` to `99` failed the named test. The runner still said `explicit abort`.
+To reproduce in a copy of this directory with the PR's compiler, apply
+[the patch](comparison.patch) with `git apply comparison.patch` and run
+`proverb test --verify-incremental`.
+
+The useful guarantee for callers is that the Boolean agrees with equality
+of the models. The library proves this for arbitrary lengths by carrying
+agreement on the prefix through a loop. At a mismatch, equal lists would
+give equal elements at that very index, a contradiction. The two
+directions of `list_equiv_reads` also let a caller move between whole-list
+equality and individual reads, given equal lengths. The driver tests
+exercise a custom element model that ignores a serial number. Two arrays
+can compare equal while retaining distinct serials after the call.
 
 ## Carrying a bound through a branch
 
