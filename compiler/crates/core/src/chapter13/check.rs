@@ -13,6 +13,8 @@
 //!   stable under checking the body;
 //! - the holds an accessor passes to its caller are released innermost first.
 
+mod readers;
+
 use super::context::{
     Access, Content, Hold, HoldKind, JoinSig, Joins, Local, RPlace, RProj, Root, Sep, Shared, State,
 };
@@ -22,6 +24,7 @@ use super::snaps::SnapDecl;
 use super::terms::{Terms, View, mk};
 use crate::layered::LayeredVec;
 use proverb_store::terms::Store;
+use readers::Readers;
 use std::borrow::Cow;
 use std::sync::Arc;
 type TT = super::TmTree;
@@ -6567,8 +6570,8 @@ pub fn intrinsic_ok(
 /// on a `bool` (`Kernel.primValue`, `core.check.prim`): the value of the
 /// result of a primitive operation where the logic states one. A proved
 /// `+`, `*` or `<<` on unsigned operands gives the snapshot of its exact
-/// result `e`, whose fit `e <= 2^W - 1` comes from the proof parameter
-/// through `Nat.ble.complete` and `Nat.ble.sound`.
+/// result `e`, whose fit `e <= 2^W - 1` comes from the proof parameter,
+/// `e + 1 <= 2^W`, through `Nat.le_of_succ_le_succ'`.
 ///
 /// A shift is stated with the prelude's `pow2`, as `x * pow2 n` and
 /// `x / pow2 n`.
@@ -6623,25 +6626,17 @@ fn prim_value_tree(
         ArithOp as A, CmpOp as C, Intrinsic as I, OpMode::Overflowing, OpMode::Proved,
         OpMode::Wrapping,
     };
+    // `x + 1 <= m + 1` from `pf : x <= m`, and back. The kernel computes
+    // `m + 1` for a numeral `m`.
+    let raised = |x: TT, m: u128, pf: TT| apps(c("Nat.succ_le_succ'", &[]), [x, nat(m), pf]);
+    let lowered = |x: TT, m: u128, pf: TT| apps(c("Nat.le_of_succ_le_succ'", &[]), [x, nat(m), pf]);
     // The value `e` of a `W`-bit unsigned result, from `pf : e + 1 <= 2^W`,
     // `e` bound once by a `let` (its fit mentions it twice more): `pf` has
     // no loose bound variables.
     let fitting = |w: u32, e: TT, pf: TT| -> Option<TT> {
         let (domain, range) = super::kernel::int_parts(w, false).ok()?;
-        let lim = pow2(w);
-        let below = nat(u128::MAX >> (128 - w.min(128)));
         let e0 = TT::Bound { i: 0 };
-        let fits = apps(
-            c("Nat.ble.sound", &[]),
-            [
-                e0.clone(),
-                below,
-                apps(
-                    c("Nat.ble.complete", &[]),
-                    [app(c("Nat.succ", &[]), e0.clone()), lim, pf],
-                ),
-            ],
-        );
+        let fits = lowered(e0.clone(), u128::MAX >> (128 - w.min(128)), pf);
         Some(TT::LetE {
             ty: Arc::new(c("Nat", &[])),
             value: Arc::new(e),
@@ -6983,21 +6978,7 @@ fn prim_value_tree(
             }
             (false, false, Proved, [pf]) if wt < ws => exactly(wt, x, pf),
             (false, true, Proved, [pf]) if wt <= ws => {
-                let fits = apps(
-                    c("Nat.ble.sound", &[]),
-                    [
-                        x.clone(),
-                        nat(cap(wt, true)),
-                        apps(
-                            c("Nat.ble.complete", &[]),
-                            [
-                                app(c("Nat.succ", &[]), x.clone()),
-                                pow2(wt - 1),
-                                super::tree::var(pf),
-                            ],
-                        ),
-                    ],
-                );
+                let fits = lowered(x.clone(), cap(wt, true), super::tree::var(pf));
                 snap(wt, true, int_of_nat(x), fits)
             }
             (_, _, Wrapping, _) => wrapping(),
@@ -7321,25 +7302,12 @@ fn prim_value_tree(
         };
         let (domain, range) = super::kernel::int_parts(w, false).ok()?;
         let below = |v: &str| {
-            let m = int_model(w, false, v);
-            apps(
-                c("Nat.ble.sound", &[]),
-                [
-                    app(c("Nat.succ", &[]), m.clone()),
-                    pow2(w),
-                    apps(
-                        c("Nat.ble.complete", &[]),
-                        [
-                            m,
-                            nat(u128::MAX >> (128 - w.min(128))),
-                            apps(
-                                c("PSigma.snd", &[1, 0]),
-                                [embed(&domain), embed(&range), super::tree::var(v)],
-                            ),
-                        ],
-                    ),
-                ],
-            )
+            let snd = apps(
+                c("PSigma.snd", &[1, 0]),
+                [embed(&domain), embed(&range), super::tree::var(v)],
+            );
+            let max = u128::MAX >> (128 - w.min(128));
+            raised(int_model(w, false, v), max, snd)
         };
         let (x, y) = (int_model(w, false, a), int_model(w, false, b));
         let e = apps(c(f, &[]), [x.clone(), y.clone()]);
@@ -7529,16 +7497,10 @@ fn prim_value_tree(
                 ));
             }
             let lim = pow2(w);
-            let ones = nat(u128::MAX >> (128 - w.min(128)));
+            let max = u128::MAX >> (128 - w.min(128));
+            let ones = nat(max);
             let yes = apps(c("Eq.refl", &[1]), [c("Bool", &[]), c("Bool.true", &[])]);
-            let below = apps(
-                c("Nat.ble.sound", &[]),
-                [
-                    app(c("Nat.succ", &[]), x.clone()),
-                    lim.clone(),
-                    apps(c("Nat.ble.complete", &[]), [x.clone(), ones.clone(), snd]),
-                ],
-            );
+            let below = raised(x.clone(), max, snd);
             let e = apps(c("Nat.xor", &[]), [x.clone(), ones.clone()]);
             let pf = apps(
                 c("Nat.xor_lt", &[]),
@@ -8338,7 +8300,7 @@ impl EnvironmentChanges {
         self.signatures.is_empty() && self.statics.is_empty() && !self.definitions
     }
 
-    fn affects(&self, job: &Body<'_>, reads: &Dependencies) -> bool {
+    fn affects(&self, job: &Body<'_>, reads: &Readers) -> bool {
         if self.definitions || (self.unchanged() && self.edited.is_empty()) {
             return self.definitions;
         }
@@ -8359,7 +8321,7 @@ struct Snapshot {
     // Body presence matters to primitive signatures and logical results
     // even when all declaration rows are identical.
     defined: std::sync::Arc<super::functions::Directory>,
-    reads: Dependencies,
+    reads: Readers,
     bodies: crate::intern::FxMap<String, super::SharedBody>,
     // Sparse. Store only solutions that escaped checking, keyed by
     // declaration name. Hole numbers and body positions are both local.
@@ -8375,6 +8337,7 @@ pub struct FillingSession<'lib, S> {
     search: S,
     passes: Passes,
     library: Option<&'lib super::kernel::LibraryKernel>,
+    elaborated: Option<CheckedLogicEnv>,
 }
 
 impl<'lib, S: Search> FillingSession<'lib, S> {
@@ -8384,7 +8347,23 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
             search,
             passes: Passes::Two,
             library,
+            elaborated: None,
         }
+    }
+
+    /// Find now which rows of the last program name which. The first edit
+    /// that needs it would do it otherwise.
+    pub fn prepare(&mut self, st: &mut Store) {
+        if let Some(library) = self.library {
+            self.session.prepare(st, library);
+        }
+    }
+
+    /// The logic that elaborating the next revision left
+    /// ([`super::kernel::Admission::logic`]). What it has checked is not
+    /// checked again, if the program declares the same.
+    pub fn start_from(&mut self, logic: Option<CheckedLogicEnv>) {
+        self.elaborated = logic;
     }
 
     /// Check each body in as many passes, instead of two.
@@ -8410,6 +8389,7 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
         p: &mut Program,
         threads: usize,
     ) -> Chk<(usize, FunctionPositions)> {
+        let mut logic = self.elaborated.take();
         let filling = Filling {
             search: &self.search,
             passes: self.passes,
@@ -8421,7 +8401,7 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
             self.library,
             threads,
             Some(&mut self.session),
-            None,
+            logic.is_some().then_some(&mut logic),
         )?;
         let session = &mut self.session;
         // The other bodies are those of the last revision, filled in.
@@ -8545,7 +8525,7 @@ impl Snapshot {
             environment,
             admission,
             defined,
-            reads: Dependencies::default(),
+            reads: Readers::default(),
             bodies,
             solutions: Default::default(),
         }
@@ -9120,6 +9100,22 @@ impl Placement {
 }
 
 impl Session {
+    /// See [`FillingSession::prepare`].
+    fn prepare(&mut self, st: &mut Store, library: &super::kernel::LibraryKernel) {
+        let (Some(base), Some(old)) = (&mut self.runtime, &self.previous) else {
+            return;
+        };
+        base.named.get_or_init(|| NamedFunctions::of(&base.program));
+        if base.naming.is_none()
+            && old.same_store(st)
+            && let Some(pinned) = library.prefix(st, &base.program)
+        {
+            let known = library.places();
+            let naming = Naming::of(st, known, pinned, base.revision(), &old.solutions);
+            base.naming = Some(naming);
+        }
+    }
+
     /// Check the declarations alone that an edit touches, and those that lead
     /// to one that says something else. None leaves the revision to the
     /// ordinary check, also to report what is wrong with a declaration. The
@@ -9265,18 +9261,13 @@ impl Session {
             named: signatures.named,
         };
         if !read.is_empty() || !statics.is_empty() || !names.is_empty() {
-            let ran = |name: &String| names.contains(name.as_str());
-            for (name, reads) in &old.reads {
-                if read.affects(&reads.signatures)
-                    || statics.affects(&reads.statics)
-                    || reads.ran.iter().any(ran)
-                {
-                    match body(name) {
-                        Some(b) => drop(checks.entry(b).or_insert(false)),
-                        // an erased function's, which has its own table
-                        None if !gone.contains(&name.as_str()) => return None,
-                        None => {}
-                    }
+            let ran = names.iter().map(|name| &**name);
+            for name in old.reads.affected(&read, &statics, ran) {
+                match body(name.as_str()) {
+                    Some(b) => drop(checks.entry(b).or_insert(false)),
+                    // an erased function's, which has its own table
+                    None if !gone.contains(&name.as_str()) => return None,
+                    None => {}
                 }
             }
         }
@@ -9463,7 +9454,16 @@ impl Session {
 
         let mut reads = Dependencies::default();
         let count = jobs.len();
-        let fills = match check_local(st, k, &impls, jobs, filling, threads, Some(&mut reads)) {
+        let fills = match check_local(
+            st,
+            k,
+            0..0,
+            &impls,
+            jobs,
+            filling,
+            threads,
+            Some(&mut reads),
+        ) {
             Ok(fills) => fills,
             Err(e) => {
                 let functions = Functions::retained(p, directory);
@@ -9700,12 +9700,17 @@ fn check_named(
         super::kernel::admit_prefix(st, p, l.assumed()).map_err(unadmitted)?;
     }
     let retained = retained.or(left.map(|l| (l, pinned)));
-    let (k, logic) = Kernel::new_over(st, p, library, retained, functions);
+    let (k, mut logic) = Kernel::new_over(st, p, library, retained, functions);
+    if old.is_none() {
+        // None of it is a revision that this session checked.
+        logic.count = pinned;
+        logic.exact = false;
+    }
     let admission_reused = logic.exact;
     if let Some(e) = k.admission_error() {
         return Err(unadmitted(e));
     }
-    super::snaps::checked(&k, st, p, base.map_or(0, |lib| lib.snaps.len()))?;
+    let snaps = base.map_or(0, |lib| lib.snaps.len())..p.snaps.len();
     // Capture before declaration and body checks populate local caches.
     // Publish only if every remaining check succeeds.
     let admission = (session.is_some() && !admission_reused).then(|| k.fork_logic());
@@ -9727,25 +9732,38 @@ fn check_named(
         Some((delta, declarations, graph))
     });
     let declarations_reused = changes.as_ref().is_some_and(|(_, reuse, _)| *reuse);
-    let primitives = if declarations_reused {
-        0
-    } else {
-        declaration_checks(&k, st, library)?
-    };
     let erased_graph_reused = changes.as_ref().is_some_and(|(_, _, graph)| *graph);
-    if !erased_graph_reused {
-        let erased_bodies: Vec<_> = bodies
-            .iter()
-            .filter(|b| b.sig.erased)
-            .map(|b| (b.name, b.body.read()))
-            .collect();
-        erase::erased_acyclic(&p.traits, &p.impls, &erased_bodies)?;
-    }
+    let mut declarations = || {
+        let primitives = match declarations_reused {
+            true => 0,
+            false => declaration_checks(&k, st, library)?,
+        };
+        if !erased_graph_reused {
+            let erased_bodies: Vec<_> = bodies
+                .iter()
+                .filter(|b| b.sig.erased)
+                .map(|b| (b.name, b.body.read()))
+                .collect();
+            erase::erased_acyclic(&p.traits, &p.impls, &erased_bodies)?;
+        }
+        if !declarations_reused {
+            traits_ok(&k, st, base)?;
+        }
+        Ok(primitives)
+    };
+    // The snapshot types are checked beside the bodies. Where one is
+    // wrong, that is the first error all the same.
+    let primitives = match declarations() {
+        Ok(primitives) => primitives,
+        Err(e) => {
+            super::snaps::checked(&k, st, p, snaps)?;
+            return Err(e);
+        }
+    };
     // Implementation checking reads signatures, witnesses and the
     // pinned library prefix. Preserve its position after cycle diagnostics.
     let mut impls = vec![];
     if !declarations_reused {
-        traits_ok(&k, st, base)?;
         impls = p
             .impls
             .iter()
@@ -9789,7 +9807,16 @@ fn check_named(
                 }
             }
         }
-        let mut fills = check_local(st, k, &impls, bodies, filling, threads, Some(&mut reads))?;
+        let mut fills = check_local(
+            st,
+            k,
+            snaps,
+            &impls,
+            bodies,
+            filling,
+            threads,
+            Some(&mut reads),
+        )?;
         // Commit only after success. A changed body can refer to a new
         // layer, so even partial updates must advance the store lineage.
         if let Some((old, delta)) = previous {
@@ -9890,7 +9917,8 @@ fn check_named(
         fills.append(&mut replay);
         return Ok((fills, directory));
     }
-    check_local(st, k, &impls, bodies, filling, threads, None).map(|fills| (fills, directory))
+    check_local(st, k, snaps, &impls, bodies, filling, threads, None)
+        .map(|fills| (fills, directory))
 }
 
 // Only the outer scheduled check owns the signature log. A search may
@@ -9913,12 +9941,15 @@ fn check_job(
     Ok(result)
 }
 
-/// Check the implementations, then the bodies. All of them are
-/// independent jobs of one pass, so that no worker waits between the two.
-/// The first error is that of the earliest job.
+/// Check the snapshot types at these positions, the implementations, then
+/// the bodies. All of them are independent jobs of one pass, so that no
+/// worker waits between two of these. The first error is that of the
+/// earliest job.
+#[allow(clippy::too_many_arguments)]
 fn check_local(
     st: &mut Store,
     mut k: Kernel<'_>,
+    snaps: std::ops::Range<usize>,
     impls: &[&super::Impl],
     bodies: Vec<Body<'_>>,
     filling: Option<Filling<'_>>,
@@ -9934,7 +9965,8 @@ fn check_local(
         }
     };
     let mut out = vec![];
-    let first = impls.len();
+    let program = k.program;
+    let first = snaps.len() + impls.len();
     if proverb_work::workers(threads) > 1
         && first + bodies.iter().filter(|b| !b.checked).take(2).count() > 1
     {
@@ -9946,6 +9978,7 @@ fn check_local(
         jobs.retain(|b| !b.checked);
         let jobs = &jobs;
         let shared = &parent;
+        let (own_snaps, snaps) = (snaps.len(), snaps.start);
         // Each worker copies the admitted logic once. Its cached
         // judgments and telescope never leave its own term store.
         let logic = k.shared();
@@ -9966,8 +9999,13 @@ fn check_local(
                         let mut local = Store::over_sealed(shared.clone());
                         let Some(i) = i.checked_sub(first) else {
                             kernel.rescope(vec![]);
-                            kernel.checking(impl_owner(impls[i]));
-                            impl_ok(&kernel, &mut local, impls[i])?;
+                            if let Some(i) = i.checked_sub(own_snaps) {
+                                kernel.checking(impl_owner(impls[i]));
+                                impl_ok(&kernel, &mut local, impls[i])?;
+                            } else {
+                                let i = snaps + i;
+                                super::snaps::row_ok(&kernel, &mut local, program, i)?;
+                            }
                             // Only bodies record what they read.
                             kernel.take_reads();
                             return Ok(None);
@@ -10019,6 +10057,7 @@ fn check_local(
         result?;
         return Ok(out);
     }
+    super::snaps::checked(&k, st, program, snaps)?;
     for i in impls {
         k.checking(impl_owner(i));
         impl_ok(&k, st, i)?;

@@ -178,7 +178,10 @@ impl MadeCalls {
                 if made.is_empty() {
                     continue;
                 }
-                let function = &self.sigs.fns[i];
+                // its file and node, which no movement in the file changes
+                let Some(function) = self.sigs.fns.original(i) else {
+                    continue;
+                };
                 let module = resolved.world.file(function.file).module;
                 if !modules.contains(&module) {
                     continue;
@@ -221,7 +224,7 @@ impl TraitImports {
             .collect();
         let callees = (callees.enumerate())
             .filter(|(_, made)| !made.is_empty())
-            .map(|(i, made)| (sigs.fns[i].file, made));
+            .filter_map(|(i, made)| Some((sigs.fns.original(i)?.file, made)));
         let headers = headers.values().map(|(file, made)| (*file, made));
         for (file, made) in callees.chain(headers) {
             for (node, trait_id) in through(sigs, made) {

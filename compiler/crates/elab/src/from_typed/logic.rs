@@ -1033,6 +1033,10 @@ fn pi(domain: c::TmTree, body: c::TmTree) -> c::TmTree {
     }
 }
 
+/// The terms of a declaration's type arguments ([`Types::type_arg_terms`]).
+/// One type is the argument of many calls, and of many types.
+pub(super) type ArgumentTerms = RefCell<proverb_core::intern::FxMap<t::TyId, [c::TmTree; 8]>>;
+
 impl Types<'_> {
     /// The type parameter whose bound meets a bound at `ty`: `ty` itself,
     /// or the parameter whose model `<a as Model>::M` is, since a bound
@@ -4099,6 +4103,7 @@ impl Types<'_> {
                 let locals = super::assoc_locals(i, a);
                 let over = Types {
                     locals: Some(&locals),
+                    arguments: None,
                     ..*self
                 };
                 let mut family = over.image(node, a.value)?;
@@ -10970,8 +10975,8 @@ impl Types<'_> {
             // the prelude's definition at this fn's own generic binders
             (None, Some(item)) if item == "typed.record.mk" => {
                 // The constructor takes the type's exact type and its snapshot
-                // type, followed by a snapshot, the copy flag and the byte
-                // width. The kernel checks the application against the
+                // type, followed by a snapshot, the copy flag, the byte width
+                // and whether the place is one for atomic steps. The kernel checks the application against the
                 // declared dependent telescope.
                 let (c::TmTree::Const { name, .. }, [(snapshot, _), .., (exact, _)]) =
                     (&ret, binders.as_slice())
@@ -12331,7 +12336,7 @@ impl Types<'_> {
     pub(super) fn logical_ctors(&self) -> Option<R<Vec<super::LogicalCtor>>> {
         if self.d.lang.as_deref() == Some("typed.record") {
             // The private seal hides which type the record is of (`mach.type`)
-            // and a snapshot of it. The copy flag and footprint are visible.
+            // and a snapshot of it. The other fields are visible.
             return Some(Ok(vec![(
                 "mk".into(),
                 vec![
@@ -12340,6 +12345,7 @@ impl Types<'_> {
                     ("$snapshot".into(), t_::var(&field_var("$type"))),
                     ("copyable".into(), t_::bool_ty()),
                     ("width".into(), t_::c("Nat", &[])),
+                    ("steps".into(), t_::bool_ty()),
                 ],
             )]));
         }
@@ -12502,11 +12508,21 @@ impl Types<'_> {
     /// (`Kernel.typeVarTerms`). The last four have unknown parts where they are
     /// not known ([`super::exact::known`]): few callees take them.
     pub(super) fn type_arg_terms(&self, node: t::NodeId, a: t::TyId) -> R<[c::TmTree; 8]> {
+        if let Some(known) = self
+            .arguments
+            .and_then(|kept| kept.borrow().get(&a).cloned())
+        {
+            return Ok(known);
+        }
         let [snapshot, model, reader, layout] = self.type_arg_values(node, a)?;
         let [exact, snap, of_model, argument] = self.exact_types(node, a);
-        Ok([
+        let terms = [
             snapshot, model, reader, layout, exact, snap, of_model, argument,
-        ])
+        ];
+        if let Some(kept) = self.arguments {
+            kept.borrow_mut().insert(a, terms.clone());
+        }
+        Ok(terms)
     }
 
     /// The first four of [`Self::type_arg_terms`]. A logic fn's own type

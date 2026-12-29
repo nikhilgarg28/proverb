@@ -416,9 +416,12 @@ impl ResidentBodies {
         (unchanged || current.list(&old.entry.keys) == Some(old.entry.revision)).then_some(old)
     }
 
+    /// What was kept of a function. With other numbers than before
+    /// (`numbered` is false) it can stand under another one.
     pub(crate) fn lookup(
         &self,
         index: usize,
+        numbered: bool,
         archive: Identity,
         slot: Identity,
         content: Revision,
@@ -426,6 +429,7 @@ impl ResidentBodies {
     ) -> Option<&std::sync::Arc<Candidate>> {
         let entry = match self.entries.get(index).and_then(Option::as_ref) {
             Some(entry) if entry.slot == slot => entry,
+            _ if numbered => return None,
             _ => {
                 let locations = self.relocated.get_or_init(|| {
                     self.entries

@@ -961,7 +961,7 @@ impl<'s> Solver<'s> {
             .find(|a| a.token == token)?
             .name;
         let receiver = store.kind(*parts.first()?);
-        for id in self.sigs.impls_of_trait.get(&owner)?.for_receiver(receiver) {
+        for id in self.sigs.impls_of_trait.get(&owner)?.matching(receiver) {
             let imp = &self.sigs.impls[id.0 as usize];
             if let Some(subst) = self.instance(store, imp, parts, depth) {
                 return imp
@@ -1198,7 +1198,7 @@ impl<'s> Solver<'s> {
             .impls_of_trait
             .get(&goal.interface)
             .into_iter()
-            .flat_map(|all| all.for_receiver(receiver))
+            .flat_map(|all| all.matching(receiver))
         {
             let imp = &sigs.impls[id.0 as usize];
             let Some(args) = self.instance(store, imp, &actual, 0) else {

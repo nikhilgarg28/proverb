@@ -57,21 +57,15 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn main(x: &Bush) -> (result: val bool; p0: @463db67b) {
-    return (true; @f6489148)
+fn main(x: &Bush) -> (result: val bool; p0: @62bafd92) {
+    return (true; @0adafb0c)
 }
 
-@1fe0c60e := fun _: Nat.le 7 (Nat.add 7 #0) => Nat.le.step 7 (Nat.add 7 #1) #0
-@d9ddd127 := fun _: Nat => @1fe0c60e
-@8f0c6123 := Nat.rec.{0} (fun _: Nat => Nat.le 7 (Nat.add 7 #0)) (Nat.le.refl 7) @d9ddd127 248
-@8878c1f7 := PSigma.mk.{1, 0} Nat u8.fits 7 @8f0c6123
-@0824994a := Bush::Leaf(@8878c1f7)
-@95f59df2 := fun _: Nat.le 0 (Nat.add 0 #0) => Nat.le.step 0 (Nat.add 0 #1) #0
-@0f6ad77d := fun _: Nat => @95f59df2
-@869daa86 := Nat.rec.{0} (fun _: Nat => Nat.le 0 (Nat.add 0 #0)) (Nat.le.refl 0) @0f6ad77d 255
-@53d1f868 := PSigma.mk.{1, 0} Nat u8.fits 0 @869daa86
-@ab3c8ca0 := fun _: Snap(Held<Snap(Bush)>) => @53d1f868
-@473f5382 := fun _: Snap(Held<Snap(Bush)>) => @ab3c8ca0
-@341ea088 := cases @0824994a : (fun _: Snap(Bush) => PSigma.{1, 0} Nat u8.fits) {fun _: PSigma.{1, 0} Nat u8.fits => #0, @473f5382}
-@463db67b := Eq.{1} (PSigma.{1, 0} Nat u8.fits) @341ea088 @8878c1f7
-@f6489148 := Eq.refl.{1} (PSigma.{1, 0} Nat u8.fits) @341ea088
+@afdbebbc := PSigma.mk.{1, 0} Nat u8.fits 7 (Nat.ble.sound 7 255 (Eq.refl.{1} Bool Bool.true))
+@5b3f441d := Bush::Leaf(@afdbebbc)
+@66bf2b5a := PSigma.mk.{1, 0} Nat u8.fits 0 (Nat.ble.sound 0 255 (Eq.refl.{1} Bool Bool.true))
+@f5e7ce59 := fun _: Snap(Held<Snap(Bush)>) => @66bf2b5a
+@f358efd8 := fun _: Snap(Held<Snap(Bush)>) => @f5e7ce59
+@426bec91 := cases @5b3f441d : (fun _: Snap(Bush) => PSigma.{1, 0} Nat u8.fits) {fun _: PSigma.{1, 0} Nat u8.fits => #0, @f358efd8}
+@62bafd92 := Eq.{1} (PSigma.{1, 0} Nat u8.fits) @426bec91 @afdbebbc
+@0adafb0c := Eq.refl.{1} (PSigma.{1, 0} Nat u8.fits) @426bec91

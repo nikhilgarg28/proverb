@@ -5,9 +5,9 @@
 // has a part of it.
 use foundation::bytes::{Addr, Block, fresh_bytes};
 use foundation::corp;
-use foundation::corp::{Corp, Fresh, View, keeps, view};
+use foundation::corp::{Access, Corp, Fresh, View, clash, keeps, may, view};
 use foundation::logical;
-use foundation::logical::{Nat, Snap, funext, sym};
+use foundation::logical::{False, Nat, Snap, funext, sym};
 use foundation::marker::{id_eq, id_eq_sound, typeid};
 use foundation::mem::{Loc, is_pow2, layout_align, layout_size};
 use foundation::perm::Charter;
@@ -728,6 +728,49 @@ logic fn claimed_of(
     }
 }
 
+// A block with a claim to it is there.
+logic fn claimed_there(
+    v: View,
+    i: Nat,
+    p: Part,
+    h: @(holds(v, i, p)),
+    k: @(claimed(p) === true),
+) -> @(matches!((v.blocks)(i), Option::Some(_))) {
+    match p {
+        Part::Nothing => unreachable(prove!(_) by |g: Goal| g.search(names!(claimed))),
+        Part::Whole(n, al, f) => {
+            let was: @(unfold!(holds(v, i, Part::Whole(n, al, f)))) = h;
+            sized_some((v.blocks)(i), n, al, _)
+        },
+        Part::Bad => unreachable(prove!(_) by |g: Goal| g.search(names!(claimed))),
+    }
+}
+
+// Two claims never speak of one block.
+logic fn one_claim(
+    a: Part,
+    b: Part,
+    h: @(both(a, b) !== Part::Bad),
+    k: @(claimed(a) === true),
+    l: @(claimed(b) === true),
+) -> @False {
+    match a {
+        Part::Nothing => prove!(_) by |g: Goal| g.search(names!(claimed)),
+        Part::Whole(_n, _al, _f) => match b {
+            Part::Nothing => prove!(_) by |g: Goal| g.search(names!(claimed)),
+            Part::Whole(_m, _am, _g) => prove!(_) by |g: Goal| g.search(names!(both)),
+            Part::Bad => prove!(_) by |g: Goal| g.search(names!(claimed)),
+        },
+        Part::Bad => prove!(_) by |g: Goal| g.search(names!(claimed)),
+    }
+}
+
+logic fn block_claimed(i: Nat, n: Nat, al: Nat, f: Loc -> Option<Rec>) -> @(
+    claimed((block(i, n, al, f).at)(i)) === true
+) {
+    prove!(_) by |g: Goal| g.simplify(names!(block, typed::eq_decide, claimed)).check()
+}
+
 // The Corp. Only this module can make its claims.
 pub struct Shelf {}
 
@@ -745,6 +788,57 @@ impl Corp for Shelf {
     // Whoever claims a block owns every value in it.
     logic fn owns(x: Blocks, l: Loc) -> Prop {
         claimed((x.at)(l.addr().blk)) === true
+    }
+
+    // And may do anything there, since nobody else can.
+    logic fn allows(x: Blocks, b: Addr, _a: Access) -> Prop {
+        claimed((x.at)(b.blk)) === true
+    }
+
+    logic fn allows_inside(
+        v: View,
+        x: Blocks,
+        b: Addr,
+        a: Access,
+        h: @(Self::books(v, x)),
+        k: @(Self::allows(x, b, a)),
+    ) -> @(matches!((v.blocks)(b.blk), Option::Some(_))) {
+        let held = prove!(books(v, x)) by |g: Goal| g.learn(names!(Self::books)).check();
+        let mine = prove!(claimed((x.at)(b.blk)) === true)
+            by |g: Goal| g.learn(names!(Self::allows)).check();
+        claimed_there(v, b.blk, (x.at)(b.blk), books_at(v, x, b.blk, held), mine)
+    }
+
+    logic fn allows_apart(
+        v: View,
+        x: Blocks,
+        y: Blocks,
+        b: Addr,
+        a: Access,
+        c: Access,
+        h: @(Self::books(v, <Self::Stake as Charter>::join(x, y))),
+        k: @(Self::allows(x, b, a)),
+        l: @(Self::allows(y, b, c)),
+    ) -> @(clash(a, c) === false) {
+        let held = prove!(books(v, merge(x, y)))
+            by |g: Goal| g.learn(names!(Self::books, Blocks::join_is)).check();
+        let one = prove!(claimed((x.at)(b.blk)) === true)
+            by |g: Goal| g.learn(names!(Self::allows)).check();
+        let two = prove!(claimed((y.at)(b.blk)) === true)
+            by |g: Goal| g.learn(names!(Self::allows)).check();
+        let whole = sound_both(x, y, b.blk, books_sound(v, merge(x, y), held));
+        unreachable(one_claim((x.at)(b.blk), (y.at)(b.blk), whole, one, two))
+    }
+
+    logic fn allows_born(i: Nat, n: Nat, al: Nat, off: Nat, h: @(off < n)) -> @(
+        Self::allows(
+            Self::born(Addr { blk: i, off: 0 }, n, al),
+            Addr { blk: i, off: off },
+            Access::Write,
+        )
+    ) {
+        let mine = block_claimed(i, n, al, bare());
+        prove!(_) by |g: Goal| g.simplify(names!(Self::allows, Self::born)).check()
     }
 
     logic fn books_empty() -> @(Self::books(corp::nothing(), <Self::Stake as Charter>::empty())) {
@@ -891,6 +985,15 @@ impl Corp for Shelf {
 impl Shelf {
     logic fn books_is(v: View, x: Blocks) -> @(<Shelf as Corp>::books(v, x) === books(v, x)) {
         prove!(_) by |g: Goal| g.open(names!(<Self as Corp>::books)).check()
+    }
+
+    logic fn allows_there(
+        x: Blocks,
+        b: Addr,
+        a: Access,
+        h: @(claimed((x.at)(b.blk)) === true),
+    ) -> @(<Shelf as Corp>::allows(x, b, a)) {
+        prove!(_) by |g: Goal| g.simplify(names!(<Self as Corp>::allows)).check()
     }
 
     logic fn born_is(i: Nat, n: Nat, al: Nat) -> @(
@@ -1122,6 +1225,37 @@ logic fn first(i: Nat, n: Nat, al: Nat, f: Loc -> Option<Rec>, rest: Blocks) -> 
         by |g: Goal| g.learn(names!(Blocks::join_is)).simplify(names!(Blocks::join_is)).check()
 }
 
+// Whoever claims a block may write all of it.
+logic fn may_all(a: Loc, n: Nat, al: Nat, f: Loc -> Option<Rec>, size: Nat) -> @(
+    may<Shelf>(block(a.addr().blk, n, al, f), a, size, Access::Write)
+) {
+    corp::may_of<Shelf>(
+        block(a.addr().blk, n, al, f),
+        a,
+        size,
+        Access::Write,
+        |v: View| |rest: Blocks| |b: Addr| |
+            h: @(
+                <Shelf as Corp>::books(
+                    v,
+                    <Blocks as Charter>::join(block(a.addr().blk, n, al, f), rest),
+                )
+            ),
+        | |some: @(size !== 0)| |at: @(typed::covers(a.addr(), size, b) === true)| {
+            let whole = typed::covers_is(a.addr(), size, b, at);
+            let here: @(a.addr().blk === b.blk) = _;
+            let mine = block_claimed(a.addr().blk, n, al, f);
+            let there: @(claimed((block(a.addr().blk, n, al, f).at)(b.blk)) === true) =
+                logical::subst(
+                    here,
+                    |i: Nat| claimed((block(a.addr().blk, n, al, f).at)(i)) === true,
+                    mine,
+                );
+            Shelf::allows_there(block(a.addr().blk, n, al, f), b, Access::Write, there)
+        },
+    )
+}
+
 // Whoever claims a block is the only one to own what is in it.
 logic fn keeps_all(a: Loc, n: Nat, al: Nat, f: Loc -> Option<Rec>, cp: bool) -> @(
     keeps<Shelf>(block(a.addr().blk, n, al, f), a, cp)
@@ -1307,6 +1441,7 @@ logic fn may_store<T: ?Discard>(
         v,
         cp,
         block(a.addr().blk, n, al, only(a, rec_of(v, cp))),
+        may_all(a, n, al, bare(), layout_size<T>()),
         keeps_all(a, n, al, only(a, rec_of(v, cp)), cp),
         |m: Mem| |rest: Blocks| |
             h: @(
@@ -1397,6 +1532,7 @@ logic fn may_take<T: ?Discard>(
         v,
         cp,
         block(a.addr().blk, n, al, bare()),
+        may_all(a, n, al, only(a, rec_of(v, cp)), layout_size<T>()),
         |m: Mem| |rest: Blocks| |
             h: @(
                 <Shelf as Corp>::books(
