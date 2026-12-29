@@ -1,0 +1,13 @@
+{
+  "question": "May a function without `Suspend` call a method of a type that a trait value hides with `?Send`?",
+  "spec": [
+    "fiber.cut.entry"
+  ],
+  "rfc": "0175",
+  "issue": "issues/memory-of-a-waiting-fiber.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "trait Step: ?Send {\n    fn step(&mut self) -> u32;\n}\n\nfn run(it: &mut Any<|S: Step + ?Send| -> Box<S>>) -> u32 {\n    let Any::<S>(one) = &mut it;\n    one.step()\n}\n"
+  }
+}

@@ -7,3 +7,4 @@
 - **Serves:** —
 - **Recorded in:** issue (ch40 not amended)
 - **Audit:** **A3**
+- **Superseded by:** [facts-every-exit-has-are-known-after](facts-every-exit-has-are-known-after.md)

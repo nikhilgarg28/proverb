@@ -1,0 +1,22 @@
+//~ question: May a value be stored that holds a claim to another cell of the Heap?
+//~ spec: mach.type.records, mach.type.arg
+//~ rfc: 0166
+
+use foundation::mem::{FULL, Loc};
+use std::boxed::Box;
+use std::heap::Grant;
+use std::perm::{Abort, Heap};
+
+#[derive(!Discard)]
+struct Kept<a: Loc> {
+    place: Ptr<u64>,
+    claim: Grant<u64, a, FULL>,
+}
+
+fn store<a: Loc>(kept: Kept<a>, _system: &mut Malloc) -> Box<Kept<a>, Malloc> needs(&Heap, &Abort) {
+    Box::new(kept).or_abort()
+}
+
+fn main() -> u32 {
+    0
+}

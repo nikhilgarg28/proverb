@@ -21,6 +21,7 @@ import Proverb.CoreSpec.Shares
 import Proverb.CoreSpec.Pointers
 import Proverb.CoreSpec.Integers
 import Proverb.CoreSpec.Lists
+import Proverb.CoreSpec.Exact
 import Proverb.CoreSpec.KernelLitmus
 import Proverb.CoreSpec.PrimRunLitmus
 import Proverb.CoreSpec.GenericRunLitmus
@@ -241,7 +242,7 @@ private def emptyChecks (word : Nat) : Bool :=
 -- snapshot, then exposes that same snapshot as its associated output.
 private def wrapperChecks (env : Lean.Environment) : Bool :=
   let field := "$assoc_snapshot:Item"
-  let snap (t : KTm) : Ty := .logical (.ty t)
+  let snap (t : KTm) : Ty := .logical (.ty t) .plain
   let bound (t : KTm) : Kernel.Bound :=
     { trait := "Source", bindings := [(field, snap t)] }
   let source (t : KTm) : Impl := {
@@ -289,7 +290,7 @@ end
 
 def main : IO UInt32 := do
   let env ← Proverb.ProofKernel.initial
-  let base := Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters (Shares.withTypeIds { env })))))
+  let base := Exact.withExactTypes (Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters (Shares.withTypeIds { env }))))))
   let P := withDecls base
   -- for functions checked on their own, without `Program.check`
   let snapped := P.withSnapshots
@@ -377,7 +378,7 @@ def main : IO UInt32 := do
     IO.println "FAIL nested shared tuple execution"
     bad := bad + 1
   -- A proof between two places takes no place of its own: `t.2` is `b`.
-  let proved : Ty := .tuple [.bool, .logical (.ty (eq boolTy (.bound 0) (.bound 0))), .bool] [1]
+  let proved : Ty := .tuple [.bool, .logical (.ty (eq boolTy (.bound 0) (.bound 0))) .plain, .bool] [1]
   let provedArg := Arg.group [loc "a", loc "b"] [0,0,2] [[apps (c "Eq.refl" [1]) [boolTy, c "Bool.false"]]]
   let third : S := .var "r" .bool <|
     .assign (loc "r") (.call { callee := .fn "last" } [.shr (loc "g")] [] [] []) <| .ret (.copy (loc "r")) []
@@ -523,6 +524,20 @@ def main : IO UInt32 := do
     let ok := rule == t.expect
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} layout, {t.name}: {got}"
+  for t in logicFormCases P ++ unknownCases P do
+    let (got, rule) := match (traitProgram P t).check with
+      | .ok _ => ("ok", "ok")
+      | .error e => (toString e, e.rule)
+    let ok := rule == t.expect
+    unless ok do bad := bad + 1
+    IO.println s!"{if ok then "ok  " else "FAIL"} unknown types, {t.name}: {got}"
+  for t in exactCases P do
+    let (got, rule) := match (traitProgram P t).check with
+      | .ok _ => ("ok", "ok")
+      | .error e => (toString e, e.rule)
+    let ok := rule == t.expect
+    unless ok do bad := bad + 1
+    IO.println s!"{if ok then "ok  " else "FAIL"} exact types, {t.name}: {got}"
   for t in sizeCases ++ openAlignCases do
     let (got, rule) := match (traitProgram P t).check with
       | .ok _ => ("ok", "ok")
@@ -670,14 +685,21 @@ def main : IO UInt32 := do
       unless accepted == (arg == proj) do
         IO.println s!"FAIL projected method bound at width {width}"
         bad := bad + 1
-  -- termination by form (RFC 0044) and finite types (RFC 0045), each
-  -- check on its own: not exported, since the compiler's chapter 13
-  -- checker does not run them yet
+  -- Test termination by form (RFC 0044) and finite types (RFC 0045)
+  -- separately so subsequent program checks cannot mask their verdicts.
   let wrap (T : Ty) : Ty := .named "Wrap" [T] [] []
   let tp : Ty := .param "T"
   let src : Bound := { trait := "Src" }
   let impl0 : Impl := { ty := wrap tp, trait := "Tr", witness := .var "w" }
+  -- Mirrored in chapter13/founded.rs. Count occurrences when comparing
+  -- the whole goal after a receiver tie.
+  let boundCase (receiver headArg boundArg : Ty) : Program :=
+    { P with impls := [{ impl0 with ty := receiver, args := [headArg], typeParams := [{ name := "T", bounds := [{ trait := "Tr", args := [boundArg] }] }] }] }
   let formCases : List (String × Program × String) := [
+    ("receiver tie and smaller goal", boundCase tp (wrap tp) tp, "ok"),
+    ("smaller goal repeats a parameter", boundCase tp (wrap (.param "U")) tp, "core.check.impl.founded"),
+    ("equal goals", boundCase tp tp tp, "core.check.impl.founded"),
+    ("smaller receiver with larger arguments", boundCase (wrap tp) tp (wrap (wrap tp)), "ok"),
     ("bound on a part", { P with impls := [{ impl0 with typeParams := [{ name := "T", bounds := [{ trait := "Tr" }] }] }] }, "ok"),
     ("bound on a fresh parameter", { P with impls := [{ impl0 with typeParams := [{ name := "T" }, { name := "U", bounds := [{ trait := "Tr" }] }] }] }, "core.check.impl.founded"),
     ("bound on a parameter a binding fixes", { P with impls := [{ impl0 with typeParams := [{ name := "T", bounds := [{ trait := "Src", bindings := [("Item", .param "U")] }] }, { name := "U", bounds := [{ trait := "Tr" }] }] }] }, "ok"),
@@ -713,7 +735,7 @@ def main : IO UInt32 := do
   -- `cases` on an enum value reduces to its variant's arm on the payload,
   -- and on a variable it is a term of the result type.
   let nat := KTm.const "Nat" []
-  let natTy : Ty := .logical (.ty nat)
+  let natTy : Ty := .logical (.ty nat) .plain
   let natEq (a b : KTm) := KTm.app (.app (.app (.const "Eq" [1]) nat) a) b
   let pairTy : Ty := .named "Pair" [] [] []
   let P := { P with
@@ -722,9 +744,9 @@ def main : IO UInt32 := do
       { name := "Pair", fields := [("a", natTy), ("b", .named "Opt" [] [] [])] },
       { name := "Grid", fields := [("rows", .array pairTy (.lit 1))] },
       { name := "Checked", proofs := ["check"]
-        fields := [("count", natTy), ("check", .logical (.ty (natEq (.var "count") (.nat 42))))] },
+        fields := [("count", natTy), ("check", .logical (.ty (natEq (.var "count") (.nat 42))) .plain)] },
       { name := "Near", indices := [("n", .ty nat)], proofs := ["check"]
-        fields := [("count", natTy), ("check", .logical (.ty (natEq (.var "count") (.var "n"))))] }] }.withSnapshots
+        fields := [("count", natTy), ("check", .logical (.ty (natEq (.var "count") (.var "n"))) .plain)] }] }.withSnapshots
   let opt := Shape.named "Opt" .nil
   let casesOf (t : KTm) := KTm.cases opt t (.lam (.shapeTy opt) nat) 1
     (.cons (.nat 0) (.cons (.lam nat (.app (.app (.const "Nat.add" []) (.bound 0)) (.nat 1))) .nil))
@@ -831,14 +853,14 @@ def main : IO UInt32 := do
   for (name, ok) in casesChecks do
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} {name}"
-  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + sizeCases.length + lengthCases.length + machineCases.length + alignCases.length + openAlignCases.length + extCases.length + orderCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + signatureNameCases.length + fieldNameCases.length + exclusiveScopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + dropDefCases.length + listCases.length + propCases.length + arrayLengthCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + ConstParamLitmus.cases.length + ConstParamLitmus.narrowCases.length + ConstParamLitmus.oddCases.length + MemBlockLitmus.cases.length + StaticMutLitmus.cases.length + 21 + placeProofCases.length
+  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + (exactCases P).length + (unknownCases P).length + (logicFormCases P).length + sizeCases.length + lengthCases.length + machineCases.length + alignCases.length + openAlignCases.length + extCases.length + orderCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + signatureNameCases.length + fieldNameCases.length + exclusiveScopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + dropDefCases.length + listCases.length + propCases.length + arrayLengthCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + ConstParamLitmus.cases.length + ConstParamLitmus.narrowCases.length + ConstParamLitmus.oddCases.length + MemBlockLitmus.cases.length + StaticMutLitmus.cases.length + 21 + placeProofCases.length
   IO.println s!"\n{total - bad} of {total} programs behave as specified"
   let verdict {ε : Type} [ToString ε] (e : Except ε Unit) : String := match e with
     | .ok _ => "accept"
     | .error e => s!"reject ({e})"
   -- The JSON form: each program read back from its text is the same
   -- program and gets the same result, message included.
-  let shared := Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters (Shares.withTypeIds { env })))))
+  let shared := Exact.withExactTypes (Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters (Shares.withTypeIds { env }))))))
   let all := KernelLitmus.programs shared
   let base := shared.exported
   -- each program independently, in parallel; the results read in order
@@ -857,4 +879,4 @@ def main : IO UInt32 := do
       lost := lost + 1
       IO.println s!"FAIL {name}: the program read back from JSON differs"
   IO.println s!"{all.length - lost} of {all.length} programs survive the JSON form"
-  pure (if bad == 0 && lost == 0 && all.length == filledCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + sizeCases.length + lengthCases.length + machineCases.length + alignCases.length + openAlignCases.length + extCases.length + orderCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + signatureNameCases.length + fieldNameCases.length + exclusiveScopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + placeProofCases.length + dropDefCases.length + listCases.length + propCases.length + arrayLengthCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length then 0 else 1)
+  pure (if bad == 0 && lost == 0 && all.length == filledCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + (exactCases P).length + (unknownCases P).length + (logicFormCases P).length + sizeCases.length + lengthCases.length + machineCases.length + alignCases.length + openAlignCases.length + extCases.length + orderCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + signatureNameCases.length + fieldNameCases.length + exclusiveScopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + placeProofCases.length + dropDefCases.length + listCases.length + propCases.length + arrayLengthCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length then 0 else 1)

@@ -701,11 +701,65 @@ def nestedPlacesCases : List (String × String) :=
     ("passed on", "pass_whole"), ("its inner tuple passed on", "pass_inner"), ("passed on as places", "pass_parts"),
     ("with a part of generic type", "second_of"), ("passed through a bound", "bump_of") ]
 
+/-! ### Types with no value at run time
+
+`North` and `South` have none, and still choose the function a generic one
+runs, alone and as the type argument of a struct that does have one. The end
+of the struct runs its choice too. -/
+
+def north : Ty := .named "North" [] [] []
+def south : Ty := .named "South" [] [] []
+def saysNorth : Ev := .impl "says_north" [] [] []
+def saysSouth : Ev := .impl "says_south" [] [] []
+def says (t : Ty) : Ev := if t == north then saysNorth else if t == south then saysSouth else .bound t 0 []
+/-- `Held<t>`, a struct whose parameter must say. -/
+def heldBy (t : Ty) : Ty := .named "Held" [t] [] [says t]
+def saysHeld (t : Ty) : Ev := .impl "says_held" [t] [] [says t]
+
+def sayBound : List TyParam := [{ name := "T", bounds := ["Say"] }]
+def saySig : Sg := { params := [], ret := .owned u32 }
+def askSig : Sg := { saySig with typeParams := sayBound }
+/-- `T::say()` -/
+def sayT : S := passOn (.call { callee := .member "Say" [T] "say", evidence := [.bound T 0 []] } [] [] [] [])
+/-- `fn wrap<T: Say>(n: u32) -> u32 { let h = Held::<T> { n }; ask::<Held<T>>() + h.n }` -/
+def wrapBody : S :=
+  .var "h" (heldBy T) <| .assign (loc "h") (.struct (heldBy T) [("n", .copy (loc "n"))] []) <|
+  .var "s" u32 <| .assign (loc "s") (.call { callee := .fn "ask", types := [heldBy T], evidence := [saysHeld T] } [] [] [] []) <|
+  .var "r" u32 <| .assign (loc "r") (call "add" [] [.val (.copy (loc "s")), .val (.copy (.field (loc "h") "n"))]) <|
+  .var "u" (.tuple []) <| .assign (loc "u") (call "drop" [heldBy T] [.val (.move (loc "h"))]) <|
+  .ret (.copy (loc "r")) []
+
+/-- `ask::<North>() + ask::<South>() + wrap::<North>(3) + wrap::<South>(4)` -/
+def chosenProgram (P : Program) : Program :=
+  let none (n : String) : StructDecl := { name := n, fields := [("_seal", .tuple [])], plain := true, phantom := true }
+  let P := { P with
+    structs := P.structs ++ [none "North", none "South", { name := "Held", typeParams := sayBound, fields := [("n", u32)], drop := some "held_drop" }]
+    traits := P.traits ++ [{ name := "Say", interface := .lam (.sort 1) boolTy, members := [("say", saySig)] }]
+    impls := P.impls ++ [
+      { name := "says_north", ty := north, trait := "Say", witness := star, members := [("say", "north_say")] },
+      { name := "says_south", ty := south, trait := "Say", witness := star, members := [("say", "south_say")] },
+      { name := "says_held", typeParams := sayBound, ty := heldBy T, trait := "Say", witness := star, members := [("say", "held_say")] }]
+    fns := P.fns ++ [("held_drop", { typeParams := sayBound, params := [("self", .mut, heldBy T)], ret := .owned (.tuple []), dropDef := true }),
+      ("north_say", saySig), ("south_say", saySig), ("held_say", askSig), ("ask", askSig),
+      ("wrap", { askSig with params := [("n", .val, u32)] })]
+    bodies := P.bodies ++ [("held_drop", .var "s" u32 <| .assign (loc "s")
+        (.call { callee := .fn "ask", types := [T], evidence := [.bound T 0 []] } [] [] [] []) <| .ret (.const .unit) []),
+      ("north_say", .ret (int 1 32 false) []), ("south_say", .ret (int 20 32 false) []),
+      ("held_say", sayT), ("ask", sayT), ("wrap", wrapBody)] }
+  let ask (t : Ty) : RVal KTm KTy := .call { callee := .fn "ask", types := [t], evidence := [says t] } [] [] [] []
+  let wrap (t : Ty) (n : Int) : RVal KTm KTy :=
+    .call { callee := .fn "wrap", types := [t], evidence := [says t] } [.val (int n 32 false)] [] [] []
+  let set (x : String) (r : RVal KTm KTy) (rest : S) : S := .var x u32 (.assign (loc x) r rest)
+  let sum (a b : String) : RVal KTm KTy := call "add" [] [.val (.copy (loc a)), .val (.copy (loc b))]
+  program P u32 <| set "a" (ask north) <| set "b" (ask south) <| set "c" (wrap north 3) <| set "d" (wrap south 4) <|
+    set "e" (sum "a" "b") <| set "f" (sum "c" "d") <| set "g" (sum "e" "f") <| .ret (.copy (loc "g")) []
+
 def programs (base : Program) : List (String × Program) :=
   (cases.map fun (name, R, body) => (s!"generic runs, {name}", program base R body))
     ++ [("generic runs, a function called at two lengths of an array inside an enum", lengthsProgram base),
       ("generic runs, a scope entered through a bound", scopeProgram base),
-      ("generic runs, a tuple of scopes entered through a bound", scopeProgram base true)]
+      ("generic runs, a tuple of scopes entered through a bound", scopeProgram base true),
+      ("generic runs, types with no value at run time choose what runs", chosenProgram base)]
     ++ nestedPlacesCases.map fun (name, f) =>
       (s!"generic runs, a nested tuple of places lent by &mut, {name}", nestedPlacesProgram base f)
 

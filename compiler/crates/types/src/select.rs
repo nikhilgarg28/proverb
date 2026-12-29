@@ -1,0 +1,154 @@
+//! What a transformation of the source reads of a program before it is
+//! checked: every signature, and the bodies of the functions that it asks
+//! for. No body's check depends on another's, so each one is what a whole
+//! check finds. A live session answers from what it keeps, and tells which
+//! declarations an edit can mean something else for.
+
+use crate::advance::{Reader, Unchecked};
+use crate::items::{Reader as Names, Sigs};
+use crate::replay::{Declarations, ResidentBodies};
+use crate::ty::FastMap;
+use crate::{Bodies, Body, FnId, Job, Snapshot, TypesPrefix, body_context, check, foreign, keys};
+use proverb_resolve::{FileId, Resolved};
+use proverb_syntax::{Kind, hash::FastSet};
+use std::sync::Arc;
+
+/// Every signature, and the bodies of some functions.
+pub struct Selected {
+    pub sigs: Arc<Sigs>,
+    /// In the order of the source.
+    bodies: Vec<(FnId, Body)>,
+    places: FastMap<FnId, usize>,
+}
+
+impl Selected {
+    fn new(sigs: Arc<Sigs>, bodies: impl Iterator<Item = (FnId, Option<Body>)>) -> Self {
+        let mut bodies: Vec<_> = bodies.filter_map(|(id, body)| Some((id, body?))).collect();
+        bodies.sort_unstable_by_key(|(id, _)| {
+            let f = &sigs.fns[id.0 as usize];
+            (f.file.0, f.node)
+        });
+        let places = bodies.iter().enumerate().map(|(i, (id, _))| (*id, i));
+        Self {
+            places: places.collect(),
+            bodies,
+            sigs,
+        }
+    }
+
+    pub fn body(&self, id: FnId) -> Option<&Body> {
+        Some(&self.bodies[*self.places.get(&id)?].1)
+    }
+
+    pub fn bodies(&self) -> impl Iterator<Item = (FnId, &Body)> {
+        self.bodies.iter().map(|(id, body)| (*id, body))
+    }
+}
+
+/// Check only the bodies that `wanted` lists from the signatures. No errors
+/// of them or of the declarations are reported.
+pub fn check_selected(
+    prefix: Option<&TypesPrefix>,
+    resolved: &Resolved,
+    threads: usize,
+    target: proverb_target::Target,
+    wanted: &(dyn Fn(&Sigs) -> Vec<FnId> + Sync),
+) -> Selected {
+    let plan = Bodies::Selected(wanted);
+    let (checked, _) = crate::run(resolved, threads, true, target, None, plan, prefix);
+    let bodies = (0..).map(FnId).zip(checked.bodies);
+    Selected::new(checked.sigs, bodies)
+}
+
+/// Recover a single body that was not asked for.
+pub fn provisional_body(resolved: &Resolved, sigs: &Sigs, id: FnId) -> Option<Body> {
+    let foreign = foreign::Values::new(sigs);
+    let cx = body_context(Names::new(resolved), sigs, &foreign, true);
+    check::check_fn(&cx, id).body
+}
+
+impl ResidentBodies {
+    /// The tables of the revision that this was last advanced to.
+    fn tables(&self, resolved: &Resolved) -> Option<(&Declarations, &Snapshot, &Unchecked)> {
+        let saved = self.declarations.as_ref()?;
+        let base = self.snapshot.as_ref()?;
+        let current = resolved.declaration_epoch()?.same(&saved.epoch)
+            && resolved.body_revision()?.same(&base.source);
+        let unchecked = self.unchecked.as_ref()?;
+        current.then_some((saved, base, unchecked))
+    }
+
+    /// The signatures of the revision that this was last advanced to.
+    pub fn signatures(&self, resolved: &Resolved) -> Option<&Arc<Sigs>> {
+        Some(&self.tables(resolved)?.0.sigs)
+    }
+
+    /// The functions of some files, in the order of the source.
+    pub fn functions(&self, resolved: &Resolved, files: &[FileId]) -> Option<Vec<FnId>> {
+        let (_, base, _) = self.tables(resolved)?;
+        let mut functions = Vec::new();
+        for &file in files {
+            let nodes = resolved.world.file(file).parsed.tree.all();
+            for node in nodes.filter(|n| n.kind() == Kind::FnItem) {
+                if let Some(&index) = base.positions.get(&(file, node.index()))
+                    && let Job::Function(i) = base.jobs[index]
+                {
+                    functions.push(FnId(i as u32));
+                }
+            }
+        }
+        Some(functions)
+    }
+
+    /// The declarations that no check has seen yet as they are, or that read
+    /// something which is another now, other than implementations of
+    /// generated types.
+    pub fn reached(&self, resolved: &Resolved) -> Option<Vec<(FileId, u32)>> {
+        let (saved, base, unchecked) = self.tables(resolved)?;
+        let sigs = &saved.sigs;
+        let foreign = foreign::Values::new(sigs);
+        let identities = &saved.revisions.identities;
+        let current = keys::Current::new(
+            resolved,
+            &saved.revisions,
+            sigs,
+            keys::layouts(identities, &resolved.world, &foreign),
+            sigs.impls.iter().any(|i| !i.equalities.is_empty()),
+            base.incremental.locations.clone(),
+        );
+        let readers = unchecked.readers.iter();
+        let readers = readers.filter(|reader| unchecked.reached.contains(&reader.job));
+        let readers = readers.filter(|reader| !self.holds(&current, reader));
+        let jobs = (unchecked.written.iter().copied()).chain(readers.map(|reader| reader.job));
+        let site = |job| match job {
+            Job::Function(i) => Some((sigs.fns[i].file, sigs.fns[i].node)),
+            Job::Header(header) => Some(header.source(resolved, sigs)),
+            Job::Associated(..) | Job::Types(_) | Job::ImplHeader(_) => None,
+        };
+        let reached: Option<FastSet<_>> = jobs.map(site).collect();
+        Some(reached?.into_iter().collect())
+    }
+
+    /// Whether everything that the check of a function read is as it was.
+    pub(crate) fn holds(&self, current: &keys::Current<'_>, reader: &Reader) -> bool {
+        let Job::Function(i) = reader.job else {
+            return false;
+        };
+        let export = self.exports[i].as_ref().filter(|_| reader.checked);
+        let entry = export.map(|export| &export.entry);
+        entry.is_some_and(|e| current.list(&e.keys) == Some(e.revision))
+    }
+
+    /// Check bodies against the signatures of the revision that this was
+    /// last advanced to. That revision is still to be checked as a whole.
+    pub fn select(&self, resolved: &Resolved, threads: usize, wanted: &[FnId]) -> Option<Selected> {
+        let (saved, ..) = self.tables(resolved)?;
+        let foreign = foreign::Values::new(&saved.sigs);
+        let cx = body_context(Names::new(resolved), &saved.sigs, &foreign, true);
+        let found = proverb_resolve::in_parallel(wanted.len(), threads, |i| {
+            check::check_fn(&cx, wanted[i]).body
+        });
+        let bodies = wanted.iter().copied().zip(found);
+        Some(Selected::new(saved.sigs.clone(), bodies))
+    }
+}

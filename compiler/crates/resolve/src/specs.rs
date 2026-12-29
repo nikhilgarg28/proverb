@@ -10,8 +10,8 @@
 use crate::organization::{BlockKind, Unloaded};
 use crate::package::Vis;
 use crate::{Def, FileId, FileNames, ItemId, ModuleId, World, codes};
+use proverb_syntax::hash::{FastMap, FastSet};
 use proverb_syntax::{Diagnostic, Kind, Node, Span};
-use std::collections::{HashMap, HashSet};
 
 /// Whether a file is written inside an implementation: an `impl mod` block,
 /// or a module declared, at any depth, inside one (`mod.spec.closed`).
@@ -32,7 +32,7 @@ pub(crate) fn inside_implementation(world: &World, mut file: FileId) -> bool {
 /// Whether what a name refers to is declared inside an implementation. An
 /// open item of a spec, completed by its implementation, is declared by the
 /// spec.
-fn declared_inside(world: &World, inside: &HashSet<FileId>, def: Def) -> bool {
+fn declared_inside(world: &World, inside: &FastSet<FileId>, def: Def) -> bool {
     let item = |id: ItemId| {
         !world.spec_declarations.contains_key(&id) && inside.contains(&world.item(id).file)
     };
@@ -133,7 +133,7 @@ pub(crate) fn report(world: &World, files: &mut [FileNames], done_files: usize) 
     {
         return;
     }
-    let inside: HashSet<FileId> = (0..world.files.len() as u32)
+    let inside: FastSet<FileId> = (0..world.files.len() as u32)
         .map(FileId)
         .filter(|&f| inside_implementation(world, f))
         .collect();
@@ -200,7 +200,7 @@ fn pairing(world: &World, out: &mut Report) {
     }
     // two specs of one name, or a plain module beside a spec, are two
     // declarations of one name (`mod.names.collision`)
-    let mut by_module: HashMap<ModuleId, Vec<FileId>> = HashMap::new();
+    let mut by_module: FastMap<ModuleId, Vec<FileId>> = FastMap::default();
     for (&file, block) in &world.spec_blocks {
         if block.kind == BlockKind::Spec {
             by_module
@@ -270,7 +270,7 @@ fn spec_items(world: &World, spec: FileId, out: &mut Report) {
 /// Where blocks and modules are declared: a spec holds no plain `mod` and
 /// no `impl mod` (`mod.spec.items`); no `spec mod` is written inside an
 /// implementation (`mod.spec.private`).
-fn placement(world: &World, inside: &HashSet<FileId>, out: &mut Report) {
+fn placement(world: &World, inside: &FastSet<FileId>, out: &mut Report) {
     for (&file, &(parent, at)) in &world.declared_in {
         let block = world.spec_blocks.get(&file).map(|b| b.kind);
         let parent_spec = world
@@ -307,7 +307,7 @@ fn placement(world: &World, inside: &HashSet<FileId>, out: &mut Report) {
 
 /// `mod.spec.closed`: outside function bodies nothing written in a spec
 /// refers to a declaration or an import written inside an implementation.
-fn closed(world: &World, inside: &HashSet<FileId>, spec: FileId, out: &mut Report) {
+fn closed(world: &World, inside: &FastSet<FileId>, spec: FileId, out: &mut Report) {
     let f = world.file(spec);
     let mut exempt = bodies(&f.parsed.tree, true);
     exempt.extend(body_attributes(&f.parsed.tree));
@@ -316,8 +316,8 @@ fn closed(world: &World, inside: &HashSet<FileId>, spec: FileId, out: &mut Repor
     let mut found: Vec<(Span, String, bool)> = Vec::new();
     for &(token, leaf) in &names.import_uses {
         let at = f.parsed.tree.node(token).span();
-        let from = world.imports.leaf_files.get(leaf);
-        if !within(&exempt, at) && from.is_some_and(|f| inside.contains(f)) {
+        let (from, _) = world.imports.places[leaf];
+        if !within(&exempt, at) && inside.contains(&from) {
             found.push((
                 at,
                 f.text[at.start as usize..at.end as usize].to_string(),
@@ -357,7 +357,7 @@ fn closed(world: &World, inside: &HashSet<FileId>, spec: FileId, out: &mut Repor
 /// functions that are not logic functions, an `unfold!` in a spec opens no
 /// body written inside an implementation, and no body of a spec that names
 /// a declaration written there.
-fn unfolds(world: &World, inside: &HashSet<FileId>, spec: FileId, out: &mut Report) {
+fn unfolds(world: &World, inside: &FastSet<FileId>, spec: FileId, out: &mut Report) {
     let f = world.file(spec);
     let exempt = bodies(&f.parsed.tree, false);
     for unfold in f.parsed.tree.all().filter(|n| n.kind() == Kind::UnfoldExpr) {
@@ -794,7 +794,7 @@ pub(crate) fn private_impls(
     if blocks.is_empty() {
         return Vec::new();
     }
-    let inside: HashSet<FileId> = (0..world.files.len() as u32)
+    let inside: FastSet<FileId> = (0..world.files.len() as u32)
         .map(FileId)
         .filter(|&f| inside_implementation(world, f))
         .collect();
@@ -811,7 +811,7 @@ pub(crate) fn private_impls(
 fn private_impl(
     world: &World,
     files: &[FileNames],
-    inside: &HashSet<FileId>,
+    inside: &FastSet<FileId>,
     file: FileId,
     node: u32,
     head_inside: bool,
@@ -936,7 +936,7 @@ fn open_members(world: &World, spec: FileId, out: &mut Report) -> Vec<(Span, Str
     }
     // what the implementation's restating blocks write, by the declared
     // `impl`'s node: (file, member name, where)
-    let mut written: HashMap<u32, Vec<(FileId, String, Span, u32)>> = HashMap::new();
+    let mut written: FastMap<u32, Vec<(FileId, String, Span, u32)>> = FastMap::default();
     for &file in &world.module(f.module).files {
         if world
             .spec_blocks
@@ -1021,7 +1021,7 @@ fn completeness(world: &World, specs: &[FileId], out: &mut Report) {
     for &spec in specs {
         let f = world.file(spec);
         let module = f.module;
-        let completed: HashSet<u32> = world
+        let completed: FastSet<u32> = world
             .spec_declarations
             .values()
             .filter(|(file, _)| *file == spec)

@@ -20,9 +20,15 @@
 //! with the length of a body; serde_json's default nesting limit of 128
 //! bounds what can be read today.
 
+mod block;
+pub(crate) mod bodies;
 use crate::layered::LayeredVec;
 use crate::proof_kernel::Definition;
+pub use bodies::{Bodies, SharedBody};
+mod signatures;
 use serde::{Deserialize, Serialize};
+pub use signatures::Signatures;
+use std::sync::Arc;
 
 /// A term of the logic (`Kernel.KTm`): the id of its node in the store
 /// the program's terms are in ([`terms`]). It reads and writes as its tree
@@ -33,7 +39,9 @@ pub type Tm = terms::TmId;
 pub type Shape = terms::ShapeId;
 
 /// A term of the logic as a tree: the form terms take in JSON, for the
-/// Lean model and the corpus, and the form [`terms::intern`] reads.
+/// Lean model and the corpus, and the form [`terms::intern`] reads. A copy
+/// of a tree shares its parts, and [`TmTree::map`] keeps those it leaves as
+/// they are.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum TmTree {
@@ -51,21 +59,21 @@ pub enum TmTree {
         levels: Vec<u32>,
     },
     App {
-        f: Box<TmTree>,
-        a: Box<TmTree>,
+        f: Arc<TmTree>,
+        a: Arc<TmTree>,
     },
     Lam {
-        domain: Box<TmTree>,
-        body: Box<TmTree>,
+        domain: Arc<TmTree>,
+        body: Arc<TmTree>,
     },
     Pi {
-        domain: Box<TmTree>,
-        body: Box<TmTree>,
+        domain: Arc<TmTree>,
+        body: Arc<TmTree>,
     },
     LetE {
-        ty: Box<TmTree>,
-        value: Box<TmTree>,
-        body: Box<TmTree>,
+        ty: Arc<TmTree>,
+        value: Arc<TmTree>,
+        body: Arc<TmTree>,
     },
     /// A numeral, as a string of digits.
     Nat {
@@ -73,43 +81,43 @@ pub enum TmTree {
     },
     /// `t.f`
     Field {
-        t: Box<TmTree>,
+        t: Arc<TmTree>,
         f: String,
     },
     /// `t{f := v}`
     SetField {
-        t: Box<TmTree>,
+        t: Arc<TmTree>,
         f: String,
-        v: Box<TmTree>,
+        v: Arc<TmTree>,
     },
     /// A struct value, its fields in declaration order.
     Record {
-        s: ShapeTree,
+        s: Arc<ShapeTree>,
         values: Vec<TmTree>,
     },
     /// An enum value: the variant and its payload, in order.
     Variant {
-        s: ShapeTree,
+        s: Arc<ShapeTree>,
         v: String,
         values: Vec<TmTree>,
     },
     /// `@(t === V)` for a `bool`.
     IsBool {
-        t: Box<TmTree>,
+        t: Arc<TmTree>,
         value: bool,
     },
     /// A snapshot type, as a type of the kernel.
     ShapeTy {
-        s: ShapeTree,
+        s: Arc<ShapeTree>,
     },
     /// `cases t : R`, case analysis of `t`, a value of the enum shape `s`,
     /// into `r`, a function of the shape's snapshots to types in `Sort u`:
     /// each arm, in variant order, a function of its variant's payload to
     /// `r` at the snapshot made of it; the analysis is of type `r t`.
     Cases {
-        s: ShapeTree,
-        t: Box<TmTree>,
-        r: Box<TmTree>,
+        s: Arc<ShapeTree>,
+        t: Arc<TmTree>,
+        r: Arc<TmTree>,
         #[serde(default = "terms::sort_one", skip_serializing_if = "terms::omit_one")]
         u: u32,
         arms: Vec<TmTree>,
@@ -121,8 +129,8 @@ pub enum TmTree {
     /// scalar itself, a struct or enum field's model at the constructor's
     /// field type.
     Model {
-        t: Box<TmTree>,
-        r: Box<TmTree>,
+        t: Arc<TmTree>,
+        r: Arc<TmTree>,
     },
     /// A term of a type that is not represented.
     Unrepresented {
@@ -147,11 +155,11 @@ pub enum TmTree {
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum ShapeTree {
     Scalar {
-        r#type: Box<TmTree>,
+        r#type: Arc<TmTree>,
     },
     /// A proof field's snapshot: the proof of the proposition, in `Prop`.
     Proof {
-        prop: Box<TmTree>,
+        prop: Arc<TmTree>,
     },
     /// A tuple's or a variant's payload: its components' snapshots.
     Record {
@@ -304,9 +312,12 @@ pub enum Ty {
     Const {
         arg: Len,
     },
-    /// A logical type in a field or parameter position.
+    /// A type of the logic, `ty`, in a field or parameter position or among
+    /// the arguments of a type, with its form as the source has it.
     Logical {
         ty: LogicalTy,
+        #[serde(default, skip_serializing_if = "Form::omit")]
+        form: Form,
     },
     /// `Any<|I.., ..; A1, ..| T>`, a trait value type (`core.any.type`).
     /// One type binder per entry of `binders`: its bounds, each a trait and
@@ -321,6 +332,66 @@ pub enum Ty {
         logicals: Vec<LogicalTy>,
         body: Box<Ty>,
     },
+}
+
+/// Which type of the logic an argument of a type is (`core.type.logical`), as
+/// far as what it is to proofs doesn't say: the models of two run-time types
+/// can be one type to proofs. Proofs see nothing of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Form {
+    /// What it is to proofs tells all.
+    #[default]
+    Plain,
+    /// `Snap<T>`.
+    Snap { ty: Box<Ty> },
+    /// `ModelOf<T>`.
+    Model { ty: Box<Ty> },
+    /// A type `T` that stands there itself, as in `List<T>`.
+    #[serde(rename = "self")]
+    Itself { ty: Box<Ty> },
+    /// The forms of its arguments that are types, in order: those of
+    /// `List<ModelOf<T>>` are one, `ModelOf<T>`.
+    Parts { forms: Vec<Form> },
+}
+
+impl Form {
+    /// Whether `Plain` may be left out when written ([`Evidence::omit`]).
+    pub fn omit(&self) -> bool {
+        *self == Form::Plain && !terms::as_ids()
+    }
+
+    /// The form with `f` applied to each type in it.
+    pub fn map(&self, f: &mut dyn FnMut(&Ty) -> Ty) -> Form {
+        let mut form = self.clone();
+        form.each_mut(&mut |t| *t = f(t));
+        form
+    }
+
+    pub fn each_mut(&mut self, f: &mut dyn FnMut(&mut Ty)) {
+        match self {
+            Form::Plain => {}
+            Form::Snap { ty } | Form::Model { ty } | Form::Itself { ty } => f(ty),
+            Form::Parts { forms } => forms.iter_mut().for_each(|g| g.each_mut(f)),
+        }
+    }
+
+    /// Whether `p` holds of some type in it.
+    pub fn any(&self, p: &mut dyn FnMut(&Ty) -> bool) -> bool {
+        match self {
+            Form::Plain => false,
+            Form::Snap { ty } | Form::Model { ty } | Form::Itself { ty } => p(ty),
+            Form::Parts { forms } => forms.iter().any(|g| g.any(p)),
+        }
+    }
+}
+
+impl Ty {
+    /// The type of the logic `ty`, which says all of itself.
+    pub fn logical(ty: LogicalTy) -> Ty {
+        let form = Form::Plain;
+        Ty::Logical { ty, form }
+    }
 }
 
 /// A type binder of a trait value type: its bounds and whether it is
@@ -929,7 +1000,7 @@ impl<'de> Deserialize<'de> for Listed {
 pub type CaseArm = (Option<Vec<String>>, Stmt);
 
 /// `s` of `core.syntax.statements`. A statement holds the rest of its block.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Stmt {
     Var {
@@ -1140,6 +1211,12 @@ impl Bound {
                 .map(|(n, t)| (n.clone(), t.subst_types(types)))
                 .collect(),
         }
+    }
+
+    /// Whether it is the name of a trait and nothing else, in which there is
+    /// nothing to replace.
+    pub fn is_name(&self) -> bool {
+        self.args.is_empty() && self.indices.is_empty() && self.bindings.is_empty()
     }
 
     /// The bound with type parameters replaced and terms substituted in its
@@ -1585,11 +1662,13 @@ pub struct EnumDecl {
     /// (`core.check.drop-def`).
     #[serde(default)]
     pub drop: Option<String>,
-    /// The inductive type elaboration declares as its structural model
-    /// (`core.syntax.terms`), over the models of its type arguments: what
+    /// Its structural model type (`core.syntax.terms`): the inductive type
+    /// that elaboration declares for it, applied to those of its type
+    /// parameters' logical variables (each `a`'s snapshot type `a` and
+    /// model type `a::model`) that its fields' models mention. It is what
     /// its values are in a trait's logical members (`core.check.trait`).
     #[serde(default)]
-    pub model: Option<String>,
+    pub model: Option<Tm>,
     /// A union (`types.union`): its tag is logical, so it has no `case`
     /// (`core.check.select`) and holds no tag at run time.
     #[serde(default, skip_serializing_if = "terms::omit_false")]
@@ -1612,6 +1691,11 @@ pub struct StructDecl {
     /// Its logical parameters, each with its type over the type parameters
     /// and those before it.
     pub indices: Vec<(String, LogicalTy)>,
+    /// The logical parameters whose types are propositions, which elaboration
+    /// knows from the source: what tells an exact type nothing is a proof
+    /// (`mach.type`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub proof_indices: Vec<String>,
     pub fields: Vec<(String, Ty)>,
     /// The fields whose types are propositions, which elaboration knows
     /// from the source: a proof field's snapshot is the proof
@@ -1633,11 +1717,13 @@ pub struct StructDecl {
     /// (`core.check.drop-def`).
     #[serde(default)]
     pub drop: Option<String>,
-    /// The inductive type elaboration declares as its structural model
-    /// (`core.syntax.terms`), over the models of its type arguments: what
+    /// Its structural model type (`core.syntax.terms`): the inductive type
+    /// that elaboration declares for it, applied to those of its type
+    /// parameters' logical variables (each `a`'s snapshot type `a` and
+    /// model type `a::model`) that its fields' models mention. It is what
     /// its values are in a trait's logical members (`core.check.trait`).
     #[serde(default)]
-    pub model: Option<String>,
+    pub model: Option<Tm>,
     /// Its own model, from its `Model` implementation, which replaces the
     /// structural one wherever the struct is modeled
     /// (`types.logical.model.replace`).
@@ -1661,6 +1747,13 @@ pub struct StructDecl {
 }
 
 impl StructDecl {
+    /// The logical parameters that are no proofs, as positions
+    /// (`Kernel.valueArgs`).
+    pub fn values(&self) -> Vec<usize> {
+        let value = |i: &usize| !self.proof_indices.contains(&self.indices[*i].0);
+        (0..self.indices.len()).filter(value).collect()
+    }
+
     /// The number that the struct is declared aligned to, at the type
     /// arguments `types`, where it is known.
     pub fn align_number(&self, types: &[(String, Ty)]) -> Option<u64> {
@@ -1689,6 +1782,10 @@ pub struct OwnModel {
     pub ty: Tm,
     #[serde(rename = "fn")]
     pub r#fn: String,
+    /// The form of `ty` over the struct's type parameters
+    /// (`core.type.logical`).
+    #[serde(default, skip_serializing_if = "Form::omit")]
+    pub form: Form,
 }
 
 /// A trait as the logic sees it: the family of the types of its logical
@@ -1818,7 +1915,7 @@ fn prelude_parts() -> &'static (Program, std::sync::Arc<proverb_store::terms::St
         std::sync::OnceLock::new();
     PRELUDE.get_or_init(|| {
         let mut st = proverb_store::terms::Store::new();
-        let program = terms::with_store(&mut st, || {
+        let program: Program = terms::with_store(&mut st, || {
             serde_json::from_str(include_str!("../../../../litmus-chapter13/prelude.json"))
         })
         .expect("the exported prelude reads as a program");
@@ -1851,7 +1948,7 @@ pub struct Program {
     /// definitions.
     #[serde(default)]
     pub inductives: LayeredVec<crate::proof_kernel::Inductive>,
-    pub definitions: LayeredVec<Definition>,
+    pub definitions: crate::proof_kernel::Definitions,
     /// The snapshot types of the structs, enums and unions that have one
     /// (`Kernel.Program.snaps`). `inductives` and `definitions` have what the
     /// proof kernel admits for each ([`snaps::SnapDecl`]). A stored library
@@ -1863,11 +1960,11 @@ pub struct Program {
     pub enums: LayeredVec<EnumDecl>,
     pub traits: LayeredVec<TraitDecl>,
     pub impls: LayeredVec<Impl>,
-    pub fns: LayeredVec<(String, FnSig)>,
+    pub fns: Signatures,
     /// Erased functions that must have a body; they call each other with
     /// no cycle (`fn.erase.body`).
     pub erased_fns: LayeredVec<(String, (FnSig, Option<Stmt>))>,
-    pub bodies: LayeredVec<(String, Stmt)>,
+    pub bodies: Bodies,
     #[serde(default)]
     pub statics: LayeredVec<StaticDecl>,
     /// The standard library's declarations bound to the prelude's by
@@ -1973,12 +2070,14 @@ impl Program {
     ) -> Result<Program, String> {
         let mut out = self.without_body_terms(st);
         logic.with_store(st, |env| {
-            for d in &mut out.definitions {
+            let mut defs = std::mem::take(&mut out.definitions).into_vec();
+            for d in &mut defs {
                 if env.is_proof(d)? {
                     d.value = crate::proof_kernel::Term::Sort { level: 0 }.into();
                     d.opaque_body = true;
                 }
             }
+            out.definitions = defs.into();
             Ok::<(), String>(())
         })?;
         Ok(out)
@@ -2028,18 +2127,15 @@ impl Program {
             pointer_width: self.pointer_width,
             scalar_align: self.scalar_align,
             inductives: self.inductives.into_suffix(base.inductives.len()).collect(),
-            definitions: self
-                .definitions
-                .into_suffix(base.definitions.len())
-                .collect(),
+            definitions: self.definitions.suffix(base.definitions.len()),
             snaps: self.snaps.into_suffix(base.snaps.len()).collect(),
             structs: self.structs.into_suffix(base.structs.len()).collect(),
             enums: self.enums.into_suffix(base.enums.len()).collect(),
             traits: self.traits.into_suffix(base.traits.len()).collect(),
             impls: self.impls.into_suffix(base.impls.len()).collect(),
-            fns: self.fns.into_suffix(base.fns.len()).collect(),
+            fns: self.fns.suffix(base.fns.len()),
             erased_fns: self.erased_fns.into_suffix(base.erased_fns.len()).collect(),
-            bodies: self.bodies.into_suffix(base.bodies.len()).collect(),
+            bodies: self.bodies.suffix(base.bodies.len()),
             statics: self.statics.into_suffix(base.statics.len()).collect(),
             bound: self.bound.into_suffix(base.bound.len()).collect(),
             reserved: self.reserved.into_suffix(base.reserved.len()).collect(),
@@ -2069,30 +2165,75 @@ impl Program {
         self.statics.freeze();
     }
 
+    /// Make a copy of the program, and a comparison with one, cost only
+    /// what differs: its own declarations move to shared pages, and the
+    /// library's stay as they are.
+    pub fn share_clients(&mut self) {
+        let Program {
+            pointer_width: _,
+            scalar_align: _,
+            inductives,
+            definitions,
+            snaps,
+            structs,
+            enums,
+            traits,
+            impls,
+            fns,
+            erased_fns,
+            bodies,
+            statics,
+            bound,
+            reserved,
+            scope_trait: _,
+            scope_trait_mut: _,
+        } = self;
+        inductives.share_clients();
+        definitions.share_clients();
+        snaps.share_clients();
+        structs.share_clients();
+        enums.share_clients();
+        traits.share_clients();
+        impls.share_clients();
+        fns.share_clients();
+        erased_fns.share_clients();
+        bodies.share_clients();
+        statics.share_clients();
+        bound.share_clients();
+        reserved.share_clients();
+    }
+
     /// Every declaration retained from a checked library, in order.
     /// Test before deriving any local declarations or skipping checks.
     pub(super) fn extends_library(&self, base: &Program) -> bool {
-        // a base that names no width, as the prelude, is for every target
-        (base.pointer_width.is_none()
-            || (self.pointer_width == base.pointer_width && self.scalar_align == base.scalar_align))
-            && self.inductives.starts_with(&base.inductives)
-            && self.definitions.starts_with(&base.definitions)
-            && self.snaps.starts_with(&base.snaps)
-            && self.structs.starts_with(&base.structs)
-            && self.enums.starts_with(&base.enums)
-            && self.traits.starts_with(&base.traits)
-            && self.impls.starts_with(&base.impls)
-            && self.fns.starts_with(&base.fns)
-            && self.erased_fns.starts_with(&base.erased_fns)
-            && self.bodies.starts_with(&base.bodies)
-            && self.statics.starts_with(&base.statics)
-            && self.bound.starts_with(&base.bound)
-            && self.reserved.starts_with(&base.reserved)
+        let keeps = |mine: &Option<String>, base: &Option<String>| base.is_none() || mine == base;
+        let extends = || {
+            // a base that names no width, as the prelude, is for every target
+            (base.pointer_width.is_none()
+                || (self.pointer_width == base.pointer_width
+                    && self.scalar_align == base.scalar_align))
+                && keeps(&self.scope_trait, &base.scope_trait)
+                && keeps(&self.scope_trait_mut, &base.scope_trait_mut)
+                && self.inductives.starts_with(&base.inductives)
+                && self.definitions.starts_with(&base.definitions)
+                && self.snaps.starts_with(&base.snaps)
+                && self.structs.starts_with(&base.structs)
+                && self.enums.starts_with(&base.enums)
+                && self.traits.starts_with(&base.traits)
+                && self.impls.starts_with(&base.impls)
+                && self.fns.starts_with(&base.fns)
+                && self.erased_fns.starts_with(&base.erased_fns)
+                && self.bodies.starts_with(&base.bodies)
+                && self.statics.starts_with(&base.statics)
+                && self.bound.starts_with(&base.bound)
+                && self.reserved.starts_with(&base.reserved)
+        };
+        exactly(extends)
     }
 
     pub fn linked_after(mut self, library: &Program) -> Program {
         let fns: std::collections::HashSet<&str> =
-            library.fns.iter().map(|(n, _)| n.as_str()).collect();
+            library.fns.names().map(String::as_str).collect();
         let inductives: std::collections::HashSet<&str> =
             library.inductives.iter().map(|i| i.name.as_str()).collect();
         self.fns.retain(|(n, _)| !fns.contains(n.as_str()));
@@ -2311,17 +2452,22 @@ mod consts;
 pub mod context;
 pub mod erase;
 pub mod error;
+pub mod exact;
 pub mod fill;
+pub mod form;
 pub mod founded;
 mod functions;
 pub use functions::Functions;
 pub mod ids;
 pub mod kernel;
 pub mod layout;
+pub mod lookup;
 pub mod lower;
 pub mod mentions;
 mod names;
+mod naming;
 pub mod print;
+mod retyped;
 pub mod snaps;
 pub mod terms;
 pub mod tree;

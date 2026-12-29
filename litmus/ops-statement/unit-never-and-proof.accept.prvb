@@ -1,0 +1,18 @@
+//~ question: May a statement give `()`, a proof, or never end?
+//~ spec: ops.statement.value
+//~ rfc: 0146
+
+fn nothing() {}
+
+logic fn learn(n: u32, k: u32, h: @(n === k)) -> @(k === n) { _ }
+
+fn main() -> u32 {
+    let mut x: u32 = 1;
+    nothing();
+    x = 2;
+    learn(x, 2, _);
+    if x == 2 { return 0; };
+    1
+}
+
+//~ run: main() => 0

@@ -1,0 +1,13 @@
+{
+  "question": "Is a mutable tuple of permissions found from separate permissions?",
+  "spec": [
+    "perm.tuple.parts"
+  ],
+  "rfc": "0049",
+  "issue": "issues/drop-needs-and-gives.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::perm::Fungible;\n\n#[derive(Phantom, Fungible)]\npub struct Journal { _seal: () }\n\n#[derive(Phantom, Fungible)]\npub struct Cache { _seal: () }\n\nfn both() needs(&mut (Journal, Cache)) {}\npub fn client() needs(&mut Journal, &mut Cache) { both(); }\n"
+  }
+}

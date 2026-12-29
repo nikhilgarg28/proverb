@@ -1,0 +1,17 @@
+{
+  "question": "Can more reads be started than there are places for?",
+  "spec": [
+    "std.io.many"
+  ],
+  "rfc": "0151",
+  "issue": "issues/runtimes-io-and-simulation.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::fs::File;\nuse std::io::IoError;\n\nfn load(f: &File, pages: &mut [[u8; 4096]], offsets: &[u64]) -> Result<(), (usize, IoError)> needs(&mut Suspend) {\n    f.read_many(&mut pages, &offsets)\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "offsets.len()"
+  }
+}

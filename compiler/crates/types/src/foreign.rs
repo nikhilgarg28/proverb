@@ -233,7 +233,7 @@ pub(crate) fn types(reader: &Reader<'_>, values: &Values<'_>) -> Vec<(FileId, Di
             ));
         }
     }
-    for item in &reader.resolved().world.items {
+    for (_, item) in reader.resolved().world.items.iter() {
         if matches!(
             item.kind,
             proverb_resolve::ItemKind::Perm | proverb_resolve::ItemKind::Prop
@@ -297,8 +297,8 @@ pub(crate) fn trusted_roots(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Di
     });
     let mut errors = vec![];
     let mut held = FastMap::default();
-    for f in &sigs.fns {
-        if sigs.done(f.file) || start == Some((f.file, f.node)) {
+    for f in sigs.pending_functions() {
+        if start == Some((f.file, f.node)) {
             continue;
         }
         let decl = reader.node(f.file, f.node);

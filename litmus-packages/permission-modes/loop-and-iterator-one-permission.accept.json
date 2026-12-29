@@ -1,0 +1,13 @@
+{
+  "question": "May the body of a loop use the permission that the iterator borrows for each step?",
+  "spec": [
+    "gen.trait.perm.modes"
+  ],
+  "rfc": "0049",
+  "issue": "issues/drop-needs-and-gives.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::perm::Fungible;\n\n#[derive(Phantom, Fungible)]\npub struct Journal { _seal: () }\n\nuse std::iter::Iterator;\nuse std::logical::ModelOf;\n\npub struct Rows { left: usize }\nimpl Iterator for Rows {\n    type Item = usize;\n    type Needs = ();\n    type NeedsMut = Journal;\n    logic fn step(b: ModelOf<Self>, item: ModelOf<Option<usize>>, a: ModelOf<Self>) -> Prop { True }\n    logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop { True }\n    logic fn within_start(o: ModelOf<Self>) -> @(True) { _ }\n    logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<usize>>,\n        a: ModelOf<Self>, w: @(True), s: @(True)) -> @(True) { _ }\n    fn next(&mut self) -> (item: Option<usize>) needs(&Needs, &mut NeedsMut)\n        gives(@(unfold!(Self::step(self, item, final!(self)))))\n    {\n        if self.left == 0 { return None; }\n        self.left = self.left - 1;\n        Some(self.left)\n    }\n}\nfn note() needs(&mut Journal) {}\npub fn client(rows: Rows) needs(&mut Journal) { for x in rows { note(); } }\n"
+  }
+}

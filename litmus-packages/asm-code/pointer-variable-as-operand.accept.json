@@ -1,0 +1,17 @@
+{
+  "question": "On x86-64, may an instruction name a variable that holds a pointer?",
+  "spec": [
+    "asm.operand",
+    "core.asm.mem.ptr"
+  ],
+  "rfc": "0158",
+  "issue": "issues/asm-pointers-core.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::mov;\nfn address(q: Ptr<u8>) -> (r: u64)\n    gives(@(r === q.addr()))\n{\n    let p = q;\n    asm x86_64 {\n        mov(&mut rax, p);\n        rax.get()\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

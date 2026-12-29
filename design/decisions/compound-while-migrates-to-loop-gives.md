@@ -7,3 +7,4 @@
 - **Serves:** —
 - **Recorded in:** **notes only**
 - **Audit:** ELAB-2 (ch40 promises `else` knows `!C`)
+- **Superseded by:** [facts-every-exit-has-are-known-after](facts-every-exit-has-are-known-after.md)

@@ -1,11 +1,11 @@
 //! Differential check for collecting only selected report bridges.
-//! Use fresh verification state on both sides. Comparing every packed
-//! body must not populate the live session's lazy plan or artifact caches.
+//! Use fresh verification state on both sides. Comparing every body must
+//! not populate the live session's lazy plan or artifact caches.
 use super::{Failure, HarnessOptions, Options, Result, Test, Timings, publish_reports};
-use proverb_codegen::{ImageDefinition, Prepared, UnitRequest, VerifiedProgram};
+use proverb_codegen::{ImageDefinition, Prepared, Unit, UnitRequest, VerifiedProgram};
 use proverb_erase::{
     Program,
-    chapter13::{Checked13, Erasure},
+    chapter13::{Checked13, Entries, Erasure, Policy},
 };
 use std::collections::BTreeMap;
 
@@ -14,7 +14,7 @@ enum Selection {
     Unavailable(String),
     Aot,
     Native {
-        functions: BTreeMap<String, Vec<u8>>,
+        functions: BTreeMap<String, Unit>,
         data: BTreeMap<String, ImageDefinition>,
     },
 }
@@ -46,11 +46,8 @@ fn selection(ir: Program, selected: &[Test]) -> Result<Selection> {
     };
     let mut functions = BTreeMap::new();
     for unit in units {
-        let bytes = unit
-            .plan()
-            .and_then(|plan| plan.pack().ok())
-            .ok_or_else(|| Failure::mismatch("projected packed unit"))?;
-        if functions.insert(unit.symbol(), bytes).is_some() {
+        let plan = (unit.plan()).ok_or_else(|| Failure::mismatch("projected unit"))?;
+        if functions.insert(unit.symbol(), plan.unit()).is_some() {
             return Err(Failure::mismatch("projected function symbols"));
         }
     }
@@ -76,15 +73,33 @@ pub(super) fn verify_projection(
     if selected.is_empty() {
         return Ok(());
     }
-    let roots = selected.iter().map(|t| t.path.as_str()).collect::<Vec<_>>();
+    let fns = &checked.program().fns;
+    let roots: Vec<_> = super::bridge_indices(&selected, fns.names().map(String::as_str))?
+        .into_iter()
+        .map(|i| fns[i].0.as_str())
+        .collect();
     let (instances, native) = timings.measure("verify-projection", || {
-        let mut projected = Erasure::new(checked, options.target, options.specialization())
-            .and_then(|plan| plan.collect_roots(&roots, 1))
+        // A member that only an unselected test calls has an entry in the
+        // whole program's tables and none in the projection's. Compare the
+        // two with every entry present.
+        let policy = Policy {
+            entries: Entries::All,
+            ..options.erasure()
+        };
+        let plan = Erasure::new(checked, options.target, policy);
+        let (mut whole, mut projected) = plan
+            .and_then(|plan| {
+                Ok((
+                    plan.collect(options.threads)?,
+                    plan.collect_roots(&roots, 1)?,
+                ))
+            })
             .map_err(|_| Failure::mismatch("projected erasure"))?;
         let instances = projected.functions.len();
+        publish_reports(&mut whole, tests)?;
         publish_reports(&mut projected, &selected)?;
         let actual = selection(projected, &selected)?;
-        if actual != selection(batch.clone(), &selected)? {
+        if actual != selection(whole, &selected)? {
             return Err(Failure::mismatch("selected runtime closure"));
         }
         Ok((instances, matches!(actual, Selection::Native { .. })))

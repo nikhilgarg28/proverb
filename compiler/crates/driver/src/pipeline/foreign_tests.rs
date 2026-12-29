@@ -17,7 +17,8 @@ fn compile(src: &str, workers: usize) -> Program {
         target,
         workers,
         |resolved, sigs| {
-            super::foreign_interface(resolved, sigs, false)
+            let all = vec![true; resolved.world.files.len()];
+            super::foreign_interface(resolved, sigs, &all, false)
                 .unwrap_or_else(|e| panic!("{}", e.message))
         },
         |checked, _, foreign| {

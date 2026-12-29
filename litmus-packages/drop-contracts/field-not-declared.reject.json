@@ -1,0 +1,17 @@
+{
+  "question": "Must a struct with a field that is not Discard say what it is?",
+  "spec": [
+    "values.drop.fields"
+  ],
+  "rfc": "0049",
+  "issue": "issues/drop-needs-and-gives.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "pub struct File { fd: i32 }\nimpl Drop for File {\n    type Needs = (Globals, Abort);\n    type NeedsMut = ();\n    type Gives = ();\n    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { close_fd(self.fd) }\n}\nfn close_fd(fd: i32) needs(&Globals, &Abort) {}\nfn open() -> File needs(&Globals) { File { fd: 3 } }\n\npub struct Session { f: File, id: u32 }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "has a field that is not `Discard`"
+  }
+}

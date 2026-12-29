@@ -1,0 +1,14 @@
+{
+  "question": "Can a program limit how many of its fibers do something at once?",
+  "spec": [
+    "cancel.report",
+    "suspend.primitive"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Semaphore, Stop};\n\nfn with_a_place(places: &Semaphore, n: u32) -> Result<u32, Stop> needs(&mut Suspend, &Deadlock) {\n    let place = places.acquire()?;\n    let m = n.wrapping_add(1);\n    place.release();\n    Ok(m)\n}\n"
+  }
+}

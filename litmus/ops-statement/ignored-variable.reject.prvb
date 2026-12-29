@@ -1,0 +1,9 @@
+//~ question: Is a statement that only names a variable rejected?
+//~ spec: ops.statement.value
+//~ rfc: 0146
+
+fn main() -> u32 {
+    let x: u32 = 3;
+    x; //~ error[P0289]: `u32`
+    x
+}

@@ -310,6 +310,15 @@ impl<K: Ord + Clone> LayeredSet<K> {
         self.0.insert(k, ()).is_none()
     }
 
+    /// Whether `k` was a member.
+    pub fn remove<Q>(&mut self, k: &Q) -> bool
+    where
+        K: Borrow<Q>,
+        Q: Ord + ?Sized,
+    {
+        self.0.remove(k).is_some()
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = &K> {
         self.0.keys()
     }
@@ -367,18 +376,170 @@ impl<'de, K: Ord + Clone + Deserialize<'de>> Deserialize<'de> for LayeredSet<K> 
     }
 }
 
+/// Most lists are built and consumed once. Only explicitly shared
+/// client layers pay for a page tree. A mutation requiring a contiguous
+/// slice detaches that layer, while point updates keep it paged.
+#[derive(Clone)]
+enum Tail<T> {
+    Dense(Vec<T>),
+    Shared(Pages<T>),
+}
+impl<T: Clone> Tail<T> {
+    fn len(&self) -> usize {
+        match self {
+            Self::Dense(v) => v.len(),
+            Self::Shared(v) => v.len(),
+        }
+    }
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    fn get(&self, i: usize) -> Option<&T> {
+        match self {
+            Self::Dense(v) => v.get(i),
+            Self::Shared(v) => v.get(i),
+        }
+    }
+    fn at_mut(&mut self, i: usize) -> &mut T {
+        match self {
+            Self::Dense(v) => &mut v[i],
+            Self::Shared(v) => &mut v[i],
+        }
+    }
+    fn push(&mut self, row: T) {
+        match self {
+            Self::Dense(v) => v.push(row),
+            Self::Shared(v) => v.push(row),
+        }
+    }
+    fn swap_remove(&mut self, i: usize) -> T {
+        match self {
+            Self::Dense(v) => v.swap_remove(i),
+            Self::Shared(v) => v.swap_remove(i),
+        }
+    }
+    fn dense(&mut self) -> &mut Vec<T> {
+        if let Self::Shared(p) = self {
+            *self = Self::Dense(p.iter().cloned().collect());
+        }
+        let Self::Dense(vec) = self else {
+            unreachable!()
+        };
+        vec
+    }
+    fn into_vec(self) -> Vec<T> {
+        match self {
+            Self::Dense(v) => v,
+            Self::Shared(v) => v.iter().cloned().collect(),
+        }
+    }
+    fn iter(&self) -> Clients<'_, T> {
+        Clients {
+            tail: self,
+            range: 0..self.len(),
+        }
+    }
+}
+pub struct Clients<'a, T> {
+    tail: &'a Tail<T>,
+    range: std::ops::Range<usize>,
+}
+impl<'a, T: Clone> Iterator for Clients<'a, T> {
+    type Item = &'a T;
+    fn next(&mut self) -> Option<Self::Item> {
+        self.tail.get(self.range.next()?)
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.range.size_hint()
+    }
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        self.tail.get(self.range.nth(n)?)
+    }
+}
+impl<T: Clone> DoubleEndedIterator for Clients<'_, T> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.tail.get(self.range.next_back()?)
+    }
+}
+impl<T: Clone> ExactSizeIterator for Clients<'_, T> {}
+impl<T: Clone> std::iter::FusedIterator for Clients<'_, T> {}
+
+/// Move each row `i` to place `to[i]`; `to` holds every place once.
+pub fn place<T>(rows: &mut [T], mut to: Vec<usize>) {
+    assert_eq!(rows.len(), to.len());
+    for i in 0..rows.len() {
+        while to[i] != i {
+            let j = to[i];
+            rows.swap(i, j);
+            to.swap(i, j);
+        }
+    }
+}
+
 /// A list whose items are a frozen, shared base and those added after it.
 #[derive(Clone)]
 pub struct LayeredVec<T> {
-    base: Arc<Vec<T>>,
-    own: Vec<T>,
+    base: Layer<Arc<Vec<T>>>,
+    own: Layer<Tail<T>>,
 }
 
 impl<T: Clone> LayeredVec<T> {
     pub fn new() -> Self {
         LayeredVec {
-            base: Arc::default(),
-            own: Vec::new(),
+            base: Layer::new(Arc::default()),
+            own: Layer::new(Tail::Dense(Vec::new())),
+        }
+    }
+
+    /// Every position at which the lists differ, in order, with those that
+    /// only the longer one has. Return None unless they have the same frozen
+    /// prefix, and suffixes that are shared or of which one is empty.
+    pub fn client_changes(&self, other: &Self) -> Option<Vec<usize>>
+    where
+        T: Eq,
+    {
+        if !Arc::ptr_eq(&self.base, &other.base) {
+            return None;
+        }
+        match (&*self.own, &*other.own) {
+            (Tail::Shared(a), Tail::Shared(b)) => {
+                let mut result = vec![];
+                a.differences(b, self.base.len(), &mut result);
+                Some(result)
+            }
+            (a, b) if a.is_empty() || b.is_empty() => {
+                Some((self.base.len()..self.len().max(other.len())).collect())
+            }
+            _ => None,
+        }
+    }
+
+    /// Every position at which the lists differ, in order, with those that
+    /// only the longer one has. Rows of a shared frozen prefix are not
+    /// compared.
+    pub fn changed_positions(&self, other: &Self) -> Vec<usize>
+    where
+        T: Eq,
+    {
+        self.client_changes(other).unwrap_or_else(|| {
+            (self.shared_prefix_len(other)..self.len().max(other.len()))
+                .filter(|&i| self.get(i) != other.get(i))
+                .collect()
+        })
+    }
+
+    pub fn shared_clients(&self) -> bool {
+        matches!(*self.own, Tail::Shared(_))
+    }
+
+    /// Make forks of the client suffix constant time without changing
+    /// the identity or boundary of the library prefix.
+    pub fn share_clients(&mut self) {
+        // the same rows, so their index stays
+        if let Tail::Dense(v) = &mut self.own.rows
+            && !v.is_empty()
+        {
+            self.own.rows = Tail::Shared(std::mem::take(v).into());
         }
     }
 
@@ -387,7 +548,17 @@ impl<T: Clone> LayeredVec<T> {
         if self.own.is_empty() {
             return;
         }
-        self.base = Arc::new(std::mem::take(self.make_mut()));
+        if self.base.is_empty() {
+            // the rows keep their places, so their index stays
+            let own = std::mem::replace(&mut self.own, Layer::new(Tail::Dense(Vec::new())));
+            self.base = own.map(|rows| Arc::new(rows.into_vec()));
+            return;
+        }
+        let all = std::mem::take(self.make_mut());
+        *self = LayeredVec {
+            base: Layer::new(Arc::new(all)),
+            own: Layer::new(Tail::Dense(Vec::new())),
+        };
     }
 
     /// `first`'s items, then this list's own: shared, not copied, when
@@ -406,7 +577,7 @@ impl<T: Clone> LayeredVec<T> {
     /// the frozen library when the boundary is at or past its end.
     pub fn into_suffix(self, prefix: usize) -> impl Iterator<Item = T> {
         if let Some(skip) = prefix.checked_sub(self.base.len()) {
-            self.own.into_iter().skip(skip)
+            self.own.rows.into_vec().into_iter().skip(skip)
         } else {
             self.into_iter().skip(prefix)
         }
@@ -414,28 +585,8 @@ impl<T: Clone> LayeredVec<T> {
 
     /// A consumer retaining a projection of the suffix can compare the
     /// frozen prefix by identity, without visiting the library again.
-    pub fn layers(&self) -> (&Arc<Vec<T>>, &[T]) {
-        (&self.base, &self.own)
-    }
-
-    /// Hold the frozen layer by identity and copy only selected client
-    /// rows. A different frozen layer conservatively misses even if equal.
-    pub fn select_clients(&self, select: impl Fn(&T) -> bool) -> Self {
-        Self {
-            base: self.base.clone(),
-            own: self.own.iter().filter(|row| select(row)).cloned().collect(),
-        }
-    }
-
-    pub fn matches_clients(&self, current: &Self, select: impl Fn(&T) -> bool) -> bool
-    where
-        T: Eq,
-    {
-        Arc::ptr_eq(&self.base, &current.base)
-            && self
-                .own
-                .iter()
-                .eq(current.own.iter().filter(|row| select(row)))
+    pub fn layers(&self) -> (&Arc<Vec<T>>, Clients<'_, T>) {
+        (&self.base, self.own.iter())
     }
 
     /// Retain just the frozen layer for identity comparisons. The client
@@ -443,7 +594,7 @@ impl<T: Clone> LayeredVec<T> {
     pub fn frozen_prefix(&self) -> Self {
         Self {
             base: self.base.clone(),
-            own: Vec::new(),
+            own: Layer::new(Tail::Dense(Vec::new())),
         }
     }
 
@@ -469,14 +620,15 @@ impl<T: Clone> LayeredVec<T> {
     /// much as the whole list when something else shares its base.
     pub fn make_mut(&mut self) -> &mut Vec<T> {
         if !self.base.is_empty() {
-            let mut all = Arc::unwrap_or_clone(std::mem::take(&mut self.base));
-            all.append(&mut self.own);
-            self.own = all;
+            let base = std::mem::replace(&mut self.base, Layer::new(Arc::default()));
+            let mut all = Arc::unwrap_or_clone(base.rows);
+            all.append(self.own.edit().dense());
+            self.own = Layer::new(Tail::Dense(all));
         }
-        &mut self.own
+        self.own.edit().dense()
     }
 
-    pub fn iter(&self) -> std::iter::Chain<std::slice::Iter<'_, T>, std::slice::Iter<'_, T>> {
+    pub fn iter(&self) -> std::iter::Chain<std::slice::Iter<'_, T>, Clients<'_, T>> {
         self.base.iter().chain(self.own.iter())
     }
 
@@ -486,7 +638,7 @@ impl<T: Clone> LayeredVec<T> {
         if let Some(i) = self.own.iter().position(&mut which)
             && !self.base.iter().any(&mut which)
         {
-            return Some(&mut self.own[i]);
+            return Some(self.own_at(i));
         }
         self.make_mut().iter_mut().find(|x| which(x))
     }
@@ -494,7 +646,7 @@ impl<T: Clone> LayeredVec<T> {
     /// Mutate only the values appended since freezing. Iterating the
     /// complete table mutably would unnecessarily detach the base.
     pub fn suffix_mut(&mut self) -> &mut [T] {
-        &mut self.own
+        self.own.edit().dense()
     }
 
     pub fn iter_mut(&mut self) -> std::slice::IterMut<'_, T> {
@@ -521,11 +673,37 @@ impl<T: Clone> LayeredVec<T> {
     }
 
     pub fn last(&self) -> Option<&T> {
-        self.own.last().or_else(|| self.base.last())
+        self.own.iter().next_back().or_else(|| self.base.last())
     }
 
     pub fn push(&mut self, item: T) {
-        self.own.push(item)
+        let last = self.own.len();
+        self.own.edit_at([last], last).push(item)
+    }
+
+    /// One of the items added after the base, to change.
+    fn own_at(&mut self, i: usize) -> &mut T {
+        let len = self.own.len();
+        self.own.edit_at([i], len).at_mut(i)
+    }
+
+    pub fn set(&mut self, i: usize, item: T) {
+        self[i] = item
+    }
+
+    /// Take away an item added after the base. The last one stands in its
+    /// place then.
+    pub fn swap_remove(&mut self, i: usize) -> T {
+        let i = i.checked_sub(self.base.len()).expect("an item of its own");
+        let len = self.own.len();
+        self.own.edit_at([i, len - 1], len).swap_remove(i)
+    }
+
+    /// Take away the items added after the base from `len` on.
+    pub fn truncate(&mut self, len: usize) {
+        while self.len() > len {
+            self.swap_remove(self.len() - 1);
+        }
     }
 
     pub fn clear(&mut self) {
@@ -536,7 +714,7 @@ impl<T: Clone> LayeredVec<T> {
     /// keeps all of its own.
     pub fn retain(&mut self, mut keep: impl FnMut(&T) -> bool) {
         if self.base.iter().all(&mut keep) {
-            self.own.retain(keep);
+            self.own.edit().dense().retain(keep);
         } else {
             self.make_mut().retain(keep);
         }
@@ -544,6 +722,25 @@ impl<T: Clone> LayeredVec<T> {
 
     pub fn to_vec(&self) -> Vec<T> {
         self.iter().cloned().collect()
+    }
+
+    /// The items whose key is `key`, in order ([`Keyed`]).
+    pub fn with_key(&self, key: u64) -> impl Iterator<Item = &T>
+    where
+        T: Keyed,
+    {
+        self.positions_with_key(key).map(|i| &self[i])
+    }
+
+    /// Where the items whose key is `key` stand, in order.
+    pub fn positions_with_key(&self, key: u64) -> impl Iterator<Item = usize>
+    where
+        T: Keyed,
+    {
+        let first = self.base.len();
+        let base = (self.base).places(key, |rows| rows.iter(), |rows, i| rows.get(i));
+        let own = (self.own).places(key, |rows| rows.iter(), |rows, i| rows.get(i));
+        base.chain(own.map(move |i| first + i))
     }
 }
 
@@ -556,8 +753,8 @@ impl<T: Clone> Default for LayeredVec<T> {
 impl<T: Clone> From<Vec<T>> for LayeredVec<T> {
     fn from(own: Vec<T>) -> Self {
         LayeredVec {
-            base: Arc::default(),
-            own,
+            base: Layer::new(Arc::default()),
+            own: Layer::new(Tail::Dense(own)),
         }
     }
 }
@@ -572,15 +769,18 @@ impl<T: Clone> std::ops::Index<usize> for LayeredVec<T> {
 impl<T: Clone> std::ops::IndexMut<usize> for LayeredVec<T> {
     fn index_mut(&mut self, i: usize) -> &mut T {
         match i.checked_sub(self.base.len()) {
-            None => &mut Arc::make_mut(&mut self.base)[i],
-            Some(j) => &mut self.own[j],
+            None => {
+                let len = self.base.len();
+                &mut Arc::make_mut(self.base.edit_at([i], len))[i]
+            }
+            Some(j) => self.own_at(j),
         }
     }
 }
 
 impl<T: Clone> Extend<T> for LayeredVec<T> {
     fn extend<I: IntoIterator<Item = T>>(&mut self, items: I) {
-        self.own.extend(items)
+        self.own.edit().dense().extend(items)
     }
 }
 
@@ -600,7 +800,7 @@ impl<T: Clone> IntoIterator for LayeredVec<T> {
 
 impl<'a, T: Clone> IntoIterator for &'a LayeredVec<T> {
     type Item = &'a T;
-    type IntoIter = std::iter::Chain<std::slice::Iter<'a, T>, std::slice::Iter<'a, T>>;
+    type IntoIter = std::iter::Chain<std::slice::Iter<'a, T>, Clients<'a, T>>;
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
     }
@@ -620,9 +820,14 @@ impl<T: Clone + PartialEq> PartialEq for LayeredVec<T> {
             return false;
         }
         if self.base.len() == other.base.len() {
-            // Arc equality can skip a shared frozen library for Eq rows.
-            // Keep PartialEq semantics (e.g. NaN) and compare client rows.
-            self.base == other.base && self.own == other.own
+            // Arc equality can skip a shared frozen library, and shared
+            // pages of client rows, for Eq rows. Keep PartialEq semantics
+            // (e.g. NaN) for the others.
+            self.base.rows == other.base.rows
+                && match (&*self.own, &*other.own) {
+                    (Tail::Shared(a), Tail::Shared(b)) => a == b,
+                    (a, b) => a.iter().eq(b.iter()),
+                }
         } else {
             self.iter().eq(other.iter())
         }
@@ -657,6 +862,50 @@ impl<'de, T: Clone + Deserialize<'de>> Deserialize<'de> for LayeredVec<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rows_move_to_their_places() {
+        for (to, expected) in [
+            (vec![], ""),
+            (vec![0, 1, 2, 3], "abcd"),
+            (vec![1, 2, 3, 0], "dabc"),
+            (vec![3, 0, 2, 1], "bdca"),
+            (vec![1, 0, 3, 2], "badc"),
+        ] {
+            let mut rows: Vec<_> = "abcd".chars().take(to.len()).collect();
+            place(&mut rows, to);
+            assert_eq!(rows.into_iter().collect::<String>(), expected);
+        }
+    }
+
+    /// Lists that share a frozen base, or shared pages after it, give the
+    /// same answer as two lists that share nothing.
+    #[test]
+    fn changed_positions_cover_both_lengths() {
+        let mut base: LayeredVec<u32> = (0..3).collect();
+        base.freeze();
+        let with = |own: &[u32]| {
+            let mut list = base.clone();
+            own.iter().for_each(|&n| list.push(n));
+            list
+        };
+        let apart = |list: &LayeredVec<u32>| list.iter().copied().collect::<LayeredVec<_>>();
+        for (own, other, expected) in [
+            (vec![], vec![], vec![]),
+            (vec![7, 8], vec![7, 8], vec![]),
+            (vec![7, 9], vec![7, 8], vec![4]),
+            (vec![7], vec![7, 8, 9], vec![4, 5]),
+            (vec![6, 8, 9], vec![7, 8], vec![3, 5]),
+        ] {
+            let (mut own, mut other) = (with(&own), with(&other));
+            assert_eq!(own.changed_positions(&other), expected);
+            assert_eq!(apart(&own).changed_positions(&apart(&other)), expected);
+            own.share_clients();
+            other.share_clients();
+            assert_eq!(own.changed_positions(&other), expected);
+            assert_eq!(own.client_changes(&other), Some(expected));
+        }
+    }
 
     #[test]
     fn first_freeze_moves_entries_and_clones_share_them() {
@@ -768,6 +1017,125 @@ mod tests {
 
     /// A list after a frozen one shares it; changing an item copies.
     #[test]
+    fn client_updates_preserve_the_prefix_and_older_readers() {
+        let mut library = LayeredVec::from(vec![0, 1]);
+        library.freeze();
+        let mut a = LayeredVec::from((2..1100).collect::<Vec<_>>()).after(&library);
+        a.share_clients();
+        let mut b = a.clone();
+        b[1051] = 7;
+        assert_eq!(b.shared_prefix_len(&a), 2);
+        assert_eq!(a.client_changes(&b), Some(vec![1051]));
+        assert_eq!(b.client_changes(&b), Some(vec![]));
+        assert_eq!(a[1051], 1051);
+        assert_eq!(b.layers().1.nth(1049), Some(&7));
+        assert_eq!(b.iter().next_back(), Some(&1099));
+        assert_eq!(a.to_vec(), (0..1100).collect::<Vec<_>>());
+        let mut expected = a.to_vec();
+        expected[1051] = 7;
+        assert_eq!(b, LayeredVec::from(expected.clone()));
+        b.push(1100);
+        expected.push(1100);
+        assert_eq!(b.into_suffix(2).collect::<Vec<_>>(), expected[2..]);
+        assert_eq!(a.len(), 1100);
+    }
+
+    #[derive(Clone, Debug, PartialEq)]
+    struct Row(u64, u32);
+    impl Keyed for Row {
+        fn key(&self) -> u64 {
+            self.0
+        }
+    }
+
+    #[test]
+    fn rows_are_found_by_key_after_every_change() {
+        fn check(l: &LayeredVec<Row>) {
+            for key in 0..6 {
+                let found: Vec<_> = l.with_key(key).cloned().collect();
+                let expected: Vec<_> = l.iter().filter(|r| r.0 == key).cloned().collect();
+                assert_eq!(found, expected, "key {key} of {l:?}");
+            }
+        }
+        let rows = |keys: &[u64], from: u32| -> LayeredVec<Row> {
+            keys.iter().zip(from..).map(|(&k, i)| Row(k, i)).collect()
+        };
+        let mut library = rows(&[1, 2, 1], 0);
+        check(&library);
+        library.freeze();
+        check(&library);
+        let mut l = rows(&[2, 3], 10).after(&library);
+        check(&l);
+        l.push(Row(1, 20));
+        check(&l);
+        l.share_clients();
+        check(&l);
+        let before = l.clone();
+        l[4].0 = 4;
+        check(&l);
+        check(&before);
+        l[0].0 = 5;
+        check(&l);
+        check(&library);
+        l.find_mut(|r| r.1 == 10).unwrap().0 = 0;
+        check(&l);
+        l.suffix_mut()[0].0 = 1;
+        check(&l);
+        l.extend([Row(5, 30)]);
+        check(&l);
+        l.retain(|r| r.0 != 1);
+        check(&l);
+        l.iter_mut().for_each(|r| r.0 = 3);
+        check(&l);
+        l.freeze();
+        check(&l);
+        check(&before);
+        check(&before.frozen_prefix());
+    }
+
+    #[test]
+    fn point_edits_of_a_list_keep_its_index() {
+        fn check(l: &LayeredVec<Row>) {
+            for key in 0..8 {
+                let found: Vec<_> = l.positions_with_key(key).collect();
+                let expected: Vec<_> = (0..l.len()).filter(|&i| l[i].0 == key).collect();
+                assert_eq!(found, expected, "key {key} of {l:?}");
+            }
+        }
+        let mut l: LayeredVec<Row> = (0..40).map(|i| Row(i % 5, i as u32)).collect();
+        l.freeze();
+        l.extend((0..400).map(|i| Row(i % 7, i as u32)));
+        l.share_clients();
+        check(&l);
+        // a generator of the usual kind, so that the edits are the same ones
+        let mut state = 1u64;
+        let mut next = |n: usize| {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 33) as usize % n
+        };
+        let mut earlier = vec![];
+        for step in 0..600 {
+            match next(8) {
+                0 => l.push(Row(next(8) as u64, step)),
+                1 if l.len() > 41 => {
+                    let last = l.swap_remove(40 + next(l.len() - 40));
+                    assert!(last.0 < 8);
+                }
+                2 => earlier.push(l.clone()),
+                3 => l[next(40)].0 = next(8) as u64,
+                _ => {
+                    let at = next(l.len());
+                    l[at].0 = next(8) as u64;
+                }
+            }
+            check(&l);
+        }
+        earlier.iter().for_each(check);
+    }
+
+    #[test]
     fn a_list_after_a_frozen_one_shares_it() {
         let mut first: LayeredVec<u32> = vec![1, 2].into();
         first.freeze();
@@ -789,3 +1157,10 @@ mod tests {
         assert_eq!(l, vec![7].into());
     }
 }
+
+mod index;
+pub use index::Keyed;
+mod layer;
+use layer::Layer;
+mod pages;
+pub use pages::Pages;

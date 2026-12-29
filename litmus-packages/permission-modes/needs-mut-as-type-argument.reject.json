@@ -1,0 +1,18 @@
+{
+  "question": "May generic code give a type that the implementation chooses for its permissions to a type parameter?",
+  "spec": [
+    "gen.trait.perm.modes",
+    "perm.merged"
+  ],
+  "rfc": "0049",
+  "issue": "issues/drop-needs-and-gives.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::perm::Fungible;\n\npub trait Source {\n    type Needs: ?Discard + Fungible;\n    type NeedsMut: ?Discard + Fungible;\n    fn next(&mut self) -> u32 needs(&Needs, &mut NeedsMut);\n}\n\nfn swap<N: ?Discard>(a: &mut N, b: &mut N) {}\npub fn mix<S: Source>(s: &S, a: &mut S::NeedsMut, b: &mut S::NeedsMut) { swap(&mut a, &mut b); }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "unsized"
+  }
+}

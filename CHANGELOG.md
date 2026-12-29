@@ -3,6 +3,14 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-27
+
+### Four more steps for claims (RFC 0174, accepted)
+
+- A claim to nothing can be made and given up, an exchange may use a claim that is only lent, and a lent claim to a state
+  lends its stake (`corp.trait`, `corp.claim`, `env.birth`). Authors of types such as `Arc` need these.
+- On x86-64, a fence for the compiler alone keeps a `Relaxed` read before later stores (`trusted.atomics`).
+
 ## 2026-12-26
 
 ### Which logic bodies proofs see (RFC 0063, accepted, being built)
@@ -11,6 +19,92 @@ only the current rules; the history lives here.
   it from anywhere (`logic.fn.open`, `logic.search.bodies`). In a trait, the trait decides it.
 - `Index::in_bounds` is open, so `v[i]` is proved from what the container says its bound is, and a write to one index
   keeps the others in bounds (`ops.index.bound`).
+
+### Asm code for RISC-V (RFC 0172, accepted)
+
+- Asm code can be written for 64-bit RISC-V, `asm riscv64 [a0 = x] { .. }`, with the names of the calling convention.
+  There are no flags, an address has no index, and loads and stores ask for alignment (`asm.arch`, `asm.reg`,
+  `asm.mem.address`). An assembler that writes one line as two instructions is ruled out (`asm.exact`).
+
+### How a waiting fiber keeps its memory (RFC 0175, accepted)
+
+A function that may wait is cut into pieces, one after each call that may wait, and keeps what it still needs in the fiber's own block. A
+waiting fiber then holds only that, and `std::fiber` can exist on every target. Nothing changes in the source language. Not built.
+
+### Only a test proves a CPU feature (RFC 0171, accepted)
+
+- `has_popcnt()` is the one way to learn that the CPU has `popcnt`. It is the constant `true` where the program is built
+  only for CPUs that have it. Before, proofs knew the feature in such a build without a call (`asm.arch.has`).
+
+### A memory cell records the exact type of its value (RFC 0166, accepted, not built)
+
+- The record of a stored value also says which type it was stored with, logical arguments included (`mach.type`). This
+  closes a soundness hole: a claim to a cell of one type could become one to a cell of another.
+- A type with a value among its arguments that holds typed records, such as `Holding<HeapStake, Heap, x>`, can't be given
+  to a type parameter of a function (`mach.type.arg`, P0336).
+- The core compares a model that is an argument by the type it is the model of (`core.type.logical`).
+
+### `Copy` for generic types (RFC 0162, accepted)
+
+- A generic type that derives `Copy` is `Copy` where its fields are (`types.class.copy.param`), so an `Option<u32>`
+  can be used twice ([chapter 162](spec/162-proposed-copy-for-generic-types.md)).
+
+### Generic code works at `Heap` (RFC 0159, accepted, not built)
+
+- A definition is checked once and works for types that hold typed memory's records, such as `Heap`'s stakes
+  (`logic.level`). Type parameters of types, and those bounded by `Logical`, take them (`logic.level.param`).
+- Any other type parameter takes ordinary types, and P0336 says so ([chapter 159](spec/159-proposed-type-levels.md)).
+
+### Forms of operands in asm code (RFC 0169, accepted, not built)
+
+- The contract of an instruction can refuse an operand that the CPU can't encode, such as a constant for `mul`. The core
+  gets a form for `operand!(s)`, and contracts open such a condition with `unfold!` ([chapter 169](spec/169-proposed-asm-operand-forms.md)).
+
+### Pointers in memory in asm code (RFC 0158, accepted, not built)
+
+- The core gets a form for loading a pointer from memory, where the register gets its `addr()`, and for
+  `rax.ptr(p)`, which takes a pointer out of a register ([chapter 158](spec/158-proposed-asm-pointers.md)).
+
+### Threads and shared memory (RFC 0134, accepted, not built)
+
+- `spawn` starts a thread with what its closure lists, and every thread is joined (`thread.start`, `thread.join`).
+- `&x` means for all threads that `x` doesn't change (`types.borrow.still`). `Send` is on by default, and `Current<t>`
+  is the right to what belongs to one thread.
+- Atomics have all orders, and one that is too weak for its proof is an error (`mach.atomic.step`).
+- `using m.lock() as mut x { .. }` can't deadlock with another lock block (`std.lock.block`, `std.lock.order`).
+- Statics may be shared, and there are `ThreadLocal<T>` and `Lazy<T>`. A type can't own itself through a handle that is
+  shared and open to change (`types.owner.circle`).
+- A closure may name type parameters, as in `[n]<t> |x| ..` ([chapter 134](spec/134-proposed-threads.md)).
+
+### Waiting, fibers and cancelling (RFC 0150, accepted, not built)
+
+- A function that may wait lists `&mut Suspend`, the same one for threads and fibers (`perm.suspend`).
+- Fibers, groups, pools, cancelling and a fair `select` are a library ([chapter 150](spec/150-proposed-waiting-and-fibers.md)).
+- What enters or leaves a `using` block may need permissions (`ops.using.needs`).
+
+### Runtimes, I/O and simulation (RFC 0151, accepted, not built)
+
+- A runtime is a `Policy` and a `Driver`, and std has the rest (`rt.parts`).
+- std gets files, sockets, time, processes and channels, with one `Read` and one `Write`. Printing lists `&mut Suspend`,
+  and `debug!` never waits (`std.io.print`, `text.debug.late`).
+- `sim::check` runs a test with made-up time, network and disk, and replays it from its seed
+  ([chapter 151](spec/151-proposed-runtimes-and-io.md)).
+
+### What is known after a loop (RFC 0155, accepted, built)
+
+- After any construct, a fact is known if every path that arrives there has it (`logic.facts.exits`).
+- So `!(a || b)` is known after `while a || b`, and in its `else` block, unless a `break` or the `else`
+  loses it (`logic.facts.loop-exit`). Chapters 5 and 40 no longer disagree.
+
+### `x & y` is at most each operand (RFC 0156, accepted, built)
+
+- An unsigned `r = x & y` gives the one fact `r <= x && r <= y` (`ops.result-facts`), so `xs[h & 15]` is
+  proved for an array of 16.
+
+### `linear` counts only facts that can help (RFC 0165, accepted, not on main yet)
+
+- A fact that holds for some value of an unknown, whatever the others say, no longer counts towards the
+  limit of 64 facts (`logic.hole.linear.facts`). A function can mask one variable many times.
 
 ### Parts of registers and addresses as arguments (RFC 0153, accepted, not built)
 
@@ -23,6 +117,14 @@ only the current rules; the history lives here.
   that had the name becomes `p.block_addr()`, of type `BlockAddr`.
 - An instruction reads and writes memory behind a borrow, as in `rdi.at(8).mem(&n)`, with a proof that
   the address is that of the place ([chapter 149](spec/149-proposed-asm-borrowed-memory.md)).
+
+### `drop` with a contract (RFC 0049, accepted, not built)
+
+- `Drop` states what `drop` borrows and gives, as `Needs`, `NeedsMut` and `Gives`. So `Vec` and `Box` get a `drop` that
+  takes their allocator, and a `drop` may wait (`values.drop.contract`, `mem.containers.drop`).
+- `Iterator`, the closure traits and `Allocator` state what they borrow in the same two types (`gen.trait.perm.modes`).
+- `Merged<A, B>` serves two parts that need the same permission with one of it (`perm.merged`).
+- A `&mut` tuple of permissions is found part by part (`perm.tuple.parts`, which replaces `perm.tuple.mut`).
 
 ## 2026-12-25
 
@@ -76,6 +178,11 @@ only the current rules; the history lives here.
 
 - From `x === y` for two structs, `_` knows `x.f === y.f` for each field that the
   goal or a fact reads (`logic.hole.fact`). Before, that needed a written proof.
+
+### Ignored values (RFC 0146, accepted, not built)
+
+- A statement `e;` that gives anything but `()`, `!` or a proof is the error
+  `P0289`. `let _ = e;` ignores a value on purpose.
 
 ### What `needs` and `gives` are
 

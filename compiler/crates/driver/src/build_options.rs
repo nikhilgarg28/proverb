@@ -463,12 +463,26 @@ impl Options {
     }
     /// How generic functions are compiled: through shared bodies in dev
     /// builds, specialized in release builds (owner default, 2026-12-09).
-    pub fn specialization(&self) -> proverb_erase::chapter13::Specialization {
-        use proverb_erase::chapter13::Specialization;
+    pub fn erasure(&self) -> proverb_erase::chapter13::Policy {
+        use proverb_erase::chapter13::{Entries, Policy, Specialization};
+        Policy {
+            specialization: if self.release {
+                Specialization::AlwaysSpecialize
+            } else {
+                Specialization::AlwaysShare
+            },
+            entries: Entries::Called,
+        }
+    }
+    /// How often a function is checked: once in dev builds, while its proofs
+    /// are found, and in release builds again with them written in (owner
+    /// decision, 2026-12-26).
+    pub fn passes(&self) -> proverb_core::chapter13::check::Passes {
+        use proverb_core::chapter13::check::Passes;
         if self.release {
-            Specialization::AlwaysSpecialize
+            Passes::Two
         } else {
-            Specialization::AlwaysShare
+            Passes::One
         }
     }
     pub fn needs_entry(&self) -> bool {
@@ -493,5 +507,24 @@ impl Options {
                 .join(self.profile())
                 .join(format!("{name}{}", self.emit.suffix()))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Mode, Options};
+    use proverb_core::chapter13::check::Passes;
+
+    #[test]
+    fn only_a_release_build_checks_a_function_again() {
+        for (args, passes) in [
+            (&[][..], Passes::One),
+            (&["--profile", "dev"][..], Passes::One),
+            (&["--profile", "release"][..], Passes::Two),
+        ] {
+            let args: Vec<String> = args.iter().map(|&a| a.into()).collect();
+            let options = Options::parse(Mode::Check, &args).unwrap();
+            assert_eq!(options.passes(), passes, "{args:?}");
+        }
     }
 }

@@ -21,7 +21,7 @@ pub enum Predicate {
     Not(Box<Predicate>),
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Configuration {
     pub declared: BTreeSet<Atom>,
     pub enabled: BTreeSet<Atom>,
@@ -217,8 +217,70 @@ struct Selector<'a> {
     diags: Vec<Diagnostic>,
     /// the attribute being read has a `cfg`, written or supplied
     saw_cfg: bool,
-    /// in a body, and not in a declaration nested in it
-    in_body: bool,
+    place: Place,
+    /// the node entered next is the `else` of an `if` whose test begins with
+    /// `cfg!`
+    after_cfg: bool,
+}
+
+/// What a form is part of, not looking past the nearest declaration.
+#[derive(Clone, Copy, PartialEq)]
+enum Place {
+    /// What a declaration says to its users: anything but the two below.
+    Signature,
+    /// The value of a `const` or a `static`.
+    Value,
+    /// The body of a function.
+    Body,
+}
+
+/// What configuration makes of an `if` in a body (`cfg.helpers`).
+#[derive(Clone, Copy, PartialEq)]
+enum Branch {
+    First,
+    Else,
+}
+
+/// The `cfg!`s that the test of an `if` begins with, an operand of a `&&`
+/// for each, and whether they are the whole test. `!cfg!(p)` counts, as
+/// `cfg!(not(p))`.
+fn leading_cfgs(test: Node<'_>) -> (Vec<(Node<'_>, bool)>, bool) {
+    fn inside(mut n: Node<'_>) -> Node<'_> {
+        while n.kind() == Kind::ParenExpr
+            && let Some(e) = n.children().find(|c| !c.is_token())
+        {
+            n = e;
+        }
+        n
+    }
+    fn cfg(n: Node<'_>) -> Option<(Node<'_>, bool)> {
+        match n.kind() {
+            Kind::CfgExpr => Some((n, true)),
+            Kind::PrefixExpr if n.child(Kind::Bang).is_some() => {
+                let e = inside(n.children().find(|c| !c.is_token())?);
+                (e.kind() == Kind::CfgExpr).then_some((e, false))
+            }
+            _ => None,
+        }
+    }
+    let mut found = vec![];
+    // the operands still to look at, the next one last
+    let mut rest = vec![test];
+    while let Some(n) = rest.pop() {
+        let n = inside(n);
+        // `&&` is two tokens
+        let and = n.children().filter(|c| c.kind() == Kind::Amp).count() == 2;
+        if n.kind() == Kind::BinExpr && and {
+            let operands = rest.len();
+            rest.extend(n.children().filter(|c| !c.is_token()));
+            rest[operands..].reverse();
+        } else if let Some(leading) = cfg(n) {
+            found.push(leading);
+        } else {
+            return (found, false);
+        }
+    }
+    (found, true)
 }
 
 /// What a `cfg` at this position would gate inside a signature
@@ -229,11 +291,13 @@ fn signature_part(
     attributed: bool,
     parent: Option<Kind>,
     grandparent: Option<Kind>,
-    in_body: bool,
+    place: Place,
 ) -> Option<&'static str> {
     if attributed {
         return match parent {
-            Some(Kind::TupleType | Kind::FnType) if !in_body => Some("an element of a type"),
+            Some(Kind::TupleType | Kind::FnType) if place != Place::Body => {
+                Some("an element of a type")
+            }
             _ => None,
         };
     }
@@ -254,6 +318,25 @@ impl Selector<'_> {
         self.diags.push(
             Diagnostic::new(BAD_CONFIGURATION, message, span, "invalid configuration").help(
                 "Use declared flags and values and check the predicate's spelling and arguments.",
+            ),
+        );
+    }
+
+    fn signature_gate(&mut self, span: Span, label: impl Into<String>) {
+        self.diags.push(
+            Diagnostic::new(
+                SIGNATURE_GATE,
+                "configuration cannot change a signature",
+                span,
+                label,
+            )
+            .note(
+                "configuration selects whole declarations: one that is \
+                 selected is the one written",
+            )
+            .help(
+                "gate the whole declaration instead, and write it once for \
+                 each configuration",
             ),
         );
     }
@@ -347,7 +430,7 @@ impl Selector<'_> {
                         .ok_or("expected a derive attribute")?;
                     let base = self.elems.len() as u32;
                     for e in
-                        &parsed.tree.elems[derive.index() as usize..derive.end_index() as usize]
+                        &parsed.tree.flat()[derive.index() as usize..derive.end_index() as usize]
                     {
                         self.elems.push(Elem {
                             kind: e.kind,
@@ -530,6 +613,23 @@ impl Selector<'_> {
             node.append_to(&mut self.elems);
             return true;
         }
+        let after_cfg = std::mem::take(&mut self.after_cfg);
+        let mut else_of_cfg = false;
+        if self.place == Place::Body
+            && node.kind() == Kind::IfExpr
+            && node.child(Kind::Colon).is_none()
+            && let Some((test, _, otherwise)) = node.conditional_parts()
+        {
+            if let Some(branch) = self.branch(test, otherwise.is_some() || after_cfg) {
+                let start = self.elems.len();
+                self.selected_branch(node, branch, parent_selected);
+                if !parent_selected {
+                    self.elems.truncate(start);
+                }
+                return parent_selected;
+            }
+            else_of_cfg = !leading_cfgs(test).0.is_empty();
+        }
         let i = self.elems.len();
         let span = node.span();
         let attributed = node.kind() == Kind::AttributedForm;
@@ -541,9 +641,13 @@ impl Selector<'_> {
                 next: 0,
             });
         }
-        let outer_body = self.in_body;
-        if node.kind() == Kind::Block {
-            self.in_body = true;
+        let outer_place = self.place;
+        if node.kind() == Kind::Block && parent == Some(Kind::FnItem) {
+            self.place = Place::Body;
+        } else if matches!(parent, Some(Kind::ConstItem | Kind::StaticItem))
+            && !(node.is_token() || node.kind().is_type_node())
+        {
+            self.place = Place::Value;
         } else if matches!(
             node.kind(),
             Kind::ModItem
@@ -559,7 +663,7 @@ impl Selector<'_> {
                 | Kind::PropItem
                 | Kind::ForeignBlock
         ) {
-            self.in_body = false;
+            self.place = Place::Signature;
         }
         let mut selected = parent_selected;
         let mut test_marker = None;
@@ -568,13 +672,10 @@ impl Selector<'_> {
         let mut saw_derive: Option<bool> = None;
         let mut saw_repr = false;
         if node.kind() == Kind::CfgExpr {
-            let text = node.text(self.text);
-            let result = text
-                .split_once('(')
-                .and_then(|(_, t)| t.strip_suffix(')'))
-                .ok_or_else(|| "expected cfg!(predicate)".into())
-                .and_then(parse_cfg_arguments);
-            match result {
+            if self.place == Place::Signature {
+                self.signature_gate(span, "`cfg!` in what a declaration says to its users");
+            }
+            match self.cfg_predicate(node) {
                 Ok(p) => {
                     let value = self.evaluate(&p, span);
                     self.elems[i].kind = Kind::Lit;
@@ -641,30 +742,10 @@ impl Selector<'_> {
                         Err(error) => self.error(attr_span, error),
                     }
                     if self.saw_cfg
-                        && let Some(part) = signature_part(
-                            node.kind(),
-                            attributed,
-                            parent,
-                            grandparent,
-                            self.in_body,
-                        )
+                        && let Some(part) =
+                            signature_part(node.kind(), attributed, parent, grandparent, self.place)
                     {
-                        self.diags.push(
-                            Diagnostic::new(
-                                SIGNATURE_GATE,
-                                "configuration cannot change a signature",
-                                attr_span,
-                                format!("gates {part}"),
-                            )
-                            .note(
-                                "configuration selects whole declarations: one that is \
-                                 selected is the one written",
-                            )
-                            .help(
-                                "gate the whole declaration instead, and write it once for \
-                                 each configuration",
-                            ),
-                        );
+                        self.signature_gate(attr_span, format!("gates {part}"));
                     }
                     // `#[decreases(e)]` keeps its measure as the parser
                     // read it, an expression over the parameters
@@ -699,6 +780,7 @@ impl Selector<'_> {
                     {
                         self.error(child.span(), "a declaration has one derive list".into());
                     }
+                    self.after_cfg = else_of_cfg && child.kind() == Kind::IfExpr;
                     removed_child = !self.node(
                         child,
                         selected,
@@ -760,8 +842,96 @@ impl Selector<'_> {
         } else if !attributed {
             self.elems[i].next = self.elems.len() as u32;
         }
-        self.in_body = outer_body;
+        self.place = outer_place;
         selected
+    }
+
+    /// The predicate that `node`, a `cfg!`, has.
+    fn cfg_predicate(&self, node: Node<'_>) -> Result<Predicate, String> {
+        let text = node.text(self.text);
+        text.split_once('(')
+            .and_then(|(_, t)| t.strip_suffix(')'))
+            .ok_or_else(|| "expected cfg!(predicate)".into())
+            .and_then(parse_cfg_arguments)
+    }
+
+    /// The branch that stands for an `if` whose test begins with `cfg!`.
+    /// `None` if the `if` stays as it is.
+    fn branch(&self, test: Node<'_>, has_else: bool) -> Option<Branch> {
+        let (cfgs, whole) = leading_cfgs(test);
+        if cfgs.is_empty() {
+            return None;
+        }
+        let mut holds = true;
+        for (cfg, expected) in cfgs {
+            let p = self.cfg_predicate(cfg).ok()?;
+            holds &= self.configuration.evaluate(&p).ok()? == expected;
+        }
+        match holds {
+            true => (whole && has_else).then_some(Branch::First),
+            false => Some(Branch::Else),
+        }
+    }
+
+    /// Put the `branch` of an `if` in its place, as a block, with the text
+    /// of what is left out.
+    fn selected_branch(&mut self, node: Node<'_>, branch: Branch, selected: bool) {
+        let i = self.elems.len();
+        let span = node.span();
+        let token = |kind, span: Span, next| Elem {
+            kind,
+            start: span.start,
+            end: span.end,
+            next,
+        };
+        let open = Span {
+            end: span.start + 1,
+            ..span
+        };
+        let close = Span {
+            start: span.end - 1,
+            ..span
+        };
+        self.elems.push(token(Kind::Block, span, 0));
+        self.elems.push(token(Kind::LBrace, open, i as u32 + 2));
+        let kept = match branch {
+            Branch::First => 1,
+            Branch::Else => 2,
+        };
+        let parts = node.children().filter(|c| !c.is_token());
+        for (n, part) in parts.enumerate() {
+            let other_tests = n == 0 && !leading_cfgs(part).1;
+            let at = self.elems.len();
+            self.after_cfg = n == 2;
+            self.elems.push(token(Kind::ExprStmt, part.span(), 0));
+            self.node(
+                part,
+                selected && n == kept,
+                Some(Kind::ExprStmt),
+                Some(Kind::Block),
+            );
+            let next = self.elems.len() as u32;
+            self.elems[at].next = next;
+            if n != kept {
+                // only what is wrong with its predicates is of interest
+                self.elems.truncate(at);
+                if n != 0 || other_tests {
+                    let left_out = token(Kind::LeftOut, part.span(), at as u32 + 1);
+                    self.elems.push(left_out);
+                }
+            }
+        }
+        if node.children().filter(|c| !c.is_token()).count() <= kept {
+            // `()`
+            let at = self.elems.len() as u32;
+            self.elems.push(token(Kind::ExprStmt, span, at + 4));
+            self.elems.push(token(Kind::TupleExpr, span, at + 4));
+            self.elems.push(token(Kind::LParen, open, at + 3));
+            self.elems.push(token(Kind::RParen, close, at + 4));
+        }
+        let next = self.elems.len() as u32 + 1;
+        self.elems.push(token(Kind::RBrace, close, next));
+        self.elems[i].next = next;
     }
 }
 
@@ -769,9 +939,11 @@ impl Selector<'_> {
 /// local to their enclosing declaration. Scan a flat slice before
 /// descending through a file or one of its top-level items.
 fn needs_selection(node: Node<'_>) -> bool {
-    node.elements()
-        .iter()
-        .any(|e| matches!(e.kind, Kind::Attr | Kind::AttributedForm | Kind::CfgExpr))
+    node.elements().iter().any(|e| selection_kind(e.kind))
+}
+
+pub(crate) fn selection_kind(kind: Kind) -> bool {
+    matches!(kind, Kind::Attr | Kind::AttributedForm | Kind::CfgExpr)
 }
 
 /// Produce a selected CST with source spans referring to the original text.
@@ -779,7 +951,7 @@ fn needs_selection(node: Node<'_>) -> bool {
 pub fn select(parsed: Parsed, text: &str, configuration: &Configuration) -> Parsed {
     let ordinals = parsed
         .ordinals
-        .unwrap_or_else(|| crate::identity::ordinals(&parsed.tree, text));
+        .unwrap_or_else(|| crate::identity::ordinals(&parsed.tree, text).into());
     if !needs_selection(parsed.tree.root()) {
         let mut diags = parsed.diags;
         diags.sort_by_key(|d| d.primary.span.start);
@@ -796,14 +968,13 @@ pub fn select(parsed: Parsed, text: &str, configuration: &Configuration) -> Pars
         elems: Vec::with_capacity(parsed.tree.len()),
         diags: parsed.diags,
         saw_cfg: false,
-        in_body: false,
+        place: Place::Signature,
+        after_cfg: false,
     };
     selector.node(parsed.tree.root(), true, None, None);
     selector.diags.sort_by_key(|d| d.primary.span.start);
     Parsed {
-        tree: Tree {
-            elems: selector.elems,
-        },
+        tree: Tree::new(selector.elems),
         diags: selector.diags,
         comments: parsed.comments,
         ordinals: Some(ordinals),

@@ -55,9 +55,9 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
     });
     let mut origins = FastMap::default();
     let mut errors = vec![];
-    for f in &sigs.fns {
+    for f in sigs.pending_functions() {
         // `start` is std's one grant of the roots to the entry
-        if sigs.done(f.file) || start == Some((f.file, f.node)) {
+        if start == Some((f.file, f.node)) {
             continue;
         }
         let decl = reader.node(f.file, f.node);
