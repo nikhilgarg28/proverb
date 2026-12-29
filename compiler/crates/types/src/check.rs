@@ -11070,8 +11070,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let Some(due) = p.proof_type else {
                 continue;
             };
-            let Some((stated, needed)) = self.proof_claim(arg) else {
-                all_read &= unparen(arg).kind() == K::Hole;
+            let mut source = unparen(arg);
+            while source.kind() == K::Block {
+                let Some(tail) = block_tail(source) else {
+                    break;
+                };
+                source = unparen(tail);
+            }
+            let Some((stated, needed)) = self.proof_claim(arg, source) else {
+                // A hole, including the goal of a strategy, is known to
+                // supply no terms. An unread proof might still do so.
+                all_read &= source.kind() == K::Hole || strategy::proves_due(source);
                 continue;
             };
             let due = self.cx.reader.node(f.file, due);
@@ -11385,11 +11394,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// The written claim and whether it refers to the input state.
     /// Follow only syntax that states the proposition. The evidence in
     /// a `by` clause and a hole for the expected goal supply no terms.
-    fn proof_claim(&self, arg: Node<'r>) -> Option<(Node<'r>, bool)> {
-        let mut source = unparen(arg);
-        while source.kind() == K::Block {
-            source = unparen(block_tail(source)?);
-        }
+    fn proof_claim(&self, arg: Node<'r>, source: Node<'r>) -> Option<(Node<'r>, bool)> {
         if source.kind() == K::ProveExpr {
             let claim = first_expr(source)?;
             return (unparen(claim).kind() != K::Hole).then_some((claim, false));

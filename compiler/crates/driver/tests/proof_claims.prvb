@@ -1,0 +1,32 @@
+use std::logical::exact;
+
+logic fn tail(a: Nat, b: Nat, h: @(a == b)) -> @(a === b) {
+    exact(
+        {
+            {
+                h
+            }
+        },
+    )
+}
+
+logic fn with_evidence(a: Nat, b: Nat, h: @(a == b)) -> @(a === b) {
+    exact(prove!(a == b) by h)
+}
+
+logic fn with_claim(a: Nat, b: Nat, _h: @(a == b)) -> @(a === b) {
+    exact(
+        {
+            prove!(a == b)
+        },
+    )
+}
+
+logic fn with_local_proof(a: Nat, b: Nat, h: @(a == b)) -> @(a === b) {
+    exact(
+        {
+            let q: @(a == b) = h;
+            q
+        },
+    )
+}

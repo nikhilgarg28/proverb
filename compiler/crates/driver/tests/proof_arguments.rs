@@ -76,3 +76,51 @@ fn proof_arguments_preserve_order_scope_and_versions() {
         String::from_utf8_lossy(&restored.stderr)
     );
 }
+
+#[test]
+fn a_block_exports_its_claim_but_not_its_bindings() {
+    let w = Workspace::new();
+    let source = include_str!("proof_claims.prvb");
+    let check = |text: &str, expected: Option<&str>| {
+        w.write("claims.prvb", text);
+        let out = w.run(&[
+            "check",
+            "--verify-incremental",
+            "--deny-warnings",
+            "claims.prvb",
+        ]);
+        let diagnostic = String::from_utf8_lossy(&out.stderr);
+        if let Some(code) = expected {
+            assert!(
+                !out.status.success() && diagnostic.contains(&format!("error[{code}]")),
+                "{diagnostic}"
+            );
+        } else {
+            assert!(out.status.success(), "{diagnostic}");
+        }
+    };
+    check(source, None);
+    for (from, to, code) in [
+        ("_h: @(a == b)", "_h: @(a == a)", "P0312"),
+        ("prove!(a == b) by h", "prove!(_) by h", "P0281"),
+        (
+            "with_evidence(a: Nat, b: Nat, h: @(a == b))",
+            "with_evidence(a: Nat, b: Nat, h: @(a == a))",
+            "P0200",
+        ),
+        (
+            "let q: @(a == b) = h;",
+            "let a = b; let q: @(a == a) = _;",
+            "P0281",
+        ),
+        (
+            "            prove!(a == b)",
+            "            prove!(a == b);",
+            "P0200",
+        ),
+    ] {
+        assert_eq!(source.matches(from).count(), 1, "{from}");
+        check(&source.replace(from, to), Some(code));
+    }
+    check(source, None);
+}
