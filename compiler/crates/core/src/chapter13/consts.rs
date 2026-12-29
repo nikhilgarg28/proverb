@@ -300,7 +300,10 @@ impl<'p> Consts<'p> {
             }
             Table::Impl => {
                 let i = &p.impls[i];
-                let decl = i.members.first().map_or(&i.r#trait, |(_, f)| f);
+                let decl = i
+                    .members
+                    .first()
+                    .map_or(i.r#trait.as_str(), |(_, f)| f.as_str());
                 let head = std::iter::once(&i.ty).chain(&i.args);
                 let types = head.chain(i.assoc_tys.iter().map(|(_, t)| t));
                 self.declaration(decl, &i.type_params, types)?;
@@ -317,7 +320,7 @@ impl<'p> Consts<'p> {
     pub fn body(&self, job: &Body<'_>) -> Chk<()> {
         let scope = &job.sig.type_params;
         let mut ok = true;
-        written(job.body, &mut |w| {
+        written(&job.body.read(), &mut |w| {
             ok = ok
                 && match w {
                     Written::Ty(Ty::Const { arg }) | Written::Const(arg) => self.arg(scope, arg),

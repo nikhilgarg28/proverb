@@ -392,21 +392,36 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
             writeln!(out, "static inline {};", prototype(p, f, &c_function(id))).unwrap();
         }
     }
-    // Only a function's body names a static, and only in this file: one that
-    // no body names is left out.
+    // Functions' bodies name statics, and a member table the tables it leads
+    // to, only in this file: what none of them names is left out.
     let mut named = vec![false; p.statics.len()];
+    let mut met = vec![];
     for (id, f) in p.functions.iter().enumerate() {
         if prepared.emits(id) {
             references(f, |r| {
                 if let Reference::Static(i) = r {
-                    named[i] = true;
+                    met.push(i);
                 }
             });
         }
     }
-    // After the prototypes: a member table holds function addresses.
+    while let Some(i) = met.pop() {
+        if !std::mem::replace(&mut named[i], true) {
+            met.extend(p.statics[i].init.iter().filter_map(|o| match *o {
+                Operand::Address(id) => Some(id),
+                _ => None,
+            }));
+        }
+    }
+    let written = |i: usize| named[i] && prepared.emits_static(i) && !p.zero_sized(p.statics[i].ty);
+    let fixed = |s| if p.writes_static(s) { "" } else { "const " };
+    // After the prototypes: a member table holds function addresses. It can
+    // also hold those of tables that follow it.
+    for (i, s) in p.statics.iter().enumerate().filter(|(i, _)| written(*i)) {
+        writeln!(out, "static {}{} pv_static{i};", fixed(s), c_type(s.ty)).unwrap();
+    }
     for (i, s) in p.statics.iter().enumerate() {
-        if !named[i] || !prepared.emits_static(i) || p.zero_sized(s.ty) {
+        if !written(i) {
             continue;
         }
         let constant = |o: &Operand, ty: TypeId| -> Result<String> {
@@ -419,6 +434,7 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
                 Operand::Bool(b) => b.to_string(),
                 Operand::Char(n) => format!("UINT32_C({n})"),
                 Operand::Function(id) => format!("(({})&{})", c_type(ty), c_function(id)),
+                Operand::Address(id) => format!("(({})&pv_static{id})", c_type(ty)),
                 // A witness in a member table.
                 Operand::SizeOf(t) | Operand::AlignOf(t) => emit::layout_word(p, o, t),
                 Operand::IsPointer(t) => p.is_pointer(t).to_string(),
@@ -433,8 +449,8 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
             &constant,
         )?
         .unwrap_or_else(|| "{0}".into());
-        let fixed = if p.writes_static(s) { "" } else { "const " };
-        writeln!(out, "static {fixed}{} pv_static{i} = {init};", c_type(s.ty)).unwrap();
+        let ty = c_type(s.ty);
+        writeln!(out, "static {}{ty} pv_static{i} = {init};", fixed(s)).unwrap();
     }
     let bodies = map_items(p.functions.len(), options.threads, |id| {
         let f = &p.functions[id];

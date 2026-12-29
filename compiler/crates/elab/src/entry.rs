@@ -12,7 +12,7 @@
 //! (`thread.current`). `$entry` makes that `Current`, which only std's own
 //! module can, lends it to `main`, and ends it when `main` has returned.
 
-use proverb_core::chapter13::{self as c, terms::mk};
+use proverb_core::chapter13::{self as c, List, terms::mk};
 use proverb_core::intern::FxMap;
 use proverb_store::terms::Store;
 
@@ -284,8 +284,8 @@ impl Thread<'_> {
         };
         let ty = c::Ty::Named {
             name: self.current.into(),
-            args: vec![],
-            indices: vec![self.value],
+            args: List::new(),
+            indices: vec![self.value].into(),
             evidence: Default::default(),
         };
         (fields.iter().all(|(_, ty)| empty(ty))).then(|| (ty, fields.clone()))
@@ -296,9 +296,9 @@ fn call(g: &str, indices: Vec<c::Tm>, args: Vec<c::Arg>) -> c::RVal {
     c::RVal::Call {
         f: c::Target {
             callee: c::Callee::Fn { g: g.into() },
-            types: vec![],
-            indices,
-            evidence: vec![],
+            types: List::new(),
+            indices: indices.into(),
+            evidence: List::new(),
         },
         args,
         largs: vec![],

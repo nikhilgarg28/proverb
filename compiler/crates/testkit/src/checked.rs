@@ -229,7 +229,7 @@ fn elaborate(
         typed,
         &lib.env,
         lib.base(),
-        workers.into(),
+        workers,
         None,
     )?;
     Ok((store, program, origins))

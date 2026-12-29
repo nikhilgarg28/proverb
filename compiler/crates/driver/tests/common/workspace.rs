@@ -36,6 +36,12 @@ impl Workspace {
     pub fn cache(&self) -> PathBuf {
         self.0.with_extension("cache")
     }
+    /// Delete what earlier commands left, also of scripts.
+    #[allow(dead_code)]
+    pub fn forget(&self) {
+        let _ = fs::remove_dir_all(self.0.join("target/proverb-cache"));
+        let _ = fs::remove_dir_all(self.cache());
+    }
 }
 impl Drop for Workspace {
     fn drop(&mut self) {
