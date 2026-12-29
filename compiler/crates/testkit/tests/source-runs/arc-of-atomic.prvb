@@ -6,7 +6,7 @@ use std::perm::{Abort, Heap};
 use std::sync::{Arc, Atomic, Relaxed};
 
 fn add(count: &Arc<Atomic<u32>>, n: u32) {
-    count.get().fetch_add(n, Relaxed {});
+    let _ = count.get().fetch_add(n, Relaxed {});
 }
 
 fn end(count: Arc<Atomic<u32>>) -> u32 needs(&Heap, m: &mut Malloc) {
@@ -22,7 +22,7 @@ fn main() -> u32 needs(Heap, Abort) {
         Err(_n) => 1,
         Ok(n) => match Arc::new(n) {
             Err(n) => {
-                n.into_inner();
+                let _ = n.into_inner();
                 2
             }
             Ok(first) => {
