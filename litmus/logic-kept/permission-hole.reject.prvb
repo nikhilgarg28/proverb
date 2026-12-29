@@ -1,0 +1,11 @@
+//~ question: May an omitted permission initialize a mutable share binding?
+//~ spec: logic.kept.deed
+
+use std::perm::{Asset, Charter, Share};
+
+fn keep<R: ?Discard + Charter>(
+    a: Asset<R>, value: R, data: u32
+) -> (result: Share<R, a, value>, out: u32) {
+    let mut held: Share<R, a, value> = _; //~ error[P0200]: a hole can only stand for a proof
+    (held, data)
+}

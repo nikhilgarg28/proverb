@@ -162,6 +162,7 @@ logic-hole/proofs-after-returns-variant-7.reject.prvb: P0255
 logic-hole/proofs-after-returns-variant-8.reject.prvb: P0255
 logic-hole/proofs-after-returns.reject.prvb: P0255
 logic-hole/quantified-not-instantiated-variant-2.reject.prvb: P0200
+logic-kept/permission-hole.reject.prvb: P0200
 logic-match-refine/arm-states-variable.accept.prvb: P0225 P0225
 logic-match-refine/enum-matches-evidence-variant-10.reject.prvb: P0214
 logic-match-refine/enum-matches-evidence-variant-11.reject.prvb: P0200

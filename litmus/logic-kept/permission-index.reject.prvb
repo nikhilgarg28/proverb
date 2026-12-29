@@ -1,0 +1,12 @@
+//~ question: Does a proof about the asset alone suffice when the share value index also changes?
+//~ spec: logic.kept.deed, logic.transport
+
+use std::perm::{Asset, Charter, Share};
+
+fn keep<R: ?Discard + Charter>(
+    a: Asset<R>, b: Asset<R>, same: @(a === b),
+    value: R, other: R, owned: Share<R, a, value>, data: u32
+) -> (result: Share<R, b, other>, out: u32) {
+    let mut held: Share<R, b, other> = owned by same; //~ error[P0200]: expected `Share<R, b, other>`
+    (held, data)
+}

@@ -733,6 +733,37 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Kept permissions and explicit transport
+
+For `logic.kept.deed`, the assignment input has a declared template, current
+versions of its reads, and an incoming ownership slot. The output holds
+the same identity at the declared type and empties the source. Neither
+a hole nor an already moved value can supply it. The general loop stage
+applies this check on entry and on each path back to the top. The
+`Chain<T>(cur)` witness advances the cursor and checks the remainder
+against the new cursor. A stale or missing remainder fails.
+
+The two forms of index equality have separate inputs.
+
+- [KeptDeedIndex](KeptDeedIndex.lean) and [KeptDeedCheck](KeptDeedCheck.lean)
+  model the chapter 8 permission rule cited in chapter 5. For matching
+  heads and arities they submit exactly the differing index pairs to the
+  local equality judgment. [KeptDeedTerms](KeptDeedTerms.lean) proves
+  recovery from a common table of versioned terms, so numbering cannot
+  identify different reads.
+- [KeptDeedTransport](KeptDeedTransport.lean) models ordinary structs under
+  chapters 80 and 120. The written `by` steps must reach the entire target.
+  [KeptDeedWritten](KeptDeedWritten.lean) proves the older index check then
+  needs no holes, even in an empty context. Changing the asset alone works
+  with one proof. Changing the share value too takes another proof. See
+  the [source diagnostic task](../../../issues/kept-permission-transport.md).
+
+The boundary supplies resolved slots, normalized non-index types, declared
+templates and the evidence for each selected position. Selecting among
+repeated arguments and constructing equality evidence remain separate
+questions. These are judgments over typed inputs, with no claim of
+source checker parity.
+
 ### Loop exits and kept bindings
 
 The primary rules here are [the condition-false exit and loop

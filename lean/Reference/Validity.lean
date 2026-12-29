@@ -861,6 +861,14 @@ import Reference.Validity.LoopExitEarlier
 import Reference.Validity.LoopExitBindings
 import Reference.Validity.LoopExitIterations
 import Reference.Validity.LoopExitLocals
+import Reference.Validity.KeptDeedIndex
+import Reference.Validity.KeptDeedBind
+import Reference.Validity.KeptDeedTerms
+import Reference.Validity.KeptDeedCheck
+import Reference.Validity.KeptDeedLoop
+import Reference.Validity.KeptDeedExamples
+import Reference.Validity.KeptDeedTransport
+import Reference.Validity.KeptDeedWritten
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases

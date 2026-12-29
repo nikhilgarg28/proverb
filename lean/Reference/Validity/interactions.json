@@ -8677,5 +8677,74 @@
         "scope": "Without an assignment there is no induction hypothesis. An ordinary projection is lost at the top after overlapping writes."
       }
     ]
+  },
+  "Explicit kept permissions and index equality": {
+    "rules": [
+      "logic.kept",
+      "logic.kept.deed",
+      "logic.kept.loop",
+      "logic.transport",
+      "logic.version",
+      "perm.index-eq",
+      "perm.value"
+    ],
+    "open": "Construct the resolved ownership slots and non-index identities, and complete the ordinary equality-hole judgment and other permission moves.",
+    "evidence": [
+      {
+        "proof": "KeptDeedWritten.exact_after",
+        "rules": [
+          "logic.kept.deed",
+          "perm.index-eq",
+          "logic.transport"
+        ],
+        "scope": "After written transport the old index judgment needs no holes. An implicit change admitted only by the older permission rule is not an alternative scheduling of a written transport."
+      },
+      {
+        "proof": "KeptDeedWritten.checked",
+        "rules": [
+          "logic.kept.deed",
+          "logic.kept.loop",
+          "logic.transport"
+        ],
+        "scope": "At each required site the explicit proof list must reach the template at those versions."
+      },
+      {
+        "proof": "KeptDeedTerms.necessary",
+        "rules": [
+          "logic.kept.deed",
+          "logic.kept",
+          "logic.version",
+          "perm.index-eq"
+        ],
+        "scope": "Every differing versioned term needs its own equality justification. Exact identity is obtained by recovery in the common term table."
+      },
+      {
+        "proof": "KeptDeedCheck.preserves",
+        "rules": [
+          "logic.kept.deed",
+          "logic.kept",
+          "perm.value"
+        ],
+        "scope": "The moved identity is preserved and the destination is indexed by the current terms of the declared template."
+      },
+      {
+        "proof": "KeptDeedLoop.exists_at_top",
+        "rules": [
+          "logic.kept.deed",
+          "logic.kept.loop",
+          "perm.value"
+        ],
+        "scope": "Each required incoming site must supply the permission and establish its template at that site."
+      },
+      {
+        "proof": "KeptDeedExamples.forward",
+        "rules": [
+          "logic.kept.deed",
+          "perm.index-eq",
+          "perm.value"
+        ],
+        "scope": "Proof of asset equality lets a held share move to a different declared index while retaining the same ownership identity."
+      }
+    ]
   }
 }

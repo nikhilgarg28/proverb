@@ -3302,6 +3302,45 @@ example : RuleTask.apply (some (Transforms.LoopExitBindings.stage
     .pending = .advance (.filled [()]) := rfl
 end
 
+section
+open Validity.KeptDeedExamples (share chain context pass source start after kept plain)
+
+example : RuleTask.apply (some (Transforms.KeptDeedCheck.stage share
+    ⟨start,.present source,fun _ => context [(0,2)]⟩))
+    .pending = .advance (.filled ⟨none,⟨17,2,[.rigid 8,.rigid 9]⟩⟩) := rfl
+
+example : RuleTask.apply (some (Transforms.KeptDeedCheck.stage share
+    ⟨start,.present source,fun _ => context []⟩)) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.KeptDeedCheck.stage chain (plain after .omitted)))
+    .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.KeptDeedLoop.stage (fun _ => chain)
+    (pass (.present (kept 22 after))))) .pending = .advance (.filled [1]) := rfl
+
+example : RuleTask.apply (some (Transforms.KeptDeedLoop.stage (fun _ => chain)
+    (pass (.present (kept 21 start))))) .pending = .reject () := rfl
+end
+
+section
+open Validity.KeptDeedExamples (start share source)
+open Validity.KeptDeedWritten (a b two)
+open Validity.TransportCases (proof)
+
+example (val : Validity.VersionRead.Statement → Nat) (same : val a = val b) :
+    RuleTask.apply (some (Transforms.KeptDeedTransport.stage val share start
+      [proof val 0 a b same] (.present source))) .pending =
+        .advance (.filled ⟨none,⟨17,2,[.rigid 8,.rigid 9]⟩⟩) := rfl
+
+example (val : Validity.VersionRead.Statement → Nat) (same : val a = val b) :
+    RuleTask.apply (some (Transforms.KeptDeedTransport.stage val two start
+      [proof val 0 a b same] (.present source))) .pending = .reject () := rfl
+
+example (val : Validity.VersionRead.Statement → Nat) :
+    RuleTask.apply (some (Transforms.KeptDeedTransport.stage val share start []
+      (.present source))) .pending = .reject () := rfl
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -3757,7 +3796,11 @@ run_cmd do
         `Reference.Validity.LoopExitPromises, `Reference.Validity.LoopExitKept,
         `Reference.Validity.LoopExitCarry, `Reference.Validity.LoopExitEarlier,
         `Reference.Validity.LoopExitBindings, `Reference.Validity.LoopExitIterations,
-        `Reference.Validity.LoopExitLocals].any
+        `Reference.Validity.LoopExitLocals,
+        `Reference.Validity.KeptDeedIndex, `Reference.Validity.KeptDeedBind,
+        `Reference.Validity.KeptDeedTerms, `Reference.Validity.KeptDeedCheck,
+        `Reference.Validity.KeptDeedLoop, `Reference.Validity.KeptDeedExamples,
+        `Reference.Validity.KeptDeedTransport, `Reference.Validity.KeptDeedWritten].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

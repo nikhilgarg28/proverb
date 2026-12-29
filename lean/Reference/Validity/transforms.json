@@ -3034,6 +3034,53 @@
     }
   },
   "Source checking": {
+    "KeptDeedWritten": {
+      "Reference.Validity.KeptDeedTransport.transfer": ["complete", "distinction", "forward", "incomplete", "missing"],
+      "Reference.Validity.Stage.check": ["chain_loop", "checked"],
+      "evidence": ["exact_after"],
+      "stage": ["gate", "stage"],
+      "verdict Reference.Validity.KeptDeedWritten.test": ["tested"]
+    },
+    "KeptDeedTransport": {
+      "Reference.Validity.KeptDeedTransport.transfer": ["no_implicit", "no_supply"],
+      "evidence": ["same_values"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.KeptDeedTransport.transfer": ["transferred"]
+    },
+    "KeptDeedExamples": {
+      "Reference.Validity.KeptDeedCheck.run": ["advance", "explicit"],
+      "Reference.Validity.KeptDeedExamples.change": ["forward", "missing"],
+      "Reference.Validity.Stage.check": ["loop"],
+      "evidence": ["both", "shape"],
+      "stage": ["context"],
+      "verdict Reference.Validity.KeptDeedExamples.solve": ["solved"]
+    },
+    "KeptDeedLoop": {
+      "Reference.Validity.Stage.check": ["checked"],
+      "evidence": ["exists_at_top", "no_implicit"],
+      "stage": ["gate", "stage"],
+      "verdict Reference.Validity.KeptDeedLoop.test": ["tested"]
+    },
+    "KeptDeedCheck": {
+      "Reference.Validity.KeptDeedCheck.run": ["holes"],
+      "evidence": ["difference", "preserves"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.KeptDeedCheck.run": ["ran"]
+    },
+    "KeptDeedTerms": {
+      "Reference.Validity.KeptDeedTerms.number": ["different_version", "faithful"],
+      "evidence": ["at_position", "necessary", "recover"]
+    },
+    "KeptDeedBind": {
+      "Reference.Validity.KeptDeedBind.assign": ["no_hole", "spent"],
+      "evidence": ["indices", "observed"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.KeptDeedBind.assign": ["assigned"]
+    },
+    "KeptDeedIndex": {
+      "Reference.Validity.KeptDeedIndex.accept": ["accepted"],
+      "evidence": ["precise"]
+    },
     "LoopExitLocals": {
       "Reference.Validity.LoopExitLocals.useProof": ["current", "forgotten", "in_block", "old_copy", "replaced", "shadow_place", "shadow_proof", "wrong_value"],
       "evidence": ["branches"]

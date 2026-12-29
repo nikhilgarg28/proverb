@@ -13433,10 +13433,106 @@
           "LoopExitLocals.shadow_place",
           "LoopExitLocals.wrong_value",
           "LoopExitLocals.old_copy",
-          "LoopExitLocals.forgotten"
+          "LoopExitLocals.forgotten",
+          "KeptDeedBind.observed",
+          "KeptDeedTerms.necessary",
+          "KeptDeedCheck.preserves",
+          "KeptDeedCheck.difference",
+          "KeptDeedExamples.advance",
+          "KeptDeedTransport.same_values"
         ]
       }
     ]
+  },
+  "logic.kept.deed": {
+    "complete": "Apply the declared template at current read versions to a single resolved incoming ownership slot. A permission must be supplied explicitly. Separate the chapter 8 hole judgment for named permissions from its accepted replacement in chapter 80. For ordinary structs only a written transport can change a logical argument. Only the declaration and evidence are assumed at the loop top. The caller supplies ordinary ownership, non-index type normalization and the equality judgment.",
+    "parts": [
+      {
+        "quote": "A permission may be kept the same way.",
+        "scope": "Use the same assigned-binding obligations on entry and each back edge. The held slot carries the declared index terms evaluated at the current versions.",
+        "exhaustive": "Instantiate the general loop judgment with permission assignment. Every selected binding has an explicit value of the correct template at every required site.",
+        "proofs": [
+          "KeptDeedCheck.ran",
+          "KeptDeedCheck.holes",
+          "KeptDeedCheck.preserves",
+          "KeptDeedCheck.difference",
+          "KeptDeedLoop.tested",
+          "KeptDeedLoop.checked",
+          "KeptDeedLoop.exists_at_top",
+          "KeptDeedLoop.no_implicit",
+          "KeptDeedWritten.checked",
+          "KeptDeedWritten.chain_loop",
+          "KeptDeedWritten.tested",
+          "KeptDeedBind.observed",
+          "KeptDeedTerms.different_version",
+          "KeptDeedExamples.advance",
+          "KeptDeedExamples.loop"
+        ]
+      },
+      {
+        "quote": "A permission has no hole: it must be assigned explicitly,",
+        "scope": "Explicit assignment moves the source identity and empties its slot. A hole or a previously moved value cannot supply a permission.",
+        "exhaustive": "All operand forms are covered. The transfer preserves the supplied identity and prevents a second use of the emptied slot, regardless of what equalities can be proved.",
+        "proofs": [
+          "KeptDeedBind.observed",
+          "KeptDeedBind.assigned",
+          "KeptDeedBind.no_hole",
+          "KeptDeedBind.spent",
+          "KeptDeedBind.indices",
+          "KeptDeedCheck.ran",
+          "KeptDeedCheck.holes",
+          "KeptDeedCheck.preserves",
+          "KeptDeedCheck.difference",
+          "KeptDeedTransport.no_supply",
+          "KeptDeedWritten.missing",
+          "KeptDeedLoop.no_implicit",
+          "KeptDeedExamples.explicit"
+        ]
+      },
+      {
+        "quote": "and its type may differ from the template only in indices that are proved equal ([perm.index-eq](08-permissions.md)). ``` let mut cur = head; let mut shares: Chain<T>(cur) = chain; // the type mentions cur loop { .. cur = node.next; shares = rest; // checked against Chain<T>(cur) at the new cur } ```",
+        "scope": "Require the same normalized non-index head and arity and solve each different pair of index terms. Keep the declared type. Advancing a chain checks the remainder against the new cursor.",
+        "exhaustive": "All source and target indices appear in one table. Recovery proves that identity is exact on the complete table. The characterization quantifies over arbitrary vectors and every differing position. In chapter 80 the explicit plan must reach the whole target. Rechecking its result requires no further equalities.",
+        "proofs": [
+          "KeptDeedIndex.accepted",
+          "KeptDeedIndex.precise",
+          "KeptDeedTerms.recover",
+          "KeptDeedTerms.faithful",
+          "KeptDeedTerms.different_version",
+          "KeptDeedTerms.at_position",
+          "KeptDeedTerms.necessary",
+          "KeptDeedExamples.solved",
+          "KeptDeedExamples.advance",
+          "KeptDeedExamples.explicit",
+          "KeptDeedExamples.forward",
+          "KeptDeedExamples.missing",
+          "KeptDeedExamples.both",
+          "KeptDeedExamples.shape",
+          "KeptDeedExamples.loop",
+          "KeptDeedTransport.transferred",
+          "KeptDeedTransport.no_implicit",
+          "KeptDeedTransport.same_values",
+          "KeptDeedTransport.no_supply",
+          "KeptDeedWritten.forward",
+          "KeptDeedWritten.incomplete",
+          "KeptDeedWritten.complete",
+          "KeptDeedWritten.missing",
+          "KeptDeedWritten.distinction",
+          "KeptDeedWritten.tested",
+          "KeptDeedWritten.checked",
+          "KeptDeedWritten.chain_loop",
+          "KeptDeedWritten.exact_after",
+          "KeptDeedBind.indices",
+          "KeptDeedCheck.difference",
+          "KeptDeedCheck.ran"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/logic-kept/permission-hole.reject.prvb": "KeptDeedWritten.missing",
+      "litmus/logic-kept/permission-index.accept.prvb": "KeptDeedWritten.forward",
+      "litmus/logic-kept/permission-index.reject.prvb": "KeptDeedWritten.incomplete"
+    }
   },
   "logic.kept.loop": {
     "complete": "At resolved targets, for every binding assigned on any written path require the declared template on entry and on each path back to this top. The general site judgment is parameterized by evidence for the particular binding, including permission index and ownership checks. The proof instance uses captured versions, given checked assignments. The body receives the justified templates in declaration order.",
@@ -13496,7 +13592,15 @@
           "LoopExitLocals.shadow_place",
           "LoopExitLocals.wrong_value",
           "LoopExitLocals.old_copy",
-          "LoopExitLocals.forgotten"
+          "LoopExitLocals.forgotten",
+          "KeptDeedLoop.tested",
+          "KeptDeedLoop.checked",
+          "KeptDeedLoop.exists_at_top",
+          "KeptDeedLoop.no_implicit",
+          "KeptDeedExamples.loop",
+          "KeptDeedWritten.tested",
+          "KeptDeedWritten.checked",
+          "KeptDeedWritten.chain_loop"
         ]
       },
       {
@@ -15286,7 +15390,7 @@
       },
       {
         "quote": "It moves `o`, costs nothing at run time, and is the only way a value changes its type's logical arguments: equality of logical terms, never of addresses or runtime values.",
-        "scope": "The move consumes the input and returns just its payload after erasure. With no explicit change an expected argument list must already agree as terms, even if both have equal denotations. Equal byte addresses cannot change an index with a distinct cell identity. The two RFC 0097 paper examples witness only this index distinction. The loop proposal is outside this claim.",
+        "scope": "The move consumes the input and returns just its payload after erasure. With no explicit change an expected argument list must already agree as terms, even if both have equal denotations. Equal byte addresses cannot change an index with a distinct cell identity. The two RFC 0097 paper examples witness only this index distinction. The loop proposal is outside this claim. For a retained permission the written plan must produce the entire required vector, with the unchanged head and payload.",
         "proofs": [
           "TransportPlan.moved",
           "TransportPlan.consumed",
@@ -15295,18 +15399,31 @@
           "TransportPlan.unwritten",
           "TransportCases.plain",
           "TransportCases.index",
-          "TransportCases.no_address_cast"
+          "TransportCases.no_address_cast",
+          "KeptDeedTransport.transferred",
+          "KeptDeedTransport.no_implicit",
+          "KeptDeedTransport.same_values",
+          "KeptDeedTransport.no_supply",
+          "KeptDeedWritten.forward",
+          "KeptDeedWritten.incomplete",
+          "KeptDeedWritten.complete",
+          "KeptDeedWritten.distinction",
+          "KeptDeedWritten.tested",
+          "KeptDeedWritten.checked",
+          "KeptDeedWritten.exact_after"
         ]
       }
     ],
     "witnesses": {
-      "litmus/perm-struct/transport-by-equality.accept.prvb": "TransportCases.token",
-      "litmus/perm-struct/transport-not-equality.reject.prvb": "TransportCases.inequality",
-      "litmus-packages/without-rewrite/in-a-type.accept.json": "TransportCases.turn",
+      "litmus-packages/loop-labels/needs-permission-index.reject.json": "TransportCases.index",
+      "litmus-packages/loop-labels/needs-permission.accept.json": "TransportCases.index",
       "litmus-packages/without-rewrite/in-a-type-not-sameness.reject.json": "TransportCases.key_only",
       "litmus-packages/without-rewrite/in-a-type-unwritten.reject.json": "TransportCases.plain",
-      "litmus-packages/loop-labels/needs-permission.accept.json": "TransportCases.index",
-      "litmus-packages/loop-labels/needs-permission-index.reject.json": "TransportCases.index"
+      "litmus-packages/without-rewrite/in-a-type.accept.json": "TransportCases.turn",
+      "litmus/logic-kept/permission-index.accept.prvb": "KeptDeedWritten.forward",
+      "litmus/logic-kept/permission-index.reject.prvb": "KeptDeedWritten.incomplete",
+      "litmus/perm-struct/transport-by-equality.accept.prvb": "TransportCases.token",
+      "litmus/perm-struct/transport-not-equality.reject.prvb": "TransportCases.inequality"
     }
   },
   "logic.unfold.application": {
@@ -16831,7 +16948,13 @@
           "LoopExitEarlier.old",
           "LoopExitEarlier.extra_write",
           "LoopExitBindings.specialize",
-          "LoopExitLocals.current"
+          "LoopExitLocals.current",
+          "KeptDeedBind.observed",
+          "KeptDeedTerms.different_version",
+          "KeptDeedTerms.necessary",
+          "KeptDeedExamples.advance",
+          "KeptDeedTransport.same_values",
+          "KeptDeedWritten.chain_loop"
         ]
       },
       {
@@ -20254,7 +20377,7 @@
     "parts": [
       {
         "quote": "Where a named permission is checked against a known type (a field assignment, an explicit `#` argument, a return, a typed `let`) and the two types differ only in indices, each differing pair becomes an equality that must be discharged as a hole.",
-        "scope": "When checking held fields at closing, generate exactly one equality hole per differing pair. A failed comparison of non-index shapes cannot be repaired by index equalities.",
+        "scope": "When checking held fields at closing, generate exactly one equality hole per differing pair. A failed comparison of non-index shapes cannot be repaired by index equalities. Apply the same shape and equality judgment at kept permission assignments after capturing current versions.",
         "proofs": [
           "FieldIndices.compared",
           "FieldIndices.exact_pairs",
@@ -20266,7 +20389,24 @@
           "FieldCases.different",
           "FieldCases.two_ranges",
           "FieldAgreement.obligation",
-          "FieldAgreement.discharged"
+          "FieldAgreement.discharged",
+          "KeptDeedIndex.accepted",
+          "KeptDeedIndex.precise",
+          "KeptDeedBind.assigned",
+          "KeptDeedBind.indices",
+          "KeptDeedTerms.recover",
+          "KeptDeedTerms.faithful",
+          "KeptDeedTerms.different_version",
+          "KeptDeedTerms.at_position",
+          "KeptDeedTerms.necessary",
+          "KeptDeedCheck.ran",
+          "KeptDeedCheck.difference",
+          "KeptDeedExamples.forward",
+          "KeptDeedExamples.missing",
+          "KeptDeedExamples.both",
+          "KeptDeedExamples.shape",
+          "KeptDeedWritten.distinction",
+          "KeptDeedWritten.exact_after"
         ]
       }
     ]
@@ -21763,6 +21903,25 @@
       "litmus-packages/permission-modes/shared-and-mut-collide.reject.json": "BorrowCases.mixed_modes",
       "litmus-packages/permission-modes/tuples-of-other-parts.reject.json": "BorrowExamples.other_type"
     }
+  },
+  "perm.value": {
+    "open": "Cover all permission representations and ownership operations, erasure, class restrictions and the full charter interpretation.",
+    "parts": [
+      {
+        "quote": "It is moved, passed, returned and stored like data,",
+        "scope": "The typed assignment of a retained permission preserves its identity, gives it the destination type and empties the source slot.",
+        "proofs": [
+          "KeptDeedBind.assigned",
+          "KeptDeedBind.spent",
+          "KeptDeedCheck.ran",
+          "KeptDeedCheck.preserves",
+          "KeptDeedLoop.exists_at_top",
+          "KeptDeedExamples.forward",
+          "KeptDeedTransport.transferred",
+          "KeptDeedWritten.forward"
+        ]
+      }
+    ]
   },
   "ptr.offset": {
     "complete": "After obtaining the stake and target element size, check a supplied containment proof. A location retains the run origin, absolute slot and machine coordinates. Non-null placement is a representation obligation in an actual admitted world. The offset judgment neither decides an arbitrary proposition nor authorizes a read.",
