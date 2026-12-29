@@ -25,6 +25,16 @@ fn proof_arguments_preserve_order_scope_and_versions() {
         ),
         ("left == right {", "left != right {", "P0200"),
         ("prove!(0 === 0) by sym", "prove!(0 === 1) by sym", "P0200"),
+        (
+            "    exact<Nat>(p.same)",
+            "    exact<Nat>(_other.same)",
+            "P0312",
+        ),
+        (
+            "= exact<Nat>(p.same);",
+            "= exact<Nat>(_other.same);",
+            "P0200",
+        ),
         ("exact<Nat, a, b>({ h })", "exact(_)", "P0281"),
     ] {
         assert_eq!(source.matches(before).count(), 1, "{before}");

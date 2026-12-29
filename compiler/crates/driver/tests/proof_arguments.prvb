@@ -54,3 +54,19 @@ pub logic fn local(a: Nat, b: Nat, h: @(a == b)) -> @(a === b) {
         q
     })
 }
+
+// A runtime struct's model omits proof fields. Use its snapshot when
+// a logical caller needs the evidence as well as the values.
+pub struct Pair {
+    x: Nat,
+    y: Nat,
+    same: @(x == y),
+}
+
+pub logic fn stored(p: Snap<Pair>, _other: Snap<Pair>) -> @(p.x === p.y) {
+    exact<Nat>(p.same)
+}
+
+pub fn borrowed(p: &Pair, _other: &Pair) {
+    let _fact: @(p.x === p.y) = exact<Nat>(p.same);
+}
