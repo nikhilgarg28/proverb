@@ -346,3 +346,25 @@ fn main() {{ send(hidden()); }}
         }
     }
 }
+
+#[test]
+fn a_trait_value_cannot_hide_a_linear_payload_from_clear() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "
+use std::boxed::Box;
+trait Show { fn show(&self) -> u32; }
+type Message = Any<|S: Show| -> Box<S, Malloc>>;
+fn clear(v: &mut Vec<Message, Malloc>) { v.clear(); }
+fn main() {}
+",
+    );
+    let out = w.run(&["check", "main.prvb"]);
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        error.contains("P0225") && error.contains("Discard") && !error.contains("P0907"),
+        "{error}"
+    );
+}

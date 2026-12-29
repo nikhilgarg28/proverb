@@ -1,4 +1,5 @@
 //~ exit 42
+use foundation::logical;
 use std::boxed::Box;
 use std::perm::{Heap, Abort};
 
@@ -69,12 +70,17 @@ fn main() -> u32 needs(Heap, Abort) {
     messages.push(boxed()).or_abort();
     let seen = first(&messages.as_slice());
     let mut last = 0u32;
-    while let Some(m) = messages.pop() {
-        let Any(b) = m;
-        let v = b.into_inner();
-        last = v.show();
+    loop {
+        if messages.len() == 0 {
+            let empty = logical::len_zero(Vec::elems(snap!(messages)), _);
+            messages.deinit();
+            break;
+        }
+        while let Some(m) = messages.pop() {
+            let Any(b) = m;
+            let v = b.into_inner();
+            last = v.show();
+        }
     }
-    messages.clear();
-    messages.deinit();
     if seen == 42u32 && last == 42u32 { nested(boxed()) } else { 4u32 }
 }

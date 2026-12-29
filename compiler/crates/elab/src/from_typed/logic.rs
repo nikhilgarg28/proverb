@@ -12600,9 +12600,11 @@ impl Types<'_> {
         let all = |ts: &[t::TyId]| ts.iter().map(|&a| one(a)).collect::<R<Vec<_>>>();
         let target = || Box::new(c::Ty::Never);
         Ok(match self.d.ty(a) {
-            t::Ty::Any { .. } | t::Ty::Bound { .. } => {
-                return unsupported(node, "layout of a trait value type");
-            }
+            // Layout.package reads the bound paths and payload layout.
+            // As for snapshot_type, retain the package scope while lowering
+            // its payload. The layout does not inspect indices or evidence.
+            t::Ty::Any { .. } => self.ty(&mut c::new_store(), node, a)?,
+            t::Ty::Bound { .. } => return unsupported(node, "a binder outside its trait value"),
             t::Ty::Param(n) if self.logic_generic(n) => LOGICAL,
             t::Ty::Param(n) => c::Ty::Param {
                 name: n.clone().into(),

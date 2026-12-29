@@ -1618,6 +1618,19 @@ pub(crate) fn parameter_requirements(
     if actual.is_empty() && generics.is_empty() && required.is_empty() {
         return Ok(CallEvidence::Satisfied(Vec::new(), Vec::new()));
     }
+    // Matching keeps a trait value opaque. A payload explicitly declared
+    // !Discard still cannot be passed where the callee may discard it.
+    // Check this before dictionary selection can fall back to direct evidence.
+    for (i, (&t, p)) in actual.iter().zip(generics).enumerate() {
+        if p.kind == GenericKind::Type
+            && !p.maybe_linear
+            && let Kind::Any(_, body) = store.kind(t)
+            && let Kind::Adt(id, _) = store.kind(body)
+            && sigs.adts.get(&id).is_some_and(|a| a.not_discard)
+        {
+            return Ok(CallEvidence::Missing(RequirementFailure::Discard(i)));
+        }
+    }
     // Scalar classes are intrinsic and bare parameters carry their own.
     // Exact bounds on those parameters already supply the dictionaries.
     // Class checks still run, but need neither projections nor impl search.
