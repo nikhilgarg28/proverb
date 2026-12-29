@@ -26,6 +26,30 @@ fn bless() -> bool {
 }
 
 #[test]
+fn identity_integer_casts_have_no_proof_slot() {
+    let program = "
+        fn a(x: usize) -> usize { x as usize by _ }
+        fn b(x: isize) -> isize { x as isize by _ }
+        fn c(x: u32) -> u32 { x as u32 by _ }
+        fn d(x: i32) -> i32 { x as i32 by _ }
+        fn e(x: usize) -> usize { x as usize }
+        fn f(x: isize) -> isize { x as isize }
+        fn g(x: usize) -> isize { x as isize by _ }
+        fn h(x: isize) -> usize { x as usize by _ }
+        fn i(x: usize) -> u8 { x as u8 by _ }
+    ";
+    let resolved = resolve(PackageSource::from_example(program));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = check(&resolved, 1);
+    let errors = checked.render(&resolved);
+    assert_eq!(checked.errors(), 4, "{errors}");
+    assert_eq!(errors.matches("error[P0323]").count(), 4, "{errors}");
+    for line in program.lines().skip(1).take(4) {
+        assert!(errors.contains(line.trim()), "{errors}");
+    }
+}
+
+#[test]
 fn unused_local_function_bodies_are_still_checked() {
     let resolved = resolve(PackageSource::from_example(
         "fn main() -> u32 { let x = { 0 }; fn unused() -> u32 { false } x }",
