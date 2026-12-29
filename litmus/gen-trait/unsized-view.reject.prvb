@@ -1,0 +1,10 @@
+//~ question: May a possibly unsized parameter flow into a sized helper through a borrow?
+//~ spec: types.param.type, core.ctx.unsized, types.static
+//~ rfc: 0191
+
+fn sized<T: ?Discard>(a: &mut T, b: &mut T) {
+    let t = a; a = b; b = t;
+}
+fn exchange<T: ?Sized + ?Discard>(a: &mut T, b: &mut T) {
+    sized(&mut a, &mut b); //~ error[P0263]: the helper requires a sized type
+}

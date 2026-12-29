@@ -415,7 +415,8 @@ content term of `x` in `G`. A proposition mentions content terms, never
 places, so it is unaffected by later writes.
 
 r[core.ctx.unsized]
-A place of type `[T]` or `str` is never declared by `var`, is never the
+A place of type `[T]` or `str`, including an abstract place that may have
+either type under [types.param.type](02-types.md), is never declared by `var`, is never the
 operand of `move` or `copy`, the target of `:=`, a field, or an argument
 by value. It is a parameter held by `&` or `&mut`, a name bound by a hold,
 or a range `p[o1..o2; t]` of an array or slice place. Its content is a

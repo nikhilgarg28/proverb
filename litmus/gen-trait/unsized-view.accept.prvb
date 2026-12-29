@@ -1,0 +1,10 @@
+//~ question: Can a generic reader use a default on a slice when both declarations opt out of Sized?
+//~ spec: types.param.type, core.ctx.unsized, types.static
+//~ rfc: 0191
+
+trait Read: ?Sized {
+    fn one(&self) -> usize { 1 }
+}
+impl Read for [u32] {}
+fn read<T: ?Sized + ?Discard + Read>(x: &T) -> usize { x.one() }
+fn use_slice(s: &[u32]) -> usize { read(&s) }

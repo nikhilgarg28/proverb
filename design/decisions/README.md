@@ -161,6 +161,7 @@ when it is out of date.
 | [Use explicit `as_array` and `as_mut_array` accessors for fixed-size loans into slices](explicit-array-accessors.md) | 2026-12-22 | types.slice, core.ctx.unsized, core.check.element, elab.element | — |
 | [Require explicit lending blocks and iterator loop heads](explicit-lending.md) | 2026-12-20 | ops.receiver.lend, ops.receiver.only, elab.receiver.order, elab.receiver.extent, elab.receiver.exit, ops.for.consume, ops.for.lend | — |
 | [Decision 8: explicit model relation for handwritten and derived `PartialEq`](explicit-model-relation-for-partial-eq.md) | 2026-12-15 | ch07 | D92 |
+| [Require explicit `?Sized` for parameters that can name unsized places](explicit-unsized-places.md) | 2026-12-29 | `types.param.type`, `types.static`, `core.ctx.unsized` | — |
 | [Only the programmer introduces a case split on an enum or struct value](explicit-value-cases.md) | 2026-12-19 | search, Core | — |
 | [Write the bounds of a generic `whenever` implementation explicitly](explicit-whenever-bounds.md) (superseded by [Conditions on methods](guarded-methods.md)) | 2026-12-27 | `gen.whenever.requires`, `gen.whenever.coverage` | — |
 | [Require explicit use of a `whenever` trait in the first version](explicit-whenever-use.md) (superseded by [Conditions on methods](guarded-methods.md)) | 2026-12-27 | `gen.whenever.use` | — |

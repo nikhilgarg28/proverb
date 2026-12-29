@@ -1,7 +1,8 @@
 # How should Proverb express the size requirements of a generic place?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** Owner decision on 2026-12-29, RFC 0191
 - **Blocks:** generalizing the borrow-only decision beyond trait views
 - **Rules:** `types.static`, `types.slice`, `types.param.type`, `core.ctx.unsized`
 
@@ -45,3 +46,12 @@ The owner confirmed the borrow-only case and asked whether the same
 principle could explain the distinction between lending and consuming
 a slice. The spelling and generalization remain open. RFC 0176 governs
 the extent of a live loan independently of that choice.
+
+### 2026-12-29
+
+The owner chose explicit `?Sized` with sized defaults for parameters,
+`Self` and associated types. A generic default could exchange two slice
+descriptors and contradict the caller's fixed-length guarantee. The
+[review of #949](https://github.com/nikhilgarg28/proverb/pull/949#issuecomment-8185217162)
+shows the counterexample. [RFC 0191](../design/rfcs/0191-unsized-places.md)
+records the change. Implementation tracking remains in #948.
