@@ -339,6 +339,7 @@ mod tests {
         ] {
             let lower = |t: &T| c::tree::lower_closed(t).expect("a closed term");
             program.definitions.push(Definition {
+                level_params: 0,
                 name: name.into(),
                 r#type: lower(&ty),
                 value: lower(&value),
