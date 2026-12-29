@@ -70,8 +70,8 @@ yet state a law about the model of the returned value.
 |---|---|---|
 | [Option](../foundation/option/option.prvb) | Predicates, eager and lazy alternatives, mapping, chaining, filtering, inspection, insertion, extraction, zip, unzip, flatten, borrowed views, iteration and defaults | Slice views, pinning and diagnostic failure messages. |
 | [Result](result.prvb) | Predicates, proved extraction on both arms, projections, mapping either arm, alternatives, inspection, flatten, transpose, borrowed views, iteration and defaults | Total mutable projection and diagnostic failure messages |
-| [Ordering](cmp.prvb) | All six predicates, reverse, then and then_with. Free min and max functions support direct, comparator and key selection. | A generic clamp needs a stated policy for reversed bounds. PartialOrd still lacks a logical order contract. |
-| [Clone](clone.prvb) and marker | Clone preserves the model. The clone_from helper overwrites a discardable destination. | Custom in-place clone implementations and allocator-aware cloning need suitable trait contracts. |
+| [Ordering](cmp.prvb) | All six predicates, reverse, then and then_with. Free min and max functions support direct, comparator and key selection. Direct selection preserves the first minimum and the last maximum, down to the snapshot. | A generic clamp needs a stated policy for reversed bounds. |
+| [Clone](clone.prvb) and marker | Clone preserves the model and Copy clones preserve the snapshot. The free clone_from helper forwards both proofs. | Custom in-place clone implementations and allocator-aware cloning need suitable trait contracts. |
 | [Iterator](iter/api.prvb) and [Range](range.template) | The existing stable Iterator method inventory, half-open range membership and emptiness | Collection support depends on implementations of Gather. Fallible allocation and exact-size proofs matter for new collectors. |
 | ops and tuple | Operators, calls, Try, dereferencing and generated tuple comparisons | Tuple implementations have a generated arity limit. New operator laws are language work. |
 
@@ -101,6 +101,33 @@ type arguments, for example `Some(2u32).map<bool>(|n| n > 0)`.
 Proverb-specific modules for proofs, logical models, permissions, lifetime
 keys, loans, inline storage, memory blocks and mutable statics support these
 APIs. They have no direct module-for-module Rust equivalent.
+
+## Cloning
+
+Every `clone` establishes `r === self` on the models. It also returns a
+proof of `Self::is_clone(snap!(self), snap!(r))`. For a Copy type, apply
+`copy_exact` to that proof to recover snapshot identity, including fields
+that the model omits. Both facts concern a single call.
+
+```proverb
+use std::clone::Clone;
+
+fn duplicate<T: Clone + Copy>(x: &T) -> (r: T) gives(@(snap!(r) === snap!(x))) {
+    let y # (_same, link) = x.clone();
+    let _exact: @(snap!(y) === snap!(x)) = T::copy_exact(link);
+    y
+}
+```
+
+The [executable example](../compiler/crates/testkit/tests/source-runs/clone.prvb)
+also uses `clone_from` and shows two readings with the same public model.
+One copies the tag. The other discards it when rebuilding its cache.
+
+The default predicate is `true`. Inherited definitions stay opaque under
+chapter 22. To use the trivial body in a proof, supply it explicitly
+and write `unfold!(Self::is_clone(...))` in the implementation.
+Copy implementations can choose `r === x` on snapshots and return the
+input proof in `copy_exact`, repeating `where Self: Copy`.
 
 ## Borrowed representations
 
@@ -180,13 +207,27 @@ trait with the stated bounds. For example, equality lookup needs only
 | Contract | Recommendation |
 |---|---|
 | `PartialEq`, `Eq` | Keep both. The first decides model equivalence. The second supplies reflexivity, which IEEE NaN lacks. |
-| `Clone` with `Eq` | Use `r === self` and reflexivity to prove `r == self`. The client above checks that derivation generically. A snapshot identity guarantee would also constrain storage. |
-| `PartialOrd` with `Ord` | Highest priority gap. Give `partial_cmp` a model relation and tie its four outcomes to that relation first. When both orders exist, require agreement with `cmp`, including that the result is never `None`. A conditional law can connect the relations if they remain independent. If both use the same relation, prove agreement directly. |
+| `Clone` with `Eq` | Use `r === self` and reflexivity to prove `r == self`. The Cow client checks that derivation generically. The separate Copy law concerns all snapshot fields. |
+| `PartialOrd` with `Ord` | Both use `PartialOrder::le`. The four branches of `partial_cmp` and the four Boolean methods have checked contracts, including incomparable pairs. `Ord` inherits `PartialOrd`. [`compare_agreement`](cmp.prvb) proves that the partial result is always `Some` of the total result for the same operands. No conditional law is needed. |
 | `Hash` with `Eq` | Keep `same_trace` on `Hash` while `Hash: Eq`. A conditional law would only add value if hashing were independently available without `Eq`. |
 | `Borrow` | Keep the distinct equality, hash and ordering conditions. Consider extending preservation and reflection to `PartialEq` pairs if partial comparisons become a use case. That would impose new proofs on existing implementations. |
 | `BorrowMut`, `ToOwned` | Keep the final-view and round-trip laws in their signatures. Both apply unconditionally. |
 | `AsRef` and `Borrow` | A cheap projection need not identify a key. Only add an agreement law if both operations promise the same view. |
+| `TryFrom<T>` with `From<T>` | A law on `TryFrom` under `where Self: From<T>` could require every source to fit and every infallible result to satisfy `preserves`. All 55 integer pairs with both conversions already have these properties. Omission for a guard with type arguments needs compiler support first. |
+| `Iterator` with `FusedIterator` | A law on `Iterator::step` under `where Self: FusedIterator` could require the next step after `None` to produce `None` again. Induction gives permanent exhaustion. The marker supplies no proof. Start by strengthening the step relations that currently accept every transition. |
+| `Iterator` with `ExactSize` | First relate `len()` to a logical count. Then require that a successful step consumes exactly one and an empty step starts at zero. This also needs a contract for `size_hint` before clients can rely on its bounds. |
+| `AddAssign<Rhs>` with `Add<Rhs, Output = Self>` | Both already give the same widened result. A possible extra law concerns agreement of `add_assign_ok` and `add_ok`. Check whether user-defined operators should always share their domains before requiring this. |
 | `From` and `Into` | The free `into` and `try_into` functions already derive the reverse operation. A method condition does not generate a reverse implementation. |
+
+For example, `u8` to `u16` has both conversions. Its `fits` predicate is
+`true`, and `converts` and `preserves` both require model identity.
+In the other direction only `TryFrom` exists. The omission checker
+currently leaves a requirement such as `u8: From<u16>` unresolved
+because the trait takes an argument. A required law would therefore
+demand a proof even for the narrowing conversion. A useful regression
+pair would accept omission here and reject omission for widening.
+A free argument that could acquire an implementation downstream must
+still keep the obligation open.
 
 ## Conversions and hashing
 

@@ -55,7 +55,13 @@ impl ToOwned for Reading {
 }
 
 impl Clone for Stored {
-    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+    logic fn is_clone(x: Snap<Self>, r: Snap<Self>) -> Prop {
+        true
+    }
+
+    fn clone(&self) -> (r: Self)
+        gives(@(r === self), @(unfold!(Self::is_clone(snap!(self), snap!(r)))))
+    {
         Stored { reading: Reading { value: self.reading.value }, revision: self.revision }
     }
 }

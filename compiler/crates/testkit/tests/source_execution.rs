@@ -1723,3 +1723,13 @@ fn lawful_borrow_and_copy_on_write_agree_across_backends() {
     assert_source_returns_42(include_str!("source-runs/borrow.prvb"));
     assert_source_returns_42(include_str!("source-runs/cow.prvb"));
 }
+
+#[test]
+fn clone_preserves_the_model_and_copy_snapshots() {
+    assert_source_returns_42(include_str!("source-runs/clone.prvb"));
+}
+
+#[test]
+fn partial_and_total_comparison_share_one_model_order() {
+    assert_source_returns_42(include_str!("source-runs/order.prvb"));
+}
