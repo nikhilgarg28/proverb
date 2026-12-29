@@ -1810,7 +1810,7 @@ impl<'a> Emit<'a> {
                 && self
                     .resolved
                     .world
-                    .lang_item("list.len")
+                    .lang_item("list.length")
                     .and_then(|id| self.sigs.fn_of_item.get(&id))
                     == self.body.calls.get(&n.index()).map(|c| &c.function)
             {

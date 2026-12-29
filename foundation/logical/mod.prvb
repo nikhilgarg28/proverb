@@ -900,14 +900,8 @@ logic fn list_exact<T: ExactEquiv>(a: List<T>, b: List<T>, h: @(list_equiv(a, b)
     }
 }
 
-// the number of elements
-#[attr(Lang { item: "list.len" })]
-pub logic fn len<T: Logical>(l: List<T>) -> Nat {
-    match l {
-        List::Nil => 0,
-        List::Cons(_, rest) => len(rest) + 1,
-    }
-}
+// Both public names designate the same checked prelude operation.
+pub use self::length as len;
 
 // the first `k` elements, or all of them when there are fewer
 pub logic fn take<T: Logical>(l: List<T>, k: Nat) -> List<T> {
@@ -1041,7 +1035,9 @@ logic fn filled<A: Logical>(ps: List<Nat>, x: A) -> @(
                 filled(rest, x);
             let same: @(every_is(List::Cons(x, fill_positions(rest, x)), x)) =
                 every_prepend(x, fill_positions(rest, x), _);
-            prove!(_) by |g: Goal| g.search(names!(fill_positions, len_cons))
+            let src = len_cons(_i, rest);
+            let dst = len_cons(x, fill_positions(rest, x));
+            prove!(_) by |g: Goal| g.search(names!(fill_positions))
         },
     }
 }
@@ -1075,7 +1071,7 @@ pub logic fn len_zero<T: Logical>(l: List<T>, h: @(len(l) === 0)) -> @(l === Lis
     match l {
         List::Nil => _,
         List::Cons(x, rest) => {
-            let z = prove!(len(List::Cons(x, rest)) === unfold!(len(List::Cons(x, rest))));
+            let z = len_cons(x, rest);
             unreachable(_)
         },
     }
@@ -1083,8 +1079,8 @@ pub logic fn len_zero<T: Logical>(l: List<T>, h: @(len(l) === 0)) -> @(l === Lis
 
 // One element is a list of length 1.
 pub logic fn len_one<T: Logical>(x: T) -> @(len(List::Cons(x, List::Nil)) === 1) {
-    let e = prove!(len(List::Cons(x, List::Nil)) === unfold!(len(List::Cons(x, List::Nil))));
-    let n = prove!(len<T>(List::Nil) === unfold!(len<T>(List::Nil)));
+    let e = len_cons(x, List::Nil);
+    let n = len_nil<T>();
     _
 }
 
@@ -1094,11 +1090,11 @@ pub logic fn one_list<T: Logical>(l: List<T>, d: T, h: @(len(l) === 1)) -> @(
 ) {
     match l {
         List::Nil => {
-            let z = prove!(len(l) === unfold!(len(l)));
+            let z = len_nil<T>();
             unreachable(_)
         }
         List::Cons(x, rest) => {
-            let z = prove!(len(List::Cons(x, rest)) === unfold!(len(List::Cons(x, rest))));
+            let z = len_cons(x, rest);
             let n: @(len(rest) === 0) = _;
             let e: @(rest === List::Nil) = len_zero(rest, n);
             let hd = prove!(
@@ -1135,11 +1131,11 @@ logic fn nat_eq_decide(i: Nat, j: Nat, e: @(i === j)) -> @(decide!(i === j) === 
 pub logic fn len_cons<T: Logical>(x: T, rest: List<T>) -> @(
     len(List::Cons(x, rest)) === len(rest) + 1
 ) {
-    prove!(len(List::Cons(x, rest)) === unfold!(len(List::Cons(x, rest))))
+    _
 }
 
 pub logic fn len_nil<T: Logical>() -> @(len<T>(List::Nil) === 0) {
-    prove!(len<T>(List::Nil) === unfold!(len<T>(List::Nil)))
+    _
 }
 
 pub logic fn take_cons_pos<T: Logical>(x: T, rest: List<T>, k: Nat, h: @(1 <= k)) -> @(
@@ -1220,7 +1216,7 @@ pub logic fn set_at_cut<A: Logical>(front: List<A>, x: A, tail: List<A>, v: A) -
             let ih = set_at_cut(ys, x, tail, v);
             prove!(_)
                 by |g: Goal| g.substitute()
-                    .simplify(names!(len_cons, append_cons, set, nat_ne_decide, len, pred_succ))
+                    .simplify(names!(len_cons, append_cons, set, nat_ne_decide, len_nil, pred_succ))
                     .check()
         },
     }
@@ -2440,21 +2436,9 @@ pub logic fn get_next<X: Logical>(
     get_from_suffix(List::Cons(x, rest), n + 1, y, after, b, suffix)
 }
 
-// The two counts of a list's elements agree.
+// Compatibility for callers that supplied this equality before len aliased length.
 pub logic fn length_is_len<X: Logical>(xs: List<X>) -> @(length(xs) === len(xs)) {
-    match xs {
-        List::Nil => {
-            let none = len_nil<X>();
-            let zero: @(length<X>(List::Nil) === 0) = _;
-            _
-        }
-        List::Cons(x, rest) => {
-            let ih = length_is_len(rest);
-            let a = len_cons(x, rest);
-            let b: @(length(List::Cons(x, rest)) === length(rest) + 1) = _;
-            _
-        },
-    }
+    _
 }
 
 // So do the two ways to read one of them.

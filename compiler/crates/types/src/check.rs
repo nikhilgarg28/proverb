@@ -12738,7 +12738,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // when they refer to a projected list.
         if name == "len"
             && let Some(elem) = self.list_element(rty)
-            && let Some(item) = self.cx.reader.std().lang_item("list.len")
+            && let Some(item) = self.cx.reader.std().lang_item("list.length")
             && let Some(&fid) = self.cx.sigs.fn_of_item.get(&item)
         {
             self.payload_args(n, &args, &[], "`len`", None);

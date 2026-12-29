@@ -1,4 +1,4 @@
-use std::logical::{List, snapshots};
+use std::logical::{List, len, length, read_at, snapshots};
 
 pub logic fn size<T: ?Discard>(s: Snap<[T]>) -> Nat {
     s.len()
@@ -37,4 +37,10 @@ pub fn local_size(s: &[u8]) {
     let from_snapshot = snap.len();
     let _same: @(n === from_snapshot) = _;
     let _check: @(from_snapshot === s.len()) = _;
+}
+
+// All three spellings of length discharge the same read obligation.
+pub logic fn legacy<T: Logical>(xs: List<T>, i: Nat, h: @(i < xs.len())) -> T {
+    let _both: @(xs.len() === len(xs) && xs.len() === length(xs)) = _;
+    read_at(xs, i, _)
 }
