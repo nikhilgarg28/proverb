@@ -750,22 +750,16 @@ baseline. The paired difference is the median of candidate minus
 baseline for each warm pair. Negative values mean a faster candidate.
 Both processes occupy memory during a resident comparison.
 
-### Session latency and storage
-
-To isolate the persistence choice, use the same M19 or later binary for
-both sessions. The harness gives each process its own private cache.
-For a process restart comparison replace `--ranges` with `--fresh`.
+### Session latency
 
 ```sh
-bin=compiler/target/release/proverb
-PROVERB_KV_BACKEND=gravel python3 perf/session.py "$bin" --baseline "$bin" \
-  --baseline-backend lmdb --edit-method --ranges --functions 10000 \
-  --jobs 2 --samples 12 > stores.jsonl
-python3 perf/latency.py < stores.jsonl
+python3 perf/session.py "$bin" --edit-method --ranges --functions 10000 \
+  --jobs 2 --samples 12 > session.jsonl
+python3 perf/latency.py < session.jsonl
 ```
 
 Use one workload per summary. Sample zero warms each store. The summary
-groups later rows by size, mode, process lifetime, version and backend.
+groups later rows by size, mode, process lifetime and version.
 For older compilers use the original `session.py` client timings alone.
 
 * `result_ms` reaches the first finished event at the client. The driver
@@ -1001,7 +995,7 @@ Run from the repository root on Linux x86-64. The Rust integration tests also bu
 by the Python checks.
 
 ```sh
-(cd compiler && cargo test --release --locked -p proverb-driver --features jitter --test build_commands -- chapter13_live_ chapter13_kv_ chapter13_jitter_ warm_source_ --test-threads=2)
+(cd compiler && cargo test --release --locked -p proverb-driver --test build_commands -- chapter13_live_ chapter13_kv_ chapter13_jitter_ warm_source_ --test-threads=2)
 python3 perf/incremental.py compiler/target/release/proverb
 ```
 
@@ -1018,8 +1012,9 @@ Check library method sharing directly from `compiler/` with
 A new implementation on one primitive must leave an unrelated receiver's
 table shared. A sibling client still sees the original overloads.
 
-Work budgets run on warm requests. They check the production and test
-targets separately. A repeated unchanged request must reuse its work.
+Work budgets run on warm requests. The fixtures' tests only add to their
+library, so one check covers both. A comparison checks both, and each has its
+own budget. A repeated unchanged request must reuse its work.
 Changing a leaf, caller, generic edge, predicate, signature, static or many
 bodies has a distinct budget. The native budget permits the first use of
 a newly reached callee. Returning to the previous callee must reuse it.
@@ -1044,13 +1039,11 @@ a lookup across a page boundary and change the number of reads.
 
 For fresh-process free function and method edits at 100 and 1,024
 functions, Gravel must skip disconnected private functions before
-resolution. Both the production and test target report `checked-components`
+resolution. The test target reports `checked-components`
 with top-level item counts and total bytes read for the index. At most
-seven source items may be restored per target. Check that both projections
-report one frontend worker in `pass_threads`. The driver uses the current
-lane for passes on up to eight restored items. It applies that decision
-to each phase's own worker budget, since the test frontend shares its
-budget with production checking. Larger closures and unprojected builds
+seven source items may be restored. Check that the projection
+reports one frontend worker in `pass_threads`. The driver uses the current
+lane for passes on up to eight restored items. Larger closures and unprojected builds
 keep their normal budgets. The suite also limits the
 number of typed declarations visited, elaborations, Core jobs, erased
 instances and store requests. Each omitted function in these fixtures
@@ -1140,7 +1133,7 @@ profiles keep their existing symbols. To keep symbols for a release investigatio
 from `compiler/`, run
 
 ```sh
-cargo --config 'profile.release.package.proverb-driver.strip="none"' build --release --locked -p proverb-driver --features jitter
+cargo --config 'profile.release.package.proverb-driver.strip="none"' build --release --locked -p proverb-driver
 ```
 
 That produces a different cache identity. Use separate populated caches
@@ -1152,7 +1145,7 @@ the compiler itself. It does not change code generation for Proverb programs.
 To compare with rustc's usual non-incremental release setting, run
 
 ```sh
-cargo --config 'profile.release.package.proverb-driver.codegen-units=16' build --release --locked -p proverb-driver --features jitter
+cargo --config 'profile.release.package.proverb-driver.codegen-units=16' build --release --locked -p proverb-driver
 ```
 
 On Linux a prepared session hashes the running executable on the same
@@ -1204,31 +1197,15 @@ CPU usage or identify the critical path on its own.
 
 The client completion time consists of startup, coordinator phases and
 outside_session_ms (including launch and transport). In live requests
-after startup, outside_ms is the residual. Cache runtime_ns and open_ns
-are one-time costs inside the request. A lazy database can open shards
-during later reads. Never add those timers to the coordinator phases.
+after startup, outside_ms is the residual.
 
-On a pinned first edit with at least two jobs, the test frontend can
-start after production loading. Its `sibling-load` record gives
-`start_ns` and `end_ns` on the request clock. `overlap_ns` counts
-the portion hidden by production checking. The coordinator charges
-that portion to `production-check` alone. `test-graph` and `test-load`
-show only the remaining tail, possibly zero. Individual frontend
-stage timers and cache requests still cover the full work. A single
-job or an ordinary disk request uses serial target ordering.
-
-For Gravel, response_ns includes queueing and any lazy shard work
-inside get_key or get_many. decode_ns covers envelope checks and
-conversion to owned bytes. Both are included in read_ns. payload_bytes
-counts verified value bytes delivered to the consumer, including
-duplicates. `pinned_bytes` counts the subset returned as retained slices
+The `cache` record counts what the request read from the database and what
+the driver wrote to it after the request before. `payload_bytes` counts
+verified value bytes delivered to the consumer, including duplicates.
+`pinned_bytes` counts the subset returned as retained slices
 of Gravel response buffers. Each `checked-components.record_bytes` counts
 logical bytes visited in that target's archive. On projected fresh edits,
-`pinned_bytes` must cover their sum less `shared_bytes`, the validated
-pages already resident in production and used again by the test target.
-Only explicit revisions can share leaves. The two-module range suites
-require reuse of at least two pages. Avoiding a lookup can remove the
-page from both targets. Gate physical reads as well as shared pages.
+`pinned_bytes` must cover their sum.
 
 The checked directory retains up to 64 prior name queries from ordinary
 functions and impls within that generation. It stores only absent and
@@ -1249,18 +1226,6 @@ The archive borrows ranges within one page. It still copies ranges
 spanning pages and text that needs an owned string. These counters
 exclude copies inside the storage engine and compiler deserialization
 after delivery.
-
-On a fresh explicit revision the driver queues one metadata probe for
-each of four Gravel shards while the coordinator loads the package.
-The [store layout](../jitter/store/README.md) uses a separate directory.
-Populate the correct layout with sample zero before measuring edits. `prepared` counts
-successful probes including absent shards. `prepare_ns` measures the
-overlapping probe group. The `cache-join` stage measures any residual wait
-before the summary. `read_shards` counts distinct shards with demand reads
-over the process lifetime. `first_response_ns` is the subset of
-`response_ns` for requests that first read at least one shard. A batch
-counts once, including time for any other keys. This includes queueing
-and can overlap recovery. It cannot isolate disk service time.
 
 Run `python3 perf/startup.py <fresh.jsonl` or pipe in the live file.
 Keep the workload and machine fixed per input. The report separates

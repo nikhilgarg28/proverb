@@ -2,10 +2,10 @@
 
 use super::{Resolution, Workspace, bad, discover, lockfile, named, parse, string, table};
 use crate::build_options::{Mode, Options};
+use crate::exit::ExitCode;
 use crate::pipeline::{self, Failure, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
 use toml::Table;
 use toml_edit::{Array, DocumentMut, InlineTable, Item, TableLike, value};
 
