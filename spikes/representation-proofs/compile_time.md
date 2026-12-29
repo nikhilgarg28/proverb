@@ -1,6 +1,6 @@
 # By-value coercion pilot, 2026-12-29
 
-**Hold the wider migration for owner review.** A thousand coercions with
+**Initial finding before optimization.** A thousand coercions with
 distinct array lengths took 2.93 times as much process CPU on the pilot.
 A repeat measured 2.91 times. Both were slower in all nine pairs. A run
 using only one source and target type would have missed the regression.
@@ -95,9 +95,64 @@ fact and then fails replay. A zero inner stride has the same problem.
 The [stored library regression](../../compiler/crates/sysroot/tests/coerce_policy.rs)
 checks both directions and failed with the blanket change.
 
-The next experiment should retain exact length keys and omit only numeric
+The proposed experiment was to retain exact length keys and omit only numeric
 values proven irrelevant to grouping on **both** sides. Keep the full
 literal path for nested shapes and recheck every proposal with the
 original facts, caller access and types. Measure repeated scalar costs
 separately. Any reuse should apply only to the proposed route. Rerun the
 release matrix before considering another public operation.
+
+## Reusing proposals under the 5% budget
+
+At the owner's request the budget remains 5%. The first optimization
+(`52eb91a4`, labeled `reuse` in the samples) keeps a successful suggestion
+with its program, store, scope and caller module. It bypasses the cache
+when a relevant type equality or structural fact is available. For two
+arrays with equal lengths, only a successful element comparison can
+be reused across lengths. Both element types, including all their inner
+lengths, remain part of the key. Grouping, mismatches and caller facts
+retain the original numeric information.
+
+Each use still compares the proposed derivation against the original
+comparison in the current context. The cache contains no proofs, field
+values, permissions or postconditions. The stored-library test checks
+the selected derivation for 1,587 inputs and four fallback cases. It
+also checks that 1,000 fresh lengths after the first successful element
+comparison add no terms and that zero counts, caller visibility and
+local type equalities still affect the answer.
+
+The first repeat overlapped a compiler build on other CPUs. Use these
+results to locate potential regressions. They are too variable to
+establish the budget on their own.
+
+| Workload | #914 CPU (ms) | First fix CPU (ms) | Change | Core wall change |
+|---|---:|---:|---:|---:|
+| Scalar | 458.49 | 445.01 | −2.94% | −0.20% |
+| Ordinary | 368.00 | 348.64 | −5.26% | +10.22% |
+| Fixed | 529.54 | 637.50 | +20.39% | +12.19% |
+| Varied | 603.94 | 610.94 | +1.16% | −5.12% |
+| Cold std | 22,246.75 | 23,485.87 | +5.57% | – |
+
+These are ratios of medians over 31 pairs per workload and five pairs
+for std. On the fixed case the median of the individual paired CPU
+ratios gave +2.07%, a sign of sensitivity to the distribution. Use
+the same ratio of medians as before for the decision.
+
+### Separate stores
+
+The parallel checker supplies a fresh local store to each body. A test
+that forks sibling stores after the first successful proposal measured
+362 additional terms in the first sibling on the first fix. The second
+optimization (`4c5a4e90`) retains a proposal across those stores only
+within a worker for one immutable program and only when the entire key
+is free of term IDs and parameters. That condition also applies inside
+type arguments. Two stores can assign the same ID to different terms.
+The new test observes zero additional terms in both sibling stores and
+checks each answer against the independent comparison. It covers sharing
+between two bodies on the same worker. Separate workers share no cache.
+
+To reproduce the `reuse` samples, set NEW to the first fix and run
+
+```sh
+taskset -c 4 python3 "$bench" "$OLD" "$NEW" --samples 31 --std-samples 5 --cases coerce ordinary fixed varied std --timings
+```

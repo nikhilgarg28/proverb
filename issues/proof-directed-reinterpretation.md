@@ -142,3 +142,19 @@ destructors, linear or phantom types. Every omitted field must also pass
 Core's ordinary Copy and Plain tests. A place-specific operation still
 needs its own protocol. No declaration of an admissible decoder, raw
 memory access or new thread operation follows from this theorem.
+
+### 2026-12-29, reusing successful library suggestions
+
+Only the suggestion can cross calls. All evidence and the verdict come
+from the caller. The first fix removed the repeatable cost of varying
+lengths for elementwise conversions, while preserving the group's inner
+stride and every numeric count used to rule out an impossible regroup.
+The [release measurements](../spikes/representation-proofs/compile_time.md)
+also show noisy results on fixed lengths and cold std. Repeat with
+other jobs paused before deciding whether to expand.
+
+Each body in the parallel checker has a local store. A regression found
+362 extra terms in a sibling store on the first fix. The second fix
+reuses keys independent of terms and type parameters across bodies
+within a worker. Both sibling stores then added zero terms. The test
+still checks each result against the original comparison.

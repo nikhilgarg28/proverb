@@ -152,7 +152,10 @@ or an arbitrary foreign memory provider.
 
 [The by-value pilot](compile_time.md) records a repeatable regression
 on distinct array lengths, including the paired CPU and Core samples,
-the isolated cause and the limits of a possible optimization.
+the isolated cause and the results of reusing successful proposals.
+The cache is scoped to a worker and a program. Reusing a suggestion
+across local stores requires keys independent of local terms and type
+parameters. Core checks every answer in the caller's context.
 
 Run `python3 spikes/representation-proofs/compile_time.py OLD NEW --samples 5`
 with two release `proverb` binaries, the first built from the commit pinned
