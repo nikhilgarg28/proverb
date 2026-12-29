@@ -200,3 +200,16 @@ stands in a function marked `trusted`. A foreign caller already promises how the
 to memory that it passes behave, and `foreign.caller` says the same of functions, so a
 reason at each call would only repeat that promise. An example is a comparator that
 LevelDB's C interface takes.
+
+### 2026-12-29, project thread "Migrate large C++ codebases gradually"
+
+A fresh review read what had changed since the RFCs on threads, contracts and waiting were
+accepted, and reported 13 findings. The answers that change a rule, for the owner's review:
+
+- A type that lacks `Send` crosses only where the function borrows a `Current`
+  (`foreign.thread.send`). `Current` was once the only such type; RFC 0134 added `Rc` and others.
+- A function pointer that foreign code hands over can be called for as long as Proverb code may
+  have it, which is until the program ends where nothing says less (`foreign.caller`).
+- An exported function that lists `&mut Suspend` is called on a thread that may wait.
+- No `extern fn` pointer type returns a borrow, since no `fn` pointer type does.
+- An import whose callback borrows a root after the import has returned lists that root by value.

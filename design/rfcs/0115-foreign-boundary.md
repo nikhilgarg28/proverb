@@ -363,8 +363,8 @@ tag and a union, as for an `extern enum` with the tag type `u8`, or a nullable
 pointer where that is what `Option<T>` is. The tag is the variant's position
 in its declaration. A payload of `()` has no member, and there is no union when
 no payload has bytes. The struct is named after the type (`foreign.names`), so two
-functions with the same result share one. A C function that Proverb imports is compared by the
-struct's size, alignment and offsets, as an imported struct is.
+functions with the same result share one. Only exports return one: no struct in the header of an
+imported function is known to be this one.
 
 The value is converted at the call. So nothing is promised about how an
 `Option` lies in memory, and one may not stand in an `extern struct` or behind
@@ -428,7 +428,8 @@ always do.
 ### Rights that a foreign caller lends or gives (`foreign.roots`)
 
 An exported function may borrow root permissions with `&` in its `needs`
-block, or take them by value as `main` does, and nothing else:
+block, or take them by value as `main` does. It may also borrow the `Current`
+of its thread, and `Suspend` if it may wait:
 
 ```proverb
 pub extern fn table_check(t: &[u8]) needs(&Abort) { assert(t.len() >= 48); .. }
@@ -499,7 +500,7 @@ These are the only promises. They follow from the signature, so the source
 needs no further mark, and the generated header states them above each
 function. A signature of integers, floats, `bool`, which a C compiler makes 0 or
 1 itself, `extern struct`s of these and `Option<Ptr<T>>` asks for nothing but the last
-of them.
+two of them.
 
 Promise 2 asks that a buffer for output be filled before the call, with zeros for
 example. Every language tried here hands out such buffers unfilled: Node's
@@ -525,7 +526,7 @@ example with Rust's lifetimes.
 
 ### Threads (`foreign.thread`)
 
-Proverb has no threads, but the programs that call it do. The first version of this
+When this RFC was written Proverb had no threads, but the programs that call it did. The first version of this
 RFC let two calls that take objects never overlap, not even with two objects. Ordinary
 programs break that. In a run of LevelDB with two writers, 33,738 calls of such
 functions overlapped. In Node with four workers, each with objects of its own, 196,191
@@ -632,7 +633,8 @@ or passes the right, as `window_open() # (&current)` does (`fn.contract.determin
 that touches no such object sees none of this.
 
 A generated interface passes on what the types say. Rust gets a type that is not `Send`
-where a `ThreadId` is among the parameters and one that is `Send` and `Sync` elsewhere.
+where a `ThreadId` is among the parameters or the Proverb type lacks `Send`, and one that is
+`Send` and `Sync` elsewhere.
 Python and JavaScript, whose types cannot say it, get a test at each call. Their garbage
 collectors matter most. In a Python test, 150 objects made on one thread were ended on
 another even with the global lock. An interface keeps such an object until its own thread
@@ -846,6 +848,7 @@ functions with variable arguments.
 | `foreign.roots.import` | `litmus-packages/foreign-boundary/callback-with-a-permission.accept.json`, `litmus-packages/foreign-boundary/callback-with-a-root.accept.json`, `litmus-packages/foreign-boundary/import-that-calls-back.accept.json`, `litmus-packages/foreign-boundary/posted-to-its-thread.accept.json`, `litmus-packages/foreign-boundary/callback-root-not-borrowed.reject.json`, `litmus-packages/foreign-boundary/callback-takes-what-is-lent.reject.json` |
 | `foreign.thread` | `litmus-packages/foreign-boundary/library-state.accept.json`, `litmus-packages/foreign-boundary/object-for-any-thread.accept.json`, `litmus-packages/foreign-boundary/library-state-shared.reject.json` |
 | `foreign.thread.current` | `litmus-packages/foreign-boundary/closure-with-a-current.accept.json`, `litmus-packages/foreign-boundary/current-to-marked-code.accept.json`, `litmus-packages/foreign-boundary/permission-of-a-job.accept.json`, `litmus-packages/foreign-boundary/window-on-its-thread.accept.json`, `litmus-packages/foreign-boundary/current-as-a-context.reject.json`, `litmus-packages/foreign-boundary/current-behind-an-associated-type.reject.json`, `litmus-packages/foreign-boundary/current-given-back.reject.json`, `litmus-packages/foreign-boundary/current-lent-to-be-changed.reject.json`, `litmus-packages/foreign-boundary/current-taken.reject.json`, `litmus-packages/foreign-boundary/current-to-generic-code.reject.json`, `litmus-packages/foreign-boundary/mark-beside-an-unmarked-trait.reject.json`, `litmus-packages/foreign-boundary/marked-parameter-to-a-pool.reject.json`, `litmus-packages/foreign-boundary/two-threads-at-once.reject.json`, `litmus-packages/foreign-boundary/window-on-another-thread.reject.json`, `litmus-packages/foreign-boundary/window-without-its-thread.reject.json` |
+| `foreign.thread.send` | `litmus-packages/foreign-boundary/one-thread-object-on-its-thread.accept.json`, `litmus-packages/foreign-boundary/one-thread-object-anywhere.reject.json` |
 | `foreign.thread.other` | `litmus-packages/foreign-boundary/context-on-other-threads.accept.json`, `litmus-packages/foreign-boundary/loan-used-by-workers.accept.json`, `litmus-packages/foreign-boundary/window-carried-by-workers.accept.json`, `litmus-packages/foreign-boundary/current-as-a-context.reject.json`, `litmus-packages/foreign-boundary/marked-parameter-to-a-pool.reject.json`, `litmus-packages/foreign-boundary/window-used-by-workers.reject.json` |
 | `foreign.thread.object` | `litmus-packages/foreign-boundary/callbacks-in-a-struct.accept.json`, `litmus-packages/foreign-boundary/function-with-its-own-rules.accept.json`, `litmus-packages/foreign-boundary/object-for-any-thread.accept.json`, `litmus-packages/foreign-boundary/foreign-of-plain-data.accept.json`, `litmus-packages/foreign-boundary/posted-to-its-thread.accept.json`, `litmus-packages/foreign-boundary/struct-that-names-a-tied-object.accept.json`, `litmus-packages/foreign-boundary/window-carried-by-workers.accept.json`, `litmus-packages/foreign-boundary/window-on-its-thread.accept.json`, `litmus-packages/foreign-boundary/any-thread-claimed-for-a-proverb-type.reject.json`, `litmus-packages/foreign-boundary/callback-on-a-pool.reject.json`, `litmus-packages/foreign-boundary/foreign-of-plain-data-without-a-claim.reject.json`, `litmus-packages/foreign-boundary/thread-named-by-a-callback-alone.reject.json`, `litmus-packages/foreign-boundary/tied-object-without-its-thread.reject.json`, `litmus-packages/foreign-boundary/window-on-another-thread.reject.json`, `litmus-packages/foreign-boundary/window-without-its-thread.reject.json` |
 | `foreign.names` | `litmus-packages/foreign-boundary/names-in-c.accept.json`, `litmus-packages/foreign-boundary/names-collide.reject.json` |
@@ -894,13 +897,13 @@ They stay as they are until the owner decides.
 |---|---|
 | Types and interfaces | `Foreign<T>` and `CStr` in `std::ffi`. Imported structs may have logical fields and parameters and are unsized. `extern fn` pointer types may list borrowed rights. Tied objects use `Current<t>`, `ThreadId` and `Send` of RFC 0134. |
 | Contracts, logic and proofs | Contracts on imports speak of a foreign object's logical fields as of any value's. No new form of proof. |
-| Ownership and permissions | Loans across the boundary are ordinary loans. `Foreign` is linear. No permission crosses except roots and, to a callback, what the import borrows. |
+| Ownership and permissions | Loans across the boundary are ordinary loans. `Foreign` is linear. No permission crosses except roots, `Current`, `Suspend` and, to a callback, what the import borrows. |
 | Erasure and runtime behavior | Logical fields and rights erase. `Option` and `Result` are converted at a crossing call. Nothing is checked at run time. |
 | Modules, compilation and caching | `use` no longer takes a header. A provider's output is cached by the block, the foreign compiler and its inputs (`pkg.build-task.inputs`), so an edit elsewhere builds no foreign code. |
 | C interoperability | This RFC. |
 | Diagnostics | The old spelling of a C block, and a block without a language, are P0017 with a fix-it. A type that cannot cross is reported at the parameter, with the form that can. |
 | Threads and fibers | RFC 0134 has `Current<t>`, `Send` and the threads that Proverb starts, and RFC 0150 says where a call that waits runs when a fiber makes it (`suspend.foreign`). This RFC says which foreign objects and functions are tied to a thread. |
-| Trust model and Lean model | One trusted type is added, `Foreign`, and claims that a foreign object is tied to no thread. `assumed.foreign-callers` states the five promises, and `assumed.c-contracts` the frame. Core's check of a foreign entry admits the new forms. |
+| Trust model and Lean model | One trusted type is added, `Foreign`, and claims that a foreign object is tied to no thread. `assumed.foreign-callers` states the six promises, and `assumed.c-contracts` the frame. Core's check of a foreign entry admits the new forms. |
 
 RFC 0090 lets C give and take whole blocks of raw memory, with the allocator
 that frees them in the type. This RFC does not touch that. RFC 0060 sets the
@@ -1020,12 +1023,12 @@ them all. None waits.
 
 **What has been run.** The Lean model and the compiler have the chapter built, on a branch that
 stays apart until this RFC is accepted: steps 1, 2 and 5 of the build below, and 3, 4 and 6 in
-part. 98 of the 143 examples give the result that they should there. The others wait for work
+part. 95 of the 145 examples give the result that they should there. The others wait for work
 that is not done:
 
 | Examples | What they wait for |
 |---|---|
-| 36 | `Send`, `std::thread` and `Current<t>` of RFC 0134, and `needs` on an `extern fn` pointer |
+| 41 | `Send`, `std::thread`, `Current<t>` and `Suspend` of RFCs 0134 and 0150, and `needs` on an `extern fn` pointer |
 | 5 | `kind`, `search` and two providers in `[native]` |
 | 2 | `c".."` literals |
 | 2 | floats across the boundary |
@@ -1062,7 +1065,14 @@ the standard library one by one and found no other. A third read the class in th
 that it has here, and found no checked program that breaks it. Its 10 findings were about
 declarations and clarity. The most serious was that the compiler added a `Current` to the
 callbacks of a declaration, where it is a promise that nobody made. The answers to these
-were checked by their author only. The rules on threads and on several owners are the newest part of this RFC and the part most
+were checked by their author only.
+
+An eleventh review read what changed after that, when RFCs 0134, 0135 and 0150 were accepted. It
+reported 13 findings, 3 of them serious: `Rc` lacks `Send` there too, and could reach two threads
+through an object that foreign code holds; a marked type parameter in a permission did the same;
+and nothing said how long a function pointer from foreign code can be called. `foreign.thread.send`,
+`foreign.callback` and `foreign.caller` answer them. These answers, too, were checked by their
+author only. The rules on threads and on several owners are the newest part of this RFC and the part most
 worth a proof in Lean when it is built.
 
 **What does not fit yet.** Each of these can be added without changing a rule here:
