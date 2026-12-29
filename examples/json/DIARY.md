@@ -1,6 +1,107 @@
 # 02 · JSON diary
 
+## Making success part of the spec
+
+I wanted a client that could call `project` without handling a failed
+selection. The [public rule](src/spec.prvb#L12) now covers singleton
+objects like `{"count":123}` queried with `count`. The key may have any
+number of lowercase ASCII letters, including zero. The value has one
+or more decimal digits, with a leading zero only for zero itself.
+There are no escapes or spaces. The digits need no fixed machine width.
+
+Five punctuation bytes and the name account for everything outside
+the value. A caller with space for the digits gets a successful
+projection. In the `None` arm of the result contract I wrote
+
+```proverb
+input.len() <= out.len() + key.len() + 5
+    ==> !Counter(snapshots(snap!(input)), snapshots(snap!(key)))
+```
+
+The [external caller](tests/documents.prvb#L292) returns a plain
+`usize` and a `LastValue` guarantee. The impossible branch is just
+`None => std::ops::unreachable(_)`. It still uses the same public
+`selected` theorem for the answer.
+
+That caller alone would check even if no input satisfied `Counter`.
+The [next client](tests/documents.prvb#L319) constructs an object
+from an arbitrary lowercase letter and an arbitrary digit. It proves
+the request qualifies using the bytes alone, then calls the first
+client with a one-byte buffer. Its proof needed the equalities
+`i === 0` for the name and `i === 5` for the digit. At runtime the two
+endpoint cases also check the precise length and output byte.
+Changing the digit bound from 57 to 58 would admit a colon. P0312
+then pointed to the failed range claim at the digit in the independent
+client.
+
+### Cost of a small positive grammar
+
+The human spec describes the punctuation, the matching name and the
+digits. It imports no parser success claim into `Counter`. I chose a
+[specialized reader](src/counter.prvb#L206) for that family because
+the existing parser's intermediate contracts permit rejection at
+every step. A successful fast path builds a [full document proof](src/counter.prvb#L134)
+in the existing grammar and reuses `write_field`. A miss rules out
+`Counter` and falls back to the general parser. This adds executable
+code and can scan a prefix twice. It gives no completeness guarantee
+for `locate` or `valid` on their own.
+
+The proof of a mismatch was a good use of a custom proposition.
+One wrong byte at a known index contradicts a universal clause.
+The clumsy part was getting the premise past the function boundary.
+With anonymous bounds in the quantified reads, applying the name
+clause to the mismatching index gave P0312. Quantifying the two
+bounds explicitly and passing them to `read_at` worked. Reading the
+five punctuation bytes before testing them also avoided a large
+nested short-circuit condition in the failure diagnostic.
+
+The [mutation runner](../check_scenarios.py) replaces the whole body
+of `project` with `None`. P0312 points at that return. I then tried
+rejecting nonempty keys only after the specialized reader missed.
+That still verified. The runtime test `last_equal_key_wins` failed.
+The success guarantee covers a real family and leaves duplicate keys,
+whitespace and most other valid requests outside it.
+
+### Timings with the counter reader
+
+The ten client tests passed in both profiles. The
+[reference generator](compare.py) checked 24 projections against
+Python, including an empty name, a 33-letter name and a 41-digit
+integer. At JSONTestSuite revision `1ef36fa01`, `valid` passed 95
+required acceptances and 188 required rejections. Those 283 tests
+exercise the general parser. Only the projection tests use the new path.
+
+I compared the package at `615f85708` with the extra contracts and
+reader, on the same release compiler. Four alternating pairs of fresh
+single-worker `check --lib --deny-warnings` runs used a median 7.72 s
+and 9.60 s of child CPU time. Unchanged runs went from 9.02 s to
+11.16 s despite reusing 37/37 and 44/44 typed bodies respectively.
+The first pair also passed `--verify-incremental`. Other builds were
+running. Even the fresh baseline varied from 5.69 to 9.57 s. These
+figures measure the extra example code and proofs under load.
+
+For runtime I used the release object with the
+[standard harness](../../perf/runtime/harness.c) timed with
+`CLOCK_PROCESS_CPUTIME_ID`. The following are medians of 15 alternating
+pairs after warmup, 524,288 calls per batch, seeds 42 down to 39.
+
+| Workload | Original ns per call | With counter path |
+|---|---:|---:|
+| Existing 73-byte nested document | 1,078 | 1,043 |
+| Singleton field with a variable number of digits | 208 | 82 |
+
+For the second row I used the key `count`, took `seed % 9` leading
+bytes of `12345678`, appended the ASCII digit for `seed % 10` and
+closed the object. I passed just that prefix of the input array,
+a nine-byte output and the original checksum loop. The harness checked
+each expected answer independently. At fixed width LLVM had eliminated
+the entire parse in the new version. I inspected the emitted code
+and discarded that timing. The variable-width result is specific to
+this client. On the ordinary workload the two sample ranges overlap.
+
 ## One public theorem, two ways to reach it
+
+This was the earlier contract, before the counter guarantee.
 
 The [spec](src/spec.prvb) lifts a fact I originally had to derive in
 the test package into the library. The [outside caller](tests/documents.prvb#L173-L196)
@@ -11,7 +112,7 @@ I wanted the private scenario to try a different route. It locates a
 field, checks for a nonempty span and emits it into a document-sized
 buffer. At that point the caller has a document proof and a compaction
 proof. Bare `prove!` couldn't turn those into the last-match claim.
-The [filled block](src/impl.prvb#L64) constructs `Projection::Field` with
+The [filled block](src/impl.prvb#L69) constructs `Projection::Field` with
 the actual span and applies the same public theorem. This is where the
 public model pays for itself. A caller can assemble the evidence even
 when it came from two different operations.
@@ -84,17 +185,17 @@ for the field names, the boundaries of values and the bytes written.
   due. This rules out a trailing comma. Closing the root and consuming the
   trailing whitespace yields `Document`. Both `valid` returning true and
   `compact` succeeding now carry evidence of acceptance by this grammar.
-- [Projection](src/lib.prvb#L348-L402) feeds the selected slice to the
+- [Projection](src/lib.prvb#L350-L404) feeds the selected slice to the
   existing `Compact` relation. The slice model reduced directly to
   `drop_list(lo, take_list(hi, xs))`. That was a pleasant surprise after
   the work needed to transport cursor equalities elsewhere.
 
 ### Ruling out failure after selection
 
-I split the public operation into [locate](src/lib.prvb#L92-L129) and
-[write_field](src/lib.prvb#L357-L403). The existing `project` uses both.
+I split the public operation into [locate](src/lib.prvb#L94-L131) and
+[write_field](src/lib.prvb#L359-L405). The existing `project` uses both.
 The second call requires evidence relating this span to this input and
-query. In [emit](src/impl.prvb#L42-L62), a buffer at least as
+query. In [emit](src/impl.prvb#L47-L67), a buffer at least as
 large as the uncompressed span rules out `None`. The key model and proof
 arguments disappear at runtime. A shorter buffer can suffice when there
 is whitespace to remove.
@@ -118,7 +219,7 @@ passed, as did all eight package tests in both profiles.
 
 ### What was hard to express?
 
-The [logic helper, now exported as `selected`](src/impl.prvb#L29-L40) is short. I
+The [logic helper, now exported as `selected`](src/impl.prvb#L34-L45) is short. I
 first tried unpacking the existential witnesses in the runtime function.
 That got P0232 because a match on a proof must produce a proof. Separating
 the small reasoning step made it clear that the output size comes only
@@ -358,4 +459,6 @@ Run `python3 examples/check_scenarios.py --mutations --package json`
 from the repository root. On `6537054ed` the original passed and each
 omitted proof failed at its goal. The [mutated program](../check_scenarios.py)
 verified and `last_equal_key_wins` failed.
-Rejecting every nonempty query satisfies the success guarantee without returning a selected field.
+The earlier version could reject every nonempty query. The current
+runner also checks that returning `None` unconditionally fails at the
+return and that the remaining mutation still passes verification.

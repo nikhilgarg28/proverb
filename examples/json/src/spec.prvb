@@ -2,11 +2,41 @@ use super::{Projection, Compact, Document, Span};
 pub use super::locate;
 use super::tokens::Spaces;
 use super::document::Last;
-use std::logical::{List, length, snapshots, drop_list, take_list};
+use std::logical::{List, Model, read_at, length, snapshots, drop_list, take_list};
 
 pub type Bytes = List<Snap<u8>>;
 
+// A singleton object whose name matches the requested key (zero or more
+// lowercase ASCII letters). The value is an unsigned decimal integer.
+// Only zero itself can start with zero. No escapes or whitespace.
+pub prop Counter(xs: Bytes, key: Bytes) {
+    Object(end: Nat) => {
+        length(key) + 5 <= end && end + 1 === length(xs) && u8::model(read_at(xs, 0, _)) === 123
+            && u8::model(read_at(xs, 1, _)) === 34
+            && u8::model(read_at(xs, length(key) + 2, _)) === 34
+            && u8::model(read_at(xs, length(key) + 3, _)) === 58
+            && u8::model(read_at(xs, end, _)) === 125
+            && (u8::model(read_at(xs, length(key) + 4, _)) === 48 ==> length(key) + 5 === end)
+            && (
+                forall |i: Nat|
+                    forall |b: @(i < length(key))|
+                        forall |z: @(i + 2 < length(xs))|
+                            97 <= u8::model(read_at(key, i, b))
+                                && u8::model(read_at(key, i, b)) <= 122
+                                && u8::model(read_at(xs, i + 2, z))
+                                    === u8::model(read_at(key, i, b))
+            )
+            && forall |i: Nat|
+                length(key) + 4 <= i
+                    ==> i < end
+                        ==> forall |h: @(i < length(xs))|
+                            48 <= u8::model(read_at(xs, i, h)) && u8::model(read_at(xs, i, h)) <= 57
+    }
+}
+
 // Validate the whole document before writing the last field with this name.
+// In a counter the bytes outside the integer are the key and five
+// delimiters. If the digits fit in out, project must succeed.
 pub fn project(input: &[u8], key: &[u8], out: &mut [u8]) -> (size: Option<usize>)
     gives(
         @(final!(out).len() === out.len()),
@@ -19,7 +49,8 @@ pub fn project(input: &[u8], key: &[u8], out: &mut [u8]) -> (size: Option<usize>
                         snapshots(snap!(final!(out))),
                         n,
                     ),
-                None => true,
+                None => input.len() <= out.len() + key.len() + 5
+                    ==> !Counter(snapshots(snap!(input)), snapshots(snap!(key))),
             }
         ),
     );

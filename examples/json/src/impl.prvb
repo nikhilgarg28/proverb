@@ -13,11 +13,16 @@ fn project(input: &[u8], key: &[u8], out: &mut [u8]) -> (size: Option<usize>)
                         snapshots(snap!(final!(out))),
                         n,
                     ),
-                None => true,
+                None => input.len() <= out.len() + key.len() + 5
+                    ==> !Counter(snapshots(snap!(input)), snapshots(snap!(key))),
             }
         ),
     )
 {
+    if let Some(counter) = super::counter::find(&input, &key) {
+        let n = write_field(&input, counter, &mut out, snapshots(snap!(key)))?;
+        return Some(n);
+    }
     let s = locate(&input, &key)?;
     if s.start == s.end {
         return None;

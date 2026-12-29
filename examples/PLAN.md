@@ -200,7 +200,7 @@ public operations separate from any private representation lemma.
 | Example | Next property to establish |
 |---|---|
 | Hash map | [Proved for unequal keys](hashmap/DIARY.md#keeping-another-key-readable), including colliding deletions. Absence of a removed key needs a separate law and a condition on duplicates. |
-| JSON | A specified nonempty family of valid requests always succeeds. |
+| JSON | [Proved for singleton counters](json/DIARY.md#making-success-part-of-the-spec) with room for the digits. The external caller also constructs requests independently. |
 | LZ4 | Decoding every successful encoding recovers the input. Test general valid blocks too. Multiple encodings can represent the same bytes. |
 | B+ tree | Every eligible key appears exactly once in the scan, in order and subject to the result limit. |
 | Allocator | Name the placement policy and show that an earlier fitting block cannot be skipped if first fit is promised. |
@@ -211,7 +211,10 @@ public operations separate from any private representation lemma.
 all eight functions outside ten proof blocks. A deletion to `Empty`
 used to pass the verifier and fail the client. It now fails at the proof
 of passage through the changed slot. A second mutation leaves the
-deleted entry in place. That still verifies and fails a client. The
+deleted entry in place. That still verifies and fails a client.
+For JSON, returning `None` unconditionally now fails at verification.
+Restricting this refusal to nonempty keys after the counter reader
+misses still passes verification and fails a duplicate-key test. The
 [earlier run][polish] at `a3231ae9c` covered the original nine proof
 omissions and five client failures. Keep the stronger behavior in the client
 where the public contract intentionally leaves it unspecified.

@@ -59,12 +59,25 @@ def projections():
             key = keys[i % len(keys)]
             doc = json.dumps({"before": {key: 0}, key: value, "after": []},
                              ensure_ascii=ascii_only, indent=2).encode()
-            selected = json.loads(doc)[key]
-            expected = json.dumps(selected, ensure_ascii=ascii_only, separators=(",", ":")).encode()
-            n = len(expected)
-            yield f"""
+            yield projection(f"{i}_{int(ascii_only)}", key, doc, ascii_only)
+
+    # Include the singleton path, a number wider than a machine word,
+    # and nearby cases which must go through the general reader.
+    for i, (key, value) in enumerate([
+        ("", 0), ("a", 1), ("count", 300), ("z" * 33, 10**40 + 7),
+        ("Mixed", 8), ("id", -9), ("id", 0.75), ("id", "12"),
+    ]):
+        doc = json.dumps({key: value}, separators=(",", ":")).encode()
+        yield projection(f"single_{i}", key, doc, True)
+
+
+def projection(label, key, doc, ascii_only):
+    selected = json.loads(doc)[key]
+    expected = json.dumps(selected, ensure_ascii=ascii_only, separators=(",", ":")).encode()
+    n = len(expected)
+    return f"""
 #[test]
-fn projection_{i}_{int(ascii_only)}() needs(Abort) {{
+fn projection_{label}() needs(Abort) {{
     {fixture(doc)}
     let key: [u8; {len(key.encode())}] = {array(key.encode())};
     let expected: [u8; {n}] = {array(expected)};

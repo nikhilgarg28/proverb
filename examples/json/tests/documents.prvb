@@ -1,6 +1,6 @@
 use json::{Projection, compact, project, valid};
-use json::api::{LastValue, selected, emit};
-use std::logical::snapshots;
+use json::api::{LastValue, selected, emit, Counter};
+use std::logical::{snapshots, length, Model, read_at};
 
 fn check(input: &[u8], expected: &[u8]) needs(&Abort) {
     let mut buffer = [0xa5u8; 64];
@@ -286,4 +286,100 @@ fn key_must_match_through_the_end() needs(Abort) {
     assert(out[0] == b'2');
     let invalid = [b'a', 0xc2u8];
     assert(project(&doc[..], &invalid[..], &mut out[..]).is_none());
+}
+
+// Outside the package this result needs no failure case.
+fn counter(input: &[u8], key: &[u8], out: &mut [u8]) -> (n: usize)
+    needs(
+        @Counter(snapshots(snap!(input)), snapshots(snap!(key))),
+        @(input.len() <= out.len() + key.len() + 5),
+    )
+    gives(
+        @(n <= out.len()),
+        @LastValue(
+            snapshots(snap!(input)),
+            snapshots(snap!(key)),
+            snapshots(snap!(final!(out))),
+            n,
+        ),
+    )
+{
+    let n = match project(&input, &key, &mut out) {
+        Some(n) => n,
+        None => std::ops::unreachable(_),
+    };
+    let xs = snapshots(snap!(input));
+    let k = snapshots(snap!(key));
+    let result = snapshots(snap!(out));
+    let _last = selected(xs, k, result, model!(n), _);
+    n
+}
+
+// Exhibit a family of requests without assuming any fact about a parser.
+fn single_digit(c: u8, d: u8) needs(&Abort, @(97 <= c), @(c <= 122), @(48 <= d), @(d <= 57)) {
+    let doc = [b'{', b'"', c, b'"', b':', d, b'}'];
+    let name = [c];
+    let mut buffer = [0u8];
+    let input = &doc[..];
+    let key = &name[..];
+    let xs = snapshots(snap!(input));
+    let k = snapshots(snap!(key));
+    let _len: @(length(xs) === 7) = _;
+    let _one: @(length(k) === 1) = _;
+    let _key: @(u8::model(read_at(k, 0, _)) === c) = _;
+    let _name: @(u8::model(read_at(xs, 2, _)) === c) = _;
+    let _d: @(u8::model(read_at(xs, 5, _)) === d) = _;
+    let _valid: @Counter(xs, k) = Counter::Object(6) @ (
+        _,
+        _,
+        _,
+        _,
+        _,
+        _,
+        _,
+        _,
+        |i: Nat, _b, _z| {
+            let _at: @(i === 0) = _;
+            prove!(_) by |g: std::proof::Goal| g.search(names!())
+        },
+        |i: Nat, _a, _b, _h| {
+            let _at: @(i === 5) = _;
+            prove!(_) by |g: std::proof::Goal| g.search(names!())
+        },
+    );
+    let n = counter(&input, &key, &mut buffer[..]);
+    assert(n == 1);
+    assert(buffer[0] == d);
+}
+
+#[test]
+fn counter_witnesses() needs(Abort) {
+    single_digit(b'a', b'0');
+    single_digit(b'z', b'9');
+}
+
+#[test]
+fn counter_exact_space_and_exclusions() needs(Abort) {
+    let doc = [b'{', b'"', b'i', b'd', b'"', b':', b'1', b'0', b'2', b'}'];
+    let name = [b'i', b'd'];
+    let mut out = [0u8; 3];
+    let n = match project(&doc[..], &name[..], &mut out[..]) {
+        Some(n) => n,
+        None => return assert(false),
+    };
+    assert(n == 3);
+    assert(out[0] == b'1' && out[1] == b'0' && out[2] == b'2');
+    assert(project(&doc[..], &name[..], &mut out[..2]).is_none());
+    let other = [b'i', b'x'];
+    assert(project(&doc[..], &other[..], &mut out[..]).is_none());
+    let leading = [b'{', b'"', b'i', b'd', b'"', b':', b'0', b'2', b'}'];
+    assert(project(&leading[..], &name[..], &mut out[..]).is_none());
+    let extra = [b'{', b'"', b'i', b'd', b'"', b':', b'2', b'x', b'}'];
+    assert(project(&extra[..], &name[..], &mut out[..]).is_none());
+    let empty = [b'{', b'"', b'"', b':', b'0', b'}'];
+    assert(project(&empty[..], &name[..0], &mut out[..1]).is_some());
+    assert(out[0] == b'0');
+    let signed = [b'{', b'"', b'i', b'd', b'"', b':', b'-', b'2', b'}'];
+    assert(project(&signed[..], &name[..], &mut out[..2]).is_some());
+    assert(out[0] == b'-' && out[1] == b'2');
 }

@@ -19,7 +19,7 @@ them tell you which facts and theorems a caller can use.
 |---|---|---|---|
 | Map | [Overwrite one key and delete another](hashmap/src/spec.prvb) | [Preserve a binding through deletion](hashmap/src/impl.prvb#L169) | [Read after any number of edits to other keys](hashmap/tests/updates.prvb#L59) |
 | LZ4 | [Round-trip 0–14 literal bytes](lz4/src/spec.prvb) | [Connect the two payloads](lz4/src/impl.prvb#L158) | [Use the law and check both limits](lz4/tests/blocks.prvb#L130) |
-| JSON | [Locate a field and emit it](json/src/spec.prvb) | [Identify the last matching field](json/src/impl.prvb#L64) | [Apply the same theorem to a one-call projection](json/tests/documents.prvb#L173) |
+| JSON | [Require success on a family of counters](json/src/spec.prvb) | [Identify the last matching field](json/src/impl.prvb#L69) | [Return a length with no failure case](json/tests/documents.prvb#L292) |
 | B+ tree | [Separate adjacent scans](bplus/src/spec.prvb) | [Reassemble a leaf and partition ranges](bplus/src/impl.prvb#L319) | [Recover the key at any rank](bplus/tests/index.prvb) |
 | Allocators | [Allocate and release any width](allocators/src/spec.prvb) | [Recover all 64 bytes](allocators/src/impl.prvb#L568) | [Reuse an aligned span in a fragmented arena](allocators/tests/arena.prvb) |
 
@@ -53,7 +53,8 @@ one proof block at a time and requires P0312 at that exact `prove!`.
 The map also has a regression for an error the old contract allowed.
 The script changes both the deleted slot and the proof describing it
 to `Empty`. It requires P0312 where the argument says probing can
-continue through that slot.
+continue through that slot. The JSON check replaces the whole body
+of `project` with `None` and requires P0312 at that return.
 
 Finally the script restores the proofs and makes one algorithm change
 per program from the table below. Each altered program still verified,
@@ -71,7 +72,7 @@ that fails tells us something different about proof search.
 | Diary | What the proof establishes | A bug that still checked |
 |---|---|---|
 | [01 · LZ4](lz4/DIARY.md) | Successful decoding accounts for the entire block and each output byte. Short literal-only blocks with room must succeed | Rejecting every block that needs a match |
-| [02 · JSON](json/DIARY.md) | Successful projection compacts the last top-level value whose decoded name matches the query | Rejecting every nonempty query |
+| [02 · JSON](json/DIARY.md) | A counter with room for its digits must project successfully. Every success yields the last matching field compacted | Rejecting nonempty keys after the counter path misses |
 | [03 · Hash map](hashmap/DIARY.md) | A successful write survives any number of inserts and removals on unequal keys | Returning the old value at slot zero without removing it |
 | [04 · B+ tree](bplus/DIARY.md) | Split and merge preserve every key at its rank. Results of adjacent scans cannot overlap | Skipping the inclusive lower bound |
 | [05 · Allocators](allocators/DIARY.md) | A failed search rules out all aligned fits. A reset arena is fully reusable after a take and release | Returning the highest fitting offset instead of the lowest |

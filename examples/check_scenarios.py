@@ -149,6 +149,23 @@ def reject_empty_slot(driver, root):
         raise ValueError("expected the marker and the proof describing it")
     edited = source[:start] + source[start:end].replace(b"Slot::Deleted", b"Slot::Empty") + source[end:]
     goal = edited.index(b"prove!(_) by |g: Goal| g.open(names!(passes))", start)
+    require_rejection(driver, root, path, edited, goal)
+    print("hashmap deletion to Empty rejected at the probe proof", flush=True)
+
+
+def reject_always_none(driver, root):
+    """The counter guarantee must rule out a reader that always rejects."""
+    path = root / "src" / "impl.prvb"
+    source = path.read_bytes()
+    start = source.index(b"\n{\n", source.index(b"fn project(")) + 3
+    end = closing_brace(source, start - 2)
+    edited = source[:start] + b"    None\n" + source[end:]
+    require_rejection(driver, root, path, edited, start + 4)
+    print("json always returning None rejected at the return", flush=True)
+
+
+def require_rejection(driver, root, path, edited, goal):
+    source = path.read_bytes()
     path.write_bytes(edited)
     result = subprocess.run(
         [driver, "check", "--lib", "--manifest-path", root / "Proverb.toml", "--json"],
@@ -159,9 +176,8 @@ def reject_empty_slot(driver, root):
         e.get("code") == "P0312" and Path(e["file"]) == path and e["primary"]["start"] == goal
         for e in errors
     ):
-        raise RuntimeError(f"expected the proof of passage to fail at {goal}, got\n{result.stdout}")
+        raise RuntimeError(f"expected P0312 in {path} at {goal}, got\n{result.stdout}")
     path.write_bytes(source)
-    print("hashmap deletion to Empty rejected at the probe proof", flush=True)
 
 
 def exercise(driver, package, proofs):
@@ -177,6 +193,8 @@ def exercise(driver, package, proofs):
         omit_proofs(driver, root, proofs)
         if package == "hashmap":
             reject_empty_slot(driver, root)
+        if package == "json":
+            reject_always_none(driver, root)
         path.write_text(source.replace(original, replacement))
         check_client(driver, root, client, True)
         print(f"{package} mutation verified and {client} caught it", flush=True)
