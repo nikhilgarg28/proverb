@@ -98,6 +98,9 @@ fn checked_add_returns_exact_sums_and_rejects_overflow() {
     if 127i8.checked_add(1) != None { return 4; }
     if (-128i8).checked_add(-1) != None { return 5; }
     if (-128i8).checked_add(1) != Some(-127i8) { return 6; }
+    let max = usize::MAX;
+    if max.checked_add(1) != None { return 7; }
+    if max.checked_add(0) != Some(max) { return 8; }
     42
 }
 "#;

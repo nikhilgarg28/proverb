@@ -75,7 +75,10 @@ impl {T} {
         gives(@(r === (self + b) % pow(2, {W})));
     pub fn checked_add(self, b: {T}) -> (r: Option<{T}>)
         gives(@(match r { Some(v) => v === self + b, None => self + b >= pow(2, {W}) }))
-    { if b > {MAX}{T} - self { None } else { Some(self + b) } }
+    {
+        let (_wrapped, overflow) = self.overflowing_add(b);
+        if overflow { None } else { Some(self + b) }
+    }
     #[attr(Lang { item: "intrinsic.add.overflowing.{T}" })]
     pub fn overflowing_add(self, b: {T}) -> (r: {T}, o: bool)
         gives(@(r === (self + b) % pow(2, {W}) && (o <==> self + b >= pow(2, {W}))));
