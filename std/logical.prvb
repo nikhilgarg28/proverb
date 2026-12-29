@@ -225,3 +225,6 @@ impl Int {
         prove!(_) by |g: Goal| g.search(names!(<Int as TotalOrder>::le))
     }
 }
+
+#[path = "range_eq.prvb"]
+pub mod range_eq;

@@ -2534,7 +2534,7 @@ impl<T: Logical + Copy> List<T> {
         drop_list(n, self)
     }
 
-    pub logic fn subrange(self, lo: Nat, hi: Nat) -> List<T> {
+    pub logic fn sublist(self, lo: Nat, hi: Nat) -> List<T> {
         drop_list(lo, take_list(hi, self))
     }
 
@@ -2556,5 +2556,12 @@ impl<T: Logical + Copy> List<T> {
 
     pub logic fn project<M: Logical + Copy>(self, f: T -> M) -> List<M> {
         project(self, f)
+    }
+
+    // Let callers use the prelude take/drop laws without opening a method.
+    pub logic fn sublist_eq(self, lo: Nat, hi: Nat) -> @(
+        self.sublist(lo, hi) === drop_list(lo, take_list(hi, self))
+    ) {
+        prove!(self.sublist(lo, hi) === unfold!(self.sublist(lo, hi)))
     }
 }
