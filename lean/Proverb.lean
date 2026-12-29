@@ -34,6 +34,7 @@ import Proverb.CoreSpec.Examples
 import Proverb.CoreSpec.Exec
 import Proverb.CoreSpec.ExecExamples
 import Proverb.CoreSpec.Kernel
+import Proverb.CoreSpec.Protection
 import Proverb.CoreSpec.Revision
 import Proverb.CoreSpec.Prim
 import Proverb.CoreSpec.Run

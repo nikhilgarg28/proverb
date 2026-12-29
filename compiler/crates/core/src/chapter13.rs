@@ -2552,6 +2552,7 @@ pub mod mentions;
 mod names;
 mod naming;
 pub mod print;
+pub mod protection;
 mod retyped;
 pub mod snaps;
 pub mod terms;
