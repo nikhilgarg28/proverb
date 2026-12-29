@@ -1,4 +1,4 @@
-# Plan for the five examples
+# Examples and proof tooling roadmap
 
 [Inventory and reproductions](PAPERCUTS.md) · [Checked clients](PROGRAMS.md#reading-the-specs) · [Compiler budgets](../perf/README.md#the-gate)
 
@@ -13,19 +13,32 @@ a reference test today without enabling the proposed language rule.
 
 | Work | Design | Build | First useful result |
 |---|---|---|---|
+| One checked logical projection | [RFC 0186, #989][project] | [#993][project-build] · draft | Exercise `Project::projection`, its injectivity proof and one-step use at list arguments, methods and indices. |
+| Logical structure equality | [RFC 0188, #988][ext] | [#991][ext-build] · draft | Assemble a checked equality from direct field equations. Resolve the scope of RFC 0104 before changing plain records. |
+| Logical list bounds | [`logic.fn.model`](../spec/05-logic.md) | [#973][polish] and [#985][bounds] | Remove redundant `Copy` bounds, including 23 signatures that must match the spec. |
 | Slice snapshots and range proofs | [RFC 0181, #962][slices] | [#971][slice-build] · draft | The [three free calls](ranges/README.md) checked in the tree, LZ4 and allocator. Next, use std and direct snapshot operations in those clients. |
 | Methods on proof receivers | [RFC 0182, #970][methods] | [#972][method-build] · draft | Free-lemma clients in two packages, including loss of a public lemma. Next, check the method form against the same obligations. |
 | Proof argument inference | [Existing RFC 0088, #317][inference] | [Build #974][inference-build] · draft, with small fixes in [#973][polish] | The type checker already matches some written propositions. Resolve the open scope questions once for every call site. |
 | Mutable slice lengths | [RFC 0176, #940][len] | [#943][len-build] | [LZ4 retest](lz4/DIARY.md#which-length-proofs-can-go-away) replaced both mutable loop witnesses with one local fact. The signature still needs a bound. Removing the last fact took 187 seconds to fail. |
 
-The two new features can be reviewed independently. The range lemmas
-are useful as free functions. The proof methods can be tried on a local
-`Sorted` without the slice library. Both need a reliable way to consume
-stated propositions at nested calls.
-
 ## Delivery order
 
-### 1. Check the fixes together
+1. Get the open branches green and keep the stack consistent.
+2. Finish proof argument inference.
+3. Validate projections, logical structure equality and lists together.
+4. Finish slice composition, sublists and logical indexing.
+5. Strengthen the five public specifications.
+6. Evaluate first-class proof tests and specification mutation.
+7. Build methods on proofs using the laws the examples actually need.
+8. Continue the [program collection](PROGRAMS.md#the-50-programs).
+
+### 1. Get the open branches green
+
+Check the logical parameter example against `logic.fn.model`. A logical
+type parameter can appear by value. A bare runtime parameter still
+fails with P0225. Format the affected foundation and std sources, check
+the recorded elaboration gaps and run CI on each dependent branch.
+Resolve duplicate RFC numbers and link each build to its proposal.
 
 The [combined PR][polish] carries the 20 reports and the existing fixes
 for checked integer addition, zero-length array repeats, `?` under an
@@ -70,7 +83,23 @@ snapshot versions. Reusing a local must not recursively copy or recheck
 the expression that produced it. Unannotated aliases outside the stated
 sources need a separate decision if they require a new inference rule.
 
-### 3. Build the two RFCs
+### 3. Validate projections, structure equality and lists
+
+Use `List<T>` in public signatures. On [#993][project-build], write
+`snap!(s).len()` and `snap!(s)[i]` for a slice snapshot. The snapshot
+retains its machine-size bound and yields `Snap<T>` at a valid index.
+A logical model may forget fields that a copy proof has to preserve.
+Keep `length_is_len` at the boundary with older `read_at` contracts.
+Migrate those contracts and check their callers before retiring `length`.
+
+Prove that equal projections recover the original values of a bounded
+list. Check explicit substitution, then the proposed field rule. Reject a
+different tag, missing field evidence, a second implicit projection and
+an index equal to the length. Compare fresh and incremental results
+after a changed bound and after recovery. Time the same clients with
+explicit and implicit calls. Keep each conversion to one checked step.
+
+### 4. Finish slice composition, sublists and logical indexing
 
 **RFC 0181.** The [local library trial](ranges/README.md) now covers
 all three clients. Each rejected both a data error and an invalid proof.
@@ -78,24 +107,15 @@ The 20 integration tests passed and the three entry points emitted the
 same C bytes as before. The tree benefits most. For a single untouched
 tag in the allocator, the pointwise contract is easier to consume.
 
-After acceptance, prove `compose`, `join` and `at` for
-`RangeEq` as three ordinary free lemmas in std. Resolve each supported
-snapshot operation to a fixed logical operation. Keep exact reads as
-`Snap<T>` and require physical bounds. Compare explicit and abbreviated
-forms in the B+ tree, allocator and LZ4. Require identical evidence at
-the client boundary, no new trusted library bodies and no change in
-erased operations. Run all ten RFC cases. A general logical `Index`
-trait or a separate range data type can wait for a second concrete need.
-
-**RFC 0182.** After acceptance, index methods by resolved proposition
-and member name. Check ownership, visibility, uniform headers and
-duplicates at declaration time. Bind the receiver once. Feed its
-arguments to the same logic call checker as a free lemma. Retain the
-result for the next call and for simple immutable bindings. Use the
-same index for completion. Run all twenty RFC cases. Require the
-strict lower-bound proof, the missing-middle rejection and preservation
-of the old snapshot across writes. Confirm an unrelated family or an
-opaque `p: Prop` cannot acquire a method from the requested result.
+Validate `compose`, `join` and `at` as free lemmas against real callers.
+Compare equality of `s[i..j]` with the existing `RangeEq` contract.
+Determine whether a `Sublist` needs a distinct type or just a `List`
+result with bounds and decomposition lemmas. Check nesting, adjacency,
+empty selections and overlapping copies. Reserve `get` for a deliberate
+decision about optional reads. Test strict bounds for `s[i]`. Require a
+single resolved target and bounded work for any logical indexing trait.
+Preserve the evidence in the B+ tree, allocator and LZ4 and compare the
+erased operations with the explicit form.
 
 For both builds, check whether the lowering requires any change to the
 core model. Model new semantics in Lean first if needed. If ordinary
@@ -112,20 +132,20 @@ Both clients recovered full reuse when the exports were restored.
 The tests compare incremental results with a fresh check. The counts
 measure type checking. They say nothing about downstream core work.
 
-### 4. Finish the remaining reports and related polish
+### 5. Strengthen the five public specifications
 
-| Area | Next step and evidence of completion |
+Use an independent caller for each property. Keep the proof about the
+public operations separate from any private representation lemma.
+
+| Example | Next property to establish |
 |---|---|
-| Bounds at branch joins | [The tree descent](bplus/DIARY.md#carrying-a-bound-through-a-branch) now gets the proof placement hint on [#973][polish]. A broken arm fails where it is written. The [JSON cursor](json/DIARY.md#a-bound-on-both-short-circuit-paths) keeps the common upper bound after either short-circuit operator. A stale value, a strict bound and an invalidating write still fail. |
-| Option match in an explicit proof | The [allocator proof](allocators/DIARY.md#starting-with-a-fresh-arena) uses the existing [explicit case rule](../design/decisions/explicit-value-cases.md). [#973][polish] checks both arms, a named equation and a payload. Missing or stale premises fail. |
-| Generic proposition with a logical trait member | [Four driver tests in #973][polish] cover a downstream caller, missing and mismatched bounds, a growing cycle and a live slot. All nine map tests passed with the [private witness](hashmap/visible.patch). Reuse [#902][hash] for equal-key hash laws. |
-| Array contents and comparisons | The [fresh arena](allocators/initial.patch) uses `repeated_at` from [#973][polish]. Driver tests cover arbitrary elements, an empty array, an interior slice and a stale read after a write. The [repeat measurement](allocators/DIARY.md#keep-the-bound-at-the-list-length) shows where the existing length theorem saves work on valid and invalid proofs. State the length once and use that bound for both the read and the lemma. The [B+ tree scan test](bplus/DIARY.md#comparing-a-complete-scan-buffer) exercises the checked fixed-array comparison in [#973][polish], including an intentionally wrong final cell. The [private array](hashmap/DIARY.md#keeping-the-slots-private) proves capacity with `as_slice()` on main. The failure contract still needs the full-slice capture. The [#941][borrow] views in [#943][len-build] expose no usable length law to the wrapper. |
-| Proof failures | The two [proof failure examples][polish] now keep their source locations, including after edits. The [LZ4 test](lz4/DIARY.md#reading-the-failed-round-trip) retains binder and buffer names. Driver tests distinguish earlier values and name facts outside the goal. The [map hint](hashmap/DIARY.md#moving-both-inputs-of-a-remainder) suggests applying the fact to `v` and supplying one more argument. A strategy can name `reads`. The bare hole and ambiguous closures still lack some names. [P0232][polish] now suggests extracting a proof helper. Check text and JSON after shifting the source. |
-| Tests and linking | [The assertion report](lz4/DIARY.md#locating-an-assertion-in-a-helper) on [#973][polish] follows the executed branch and the current source across edits. Tests check single evaluation, explicit aborts and reuse. [W0007](lz4/DIARY.md#finding-a-pending-body-before-linking) in [#973][polish] follows the executable dependency graph from main. The tests check both outputs after moving the call, two implementations of the same method and an unused helper. |
-| Proof transport | [Binary congruence](hashmap/congr2.patch) moved both operands of a remainder and [two endpoints](json/congr2.patch) of a JSON span. Swapping either pair failed. The [range trial](ranges/README.md) kept the overlapping match recurrence and fill value separate. The cursor test advances on both short-circuit paths. |
-| Performance and conventions | [Proof timings](#where-the-checker-spent-time) identify individual requests and separate core work from typed-body reuse. [Erasure checks](ranges/README.md#erasure-and-cost) compare the same executable paths. The [guide](README.md#coming-from-rust) covers `&mut` places, discarded results and the `Heap` constraint. |
+| Hash map | Lookup survives edits to other keys, including a colliding deletion. |
+| JSON | A specified nonempty family of valid requests always succeeds. |
+| LZ4 | Decoding every successful encoding recovers the input. Test general valid blocks too. Multiple encodings can represent the same bytes. |
+| B+ tree | Every eligible key appears exactly once in the scan, in order and subject to the result limit. |
+| Allocator | Name the placement policy and show that an earlier fitting block cannot be skipped if first fit is promised. |
 
-### 5. Test specification adequacy independently
+### 6. Evaluate proof tests and specification mutation
 
 [The scenario runner](PROGRAMS.md#checking-the-scenarios) now compares
 all seven functions outside the nine proof blocks. Every omission failed
@@ -142,6 +162,43 @@ diagnostics and
 erasure. Use explicit public lemmas for reusable laws. A private test
 cannot silently strengthen a client's assumptions. Keep mutation runs
 opt-in and outside normal checking.
+
+### 7. Build proof receivers
+
+Use the public laws that survived steps 5 and 6. Revisit the restriction
+to proof results and check ordinary logical return values, visibility
+and inherent method ownership against the rules for other logical types.
+Keep free lemmas available independently of method syntax.
+
+**RFC 0182.** After acceptance, index methods by resolved proposition
+and member name. Check ownership, visibility, uniform headers and
+duplicates at declaration time. Bind the receiver once. Feed its
+arguments to the same logic call checker as a free lemma. Retain the
+result for the next call and for simple immutable bindings. Use the
+same index for completion. Run all twenty RFC cases. Require the
+strict lower-bound proof, the missing-middle rejection and preservation
+of the old snapshot across writes. Confirm an unrelated family or an
+opaque `p: Prop` cannot acquire a method from the requested result.
+
+### 8. Continue the program collection
+
+Five of [50 program briefs](PROGRAMS.md#the-50-programs) have working
+packages. Follow the [program checklist](PROGRAMS.md#adding-a-program)
+for the remaining briefs. Record public guarantees, counterexamples,
+test ergonomics, compile costs and runtime observations in each diary.
+
+## Evidence for the related fixes
+
+| Area | Next step and evidence of completion |
+|---|---|
+| Bounds at branch joins | [The tree descent](bplus/DIARY.md#carrying-a-bound-through-a-branch) now gets the proof placement hint on [#973][polish]. A broken arm fails where it is written. The [JSON cursor](json/DIARY.md#a-bound-on-both-short-circuit-paths) keeps the common upper bound after either short-circuit operator. A stale value, a strict bound and an invalidating write still fail. |
+| Option match in an explicit proof | The [allocator proof](allocators/DIARY.md#starting-with-a-fresh-arena) uses the existing [explicit case rule](../design/decisions/explicit-value-cases.md). [#973][polish] checks both arms, a named equation and a payload. Missing or stale premises fail. |
+| Generic proposition with a logical trait member | [Four driver tests in #973][polish] cover a downstream caller, missing and mismatched bounds, a growing cycle and a live slot. All nine map tests passed with the [private witness](hashmap/visible.patch). Reuse [#902][hash] for equal-key hash laws. |
+| Array contents and comparisons | The [fresh arena](allocators/initial.patch) uses `repeated_at` from [#973][polish]. Driver tests cover arbitrary elements, an empty array, an interior slice and a stale read after a write. The [repeat measurement](allocators/DIARY.md#keep-the-bound-at-the-list-length) shows where the existing length theorem saves work on valid and invalid proofs. State the length once and use that bound for both the read and the lemma. The [B+ tree scan test](bplus/DIARY.md#comparing-a-complete-scan-buffer) exercises the checked fixed-array comparison in [#973][polish], including an intentionally wrong final cell. The [private array](hashmap/DIARY.md#keeping-the-slots-private) proves capacity with `as_slice()` on main. The failure contract still needs the full-slice capture. The [#941][borrow] views in [#943][len-build] expose no usable length law to the wrapper. |
+| Proof failures | The two [proof failure examples][polish] now keep their source locations, including after edits. The [LZ4 test](lz4/DIARY.md#reading-the-failed-round-trip) retains binder and buffer names. Driver tests distinguish earlier values and name facts outside the goal. The [map hint](hashmap/DIARY.md#moving-both-inputs-of-a-remainder) suggests applying the fact to `v` and supplying one more argument. A strategy can name `reads`. The bare hole and ambiguous closures still lack some names. [P0232][polish] now suggests extracting a proof helper. Check text and JSON after shifting the source. |
+| Tests and linking | [The assertion report](lz4/DIARY.md#locating-an-assertion-in-a-helper) on [#973][polish] follows the executed branch and the current source across edits. Tests check single evaluation, explicit aborts and reuse. [W0007](lz4/DIARY.md#finding-a-pending-body-before-linking) in [#973][polish] follows the executable dependency graph from main. The tests check both outputs after moving the call, two implementations of the same method and an unused helper. |
+| Proof transport | [Binary congruence](hashmap/congr2.patch) moved both operands of a remainder and [two endpoints](json/congr2.patch) of a JSON span. Swapping either pair failed. The [range trial](ranges/README.md) kept the overlapping match recurrence and fill value separate. The cursor test advances on both short-circuit paths. |
+| Performance and conventions | [Proof timings](#where-the-checker-spent-time) identify individual requests and separate core work from typed-body reuse. [Erasure checks](ranges/README.md#erasure-and-cost) compare the same executable paths. The [guide](README.md#coming-from-rust) covers `&mut` places, discarded results and the `Heap` constraint. |
 
 ## Where the checker spent time
 
@@ -378,3 +435,8 @@ for reviewing the PRs. The repository's existing gates still apply.
 [numeric]: https://github.com/nikhilgarg28/proverb/pull/893
 [borrow]: https://github.com/nikhilgarg28/proverb/pull/941
 [hash]: https://github.com/nikhilgarg28/proverb/pull/902
+[project]: https://github.com/nikhilgarg28/proverb/pull/989
+[project-build]: https://github.com/nikhilgarg28/proverb/pull/993
+[ext]: https://github.com/nikhilgarg28/proverb/pull/988
+[ext-build]: https://github.com/nikhilgarg28/proverb/pull/991
+[bounds]: https://github.com/nikhilgarg28/proverb/pull/985
