@@ -81,15 +81,29 @@ impl Emit<'_> {
         place
     }
 
+    fn store(&self, ty: TypeId, dst: &str, src: &str) -> String {
+        self.stores.store(true, Ordering::Relaxed);
+        match self.p.types[ty.0] {
+            Type::U32
+            | Type::Integer {
+                bits: 8 | 16 | 32 | 64,
+                ..
+            }
+            | Type::Char
+            | Type::Bool
+            | Type::Float(_) => format!("pv_store_scalar({}, &({dst}), {src});", c_type(ty)),
+            _ => format!("pv_store_bytes(&({dst}), &{src}, sizeof {src});"),
+        }
+    }
+
     fn write(&mut self, p: &Place, value: &str) {
         let dst = self.place(p);
         if self.indirect(p) {
-            let t = c_type(self.p.place_ty(self.f, p));
-            self.stores.store(true, Ordering::Relaxed);
+            let ty = self.p.place_ty(self.f, p);
+            let t = c_type(ty);
             // Evaluate the RHS once, including when the regions overlap.
-            self.line(format!(
-                "{{ {t} pv_value = {value}; pv_store_bytes(&({dst}), &pv_value, sizeof pv_value); }}"
-            ));
+            let put = self.store(ty, &dst, "pv_value");
+            self.line(format!("{{ {t} pv_value = {value}; {put} }}"));
         } else {
             self.line(format!("{dst} = {value};"));
         }
@@ -495,8 +509,7 @@ impl Emit<'_> {
                     self.depth += 1;
                     self.line(format!("{} pv_elem = {};", c_type(t), self.operand(o)));
                     let put = if self.indirect(p) {
-                        self.stores.store(true, Ordering::Relaxed);
-                        format!("pv_store_bytes(&({dst}.data[pv_i]), &pv_elem, sizeof pv_elem);")
+                        self.store(t, &format!("{dst}.data[pv_i]"), "pv_elem")
                     } else {
                         format!("{dst}.data[pv_i] = pv_elem;")
                     };

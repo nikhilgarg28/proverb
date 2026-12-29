@@ -20,9 +20,13 @@ pointer aliases. C11's fixed-width types must exist on the target.
 A borrow can be a view of storage declared at another C type, even
 when it reaches a separately compiled function or a slice element.
 The place expression supplies the address. Indirect loads copy the
-bytes to a typed local with C11 `memcpy`. Stores copy from a typed
-local through `unsigned char`, which may access any object
-representation. No aliasing flag is required of the consumer.
+bytes to a typed local with C11 `memcpy`. Stores evaluate their source into a typed local.
+GCC and Clang store scalar words through a `may_alias` typedef so that
+loops over borrowed arrays can vectorize. The attribute belongs on
+the typedef. A cast alone can leave a stale load after a narrower store.
+Other compilers, aggregates, pointers and wide integers use
+`unsigned char`, which may access any object representation.
+No aliasing flag is required of the consumer.
 
 The distinction on stores matters for `tuple-of-places`. Ubuntu GCC
 13.3 at `-O2` with fortified `memcpy` lost writes through a returned

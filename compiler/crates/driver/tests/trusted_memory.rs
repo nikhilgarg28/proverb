@@ -457,3 +457,68 @@ pub extern fn converted(seed: u32, count: u32) -> u32 {
     assert_eq!(instructions("ordinary"), instructions("viewed"));
     assert_eq!(instructions("ordinary"), instructions("converted"));
 }
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn gcc_vectorizes_the_c_store_loop_at_release_settings() {
+    use std::process::Command;
+    let Ok(version) = Command::new("gcc").arg("-dumpversion").output() else {
+        return;
+    };
+    // GCC 12 enabled the vectorizer at -O2. Earlier versions and Clang
+    // installed as gcc do not have this optimization contract.
+    let major = String::from_utf8_lossy(&version.stdout)
+        .trim()
+        .split('.')
+        .next()
+        .and_then(|v| v.parse::<u32>().ok());
+    if major.is_none_or(|v| v < 12) {
+        return;
+    }
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        r#"pub fn bump(a: &mut [u32; 4096]) {
+    for i in 0..4096 { a[i] = a[i].wrapping_add(1); }
+}
+"#,
+    );
+    let out = w.run(&[
+        "build",
+        "main.prvb",
+        "--backend=c",
+        "--profile=release",
+        "--emit=c",
+        "-o",
+        "bump.c",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // Keep bump, a static inline function in the internal translation
+    // unit. Only this loop adds words, so vectorized copies do not count.
+    let out = Command::new("gcc")
+        .current_dir(&w.0)
+        .args([
+            "-std=c11",
+            "-O2",
+            "-fkeep-inline-functions",
+            "-S",
+            "bump.c",
+            "-o",
+            "-",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("paddd"),
+        "GCC no longer vectorizes a borrowed u32 store loop"
+    );
+}

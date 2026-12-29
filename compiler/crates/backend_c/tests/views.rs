@@ -67,12 +67,25 @@ fn a_write_through_another_type_is_seen_on_readback() {
     let mut source = emit(&write_half(), &Options::default()).unwrap();
     source.push_str(
         r#"
+// Direct typed read as a control. The generated reader uses memcpy
+// and can hide an ineffective alias annotation on the store.
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+static uint32_t direct_read(uint32_t *w, uint16_t *h) {
+    *w = UINT32_MAX;
+    uint16_t v = 0;
+    pv_store_scalar(uint16_t, h, v);
+    return *w;
+}
+
 int main(void) {
     uint32_t word, expected = UINT32_MAX;
     uint16_t zero = 0;
     memcpy(&expected, &zero, sizeof zero);
     uint32_t got = pv_f0(&word, (uint16_t *)&word);
-    return got != expected || word != expected;
+    if (got != expected || word != expected) return 1;
+    return direct_read(&word, (uint16_t *)&word) != expected;
 }
 "#,
     );

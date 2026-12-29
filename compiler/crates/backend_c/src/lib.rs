@@ -492,6 +492,16 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
               \x20 for (size_t i = 0; i < n; ++i) d[i] = s[i];\n\
              }\n",
         );
+        // GCC cannot vectorize a word loop containing the byte loop.
+        // Put may_alias on a typedef. On a cast alone GCC and Clang can
+        // still reuse a stale load after writing a different integer type.
+        out.push_str(
+            "#if defined(__GNUC__) || defined(__clang__)\n\
+             #define pv_store_scalar(T, dst, src) do { typedef T pv_alias_t __attribute__((__may_alias__)); *(pv_alias_t *)(dst) = (src); } while (0)\n\
+             #else\n\
+             #define pv_store_scalar(T, dst, src) pv_store_bytes((dst), &(src), sizeof(src))\n\
+             #endif\n",
+        );
     }
     for (i, used) in readers.into_iter().enumerate() {
         if used.into_inner() {
