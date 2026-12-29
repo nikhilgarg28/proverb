@@ -187,14 +187,14 @@ pub(super) fn entries(resolved: &Resolved, sigs: &Sigs) -> Vec<super::ForeignEnt
         names: &names,
     };
     let mut out = vec![];
-    for (i, f) in sigs.fns.iter().enumerate() {
+    for (id, f) in sigs.fns.beside_image() {
         let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
         if decl.child(K::Extern).is_none() || decl.child(K::Block).is_none() {
             continue;
         }
         let receiver = f.receiver.map(|_| "self".to_string());
         out.push(super::ForeignEntry {
-            path: proverb_types::typed_out::fn_path(resolved, sigs, proverb_types::FnId(i as u32)),
+            path: proverb_types::typed_out::fn_path(resolved, sigs, id),
             symbol: (f.vis == proverb_resolve::Vis::Public).then(|| f.name.clone()),
             file: f.file.0,
             node: f.node,

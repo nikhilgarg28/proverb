@@ -208,7 +208,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
             out.push((file, unsized_value(&sigs.adts[&id].name, span)));
         }
     };
-    for f in sigs.fns.iter().filter(|f| !sigs.done(f.file)) {
+    for (_, f) in (sigs.fns.beside_image()).filter(|(_, f)| !sigs.done(f.file)) {
         signature(f, &mut |t, borrowed, span| {
             no_size(f.file, t, borrowed, span)
         });

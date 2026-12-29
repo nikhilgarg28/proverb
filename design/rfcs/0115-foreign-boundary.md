@@ -471,7 +471,8 @@ by name or through a pointer, it promises:
 1. **Values.** Each argument is a value of its type: a pointer that is not
    null where the type is not an `Option`, a `bool` that is 0 or 1, a tag that
    names a variant, a `char` that is one, text that is UTF-8, a function pointer
-   that is one of a function with its type, which keeps the frame below.
+   that is one of a function with its type, which keeps the frame below and can be called
+   until the program ends.
 2. **Borrowed memory.** It is live, aligned and holds an initialised value of its
    type. While the loan lasts nobody writes to what was lent with `&`, and nobody
    else reads or writes what was lent with `&mut`. Two arguments of which one
@@ -482,10 +483,11 @@ by name or through a pointer, it promises:
    since. A `Foreign` has no other owner. Neither overlaps another argument or is used
    afterwards.
 4. **Rights.** The program may do what the roots allow, during the call and, for a root
-   that the function takes by value, also after it.
+   that the function takes by value, also after it. If the function borrows `&mut Suspend`,
+   the thread may wait.
 5. **Threads.** All this holds against other threads too. A function that borrows
    `Current<t>` is called on thread `t`, with objects that were given out for that thread,
-   and stays on it until it returns.
+   or on it where their type lacks `Send`, and stays on it until it returns.
    No signal handler calls a
    Proverb function: it might interrupt the allocator, or a C function that the Proverb
    function calls too. Nothing cancels a thread in the middle of a Proverb function, since
@@ -578,8 +580,8 @@ carry it. What is left is generic code that hands a loan of anything to other th
 
 ```proverb
 import c "pool.h" {
-    trusted "calls work with ctx and each number below n, on several threads at once, and returns when all are done"
-    fn pool_run<C: ?Discard>(n: u32, ctx: &C, work: extern fn(&C, u32));
+    trusted "calls work with ctx and each number below n, on several threads at once, and waits until all are done"
+    fn pool_run<C: ?Discard>(n: u32, ctx: &C, work: extern fn(&C, u32)) needs(&mut Suspend);
 }
 
 pool_run(4, &editor, count)        // the workers carry the window, and cannot draw it
@@ -588,7 +590,8 @@ pool_run(4, &current, draw)           // error: `Current<t>` is not `Send`
 
 So there is a class `Send` after all. This RFC first defined it, and RFC 0134 has it now, with
 `Current<t>` itself (`types.class.send`, `thread.current`). It asks what Rust's asks, whether
-another thread may use this. The answer is no for the right and for what holds one, and yes for a
+another thread may use this. The answer is no for the right, for an `Rc`, whose count has no guard, and for what holds one of
+them. Those cross only in a function that borrows a `Current` (`foreign.thread.send`). It is yes for a
 window, since whoever wants to touch it has to have the right as well. Every type parameter has
 `Send` unless it is marked `?Send`, as `Sized` works in Rust, so ordinary code never writes it.
 
@@ -614,7 +617,7 @@ worker can post to the loop of another thread:
 ```proverb
 import c "loop.h" {
     pub struct main_loop;
-    trusted "runs what is posted, one after the other, until loop_quit"
+    trusted "runs what is posted, one after the other, until there is no more"
     fn loop_run(l: &main_loop);                              // on the thread of the loop
     trusted "keeps ctx and done for loop_run; a lock guards the queue"
     fn loop_post<t: ThreadId, C>(l: &main_loop<t>, ctx: Box<C, Malloc>,
@@ -672,10 +675,11 @@ RFC adds. An imported function:
   a function that borrows `&mut Suspend` and no `Current` names only types with `Send`;
 - lends Proverb code on another thread no `Current` but that of the thread;
 - waits for nothing, such as a lock, a time or input, unless it borrows `&mut Suspend`,
-  and holds a lock while it waits only if it borrows `&Deadlock` too. These permissions are
+  and waits for what may be held by code that waits itself, as a lock may be, only if it
+  borrows `&Deadlock` too. These permissions are
   those of RFCs 0150 and 0134. A lock held
   briefly, and never while waiting, is not waiting, so `malloc` may take its own;
-- returns, on the thread that called it, or ends the program and borrows `&Abort`. It
+- returns, on the thread that called it, or ends the program and has `Abort`. It
   does not unwind into Proverb code, and no `longjmp` skips a Proverb function. Nor does
   Proverb unwind into foreign code.
 
@@ -1071,8 +1075,12 @@ An eleventh review read what changed after that, when RFCs 0134, 0135 and 0150 w
 reported 13 findings, 3 of them serious: `Rc` lacks `Send` there too, and could reach two threads
 through an object that foreign code holds; a marked type parameter in a permission did the same;
 and nothing said how long a function pointer from foreign code can be called. `foreign.thread.send`,
-`foreign.callback` and `foreign.caller` answer them. These answers, too, were checked by their
-author only. The rules on threads and on several owners are the newest part of this RFC and the part most
+`foreign.callback` and `foreign.caller` answer them.
+
+A twelfth read only those answers and reported 10 findings, 2 of them serious: a function pointer
+that an import returns, and a value without `Send` that an import returns on another thread than it
+was given on. Both were promises missing from `foreign.frame`, and it has them now. The rules on
+threads and on several owners are the newest part of this RFC and the part most
 worth a proof in Lean when it is built.
 
 **What does not fit yet.** Each of these can be added without changing a rule here:
@@ -1091,6 +1099,11 @@ worth a proof in Lean when it is built.
   the binding turns either into the Proverb type. A provider for C++ or Rust, which generates the
   C side, can use the structs of `foreign.names`.
 - A type parameter in the result of an import, as in `HashMap::remove`.
+- A context whose type lacks `Send`, such as one that holds an `Rc`, for a callback that runs on
+  the thread of its window. The type parameter would need the mark `?Send`, which is safe where
+  the import and the callback borrow the `Current` of one thread. An `Arc` in place of the `Rc` crosses.
+- A function pointer that an exported function uses only during the call, such as one that
+  Python's `ctypes` makes and frees. Its type would need a lifetime, as a `Ref` has.
 - A callback that a library calls on a thread of its own and that needs the `Current` of
   that thread, as one does that opens a window there. Its pointer type would have to name
   a thread that is known only at the call.
