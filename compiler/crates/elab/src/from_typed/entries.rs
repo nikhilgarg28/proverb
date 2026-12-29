@@ -67,7 +67,7 @@ fn binders(mut e: &t::Expr) -> (usize, &t::Expr) {
             t::ExprKind::LogicOp {
                 op: t::LogicOp::Implies,
                 args,
-            } => {
+            } if args.len() == 2 => {
                 n += 1;
                 e = &args[1];
             }
@@ -87,7 +87,10 @@ impl Conjunction {
             let (before, result) = binders(e);
             match &result.kind {
                 E::LogicOp { op: O::And, args } => {
-                    let (right, last) = binders(&args[1]);
+                    let [_, rhs] = args.as_slice() else {
+                        return None;
+                    };
+                    let (right, last) = binders(rhs);
                     // These lower to a fixed head. A proposition variable
                     // might acquire more binders after substitution.
                     if !matches!(

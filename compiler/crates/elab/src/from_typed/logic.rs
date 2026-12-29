@@ -8700,16 +8700,29 @@ impl Types<'_> {
         let t::Ty::Proof(key) = self.d.ty(a.ty) else {
             return Ok(None);
         };
-        let Some(("And", _, params)) = ty.declared_domain().and_then(super::trees::spine) else {
+        let Some(local) = named_local(a) else {
             return Ok(None);
         };
-        let Some(local) = named_local(a) else {
+        let statement = &self.d.term(*key).kind;
+        let inferred = s.conjunctions.and_then(|m| m.get(&local));
+        if inferred.is_none()
+            && !matches!(
+                statement,
+                t::ExprKind::LogicOp {
+                    op: t::LogicOp::And,
+                    ..
+                }
+            )
+        {
+            return Ok(None);
+        }
+        let Some(("And", _, params)) = ty.declared_domain().and_then(super::trees::spine) else {
             return Ok(None);
         };
         if !matches!(params.as_slice(), [_, c::TmTree::Bound { .. }]) {
             return Ok(None);
         }
-        if let Some(shape) = s.conjunctions.and_then(|m| m.get(&local))
+        if let Some(shape) = inferred
             && shape.before == 0
             && self.open_proof(a, s)
             && let Some(next) = &mut s.next_id
@@ -8725,7 +8738,7 @@ impl Types<'_> {
         let t::ExprKind::LogicOp {
             op: t::LogicOp::And,
             args,
-        } = &self.d.term(*key).kind
+        } = statement
         else {
             return Ok(None);
         };

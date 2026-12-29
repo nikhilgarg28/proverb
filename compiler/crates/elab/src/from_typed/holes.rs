@@ -764,15 +764,25 @@ impl<'a, 'p> Walk<'a, 'p> {
             return Ok((ty, value));
         };
         let mut args = st.args_items(args);
+        // Skip ordinary annotated calls, including those whose only
+        // holes occur inside arguments. Only a named argument (possibly
+        // bound by this closure) can provide captured evidence.
         if !args
             .iter()
             .any(|&a| matches!(st.tm_view(a), View::Hole { .. }))
+            || !args.iter().any(|&a| {
+                let head = match st.tm_view(a) {
+                    View::App { f, .. } => f,
+                    _ => a,
+                };
+                matches!(st.tm_view(head), View::Var { .. } | View::Bound { .. })
+            })
         {
             return Ok((ty, value));
         }
         for arg in &mut args {
             if let View::App { f, .. } = st.tm_view(*arg)
-                && matches!(st.tm_view(f), View::Var { .. })
+                && matches!(st.tm_view(f), View::Var { .. } | View::Bound { .. })
             {
                 *arg = self.term(st, *arg)?;
             }
@@ -793,7 +803,9 @@ impl<'a, 'p> Walk<'a, 'p> {
             }
         }
         let result = (ty.fill(st, &fills), value.fill(st, &fills));
-        self.answers.as_mut().unwrap().extend(fills);
+        if let Some(answers) = &mut self.answers {
+            answers.extend(fills);
+        }
         Ok(result)
     }
 
