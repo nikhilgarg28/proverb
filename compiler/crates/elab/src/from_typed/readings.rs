@@ -6,6 +6,7 @@
 use super::embedded::Walked;
 use super::laws;
 use super::linear;
+use super::powers::Powers;
 use super::search::{Facts, Known, Moved, defined_value, facts_of_entry, prop_of, with_laws};
 use super::term::Tm;
 use proverb_core::chapter13 as c;
@@ -78,6 +79,7 @@ pub(super) struct Readings {
     pub absurd: Scoped<usize, Option<Tm>>,
     pub falsity: Scoped<usize, Option<Tm>>,
     pub known: Scoped<usize, Rc<Known>>,
+    pub powers: Scoped<usize, Rc<Powers>>,
     pub moved: Moved,
 }
 
@@ -129,6 +131,7 @@ impl Readings {
         self.absurd.leave(shared);
         self.falsity.leave(shared);
         self.known.leave(shared);
+        self.powers.leave(shared);
         self.moved.computed.leave(shared);
         if shared == 0 {
             // another function's scope
@@ -184,6 +187,12 @@ impl<K, V> Default for Scoped<K, V> {
 impl<K: Copy + Eq + Hash, V: Clone> Scoped<K, V> {
     pub fn get(&self, key: K) -> Option<V> {
         self.of.get(&key).cloned()
+    }
+
+    /// The value kept for the longest scope, and its key.
+    pub fn last(&self) -> Option<(K, V)> {
+        let (_, key) = self.order.last()?;
+        Some((*key, self.get(*key)?))
     }
 
     pub fn is_empty(&self) -> bool {

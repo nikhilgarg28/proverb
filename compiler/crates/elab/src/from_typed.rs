@@ -73,6 +73,7 @@ mod model_params;
 mod no_snapshot;
 mod opening;
 mod order;
+mod powers;
 mod projection;
 mod props;
 mod quotient;
