@@ -111,6 +111,7 @@ partial def atom (f : File) (hint : Ty) (n : Nat) : Except String Atom := do
   | "CallExpr" =>
     let (name,args) ← callParts f n
     let #[arg] := args | throw "call arity outside fragment"
+    unless f.kind arg == "PathExpr" do throw "non-local value call argument"
     return .applied name (← simplePath f arg)
   | "ParenExpr" => atom f hint (← node f n 0)
   | "TupleExpr" =>
@@ -186,9 +187,11 @@ where
           return .loop b (← next ())
         | "IfExpr" =>
           let (c,l,rhs) ← armParts f e
+          if outer && rest.isEmpty && !f.has st "Semi" then
+            let yes ← block f cs r true l
+            let no ← rhs.mapM (block f cs r true)
+            return .tailIf c yes (no.getD .implicitReturn)
           if let some b := rhs then
-            if outer && rest.isEmpty && !f.has st "Semi" then
-              return .tailIf c (← block f cs r true l) (← block f cs r true b)
             if let (some x,some y) := (tailAtom f r l,tailAtom f r b) then
               return .valueIf c x y (f.has st "Semi") (← next ())
           let yes ← block f cs r false l
@@ -215,6 +218,7 @@ where
             unless x == y && f.has st "Semi" do throw "element pair outside statement fragment"
             return .elements name x i j (← next ())
           let #[arg] := args | throw "call arity outside fragment"
+          unless f.kind arg == "PathExpr" do throw "non-local value call argument"
           let x ← simplePath f arg
           if rest.isEmpty && !f.has st "Semi" then
             unless outer do throw "call in a value-producing statement arm"

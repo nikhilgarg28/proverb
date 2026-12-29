@@ -50,9 +50,9 @@ def compiler_verdict(proverb, command, env, name):
 def compare(cases, proverb, xtask, phase, work, jobs):
     command = COMPILER_BOUNDARY[phase]
     env = os.environ.copy()
-    # Driver script targets are per file. Keep them off the repository and
-    # preserve an existing user cache when one is explicitly configured.
-    env.setdefault("XDG_CACHE_HOME", str(work / "cache"))
+    # Compiler workers can outlive a driver invocation, so the script
+    # targets use a persistent cache outside the temporary export directory.
+    env.setdefault("XDG_CACHE_HOME", str(HERE / ".lake" / "shared-verdict-cache"))
     readable = [case for case in cases if case["verdict"] != "unsupported"]
 
     rust_lowered = {}
@@ -137,6 +137,8 @@ def main():
     parser.add_argument("--out", type=Path, help="write verdicts and rule/check coverage to JSON")
     parser.add_argument("--baseline", type=Path, help="print verdict changes since an earlier JSON report")
     args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error("--jobs must be positive")
     start = time.monotonic()
     with TemporaryDirectory(prefix="shared-verdict-") as directory:
         work = Path(directory)
