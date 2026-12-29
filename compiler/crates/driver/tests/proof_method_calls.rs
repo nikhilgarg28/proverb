@@ -129,3 +129,39 @@ facts = { path = "../facts", public = true }
     );
     check(lib, &client, None);
 }
+
+#[test]
+fn a_proof_can_authorize_a_read_but_cannot_supply_an_arbitrary_witness() {
+    let w = Workspace::new();
+    let source = include_str!("proof_method_value.prvb");
+    let check = |program: &str, error: Option<&str>| {
+        w.write("read.prvb", program);
+        let out = w.run(&[
+            "check",
+            "read.prvb",
+            "--verify-incremental",
+            "--deny-warnings",
+        ]);
+        let shown = String::from_utf8_lossy(&out.stderr);
+        if let Some(code) = error {
+            assert_eq!(out.status.code(), Some(1), "{shown}");
+            assert!(shown.starts_with(&format!("error[{code}]")), "{shown}");
+        } else {
+            assert!(out.status.success(), "{shown}");
+        }
+    };
+    check(source, None);
+    // The certificate is for this particular position.
+    let read = "read_at(xs, i, bound)";
+    check(
+        &source.replace(read, "read_at(xs, i + 1, bound)"),
+        Some("P0312"),
+    );
+    // The body still computes a Nat, but the caller proves the exact read.
+    check(&source.replace(read, "0"), Some("P0312"));
+    // The index x belongs to the type. The witness i only exists inside
+    // the proof and two inhabitants need not have chosen the same one.
+    let hidden = source.replace("    x\n}", "    let Present::At(i) @ _bound = h;\n    i\n}");
+    check(&hidden, Some("P0232"));
+    check(source, None);
+}
