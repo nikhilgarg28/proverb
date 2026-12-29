@@ -368,7 +368,7 @@ pub(super) fn lower(
         // The binding creates the environment. The permission is borrowed
         // on each invocation, including calls through forwarded aliases.
         let power = made("Power");
-        let mut decl = quote!("trait" [interface] [scope.declarations] "{" [output] "type" [power] ": ?Discard + std::perm::Fungible; fn" [invoke] "(" [receiver] [inputs] ") ->" [result] "needs(&Self::" [power] "); }");
+        let mut decl = quote!("trait" [interface] [scope.declarations] "{" [output] "type" [power] ": ?Discard + ?Send + std::perm::Fungible; fn" [invoke] "(" [receiver] [inputs] ") ->" [result] "needs(&Self::" [power] "); }");
         // Supply explicit type evidence without giving the caller a name
         // for the callback type. The witness has zero runtime fields.
         let mut witness = Tokens::default();
