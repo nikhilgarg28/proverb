@@ -25,19 +25,19 @@ use std::process::Command;
 /// The declarations with a judgement that Lean's kernel doesn't finish: it
 /// refuses none of them. See `issues/lean-unfinished-judgements.md`.
 const UNFINISHED: &[&str] = &[
-    "std::prim::impl#58ea06b5d3e3b7d9bdeafbfa7ce79198db99c74d415bac6375c06450123b7509::wrapping_sub",
-    "std::prim::impl#58ea06b5d3e3b7d9bdeafbfa7ce79198db99c74d415bac6375c06450123b7509::overflowing_sub",
-    "std::prim::impl#bbc70c0a528993c4bd20f813c545d0e3f1fae2e5b4adc10c13f9ec869e93dfba::not",
-    "std::prim::impl#5c36f53781e39b122e57ac9cc8f43b240d20a6324a1e642b48eeb5befb68988e::wrapping_sub",
-    "std::prim::impl#5c36f53781e39b122e57ac9cc8f43b240d20a6324a1e642b48eeb5befb68988e::overflowing_sub",
-    "std::prim::impl#cbd740a6012e3b424e69370fb884f6d570480683de6d663ca706be205277192a::not",
-    "std::prim::impl#076b8a7ce0271399aae3ad7a32a1009bf4c4eebec7c18ca179f2d370a12aad6c::wrapping_sub",
-    "std::prim::impl#076b8a7ce0271399aae3ad7a32a1009bf4c4eebec7c18ca179f2d370a12aad6c::overflowing_sub",
-    "std::prim::impl#f2fe30cbe4b8e171665d9cae38d1c2720a82bc934c263678d56835aca8cb1550::not",
-    "std::prim::impl#3949a08e265b228c03098ebf11c068131d2f718763063e468fe0030b80174351::wrapping_sub",
-    "std::prim::impl#3949a08e265b228c03098ebf11c068131d2f718763063e468fe0030b80174351::overflowing_sub",
-    "std::prim::impl#dc005f1a8fc8ab88f8fedbfe90d94221fa5fb28a1b7f18fc140a0e2b4bf2f74b::not",
-    "std::prim::impl#c2d5b7153970fc69e9a9f88236271a7c2a887815cae90c7715ce16a8db140cce::not",
+    "std::prim::impl#9a6793013e1dd9b2214663a01d0fd7b479bbf7e5ede7e23f2f1ec453862a0214::wrapping_sub",
+    "std::prim::impl#9a6793013e1dd9b2214663a01d0fd7b479bbf7e5ede7e23f2f1ec453862a0214::overflowing_sub",
+    "std::prim::impl#c54e1eb8c9f2886ab20d9c07e2f5f9907b377f80e141dc9cd0557f1e9b19ba67::not",
+    "std::prim::impl#6d5cdaab5092bdb6ce1986f1f4274d61e22d6a9f2123d5e441b37bc08eb7cabb::wrapping_sub",
+    "std::prim::impl#6d5cdaab5092bdb6ce1986f1f4274d61e22d6a9f2123d5e441b37bc08eb7cabb::overflowing_sub",
+    "std::prim::impl#acae17ec52450826459116633f0650775ddb4f084f13f76d003b9e547601de2f::not",
+    "std::prim::impl#c767487687d6dc95f6e7a5fa7bac48d20a4ee3edc3dfed0f58462fddc62e6460::wrapping_sub",
+    "std::prim::impl#c767487687d6dc95f6e7a5fa7bac48d20a4ee3edc3dfed0f58462fddc62e6460::overflowing_sub",
+    "std::prim::impl#dd7ee68b3045464daa72b5eed665230a1975cac59fe151a34aa913ba05885886::not",
+    "std::prim::impl#3c53747b5331a0de8f4b57052e60df028c286f49a0cf4ded5a6d06b42e2ae12e::wrapping_sub",
+    "std::prim::impl#3c53747b5331a0de8f4b57052e60df028c286f49a0cf4ded5a6d06b42e2ae12e::overflowing_sub",
+    "std::prim::impl#d49c47b535683310bac8f2322b7bdd6d3772e52534cb298df205c1f7a563cf08::not",
+    "std::prim::impl#b956e520387f70bb4c2ba626e61b3e42c4918845eb5857b0971631174b74496d::not",
 ];
 
 /// Where the example programs are.

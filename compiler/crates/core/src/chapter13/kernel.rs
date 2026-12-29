@@ -370,8 +370,8 @@ pub fn discard_impl(p: &super::Program, name: &str, st: Option<&mut Store>) -> O
         copy: false,
         phantom: false,
     };
-    let assocs = t.assocs.iter().map(|a| (a.clone(), Ty::tuple(vec![])));
-    let members = (t.members.iter()).map(|(m, _)| (m.clone(), DISCARD_DROP.into()));
+    let assocs = t.assocs.iter().map(|a| (*a, Ty::tuple(vec![])));
+    let members = (t.members.iter()).map(|(m, _)| (*m, DISCARD_DROP.into()));
     Some(super::Impl {
         name: name.to_string(),
         ty: param.arg(),
@@ -4570,7 +4570,7 @@ impl<'p> Impls<'p, '_> {
             } => {
                 let sigma = |ps: &[TyParam]| -> Vec<(Name, Ty)> {
                     ps.iter()
-                        .map(|q| q.name.clone())
+                        .map(|q| q.name)
                         .zip(args.iter().cloned())
                         .collect()
                 };
@@ -4630,7 +4630,7 @@ impl<'p> Impls<'p, '_> {
             return false;
         };
         let types: Vec<(Name, Ty)> = (sig.type_params.iter())
-            .map(|q| q.name.clone())
+            .map(|q| q.name)
             .zip(args.iter().cloned())
             .collect();
         // the evidence the type holds, and for a bound that only `drop` has,
@@ -4728,7 +4728,7 @@ impl<'p> Impls<'p, '_> {
                 }
                 let sig = self.declared_sig(f).expect("found above");
                 let types: Vec<(Name, Ty)> = (sig.type_params.iter())
-                    .map(|q| q.name.clone())
+                    .map(|q| q.name)
                     .zip(args.iter().cloned())
                     .collect();
                 let own = evidence_for(params, &evidence.0);
@@ -9245,7 +9245,7 @@ impl<'p> Kernel<'p> {
             return self.discard(st, 64, &t);
         };
         let mut all = |params: &[TyParam], parts: Vec<&Ty>| {
-            let names = params.iter().map(|q| q.name.clone());
+            let names = params.iter().map(|q| q.name);
             let types: Vec<(Name, Ty)> = names.zip(args.iter().cloned()).collect();
             parts.into_iter().all(|u| {
                 let u = self.part_ty(st, params, &types, &evidence.0, u);
