@@ -1,0 +1,3 @@
+struct Q { n: u32 }
+struct W { a: Q, b: Q }
+fn run(w: W) -> Q { w.a }

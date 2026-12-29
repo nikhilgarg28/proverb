@@ -16,6 +16,8 @@ import sys
 import time
 import tomllib
 
+from rule_inventory import check as check_rule_inventory
+
 HERE = Path(__file__).resolve().parent
 
 
@@ -33,6 +35,12 @@ def run(name):
 
 
 def main(words):
+    if not words:
+        try:
+            print(f"checked {check_rule_inventory()} spec rule statuses")
+        except ValueError as error:
+            print(error, file=sys.stderr)
+            return 1
     names = [n for n in executables() if all(w in n for w in words)]
     targets = ([] if words else ['ElabTests']) + names
     start = time.monotonic()

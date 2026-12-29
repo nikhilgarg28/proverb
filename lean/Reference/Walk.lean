@@ -16,12 +16,16 @@ structure Node where
   stage : Stage
   site : String
   rule : String
+  otherRules : List String := []
   deriving DecidableEq, Repr
+
+def Node.at (stage : Stage) (site rule : String) : Node := ⟨stage,site,rule,[]⟩
 
 inductive Gap where
   | unmodelled (reason : String)
   | disabled (rule : String)
   | silent (part : String)
+  | modelError (reason : String)
   | conflict (part left right : String)
   deriving DecidableEq, Repr
 

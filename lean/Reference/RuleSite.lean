@@ -3,8 +3,9 @@ import Reference.Walk
 namespace Reference.Shared
 
 structure Claims (α : Type) where
-  checks : List Bool := []
+  checks : List (String × Bool) := []
   answers : List (String × α) := []
+  permits : List String := []
 
 structure Rule (Input Answer : Type) where
   id : String
@@ -14,7 +15,7 @@ structure Rule (Input Answer : Type) where
 namespace RuleSite
 
 inductive Failure where
-  | reject (rule : String)
+  | reject (rules : List String)
   | gap (reason : Gap)
   deriving DecidableEq, Repr
 
@@ -64,15 +65,29 @@ def mergeAnswers [DecidableEq α] (parts : List String) (votes : String → List
     let tail ← mergeAnswers rest votes
     pure ((part,v)::tail)
 
+def failed (claims : List (String × Claims α)) : List String :=
+  ((claims.filterMap fun (id,c) => if c.checks.any (! ·.2) then some id else none)
+    |>.eraseDups).mergeSort (· ≤ ·)
+
+def covered (part : String) (claims : List (String × Claims α)) : Bool :=
+  claims.any fun (_,c) =>
+    c.checks.any (·.1 == part) || c.answers.any (·.1 == part) || c.permits.contains part
+
 def resolve [DecidableEq α] (required : List String) (claims : List (String × Claims α)) :
     Except Failure (List (String × α)) := do
-  let parts := claims.flatMap fun (_,c) => c.answers.map Prod.fst
-  for p in parts.eraseDups do
-    if let .error (.conflict p a b) := mergePart p (supplied p claims) then
+  let parts := (claims.flatMap fun (_,c) => c.answers.map Prod.fst).eraseDups.mergeSort (· ≤ ·)
+  for p in parts do
+    let votes := (supplied p claims).mergeSort (fun a b => a.1 ≤ b.1)
+    if let .error (.conflict p a b) := mergePart p votes then
       throw (.gap (.conflict p a b))
-  if let some (id,_) := claims.find? (fun (_,c) => c.checks.any (· == false)) then
-    throw (.reject id)
-  (mergeAnswers required (supplied · claims)).mapError .gap
+  for (permitting,c) in claims do
+    for part in c.permits do
+      for (checking,other) in claims do
+        if permitting != checking && other.checks.contains (part,false) then
+          throw (.gap (.conflict part permitting checking))
+  if let ids@(_::_) := failed claims then throw (.reject ids)
+  if let some part := required.find? (!covered · claims) then throw (.gap (.silent part))
+  (mergeAnswers parts (supplied · claims)).mapError .gap
 
 -- Success for each named part is invariant under any permutation of
 -- contributions, independently of how many parts the site requires.
@@ -115,14 +130,22 @@ theorem mergeAnswers_order [DecidableEq α] {left right : String → List (Strin
 def run [DecidableEq α] (stage : Stage) (site : String) (required : List String)
     (input : ι) (rules : List (Rule ι α)) : Build (List (String × α)) := ⟨fun enabled k =>
   let claims := (rules.filter fun r => enabled r.id && r.applies input).map fun r => (r.id,r.says input)
-  let atSite := Node.mk stage site
+  let atSite := Node.at stage site
   match resolve required claims with
-  | .error (.reject id) => .reject (atSite id)
+  | .error (.reject (id::ids)) => .reject {atSite id with otherRules := ids}
+  | .error (.reject []) => .blocked (atSite "") (.modelError "empty rejection")
   | .error (.gap why) => .blocked (atSite "") why
   | .ok answers => claims.foldr (fun (id,_) rest => .advance (atSite id) rest) (k answers)⟩
 
+def check [DecidableEq α] (stage : Stage) (site : String) (parts : List String)
+    (input : ι) (rules : List (Rule ι α)) : Build Unit :=
+  discard (run stage site parts input rules)
+
+def modelError (stage : Stage) (site reason : String) : Build α :=
+  ⟨fun _ _ => .blocked (Node.at stage site "") (.modelError reason)⟩
+
 def silent (stage : Stage) (site part : String) : Build α :=
-  ⟨fun _ _ => .blocked ⟨stage,site,""⟩ (.silent part)⟩
+  ⟨fun _ _ => .blocked (Node.at stage site "") (.silent part)⟩
 
 def one [DecidableEq α] (stage : Stage) (site part : String)
     (input : ι) (rules : List (Rule ι α)) : Build α := do

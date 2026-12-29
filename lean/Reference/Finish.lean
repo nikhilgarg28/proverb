@@ -6,6 +6,8 @@ open Proverb.CoreSpec
 
 inductive Problem where
   | reject (id : String)
+  | rejectMany (ids : List String)
+  | modelError (reason : String)
   | gap (why : String)
   | silent (part : String)
   | conflict (part left right : String)
@@ -38,8 +40,9 @@ def scalar : Ty → Bool
 abbrev Status := Option Problem
 def status : Work.Outcome α → Status
   | .accept _ => none
-  | .reject n => some (.reject n.rule)
+  | .reject n => some (if n.otherRules.isEmpty then .reject n.rule else .rejectMany (n.rule::n.otherRules))
   | .unspecified _ (.unmodelled why) | .unspecified _ (.disabled why) => some (.gap why)
+  | .unspecified _ (.modelError why) => some (.modelError why)
   | .unspecified _ (.silent part) => some (.silent part)
   | .unspecified _ (.conflict part left right) => some (.conflict part left right)
 
@@ -89,63 +92,199 @@ def Tree.fold (alg : String → Layer α → α) (p : String) : Tree → α
   | .assign x a k => alg p (.assign x a (k.fold alg (p ++ ".next")))
   | .valueIf c a b d k => alg p (.valueIf c a b d (k.fold alg (p ++ ".next")))
 
-def atType (p rule : String) := Node.mk .typing p rule
+def atType (p rule : String) := Node.at .typing p rule
+
+inductive TypeSite where
+  | statement (node : Layer Unit)
+  | atom (a : Atom)
+  | expect (actual expected : Option Ty)
+  | call (fn : String) (args : List (Mode × Option Ty))
+  | ignored (result : Ty) (conditional : Bool)
+  | array (base : String)
+  | record (name : String)
+  | need (q : Need)
+
+structure TypeInput where
+  node : TypeSite
+  world : World
+  locals : Names := []
+  reachable : Bool := true
+
+-- spec: ops.reachable
+def opsReachable : Rule TypeInput Ty where
+  id := "ops.reachable"
+  applies input := match input.node with
+    | .statement .done | .statement .implicitReturn | .statement (.afterTerminal ..) => false
+    | .statement _ => true
+    | _ => false
+  says input := {checks := [("statement reachable",input.reachable)]}
+
+-- spec: types.primitive
+def typesPrimitive : Rule TypeInput Ty where
+  id := "types.primitive"
+  applies input := match input.node with
+    | .atom .unit | .atom (.bool _) | .atom (.num ..) | .expect .. | .need _ => true
+    | _ => false
+  says input := match input.node with
+    | .atom a => {answers := (atomType input.world input.locals a).toList.map ("expression type", ·)}
+    | .expect actual expected => {checks := [("type agreement",decide (actual = expected))]}
+    | .need q =>
+      let word := fun x => decide (input.locals.lookup x = some Ty.word)
+      {checks := [("contract operand types", match q with
+        | .bound x _ => word x
+        | .apart x y | .lt x y => word x && word y)]}
+    | _ => {}
+
+-- spec: types.literal.range
+def typesLiteralRange : Rule TypeInput Ty where
+  id := "types.literal.range"
+  applies input := match input.node with | .atom (.num ..) => true | _ => false
+  says input := match input.node with
+    | .atom (.num n b s) => {checks := [("literal fits",fits n b s)]}
+    | _ => {}
+
+-- spec: ops.int.neg
+def opsIntNeg : Rule TypeInput Ty where
+  id := "ops.int.neg"
+  applies input := match input.node with | .atom (.negativeUnsigned ..) => true | _ => false
+  says _ := {checks := [("signed negation",false)]}
+
+-- spec: values.place
+def valuesPlace : Rule TypeInput Ty where
+  id := "values.place"
+  applies input := match input.node with | .atom (.localVar _) | .atom (.field ..) => true | _ => false
+  says input := match input.node with
+    | .atom a => {answers := (atomType input.world input.locals a).toList.map ("expression type", ·)}
+    | _ => {}
+
+-- spec: values.modes.call-site
+def valuesModesCallSite : Rule TypeInput Ty where
+  id := "values.modes.call-site"
+  applies input := match input.node with | .call .. => true | _ => false
+  says input := match input.node with
+    | .call f args => match input.world.functions.lookup f with
+      | none => {}
+      | some h =>
+        {checks := [("argument modes and types",decide (h.params.map (fun (_,m,t) => (m,some t)) = args))]
+         answers := [("call result type",h.result)]}
+    | _ => {}
+
+-- spec: types.struct.literal
+def typesStructLiteral : Rule TypeInput Ty where
+  id := "types.struct.literal"
+  applies input := match input.node with | .atom (.construct ..) => true | _ => false
+  says input := match input.node with
+    | .atom (.construct t fs) => match input.world.records.lookup t with
+      | none => {}
+      | some d =>
+        let names := fs.map Prod.fst
+        {checks := [("literal fields",d.fields.length == names.length &&
+          d.fields.all (names.contains ·.1) && names.eraseDups.length == names.length)]}
+    | _ => {}
+
+-- spec: values.element.move
+def valuesElementMove : Rule TypeInput Ty where
+  id := "values.element.move"
+  applies input := match input.node with | .atom (.element ..) => true | _ => false
+  says input := match input.node with
+    | .atom a => {checks := [("element can be copied",(atomType input.world input.locals a).any input.world.copyTy)]}
+    | _ => {}
+
+-- spec: types.array
+def typesArray : Rule TypeInput Ty where
+  id := "types.array"
+  applies input := match input.node with | .array _ => true | _ => false
+  says input := match input.node with
+    | .array x => match input.locals.lookup x with
+      | some (.array elem _) => {answers := [("array element type",elem)]}
+      | _ => {checks := [("array element type",false)]}
+    | _ => {}
+
+-- spec: ops.statement.value
+def opsStatementValue : Rule TypeInput Ty where
+  id := "ops.statement.value"
+  applies input := match input.node with | .ignored _ false => true | _ => false
+  says input := match input.node with
+    | .ignored t _ => {checks := [("statement result",t == .unit)]}
+    | _ => {}
+
+-- spec: ops.statement.result
+def opsStatementResult : Rule TypeInput Ty where
+  id := "ops.statement.result"
+  applies input := match input.node with | .ignored _ true => true | _ => false
+  says input := match input.node with
+    | .ignored t _ => {checks := [("statement result",t == .unit)]}
+    | _ => {}
+
+-- spec: types.class.copy
+def typesClassCopy : Rule TypeInput Ty where
+  id := "types.class.copy"
+  applies input := match input.node with | .record _ => true | _ => false
+  says input := match input.node with
+    | .record x => match input.world.records.lookup x with
+      | some d => {checks := [("Copy declaration",!d.copy || (!d.drop && d.fields.all (input.world.copyTy ·.2)))]}
+      | none => {}
+    | _ => {}
+
+def typingRules : List (Rule TypeInput Ty) :=
+  [opsReachable, typesPrimitive, typesLiteralRange, opsIntNeg, valuesPlace, valuesModesCallSite,
+   typesStructLiteral, valuesElementMove, typesArray, opsStatementValue, opsStatementResult, typesClassCopy]
+
+def typeCheck (p : String) (input : TypeInput) (parts : List String) : Build Unit :=
+  RuleSite.check .typing p parts input typingRules
+
+def typeAnswer (p : String) (input : TypeInput) (part : String) (checks : List String := []) : Build Ty := do
+  let ans ← RuleSite.run .typing p (part::checks) input typingRules
+  match ans.lookup part with
+  | some t => pure t
+  | none => RuleSite.silent .typing p part
 
 def typeCall (w : World) (p f : String) (args : List (Mode × Option Ty)) : Build Ty :=
-  let node := atType p "values.modes.call-site"
-  match w.functions.lookup f with
-  | none => .blocked node "callee resolution"
-  | some h =>
-    if h.params.map (fun (_,m,t) => (m,some t)) = args then Build.act node h.result
-    else .reject node
+  if (w.functions.lookup f).isNone then .blocked (atType p "values.modes.call-site") "callee resolution"
+  else typeAnswer p ⟨.call f args,w,[],true⟩ "call result type" ["argument modes and types"]
 
 def typeAtom (w : World) (env : Names) (p : String) (a : Atom) : Build Ty := do
+  let here : TypeInput := {node := .atom a, world := w, locals := env}
   match a with
-  | .unit | .bool _ => pure ()
-  | .negativeUnsigned .. => return ← .reject (atType p "ops.int.neg")
-  | .num n b s => Build.test (atType p "types.literal.range") (fits n b s)
+  | .unit | .bool _ => typeAnswer p here "expression type"
+  | .negativeUnsigned .. =>
+    typeAnswer p here "expression type" ["signed negation"]
+  | .num .. => typeAnswer p here "expression type" ["literal fits"]
   | .localVar _ | .field .. =>
-    let n := atType p "values.place"
-    let some t := atomType w env a | return ← .blocked n "binding resolution"
-    return ← Build.act n t
-  | .applied f x => return ← typeCall w p f [(.val,env.lookup x)]
-  | .construct t fs =>
-    let n := atType p "types.struct.literal"
-    let some d := w.records.lookup t | return ← .blocked n "record resolution"
-    let names := fs.map Prod.fst
-    Build.test n (d.fields.length == names.length && d.fields.all (names.contains ·.1) &&
-      names.eraseDups.length == names.length)
-    return ← .blocked (atType p "core.check.pack") "aggregate packing"
+    if (atomType w env a).isNone then .blocked (atType p "values.place") "binding resolution"
+    else typeAnswer p here "expression type"
+  | .applied f x => typeCall w p f [(.val,env.lookup x)]
+  | .construct t _ =>
+    if (w.records.lookup t).isNone then
+      return ← .blocked (atType p "types.struct.literal") "record resolution"
+    typeCheck p here ["literal fields"]
+    .blocked (atType p "core.check.pack") "aggregate packing"
   | .element .. =>
-    Build.test (atType p "values.element.move") ((atomType w env a).any w.copyTy)
-    return ← .blocked (atType p "core.check.element") "by-value element"
-  return ← Build.act (atType p "types.primitive") ((atomType w env a).getD .unit)
+    typeCheck p here ["element can be copied"]
+    .blocked (atType p "core.check.element") "by-value element"
 
 abbrev Typing := Names → Build Unit
 
-def typeNode (w : World) (r : Ty) (p : String) (layer : Layer Typing) : Typing := fun env => do
-  let check := fun (t u : Option Ty) => Build.test (atType p "types.primitive") (decide (t = u))
+def typeNode (implicit : List String) (w : World) (r : Ty) (p : String) (layer : Layer Typing) :
+    Typing := fun env => do
+  let site := fun n => ({node := n,world := w,locals := env} : TypeInput)
+  let check := fun a b => typeCheck p (site (.expect a b)) ["type agreement"]
+  let ignored := fun t cond => typeCheck p (site (.ignored t cond)) ["statement result"]
   match layer with
-  | .transfer _ => pure ()
+  | .transfer _ | .done => pure ()
   | .loop _ b k => b env; k env
-  | .done => pure ()
-  | .implicitReturn => check (some .unit) (some r)
+  | .implicitReturn => if implicit.contains p then check (some .unit) (some r) else pure ()
   | .afterTerminal t k => t env; k env
   | .ret a => check (some (← typeAtom w env p a)) (some r)
-  | .bind x a k =>
-    let t ← typeAtom w env p a
-    k (← Build.act (atType p "values.local") ((x,t)::env))
+  | .bind x a k => k ((x,← typeAtom w env p a)::env)
   | .call f x k =>
-    let result ← typeCall w p f [(.val,env.lookup x)]
-    Build.test (atType p "ops.statement.value") (decide (result = .unit))
+    ignored (← typeCall w p f [(.val,env.lookup x)]) false
     k env
   | .elements f x i j k =>
     check (env.lookup i) (some Ty.word)
     check (env.lookup j) (some Ty.word)
-    let some (.array t _) := env.lookup x | return ← .reject (atType p "types.array")
-    let elem ← Build.act (atType p "types.array") (some t)
-    let result ← typeCall w p f [(.mut,elem),(.mut,elem)]
-    Build.test (atType p "ops.statement.value") (decide (result = .unit))
+    let elem ← typeAnswer p (site (.array x)) "array element type"
+    ignored (← typeCall w p f [(.mut,some elem),(.mut,some elem)]) false
     k env
   | .branch c l b k =>
     check (env.lookup c) (some .bool)
@@ -154,65 +293,79 @@ def typeNode (w : World) (r : Ty) (p : String) (layer : Layer Typing) : Typing :
     check (env.lookup c) (some .bool)
     l env; b env
   | .statement a k =>
-    Build.test (atType p "ops.statement.value") (decide ((← typeAtom w env p a) = .unit))
+    ignored (← typeAtom w env p a) false
     k env
   | .pending .. => .blocked (atType p "values.local") "deferred initialization"
   | .assign .. => .blocked (atType p "values.local") "reassignment"
-  | .valueIf c a b ignored k =>
+  | .valueIf c a b discardResult k =>
     check (env.lookup c) (some .bool)
     let left ← typeAtom w env (p ++ ".yes") a
     check (some left) (some (← typeAtom w env (p ++ ".no") b))
-    if ignored then return ← .blocked (atType p "elab.join.value") "discarded conditional result"
-    Build.test (atType p "ops.statement.result") (decide (left = .unit))
+    if discardResult then
+      return ← .blocked (atType p "elab.join.value") "discarded conditional result"
+    ignored left true
     k env
 
--- spec: ops.reachable
-def opsReachable : Rule Bool Bool where
-  id := "ops.reachable"
-  applies _ := true
-  says reachable := {checks := [reachable], answers := [("statement reachable", reachable)]}
+def Layer.syntax : Layer α → Layer Unit
+  | .done => .done
+  | .implicitReturn => .implicitReturn
+  | .afterTerminal .. => .afterTerminal () ()
+  | .ret a => .ret a
+  | .bind x a _ => .bind x a ()
+  | .call f x _ => .call f x ()
+  | .elements f x i j _ => .elements f x i j ()
+  | .branch c .. => .branch c () () ()
+  | .loop w .. => .loop w () ()
+  | .transfer d => .transfer d
+  | .tailIf c .. => .tailIf c () ()
+  | .statement a _ => .statement a ()
+  | .pending x t _ => .pending x t ()
+  | .assign x a _ => .assign x a ()
+  | .valueIf c a b d _ => .valueIf c a b d ()
 
 structure Reach where
   finishes : Bool := true
   breaksHere : Bool := false
   check : Bool → Build Unit := fun _ => pure ()
+  implicit : List String := []
 
 -- Written control flow, independent of values and proof search. A block
 -- consumes its inner loop's breaks. The implicit unit return isn't a statement.
 def Reach.thenBlock (a b : Reach) : Reach :=
   ⟨a.finishes && b.finishes, a.breaksHere || (a.finishes && b.breaksHere), fun canEnter => do
     a.check canEnter
-    b.check (canEnter && a.finishes)⟩
+    b.check (canEnter && a.finishes), a.implicit ++ if a.finishes then b.implicit else []⟩
 
-def reachNode (p : String) (node : Layer Reach) : Reach :=
-  let check := fun r => RuleSite.one .typing p "statement reachable" r [opsReachable] *> pure ()
+def reachNode (w : World) (p : String) (node : Layer Reach) : Reach :=
+  let check := fun r =>
+    RuleSite.check .typing p ["statement reachable"] {node := .statement node.syntax, world := w, reachable := r}
+      typingRules
   let statement : Reach := {check}
   match node with
-  | .done | .implicitReturn => {}
+  | .done => {}
+  | .implicitReturn => {implicit := [p]}
   | .afterTerminal a b => a.thenBlock b
   | .ret _ => { statement with finishes := false }
   | .transfer d => { statement with finishes := false, breaksHere := d == .leave }
   | .loop _ body next =>
-    (⟨body.breaksHere,false,fun r => check r *> body.check r⟩ : Reach).thenBlock next
+    (⟨body.breaksHere,false,fun r => check r *> body.check r,body.implicit⟩ : Reach).thenBlock next
   | .branch _ yes no next =>
     (⟨yes.finishes || no.finishes, yes.breaksHere || no.breaksHere,
-      fun r => check r *> yes.check r *> no.check r⟩ : Reach).thenBlock next
+      fun r => check r *> yes.check r *> no.check r,yes.implicit ++ no.implicit⟩ : Reach).thenBlock next
   | .tailIf _ yes no =>
-    ⟨false, yes.breaksHere || no.breaksHere,fun r => check r *> yes.check r *> no.check r⟩
+    ⟨false, yes.breaksHere || no.breaksHere,fun r => check r *> yes.check r *> no.check r,yes.implicit ++ no.implicit⟩
   | .bind _ _ k | .call _ _ k | .elements _ _ _ _ k | .statement _ k
   | .pending _ _ k | .assign _ _ k | .valueIf _ _ _ _ k => statement.thenBlock k
 
 def typing (p : Input) : Build Input := do
-  (p.body.fold reachNode "body").check true
+  let reach := p.body.fold (reachNode p.world) "body"
+  reach.check true
   let env := p.header.params.map fun (x,_,t) => (x,t)
-  for (x,d) in p.world.records do
-    Build.test (atType x "types.class.copy") (!d.copy || (!d.drop && d.fields.all (p.world.copyTy ·.2)))
+  for (x,_) in p.world.records do
+    typeCheck x ⟨.record x,p.world,env,true⟩ ["Copy declaration"]
   for q in p.header.needs do
-    let word := fun x => decide (env.lookup x = some Ty.word)
-    Build.test (atType "needs" "types.primitive") (match q with
-      | .bound x _ => word x
-      | .apart x y | .lt x y => word x && word y)
-  p.body.fold (typeNode p.world p.header.result) "body" env
+    typeCheck "needs" ⟨.need q,p.world,env,true⟩ ["contract operand types"]
+  p.body.fold (typeNode reach.implicit p.world p.header.result) "body" env
   return p
 
 end Reference.Shared

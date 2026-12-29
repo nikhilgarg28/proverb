@@ -31,6 +31,18 @@ theorem checkCycle {site b k} {top exit : JoinSummary T L}
     (rest : Checks K D h J (enterFlow K S exit.listed exit.unavailable) k) :
     Checks K D h J S (cycle site top exit b k) := .loop first entered leaving body rest
 
+theorem checkCycleNoExit {site b} {top : JoinSummary T L}
+    (first : Arrives K D S {listed := top.listed, params := [], base := S, unavailable := []} [])
+    (entered : Enters K D S top.listed [] [] [] [] (enterFlow K S top.listed []))
+    (leaving : Enters K D S [] (falseExit K site) [] [] [] (S.addLogic (falseExit K site)))
+    (body : Checks K D h
+      (("$loop" ++ site,{listed := top.listed, params := [], base := S, unavailable := []}) ::
+       ("$loop" ++ site ++ ".exit",{listed := [], params := falseExit K site, base := S, unavailable := []}) :: J)
+      (enterFlow K S top.listed []) b)
+    (proof : K.hasType (S.addLogic (falseExit K site)).logic (K.var (falseExitName site)) K.falseProp) :
+    Checks K D h J S (cycleNoExit K site top b) :=
+  .loop first entered leaving body (.absurd proof)
+
 omit [DecidableEq T] in
 theorem arrayThrough {ty n i} : Through K D (.array ty n) [.elem i] :=
   .elem (t := K.var "") rfl .nil
@@ -221,6 +233,12 @@ macro "coreSteps" : tactic => `(tactic| (
   refine ⟨(fun h => nomatch h), ?_⟩
   repeat' first
     | checkReturn
+    | (apply checkCycleNoExit
+       · arriveProof
+       · enterProof
+       · refine ⟨[],[],_,by decide,by eachMember freshId,.nil,.nil,by emptyMem,by emptyMem,.nil,rfl⟩
+       rotate_left
+       · rfl)
     | (apply checkCycle
        · arriveProof
        · enterProof

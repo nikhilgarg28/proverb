@@ -1,86 +1,9 @@
-import Reference.FinishCore
-import Reference.FinishFixtures
-namespace Reference.Shared.Sample
+import Reference.FinishThirdReview
+import Reference.FinishFourthReview
 
+namespace Reference.Shared.Sample
 set_option maxHeartbeats 1200000
 set_option maxRecDepth 8000
-
-abbrev task (p : Input) := program logic search p
-
-def File : List Input → Prop
-  | [] => True
-  | p::ps => (task p).Ready ∧ File ps
-
-def verdict (ps : List Input) : Status :=
-  ps.findSome? fun p => status (task p).result
-
-def Verdict (ps : List Input) (r : Status) := File ps ∧ verdict ps = r
-
--- Use kernel reduction for long chains of continuations. Generate only
--- introductions and reflexivity here. The kernel checks those terms,
--- and coreSteps still has to construct the entire chapter 13 derivation.
-open Lean Meta Elab Tactic in
-elab "nextEvidence" : tactic => withMainContext do
-  let g ← getMainGoal
-  let type ← instantiateMVars (← g.getType)
-  if type.isAppOf ``Proverb.CoreSpec.FnChecks then failure
-  let .ok t := Kernel.whnf (← getEnv) (← getLCtx) type | throwError "cannot reduce rule evidence"
-  if let some (_,lhs,rhs) := t.eq? then
-    let .ok true := Kernel.isDefEq (← getEnv) (← getLCtx) lhs rhs
-      | throwError "hole evidence does not check"
-    g.assign (← mkEqRefl lhs)
-    replaceMainGoal []
-  else if t.isConstOf ``True then
-    g.assign (mkConst ``True.intro)
-    replaceMainGoal []
-  else
-    unless t.isAppOfArity ``And 2 do throwError "unexpected obligation {t.getAppFn}"
-    let a := t.appFn!.appArg!
-    let b := t.appArg!
-    let x ← mkFreshExprSyntheticOpaqueMVar a
-    let y ← mkFreshExprSyntheticOpaqueMVar b
-    g.assign (mkApp4 (mkConst ``And.intro) a b x y)
-    replaceMainGoal [x.mvarId!,y.mvarId!]
-
-macro "deriveFile" : tactic => `(tactic| (
-  apply And.intro
-  · repeat' first | nextEvidence | coreSteps
-  · decide +kernel))
-
-structure Case where
-  name : String
-  inputs : List Input
-  status : Status
-  checked : Verdict inputs status
-
-macro "witness " name:ident " from " ps:term " expect " v:term : command => do
-  let input := Lean.mkIdent (name.getId ++ `inputs)
-  let label := Lean.Syntax.mkStrLit name.getId.toString
-  `(section
-    def $input := $ps
-    def $name : Case := ⟨$label, $input, $v, by deriveFile⟩
-    end)
-
-
-theorem File.ready {p : Input} {ps : List Input} (h : File ps) (m : p ∈ ps) :
-    (task p).Ready := by
-  induction ps with
-  | nil => cases m
-  | cons a as ih =>
-    rw [File] at h
-    rcases List.mem_cons.mp m with rfl | t
-    · exact h.1
-    · exact ih h.2 t
-
-theorem Case.derivation (c : Case) (m : p ∈ c.inputs) :
-    Pipeline logic search allRules p (task p).result :=
-  Work.derive (File.ready c.checked.1 m) allRules
-
-theorem Case.traceKnockout (c : Case) (m : p ∈ c.inputs) (hit : tag ∈ (task p).used) :
-    ∃ n, n.rule = tag ∧ Work.Walk (withoutRule tag) (task p) (.unspecified n (.disabled tag)) ∧
-      ∀ r, Work.Walk (withoutRule tag) (task p) r → r = .unspecified n (.disabled tag) := by
-  obtain ⟨n,eq,w⟩ := Work.remove_one (File.ready c.checked.1 m) hit
-  exact ⟨n,eq,w,fun _ q => Work.unique q w⟩
 
 -- The three files on #1004 and the seven edits in the review.
 witness original from fixture% "finish/ok.prvb"
@@ -199,7 +122,27 @@ witness conditionalReturn from fixture% "finish/rules/conditional-return.prvb"
 witness noBreak from fixture% "finish/rules/no-break.prvb"
     expect (some (.reject "ops.reachable"))
 
+def laterReview := [
+  third_apart_contradiction, third_both_break_then_code, third_break_outside, third_break_split_unused,
+  third_code_after_dead_bad, third_field_in_arm, third_field_then_read, third_if_then_loop,
+  third_if_then_loop_use, third_inner_moves, third_inner_moves_bad, third_let_call,
+  third_local_in_loop, third_local_owned_in_loop, third_loop_break_only, third_loop_forever,
+  third_loop_in_arm, third_loop_in_arm_moves, third_loop_move_no_break, third_loop_move_then_break,
+  third_move_after_loop, third_nested_loops, third_plain_loop_exit_read, third_plain_loop_exit_split,
+  third_plain_split, third_plain_split_then_loop, third_same_contradiction, third_shadow_in_loop,
+  third_swap_alias_out, third_swap_both_edges, third_swap_in_loop, third_swap_nested_loop,
+  third_swap_no_apart_loop, third_swap_then_break, third_two_field_move, third_two_field_rest,
+  fourth_ret_in_arm, fourth_ret_after_move, fourth_ret_after_move_bad, fourth_ret_both,
+  fourth_ret_both_then, fourth_ret_in_loop, fourth_ret_only_loop, fourth_ret_loop_move,
+  fourth_ret_loop_then_code, fourth_ret_after_loop_move_bad, fourth_cont_then_code, fourth_inner_break_reach,
+  fourth_inner_break_only, fourth_break_nested_arm, fourth_dead_in_arm, fourth_ret_value,
+  fourth_ret_value_bad, fourth_ret_value_type, fourth_ret_missing_tail, fourth_ret_all_paths,
+  fourth_ret_swap, fourth_ret_loop_swap, fourth_ret_local_drop, fourth_move_borrowed,
+  fourth_ret_loop_value, fourth_loop_break_no_value, fourth_same_index_absurd, fourth_same_index,
+  fourth_copy_then_use, fourth_move_twice]
+
 def corpus := baseline ++ review ++ joins ++ [unreachableLoop, afterReturn, conditionalReturn, noBreak]
+  ++ laterReview
 
 def programsUsing (id : String) : List String :=
   (corpus.filter fun c => c.inputs.any fun p => (task p).used.contains id).map Case.name
@@ -213,11 +156,23 @@ def ids (cases : List Case) := (traces cases).flatten.eraseDups
 
 -- Every rule seen in the suite has a decided body to which Case.traceKnockout
 -- applies. No separate syntax inventory is consulted by the pipeline.
-#guard corpus.length == 60
-#guard decided.length == 53
-#guard (corpus.filter (fun c => c.status.isNone)).length == 31
+#guard corpus.length == 126
+#guard decided.length == 113
+#guard (corpus.filter (fun c => c.status.isNone)).length == 67
 #guard (ids corpus).all (fun id => id ∈ ids decided)
-#guard (corpus.flatMap Case.inputs).length == 122
+
+def documentedRules : List String :=
+  ((include_str "rule-status.tsv").splitOn "
+").filterMap fun line =>
+    match line.splitOn "	" with
+    | id :: "partly" :: _ | id :: "covered" :: _ => some id
+    | _ => none
+
+def registeredRules : List String :=
+  typingRules.map Rule.id ++ (sourceRules (T := Term) (L := SortOf)).map Rule.id ++
+  (lowerRules logic).map Rule.id
+
+#guard (registeredRules ++ ids corpus).all documentedRules.contains
 
 -- Disable each rule on every decided body. Check the first point of
 -- failure, and retain the verdict when the body did not use that rule.
@@ -231,42 +186,66 @@ def exercise (p : Input) (tags : List String) : Bool :=
       | .unspecified n (.disabled why) => n.rule == id && why == id
       | .unspecified _ (.silent part) =>
         match id with
-        | "values.open.join" => part == "join allowed" || part == "use allowed"
-        | "core.check.join" => part == "join allowed"
-        | "values.modes.bare" => part == "value mode"
+        | "values.open.join" => part == "join agreement" || part == "place availability"
+        | "values.modes.bare" => part == "value mode" || part == "place availability"
         | "values.exclusive.elements" => part == "separation obligation"
         | "ops.reachable" => part == "statement reachable"
+        | "types.primitive" => ["expression type","type agreement","contract operand types"].contains part
+        | "types.literal.range" => part == "literal fits"
+        | "ops.int.neg" => part == "signed negation"
+        | "values.place" => part == "expression type"
+        | "values.modes.call-site" => part == "call result type"
+        | "types.struct.literal" => part == "literal fields"
+        | "values.element.move" => part == "element can be copied"
+        | "types.array" => part == "array element type"
+        | "ops.statement.value" | "ops.statement.result" => part == "statement result"
+        | "types.class.copy" => part == "Copy declaration"
+        | "values.open.owned" => part == "owned field access"
+        | "types.struct" | "values.open.move" => part == "field mode"
+        | "values.local" => part == "initialized local"
+        | "ops.loop" => part == "loop target" || part == "loop writes"
+        | "elab.join" => part == "listed roots"
+        | "elab.decides" => part == "Core literal"
+        | "logic.hole.fact" | "logic.hole" => part == "hole term"
+        | "elab.hole" => part == "no counterexample"
+        | "elab.element" => part == "index model"
+        | "values.drop" => part == "drop place"
         | _ => false
       | _ => false
     else decide (status r = status w.result)
 
 #guard (decided.flatMap Case.inputs).all (exercise · (ids corpus))
--- Plant an incompatible answer beside the actual Core join rule.
-def contradictoryJoin : Rule CoreJoinInput Bool where
-  id := "test.refuse-join"
-  applies _ := true
-  says _ := {checks := [false], answers := [("join allowed", false)]}
+-- The interface review gates use the ordinary pipeline, with only the
+-- source registry varied, and a check-only site with two contributors.
+def lessThanTen : Rule Nat Unit :=
+  ⟨"A", fun _ => true, fun n => {checks := [("allowed",decide (n < 10))]}⟩
 
-def joinWith (rules : List (Rule CoreJoinInput Bool)) :
-    Work Bool :=
-  (RuleSite.one .core "test.join" "join allowed" ⟨[],[]⟩ rules).run allRules Work.done
+def even : Rule Nat Unit :=
+  ⟨"B", fun _ => true, fun n => {checks := [("allowed",n % 2 == 0)]}⟩
 
-#guard status (joinWith [coreCheckJoin,contradictoryJoin]).result ==
-  some (.conflict "join allowed" "core.check.join" "test.refuse-join")
-#guard status (joinWith [contradictoryJoin,coreCheckJoin]).result ==
-  some (.conflict "join allowed" "test.refuse-join" "core.check.join")
-#guard status (joinWith []).result == some (.silent "join allowed")
+def checkBoth (n : Nat) (rules : List (Rule Nat Unit)) : Status :=
+  status (((RuleSite.check .typing "test" ["allowed"] n rules).run allRules Work.done).result)
 
-def joinParts (parts : List (String × Claims Bool)) :=
-  RuleSite.resolve ["join allowed","incoming shapes agree"] parts
+#guard checkBoth 5 [lessThanTen,even] == some (.reject "B")
+#guard checkBoth 11 [even,lessThanTen] == some (.rejectMany ["A","B"])
+#guard checkBoth 11 [lessThanTen,even] == some (.rejectMany ["A","B"])
+#guard checkBoth 2 [] == some (.silent "allowed")
+#guard checkBoth 5 [even,{id := "permit", applies := fun _ => true, says := fun _ => {permits := ["allowed"]}}] ==
+  some (.conflict "allowed" "permit" "B")
 
-def separateAnswers : List (String × Claims Bool) :=
-  [("a",{answers := [("join allowed",true)]}),
-   ("b",{answers := [("incoming shapes agree",false)]})]
+def alwaysMove : Rule (SourceInput Term SortOf) SourceAnswer :=
+  {id := "planted.always-move"
+   applies := fun i => match i.node with | .place _ true => true | _ => false
+   says := fun _ => {answers := [("value mode",.move)]}}
 
-#guard match joinParts separateAnswers, joinParts separateAnswers.reverse with
-  | .ok a, .ok b => a == [("join allowed",true),("incoming shapes agree",false)] && a == b
-  | _, _ => false
+def plantOnIdentity : List Status :=
+  (fixture% "finish/rules/copy-for-gate.prvb").map fun p =>
+    status (((assemble logic search p (sourceRules ++ [alwaysMove])).run allRules Work.done).result)
+
+#guard plantOnIdentity == [some (.conflict "value mode" "planted.always-move" "values.modes.bare")]
+#guard (fixture% "finish/rules/copy-for-gate.prvb").map (fun p =>
+    status ((programWith logic search (withoutRule "ops.reachable") p).result)) ==
+  [some (.silent "statement reachable")]
 
 #print axioms corpus
 #print axioms Case.traceKnockout

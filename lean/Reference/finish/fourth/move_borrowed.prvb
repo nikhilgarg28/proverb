@@ -1,0 +1,3 @@
+struct R { n: u32 }
+fn consume(r: R) {}
+fn run(r: &mut R) { consume(r); }

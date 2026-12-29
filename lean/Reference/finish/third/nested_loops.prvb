@@ -1,0 +1,6 @@
+struct R { n: u32 }
+impl Drop for R { fn drop(&mut self) {} }
+fn consume(r: R) {}
+fn run(c: bool, d: bool, r: R) {
+loop { loop { if d { break; } } if c { break; } }
+}
