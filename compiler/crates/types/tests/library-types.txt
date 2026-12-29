@@ -1846,757 +1846,757 @@ foundation/typed/typed.prvb:
   260:17 k: @(..)
   267:19 a: Loc
   267:27 b: Loc
-  297:34 v: Snap<T>
-  297:46 copyable: bool
-  301:40 v: Snap<T>
-  301:52 cp: bool
-  316:23 m: Mem
-  316:31 a: Loc
-  316:39 r: Option<Rec>
-  320:16 b: Loc
-  329:20 m: Mem
-  329:28 a: Loc
-  338:23 n: Nat
-  338:31 a: Nat
-  339:15 k: Nat
-  343:20 i: Nat
-  343:28 n: Nat
-  343:36 a: Nat
-  345:13 known: @(..)
-  346:13 known2: @(..)
-  347:13 known3: @(..)
-  348:23 g: Goal
-  350:13 k: Nat
-  351:13 e: @(..)
-  352:13 ih: @(..)
-  353:13 step: @(..)
-  354:17 g: Goal
-  355:40 q: Nat
-  361:43 i: Nat
-  364:9 opened: @(..)
-  365:10 h: @(..)
-  366:17 all: @(..)
-  366:32 q: Nat
-  367:17 no: @(..)
-  369:17 yes: @(..)
-  380:28 al: Nat
-  380:37 req: Nat
-  385:5 al: Nat
-  386:5 p: @(..)
-  387:5 enough: @(..)
-  389:9 valid: @(..)
-  390:19 g: Goal
-  393:27 al: Nat
-  393:36 req: Nat
-  393:46 k: Nat
-  393:54 eq: @(..)
-  396:9 factor: @(..)
-  397:13 opened: @(..)
-  398:14 h: @(..)
-  399:21 all: @(..)
-  399:36 q: Nat
-  400:21 no: @(..)
-  405:19 g: Goal
-  412:26 n: Nat
-  412:34 a: Nat
-  412:42 k: Nat
-  412:50 e: @(..)
-  413:9 found: @(..)
-  414:10 h: @(..)
-  415:17 all: @(..)
-  415:32 q: Nat
-  416:17 no: @(..)
-  422:24 n: Nat
-  422:32 a: Nat
-  422:40 h: @(..)
-  422:77 k: Nat
-  423:19 g: Goal
-  426:28 a: Nat
-  430:27 m: Nat
-  430:35 n: Nat
-  430:43 a: Nat
-  430:51 x: @(..)
-  430:73 y: @(..)
-  433:9 found: @(..)
-  434:10 h: @(..)
-  435:17 all: @(..)
-  435:32 q: Nat
-  436:17 left: @(..)
-  436:35 k: Nat
-  437:17 none: @(..)
-  437:33 k: Nat
-  438:18 k: Nat
-  438:27 e: @(..)
-  439:25 right: @(..)
-  439:44 j: Nat
-  440:25 no: @(..)
-  440:39 j: Nat
-  441:26 j: Nat
-  441:35 f: @(..)
-  442:33 sum: @(..)
-  443:33 not: @(..)
-  455:5 n: Nat
-  456:5 b: Nat
-  457:5 a: Nat
-  458:5 x: @(..)
-  459:5 y: @(..)
-  461:9 opened: @(..)
-  462:10 h: @(..)
-  463:17 all: @(..)
-  463:32 q: Nat
-  464:17 left: @(..)
-  464:35 k: Nat
-  465:17 none: @(..)
-  465:33 k: Nat
-  466:18 k: Nat
-  466:27 e: @(..)
-  467:25 right: @(..)
-  467:44 j: Nat
-  468:25 no: @(..)
-  468:39 j: Nat
-  469:26 j: Nat
-  469:35 f: @(..)
-  470:33 not: @(..)
-  471:33 same: @(..)
-  472:33 outer: @(..)
-  473:33 yes: @(..)
-  483:17 k: Nat
-  483:25 b: Nat
-  483:33 j: Nat
-  483:41 a: Nat
-  483:49 f: @(..)
-  484:9 found: @(..)
-  485:19 g: Goal
-  488:27 n: Nat
-  488:35 a: Nat
-  488:43 p: @(..)
-  488:56 e: @(..)
-  492:23 n: Nat
-  492:31 a: Nat
-  492:39 p: @(..)
-  492:52 m: @(..)
-  496:13 some: @(..)
-  496:31 k: Nat
-  497:13 none: @(..)
-  497:29 k: Nat
-  498:14 k: Nat
-  498:23 e: @(..)
-  499:21 whole: @(..)
-  500:21 small: @(..)
-  502:25 le: @(..)
-  505:25 end: @(..)
-  515:23 i: Nat
-  515:31 j: Nat
-  515:39 h: @(..)
-  517:13 found: @(..)
-  520:13 dec: @(..)
-  521:13 less: @(..)
-  522:13 twice: @(..)
-  523:17 next: @(..)
-  526:13 found: @(..)
-  527:23 g: Goal
-  532:5 big: Nat
-  533:5 small: Nat
-  534:5 x: @(..)
-  535:5 y: @(..)
-  536:5 le: @(..)
-  538:9 found: @(..)
-  539:10 h: @(..)
-  540:17 not: @(..)
-  541:18 m: @(..)
-  542:25 says: @(..)
-  542:43 q: Nat
-  544:25 all: @(..)
-  544:40 q: Nat
-  547:17 left: @(..)
-  547:35 j: Nat
-  548:17 none: @(..)
-  548:33 j: Nat
-  549:18 j: Nat
-  549:27 e: @(..)
-  550:25 right: @(..)
-  550:44 i: Nat
-  551:25 no: @(..)
-  551:39 i: Nat
-  552:26 i: Nat
-  552:35 f: @(..)
-  553:33 m: @(..)
-  565:5 big: Nat
-  566:5 small: Nat
-  567:5 i: Nat
-  568:5 j: Nat
-  569:5 e: @(..)
-  570:5 f: @(..)
-  571:5 le: @(..)
-  573:9 order: @(..)
-  574:9 found: @(..)
-  578:21 i: Nat
-  578:29 j: Nat
-  578:37 h: @(..)
-  582:13 more: @(..)
-  583:13 some: @(..)
-  591:27 al: Nat
-  591:36 off: Nat
-  604:33 al: Nat
-  612:26 al: Nat
-  612:35 off: Nat
-  628:27 al: Nat
-  628:36 off: Nat
-  628:46 one: @(..)
-  629:19 g: Goal
-  632:27 al: Nat
-  632:36 off: Nat
-  632:46 more: @(..)
-  632:63 h: @(..)
-  635:19 g: Goal
-  639:5 al: Nat
-  640:5 off: Nat
-  641:5 half: Nat
-  642:5 more: @(..)
-  643:5 e: @(..)
-  644:5 h: @(..)
-  646:9 known: @(..)
-  647:9 some: @(..)
-  648:9 miss: @(..)
-  649:9 open: @(..)
-  650:9 two: @(..)
-  651:9 same: @(..)
-  652:42 q: Nat
-  658:27 e: Nat
-  658:35 off: Nat
-  662:9 own: @(..)
-  664:13 one: @(..)
-  665:17 found: @(..)
-  666:27 g: Goal
-  668:13 m: @(..)
-  669:23 g: Goal
-  671:13 dec: @(..)
-  672:13 next: @(..)
-  673:13 some: @(..)
-  675:17 m: @(..)
-  676:27 g: Goal
-  678:17 less: @(..)
-  684:27 g: Goal
-  689:30 al: Nat
-  689:39 off: Nat
-  689:49 p: @(..)
-  693:9 some: @(..)
-  693:27 e: Nat
-  694:9 power: @(..)
-  697:14 h: @(..)
-  698:21 none: @(..)
-  698:37 e: Nat
-  699:22 e: Nat
-  699:31 q: @(..)
-  700:29 facts: @(..)
-  701:29 one: @(..)
-  702:29 says: @(..)
-  702:47 k: Nat
-  704:29 all: @(..)
-  704:44 k: Nat
-  710:9 divides: @(..)
-  711:13 opened: @(..)
-  712:14 h: @(..)
-  713:21 none: @(..)
-  713:37 e: Nat
-  714:22 e: Nat
-  714:31 q: @(..)
-  715:29 facts: @(..)
-  716:29 one: @(..)
-  717:29 says: @(..)
-  717:47 k: Nat
-  719:29 all: @(..)
-  719:44 k: Nat
-  726:9 under: @(..)
-  729:13 none: @(..)
-  729:29 e: Nat
-  730:14 e: Nat
-  730:23 q: @(..)
-  731:21 facts: @(..)
-  739:26 al: Nat
-  739:35 off: Nat
-  739:45 e: Nat
-  739:53 q: @(..)
-  743:9 found: @(..)
-  744:19 g: Goal
-  750:5 e: Nat
-  751:5 off: Nat
-  752:5 i: Nat
-  753:5 le: @(..)
-  754:5 m: @(..)
-  757:13 one: @(..)
-  758:17 found: @(..)
-  759:27 g: Goal
-  761:13 known3: @(..)
-  762:23 g: Goal
-  764:13 dec: @(..)
-  765:13 next: @(..)
-  766:13 some: @(..)
-  768:17 found: @(..)
-  769:27 g: Goal
-  771:17 ne: @(..)
-  772:18 q: @(..)
-  773:25 same: @(..)
-  774:25 own: @(..)
-  775:29 found: @(..)
-  778:25 zero: @(..)
-  781:17 less: @(..)
-  783:17 found: @(..)
-  784:27 g: Goal
-  789:21 i: Nat
-  789:29 j: Nat
-  789:37 h: @(..)
-  793:13 more: @(..)
-  801:5 al: Nat
-  802:5 off: Nat
-  803:5 d: Nat
-  804:5 p: @(..)
-  805:5 q: @(..)
-  806:5 le: @(..)
-  807:5 m: @(..)
-  812:13 left: @(..)
-  812:31 e: Nat
-  813:13 none: @(..)
-  813:29 e: Nat
-  814:14 e: Nat
-  814:23 x: @(..)
-  815:21 right: @(..)
-  815:40 i: Nat
-  816:21 no: @(..)
-  816:35 i: Nat
-  817:22 i: Nat
-  817:31 y: @(..)
-  818:29 more: @(..)
-  830:5 al: Nat
-  831:5 off: Nat
-  832:5 k: Nat
-  833:5 d: Nat
-  834:5 p: @(..)
-  835:5 q: @(..)
-  836:5 le: @(..)
-  837:5 m: @(..)
-  839:9 c: Nat
-  840:9 ok: @(..)
-  841:9 near: @(..)
-  846:5 al: Nat
-  847:5 off: Nat
-  848:5 d: Nat
-  849:5 e: Nat
-  850:5 i: Nat
-  851:5 x: @(..)
-  852:5 y: @(..)
-  853:5 le: @(..)
-  854:5 m: @(..)
-  856:9 order: @(..)
-  857:9 known: @(..)
-  858:9 known2: @(..)
-  859:9 known3: @(..)
-  860:9 known4: @(..)
-  861:9 found: @(..)
-  862:19 g: Goal
-  866:22 blocks: Nat -> Option<Block>
-  866:52 a: Loc
-  866:60 sz: Nat
-  866:69 al: Nat
-  868:22 b: Block
-  874:32 m: Mem
-  874:40 a: Loc
-  881:5 m: Mem
-  882:5 a: Loc
-  883:5 h: @(..)
-  885:26 b: Block
-  897:19 width: Nat
-  905:19 left: Nat
-  905:30 size: Nat
-  905:41 right: Nat
-  905:53 width: Nat
-  919:21 a: Addr
-  919:30 width: Nat
-  919:42 b: Addr
-  932:5 a: Addr
-  933:5 width: Nat
-  934:5 b: Addr
-  935:5 blk: @(..)
-  936:5 from: @(..)
-  937:5 to: @(..)
-  939:19 g: Goal
-  942:24 a: Addr
-  942:33 width: Nat
-  942:45 b: Addr
-  942:54 h: @(..)
-  945:19 g: Goal
-  948:24 width: Nat
-  948:36 z: @(..)
-  952:24 width: Nat
-  952:36 z: @(..)
-  953:19 g: Goal
-  957:27 a: Addr
-  957:36 width: Nat
-  959:13 s: @(..)
-  962:13 s: @(..)
-  968:5 left: Nat
-  969:5 size: Nat
-  970:5 right: Nat
-  971:5 width: Nat
-  972:5 h: @(..)
-  974:19 g: Goal
-  978:5 a: Addr
-  979:5 size: Nat
-  980:5 b: Addr
-  981:5 width: Nat
-  982:5 blk: @(..)
-  983:5 apart: @(..)
-  983:22 c: Addr
-  985:9 no: @(..)
-  986:17 c: Addr
-  989:13 over: @(..)
-  990:13 wide: @(..)
-  992:17 first: @(..)
-  993:17 next: @(..)
-  994:17 n: @(..)
-  997:17 after: @(..)
-  998:17 first: @(..)
-  999:17 next: @(..)
-  1000:17 n: @(..)
-  1011:5 a: Loc
-  1012:5 size: Nat
-  1013:5 b: Loc
-  1014:5 width: Nat
-  1015:5 apart: @(..)
-  1016:17 c: Addr
-  1019:9 no: @(..)
-  1020:17 c: Addr
-  1022:9 mine: @(..)
-  1024:13 theirs: @(..)
-  1025:13 n: @(..)
-  1026:13 known3: @(..)
-  1029:13 known: @(..)
-  1030:13 known2: @(..)
-  1032:17 clear: @(..)
-  1043:25 a: Loc
-  1043:33 size: Nat
-  1043:44 b: Loc
-  1043:52 width: Nat
-  1056:24 m: Mem
-  1056:32 a: Loc
-  1056:40 size: Nat
-  1057:13 b: Loc
-  1058:17 r: Rec
-  1064:5 m: Mem
-  1065:5 a: Loc
-  1066:5 size: Nat
-  1067:5 b: Loc
-  1068:5 r: Rec
-  1069:5 safe: @(..)
-  1070:5 prior: @(..)
-  1071:5 hit: @(..)
-  1073:19 g: Goal
-  1076:22 a: Loc
-  1076:30 size: Nat
-  1076:41 b: Loc
-  1076:49 old: Option<Rec>
-  1079:22 r: Rec
-  1087:26 m: Mem
-  1087:34 a: Loc
-  1087:42 fresh: Rec
-  1092:20 b: Loc
-  1101:21 m: Mem
-  1101:29 a: Loc
-  1101:37 size: Nat
-  1102:13 b: Loc
-  1103:17 r: Rec
-  1108:5 m: Mem
-  1109:5 a: Loc
-  1110:5 size: Nat
-  1111:5 h: @(..)
-  1112:17 b: Loc
-  1113:21 r: Rec
-  1120:30 m: Mem
-  1120:38 a: Loc
-  1120:46 size: Nat
-  1120:57 h: @(..)
-  1123:19 g: Goal
-  1127:5 a: Loc
-  1128:5 size: Nat
-  1129:5 b: Loc
-  1130:5 old: Option<Rec>
-  1131:5 h: @(..)
-  1131:18 r: Rec
-  1134:39 g: Goal
-  1135:22 _r: Rec
-  1135:43 g: Goal
-  1139:27 m: Mem
-  1139:35 a: Loc
-  1139:43 fresh: Rec
-  1139:55 h: @(..)
-  1142:9 miss: @(..)
-  1143:17 b: Loc
-  1144:21 r: Rec
-  1147:9 eq: @(..)
-  1147:23 b: Loc
-  1148:10 b: Loc
-  1149:9 recs: @(..)
-  1149:19 b: Loc
-  1150:17 b: Loc
-  1151:9 flat: @(..)
-  1152:20 _raw: Mem
-  1152:32 _tags: Nat -> TypeId
-  1152:45 _recs: Loc -> Option<Rec>
-  1154:9 whole: @(..)
-  1157:23 g: Goal
-  1158:19 g: Goal
-  1163:35 m: Mem
-  1163:43 a: Loc
-  1163:51 v: Snap<T>
-  1163:63 cp: bool
-  1169:34 m: Mem
-  1169:42 a: Loc
-  1169:50 v: Snap<T>
-  1169:62 cp: bool
-  1173:33 m: Mem
-  1173:41 a: Loc
-  1173:49 v: Snap<T>
-  1173:61 cp: bool
-  1173:71 after: Mem
-  1178:5 m: Mem
-  1179:5 a: Loc
-  1180:5 v: Snap<T>
-  1181:5 cp: bool
-  1182:5 after: Mem
-  1183:5 h: @(..)
-  1185:9 ok: @(..)
-  1190:5 m: Mem
-  1191:5 a: Loc
-  1192:5 v: Snap<T>
-  1193:5 cp: bool
-  1194:5 after: Mem
-  1195:5 h: @(..)
-  1197:9 ok: @(..)
-  1203:32 m: Mem
-  1203:40 a: Loc
-  1203:48 v: Snap<T>
-  1203:60 cp: bool
-  1203:70 after: Mem
-  1208:5 m: Mem
-  1209:5 a: Loc
-  1210:5 v: Snap<T>
-  1211:5 cp: bool
-  1212:5 after: Mem
-  1213:5 h: @(..)
-  1215:9 ok: @(..)
-  1219:32 m: Mem
-  1219:40 a: Loc
-  1219:48 v: Snap<T>
-  1223:37 m: Mem
-  1223:45 a: Loc
-  1223:53 v: Snap<T>
-  1223:65 h: @(..)
-  1226:9 ok: @(..)
-  1240:29 _i: Nat
-  1241:16 _i: Nat
-  1242:16 _a: Loc
-  1248:20 m: Mem
-  1248:28 n: Nat
-  1248:36 al: Nat
-  1248:45 tag: TypeId
-  1257:25 m: Mem
-  1262:21 m: Mem
-  1262:29 i: Nat
-  1264:22 b: Block
-  1274:24 i: Nat
-  1274:32 j: Nat
-  1274:40 e: @(..)
-  1286:20 i: Nat
-  1286:28 j: Nat
-  1286:36 d: @(..)
-  1298:24 a: Loc
-  1299:19 g: Goal
-  1303:18 a: Loc
-  1307:21 x: Addr
-  1307:30 _i: Nat
-  1308:25 _p: Nat
-  1308:34 _o: Nat
-  1315:5 p: Nat
-  1316:5 q: Nat
-  1317:5 o: Nat
-  1318:5 r: Nat
-  1319:5 i: Nat
-  1320:5 j: Nat
-  1321:5 f1: @(..)
-  1322:5 f2: @(..)
-  1323:5 f3: @(..)
-  1332:22 a: Loc
-  1332:30 b: Loc
-  1332:38 h: @(..)
-  1334:13 e1: @(..)
-  1336:17 e2: @(..)
-  1338:21 e3: @(..)
-  1339:21 la: @(..)
-  1343:21 lb: @(..)
-  1347:21 found: @(..)
-  1361:21 d3: @(..)
-  1362:21 f: @(..)
-  1362:64 g: Goal
-  1366:17 d2: @(..)
-  1367:17 f: @(..)
-  1367:60 g: Goal
-  1371:13 d1: @(..)
-  1372:13 f: @(..)
-  1372:56 g: Goal
-  1378:25 a: Loc
-  1378:33 b: Loc
-  1378:41 d: @(..)
-  1380:13 t: @(..)
-  1381:13 e: @(..)
-  1389:28 m: Mem
-  1389:36 a: Loc
-  1389:44 r: Option<Rec>
-  1391:14 b: Loc
-  1402:5 m: Mem
-  1403:5 a: Loc
-  1404:5 r: Option<Rec>
-  1405:5 b: Loc
-  1406:5 d: @(..)
-  1408:19 g: Goal
-  1412:27 m: Mem
-  1412:35 a: Loc
-  1412:43 r: Option<Rec>
-  1416:28 m: Mem
-  1416:36 a: Loc
-  1416:44 r: Option<Rec>
-  1422:5 m: Mem
-  1423:5 a: Loc
-  1424:5 b: Block
-  1425:5 e: @(..)
-  1426:5 l: @(..)
-  1428:9 e2: @(..)
-  1429:19 g: Goal
-  1434:5 m: Mem
-  1435:5 a: Loc
-  1436:5 v: Snap<T>
-  1437:5 cp: bool
-  1438:5 fit: @(..)
-  1439:5 safe: @(..)
-  1441:19 g: Goal
-  1445:5 m: Mem
-  1446:5 a: Loc
-  1447:5 v: Snap<T>
-  1448:5 cp: bool
-  1449:5 miss: @(..)
-  1451:9 width: @(..)
-  1452:9 d: @(..)
-  1460:5 m: Mem
-  1461:5 a: Loc
-  1462:5 v: Snap<T>
-  1463:5 cp: bool
-  1464:5 fit: @(..)
-  1465:5 e: @(..)
-  1467:19 g: Goal
-  1471:28 m: Mem
-  1471:36 a: Loc
-  1471:44 r: Option<Rec>
-  1472:19 g: Goal
-  1476:42 m: Mem
-  1476:50 a: Loc
-  1476:58 v: Snap<T>
-  1476:70 c: bool
-  1479:9 r: Option<Rec>
-  1484:17 x: Nat
-  1484:25 y: Nat
-  1484:33 le: @(..)
-  1486:13 clash: @(..)
-  1493:19 size: Nat
-  1493:30 j: Nat
-  1493:38 k: Nat
-  1493:46 d: @(..)
-  1497:23 g: Goal
-  1499:13 known: @(..)
-  1500:13 some: @(..)
-  1502:17 ends: @(..)
-  1503:27 g: Goal
-  1505:17 ends: @(..)
-  1507:31 g: Goal
+  299:34 v: Snap<T>
+  299:46 copyable: bool
+  303:40 v: Snap<T>
+  303:52 cp: bool
+  318:23 m: Mem
+  318:31 a: Loc
+  318:39 r: Option<Rec>
+  322:16 b: Loc
+  331:20 m: Mem
+  331:28 a: Loc
+  340:23 n: Nat
+  340:31 a: Nat
+  341:15 k: Nat
+  345:20 i: Nat
+  345:28 n: Nat
+  345:36 a: Nat
+  347:13 known: @(..)
+  348:13 known2: @(..)
+  349:13 known3: @(..)
+  350:23 g: Goal
+  352:13 k: Nat
+  353:13 e: @(..)
+  354:13 ih: @(..)
+  355:13 step: @(..)
+  356:17 g: Goal
+  357:40 q: Nat
+  363:43 i: Nat
+  366:9 opened: @(..)
+  367:10 h: @(..)
+  368:17 all: @(..)
+  368:32 q: Nat
+  369:17 no: @(..)
+  371:17 yes: @(..)
+  382:28 al: Nat
+  382:37 req: Nat
+  387:5 al: Nat
+  388:5 p: @(..)
+  389:5 enough: @(..)
+  391:9 valid: @(..)
+  392:19 g: Goal
+  395:27 al: Nat
+  395:36 req: Nat
+  395:46 k: Nat
+  395:54 eq: @(..)
+  398:9 factor: @(..)
+  399:13 opened: @(..)
+  400:14 h: @(..)
+  401:21 all: @(..)
+  401:36 q: Nat
+  402:21 no: @(..)
+  407:19 g: Goal
+  414:26 n: Nat
+  414:34 a: Nat
+  414:42 k: Nat
+  414:50 e: @(..)
+  415:9 found: @(..)
+  416:10 h: @(..)
+  417:17 all: @(..)
+  417:32 q: Nat
+  418:17 no: @(..)
+  424:24 n: Nat
+  424:32 a: Nat
+  424:40 h: @(..)
+  424:77 k: Nat
+  425:19 g: Goal
+  428:28 a: Nat
+  432:27 m: Nat
+  432:35 n: Nat
+  432:43 a: Nat
+  432:51 x: @(..)
+  432:73 y: @(..)
+  435:9 found: @(..)
+  436:10 h: @(..)
+  437:17 all: @(..)
+  437:32 q: Nat
+  438:17 left: @(..)
+  438:35 k: Nat
+  439:17 none: @(..)
+  439:33 k: Nat
+  440:18 k: Nat
+  440:27 e: @(..)
+  441:25 right: @(..)
+  441:44 j: Nat
+  442:25 no: @(..)
+  442:39 j: Nat
+  443:26 j: Nat
+  443:35 f: @(..)
+  444:33 sum: @(..)
+  445:33 not: @(..)
+  457:5 n: Nat
+  458:5 b: Nat
+  459:5 a: Nat
+  460:5 x: @(..)
+  461:5 y: @(..)
+  463:9 opened: @(..)
+  464:10 h: @(..)
+  465:17 all: @(..)
+  465:32 q: Nat
+  466:17 left: @(..)
+  466:35 k: Nat
+  467:17 none: @(..)
+  467:33 k: Nat
+  468:18 k: Nat
+  468:27 e: @(..)
+  469:25 right: @(..)
+  469:44 j: Nat
+  470:25 no: @(..)
+  470:39 j: Nat
+  471:26 j: Nat
+  471:35 f: @(..)
+  472:33 not: @(..)
+  473:33 same: @(..)
+  474:33 outer: @(..)
+  475:33 yes: @(..)
+  485:17 k: Nat
+  485:25 b: Nat
+  485:33 j: Nat
+  485:41 a: Nat
+  485:49 f: @(..)
+  486:9 found: @(..)
+  487:19 g: Goal
+  490:27 n: Nat
+  490:35 a: Nat
+  490:43 p: @(..)
+  490:56 e: @(..)
+  494:23 n: Nat
+  494:31 a: Nat
+  494:39 p: @(..)
+  494:52 m: @(..)
+  498:13 some: @(..)
+  498:31 k: Nat
+  499:13 none: @(..)
+  499:29 k: Nat
+  500:14 k: Nat
+  500:23 e: @(..)
+  501:21 whole: @(..)
+  502:21 small: @(..)
+  504:25 le: @(..)
+  507:25 end: @(..)
+  517:23 i: Nat
+  517:31 j: Nat
+  517:39 h: @(..)
+  519:13 found: @(..)
+  522:13 dec: @(..)
+  523:13 less: @(..)
+  524:13 twice: @(..)
+  525:17 next: @(..)
+  528:13 found: @(..)
+  529:23 g: Goal
+  534:5 big: Nat
+  535:5 small: Nat
+  536:5 x: @(..)
+  537:5 y: @(..)
+  538:5 le: @(..)
+  540:9 found: @(..)
+  541:10 h: @(..)
+  542:17 not: @(..)
+  543:18 m: @(..)
+  544:25 says: @(..)
+  544:43 q: Nat
+  546:25 all: @(..)
+  546:40 q: Nat
+  549:17 left: @(..)
+  549:35 j: Nat
+  550:17 none: @(..)
+  550:33 j: Nat
+  551:18 j: Nat
+  551:27 e: @(..)
+  552:25 right: @(..)
+  552:44 i: Nat
+  553:25 no: @(..)
+  553:39 i: Nat
+  554:26 i: Nat
+  554:35 f: @(..)
+  555:33 m: @(..)
+  567:5 big: Nat
+  568:5 small: Nat
+  569:5 i: Nat
+  570:5 j: Nat
+  571:5 e: @(..)
+  572:5 f: @(..)
+  573:5 le: @(..)
+  575:9 order: @(..)
+  576:9 found: @(..)
+  580:21 i: Nat
+  580:29 j: Nat
+  580:37 h: @(..)
+  584:13 more: @(..)
+  585:13 some: @(..)
+  593:27 al: Nat
+  593:36 off: Nat
+  606:33 al: Nat
+  614:26 al: Nat
+  614:35 off: Nat
+  630:27 al: Nat
+  630:36 off: Nat
+  630:46 one: @(..)
+  631:19 g: Goal
+  634:27 al: Nat
+  634:36 off: Nat
+  634:46 more: @(..)
+  634:63 h: @(..)
+  637:19 g: Goal
+  641:5 al: Nat
+  642:5 off: Nat
+  643:5 half: Nat
+  644:5 more: @(..)
+  645:5 e: @(..)
+  646:5 h: @(..)
+  648:9 known: @(..)
+  649:9 some: @(..)
+  650:9 miss: @(..)
+  651:9 open: @(..)
+  652:9 two: @(..)
+  653:9 same: @(..)
+  654:42 q: Nat
+  660:27 e: Nat
+  660:35 off: Nat
+  664:9 own: @(..)
+  666:13 one: @(..)
+  667:17 found: @(..)
+  668:27 g: Goal
+  670:13 m: @(..)
+  671:23 g: Goal
+  673:13 dec: @(..)
+  674:13 next: @(..)
+  675:13 some: @(..)
+  677:17 m: @(..)
+  678:27 g: Goal
+  680:17 less: @(..)
+  686:27 g: Goal
+  691:30 al: Nat
+  691:39 off: Nat
+  691:49 p: @(..)
+  695:9 some: @(..)
+  695:27 e: Nat
+  696:9 power: @(..)
+  699:14 h: @(..)
+  700:21 none: @(..)
+  700:37 e: Nat
+  701:22 e: Nat
+  701:31 q: @(..)
+  702:29 facts: @(..)
+  703:29 one: @(..)
+  704:29 says: @(..)
+  704:47 k: Nat
+  706:29 all: @(..)
+  706:44 k: Nat
+  712:9 divides: @(..)
+  713:13 opened: @(..)
+  714:14 h: @(..)
+  715:21 none: @(..)
+  715:37 e: Nat
+  716:22 e: Nat
+  716:31 q: @(..)
+  717:29 facts: @(..)
+  718:29 one: @(..)
+  719:29 says: @(..)
+  719:47 k: Nat
+  721:29 all: @(..)
+  721:44 k: Nat
+  728:9 under: @(..)
+  731:13 none: @(..)
+  731:29 e: Nat
+  732:14 e: Nat
+  732:23 q: @(..)
+  733:21 facts: @(..)
+  741:26 al: Nat
+  741:35 off: Nat
+  741:45 e: Nat
+  741:53 q: @(..)
+  745:9 found: @(..)
+  746:19 g: Goal
+  752:5 e: Nat
+  753:5 off: Nat
+  754:5 i: Nat
+  755:5 le: @(..)
+  756:5 m: @(..)
+  759:13 one: @(..)
+  760:17 found: @(..)
+  761:27 g: Goal
+  763:13 known3: @(..)
+  764:23 g: Goal
+  766:13 dec: @(..)
+  767:13 next: @(..)
+  768:13 some: @(..)
+  770:17 found: @(..)
+  771:27 g: Goal
+  773:17 ne: @(..)
+  774:18 q: @(..)
+  775:25 same: @(..)
+  776:25 own: @(..)
+  777:29 found: @(..)
+  780:25 zero: @(..)
+  783:17 less: @(..)
+  785:17 found: @(..)
+  786:27 g: Goal
+  791:21 i: Nat
+  791:29 j: Nat
+  791:37 h: @(..)
+  795:13 more: @(..)
+  803:5 al: Nat
+  804:5 off: Nat
+  805:5 d: Nat
+  806:5 p: @(..)
+  807:5 q: @(..)
+  808:5 le: @(..)
+  809:5 m: @(..)
+  814:13 left: @(..)
+  814:31 e: Nat
+  815:13 none: @(..)
+  815:29 e: Nat
+  816:14 e: Nat
+  816:23 x: @(..)
+  817:21 right: @(..)
+  817:40 i: Nat
+  818:21 no: @(..)
+  818:35 i: Nat
+  819:22 i: Nat
+  819:31 y: @(..)
+  820:29 more: @(..)
+  832:5 al: Nat
+  833:5 off: Nat
+  834:5 k: Nat
+  835:5 d: Nat
+  836:5 p: @(..)
+  837:5 q: @(..)
+  838:5 le: @(..)
+  839:5 m: @(..)
+  841:9 c: Nat
+  842:9 ok: @(..)
+  843:9 near: @(..)
+  848:5 al: Nat
+  849:5 off: Nat
+  850:5 d: Nat
+  851:5 e: Nat
+  852:5 i: Nat
+  853:5 x: @(..)
+  854:5 y: @(..)
+  855:5 le: @(..)
+  856:5 m: @(..)
+  858:9 order: @(..)
+  859:9 known: @(..)
+  860:9 known2: @(..)
+  861:9 known3: @(..)
+  862:9 known4: @(..)
+  863:9 found: @(..)
+  864:19 g: Goal
+  868:22 blocks: Nat -> Option<Block>
+  868:52 a: Loc
+  868:60 sz: Nat
+  868:69 al: Nat
+  870:22 b: Block
+  876:32 m: Mem
+  876:40 a: Loc
+  883:5 m: Mem
+  884:5 a: Loc
+  885:5 h: @(..)
+  887:26 b: Block
+  899:19 width: Nat
+  907:19 left: Nat
+  907:30 size: Nat
+  907:41 right: Nat
+  907:53 width: Nat
+  921:21 a: Addr
+  921:30 width: Nat
+  921:42 b: Addr
+  934:5 a: Addr
+  935:5 width: Nat
+  936:5 b: Addr
+  937:5 blk: @(..)
+  938:5 from: @(..)
+  939:5 to: @(..)
+  941:19 g: Goal
+  944:24 a: Addr
+  944:33 width: Nat
+  944:45 b: Addr
+  944:54 h: @(..)
+  947:19 g: Goal
+  950:24 width: Nat
+  950:36 z: @(..)
+  954:24 width: Nat
+  954:36 z: @(..)
+  955:19 g: Goal
+  959:27 a: Addr
+  959:36 width: Nat
+  961:13 s: @(..)
+  964:13 s: @(..)
+  970:5 left: Nat
+  971:5 size: Nat
+  972:5 right: Nat
+  973:5 width: Nat
+  974:5 h: @(..)
+  976:19 g: Goal
+  980:5 a: Addr
+  981:5 size: Nat
+  982:5 b: Addr
+  983:5 width: Nat
+  984:5 blk: @(..)
+  985:5 apart: @(..)
+  985:22 c: Addr
+  987:9 no: @(..)
+  988:17 c: Addr
+  991:13 over: @(..)
+  992:13 wide: @(..)
+  994:17 first: @(..)
+  995:17 next: @(..)
+  996:17 n: @(..)
+  999:17 after: @(..)
+  1000:17 first: @(..)
+  1001:17 next: @(..)
+  1002:17 n: @(..)
+  1013:5 a: Loc
+  1014:5 size: Nat
+  1015:5 b: Loc
+  1016:5 width: Nat
+  1017:5 apart: @(..)
+  1018:17 c: Addr
+  1021:9 no: @(..)
+  1022:17 c: Addr
+  1024:9 mine: @(..)
+  1026:13 theirs: @(..)
+  1027:13 n: @(..)
+  1028:13 known3: @(..)
+  1031:13 known: @(..)
+  1032:13 known2: @(..)
+  1034:17 clear: @(..)
+  1045:25 a: Loc
+  1045:33 size: Nat
+  1045:44 b: Loc
+  1045:52 width: Nat
+  1058:24 m: Mem
+  1058:32 a: Loc
+  1058:40 size: Nat
+  1059:13 b: Loc
+  1060:17 r: Rec
+  1066:5 m: Mem
+  1067:5 a: Loc
+  1068:5 size: Nat
+  1069:5 b: Loc
+  1070:5 r: Rec
+  1071:5 safe: @(..)
+  1072:5 prior: @(..)
+  1073:5 hit: @(..)
+  1075:19 g: Goal
+  1078:22 a: Loc
+  1078:30 size: Nat
+  1078:41 b: Loc
+  1078:49 old: Option<Rec>
+  1081:22 r: Rec
+  1089:26 m: Mem
+  1089:34 a: Loc
+  1089:42 fresh: Rec
+  1094:20 b: Loc
+  1103:21 m: Mem
+  1103:29 a: Loc
+  1103:37 size: Nat
+  1104:13 b: Loc
+  1105:17 r: Rec
+  1110:5 m: Mem
+  1111:5 a: Loc
+  1112:5 size: Nat
+  1113:5 h: @(..)
+  1114:17 b: Loc
+  1115:21 r: Rec
+  1122:30 m: Mem
+  1122:38 a: Loc
+  1122:46 size: Nat
+  1122:57 h: @(..)
+  1125:19 g: Goal
+  1129:5 a: Loc
+  1130:5 size: Nat
+  1131:5 b: Loc
+  1132:5 old: Option<Rec>
+  1133:5 h: @(..)
+  1133:18 r: Rec
+  1136:39 g: Goal
+  1137:22 _r: Rec
+  1137:43 g: Goal
+  1141:27 m: Mem
+  1141:35 a: Loc
+  1141:43 fresh: Rec
+  1141:55 h: @(..)
+  1144:9 miss: @(..)
+  1145:17 b: Loc
+  1146:21 r: Rec
+  1149:9 eq: @(..)
+  1149:23 b: Loc
+  1150:10 b: Loc
+  1151:9 recs: @(..)
+  1151:19 b: Loc
+  1152:17 b: Loc
+  1153:9 flat: @(..)
+  1154:20 _raw: Mem
+  1154:32 _tags: Nat -> TypeId
+  1154:45 _recs: Loc -> Option<Rec>
+  1156:9 whole: @(..)
+  1159:23 g: Goal
+  1160:19 g: Goal
+  1165:35 m: Mem
+  1165:43 a: Loc
+  1165:51 v: Snap<T>
+  1165:63 cp: bool
+  1171:34 m: Mem
+  1171:42 a: Loc
+  1171:50 v: Snap<T>
+  1171:62 cp: bool
+  1175:33 m: Mem
+  1175:41 a: Loc
+  1175:49 v: Snap<T>
+  1175:61 cp: bool
+  1175:71 after: Mem
+  1180:5 m: Mem
+  1181:5 a: Loc
+  1182:5 v: Snap<T>
+  1183:5 cp: bool
+  1184:5 after: Mem
+  1185:5 h: @(..)
+  1187:9 ok: @(..)
+  1192:5 m: Mem
+  1193:5 a: Loc
+  1194:5 v: Snap<T>
+  1195:5 cp: bool
+  1196:5 after: Mem
+  1197:5 h: @(..)
+  1199:9 ok: @(..)
+  1205:32 m: Mem
+  1205:40 a: Loc
+  1205:48 v: Snap<T>
+  1205:60 cp: bool
+  1205:70 after: Mem
+  1210:5 m: Mem
+  1211:5 a: Loc
+  1212:5 v: Snap<T>
+  1213:5 cp: bool
+  1214:5 after: Mem
+  1215:5 h: @(..)
+  1217:9 ok: @(..)
+  1221:32 m: Mem
+  1221:40 a: Loc
+  1221:48 v: Snap<T>
+  1225:37 m: Mem
+  1225:45 a: Loc
+  1225:53 v: Snap<T>
+  1225:65 h: @(..)
+  1228:9 ok: @(..)
+  1242:29 _i: Nat
+  1243:16 _i: Nat
+  1244:16 _a: Loc
+  1250:20 m: Mem
+  1250:28 n: Nat
+  1250:36 al: Nat
+  1250:45 tag: TypeId
+  1259:25 m: Mem
+  1264:21 m: Mem
+  1264:29 i: Nat
+  1266:22 b: Block
+  1276:24 i: Nat
+  1276:32 j: Nat
+  1276:40 e: @(..)
+  1288:20 i: Nat
+  1288:28 j: Nat
+  1288:36 d: @(..)
+  1300:24 a: Loc
+  1301:19 g: Goal
+  1305:18 a: Loc
+  1309:21 x: Addr
+  1309:30 _i: Nat
+  1310:25 _p: Nat
+  1310:34 _o: Nat
+  1317:5 p: Nat
+  1318:5 q: Nat
+  1319:5 o: Nat
+  1320:5 r: Nat
+  1321:5 i: Nat
+  1322:5 j: Nat
+  1323:5 f1: @(..)
+  1324:5 f2: @(..)
+  1325:5 f3: @(..)
+  1334:22 a: Loc
+  1334:30 b: Loc
+  1334:38 h: @(..)
+  1336:13 e1: @(..)
+  1338:17 e2: @(..)
+  1340:21 e3: @(..)
+  1341:21 la: @(..)
+  1345:21 lb: @(..)
+  1349:21 found: @(..)
+  1363:21 d3: @(..)
+  1364:21 f: @(..)
+  1364:64 g: Goal
+  1368:17 d2: @(..)
+  1369:17 f: @(..)
+  1369:60 g: Goal
+  1373:13 d1: @(..)
+  1374:13 f: @(..)
+  1374:56 g: Goal
+  1380:25 a: Loc
+  1380:33 b: Loc
+  1380:41 d: @(..)
+  1382:13 t: @(..)
+  1383:13 e: @(..)
+  1391:28 m: Mem
+  1391:36 a: Loc
+  1391:44 r: Option<Rec>
+  1393:14 b: Loc
+  1404:5 m: Mem
+  1405:5 a: Loc
+  1406:5 r: Option<Rec>
+  1407:5 b: Loc
+  1408:5 d: @(..)
+  1410:19 g: Goal
+  1414:27 m: Mem
+  1414:35 a: Loc
+  1414:43 r: Option<Rec>
+  1418:28 m: Mem
+  1418:36 a: Loc
+  1418:44 r: Option<Rec>
+  1424:5 m: Mem
+  1425:5 a: Loc
+  1426:5 b: Block
+  1427:5 e: @(..)
+  1428:5 l: @(..)
+  1430:9 e2: @(..)
+  1431:19 g: Goal
+  1436:5 m: Mem
+  1437:5 a: Loc
+  1438:5 v: Snap<T>
+  1439:5 cp: bool
+  1440:5 fit: @(..)
+  1441:5 safe: @(..)
+  1443:19 g: Goal
+  1447:5 m: Mem
+  1448:5 a: Loc
+  1449:5 v: Snap<T>
+  1450:5 cp: bool
+  1451:5 miss: @(..)
+  1453:9 width: @(..)
+  1454:9 d: @(..)
+  1462:5 m: Mem
+  1463:5 a: Loc
+  1464:5 v: Snap<T>
+  1465:5 cp: bool
+  1466:5 fit: @(..)
+  1467:5 e: @(..)
+  1469:19 g: Goal
+  1473:28 m: Mem
+  1473:36 a: Loc
+  1473:44 r: Option<Rec>
+  1474:19 g: Goal
+  1478:42 m: Mem
+  1478:50 a: Loc
+  1478:58 v: Snap<T>
+  1478:70 c: bool
+  1481:9 r: Option<Rec>
+  1486:17 x: Nat
+  1486:25 y: Nat
+  1486:33 le: @(..)
+  1488:13 clash: @(..)
+  1495:19 size: Nat
+  1495:30 j: Nat
+  1495:38 k: Nat
+  1495:46 d: @(..)
+  1499:23 g: Goal
+  1501:13 known: @(..)
+  1502:13 some: @(..)
+  1504:17 ends: @(..)
+  1505:27 g: Goal
+  1507:17 ends: @(..)
   1509:31 g: Goal
-  1516:5 a: Loc
-  1517:5 size: Nat
-  1518:5 b: Loc
-  1519:5 width: Nat
-  1520:5 other: @(..)
-  1521:5 gap: @(..)
-  1523:19 g: Goal
-  1527:21 base: Nat
-  1527:32 size: Nat
-  1527:43 j: Nat
-  1527:51 k: Nat
-  1527:59 d: @(..)
-  1531:23 g: Goal
-  1533:13 known: @(..)
-  1534:13 some: @(..)
-  1536:17 ends: @(..)
-  1537:17 known2: @(..)
-  1538:27 g: Goal
-  1540:17 ends: @(..)
-  1541:17 known2: @(..)
-  1543:31 g: Goal
+  1511:31 g: Goal
+  1518:5 a: Loc
+  1519:5 size: Nat
+  1520:5 b: Loc
+  1521:5 width: Nat
+  1522:5 other: @(..)
+  1523:5 gap: @(..)
+  1525:19 g: Goal
+  1529:21 base: Nat
+  1529:32 size: Nat
+  1529:43 j: Nat
+  1529:51 k: Nat
+  1529:59 d: @(..)
+  1533:23 g: Goal
+  1535:13 known: @(..)
+  1536:13 some: @(..)
+  1538:17 ends: @(..)
+  1539:17 known2: @(..)
+  1540:27 g: Goal
+  1542:17 ends: @(..)
+  1543:17 known2: @(..)
   1545:31 g: Goal
-  1554:29 a: Loc
-  1554:37 size: Nat
-  1554:48 j: Nat
-  1554:56 k: Nat
-  1554:64 d: @(..)
-  1557:13 off: @(..)
-  1561:18 e: @(..)
-  1562:25 p: @(..)
-  1563:25 q: @(..)
-  1567:13 gap: @(..)
-  1576:29 i: Nat
-  1576:37 size: Nat
-  1576:48 j: Nat
-  1576:56 k: Nat
-  1576:64 d: @(..)
-  1579:9 off: @(..)
-  1583:14 e: @(..)
-  1584:21 p: @(..)
-  1585:21 q: @(..)
-  1589:9 eq: @(..)
-  1592:23 g: Goal
-  1593:9 found: @(..)
-  1594:19 g: Goal
-  1599:5 a: Loc
-  1600:5 size: Nat
-  1601:5 b: Loc
-  1602:5 width: Nat
-  1603:5 d: @(..)
-  1605:9 off: @(..)
-  1606:9 diff: @(..)
-  1607:19 g: Goal
-  1611:5 a: Loc
-  1612:5 b: Loc
-  1613:5 i: Nat
-  1614:5 size: Nat
-  1615:5 j: Nat
-  1616:5 k: Nat
-  1617:5 first: @(..)
-  1618:5 next: @(..)
-  1619:5 different: @(..)
-  1621:9 no: @(..)
-  1622:9 d: @(..)
-  1623:10 e: @(..)
-  1624:17 yes: @(..)
-  1628:9 found: @(..)
-  1629:19 g: Goal
-  1634:5 a: Loc
-  1635:5 size: Nat
-  1636:5 b: Loc
-  1637:5 width: Nat
-  1638:5 first: @(..)
-  1639:5 next: @(..)
-  1640:5 equal: @(..)
-  1641:5 different: @(..)
-  1644:13 blk: @(..)
-  1645:13 addr: @(..)
-  1646:17 g: Goal
-  1647:13 found: @(..)
+  1547:31 g: Goal
+  1556:29 a: Loc
+  1556:37 size: Nat
+  1556:48 j: Nat
+  1556:56 k: Nat
+  1556:64 d: @(..)
+  1559:13 off: @(..)
+  1563:18 e: @(..)
+  1564:25 p: @(..)
+  1565:25 q: @(..)
+  1569:13 gap: @(..)
+  1578:29 i: Nat
+  1578:37 size: Nat
+  1578:48 j: Nat
+  1578:56 k: Nat
+  1578:64 d: @(..)
+  1581:9 off: @(..)
+  1585:14 e: @(..)
+  1586:21 p: @(..)
+  1587:21 q: @(..)
+  1591:9 eq: @(..)
+  1594:23 g: Goal
+  1595:9 found: @(..)
+  1596:19 g: Goal
+  1601:5 a: Loc
+  1602:5 size: Nat
+  1603:5 b: Loc
+  1604:5 width: Nat
+  1605:5 d: @(..)
+  1607:9 off: @(..)
+  1608:9 diff: @(..)
+  1609:19 g: Goal
+  1613:5 a: Loc
+  1614:5 b: Loc
+  1615:5 i: Nat
+  1616:5 size: Nat
+  1617:5 j: Nat
+  1618:5 k: Nat
+  1619:5 first: @(..)
+  1620:5 next: @(..)
+  1621:5 different: @(..)
+  1623:9 no: @(..)
+  1624:9 d: @(..)
+  1625:10 e: @(..)
+  1626:17 yes: @(..)
+  1630:9 found: @(..)
+  1631:19 g: Goal
+  1636:5 a: Loc
+  1637:5 size: Nat
+  1638:5 b: Loc
+  1639:5 width: Nat
+  1640:5 first: @(..)
+  1641:5 next: @(..)
+  1642:5 equal: @(..)
+  1643:5 different: @(..)
+  1646:13 blk: @(..)
+  1647:13 addr: @(..)
+  1648:17 g: Goal
+  1649:13 found: @(..)
 foundation/option/option.prvb:
   16:21 self: Option<T>, held by `&`
   16:31 r: bool
@@ -2650,12 +2650,12 @@ foundation/option/option.prvb:
   185:36 r: bool
   191:18 a: T, held by `&`
   193:22 b: T, held by `&`
-  9:19 a: <Option<T> as Model>::M
-  9:19 b: <Option<T> as Model>::M
-  9:19 a0: <T as Model>::M
-  9:19 b0: <T as Model>::M
-  9:19 a: <Option<T> as Model>::M
-  9:19 b: <Option<T> as Model>::M
+  9:25 a: <Option<T> as Model>::M
+  9:25 b: <Option<T> as Model>::M
+  9:25 a0: <T as Model>::M
+  9:25 b0: <T as Model>::M
+  9:25 a: <Option<T> as Model>::M
+  9:25 b: <Option<T> as Model>::M
 foundation/perm/perm.prvb:
   15:13 a: (), held by `&`
   15:23 b: (), held by `&`
@@ -7702,6 +7702,9 @@ std/ascii/api.prvb:
   85:21 first: bool
   85:34 a: List<Nat>
   85:48 b: List<Nat>
+std/boxed.prvb:
+  64:20 p: Snap<Box<T, A>>
+  64:35 v: Snap<T>
 std/cmp.prvb:
   26:12 self: Self, held by `&`
   26:18 other: Self, held by `&`
@@ -9002,10 +9005,12 @@ std/iter/api.prvb:
   79:41 self: Self
   79:47 predicate: F
   85:13 it: Iter<Self, <Self as Iterator>::Item>
-  89:92 self: Self
-  89:98 initial: B
-  89:114 f: $Closure1
-  89:180 it: Iter<Self, <Self as Iterator>::Item>
+  89:29 self: Self
+  89:35 initial: B
+  89:47 f: $Closure1
+  89:47 $Shared1: <$Closure1 as InvokeVV<B, <Self as Iterator>::Item, B>>::Shared, held by `&`
+  89:47 $Excl1: <$Closure1 as InvokeVV<B, <Self as Iterator>::Item, B>>::Excl, held by `&mut`
+  93:13 it: Iter<Self, <Self as Iterator>::Item>
   97:42 self: Self
   97:48 f: F
   103:13 it: Iter<Self, <Self as Iterator>::Item>
@@ -9023,12 +9028,16 @@ std/iter/api.prvb:
   141:13 it: Iter<Self, <Self as Iterator>::Item>
   145:13 self: Self
   146:13 it: Iter<Self, <Self as Iterator>::Item>
-  150:95 self: Self
-  150:105 f: $Closure0
-  150:188 it: Iter<Self, <Self as Iterator>::Item>
-  158:75 self: Self
-  158:85 f: $Closure0
-  158:146 it: Iter<Self, <Self as Iterator>::Item>
+  150:15 self: Self
+  150:21 f: $Closure0
+  150:21 $Shared0: <$Closure0 as InvokeVV<<Self as Iterator>::Item, <Self as Iterator>::Item, <Self as Iterator>::Item>>::Shared, held by `&`
+  150:21 $Excl0: <$Closure0 as InvokeVV<<Self as Iterator>::Item, <Self as Iterator>::Item, <Self as Iterator>::Item>>::Excl, held by `&mut`
+  154:13 it: Iter<Self, <Self as Iterator>::Item>
+  158:17 self: Self
+  158:23 f: $Closure0
+  158:23 $Shared0: <$Closure0 as InvokeV<<Self as Iterator>::Item, ()>>::Shared, held by `&`
+  158:23 $Excl0: <$Closure0 as InvokeV<<Self as Iterator>::Item, ()>>::Excl, held by `&mut`
+  159:13 it: Iter<Self, <Self as Iterator>::Item>
   163:46 self: Self
   163:52 second: J
   169:13 it: Iter<Self, <Self as Iterator>::Item>
@@ -9039,9 +9048,11 @@ std/iter/api.prvb:
   189:13 it: Iter<Self, <Self as Iterator>::Item>
   193:39 self: Self
   194:13 it: Iter<Self, <Self as Iterator>::Item>
-  198:102 self: Self
-  198:112 f: $Closure0
-  198:183 it: Iter<Self, <Self as Iterator>::Item>
+  198:41 self: Self
+  198:47 f: $Closure0
+  198:47 $Shared0: <$Closure0 as InvokeS<<Self as Iterator>::Item, bool>>::Shared, held by `&`
+  198:47 $Excl0: <$Closure0 as InvokeS<<Self as Iterator>::Item, bool>>::Excl, held by `&mut`
+  202:13 it: Iter<Self, <Self as Iterator>::Item>
   206:43 self: Self
   206:49 initial: S
   206:61 f: F
@@ -9053,34 +9064,48 @@ std/iter/api.prvb:
   230:17 self: Self, held by `&mut`
   230:23 index: usize
   231:17 n: usize
-  244:105 self: Self, held by `&mut`
-  244:111 initial: B
-  244:127 f: $Closure1
-  244:232 acc: B
-  244:345 x: <Self as Iterator>::Item
-  244:392 stop: <$Closure1 as InvokeVVOutput<B, <Self as Iterator>::Item>>::Output
-  244:417 y: B
-  264:77 self: Self, held by `&mut`
-  264:87 f: $Closure0
-  264:185 x: <Self as Iterator>::Item
-  277:77 self: Self, held by `&mut`
-  277:87 f: $Closure0
-  277:186 x: <Self as Iterator>::Item
-  290:78 self: Self, held by `&mut`
-  290:88 f: $Closure0
-  290:200 x: <Self as Iterator>::Item
-  303:91 self: Self, held by `&mut`
-  303:101 f: $Closure0
-  303:204 x: <Self as Iterator>::Item
-  303:250 y: B
-  317:82 self: Self, held by `&mut`
-  317:92 f: $Closure0
-  317:162 n: usize
-  317:227 x: <Self as Iterator>::Item
-  335:87 self: Self, held by `&mut`
-  335:97 f: $Closure0
-  335:293 x: <Self as Iterator>::Item
-  335:333 stop: <$Closure0 as InvokeVOutput<<Self as Iterator>::Item>>::Output
+  244:41 self: Self, held by `&mut`
+  244:47 initial: B
+  244:59 f: $Closure1
+  244:59 $Shared1: <$Closure1 as InvokeVVOutput<B, <Self as Iterator>::Item>>::Shared, held by `&`
+  244:59 $Excl1: <$Closure1 as InvokeVVOutput<B, <Self as Iterator>::Item>>::Excl, held by `&mut`
+  248:17 acc: B
+  252:22 x: <Self as Iterator>::Item
+  254:29 stop: <$Closure1 as InvokeVVOutput<B, <Self as Iterator>::Item>>::Output
+  255:28 y: B
+  264:17 self: Self, held by `&mut`
+  264:23 f: $Closure0
+  264:23 $Shared0: <$Closure0 as InvokeS<<Self as Iterator>::Item, bool>>::Shared, held by `&`
+  264:23 $Excl0: <$Closure0 as InvokeS<<Self as Iterator>::Item, bool>>::Excl, held by `&mut`
+  268:22 x: <Self as Iterator>::Item
+  277:17 self: Self, held by `&mut`
+  277:23 f: $Closure0
+  277:23 $Shared0: <$Closure0 as InvokeS<<Self as Iterator>::Item, bool>>::Shared, held by `&`
+  277:23 $Excl0: <$Closure0 as InvokeS<<Self as Iterator>::Item, bool>>::Excl, held by `&mut`
+  281:22 x: <Self as Iterator>::Item
+  290:18 self: Self, held by `&mut`
+  290:24 f: $Closure0
+  290:24 $Shared0: <$Closure0 as InvokeS<<Self as Iterator>::Item, bool>>::Shared, held by `&`
+  290:24 $Excl0: <$Closure0 as InvokeS<<Self as Iterator>::Item, bool>>::Excl, held by `&mut`
+  294:22 x: <Self as Iterator>::Item
+  303:25 self: Self, held by `&mut`
+  303:31 f: $Closure0
+  303:31 $Shared0: <$Closure0 as InvokeV<<Self as Iterator>::Item, Option<B>>>::Shared, held by `&`
+  303:31 $Excl0: <$Closure0 as InvokeV<<Self as Iterator>::Item, Option<B>>>::Excl, held by `&mut`
+  307:22 x: <Self as Iterator>::Item
+  310:30 y: B
+  317:22 self: Self, held by `&mut`
+  317:28 f: $Closure0
+  317:28 $Shared0: <$Closure0 as InvokeS<<Self as Iterator>::Item, bool>>::Shared, held by `&`
+  317:28 $Excl0: <$Closure0 as InvokeS<<Self as Iterator>::Item, bool>>::Excl, held by `&mut`
+  318:17 n: usize
+  322:22 x: <Self as Iterator>::Item
+  335:29 self: Self, held by `&mut`
+  335:35 f: $Closure0
+  335:35 $Shared0: <$Closure0 as InvokeVOutput<<Self as Iterator>::Item>>::Shared, held by `&`
+  335:35 $Excl0: <$Closure0 as InvokeVOutput<<Self as Iterator>::Item>>::Excl, held by `&mut`
+  342:22 x: <Self as Iterator>::Item
+  343:25 stop: <$Closure0 as InvokeVOutput<<Self as Iterator>::Item>>::Output
   350:36 self: Self
   352:18 x: S
   357:44 self: Self
@@ -9122,33 +9147,47 @@ std/iter/api.prvb:
   465:38 self: Self
   465:44 f: F
   468:13 it: Iter<Self, <Self as Iterator>::Item>
-  472:90 self: Self
-  472:100 f: $Closure0
-  472:215 it: Iter<Self, <Self as Iterator>::Item>
-  480:90 self: Self
-  480:100 f: $Closure0
-  480:215 it: Iter<Self, <Self as Iterator>::Item>
-  488:96 self: Self
-  488:106 f: $Closure0
-  488:207 it: Iter<Self, <Self as Iterator>::Item>
-  496:80 self: Self
-  496:90 f: $Closure0
-  496:205 it: Iter<Self, <Self as Iterator>::Item>
-  504:80 self: Self
-  504:90 f: $Closure0
-  504:205 it: Iter<Self, <Self as Iterator>::Item>
-  512:86 self: Self
-  512:96 f: $Closure0
-  512:197 it: Iter<Self, <Self as Iterator>::Item>
+  472:18 self: Self
+  472:24 f: $Closure0
+  472:24 $Shared0: <$Closure0 as InvokeSSOutput<<Self as Iterator>::Item, <Self as Iterator>::Item>>::Shared, held by `&`
+  472:24 $Excl0: <$Closure0 as InvokeSSOutput<<Self as Iterator>::Item, <Self as Iterator>::Item>>::Excl, held by `&mut`
+  476:13 it: Iter<Self, <Self as Iterator>::Item>
+  480:18 self: Self
+  480:24 f: $Closure0
+  480:24 $Shared0: <$Closure0 as InvokeSSOutput<<Self as Iterator>::Item, <Self as Iterator>::Item>>::Shared, held by `&`
+  480:24 $Excl0: <$Closure0 as InvokeSSOutput<<Self as Iterator>::Item, <Self as Iterator>::Item>>::Excl, held by `&mut`
+  484:13 it: Iter<Self, <Self as Iterator>::Item>
+  488:24 self: Self
+  488:30 f: $Closure0
+  488:30 $Shared0: <$Closure0 as InvokeSSOutput<<Self as Iterator>::Item, <Self as Iterator>::Item>>::Shared, held by `&`
+  488:30 $Excl0: <$Closure0 as InvokeSSOutput<<Self as Iterator>::Item, <Self as Iterator>::Item>>::Excl, held by `&mut`
+  492:13 it: Iter<Self, <Self as Iterator>::Item>
+  496:22 self: Self
+  496:28 f: $Closure0
+  496:28 $Shared0: <$Closure0 as InvokeSOutput<<Self as Iterator>::Item>>::Shared, held by `&`
+  496:28 $Excl0: <$Closure0 as InvokeSOutput<<Self as Iterator>::Item>>::Excl, held by `&mut`
+  500:13 it: Iter<Self, <Self as Iterator>::Item>
+  504:22 self: Self
+  504:28 f: $Closure0
+  504:28 $Shared0: <$Closure0 as InvokeSOutput<<Self as Iterator>::Item>>::Shared, held by `&`
+  504:28 $Excl0: <$Closure0 as InvokeSOutput<<Self as Iterator>::Item>>::Excl, held by `&mut`
+  508:13 it: Iter<Self, <Self as Iterator>::Item>
+  512:28 self: Self
+  512:34 f: $Closure0
+  512:34 $Shared0: <$Closure0 as InvokeSOutput<<Self as Iterator>::Item>>::Shared, held by `&`
+  512:34 $Excl0: <$Closure0 as InvokeSOutput<<Self as Iterator>::Item>>::Excl, held by `&mut`
+  516:13 it: Iter<Self, <Self as Iterator>::Item>
   520:14 self: Self
   521:13 it: Iter<Self, <Self as Iterator>::Item>
   525:12 self: Self
   526:13 it: Iter<Self, <Self as Iterator>::Item>
   530:16 self: Self
   536:13 it: Iter<Self, <Self as Iterator>::Item>
-  540:83 self: Self, held by `&mut`
-  540:93 f: $Closure0
-  540:234 x: <Self as Iterator>::Item
+  540:23 self: Self, held by `&mut`
+  540:29 f: $Closure0
+  540:29 $Shared0: <$Closure0 as InvokeS<<Self as Iterator>::Item, bool>>::Shared, held by `&`
+  540:29 $Excl0: <$Closure0 as InvokeS<<Self as Iterator>::Item, bool>>::Excl, held by `&mut`
+  547:22 x: <Self as Iterator>::Item
   556:48 self: Self
   560:13 it: Iter<Self, (A, B)>
   564:37 self: Self
@@ -9301,19 +9340,25 @@ std/iter/api.prvb:
   1359:22 self: Self, held by `&mut`
   1359:28 index: usize
   1362:17 n: usize
-  1375:135 self: Self, held by `&mut`
-  1375:141 initial: B
-  1375:157 f: $Closure1
-  1375:278 acc: B
-  1375:396 x: <Self as Iterator>::Item
-  1375:443 stop: <$Closure1 as InvokeVVOutput<B, <Self as Iterator>::Item>>::Output
-  1375:468 y: B
-  1399:122 self: Self
-  1399:128 initial: B
-  1399:144 f: $Closure1
-  1410:93 self: Self, held by `&mut`
-  1410:103 f: $Closure0
-  1410:248 x: <Self as Iterator>::Item
+  1376:14 self: Self, held by `&mut`
+  1377:9 initial: B
+  1378:9 f: $Closure1
+  1378:9 $Shared1: <$Closure1 as InvokeVVOutput<B, <Self as Iterator>::Item>>::Shared, held by `&`
+  1378:9 $Excl1: <$Closure1 as InvokeVVOutput<B, <Self as Iterator>::Item>>::Excl, held by `&mut`
+  1383:17 acc: B
+  1387:22 x: <Self as Iterator>::Item
+  1389:29 stop: <$Closure1 as InvokeVVOutput<B, <Self as Iterator>::Item>>::Output
+  1390:28 y: B
+  1400:9 self: Self
+  1401:9 initial: B
+  1402:9 f: $Closure1
+  1402:9 $Shared1: <$Closure1 as InvokeVV<B, <Self as Iterator>::Item, B>>::Shared, held by `&`
+  1402:9 $Excl1: <$Closure1 as InvokeVV<B, <Self as Iterator>::Item, B>>::Excl, held by `&mut`
+  1410:19 self: Self, held by `&mut`
+  1410:25 f: $Closure0
+  1410:25 $Shared0: <$Closure0 as InvokeS<<Self as Iterator>::Item, bool>>::Shared, held by `&`
+  1410:25 $Excl0: <$Closure0 as InvokeS<<Self as Iterator>::Item, bool>>::Excl, held by `&mut`
+  1416:22 x: <Self as Iterator>::Item
   1439:19 b: <Chain<I, A, J> as Model>::M
   1439:37 item: <Option<A> as Model>::M
   1439:63 a: <Chain<I, A, J> as Model>::M
@@ -9533,61 +9578,65 @@ std/mem_block.prvb:
   58:26 self: MemBlock<N, ALIGN>, held by `&mut`
   58:38 block: Fresh<a, N, ALIGN, INLINE>
 std/lifetime/api.prvb:
-  40:20 s: Snap<Ref<k, T>>
-  59:20 s: Snap<RefMut<k, T>>
-  258:35 s: <Lending<T> as Model>::M
-  258:53 x: <Ref<k, T> as Model>::M
-  277:35 s: <LendingMut<T> as Model>::M
-  277:53 x: <RefMut<k, T> as Model>::M
-  318:19 a: State
-  318:28 b: State
-  334:20 a: State
-  436:17 s: <At as Model>::M
-  436:35 w: <[T] as Model>::M
-  440:20 s: <At as Model>::M
-  440:38 w: <[T] as Model>::M
-  440:55 v: <T as Model>::M
-  441:17 a: @(..)
-  469:17 s: <Span as Model>::M
-  469:35 w: <[T] as Model>::M
-  473:20 s: <Span as Model>::M
-  473:38 w: <[T] as Model>::M
-  473:55 v: <[T] as Model>::M
-  497:17 s: <Uncons as Model>::M
-  497:35 w: <[T] as Model>::M
-  519:17 s: <Cut as Model>::M
-  519:35 w: <[T] as Model>::M
-  539:61 whole: Ref<k, T>
-  539:79 part: P
-  540:5 out: Ref<k, <P as Part<T>>::Out>
-  545:9 given: @(..)
-  546:9 s: T, held by `&`
-  547:9 link: @(..)
-  548:9 here: @(..)
-  549:27 z: <T as Model>::M
-  550:9 x: <P as Part<T>>::Out, held by `&`
-  551:9 shown: @(..)
-  552:9 known: @(..)
-  553:22 z: T
-  554:9 view: Lending<<P as Part<T>>::Out>, held by `&`
-  555:9 lent: @(..)
-  556:19 r: Ref<the key of a `using` block, <P as Part<T>>::Out>
-  557:13 entered: @(..)
-  558:13 same: @(..)
-  559:13 found: @(..)
-  562:18 v: <P as Part<T>>::Out
-  586:9 whole: RefMut<k, T>
-  587:5 part: P
-  592:13 s: T, held by `&mut`
-  594:17 x: <P as Part<T>>::Out, held by `&mut`
-  595:35 r: RefMut<the key of a `using` block, <P as Part<T>>::Out>
-  606:9 whole: RefMut<k, T>
-  607:5 part: P
-  612:13 s: T, held by `&mut`
-  614:18 x: <P as Split<T>>::Left, held by `&mut`
-  614:21 y: <P as Split<T>>::Right, held by `&mut`
-  615:35 a: RefMut<the key of a `using` block, <P as Split<T>>::Left>
-  616:39 b: RefMut<the key of a `using` block, <P as Split<T>>::Right>
+  41:20 s: Snap<Ref<k, T>>
+  60:20 s: Snap<RefMut<k, T>>
+  120:20 p: Snap<Ref<k, T>>
+  120:35 v: Snap<T>
+  135:20 p: Snap<RefMut<k, T>>
+  135:35 v: Snap<T>
+  300:35 s: <Lending<T> as Model>::M
+  300:53 x: <Ref<k, T> as Model>::M
+  319:35 s: <LendingMut<T> as Model>::M
+  319:53 x: <RefMut<k, T> as Model>::M
+  360:19 a: State
+  360:28 b: State
+  376:20 a: State
+  478:17 s: <At as Model>::M
+  478:35 w: <[T] as Model>::M
+  482:20 s: <At as Model>::M
+  482:38 w: <[T] as Model>::M
+  482:55 v: <T as Model>::M
+  483:17 a: @(..)
+  511:17 s: <Span as Model>::M
+  511:35 w: <[T] as Model>::M
+  515:20 s: <Span as Model>::M
+  515:38 w: <[T] as Model>::M
+  515:55 v: <[T] as Model>::M
+  539:17 s: <Uncons as Model>::M
+  539:35 w: <[T] as Model>::M
+  561:17 s: <Cut as Model>::M
+  561:35 w: <[T] as Model>::M
+  581:61 whole: Ref<k, T>
+  581:79 part: P
+  582:5 out: Ref<k, <P as Part<T>>::Out>
+  587:9 given: @(..)
+  588:9 s: T, held by `&`
+  589:9 link: @(..)
+  590:9 here: @(..)
+  591:27 z: <T as Model>::M
+  592:9 x: <P as Part<T>>::Out, held by `&`
+  593:9 shown: @(..)
+  594:9 known: @(..)
+  595:22 z: T
+  596:9 view: Lending<<P as Part<T>>::Out>, held by `&`
+  597:9 lent: @(..)
+  598:19 r: Ref<the key of a `using` block, <P as Part<T>>::Out>
+  599:13 entered: @(..)
+  600:13 same: @(..)
+  601:13 found: @(..)
+  604:18 v: <P as Part<T>>::Out
+  628:9 whole: RefMut<k, T>
+  629:5 part: P
+  634:13 s: T, held by `&mut`
+  636:17 x: <P as Part<T>>::Out, held by `&mut`
+  637:35 r: RefMut<the key of a `using` block, <P as Part<T>>::Out>
+  648:9 whole: RefMut<k, T>
+  649:5 part: P
+  654:13 s: T, held by `&mut`
+  656:18 x: <P as Split<T>>::Left, held by `&mut`
+  656:21 y: <P as Split<T>>::Right, held by `&mut`
+  657:35 a: RefMut<the key of a `using` block, <P as Split<T>>::Left>
+  658:39 b: RefMut<the key of a `using` block, <P as Split<T>>::Right>
 std/mem.prvb:
   27:29 dest: T, held by `&mut`
   27:43 value: T
@@ -10184,14 +10233,14 @@ std/result.prvb:
   428:30 r: Result<T, E>
   432:22 x: ResultResidual<E>
   432:48 r: Result<T, E>
-  8:19 a: <Result<T, E> as Model>::M
-  8:19 b: <Result<T, E> as Model>::M
-  8:19 a0: <T as Model>::M
-  8:19 b0: <T as Model>::M
-  8:19 a0: <E as Model>::M
-  8:19 b0: <E as Model>::M
-  8:19 a: <Result<T, E> as Model>::M
-  8:19 b: <Result<T, E> as Model>::M
+  8:25 a: <Result<T, E> as Model>::M
+  8:25 b: <Result<T, E> as Model>::M
+  8:25 a0: <T as Model>::M
+  8:25 b0: <T as Model>::M
+  8:25 a0: <E as Model>::M
+  8:25 b0: <E as Model>::M
+  8:25 a: <Result<T, E> as Model>::M
+  8:25 b: <Result<T, E> as Model>::M
 std/array/api.prvb:
   68:19 b: <Refs<k, Ref<k, [T]>> as Model>::M
   68:37 item: <Option<Ref<k, T>> as Model>::M
@@ -13627,6 +13676,10 @@ std/boxed_impl.prvb:
   459:9 out: Box<U, A>
   460:9 after: @(..)
   461:9 kept: @(..)
+  466:15 self: Box<T, A>, held by `&`
+  466:25 r: T
+  475:23 self: Box<T, A>, held by `&mut`
+  475:33 r: T
 std/heap/heap_impl.prvb:
   6:64 e: @(..)
   6:79 f: @(..)
@@ -20173,12 +20226,14 @@ std/iter/body.prvb:
   56:13 self: Iter<I, A>
   60:32 self: Iter<I, A>
   60:38 predicate: F
-  64:74 self: Iter<I, A>
-  64:80 initial: B
-  64:96 f: $Closure1
-  64:143 it: I
-  64:169 acc: B
-  64:234 x: A
+  64:20 self: Iter<I, A>
+  64:26 initial: B
+  64:38 f: $Closure1
+  64:38 $Shared1: <$Closure1 as InvokeVV<B, A, B>>::Shared, held by `&`
+  64:38 $Excl1: <$Closure1 as InvokeVV<B, A, B>>::Excl, held by `&mut`
+  65:17 it: I
+  66:17 acc: B
+  70:22 x: A
   77:27 self: Iter<I, A>
   79:18 x: S
   84:20 self: Iter<I, A>
@@ -20202,58 +20257,80 @@ std/iter/body.prvb:
   134:17 it: I
   135:17 last: Option<A>
   139:22 x: A
-  146:68 self: Iter<I, A>
-  146:78 f: $Closure0
-  146:133 it: I
-  146:159 acc: A
-  146:209 first: A
-  146:285 x: A
-  162:87 self: Iter<I, A>, held by `&mut`
-  162:93 initial: B
-  162:109 f: $Closure1
-  162:211 acc: B
-  162:331 x: A
-  162:378 stop: <$Closure1 as InvokeVVOutput<B, A>>::Output
-  162:403 y: B
-  182:66 self: Iter<I, A>
-  182:76 f: $Closure0
-  182:118 it: I
-  182:182 x: A
-  194:68 self: Iter<I, A>, held by `&mut`
-  194:78 f: $Closure0
-  194:180 x: A
-  207:68 self: Iter<I, A>, held by `&mut`
-  207:78 f: $Closure0
-  207:181 x: A
-  220:69 self: Iter<I, A>, held by `&mut`
-  220:79 f: $Closure0
-  220:186 x: A
-  233:82 self: Iter<I, A>, held by `&mut`
-  233:92 f: $Closure0
-  233:199 x: A
-  233:245 y: B
-  247:73 self: Iter<I, A>, held by `&mut`
-  247:83 f: $Closure0
-  247:150 n: usize
-  247:222 x: A
-  265:72 self: Iter<I, A>
-  265:82 f: $Closure0
-  265:174 it: I
-  265:200 best: A
-  265:251 x: A
-  265:320 x: A
-  283:72 self: Iter<I, A>
-  283:82 f: $Closure0
-  283:174 it: I
-  283:200 best: A
-  283:251 x: A
-  283:320 x: A
-  301:78 self: Iter<I, A>
-  301:88 f: $Closure0
-  301:175 it: I
-  301:201 prev: A
-  301:252 x: A
-  301:315 x: A
+  146:15 self: Iter<I, A>
+  146:21 f: $Closure0
+  146:21 $Shared0: <$Closure0 as InvokeVV<A, A, A>>::Shared, held by `&`
+  146:21 $Excl0: <$Closure0 as InvokeVV<A, A, A>>::Excl, held by `&mut`
+  147:17 it: I
+  148:17 acc: A
+  150:18 first: A
+  155:22 x: A
+  162:32 self: Iter<I, A>, held by `&mut`
+  162:38 initial: B
+  162:50 f: $Closure1
+  162:50 $Shared1: <$Closure1 as InvokeVVOutput<B, A>>::Shared, held by `&`
+  162:50 $Excl1: <$Closure1 as InvokeVVOutput<B, A>>::Excl, held by `&mut`
+  166:17 acc: B
+  170:22 x: A
+  172:29 stop: <$Closure1 as InvokeVVOutput<B, A>>::Output
+  173:28 y: B
+  182:17 self: Iter<I, A>
+  182:23 f: $Closure0
+  182:23 $Shared0: <$Closure0 as InvokeV<A, ()>>::Shared, held by `&`
+  182:23 $Excl0: <$Closure0 as InvokeV<A, ()>>::Excl, held by `&mut`
+  183:17 it: I
+  187:22 x: A
+  194:17 self: Iter<I, A>, held by `&mut`
+  194:23 f: $Closure0
+  194:23 $Shared0: <$Closure0 as InvokeS<A, bool>>::Shared, held by `&`
+  194:23 $Excl0: <$Closure0 as InvokeS<A, bool>>::Excl, held by `&mut`
+  198:22 x: A
+  207:17 self: Iter<I, A>, held by `&mut`
+  207:23 f: $Closure0
+  207:23 $Shared0: <$Closure0 as InvokeS<A, bool>>::Shared, held by `&`
+  207:23 $Excl0: <$Closure0 as InvokeS<A, bool>>::Excl, held by `&mut`
+  211:22 x: A
+  220:18 self: Iter<I, A>, held by `&mut`
+  220:24 f: $Closure0
+  220:24 $Shared0: <$Closure0 as InvokeS<A, bool>>::Shared, held by `&`
+  220:24 $Excl0: <$Closure0 as InvokeS<A, bool>>::Excl, held by `&mut`
+  224:22 x: A
+  233:25 self: Iter<I, A>, held by `&mut`
+  233:31 f: $Closure0
+  233:31 $Shared0: <$Closure0 as InvokeV<A, Option<B>>>::Shared, held by `&`
+  233:31 $Excl0: <$Closure0 as InvokeV<A, Option<B>>>::Excl, held by `&mut`
+  237:22 x: A
+  240:30 y: B
+  247:22 self: Iter<I, A>, held by `&mut`
+  247:28 f: $Closure0
+  247:28 $Shared0: <$Closure0 as InvokeS<A, bool>>::Shared, held by `&`
+  247:28 $Excl0: <$Closure0 as InvokeS<A, bool>>::Excl, held by `&mut`
+  248:17 n: usize
+  252:22 x: A
+  265:18 self: Iter<I, A>
+  265:24 f: $Closure0
+  265:24 $Shared0: <$Closure0 as InvokeSSOutput<A, A>>::Shared, held by `&`
+  265:24 $Excl0: <$Closure0 as InvokeSSOutput<A, A>>::Excl, held by `&mut`
+  266:17 it: I
+  267:17 best: A
+  269:18 x: A
+  274:22 x: A
+  283:18 self: Iter<I, A>
+  283:24 f: $Closure0
+  283:24 $Shared0: <$Closure0 as InvokeSSOutput<A, A>>::Shared, held by `&`
+  283:24 $Excl0: <$Closure0 as InvokeSSOutput<A, A>>::Excl, held by `&mut`
+  284:17 it: I
+  285:17 best: A
+  287:18 x: A
+  292:22 x: A
+  301:24 self: Iter<I, A>
+  301:30 f: $Closure0
+  301:30 $Shared0: <$Closure0 as InvokeSSOutput<A, A>>::Shared, held by `&`
+  301:30 $Excl0: <$Closure0 as InvokeSSOutput<A, A>>::Excl, held by `&mut`
+  302:17 it: I
+  303:17 prev: A
+  305:18 x: A
+  310:22 x: A
   320:35 self: Iter<I, A>
   322:18 x: S
   327:24 self: Iter<I, A>
@@ -20266,24 +20343,30 @@ std/iter/body.prvb:
   350:22 self: Iter<I, A>, held by `&mut`
   350:28 index: usize
   351:17 n: usize
-  364:88 self: Iter<I, A>, held by `&mut`
-  364:94 initial: B
-  364:110 f: $Closure1
-  364:221 acc: B
-  364:346 x: A
-  364:393 stop: <$Closure1 as InvokeVVOutput<B, A>>::Output
-  364:418 y: B
+  364:33 self: Iter<I, A>, held by `&mut`
+  364:39 initial: B
+  364:51 f: $Closure1
+  364:51 $Shared1: <$Closure1 as InvokeVVOutput<B, A>>::Shared, held by `&`
+  364:51 $Excl1: <$Closure1 as InvokeVVOutput<B, A>>::Excl, held by `&mut`
+  368:17 acc: B
+  372:22 x: A
+  374:29 stop: <$Closure1 as InvokeVVOutput<B, A>>::Output
+  375:28 y: B
   384:13 self: Iter<I, A>, held by `&`
   388:18 self: Iter<I, A>, held by `&`
-  392:75 self: Iter<I, A>
-  392:81 initial: B
-  392:97 f: $Closure1
-  392:158 it: I
-  392:184 n: B
-  392:250 x: A
-  405:70 self: Iter<I, A>, held by `&mut`
-  405:80 f: $Closure0
-  405:206 x: A
+  392:21 self: Iter<I, A>
+  392:27 initial: B
+  392:39 f: $Closure1
+  392:39 $Shared1: <$Closure1 as InvokeVV<B, A, B>>::Shared, held by `&`
+  392:39 $Excl1: <$Closure1 as InvokeVV<B, A, B>>::Excl, held by `&mut`
+  393:17 it: I
+  394:17 n: B
+  398:22 x: A
+  405:19 self: Iter<I, A>, held by `&mut`
+  405:25 f: $Closure0
+  405:25 $Shared0: <$Closure0 as InvokeS<A, bool>>::Shared, held by `&`
+  405:25 $Excl0: <$Closure0 as InvokeS<A, bool>>::Excl, held by `&mut`
+  409:22 x: A
   418:12 self: Iter<I, A>
   419:17 it: I
   420:17 best: A
@@ -20331,43 +20414,53 @@ std/iter/body.prvb:
   588:40 other: J
   599:34 self: Iter<I, A>
   599:40 other: J
-  610:71 self: Iter<I, A>
-  610:81 f: $Closure0
-  610:173 it: I
-  610:199 best: A
-  610:250 x: A
-  610:270 best_key: <$Closure0 as InvokeSOutput<A>>::Output
-  610:356 x: A
-  610:368 key: <$Closure0 as InvokeSOutput<A>>::Output
-  631:71 self: Iter<I, A>
-  631:81 f: $Closure0
-  631:173 it: I
-  631:199 best: A
-  631:250 x: A
-  631:270 best_key: <$Closure0 as InvokeSOutput<A>>::Output
-  631:356 x: A
-  631:368 key: <$Closure0 as InvokeSOutput<A>>::Output
-  652:77 self: Iter<I, A>
-  652:87 f: $Closure0
-  652:174 it: I
-  652:200 prev: <$Closure0 as InvokeSOutput<A>>::Output
-  652:251 x: A
-  652:326 x: A
-  652:338 key: <$Closure0 as InvokeSOutput<A>>::Output
+  610:22 self: Iter<I, A>
+  610:28 f: $Closure0
+  610:28 $Shared0: <$Closure0 as InvokeSOutput<A>>::Shared, held by `&`
+  610:28 $Excl0: <$Closure0 as InvokeSOutput<A>>::Excl, held by `&mut`
+  611:17 it: I
+  612:17 best: A
+  614:18 x: A
+  616:17 best_key: <$Closure0 as InvokeSOutput<A>>::Output
+  620:22 x: A
+  621:25 key: <$Closure0 as InvokeSOutput<A>>::Output
+  631:22 self: Iter<I, A>
+  631:28 f: $Closure0
+  631:28 $Shared0: <$Closure0 as InvokeSOutput<A>>::Shared, held by `&`
+  631:28 $Excl0: <$Closure0 as InvokeSOutput<A>>::Excl, held by `&mut`
+  632:17 it: I
+  633:17 best: A
+  635:18 x: A
+  637:17 best_key: <$Closure0 as InvokeSOutput<A>>::Output
+  641:22 x: A
+  642:25 key: <$Closure0 as InvokeSOutput<A>>::Output
+  652:28 self: Iter<I, A>
+  652:34 f: $Closure0
+  652:34 $Shared0: <$Closure0 as InvokeSOutput<A>>::Shared, held by `&`
+  652:34 $Excl0: <$Closure0 as InvokeSOutput<A>>::Excl, held by `&mut`
+  653:17 it: I
+  654:17 prev: <$Closure0 as InvokeSOutput<A>>::Output
+  656:18 x: A
+  661:22 x: A
+  662:25 key: <$Closure0 as InvokeSOutput<A>>::Output
   672:30 self: Iter<I, A>
   673:17 out: C
   674:17 it: I
   678:22 x: A
-  685:84 self: Iter<I, A>
-  685:94 f: $Closure0
-  685:146 yes: C
-  685:187 no: C
-  685:227 it: I
-  685:301 x: A
-  703:78 self: Iter<I, A>, held by `&mut`
-  703:88 f: $Closure0
-  703:288 x: A
-  703:328 stop: <$Closure0 as InvokeVOutput<A>>::Output
+  685:32 self: Iter<I, A>
+  685:38 f: $Closure0
+  685:38 $Shared0: <$Closure0 as InvokeS<A, bool>>::Shared, held by `&`
+  685:38 $Excl0: <$Closure0 as InvokeS<A, bool>>::Excl, held by `&mut`
+  686:17 yes: C
+  687:17 no: C
+  688:17 it: I
+  692:22 x: A
+  703:29 self: Iter<I, A>, held by `&mut`
+  703:35 f: $Closure0
+  703:35 $Shared0: <$Closure0 as InvokeVOutput<A>>::Shared, held by `&`
+  703:35 $Excl0: <$Closure0 as InvokeVOutput<A>>::Excl, held by `&mut`
+  707:22 x: A
+  708:25 stop: <$Closure0 as InvokeVOutput<A>>::Output
   715:34 self: Iter<I, A>
   715:40 initial: S
   715:52 f: F
@@ -20375,9 +20468,11 @@ std/iter/body.prvb:
   723:13 original: I
   727:16 self: Iter<I, A>
   733:20 self: Iter<I, A>, held by `&mut`
-  737:74 self: Iter<I, A>, held by `&mut`
-  737:84 f: $Closure0
-  737:226 x: A
+  737:23 self: Iter<I, A>, held by `&mut`
+  737:29 f: $Closure0
+  737:29 $Shared0: <$Closure0 as InvokeS<A, bool>>::Shared, held by `&`
+  737:29 $Excl0: <$Closure0 as InvokeS<A, bool>>::Excl, held by `&mut`
+  744:22 x: A
   753:31 self: Iter<I, A>
   753:37 f: F
   763:19 self: Map<I, F, A, B>, held by `&`
@@ -20472,10 +20567,12 @@ std/iter/body.prvb:
   1132:19 self: Peekable<I, A>, held by `&`
   1142:18 self: Peekable<I, A>, held by `&mut`
   1142:28 item: Option<A>
-  1155:72 self: Iter<Peekable<I, A>, A>, held by `&mut`
-  1155:82 f: $Closure0
-  1155:152 accept: bool
-  1155:193 x: A, held by `&`
+  1155:21 self: Iter<Peekable<I, A>, A>, held by `&mut`
+  1155:27 f: $Closure0
+  1155:27 $Shared0: <$Closure0 as InvokeS<A, bool>>::Shared, held by `&`
+  1155:27 $Excl0: <$Closure0 as InvokeS<A, bool>>::Excl, held by `&mut`
+  1157:13 accept: bool
+  1158:18 x: A, held by `&`
   1169:24 self: Iter<Peekable<I, A>, A>, held by `&mut`
   1169:30 expected: A, held by `&`
   1171:13 accept: bool
@@ -20682,12 +20779,14 @@ std/iter/body.prvb:
   2096:13 self: FiniteRepeat<I, A>, held by `&`
   2102:17 self: FiniteRepeat<I, A>, held by `&`
   2108:23 self: FiniteRepeat<I, A>, held by `&mut`
-  2117:101 input: I
-  2117:111 initial: B
-  2117:127 f: $Closure2
-  2117:188 it: I
-  2117:208 n: B
-  2117:274 x: <I as Iterator>::Item
+  2117:26 input: I
+  2117:36 initial: B
+  2117:48 f: $Closure2
+  2117:48 $Shared2: <$Closure2 as InvokeVV<B, <I as Iterator>::Item, B>>::Shared, held by `&`
+  2117:48 $Excl2: <$Closure2 as InvokeVV<B, <I as Iterator>::Item, B>>::Excl, held by `&mut`
+  2120:13 it: I
+  2121:13 n: B
+  2125:18 x: <I as Iterator>::Item
   2132:16 n: usize
   2132:26 step: usize
 std/lifetime/body.prvb:
@@ -20695,376 +20794,382 @@ std/lifetime/body.prvb:
   5:23 b: Alive<k>, held by `&`
   11:12 self: Ref<k, T>
   11:22 value: T
-  17:15 self: Lending<T>, held by `&`
-  17:25 k: Lifetime
-  17:38 x: Ref<a tuple component, T>
-  21:27 self: Lending<T>, held by `&`
-  21:39 alive: Alive<k>
-  27:19 self: LendingMut<T>, held by `&mut`
-  27:29 k: Lifetime
-  27:42 x: RefMut<a tuple component, T>
-  31:31 self: LendingMut<T>, held by `&mut`
-  31:43 alive: Alive<k>
-  38:9 a: State
-  39:9 predicate: State -> Prop
-  40:9 empty: @(..)
-  41:9 live: @(..)
-  42:9 ended: @(..)
-  43:9 conflict: @(..)
-  46:13 arm: @(..)
-  47:31 g: Goal
-  49:13 arm: @(..)
-  50:31 g: Goal
-  52:13 arm: @(..)
-  53:31 g: Goal
-  55:13 arm: @(..)
-  56:31 g: Goal
-  62:25 b: State
-  66:26 a: State
-  69:14 candidate: State
-  89:28 b: State
-  93:29 a: State
+  17:15 self: Ref<k, T>, held by `&`
+  17:25 r: T
+  26:15 self: RefMut<k, T>, held by `&`
+  26:25 r: T
+  32:23 self: RefMut<k, T>, held by `&mut`
+  32:33 r: T
+  44:15 self: Lending<T>, held by `&`
+  44:25 k: Lifetime
+  44:38 x: Ref<a tuple component, T>
+  48:27 self: Lending<T>, held by `&`
+  48:39 alive: Alive<k>
+  54:19 self: LendingMut<T>, held by `&mut`
+  54:29 k: Lifetime
+  54:42 x: RefMut<a tuple component, T>
+  58:31 self: LendingMut<T>, held by `&mut`
+  58:43 alive: Alive<k>
+  65:9 a: State
+  66:9 predicate: State -> Prop
+  67:9 empty: @(..)
+  68:9 live: @(..)
+  69:9 ended: @(..)
+  70:9 conflict: @(..)
+  73:13 arm: @(..)
+  74:31 g: Goal
+  76:13 arm: @(..)
+  77:31 g: Goal
+  79:13 arm: @(..)
+  80:31 g: Goal
+  82:13 arm: @(..)
+  83:31 g: Goal
+  89:25 b: State
+  93:26 a: State
   96:14 candidate: State
-  144:24 b: State
-  147:14 candidate: State
-  151:25 g: Goal
-  156:25 g: Goal
-  160:25 g: Goal
-  166:25 b: State
-  171:14 candidate: State
-  175:25 g: Goal
-  179:25 g: Goal
-  184:25 g: Goal
-  192:9 a: State
-  193:9 b: State
-  194:9 c: State
-  195:9 ab: State
-  196:9 bc: State
-  197:9 result: State
-  198:9 left_inner: @(..)
-  199:9 right_inner: @(..)
-  200:9 left: @(..)
-  201:9 right: @(..)
-  203:23 g: Goal
-  206:30 c: State
-  212:14 candidate: State
-  215:31 g: Goal
-  246:31 g: Goal
-  251:31 c: State
-  257:14 candidate: State
-  260:31 g: Goal
-  291:31 g: Goal
-  296:25 b: State
-  296:35 c: State
-  301:14 candidate: State
-  305:25 g: Goal
-  311:25 g: Goal
-  317:31 c: State
-  323:14 candidate: State
-  326:31 g: Goal
-  357:31 g: Goal
-  362:32 c: State
-  368:14 candidate: State
-  371:31 g: Goal
-  402:31 g: Goal
-  407:26 b: State
-  407:36 c: State
-  413:14 candidate: State
-  417:25 g: Goal
-  423:25 g: Goal
-  430:29 f: State
-  430:39 live: @(..)
-  434:13 arm: @(..)
-  436:25 g: Goal
-  439:13 arm: @(..)
-  440:31 g: Goal
-  442:13 arm: @(..)
-  443:31 g: Goal
-  445:13 arm: @(..)
-  446:31 g: Goal
-  452:17 f: State
-  455:10 f: State
-  455:13 live: @(..)
-  459:23 g: Goal
-  464:19 a: State
-  464:28 b: State
-  467:14 candidate: State
-  470:25 g: Goal
-  476:25 g: Goal
-  482:20 a: State
-  482:29 b: State
-  482:38 c: State
-  487:14 candidate: State
-  490:31 g: Goal
-  495:31 g: Goal
-  500:19 a: State
-  501:23 g: Goal
-  504:25 a: State
-  504:34 b: State
-  504:43 v: @(..)
-  508:13 arm: @(..)
-  509:31 g: Goal
-  511:13 arm: @(..)
-  512:31 g: Goal
-  514:13 arm: @(..)
-  515:31 g: Goal
-  517:13 arm: @(..)
-  518:31 g: Goal
-  524:23 g: Goal
-  533:10 asset: Asset<State>
-  533:17 live: Share<State, asset, State::Live>
-  537:23 s: State
-  537:33 is_live: @(..)
-  538:13 f: State
-  540:9 end: @(..)
-  541:19 g: Goal
-  546:5 live: Share<State, asset, s>
-  547:5 is_live: @(..)
-  548:7 e: State
-  548:17 ended: Share<State, asset, a tuple component>
-  549:9 ended: Share<State, asset, State::Ended>
-  555:52 parent: Ref<k, [T]>
-  555:73 i: usize
-  556:5 out: Option<Ref<k, T>>
-  562:22 value: Ref<k, T>
-  563:33 h: @(..)
-  569:9 part: At
-  570:9 w: List<<T as Model>::M>
-  572:14 r: Ref<k, T>
-  573:17 h: @(..)
-  574:17 got: @(..)
-  575:17 b: @(..)
-  575:77 p: Prop
-  576:17 all: @(..)
-  576:32 a: @(..)
-  577:69 p: Prop
-  578:17 found: @(..)
-  580:33 a: @(..)
-  585:17 h: @(..)
-  586:17 no: @(..)
-  586:81 p: Prop
-  587:17 far: @(..)
-  594:33 s: <At as Model>::M
-  594:49 w: <[T] as Model>::M
-  600:36 s: <At as Model>::M
-  600:52 w: <[T] as Model>::M
-  600:69 v: <T as Model>::M
-  602:26 a: @(..)
-  609:14 self: At
-  609:20 whole: [T], held by `&`
-  609:37 b: bool
-  615:13 xs: List<Snap<T>>
-  616:13 w: List<<T as Model>::M>
-  616:48 v: Snap<T>
-  617:13 size: @(..)
-  617:40 v: Snap<T>
-  618:13 i: usize
-  620:17 b: @(..)
-  621:17 c: @(..)
-  621:57 n: Nat
-  622:17 h: @(..)
-  623:60 p: Prop
-  626:17 b: @(..)
-  627:17 c: @(..)
-  627:60 n: Nat
-  628:17 h: @(..)
-  629:60 p: Prop
-  634:12 self: At
-  634:18 whole: [T], held by `&`
-  634:35 r: T
-  635:15 h: @(..)
-  638:13 xs: List<Snap<T>>
-  639:13 w: List<<T as Model>::M>
-  639:48 v: Snap<T>
-  640:13 size: @(..)
-  640:40 v: Snap<T>
-  641:13 i: usize
-  642:13 a: @(..)
-  642:73 p: Prop
-  643:13 b: @(..)
-  643:50 n: Nat
-  644:13 slot: T, held by `&`
-  645:13 same: @(..)
-  646:13 all: @(..)
-  646:28 a: @(..)
-  647:14 a: _
-  649:39 x: Snap<T>
-  651:13 got: @(..)
-  652:73 p: Prop
-  658:16 self: At
-  658:22 whole: [T], held by `&mut`
-  658:55 h: @(..)
-  659:13 xs: List<Snap<T>>
-  660:13 w: List<<T as Model>::M>
-  660:48 v: Snap<T>
-  661:13 size: @(..)
-  661:40 v: Snap<T>
-  662:13 i: usize
-  663:13 a: @(..)
-  663:73 p: Prop
-  664:13 b: @(..)
-  664:50 n: Nat
-  670:33 s: <Span as Model>::M
-  670:51 w: <[T] as Model>::M
-  676:36 s: <Span as Model>::M
-  676:54 w: <[T] as Model>::M
-  676:71 v: <[T] as Model>::M
-  685:14 self: Span
-  685:20 whole: [T], held by `&`
-  685:37 b: bool
-  691:13 xs: List<Snap<T>>
-  692:13 w: List<<T as Model>::M>
-  692:48 v: Snap<T>
-  693:13 size: @(..)
-  693:40 v: Snap<T>
-  694:13 start: usize
-  695:13 end: usize
-  697:17 no: @(..)
-  698:17 h: @(..)
-  699:62 p: Prop
-  702:13 ordered: @(..)
-  704:17 past: @(..)
-  705:17 beyond: @(..)
-  705:64 n: Nat
-  706:17 no: @(..)
-  707:17 h: @(..)
-  708:62 p: Prop
-  711:13 fits: @(..)
-  712:13 inside: @(..)
-  712:61 n: Nat
-  713:13 both: @(..)
-  714:13 h: @(..)
-  715:58 p: Prop
-  719:12 self: Span
-  719:18 whole: [T], held by `&`
-  719:35 r: [T]
-  720:15 h: @(..)
-  723:13 xs: List<Snap<T>>
-  724:13 w: List<<T as Model>::M>
-  724:48 v: Snap<T>
-  725:13 size: @(..)
-  725:40 v: Snap<T>
-  726:13 start: usize
-  727:13 end: usize
-  728:13 both: @(..)
-  729:53 p: Prop
-  730:13 ordered: @(..)
-  731:13 inside: @(..)
-  732:13 b: @(..)
-  732:53 n: Nat
-  733:13 r: [T], held by `&`
-  734:13 rs: List<<T as Model>::M>
-  735:46 v: Snap<T>
-  736:13 view: @(..)
-  737:60 v: Snap<T>
-  742:18 v: Snap<T>
-  748:13 seen: @(..)
-  749:60 v: Snap<T>
-  752:13 all: @(..)
-  753:13 got: @(..)
-  754:65 p: Prop
-  760:33 s: <Uncons as Model>::M
-  760:53 w: <[T] as Model>::M
-  768:14 self: Uncons
-  768:20 whole: [T], held by `&`
-  768:37 b: bool
-  771:13 xs: List<Snap<T>>
-  772:13 w: List<<T as Model>::M>
-  772:48 v: Snap<T>
-  773:13 size: @(..)
-  773:40 v: Snap<T>
-  775:17 b: @(..)
-  776:17 c: @(..)
-  776:57 n: Nat
-  777:17 h: @(..)
-  778:64 p: Prop
-  784:14 self: Uncons
-  784:20 whole: [T], held by `&mut`
-  784:41 a: T
-  784:52 b: [T]
-  785:15 h: @(..)
-  787:13 xs: List<Snap<T>>
-  788:13 w: List<<T as Model>::M>
-  788:48 v: Snap<T>
-  789:13 size: @(..)
-  789:40 v: Snap<T>
-  790:13 c: @(..)
-  790:77 p: Prop
-  791:13 b: @(..)
-  791:50 n: Nat
-  797:33 s: <Cut as Model>::M
-  797:50 w: <[T] as Model>::M
-  805:14 self: Cut
-  805:20 whole: [T], held by `&`
-  805:37 b: bool
-  808:13 xs: List<Snap<T>>
-  809:13 w: List<<T as Model>::M>
-  809:48 v: Snap<T>
-  810:13 size: @(..)
-  810:40 v: Snap<T>
-  811:13 mid: usize
-  813:17 b: @(..)
-  814:17 c: @(..)
-  814:60 n: Nat
-  815:17 h: @(..)
-  816:61 p: Prop
-  822:14 self: Cut
-  822:20 whole: [T], held by `&mut`
-  822:41 a: [T]
-  822:54 b: [T]
-  823:15 h: @(..)
-  825:13 xs: List<Snap<T>>
-  826:13 w: List<<T as Model>::M>
-  826:48 v: Snap<T>
-  827:13 size: @(..)
-  827:40 v: Snap<T>
-  828:13 mid: usize
-  829:13 c: @(..)
-  829:77 p: Prop
-  830:13 b: @(..)
-  830:53 n: Nat
-  836:58 whole: Ref<k, T>
-  836:76 part: P
-  837:5 out: Option<Ref<k, <P as Part<T>>::Out>>
-  843:22 r: Ref<k, <P as Part<T>>::Out>
-  849:9 s: T, held by `&`
-  850:9 link: @(..)
-  852:13 here: @(..)
-  853:13 h: @(..)
-  854:26 z: T
-  855:13 r: Ref<k, <P as Part<T>>::Out>
-  856:13 found: @(..)
-  859:9 here: @(..)
-  860:9 h: @(..)
-  861:22 z: T
-  866:63 parent: RefMut<k, [T]>
-  875:54 parent: RefMut<k, [T]>
-  881:12 parts: (RefMut<k, T>, RefMut<k, [T]>)
-  887:44 parent: Ref<k, [T]>
-  887:65 start: usize
-  887:79 end: usize
-  888:5 out: Option<Ref<k, [T]>>
-  895:22 value: Ref<k, [T]>
-  901:9 part: Span
-  902:9 w: List<<T as Model>::M>
-  904:14 r: Ref<k, [T]>
-  905:17 h: @(..)
-  906:17 got: @(..)
-  907:17 both: @(..)
-  908:57 p: Prop
-  909:17 same: @(..)
-  910:71 p: Prop
-  911:17 found: @(..)
-  918:17 h: @(..)
-  919:17 no: @(..)
-  920:57 p: Prop
-  921:17 past: @(..)
-  922:18 _b: _
-  923:25 both: @(..)
-  926:17 far: @(..)
-  932:51 parent: RefMut<k, [T]>
-  932:75 mid: usize
-  938:12 parts: (RefMut<k, [T]>, RefMut<k, [T]>)
+  116:28 b: State
+  120:29 a: State
+  123:14 candidate: State
+  171:24 b: State
+  174:14 candidate: State
+  178:25 g: Goal
+  183:25 g: Goal
+  187:25 g: Goal
+  193:25 b: State
+  198:14 candidate: State
+  202:25 g: Goal
+  206:25 g: Goal
+  211:25 g: Goal
+  219:9 a: State
+  220:9 b: State
+  221:9 c: State
+  222:9 ab: State
+  223:9 bc: State
+  224:9 result: State
+  225:9 left_inner: @(..)
+  226:9 right_inner: @(..)
+  227:9 left: @(..)
+  228:9 right: @(..)
+  230:23 g: Goal
+  233:30 c: State
+  239:14 candidate: State
+  242:31 g: Goal
+  273:31 g: Goal
+  278:31 c: State
+  284:14 candidate: State
+  287:31 g: Goal
+  318:31 g: Goal
+  323:25 b: State
+  323:35 c: State
+  328:14 candidate: State
+  332:25 g: Goal
+  338:25 g: Goal
+  344:31 c: State
+  350:14 candidate: State
+  353:31 g: Goal
+  384:31 g: Goal
+  389:32 c: State
+  395:14 candidate: State
+  398:31 g: Goal
+  429:31 g: Goal
+  434:26 b: State
+  434:36 c: State
+  440:14 candidate: State
+  444:25 g: Goal
+  450:25 g: Goal
+  457:29 f: State
+  457:39 live: @(..)
+  461:13 arm: @(..)
+  463:25 g: Goal
+  466:13 arm: @(..)
+  467:31 g: Goal
+  469:13 arm: @(..)
+  470:31 g: Goal
+  472:13 arm: @(..)
+  473:31 g: Goal
+  479:17 f: State
+  482:10 f: State
+  482:13 live: @(..)
+  486:23 g: Goal
+  491:19 a: State
+  491:28 b: State
+  494:14 candidate: State
+  497:25 g: Goal
+  503:25 g: Goal
+  509:20 a: State
+  509:29 b: State
+  509:38 c: State
+  514:14 candidate: State
+  517:31 g: Goal
+  522:31 g: Goal
+  527:19 a: State
+  528:23 g: Goal
+  531:25 a: State
+  531:34 b: State
+  531:43 v: @(..)
+  535:13 arm: @(..)
+  536:31 g: Goal
+  538:13 arm: @(..)
+  539:31 g: Goal
+  541:13 arm: @(..)
+  542:31 g: Goal
+  544:13 arm: @(..)
+  545:31 g: Goal
+  551:23 g: Goal
+  560:10 asset: Asset<State>
+  560:17 live: Share<State, asset, State::Live>
+  564:23 s: State
+  564:33 is_live: @(..)
+  565:13 f: State
+  567:9 end: @(..)
+  568:19 g: Goal
+  573:5 live: Share<State, asset, s>
+  574:5 is_live: @(..)
+  575:7 e: State
+  575:17 ended: Share<State, asset, a tuple component>
+  576:9 ended: Share<State, asset, State::Ended>
+  582:52 parent: Ref<k, [T]>
+  582:73 i: usize
+  583:5 out: Option<Ref<k, T>>
+  589:22 value: Ref<k, T>
+  590:33 h: @(..)
+  596:9 part: At
+  597:9 w: List<<T as Model>::M>
+  599:14 r: Ref<k, T>
+  600:17 h: @(..)
+  601:17 got: @(..)
+  602:17 b: @(..)
+  602:77 p: Prop
+  603:17 all: @(..)
+  603:32 a: @(..)
+  604:69 p: Prop
+  605:17 found: @(..)
+  607:33 a: @(..)
+  612:17 h: @(..)
+  613:17 no: @(..)
+  613:81 p: Prop
+  614:17 far: @(..)
+  621:33 s: <At as Model>::M
+  621:49 w: <[T] as Model>::M
+  627:36 s: <At as Model>::M
+  627:52 w: <[T] as Model>::M
+  627:69 v: <T as Model>::M
+  629:26 a: @(..)
+  636:14 self: At
+  636:20 whole: [T], held by `&`
+  636:37 b: bool
+  642:13 xs: List<Snap<T>>
+  643:13 w: List<<T as Model>::M>
+  643:48 v: Snap<T>
+  644:13 size: @(..)
+  644:40 v: Snap<T>
+  645:13 i: usize
+  647:17 b: @(..)
+  648:17 c: @(..)
+  648:57 n: Nat
+  649:17 h: @(..)
+  650:60 p: Prop
+  653:17 b: @(..)
+  654:17 c: @(..)
+  654:60 n: Nat
+  655:17 h: @(..)
+  656:60 p: Prop
+  661:12 self: At
+  661:18 whole: [T], held by `&`
+  661:35 r: T
+  662:15 h: @(..)
+  665:13 xs: List<Snap<T>>
+  666:13 w: List<<T as Model>::M>
+  666:48 v: Snap<T>
+  667:13 size: @(..)
+  667:40 v: Snap<T>
+  668:13 i: usize
+  669:13 a: @(..)
+  669:73 p: Prop
+  670:13 b: @(..)
+  670:50 n: Nat
+  671:13 slot: T, held by `&`
+  672:13 same: @(..)
+  673:13 all: @(..)
+  673:28 a: @(..)
+  674:14 a: _
+  676:39 x: Snap<T>
+  678:13 got: @(..)
+  679:73 p: Prop
+  685:16 self: At
+  685:22 whole: [T], held by `&mut`
+  685:55 h: @(..)
+  686:13 xs: List<Snap<T>>
+  687:13 w: List<<T as Model>::M>
+  687:48 v: Snap<T>
+  688:13 size: @(..)
+  688:40 v: Snap<T>
+  689:13 i: usize
+  690:13 a: @(..)
+  690:73 p: Prop
+  691:13 b: @(..)
+  691:50 n: Nat
+  697:33 s: <Span as Model>::M
+  697:51 w: <[T] as Model>::M
+  703:36 s: <Span as Model>::M
+  703:54 w: <[T] as Model>::M
+  703:71 v: <[T] as Model>::M
+  712:14 self: Span
+  712:20 whole: [T], held by `&`
+  712:37 b: bool
+  718:13 xs: List<Snap<T>>
+  719:13 w: List<<T as Model>::M>
+  719:48 v: Snap<T>
+  720:13 size: @(..)
+  720:40 v: Snap<T>
+  721:13 start: usize
+  722:13 end: usize
+  724:17 no: @(..)
+  725:17 h: @(..)
+  726:62 p: Prop
+  729:13 ordered: @(..)
+  731:17 past: @(..)
+  732:17 beyond: @(..)
+  732:64 n: Nat
+  733:17 no: @(..)
+  734:17 h: @(..)
+  735:62 p: Prop
+  738:13 fits: @(..)
+  739:13 inside: @(..)
+  739:61 n: Nat
+  740:13 both: @(..)
+  741:13 h: @(..)
+  742:58 p: Prop
+  746:12 self: Span
+  746:18 whole: [T], held by `&`
+  746:35 r: [T]
+  747:15 h: @(..)
+  750:13 xs: List<Snap<T>>
+  751:13 w: List<<T as Model>::M>
+  751:48 v: Snap<T>
+  752:13 size: @(..)
+  752:40 v: Snap<T>
+  753:13 start: usize
+  754:13 end: usize
+  755:13 both: @(..)
+  756:53 p: Prop
+  757:13 ordered: @(..)
+  758:13 inside: @(..)
+  759:13 b: @(..)
+  759:53 n: Nat
+  760:13 r: [T], held by `&`
+  761:13 rs: List<<T as Model>::M>
+  762:46 v: Snap<T>
+  763:13 view: @(..)
+  764:60 v: Snap<T>
+  769:18 v: Snap<T>
+  775:13 seen: @(..)
+  776:60 v: Snap<T>
+  779:13 all: @(..)
+  780:13 got: @(..)
+  781:65 p: Prop
+  787:33 s: <Uncons as Model>::M
+  787:53 w: <[T] as Model>::M
+  795:14 self: Uncons
+  795:20 whole: [T], held by `&`
+  795:37 b: bool
+  798:13 xs: List<Snap<T>>
+  799:13 w: List<<T as Model>::M>
+  799:48 v: Snap<T>
+  800:13 size: @(..)
+  800:40 v: Snap<T>
+  802:17 b: @(..)
+  803:17 c: @(..)
+  803:57 n: Nat
+  804:17 h: @(..)
+  805:64 p: Prop
+  811:14 self: Uncons
+  811:20 whole: [T], held by `&mut`
+  811:41 a: T
+  811:52 b: [T]
+  812:15 h: @(..)
+  814:13 xs: List<Snap<T>>
+  815:13 w: List<<T as Model>::M>
+  815:48 v: Snap<T>
+  816:13 size: @(..)
+  816:40 v: Snap<T>
+  817:13 c: @(..)
+  817:77 p: Prop
+  818:13 b: @(..)
+  818:50 n: Nat
+  824:33 s: <Cut as Model>::M
+  824:50 w: <[T] as Model>::M
+  832:14 self: Cut
+  832:20 whole: [T], held by `&`
+  832:37 b: bool
+  835:13 xs: List<Snap<T>>
+  836:13 w: List<<T as Model>::M>
+  836:48 v: Snap<T>
+  837:13 size: @(..)
+  837:40 v: Snap<T>
+  838:13 mid: usize
+  840:17 b: @(..)
+  841:17 c: @(..)
+  841:60 n: Nat
+  842:17 h: @(..)
+  843:61 p: Prop
+  849:14 self: Cut
+  849:20 whole: [T], held by `&mut`
+  849:41 a: [T]
+  849:54 b: [T]
+  850:15 h: @(..)
+  852:13 xs: List<Snap<T>>
+  853:13 w: List<<T as Model>::M>
+  853:48 v: Snap<T>
+  854:13 size: @(..)
+  854:40 v: Snap<T>
+  855:13 mid: usize
+  856:13 c: @(..)
+  856:77 p: Prop
+  857:13 b: @(..)
+  857:53 n: Nat
+  863:58 whole: Ref<k, T>
+  863:76 part: P
+  864:5 out: Option<Ref<k, <P as Part<T>>::Out>>
+  870:22 r: Ref<k, <P as Part<T>>::Out>
+  876:9 s: T, held by `&`
+  877:9 link: @(..)
+  879:13 here: @(..)
+  880:13 h: @(..)
+  881:26 z: T
+  882:13 r: Ref<k, <P as Part<T>>::Out>
+  883:13 found: @(..)
+  886:9 here: @(..)
+  887:9 h: @(..)
+  888:22 z: T
+  893:63 parent: RefMut<k, [T]>
+  902:54 parent: RefMut<k, [T]>
+  908:12 parts: (RefMut<k, T>, RefMut<k, [T]>)
+  914:44 parent: Ref<k, [T]>
+  914:65 start: usize
+  914:79 end: usize
+  915:5 out: Option<Ref<k, [T]>>
+  922:22 value: Ref<k, [T]>
+  928:9 part: Span
+  929:9 w: List<<T as Model>::M>
+  931:14 r: Ref<k, [T]>
+  932:17 h: @(..)
+  933:17 got: @(..)
+  934:17 both: @(..)
+  935:57 p: Prop
+  936:17 same: @(..)
+  937:71 p: Prop
+  938:17 found: @(..)
+  945:17 h: @(..)
+  946:17 no: @(..)
+  947:57 p: Prop
+  948:17 past: @(..)
+  949:18 _b: _
+  950:25 both: @(..)
+  953:17 far: @(..)
+  959:51 parent: RefMut<k, [T]>
+  959:75 mid: usize
+  965:12 parts: (RefMut<k, [T]>, RefMut<k, [T]>)
 std/loans_impl.prvb:
   3:15 a: Book
   3:24 b: Book

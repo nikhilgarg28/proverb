@@ -1,14 +1,33 @@
 //! The source solver sees type heads, their fields and trait obligations.
 //! Index equality is structural. Only binders and lexical scope keys enter
 //! the solver, never terms that require evaluating a proof or a body.
+use crate::ty::Kind;
 use proverb_resolve::ItemId;
+
+/// A type or index parameter of the declaration that is asked about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Param {
+    /// a trait's `Self`
+    Own,
+    /// by position among the declared ones
+    At(u32),
+    /// a logical parameter that an associated type has of its own, by its
+    /// declaring token
+    Member(u32),
+    /// The key of the `using` block at a node, when that key is of a
+    /// logical type that is not opaque.
+    Key(u32),
+    /// an index argument that is no term here, which is only itself
+    Unnamed(crate::ty::Ty),
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Term {
-    Var(String),
+    Var(Param),
+    /// A lending scope's key, of an opaque logical type.
     Scope(u32, ItemId),
-    /// Part `j` of a tuple key, as the compiler's tuple scope reads its
-    /// components' keys (`gen.scope.tuple`).
+    /// A component of a tuple's key, what the scope at that component is
+    /// entered at (`gen.scope.tuple`).
     Part(usize, Box<Term>),
     /// a named logical constant
     Constant(ItemId),
@@ -21,6 +40,15 @@ pub enum Mode {
     Mut,
 }
 
+/// What a type is applied from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Data {
+    Item(ItemId),
+    Tuple,
+    /// the logical arrow `A -> B`
+    Arrow,
+}
+
 /// What a type in a function pointer type's list is there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Slot {
@@ -31,66 +59,107 @@ pub enum Slot {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Ty {
-    Param(String),
-    Apply(String, Vec<Ty>, Vec<Term>),
-    Assoc(String, Box<Ty>, Vec<Ty>, Vec<Term>, String, Vec<Term>),
-    Bool,
-    Unit,
-    Named(String),
+    Param(Param),
+    Apply(Data, Vec<Ty>, Vec<Term>),
+    /// a trait's associated type, by its member token, with the terms its
+    /// own logical parameters stand for
+    Assoc(ItemId, Box<Ty>, Vec<Ty>, Vec<Term>, u32, Vec<Term>),
+    /// a primitive type, or a const argument: a kind that holds no other type
+    Atom(Kind),
     Ptr(Box<Ty>),
     /// its length stands as a type argument does
     Array(Box<Ty>, Box<Ty>),
-    /// a const argument
-    Number(u64),
     Slice(Box<Ty>),
     FnPtr(Vec<(Slot, Ty)>, Box<Ty>),
     ExternFn(Vec<Ty>, Box<Ty>),
 }
 
+/// The outermost constructor of a type, what a trait's implementations are
+/// found by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Head {
+    Data(Data, usize),
+    Atom(Kind),
+    Ptr,
+    Array,
+    Slice,
+    FnPtr(usize),
+    ExternFn(usize),
+}
+
+impl Ty {
+    /// None for a parameter or a projection, which can be any type.
+    pub fn head(&self) -> Option<Head> {
+        Some(match self {
+            Ty::Param(_) | Ty::Assoc(..) => return None,
+            Ty::Apply(data, args, _) => Head::Data(*data, args.len()),
+            Ty::Atom(kind) => Head::Atom(*kind),
+            Ty::Ptr(_) => Head::Ptr,
+            Ty::Array(..) => Head::Array,
+            Ty::Slice(_) => Head::Slice,
+            Ty::FnPtr(params, _) => Head::FnPtr(params.len()),
+            Ty::ExternFn(params, _) => Head::ExternFn(params.len()),
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TypeParameter {
-    pub name: String,
+    pub name: Param,
     pub copy: bool,
     pub discard: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TraitApplication {
-    pub name: String,
+    pub interface: ItemId,
     pub receiver: Ty,
     pub types: Vec<Ty>,
     pub indices: Vec<Term>,
 }
 
+/// An associated type that a trait declares, with its own logical
+/// parameters.
 pub struct AssociatedDecl {
-    pub name: String,
-    pub indices: Vec<String>,
+    pub token: u32,
+    pub indices: Vec<Param>,
     pub copy: bool,
     pub discard: bool,
     pub bounds: Vec<TraitApplication>,
 }
-pub struct AssociatedDefinition {
-    pub name: String,
-    pub indices: Vec<String>,
-    pub value: Ty,
-}
 pub struct TraitDecl {
+    pub id: ItemId,
     pub fungible: bool,
-    pub name: String,
+    pub scope: bool,
     pub parameters: Vec<TypeParameter>,
-    pub indices: Vec<String>,
+    pub indices: Vec<Param>,
     pub bounds: Vec<TraitApplication>,
     pub associated: Vec<AssociatedDecl>,
     /// `Typed` (`logic.typeid`): met by a type's structure, not by
     /// implementations.
     pub typed: bool,
 }
+impl TraitDecl {
+    /// Whether the compiler implements it for a tuple of two or more types
+    /// that each meet it, its associated types component by component
+    /// (`gen.scope.tuple`, `perm.fungible.builtin`).
+    pub fn componentwise(&self) -> bool {
+        self.fungible || self.scope
+    }
+    pub fn associated(&self, token: u32) -> Option<&AssociatedDecl> {
+        self.associated.iter().find(|a| a.token == token)
+    }
+}
+/// What an implementation gives an associated type, by the trait's member
+/// token.
+pub struct AssociatedDefinition {
+    pub token: u32,
+    pub indices: Vec<Param>,
+    pub value: Ty,
+}
 pub struct ImplDecl {
-    /// The source implementation it encodes; none for one the compiler
-    /// provides (`gen.scope.tuple`, `perm.fungible.builtin`).
-    pub source: Option<crate::ImplId>,
-    pub name: String,
+    pub source: crate::ImplId,
     pub parameters: Vec<TypeParameter>,
-    pub indices: Vec<String>,
+    pub indices: Vec<Param>,
     pub bounds: Vec<TraitApplication>,
     pub application: TraitApplication,
     pub associated: Vec<AssociatedDefinition>,
@@ -99,81 +168,20 @@ pub struct ImplDecl {
     pub projected: Vec<usize>,
     /// the parameters that only a binding fixes, in the order they are
     /// fixed, each with the associated type it stands for
-    pub fixed: Vec<(String, Ty)>,
+    pub fixed: Vec<(Param, Ty)>,
 }
-pub struct StructDecl {
-    pub name: String,
-    pub fields: Vec<(String, Ty)>,
+/// A struct or enum: what every value of it can hold.
+pub struct DataDecl {
+    pub parameters: Vec<TypeParameter>,
+    pub indices: Vec<Param>,
+    pub bounds: Vec<TraitApplication>,
+    pub fields: Vec<Ty>,
     pub copy: bool,
-    pub linear: bool,
+    pub discard: bool,
     /// Implements `Drop`: `Discard` whatever its fields are
     /// (`values.drop.discharges`).
     pub drops: bool,
     /// No tag says which field it holds (`types.union`), so it is `Discard`
     /// only where each has no cleanup (`values.drop.union`).
     pub union: bool,
-}
-pub struct GenericStructDecl {
-    pub parameters: Vec<TypeParameter>,
-    pub indices: Vec<String>,
-    pub bounds: Vec<TraitApplication>,
-    pub definition: StructDecl,
-}
-pub struct GenericPermissionDecl {
-    pub name: String,
-    pub parameters: Vec<TypeParameter>,
-    pub indices: Vec<String>,
-    pub bounds: Vec<TraitApplication>,
-    pub discard: bool,
-}
-#[derive(Default)]
-pub struct Declarations {
-    pub(super) base: Option<std::sync::Arc<super::Shared>>,
-    pub atoms: Vec<StructDecl>,
-    pub structs: Vec<GenericStructDecl>,
-    pub traits: Vec<TraitDecl>,
-    pub impls: Vec<ImplDecl>,
-    pub permissions: Vec<GenericPermissionDecl>,
-}
-impl Declarations {
-    pub fn atom(&self, name: &str) -> Option<&StructDecl> {
-        self.atoms
-            .iter()
-            .find(|a| a.name == name)
-            .or_else(|| self.base.as_ref()?.program.atom(name))
-    }
-    pub fn structure(&self, name: &str) -> Option<&GenericStructDecl> {
-        self.structs
-            .iter()
-            .find(|d| d.definition.name == name)
-            .or_else(|| {
-                let b = self.base.as_ref()?;
-                Some(&b.program.structs[*b.structs.get(name)?])
-            })
-    }
-    pub fn interfaces(&self) -> impl Iterator<Item = &TraitDecl> {
-        self.traits
-            .iter()
-            .chain(self.base.iter().flat_map(|b| &b.program.traits))
-    }
-    pub fn candidates<'a>(&'a self, a: &TraitApplication) -> impl Iterator<Item = &'a ImplDecl> {
-        let mut indexed = None;
-        let mut other = &[][..];
-        if let Some(b) = &self.base {
-            if !b.by_receiver.is_empty()
-                && let Ty::Apply(name, ..) = &a.receiver
-            {
-                indexed = b
-                    .by_receiver
-                    .get(name)
-                    .map(|ids| ids.iter().map(|i| &b.program.impls[*i]));
-            } else {
-                other = &b.program.impls;
-            }
-        }
-        self.impls
-            .iter()
-            .chain(other)
-            .chain(indexed.into_iter().flatten())
-    }
 }

@@ -7,8 +7,13 @@
 
 use std::fmt::Write;
 
+mod source_map;
+pub use source_map::{Growth, Invented, Run, SourceMap};
+
 /// A range of bytes of one source file.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, PartialEq, Eq, Hash, Debug, Default, serde::Serialize, serde::Deserialize,
+)]
 pub struct Span {
     pub start: u32,
     pub end: u32,
@@ -17,6 +22,15 @@ pub struct Span {
 impl Span {
     pub fn new(start: u32, end: u32) -> Span {
         Span { start, end }
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.start == self.end
+    }
+
+    /// The same stretch in a longer text that has this one `by` bytes in.
+    pub fn moved(self, by: u32) -> Span {
+        Span::new(self.start + by, self.end + by)
     }
 
     /// The empty span at a position: where something is missing.
@@ -90,6 +104,16 @@ pub struct Help {
     pub edits: Vec<Edit>,
 }
 
+impl Help {
+    /// Change every edit, or keep none: a part of a change is not a fix.
+    fn keep_edits(&mut self, keep: impl FnMut(Edit) -> Option<Edit>) {
+        let edits = std::mem::take(&mut self.edits);
+        self.edits = (edits.into_iter().map(keep))
+            .collect::<Option<_>>()
+            .unwrap_or_default();
+    }
+}
+
 /// A place in another file that bears on an error: where the thing the
 /// error is about was declared. It carries the line it points into, so that
 /// showing it needs nothing but itself.
@@ -126,6 +150,18 @@ impl Diagnostic {
     /// Whether this is a warning, which rejects nothing.
     pub fn is_warning(&self) -> bool {
         self.code.is_warning()
+    }
+
+    /// The same diagnostic with every place it marks in its own file moved.
+    /// None if one of them has no new place.
+    pub fn moved(&self, mut to: impl FnMut(Span) -> Option<Span>) -> Option<Self> {
+        let mut d = self.clone();
+        let labels = std::iter::once(&mut d.primary).chain(&mut d.secondary);
+        let edits = d.help.iter_mut().flat_map(|help| &mut help.edits);
+        for span in (labels.map(|l| &mut l.span)).chain(edits.map(|e| &mut e.span)) {
+            *span = to(*span)?;
+        }
+        Some(d)
     }
 
     pub fn new(
@@ -210,6 +246,54 @@ impl Diagnostic {
     }
 }
 
+impl Diagnostic {
+    /// Show the names that the compiler made up as what they stand for.
+    fn rename(&mut self, names: &Names<'_>) {
+        let labels = [&mut self.primary].into_iter().chain(&mut self.secondary);
+        let texts = [&mut self.message]
+            .into_iter()
+            .chain(labels.map(|l| &mut l.text))
+            .chain(self.related.iter_mut().map(|r| &mut r.label))
+            .chain(&mut self.notes)
+            .chain(self.help.iter_mut().map(|h| &mut h.text));
+        for text in texts {
+            if let Some(shown) = renamed(text, names) {
+                *text = shown;
+            }
+        }
+        // What such a name is shown as is not what a program would write.
+        for help in &mut self.help {
+            help.keep_edits(|e| renamed(&e.replacement, names).is_none().then_some(e));
+        }
+    }
+}
+
+/// What the names that the compiler made up are shown as.
+pub type Names<'a> = dyn Fn(&str) -> Option<String> + 'a;
+
+/// The text with each word that `names` knows replaced.
+fn renamed(text: &str, names: &Names<'_>) -> Option<String> {
+    let part = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let mut out: Option<String> = None;
+    let (mut done, mut rest) = (0, 0);
+    while let Some(start) = text[rest..].find(part).map(|i| rest + i) {
+        let end = text[start..].find(|c| !part(c));
+        rest = end.map_or(text.len(), |i| start + i);
+        let word = &text[start..rest];
+        if Invented::spelled(word)
+            && let Some(shown) = names(word)
+        {
+            let out = out.get_or_insert_default();
+            out.push_str(&text[done..start]);
+            out.push_str(&shown);
+            done = rest;
+        }
+    }
+    let mut out = out?;
+    out.push_str(&text[done..]);
+    Some(out)
+}
+
 /// What the compiler generated into a file after its text as written,
 /// such as the implementation a derive asks for, with the source each
 /// generated item comes from. Generated text is never shown: a
@@ -287,6 +371,8 @@ pub struct Source<'a> {
     pub text: &'a str,
     line_starts: Vec<u32>,
     expansion: Option<&'a Expansion>,
+    map: Option<&'a SourceMap>,
+    names: Option<&'a Names<'a>>,
 }
 
 impl<'a> Source<'a> {
@@ -300,22 +386,66 @@ impl<'a> Source<'a> {
         }
     }
 
+    /// A file that was rewritten before it was checked, shown as `text`,
+    /// which is how it was written. The expansion followed the rewriting,
+    /// so its places are in the rewritten text.
+    pub fn rewritten(
+        name: &'a str,
+        text: &'a str,
+        expansion: Option<&'a Expansion>,
+        map: &'a SourceMap,
+    ) -> Self {
+        Self {
+            map: Some(map),
+            expansion,
+            ..Self::new(name, text)
+        }
+    }
+
+    /// The same file, in a program where the compiler made up names.
+    pub fn naming(self, names: &'a Names<'a>) -> Self {
+        Self {
+            names: Some(names),
+            ..self
+        }
+    }
+
     /// Where a place is shown: a generated one at its origin.
     pub fn shown(&self, span: Span) -> Span {
-        match self.expansion {
+        let span = match self.expansion {
             Some(e) if span.start >= e.written => {
                 e.origin(span.start).map_or(Span::at(e.written), |o| o.at)
             }
             _ => span,
-        }
+        };
+        self.map.map_or(span, |m| m.shown(span))
     }
 
-    /// The diagnostic as it is shown: generated places at their origin.
+    /// The diagnostic as it is shown: generated places at their origin, and
+    /// invented names as what they stand for. An edit that has no place in
+    /// the written text is dropped.
     pub fn anchor<'d>(&self, d: &'d Diagnostic) -> std::borrow::Cow<'d, Diagnostic> {
-        match self.expansion {
+        let mut d = match self.expansion {
             Some(e) => std::borrow::Cow::Owned(e.anchor(d)),
             None => std::borrow::Cow::Borrowed(d),
+        };
+        if let Some(map) = self.map {
+            let d = d.to_mut();
+            d.primary.span = map.shown(d.primary.span);
+            for label in &mut d.secondary {
+                label.span = map.shown(label.span)
+            }
+            for help in &mut d.help {
+                help.keep_edits(|edit| {
+                    let span = map.editable(edit.span, self.text)?;
+                    Some(Edit { span, ..edit })
+                });
+            }
         }
+        if let Some(names) = self.names {
+            d.to_mut().rename(names);
+        }
+        d
     }
 
     pub fn new(name: &'a str, text: &'a str) -> Source<'a> {
@@ -331,6 +461,8 @@ impl<'a> Source<'a> {
             text,
             line_starts,
             expansion: None,
+            map: None,
+            names: None,
         }
     }
 

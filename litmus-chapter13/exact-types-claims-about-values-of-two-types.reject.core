@@ -1,0 +1,84 @@
+#[plain]
+struct Pair { a: bool, b: bool }
+
+struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
+
+#[plain]
+struct Abort { _seal: () }
+
+#[plain]
+struct Tok { _seal: () }
+
+#[linear]
+struct LinTok { _seal: () }
+
+#[plain]
+struct Tag<; i: Nat> { b: bool }
+
+#[plain]
+struct Other<; i: Nat> { b: bool }
+
+#[plain]
+struct Right<A; v: A> {  }
+
+#[plain]
+struct Tried<; i: Nat, h: Eq.{1} Nat i i> { b: bool }
+
+#[plain]
+struct Kept<; R: Sort 1> {  }
+
+#[plain]
+struct Wrap<T> { v: T }
+
+enum Opt { None, Some(bool) }
+
+trait Flag {
+    interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
+    type Out;
+    fn get(x: &Self) -> (result: val bool);
+}
+
+impl Flag for Pair {
+    witness := Bool.true;
+    type Out = bool;
+    get = pair_get;
+}
+
+fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
+
+fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
+
+fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn takes_true<; p: True>() -> (result: val bool);
+
+fn fresh_tag() -> (result: val Tag<; k>; k: Nat);
+
+#[intrinsic(abort)]
+fn abort(_: &Abort) -> (result: val !);
+
+#[erased]
+fn pass(t: Tok) -> (result: val Tok);
+
+fn pair_get(x: &Pair) -> (result: val bool) {
+    return (copy x.a)
+}
+
+fn same<T, U>(; h: Eq.{2} ExactType (T::exact PUnit.{1}) (U::exact PUnit.{1})) -> (result: val bool) {
+    return (true)
+}
+
+fn main<; n: Nat, f: (_: Nat) -> Nat>() -> (result: val bool) {
+    var r: bool;
+    r := same<Right<Nat; 0>, Right<Bool; Bool.false>>(; @a2cf0ee9);
+    return (copy r)
+}
+
+@de209a50 := ExactType.Value Nat (fun _: Nat => PUnit.{1}) (fun _: Nat => PUnit.unit.{1})
+@e83f6291 := ExactType.Apply (ExactType.Name 15) @de209a50
+@2fb6b5ef := ExactType.Apply @e83f6291 (ExactType.Name 0)
+@5ce465a0 := ExactType.Apply (ExactType.Name 1453467330676) @2fb6b5ef
+@41ffed8c := ExactType.Apply @5ce465a0 (ExactType.Value #0 (fun _: #0 => Nat) (fun _: #0 => 0))
+@0e3d5ea2 := fun _: Sort 1 => @41ffed8c
+@30b39a11 := @0e3d5ea2 PUnit.{1}
+@a2cf0ee9 := Eq.refl.{2} ExactType @30b39a11

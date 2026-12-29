@@ -1,7 +1,6 @@
 //! The multiply-and-rotate hash used by rustc, for the in-memory indexes.
 //! Keys are terms of the program being compiled, not chosen by an adversary
-//! who gains anything from collisions. (The stored indexes use FNV-1a,
-//! which the Lean model computes too.)
+//! who gains anything from collisions. No hash is written to a file.
 
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
@@ -61,26 +60,25 @@ pub type FxMap<K, V> = HashMap<K, V, BuildHasherDefault<FxHasher>>;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::terms::Node;
     use std::collections::HashSet;
     use std::hash::BuildHasher;
 
-    /// Nodes that differ in one operand only, as one function applied to
-    /// many arguments, spread over the low bits.
+    /// Keys that differ in one word only, as one function applied to many
+    /// arguments, spread over the low bits.
     #[test]
-    fn each_operand_reaches_the_low_bits() {
-        let slot = |n: Node| BuildHasherDefault::<FxHasher>::default().hash_one(n) & 0xfff;
-        for operand in 0..3 {
+    fn each_word_reaches_the_low_bits() {
+        let slot = |key: [u32; 4]| BuildHasherDefault::<FxHasher>::default().hash_one(key) & 0xfff;
+        for word in 0..4 {
             let slots: HashSet<u64> = (0..4096)
                 .map(|i| {
-                    let mut ops = [7, 7, 7];
-                    ops[operand] = i;
-                    slot(Node { tag: 3, ops })
+                    let mut key = [3, 7, 7, 7];
+                    key[word] = i;
+                    slot(key)
                 })
                 .collect();
             // Random slots would be about 2,589 different ones. Without the
-            // rotation the second operand reaches 32.
-            assert!(slots.len() > 1000, "operand {operand}: {}", slots.len());
+            // rotation the second word reaches 32.
+            assert!(slots.len() > 1000, "word {word}: {}", slots.len());
         }
     }
 }

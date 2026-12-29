@@ -6,7 +6,7 @@ fn get_or_put<T>(p: &mut Slot<T>, next: T) -> (out: &mut T)
     gives(@(match p { Slot::Full(v) => out === v, Slot::Empty => out === next }),
           @(final!(p) === Slot<T>::Full(final!(out)))) {
     match &mut p {
-        Slot::Full(x) => { next; x },
+        Slot::Full(x) => { let _ = next; x },
         Slot::Empty => {
             p = Slot::Full(next);
             match &mut p { Slot::Full(v) => v, Slot::Empty => unreachable(_) }

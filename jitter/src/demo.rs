@@ -1,9 +1,8 @@
 //! A small unary language used by the example CLI and engine tests.
-use crate::{Bytes, ChannelCompiler, Function, Program, hash, valid_name};
+use crate::{Bytes, Function, Program, hash, valid_name};
 use anyhow::{Context, Result, bail, ensure};
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-mod llvm;
+mod native;
 
 pub const EXAMPLE: &str = include_str!("../examples/demo.jit");
 pub fn program(text: &str) -> Result<Program> {
@@ -30,41 +29,26 @@ pub fn program(text: &str) -> Result<Program> {
     )
 }
 
-#[derive(Serialize, Deserialize)]
-enum Op {
+enum Op<'a> {
     Add(u64),
     Mul(u64),
-    Call(String),
-    IfZero(String, String),
+    Call(&'a str),
+    IfZero(&'a str, &'a str),
 }
-fn erase(f: &Function) -> Result<Bytes> {
+fn parse(f: &Function) -> Result<Vec<Op<'_>>> {
     let mut ops = vec![];
     for stmt in std::str::from_utf8(f.source())?.split('|') {
         let words = stmt.split_whitespace().collect::<Vec<_>>();
         let op = match words.as_slice() {
             ["add", n] => Op::Add(n.parse()?),
             ["mul", n] => Op::Mul(n.parse()?),
-            ["call", name] if valid_name(name) => Op::Call(name.to_string()),
-            ["ifzero", a, b] if valid_name(a) && valid_name(b) => {
-                Op::IfZero(a.to_string(), b.to_string())
-            }
+            ["call", name] if valid_name(name) => Op::Call(name),
+            ["ifzero", a, b] if valid_name(a) && valid_name(b) => Op::IfZero(a, b),
             _ => bail!("invalid demo instruction {stmt:?}"),
         };
         ops.push(op);
     }
-    Ok(serde_json::to_vec(&ops)?.into())
+    Ok(ops)
 }
 
-pub fn compiler() -> ChannelCompiler {
-    let source_hash = blake3::hash(include_bytes!("demo.rs"));
-    let (client, mut requests) =
-        ChannelCompiler::channel(format!("demo-parser-json-1/{source_hash}"), 32);
-    tokio::spawn(async move {
-        while let Some(request) = requests.recv().await {
-            let _ = request.reply.send(erase(&request.function));
-        }
-    });
-    client
-}
-
-pub use llvm::Llvm;
+pub use native::Native;

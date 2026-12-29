@@ -2188,8 +2188,8 @@ fn a_quantifier_binds_by_position_across_an_implication() {
     let p = checks(&[d]);
     let sig = &p.fns.iter().find(|f| f.0 == "app::f").unwrap().1;
     let pi = |d: c::TmTree, b: c::TmTree| c::TmTree::Pi {
-        domain: Box::new(d),
-        body: Box::new(b),
+        domain: Arc::new(d),
+        body: Arc::new(b),
     };
     // Under the implication's own binder, `k` is one further out.
     let expected = pi(
@@ -2256,8 +2256,8 @@ fn mixed_operands_meet_at_int_and_a_bool_is_compared_to_true() {
         k::c("Bool.true", &[]),
     );
     let pi = |d: c::TmTree, b: c::TmTree| c::TmTree::Pi {
-        domain: Box::new(d),
-        body: Box::new(b),
+        domain: Arc::new(d),
+        body: Arc::new(b),
     };
     let expected = k::and_prop(pi(le.clone(), is.clone()), pi(is, le));
     let sig = &p.fns.iter().find(|f| f.0 == "app::g").unwrap().1;
@@ -2800,22 +2800,22 @@ fn a_logic_if_on_a_decided_proposition_tests_its_decider() {
     let decided = |i| k::nat_op("Nat.beq", x(i), k::nat(0));
     let bool_ty = || k::c("Bool", &[]);
     let motive = c::TmTree::Lam {
-        domain: Box::new(bool_ty()),
-        body: Box::new(c::TmTree::Pi {
-            domain: Box::new(k::eq(bool_ty(), decided(1), x(0))),
-            body: Box::new(k::c("Nat", &[])),
+        domain: Arc::new(bool_ty()),
+        body: Arc::new(c::TmTree::Pi {
+            domain: Arc::new(k::eq(bool_ty(), decided(1), x(0))),
+            body: Arc::new(k::c("Nat", &[])),
         }),
     };
     let arm = |value, body| c::TmTree::Lam {
-        domain: Box::new(c::TmTree::IsBool {
-            t: Box::new(decided(0)),
+        domain: Arc::new(c::TmTree::IsBool {
+            t: Arc::new(decided(0)),
             value,
         }),
-        body: Box::new(body),
+        body: Arc::new(body),
     };
     let value = c::TmTree::Lam {
-        domain: Box::new(k::c("Nat", &[])),
-        body: Box::new(k::apps(
+        domain: Arc::new(k::c("Nat", &[])),
+        body: Arc::new(k::apps(
             k::c("Bool.rec", &[1]),
             [
                 motive,
@@ -2889,8 +2889,8 @@ fn a_logic_fn_is_a_definition_and_a_call_its_application() {
     assert_eq!(
         d.value,
         k::lower_closed(&c::TmTree::Lam {
-            domain: Box::new(k::c("Nat", &[])),
-            body: Box::new(k::nat_op(
+            domain: Arc::new(k::c("Nat", &[])),
+            body: Arc::new(k::nat_op(
                 "Nat.add",
                 c::TmTree::Bound { i: 0 },
                 c::TmTree::Bound { i: 0 }
@@ -3309,17 +3309,17 @@ fn a_logical_field_is_its_recursors_projection() {
         .expect("defined");
     let credits = || k::c("app::Credits", &[]);
     let value = c::TmTree::Lam {
-        domain: Box::new(credits()),
-        body: Box::new(k::apps(
+        domain: Arc::new(credits()),
+        body: Arc::new(k::apps(
             k::c("app::Credits.rec", &[1]),
             [
                 c::TmTree::Lam {
-                    domain: Box::new(credits()),
-                    body: Box::new(k::c("Nat", &[])),
+                    domain: Arc::new(credits()),
+                    body: Arc::new(k::c("Nat", &[])),
                 },
                 c::TmTree::Lam {
-                    domain: Box::new(k::c("Nat", &[])),
-                    body: Box::new(c::TmTree::Bound { i: 0 }),
+                    domain: Arc::new(k::c("Nat", &[])),
+                    body: Arc::new(c::TmTree::Bound { i: 0 }),
                 },
                 c::TmTree::Bound { i: 0 },
             ],
@@ -3386,23 +3386,23 @@ fn a_logic_match_is_the_recursor() {
     let opt = || k::app(k::c("app::Opt", &[]), nat());
     // None: `other` is `Opt.None Nat`, and the body is 0.
     let none = c::TmTree::LetE {
-        ty: Box::new(opt()),
-        value: Box::new(k::app(k::c("app::Opt.None", &[]), nat())),
-        body: Box::new(k::nat(0)),
+        ty: Arc::new(opt()),
+        value: Arc::new(k::app(k::c("app::Opt.None", &[]), nat())),
+        body: Arc::new(k::nat(0)),
     };
     let some = c::TmTree::Lam {
-        domain: Box::new(nat()),
-        body: Box::new(c::TmTree::Bound { i: 0 }),
+        domain: Arc::new(nat()),
+        body: Arc::new(c::TmTree::Bound { i: 0 }),
     };
     let value = c::TmTree::Lam {
-        domain: Box::new(opt()),
-        body: Box::new(k::apps(
+        domain: Arc::new(opt()),
+        body: Arc::new(k::apps(
             k::c("app::Opt.rec", &[1]),
             [
                 nat(),
                 c::TmTree::Lam {
-                    domain: Box::new(opt()),
-                    body: Box::new(nat()),
+                    domain: Arc::new(opt()),
+                    body: Arc::new(nat()),
                 },
                 none,
                 some,
@@ -3489,8 +3489,8 @@ fn a_logic_match_on_a_recursive_type_skips_the_hypothesis() {
         .expect("defined");
     let (nat, nats) = (|| k::c("Nat", &[]), || k::c("app::Nats", &[]));
     let lam = |d: c::TmTree, b: c::TmTree| c::TmTree::Lam {
-        domain: Box::new(d),
-        body: Box::new(b),
+        domain: Arc::new(d),
+        body: Arc::new(b),
     };
     // Cons: fun (h: Nat) (t: Nats) (ih: Nat) => h
     let cons = lam(nat(), lam(nats(), lam(nat(), c::TmTree::Bound { i: 2 })));
@@ -3587,12 +3587,7 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
     let open = b.func("app::open", vec![(a, t::Mode::Val)], account, body);
     let p = checks(&[logical_adt(false), account_decl, open]);
     let s = p.structs.iter().find(|s| s.name == "app::Account").unwrap();
-    assert_eq!(
-        s.fields[1].1,
-        c::Ty::Logical {
-            ty: lt(k::c("app::Credits", &[]))
-        }
-    );
+    assert_eq!(s.fields[1].1, c::Ty::logical(lt(k::c("app::Credits", &[]))));
     let text = show(body_of(&p, "app::open"));
     assert!(text.contains("app::Credits.mk"), "{text}");
 }
@@ -3698,8 +3693,8 @@ fn a_structural_recursive_call_is_the_induction_hypothesis() {
         .expect("defined");
     let (nat, nats) = (|| k::c("Nat", &[]), || k::c("app::Nats", &[]));
     let lam = |d: c::TmTree, b: c::TmTree| c::TmTree::Lam {
-        domain: Box::new(d),
-        body: Box::new(b),
+        domain: Arc::new(d),
+        body: Arc::new(b),
     };
     // Cons: fun (h: Nat) (t: Nats) (ih: Nat) => ih + 1
     let cons = lam(
@@ -3996,33 +3991,40 @@ fn semantic_holding_keeps_issuer_binding_seal_and_erasure() {
         phantom: false,
         maybe_linear: false,
     };
+    let st = &mut c::new_store();
+    // the model at the model types of both parameters
+    let model = |st: &mut Store, name: &str| {
+        let params = ["S", "K"].map(|a| c::tree::var(&c::kernel::model_name(a)));
+        c::tree::id(st, &c::tree::apps(c::tree::c(name, &[]), params))
+    };
     let source = c::StructDecl {
         name: "lib::Holding".into(),
         c_abi: false,
         type_params: vec![param("S", c::Bound::new("Charter")), param("K", issuer)],
         indices: vec![("x".into(), c::LogicalTy::None)],
+        proof_indices: vec![],
         fields: vec![("_seal".into(), c::Ty::unit())],
         proofs: vec![],
         plain: true,
         linear: false,
         copy: false,
         drop: None,
-        model: Some("lib::Holding.model".into()),
+        model: Some(model(st, "lib::Holding.model")),
         own: None,
         phantom: true,
         sealed: Some("lib".into()),
         align: None,
     };
     // Merely spelling a type Holding cannot opt in.
-    assert!(env.semantic_record(&source).is_none());
+    assert!(env.semantic_record(st, &source).is_none());
     env.lifted_models.insert(
         "lib::Holding.model".into(),
         "$semantic.lib::Holding.model".into(),
     );
-    let derived = env.semantic_record(&source).unwrap();
+    let derived = env.semantic_record(st, &source).unwrap();
     let mut expected = source;
     expected.name = "$semantic.lib::Holding".into();
-    expected.model = Some("$semantic.lib::Holding.model".into());
+    expected.model = Some(model(st, "$semantic.lib::Holding.model"));
     expected.type_params[0].bounds[0].r#trait = "$semantic.Charter".into();
     expected.type_params[1].bounds[0].r#trait = "$semantic.lib::Corp".into();
     assert_eq!(derived, expected);
@@ -4052,9 +4054,7 @@ fn semantic_access_is_selected_by_the_memory_item_and_keeps_the_stake() {
     );
     e.large_types.insert("Record".into());
     let st = &mut c::new_store();
-    let stake = c::Ty::Logical {
-        ty: trees::prop(st, &c::tree::c("Record", &[])),
-    };
+    let stake = c::Ty::logical(trees::prop(st, &c::tree::c("Record", &[])));
     let issuer = c::Ty::Named {
         name: "lib::Ledger".into(),
         args: vec![],
@@ -4162,6 +4162,7 @@ fn specialized_projection_selects_only_the_matching_issuer_interface() {
             wheres: vec![],
             supers: vec![],
             families: BTreeMap::new(),
+            projections: Default::default(),
             assocs: vec![],
             defaults: BTreeMap::new(),
             laws: BTreeSet::new(),
@@ -4195,6 +4196,71 @@ fn specialized_projection_selects_only_the_matching_issuer_interface() {
             }
         );
     }
+}
+
+#[test]
+fn a_member_read_through_the_interface_is_its_projection_at_the_arguments() {
+    use c::tree::{app, apps, bound, c, pi, var};
+    let env = Env::empty(64);
+    let carrier = app(c("List", &[]), var("Self"));
+    let interface = Interface {
+        name: "Bag.interface".into(),
+        params: vec!["Self".into(), "Item".into()],
+        members: vec![
+            ("empty".into(), carrier.clone()),
+            ("add".into(), pi(var("Item"), carrier)),
+            // its type names an earlier member and a parameter
+            (
+                "law".into(),
+                pi(
+                    var("Item"),
+                    apps(var(&logic::field_var("add")), [bound(0), var("Self")]),
+                ),
+            ),
+        ],
+        wheres: vec![],
+        supers: vec![],
+        families: BTreeMap::new(),
+        projections: Default::default(),
+        assocs: vec![],
+        defaults: BTreeMap::new(),
+        laws: BTreeSet::from(["law".into()]),
+    };
+    // An argument may name another parameter, and a binder of the caller.
+    for args in [[var("Item"), var("Self")], [bound(0), c("Nat", &[])]] {
+        for at in 0..interface.members.len() {
+            let witness = app(var("dict"), bound(1));
+            let expected = logic::project_field(
+                &env,
+                (&interface.name, &interface.params),
+                &interface.members,
+                &[false, false, true],
+                &args,
+                at,
+                witness.clone(),
+            );
+            let read = interface.projection(&env, &args, at, witness);
+            assert_eq!(read, expected, "member {at}");
+        }
+    }
+}
+
+/// A session edits a helper: what it was when it was opened is forgotten.
+#[test]
+fn a_withdrawn_declaration_takes_the_opened_helpers_with_it() {
+    let mut env = Env::empty(64);
+    let key = || OpenedHelper {
+        name: "helper".into(),
+        args: vec![c::tree::c("Stake", &[])],
+        fuel: 16,
+    };
+    let opened = |env: &Env| env.opened.0.lock().unwrap().contains_key(&key());
+    let helper = c::tree::c("Nat", &[]);
+    env.opened.0.lock().unwrap().insert(key(), helper);
+    env.withdraw(&[]);
+    assert!(opened(&env));
+    env.withdraw(&["helper".into()]);
+    assert!(!opened(&env));
 }
 
 #[test]

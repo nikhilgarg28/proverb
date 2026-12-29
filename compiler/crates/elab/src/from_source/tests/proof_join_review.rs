@@ -113,6 +113,7 @@ fn join_with_common_fact() -> (super::Store, super::c::Program) {
 #[test]
 fn shared_placeholder_cannot_turn_a_jump_proof_into_a_proposition() {
     use super::c;
+    use c::check::Passes;
     use c::terms::{Terms, View};
     let (mut st, mut program) = join_with_common_fact();
     let original = program.clone();
@@ -153,20 +154,53 @@ fn shared_placeholder_cannot_turn_a_jump_proof_into_a_proposition() {
     assert_eq!(before, program);
 
     // A failed parallel check must not publish a replayable solution.
-    let mut live = c::check::FillingSession::new(crate::from_typed::FactSearch, None);
-    for workers in [3, 1] {
-        let err = live
-            .check_and_fill(&mut st, &mut program, workers)
+    for passes in [Passes::One, Passes::Two] {
+        let mut live =
+            c::check::FillingSession::new(crate::from_typed::FactSearch, None).with_passes(passes);
+        for workers in [3, 1] {
+            let err = live
+                .check_and_fill(&mut st, &mut program, workers)
+                .unwrap_err();
+            assert_eq!(err.rule, c::error::Rule::CheckJoin);
+            assert_eq!(before, program);
+        }
+        let mut repaired = original.clone();
+        live.check_and_fill(&mut st, &mut repaired, 3).unwrap();
+        assert_eq!(repaired, valid);
+        let mut replay = original.clone();
+        assert!(live.check_and_fill(&mut st, &mut replay, 1).unwrap() > 0);
+        assert_eq!(replay, valid);
+    }
+}
+
+/// Two jumps that leave one hole for their proofs would share the proofs
+/// of the last.
+#[test]
+fn two_jumps_cannot_leave_one_hole_for_their_proofs() {
+    use super::c;
+    use c::check::Passes;
+    use c::terms::{Terms, View};
+    let (mut st, mut program) = join_with_common_fact();
+    let last = program.bodies.len() - 1;
+    let mut first = None;
+    program.bodies[last].1.each_mut(&mut |stmt| {
+        if let c::Stmt::Jump { args, .. } = stmt
+            && let Some(c::LArg::Term { t }) = args.last_mut()
+            && matches!(st.tm_view(*t), View::Hole { .. })
+        {
+            *t = *first.get_or_insert(*t);
+        }
+    });
+    let before = program.clone();
+    for passes in [Passes::One, Passes::Two] {
+        let search = &crate::from_typed::FactSearch;
+        let err = c::check::check_and_fill_indexed(&mut st, &mut program, search, passes, None, 1)
+            .map(drop)
             .unwrap_err();
         assert_eq!(err.rule, c::error::Rule::CheckJoin);
+        assert_eq!(err.detail, "two jumps leave one hole for the common facts");
         assert_eq!(before, program);
     }
-    let mut repaired = original.clone();
-    live.check_and_fill(&mut st, &mut repaired, 3).unwrap();
-    assert_eq!(repaired, valid);
-    let mut replay = original;
-    assert!(live.check_and_fill(&mut st, &mut replay, 1).unwrap() > 0);
-    assert_eq!(replay, valid);
 }
 
 #[test]
@@ -223,9 +257,18 @@ fn a_search_cannot_supply_the_proposition_as_its_own_jump_proof() {
     }
 
     let (mut st, mut p) = join_with_common_fact();
-    let err = c::check::check_and_fill(&mut st, &mut p, &WrongProof, None, 1).unwrap_err();
-    assert_eq!(err.rule, c::error::Rule::CheckJoin);
+    let mut one = p.clone();
+    for passes in [c::check::Passes::One, c::check::Passes::Two] {
+        let err = c::check::check_and_fill_indexed(&mut st, &mut p, &WrongProof, passes, None, 1)
+            .map(drop)
+            .unwrap_err();
+        assert_eq!(err.rule, c::error::Rule::CheckJoin);
+        assert_eq!(err.cause, Some(c::error::Cause::JoinProof));
+    }
     crate::from_typed::fill_holes(&mut st, &mut p).unwrap();
+    let passes = c::check::Passes::One;
+    c::check::check_and_fill_indexed(&mut st, &mut one, &FactSearch, passes, None, 1).unwrap();
+    assert_eq!(one, p);
 }
 
 #[test]

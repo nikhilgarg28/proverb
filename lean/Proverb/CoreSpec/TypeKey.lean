@@ -175,7 +175,7 @@ theorem enc_tag {b : CTy Tm LT} {k : α} (h : genc A b = some k) :
   | .tuple ts [], h =>
     simp only [genc, enc, Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; exact ⟨_, rfl⟩
   | .tuple ts (_ :: _), h => simp [genc, enc] at h
-  | .fnPtr .., h | .externFn .., h | .assoc .., h | .param _, h | .logical _, h | .any .., h =>
+  | .fnPtr .., h | .externFn .., h | .assoc .., h | .param _, h | .logical .., h | .any .., h =>
     simp [genc, enc] at h
 
 theorem enc_head (L : A.Lawful) {b : CTy Tm LT} {hd : Nat} {ps : List α}
@@ -218,7 +218,7 @@ theorem enc_inj (L : A.Lawful) :
     | .int .., _, ht | .bool, _, ht | .char, _, ht | .float _, _, ht | .str, _, ht
     | .never, _, ht | .ptr _, _, ht | .array .., _, ht | .slice _, _, ht | .tuple .., _, ht
     | .fnPtr .., _, ht | .externFn .., _, ht | .assoc .., _, ht | .param _, _, ht
-    | .logical _, _, ht | .any .., _, ht | .const _, _, ht => simp [tag] at ht
+    | .logical .., _, ht | .any .., _, ht | .const _, _, ht => simp [tag] at ht
   | .named _ _ (_ :: _) _, _, _, ha, _ => by simp [genc, enc] at ha
   | .ptr t, b, k, ha, hb => by
     simp only [genc, enc, Option.map_eq_some_iff] at ha
@@ -235,7 +235,7 @@ theorem enc_inj (L : A.Lawful) :
     | .named .., _, ht | .int .., _, ht | .bool, _, ht | .char, _, ht | .float _, _, ht
     | .str, _, ht | .never, _, ht | .array .., _, ht | .slice _, _, ht | .tuple .., _, ht
     | .fnPtr .., _, ht | .externFn .., _, ht | .assoc .., _, ht | .param _, _, ht
-    | .logical _, _, ht | .any .., _, ht | .const _, _, ht => simp [tag] at ht
+    | .logical .., _, ht | .any .., _, ht | .const _, _, ht => simp [tag] at ht
   | .slice t, b, k, ha, hb => by
     simp only [genc, enc, Option.map_eq_some_iff] at ha
     obtain ⟨k1, h1, rfl⟩ := ha
@@ -251,7 +251,7 @@ theorem enc_inj (L : A.Lawful) :
     | .named .., _, ht | .int .., _, ht | .bool, _, ht | .char, _, ht | .float _, _, ht
     | .str, _, ht | .never, _, ht | .array .., _, ht | .ptr _, _, ht | .tuple .., _, ht
     | .fnPtr .., _, ht | .externFn .., _, ht | .assoc .., _, ht | .param _, _, ht
-    | .logical _, _, ht | .any .., _, ht | .const _, _, ht => simp [tag] at ht
+    | .logical .., _, ht | .any .., _, ht | .const _, _, ht => simp [tag] at ht
   | .array t (.lit n), b, k, ha, hb => by
     simp only [genc, enc, Option.map_eq_some_iff] at ha
     obtain ⟨k1, h1, rfl⟩ := ha
@@ -269,7 +269,7 @@ theorem enc_inj (L : A.Lawful) :
     | .named .., _, ht | .int .., _, ht | .bool, _, ht | .char, _, ht | .float _, _, ht
     | .str, _, ht | .never, _, ht | .slice _, _, ht | .ptr _, _, ht | .tuple .., _, ht
     | .fnPtr .., _, ht | .externFn .., _, ht | .assoc .., _, ht | .param _, _, ht
-    | .logical _, _, ht | .any .., _, ht | .const _, _, ht => simp [tag] at ht
+    | .logical .., _, ht | .any .., _, ht | .const _, _, ht => simp [tag] at ht
   | .array _ (.param _), _, _, ha, _ | .const (.param _), _, _, ha, _ => by simp [genc, enc] at ha
   | .const (.lit n), b, k, ha, hb => by
     simp only [genc, enc, Option.some.injEq] at ha
@@ -296,7 +296,7 @@ theorem enc_inj (L : A.Lawful) :
     | .named .., _, ht | .int .., _, ht | .bool, _, ht | .char, _, ht | .float _, _, ht
     | .str, _, ht | .never, _, ht | .slice _, _, ht | .ptr _, _, ht | .array .., _, ht
     | .fnPtr .., _, ht | .externFn .., _, ht | .assoc .., _, ht | .param _, _, ht
-    | .logical _, _, ht | .any .., _, ht | .const _, _, ht => simp [tag] at ht
+    | .logical .., _, ht | .any .., _, ht | .const _, _, ht => simp [tag] at ht
   | .tuple _ (_ :: _), _, _, ha, _ => by simp [genc, enc] at ha
   | .int w s z, b, k, ha, hb => by
     simp only [genc, enc, Option.some.injEq] at ha
@@ -328,7 +328,7 @@ theorem enc_inj (L : A.Lawful) :
     have ht := enc_head L hb
     cases b <;> simp [tag] at ht <;> rfl
   | .fnPtr .., _, _, ha, _ | .externFn .., _, _, ha, _ | .assoc .., _, _, ha, _
-  | .param _, _, _, ha, _ | .logical _, _, _, ha, _ | .any .., _, _, ha, _ => by
+  | .param _, _, _, ha, _ | .logical .., _, _, ha, _ | .any .., _, _, ha, _ => by
     simp [genc, enc] at ha
 
 theorem encs_inj (L : A.Lawful) : ∀ (as bs : List (CTy Tm LT)) (ks : List α),
@@ -380,7 +380,7 @@ theorem enc_ground (p : String → Option α) :
     simpa [genc, enc] using h
   | .named _ _ (_ :: _) _, _, h | .array _ (.param _), _, h | .const (.param _), _, h
   | .tuple _ (_ :: _), _, h
-  | .fnPtr .., _, h | .externFn .., _, h | .assoc .., _, h | .param _, _, h | .logical _, _, h
+  | .fnPtr .., _, h | .externFn .., _, h | .assoc .., _, h | .param _, _, h | .logical .., _, h
   | .any .., _, h => by simp [genc, enc] at h
 
 theorem encs_ground (p : String → Option α) :

@@ -1,0 +1,17 @@
+{
+  "question": "Can the body of a user's block wait, if the block holds `Suspend` until its end?",
+  "spec": [
+    "ops.using.needs"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::lifetime::Scope;\nuse std::sync::{Receiver, Stop};\n\n#[derive(Logical)]\npub struct Entry {}\n\npub struct Quietly {}\nimpl Scope for Quietly {\n    type Key = Entry;\n    type Inside<k: Entry> = ();\n    type Held<k: Entry> = ();\n    type Needs = ();\n    type NeedsMut = ();\n    type Holds = Suspend;\n    logic fn entered<k: Entry>(s: ModelOf<Quietly>, x: ()) -> Prop { true }\n    fn enter(&self) -> (k: Entry, x: ()) needs(&Needs, &mut NeedsMut, &mut Holds)\n        gives(Held<k>, @(Self::entered<k>(self, x))) { (Entry {}, ()) }\n    fn exit<k: Entry>(&self) needs(Held<k>, &Needs, &mut NeedsMut, &mut Holds) {}\n}\n\nfn work(q: &Quietly, inbox: &mut Receiver<u32>) -> Result<u32, Stop> needs(&mut Suspend) {\n    using q { inbox.recv() }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Suspend"
+  }
+}
