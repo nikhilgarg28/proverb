@@ -1,6 +1,6 @@
 # RFC 0193: What a claim to memory says of its types
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/what-a-claim-says-of-its-types.md
 - **Supersedes:** none
 
@@ -48,13 +48,13 @@ pub trait SendOnly: Corp {
         v: View, x: Self::Stake, l: Loc, r: Rec,
         h: @(Self::books(v, x)),
         at: @((v.recs)(l) === Option::Some(r)),
-        plain: @(r.steps === false),
     ) -> @(sends(r));
 }
 ```
 
-`sends(r)` is a new statement of `foundation`: the value in the record `r` has a type with `Send`. It follows from
-`T: Send` for the record of a `T`, and from nothing else.
+`sends(r)` is a new statement of `foundation`: the value in the record `r` may be used on every thread. It holds for
+the record of a `T` with `Send`, and for a place for atomic steps, which holds a number or a pointer. Nothing else
+shows it.
 
 `Counted`, the memory behind `Arc` and `Weak`, is such a Corp. Its functions that store a value now ask for a `T` with
 `Send`, which `Arc<T>` has anyway. Locks and channels will be the same.
@@ -67,15 +67,18 @@ which types it owns, and the Corp proves that a claim keeps to what it owns. Tha
 1. **Unseen.** If a claim doesn't own a value, that value might as well not be there. So nobody can read it with that
    claim alone.
 2. **Kept.** No exchange makes a claim own a value that it didn't own.
-3. **Stays.** Nobody else changes what a claim owns, not even a part of. So nobody can put another type there after
-   the claim was sent.
-4. **Alone.** Nothing is left at a place for others to pick up (`mach.atomic.step`).
+3. **Stays.** Nobody else changes a value that a claim owns, or owns a part of. So nobody can put another type there
+   after the claim was sent.
+4. **Alone.** Nothing of value is left at a place for others to pick up (`mach.atomic.step`).
 
 A claim to such memory has `Send` if its state implements `Over` and all the types it names have `Send`. For
 `Grant<T, a, q>`, the right to a `T` that `Box` and `Vec` are built on, that type is `T`.
 
-A claim to memory that is neither lacks `Send`. So does a `Holding` of the Heap, which has no state. To send one, make
-a claim of it.
+These hold for places with atomic steps too, since such a place can become an ordinary one again.
+
+A claim to memory that is neither lacks `Send`. So does a `Holding` of the Heap, which has no state, and a `Taken`, which
+is what an atomic step took before its order is settled. To send one, make a claim of it. A kind of memory that belongs
+to one thread, as `Rc<T>` will have, says so by `Reach = OneThread` (`corp.apart`), and then no claim to it has `Send`.
 
 ### Who owns what
 
@@ -91,9 +94,11 @@ pub trait Still<K: Corp, I>: State<K::Stake, I> { .. }                  // it do
 
 `impl Over<Heap, Loc> for Full<T> { type Of = (T,); .. }` is what `Box<T, A>` rests on. `Bare`, the fourth, goes: a
 claim that owns nothing of value has an `Of` that doesn't list it. `Weak<T>` lists only a private type of std. `Still`
-isn't needed for memory that is `Exact`, where the third law says it for all claims.
+isn't needed for memory that is `Exact`, where the third and fourth laws say it for all claims.
 
-A claim whose state says nothing leads to every type, as before.
+A claim whose state says nothing leads to every type, as before. `Of` is always a tuple of types, so nobody can fill it
+with a type that stands for all of them. A permission that only trusted code makes, such as the right to a `static mut`,
+has no claim to look at and leads to its type arguments, as in RFC 0134.
 
 ### What was run
 
@@ -102,16 +107,18 @@ In a copy of std, checked by the compiler of PR 864 (type levels):
 - `Counted`'s books accept only values with `Send`, and every step on its counts still has its proof. `sends` had a
   stand-in with a body there, since the compiler can't yet declare such a statement.
 - The Heap's four laws are proved as lemmas.
-- `Over`, `Sole` and `Still` are proved for `Box`, `Over` and `Still` for `Arc` and `Weak`.
+- `Over`, `Sole` and `Still` are proved for `Box`, `Over` and `Still` for `Arc` and `Weak`. What `Over` needs for a
+  `Grant`, whole or a fraction, is a lemma: what it owns is the value in its slot.
 
-`Vec`, `Atomic`, fractions of a `Grant`, and the token `Spent`, which holds a bare `Holding` today, were not tried.
-`Spent` has to become a claim to a state that owns nothing.
+`Vec` and `Atomic` were not tried. Neither were `Spent`, `Receipt` and the arenas, which hold a bare `Holding` today.
+`Box` has a `Receipt`, so these have to become claims with a state that owns no value before the check for `Send` is
+turned on, or `Box<u32>` would lose it.
 
 The traits themselves can't be declared in std today. A trait can't yet use the members of a trait that bounds its
 parameter, such as `K::Stake`, in its laws, and the full set of the Heap's laws hits the same limit. That is the first
 step of the build.
 
-### Two corrections
+### A correction
 
 `mach.atomic.step` asked that where a deposit owns something, some other stake "allows a step" at that place. What was
 built, and what makes the deposit reachable, is that another stake owns the place. The rule now says so.
@@ -126,8 +133,10 @@ built, and what makes the deposit reachable, is that another stake owns the plac
 | `types.owner.circle` | `litmus-packages/threads/links-that-cannot-close.accept.json`, `litmus-packages/threads/circle-through-once.reject.json` |
 | `types.owner.hidden` | `litmus-packages/threads/callback-that-says-what-it-keeps.accept.json`, `litmus-packages/threads/callback-keeps-more.reject.json` |
 | `mach.atomic.step` | `litmus-packages/threads/lock-block.accept.json` |
+| `corp.apart` | `litmus-packages/threads/lent-to-a-thread.accept.json`, `litmus-packages/threads/write-from-two-threads.reject.json` |
 
-No earlier example changes its verdict. For the last three rules only the wording changes.
+No earlier example changes its verdict. The changes to the last four rules are small: they speak of claims where they
+spoke of permissions, and `corp.apart` points to `corp.send`.
 
 ## Interactions
 
@@ -140,7 +149,7 @@ No earlier example changes its verdict. For the last three rules only the wordin
 | Modules, compilation and caching | One look-up for each claim in a declaration. std has a few hundred lines of proofs more, checked when the compiler is built. |
 | C interoperability | None. |
 | Diagnostics | The error at a send names the claim and what is missing: "a `Holding` doesn't say what it owns", or the type in `Of` without `Send`. |
-| Trust model and Lean model | One new trusted statement, `sends`, with one way to show it. The Lean model of the type checker gets `corp.send`, and its model of ownership takes the three traits per claim. |
+| Trust model and Lean model | One new trusted statement, `sends`, with two ways to show it. The Lean model of the type checker gets `corp.send`, and its model of ownership takes the three traits per claim. |
 
 ## Alternatives
 
@@ -172,3 +181,6 @@ right that no signature shows. No memory is misused by that. RFC 0134 has the sa
 [The issue](../../issues/what-a-claim-says-of-its-types.md) asks the owner to accept this RFC. The build has three
 steps: traits whose laws use their parameters' members, in the compiler and the Lean model; the traits and proofs here;
 then the two checks, for `Send` and for circles.
+
+One adversarial review found no way around the two traits. It found that the first text forgot `Taken`, left out atomic
+places from `Exact`, let anyone define what `Of` may be, and didn't agree with `corp.apart`. All four are repaired.

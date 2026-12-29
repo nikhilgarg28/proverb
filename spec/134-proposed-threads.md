@@ -45,11 +45,11 @@ through a claim needs this at each byte it reaches, besides `reads`, `writes` or
 leaves the books as they are. An implementation proves that a stake allows accesses only in blocks
 of its own Corp that are born and not retired, and that the stake which a birth gives, and which a
 retire takes back, allows a plain write of every byte of the block. It also states the type
-`Corp::Reach`, which every Holding and Claim of the Corp has as a part:
+`Corp::Reach`, which every claim to memory of the Corp has as a part:
 
 - With `Reach = ()` it proves that two stakes which the books accept together, with some rest,
-  never allow two conflicting accesses. Its claims may then move to another thread, and nothing else is asked of a Corp for
-  that.
+  never allow two conflicting accesses. Its claims may then move to
+  another thread, as far as `corp.send` allows.
 - With `Reach = OneThread` (`types.class.send`) it proves nothing about threads. Its claims lack
   `Send`, so all that come from one birth stay with code that runs one step after another, on one
   thread or in fibers that move together. `Rc<T>`, `LocalMutex<T>` and `ThreadLocal<T>` are made
@@ -148,9 +148,10 @@ unless it *reaches* `std::marker::OneThread`, a type of std that has no bytes. A
 - the type of each of its parts, which is a field, a payload, a component or an element, and what
   that reaches;
 - for a closure, the type of each value that it captures, also by borrow;
-- `T`, for `Ptr<T>`, and each type argument of a permission that is no `Holding` or `Claim`;
-- for a `Holding` or a `Claim` (`corp.claim`), the types that its state names (`types.owner`), and
-  `OneThread` unless `corp.send` gives it `Send`.
+- `T`, for `Ptr<T>`, and each type argument of a permission that is no claim to memory;
+- for a claim to memory, its Corp's `Reach` (`corp.apart`), the types that its state names
+  (`types.owner`), and `OneThread` where `corp.send` does not vouch for it. The claims to memory are
+  `Holding` and `Claim` (`corp.claim`) and `Taken`, what an atomic step took (`mach.atomic.step`).
 
 So `Box<T, A>`, `Vec<T, A>` and `Ref<k, T>` lack `Send` where `T` does. `Snap<T>` and `ModelOf<T>`
 reach nothing. The compiler works this out for each instantiation, and no declaration states it.
@@ -176,27 +177,28 @@ that says who may do what (`corp.apart`).
 ## Starting and joining
 
 r[corp.send]
-A `Holding` or a `Claim` names what it leads to only in a logical argument, so it lacks `Send`
-unless its Corp says enough. There are two ways, both traits of `foundation::corp`.
+A claim to memory names what it leads to only in a logical argument, so its Corp has to vouch for
+it. There are two ways, both traits of `foundation::corp`.
 
 - `SendOnly` is for memory that several threads use. An implementation proves that every value in a
-  memory that the books accept has a type with `Send`. Then every claim to that Corp has `Send`.
+  memory that the books accept has a type with `Send`. That vouches for every claim to the Corp.
 - `Exact` is for a Corp whose claims tell only of what they own (`corp.owns`). An implementation
   proves that a claim keeps to that:
   - where a stake does not own a value, the books accept it as well, with some rest, in the same
     memory without that value;
   - if they accept `x` with a rest and `y` with the same rest, in the same memory, then `y` owns no
     value there that `x` doesn't;
-  - where a stake owns a location, the books accept it only with one record there, whatever the rest;
+  - where a stake owns a location, every memory that the books accept with it, whatever the rest, has
+    the same record there, or none in all of them;
   - no deposit owns anything (`mach.atomic.step`).
 
-  A `Claim` to such a Corp has `Send` if its state says what it owns, by `Over` (`types.owner`), and
-  each of the types in `Of` has `Send`.
+  That vouches for a `Claim` whose state says what it owns, by `Over` (`types.owner`). It then has
+  `Send` if each of the types in `Of` does. It does not vouch for a `Holding` or a `Taken`.
 
-Both leave out places for atomic steps, which hold a number or a pointer. `foundation` declares the
-trusted statement `sends(r)`, that the value of the record `r` has a type with `Send`. The one way to
-show it is that `r` is the record of a value whose type has `Send`, and nothing follows from it.
-`Counted`, the memory behind `Arc`, is `SendOnly`, and the Heap is `Exact`.
+`foundation` declares the trusted statement `sends(r)`, that the value of the record `r` may be used
+on every thread. It holds of the record of a value whose type has `Send`, and of the record of a
+place for atomic steps, which hold a number or a pointer. There is no other way to show it, and
+nothing follows from it. `Counted`, the memory behind `Arc`, is `SendOnly`, and the Heap is `Exact`.
 
 r[thread.start]
 `std::thread::spawn(job)` starts a thread that runs `job` and gives `Ok` of a `Thread<R>`, where
@@ -404,13 +406,13 @@ r[types.owner]
 A type *leads to* the type of each of its parts, which is a field, a payload, a component or an
 element. A claim to memory leads to what it owns: a `Claim` (`corp.claim`) to the types that its
 state names by `foundation::corp::Over`, and to every type if its state does not implement that
-trait. A `Holding` has no state and leads to every type.
+trait. A `Holding` and a `Taken` have no state and lead to every type.
 
-`Over` has an associated type `Of`, a tuple of types, and one proof: in every memory that the
-books accept with the state's stake, each value to which the stake *has a way* is of one of the
-types in `Of`. A stake has a way to a value that it owns (`corp.owns`), and to one that a deposit
-may own at a location that the stake owns (`mach.atomic.step`). Places for atomic steps are left
-out.
+`Over` has an associated type `Of`, which is a tuple of types and no other type, and one proof: in
+every memory that the books accept with the state's stake, each value to which the stake *has a way*
+is of one of the types in `Of`. A stake has a way to a value that it owns (`corp.owns`), and to one
+that a deposit may own at a location that the stake owns (`mach.atomic.step`). The proof leaves out
+places for atomic steps, whose number or pointer leads to nothing.
 
 A claim that leads to some type is taken to be
 
@@ -420,7 +422,9 @@ A claim that leads to some type is taken to be
   (`corp.send`) or its state implements `foundation::corp::Still`. The proof of that one is that the
   value is the same in every memory that the books accept with the state's stake.
 
-A permission is no more than its parts here, so it states nothing of its own.
+A permission that has a claim to memory as a part is no more than its parts here. Any other
+permission leads to each of its type arguments, neither shared nor open, since only trusted code
+makes one.
 
 `Box<T, A>` and `Vec<T, A>` are neither shared nor open. `Arc<T>` and `Rc<T>` are shared.
 `Mutex<T>`, `LocalMutex<T>`, `Once<T>` and an arena that is filled through `&` are open.

@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** `Rc`, `LocalMutex`, `ThreadLocal`, and the check for ownership circles
-- **Rules:** `corp.send`, `types.class.send`, `types.owner`, `types.owner.circle`, `types.owner.hidden`, `mach.atomic.step`
+- **Rules:** `corp.send`, `types.class.send`, `types.owner`, `types.owner.circle`, `types.owner.hidden`, `mach.atomic.step`, `corp.apart`
 
 ## Question
 
@@ -18,3 +18,4 @@ trusted mark that only std may set, which leaves libraries without pointer types
 
 - 2026-12-29: found while building the check of `types.owner`.
 - 2026-12-29: the proofs for the Heap, `Box`, `Arc` and `Weak` pass in a copy of std.
+- 2026-12-29: one adversarial review. Its findings are in the RFC.
