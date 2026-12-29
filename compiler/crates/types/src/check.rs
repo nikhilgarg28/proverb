@@ -4189,6 +4189,32 @@ impl<'c, 'r> Fcx<'c, 'r> {
             };
             self.check(r, Some(&exp))
         };
+        // A partial order compares the models. Keep each proof dependency
+        // on the normal checked-call path. Strict comparison also needs
+        // equivalence, recorded at the otherwise unused operator token.
+        if matches!(op, "<" | "<=" | ">" | ">=")
+            && !self.errors_since(before)
+            && self.number(lt).is_none()
+            && !matches!(self.kind(lt), Kind::Unknown | Kind::Error)
+            && !matches!(self.kind(rt), Kind::Unknown | Kind::Error)
+        {
+            let ty = self.compared_model(lt);
+            if self
+                .logic_member(site, "logic.partial_order", &[ty, ty])
+                .is_none()
+            {
+                self.no_operator(
+                    op,
+                    span,
+                    ty,
+                    "logical ordering requires `std::logical::PartialOrder`",
+                );
+            } else if matches!(op, "<" | ">")
+                && let Some(token) = site.children().find(|c| c.is_token())
+            {
+                self.logic_member(token, "logic.partial_equiv", &[ty, ty]);
+            }
+        }
         // Sameness is intrinsic. Equivalence on a non-scalar
         // logical carrier needs the same evidence as an explicit
         // call to PartialEquiv::equiv (logic.eq.equiv).
@@ -16571,6 +16597,7 @@ pub(crate) fn is_layout_fn(world: &proverb_resolve::World, id: ItemId) -> bool {
 fn logic_operator_member(item: &str) -> Option<&'static str> {
     Some(match item {
         "logic.partial_equiv" => "equiv",
+        "logic.partial_order" => "le",
         "logic.sum" => "sum",
         "logic.difference" => "difference",
         "logic.product" => "product",

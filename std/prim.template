@@ -26,7 +26,7 @@ use std::borrow::{Borrow, BorrowMut, ToOwned};
 use std::hash::Hash;
 use std::logical::congr;
 use std::logical::{
-    TotalOrder,
+    PartialOrder, TotalOrder,
     pow,
     pow_int,
     pow2,
@@ -416,7 +416,18 @@ impl {T} {
 // the primitive comparison (`ops.trait.compare`): `a < b` on two `{T}`s
 // never calls these.
 impl PartialOrd for {T} {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(@(match r {
+            Some(o) => match o {
+                Ordering::Less => <{M} as PartialOrder>::le(self, other) && !<{M} as PartialOrder>::le(other, self) && !(self == other),
+                Ordering::Equal => self == other && <{M} as PartialOrder>::le(self, other) && <{M} as PartialOrder>::le(other, self),
+                Ordering::Greater => <{M} as PartialOrder>::le(other, self) && !<{M} as PartialOrder>::le(self, other) && !(self == other),
+            },
+            None => !<{M} as PartialOrder>::le(self, other) && !<{M} as PartialOrder>::le(other, self) && !(self == other),
+        }))
+    {
+        let _dir = {M}::order_le(self, other);
+        let _rev = {M}::order_le(other, self);
         if self < other { Some(Ordering::Less) }
         else if self == other { Some(Ordering::Equal) }
         else { Some(Ordering::Greater) }
@@ -426,9 +437,9 @@ impl PartialOrd for {T} {
 impl Ord for {T} {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(@(match r {
-            Ordering::Less => <{M} as TotalOrder>::le(self,other) && !<{M} as TotalOrder>::le(other,self) && !(self == other),
-            Ordering::Equal => self == other && <{M} as TotalOrder>::le(self,other) && <{M} as TotalOrder>::le(other,self),
-            Ordering::Greater => <{M} as TotalOrder>::le(other,self) && !<{M} as TotalOrder>::le(self,other) && !(self == other),
+            Ordering::Less => <{M} as PartialOrder>::le(self,other) && !<{M} as PartialOrder>::le(other,self) && !(self == other),
+            Ordering::Equal => self == other && <{M} as PartialOrder>::le(self,other) && <{M} as PartialOrder>::le(other,self),
+            Ordering::Greater => <{M} as PartialOrder>::le(other,self) && !<{M} as PartialOrder>::le(self,other) && !(self == other),
         }))
     {
         let _dir = {M}::order_le(self, other);

@@ -19,6 +19,7 @@ use std::borrow::{Borrow, BorrowMut, ToOwned};
 use std::hash::Hash;
 use std::logical::congr;
 use std::logical::{
+    PartialOrder,
     TotalOrder,
     pow,
     pow_int,
@@ -686,7 +687,27 @@ impl Truncate<isize> for i128 {
 // the primitive comparison (`ops.trait.compare`): `a < b` on two `i128`s
 // never calls these.
 impl PartialOrd for i128 {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(
+            @(match r {
+                Some(o) => match o {
+                    Ordering::Less => <Int as PartialOrder>::le(self, other)
+                        && !<Int as PartialOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other && <Int as PartialOrder>::le(self, other)
+                        && <Int as PartialOrder>::le(other, self),
+                    Ordering::Greater => <Int as PartialOrder>::le(other, self)
+                        && !<Int as PartialOrder>::le(self, other)
+                        && !(self == other),
+                },
+                None => !<Int as PartialOrder>::le(self, other)
+                    && !<Int as PartialOrder>::le(other, self)
+                    && !(self == other),
+            }),
+        )
+    {
+        let _dir = Int::order_le(self, other);
+        let _rev = Int::order_le(other, self);
         if self < other {
             Some(Ordering::Less)
         } else if self == other {
@@ -701,13 +722,13 @@ impl Ord for i128 {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
             @(match r {
-                Ordering::Less => <Int as TotalOrder>::le(self, other)
-                    && !<Int as TotalOrder>::le(other, self)
+                Ordering::Less => <Int as PartialOrder>::le(self, other)
+                    && !<Int as PartialOrder>::le(other, self)
                     && !(self == other),
-                Ordering::Equal => self == other && <Int as TotalOrder>::le(self, other)
-                    && <Int as TotalOrder>::le(other, self),
-                Ordering::Greater => <Int as TotalOrder>::le(other, self)
-                    && !<Int as TotalOrder>::le(self, other)
+                Ordering::Equal => self == other && <Int as PartialOrder>::le(self, other)
+                    && <Int as PartialOrder>::le(other, self),
+                Ordering::Greater => <Int as PartialOrder>::le(other, self)
+                    && !<Int as PartialOrder>::le(self, other)
                     && !(self == other),
             }),
         )
@@ -1984,7 +2005,27 @@ impl Truncate<isize> for i16 {
 // the primitive comparison (`ops.trait.compare`): `a < b` on two `i16`s
 // never calls these.
 impl PartialOrd for i16 {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(
+            @(match r {
+                Some(o) => match o {
+                    Ordering::Less => <Int as PartialOrder>::le(self, other)
+                        && !<Int as PartialOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other && <Int as PartialOrder>::le(self, other)
+                        && <Int as PartialOrder>::le(other, self),
+                    Ordering::Greater => <Int as PartialOrder>::le(other, self)
+                        && !<Int as PartialOrder>::le(self, other)
+                        && !(self == other),
+                },
+                None => !<Int as PartialOrder>::le(self, other)
+                    && !<Int as PartialOrder>::le(other, self)
+                    && !(self == other),
+            }),
+        )
+    {
+        let _dir = Int::order_le(self, other);
+        let _rev = Int::order_le(other, self);
         if self < other {
             Some(Ordering::Less)
         } else if self == other {
@@ -1999,13 +2040,13 @@ impl Ord for i16 {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
             @(match r {
-                Ordering::Less => <Int as TotalOrder>::le(self, other)
-                    && !<Int as TotalOrder>::le(other, self)
+                Ordering::Less => <Int as PartialOrder>::le(self, other)
+                    && !<Int as PartialOrder>::le(other, self)
                     && !(self == other),
-                Ordering::Equal => self == other && <Int as TotalOrder>::le(self, other)
-                    && <Int as TotalOrder>::le(other, self),
-                Ordering::Greater => <Int as TotalOrder>::le(other, self)
-                    && !<Int as TotalOrder>::le(self, other)
+                Ordering::Equal => self == other && <Int as PartialOrder>::le(self, other)
+                    && <Int as PartialOrder>::le(other, self),
+                Ordering::Greater => <Int as PartialOrder>::le(other, self)
+                    && !<Int as PartialOrder>::le(self, other)
                     && !(self == other),
             }),
         )
@@ -3289,7 +3330,27 @@ impl Truncate<isize> for i32 {
 // the primitive comparison (`ops.trait.compare`): `a < b` on two `i32`s
 // never calls these.
 impl PartialOrd for i32 {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(
+            @(match r {
+                Some(o) => match o {
+                    Ordering::Less => <Int as PartialOrder>::le(self, other)
+                        && !<Int as PartialOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other && <Int as PartialOrder>::le(self, other)
+                        && <Int as PartialOrder>::le(other, self),
+                    Ordering::Greater => <Int as PartialOrder>::le(other, self)
+                        && !<Int as PartialOrder>::le(self, other)
+                        && !(self == other),
+                },
+                None => !<Int as PartialOrder>::le(self, other)
+                    && !<Int as PartialOrder>::le(other, self)
+                    && !(self == other),
+            }),
+        )
+    {
+        let _dir = Int::order_le(self, other);
+        let _rev = Int::order_le(other, self);
         if self < other {
             Some(Ordering::Less)
         } else if self == other {
@@ -3304,13 +3365,13 @@ impl Ord for i32 {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
             @(match r {
-                Ordering::Less => <Int as TotalOrder>::le(self, other)
-                    && !<Int as TotalOrder>::le(other, self)
+                Ordering::Less => <Int as PartialOrder>::le(self, other)
+                    && !<Int as PartialOrder>::le(other, self)
                     && !(self == other),
-                Ordering::Equal => self == other && <Int as TotalOrder>::le(self, other)
-                    && <Int as TotalOrder>::le(other, self),
-                Ordering::Greater => <Int as TotalOrder>::le(other, self)
-                    && !<Int as TotalOrder>::le(self, other)
+                Ordering::Equal => self == other && <Int as PartialOrder>::le(self, other)
+                    && <Int as PartialOrder>::le(other, self),
+                Ordering::Greater => <Int as PartialOrder>::le(other, self)
+                    && !<Int as PartialOrder>::le(self, other)
                     && !(self == other),
             }),
         )
@@ -4612,7 +4673,27 @@ impl Truncate<isize> for i64 {
 // the primitive comparison (`ops.trait.compare`): `a < b` on two `i64`s
 // never calls these.
 impl PartialOrd for i64 {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(
+            @(match r {
+                Some(o) => match o {
+                    Ordering::Less => <Int as PartialOrder>::le(self, other)
+                        && !<Int as PartialOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other && <Int as PartialOrder>::le(self, other)
+                        && <Int as PartialOrder>::le(other, self),
+                    Ordering::Greater => <Int as PartialOrder>::le(other, self)
+                        && !<Int as PartialOrder>::le(self, other)
+                        && !(self == other),
+                },
+                None => !<Int as PartialOrder>::le(self, other)
+                    && !<Int as PartialOrder>::le(other, self)
+                    && !(self == other),
+            }),
+        )
+    {
+        let _dir = Int::order_le(self, other);
+        let _rev = Int::order_le(other, self);
         if self < other {
             Some(Ordering::Less)
         } else if self == other {
@@ -4627,13 +4708,13 @@ impl Ord for i64 {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
             @(match r {
-                Ordering::Less => <Int as TotalOrder>::le(self, other)
-                    && !<Int as TotalOrder>::le(other, self)
+                Ordering::Less => <Int as PartialOrder>::le(self, other)
+                    && !<Int as PartialOrder>::le(other, self)
                     && !(self == other),
-                Ordering::Equal => self == other && <Int as TotalOrder>::le(self, other)
-                    && <Int as TotalOrder>::le(other, self),
-                Ordering::Greater => <Int as TotalOrder>::le(other, self)
-                    && !<Int as TotalOrder>::le(self, other)
+                Ordering::Equal => self == other && <Int as PartialOrder>::le(self, other)
+                    && <Int as PartialOrder>::le(other, self),
+                Ordering::Greater => <Int as PartialOrder>::le(other, self)
+                    && !<Int as PartialOrder>::le(self, other)
                     && !(self == other),
             }),
         )
@@ -5874,7 +5955,27 @@ impl Truncate<isize> for i8 {
 // the primitive comparison (`ops.trait.compare`): `a < b` on two `i8`s
 // never calls these.
 impl PartialOrd for i8 {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(
+            @(match r {
+                Some(o) => match o {
+                    Ordering::Less => <Int as PartialOrder>::le(self, other)
+                        && !<Int as PartialOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other && <Int as PartialOrder>::le(self, other)
+                        && <Int as PartialOrder>::le(other, self),
+                    Ordering::Greater => <Int as PartialOrder>::le(other, self)
+                        && !<Int as PartialOrder>::le(self, other)
+                        && !(self == other),
+                },
+                None => !<Int as PartialOrder>::le(self, other)
+                    && !<Int as PartialOrder>::le(other, self)
+                    && !(self == other),
+            }),
+        )
+    {
+        let _dir = Int::order_le(self, other);
+        let _rev = Int::order_le(other, self);
         if self < other {
             Some(Ordering::Less)
         } else if self == other {
@@ -5889,13 +5990,13 @@ impl Ord for i8 {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
             @(match r {
-                Ordering::Less => <Int as TotalOrder>::le(self, other)
-                    && !<Int as TotalOrder>::le(other, self)
+                Ordering::Less => <Int as PartialOrder>::le(self, other)
+                    && !<Int as PartialOrder>::le(other, self)
                     && !(self == other),
-                Ordering::Equal => self == other && <Int as TotalOrder>::le(self, other)
-                    && <Int as TotalOrder>::le(other, self),
-                Ordering::Greater => <Int as TotalOrder>::le(other, self)
-                    && !<Int as TotalOrder>::le(self, other)
+                Ordering::Equal => self == other && <Int as PartialOrder>::le(self, other)
+                    && <Int as PartialOrder>::le(other, self),
+                Ordering::Greater => <Int as PartialOrder>::le(other, self)
+                    && !<Int as PartialOrder>::le(self, other)
                     && !(self == other),
             }),
         )
@@ -7197,7 +7298,27 @@ impl Truncate<isize> for isize {
 // the primitive comparison (`ops.trait.compare`): `a < b` on two `isize`s
 // never calls these.
 impl PartialOrd for isize {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(
+            @(match r {
+                Some(o) => match o {
+                    Ordering::Less => <Int as PartialOrder>::le(self, other)
+                        && !<Int as PartialOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other && <Int as PartialOrder>::le(self, other)
+                        && <Int as PartialOrder>::le(other, self),
+                    Ordering::Greater => <Int as PartialOrder>::le(other, self)
+                        && !<Int as PartialOrder>::le(self, other)
+                        && !(self == other),
+                },
+                None => !<Int as PartialOrder>::le(self, other)
+                    && !<Int as PartialOrder>::le(other, self)
+                    && !(self == other),
+            }),
+        )
+    {
+        let _dir = Int::order_le(self, other);
+        let _rev = Int::order_le(other, self);
         if self < other {
             Some(Ordering::Less)
         } else if self == other {
@@ -7212,13 +7333,13 @@ impl Ord for isize {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
             @(match r {
-                Ordering::Less => <Int as TotalOrder>::le(self, other)
-                    && !<Int as TotalOrder>::le(other, self)
+                Ordering::Less => <Int as PartialOrder>::le(self, other)
+                    && !<Int as PartialOrder>::le(other, self)
                     && !(self == other),
-                Ordering::Equal => self == other && <Int as TotalOrder>::le(self, other)
-                    && <Int as TotalOrder>::le(other, self),
-                Ordering::Greater => <Int as TotalOrder>::le(other, self)
-                    && !<Int as TotalOrder>::le(self, other)
+                Ordering::Equal => self == other && <Int as PartialOrder>::le(self, other)
+                    && <Int as PartialOrder>::le(other, self),
+                Ordering::Greater => <Int as PartialOrder>::le(other, self)
+                    && !<Int as PartialOrder>::le(self, other)
                     && !(self == other),
             }),
         )
@@ -8462,7 +8583,27 @@ impl Truncate<isize> for u128 {
 // the primitive comparison (`ops.trait.compare`): `a < b` on two `u128`s
 // never calls these.
 impl PartialOrd for u128 {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(
+            @(match r {
+                Some(o) => match o {
+                    Ordering::Less => <Nat as PartialOrder>::le(self, other)
+                        && !<Nat as PartialOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other && <Nat as PartialOrder>::le(self, other)
+                        && <Nat as PartialOrder>::le(other, self),
+                    Ordering::Greater => <Nat as PartialOrder>::le(other, self)
+                        && !<Nat as PartialOrder>::le(self, other)
+                        && !(self == other),
+                },
+                None => !<Nat as PartialOrder>::le(self, other)
+                    && !<Nat as PartialOrder>::le(other, self)
+                    && !(self == other),
+            }),
+        )
+    {
+        let _dir = Nat::order_le(self, other);
+        let _rev = Nat::order_le(other, self);
         if self < other {
             Some(Ordering::Less)
         } else if self == other {
@@ -8477,13 +8618,13 @@ impl Ord for u128 {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
             @(match r {
-                Ordering::Less => <Nat as TotalOrder>::le(self, other)
-                    && !<Nat as TotalOrder>::le(other, self)
+                Ordering::Less => <Nat as PartialOrder>::le(self, other)
+                    && !<Nat as PartialOrder>::le(other, self)
                     && !(self == other),
-                Ordering::Equal => self == other && <Nat as TotalOrder>::le(self, other)
-                    && <Nat as TotalOrder>::le(other, self),
-                Ordering::Greater => <Nat as TotalOrder>::le(other, self)
-                    && !<Nat as TotalOrder>::le(self, other)
+                Ordering::Equal => self == other && <Nat as PartialOrder>::le(self, other)
+                    && <Nat as PartialOrder>::le(other, self),
+                Ordering::Greater => <Nat as PartialOrder>::le(other, self)
+                    && !<Nat as PartialOrder>::le(self, other)
                     && !(self == other),
             }),
         )
@@ -9680,7 +9821,27 @@ impl Truncate<isize> for u16 {
 // the primitive comparison (`ops.trait.compare`): `a < b` on two `u16`s
 // never calls these.
 impl PartialOrd for u16 {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(
+            @(match r {
+                Some(o) => match o {
+                    Ordering::Less => <Nat as PartialOrder>::le(self, other)
+                        && !<Nat as PartialOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other && <Nat as PartialOrder>::le(self, other)
+                        && <Nat as PartialOrder>::le(other, self),
+                    Ordering::Greater => <Nat as PartialOrder>::le(other, self)
+                        && !<Nat as PartialOrder>::le(self, other)
+                        && !(self == other),
+                },
+                None => !<Nat as PartialOrder>::le(self, other)
+                    && !<Nat as PartialOrder>::le(other, self)
+                    && !(self == other),
+            }),
+        )
+    {
+        let _dir = Nat::order_le(self, other);
+        let _rev = Nat::order_le(other, self);
         if self < other {
             Some(Ordering::Less)
         } else if self == other {
@@ -9695,13 +9856,13 @@ impl Ord for u16 {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
             @(match r {
-                Ordering::Less => <Nat as TotalOrder>::le(self, other)
-                    && !<Nat as TotalOrder>::le(other, self)
+                Ordering::Less => <Nat as PartialOrder>::le(self, other)
+                    && !<Nat as PartialOrder>::le(other, self)
                     && !(self == other),
-                Ordering::Equal => self == other && <Nat as TotalOrder>::le(self, other)
-                    && <Nat as TotalOrder>::le(other, self),
-                Ordering::Greater => <Nat as TotalOrder>::le(other, self)
-                    && !<Nat as TotalOrder>::le(self, other)
+                Ordering::Equal => self == other && <Nat as PartialOrder>::le(self, other)
+                    && <Nat as PartialOrder>::le(other, self),
+                Ordering::Greater => <Nat as PartialOrder>::le(other, self)
+                    && !<Nat as PartialOrder>::le(self, other)
                     && !(self == other),
             }),
         )
@@ -10827,7 +10988,27 @@ impl Truncate<isize> for u32 {
 // the primitive comparison (`ops.trait.compare`): `a < b` on two `u32`s
 // never calls these.
 impl PartialOrd for u32 {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(
+            @(match r {
+                Some(o) => match o {
+                    Ordering::Less => <Nat as PartialOrder>::le(self, other)
+                        && !<Nat as PartialOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other && <Nat as PartialOrder>::le(self, other)
+                        && <Nat as PartialOrder>::le(other, self),
+                    Ordering::Greater => <Nat as PartialOrder>::le(other, self)
+                        && !<Nat as PartialOrder>::le(self, other)
+                        && !(self == other),
+                },
+                None => !<Nat as PartialOrder>::le(self, other)
+                    && !<Nat as PartialOrder>::le(other, self)
+                    && !(self == other),
+            }),
+        )
+    {
+        let _dir = Nat::order_le(self, other);
+        let _rev = Nat::order_le(other, self);
         if self < other {
             Some(Ordering::Less)
         } else if self == other {
@@ -10842,13 +11023,13 @@ impl Ord for u32 {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
             @(match r {
-                Ordering::Less => <Nat as TotalOrder>::le(self, other)
-                    && !<Nat as TotalOrder>::le(other, self)
+                Ordering::Less => <Nat as PartialOrder>::le(self, other)
+                    && !<Nat as PartialOrder>::le(other, self)
                     && !(self == other),
-                Ordering::Equal => self == other && <Nat as TotalOrder>::le(self, other)
-                    && <Nat as TotalOrder>::le(other, self),
-                Ordering::Greater => <Nat as TotalOrder>::le(other, self)
-                    && !<Nat as TotalOrder>::le(self, other)
+                Ordering::Equal => self == other && <Nat as PartialOrder>::le(self, other)
+                    && <Nat as PartialOrder>::le(other, self),
+                Ordering::Greater => <Nat as PartialOrder>::le(other, self)
+                    && !<Nat as PartialOrder>::le(self, other)
                     && !(self == other),
             }),
         )
@@ -11983,7 +12164,27 @@ impl Truncate<isize> for u64 {
 // the primitive comparison (`ops.trait.compare`): `a < b` on two `u64`s
 // never calls these.
 impl PartialOrd for u64 {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(
+            @(match r {
+                Some(o) => match o {
+                    Ordering::Less => <Nat as PartialOrder>::le(self, other)
+                        && !<Nat as PartialOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other && <Nat as PartialOrder>::le(self, other)
+                        && <Nat as PartialOrder>::le(other, self),
+                    Ordering::Greater => <Nat as PartialOrder>::le(other, self)
+                        && !<Nat as PartialOrder>::le(self, other)
+                        && !(self == other),
+                },
+                None => !<Nat as PartialOrder>::le(self, other)
+                    && !<Nat as PartialOrder>::le(other, self)
+                    && !(self == other),
+            }),
+        )
+    {
+        let _dir = Nat::order_le(self, other);
+        let _rev = Nat::order_le(other, self);
         if self < other {
             Some(Ordering::Less)
         } else if self == other {
@@ -11998,13 +12199,13 @@ impl Ord for u64 {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
             @(match r {
-                Ordering::Less => <Nat as TotalOrder>::le(self, other)
-                    && !<Nat as TotalOrder>::le(other, self)
+                Ordering::Less => <Nat as PartialOrder>::le(self, other)
+                    && !<Nat as PartialOrder>::le(other, self)
                     && !(self == other),
-                Ordering::Equal => self == other && <Nat as TotalOrder>::le(self, other)
-                    && <Nat as TotalOrder>::le(other, self),
-                Ordering::Greater => <Nat as TotalOrder>::le(other, self)
-                    && !<Nat as TotalOrder>::le(self, other)
+                Ordering::Equal => self == other && <Nat as PartialOrder>::le(self, other)
+                    && <Nat as PartialOrder>::le(other, self),
+                Ordering::Greater => <Nat as PartialOrder>::le(other, self)
+                    && !<Nat as PartialOrder>::le(self, other)
                     && !(self == other),
             }),
         )
@@ -13167,7 +13368,27 @@ impl Truncate<isize> for u8 {
 // the primitive comparison (`ops.trait.compare`): `a < b` on two `u8`s
 // never calls these.
 impl PartialOrd for u8 {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(
+            @(match r {
+                Some(o) => match o {
+                    Ordering::Less => <Nat as PartialOrder>::le(self, other)
+                        && !<Nat as PartialOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other && <Nat as PartialOrder>::le(self, other)
+                        && <Nat as PartialOrder>::le(other, self),
+                    Ordering::Greater => <Nat as PartialOrder>::le(other, self)
+                        && !<Nat as PartialOrder>::le(self, other)
+                        && !(self == other),
+                },
+                None => !<Nat as PartialOrder>::le(self, other)
+                    && !<Nat as PartialOrder>::le(other, self)
+                    && !(self == other),
+            }),
+        )
+    {
+        let _dir = Nat::order_le(self, other);
+        let _rev = Nat::order_le(other, self);
         if self < other {
             Some(Ordering::Less)
         } else if self == other {
@@ -13182,13 +13403,13 @@ impl Ord for u8 {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
             @(match r {
-                Ordering::Less => <Nat as TotalOrder>::le(self, other)
-                    && !<Nat as TotalOrder>::le(other, self)
+                Ordering::Less => <Nat as PartialOrder>::le(self, other)
+                    && !<Nat as PartialOrder>::le(other, self)
                     && !(self == other),
-                Ordering::Equal => self == other && <Nat as TotalOrder>::le(self, other)
-                    && <Nat as TotalOrder>::le(other, self),
-                Ordering::Greater => <Nat as TotalOrder>::le(other, self)
-                    && !<Nat as TotalOrder>::le(self, other)
+                Ordering::Equal => self == other && <Nat as PartialOrder>::le(self, other)
+                    && <Nat as PartialOrder>::le(other, self),
+                Ordering::Greater => <Nat as PartialOrder>::le(other, self)
+                    && !<Nat as PartialOrder>::le(self, other)
                     && !(self == other),
             }),
         )
@@ -14323,7 +14544,27 @@ impl Truncate<isize> for usize {
 // the primitive comparison (`ops.trait.compare`): `a < b` on two `usize`s
 // never calls these.
 impl PartialOrd for usize {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(
+            @(match r {
+                Some(o) => match o {
+                    Ordering::Less => <Nat as PartialOrder>::le(self, other)
+                        && !<Nat as PartialOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other && <Nat as PartialOrder>::le(self, other)
+                        && <Nat as PartialOrder>::le(other, self),
+                    Ordering::Greater => <Nat as PartialOrder>::le(other, self)
+                        && !<Nat as PartialOrder>::le(self, other)
+                        && !(self == other),
+                },
+                None => !<Nat as PartialOrder>::le(self, other)
+                    && !<Nat as PartialOrder>::le(other, self)
+                    && !(self == other),
+            }),
+        )
+    {
+        let _dir = Nat::order_le(self, other);
+        let _rev = Nat::order_le(other, self);
         if self < other {
             Some(Ordering::Less)
         } else if self == other {
@@ -14338,13 +14579,13 @@ impl Ord for usize {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
             @(match r {
-                Ordering::Less => <Nat as TotalOrder>::le(self, other)
-                    && !<Nat as TotalOrder>::le(other, self)
+                Ordering::Less => <Nat as PartialOrder>::le(self, other)
+                    && !<Nat as PartialOrder>::le(other, self)
                     && !(self == other),
-                Ordering::Equal => self == other && <Nat as TotalOrder>::le(self, other)
-                    && <Nat as TotalOrder>::le(other, self),
-                Ordering::Greater => <Nat as TotalOrder>::le(other, self)
-                    && !<Nat as TotalOrder>::le(self, other)
+                Ordering::Equal => self == other && <Nat as PartialOrder>::le(self, other)
+                    && <Nat as PartialOrder>::le(other, self),
+                Ordering::Greater => <Nat as PartialOrder>::le(other, self)
+                    && !<Nat as PartialOrder>::le(self, other)
                     && !(self == other),
             }),
         )
@@ -14978,13 +15219,52 @@ impl ToOwned for usize {
     }
 }
 
-impl TotalOrder for bool {
+impl PartialOrder for bool {
     logic fn le(a: bool, b: bool) -> Prop {
         a === false || b === true
     }
 
+    logic fn le_trans(
+        a: bool,
+        b: bool,
+        c: bool,
+        ab: @(<bool as PartialOrder>::le(a, b)),
+        bc: @(<bool as PartialOrder>::le(b, c)),
+    ) -> @(<bool as PartialOrder>::le(a, c)) {
+        prove!(_) by |g: Goal| g.search(names!(<bool as PartialOrder>::le))
+    }
+
+    logic fn le_antisym(
+        a: bool,
+        b: bool,
+        ab: @(<bool as PartialOrder>::le(a, b)),
+        ba: @(<bool as PartialOrder>::le(b, a)),
+    ) -> @(a == b) {
+        prove!(_) by |g: Goal| g.search(names!(<bool as PartialOrder>::le))
+    }
+
+    logic fn le_of_equiv(a: bool, b: bool, eq: @(a == b)) -> @(
+        <bool as PartialOrder>::le(a, b) && <bool as PartialOrder>::le(b, a)
+    ) {
+        if a {
+            if b {
+                prove!(_) by |g: Goal| g.search(names!(<bool as PartialOrder>::le))
+            } else {
+                prove!(_) by |g: Goal| g.search(names!(<bool as PartialOrder>::le))
+            }
+        } else {
+            if b {
+                prove!(_) by |g: Goal| g.search(names!(<bool as PartialOrder>::le))
+            } else {
+                prove!(_) by |g: Goal| g.search(names!(<bool as PartialOrder>::le))
+            }
+        }
+    }
+}
+
+impl TotalOrder for bool {
     logic fn le_decidable(a: bool, b: bool) -> @(
-        <bool as TotalOrder>::le(a, b) || !<bool as TotalOrder>::le(a, b)
+        <bool as PartialOrder>::le(a, b) || !<bool as PartialOrder>::le(a, b)
     ) {
         let read: @((a === false || b === true) || !(a === false || b === true)) = if a {
             if b {
@@ -14995,65 +15275,28 @@ impl TotalOrder for bool {
         } else {
             _
         };
-        prove!(_) by |g: Goal| g.open(names!(<bool as TotalOrder>::le)).check()
+        prove!(_) by |g: Goal| g.open(names!(<bool as PartialOrder>::le)).check()
     }
 
-    logic fn le_refl(a: bool) -> @(<bool as TotalOrder>::le(a, a)) {
+    logic fn le_refl(a: bool) -> @(<bool as PartialOrder>::le(a, a)) {
         if a {
-            prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
+            prove!(_) by |g: Goal| g.search(names!(<bool as PartialOrder>::le))
         } else {
-            prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
+            prove!(_) by |g: Goal| g.search(names!(<bool as PartialOrder>::le))
         }
     }
 
     logic fn le_total(a: bool, b: bool) -> @(
-        <bool as TotalOrder>::le(a, b) || <bool as TotalOrder>::le(b, a)
+        <bool as PartialOrder>::le(a, b) || <bool as PartialOrder>::le(b, a)
     ) {
         if a {
             if b {
-                prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
+                prove!(_) by |g: Goal| g.search(names!(<bool as PartialOrder>::le))
             } else {
-                prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
+                prove!(_) by |g: Goal| g.search(names!(<bool as PartialOrder>::le))
             }
         } else {
-            prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
-        }
-    }
-
-    logic fn le_trans(
-        a: bool,
-        b: bool,
-        c: bool,
-        ab: @(<bool as TotalOrder>::le(a, b)),
-        bc: @(<bool as TotalOrder>::le(b, c)),
-    ) -> @(<bool as TotalOrder>::le(a, c)) {
-        prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
-    }
-
-    logic fn le_antisym(
-        a: bool,
-        b: bool,
-        ab: @(<bool as TotalOrder>::le(a, b)),
-        ba: @(<bool as TotalOrder>::le(b, a)),
-    ) -> @(a == b) {
-        prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
-    }
-
-    logic fn le_of_equiv(a: bool, b: bool, eq: @(a == b)) -> @(
-        <bool as TotalOrder>::le(a, b) && <bool as TotalOrder>::le(b, a)
-    ) {
-        if a {
-            if b {
-                prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
-            } else {
-                prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
-            }
-        } else {
-            if b {
-                prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
-            } else {
-                prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
-            }
+            prove!(_) by |g: Goal| g.search(names!(<bool as PartialOrder>::le))
         }
     }
 }
@@ -15062,13 +15305,13 @@ impl Ord for bool {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
             @(match r {
-                Ordering::Less => <bool as TotalOrder>::le(self, other)
-                    && !<bool as TotalOrder>::le(other, self)
+                Ordering::Less => <bool as PartialOrder>::le(self, other)
+                    && !<bool as PartialOrder>::le(other, self)
                     && !(self == other),
-                Ordering::Equal => self == other && <bool as TotalOrder>::le(self, other)
-                    && <bool as TotalOrder>::le(other, self),
-                Ordering::Greater => <bool as TotalOrder>::le(other, self)
-                    && !<bool as TotalOrder>::le(self, other)
+                Ordering::Equal => self == other && <bool as PartialOrder>::le(self, other)
+                    && <bool as PartialOrder>::le(other, self),
+                Ordering::Greater => <bool as PartialOrder>::le(other, self)
+                    && !<bool as PartialOrder>::le(self, other)
                     && !(self == other),
             }),
         )
@@ -15149,9 +15392,9 @@ impl bool {
     }
 
     logic fn order_le(a: bool, b: bool) -> @(
-        <bool as TotalOrder>::le(a, b) <==> (a === false || b === true)
+        <bool as PartialOrder>::le(a, b) <==> (a === false || b === true)
     ) {
-        prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
+        prove!(_) by |g: Goal| g.search(names!(<bool as PartialOrder>::le))
     }
 }
 

@@ -70,7 +70,7 @@ yet state a law about the model of the returned value.
 |---|---|---|
 | [Option](../foundation/option/option.prvb) | Predicates, eager and lazy alternatives, mapping, chaining, filtering, inspection, insertion, extraction, zip, unzip, flatten, borrowed views, iteration and defaults | Slice views, pinning and diagnostic failure messages. |
 | [Result](result.prvb) | Predicates, proved extraction on both arms, projections, mapping either arm, alternatives, inspection, flatten, transpose, borrowed views, iteration and defaults | Total mutable projection and diagnostic failure messages |
-| [Ordering](cmp.prvb) | All six predicates, reverse, then and then_with. Free min and max functions support direct, comparator and key selection. | A generic clamp needs a stated policy for reversed bounds. PartialOrd still lacks a logical order contract. |
+| [Ordering](cmp.prvb) | All six predicates, reverse, then and then_with. Free min and max functions support direct, comparator and key selection. Direct selection preserves the first minimum and the last maximum, down to the snapshot. | A generic clamp needs a stated policy for reversed bounds. |
 | [Clone](clone.prvb) and marker | Clone preserves the model and Copy clones preserve the snapshot. The free clone_from helper forwards both proofs. | Custom in-place clone implementations and allocator-aware cloning need suitable trait contracts. |
 | [Iterator](iter/api.prvb) and [Range](range.template) | The existing stable Iterator method inventory, half-open range membership and emptiness | Collection support depends on implementations of Gather. Fallible allocation and exact-size proofs matter for new collectors. |
 | ops and tuple | Operators, calls, Try, dereferencing and generated tuple comparisons | Tuple implementations have a generated arity limit. New operator laws are language work. |
@@ -208,7 +208,7 @@ trait with the stated bounds. For example, equality lookup needs only
 |---|---|
 | `PartialEq`, `Eq` | Keep both. The first decides model equivalence. The second supplies reflexivity, which IEEE NaN lacks. |
 | `Clone` with `Eq` | Use `r === self` and reflexivity to prove `r == self`. The Cow client checks that derivation generically. The separate Copy law concerns all snapshot fields. |
-| `PartialOrd` with `Ord` | Highest priority gap. Give `partial_cmp` a model relation and tie its four outcomes to that relation first. When both orders exist, require agreement with `cmp`, including that the result is never `None`. A conditional law can connect the relations if they remain independent. If both use the same relation, prove agreement directly. |
+| `PartialOrd` with `Ord` | Both use `PartialOrder::le`. The four branches of `partial_cmp` and the four Boolean methods have checked contracts, including incomparable pairs. `Ord` inherits `PartialOrd`. [`compare_agreement`](cmp.prvb) proves that the partial result is always `Some` of the total result for the same operands. No conditional law is needed. |
 | `Hash` with `Eq` | Keep `same_trace` on `Hash` while `Hash: Eq`. A conditional law would only add value if hashing were independently available without `Eq`. |
 | `Borrow` | Keep the distinct equality, hash and ordering conditions. Consider extending preservation and reflection to `PartialEq` pairs if partial comparisons become a use case. That would impose new proofs on existing implementations. |
 | `BorrowMut`, `ToOwned` | Keep the final-view and round-trip laws in their signatures. Both apply unconditionally. |

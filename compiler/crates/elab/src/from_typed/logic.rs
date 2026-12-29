@@ -3930,12 +3930,38 @@ impl Types<'_> {
         {
             let owner = &self.env.interfaces[&i];
             let w = &owner.wheres[k];
-            let inst: Vec<(String, c::TmTree)> = owner
+            let mut inst: Vec<(String, c::TmTree)> = owner
                 .params
                 .iter()
                 .cloned()
                 .zip(vals.iter().cloned())
                 .collect();
+            // A dependent where field may name an earlier field in
+            // this same interface. Outside the interface that name is
+            // bound by projection from the very same dictionary.
+            let local = interface == Some(i.as_str()) && a == "Self";
+            let project = |slot| {
+                owner.projection(
+                    self.env,
+                    &vals,
+                    slot,
+                    c::TmTree::Var {
+                        x: k::dict_name(&a, &self.core_name(&i)),
+                    },
+                )
+            };
+            if !local {
+                for dict in &w.dicts {
+                    if let c::TmTree::Var { x } = dict
+                        && let Some(slot) = owner
+                            .members
+                            .iter()
+                            .position(|(name, _)| field_var(name) == *x)
+                    {
+                        inst.push((x.clone(), project(slot)));
+                    }
+                }
+            }
             let sub = |u: &c::TmTree| super::holes::subst_under(u, &inst);
             let args = std::iter::once(sub(&w.at))
                 .chain(w.args.iter().map(sub))
@@ -3945,7 +3971,7 @@ impl Types<'_> {
                 .chain(w.dicts.iter().map(sub))
                 .collect();
             let field = super::where_field(k);
-            if interface == Some(i.as_str()) && a == "Self" {
+            if local {
                 return Ok((
                     args,
                     c::TmTree::Var {
@@ -3956,14 +3982,7 @@ impl Types<'_> {
             let Some(at) = owner.members.iter().position(|(n, _)| *n == field) else {
                 return unsupported(node, "a `where` bound whose trait has no interface");
             };
-            let dict = owner.projection(
-                self.env,
-                &vals,
-                at,
-                c::TmTree::Var {
-                    x: k::dict_name(&a, &self.core_name(&i)),
-                },
-            );
+            let dict = project(at);
             return Ok((args, dict));
         }
         // a key, from the type itself (`logic.typeid`, `Kernel.witnessOf`)

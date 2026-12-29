@@ -855,6 +855,7 @@ impl World {
             "logic.equiv",
             "logic.exact_equiv",
             "logic.decidable_eq",
+            "logic.partial_order",
             "logic.total_order",
         ]
         .into_iter()

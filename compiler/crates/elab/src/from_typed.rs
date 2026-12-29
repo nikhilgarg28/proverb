@@ -8261,6 +8261,7 @@ impl Types<'_> {
                     "logic.partial_equiv"
                         | "logic.equiv"
                         | "logic.exact_equiv"
+                        | "logic.partial_order"
                         | "logic.total_order"
                 )
         }) {
