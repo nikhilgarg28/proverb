@@ -46,6 +46,7 @@ one another.
 | `fn.contract.tail.branches`, `fn.contract.explicit.named` | Equal permission types in matching positions can have different public labels. The first branch fixes order. The rule about declarations does not identify a unique public label here. | [Which label can the caller use?](contract-join-bindings.md#different-public-labels) |
 | `core.check.join`, `core.check.loop` | A handwritten signature lists both `p` and `p.x`, or lists `p.x` twice. Two independent names can stand for the same read. Source lists are disjoint. | [Reject overlap or define related binders](join-overlapping-places.md). |
 | `elab.join`, `core.check.join`, `logic.version` | The type of `p.inner.data` mentions `p.inner.count`. Listing `p.inner` preserves the old term for `p.y`. Listing the whole local gives it a fresh projection. | [Which write reaches the join and how does the old fact survive?](join-nested-dependent-field.md) |
+| `life.types`, `types.static`, `types.param.type`, `types.slice`, `text.str` | Chapter 10 permits `Ref<k, [u8]>`. The closed list of exceptions to P0263 excludes that very argument. The same issue affects references to text and mutable slices. | [Which declarations admit unsized referents?](unsized-reference-arguments.md) |
 
 ## Example conflicts
 
@@ -105,6 +106,12 @@ They are separate from the owner's decisions.
 | `elab.join`, `logic.facts.exits` | Anonymous propositions use structural comparison after resolving result identities. The model fixes positions by first occurrence in the given histories, independently of checking order. This is a numbering convention. Named entries and anonymous propositions remain separate. | [Decision 6](m1-owner-decisions.md#6-common-facts-at-ordinary-joins), [elaboration](../spec/14-elaboration.md). |
 | `elab.join`, `elab.loop.writes` | RFC 0132 changes which **place writes** count. The adjacent kept binding clause still says assigned in some branch. For a reachable join, list an outer binding assigned even on a leaving branch, but require arguments only on paths that arrive. For a join with no arrivals, emit no continuation. | [Revised rules](../spec/132-proposed-loop-writes.md#revised-rules), [original paragraph](../spec/14-elaboration.md). |
 | `elab.join`, `ops.loop`, `perm.root` | A negative loop example fails inside its helper because `abort!()` has no `Abort` argument. This earlier error does not test the break. Keep the example and also check the hypothetical exit with one moved permission and one whole. | [Original rejection](../litmus/perm-record/owned-permissions-loop-backedges-variant-3.reject.prvb), [control targeting a continue](../litmus/perm-record/owned-permissions-loop-backedges-variant-2.reject.prvb). |
+| `core.check.element`, `core.ctx.unsized` | The common list of operations mentions copying. Intersect it with ordinary type and mode rules. A copyable element can be copied. A range is a slice and cannot itself be copied by value. Neither kind can be moved out. | [Core sequence projections and unsized places](../spec/13-core.md), [slice type](../spec/02-types.md). |
+| `types.slice`, `core.ctx.unsized`, `life.types` | A shared or exclusive borrow of an unsized place is distinct from owning the place. Given an already admitted `Ref<k, [T]>`, its accessor yields a held place. Handle formation is open above. The paired rejection marks a shared packet accessor, before slicing. RFC 0052 also explicitly admits `Static<[T]>` and its shared `get` result. | [References](../spec/10-lifetimes.md#types), [static data revisions](../spec/52-proposed-static-data.md), [accessor examples](../litmus/fn-accessor/shared-accessors-generic-records.accept.prvb). |
+| `core.check.element`, `core.check.call.part`, `core.check.alias` | A covering array range is decided on resolved terms at formation. Substitution at a call cannot retroactively turn an ordinary range in a contract into a covering one. A whole slice has the same length through nested views without the array-specific identity shortcut. Partial splices and an outer symbolic index may need a theorem to recover facts. | [RFC 0106](../design/rfcs/0106-whole-array-loans.md), [earlier owner decision](../design/decisions/covering-range-has-array-contents.md), [whole slice example](../litmus/types-slice/whole-range.accept.prvb). |
+| `types.slice`, `core.check.len`, `types.array` | The `usize` limit counts elements, including zero-sized elements. The separate storage limit counts bytes. At Core observation a closed array length has already evaluated to its value, while a parameter retains its identity. | [Length decision](../design/decisions/slice-lengths-are-usize.md), [const arguments](../spec/138-proposed-constants.md). |
+| `text.str.valid`, `text.bytes`, `text.mut` | Read “tests” as an exact UTF-8 test. Its public success implication alone would also allow failure on valid input. A caller of `str::from` needs a proof even on valid input. A method through `&mut str` must preserve validity on its entire domain, including unchanged byte length. For example, replacing `é` by `ok` can change the character count. | [Text contract](../spec/15-text.md), [Core place contents](../spec/13-core.md), [exact decoder proof](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/lean/Reference/Validity/ViewDecode.lean). |
+| `text.slice`, `core.ctx.unsized` | Source slicing of text uses a boundary-checked library operation. It does not introduce a direct Core range place on a `str`. Only the shared library byte view can be indexed in this way. | [Boundaries](../spec/15-text.md#boundaries), [Core places](../spec/13-core.md). |
 
 ## Implementation findings
 
@@ -182,3 +189,22 @@ for assigned bindings. These readings leave the loop head check intact.
 
 The loop permission example with a missing abort capability is recorded
 separately from the hypothetical verdict on its exit.
+
+### 2026-12-29, slices and array views
+
+Recorded the intersection of projection and unsized-place restrictions,
+the two kinds of handles, and when the array coverage test takes place.
+These use existing decisions. No verdicts were changed.
+
+### 2026-12-29, library reference arguments
+
+Separated the conflict over admission of a reference type from the rules
+for using the place it yields. The negative accessor fixture tests the
+access mode on a record. It provides no negative evidence on sizedness.
+
+### 2026-12-29, length and text obligations
+
+Recorded the distinction between element and byte bounds, the strength of
+the UTF-8 check and the source/Core distinction on text projections.
+The coverage report on #933 now distinguishes a proved conflict on a
+specific reading from an open question and from positive joint evidence.
