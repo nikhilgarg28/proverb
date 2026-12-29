@@ -240,8 +240,8 @@ impl<'p> Consts<'p> {
         ts: impl IntoIterator<Item = &'t Ty>,
     ) -> Chk<()> {
         if scope.iter().any(|q| {
-            q.r#const
-                && (!q.bounds.is_empty() || q.maybe_linear || q.copy || q.phantom || q.any_level)
+            let marked = q.maybe_linear || q.maybe_local || q.copy || q.phantom;
+            q.r#const && (marked || q.any_level || !q.bounds.is_empty())
         }) {
             return Err(bad("a const parameter with a bound or a mark").in_decl(decl));
         }

@@ -1,0 +1,130 @@
+// Which types have `Send` (`types.class.send`), and what asks for it.
+
+use std::marker::OneThread;
+
+struct Local {
+    n: u32,
+    stays: OneThread,
+}
+
+struct Pair<A: ?Send, B: ?Send> {
+    a: A,
+    b: B,
+}
+
+// a pointer reaches its target, and so the struct itself
+struct Chain<T: ?Send> {
+    next: Ptr<Chain<T>>,
+    x: T,
+}
+
+enum Either<A: ?Send, B: ?Send> {
+    Left(A),
+    Right(B),
+}
+
+struct Sent<T> {
+    x: T,
+}
+
+// a permission is over its type arguments
+#[derive(Phantom)]
+struct Right<T: ?Send> {}
+
+trait Plain {
+    fn f(&self) -> u32;
+}
+
+trait Marked: ?Send {
+    type Out;
+    type Any: ?Send;
+
+    fn g(&self) -> u32;
+}
+
+trait Below: ?Send + Plain {}
+
+trait Holds {
+    type Item: ?Send + Plain;
+}
+
+impl Plain for Local {
+    fn f(&self) -> u32 {
+        1
+    }
+}
+
+impl Marked for Local {
+    type Out = u32;
+    type Any = Local;
+
+    fn g(&self) -> u32 {
+        1
+    }
+}
+
+trait Gives {
+    type Out;
+}
+
+// what a trait promises of its associated type holds for each of its types
+impl Gives for u32 {
+    type Out = Local;
+}
+
+struct Keeps<T: Marked + ?Send> {
+    x: T::Any,
+}
+
+fn away<T>(_x: T) {}
+
+fn lent<T: ?Send>(x: T) {
+    away(x)
+}
+
+fn both<T: ?Send + Plain>(_x: T) {}
+
+fn chosen<T: Marked + ?Send>(x: T::Out, y: T::Any) {
+    away(x);
+    away(y)
+}
+
+fn in_a_struct(_x: Sent<Local>) {}
+
+fn chain(x: Chain<Local>) {
+    away(x)
+}
+
+fn plain_chain(x: Chain<u32>) {
+    away(x)
+}
+
+fn pair(x: Pair<u32, Local>, y: Pair<u32, u32>) {
+    away(x);
+    away(y)
+}
+
+fn either(x: Either<Local, u32>, y: Either<bool, u32>) {
+    away(x);
+    away(y)
+}
+
+fn parts(x: (u32, Local), y: [Local; 2], z: Ptr<Local>) {
+    away(x);
+    away(y);
+    away(z)
+}
+
+fn right(x: Right<Local>, y: Right<u32>) {
+    away(x);
+    away(y)
+}
+
+fn kept(x: Keeps<Local>) {
+    away(x)
+}
+
+// a function owns nothing
+fn pointer(x: fn(Local) -> Local) {
+    away(x)
+}

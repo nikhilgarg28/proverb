@@ -313,7 +313,8 @@ pub fn tuple_scope_impl(
                 name: format!("A{j}").into(),
                 r#const: false,
                 bounds: vec![Bound::new(i)],
-                maybe_linear: false,
+                maybe_linear: true,
+                maybe_local: true,
                 copy: false,
                 phantom: false,
             })
@@ -381,6 +382,7 @@ pub fn lead_at(t: &super::TraitDecl, indices: Vec<Tm>) -> Vec<TyParam> {
         // Any type may implement a trait, linear ones included: a default
         // body never drops a `Self` value.
         maybe_linear: true,
+        maybe_local: t.maybe_local,
         copy: false,
         phantom: false,
     })
@@ -397,7 +399,8 @@ pub fn lead_at(t: &super::TraitDecl, indices: Vec<Tm>) -> Vec<TyParam> {
             name: *p,
             r#const: false,
             bounds: vec![],
-            maybe_linear: false,
+            maybe_linear: t.maybe_linear_params.contains(p),
+            maybe_local: t.maybe_local_params.contains(p),
             copy: false,
             phantom: false,
         }
@@ -2323,6 +2326,8 @@ pub struct Kernel<'p> {
     /// Whether each struct or enum asked about has its own model or holds a
     /// value that does ([`Kernel::declares_own`]).
     own_inside: Rc<RefCell<std::collections::HashMap<String, bool>>>,
+    /// What each struct and enum asked about reaches ([`Kernel::reached`]).
+    pub(super) reached: Rc<RefCell<super::send::ReachTable>>,
     /// The relations whose laws the proof search reads, by the definition
     /// of each (`logic.hole.laws`): the search finds them when it first
     /// meets one. The kernel trusts none of it.
@@ -2343,7 +2348,7 @@ pub struct Kernel<'p> {
     /// Universe parameters of the pending definition during proof search.
     definition_levels: u32,
     /// The type and const parameters this kernel is under.
-    scope: Vec<TyParam>,
+    pub(super) scope: Vec<TyParam>,
     /// [`Self::scope_context`] of `scope`, once asked for.
     context: RefCell<Option<ScopeContext>>,
 }
@@ -2600,6 +2605,7 @@ impl<'p> Shared<'_, 'p> {
             held: Rc::default(),
             recursive: Rc::default(),
             own_inside: Rc::default(),
+            reached: Rc::default(),
             relations: Rc::new(relations.map_or_else(Default::default, Into::into)),
             tele: Rc::default(),
             constants: Rc::default(),
@@ -4988,6 +4994,7 @@ impl<'p> Kernel<'p> {
             held: Rc::default(),
             recursive: Rc::default(),
             own_inside: Rc::default(),
+            reached: Rc::default(),
             relations: Rc::default(),
             tele: Rc::default(),
             constants: Rc::default(),
@@ -5031,6 +5038,7 @@ impl<'p> Kernel<'p> {
             r#const: false,
             bounds,
             maybe_linear: false,
+            maybe_local: false,
             copy: false,
             phantom: false,
         }])
@@ -5091,6 +5099,7 @@ impl<'p> Kernel<'p> {
             held: Rc::clone(&self.held),
             recursive: Rc::clone(&self.recursive),
             own_inside: Rc::clone(&self.own_inside),
+            reached: Rc::clone(&self.reached),
             relations: Rc::clone(&self.relations),
             tele: Rc::clone(&self.tele),
             constants: Rc::clone(&self.constants),
@@ -5469,7 +5478,7 @@ impl<'p> Kernel<'p> {
         };
         let trait_lead = lead(st, t);
         let n = trait_lead.len();
-        if ts.len() != n {
+        if ts.len() != n || !(trait_lead.iter().zip(ts)).all(|(q, u)| self.has_classes(st, q, u)) {
             return false;
         }
         let refined = if t.param_decls.iter().any(|q| !q.bounds.is_empty()) {
@@ -5489,8 +5498,12 @@ impl<'p> Kernel<'p> {
                 indices: idx.clone(),
                 bindings: List::new(),
             };
-            return matches!(es, [e] if self.impls().check_evidence(st, e, &ts[0], &b));
+            return matches!(es, [e] if self.proves_bound(st, e, &ts[0], &b));
         };
+        // the classes that the default asks beyond the trait's
+        if !(fs.type_params.iter().zip(ts)).all(|(q, u)| self.has_classes(st, q, u)) {
+            return false;
+        }
         let types: Vec<(Name, Ty)> = fs
             .type_params
             .iter()
@@ -5512,7 +5525,7 @@ impl<'p> Kernel<'p> {
             && reqs
                 .iter()
                 .zip(es)
-                .all(|((u, b), e)| self.impls().check_evidence(st, e, u, b))
+                .all(|((u, b), e)| self.proves_bound(st, e, u, b))
     }
 
     /// The slot of the bound `a: i<args..>` in scope, its dictionary's
@@ -6093,7 +6106,7 @@ impl<'p> Kernel<'p> {
     /// [`Kernel::decl_ty_at`] at the arguments and evidence of an instance,
     /// its indices left as the declaration writes them: enough for a layout
     /// or a class, which no index is part of (`Kernel.Program.partTyAt`).
-    fn part_ty(
+    pub(super) fn part_ty(
         &self,
         st: &mut Store,
         params: &[TyParam],

@@ -1,0 +1,16 @@
+{
+  "question": "May `&` be declared for a C parameter whose header leaves out `const`?",
+  "spec": [
+    "foreign.borrow.header"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/sum.h": "#include <stddef.h>\n#include <stdint.h>\nint64_t sum(int32_t *xs, size_t n);\n",
+    "app/src/lib.prvb": "import c \"sum.h\" {\n    trusted \"adds the items, and writes to none\"\n    fn sum(xs: &[i32]) -> i64;\n}\n\npub fn total(xs: &[i32]) -> i64 { sum(&xs) }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
+  }
+}

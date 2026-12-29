@@ -1,0 +1,13 @@
+{
+  "question": "May a defined extern function lend a place that foreign code may change?",
+  "spec": [
+    "foreign.borrow.result",
+    "foreign.caller"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub struct Table { first: u32, uses: u32 }\n\npub extern fn uses_of(t: &mut Table) -> &mut u32 { t.uses }\n"
+  }
+}

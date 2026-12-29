@@ -919,7 +919,7 @@ fn to_ty(t: &RTy) -> Ty {
                             .iter()
                             .map(|i| (c::Name::new(i), List::new()))
                             .collect(),
-                        false,
+                        c::BinderMarks::default(),
                     )
                 })
                 .collect(),

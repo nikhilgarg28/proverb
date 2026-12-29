@@ -579,6 +579,8 @@ structure TypeParameter where
   name : String
   copy : Bool := false
   discard : Bool := true
+  /-- not marked `?Send` (`types.class.send`) -/
+  send : Bool := true
   deriving Repr, BEq, Inhabited
 
 structure TraitApplication where
@@ -1021,7 +1023,24 @@ structure GenericFnDecl where
   logical : Bool := false
   deriving Inhabited
 
+/-- What a permission is over (`types.owner`): nothing for a type that is no
+permission. -/
+inductive Over where
+  | nothing
+  /-- its type arguments, as it implements `Over` or holds no claim -/
+  | arguments
+  | everyType
+  deriving Repr, BEq, Inhabited
+
 structure GenericStructDecl where
+  /-- `std::marker::OneThread` (`types.class.send`) -/
+  oneThread : Bool := false
+  over : Over := .nothing
+  /-- which of `Sole`, `Still` and `Bare` a permission implements
+  (`types.owner`) -/
+  sole : Bool := false
+  still : Bool := false
+  bare : Bool := false
   parameters : List TypeParameter := []
   indices : List String := []
   bounds : List TraitApplication := []
@@ -1053,11 +1072,15 @@ structure AssociatedDecl where
   indices : List String := []
   copy : Bool := false
   discard : Bool := true
+  /-- not marked `?Send` (`types.class.send`) -/
+  send : Bool := true
   bounds : List TraitApplication := []
   deriving Repr, BEq, Inhabited
 
 structure TraitDecl where
   name : String
+  /-- `Self` is not marked `?Send` (`types.class.send`) -/
+  send : Bool := true
   /-- This declaration supplies the checked laws used by charter primitives. -/
   charter : Bool := false
   charterAsset : Option String := none
@@ -1104,7 +1127,18 @@ structure StaticDecl where
   isMut : Bool := false
   deriving Repr, Inhabited
 
+/-- What every instance of a declaration reaches: `OneThread`, some of its
+parameters by position, and associated types of what it is given. -/
+structure Reached where
+  oneThread : Bool := false
+  parameters : List Nat := []
+  projections : List Ty := []
+  deriving Repr, BEq, Inhabited
+
 structure Program where
+  /-- What each generic struct reaches (`Generics.withReached`). Without it
+  `Send` is not asked of any type: nothing here has to stay on one thread. -/
+  reached : Option (List (String × Reached)) := none
   pointerBits : Option Nat := none
   /-- Independently checked pure logical definitions; never runtime entries. -/
   logicalDefinitions : List ProofKernel.Definition := []

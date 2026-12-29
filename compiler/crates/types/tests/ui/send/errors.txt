@@ -1,0 +1,155 @@
+error[P0225]: `Self` is marked `?Send`, but `Plain` takes only types with `Send`
+  --> app/main.prvb:45:22
+   |
+34 | trait Plain {
+   |       ----- only types with `Send` implement it
+...
+45 | trait Below: ?Send + Plain {}
+   |                      ^^^^^ no type without `Send` implements `Plain`
+help: remove `?Send`, or declare the trait as `trait Plain: ?Send`
+
+error[P0225]: `Item` is marked `?Send`, but `Plain` takes only types with `Send`
+  --> app/main.prvb:48:24
+   |
+34 | trait Plain {
+   |       ----- only types with `Send` implement it
+...
+48 |     type Item: ?Send + Plain;
+   |                        ^^^^^ no type without `Send` implements `Plain`
+help: remove `?Send`, or declare the trait as `trait Plain: ?Send`
+
+error[P0225]: `Local` does not satisfy `Send` required by `Plain`
+  --> app/main.prvb:51:1
+   |
+34 | trait Plain {
+   |       ----- only types with `Send` implement it
+...
+51 | impl Plain for Local {
+   | ^^^^^^^^^^^^^^^^^^^^^ a value of this type may have to stay on one thread
+help: declare the trait as `trait Plain: ?Send` to allow such types
+
+error[P0225]: `Local` has to stay on one thread, and `Out` is not declared `?Send`
+  --> app/main.prvb:72:16
+   |
+67 |     type Out;
+   |     --------- declared here
+...
+72 |     type Out = Local;
+   |                ^^^^^ `Local` has to stay on one thread
+
+error[P0225]: `T` does not satisfy `Send` required by `away`
+  --> app/main.prvb:82:5
+   |
+79 | fn away<T>(_x: T) {}
+   |         - `T` requires `Send` by default
+...
+82 |     away(x)
+   |     ^^^^^^^ `T` is not known to satisfy `Send`
+help: use a type with `Send` evidence, or change the function's declared requirements and check its body again
+
+error[P0225]: `T` is marked `?Send`, but `Plain` takes only types with `Send`
+  --> app/main.prvb:85:20
+   |
+34 | trait Plain {
+   |       ----- only types with `Send` implement it
+...
+85 | fn both<T: ?Send + Plain>(_x: T) {}
+   |                    ^^^^^ no type without `Send` implements `Plain`
+help: remove `?Send`, or declare the trait as `trait Plain: ?Send`
+
+error[P0225]: `<T as Marked>::Any` does not satisfy `Send` required by `away`
+  --> app/main.prvb:89:5
+   |
+79 | fn away<T>(_x: T) {}
+   |         - `T` requires `Send` by default
+...
+89 |     away(y)
+   |     ^^^^^^^ `<T as Marked>::Any` is not known to satisfy `Send`
+help: use a type with `Send` evidence, or change the function's declared requirements and check its body again
+
+error[P0225]: `Local` does not satisfy `Send` required by `Sent`
+  --> app/main.prvb:92:20
+   |
+92 | fn in_a_struct(_x: Sent<Local>) {}
+   |                    ^^^^^^^^^^^ `Sent<Local>` requires `Local: Send`
+
+error[P0225]: `Chain<Local>` does not satisfy `Send` required by `away`
+  --> app/main.prvb:95:5
+   |
+79 | fn away<T>(_x: T) {}
+   |         - `T` requires `Send` by default
+...
+95 |     away(x)
+   |     ^^^^^^^ `Chain<Local>` is not known to satisfy `Send`
+help: use a type with `Send` evidence, or change the function's declared requirements and check its body again
+
+error[P0225]: `Pair<u32, Local>` does not satisfy `Send` required by `away`
+   --> app/main.prvb:103:5
+    |
+ 79 | fn away<T>(_x: T) {}
+    |         - `T` requires `Send` by default
+...
+103 |     away(x);
+    |     ^^^^^^^ `Pair<u32, Local>` is not known to satisfy `Send`
+help: use a type with `Send` evidence, or change the function's declared requirements and check its body again
+
+error[P0225]: `Either<Local, u32>` does not satisfy `Send` required by `away`
+   --> app/main.prvb:108:5
+    |
+ 79 | fn away<T>(_x: T) {}
+    |         - `T` requires `Send` by default
+...
+108 |     away(x);
+    |     ^^^^^^^ `Either<Local, u32>` is not known to satisfy `Send`
+help: use a type with `Send` evidence, or change the function's declared requirements and check its body again
+
+error[P0225]: `(u32, Local)` does not satisfy `Send` required by `away`
+   --> app/main.prvb:113:5
+    |
+ 79 | fn away<T>(_x: T) {}
+    |         - `T` requires `Send` by default
+...
+113 |     away(x);
+    |     ^^^^^^^ `(u32, Local)` is not known to satisfy `Send`
+help: use a type with `Send` evidence, or change the function's declared requirements and check its body again
+
+error[P0225]: `[Local; 2]` does not satisfy `Send` required by `away`
+   --> app/main.prvb:114:5
+    |
+ 79 | fn away<T>(_x: T) {}
+    |         - `T` requires `Send` by default
+...
+114 |     away(y);
+    |     ^^^^^^^ `[Local; 2]` is not known to satisfy `Send`
+help: use a type with `Send` evidence, or change the function's declared requirements and check its body again
+
+error[P0225]: `Ptr<Local>` does not satisfy `Send` required by `away`
+   --> app/main.prvb:115:5
+    |
+ 79 | fn away<T>(_x: T) {}
+    |         - `T` requires `Send` by default
+...
+115 |     away(z)
+    |     ^^^^^^^ `Ptr<Local>` is not known to satisfy `Send`
+help: use a type with `Send` evidence, or change the function's declared requirements and check its body again
+
+error[P0225]: `Right<Local>` does not satisfy `Send` required by `away`
+   --> app/main.prvb:119:5
+    |
+ 79 | fn away<T>(_x: T) {}
+    |         - `T` requires `Send` by default
+...
+119 |     away(x);
+    |     ^^^^^^^ `Right<Local>` is not known to satisfy `Send`
+help: use a type with `Send` evidence, or change the function's declared requirements and check its body again
+
+error[P0225]: `Keeps<Local>` does not satisfy `Send` required by `away`
+   --> app/main.prvb:124:5
+    |
+ 79 | fn away<T>(_x: T) {}
+    |         - `T` requires `Send` by default
+...
+124 |     away(x)
+    |     ^^^^^^^ `Keeps<Local>` is not known to satisfy `Send`
+help: use a type with `Send` evidence, or change the function's declared requirements and check its body again
+

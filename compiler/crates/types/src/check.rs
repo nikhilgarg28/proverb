@@ -28,8 +28,8 @@ use crate::items::{
     TraitApplication, index_binding, is_type_node, last_args, last_segment, segments, std_name,
 };
 use crate::ty::{
-    FastMap, HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Interner, Kind, List, Named, Std,
-    Store, Ty, Types,
+    FastMap, HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOCAL, HIDDEN_LOGICAL, IntTy, Interner, Kind, List,
+    Named, Std, Store, Ty, Types,
 };
 pub(crate) use by::operation;
 use proverb_resolve::names::Standing;
@@ -2769,6 +2769,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 if flags & HIDDEN_LINEAR != 0 {
                     parts.push("?Discard".into());
                 }
+                if flags & HIDDEN_LOCAL != 0 {
+                    parts.push("?Send".into());
+                }
                 parts.join(" + ")
             }
             Kind::HiddenValue(t) => self.show_at(t, level),
@@ -4661,8 +4664,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         &self.tys,
                         (self.f.file, &self.f.generics, &self.f.bounds),
                         ty,
-                        true,
-                        false,
+                        crate::queries::Asked {
+                            copy: true,
+                            ..Default::default()
+                        },
                     )
                 {
                     let shown = self.show(ty);
@@ -5710,16 +5715,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
     ) {
         use crate::queries::RequirementFailure as F;
         let (message, label, note, help, declaration) = match failure {
-            F::Copy(i) | F::Discard(i) => {
-                let class = if matches!(failure, F::Copy(_)) {
-                    "Copy"
-                } else {
-                    "Discard"
+            F::Copy(i) | F::Discard(i) | F::Send(i) => {
+                let class = match failure {
+                    F::Copy(_) => "Copy",
+                    F::Send(_) => "Send",
+                    _ => "Discard",
                 };
                 let ty = self.show(arguments[i]);
                 let p = &callee.generics[i];
-                let why = if class == "Discard" && p.bound_nodes.is_empty() {
-                    format!("`{}` requires `Discard` by default", p.name)
+                let default = class == "Send" || class == "Discard" && p.bound_nodes.is_empty();
+                let decl = self.cx.reader.node(callee.file, callee.node);
+                let why = if default
+                    && !crate::items::asked_in_where(&self.cx.reader, callee.file, decl, p, class)
+                {
+                    format!("`{}` requires `{class}` by default", p.name)
                 } else {
                     format!("`{}` requires `{class}`", p.name)
                 };
@@ -14403,6 +14412,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     },
                     opaque_index: None,
                     maybe_linear: flags & HIDDEN_LINEAR != 0,
+                    maybe_local: flags & HIDDEN_LOCAL != 0,
                     copy: flags & HIDDEN_COPY != 0,
                     logical: flags & HIDDEN_LOGICAL != 0,
                     bound_nodes: Vec::new(),
@@ -14706,6 +14716,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     i,
                 )
             }
+            F::Send(i) => {
+                let ty = self.show(witnesses[i]);
+                (
+                    format!(
+                        "`{ty}` may have to stay on one thread, and the hidden type has `Send`"
+                    ),
+                    i,
+                )
+            }
             F::Copy(i) => {
                 let ty = self.show(witnesses[i]);
                 (format!("`{ty}` is not `Copy`, and the hidden type is"), i)
@@ -14717,11 +14736,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let name = binder_name(0, i as u32);
         let ty = self.show(witnesses[i]);
-        let help = if matches!(failure, F::Discard(_)) {
-            format!("hide a type that may be dropped, or write `?Discard` in the bound of `{name}`")
-        } else {
-            "hide a type that satisfies the bound, or build a different trait value type"
-                .to_string()
+        let help = match failure {
+            F::Discard(_) => format!(
+                "hide a type that may be dropped, or write `?Discard` in the bound of `{name}`"
+            ),
+            F::Send(_) => {
+                format!("hide a type with `Send`, or write `?Send` in the bound of `{name}`")
+            }
+            _ => "hide a type that satisfies the bound, or build a different trait value type"
+                .to_string(),
         };
         self.report(
             Diagnostic::new(
@@ -15586,6 +15609,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 kind,
                 opaque_index,
                 maybe_linear: flags & HIDDEN_LINEAR != 0,
+                maybe_local: flags & HIDDEN_LOCAL != 0,
                 copy: flags & HIDDEN_COPY != 0,
                 logical: flags & HIDDEN_LOGICAL != 0,
                 bound_nodes: Vec::new(),

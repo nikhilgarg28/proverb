@@ -1,0 +1,14 @@
+{
+  "question": "Does the C header name results, tags and lengths as C code expects?",
+  "spec": [
+    "foreign.names",
+    "foreign.result"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/caller.c": "#include \"app.h\"\n#include <stdbool.h>\nbool sound(const uint8_t *p, size_t n) {\n    Option_u8 a = first(p, n);\n    Result_unit_Fault b = check(p, n);\n    Slice_u8 c = all(p, n);\n    if (b.tag == 1) return b.err == Fault_Short;\n    return a.tag == 0 && c.ptr[0] == a.some && c.len == n;\n}\n",
+    "app/src/lib.prvb": "#[repr(u8)]\n#[derive(Copy)]\npub extern enum Fault { Short, Torn }\n\npub extern fn first(data: &[u8]) -> Option<u8> { if data.len() == 0 { None } else { Some(data[0]) } }\npub extern fn check(data: &[u8]) -> Result<(), Fault> { if data.len() < 5 { Err(Fault::Short) } else { Ok(()) } }\npub extern fn all(data: &[u8]) -> &[u8] { data }\n"
+  }
+}

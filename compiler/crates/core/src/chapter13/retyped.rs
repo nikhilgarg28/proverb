@@ -60,6 +60,7 @@ impl<'a> Retyped<'a> {
             reserved,
             scope_trait,
             scope_trait_mut,
+            one_thread,
         ) {
             return None;
         }

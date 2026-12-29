@@ -198,6 +198,8 @@ pub struct TypeParameter {
     pub name: Param,
     pub copy: bool,
     pub discard: bool,
+    /// not marked `?Send`
+    pub send: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TraitApplication {
@@ -214,10 +216,14 @@ pub struct AssociatedDecl {
     pub indices: Vec<Param>,
     pub copy: bool,
     pub discard: bool,
+    /// not marked `?Send`
+    pub send: bool,
     pub bounds: Vec<TraitApplication>,
 }
 pub struct TraitDecl {
     pub id: ItemId,
+    /// `Self` is not marked `?Send`
+    pub send: bool,
     pub fungible: bool,
     pub scope: bool,
     pub parameters: Vec<TypeParameter>,
@@ -268,6 +274,11 @@ pub struct DataDecl {
     pub fields: Vec<Ty>,
     pub copy: bool,
     pub discard: bool,
+    /// It reaches `OneThread` in every instance (`types.class.send`).
+    pub one_thread: bool,
+    /// Those of its parameters, and the associated types of what it is
+    /// given, that it reaches.
+    pub reached: Vec<Ty>,
     /// Implements `Drop`: `Discard` whatever its fields are
     /// (`values.drop.discharges`).
     pub drops: bool,

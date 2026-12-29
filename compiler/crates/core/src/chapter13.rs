@@ -336,6 +336,69 @@ pub enum Ty {
     },
 }
 
+/// A type binder of a trait value type: its bounds and its marks.
+pub type AnyBinder = (List<(Name, List<Ty>)>, BinderMarks);
+
+/// The classes a type binder of a trait value type does not ask for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct BinderMarks {
+    /// `?Discard`.
+    pub maybe_linear: bool,
+    /// `?Send`.
+    pub maybe_local: bool,
+}
+
+/// Written as whether it is `?Discard` alone, unless it is `?Send` too, so
+/// programs that do not use that mark keep their form.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum BinderMarksForm {
+    Linear(bool),
+    #[serde(rename_all = "camelCase")]
+    Both {
+        maybe_linear: bool,
+        maybe_local: bool,
+    },
+}
+
+impl Serialize for BinderMarks {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let BinderMarks {
+            maybe_linear,
+            maybe_local,
+        } = *self;
+        match (terms::as_ids(), maybe_local) {
+            (true, _) => (maybe_linear, maybe_local).serialize(s),
+            (false, false) => BinderMarksForm::Linear(maybe_linear).serialize(s),
+            (false, true) => BinderMarksForm::Both {
+                maybe_linear,
+                maybe_local,
+            }
+            .serialize(s),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for BinderMarks {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let (maybe_linear, maybe_local) = if terms::as_ids() {
+            Deserialize::deserialize(d)?
+        } else {
+            match BinderMarksForm::deserialize(d)? {
+                BinderMarksForm::Linear(maybe_linear) => (maybe_linear, false),
+                BinderMarksForm::Both {
+                    maybe_linear,
+                    maybe_local,
+                } => (maybe_linear, maybe_local),
+            }
+        };
+        Ok(BinderMarks {
+            maybe_linear,
+            maybe_local,
+        })
+    }
+}
+
 /// Which type of the logic an argument of a type is (`core.type.logical`), as
 /// far as what it is to proofs doesn't say: the models of two run-time types
 /// can be one type to proofs. Proofs see nothing of it.
@@ -395,10 +458,6 @@ impl Ty {
         Ty::Logical { ty, form }
     }
 }
-
-/// A type binder of a trait value type: its bounds and whether it is
-/// `?Discard`.
-pub type AnyBinder = (List<(Name, List<Ty>)>, bool);
 
 /// The evidence a type carries (`core.check.evidence`, RFC 0089). It takes
 /// no part in type equality: evidence is canonical, so equal types carry
@@ -1390,6 +1449,10 @@ pub struct TyParam {
     /// Marked `?Discard` (`types.param.discard`): no `drop` exists for it.
     #[serde(default)]
     pub maybe_linear: bool,
+    /// Marked `?Send` (`types.class.send`): its values may have to stay on
+    /// one thread.
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub maybe_local: bool,
     /// Bounded `Copy` (`types.param.copy`): its values may be copied
     /// (`core.check.generic`).
     #[serde(default)]
@@ -1850,6 +1913,19 @@ pub struct TraitDecl {
     /// Associated types explicitly declared `?Discard` (`gen.assoc.discard`).
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
     pub maybe_linear_assocs: Vec<Name>,
+    /// Its `Self` is marked `?Send` (`types.class.send`): it may be
+    /// implemented for types without `Send`.
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub maybe_local: bool,
+    /// Associated types marked `?Send`.
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub maybe_local_assocs: Vec<Name>,
+    /// Those of `params` that are marked `?Discard`.
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub maybe_linear_params: Vec<Name>,
+    /// Those of `params` that are marked `?Send`.
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub maybe_local_params: Vec<Name>,
     /// Associated types declared `Copy` (`gen.assoc.copy`).
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
     pub copy_assocs: Vec<Name>,
@@ -2029,6 +2105,10 @@ pub struct Program {
     /// through an exclusive hold (`core.check.enter`), if the program has it.
     #[serde(default)]
     pub scope_trait_mut: Option<String>,
+    /// The struct that is `std`'s language item `one_thread`: a type that
+    /// reaches it has no `Send` (`types.class.send`).
+    #[serde(default)]
+    pub one_thread: Option<String>,
 }
 
 /// A library declaration bound to the prelude's of the same name
@@ -2187,6 +2267,9 @@ impl Program {
             scope_trait_mut: self
                 .scope_trait_mut
                 .filter(|i| base.scope_trait_mut.as_ref() != Some(i)),
+            one_thread: self
+                .one_thread
+                .filter(|i| base.one_thread.as_ref() != Some(i)),
         })
     }
 
@@ -2228,6 +2311,7 @@ impl Program {
             reserved,
             scope_trait: _,
             scope_trait_mut: _,
+            one_thread: _,
         } = self;
         inductives.share_clients();
         definitions.share_clients();
@@ -2255,6 +2339,7 @@ impl Program {
                     && self.scalar_align == base.scalar_align))
                 && keeps(&self.scope_trait, &base.scope_trait)
                 && keeps(&self.scope_trait_mut, &base.scope_trait_mut)
+                && keeps(&self.one_thread, &base.one_thread)
                 && self.inductives.starts_with(&base.inductives)
                 && self.definitions.starts_with(&base.definitions)
                 && self.snaps.starts_with(&base.snaps)
@@ -2308,6 +2393,7 @@ impl Program {
             scope_trait_mut: self
                 .scope_trait_mut
                 .or_else(|| prelude.scope_trait_mut.clone()),
+            one_thread: self.one_thread.or_else(|| prelude.one_thread.clone()),
         }
     }
 }
@@ -2511,6 +2597,7 @@ mod names;
 mod naming;
 pub mod print;
 mod retyped;
+mod send;
 pub mod snaps;
 pub mod terms;
 pub mod tree;

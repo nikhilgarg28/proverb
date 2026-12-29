@@ -1174,6 +1174,7 @@ fn values_of_a_type_parameter_are_dropped_at_the_return() {
         bounds: vec![],
         default: None,
         maybe_linear: false,
+        maybe_local: false,
         copy: false,
         logical: false,
     }];
@@ -1208,6 +1209,7 @@ fn generic_opt() -> t::TypedDecl {
                 bounds: vec![],
                 default: None,
                 maybe_linear: false,
+                maybe_local: false,
                 copy: false,
                 logical: false,
             }],
@@ -1260,6 +1262,7 @@ fn a_value_of_a_generic_enum_is_dropped_by_cases() {
         bounds: vec![],
         default: None,
         maybe_linear: false,
+        maybe_local: false,
         copy: false,
         logical: false,
     }];
@@ -1292,6 +1295,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
         bounds: vec![],
         default: None,
         maybe_linear: false,
+        maybe_local: false,
         copy: false,
         logical: false,
     };
@@ -1379,6 +1383,7 @@ fn a_value_of_a_type_parameter_returned_is_not_dropped() {
         bounds: vec![],
         default: None,
         maybe_linear: false,
+        maybe_local: false,
         copy: false,
         logical: false,
     }];
@@ -1397,6 +1402,7 @@ fn generic(mut d: t::TypedDecl) -> t::TypedDecl {
         bounds: vec![],
         default: None,
         maybe_linear: false,
+        maybe_local: false,
         copy: false,
         logical: false,
     }];
@@ -1509,6 +1515,7 @@ fn moving_a_struct_field_out_drops_the_others() {
         bounds: vec![],
         default: None,
         maybe_linear: false,
+        maybe_local: false,
         copy: false,
         logical: false,
     };
@@ -1605,6 +1612,7 @@ fn generic_choice() -> t::TypedDecl {
                 bounds: vec![],
                 default: None,
                 maybe_linear: false,
+                maybe_local: false,
                 copy: false,
                 logical: false,
             }],
@@ -1877,6 +1885,7 @@ fn a_trait_and_its_implementation_reach_core() {
         terms: vec![],
         kind: t::DeclKind::Trait(t::TraitDecl {
             logical: false,
+            maybe_local: false,
             indices: vec![],
             locals: vec![],
             type_params: vec![],
@@ -1921,6 +1930,7 @@ fn a_trait_and_its_implementation_reach_core() {
                 }],
                 default: None,
                 maybe_linear: false,
+                maybe_local: false,
                 copy: false,
                 logical: false,
             }],
@@ -2463,6 +2473,7 @@ fn a_model_supertrait_or_bound_asks_nothing() {
         terms: vec![],
         kind: t::DeclKind::Trait(t::TraitDecl {
             logical: false,
+            maybe_local: false,
             indices: vec![],
             locals: vec![],
             type_params: vec![],
@@ -3112,6 +3123,7 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
                     bounds: vec![],
                     default: None,
                     maybe_linear: false,
+                    maybe_local: false,
                     copy: false,
                     logical: false,
                 }],
@@ -4108,6 +4120,7 @@ fn level_marks_follow_fields_and_bounds_but_ignore_bodies() {
     let mut ordinary = opt.clone();
     ordinary.paths[ordinary.path.0 as usize] = "app::Ordinary".into();
     ordinary.kind = t::DeclKind::Trait(t::TraitDecl {
+        maybe_local: false,
         logical: false,
         type_params: vec![],
         indices: vec![],
@@ -4184,6 +4197,7 @@ fn a_body_cannot_narrow_a_logical_parameter_to_call_an_ordinary_function() {
         unreachable!()
     };
     fun.type_params.push(t::TyParam {
+        maybe_local: false,
         name: "T".into(),
         r#const: false,
         logical: true,
@@ -4223,6 +4237,7 @@ fn associated_types_inherit_logical_from_their_bounds() {
         let mut d = generic_opt();
         d.paths[d.path.0 as usize] = name.into();
         d.kind = t::DeclKind::Trait(t::TraitDecl {
+            maybe_local: false,
             logical,
             type_params: vec![],
             indices: vec![],
@@ -4244,6 +4259,7 @@ fn associated_types_inherit_logical_from_their_bounds() {
     };
     tr.assocs = vec!["Stake".into(), "Item".into()];
     tr.assoc_decls.push(t::AssocDecl {
+        maybe_local: false,
         name: "Stake".into(),
         copy: false,
         maybe_linear: false,
@@ -4333,6 +4349,7 @@ fn a_parametric_logical_function_binds_its_level() {
         unreachable!()
     };
     f.type_params.push(t::TyParam {
+        maybe_local: false,
         name: "A".into(),
         r#const: false,
         logical: true,
@@ -4376,6 +4393,7 @@ fn a_proof_hole_can_use_the_carriers_open_level() {
         unreachable!()
     };
     f.type_params.push(t::TyParam {
+        maybe_local: false,
         name: "A".into(),
         r#const: false,
         logical: true,
