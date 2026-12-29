@@ -30,7 +30,7 @@ def cpu():
     return r.ru_utime + r.ru_stime
 
 
-def run(driver, kind, warm=None, checker=None):
+def run(driver, kind, warm=None, checker=None, threads=1):
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         path = directory / "workload.prvb"
@@ -40,7 +40,7 @@ def run(driver, kind, warm=None, checker=None):
         flags = ["--timings-json", report] if checker is not None and kind != "std" else []
         before = cpu()
         result = subprocess.run(
-            [driver, "check", path, "--offline", "--threads", "1", *flags],
+            [driver, "check", path, "--offline", "--threads", str(threads), *flags],
             env=dict(os.environ, PROVERB_CACHE_DIR=str(directory / "cache"),
                      PROVERB_SYSROOT=str(sysroot)),
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, cwd=directory,
@@ -63,6 +63,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("drivers", type=Path, nargs="+")
     parser.add_argument("--samples", type=int, default=5)
+    parser.add_argument("--threads", type=int, default=1, help="workers per compiler process")
     parser.add_argument("--std-samples", type=int,
                         help="override --samples only for the cold std workload")
     cases = ["coerce", "ordinary", "std"]
@@ -70,33 +71,37 @@ def main():
     parser.add_argument("--timings", action="store_true", help="also time the Core checker in ms")
     args = parser.parse_args()
     bins = [p.resolve(strict=True) for p in args.drivers]
-    if (args.samples < 1 or len(set(bins)) != len(bins)
+    if (args.threads < 1 or args.samples < 1 or len(set(bins)) != len(bins)
             or (args.std_samples is not None and args.std_samples < 1)):
-        parser.error("supply distinct release drivers and a positive sample count")
+        parser.error("supply distinct release drivers and positive sample and thread counts")
     with tempfile.TemporaryDirectory() as tmp:
         roots = [Path(tmp) / str(i) for i in range(len(bins))]
         for kind in args.cases:
             if kind != "std":
                 for driver, root in zip(bins, roots):
                     if not root.is_dir():
-                        run(driver, "ordinary", root)
+                        run(driver, "ordinary", root, threads=args.threads)
             vals = [[] for _ in bins]
             checks = [[] for _ in bins]
             samples = args.std_samples if kind == "std" and args.std_samples else args.samples
             for i in range(samples):
                 for j in range(len(bins))[::1 if i % 2 == 0 else -1]:
                     elapsed = run(bins[j], kind, roots[j] if kind != "std" else None,
-                                  checks[j] if args.timings else None)
+                                  checks[j] if args.timings else None, args.threads)
                     vals[j].append(elapsed)
                     print(kind, bins[j], elapsed, flush=True)
             if args.timings and kind != "std":
                 times = [statistics.median(c) for c in checks]
-                print(json.dumps(dict(stage="chapter13-check", workload=kind,
+                paired = [[b / a for a, b in zip(checks[0], v)] for v in checks]
+                print(json.dumps(dict(stage="chapter13-check", workload=kind, threads=args.threads,
+                                      pairs=samples,
+                                      paired_median_ratio=[round(statistics.median(r), 4) for r in paired],
+                                      over_budget=[sum(t > 1.05 for t in r) for r in paired],
                                       wall_ms=checks, median_ms=times,
                                       ratio=[round(t / times[0], 4) for t in times])), flush=True)
             med = [statistics.median(v) for v in vals]
             paired = [[b / a for a, b in zip(vals[0], v)] for v in vals]
-            print(json.dumps(dict(workload=kind, drivers=list(map(str, bins)),
+            print(json.dumps(dict(workload=kind, drivers=list(map(str, bins)), threads=args.threads,
                                   pairs=samples,
                                   paired_median_ratio=[round(statistics.median(r), 4) for r in paired],
                                   over_budget=[sum(t > 1.05 for t in r) for r in paired],

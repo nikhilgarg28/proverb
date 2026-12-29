@@ -13,7 +13,7 @@ pub enum Side {
     Target,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Step {
     Identical,
     TypeId,

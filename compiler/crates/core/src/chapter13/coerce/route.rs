@@ -84,6 +84,30 @@ impl Inputs {
 
 /// Produce one suggestion, without ever treating it as a proof.
 pub fn propose(cx: &mut At<'_, '_>, a: &Ty, b: &Ty) -> Option<Step> {
+    // Local facts can change the preferred path, even deep inside a field.
+    if !cx.equal.is_empty() || !cx.known.is_empty() {
+        return evaluate(cx, a, b);
+    }
+    // Once Each succeeds, the two counts need only agree. The element
+    // types retain *all* their lengths. Never generalize a Join or Cut,
+    // including a fallback after a failed elementwise comparison.
+    let key = match (a, b) {
+        (Ty::Array { elem: x, len: i }, Ty::Array { elem: y, len: j }) if i == j => {
+            (cx.module, true, x.as_ref(), y.as_ref())
+        }
+        _ => (cx.module, false, a, b),
+    };
+    if let Some(step) = cx.kernel.route_proposal(cx.store, key, None) {
+        return Some(step);
+    }
+    let step = evaluate(cx, a, b)?;
+    if !key.1 || matches!(step, Step::Elements(_)) {
+        cx.kernel.route_proposal(cx.store, key, Some(&step));
+    }
+    Some(step)
+}
+
+fn evaluate(cx: &mut At<'_, '_>, a: &Ty, b: &Ty) -> Option<Step> {
     let mut inputs = Inputs::default();
     let x = inputs.shape(cx, a)?;
     let y = inputs.shape(cx, b)?;

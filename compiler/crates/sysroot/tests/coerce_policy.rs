@@ -113,6 +113,54 @@ fn foundation_matches_the_original_table() {
         }
     }
 
+    // A thousand distinct outer counts create no new strategy terms
+    // after the first Each. The independently computed control does not
+    // use the strategy cache.
+    let leaf = |n| fixed(Ty::Bool, n);
+    let wrapped = |n| fixed(common.clone(), n);
+    let expected = Step::Elements(Box::new(Step::Field(
+        Side::Target,
+        Box::new(Step::Identical),
+    )));
+    assert_eq!(
+        propose(&mut cx, &leaf(1), &wrapped(1)),
+        Some(expected.clone())
+    );
+    let initial = cx.store.len();
+    for n in 2..=1001 {
+        assert_eq!(
+            propose(&mut cx, &leaf(n), &wrapped(n)),
+            Some(expected.clone())
+        );
+    }
+    assert_eq!(cx.store.len(), initial);
+    assert_eq!(propose(&mut cx, &leaf(2), &wrapped(3)), None);
+    assert_eq!(propose(&mut cx, &leaf(0), &wrapped(0)), Some(expected));
+    // An inner type-id fact outranks the previously proposed field step.
+    {
+        let equal = [(Ty::Bool, common.clone())];
+        let mut local = At {
+            store: &mut *cx.store,
+            equal: &equal,
+            ..cx
+        };
+        assert_eq!(
+            propose(&mut local, &leaf(2), &wrapped(2)),
+            Some(Step::Elements(Box::new(Step::TypeId)))
+        );
+    }
+    // [T; 2] repeated zero times can be flattened to [T; 0].
+    // Length equality alone does not justify reusing this Join at 3.
+    let pairs = |n| fixed(fixed(Ty::Bool, 2), n);
+    assert!(matches!(
+        propose(&mut cx, &pairs(0), &leaf(0)),
+        Some(Step::Group(..))
+    ));
+    assert_eq!(propose(&mut cx, &pairs(3), &leaf(3)), None);
+    cx.module = None;
+    assert_eq!(propose(&mut cx, &public, &private), None);
+    cx.module = Some("vault");
+
     let shapes = [
         common,
         public,

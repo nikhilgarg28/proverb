@@ -2411,6 +2411,8 @@ type OfType<W, A> = Answers<(W, Ty), A>;
 #[derive(Default)]
 struct KnownTypes {
     store: u64,
+    /// Positive, fact-free library suggestions, separate from proof search.
+    routes: Answers<(Option<String>, bool, Ty, Ty), super::coerce::Step>,
     /// [`Kernel::shape_within`].
     shapes: OfType<Stands, Option<Shape>>,
     /// [`Kernel::model_within`].
@@ -5045,6 +5047,34 @@ impl<'p> Kernel<'p> {
             logic: Ref::map(self.env.borrow(), |env| {
                 env.as_ref().expect("admission checked before dispatch")
             }),
+        }
+    }
+
+    /// Keep proposals with the type cache of the worker, program, store
+    /// and type-parameter scope that produced them. Never retain a proof.
+    pub(super) fn route_proposal(
+        &self,
+        st: &Store,
+        key: (Option<&str>, bool, &Ty, &Ty),
+        insert: Option<&super::coerce::Step>,
+    ) -> Option<super::coerce::Step> {
+        let (module, each, a, b) = key;
+        let hash = crate::intern::hash_of(&key);
+        let mut cache = self
+            .types
+            .about(a.is_closed() && b.is_closed())
+            .borrow_mut();
+        let routes = &mut cache.within(st).routes;
+        if let Some(step) = insert {
+            let key = (module.map(str::to_owned), each, a.clone(), b.clone());
+            routes.put(hash, key, step.clone());
+            None
+        } else {
+            routes
+                .get(hash, |(m, e, x, y)| {
+                    m.as_deref() == module && *e == each && x == a && y == b
+                })
+                .cloned()
         }
     }
 
