@@ -1210,6 +1210,8 @@ impl<'p> Follow<'p> {
             let c = self.kept.drop_of_discard.unwrap_or_else(|| {
                 let imp = Arc::new(self.drop_of_discard(i));
                 self.kept.implementations.push(Some(imp));
+                // built in, so it has no row in the program
+                self.kept.places.push(u32::MAX);
                 self.kept.implementations.len() as u32 - 1
             });
             self.kept.drop_of_discard = Some(c);
