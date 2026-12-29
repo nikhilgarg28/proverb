@@ -258,3 +258,40 @@ fn clone_checks_the_model_and_the_copy_law_independently() {
         }
     }
 }
+
+#[test]
+fn partial_comparisons_cannot_disagree_with_the_model() {
+    let (id, _) = include_str!("source-runs/order.prvb")
+        .split_once("use std::cmp::compare_agreement;")
+        .unwrap();
+    for body in [
+        "None",
+        "Some(Ordering::Equal)",
+        "other.n.partial_cmp(&self.n)",
+    ] {
+        let program = id.replace(
+            "self.n.partial_cmp(&other.n)",
+            &format!("{body} //~ error[P0312]"),
+        );
+        if let Some(failure) = wrong(&program) {
+            panic!("{body} {failure}");
+        }
+    }
+    let (key, rest) = id.split_once("impl PartialOrd for Id").unwrap();
+    let (_, cmp) = rest.split_once("impl Ord for Id {").unwrap();
+    let missing = format!("{key}impl Ord for Id {{ //~ error[P0225]{cmp}");
+    if let Some(failure) = wrong(&missing) {
+        panic!("missing PartialOrd {failure}");
+    }
+}
+
+#[test]
+fn incomparability_rules_out_negating_the_opposite_test() {
+    let source = r#"
+fn in_order<T: PartialOrd>(x: &T, y: &T) -> (r: bool) gives(@(r <==> x <= y)) {
+    !(x > y) //~ error[P0312]
+}"#;
+    if let Some(failure) = wrong(source) {
+        panic!("{failure}");
+    }
+}

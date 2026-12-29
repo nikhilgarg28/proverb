@@ -1,8 +1,8 @@
-use std::logical::{ModelOf, TotalOrder};
+use std::logical::{ModelOf, PartialOrder};
 use std::cmp::Ordering;
 
 fn ordered<T: ?Discard + Model + Ord>(x: &T, y: &T) -> (r: bool)
-    gives(@(r <==> <ModelOf<T> as TotalOrder>::le(x, y)))
+    gives(@(r <==> <ModelOf<T> as PartialOrder>::le(x, y)))
 {
     match x.cmp(&y) {
         Ordering::Less => true,
@@ -13,8 +13,8 @@ fn ordered<T: ?Discard + Model + Ord>(x: &T, y: &T) -> (r: bool)
 
 fn strict<T: ?Discard + Model + Ord>(x: &T, y: &T) -> (r: bool)
     gives(
-        @(r ==> <ModelOf<T> as TotalOrder>::le(x, y)),
-        @(r ==> !<ModelOf<T> as TotalOrder>::le(y, x)),
+        @(r ==> <ModelOf<T> as PartialOrder>::le(x, y)),
+        @(r ==> !<ModelOf<T> as PartialOrder>::le(y, x)),
         @(r ==> !(x == y)),
     )
 {
