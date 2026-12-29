@@ -265,7 +265,10 @@ The [instruction gate][cost-gate] passed on the same commit. The
 largest increases were +1.59% per std line and +0.46% on `long`.
 The [allocator diagnostic](allocators/DIARY.md#how-much-does-reporting-the-right-call-cost)
 also exposed a slow rejection on both compilers when a bad proof
-followed a long chain of local aliases.
+followed a long chain of local aliases. At `575473356` the same
+rejection with 512 aliases took 191 ms of CPU time instead of
+5,439 ms. With one successful hole per binding, the same stage still
+showed roughly quadratic growth on both revisions.
 
 ### One proof supplying many arguments
 
@@ -320,7 +323,8 @@ for reviewing the PRs. The repository's existing gates still apply.
   count, number of unrelated methods, branching and nested substitutions
   independently. Use 16, 32, 64 and 128 as starting sizes. Include a
   shared diamond, a cycle, repeated missing lookup, an endpoint mismatch
-  and a final bad proof. A doubled fixed-width chain should add about
+  and a final bad proof. Compare a single hole after the last binding
+  with a fresh hole in every binding. A doubled fixed-width chain should add about
   twice the work. Investigate sustained faster growth before approval.
 - **Compare the same machine and flags.** Alternate base and branch on
   the five examples and on explicit versus abbreviated clients. Report

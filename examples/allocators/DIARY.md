@@ -316,6 +316,60 @@ subsequent hole brought that down to 231 and 161 ms. Keeping the
 hole but making each alias name `first` directly took 168 and 163 ms.
 The change to the diagnostic alone left this cost in place.
 
+I timed the two parts of filling the hole separately in a temporary
+debug build. With 256 aliases, looking for a proof took 7.86 s and
+figuring out what advice to give took another 1.93 s. Neither could
+produce useful results under a binding the kernel had already rejected.
+[#973 at `575473356`](https://github.com/nikhilgarg28/proverb/blob/575473356/compiler/crates/elab/src/from_typed/holes.rs#L858)
+checks for such a rejection when a hole is reached under new local
+definitions. It skips both steps on that error. The [unit test](https://github.com/nikhilgarg28/proverb/blob/575473356/compiler/crates/elab/src/from_typed/holes.rs#L1051)
+failed before the change. It checks recovery too.
+
+I repeated the same experiment with the release drivers before
+(`a3231ae9c`) and after (`575473356`). Each cell is the median of four
+measurements in CPU ms with one worker. The wrong argument must still
+fail at column 28 with P0312.
+
+| Aliases | Valid before | Valid after | Invalid before | Invalid after |
+|---:|---:|---:|---:|---:|
+| 16 | 174 | 166 | 157 | 155 |
+| 32 | 178 | 162 | 167 | 165 |
+| 64 | 165 | 185 | 216 | 148 |
+| 128 | 221 | 218 | 399 | 181 |
+| 256 | 193 | 198 | 1,070 | 178 |
+| 512 | 250 | 238 | 5,439 | 191 |
+
+Every invalid case at 64 aliases and above improved in every pair.
+The 512-alias savings ranged from 5,198 to 5,319 ms. The valid cases
+varied in both directions across sizes.
+
+There is a different cost if I make **every** binding a new request
+by replacing its right-hand side with `_`. With the correct final
+call, eight more alternating pairs gave the following CPU medians.
+
+| Holes before the call | Before | After |
+|---:|---:|---:|
+| 256 | 193 | 196 |
+| 512 | 280 | 271 |
+| 1,024 | 577 | 575 |
+
+Time in `chapter13-frontend` alone rose from 32 to 126 to 480 ms
+before and 32 to 133 to 492 ms after. This case still shows roughly
+quadratic growth. A check on a long chain with just one hole at the
+end would miss it. Keep this input in the inference measurements.
+
+Run [the comparison](compare_bindings.py) from this directory on Linux.
+Set `BASE` to the `a3231ae9c` driver and `HEAD` to the `575473356` driver.
+Use the same CPU for both. The first command checks P0312 at the bad
+call on `HEAD`, so swapping in a compiler that blames the next hole
+will fail even if it rejects the program. The last two columns are
+elapsed time in `chapter13-frontend`, separate from process CPU time.
+
+```sh
+python3 -B compare_bindings.py "$BASE" "$HEAD"
+python3 -B compare_bindings.py "$BASE" "$HEAD" --holes --samples 8
+```
+
 ## Measurements
 
 Five samples of `python3 examples/bench.py allocators --samples 5 --json`
