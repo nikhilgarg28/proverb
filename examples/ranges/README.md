@@ -65,6 +65,17 @@ Allowing one extra position on the right failed in the driver test.
 For a split and merge I would return `RangeEq` and let the caller
 decide when to drop those bounds.
 
+### Reading the resulting equality
+
+At [37ac99dbc](https://github.com/nikhilgarg28/proverb/blob/37ac99dbc/std/range_eq.prvb)
+the std version of `at(same, inside)` returns
+`@(a[u + j] === b[w + j])`. It uses `read_is_get` internally.
+The patches here reproduce the earlier experiment with explicit
+`read_at` results at the revision above. Changing just the import
+on the tree’s older client would leave a mismatch in the equality
+it asks for. The [new client](https://github.com/nikhilgarg28/proverb/blob/37ac99dbc/compiler/crates/driver/tests/slice_proof_calls.prvb)
+uses brackets on both sides.
+
 ## Reproduce
 
 In a clean copy at the repository root with `proverb` on PATH, run
