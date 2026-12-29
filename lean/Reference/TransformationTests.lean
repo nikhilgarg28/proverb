@@ -3078,6 +3078,73 @@ example :
 
 end
 
+section
+open Validity.ElideCases (noneTrusted val split join halves rearrange forward add actual)
+
+example : RuleTask.apply (some (Transforms.ElideClass.stage ⟨2,true,false,[.proof,.unit]⟩))
+    .pending = .advance (.filled (.marked 2)) := rfl
+
+example : RuleTask.apply (some (Transforms.ElideClass.stage ⟨2,true,false,[.runtime 8]⟩))
+    .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.ElideSlots.stage (add 1)))
+    .pending = .advance (.filled (actual 1)) := rfl
+
+example : RuleTask.apply (some (Transforms.ElideSlots.stage
+    ⟨[],[⟨0,.mutable,.marked 1⟩],[],[val 2 (.runtime 3)]⟩))
+    .pending = .advance (.filled ⟨[],[val 2 (.runtime 3)]⟩) := rfl
+
+example : RuleTask.apply (some (Transforms.ElideGraph.stage noneTrusted (forward false)))
+    .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.ElideGraph.stage noneTrusted (forward true)))
+    .pending = .advance (.filled (forward true)) := rfl
+
+example : RuleTask.apply (some (Transforms.ElideGraph.stage noneTrusted
+    [⟨1,true,split,.code [.call .direct 2]⟩,⟨2,true,join,.code [.call .direct 1]⟩]))
+    .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.ElideGraph.stage noneTrusted
+    [⟨1,true,split,.code [.call (.member false) 2]⟩,⟨2,true,join,.code []⟩]))
+    .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.ElideGraph.stage noneTrusted
+    [⟨1,true,split,.trusted⟩])) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.ElideGraph.stage ⟨fun n => n == 1,fun _ => false⟩
+    [⟨1,true,split,.trusted⟩])) .pending =
+    .advance (.filled [⟨1,true,split,.trusted⟩]) := rfl
+
+example : RuleTask.apply (some (Transforms.ElideGraph.stage noneTrusted
+    [⟨1,true,split,.code [.drop (.supplied CoreDrop.empty),.drop (.written CoreDrop.empty)]⟩]))
+    .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.ElideGraph.stage noneTrusted
+    [⟨1,true,split,.code [.drop (.dictionary 0 CoreDrop.empty)]⟩]))
+    .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.ElideCode.stage halves
+    [.effect 0,.invoke 1 1 split,.instruction 3])) .pending =
+    .advance (.filled [.effect 0,.instruction 3]) := rfl
+
+example : RuleTask.apply (some (Transforms.ElidePipeline.stage noneTrusted ⟨halves,rearrange⟩))
+    .pending = .advance (.filled [.data 4 .result (val 2 (.runtime 32))]) := rfl
+
+example : RuleTask.apply (some (Transforms.ElidePipeline.endStage noneTrusted Unit 0
+    ⟨halves,rearrange⟩ ⟨fun _ => some (.whole .linear ()),[]⟩)) .pending =
+    .reject (.inl ()) := by
+  rw [RuleTask.reject_iff]
+  exact Validity.ElidePipeline.outstanding noneTrusted Unit 0 ⟨halves,rearrange⟩
+    ⟨fun _ => some (.whole .linear ()),[]⟩ (v := ()) rfl
+
+example : RuleTask.apply (some (Transforms.ElidePipeline.endStage noneTrusted Unit 0
+    ⟨halves,rearrange⟩ ⟨fun _ => some .moved,[⟨0,[7]⟩]⟩)) .pending =
+    .reject (.inl ()) := by
+  rw [RuleTask.reject_iff]
+  exact Validity.ElidePipeline.held noneTrusted Unit ⟨halves,rearrange⟩
+    ⟨fun _ => some .moved,[⟨0,[7]⟩]⟩ ⟨0,[7]⟩ (.head _)
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -3506,7 +3573,12 @@ run_cmd do
         `Reference.Validity.GrantBundle, `Reference.Validity.GrantTransfer,
         `Reference.Validity.GrantOrder, `Reference.Validity.GrantRecord,
         `Reference.Validity.GrantLife, `Reference.Validity.GrantView,
-        `Reference.Validity.GrantCases].any
+        `Reference.Validity.GrantCases,
+        `Reference.Validity.ElideClass, `Reference.Validity.ElideSlots,
+        `Reference.Validity.ElideBody, `Reference.Validity.ElideGraph,
+        `Reference.Validity.ElideReturns, `Reference.Validity.ElideCode,
+        `Reference.Validity.ElideRun, `Reference.Validity.ElidePipeline,
+        `Reference.Validity.ElideCases].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

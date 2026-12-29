@@ -1171,7 +1171,9 @@
           "ScopeReturn.checked",
           "ScopeReturn.every_end",
           "ScopeReturn.reorder",
-          "CleanupEnd.after_calls"
+          "CleanupEnd.after_calls",
+          "ElidePipeline.finished",
+          "ElidePipeline.held"
         ]
       },
       {
@@ -1200,7 +1202,9 @@
           "ScopeEnd.opening",
           "ScopeEnd.nested_ticket",
           "OpenedHome.retained",
-          "OpenedHome.changed"
+          "OpenedHome.changed",
+          "ElidePipeline.outstanding",
+          "ElidePipeline.consumed"
         ]
       },
       {
@@ -3743,7 +3747,9 @@
           "EmptyTicket.redeem",
           "EmptyTicket.lost",
           "EmptyTicket.permission",
-          "EmptyProgram.checked"
+          "EmptyProgram.checked",
+          "ElidePipeline.outstanding",
+          "ElidePipeline.consumed"
         ]
       },
       {
@@ -4427,23 +4433,76 @@
     ]
   },
   "erase.phantom": {
-    "open": "Ground declaration validation, all code paths for construction, moves, calls and returns, references, and the emitted code. The present claim covers the type translation and tuple index for logical inputs.",
+    "complete": "After classification, erase by role at the resolved leaves of values and call boundaries. Separate evaluation and reborrow checks from payload transfer. This judgment takes the class of a type as input. Which runtime enum declarations can acquire that class is tracked under types.class.phantom. Raw borrows remain second class. The stored-reference convention applies to runtime pointer storage, without licensing a new source form.",
     "parts": [
       {
-        "quote": "A value whose type is `Phantom` has no runtime representation",
-        "scope": "For logical Core fields, including a snapshot and model mentioning an unbounded parameter, runtime type translation yields erased. Inserting such a field after any prefix leaves the following runtime component index unchanged. This also composes with preservation of the store under repeated copies.",
+        "quote": "A value whose type is `Phantom` has no runtime representation:",
+        "scope": "Omit Phantom payloads from the runtime representation, preserving logical identity and ownership in the preceding stages.",
+        "exhaustive": "Two variants with identical erased representations cannot produce distinct results in a runtime tag test. An aggregate with only erased or zero fields has the empty layout. A whole linear ticket still prevents scope exit.",
         "proofs": [
           "LogicalField.logical",
           "LogicalField.field",
           "LogicalField.same_argument",
           "LogicalField.unbounded",
           "LogicalField.position",
-          "LogicalField.repeated"
+          "LogicalField.repeated",
+          "ElideClass.tag",
+          "ElideClass.observable",
+          "ElideClass.packed",
+          "ElideCases.pair",
+          "ElidePipeline.finished",
+          "ElidePipeline.held",
+          "ElidePipeline.outstanding",
+          "ElidePipeline.consumed"
         ]
       },
       {
-        "quote": "A reference to a `Phantom` value passed as a parameter or a `needs` entry erases too",
-        "scope": "For borrowed permission arguments, remove the occurrences whose part types are Phantom. Keep all non-Phantom addresses in order, even repeated addresses.",
+        "quote": "building, moving, passing and returning it cost nothing,",
+        "scope": "Erase all four payload transfers while keeping effects and ordinary cleanup observable.",
+        "exhaustive": "Induction on arbitrary site lists accounts for omissions and retained operations in order. The observable projection preserves success and failure, including when a surrounding call has a zero-payload result.",
+        "proofs": [
+          "ElideCode.payload",
+          "ElideCode.emitted",
+          "ElideCode.compiled",
+          "ElideCode.splice",
+          "ElideCode.unmarked",
+          "ElideCode.removed",
+          "ElideCases.halves_join",
+          "ElideCases.token",
+          "ElideRun.silent",
+          "ElideRun.first",
+          "ElideRun.result",
+          "ElideRun.preserved",
+          "ElidePipeline.lowered",
+          "ElidePipeline.composed",
+          "ElidePipeline.prior",
+          "ElidePipeline.effects",
+          "ElidePipeline.finished",
+          "ElidePipeline.held",
+          "ElidePipeline.outstanding",
+          "ElidePipeline.consumed"
+        ]
+      },
+      {
+        "quote": "and a function's `Phantom` parameters and results are absent from its compiled form.",
+        "scope": "Project parameter and result lists, including contracts and receivers, preserving exactly the non-erased slots in order.",
+        "exhaustive": "For every list the independent projection relation and the executable filter agree. Appending an entry list commutes with projection. The signature has no remaining slot precisely when both lists are entirely erasable.",
+        "proofs": [
+          "ElideSlots.skipped",
+          "ElideSlots.pointer",
+          "ElideSlots.projected",
+          "ElideSlots.passes",
+          "ElideSlots.append",
+          "ElideSlots.empty",
+          "ElideSlots.signature",
+          "ElideSlots.vanished",
+          "ElideCases.token"
+        ]
+      },
+      {
+        "quote": "A reference to a `Phantom` value passed as a parameter or a `needs` entry erases too;",
+        "scope": "Omit borrowed Phantom argument slots and needs entries, shared or mutable.",
+        "exhaustive": "The same parameter test operates on ordinary and implicit arguments. A forwarded borrowed Share vanishes independently of whether its callee is marked.",
         "proofs": [
           "MergedRuntime.lowered",
           "MergedRuntime.count",
@@ -4452,10 +4511,27 @@
           "MergedRuntime.no_parts",
           "MergedPassing.lowered",
           "MergedExamples.phantom",
-          "MergedExamples.mixed_frame"
+          "MergedExamples.mixed_frame",
+          "ElideSlots.skipped",
+          "ElideSlots.pointer",
+          "ElideCode.pointer",
+          "ElideCases.observe"
+        ]
+      },
+      {
+        "quote": "a reference stored in a runtime place is an ordinary pointer.",
+        "scope": "A stored reference to a Phantom value retains its pointer.",
+        "exhaustive": "For either reference mode the identical slot survives in the storage role. Only a direct reference argument gets the special convention.",
+        "proofs": [
+          "ElideSlots.pointer",
+          "ElideCode.pointer",
+          "ElideSlots.passes"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus/perm-struct/phantom-values-run.accept.prvb": "ElideCases.token"
+    }
   },
   "fn.accessor.final": {
     "complete": "At each mutable result position in a resolved signature with typed observations and an ordinary group restoration judgment. A write records the new observation of the slot, including subplace updates. RFC 0135 covers the same occurrences inside result proofs. The two owned-input rejection fixtures already fail on an ignored field with no Discard bound. Their witnesses keep this separate from the release reading.",
@@ -7388,6 +7464,133 @@
       "litmus/fn-contract/unit-inputs-before-erasure.accept.prvb": "UnitCases.positional",
       "litmus/perm-fungible/unit-fungible-witness-variant-2.reject.prvb": "ContractBoundary.prior_check",
       "litmus/perm-fungible/unit-fungible-witness.accept.prvb": "ContractBoundary.ordinary"
+    }
+  },
+  "fn.erase": {
+    "complete": "At resolved typed program sites, apply G4 of accepted RFC 0080. Logical computations have already passed their totality obligations. Include every body alternative, receiver, contract entry, implicit release and resolved dispatch target. Use the independent ordinary checks first. The policy supplies the current trust table and resolved trait requirements, and only the trusted leaves depend on that assumption. This is an erasure judgment, independent of compiler correspondence.",
+    "parts": [
+      {
+        "quote": "`#[attr(Erase)]` on a function marks it erased: its calls are removed from the compiled program.",
+        "scope": "Remove exactly certified marked calls. Preserve argument evaluation, failure and the surrounding program. An earlier ownership or borrowing error remains an error.",
+        "exhaustive": "An induction over an arbitrary executed path preserves its result or failure for every interpretation of the surviving operations. Each omitted call has a finite justification tree. Linear duties and holds still block Core end.",
+        "proofs": [
+          "ElideRun.silent",
+          "ElideRun.first",
+          "ElideRun.result",
+          "ElideRun.preserved",
+          "ElidePipeline.lowered",
+          "ElidePipeline.composed",
+          "ElidePipeline.prior",
+          "ElidePipeline.effects",
+          "ElidePipeline.finished",
+          "ElidePipeline.held",
+          "ElidePipeline.outstanding",
+          "ElidePipeline.consumed",
+          "ElideCode.emitted",
+          "ElideCode.compiled",
+          "ElideCode.removed",
+          "ElideCode.splice",
+          "ElideCases.halves_join",
+          "ElideCases.arguments"
+        ]
+      },
+      {
+        "quote": "It is accepted only when every parameter and its result are `Phantom` or logical,",
+        "scope": "A marked function requires an empty input and output representation after applying the parameter and result convention to all slots.",
+        "exhaustive": "The receiver, parameters and needs, and the results and gives all contribute. A surviving slot on either side rejects.",
+        "proofs": [
+          "ElideSlots.empty",
+          "ElideSlots.signature",
+          "ElideSlots.vanished",
+          "ElideBody.approved",
+          "ElideGraph.checked",
+          "ElideCases.spin"
+        ]
+      },
+      {
+        "quote": "its body has no loop and no recursive call,",
+        "scope": "No loops or recursion. Impose a strict rank on all erased edges including calls in unchosen alternatives.",
+        "exhaustive": "The finite graph has such a rank exactly when cycle detection finds no back path, including an empty return path. Induction on rank justifies every nested action.",
+        "proofs": [
+          "ElideBody.permitted",
+          "ElideBody.targets_iff",
+          "ElideGraph.edge",
+          "ElideGraph.ranks",
+          "ElideGraph.acyclic",
+          "ElideGraph.rejects",
+          "ElideGraph.recursive",
+          "ElideReturns.silent"
+        ]
+      },
+      {
+        "quote": "it calls only erased functions and trusted functions listed as erasable,",
+        "scope": "Check erased callees, trait member declaration marks, implementation requirements and trusted allowlist membership.",
+        "exhaustive": "All resolved declarations are checked, including unused implementations. Following any call in an erased body reaches another marked declaration. Bodyless trust requires both the mark and listing.",
+        "proofs": [
+          "ElideBody.found",
+          "ElideBody.approved",
+          "ElideBody.dispatch",
+          "ElideBody.closed",
+          "ElideGraph.implementation",
+          "ElideGraph.accepts",
+          "ElideReturns.justified",
+          "ElideReturns.pure_call",
+          "ElideReturns.trusted_only",
+          "ElideCases.observe"
+        ]
+      },
+      {
+        "quote": "it drops no value whose type implements `Drop`,",
+        "scope": "Apply the own-method test to every implicit release. A compiler-supplied route contributes only its constituent actions. Reject any written destructor and an unresolved generic drop dictionary.",
+        "exhaustive": "The resolved Core route is admissible precisely for a supplied structural method. Check all expanded constituent calls as ordinary actions as well. A known plain end has no drop call.",
+        "authority": [
+          {
+            "chapter": "spec/49-proposed-drop-contracts.md",
+            "passage": "| `values.open.owned`, `values.place.fresh.rest`, `core.check.end`, `core.check.drop-def`, `core.ctx.own.cell`, `types.class.literal`, `fn.erase` | \"Implements `Drop`\", \"has an implementation of `Drop`\" and \"has no `Drop`\" speak of a `drop` of the type's own (`values.drop.contract`). A value with a supplied one may be open at the end of a scope, and what is left in it is dropped |",
+            "rfc": "0049"
+          }
+        ],
+        "proofs": [
+          "ElideBody.destructor",
+          "ElideBody.permitted",
+          "ElideReturns.pure_call"
+        ]
+      },
+      {
+        "quote": "and it neither aborts, enters a scope nor touches a static.",
+        "scope": "Reject abort, entry, static access and any assembly block. Preserve every instruction in runtime code.",
+        "exhaustive": "Inverting the body relation rules out every forbidden action anywhere in the list. The exact surrounding code is retained on either side of a runtime instruction.",
+        "authority": [
+          {
+            "chapter": "spec/121-proposed-asm-code.md",
+            "rfc": "0121",
+            "passage": "- `fn.erase`: the body of an erased function has no `asm` block, and an instruction is never erased."
+          }
+        ],
+        "proofs": [
+          "ElideBody.permitted",
+          "ElideGraph.forbidden",
+          "ElideReturns.assembly",
+          "ElideCode.instruction",
+          "ElideCases.jump"
+        ]
+      },
+      {
+        "quote": "A function without the mark is never erased, whatever its types.",
+        "scope": "Unmarked calls survive even if no argument or result has a runtime representation.",
+        "exhaustive": "At every unmarked site keep the callee identity, site and projected argument and result lists. An erased caller cannot invoke that function.",
+        "proofs": [
+          "ElideCode.unmarked",
+          "ElideCode.removed",
+          "ElideCases.token",
+          "ElideCases.observe"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/asm-code/erased-function-with-asm.reject.json": "ElideCases.jump",
+      "litmus/perm-struct/erase-ghost-split.accept.prvb": "ElideCases.halves_join",
+      "litmus/perm-struct/erase-runtime-parameter.reject.prvb": "ElideCases.spin"
     }
   },
   "fn.param.scope": {
@@ -15963,7 +16166,8 @@
           "EmptyLayout.aggregate_zero",
           "EmptyLayout.exactly",
           "EmptyLayout.no_payload",
-          "ForeignCases.padding"
+          "ForeignCases.padding",
+          "ElideClass.packed"
         ]
       }
     ]
@@ -18601,7 +18805,8 @@
           "GrantCases.nominal",
           "GrantCases.other_asset",
           "GrantCases.observed",
-          "GrantCases.repeated"
+          "GrantCases.repeated",
+          "ElideCases.observe"
         ]
       },
       {
@@ -21949,6 +22154,50 @@
       "litmus/types-class/literal-with-drop.reject.prvb": "LiteralClass.invalid"
     }
   },
+  "types.class.phantom": {
+    "open": "Reconcile runtime enum eligibility and layout with types.enum and mach.value.size. The at-most-one-variant interpretation in P0264 and D127 is provisional. See issues/phantom-enum-tag.md on #951.",
+    "parts": [
+      {
+        "quote": "`Phantom` is a marker trait for types with no runtime representation.",
+        "scope": "At resolved type uses the marker excludes any observable runtime payload. A distinguishing tag is incompatible with one erased representation.",
+        "proofs": [
+          "ElideClass.observable",
+          "ElideClass.packed",
+          "ElideClass.tag"
+        ]
+      },
+      {
+        "quote": "`#[derive(Phantom)]` on a struct or an enum is accepted only when every field's type is `Phantom`;",
+        "scope": "Inspect every field across all variants at the given representation. A runtime payload or required runtime tag prevents deriving the marker.",
+        "proofs": [
+          "ElideClass.checked",
+          "ElideClass.badField",
+          "ElideClass.tag",
+          "ElideCases.ticket"
+        ]
+      },
+      {
+        "quote": "it is never derived without being asked for.",
+        "scope": "Runtime nominal declarations never acquire this marker implicitly. An explicitly requested all-Phantom record with no tag succeeds.",
+        "proofs": [
+          "ElideClass.explicit",
+          "ElideCases.pair"
+        ]
+      },
+      {
+        "quote": "`()`, the logical types and the proof types are `Phantom`.",
+        "scope": "Unit, logical and proof types are always in the class. Already established markers also qualify.",
+        "proofs": [
+          "ElideClass.classified",
+          "ElideCases.pair"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/perm-struct/phantom-fields-phantom.accept.prvb": "ElideCases.pair",
+      "litmus/perm-struct/phantom-runtime-field.reject.prvb": "ElideCases.ticket"
+    }
+  },
   "types.class.structural": {
     "complete": "The inputs are resolved runtime, snapshot and model operations, visible equality and field implementations, and the declaration shape after field resolution. Admission, generic requirements, instantiation and bounded use have separate decisions. The law ranges over all snapshots, including those never observed in any call.",
     "parts": [
@@ -23867,7 +24116,9 @@
         "proofs": [
           "DropSupply.own",
           "DropSupply.dictionary",
-          "DropSupply.eligible"
+          "DropSupply.eligible",
+          "ElideBody.permitted",
+          "ElideBody.destructor"
         ]
       },
       {

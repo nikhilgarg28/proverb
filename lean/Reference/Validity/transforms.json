@@ -140,6 +140,23 @@
     }
   },
   "Core checking": {
+    "ElideReturns": {
+      "Reference.Validity.Stage.check": ["assembly"],
+      "evidence": ["justified", "pure_call", "silent", "trusted_only"]
+    },
+    "ElideGraph": {
+      "Reference.Validity.Stage.check": ["accepts", "forbidden", "recursive", "rejects"],
+      "evidence": ["acyclic", "edge", "implementation", "ranks"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ElideGraph.check": ["checked"]
+    },
+    "ElideBody": {
+      "Reference.Validity.ElideBody.approve": ["approved"],
+      "Reference.Validity.ElideBody.marked": ["found"],
+      "Reference.Validity.ElideBody.quiet": ["permitted"],
+      "Reference.Validity.ElideBody.targets": ["targets_iff"],
+      "evidence": ["closed", "destructor", "dispatch"]
+    },
     "SealDestruct": {
       "Reference.Validity.Stage.check": ["authority", "fields"],
       "evidence": ["granted"]
@@ -976,6 +993,29 @@
     }
   },
   "Erasure": {
+    "ElideCases": {
+      "Reference.Validity.Stage.check": ["arguments", "halves_join", "jump", "observe", "pair", "spin", "ticket", "token"]
+    },
+    "ElidePipeline": {
+      "Reference.Validity.Stage.check": ["composed", "consumed", "held", "outstanding", "prior"],
+      "evidence": ["effects"],
+      "stage": ["endStage", "owner", "pipeline", "stage"],
+      "verdict Reference.Validity.ElidePipeline.finish": ["finished"],
+      "verdict Reference.Validity.ElidePipeline.lower": ["lowered"]
+    },
+    "ElideCode": {
+      "Reference.Validity.ElideCode.compile": ["compiled", "instruction", "splice"],
+      "Reference.Validity.ElideCode.emit": ["emitted", "payload", "pointer", "removed", "unmarked"],
+      "stage": ["stage"]
+    },
+    "ElideSlots": {
+      "Reference.Validity.ElideSlots.eligible": ["signature"],
+      "Reference.Validity.ElideSlots.project": ["append", "empty", "projected"],
+      "Reference.Validity.ElideSlots.skip": ["pointer", "skipped"],
+      "Reference.Validity.Stage.check": ["vanished"],
+      "evidence": ["passes"],
+      "stage": ["stage"]
+    },
     "StakeGhost": {
       "evidence": ["aggregate", "erasure", "no_ledger", "no_write", "preparation", "uninitialized"]
     },
@@ -1041,6 +1081,10 @@
     }
   },
   "Execution": {
+    "ElideRun": {
+      "Reference.Validity.ElideRun.run": ["first", "preserved", "result"],
+      "evidence": ["silent"]
+    },
     "GrantView": {
       "Reference.Validity.Stage.check": ["change", "layout", "represented"]
     },
@@ -4281,6 +4325,13 @@
     }
   },
   "Source typing": {
+    "ElideClass": {
+      "Reference.Validity.ElideClass.ghost": ["classified"],
+      "Reference.Validity.Stage.check": ["badField", "tag"],
+      "evidence": ["explicit", "observable", "packed"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ElideClass.check": ["checked"]
+    },
     "GrantCases": {
       "Reference.Validity.Stage.check": ["constraint", "nominal", "observed", "other_asset", "repeated"]
     },

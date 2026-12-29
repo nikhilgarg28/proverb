@@ -8301,5 +8301,72 @@
         "scope": "A live stake can be created and ended preserving the ledger. An update back to live contradicts a compatible ended frame."
       }
     ]
+  },
+  "Function deletion and value representation": {
+    "rules": [
+      "core.check.end",
+      "core.ghost.linear",
+      "erase.phantom",
+      "fn.erase",
+      "mach.value.size",
+      "perm.deed",
+      "types.class.phantom",
+      "values.drop.contract"
+    ],
+    "open": "Settle the tag for Phantom enums. Establish the input tables from full upstream stages and prove correspondence to the production implementations in later passes.",
+    "evidence": [
+      {
+        "proof": "ElideClass.packed",
+        "rules": [
+          "types.class.phantom",
+          "erase.phantom",
+          "mach.value.size"
+        ],
+        "scope": "A successfully marked aggregate whose Phantom components have empty runtime layout itself has zero size and alignment one."
+      },
+      {
+        "proof": "ElideBody.destructor",
+        "rules": [
+          "fn.erase",
+          "values.drop.contract"
+        ],
+        "scope": "A selected method is silent at its own site precisely for a compiler-supplied concrete route. Written and unresolved dictionary methods both fail."
+      },
+      {
+        "proof": "ElideSlots.vanished",
+        "rules": [
+          "fn.erase",
+          "erase.phantom"
+        ],
+        "scope": "The erased function signature premise is exactly the empty projection of the ordinary argument and result convention."
+      },
+      {
+        "proof": "ElideCases.observe",
+        "rules": [
+          "fn.erase",
+          "erase.phantom",
+          "perm.deed"
+        ],
+        "scope": "A Share of the correct charter and its borrowed entry both erase. Removing the callee mark alone still invalidates the erased caller."
+      },
+      {
+        "proof": "ElidePipeline.outstanding",
+        "rules": [
+          "fn.erase",
+          "erase.phantom",
+          "core.ghost.linear",
+          "core.check.end"
+        ],
+        "scope": "Even when all slots vanish, an outstanding linear obligation at scope exit makes the pipeline fail before deletion."
+      },
+      {
+        "proof": "ElidePipeline.effects",
+        "rules": [
+          "fn.erase",
+          "erase.phantom"
+        ],
+        "scope": "An accepted ordinary program and its checked erasure have exactly the same observable path results and failures."
+      }
+    ]
   }
 }

@@ -733,6 +733,35 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Erased functions and Phantom values
+
+`ElideClass` checks the field and tag conditions at a known representation.
+`ElideSlots` projects the complete parameter and result lists. A direct
+borrow of a Phantom value vanishes in a parameter or a needs entry. A
+stored pointer remains. No new form of source-level storage is implied.
+The rule for assigning a tag to a runtime enum is open in
+[the companion question](https://github.com/nikhilgarg28/proverb/blob/grounding-design/issues/phantom-enum-tag.md).
+The model proves why two variants with identical empty representations
+cannot support a runtime test distinguishing them.
+
+`ElideBody` and `ElideGraph` operate on resolved declarations. The input
+contains every alternative, every implicit release including fields of a
+supplied drop, and every resolved implementation. The policy supplies
+the marked trait requirements and trusted allowlist. `ElideReturns`
+uses strict ranks on the call graph to construct finite derivations for
+all deletions. A trusted leaf needs an explicit grant. Even an empty
+function with all Phantom arguments survives without the mark.
+
+`ElideCode` projects evaluation sites, payload transfers, calls and
+instructions in order. `ElideRun` proves equality of the observable
+results and failures on each path for an arbitrary interpretation of
+the retained operations. Its input already separates argument evaluation
+and cleanup from writing a result. `ElidePipeline` composes these
+judgments with the ordinary checks. At Core end, a hold or an outstanding
+linear obligation still rejects. `ElideCases` contains the decided
+examples, including the paper assembly example and the Share helper
+whose caller requires the erased mark.
+
 ### Defining permissions from shares
 
 `GrantSource` classifies the resolved primitive sources. `GrantLibrary`

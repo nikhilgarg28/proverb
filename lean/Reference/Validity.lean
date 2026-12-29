@@ -812,6 +812,15 @@ import Reference.Validity.GrantRecord
 import Reference.Validity.GrantLife
 import Reference.Validity.GrantView
 import Reference.Validity.GrantCases
+import Reference.Validity.ElideClass
+import Reference.Validity.ElideSlots
+import Reference.Validity.ElideBody
+import Reference.Validity.ElideGraph
+import Reference.Validity.ElideReturns
+import Reference.Validity.ElideCode
+import Reference.Validity.ElideRun
+import Reference.Validity.ElidePipeline
+import Reference.Validity.ElideCases
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases
