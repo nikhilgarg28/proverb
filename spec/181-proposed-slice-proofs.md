@@ -9,7 +9,7 @@ A logical `List<T>` has one set of operations whether written directly
 or obtained from a view. In logical code the closed type `Snap<[T]>` has
 the single compiler-owned view `snapshots<T>(s): List<Snap<T>>`.
 Use the one-step argument and receiver selection of proposed RFC 0186.
-The standard projection replaces `Project::view`, consumes the one
+The standard projection replaces `Project::projection`, consumes the one
 permitted step and is identified by declaration identity. It is the
 data component of the snapshot, whose remaining component is a proof.
 This does not grant a user implementation on a closed type or a generic
