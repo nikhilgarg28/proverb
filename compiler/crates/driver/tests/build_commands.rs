@@ -14873,10 +14873,12 @@ fn representation_changes_require_the_selected_visible_image() {
         "alignment",
         "headers",
         "history",
+        "mutable",
         "padded",
         "percent",
         "regroup",
         "seal",
+        "spare",
         "ticket",
     ] {
         let topic = format!("representation-change/{name}.");

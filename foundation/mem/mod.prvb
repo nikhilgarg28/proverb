@@ -234,6 +234,23 @@ pub logic fn value_size<T: ?Discard>(_x: Snap<T>) -> Nat {
     layout_size<T>()
 }
 
+// A change of element type has to preserve the live prefix and the
+// full capacity separately. This arithmetic fact grants no access.
+pub logic fn partition_fits<A: ?Discard, B: ?Discard>(n: Nat, c: Nat, m: Nat, d: Nat) -> Prop {
+    n <= c && m <= d
+        && n * layout_size<A>() === m * layout_size<B>()
+        && c * layout_size<A>() === d * layout_size<B>()
+}
+
+pub logic fn partition_by_counts<A: ?Discard, B: ?Discard>(
+    n: Nat, c: Nat, m: Nat, d: Nat,
+    left: @(n <= c), right: @(m <= d),
+    live: @(n * layout_size<A>() === m * layout_size<B>()),
+    capacity: @(c * layout_size<A>() === d * layout_size<B>()),
+) -> @(partition_fits<A, B>(n, c, m, d)) {
+    prove!(_) by |g: Goal| g.open(names!(partition_fits)).check()
+}
+
 // The byte extent of a borrowed slice fits the address space
 // (transmute.view). There is no such law for an arbitrary snapshot.
 #[attr(Lang { item: "mem.slice_bound" })]
@@ -327,6 +344,12 @@ logic fn structural_move<A: ?Discard, B: ?Discard>() -> Prop {
             )
 }
 
+// If every replacement can be converted back, the same holds for
+// every replacement reachable through an exclusive loan.
+logic fn structural_returns<A: ?Discard, B: ?Discard>() -> Prop {
+    (forall |b: Snap<B>| takes<B, A>(b)) ==> returns<A, B>()
+}
+
 pub logic fn coerces<A: ?Discard, B: ?Discard>() -> Prop {
     matched<A, B>() && matched<B, A>()
         && (layout_size<A>() === layout_size<B>() && layout_align<A>() === layout_align<B>())
@@ -334,6 +357,8 @@ pub logic fn coerces<A: ?Discard, B: ?Discard>() -> Prop {
         && each<B, A>()
         && structural_move<A, B>()
         && structural_move<B, A>()
+        && structural_returns<A, B>()
+        && structural_returns<B, A>()
 }
 
 pub logic fn coerces_layout<A: ?Discard, B: ?Discard>(h: @(coerces<A, B>())) -> @(
@@ -814,6 +839,36 @@ pub fn view_as<A: ?Discard, B: ?Discard>(x: &A, y: Snap<B>) -> (b: &B)
 {
     let a = snap!(x);
     project_image<A, B>(&x, |b: Snap<B>| b === y) # (aligned_target, exact_certificate<A, B>(a, y, h))
+}
+
+// For the structural lens the two directions of same_parts are
+// functional. Its certificate turns a proof for every replacement
+// into the restoration obligation of the exclusive loan.
+pub logic fn field_lens<A: ?Discard, B: ?Discard>() -> @(
+    coerces<A, B>() ==> ((forall |b: Snap<B>| takes<B, A>(b)) ==> returns<A, B>())
+) {
+    |h: @(coerces<A, B>())| {
+        let cert: @(structural_returns<A, B>()) = prove!(_) by |g: Goal| g.search(names!(coerces));
+        prove!(_) by |g: Goal| g.search(names!(structural_returns))
+    }
+}
+
+pub fn view_mut_as<A: ?Discard, B: ?Discard>(
+    x: &mut A,
+    lens: @(coerces<A, B>() ==> ((forall |b: Snap<B>| takes<B, A>(b)) ==> returns<A, B>())),
+) -> (z: &mut B)
+    needs(
+        layout: @(coerces<A, B>()),
+        valid: @(takes<A, B>(snap!(x))),
+        restore: @(forall |b: Snap<B>| takes<B, A>(b)),
+    )
+    gives(
+        @(same_parts<A, B>(snap!(x), snap!(z))),
+        @(same_parts<A, B>(snap!(final!(x)), snap!(final!(z)))),
+    )
+{
+    let back: @(returns<A, B>()) = lens(layout)(restore);
+    x.coerce_mut<B>() # (layout, valid, back)
 }
 
 derive impl<T: ?Discard> Coerce for T {

@@ -937,3 +937,34 @@ fn main() -> u32 {
 "#,
     );
 }
+
+#[test]
+fn a_mutable_field_view_restores_the_owner_on_release() {
+    runs::runs(
+        r#"
+use foundation::mem::{view_mut_as, field_lens};
+
+#[repr(transparent)]
+struct Limited { n: u8, small: @(n <= 255) }
+
+fn edit(x: &mut Limited) -> &mut u8 {
+    view_mut_as(&mut x, field_lens<Limited, u8>())
+}
+
+fn main() -> u32 {
+    let mut owner = Limited { n: 1, small: _ };
+    {
+        let x = &mut edit(&mut owner);
+        x = 255;
+    }
+    if owner.n != 255 { return 1; }
+    {
+        let y = &mut edit(&mut owner);
+        y = 42;
+    }
+    if owner.n != 42 { return 2; }
+    42
+}
+"#,
+    );
+}
