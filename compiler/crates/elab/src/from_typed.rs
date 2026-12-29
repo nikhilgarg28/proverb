@@ -1120,6 +1120,7 @@ pub fn drop_sig() -> c::FnSig {
             r#const: false,
             bounds: vec![],
             maybe_linear: false,
+            maybe_unsized: false,
             copy: false,
             phantom: false,
         }],
@@ -3513,6 +3514,15 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
     elaborate_with_reads(st, env, d, None, None)
 }
 
+// Logical list relations use the slice as their dispatch carrier (RFC
+// 0031). This changes neither the logical List value nor its layout.
+fn list_model_relation(lang: &str) -> bool {
+    matches!(
+        lang,
+        "logic.partial_equiv" | "logic.equiv" | "logic.exact_equiv" | "logic.total_order"
+    )
+}
+
 fn elaborate_with_reads(
     st: &mut Store,
     env: &Env,
@@ -3913,9 +3923,25 @@ fn elaborate_with_reads(
                         .collect()
                 })
                 .unwrap_or_default();
+            let mut maybe_unsized_params = tr.maybe_unsized_params.clone();
+            // Match impl_carrier's representation of List<ModelOf<T>>.
+            // Only the logical relation has this carrier. Runtime traits
+            // must always opt out in their declaration.
+            if d.lang.as_deref().is_some_and(list_model_relation)
+                && !maybe_unsized_params.iter().any(|p| p == "Self")
+            {
+                maybe_unsized_params.push("Self".to_string());
+            }
             let trait_decl = c::TraitDecl {
                 member_bounds: vec![],
                 param_classes: tr.param_classes.clone(),
+                maybe_unsized_params,
+                maybe_unsized_assocs: tr
+                    .assoc_decls
+                    .iter()
+                    .filter(|a| a.maybe_unsized)
+                    .map(|a| a.name.clone())
+                    .collect(),
                 assoc_bounds,
                 supers,
                 super_dicts,
@@ -8254,16 +8280,12 @@ impl Types<'_> {
         {
             return self.ty(st, node, args[0]);
         }
-        if self.d.langs.iter().any(|(id, name)| {
-            *id == interface
-                && matches!(
-                    name.as_str(),
-                    "logic.partial_equiv"
-                        | "logic.equiv"
-                        | "logic.exact_equiv"
-                        | "logic.total_order"
-                )
-        }) {
+        if self
+            .d
+            .langs
+            .iter()
+            .any(|(id, name)| *id == interface && list_model_relation(name))
+        {
             // The model of [T] is List<ModelOf<T>> (RFC 0031).
             if let t::Ty::Adt {
                 path,
@@ -8764,6 +8786,7 @@ impl Types<'_> {
                     r#const: p.r#const,
                     bounds,
                     maybe_linear: p.maybe_linear,
+                    maybe_unsized: p.maybe_unsized,
                     copy: p.copy,
                     phantom: false,
                 })
@@ -18387,7 +18410,11 @@ impl<'a> Body<'a> {
                 },
             );
         }
-        Ok(self.id(&proof))
+        // A hole inside the proof must refer to the actual release
+        // snapshot. Under the lambda it would be checked for an arbitrary
+        // slice, outside the extent assumption on the fresh snapshot.
+        let proof = self.id(&proof);
+        Ok(term::beta_head(self.st, proof))
     }
 
     fn entries(&mut self, node: t::NodeId, needs: &[t::Entry], yielding: bool) -> R<Vec<c::LArg>> {

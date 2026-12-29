@@ -17,8 +17,6 @@ gen-trait/bounded-equality-dispatch.reject.prvb: P0112 P0112 P0110
 gen-trait/interface-keyword.reject.prvb: P0017
 gen-trait/supertrait-bounds-generic-callers-variant-2.reject.prvb: P0103 Raw Read
 gen-trait/supertrait-bounds-generic-callers-variant-3.reject.prvb: P0103 Read Raw Device
-gen-trait/unsized-view.accept.prvb: Sized
-gen-trait/unsized-view.reject.prvb: Sized
 life-alive/contract-checks-lifetime-index-variant-2.reject.prvb: std::lifetime
 life-alive/lifetime-charter-same-asset.reject.prvb: std::lifetime
 life-alive/lifetime-contract-live-stake.reject.prvb: std::lifetime

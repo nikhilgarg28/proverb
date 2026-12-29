@@ -171,6 +171,9 @@ pub struct TyParam {
     /// `T: ?Discard`: a value of the parameter may have no drop.
     #[serde(default)]
     pub maybe_linear: bool,
+    /// May name a slice or text place (explicit `?Sized`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub maybe_unsized: bool,
     /// `T: Copy`: a value of the parameter is copied, not moved.
     #[serde(default)]
     pub copy: bool,
@@ -477,6 +480,8 @@ pub struct TraitDecl {
     /// Receiver and type parameter ownership requirements (Copy, Discard).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_classes: Vec<(String, (bool, bool))>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub maybe_unsized_params: Vec<String>,
     pub type_params: Vec<TyParam>,
     /// Its opaque index parameters (`trait Tagged<by: AllocId>`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -507,6 +512,9 @@ pub struct AssocDecl {
     pub copy: bool,
     /// Declared `?Discard`.
     pub maybe_linear: bool,
+    /// May name a slice or text place (explicit `?Sized`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub maybe_unsized: bool,
     /// Declared `Logical`: a value of it is a logical value
     /// (`types.logical`), as one of a parameter with that bound is.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

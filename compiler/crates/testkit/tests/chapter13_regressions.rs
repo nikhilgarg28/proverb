@@ -4022,3 +4022,236 @@ fn a_tuple_does_not_read_a_struct_past_its_own_model() {
         "P0312",
     );
 }
+
+#[test]
+fn a_law_over_two_models_uses_the_declared_evidence() {
+    let source = r#"
+use std::logical::{ModelOf, Equiv};
+trait View<Q: ?Discard + Model>: Model {
+    logic fn view(x: ModelOf<Self>) -> ModelOf<Q>;
+}
+trait Preserves<Q: ?Discard + Eq>: Eq + View<Q> where ModelOf<Self>: Equiv, ModelOf<Q>: Equiv {
+    logic fn preserves(a: ModelOf<Self>, b: ModelOf<Self>, h: @(a == b)) -> @(
+        Self::view(a) == Self::view(b)
+    );
+}
+logic fn forward<Q: Eq, K: Preserves<Q>>(a: ModelOf<K>, b: ModelOf<K>, h: @(a == b))
+    -> @(<K as View<Q>>::view(a) == <K as View<Q>>::view(b))
+    where ModelOf<K>: Equiv, ModelOf<Q>: Equiv
+{
+    <K as Preserves<Q>>::preserves(a, b, h)
+}
+"#;
+    if let Some(error) = litmus::report(source).all().next() {
+        panic!("{}", error.rendered);
+    }
+    let implied = source
+        .replace(" where ModelOf<Self>: Equiv, ModelOf<Q>: Equiv", "")
+        .replace("where ModelOf<K>: Equiv, ModelOf<Q>: Equiv", "");
+    assert_ne!(source, implied);
+    if let Some(error) = litmus::report(&implied).all().next() {
+        panic!("{}", error.rendered);
+    }
+    let converse = source.replace(
+        "h: @(a == b))\n    -> @(<K as View<Q>>::view(a) == <K as View<Q>>::view(b))",
+        "h: @(<K as View<Q>>::view(a) == <K as View<Q>>::view(b)))\n    -> @(a == b)",
+    );
+    assert_ne!(source, converse);
+    assert!(litmus::report(&converse).all().any(|e| e.code == "P0312"));
+    let absent = source.replace("K: Preserves<Q>", "K: Eq + View<Q>");
+    assert_ne!(source, absent);
+    assert!(litmus::report(&absent).all().any(|e| e.code == "P0203"));
+}
+
+#[test]
+fn sequence_methods_keep_their_receiver_and_const_arguments() {
+    let source = r#"
+use std::logical::ModelOf;
+trait View<Q: ?Discard + Model>: Model {
+    logic fn as_list(x: ModelOf<Self>) -> ModelOf<Q>;
+    fn read(&self) -> (r: &Q) gives(@(r === Self::as_list(self)));
+}
+trait ViewMut<Q: ?Discard + Model>: View<Q> {
+    fn edit(&mut self) -> (r: &mut Q)
+        gives(@(r === Self::as_list(self)), @(final!(r) === Self::as_list(final!(self))));
+}
+impl<T: ?Discard> View<[T]> for [T] {
+    logic fn as_list(x: ModelOf<Self>) -> ModelOf<[T]> { x }
+    fn read(&self) -> (r: &[T]) gives(@(r === unfold!(Self::as_list(self)))) { &self }
+}
+impl<T: ?Discard> ViewMut<[T]> for [T] {
+    fn edit(&mut self) -> (r: &mut [T])
+        gives(@(r === unfold!(Self::as_list(self))),
+              @(final!(r) === unfold!(Self::as_list(final!(self)))))
+    { &mut self }
+}
+impl<T: ?Discard, const N: usize> View<[T]> for [T; N] {
+    logic fn as_list(x: ModelOf<Self>) -> ModelOf<[T]> { x }
+    fn read(&self) -> (r: &[T]) gives(@(r === unfold!(Self::as_list(self)))) { self.as_slice() }
+}
+fn empty() -> usize { let a: [u32; 0] = []; let s = &a.read(); s.len() }
+"#;
+    if let Some(error) = litmus::report(source).all().next() {
+        panic!("{}", error.rendered);
+    }
+}
+
+#[test]
+fn mutable_slice_extent_belongs_to_the_returned_range() {
+    let source = r#"
+fn lend(s: &mut [u32]) -> (r: &mut [u32])
+    gives(@(r.len() === s.len()), @(final!(r).len() === r.len()))
+{
+    &mut s
+}
+
+fn change(s: &mut [u32]) {
+    s.reverse();
+}
+
+fn caller(a: &mut [u32; 4]) -> (n: usize) gives(@(n === 2)) {
+    let part = &mut lend(&mut a[1..3]);
+    change(&mut part);
+    part.len()
+}
+"#;
+    if let Some(error) = litmus::report(source).all().next() {
+        panic!("{}", error.rendered);
+    }
+    for wrong in [
+        source.replace("final!(r).len() === r.len()", "final!(r).len() === 0"),
+        source.replace("n === 2", "n === 4"),
+    ] {
+        assert_ne!(source, wrong);
+        assert!(litmus::report(&wrong).all().any(|e| e.code == "P0312"));
+    }
+}
+
+#[test]
+fn slice_trait_arguments_do_not_authorize_whole_value_swaps() {
+    let client = r#"
+use std::borrow::BorrowMut;
+use std::mem::swap;
+fn edit<B: BorrowMut<[u32]>>(b: &mut B) {
+    let s = &mut b.borrow_mut();
+    s.reverse();
+}
+fn arrays(a: &mut [u32; 2], b: &mut [u32; 2]) {
+    edit(&mut a);
+    swap(&mut a, &mut b);
+}
+"#;
+    if let Some(error) = litmus::report(client).all().next() {
+        panic!("{}", error.rendered);
+    }
+    let source =
+        "use std::mem::swap; fn bad(a: &mut [u32], b: &mut [u32]) { swap(&mut a, &mut b); }";
+    let report = litmus::report(source);
+    let error = report.all().next().expect("swapped unsized places");
+    assert_eq!(error.code, "P0263", "{}", error.rendered);
+    assert!(error.rendered.contains("requires a sized type"));
+}
+
+#[test]
+fn unsized_places_cannot_be_swapped_through_defaults_or_handles() {
+    // The default used to exchange slice descriptors. Its postcondition and
+    // the fixed extent of the caller's loan then proved 0 === 1.
+    let contradiction = r#"
+use std::logical::{congr, length, snapshots};
+trait Trade: Model {
+    fn trade(&mut self, o: &mut Self) gives(@(snap!(final!(self)) === snap!(o))) {
+        let old = self; self = o; o = old;
+    }
+}
+impl Trade for [u32] {}
+
+logic fn len_eq(a: Snap<[u32]>, b: Snap<[u32]>, h: @(a === b))
+    -> @(length(snapshots<u32>(a)) === length(snapshots<u32>(b)))
+{ congr(h, |x: Snap<[u32]>| length(snapshots<u32>(x))) }
+
+fn bad(s: &mut [u32], t: &mut [u32]) gives(@(t.len() === s.len())) {
+    let a: Snap<[u32]> = snap!(t);
+    s.trade(&mut t);
+    let p = len_eq(snap!(s), a, _);
+}
+fn boom(s: &mut [u32], t: &mut [u32])
+    needs(@(s.len() === 2), @(t.len() === 1)) gives(@(0 === 1))
+{ bad(&mut s, &mut t); }
+
+"#;
+    for source in [
+        contradiction,
+        "struct Storage<T: ?Sized + ?Discard> { value: T }",
+        "fn consumes<T: ?Sized>(value: T) {}",
+        "struct W<T> { t: T } struct S<Q: ?Sized> { w: W<Q> }",
+        "struct W<T> { t: T } fn bad<Q: ?Sized>(w: &W<Q>) {}",
+        "struct W<T: ?Discard> { t: T } fn bad(w: &W<[u32]>) {}",
+        "enum Payload<T: ?Sized> { One(T), Empty }",
+        &contradiction.replace("Trade: Model", "Trade: ?Sized + Model"),
+        r#"
+use std::borrow::BorrowMut;
+fn trade<Q: ?Discard + Model, A: BorrowMut<Q>, B: BorrowMut<Q>>(a: &mut A, b: &mut B) {
+    let x = &mut a.borrow_mut();
+    let y = &mut b.borrow_mut();
+    let tmp = x; x = y; y = tmp;
+}
+fn bad(a: &mut [u32; 2], b: &mut [u32; 1]) {
+    trade<[u32], [u32; 2], [u32; 1]>(&mut a, &mut b);
+}"#,
+        r#"
+use std::lifetime::{Lifetime, RefMut};
+fn hidden<k: Lifetime, Q: ?Discard>(a: &mut RefMut<k, Q>) {}
+fn bad<k: Lifetime>(a: &mut RefMut<k, [u32]>) {
+    hidden<k, [u32]>(&mut a);
+}"#,
+        r#"
+trait View { type Out: ?Sized + ?Discard; }
+fn trade<V: View>(x: &mut V::Out, y: &mut V::Out) {
+    let tmp = x; x = y; y = tmp;
+}"#,
+        r#"
+trait View { type Out: ?Discard; }
+struct S {}
+impl View for S { type Out = [u32]; }
+"#,
+        r#"
+fn inner<T: ?Discard>(a: &mut T, b: &mut T) { let t = a; a = b; b = t; }
+fn outer<T: ?Sized + ?Discard>(a: &mut T, b: &mut T) { inner(&mut a, &mut b); }
+"#,
+    ] {
+        let report = litmus::report(source);
+        let error = report
+            .all()
+            .next()
+            .unwrap_or_else(|| panic!("accepted {source}"));
+        assert_eq!(error.code, "P0263", "{source}\n{}", error.rendered);
+    }
+}
+
+#[test]
+fn maybe_unsized_allows_reads_and_keeps_sized_defaults() {
+    let source = r#"
+trait Count: ?Sized {
+    fn count(&self) -> usize;
+    fn twice(&self) -> bool { self.count() == 2 }
+}
+impl Count for [u32] { fn count(&self) -> usize { self.len() } }
+fn count<T: ?Sized + ?Discard + Count>(x: &T) -> bool { x.twice() }
+fn reads(s: &[u32]) -> bool { count(&s) }
+
+trait View { type Out: ?Sized + ?Discard; }
+struct S {}
+impl View for S { type Out = [u32]; }
+fn see<V: View>(x: &V::Out) {}
+fn through_projection(x: &[u32]) { see<S>(&x); }
+
+trait Trade {
+    fn trade(&mut self, o: &mut Self) { let old = self; self = o; o = old; }
+}
+impl Trade for [u32; 2] {}
+fn arrays(a: &mut [u32; 2], b: &mut [u32; 2]) { a.trade(&mut b); }
+"#;
+    if let Some(error) = litmus::report(source).all().next() {
+        panic!("{}", error.rendered);
+    }
+}

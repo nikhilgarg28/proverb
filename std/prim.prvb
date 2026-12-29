@@ -15,6 +15,9 @@ use std::num::{
     outside,
 };
 use std::proof::Goal;
+use std::borrow::{Borrow, BorrowMut, ToOwned};
+use std::hash::Hash;
+use std::logical::congr;
 use std::logical::{
     TotalOrder,
     pow,
@@ -1329,6 +1332,73 @@ impl ReadAscii for i128 {
     }
 }
 
+impl Borrow<i128> for i128 {
+    logic fn view(x: Int) -> Int {
+        x
+    }
+
+    fn borrow(&self) -> (r: &i128) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+
+    logic fn preserves(a: Int, b: Int, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, i128: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Int, b: Int, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, i128: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: Int) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, i128: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: Int| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: Int, b: Int, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, i128: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Int, b: Int, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, i128: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowMut<i128> for i128 {
+    fn borrow_mut(&mut self) -> (r: &mut i128)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl std::clone::Clone for i128 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl ToOwned for i128 {
+    type Owned = i128;
+
+    fn to_owned(&self) -> (r: i128) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
+    }
+}
+
 impl i16 {
     pub const BITS: u32 = 16u32;
 
@@ -2519,6 +2589,73 @@ impl ReadAscii for i16 {
         needs(@(2 <= radix && radix <= 36))
     {
         i16::from_ascii_radix(&text, radix)
+    }
+}
+
+impl Borrow<i16> for i16 {
+    logic fn view(x: Int) -> Int {
+        x
+    }
+
+    fn borrow(&self) -> (r: &i16) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+
+    logic fn preserves(a: Int, b: Int, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, i16: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Int, b: Int, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, i16: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: Int) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, i16: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: Int| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: Int, b: Int, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, i16: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Int, b: Int, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, i16: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowMut<i16> for i16 {
+    fn borrow_mut(&mut self) -> (r: &mut i16)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl std::clone::Clone for i16 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl ToOwned for i16 {
+    type Owned = i16;
+
+    fn to_owned(&self) -> (r: i16) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
     }
 }
 
@@ -3743,6 +3880,73 @@ impl ReadAscii for i32 {
         needs(@(2 <= radix && radix <= 36))
     {
         i32::from_ascii_radix(&text, radix)
+    }
+}
+
+impl Borrow<i32> for i32 {
+    logic fn view(x: Int) -> Int {
+        x
+    }
+
+    fn borrow(&self) -> (r: &i32) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+
+    logic fn preserves(a: Int, b: Int, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, i32: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Int, b: Int, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, i32: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: Int) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, i32: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: Int| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: Int, b: Int, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, i32: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Int, b: Int, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, i32: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowMut<i32> for i32 {
+    fn borrow_mut(&mut self) -> (r: &mut i32)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl std::clone::Clone for i32 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl ToOwned for i32 {
+    type Owned = i32;
+
+    fn to_owned(&self) -> (r: i32) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
     }
 }
 
@@ -4998,6 +5202,73 @@ impl ReadAscii for i64 {
     }
 }
 
+impl Borrow<i64> for i64 {
+    logic fn view(x: Int) -> Int {
+        x
+    }
+
+    fn borrow(&self) -> (r: &i64) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+
+    logic fn preserves(a: Int, b: Int, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, i64: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Int, b: Int, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, i64: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: Int) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, i64: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: Int| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: Int, b: Int, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, i64: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Int, b: Int, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, i64: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowMut<i64> for i64 {
+    fn borrow_mut(&mut self) -> (r: &mut i64)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl std::clone::Clone for i64 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl ToOwned for i64 {
+    type Owned = i64;
+
+    fn to_owned(&self) -> (r: i64) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
+    }
+}
+
 impl i8 {
     pub const BITS: u32 = 8u32;
 
@@ -6166,6 +6437,73 @@ impl ReadAscii for i8 {
         needs(@(2 <= radix && radix <= 36))
     {
         i8::from_ascii_radix(&text, radix)
+    }
+}
+
+impl Borrow<i8> for i8 {
+    logic fn view(x: Int) -> Int {
+        x
+    }
+
+    fn borrow(&self) -> (r: &i8) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+
+    logic fn preserves(a: Int, b: Int, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, i8: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Int, b: Int, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, i8: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: Int) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, i8: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: Int| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: Int, b: Int, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, i8: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Int, b: Int, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, i8: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowMut<i8> for i8 {
+    fn borrow_mut(&mut self) -> (r: &mut i8)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl std::clone::Clone for i8 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl ToOwned for i8 {
+    type Owned = i8;
+
+    fn to_owned(&self) -> (r: i8) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
     }
 }
 
@@ -7427,6 +7765,73 @@ impl ReadAscii for isize {
     }
 }
 
+impl Borrow<isize> for isize {
+    logic fn view(x: Int) -> Int {
+        x
+    }
+
+    fn borrow(&self) -> (r: &isize) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+
+    logic fn preserves(a: Int, b: Int, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, isize: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Int, b: Int, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, isize: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: Int) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, isize: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: Int| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: Int, b: Int, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, isize: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Int, b: Int, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, isize: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowMut<isize> for isize {
+    fn borrow_mut(&mut self) -> (r: &mut isize)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl std::clone::Clone for isize {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl ToOwned for isize {
+    type Owned = isize;
+
+    fn to_owned(&self) -> (r: isize) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
+    }
+}
+
 impl u128 {
     pub const BITS: u32 = 128u32;
 
@@ -8614,6 +9019,73 @@ impl ReadAscii for u128 {
     }
 }
 
+impl Borrow<u128> for u128 {
+    logic fn view(x: Nat) -> Nat {
+        x
+    }
+
+    fn borrow(&self) -> (r: &u128) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+
+    logic fn preserves(a: Nat, b: Nat, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, u128: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Nat, b: Nat, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, u128: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: Nat) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, u128: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: Nat| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: Nat, b: Nat, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, u128: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Nat, b: Nat, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, u128: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowMut<u128> for u128 {
+    fn borrow_mut(&mut self) -> (r: &mut u128)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl std::clone::Clone for u128 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl ToOwned for u128 {
+    type Owned = u128;
+
+    fn to_owned(&self) -> (r: u128) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
+    }
+}
+
 impl u16 {
     pub const BITS: u32 = 16u32;
 
@@ -9675,6 +10147,73 @@ impl ReadAscii for u16 {
         needs(@(2 <= radix && radix <= 36))
     {
         u16::from_ascii_radix(&text, radix)
+    }
+}
+
+impl Borrow<u16> for u16 {
+    logic fn view(x: Nat) -> Nat {
+        x
+    }
+
+    fn borrow(&self) -> (r: &u16) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+
+    logic fn preserves(a: Nat, b: Nat, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, u16: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Nat, b: Nat, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, u16: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: Nat) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, u16: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: Nat| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: Nat, b: Nat, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, u16: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Nat, b: Nat, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, u16: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowMut<u16> for u16 {
+    fn borrow_mut(&mut self) -> (r: &mut u16)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl std::clone::Clone for u16 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl ToOwned for u16 {
+    type Owned = u16;
+
+    fn to_owned(&self) -> (r: u16) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
     }
 }
 
@@ -10741,6 +11280,73 @@ impl ReadAscii for u32 {
         needs(@(2 <= radix && radix <= 36))
     {
         u32::from_ascii_radix(&text, radix)
+    }
+}
+
+impl Borrow<u32> for u32 {
+    logic fn view(x: Nat) -> Nat {
+        x
+    }
+
+    fn borrow(&self) -> (r: &u32) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+
+    logic fn preserves(a: Nat, b: Nat, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, u32: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Nat, b: Nat, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, u32: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: Nat) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, u32: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: Nat| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: Nat, b: Nat, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, u32: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Nat, b: Nat, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, u32: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowMut<u32> for u32 {
+    fn borrow_mut(&mut self) -> (r: &mut u32)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl std::clone::Clone for u32 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl ToOwned for u32 {
+    type Owned = u32;
+
+    fn to_owned(&self) -> (r: u32) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
     }
 }
 
@@ -11877,6 +12483,73 @@ impl ReadAscii for u64 {
     }
 }
 
+impl Borrow<u64> for u64 {
+    logic fn view(x: Nat) -> Nat {
+        x
+    }
+
+    fn borrow(&self) -> (r: &u64) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+
+    logic fn preserves(a: Nat, b: Nat, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, u64: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Nat, b: Nat, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, u64: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: Nat) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, u64: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: Nat| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: Nat, b: Nat, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, u64: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Nat, b: Nat, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, u64: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowMut<u64> for u64 {
+    fn borrow_mut(&mut self) -> (r: &mut u64)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl std::clone::Clone for u64 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl ToOwned for u64 {
+    type Owned = u64;
+
+    fn to_owned(&self) -> (r: u64) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
+    }
+}
+
 impl u8 {
     pub const BITS: u32 = 8u32;
 
@@ -12919,6 +13592,73 @@ impl ReadAscii for u8 {
         needs(@(2 <= radix && radix <= 36))
     {
         u8::from_ascii_radix(&text, radix)
+    }
+}
+
+impl Borrow<u8> for u8 {
+    logic fn view(x: Nat) -> Nat {
+        x
+    }
+
+    fn borrow(&self) -> (r: &u8) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+
+    logic fn preserves(a: Nat, b: Nat, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, u8: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Nat, b: Nat, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, u8: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: Nat) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, u8: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: Nat| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: Nat, b: Nat, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, u8: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Nat, b: Nat, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, u8: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowMut<u8> for u8 {
+    fn borrow_mut(&mut self) -> (r: &mut u8)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl std::clone::Clone for u8 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl ToOwned for u8 {
+    type Owned = u8;
+
+    fn to_owned(&self) -> (r: u8) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
     }
 }
 
@@ -14000,6 +14740,73 @@ impl ReadAscii for usize {
         needs(@(2 <= radix && radix <= 36))
     {
         usize::from_ascii_radix(&text, radix)
+    }
+}
+
+impl Borrow<usize> for usize {
+    logic fn view(x: Nat) -> Nat {
+        x
+    }
+
+    fn borrow(&self) -> (r: &usize) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+
+    logic fn preserves(a: Nat, b: Nat, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, usize: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Nat, b: Nat, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, usize: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: Nat) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, usize: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: Nat| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: Nat, b: Nat, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, usize: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Nat, b: Nat, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, usize: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowMut<usize> for usize {
+    fn borrow_mut(&mut self) -> (r: &mut usize)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl std::clone::Clone for usize {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl ToOwned for usize {
+    type Owned = usize;
+
+    fn to_owned(&self) -> (r: usize) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
     }
 }
 

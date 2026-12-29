@@ -1174,6 +1174,7 @@ fn values_of_a_type_parameter_are_dropped_at_the_return() {
         bounds: vec![],
         default: None,
         maybe_linear: false,
+        maybe_unsized: false,
         copy: false,
         logical: false,
     }];
@@ -1208,6 +1209,7 @@ fn generic_opt() -> t::TypedDecl {
                 bounds: vec![],
                 default: None,
                 maybe_linear: false,
+                maybe_unsized: false,
                 copy: false,
                 logical: false,
             }],
@@ -1260,6 +1262,7 @@ fn a_value_of_a_generic_enum_is_dropped_by_cases() {
         bounds: vec![],
         default: None,
         maybe_linear: false,
+        maybe_unsized: false,
         copy: false,
         logical: false,
     }];
@@ -1292,6 +1295,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
         bounds: vec![],
         default: None,
         maybe_linear: false,
+        maybe_unsized: false,
         copy: false,
         logical: false,
     };
@@ -1379,6 +1383,7 @@ fn a_value_of_a_type_parameter_returned_is_not_dropped() {
         bounds: vec![],
         default: None,
         maybe_linear: false,
+        maybe_unsized: false,
         copy: false,
         logical: false,
     }];
@@ -1397,6 +1402,7 @@ fn generic(mut d: t::TypedDecl) -> t::TypedDecl {
         bounds: vec![],
         default: None,
         maybe_linear: false,
+        maybe_unsized: false,
         copy: false,
         logical: false,
     }];
@@ -1509,6 +1515,7 @@ fn moving_a_struct_field_out_drops_the_others() {
         bounds: vec![],
         default: None,
         maybe_linear: false,
+        maybe_unsized: false,
         copy: false,
         logical: false,
     };
@@ -1605,6 +1612,7 @@ fn generic_choice() -> t::TypedDecl {
                 bounds: vec![],
                 default: None,
                 maybe_linear: false,
+                maybe_unsized: false,
                 copy: false,
                 logical: false,
             }],
@@ -1922,6 +1930,7 @@ fn a_trait_and_its_implementation_reach_core() {
                 }],
                 default: None,
                 maybe_linear: false,
+                maybe_unsized: false,
                 copy: false,
                 logical: false,
             }],
@@ -3112,6 +3121,7 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
                     bounds: vec![],
                     default: None,
                     maybe_linear: false,
+                    maybe_unsized: false,
                     copy: false,
                     logical: false,
                 }],
@@ -3994,6 +4004,7 @@ fn semantic_holding_keeps_issuer_binding_seal_and_erasure() {
         copy: false,
         phantom: false,
         maybe_linear: false,
+        maybe_unsized: false,
     };
     let st = &mut c::new_store();
     // the model at the model types of both parameters

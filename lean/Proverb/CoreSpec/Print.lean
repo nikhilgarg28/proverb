@@ -328,7 +328,7 @@ def bound (b : Kernel.Bound) : String :=
 
 def tyParam (p : Kernel.TyParam) : String :=
   if p.const then "const " ++ p.name ++ ": usize" else
-  let bounds := (if p.maybeLinear then ["?Discard"] else []) ++ (if p.copy then ["Copy"] else [])
+  let bounds := (if p.maybeUnsized then ["?Sized"] else []) ++ (if p.maybeLinear then ["?Discard"] else []) ++ (if p.copy then ["Copy"] else [])
     ++ p.bounds.map bound
   match bounds with
   | [] => p.name
@@ -421,11 +421,13 @@ def enumDecl (e : Kernel.EnumDecl) : String :=
       | _ => v ++ "(" ++ commas (ts.map ty) ++ ")") ++ " }\n"
 
 def traitDecl (t : Kernel.TraitDecl) : String :=
-  "trait " ++ t.name ++ generics t.params []
-    ++ (if t.supers.isEmpty then "" else ": " ++ " + ".intercalate (t.supers.map bound)) ++ " {\n"
+  let params := t.params.map fun n => if t.maybeUnsizedParams.contains n then n ++ ": ?Sized" else n
+  let supers := (if t.maybeUnsizedParams.contains "Self" then ["?Sized"] else []) ++ t.supers.map bound
+  "trait " ++ t.name ++ generics params []
+    ++ (if supers.isEmpty then "" else ": " ++ " + ".intercalate supers) ++ " {\n"
     ++ indent 1 ++ "interface := " ++ term t.interface ++ ";\n"
     ++ String.join (t.assocs.map fun n =>
-      let bs := (if t.maybeLinearAssocs.contains n then ["?Discard"] else []) ++
+      let bs := (if t.maybeUnsizedAssocs.contains n then ["?Sized"] else []) ++ (if t.maybeLinearAssocs.contains n then ["?Discard"] else []) ++
         (if t.copyAssocs.contains n then ["Copy"] else []) ++
         (t.assocBounds.filterMap fun (m, b) => if m == n then some (bound b) else none)
       indent 1 ++ "type " ++ n ++ (if bs.isEmpty then "" else ": " ++ " + ".intercalate bs) ++ ";\n")

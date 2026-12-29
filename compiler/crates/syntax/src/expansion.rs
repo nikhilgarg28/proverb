@@ -680,17 +680,21 @@ pub fn closure_parameter(
         for (i, mode) in iface["Invoke".len()..].chars().enumerate() {
             let t = Tokens::ident(format!("A{i}"));
             let x = Tokens::ident(format!("x{i}"));
+            if matches!(mode, 'M' | 'S') {
+                types.splice(&crate::quote!([t] ": ?Sized,"));
+            } else {
+                types.splice(&crate::quote!([t] ","));
+            }
             let mode = match mode {
                 'M' => crate::quote!("&mut"),
                 'S' => crate::quote!("&"),
                 _ => Tokens::default(),
             };
-            types.splice(&crate::quote!([t] ","));
             takes.splice(&crate::quote!("," [x] ":" [mode] [t]));
         }
         let vis = item.child(K::Vis);
         let vis = vis.map(|v| Tokens::capture(v, text)).unwrap_or_default();
-        declared = crate::quote!([vis] "trait" [name] "<" [types] "R> { type Shared: ?Discard; type Excl: ?Discard; fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl" [takes] ") -> R; }")
+        declared = crate::quote!([vis] "trait" [name] "<" [types] "R> { type Shared: ?Sized + ?Discard; type Excl: ?Sized + ?Discard; fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl" [takes] ") -> R; }")
             .made_for(param, text);
         name
     } else {

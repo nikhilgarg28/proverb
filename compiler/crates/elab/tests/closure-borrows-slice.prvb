@@ -16,11 +16,11 @@ fn text(s: &str) -> bool { both([&s] |i| i < s.len()) }
 fn local(xs: &[u32]) -> usize { let f = [&xs] || xs.len(); f() }
 
 // The same places as arguments of generic functions written by hand.
-trait Count { fn count(&self) -> usize; }
+trait Count: ?Sized { fn count(&self) -> usize; }
 impl<T: ?Discard> Count for [T] { fn count(&self) -> usize { self.len() } }
 struct Pair<T> { both: [T; 2] }
-fn one<T: ?Discard>(x: &T) -> usize { 1 }
-fn count<T: Count + ?Discard>(x: &T) -> usize { if x.count() == 2 { one(&x) } else { 0 } }
+fn one<T: ?Sized + ?Discard>(x: &T) -> usize { 1 }
+fn count<T: ?Sized + Count + ?Discard>(x: &T) -> usize { if x.count() == 2 { one(&x) } else { 0 } }
 fn inside<T>(p: &Pair<T>) -> usize { count(&p.both[..]) }
 
 fn main() -> u32 {

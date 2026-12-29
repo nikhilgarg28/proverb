@@ -967,6 +967,9 @@ fn ty_param(st: &Store, p: &TyParam) -> String {
         return format!("const {}: usize", p.name);
     }
     let mut bounds: Vec<&str> = Vec::new();
+    if p.maybe_unsized {
+        bounds.push("?Sized");
+    }
     if p.maybe_linear {
         bounds.push("?Discard");
     }
@@ -1203,23 +1206,28 @@ fn enum_decl(st: &Store, e: &EnumDecl) -> String {
 }
 
 fn trait_decl(st: &Store, t: &TraitDecl) -> String {
-    let supers = if t.supers.is_empty() {
+    let mut bounds = Vec::new();
+    if t.maybe_unsized_params.iter().any(|n| n == "Self") {
+        bounds.push("?Sized".to_owned());
+    }
+    bounds.extend(t.supers.iter().map(|x| bound(st, x)));
+    let supers = if bounds.is_empty() {
         String::new()
     } else {
-        format!(
-            ": {}",
-            t.supers
-                .iter()
-                .map(|x| bound(st, x))
-                .collect::<Vec<_>>()
-                .join(" + ")
-        )
+        format!(": {}", bounds.join(" + "))
     };
-    let mut out = format!(
-        "trait {}{}{supers} {{\n",
-        t.name,
-        generics(t.params.clone(), vec![])
-    );
+    let params = t
+        .params
+        .iter()
+        .map(|n| {
+            if t.maybe_unsized_params.contains(n) {
+                format!("{n}: ?Sized")
+            } else {
+                n.clone()
+            }
+        })
+        .collect();
+    let mut out = format!("trait {}{}{supers} {{\n", t.name, generics(params, vec![]));
     line(
         &mut out,
         1,
@@ -1227,6 +1235,9 @@ fn trait_decl(st: &Store, t: &TraitDecl) -> String {
     );
     for n in &t.assocs {
         let mut bounds = vec![];
+        if t.maybe_unsized_assocs.contains(n) {
+            bounds.push("?Sized".to_string());
+        }
         if t.maybe_linear_assocs.contains(n) {
             bounds.push("?Discard".to_string());
         }

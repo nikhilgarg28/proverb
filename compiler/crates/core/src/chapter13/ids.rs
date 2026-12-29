@@ -296,6 +296,8 @@ impl TraitDecl {
             assocs: _,
             maybe_linear_assocs: _,
             param_classes: _,
+            maybe_unsized_params: _,
+            maybe_unsized_assocs: _,
             member_bounds,
             copy_assocs: _,
             assoc_bounds,

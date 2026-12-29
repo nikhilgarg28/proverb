@@ -299,6 +299,7 @@ pub fn tuple_scope_impl(
                 r#const: false,
                 bounds: vec![Bound::new(i)],
                 maybe_linear: false,
+                maybe_unsized: false,
                 copy: false,
                 phantom: false,
             })
@@ -369,6 +370,7 @@ pub fn lead_at(t: &super::TraitDecl, indices: Vec<Tm>) -> Vec<TyParam> {
         }],
         // Self may be linear unless the receiver is explicitly restricted.
         maybe_linear: true,
+        maybe_unsized: false,
         copy: false,
         phantom: false,
     })
@@ -377,10 +379,12 @@ pub fn lead_at(t: &super::TraitDecl, indices: Vec<Tm>) -> Vec<TyParam> {
         r#const: false,
         bounds: vec![],
         maybe_linear: false,
+        maybe_unsized: false,
         copy: false,
         phantom: false,
     }))
     .map(|mut p| {
+        p.maybe_unsized = t.maybe_unsized_params.contains(&p.name);
         if let Some(&(copy, discard)) = lookup(&t.param_classes, p.name.as_str()) {
             p.copy = copy;
             p.maybe_linear = !discard;
@@ -3282,6 +3286,69 @@ pub struct Impls<'p, 's> {
 }
 
 impl<'p, 's> Impls<'p, 's> {
+    /// The declaration, not the spelling of a call, determines whether
+    /// an abstract place has a fixed layout (Kernel.isSized).
+    pub(super) fn sized(&self, st: &mut Store, t: &Ty) -> bool {
+        self.size_ok(st, t, false)
+    }
+
+    /// A borrow relaxes the outermost requirement only. In particular
+    /// &Wrapper<Q> still owes the sized default of Wrapper's parameter.
+    pub(super) fn size_ok(&self, st: &mut Store, t: &Ty, allow_unsized: bool) -> bool {
+        self.size_in(st, t, allow_unsized, false)
+    }
+
+    fn size_in(&self, st: &mut Store, t: &Ty, allow_unsized: bool, normalized: bool) -> bool {
+        match t {
+            // norm_ty already normalizes nested projections and stops on
+            // a cyclic binding. Do not restart that traversal in a child.
+            Ty::Assoc { .. } if !normalized => {
+                let u = self.norm_ty(st, t);
+                self.size_in(st, &u, allow_unsized, true)
+            }
+            // A tuple of places retains each component's mode. Captured
+            // loans travel this way. An owned tuple still needs a layout.
+            Ty::Tuple { elems, .. } => elems
+                .iter()
+                .all(|u| self.size_in(st, u, allow_unsized, normalized)),
+            Ty::Array { elem, .. } => self.size_in(st, elem, false, normalized),
+            Ty::Slice { elem } => allow_unsized && self.size_in(st, elem, false, normalized),
+            Ty::Named { name, args, .. } if !args.is_empty() => {
+                if matches!(
+                    name.as_str(),
+                    "std::lifetime::Lending" | "std::lifetime::LendingMut"
+                ) && args.len() == 1
+                {
+                    return self.size_in(st, &args[0], allow_unsized, normalized);
+                }
+                declared(&self.program.structs, name)
+                    .map(|d| &d.type_params)
+                    .or_else(|| declared(&self.program.enums, name).map(|d| &d.type_params))
+                    .is_none_or(|ps| {
+                        ps.iter()
+                            .zip(args)
+                            .all(|(q, u)| self.size_in(st, u, q.maybe_unsized, normalized))
+                    })
+            }
+            Ty::Param { name } => {
+                allow_unsized
+                    || !self
+                        .scope
+                        .iter()
+                        .find(|q| q.name == *name)
+                        .is_some_and(|q| q.maybe_unsized && !q.copy)
+            }
+            Ty::Assoc { r#trait, name, .. } => {
+                allow_unsized
+                    || declared(&self.program.traits, r#trait).is_some_and(|tr| {
+                        tr.copy_assocs.contains(name)
+                            || (tr.assocs.contains(name) && !tr.maybe_unsized_assocs.contains(name))
+                    })
+            }
+            t => allow_unsized || !t.unsized_(),
+        }
+    }
+
     /// Resolution that keeps no answers.
     pub fn new(program: &'p Program, scope: &'s [TyParam]) -> Self {
         Self {
@@ -4412,6 +4479,11 @@ impl<'p> Impls<'p, '_> {
                 if abstract_
                     || m.r#trait != b.r#trait
                     || !super::kinds_match(&m.type_params, types)
+                    || !m
+                        .type_params
+                        .iter()
+                        .zip(types)
+                        .all(|(q, t)| q.maybe_unsized || self.sized(st, t))
                     || idx.len() != m.indices.len()
                 {
                     return false;
@@ -4940,6 +5012,7 @@ impl<'p> Kernel<'p> {
             r#const: false,
             bounds,
             maybe_linear: false,
+            maybe_unsized: false,
             copy: false,
             phantom: false,
         }])

@@ -137,6 +137,8 @@ pub struct TraitDecl {
     /// `Typed` (`logic.typeid`): met by a type's structure, not by
     /// implementations.
     pub typed: bool,
+    /// Every type has a model, including in implementation prerequisites.
+    pub universal: bool,
 }
 impl TraitDecl {
     /// Whether the compiler implements it for a tuple of two or more types

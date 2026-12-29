@@ -52,11 +52,11 @@ pub trait Into<T: ?Discard + Model>: Model {
     fn into(self) -> (r: T) gives(@(Self::converts_into(self, r)));
 }
 
-pub trait AsRef<T: ?Discard> {
+pub trait AsRef<T: ?Sized + ?Discard>: ?Sized {
     fn as_ref(&self) -> &T;
 }
 
-pub trait AsMut<T: ?Discard> {
+pub trait AsMut<T: ?Sized + ?Discard>: ?Sized {
     fn as_mut(&mut self) -> &mut T;
 }
 

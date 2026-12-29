@@ -39,6 +39,7 @@ explicit paths in the crate root.
 | [`mem`](mem.prvb) | Layout queries, replacement, exchange and conversions through a shared representation |
 | [`heap`](heap/heap.prvb), [`alloc`](alloc.prvb) | Typed cells and runs, allocation, carving and return |
 | [`boxed`](boxed.prvb), [`vec`](vec.prvb) | Linear containers, mutable access and storage reuse |
+| [`borrow`](borrow.prvb) | Borrowed views, comparison and hash compatibility proofs, owned round trips and copy on write |
 | [`convert`](convert.prvb) | Owned and checked conversions, identity and borrowed slice views |
 | [`hash`](hash.prvb) | Logical event traces, streaming hashers and a deterministic builder |
 | `text`, `fmt` | Planned modules |

@@ -345,7 +345,7 @@ gen-trait/supertrait-bounds-generic-callers-variant-3.reject.prvb:4 P0103: repor
 gen-trait/supertrait-bounds-generic-callers.reject.prvb:7 P0225: reported
 gen-trait/supertrait-type-from-its-impl.reject.prvb:15 P0200: reported
 gen-trait/supertrait-type-keeps-parameters-apart.reject.prvb:16 P0312: reported
-gen-trait/unsized-view.reject.prvb:9 P0263: stopped: P0100 on line 8
+gen-trait/unsized-view.reject.prvb:9 P0263: reported
 gen-trait/unused-false-law.reject.prvb:4 P0312: reported
 impl-evidence/logical-head-growing-bound.reject.prvb:14 P0236: reported
 impl-evidence/missing-implementation.reject.prvb:12 P0225: reported
@@ -1275,7 +1275,7 @@ types-logical/signed-models-variant-2.reject.prvb:4 P0312: reported
 types-logical/signed-models-variant-3.reject.prvb:4 P0200: reported
 types-logical/size-declared-by-source.reject.prvb:9 P0219: reported
 types-logical/snapshot-annotations.reject.prvb:5 P0225: reported
-types-logical/snapshot-grants-nothing.reject.prvb:11 P0200: not yet: a permission the compiler could not type
+types-logical/snapshot-grants-nothing.reject.prvb:11 P0200: stopped: P0289 on line 10
 types-logical/snapshot-not-runtime-result.reject.prvb:4 P0300: reported
 types-logical/snapshot-numeral-generic.reject.prvb:5 P0200: reported
 types-logical/snapshot-numeral-range.reject.prvb:5 P0207: reported

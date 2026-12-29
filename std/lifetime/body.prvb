@@ -12,7 +12,7 @@ impl<k: Lifetime, T: Copy> Ref<k, T> {
     }
 }
 
-impl<k: Lifetime, T: ?Discard> Deref for Ref<k, T> {
+impl<k: Lifetime, T: ?Sized + ?Discard> Deref for Ref<k, T> {
     fn deref(&self) -> (r: &T)
         needs(&Self::Needs)
         gives(@(unfold!(Self::shows(snap!(self), snap!(r)))))
@@ -21,13 +21,13 @@ impl<k: Lifetime, T: ?Discard> Deref for Ref<k, T> {
     }
 }
 
-impl<k: Lifetime, T: ?Discard> Deref for RefMut<k, T> {
+impl<k: Lifetime, T: ?Sized + ?Discard> Deref for RefMut<k, T> {
     fn deref(&self) -> (r: &T) needs(&Self::Needs) gives(@(Self::shows(snap!(self), snap!(r)))) {
         self.read_place()
     }
 }
 
-impl<k: Lifetime, T: ?Discard> DerefMut for RefMut<k, T> {
+impl<k: Lifetime, T: ?Sized + ?Discard> DerefMut for RefMut<k, T> {
     fn deref_mut(&mut self) -> (r: &mut T)
         needs(&<Self as Deref>::Needs)
         gives(
@@ -39,7 +39,7 @@ impl<k: Lifetime, T: ?Discard> DerefMut for RefMut<k, T> {
     }
 }
 
-impl<T: ?Discard> Scope for Lending<T> {
+impl<T: ?Sized + ?Discard> Scope for Lending<T> {
     fn enter(&self) -> (k: Lifetime, x: Ref<k, T>) gives(Alive<k>, @(x === self.value)) {
         begin_shared(&self.value)
     }
@@ -49,7 +49,7 @@ impl<T: ?Discard> Scope for Lending<T> {
     }
 }
 
-impl<T: ?Discard> ScopeMut for LendingMut<T> {
+impl<T: ?Sized + ?Discard> ScopeMut for LendingMut<T> {
     fn enter(&mut self) -> (k: Lifetime, x: RefMut<k, T>) gives(Alive<k>, @(x === self.value)) {
         begin_mutable(&mut self.value)
     }
@@ -340,7 +340,7 @@ impl<T: ?Discard> Split<[T]> for Cut {
 }
 
 // The part, if it exists. An ordinary function: it checks, then projects.
-fn find_ref<k: Lifetime, T: ?Discard, P: Part<T> + Copy>(whole: Ref<k, T>, part: P) -> (
+fn find_ref<k: Lifetime, T: ?Sized + ?Discard, P: Part<T> + Copy>(whole: Ref<k, T>, part: P) -> (
     out: Option<Ref<k, <P as Part<T>>::Out>>,
 )
     needs(&Alive<k>)

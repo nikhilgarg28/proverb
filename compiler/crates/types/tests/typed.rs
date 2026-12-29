@@ -32,7 +32,19 @@ fn typed_trees_are_as_recorded() {
         let mut out = String::new();
         for (_, tree) in typed_out::emit_all(&resolved, &checked) {
             match tree {
-                Ok(decl) => out += &serde_json::to_string_pretty(&decl).unwrap(),
+                Ok(mut decl) => {
+                    // The fixture has exactly one source file. Check its
+                    // identity, then record the package-local position so
+                    // adding a file to std cannot renumber every fixture.
+                    let world = &resolved.world;
+                    let root = world.file(proverb_resolve::FileId(decl.file)).module;
+                    assert_eq!(world.module(root).package, world.root_package());
+                    let files = &world.module(root).files;
+                    assert_eq!(files.len(), 1);
+                    assert_eq!(decl.file, files[0].0, "{}", case.display());
+                    decl.file = 0;
+                    out += &serde_json::to_string_pretty(&decl).unwrap();
+                }
                 Err(why) => out += &format!("no tree: node {}: {}", why.node, why.what),
             }
             out.push('\n');

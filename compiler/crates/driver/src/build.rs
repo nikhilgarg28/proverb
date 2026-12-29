@@ -839,7 +839,9 @@ pub(crate) fn cranelift_objects(
         .enumerate()
         .filter(|(i, _)| prepared.emits_static(*i))
         .collect();
-    if !statics.is_empty() || groups.is_empty() {
+    let parts = proverb_backend_cranelift::ObjectParts::new(prepared, native, entry)
+        .map_err(backend_error)?;
+    if parts.needs_static_storage() || groups.is_empty() {
         groups.entry(GENERATED).or_default();
     }
     let isa = proverb_backend_cranelift::object_context(native).map_err(backend_error)?;
@@ -888,8 +890,6 @@ pub(crate) fn cranelift_objects(
             }
         }
     }
-    let parts = proverb_backend_cranelift::ObjectParts::new(prepared, native, entry)
-        .map_err(backend_error)?;
     struct Object {
         bytes: Vec<u8>,
         output: Option<proverb_backend_cranelift::Output>,

@@ -428,8 +428,8 @@ where
 // is the place `*v.index<Proved>(i)`, or `*v.index_mut<Proved>(i)` where a
 // mutable place is needed. `Needs` is the permission an implementation
 // reads through. A reference stands for its referent's model.
-pub trait Index<I> {
-    type Output: ?Discard;
+pub trait Index<I>: ?Sized {
+    type Output: ?Sized + ?Discard;
 
     type Needs: ?Discard + Fungible;
 
@@ -448,7 +448,7 @@ pub trait Index<I> {
 
 // Element indexing. The loan restores every other valid observation,
 // even when the caller chooses which one to use only after release.
-pub trait IndexMut<I>: Index<I> {
+pub trait IndexMut<I>: ?Sized + Index<I> {
     fn index_mut<A: Assurance = Proved>(&mut self, i: I) -> (r: &mut <Self as Index<I>>::Output)
         needs(&<Self as Index<I>>::Needs, &A::Token, bound: @(A::bound(Self::in_bounds(self, i))))
         gives(
@@ -507,7 +507,7 @@ pub trait Try {
 // A type that leads to a value (`ops.deref.trait`), which `x.*` follows.
 pub trait Deref {
     // The type of the value.
-    type Target: ?Discard;
+    type Target: ?Sized + ?Discard;
 
     // The permission that reading it takes, `()` if none.
     type Needs: ?Discard + Fungible;

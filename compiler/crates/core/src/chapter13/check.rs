@@ -1294,8 +1294,16 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Some(l) = s.local_mut(x) else {
                     fail!(Rule::Ctx, "no local {x}")
                 };
+                // List.modify and List.splice keep the parent length.
+                // A whole-place write never receives an edge here.
+                let before = l.parent_slice(&p.path);
                 let old = std::mem::replace(&mut l.content, Content::Moved);
                 l.content = self.replace(&l.ty, old, &p.path, c)?;
+                if let Some(old) = before
+                    && let Some(new) = l.parent_slice(&p.path)
+                {
+                    s.extents.push((new, old));
+                }
                 Ok(s.forget(p))
             }
         }
@@ -1339,13 +1347,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     }
 
     /// `Instantiates`.
-    fn instantiate(
-        &mut self,
-        l: &[(String, LogicalTy)],
-        type_params: &[TyParam],
-        generic: &[(String, LogicalTy)],
-        f: &Target,
-    ) -> Chk<Inst> {
+    fn instantiate(&mut self, l: &[(String, LogicalTy)], sig: &FnSig, f: &Target) -> Chk<Inst> {
+        let type_params = &sig.type_params;
+        let generic = &sig.generic;
         need!(
             f.types.len() == type_params.len(),
             Rule::CheckCall,
@@ -1355,6 +1359,17 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             super::kinds_match(type_params, &f.types),
             Rule::CheckConst,
             "a const argument stands for a type, or a type for a const argument"
+        );
+        // A handle, bound or further call can hide a whole-value use.
+        // Check every ordinary argument, even if absent from the signature.
+        need!(
+            type_params
+                .iter()
+                .zip(&f.types)
+                .all(|(q, t)| q.maybe_unsized || self.k.impls().sized(self.st, t)),
+            Rule::CtxUnsized,
+            Cause::UnsizedArgument,
+            "an unsized function type argument"
         );
         need!(
             self.k.member_bounds(self.st, f),
@@ -1410,6 +1425,26 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             "a type argument bounded Phantom has a runtime representation"
         );
         Ok(inst)
+    }
+
+    /// Constrain a fresh variable while checking both sides of a call.
+    /// The proof variable is internal and erased. The caller must trace
+    /// the actual final contents back to this loan before using its gives.
+    fn constrain(&mut self, s: &mut State, ty: &Ty, old: Tm, new: Tm) {
+        if !matches!(ty, Ty::Slice { .. }) {
+            return;
+        }
+        let a = self.k.count(self.st, ty, &new);
+        let b = self.k.count(self.st, ty, &old);
+        let nat = mk::c(self.st, "Nat", &[]);
+        let r#type = super::kernel::eq(self.st, nat, a, b);
+        let mut i = 0;
+        while s.has_name(&format!("%extent{i}")) {
+            i += 1;
+        }
+        s.logic
+            .push((format!("%extent{i}"), LogicalTy::Ty { r#type }));
+        s.extents.push((new, old));
     }
 
     /// The element type and the length of an array or a slice whose content
@@ -1720,8 +1755,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 };
                 need!(k.copy(self.st, &t), Rule::CheckCopy, "the type is not Copy");
                 need!(
-                    !t.unsized_(),
+                    k.impls().sized(self.st, &t),
                     Rule::CtxUnsized,
+                    Cause::UnsizedArgument,
                     "an unsized place is not copied"
                 );
                 need!(
@@ -1738,8 +1774,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 };
                 need!(!k.copy(self.st, &t), Rule::CheckMove, "the type is Copy");
                 need!(
-                    !t.unsized_(),
+                    k.impls().sized(self.st, &t),
                     Rule::CtxUnsized,
+                    Cause::UnsizedArgument,
                     "an unsized place is not moved"
                 );
                 need!(
@@ -1767,8 +1804,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Operand::Const { c } => {
                 let t = const_ty(c)?;
                 need!(
-                    !t.unsized_(),
+                    k.impls().sized(self.st, &t),
                     Rule::CtxUnsized,
+                    Cause::UnsizedArgument,
                     "an unsized constant is not an operand"
                 );
                 Ok((t, k.const_(self.st, c), s))
@@ -1817,7 +1855,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     indices: indices.clone(),
                     evidence: evidence.clone(),
                 };
-                let inst = self.instantiate(&s.logic, &sig.type_params, &sig.generic, &target)?;
+                let inst = self.instantiate(&s.logic, &sig, &target)?;
                 self.closed_args(&s, &sig, &target)?;
                 let params = sig
                     .params
@@ -1963,11 +2001,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     self.require_type(&s.logic, &t, &w, Rule::CheckCall, || {
                         format!("the argument for {x} has another type")
                     })?;
-                    let lent = self.lent(&s, place, rp.clone(), t)?;
+                    let lent = self.lent(&s, place, rp.clone(), t.clone())?;
                     let fv = self.fresh(&s)?;
                     s = s.add_logic([(fv.clone(), k.snap(self.st, &lent.ty))]);
                     let new = var(self.st, &fv);
                     let last = self.lent_final(&lent, new);
+                    self.constrain(&mut s, &t, v, last);
                     inst = inst.bind(x, v).bind(&final_name(x), last);
                     ws.push((lent.place, new));
                     used.push((rp.clone(), Mode::Mut));
@@ -2017,6 +2056,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     let news: Vec<Tm> = (0..lents.len())
                         .map(|i| k.part(self.st, &new, &RProj::Field(i.to_string())))
                         .collect();
+                    for ((l, new), (_, ty, old)) in lents.iter().zip(&news).zip(&parts) {
+                        if matches!(ty, Ty::Slice { .. }) {
+                            let last = self.lent_final(l, *new);
+                            self.constrain(&mut s, ty, *old, last);
+                        }
+                    }
                     // the fresh tuple itself, unless a part covers an array
                     // (`lentTuple`)
                     let last = if lents.iter().any(|l| l.whole.is_some()) {
@@ -2271,7 +2316,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             return Err(no_sig(&f.callee));
         };
         let f = &self.target_here(&s, &fs, f)?;
-        let inst0 = self.instantiate(&s.logic, &fs.type_params, &fs.generic, f)?;
+        let inst0 = self.instantiate(&s.logic, &fs, f)?;
         self.closed_args(&s, &fs, f)?;
         need!(
             fs.needs.iter().zip(largs).all(|(q, a)| {
@@ -2578,6 +2623,15 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             }
         };
         self.listed_agree(s, &sig.listed, &sig.base)?;
+        for x in &sig.listed {
+            if let Some((_, old)) = sig.base.listed_slice(x) {
+                need!(
+                    s.listed_slice(x).is_some_and(|(_, t)| s.preserves(old, t)),
+                    Rule::CheckSliceExtent,
+                    "the slice length changed at the join"
+                );
+            }
+        }
         let d = Self::differing(&sig.listed, s, &sig.base)?;
         let moved: Vec<String> = s
             .locals
@@ -2893,7 +2947,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         logic.extend(shape_vars);
         logic.extend(params.iter().cloned());
         let at = self.at_listed(base.clone(), listed)?;
-        Ok(State {
+        let mut entered = State {
+            extents: base.extents.clone(),
             locals: at
                 .locals
                 .iter()
@@ -2938,7 +2993,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             opened: base.opened.clone(),
             open_params: base.open_params.clone(),
             closed_vars: base.closed_vars.clone(),
-        })
+        };
+        for x in listed {
+            if let Some((ty, t)) = base.listed_slice(x) {
+                let v = var(self.st, &x.var);
+                self.constrain(&mut entered, ty, t, v);
+            }
+        }
+        Ok(entered)
     }
 
     // -- Right-hand sides -----------------------------------------------------
@@ -3476,7 +3538,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         &c,
                     ));
                 };
-                need!(!t.unsized_(), Rule::CheckReplace, "the place is unsized");
+                need!(
+                    k.impls().sized(self.st, &t),
+                    Rule::CheckReplace,
+                    Cause::UnsizedArgument,
+                    "the place is unsized"
+                );
                 need!(
                     !t.is_logical(),
                     Rule::CheckReplace,
@@ -3597,6 +3664,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         "the held place is not whole"
                     )
                 };
+                need!(
+                    s.held_extents(&l, &h.initial, &[t]),
+                    Rule::CheckSliceExtent,
+                    "the released slice has a different length"
+                );
                 self.writes(s.drop_hold(x), rp, Content::Whole(t))
             }
             (
@@ -3609,6 +3681,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 _,
             ) => {
                 let ts = Self::yielded_whole(&l.content)?;
+                need!(
+                    s.held_extents(&l, &h.initial, &ts),
+                    Rule::CheckSliceExtent,
+                    "the released slice has a different length"
+                );
                 let s1 = self.writes_all(s.drop_hold(x), writes)?;
                 let inst = inst.bind(&final_name(result), self.result_term(&l.ty, ts));
                 Ok(self.gives(s1, inst, zs, finals)?.0)
@@ -3946,6 +4023,15 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 },
             )
             .map_err(|e| e.because(Cause::IncompleteReturn))?;
+        for x in mut_params(sig) {
+            if let Some((_, t)) = s.listed_slice(&x) {
+                need!(
+                    s.preserves(var(self.st, &x.place), t),
+                    Rule::CheckSliceExtent,
+                    "the mutable slice argument has a different length"
+                );
+            }
+        }
         let mut terms = inst0.terms;
         terms.extend(inst.terms);
         self.jump_args(
@@ -4114,8 +4200,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "the name {x} is not fresh"
                 );
                 need!(
-                    !ty.unsized_(),
+                    k.impls().sized(self.st, ty),
                     Rule::CtxUnsized,
+                    Cause::UnsizedArgument,
                     "a local of an unsized type"
                 );
                 let s = s.add_local(
@@ -4773,11 +4860,17 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 );
                 self.locals_let_go(&s, Rule::CheckReturn)?;
                 let fvs = self.fresh_names(&s, cs.len())?;
-                let s0 = s.clone().add_logic(
+                let mut s0 = s.clone().add_logic(
                     fvs.iter()
                         .zip(cs)
                         .map(|(x, c)| (x.clone(), k.snap(self.st, &c.1))),
                 );
+                for ((c, t), v) in cs.iter().zip(&ts).zip(&fvs) {
+                    if c.0 {
+                        let fresh = var(self.st, v);
+                        self.constrain(&mut s0, &c.1, *t, fresh);
+                    }
+                }
                 let ws: Vec<(RPlace, Tm)> = rps
                     .iter()
                     .zip(&fvs)
@@ -4957,8 +5050,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         content: Content::Whole(v),
                     },
                 ));
-                s1.holds
-                    .push(Hold::new(x.clone(), vec![(rp, mode_of(*exclusive))]));
+                s1.holds.push(Hold {
+                    initial: vec![v],
+                    ..Hold::new(x.clone(), vec![(rp, mode_of(*exclusive))])
+                });
                 Ok(Some((s1, rest)))
             }
             Stmt::HoldCall {
@@ -5018,6 +5113,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 s3.locals
                     .push((x.clone(), self.yielded_local(&inst, cs, &es)));
                 s3.holds.push(Hold {
+                    initial: es.iter().map(|e| var(self.st, e)).collect(),
                     held: used.into_iter().filter(|e| e.1 != Mode::Val).collect(),
                     kind: HoldKind::Accessor {
                         inst: inst2,
@@ -5054,7 +5150,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckEnter,
                     "enter returns one logical key"
                 );
-                let inst0 = self.instantiate(&s.logic, &fs.type_params, &fs.generic, f)?;
+                let inst0 = self.instantiate(&s.logic, &fs, f)?;
                 self.closed_args(&s, &fs, f)?;
                 let Some(h) = s.holds.iter().find(|h| h.name == *x) else {
                     fail!(Rule::CheckEnter, "{x} is not bound by a hold")
@@ -5153,6 +5249,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let w = self.fresh(&s)?;
         s.logic.push((w.clone(), self.k.snap(self.st, ty)));
         let w = var(self.st, &w);
+        if let Some(Local {
+            content: Content::Whole(t),
+            ..
+        }) = s.lookup(x)
+        {
+            let old = *t;
+            self.constrain(&mut s, ty, old, w);
+        }
         Ok((s.set_content(x, Content::Whole(w)), w))
     }
 
@@ -5354,6 +5458,7 @@ fn entry_state(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> State {
             })
             .collect(),
         holds: Shared::default(),
+        extents: Shared::default(),
         logic: logic.into(),
         known: Shared::default(),
         payloads: Shared::default(),
@@ -5442,9 +5547,50 @@ fn traits_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> 
     p.traits.iter().try_for_each(|t| trait_bounds_ok(k, st, t))
 }
 
+/// Check owned positions independently of whether the body happens to
+/// move the value. Place results are allowed to be unsized (Kernel.ownedSized).
+fn owned_sized(k: &Kernel<'_>, st: &mut Store, outer: &[TyParam], sig: &FnSig) -> Chk<()> {
+    let scope;
+    let ps = if outer.is_empty() {
+        &sig.type_params
+    } else {
+        scope = [outer, &sig.type_params].concat();
+        &scope
+    };
+    let under = super::kernel::Impls::new(k.program, ps);
+    need!(
+        sig.params
+            .iter()
+            .all(|(_, (mode, ty))| under.size_ok(st, ty, *mode != Mode::Val))
+            && match &sig.ret {
+                FnResult::Owned { ty } => under.sized(st, ty),
+                FnResult::Places { components } =>
+                    components.iter().all(|(_, t)| under.size_ok(st, t, true)),
+            },
+        Rule::CtxUnsized,
+        Cause::UnsizedArgument,
+        "an owned parameter or result requires a sized type"
+    );
+    Ok(())
+}
+
 /// A default body is a function over `Self: I` and the trait's parameters,
 /// then the member's own, with the member's signature.
 fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Chk<()> {
+    let lead = super::kernel::lead(st, t);
+    for (m, sig) in &t.members {
+        let ps = lookup(&t.member_bounds, m.as_str()).unwrap_or(&lead);
+        owned_sized(k, st, ps, sig).map_err(|e| e.in_decl(&t.name))?;
+    }
+    need!(
+        t.maybe_unsized_assocs.iter().all(|n| t.assocs.contains(n))
+            && t.maybe_unsized_params
+                .iter()
+                .all(|n| n == "Self" || t.params.contains(n)),
+        Rule::CheckTrait,
+        "unknown type marked ?Sized in {}",
+        t.name
+    );
     need!(
         t.maybe_linear_assocs.iter().all(|n| t.assocs.contains(n)),
         Rule::CheckTrait,
@@ -5461,6 +5607,7 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
                     && q.r#const == p.r#const
                     && (!p.copy || q.copy)
                     && (!q.copy || !q.maybe_linear)
+                    && q.maybe_unsized == p.maybe_unsized
                     && (p.maybe_linear || !q.maybe_linear)
                     && (!p.phantom || q.phantom)
                     && q.bounds.starts_with(&p.bounds)),
@@ -5518,6 +5665,7 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
                     q.name == r.name
                         && q.r#const == r.r#const
                         && q.copy == r.copy
+                        && q.maybe_unsized == r.maybe_unsized
                         && q.maybe_linear == r.maybe_linear
                         && q.phantom == r.phantom
                         // the trait's own bounds first: a call's evidence
@@ -5825,6 +5973,14 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
             )
         }
         let under = k.scoped(i.type_params.clone());
+        for (name, value) in std::iter::once(("Self", &i.ty)).chain(t.params.iter().map(String::as_str).zip(&i.args)) {
+            need!(
+                t.maybe_unsized_params.iter().any(|n| n == name) || under.impls().sized(st, value),
+                Rule::CtxUnsized,
+                Cause::UnsizedArgument,
+                "the implementation of {} requires a sized {name}", i.r#trait
+            );
+        }
         // The default body sees the same classes that this check
         // establishes at each implementation, even an unused one.
         for (name, (copy, discard)) in &t.param_classes {
@@ -5858,6 +6014,12 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
                     i.r#trait
                 )
             };
+            need!(
+                t.maybe_unsized_assocs.contains(n) || under.impls().sized(st, value),
+                Rule::CtxUnsized,
+                Cause::UnsizedArgument,
+                "the associated type {}::{n} requires a sized type", i.r#trait
+            );
             need!(
                 t.maybe_linear_assocs.contains(n) || under.discard(st, 64, value),
                 Rule::CheckTrait,
@@ -7805,6 +7967,22 @@ const OPENED_SEALED: &str = "the struct is sealed: its fields are opened only in
 /// fields, under its own type parameters.
 fn struct_phantom_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
     let under = k.scoped(d.type_params.clone());
+    // The two lending views are the held place itself (life.lend).
+    let view = matches!(
+        d.name.as_str(),
+        "std::lifetime::Lending" | "std::lifetime::LendingMut"
+    );
+    if !d
+        .fields
+        .iter()
+        .all(|(n, t)| (view && n == "value") || under.impls().sized(st, t))
+    {
+        return Err(
+            CoreError::new(Rule::CtxUnsized, "a field requires a sized type")
+                .because(Cause::UnsizedArgument)
+                .in_decl(&d.name),
+        );
+    }
     if d.phantom && !d.fields.iter().all(|f| under.phantom(st, &f.1)) {
         let detail = "a field of a type declared Phantom has a runtime representation";
         return Err(CoreError::new(Rule::TypesClassPhantom, detail).in_decl(&d.name));
@@ -7837,6 +8015,19 @@ fn proof_indices_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Ch
 /// (two need a tag at run time), whose payloads are Phantom under its own
 /// type parameters.
 fn enum_phantom_ok(k: &Kernel<'_>, st: &mut Store, d: &super::EnumDecl) -> Chk<()> {
+    let types = super::kernel::Impls::new(k.program, &d.type_params);
+    if !d
+        .variants
+        .iter()
+        .flat_map(|v| &v.1)
+        .all(|t| types.sized(st, t))
+    {
+        return Err(
+            CoreError::new(Rule::CtxUnsized, "a payload requires a sized type")
+                .because(Cause::UnsizedArgument)
+                .in_decl(&d.name),
+        );
+    }
     if !d.phantom {
         return Ok(());
     }
@@ -8924,6 +9115,7 @@ fn primitive_ok(
 /// What a function takes and gives when C calls it, and that its logical
 /// results are among what it gives (`core.check.logical-results`).
 fn results_ok(k: &Kernel<'_>, st: &mut Store, (name, sig, defined): Declared<'_>) -> Chk<()> {
+    owned_sized(k, st, &[], sig).map_err(|e| e.in_decl(name))?;
     if sig.c_abi && defined {
         check_foreign(k, st, sig).map_err(|e| e.in_decl(name))?;
     }

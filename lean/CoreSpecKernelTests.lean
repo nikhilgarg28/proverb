@@ -9,6 +9,7 @@ import Proverb.CoreSpec.Context
 import Proverb.CoreSpec.Rules
 import Proverb.CoreSpec.Lemmas
 import Proverb.CoreSpec.Examples
+import Proverb.CoreSpec.SliceExtentLitmus
 import Proverb.CoreSpec.Exec
 import Proverb.CoreSpec.ExecExamples
 import Proverb.CoreSpec.Kernel
@@ -288,13 +289,29 @@ example : splice (splice four 0 2 (.Cons 9 (.Cons 8 .Nil))) 2 4 (.Cons 7 (.Cons 
     .Cons 9 (.Cons 8 (.Cons 7 (.Cons 6 .Nil))) := rfl
 end
 
+-- RFC 0191. A borrow relaxes the requirement on its referent,
+-- without changing the layout required of an element or field.
+private def sizedChecks (env : Lean.Environment) : Bool :=
+  let p : Program := { env, scope := [{ name := "Q", maybeUnsized := true }, { name := "T" }] }
+  isSized p (.param "T") && !isSized p (.param "Q") &&
+    sizeIn p true false (.param "Q") && !isSized p .str &&
+    !isSized p (.slice .bool) && sizeIn p true false (.slice .bool) &&
+    !sizeIn p true false (.slice (.param "Q")) &&
+    isSized p (.array (.param "T") (.lit 2)) &&
+    sizeIn p true false (.tuple [.bool, .param "Q"] []) &&
+    !isSized p (.tuple [.bool, .param "Q"] [])
+
 def main : IO UInt32 := do
+  Proverb.CoreSpec.SliceExtentLitmus.runTrials
   let env ← Proverb.ProofKernel.initial
   let base := Exact.withExactTypes (Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters (Shares.withTypeIds { env }))))))
   let P := withDecls base
   -- for functions checked on their own, without `Program.check`
   let snapped := P.withSnapshots
   let mut bad := 0
+  unless sizedChecks env do
+    IO.println "FAIL sized defaults and borrowed places"
+    bad := bad + 1
   unless systemChecks 32 && systemChecks 64 &&
       sourceSystemChecks {base with pointerWidth? := some 32} && sourceSystemChecks {base with pointerWidth? := some 64} do
     IO.println "FAIL fallible System allocation or retirement"

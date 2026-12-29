@@ -58,6 +58,9 @@ pub struct Generic {
     pub opaque_index: Option<ItemId>,
     /// `T: ?Discard`
     pub maybe_linear: bool,
+    /// May name a slice or text place (explicit `?Sized`).
+    #[serde(default)]
+    pub maybe_unsized: bool,
     /// `T: Copy`
     pub copy: bool,
     /// `T: Logical`: its snapshot is itself (`types.logical.snapshot`)
@@ -237,6 +240,9 @@ pub struct AssociatedSig {
     pub token: u32,
     pub copy: bool,
     pub discard: bool,
+    /// May name a slice or text place (explicit `?Sized`).
+    #[serde(default)]
+    pub maybe_unsized: bool,
     /// The declaration supplies an erased type in its checked logical witness.
     pub logical: bool,
     /// The member's own logical parameters, `type Bound<p: Prop>`.
@@ -2650,6 +2656,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             };
             let mut copy = false;
             let mut discard = true;
+            let mut maybe_unsized = false;
             let mut logical = false;
             let nodes = member
                 .child(K::Bounds)
@@ -2667,6 +2674,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                     .and_then(|d| std_name(Some(d)));
                 match class.map(|(name, _, _)| name) {
                     Some("Copy") => copy = true,
+                    Some("Sized") if bound.child(K::Question).is_some() => maybe_unsized = true,
                     Some("Discard") if bound.child(K::Question).is_some() => discard = false,
                     Some("Logical") => logical = true,
                     _ => {}
@@ -2742,6 +2750,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 token: token.index(),
                 copy,
                 discard,
+                maybe_unsized,
                 logical,
                 indexed: member.child(K::Generics).is_some() || member.child(K::Params).is_some(),
                 bounds,
@@ -3269,13 +3278,29 @@ pub(crate) fn inherit_classes(
     }
     seen.push(id);
     let decl = reader.node(item.file, item.node);
-    let supers = decl
-        .child(K::Bounds)
-        .into_iter()
-        .flat_map(|b| b.children())
-        .filter(|b| b.kind() == K::Bound);
+    let supers = || {
+        decl.child(K::Bounds)
+            .into_iter()
+            .flat_map(|b| b.children())
+            .filter(|b| b.kind() == K::Bound)
+    };
+    // An opt-out on a trait belongs just to its own Self. A bound on
+    // another parameter never relaxes that parameter's default.
+    if seen.len() == 1 && g.name == "Self" {
+        g.maybe_unsized = supers().any(|b| {
+            b.child(K::Question).is_some()
+                && matches!(
+                    std_name(
+                        b.child(K::PathType)
+                            .and_then(last_segment)
+                            .and_then(|n| reader.def(item.file, n.index()))
+                    ),
+                    Some(("Sized", _, _))
+                )
+        });
+    }
     let guards = guard_nodes(decl, reader.text(item.file), "Self");
-    for b in supers.chain(guards.into_iter().map(|n| reader.node(item.file, n))) {
+    for b in supers().chain(guards.into_iter().map(|n| reader.node(item.file, n))) {
         inherit_bound(reader, item.file, b, seen, g);
     }
 }
@@ -3575,6 +3600,7 @@ pub(crate) fn declared_generics(
             },
             opaque_index: None,
             maybe_linear: false,
+            maybe_unsized: false,
             copy: false,
             logical: false,
             bound_nodes: p
@@ -3616,6 +3642,8 @@ pub(crate) fn declared_generics(
                         let std = std_name(def).map_or("", |(n, _, _)| n);
                         if logical_std(def) {
                             generic.kind = GenericKind::Logical;
+                        } else if std == "Sized" && question {
+                            generic.maybe_unsized = true;
                         } else if std == "Discard" && question {
                             generic.maybe_linear = true;
                         } else if std == "Copy" {
@@ -3713,6 +3741,7 @@ pub(crate) fn self_generic() -> Generic {
         kind: GenericKind::Type,
         opaque_index: None,
         maybe_linear: true,
+        maybe_unsized: false,
         copy: false,
         logical: false,
         bound_nodes: Vec::new(),
@@ -5585,21 +5614,22 @@ impl Sigs {
             Kind::Std(s, _) => Kind::Std(s, List::ANY),
             head => head,
         };
-        let known = match head {
+        let known = matches!(
+            head,
             Kind::Int(_)
-            | Kind::Nat
-            | Kind::LogicInt
-            | Kind::Bool
-            | Kind::Char
-            | Kind::Float(_)
-            | Kind::Str
-            | Kind::Never
-            | Kind::Tuple(_)
-            | Kind::Std(..) => true,
-            Kind::Array(..) | Kind::Slice(_) => imp.interface.is_none(),
-            Kind::Adt(..) => true,
-            _ => false,
-        };
+                | Kind::Nat
+                | Kind::LogicInt
+                | Kind::Bool
+                | Kind::Char
+                | Kind::Float(_)
+                | Kind::Str
+                | Kind::Never
+                | Kind::Tuple(_)
+                | Kind::Std(..)
+                | Kind::Array(..)
+                | Kind::Slice(_)
+                | Kind::Adt(..)
+        );
         if !known {
             return None;
         }
@@ -5848,7 +5878,14 @@ fn implementation(
             .filter(|(name, _, _)| {
                 matches!(
                     *name,
-                    "Copy" | "Discard" | "Logical" | "Ambient" | "Literal" | "Phantom" | "Closed"
+                    "Copy"
+                        | "Discard"
+                        | "Sized"
+                        | "Logical"
+                        | "Ambient"
+                        | "Literal"
+                        | "Phantom"
+                        | "Closed"
                 )
             })
     {

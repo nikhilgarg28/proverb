@@ -47,6 +47,7 @@ pub const PRELUDE: &[(&str, &str)] = &[
     ("align_of", "mem"),
     ("Copy", "marker"),
     ("Discard", "marker"),
+    ("Sized", "marker"),
     ("Drop", "marker"),
     ("Logical", "marker"),
     ("Phantom", "marker"),
@@ -110,6 +111,7 @@ pub const BUILTIN: &[(&str, &str, Standing)] = &[
     ("Ptr", "mem", Standing::Type),
     ("Copy", "marker", Standing::Trait),
     ("Discard", "marker", Standing::Trait),
+    ("Sized", "marker", Standing::Trait),
     ("Logical", "marker", Standing::Trait),
     // the class of types with no runtime representation (`types.class.phantom`)
     ("Phantom", "marker", Standing::Trait),

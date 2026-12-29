@@ -165,7 +165,7 @@ macro "side" : tactic => `(tactic| first
   | rfl
   | (simp [State.fresh, State.names, State.lookup, State.addLocal, State.addLogic, State.held,
       State.exclusive, State.canWrite, State.canRead, State.owned,
-      State.removeLocal, State.setContent, State.forget,
+      State.removeLocal, State.setContent, State.forget, State.partExtent, State.constrain,
       DropSelf, toy, decls, Logic.substTy, Logic.siblings, CTy.subst, CTy.substAll, CTy.unsized,
       CTy.isLogical, RPlace.push, RPlace.prefixOf, Decls.fieldsOf, List.lookup, cell, pair, tok,
       flags, usize, Content.sharedOpenOn, Content.hasAnyOpen]; done)
@@ -182,7 +182,7 @@ example : FnChecks toy decls mainSig useOnce := by
   · apply RValOk.call
     · apply Passes.intro
       · rfl
-      · exact ⟨True.intro, rfl, rfl, rfl, IndicesOk.nil, by simp [consumeSig]⟩
+      · exact ⟨True.intro, rfl, rfl, rfl, rfl, IndicesOk.nil, by simp [consumeSig]⟩
       · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
@@ -221,8 +221,9 @@ example : FnChecks toy decls mainSig useOnce := by
     · side
   · side
   · exact ListedWhole.nil
+  · rfl
   · intro e he
-    simp [State.setContent, State.forget, State.addLocal, State.addLogic] at he
+    simp [State.setContent, State.forget, State.partExtent, State.addLocal, State.addLogic] at he
     rcases he with rfl | rfl <;> intro _
     · exact Discardable.moved
     · exact Discardable.plain trivial
@@ -266,7 +267,7 @@ example : ¬ FnChecks toy decls mainSig useTwice := by
   cases ha with | val ho _ _ _ =>
   cases ho with | move hp0 _ _ _ _ _ =>
   obtain ⟨_, _, hl0⟩ := hp0.loc_inv
-  simp [State.lookup, State.setContent, State.forget, State.addLocal, State.addLogic] at hl0
+  simp [State.lookup, State.setContent, State.forget, State.partExtent, State.addLocal, State.addLogic] at hl0
 
 /-- `peek` only borrows `k`, so it is still whole at the return, and a
 `Tok` is not plain. -/
@@ -288,10 +289,10 @@ example : ¬ FnChecks toy decls mainSig leak := by
   cases hg
   obtain ⟨_, _, _, hrx, _, _, rfl⟩ := hw
   cases hrx
-  cases h with | ret _ _ _ _ ho _ _ hd _ _ _ _ _ =>
+  cases h with | ret _ _ _ _ ho _ _ _ hd _ _ _ _ _ =>
   cases ho with | copy _ _ _ _ =>
   have := hd ("k", { ty := tok, content := .whole "k" })
-    (by simp [State.setContent, State.forget, State.addLocal, State.addLogic, toy]) rfl
+    (by simp [State.setContent, State.forget, State.partExtent, State.addLocal, State.addLogic, toy]) rfl
   cases this with
   | plain hplain => exact hplain
 
@@ -377,8 +378,9 @@ example : FnChecks toy decls cellSig roundTrip := by
     · exact ⟨"b", _, _, rfl, rfl, Replace.here, rfl⟩
   · side
   · exact ListedWhole.nil
+  · rfl
   · intro e he
-    simp [State.setContent, State.forget, State.addLocal, State.addLogic] at he
+    simp [State.setContent, State.forget, State.partExtent, State.addLocal] at he
     rcases he with rfl | rfl <;> intro _ <;> exact Discardable.moved
   · side
   · side
@@ -411,30 +413,28 @@ example : ¬ FnChecks toy decls cellSig packWithoutPut := by
   cases ho with | move hp _ _ _ _ hw0 =>
   obtain ⟨_, _, _, hp0, rfl, hcase⟩ := hp.field_inv
   obtain ⟨rfl, _, hl⟩ := hp0.loc_inv
-  simp [State.lookup, State.setContent, State.forget, State.addLocal] at hl
+  simp [State.lookup, State.setContent, State.forget, State.partExtent, State.addLocal] at hl
   obtain ⟨rfl, rfl, rfl⟩ := hl
   obtain ⟨_, _, _, hr, hl, hrep, rfl⟩ := hw0
   cases hr
-  simp [State.lookup, State.setContent, State.forget, State.addLocal] at hl; subst hl
+  simp [State.lookup, State.setContent, State.forget, State.partExtent, State.addLocal] at hl; subst hl
   cases hrep with | opened hf hrep =>
   cases hrep
   obtain ⟨_, _, _, hr, hl, hrep, rfl⟩ := hw
   cases hr
-  simp [State.lookup, State.setContent, State.forget, State.addLocal, List.lookup] at hl; subst hl
+  simp [State.lookup, State.setContent, State.forget, State.partExtent, State.addLocal, List.lookup] at hl; subst hl
   cases hrep
   cases h with
   | pack hp _ _ hall _ _ _ _ =>
     obtain ⟨rfl, _, hl⟩ := hp.loc_inv
-    simp [State.lookup, State.setContent, State.forget, State.addLocal, RPlace.push,
-      RPlace.prefixOf] at hl
+    simp [State.lookup, State.setContent, State.forget, State.partExtent, State.addLocal, RPlace.push] at hl
     obtain ⟨rfl, rfl, rfl, rfl⟩ := hl
     cases hall with | cons _ hall =>
     cases hall with | cons hown _ =>
     simp at hown
   | packAny hp =>
     obtain ⟨rfl, _, hl⟩ := hp.loc_inv
-    simp [State.lookup, State.setContent, State.forget, State.addLocal, RPlace.push,
-      RPlace.prefixOf] at hl
+    simp [State.lookup, State.setContent, State.forget, State.partExtent, State.addLocal, RPlace.push] at hl
 
 /-! ## A field of a whole struct is not moved (`core.check.move`,
 `core.check.destruct`, `core.check.end`) -/
@@ -470,7 +470,7 @@ example : FnChecks toy decls pairSig takeApart := by
   · apply RValOk.call
     · apply Passes.intro
       · rfl
-      · exact ⟨True.intro, rfl, rfl, rfl, IndicesOk.nil, by simp [sinkSig]⟩
+      · exact ⟨True.intro, rfl, rfl, rfl, rfl, IndicesOk.nil, by simp [sinkSig]⟩
       · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
@@ -516,9 +516,10 @@ example : FnChecks toy decls pairSig takeApart := by
     · exact ⟨"p", _, _, rfl, rfl, Replace.opened rfl Replace.here, rfl⟩
   · side
   · exact ListedWhole.nil
+  · rfl
   · intro e he
-    simp [State.setContent, State.forget, State.removeLocal, State.addLocal, State.addLogic,
-      RPlace.push, RPlace.prefixOf] at he
+    simp [State.setContent, State.forget, State.partExtent, State.removeLocal, State.addLocal, State.addLogic,
+      RPlace.push] at he
     subst he
     intro _
     refine Discardable.opened rfl ?_
@@ -574,7 +575,7 @@ theorem ArgsOk.mutElem {Tm LT} [DecidableEq Tm] {K : Logic Tm LT} {D : Decls Tm 
     {S S2 p i h rp x T P t v as ps σ σ2 ws used held}
     (hp : PlaceOk K D S (.elem p i h) rp T (.whole t)) (hw : S.canWrite K rp)
     (hT : K.convTy S.logic [] T (K.substTy σ P)) (hv : S.fresh v)
-    (rest : ArgsOk K D (S.addLogic [(v, K.snap T)]) as ps
+    (rest : ArgsOk K D (State.constrain K (S.addLogic [(v, K.snap T)]) T t (K.var v)) as ps
       ((σ.bind x t).bind (finalName x) (K.var v)) S2 σ2 ws used held) :
     ArgsOk K D S (.mut (.elem p i h) :: as) ((x, .mut, P) :: ps) σ S2 σ2 ((rp, K.var v) :: ws)
       ((rp, .mut) :: used) ((rp, .mut) :: held) :=
@@ -593,7 +594,7 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
   · apply RValOk.call
     · apply Passes.intro
       · rfl
-      · exact ⟨True.intro, rfl, rfl, rfl, IndicesOk.nil, by simp [bothSig]⟩
+      · exact ⟨True.intro, rfl, rfl, rfl, rfl, IndicesOk.nil, by simp [bothSig]⟩
       · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
@@ -640,9 +641,9 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
     side
   · side
   · exact ListedWhole.cons (PlaceOk.loc rfl) trivial ListedWhole.nil
+  · rfl
   · intro e he
-    simp [State.setContent, State.forget, State.addLocal, State.addLogic, RPlace.push,
-      RPlace.prefixOf] at he
+    simp [State.setContent, State.forget, State.partExtent, State.constrain, State.addLocal, State.addLogic, RPlace.push] at he
     rcases he with rfl | rfl | rfl | rfl <;> intro h
     · cases h
     all_goals exact Discardable.plain trivial
@@ -674,7 +675,7 @@ example : ¬ FnChecks toy decls pickSig (callBoth []) := by
   obtain ⟨_, _, hj, _, _⟩ := ho2.copy_inv
   obtain ⟨_, _, hi⟩ := hi.loc_inv
   obtain ⟨_, _, hj⟩ := hj.loc_inv
-  simp [State.lookup, State.addLocal, State.addLogic, List.lookup] at hi hj
+  simp [State.lookup, State.addLocal, State.addLogic, List.lookup, State.constrain] at hi hj
   obtain ⟨_, _, rfl⟩ := hi
   obtain ⟨_, _, rfl⟩ := hj
   cases hap with | cons hfrom _ =>

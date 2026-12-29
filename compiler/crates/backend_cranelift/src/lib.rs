@@ -243,6 +243,20 @@ impl<'a> ObjectParts<'a> {
         })
     }
 
+    /// Whether a part must define shared storage. Match the data emitted
+    /// by emit_input: a zero-sized static such as lifetime's UNIT has no
+    /// definition, but a program using the slot stack needs its storage.
+    pub fn needs_static_storage(&self) -> bool {
+        self.whole.slot_stack
+            || self
+                .prepared
+                .program()
+                .statics
+                .iter()
+                .enumerate()
+                .any(|(i, s)| self.prepared.emits_static(i) && self.whole.layouts[s.ty.0].size != 0)
+    }
+
     /// Its functions are compiled on up to `threads` threads.
     pub fn emit(
         &self,

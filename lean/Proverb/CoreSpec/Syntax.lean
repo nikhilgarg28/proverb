@@ -454,6 +454,8 @@ structure TyParam (Tm LT : Type) where
   bounds : List (Bound Tm LT) := []
   /-- Marked `?Discard` (`types.param.discard`): no `drop` exists for it. -/
   maybeLinear : Bool := false
+  /-- May denote an unsized place; independent of discardability. -/
+  maybeUnsized : Bool := false
   /-- Bounded `Copy` (`types.param.copy`): its values may be copied
   (`core.check.generic`). -/
   copy : Bool := false

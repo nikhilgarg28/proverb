@@ -1434,6 +1434,9 @@ structure TraitDecl where
   assocs : List String := []
   /-- Associated types explicitly declared `?Discard` (`gen.assoc.discard`). -/
   maybeLinearAssocs : List String := []
+  /-- Explicit ?Sized on Self, an argument, or an associated type. -/
+  maybeUnsizedParams : List String := []
+  maybeUnsizedAssocs : List String := []
   /-- Associated types declared `Copy` (`gen.assoc.copy`). -/
   copyAssocs : List String := []
   /-- Bounds on the associated value, in the trait's type scope. -/
@@ -1472,7 +1475,9 @@ def TraitDecl.lead (t : TraitDecl) : List TyParam :=
       bounds := [{ trait := t.name, args := t.params.map .param, indices := t.indices.map (.var ·.1) }],
       maybeLinear := true } ::
       t.params.map ({ name := · })
-  ps.map fun p => match t.paramClasses.lookup p.name with
+  ps.map fun u =>
+    let p := { u with maybeUnsized := t.maybeUnsizedParams.contains u.name }
+    match t.paramClasses.lookup p.name with
     | none => p
     | some (copy, discard) => { p with copy, maybeLinear := !discard }
 
@@ -2505,6 +2510,33 @@ partial def Program.boundAlong (P : Program) (recv : Ty) (k : Nat) (via : List N
     let S := S.substAt types (paramRenaming types)
     pure { S with indices := S.indices.map (KTm.subst ι) }) b
 
+/-- Only a declared opt-out permits a parameter or an unreduced
+projection to name an unsized place. Copy always entails a layout. -/
+partial def sizeIn (P : Program) (allowUnsized normalized : Bool) (T : Ty) : Bool :=
+  match T with
+  -- A tuple of places (for example, closure loans) borrows each part.
+  | .tuple ts .. => ts.all (sizeIn P allowUnsized normalized)
+  | .array t _ => sizeIn P false normalized t
+  | .slice t => allowUnsized && sizeIn P false normalized t
+  | .named _ [] .. => true
+  | .named n ts .. =>
+    -- A borrow relaxes only the outer requirement. The two views
+    -- represent the underlying place and inherit that requirement.
+    if (n == "std::lifetime::Lending" || n == "std::lifetime::LendingMut") && ts.length == 1 then
+      ts.all (sizeIn P allowUnsized normalized)
+    else
+      let ps := ((P.structs.find? (·.name == n)).map (·.typeParams)).orElse fun _ =>
+        (P.enums.find? (·.name == n)).map (·.typeParams)
+      ((ps.getD []).zip ts).all fun (q, t) => sizeIn P q.maybeUnsized normalized t
+  | .param x => allowUnsized || !(P.scope.find? (·.name == x)).any (fun q => q.maybeUnsized && !q.copy)
+  | .assoc I N .. =>
+    if !normalized then sizeIn P allowUnsized true (normTy P T)
+    else allowUnsized || (P.traits.find? (·.name == I)).any fun tr =>
+      tr.copyAssocs.contains N || (tr.assocs.contains N && !tr.maybeUnsizedAssocs.contains N)
+  | t => allowUnsized || !t.unsized
+
+partial def isSized (P : Program) (t : Ty) : Bool := sizeIn P false false t
+
 /-- The evidence proves that `T` meets the bound `b` (`core.check.evidence`):
 an implementation by name whose head, with its parameters at the evidence's
 types and its indices at its terms, is `T` and the bound's arguments, whose
@@ -2546,6 +2578,7 @@ partial def checkEvidence (P : Program) (e : Ev) (T : Ty) (b : Bound) : Bool :=
                    bindings := J.bindings.map fun (n, u) => (n, under u) })
       !abstract && i.trait == b.trait &&
         types.length == i.typeParams.length && kindsMatch i.typeParams types &&
+        (i.typeParams.zip types).all (fun (q, t) => q.maybeUnsized || isSized P t) &&
         idx.length == i.indices.length &&
         inst i.ty == T && i.args.map inst == args &&
         i.traitIndices.map (KTm.subst ι) == b.indices &&
@@ -5145,6 +5178,7 @@ def decls (P : Program) : Decls KTm KTy where
   sig
     | .fn f, _ => P.sigs.lookup f
     | .member I ts m idx, es => memberSig P I ts m idx (es.take 1)
+  sized := isSized P
   memberBounds f := memberBounds P f = true
   implements T b := meets P T b = true
   proves e T b := checkEvidence P e T b = true
@@ -5190,6 +5224,7 @@ def oracle (P : Program) : Oracle KTm KTy where
   conv L _ A B := accepted (convertible P L A B)
   same L a b := accepted (sameIn P L a b)
   convTy L _ T U := convTyIn P L T U
+  sized := isSized P
   memberBounds := memberBounds P
   implements T b := meets P T b
   proves := checkEvidence P
@@ -5340,7 +5375,7 @@ def Impl.overlaps (i j : Impl) : Bool :=
 private def refinesParam (q r : TyParam) : Bool :=
   q.name == r.name && q.const == r.const &&
   (!r.copy || q.copy) && (!q.copy || !q.maybeLinear) &&
-  (r.maybeLinear || !q.maybeLinear) && (!r.phantom || q.phantom)
+  (q.maybeUnsized == r.maybeUnsized) && (r.maybeLinear || !q.maybeLinear) && (!r.phantom || q.phantom)
 
 private def memberImpossible (P : Program) (i : Impl) (ps : List TyParam) : Bool :=
   (ps.zipIdx.zip (i.ty :: i.args)).any fun ((q,j),u) => Id.run do
@@ -5569,6 +5604,15 @@ def Program.finiteOk (P : Program) : Chk Unit := do
     if seen.contains n then
       throw { decl := n, rule := "types.decl.finite", detail := s!"{n} holds a value of its own type inline" }
 
+/-- An owned parameter or result needs a layout even for a declaration
+without a body. A returned place is still a borrow. -/
+def ownedSized (P : Program) (sig : FnSig KTm KTy) : Bool :=
+  let under := { P with scope := P.scope ++ sig.typeParams }
+  sig.params.all (fun (_, m, T) => sizeIn under (m != .val) false T) &&
+    match sig.ret with
+    | .owned T => isSized under T
+    | .places cs => cs.all (fun c => sizeIn under true false c.2)
+
 /-- Each implementation is the only one that applies to its type and trait
 arguments, gives every associated type, and names for each runtime member
 a function whose signature is the member's, with `Self` and the trait's
@@ -5581,6 +5625,13 @@ def Program.implsOk (P : Program) : Chk Unit := do
   -- A default body is a function over `Self: I` and the trait's
   -- parameters, then the member's own, with the member's signature.
   for t in P.traits do
+    for (m, sig) in t.members do
+      let scope := (t.memberBounds.lookup m).getD t.lead
+      unless ownedSized { P with scope } sig do
+        throw (err "core.ctx.unsized" s!"an owned value in {t.name}::{m} requires a sized type")
+    unless t.maybeUnsizedAssocs.all (t.assocs.contains ·) &&
+        t.maybeUnsizedParams.all (fun n => n == "Self" || t.params.contains n) do
+      throw (err "core.check.trait" s!"unknown type marked ?Sized in {t.name}")
     unless t.maybeLinearAssocs.all (t.assocs.contains ·) do
       throw (err "core.check.trait" s!"unknown associated type marked ?Discard in {t.name}")
     unless (t.paramClasses.map Prod.fst).eraseDups.length == t.paramClasses.length &&
@@ -5601,7 +5652,7 @@ def Program.implsOk (P : Program) : Chk Unit := do
         let some fs := P.sigs.lookup f
           | throw (err "core.check.trait" s!"no function {f}")
         let lead := (t.memberBounds.lookup m).getD t.lead
-        let key (q : TyParam) := (q.name, q.const, q.bounds, q.maybeLinear, q.copy, q.phantom)
+        let key (q : TyParam) := (q.name, q.const, q.bounds, q.maybeLinear, q.maybeUnsized, q.copy, q.phantom)
         let base (q : TyParam) (r : TyParam) :=
           key { q with bounds := r.bounds } == key r &&
           -- the trait's own bounds first: a call's evidence gives them first
@@ -5686,6 +5737,9 @@ def Program.implsOk (P : Program) : Chk Unit := do
           throw (err "core.check.evidence" s!"the evidence of the implementation of {i.trait} does not prove its supertrait {S.trait}")
       if i.args.length != t.params.length then
         throw (err "core.check.trait" s!"the implementation of {i.trait} gives the wrong number of arguments")
+      for (name, value) in ("Self",i.ty) :: t.params.zip i.args do
+        unless t.maybeUnsizedParams.contains name || isSized { P with scope := i.typeParams } value do
+          throw (err "core.ctx.unsized" s!"the implementation of {i.trait} requires a sized {name}")
       for (name,copy,discard) in t.paramClasses do
         let some value := (("Self",i.ty) :: t.params.zip i.args).lookup name
           | throw (err "core.check.trait" s!"unknown parameter {name} in {t.name}")
@@ -5697,6 +5751,8 @@ def Program.implsOk (P : Program) : Chk Unit := do
       for N in t.assocs do
         let some value := i.assocTys.lookup N
           | throw (err "core.check.trait" s!"the implementation of {i.trait} gives no type {N}")
+        unless t.maybeUnsizedAssocs.contains N || isSized { P with scope := i.typeParams } value do
+          throw (err "core.ctx.unsized" s!"the associated type {i.trait}::{N} requires a sized type")
         unless t.maybeLinearAssocs.contains N || isDiscardF { P with scope := i.typeParams } 64 value do
           throw (err "core.check.trait" s!"the associated type {i.trait}::{N} requires Discard")
         unless !t.copyAssocs.contains N || isCopyF { P with scope := i.typeParams } 64 value do
@@ -5745,7 +5801,7 @@ def Program.implsOk (P : Program) : Chk Unit := do
             | throw (err "core.check.trait" s!"no function {f}")
           -- The function takes the implementation's parameters first, as it
           -- declares them.
-          let key (q : TyParam) := (q.name, q.const, q.bounds, q.maybeLinear, q.copy)
+          let key (q : TyParam) := (q.name, q.const, q.bounds, q.maybeLinear, q.maybeUnsized, q.copy)
           let refined := methodPrefix i ((t.memberBounds.lookup m).getD [])
           unless (fs.typeParams.take vars.length).map key == refined.map key
               && fs.generic.take i.indices.length == i.indices do
@@ -5994,7 +6050,7 @@ no bounds and no marks, and a trait's member takes none. -/
 def Program.constsOk (P : Program) : Chk Unit := do
   let ok (decl : String) (scope : List TyParam) (tys : List Ty) (args : List Ty := []) : Chk Unit := do
     let bad (detail : String) : Chk Unit := throw { decl, rule := "core.check.const", detail }
-    if scope.any fun q => q.const && (!q.bounds.isEmpty || q.maybeLinear || q.copy || q.phantom) then
+    if scope.any fun q => q.const && (!q.bounds.isEmpty || q.maybeLinear || q.maybeUnsized || q.copy || q.phantom) then
       bad "a const parameter with a bound or a mark"
     let bounds := scope.flatMap fun q => q.bounds.flatMap fun b => b.args ++ b.bindings.map (·.2)
     unless (bounds ++ tys).all (constArgsOk P scope) && constArgsOk.argsOk P scope args do
@@ -6139,6 +6195,17 @@ def Program.check (P : Program) : Chk Unit := do
   P.foundedOk
   P.finiteOk
   P.boundOk
+  for (name, sig) in P.sigs do
+    unless ownedSized P sig do
+      throw { decl := name, rule := "core.ctx.unsized", detail := "an owned parameter or result requires a sized type" }
+  for d in P.structs do
+    -- The two transparent lending views alias the place itself (life.lend).
+    let view := d.name == "std::lifetime::Lending" || d.name == "std::lifetime::LendingMut"
+    unless d.fields.all (fun (n, T) => (view && n == "value") || isSized { P with scope := d.typeParams } T) do
+      throw { decl := d.name, rule := "core.ctx.unsized", detail := "a field requires a sized type" }
+  for d in P.enums do
+    unless d.variants.all (fun v => v.2.all (isSized { P with scope := d.typeParams })) do
+      throw { decl := d.name, rule := "core.ctx.unsized", detail := "a payload requires a sized type" }
   -- A Copy type has no cleanup: no `Drop`, not `!Discard` (`types.class.copy`).
   for d in P.structs do
     if d.copy && (!d.plain || d.linear) then
@@ -6176,7 +6243,7 @@ def Program.check (P : Program) : Chk Unit := do
     if plain then bad "a type with a Drop implementation is declared with no cleanup"
     let some sig := P.fns.lookup f | bad "its drop is not a function of the program"
     let self : Ty := .named name (ps.map (·.arg)) [] (boundsEv ps)
-    let binder := fun (q : TyParam) => (q.name, q.const, q.bounds, q.maybeLinear, q.copy)
+    let binder := fun (q : TyParam) => (q.name, q.const, q.bounds, q.maybeLinear, q.maybeUnsized, q.copy)
     unless sig.typeParams.map binder == ps.map binder do
       bad "its drop does not take the type's own type parameters, with the bounds the type declares"
     unless sig.dropDef && sig.intrinsic.isNone && !sig.erased

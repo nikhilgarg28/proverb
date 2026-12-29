@@ -14,113 +14,113 @@ pub fn unreachable(p: @False) -> ! {
 // called with the places that it borrows: `Shared` holds those it borrows by
 // `&`, and `Excl` those by `&mut`.
 pub trait Invoke<R> {
-    type Shared: ?Discard;
+    type Shared: ?Sized + ?Discard;
 
-    type Excl: ?Discard;
+    type Excl: ?Sized + ?Discard;
 
     fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl) -> R;
 }
 
 pub trait InvokeV<A, R> {
-    type Shared: ?Discard;
+    type Shared: ?Sized + ?Discard;
 
-    type Excl: ?Discard;
+    type Excl: ?Sized + ?Discard;
 
     fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: A) -> R;
 }
 
-pub trait InvokeS<A, R> {
-    type Shared: ?Discard;
+pub trait InvokeS<A: ?Sized, R> {
+    type Shared: ?Sized + ?Discard;
 
-    type Excl: ?Discard;
+    type Excl: ?Sized + ?Discard;
 
     fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: &A) -> R;
 }
 
-pub trait InvokeM<A, R> {
-    type Shared: ?Discard;
+pub trait InvokeM<A: ?Sized, R> {
+    type Shared: ?Sized + ?Discard;
 
-    type Excl: ?Discard;
+    type Excl: ?Sized + ?Discard;
 
     fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: &mut A) -> R;
 }
 
 pub trait InvokeVV<A, B, R> {
-    type Shared: ?Discard;
+    type Shared: ?Sized + ?Discard;
 
-    type Excl: ?Discard;
+    type Excl: ?Sized + ?Discard;
 
     fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: A, y: B) -> R;
 }
 
-pub trait InvokeSS<A, B, R> {
-    type Shared: ?Discard;
+pub trait InvokeSS<A: ?Sized, B: ?Sized, R> {
+    type Shared: ?Sized + ?Discard;
 
-    type Excl: ?Discard;
+    type Excl: ?Sized + ?Discard;
 
     fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: &A, y: &B) -> R;
 }
 
-pub trait InvokeVS<A, B, R> {
-    type Shared: ?Discard;
+pub trait InvokeVS<A, B: ?Sized, R> {
+    type Shared: ?Sized + ?Discard;
 
-    type Excl: ?Discard;
+    type Excl: ?Sized + ?Discard;
 
     fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: A, y: &B) -> R;
 }
 
-pub trait InvokeSV<A, B, R> {
-    type Shared: ?Discard;
+pub trait InvokeSV<A: ?Sized, B, R> {
+    type Shared: ?Sized + ?Discard;
 
-    type Excl: ?Discard;
+    type Excl: ?Sized + ?Discard;
 
     fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: &A, y: B) -> R;
 }
 
-pub trait InvokeMV<A, B, R> {
-    type Shared: ?Discard;
+pub trait InvokeMV<A: ?Sized, B, R> {
+    type Shared: ?Sized + ?Discard;
 
-    type Excl: ?Discard;
+    type Excl: ?Sized + ?Discard;
 
     fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: &mut A, y: B) -> R;
 }
 
-pub trait InvokeVM<A, B, R> {
-    type Shared: ?Discard;
+pub trait InvokeVM<A, B: ?Sized, R> {
+    type Shared: ?Sized + ?Discard;
 
-    type Excl: ?Discard;
+    type Excl: ?Sized + ?Discard;
 
     fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: A, y: &mut B) -> R;
 }
 
-pub trait InvokeSM<A, B, R> {
-    type Shared: ?Discard;
+pub trait InvokeSM<A: ?Sized, B: ?Sized, R> {
+    type Shared: ?Sized + ?Discard;
 
-    type Excl: ?Discard;
+    type Excl: ?Sized + ?Discard;
 
     fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: &A, y: &mut B) -> R;
 }
 
-pub trait InvokeMS<A, B, R> {
-    type Shared: ?Discard;
+pub trait InvokeMS<A: ?Sized, B: ?Sized, R> {
+    type Shared: ?Sized + ?Discard;
 
-    type Excl: ?Discard;
+    type Excl: ?Sized + ?Discard;
 
     fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: &mut A, y: &B) -> R;
 }
 
-pub trait InvokeMM<A, B, R> {
-    type Shared: ?Discard;
+pub trait InvokeMM<A: ?Sized, B: ?Sized, R> {
+    type Shared: ?Sized + ?Discard;
 
-    type Excl: ?Discard;
+    type Excl: ?Sized + ?Discard;
 
     fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: &mut A, y: &mut B) -> R;
 }
 
 pub trait InvokeVOutput<A> {
-    type Shared: ?Discard;
+    type Shared: ?Sized + ?Discard;
 
-    type Excl: ?Discard;
+    type Excl: ?Sized + ?Discard;
 
     type Output;
 
@@ -128,29 +128,29 @@ pub trait InvokeVOutput<A> {
 }
 
 pub trait InvokeVVOutput<A, B> {
-    type Shared: ?Discard;
+    type Shared: ?Sized + ?Discard;
 
-    type Excl: ?Discard;
+    type Excl: ?Sized + ?Discard;
 
     type Output;
 
     fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: A, y: B) -> Self::Output;
 }
 
-pub trait InvokeSOutput<A> {
-    type Shared: ?Discard;
+pub trait InvokeSOutput<A: ?Sized> {
+    type Shared: ?Sized + ?Discard;
 
-    type Excl: ?Discard;
+    type Excl: ?Sized + ?Discard;
 
     type Output;
 
     fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: &A) -> Self::Output;
 }
 
-pub trait InvokeSSOutput<A, B> {
-    type Shared: ?Discard;
+pub trait InvokeSSOutput<A: ?Sized, B: ?Sized> {
+    type Shared: ?Sized + ?Discard;
 
-    type Excl: ?Discard;
+    type Excl: ?Sized + ?Discard;
 
     type Output;
 

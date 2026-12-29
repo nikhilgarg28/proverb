@@ -171,6 +171,7 @@ their form. -/
 instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (TyParam Tm L) where
   toJson q := match instToJsonTyParam.toJson q with
     | .obj kvs =>
+      let kvs := if q.maybeUnsized then kvs else kvs.erase "maybeUnsized"
       let kvs := if q.phantom then kvs else kvs.erase "phantom"
       .obj (if q.const then kvs else kvs.erase "const")
     | j => j
@@ -180,7 +181,7 @@ instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson 
     | .obj kvs =>
       let default (kvs : Std.TreeMap.Raw String Json compare) (k : String) :=
         if kvs.contains k then kvs else kvs.insert k (.bool false)
-      instFromJsonTyParam.fromJson? (.obj (default (default kvs "phantom") "const"))
+      instFromJsonTyParam.fromJson? (.obj (default (default (default kvs "maybeUnsized") "phantom") "const"))
     | _ => instFromJsonTyParam.fromJson? j
 
 -- derived after the type parameter instances above, so a signature's
@@ -331,6 +332,8 @@ instance (priority := high) : ToJson TraitDecl where
   toJson t := match instToJsonTraitDecl.toJson t with
     | .obj kvs =>
       let kvs := if t.maybeLinearAssocs.isEmpty then kvs.erase "maybeLinearAssocs" else kvs
+      let kvs := if t.maybeUnsizedAssocs.isEmpty then kvs.erase "maybeUnsizedAssocs" else kvs
+      let kvs := if t.maybeUnsizedParams.isEmpty then kvs.erase "maybeUnsizedParams" else kvs
       let kvs := if t.memberBounds.isEmpty then kvs.erase "memberBounds" else kvs
       let kvs := if t.paramClasses.isEmpty then kvs.erase "paramClasses" else kvs
       let kvs := if t.copyAssocs.isEmpty then kvs.erase "copyAssocs" else kvs
@@ -342,6 +345,8 @@ instance (priority := high) : FromJson TraitDecl where
   fromJson? j := match j with
     | .obj kvs =>
       let kvs := if kvs.contains "assocBounds" then kvs else kvs.insert "assocBounds" (.arr #[])
+      let kvs := if kvs.contains "maybeUnsizedAssocs" then kvs else kvs.insert "maybeUnsizedAssocs" (.arr #[])
+      let kvs := if kvs.contains "maybeUnsizedParams" then kvs else kvs.insert "maybeUnsizedParams" (.arr #[])
       let kvs := if kvs.contains "memberBounds" then kvs else kvs.insert "memberBounds" (.arr #[])
       let kvs := if kvs.contains "paramClasses" then kvs else kvs.insert "paramClasses" (.arr #[])
       let kvs := if kvs.contains "copyAssocs" then kvs else kvs.insert "copyAssocs" (.arr #[])

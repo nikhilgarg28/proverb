@@ -1358,6 +1358,9 @@ pub struct TyParam {
     /// Marked `?Discard` (`types.param.discard`): no `drop` exists for it.
     #[serde(default)]
     pub maybe_linear: bool,
+    /// May name a slice or text place (explicit `?Sized`).
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub maybe_unsized: bool,
     /// Bounded `Copy` (`types.param.copy`): its values may be copied
     /// (`core.check.generic`).
     #[serde(default)]
@@ -1437,6 +1440,53 @@ pub struct FnSig {
     /// module.
     #[serde(default, skip_serializing_if = "terms::omit_none")]
     pub module: Option<String>,
+}
+
+impl FnSig {
+    /// The derived Lend and LendMut accessors expose the same place
+    /// through a lending wrapper. Erasure and call checking must agree
+    /// on the signature that admits this representation (life.lend).
+    pub fn is_lend_view(&self, name: &str) -> bool {
+        if !name.starts_with("std::lifetime::")
+            || self.c_abi
+            || self.erased
+            || self.intrinsic.is_some()
+            || !self.needs.is_empty()
+            // what it gives is a fact (`view.value === self`), erased; a
+            // logical result would be no view
+            || self.results != 0
+        {
+            return false;
+        }
+        let ([t], [(_, (mode, Ty::Param { name: x, .. }))]) =
+            (self.type_params.as_slice(), self.params.as_slice())
+        else {
+            return false;
+        };
+        let FnResult::Places { components } = &self.ret else {
+            return false;
+        };
+        let [
+            (
+                exclusive,
+                Ty::Named {
+                    name: view, args, ..
+                },
+            ),
+        ] = components.as_slice()
+        else {
+            return false;
+        };
+        let wanted = match mode {
+            Mode::Shr => "std::lifetime::Lending",
+            Mode::Mut => "std::lifetime::LendingMut",
+            Mode::Val => return false,
+        };
+        view == wanted
+            && *exclusive == (mode == &Mode::Mut)
+            && *x == t.name
+            && matches!(args.as_slice(), [Ty::Param { name: a, .. }] if *a == t.name)
+    }
 }
 
 /// A binary arithmetic or bitwise operation.
@@ -1802,6 +1852,10 @@ pub struct TraitDecl {
     /// Each pair gives the Copy and Discard requirements in that order.
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
     pub param_classes: Vec<(String, (bool, bool))>,
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub maybe_unsized_params: Vec<String>,
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub maybe_unsized_assocs: Vec<String>,
     pub name: String,
     pub interface: Tm,
     /// The trait's type parameters after the receiver.

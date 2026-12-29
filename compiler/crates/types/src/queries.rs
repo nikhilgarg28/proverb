@@ -398,7 +398,11 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             && bound.child(K::Question).is_none()
             && bound.child(K::Bang).is_none()
             && logical_evidence();
-        if logical || matches!(std_name(def), Some(("Copy" | "Discard", _, _))) {
+        if logical
+            || matches!(std_name(def), Some(("Copy" | "Discard", _, _)))
+            || (bound.child(K::Question).is_some()
+                && matches!(std_name(def), Some(("Sized", _, _))))
+        {
             if path
                 .children()
                 .filter(|n| n.kind() == K::PathSeg)
@@ -612,6 +616,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             bounds,
             associated,
             typed: Some(id) == self.sigs.typed_trait,
+            universal: self.sigs.met_by_every(id),
         };
         let mut implementations = vec![];
         // Every candidate is represented, including unused implementations.
@@ -1264,6 +1269,16 @@ pub fn unsupported_supertrait(
             let target = path
                 .and_then(last_segment)
                 .and_then(|n| reader.def(tr.file, n.index()));
+            // A declaration-site relaxation for Self requires no
+            // supertrait dictionary. Other optional bounds stay invalid.
+            if bound.child(K::Question).is_some()
+                && matches!(crate::items::std_name(target), Some(("Sized", _, _)))
+                && path.is_some_and(|p| {
+                    crate::items::last_args(p).is_none() && p.child(K::ValueArgs).is_none()
+                })
+            {
+                return None;
+            }
             let supported = match target {
                 Some(Def::Item(id)) => resolved.world.item(id).kind == ItemKind::Interface,
                 _ => Marker::of(&reader, tr.file, bound)

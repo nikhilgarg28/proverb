@@ -3,13 +3,13 @@
 use std::ops::{Index, IndexMut};
 use std::slice::{CheckIndex, index_bound};
 
-fn shared<T: ?Discard + Index<I>, I>(v: &T, i: I) -> &T::Output
+fn shared<T: ?Sized + ?Discard + Index<I>, I>(v: &T, i: I) -> &T::Output
     needs(&T::Needs, &(), @(T::in_bounds(v, i)))
 {
     &v[i]
 }
 
-fn exclusive<T: ?Discard + IndexMut<I>, I>(v: &mut T, i: I) -> &mut <T as Index<I>>::Output
+fn exclusive<T: ?Sized + ?Discard + IndexMut<I>, I>(v: &mut T, i: I) -> &mut <T as Index<I>>::Output
     needs(&<T as Index<I>>::Needs, &(), @(T::in_bounds(v, i)))
 {
     &mut v[i]

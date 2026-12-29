@@ -244,10 +244,14 @@ impl<'p> Consts<'p> {
         scope: &[TyParam],
         ts: impl IntoIterator<Item = &'t Ty>,
     ) -> Chk<()> {
-        if scope
-            .iter()
-            .any(|q| q.r#const && (!q.bounds.is_empty() || q.maybe_linear || q.copy || q.phantom))
-        {
+        if scope.iter().any(|q| {
+            q.r#const
+                && (!q.bounds.is_empty()
+                    || q.maybe_linear
+                    || q.maybe_unsized
+                    || q.copy
+                    || q.phantom)
+        }) {
             return Err(bad("a const parameter with a bound or a mark").in_decl(decl));
         }
         let mut bounds = scope.iter().flat_map(|q| &q.bounds);

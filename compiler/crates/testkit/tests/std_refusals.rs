@@ -96,6 +96,11 @@ fn borrows_do_not_leave_the_block_that_lends_them() {
 }
 
 #[test]
+fn cloning_preserves_neither_storage_identity_nor_a_right_to_escape() {
+    each_is_refused("cow.prvb");
+}
+
+#[test]
 fn a_memory_cell_keeps_the_exact_type_of_its_value() {
     each_is_refused("records.prvb");
 }
@@ -167,4 +172,53 @@ fn equivalent_keys_cannot_trace_an_ignored_field() {
 #[test]
 fn narrowing_needs_the_bound_or_abort_authority() {
     each_is_refused("convert.prvb");
+}
+
+#[test]
+fn borrowing_neither_splits_nor_collapses_keys() {
+    let source = include_str!("source-runs/borrow.prvb");
+    let proof = "g.search(names!(Self::view))";
+    let marked = format!("{proof} //~ error[P0312]");
+    // Returning ignored instead of id splits equal keys. Mapping every
+    // model to zero preserves equality but cannot reflect it.
+    let split = source
+        .replace("x.id", "x.ignored")
+        .replace("&self.id", "&self.ignored")
+        .replacen(proof, &marked, 1);
+    let (before, after) = source.rsplit_once(proof).unwrap();
+    let collapse = format!("{before}{marked}{after}").replace("x.id", "0");
+    for (law, program) in [("preserves", split), ("reflects", collapse)] {
+        if let Some(failure) = wrong(&program) {
+            panic!("{law} {failure}");
+        }
+    }
+}
+
+#[test]
+fn equality_requires_a_borrow_law_even_without_a_lookup() {
+    let (key, _) = include_str!("source-runs/borrow.prvb")
+        .split_once("    logic fn preserves(")
+        .unwrap();
+    let program = format!("{key}}}").replace(
+        "impl Borrow<u32> for Key {",
+        "impl Borrow<u32> for Key { //~ error[P0225]",
+    );
+    if let Some(failure) = wrong(&program) {
+        panic!("missing equality methods {failure}");
+    }
+}
+
+#[test]
+fn borrowing_alone_does_not_supply_the_trace_law() {
+    let program = "
+use std::borrow::Borrow;
+use std::hash::Hash;
+use std::logical::ModelOf;
+
+logic fn separate<K: Borrow<u32>>(x: ModelOf<K>) {
+    let _h = <K as Borrow<u32>>::preserves_trace(x); //~ error[P0225]
+}";
+    if let Some(failure) = wrong(program) {
+        panic!("missing Hash bound {failure}");
+    }
 }

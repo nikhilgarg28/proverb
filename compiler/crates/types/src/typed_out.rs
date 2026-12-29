@@ -393,6 +393,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
             indices,
             copy: a.copy,
             maybe_linear: !a.discard,
+            maybe_unsized: a.maybe_unsized,
             logical: a.logical,
             bounds,
         });
@@ -487,6 +488,11 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
     let kind = t::DeclKind::Trait(t::TraitDecl {
         law_guards,
         param_classes,
+        maybe_unsized_params: scope
+            .iter()
+            .filter(|g| g.maybe_unsized)
+            .map(|g| g.name.clone())
+            .collect(),
         type_params,
         indices,
         locals,
@@ -2015,6 +2021,7 @@ impl<'a> Emit<'a> {
                     bounds: vec![],
                     default: None,
                     maybe_linear: true,
+                    maybe_unsized: false,
                     copy: false,
                     logical: false,
                     r#const: false,
@@ -2717,6 +2724,7 @@ impl<'a> Emit<'a> {
                 bounds,
                 default: None,
                 maybe_linear: false,
+                maybe_unsized: false,
                 copy: copy.contains(&projection),
                 logical: false,
                 r#const: false,
@@ -2763,6 +2771,7 @@ impl<'a> Emit<'a> {
                 bounds: Vec::new(),
                 default,
                 maybe_linear: g.maybe_linear,
+                maybe_unsized: g.maybe_unsized,
                 copy: g.copy,
                 logical: g.logical,
                 r#const: g.kind == GenericKind::Const,

@@ -893,6 +893,7 @@ fn moving_a_signature_preserves_associated_bindings() {
             bindings: vec![("Item".into(), Ty::logical(LogicalTy::Ty { r#type: model }))],
         }],
         maybe_linear: false,
+        maybe_unsized: false,
         copy: false,
         phantom: false,
     });
@@ -1916,6 +1917,7 @@ fn bound_dictionary_uses_fixed_models_in_declaration_order() {
             phantom: false,
             name: "T".into(),
             maybe_linear: false,
+            maybe_unsized: false,
             copy: false,
             r#const: false,
             bounds: vec![Bound {
@@ -1993,6 +1995,7 @@ fn a_dictionary_names_a_supertraits_associated_type() {
         name: "T".into(),
         r#const: false,
         maybe_linear: false,
+        maybe_unsized: false,
         copy: false,
         bounds: vec![at("Sub", vec![("key".into(), key("T"))])],
     }]);
@@ -2163,4 +2166,35 @@ fn a_mapped_tree_counts_binders_and_shares_the_rest() {
     };
     assert!(Arc::ptr_eq(f, &kept));
     assert_eq!(*a, var("z"));
+}
+
+/// A release must follow the same component across calls. A proof about
+/// one result does not justify the final contents of the other.
+#[test]
+fn slice_extent_follows_only_the_original_loan() {
+    use super::Ty;
+    use super::context::{Access, Content, Local, State};
+    let mut st = super::new_store();
+    let [a, b, c, d, e, f] = ["a", "b", "c", "d", "e", "f"].map(|x| terms::mk::var(&mut st, x));
+    let t = Ty::Slice {
+        elem: Box::new(Ty::Bool),
+    };
+    let l = Local {
+        ty: Ty::tuple(vec![t.clone(), t.clone()]),
+        access: Access::Yielded(vec![true, true]),
+        content: Content::Opened(
+            vec![
+                ("0".into(), t.clone(), Content::Whole(e)),
+                ("1".into(), t, Content::Whole(f)),
+            ],
+            false,
+        ),
+    };
+    let mut s = State::default();
+    s.extents.extend([(c, a), (d, b), (e, c), (f, d)]);
+    assert!(s.held_extents(&l, &[a, b], &[e, f]));
+    assert!(!s.held_extents(&l, &[a, b], &[f, e]));
+    assert!(!s.held_extents(&l, &[a, b], &[e, e]));
+    s.extents.pop();
+    assert!(!s.held_extents(&l, &[a, b], &[e, f]));
 }
