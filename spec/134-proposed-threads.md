@@ -3,8 +3,9 @@
 These rules are from [RFC 0134](../design/rfcs/0134-threads-and-shared-memory.md), which the owner
 accepted on 2026-12-26. What `mach.atomic.step` says of a step that takes something without an
 acquire, and which accesses `corp.apart` compares and asks for, is from [RFC 0160](../design/rfcs/0160-relaxed-steps-that-take.md),
-and that no step sees a later write is from [RFC 0163](../design/rfcs/0163-relaxed-loads-see-no-later-write.md). None
-is implemented yet. They use closures that list their permissions ([chapter
+and that no step sees a later write is from [RFC 0163](../design/rfcs/0163-relaxed-loads-see-no-later-write.md). What
+a claim to memory says of threads and owners (`corp.send`, `types.owner`) is from [RFC
+0193](../design/rfcs/0193-what-a-claim-says-of-its-types.md). Only a part is implemented yet. They use closures that list their permissions ([chapter
 133](133-proposed-closure-needs.md)), lifetimes made by `using` ([chapter
 145](145-proposed-block-lifetimes.md)) and the permission `Suspend` of [chapter
 150](150-proposed-waiting-and-fibers.md). The table at the end names the rules that change.
@@ -74,8 +75,8 @@ when the stake `d` may lie with the value `v` at `l`. Every atomic write leaves 
 there, its *deposit*, which no thread has until a step takes it. The books say nothing of the
 value at such a location, because a thread learns it only by a step of its own.
 
-Where a deposit at `l` owns something (`corp.owns`), an implementation proves that the books have
-a stake which is in no deposit and allows a step at `l`. So nobody can give up the last right to a
+Where a deposit at `l` owns something (`corp.owns`), an implementation proves that whenever it lies
+there, another stake in the books owns `l`, and that no deposit anywhere owns `l`. So nobody can give up the last right to a
 place in the same step that leaves something of value there.
 
 An atomic step at `l` uses a claim to a stake `x` that allows it. The claim is given to the step,
@@ -147,8 +148,9 @@ unless it *reaches* `std::marker::OneThread`, a type of std that has no bytes. A
 - the type of each of its parts, which is a field, a payload, a component or an element, and what
   that reaches;
 - for a closure, the type of each value that it captures, also by borrow;
-- `T`, for `Ptr<T>`, and each type that a permission in it is over (`types.owner`). One that is
-  over every type reaches `OneThread`.
+- `T`, for `Ptr<T>`, and each type argument of a permission that is no `Holding` or `Claim`;
+- for a `Holding` or a `Claim` (`corp.claim`), the types that its state names (`types.owner`), and
+  `OneThread` unless `corp.send` gives it `Send`.
 
 So `Box<T, A>`, `Vec<T, A>` and `Ref<k, T>` lack `Send` where `T` does. `Snap<T>` and `ModelOf<T>`
 reach nothing. The compiler works this out for each instantiation, and no declaration states it.
@@ -172,6 +174,29 @@ nothing changes behind `&` (`types.borrow.still`) and what does change behind a 
 that says who may do what (`corp.apart`).
 
 ## Starting and joining
+
+r[corp.send]
+A `Holding` or a `Claim` names what it leads to only in a logical argument, so it lacks `Send`
+unless its Corp says enough. There are two ways, both traits of `foundation::corp`.
+
+- `SendOnly` is for memory that several threads use. An implementation proves that every value in a
+  memory that the books accept has a type with `Send`. Then every claim to that Corp has `Send`.
+- `Exact` is for a Corp whose claims tell only of what they own (`corp.owns`). An implementation
+  proves that a claim keeps to that:
+  - where a stake does not own a value, the books accept it as well, with some rest, in the same
+    memory without that value;
+  - if they accept `x` with a rest and `y` with the same rest, in the same memory, then `y` owns no
+    value there that `x` doesn't;
+  - where a stake owns a location, the books accept it only with one record there, whatever the rest;
+  - no deposit owns anything (`mach.atomic.step`).
+
+  A `Claim` to such a Corp has `Send` if its state says what it owns, by `Over` (`types.owner`), and
+  each of the types in `Of` has `Send`.
+
+Both leave out places for atomic steps, which hold a number or a pointer. `foundation` declares the
+trusted statement `sends(r)`, that the value of the record `r` has a type with `Send`. The one way to
+show it is that `r` is the record of a value whose type has `Send`, and nothing follows from it.
+`Counted`, the memory behind `Arc`, is `SendOnly`, and the Heap is `Exact`.
 
 r[thread.start]
 `std::thread::spawn(job)` starts a thread that runs `job` and gives `Ok` of a `Thread<R>`, where
@@ -377,35 +402,34 @@ needs one is refused, one of an allocator included.
 
 r[types.owner]
 A type *leads to* the type of each of its parts, which is a field, a payload, a component or an
-element, and to every type that a permission in it is *over*. These are the types among the
-permission's type arguments. A `Holding` and a `Claim` (`corp.claim`) name what they own only in a
-logical argument. So each of them, and each permission that has one as a part, is over every type,
-unless the permission implements `foundation::marker::Over`. The one member of that trait is a
-proof that every value to which the permission's stake *has a way* has a type among its type
-arguments. A stake has a way to a value that it owns (`corp.owns`), and to one that a deposit may
-own at a location where it allows a step (`mach.atomic.step`).
+element. A claim to memory leads to what it owns: a `Claim` (`corp.claim`) to the types that its
+state names by `foundation::corp::Over`, and to every type if its state does not implement that
+trait. A `Holding` has no state and leads to every type.
 
-A permission over a type is taken to be
+`Over` has an associated type `Of`, a tuple of types, and one proof: in every memory that the
+books accept with the state's stake, each value to which the stake *has a way* is of one of the
+types in `Of`. A stake has a way to a value that it owns (`corp.owns`), and to one that a deposit
+may own at a location that the stake owns (`mach.atomic.step`). Places for atomic steps are left
+out.
 
-- *shared*, so that several may own one value, unless it implements `foundation::marker::Sole`;
-- *open*, so that the value may change while it is lent with `&`, unless it implements
-  `foundation::marker::Still`.
+A claim that leads to some type is taken to be
 
-One that implements `foundation::marker::Bare` owns none of what it names and is left out. Each of
-the three has one member, a proof about the permission's Corp. For `Sole` it is that no other
-stake that is valid together with this one has a way to the value. For `Still` it is that while
-this one is lent, no claim lets its holder write or take the value. For `Bare` it is that the
-stake owns nothing, and that no deposit does either when every stake that is in no deposit belongs
-to a permission with `Bare`.
+- *shared*, so that several may own one value, unless its state implements `foundation::corp::Sole`.
+  Its proof is that no other stake that is valid together with this one has a way to the value;
+- *open*, so that the value may change while it is lent with `&`, unless its Corp is `Exact`
+  (`corp.send`) or its state implements `foundation::corp::Still`. The proof of that one is that the
+  value is the same in every memory that the books accept with the state's stake.
+
+A permission is no more than its parts here, so it states nothing of its own.
 
 `Box<T, A>` and `Vec<T, A>` are neither shared nor open. `Arc<T>` and `Rc<T>` are shared.
 `Mutex<T>`, `LocalMutex<T>`, `Once<T>` and an arena that is filled through `&` are open.
 `Receiver<T>` and the handles `Thread<R>`, `ScopedThread<k, R>`, `Fiber<R>` and `ScopedFiber<k,
-R>` are both, over what they give. `Weak<T>` and `Sender<T>` are bare.
+R>` are both, over what they give. `Weak<T>` and `Sender<T>` own no `T` and don't lead to it.
 
 r[types.owner.circle]
 A struct, an enum or a union is an error if a way leads from its declaration back to it that
-passes a permission which is shared and one which is open, the same one or two. The way may pass a
+passes a claim which is shared and one which is open, the same one or two. The way may pass a
 declaration more than once.
 
 The check runs once over the declarations, as that of `types.decl.finite` does. A generic type
@@ -430,10 +454,10 @@ So a value that must not be lost is never lost in a circle, and a store into a s
 no proof of it (`corp.owns`).
 
 r[types.owner.hidden]
-A hidden type of a trait value may lead to no shared or open permission, unless its bounds include
-`Keeps<S>`. Then it may lead to those over a type that `S` lists, one type or a tuple of them, and
-to what these types lead to. The trait value counts as leading to each type in `S` by a permission
-that is shared and open. This is checked where a value is made into a trait value. In code that is
+A hidden type of a trait value may lead to no shared or open claim, unless its bounds include
+`Keeps<S>`. Then it may lead to those that lead to a type that `S` lists, one type or a tuple of
+them, and to what these types lead to. The trait value counts as leading to each type in `S` by a
+claim that is shared and open. This is checked where a value is made into a trait value. In code that is
 generic in a type `X`, `X: Keeps<S>` holds only if a bound says so.
 
 ## Locks
