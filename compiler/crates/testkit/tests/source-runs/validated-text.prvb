@@ -1,0 +1,104 @@
+//~ exit 42
+use std::text::{String, StringIn, Utf8Error, utf8_check, utf8, is_char_boundary};
+use std::vec::Vec;
+use std::perm::{Heap, Abort};
+
+fn empty(s: &str) -> (r: bool) gives(@(r <==> s.len() === 0)) {
+    s.is_empty()
+}
+
+fn classify(s: &[u8]) -> u32 {
+    match utf8_check(&s) {
+        Ok(_) => {
+            let _valid: @(utf8(s)) = _;
+            0
+        },
+        Err(e) => {
+            let _invalid: @(!utf8(s)) = _;
+            match e {
+                Utf8Error::Invalid => 1,
+                Utf8Error::Truncated => 2,
+            }
+        },
+    }
+}
+
+fn round_trip(input: &[u8]) -> bool needs(&Heap, &Abort) {
+    let mut buf: Vec<u8, Malloc> = Vec::new();
+    let mut i = 0usize;
+    while i < input.len() {
+        buf.push(input[i]).or_abort();
+        i += 1;
+    }
+    let s: String = StringIn::from_utf8(buf).or_abort();
+    let ok = {
+        let bytes = &s.as_bytes();
+        let _valid: @(utf8(bytes)) = _;
+        is_char_boundary(&bytes, 0) && is_char_boundary(&bytes, 1) && !is_char_boundary(&bytes, 2)
+            && is_char_boundary(&bytes, 3)
+            && is_char_boundary(&bytes, bytes.len())
+            && !is_char_boundary(&bytes, 99)
+    };
+    let n = s.len();
+    let mut original = s.into_bytes();
+    let good = ok && n == input.len() && original.len() == n && n == 10;
+    original.clear();
+    original.deinit();
+    good
+}
+
+fn bad_buffer() -> bool needs(&Heap, &Abort) {
+    let mut buf: Vec<u8, Malloc> = Vec::new();
+    buf.push(255u8).or_abort();
+    match StringIn::from_utf8(buf) {
+        Ok(s) => {
+            s.deinit();
+            false
+        },
+        Err(v) => {
+            let mut back = v;
+            let good = match back.pop() {
+                Some(b) => b == 255,
+                None => false,
+            };
+            back.clear();
+            back.deinit();
+            good
+        },
+    }
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let s: String = StringIn::new();
+    let fresh = s.is_empty() && s.len() == 0;
+    s.deinit();
+    let ok = [0u8, 194, 128, 224, 160, 128, 244, 143, 191, 191];
+    let edges = [127u8, 223, 191, 237, 159, 191, 238, 128, 128, 240, 144, 128, 128];
+    let lone = [128u8];
+    let long2 = [192u8, 128];
+    let long3 = [224u8, 159, 191];
+    let long4 = [240u8, 143, 191, 191];
+    let surrogate = [237u8, 160, 128];
+    let high = [244u8, 144, 128, 128];
+    let bad = [245u8, 128, 128, 128];
+    let broken = [226u8, 65, 128, 65];
+    if fresh && empty("") && !empty("é\0") && classify(&ok[..0]) == 0 && classify(&edges[..]) == 0
+        && classify(&ok[..]) == 0
+        && classify(&ok[..2]) == 2
+        && classify(&ok[..5]) == 2
+        && classify(&ok[..9]) == 2
+        && classify(&lone[..]) == 1
+        && classify(&long2[..]) == 1
+        && classify(&long3[..]) == 1
+        && classify(&long4[..]) == 1
+        && classify(&surrogate[..]) == 1
+        && classify(&high[..]) == 1
+        && classify(&bad[..]) == 1
+        && classify(&broken[..]) == 1
+        && round_trip(&ok[..])
+        && bad_buffer() {
+        42
+    } else {
+        1
+    }
+}

@@ -95,7 +95,8 @@ type arguments, for example `Some(2u32).map<bool>(|n| n > 0)`.
 | [borrow](borrow.prvb) | Borrow, BorrowMut, ToOwned, Cow and checked key compatibility | Blanket implementations and container views |
 | [convert](convert.prvb) | From, Into, TryFrom, TryInto, AsRef, AsMut, identity and Infallible | Automatic reverse implementations for user types |
 | [hash](hash.prvb) | Hash, Hasher, BuildHasher, DefaultHasher, BuildHasherDefault and DefaultBuilder | Longer tuples, container implementations, text, derive and randomized builders |
-| fmt and text | Reserved names | The modules still need implementations. See the priorities below. |
+| [text](text.prvb) | Byte length and emptiness of str, UTF-8 validation, checked character boundaries, StringIn and its Malloc alias String. The owned constructor reuses the buffer and returns it intact on error. | [Shared str conversions](../issues/text-byte-views.md), character iteration, growth, automatic disposal |
+| fmt | Reserved name | The module still needs an implementation. |
 | test | Test reports, expect and termination | Rich assertion messages depend on formatting. |
 
 Proverb-specific modules for proofs, logical models, permissions, lifetime
@@ -324,9 +325,8 @@ against deliberate collisions.
 
 ## Recommended order for new modules
 
-1. **text**. Start with validated borrowed UTF-8, character boundaries
-   and byte views. Add growable strings over Vec once growth has an
-   explicit failure contract. ASCII and numeric parsers can reuse the views.
+1. **text**. Add shared byte views of str and a borrowed text view of a
+   validated slice. Extend owned strings with fallible growth. ASCII and numeric parsers can reuse the views.
 2. **fmt**. Write to a caller-provided sink. Start with integers, booleans,
    text and Debug for Option and Result. This supports useful diagnostics
    without requiring a heap for every message.
