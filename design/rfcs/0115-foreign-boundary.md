@@ -1018,19 +1018,22 @@ foreign function does, or lists what a program trusts.
 I1 to I15 are in [the issue](../../issues/foreign-boundary.md). The owner has answered
 them all. None waits.
 
-**What has been run.** No compiler reads this syntax. The accepted examples were
-checked with the compiler of pull request 472 (`f6fb53b60`), with foreign code replaced by ordinary functions
-and types of the same signatures, `extern` and `?Send` removed, and `Current` as an ordinary
-sealed struct. All pass but five. The
-pointer types that list a right, in `callback-with-a-root`, `callbacks-in-a-struct` and
-`pointer-type-in-parentheses`, and `CStr`, in `c-string`, have no counterpart there. That
-compiler also refuses `callback-with-a-permission`, for a gap of its own: a function with
-two permissions, one of them indexed by a logical struct such as `ThreadId`, gets P0201,
-and passes with a `Nat` as the index. In two examples a part was left out: the call that
-passes a callback with a permission, and a result in which two parts mention an earlier
-one, which the compiler does not support yet. That tests the Proverb around the boundary
-and none of the new rules. The packages in the trial used the same compiler with the
-patch of pull request 527.
+**What has been run.** The Lean model and the compiler have the chapter built, on a branch that
+stays apart until this RFC is accepted: steps 1, 2 and 5 of the build below, and 3, 4 and 6 in
+part. 98 of the 143 examples give the result that they should there. The others wait for work
+that is not done:
+
+| Examples | What they wait for |
+|---|---|
+| 36 | `Send`, `std::thread` and `Current<t>` of RFC 0134, and `needs` on an `extern fn` pointer |
+| 5 | `kind`, `search` and two providers in `[native]` |
+| 2 | `c".."` literals |
+| 2 | floats across the boundary |
+
+C programs call and are called by the built forms on all three backends. Parts of 15
+of LevelDB's 38 source files run in Proverb with this compiler and no patch. They own memory, hold
+C++ objects, and are held by C++ classes. LevelDB's own tests pass, and 100,000 rounds of random
+input give what the original gives.
 
 **What reviews found.** Two reviews in fresh sessions read the chapter for C. The first
 reported 20 findings, 7 of them serious, and the second, on the rules changed in answer
@@ -1096,12 +1099,12 @@ worth a proof in Lean when it is built.
 - A borrowed result that may be missing, as in `getenv`, since no value of Proverb is
   an optional borrow.
 
-**Proofs through `Foreign`.** In the same trial, with `Foreign` as an ordinary struct, `_`
-did not prove `v.x.len === 1` after `list_push(&mut v.x, 40)`, though it proves the
-like of a parameter `v: &mut list`. So the first program here does its work in
-`fill`. `Box` meets the same limit. RFC 0104 (open) widens what `_` may do with
-equations, and step 3 of the build has to show that a program can prove something
-about an object it holds, by `_` or by a short written proof.
+**Proofs through `Foreign`.** The build answers this. With `value()` as the model of the
+object, and the step of RFC 0141 that gives equal fields from equal structs, `_` proves
+`final!(v).value().len === v.value().len + 2` for a function that calls
+`list_push(&mut v.get_mut(), x)` twice. If `value()` gave a snapshot, it would not, since
+nothing connects the fields of an object's snapshot to those of its model. That is why
+`Foreign` differs here from `Box`.
 
 The build, in order:
 
