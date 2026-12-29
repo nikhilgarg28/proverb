@@ -201,8 +201,57 @@ In a separate probe, even proving the list length alone got slower on
 `6537054ed` as the repeat grew. The measurements isolate a costly spelling.
 They do not identify which normalization step causes it.
 
-Run [the comparison](compare_repeats.py) on Linux from the repository root
-with the linked driver on `PATH`.
+### Keep the bound at the list length
+
+The fourth case in [the comparison](compare_repeats.py) retains direct
+indexing. It makes the relationship to the capacity explicit once.
+
+```proverb
+let _len: @(length(xs) === 32768) = _;
+let _all: @(forall |j: Nat| j < length(xs) ==> s[j] === v) = |j, b| {
+    let same: @(read_at(xs, j, b) === x) = repeated_at(32768, x, j)(b);
+    congr(same, |byte: Snap<u8>| u8::model(byte))
+};
+```
+
+The key is that `b` says exactly what the read and the lemma require.
+The [#973 compiler](https://github.com/nikhilgarg28/proverb/pull/973)
+first uses the checked `List.length_replicate` theorem for the length
+of the captured list. It can also transport an exact bound from the
+repeat count to that length. An explicitly passed proof of `j < 32768`
+can still make the kernel count the elements to check that the proof
+fits. A temporary trace on 512 elements showed four visits to the
+same intermediate numeral on that path before the change and two after.
+The new case had zero such visits. The
+[regression test](https://github.com/nikhilgarg28/proverb/blob/28c5a4e72/compiler/crates/elab/src/from_typed/search.rs#L7247)
+inspects the proof term. Bypassing the shortcut failed the test even
+though computing the length still proved the equality.
+
+I ran each source on the drivers before (`0369520bb`) and after
+(`28c5a4e72`), alternating order on one CPU with separate std caches.
+These are median child CPU times in ms across five pairs after a
+warmup, including startup. The right column is the median of the
+paired changes, with the smallest and largest change in brackets.
+The wrong byte must fail with P0200.
+
+| Bound | Count | Claim | Before | After | Paired change |
+|---|---:|---|---:|---:|---:|
+| `length(xs)` plus length proof | 64 | Correct | 272 | 283 | +4 [−60, +68] |
+| Same | 64 | Wrong byte | 240 | 244 | +9 [−101, +23] |
+| Same | 32,768 | Correct | 951 | 271 | −669 [−750, −563] |
+| Same | 32,768 | Wrong byte | 590 | 181 | −406 [−532, −373] |
+| Literal | 64 | Correct | 246 | 201 | −17 [−82, +5] |
+| Same | 64 | Wrong byte | 239 | 232 | +12 [−17, +20] |
+| Same | 32,768 | Correct | 2,689 | 1,408 | −1,280 [−1,469, −1,158] |
+| Same | 32,768 | Wrong byte | 1,846 | 1,014 | −830 [−990, −827] |
+
+The small cases varied both ways. All four large cases improved in
+every pair. In a separate five-sample run at 262,144 elements the
+new spelling took 266 ms for a correct claim and 228 ms for the wrong
+byte. I would use that form for a large fixed buffer. The proof of the
+length is still explicit and no longer dominates checking.
+
+Run all four forms on Linux with the linked driver on `PATH`.
 
 ```sh
 python3 -B examples/allocators/compare_repeats.py --samples 5

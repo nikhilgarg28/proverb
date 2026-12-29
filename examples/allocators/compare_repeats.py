@@ -1,4 +1,4 @@
-"""Measure the cost of stating a repeated array proof three ways on Linux."""
+"""Measure the cost of stating a repeated array proof four ways on Linux."""
 
 import argparse
 from pathlib import Path
@@ -32,6 +32,12 @@ def program(view, count, correct):
     else:
         if view == "model":
             claim = "j < length(xs) ==> u8::model(read_at(xs, j, _)) === "
+        elif view == "named":
+            code = code.replace(
+                "    let x = snap!(v);",
+                "    let x = snap!(v);\n    let _len: @(length(xs) === COUNT) = _;",
+            )
+            claim = "j < length(xs) ==> s[j] === "
         else:
             code = code.replace("length, ", "")
             claim = "j < COUNT ==> s[j] === "
@@ -71,7 +77,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "repeat_case.prvb"
         print("view elements valid_ms wrong_value_ms", flush=True)
-        for view in ("exact", "model", "index"):
+        for view in ("exact", "model", "named", "index"):
             sizes = (64, 32768) if view == "index" else (64, 32768, 262144)
             rows = {(n, ok): [] for n in sizes for ok in (True, False)}
             for trial in range(args.samples + 1):

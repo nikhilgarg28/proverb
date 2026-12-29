@@ -30,7 +30,7 @@ def edit_bench(root):
     path.write_text(text.replace(signature, signature + "\n    let _ = 0u8;"))
 
 
-def check_pair(driver, package, modes, cpu=False):
+def check_pair(driver, package, modes, cpu, sysroot):
     # A fresh process can still have a warm package cache. Verify the work
     # rather than inferring it from wall time or the process boundary.
     with tempfile.TemporaryDirectory() as tmp:
@@ -44,7 +44,7 @@ def check_pair(driver, package, modes, cpu=False):
                 edit_bench(work / package)
             if cpu:
                 start = child_cpu_ms()
-            report = compile_sample(driver, work / package, "check", work)
+            report = compile_sample(driver, work / package, "check", work, sysroot=sysroot)
             if cpu:
                 report["child_cpu_ms"] = child_cpu_ms() - start
             work_counts = next(row for row in report["stages"] if row["stage"] == "typed-body")
@@ -104,12 +104,19 @@ def main():
     drivers = {"base": args.base.resolve(), "head": args.head.resolve()}
     hashes = {key: hashlib.sha256(path.read_bytes()).hexdigest() for key, path in drivers.items()}
     samples = {name: [] for name in ([args.package] if args.package else packages)}
-    for i in range(-1, args.samples):
-        for name, pairs in samples.items():
-            order = ["base", "head"] if i % 2 == 0 else ["head", "base"]
-            pair = {key: check_pair(drivers[key], name, modes, args.cpu) for key in order}
-            if i >= 0:
-                pairs.append(pair)
+    # A compiler stamp can invalidate another build's cached std even
+    # when both executables have different names. Populate one cache per
+    # side during warmup, then keep it for every package and sample.
+    with tempfile.TemporaryDirectory() as cache:
+        for i in range(-1, args.samples):
+            for name, pairs in samples.items():
+                order = ["base", "head"] if i % 2 == 0 else ["head", "base"]
+                pair = {
+                    key: check_pair(drivers[key], name, modes, args.cpu, Path(cache) / key)
+                    for key in order
+                }
+                if i >= 0:
+                    pairs.append(pair)
 
     summary = {}
     for name, pairs in samples.items():

@@ -16,17 +16,18 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 
 
-def run(*cmd):
-    subprocess.run(cmd, cwd=ROOT, check=True, stdout=sys.stderr)
+def run(*cmd, env=None):
+    subprocess.run(cmd, cwd=ROOT, check=True, stdout=sys.stderr, env=env)
 
 
-def compile_sample(driver, source, mode, work):
+def compile_sample(driver, source, mode, work, *, sysroot=None):
     report = work / "timings.json"
     exe = work / mode
     command = ["check"] if mode == "check" else ["build", "--profile", mode, "-o", exe]
     run(
         driver, *command, "--manifest-path", source / "Proverb.toml",
         "--bin", source.name, "--threads", "1", "--timings-json", report,
+        env=None if sysroot is None else {**os.environ, "PROVERB_SYSROOT": str(sysroot)},
     )
     if mode != "check":
         run(exe)

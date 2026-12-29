@@ -14,7 +14,8 @@ class ComparisonTests(unittest.TestCase):
                 seen = []
                 counts = iter([(24, 0), (0, 24), (changed, 24 - changed)])
 
-                def sample(driver, package, mode, work):
+                def sample(driver, package, mode, work, *, sysroot):
+                    self.assertEqual(sysroot, "root")
                     seen.append((package / "src/main.prvb").read_bytes())
                     new, old = next(counts)
                     return {"stages": [
@@ -24,10 +25,10 @@ class ComparisonTests(unittest.TestCase):
                 modes = ["fresh", "unchanged", "edited"]
                 with patch.object(checks, "compile_sample", sample):
                     if changed == 1:
-                        checks.check_pair("driver", "bplus", modes)
+                        checks.check_pair("driver", "bplus", modes, False, "root")
                     else:
                         with self.assertRaisesRegex(ValueError, "unexpected edited work"):
-                            checks.check_pair("driver", "bplus", modes)
+                            checks.check_pair("driver", "bplus", modes, False, "root")
                 self.assertEqual(seen[:2], [original, original])
                 self.assertNotEqual(seen[2], original)
                 self.assertEqual(seen[2].replace(b"    let _ = 0u8;\n", b"", 1), original)
