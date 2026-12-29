@@ -37,6 +37,12 @@ existing roots are unchanged.
 | `fn.entry.roots` | `litmus-packages/fn-entry/extern-takes-root.accept.json`, `litmus-packages/fn-entry/extern-borrows-root.reject.json` |
 | `trust.abi.definition` | `litmus-packages/fn-entry/extern-takes-root.accept.json`, `litmus-packages/fn-entry/extern-borrows-root.reject.json` |
 
+## Reworded rules
+
+| Rule |
+|---|
+| `trust.abi.callback` |
+
 ## Interactions
 
 | Area | Effect |

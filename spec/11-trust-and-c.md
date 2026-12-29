@@ -241,7 +241,9 @@ r[trust.abi.callback]
 An `extern fn` whose address is passed to C satisfies the same conservative
 entry rules as a named export, including when it is file-, module-, or
 package-visible. An ordinary function's address cannot be used as a C
-callback. Calling a callback requires no permission or proof from C.
+callback. C passes no permission or proof argument to a callback. The
+caller must still hold the authority required by
+`trust.abi.definition`.
 
 r[trust.abi.call]
 A value of an `extern fn` type is called only inside a trusted function.

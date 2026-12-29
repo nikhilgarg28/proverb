@@ -2,7 +2,7 @@
 
 - **Aliases:** —
 - **Date (UTC):** 2026-12-29
-- **Rules or area:** `fn.entry.roots`, `trust.abi.definition`, `trusted.roots`, `assumed.foreign-callers`
+- **Rules or area:** `fn.entry.roots`, `trust.abi.definition`, `trust.abi.callback`, `trusted.roots`, `assumed.foreign-callers`
 - **Source:** The owner's answer in the Lean grounding thread for PR #933.
 - **Serves:** —
 - **Recorded in:** [RFC 0187](../rfcs/0187-foreign-entry-roots.md), [by value](../../litmus-packages/fn-entry/extern-takes-root.accept.json), [borrowed](../../litmus-packages/fn-entry/extern-borrows-root.reject.json), [decision issue](../../issues/foreign-entry-root-grant.md)

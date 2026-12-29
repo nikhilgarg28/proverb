@@ -187,7 +187,7 @@ when it is out of date.
 | [Keep every bit in the snapshot, including NaN payloads.](float-snapshot-keeps-every-bit.md) | 2026-12-12 07:30Z | `types.float.model` | D133 |
 | [Exclude float values from patterns.](float-values-excluded-from-patterns.md) | 2026-12-12 16:15Z | `ops.float.pattern` | D143 |
 | [Floats end to end (RFC 0060)](floats-end-to-end.md) | 2026-12-11 08:16Z | all | D55 |
-| [A foreign caller must hold the listed authority and the trusted boundary grants a fresh root by value on each invocation](foreign-root-authority.md) | 2026-12-29 | `fn.entry.roots`, `trust.abi.definition`, `trusted.roots`, `assumed.foreign-callers` | — |
+| [A foreign caller must hold the listed authority and the trusted boundary grants a fresh root by value on each invocation](foreign-root-authority.md) | 2026-12-29 | `fn.entry.roots`, `trust.abi.definition`, `trust.abi.callback`, `trusted.roots`, `assumed.foreign-callers` | — |
 | [The trusted memory core is a separate crate, Rust `core`'s counterpart, named `foundation`](foundation-crate.md) | 2026-12-16 18:01Z-18:31Z | `corp.trait`, `place.trait` | D151 |
 | [`foundation` holds the basics it needs (the marker traits, `Option`, and the logical basics such as `Nat`, `List` and `Snap`), and `std` re-exports them, as Rust's `core` and `std` do; every `std::` path keeps working. The move is made after #270 lands](foundation-holds-the-basics.md) | 2026-12-19 02:25Z | packages, `mod.prelude` | — |
 | [`foundation` is its own built-in crate from the start (not a `std` module first): the compiler ships it beside `std`, loads it before `std`, and `std` depends on it](foundation-is-its-own-crate.md) | 2026-12-19 01:00Z | `mach.model`, packages | — |
