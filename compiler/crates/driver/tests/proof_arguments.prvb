@@ -71,6 +71,25 @@ pub fn borrowed(p: &Pair, _other: &Pair) {
     let _fact: @(p.x === p.y) = exact<Nat>(p.same);
 }
 
+logic fn right<p: Prop, q: Prop>(_both: @(p && q)) -> @q {
+    prove!(q)
+}
+
+// An explicit implication stays in the result, even when its premise
+// is identical to the left conjunct.
+pub fn implication(x: u32) {
+    let both: @(x === x && (x === x ==> x === x)) = _;
+    let hypothesis = right(both);
+    let _eq: @(x === x) = sym(hypothesis(_));
+}
+
+// Here the only bound for the read is the left conjunct. The result
+// of right is an equality, with no quantified argument.
+pub fn at_first(xs: &[u8], both: @(0 < xs.len() && xs[0] === 0)) {
+    let zero = right(both);
+    let _eq: @(0 === xs[0]) = sym(zero);
+}
+
 // A decoder can guarantee a prefix only in the successful arm. Once
 // the guarantee is stated, both uses of its application must agree.
 fn emit(byte: u8, out: &mut [u8], enabled: bool) -> (r: Option<usize>)
@@ -108,10 +127,17 @@ pub fn match_copy(byte: u8, out: &mut [u8], enabled: bool) needs(@(0 < out.len()
         None => {},
         Some(size) => {
             let copied: @(forall |i: Nat| i < size ==> i < out.len() ==> out[i] === byte) = _;
+            // The right side needs bounds for indexing. The premise
+            // introduced for those bounds is internal to the conjunction.
+            let both: @(
+                0 < out.len() && forall |i: Nat| i < size ==> i < out.len() ==> out[i] === byte
+            ) = _;
+            let picked = right(both);
             if 0 < size {
                 let value: @(out[0] === byte) = copied(0, _, _);
                 let _eq: @(byte === out[0]) = sym(value);
                 let _direct: @(byte === out[0]) = sym(copied(0, _, _));
+                let _projected: @(byte === out[0]) = sym(picked(0, _, _));
             }
         },
     }

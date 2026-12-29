@@ -24,6 +24,7 @@ fn proof_arguments_preserve_order_scope_and_versions() {
             "P0200",
         ),
         ("left == right {", "left != right {", "P0200"),
+        ("@(0 === xs[0])", "@(1 === xs[0])", "P0200"),
         ("prove!(0 === 0) by sym", "prove!(0 === 1) by sym", "P0200"),
         (
             "    exact<Nat>(p.same)",
@@ -50,6 +51,11 @@ fn proof_arguments_preserve_order_scope_and_versions() {
         (
             "let _direct: @(byte === out[0])",
             "out[0] = 0;\n                let _direct: @(byte === out[0])",
+            "P0200",
+        ),
+        (
+            "let _projected: @(byte === out[0])",
+            "out[0] = 0;\n                let _projected: @(byte === out[0])",
             "P0200",
         ),
     ] {

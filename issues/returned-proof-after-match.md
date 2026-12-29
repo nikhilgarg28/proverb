@@ -65,7 +65,7 @@ checks a conditional prefix after matching `Some(size)` and binding the
 quantified claim explicitly. The test rejects a claim in the other arm
 and rejects a write to the output between the call and the claim.
 
-Two changes still expose a gap.
+Two changes exposed distinct failures on `87d6f734e`.
 
 - Name the second guarantee directly with `let result # (_, copied) =
   emit(byte, &mut out, enabled);`, match `result` and remove the typed
@@ -77,6 +77,20 @@ Two changes still expose a gap.
   `sym(copy(j, h, _, _))` inside `Payload::Literals` gives P0300.
   Specifying `sym<Nat>` gets as far as the constructor, then P0312.
 
-Keep the issue open. Recovering the type of an unconditional binder
-does not extract the selected arm of a conditional or the proposition
-behind an unannotated alias.
+### 2026-12-29, recovering a conjunct
+
+The decoder exposed a hidden premise. A right operand that needs
+bounds checks is lowered under the left operand (`logic.facts.flow`).
+So `p && q` in the caller had become `And p (p -> q)`, whereas the lemma
+`right<p: Prop, q: Prop>(h: @(p && q)) -> @q` got a plain conjunction.
+The extra argument belonged to the lowering, not to the source. After
+capturing the runtime reads, `copy(_, j, h, _, _)` worked.
+
+The draft supplies that premise from the same named proof and checks
+the rebuilt conjunction in Core. It records the inferred proposition
+over the values captured where the proof was bound. In the decoder,
+`sym(copy(j, h, _, _))` now checks. In the reduced client, changing the
+byte or mutating the buffer before the read fails with P0200. An
+explicit implication in the source retains its premise.
+
+Keep the issue open for the guarantee named directly with `#`.

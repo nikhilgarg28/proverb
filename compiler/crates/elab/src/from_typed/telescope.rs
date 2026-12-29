@@ -55,6 +55,16 @@ impl<'t> Telescope<'t> {
         }
     }
 
+    /// The next parameter as written, before replacing its references to
+    /// earlier parameters. A caller can inspect the outer form without
+    /// constructing the whole instantiated domain.
+    pub(super) fn declared_domain(&self) -> Option<&TmTree> {
+        match self.rest.as_deref() {
+            Some(TmTree::Pi { domain, .. }) => Some(domain),
+            _ => None,
+        }
+    }
+
     /// The type of the next argument.
     pub(super) fn domain<A: Borrow<TmTree>>(&mut self, args: &[A]) -> Option<TmTree> {
         self.binder(args)?;

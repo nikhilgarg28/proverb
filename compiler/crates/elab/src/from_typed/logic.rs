@@ -125,7 +125,7 @@ pub(super) struct Scope<'s> {
     /// the body's own depth: what the name proves is captured where it is
     /// written (`logic.capture`), so a later use does not read its values
     /// again where they may have moved.
-    pub(super) stated: &'s [(t::TermId, c::TmTree)],
+    pub(super) stated: Option<&'s proverb_store::fx::FxMap<t::TermId, c::TmTree>>,
     /// The parameters of proofs by closure that no written type types:
     /// each local, the depth of `binders` its binder stands at, and its
     /// type, the domain of the proposition's binder, over the binders
@@ -613,7 +613,7 @@ impl<'s> Scope<'s> {
             rewritten: vec![],
             let_values: vec![],
             unnamed: vec![],
-            stated: &[],
+            stated: None,
             inferred: vec![],
             rewrites: vec![],
             recursion: None,
@@ -777,6 +777,21 @@ impl<'s> Scope<'s> {
     /// Drop the components bound since there were `n` binders.
     pub(super) fn leave_components(&mut self, n: usize) {
         self.binders.truncate(n);
+    }
+
+    /// A right operand may leave its own proof obligations. In that case
+    /// its type has one more binder, the fact supplied by the left.
+    fn guarded_operand(
+        &mut self,
+        read: impl Fn(&mut Self) -> R<c::TmTree>,
+    ) -> R<(c::TmTree, bool)> {
+        let before = self.proofs();
+        let b = read(self)?;
+        if self.asked == before.asked {
+            return Ok((b, false));
+        }
+        self.drop_proofs_after(before);
+        Ok((self.under(None, read)?, true))
     }
 
     /// The proofs left to the search so far.
@@ -5888,8 +5903,8 @@ impl Types<'_> {
                     && self.inferred_type(e, s).is_none()
                     && matches!(self.d.ty(e.ty), t::Ty::Proof(p)
                     if matches!(self.d.term(*p).kind, t::ExprKind::Hole)
-                        && s.stated.iter().find(|(q, _)| q == p).is_none_or(
-                            |(_, prop)| matches!(prop, c::TmTree::Hole { .. }),
+                        && s.stated.and_then(|m| m.get(p)).is_none_or(
+                            |prop| matches!(prop, c::TmTree::Hole { .. }),
                         ))
             }
             _ => false,
@@ -5916,8 +5931,8 @@ impl Types<'_> {
     /// The proposition `p` of a proof's type: the one its name was bound
     /// with where it was written, else `p` read where it stands.
     pub(super) fn stated_or_term(&self, p: t::TermId, s: &mut Scope) -> R<c::TmTree> {
-        match s.stated.iter().find(|(q, _)| *q == p) {
-            Some((_, prop)) => Ok(super::holes::shift(prop, s.binders.len() as u32)),
+        match s.stated.and_then(|m| m.get(&p)) {
+            Some(prop) => Ok(super::holes::shift(prop, s.binders.len() as u32)),
             None => self.term(self.d.term(p), s),
         }
     }
@@ -6025,6 +6040,24 @@ impl Types<'_> {
         self.env.members.contains_key(path)
             && matches!(head, c::TmTree::Const { name, .. }
                 if name != path && self.env.logic_types.contains_key(name))
+    }
+
+    /// An inferred `@p` exposes the shape of an entire proposition, so
+    /// a later caller can use it as an argument, including under binders.
+    /// Ordinary first-order results still get their captured indices
+    /// directly from the proof in the fill pass.
+    pub(super) fn returns_proposition_argument(&self, e: &t::Expr) -> bool {
+        let t::ExprKind::Call { callee, .. } = &e.kind else {
+            return false;
+        };
+        let Some(signature) = self.env.logic_types.get(self.d.path_of(callee.item)) else {
+            return false;
+        };
+        let mut result = signature.at(false);
+        while let c::TmTree::Pi { body, .. } = result {
+            result = body;
+        }
+        matches!(result, c::TmTree::Bound { .. })
     }
 
     pub(super) fn call_result(&self, path: &str, value: &c::TmTree) -> Option<c::TmTree> {
@@ -8628,6 +8661,62 @@ impl Types<'_> {
         Ok(())
     }
 
+    /// Match the written right conjunct of a named proof at a parameter
+    /// `@(p && q)` where `q` is inferred. When the right side needs the
+    /// left, Core holds `And p (p -> q)` (`logic.facts.flow`). Supply that
+    /// premise from the same proof before inferring `q`. Never strip a
+    /// source implication, even if its premise is also `p`.
+    fn conjunction_argument(
+        &self,
+        a: &t::Expr,
+        value: &mut c::TmTree,
+        ty: &Telescope,
+        s: &mut Scope,
+    ) -> R<Option<c::TmTree>> {
+        let t::Ty::Proof(key) = self.d.ty(a.ty) else {
+            return Ok(None);
+        };
+        let t::ExprKind::LogicOp {
+            op: t::LogicOp::And,
+            args,
+        } = &self.d.term(*key).kind
+        else {
+            return Ok(None);
+        };
+        let Some(("And", _, params)) = ty.declared_domain().and_then(super::trees::spine) else {
+            return Ok(None);
+        };
+        if !matches!(params.as_slice(), [_, c::TmTree::Bound { .. }])
+            || named_local(a).is_none()
+            || s.stated.is_some_and(|m| m.contains_key(key))
+        {
+            return Ok(None);
+        }
+        let [left, right] = args.as_slice() else {
+            return Ok(None);
+        };
+        let p = self.term(left, s)?;
+        let (b, guarded) = s.guarded_operand(|s| self.term(right, s))?;
+        if !guarded {
+            return Ok(Some(t_::and_prop(p, b)));
+        }
+        let premise = pi(p.clone(), b.clone());
+        let project = |name| {
+            t_::apps(
+                t_::c(name, &[]),
+                [p.clone(), premise.clone(), value.clone()],
+            )
+        };
+        let first = project("And.left");
+        let second = t_::app(project("And.right"), first.clone());
+        let q = super::holes::instantiate(&b, &first);
+        *value = t_::apps(
+            t_::c("And.intro", &[]),
+            [p.clone(), q.clone(), first, second],
+        );
+        Ok(Some(t_::and_prop(p, q)))
+    }
+
     fn logical_args(
         &self,
         e: &t::Expr,
@@ -8769,11 +8858,15 @@ impl Types<'_> {
             // An open proof has no proposition here yet. Reading it
             // eagerly would either lose its version or reject an applied
             // guarantee before the call can reach the fill pass.
+            let conjunction = self.conjunction_argument(a, &mut t, &ty, s)?;
             if !solved.is_empty()
                 && !self.open_proof(a, s)
                 && let Some(domain) = ty.domain(&lowered)
             {
-                let given = self.arg_type(a, &t, s)?;
+                let given = match conjunction {
+                    Some(given) => given,
+                    None => self.arg_type(a, &t, s)?,
+                };
                 first_order_match(&domain, &given, &mut solved);
             }
             ty.pass(&lowered);
@@ -11980,14 +12073,11 @@ impl Types<'_> {
                     return unsupported(node, "an operator with this many operands");
                 }
                 let a = at(s, 0, Sort::Prop)?;
-                let before = s.proofs();
-                let b = at(s, 1, Sort::Prop)?;
+                let (b, guarded) = s.guarded_operand(|s| at(s, 1, Sort::Prop))?;
                 let name = if op == O::And { "And" } else { "Or" };
-                if s.asked == before.asked {
+                if !guarded {
                     t_::apps(t_::c(name, &[]), [a, b])
                 } else {
-                    s.drop_proofs_after(before);
-                    let b = s.under(None, |s| at(s, 1, Sort::Prop))?;
                     let fact = match op {
                         O::And => a.clone(),
                         _ => pi(a.clone(), t_::c("False", &[])),

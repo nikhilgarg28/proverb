@@ -30,6 +30,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::error::{Unfound, Why};
+use proverb_store::fx::FxMap;
 use proverb_store::terms::Store;
 use proverb_typed as t;
 
@@ -10547,7 +10548,11 @@ struct Body<'a> {
     contract: Vec<t::LocalId>,
     /// The proposition each named proof of the body was bound with,
     /// captured where it is written (`logic.capture`).
-    stated: Vec<(t::TermId, c::TmTree)>,
+    stated: FxMap<t::TermId, c::TmTree>,
+    /// Runtime places keep their names. Logical names can change at a
+    /// join but are never read through Now. Build this index only when
+    /// capturing a proposition that actually reads places.
+    capture_types: Option<FxMap<String, t::TyId>>,
     /// The kept bindings in scope.
     kept: BTreeMap<t::LocalId, Declared>,
     /// What each proof of a kept binding rests on, by its name.
@@ -10893,8 +10898,8 @@ impl<'a> Body<'a> {
     /// The proposition `p` of a proof's type: the one a name was bound
     /// with where it was written (`logic.capture`), else `p` read here.
     fn read_stated(&mut self, p: t::TermId) -> R<Read> {
-        match self.stated.iter().find(|(q, _)| *q == p) {
-            Some((_, prop)) => Ok(Read {
+        match self.stated.get(&p) {
+            Some(prop) => Ok(Read {
                 term: prop.clone(),
                 openings: vec![],
                 needs: vec![],
@@ -11411,7 +11416,8 @@ impl<'a> Body<'a> {
             prims: BTreeMap::new(),
             strings: BTreeMap::new(),
             contract,
-            stated: vec![],
+            stated: FxMap::default(),
+            capture_types: None,
             drop_self,
             next_id: 0,
             last_write: 0,
@@ -17457,7 +17463,7 @@ impl<'a> Body<'a> {
         let parts = self.alias_parts();
         let mut s = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
         s.parts = parts;
-        s.stated = &self.stated;
+        s.stated = Some(&self.stated);
         let hole = self.tys.strategy_hole(id, node, &mut s, goal, source)?;
         let (next, strategies) = s.numbered();
         self.numbered(next, strategies);
@@ -18290,7 +18296,7 @@ impl<'a> Body<'a> {
         let mut scope = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
         scope.parts = parts;
         scope.entry = self.entry_params();
-        scope.stated = &self.stated;
+        scope.stated = Some(&self.stated);
         let mut proof = self.tys.lambda(params, body, &mut scope)?;
         self.next_id = scope.next_id.unwrap_or(self.next_id);
         for i in 0..params.len() {
@@ -18372,7 +18378,7 @@ impl<'a> Body<'a> {
             let t::Ty::Proof(p) = self.tys.d.ty(self.f_local_ty(local)) else {
                 return unsupported(pat.node, "a part of a proof of this type");
             };
-            self.stated.push((*p, prop.clone()));
+            self.stated.entry(*p).or_insert_with(|| prop.clone());
             let x = self.local(local);
             self.let_fact(x.clone(), &prop, &value);
             if self.level > 0 {
@@ -18546,7 +18552,7 @@ impl<'a> Body<'a> {
                     }
                     // another name of a proof a call bound: it proves what
                     // that proof does, which the checker reads there
-                    _ if open && !self.stated.iter().any(|(q, _)| q == p) => {
+                    _ if open && !self.stated.contains_key(p) => {
                         let id = self.next_id;
                         self.next_id += 1;
                         c::TmTree::Hole { id }
@@ -18569,15 +18575,23 @@ impl<'a> Body<'a> {
                 .unwrap_or(value);
             self.let_fact(x, &expected, &proof);
         } else {
-            // a binding whose proposition the typed tree left open, as a
-            // lemma's result: what it proves is the one found here, for
-            // the uses of its name (`logic.capture`)
+            // A projected guarantee can still refer to live runtime
+            // values. Record the proposition at the point of the
+            // binding, before the values may be overwritten.
             if let Some(written) = written
                 && let t::Ty::Proof(p) = self.tys.d.ty(written)
                 && matches!(self.tys.d.term(*p).kind, t::ExprKind::Hole)
-                && !reads_now(&prop)
             {
-                self.stated.push((*p, prop.clone()));
+                if !reads_now(&prop) {
+                    self.stated.entry(*p).or_insert_with(|| prop.clone());
+                } else if (matches!(prop, c::TmTree::Pi { .. })
+                    || self.tys.returns_proposition_argument(e))
+                    && let Some(bound) = self.captured_now(&prop, e.node)?
+                {
+                    self.stated
+                        .entry(*p)
+                        .or_insert_with(|| replace_now(&prop, &bound));
+                }
             }
             self.let_fact(x, &prop, &value);
         }
@@ -18938,7 +18952,7 @@ impl<'a> Body<'a> {
         s.parts = parts;
         s.entry = self.entry_params();
         s.prerequisites = Some(vec![]);
-        s.stated = &self.stated;
+        s.stated = Some(&self.stated);
         let mut term = read(&self.tys, &mut s)?;
         let openings = mem::take(&mut s.openings);
         let needs = s.prerequisites.take().unwrap_or_default().into_iter();
@@ -21873,9 +21887,9 @@ impl<'a> Body<'a> {
         // The typed tree has one type for the name, a proof of the condition,
         // also in the branch where it proves that the condition is false.
         if let t::Ty::Proof(p) = self.tys.d.ty(self.f_local_ty(h)) {
-            self.stated.retain(|(q, _)| q != p);
+            self.stated.remove(p);
             if captured != r#type || !holds {
-                self.stated.push((*p, captured.clone()));
+                self.stated.insert(*p, captured.clone());
             }
         }
         Ok((r#type, captured))
@@ -21916,22 +21930,25 @@ impl<'a> Body<'a> {
     /// The names [`Self::capture_now`] gives the current values that `t`
     /// reads, by number: none where one is of no local of the body and of no
     /// operand held in a temporary.
-    fn captured_now(&mut self, t: &c::TmTree, at: t::NodeId) -> R<Option<Vec<(u32, String)>>> {
+    fn captured_now(&mut self, t: &c::TmTree, at: t::NodeId) -> R<Option<FxMap<u32, String>>> {
         let mut nows = vec![];
         collect_now(t, &mut nows);
-        let mut bound: Vec<(u32, String)> = vec![];
+        let mut bound = FxMap::default();
         for (id, x) in nows {
-            if bound.iter().any(|(i, _)| *i == id) {
+            if bound.contains_key(&id) {
                 continue;
             }
-            let local = self.names.iter().position(|n| *n == x);
-            let Some(ty) = local
-                .map(|l| self.locals[l].ty)
-                .or_else(|| self.operand_temps.get(&x).copied())
-            else {
+            let types = self.capture_types.get_or_insert_with(|| {
+                self.names
+                    .iter()
+                    .cloned()
+                    .zip(self.locals.iter().map(|l| l.ty))
+                    .collect()
+            });
+            let Some(&ty) = types.get(&x).or_else(|| self.operand_temps.get(&x)) else {
                 return Ok(None);
             };
-            bound.push((id, self.capture(id, &x, ty, at)?));
+            bound.insert(id, self.capture(id, &x, ty, at)?);
         }
         Ok(Some(bound))
     }
@@ -22664,12 +22681,9 @@ fn reads_now(t: &c::TmTree) -> bool {
 }
 
 /// `t` with each current value bound in `bound` read by its name.
-fn replace_now(t: &c::TmTree, bound: &[(u32, String)]) -> c::TmTree {
+fn replace_now(t: &c::TmTree, bound: &FxMap<u32, String>) -> c::TmTree {
     map_now(t, &mut |id, _| {
-        bound
-            .iter()
-            .find(|(i, _)| *i == id)
-            .map(|(_, v)| c::TmTree::Var { x: v.clone() })
+        bound.get(&id).map(|v| c::TmTree::Var { x: v.clone() })
     })
 }
 
