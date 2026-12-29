@@ -250,10 +250,12 @@ pub fn rejection<'a>(
             _ => None,
         })
     {
-        failure.message = format!("cannot prove `{}`", goal.text(text));
         let mut d = failure
             .render(at)
             .also(goal.span(), "required by this annotation");
+        // Keep the reason on the hole when the title names its goal.
+        d.primary.text = d.message;
+        d.message = format!("cannot prove `{}`", goal.text(text));
         if let Some(left) = left {
             let site = tree.node(left.0);
             if matches!(site.kind(), Kind::IdentPat | Kind::Ident) {

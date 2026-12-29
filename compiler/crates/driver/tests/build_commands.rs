@@ -15432,6 +15432,10 @@ fn proof_inputs_keep_their_site_and_annotation_after_an_edit() {
             assert_eq!(d["primary"]["column"], column, "{d}");
             if code == "P0312" {
                 assert!(errors.contains("let low = token & 7;"), "{errors}");
+                assert_eq!(d["message"], "cannot prove `low === (token & 15)`");
+                let why = "no fact in scope proves what this needs";
+                assert_eq!(d["primary"]["label"], why, "{d}");
+                assert!(errors.contains(why), "{errors}");
             }
             for (site, claim) in claims.iter().enumerate() {
                 let span = &d["secondary"][site];
