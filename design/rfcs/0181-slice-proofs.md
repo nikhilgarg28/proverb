@@ -29,19 +29,38 @@ logic fn byte<s: Snap<[u8]>, i: Nat>(h: @(i < s.len())) -> Snap<u8> {
 
 There is one logical list API. Ordinary `List<T>` and the standard
 view of a slice snapshot use the same indexing operation and bound.
-For example, `s.len()` elaborates as `len(snapshots(s))`. The view
-is lossless because the other field is a proof. An arbitrary list
-may exceed the target size limit, so the reverse conversion would
-need evidence. A captured slice retains that evidence. The
-`length_is_len` lemma connects the older `length` contracts to `len`.
-We reserve `.get` for an optional read. A proved read uses brackets.
+Write `snap!(dst).len()` for the length and `snap!(dst)[i]` for an
+element. The projection to the list is lossless because the other field
+is a size proof. A plain list may exceed the machine limit. Recovering
+a slice snapshot from it would require evidence.
 
-A caller can use
-`snap!(dst).len()` or `snap!(dst)[i]` under the same bound.
-The latter retains the exact snapshot. For a byte, `dst[i]` in a
-proposition already gives its mathematical value. A custom model can
-forget fields, so a proof that a write preserves the model alone cannot
-establish that it preserved the stored value.
+One length operation matters even to a caller that only reads one byte.
+In the [allocator](https://github.com/nikhilgarg28/proverb/blob/codex/crucible/examples/allocators/src/spec.prvb),
+a nonempty block must fit before the caller can inspect its head.
+
+```proverb-loose
+use std::logical::{List, read_at};
+
+logic fn head(m: List<Snap<u8>>, at: Nat, width: Nat,
+    nonempty: @(0 < width), fits: @(at + width <= m.len())) -> Snap<u8> {
+    read_at(m, at, _)
+}
+```
+
+The two premises give `at < m.len()`. A caller can use that bound
+with `m[at]` or with the older `read_at` contract. Weakening `fits` to
+allow `at + width <= m.len() + 1` makes the read fail.
+
+A separate recursive
+definition of `len` forced the allocator to prove that two functions
+count the same list before it could state its own invariant. Instead,
+`.len()` and both free spellings designate a single operation.
+
+The read of a snapshot still yields the exact element snapshot. For
+a byte, `dst[i]` in a proposition already gives its mathematical value.
+A custom model can forget fields, so preserving a model alone cannot
+establish that a write preserved the stored value. Reserve `.get` for
+an optional read. A proved read uses brackets.
 
 ### A split followed by a merge
 

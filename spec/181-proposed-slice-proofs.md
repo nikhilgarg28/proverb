@@ -23,8 +23,8 @@ view is attempted. Existing runtime place capture is unchanged.
 
 | Expression | Meaning |
 |---|---|
-| `xs.len()`, `xs.is_empty()` | `len(xs)`, `len(xs) === 0` respectively |
-| `xs[i]` | existing logical list indexing with the obligation `i < len(xs)` |
+| `xs.len()`, `xs.is_empty()` | the prelude list length, `xs.len() === 0` respectively |
+| `xs[i]` | existing logical list indexing with the obligation `i < xs.len()` |
 | `xs.take(n)`, `xs.drop(n)` | `take_list(n, xs)`, `drop_list(n, xs)` |
 | `xs.subrange(lo, hi)` | `drop_list(lo, take_list(hi, xs))` |
 | `xs.push(x)` | `join_at(xs, x, List::Nil)` |
@@ -33,12 +33,19 @@ view is attempted. Existing runtime place capture is unchanged.
 | `xs.splice(lo, hi, ys)` | `splice_list(xs, lo, hi, ys)` |
 | `xs.project(f)` | `project(xs, f)` |
 
+Use `.len()` in contracts. The existing free names `length` and `len`
+refer to the same standard declaration. A bound written with any of the
+three spellings discharges the same index obligation, including an
+argument to `read_at`. The compatibility lemma
+`foundation::logical::length_is_len` remains available. The values
+returned by `read_at` and brackets are related by
+`foundation::logical::read_is_get`. Its two proof parameters can now
+take the same bound.
+
 Reserve the method spelling `.get(i)` for a possible optional result.
-The existing free function `get` is unchanged. The existing checked
-`foundation::logical::length_is_len` relates the bound in a slice size
-certificate to the list index bound. `foundation::logical::read_is_get`
-relates `read_at` to brackets given both bounds. A subrange uses total take and drop even for reversed
-or excessive endpoints. An out-of-range set leaves the list unchanged.
+The existing free function `get` is unchanged. A subrange uses total
+take and drop even for reversed or excessive endpoints. An out-of-range
+set leaves the list unchanged.
 List transformations produce lists without size certificates. A read
 from a snapshot yields an exact `Snap<T>` even if `T` has a lossy model.
 
