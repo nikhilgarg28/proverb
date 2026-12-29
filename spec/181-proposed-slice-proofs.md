@@ -1,36 +1,46 @@
 # 181. Slice proofs (proposed)
 
 Proposed by [RFC 0181](../design/rfcs/0181-slice-proofs.md). These rules
-are inactive until accepted.
+are inactive until accepted. Signatures assume the [logical list
+bounds proposal](https://github.com/nikhilgarg28/proverb/pull/985).
 
 r[logic.snapshot.sequence]
-In logical code, for `s: Snap<[T]>`, let `xs = snapshots<T>(s)`.
-The following are fixed projections. They apply only to a receiver of that
-snapshot type. Resolve each target in
-`std::logical` by declaration identity. Read the receiver once.
-The result type, arguments and proof obligations are those of the
-target. These forms introduce no general coercion or implementation on
-a snapshot. Existing runtime place capture is unchanged.
+A logical `List<T>` has one set of operations whether written directly
+or obtained from a view. In logical code the closed type `Snap<[T]>` has
+the single compiler-owned view `snapshots<T>(s): List<Snap<T>>`.
+Use the one-step argument and receiver selection of proposed RFC 0186.
+The standard projection replaces `Project::view`, consumes the one
+permitted step and is identified by declaration identity. It is the
+data component of the snapshot, whose remaining component is a proof.
+This does not grant a user implementation on a closed type or a generic
+`Project` dictionary for snapshots. A plain `List` cannot be passed back
+as a snapshot, even if the same list came from a snapshot.
+
+For `xs: List<U>` use the following operations. Receiver syntax on a
+snapshot uses `xs = snapshots(s)`, with `U = Snap<T>`. Evaluate the
+receiver once. Direct operations take priority. No second implicit
+view is attempted. Existing runtime place capture is unchanged.
 
 | Expression | Meaning |
 |---|---|
-| `s.len()`, `s.is_empty()` | `length(xs)`, `length(xs) === 0` respectively |
-| `s[i]`, `s.get(i)` | `read_at(xs, i, _)` with proof of `i < length(xs)` |
-| `s.take(n)`, `s.drop(n)` | `take_list(n, xs)`, `drop_list(n, xs)` |
-| `s.subrange(lo, hi)` | `drop_list(lo, take_list(hi, xs))` |
-| `s.push(x)` | `join_at(xs, x, List::Nil)` |
-| `s.set(i, x)` | `modify(xs, i, \|_old: Snap<T>\| x)` |
-| `s.modify(i, f)` | `modify(xs, i, f)` |
-| `s.splice(lo, hi, ys)` | `splice_list(xs, lo, hi, ys)` |
-| `s.project(f)` | `project(xs, f)` |
+| `xs.len()`, `xs.is_empty()` | `len(xs)`, `len(xs) === 0` respectively |
+| `xs[i]` | existing logical list indexing with the obligation `i < len(xs)` |
+| `xs.take(n)`, `xs.drop(n)` | `take_list(n, xs)`, `drop_list(n, xs)` |
+| `xs.subrange(lo, hi)` | `drop_list(lo, take_list(hi, xs))` |
+| `xs.push(x)` | `join_at(xs, x, List::Nil)` |
+| `xs.set(i, x)` | `modify(xs, i, \|_old: U\| x)` |
+| `xs.modify(i, f)` | `modify(xs, i, f)` |
+| `xs.splice(lo, hi, ys)` | `splice_list(xs, lo, hi, ys)` |
+| `xs.project(f)` | `project(xs, f)` |
 
-The subrange uses the same total take and drop operations even when
-the endpoints are reversed or past the end. An out-of-range set leaves
-the list unchanged, as for `modify`. Indexing a captured slice returns `Snap<T>`. List
-transformations return lists. They do not produce size certificates.
-List receivers retain their existing lookup and `logic.index.list`.
-In particular, `get` and `len` on lists remain distinct from the
-`read_at` and `length` operations on which snapshot indexing is based.
+Reserve the method spelling `.get(i)` for a possible optional result.
+The existing free function `get` is unchanged. The existing checked
+`foundation::logical::length_is_len` relates the bound in a slice size
+certificate to the list index bound. `foundation::logical::read_is_get`
+relates `read_at` to brackets given both bounds. A subrange uses total take and drop even for reversed
+or excessive endpoints. An out-of-range set leaves the list unchanged.
+List transformations produce lists without size certificates. A read
+from a snapshot yields an exact `Snap<T>` even if `T` has a lossy model.
 
 r[std.logical.ranges]
 The proposed module `std::logical::range_eq` exports one proposition and
@@ -42,7 +52,7 @@ one implementation. They have no special status in the checker.
 ```proverb-loose
 use std::logical::{List, length, read_at, trans};
 
-pub prop RangeEq<X: Logical + Copy>(a: List<X>, u: Nat, b: List<X>, w: Nat, n: Nat) {
+pub prop RangeEq<X: Logical>(a: List<X>, u: Nat, b: List<X>, w: Nat, n: Nat) {
     ByIndex => {
         u + n <= length(a) && w + n <= length(b)
             && forall |i: Nat|
@@ -51,7 +61,7 @@ pub prop RangeEq<X: Logical + Copy>(a: List<X>, u: Nat, b: List<X>, w: Nat, n: N
 }
 
 pub logic fn compose<
-    X: Logical + Copy,
+    X: Logical,
     a: List<X>, u: Nat,
     b: List<X>, w: Nat,
     c: List<X>, z: Nat, n: Nat
@@ -69,7 +79,7 @@ pub logic fn compose<
 }
 
 pub logic fn join<
-    X: Logical + Copy,
+    X: Logical,
     a: List<X>, u: Nat, b: List<X>, w: Nat, m: Nat, p: Nat, q: Nat, n: Nat
 >(
     left: @(RangeEq(a, u, b, w, m)),
@@ -91,7 +101,7 @@ pub logic fn join<
 }
 
 pub logic fn at<
-    X: Logical + Copy,
+    X: Logical,
     a: List<X>, u: Nat,
     b: List<X>, w: Nat, n: Nat, j: Nat
 >(

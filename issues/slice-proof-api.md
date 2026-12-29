@@ -15,8 +15,8 @@ I recommend both. The lemmas alone keep explicit `snapshots(snap!(s))`.
 Receiver syntax alone leaves every copying loop to rebuild its range proof.
 Returning models on snapshot indexing would lose information required by
 exact storage contracts. Keep `snap!(s)[i]` exact and `s[i]` in a
-proposition modeled. Keep the set of operations explicit so that another
-import cannot introduce methods on a closed snapshot type.
+proposition modeled. Use the one-step view of proposed RFC 0186. Keep the list
+operations on `List` and the closed snapshot projection in the compiler.
 
 Should these operations be methods? I recommend starting with
 `range_eq::{compose, join, at}` on proofs of `RangeEq`. A plain range
@@ -56,3 +56,11 @@ A logical structure representing a single span can already have a
 checked method. The explicit `impl<...> @(RangeEq(...))` form parses
 but checking it stops at P0300. Wrapping evidence in a structure runs
 into the compiler's current limitation on reading a proof field.
+
+
+### 2026-12-29
+
+Revised the proposal to use the standard list index bound across plain
+lists and snapshots. Keep the size proof in the snapshot and reserve
+`.get` for a possible optional read. The rule does not grant an
+implementation on a closed snapshot to user code.

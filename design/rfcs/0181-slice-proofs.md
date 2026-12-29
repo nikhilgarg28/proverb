@@ -27,8 +27,16 @@ logic fn byte<s: Snap<[u8]>, i: Nat>(h: @(i < s.len())) -> Snap<u8> {
 }
 ```
 
-The sequence interface uses the `List` already in a slice snapshot.
-There is no conversion to a separate `Seq` type. A caller can use
+There is one logical list API. Ordinary `List<T>` and the standard
+view of a slice snapshot use the same indexing operation and bound.
+For example, `len(s)` elaborates as `len(snapshots(s))`. The view
+is lossless because the other field is a proof. An arbitrary list
+may exceed the target size limit, so the reverse conversion would
+need evidence. A captured slice retains that evidence. The
+`length_is_len` lemma connects the older `length` contracts to `len`.
+We reserve `.get` for an optional read. A proved read uses brackets.
+
+A caller can use
 `snap!(dst).len()` or `snap!(dst)[i]` under the same bound.
 The latter retains the exact snapshot. For a byte, `dst[i]` in a
 proposition already gives its mathematical value. A custom model can
@@ -88,10 +96,17 @@ own loop invariant. No lemma assumes a copy preserves its source.
 
 | Rule | Examples |
 |---|---|
-| `logic.snapshot.sequence` | `litmus/slice-proof/read.accept.prvb`, `litmus/slice-proof/read.reject.prvb` |
+| `logic.snapshot.sequence` | `litmus/slice-proof/read.accept.prvb`, `litmus/slice-proof/read.reject.prvb`, `litmus/slice-proof/view.accept.prvb`, `litmus/slice-proof/view.reject.prvb` |
 | `std.logical.ranges` | `litmus/slice-proof/compose.accept.prvb`, `litmus/slice-proof/compose.reject.prvb`, `litmus/slice-proof/join.accept.prvb`, `litmus/slice-proof/join.reject.prvb`, `litmus/slice-proof/at.accept.prvb`, `litmus/slice-proof/at.reject.prvb`, `litmus/slice-proof/empty.accept.prvb`, `litmus/slice-proof/empty.reject.prvb` |
 
 ## Interactions
+
+This version depends on [the logical list bounds change](https://github.com/nikhilgarg28/proverb/pull/985)
+for `X: Logical` on the existing list functions. Without it the signatures
+need `X: Logical + Copy`. The view uses [proposed RFC 0186](https://github.com/nikhilgarg28/proverb/pull/989).
+For a closed snapshot `snapshots(s)` replaces the trait call and consumes
+the entire one-step allowance. The ordinary list argument `len(x)`
+cannot take another step when `x` already projects to a snapshot.
 
 The library API depends on proof argument inference in
 [proposed RFC 0088](0088-proof-argument-inference.md). The nested call
@@ -113,9 +128,10 @@ independent of that proposal.
 ## Alternatives
 
 Explicit projection works today. Giving every slice read its element
-model would make exact copies harder to specify. Forwarding arbitrary
-methods would make future imports affect snapshot lookup. Use a fixed
-logical surface and review additions alongside the list API.
+model would make exact copies harder to specify. A separate snapshot method table
+could drift from the list API. Use the single-step lookup of proposed
+RFC 0186 with the compiler-owned projection for closed snapshots.
+Direct members and ordinary visibility checks still take priority.
 
 A logical `Range` could group a list, start and length. Methods on that
 value could calculate its end or read an element. A claim that two
@@ -137,7 +153,7 @@ The first method delegates to the free lemma above. The second shows
 how to write a proof directly.
 
 ```proverb-loose
-impl<X: Logical + Copy, a: List<X>, u: Nat, b: List<X>, w: Nat, n: Nat>
+impl<X: Logical, a: List<X>, u: Nat, b: List<X>, w: Nat, n: Nat>
     @(RangeEq(a, u, b, w, n))
 {
     pub logic fn compose<c: List<X>, z: Nat>(
