@@ -4163,12 +4163,25 @@ fn hides_a_parameter(
     if i.type_params.is_empty() {
         return Ok(false);
     }
+    // An array length or a const argument also fixes a parameter. Missing
+    // it here emits only a logical witness for a marker implementation,
+    // leaving Core without the implementation named by a caller's evidence.
+    let has_consts = i.type_params.iter().any(|q| q.r#const);
     let mut shown = vec![];
-    c::kernel::ty_params_of(carrier, &mut shown);
+    let mut record = |ty: &c::Ty| {
+        c::kernel::ty_params_of(ty, &mut shown);
+        if has_consts {
+            c::kernel::const_params_of(ty, &mut shown);
+        }
+    };
+    record(carrier);
     for a in &tr.args {
-        c::kernel::ty_params_of(&tys.ty(st, node, *a)?, &mut shown);
+        record(&tys.ty(st, node, *a)?);
     }
-    Ok(i.type_params.iter().any(|q| !shown.contains(&q.name)))
+    shown.sort_unstable();
+    Ok(i.type_params
+        .iter()
+        .any(|q| shown.binary_search(&q.name).is_err()))
 }
 
 /// The interface's hidden associated type for the snapshot type of the

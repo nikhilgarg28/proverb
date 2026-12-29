@@ -15401,6 +15401,37 @@ prop Bad<K: Copy + Loop<u32>>(n: Nat) {
 }
 
 #[test]
+fn logical_impl_evidence_keeps_constants_in_the_receiver_and_trait_arguments() {
+    let w = Workspace::new();
+    let source = r#"trait Marker { logic fn always() -> Prop; }
+impl<const N: usize> Marker for [u32; N] { logic fn always() -> Prop { true === true } }
+fn require_marker<T: Marker>(_a: &T) {}
+
+trait Family<A> { logic fn valid() -> Prop; }
+struct Token {}
+impl<const N: usize> Family<[u32; N]> for Token { logic fn valid() -> Prop { true === true } }
+fn require_family<A, T: Family<A>>(_x: &T, _a: &A) {}
+
+fn call(x: &Token, a: &[u32; 2]) {
+    require_marker(&a);
+    require_family(&x, &a);
+}
+"#;
+    let check = |input: &str| {
+        w.write("main.prvb", input);
+        w.run(&["check", "main.prvb", "--verify-incremental"])
+    };
+    success(check(source));
+    let missing = check(&source.replace("[u32; 2]", "[u8; 2]"));
+    assert!(
+        !missing.status.success() && text(&missing).contains("P0225"),
+        "{}",
+        text(&missing)
+    );
+    success(check(source));
+}
+
+#[test]
 fn repeated_elements_are_available_through_full_and_interior_slice_loans() {
     let w = Workspace::new();
     let source = r#"use std::logical::{Model, length, read_at, repeated_at, snapshots, take_index, drop_index, take_list, take_length, congr, trans};
