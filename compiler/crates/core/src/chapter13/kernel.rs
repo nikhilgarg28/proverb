@@ -7188,7 +7188,8 @@ impl<'p> Kernel<'p> {
                 }
             }
             // the variables just bound are terms of the store as it is now
-            env.store().catch_up(&mut tele.lineage);
+            let same = env.store().catch_up(&mut tele.lineage);
+            assert!(same, "the store worked in is the one just looked at");
             let (scope, ids) = tele.scope(types);
             f(&scope, ids, env)
         });
