@@ -12,12 +12,16 @@ import tempfile
 def source(kind):
     if kind == "std":
         return "fn main() {}\n"
-    calls = kind == "coerce"
+    calls = kind != "ordinary"
     text = "use foundation::mem::Coerce;\n" if calls else ""
     text += "#[repr(transparent)] struct Id { value: u32 }\n"
     expr = "x.coerce()" if calls else "Id { value: x }"
     for i in range(1000):
-        text += f"fn f{i}(x: u32) -> Id {{ {expr} }}\n"
+        if kind in ("fixed", "varied"):
+            n = i + 1 if kind == "varied" else 7
+            text += f"fn f{i}(x: [u32; {n}]) -> [Id; {n}] {{ {expr} }}\n"
+        else:
+            text += f"fn f{i}(x: u32) -> Id {{ {expr} }}\n"
     return text + "fn main() {}\n"
 
 
@@ -26,20 +30,30 @@ def cpu():
     return r.ru_utime + r.ru_stime
 
 
-def run(driver, kind, warm=None):
+def run(driver, kind, warm=None, checker=None):
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         path = directory / "workload.prvb"
         path.write_text(source(kind))
         sysroot = directory / "sysroot" if warm is None else warm
+        report = directory / "timings.json"
+        flags = ["--timings-json", report] if checker is not None and kind != "std" else []
         before = cpu()
-        subprocess.run(
-            [driver, "check", path, "--offline", "--threads", "1"],
+        result = subprocess.run(
+            [driver, "check", path, "--offline", "--threads", "1", *flags],
             env=dict(os.environ, PROVERB_CACHE_DIR=str(directory / "cache"),
                      PROVERB_SYSROOT=str(sysroot)),
-            check=True, stdout=subprocess.DEVNULL, cwd=directory,
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, cwd=directory,
         )
         elapsed = cpu() - before
+        if result.returncode:
+            raise SystemExit(result.stderr)
+        if flags:
+            stages = json.loads(report.read_text())["stages"]
+            times = [s["ms"] for s in stages if s["stage"] == "chapter13-check"]
+            if len(times) != 1:
+                raise SystemExit(f"expected one Core check per sample, got {times}")
+            checker.append(times[0])
         if not list(sysroot.glob("*.core")):
             raise SystemExit("std was not rebuilt")
         return round(elapsed, 6)
@@ -49,11 +63,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("drivers", type=Path, nargs="+")
     parser.add_argument("--samples", type=int, default=5)
+    parser.add_argument("--std-samples", type=int,
+                        help="override --samples only for the cold std workload")
     cases = ["coerce", "ordinary", "std"]
-    parser.add_argument("--cases", nargs="+", choices=cases, default=cases)
+    parser.add_argument("--cases", nargs="+", choices=cases + ["fixed", "varied"], default=cases)
+    parser.add_argument("--timings", action="store_true", help="also time the Core checker in ms")
     args = parser.parse_args()
     bins = [p.resolve(strict=True) for p in args.drivers]
-    if args.samples < 1 or len(set(bins)) != len(bins):
+    if (args.samples < 1 or len(set(bins)) != len(bins)
+            or (args.std_samples is not None and args.std_samples < 1)):
         parser.error("supply distinct release drivers and a positive sample count")
     with tempfile.TemporaryDirectory() as tmp:
         roots = [Path(tmp) / str(i) for i in range(len(bins))]
@@ -63,13 +81,25 @@ def main():
                     if not root.is_dir():
                         run(driver, "ordinary", root)
             vals = [[] for _ in bins]
-            for i in range(args.samples):
+            checks = [[] for _ in bins]
+            samples = args.std_samples if kind == "std" and args.std_samples else args.samples
+            for i in range(samples):
                 for j in range(len(bins))[::1 if i % 2 == 0 else -1]:
-                    elapsed = run(bins[j], kind, roots[j] if kind != "std" else None)
+                    elapsed = run(bins[j], kind, roots[j] if kind != "std" else None,
+                                  checks[j] if args.timings else None)
                     vals[j].append(elapsed)
                     print(kind, bins[j], elapsed, flush=True)
+            if args.timings and kind != "std":
+                times = [statistics.median(c) for c in checks]
+                print(json.dumps(dict(stage="chapter13-check", workload=kind,
+                                      wall_ms=checks, median_ms=times,
+                                      ratio=[round(t / times[0], 4) for t in times])), flush=True)
             med = [statistics.median(v) for v in vals]
+            paired = [[b / a for a, b in zip(vals[0], v)] for v in vals]
             print(json.dumps(dict(workload=kind, drivers=list(map(str, bins)),
+                                  pairs=samples,
+                                  paired_median_ratio=[round(statistics.median(r), 4) for r in paired],
+                                  over_budget=[sum(t > 1.05 for t in r) for r in paired],
                                   cpu_seconds=vals, median=med,
                                   ratio=[round(m / med[0], 4) for m in med])), flush=True)
 

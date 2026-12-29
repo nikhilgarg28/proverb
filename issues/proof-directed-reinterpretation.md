@@ -105,3 +105,19 @@ symbolic arrays, overflow, private fields, joins and cuts. An independent
 temporary library returning identity unconditionally was rejected on a
 different pair by replay. Re-run the cost comparison before removing the
 control or migrating another operation.
+
+### 2026-12-29, hold the wider migration
+
+The [release comparison](../spikes/representation-proofs/compile_time.md)
+found a repeatable cost in the by-value pilot. A thousand calls converting
+arrays of distinct lengths cost 435 ms on #914 and 1,273 ms on the pilot.
+The ratio repeated at 2.91 times. Repeating one scalar conversion hid a
+34% increase in the Core check behind nearly unchanged end-to-end time.
+
+The requested performance review now blocks expansion. The recommendation
+is to keep the budget, test sharing the strategy's work across flat arrays
+and address the scalar overhead within this pilot. A test-only reduction
+in the supplied length information isolated the cost. Applying it to
+nested arrays indiscriminately lost an existing proof path. Neither the
+optimization nor any exemption is part of the build. The separate
+protected-parts gate remains open.

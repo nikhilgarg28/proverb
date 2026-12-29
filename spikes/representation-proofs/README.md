@@ -150,6 +150,10 @@ or an arbitrary foreign memory provider.
 
 ## Measuring migration cost
 
+[The by-value pilot](compile_time.md) records a repeatable regression
+on distinct array lengths, including the paired CPU and Core samples,
+the isolated cause and the limits of a possible optimization.
+
 Run `python3 spikes/representation-proofs/compile_time.py OLD NEW --samples 5`
 with two release `proverb` binaries, the first built from the commit pinned
 above. Both drivers check the same generated programs with one thread.
