@@ -395,6 +395,14 @@ when it is out of date.
 | [The length of a slice is a `usize` when the program runs too, and LLVM may rely on a slice having at most `isize::MAX` bytes](slice-lengths-are-usize.md) | 2026-12-25 09:59Z | `types.slice`, `core.check.len`, `mach.value.size`, the C, Cranelift and LLVM backends | — |
 | [`union Slot<T> { Uninit, Init(T) }`; one cell permission `Grant<T, a, f>` with `slot: Snap<Slot<T>>`; the memset operation is `write_bytes`](slot-union-and-grant.md) | 2026-12-18 04:58Z-06:08Z | `heap.grant`, `mach.model` | D157 |
 | [Between Proverb functions, arrays of `u8`, `u16` or `u32` of 9 to 32 bytes travel in vector registers](small-number-arrays-in-vector-registers.md) | 2026-12-25 05:26Z | `trust.abi.foreign` | — |
+| [The owner accepted RFC 0066 for static trait values](some-accepted.md) | 2026-12-12 18:58Z | `gen.some.type` | — |
+| [A hidden result type may depend only on generic parameters and Some has no logical binder](some-captures.md) | 2026-12-12 16:01Z | `gen.some.result` | — |
+| [Compile-time values carry their own hidden types and opaque names stay in their block in compile-time-only code](some-compile-time.md) | 2026-12-12 16:03Z | `gen.some.compile-time` | — |
+| [The type checker enforces opacity and Core sees the hidden types](some-core.md) | 2026-12-12 15:31Z | `gen.some.core` | — |
+| [The expected type hides a value implicitly without a constructor or pattern](some-hiding.md) | 2026-12-12 15:16Z | `gen.some.hide` | — |
+| [Some types may appear within parameter, result and let types](some-positions.md) | 2026-12-12 15:13Z | `gen.some.position` | — |
+| [Runtime results share an opaque type at the same generic arguments and compile-time-only calls get fresh ones](some-result-identity.md) | 2026-12-12 15:12Z | `gen.some.identity` | — |
+| [Trait method signatures use associated types and exclude Some](some-trait-methods.md) | 2026-12-12 16:04Z | `gen.some.position` | — |
 | [PROVISIONAL (agent): Require sortedness for natural slice search and return the last match among duplicates](sorted-slice-search.md) | 2026-12-22 | std::slice ordering and search | — |
 | [Decision 10: source prelude unchanged; `use std::logical::pow2;`](source-prelude-unchanged-pow2.md) | 2026-12-15 | ch16 | D94 |
 | [PROVISIONAL (agent): `Bytes::split_at` returns the second part's place and length before the two parts, `Bytes::join` gives the whole the length its caller names, and `Raw::release` returns the block's alignment, source and `Fresh` with its pointer](split-bytes-name-the-parts-first.md) | 2026-12-23 | `heap.bytes`, `env.fresh` | — |

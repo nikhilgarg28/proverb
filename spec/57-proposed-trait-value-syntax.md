@@ -25,7 +25,8 @@ tell a trait value type's argument from a closure's type. Name
 resolution does, by what the path before the `<` resolves to:
 
 - the prelude's `Any`, written as a type or as a constructor with type
-  arguments. It has exactly one argument, which has this form with a
+  arguments, or the prelude's `Some`, written as a type
+  ([gen.some.type](23-trait-values.md)). It has exactly one argument, which has this form with a
   result. Each entry is a binder of `gen.any.type`: a name, `:` and at
   least one bound. There is at least one entry. The
   names are in scope in the bounds and in the result, which is the body.
