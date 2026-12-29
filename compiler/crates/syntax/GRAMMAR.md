@@ -82,7 +82,7 @@ param       = attr* (`&` `mut`? `self` | `self` (`:` type)? | `mut`? name `:` ty
 result      = type | `(` list(name `:` type) `)`
 needs       = `needs` `(` list(contract) `)`
 gives       = `gives` `(` list(contract) `)`
-contract    = `..` | (`mut`? name `:`)? type (`if` expr)?
+contract    = `..` | (`mut`? name `:`)? type
 
 generics    = `<` list(attr* generic) `>`
 generic     = name (`:` bounds)? default? | `const` name `:` type default?
@@ -392,6 +392,12 @@ struct Aligned<T, const ALIGN: usize> {
 enum Maybe<T> {
     No,
     Yes(T),
+}
+
+#[repr(C, u8)]
+extern enum Event {
+    Closed,
+    Moved(i32, i32),
 }
 
 union Bits {

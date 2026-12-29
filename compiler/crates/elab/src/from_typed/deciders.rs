@@ -127,7 +127,7 @@ pub(super) fn of(st: &mut Store, goal: Tm) -> Option<Decider> {
             "Int.lt" => "Int.blt",
             _ => return None,
         };
-        (name, args.try_into().ok()?)
+        (name, args[..].try_into().ok()?)
     };
     let d = konst(st, name);
     Some(Decider(tm!(st, [d x y])))
@@ -140,6 +140,7 @@ mod tests {
     use super::*;
     use c::TmTree;
     use c::tree::{app, apps, bool_ty, bound, eq, id, var};
+    use std::sync::Arc;
 
     fn named(name: &str) -> TmTree {
         c::tree::c(name, &[])
@@ -151,15 +152,15 @@ mod tests {
 
     fn arrow(domain: TmTree, body: TmTree) -> TmTree {
         TmTree::Pi {
-            domain: Box::new(domain),
-            body: Box::new(body),
+            domain: Arc::new(domain),
+            body: Arc::new(body),
         }
     }
 
     fn lam(domain: TmTree, body: TmTree) -> TmTree {
         TmTree::Lam {
-            domain: Box::new(domain),
-            body: Box::new(body),
+            domain: Arc::new(domain),
+            body: Arc::new(body),
         }
     }
 

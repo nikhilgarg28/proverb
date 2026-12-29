@@ -116,14 +116,27 @@ def CTy.subst (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT →
   | .tuple ts ps => .tuple (substAll types tm lt ev ts) ps
   | .named n ts is es => .named n (substAll types tm lt ev ts) (is.map tm) (es.map ev)
   | .fnPtr ms ps r => .fnPtr ms (substAll types tm lt ev ps) (subst types tm lt ev r)
-  | .externFn ps r => .externFn (substAll types tm lt ev ps) (subst types tm lt ev r)
+  | .externFn ms ps r => .externFn ms (substAll types tm lt ev ps) (subst types tm lt ev r)
   | .assoc i n ts is es => .assoc i n (substAll types tm lt ev ts) (is.map tm) (es.map ev)
   | .param a => (types.lookup a).getD (.param a)
   | .const c => .const (c.subst types)
-  | .logical A => .logical (lt A)
+  | .logical A f => .logical (lt A) (substForm types tm lt ev f)
   | .any bs ls b => .any (substBinders types tm lt ev bs) (ls.map lt) (subst types tm lt ev b)
   | t => t
 termination_by structural t => t
+def CTy.substForm (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT → LT)
+    (ev : Ev Tm LT → Ev Tm LT := id) : Form Tm LT → Form Tm LT
+  | .plain => .plain
+  | .snap t => .snap (subst types tm lt ev t)
+  | .model t => .model (subst types tm lt ev t)
+  | .self t => .self (subst types tm lt ev t)
+  | .parts fs => .parts (substForms types tm lt ev fs)
+termination_by structural f => f
+def CTy.substForms (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT → LT)
+    (ev : Ev Tm LT → Ev Tm LT := id) : List (Form Tm LT) → List (Form Tm LT)
+  | [] => []
+  | f :: fs => substForm types tm lt ev f :: substForms types tm lt ev fs
+termination_by structural fs => fs
 def CTy.substBinders (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT → LT)
     (ev : Ev Tm LT → Ev Tm LT := id) :
     List (List (String × List (CTy Tm LT)) × Bool) → List (List (String × List (CTy Tm LT)) × Bool)
@@ -160,19 +173,32 @@ def CTy.instAny (d : Nat) (tys : List (CTy Tm LT)) (tm : Nat → Tm → Tm) (lt 
   | .tuple ts ps => .tuple (instAll d tys tm lt ev ts) ps
   | .named n ts is es => .named n (instAll d tys tm lt ev ts) (is.map (tm d)) (es.map ev)
   | .fnPtr ms ps r => .fnPtr ms (instAll d tys tm lt ev ps) (instAny d tys tm lt ev r)
-  | .externFn ps r => .externFn (instAll d tys tm lt ev ps) (instAny d tys tm lt ev r)
+  | .externFn ms ps r => .externFn ms (instAll d tys tm lt ev ps) (instAny d tys tm lt ev r)
   | .assoc i n ts is es => .assoc i n (instAll d tys tm lt ev ts) (is.map (tm d)) (es.map ev)
   | .param a =>
     match (List.range tys.length).find? (fun i => anyBinder d i == a) with
     | some i => tys.getD i (.param a)
     | none => .param a
-  | .logical A => .logical (lt d A)
+  | .logical A f => .logical (lt d A) (instForm d tys tm lt ev f)
   -- a nested trait value type's bounds stand inside its own binders, as
   -- its logical binders' types and its body do
   | .any bs ls b => .any (instBinders (d + 1) tys tm lt ev bs) (ls.map (lt (d + 1)))
       (instAny (d + 1) tys tm lt ev b)
   | t => t
 termination_by structural t => t
+def CTy.instForm (d : Nat) (tys : List (CTy Tm LT)) (tm : Nat → Tm → Tm) (lt : Nat → LT → LT)
+    (ev : Ev Tm LT → Ev Tm LT := id) : Form Tm LT → Form Tm LT
+  | .plain => .plain
+  | .snap t => .snap (instAny d tys tm lt ev t)
+  | .model t => .model (instAny d tys tm lt ev t)
+  | .self t => .self (instAny d tys tm lt ev t)
+  | .parts fs => .parts (instForms d tys tm lt ev fs)
+termination_by structural f => f
+def CTy.instForms (d : Nat) (tys : List (CTy Tm LT)) (tm : Nat → Tm → Tm) (lt : Nat → LT → LT)
+    (ev : Ev Tm LT → Ev Tm LT := id) : List (Form Tm LT) → List (Form Tm LT)
+  | [] => []
+  | f :: fs => instForm d tys tm lt ev f :: instForms d tys tm lt ev fs
+termination_by structural fs => fs
 def CTy.instAll (d : Nat) (tys : List (CTy Tm LT)) (tm : Nat → Tm → Tm) (lt : Nat → LT → LT)
     (ev : Ev Tm LT → Ev Tm LT := id) :
     List (CTy Tm LT) → List (CTy Tm LT)
@@ -206,12 +232,25 @@ def CTy.mapAt (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) (d : Nat)
   | .tuple ts ps => .tuple (mapTuple tm lt d ev ts) ps
   | .named n ts is es => .named n (mapAll tm lt d ev ts) (is.map (tm d)) (es.map (ev d))
   | .fnPtr ms ps r => .fnPtr ms (mapAll tm lt d ev ps) (mapAt tm lt d ev r)
-  | .externFn ps r => .externFn (mapAll tm lt d ev ps) (mapAt tm lt d ev r)
+  | .externFn ms ps r => .externFn ms (mapAll tm lt d ev ps) (mapAt tm lt d ev r)
   | .assoc i n ts is es => .assoc i n (mapAll tm lt d ev ts) (is.map (tm d)) (es.map (ev d))
-  | .logical A => .logical (lt d A)
+  | .logical A f => .logical (lt d A) (mapForm tm lt d ev f)
   | .any bs ls b => .any (mapBinders tm lt d ev bs) (ls.map (lt d)) (mapAt tm lt d ev b)
   | t => t
 termination_by structural t => t
+def CTy.mapForm (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) (d : Nat)
+    (ev : Nat → Ev Tm LT → Ev Tm LT := fun _ e => e) : Form Tm LT → Form Tm LT
+  | .plain => .plain
+  | .snap t => .snap (mapAt tm lt d ev t)
+  | .model t => .model (mapAt tm lt d ev t)
+  | .self t => .self (mapAt tm lt d ev t)
+  | .parts fs => .parts (mapForms tm lt d ev fs)
+termination_by structural f => f
+def CTy.mapForms (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) (d : Nat)
+    (ev : Nat → Ev Tm LT → Ev Tm LT := fun _ e => e) : List (Form Tm LT) → List (Form Tm LT)
+  | [] => []
+  | f :: fs => mapForm tm lt d ev f :: mapForms tm lt d ev fs
+termination_by structural fs => fs
 def CTy.mapTuple (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) (d : Nat)
     (ev : Nat → Ev Tm LT → Ev Tm LT := fun _ e => e) :
     List (CTy Tm LT) → List (CTy Tm LT)
@@ -246,7 +285,7 @@ def CTy.indicesOf : CTy Tm LT → List Tm
   | .ptr t | .array t _ | .slice t => indicesOf t
   | .tuple ts .. => indicesOfAll ts
   | .named _ ts is _ | .assoc _ _ ts is _ => indicesOfAll ts ++ is
-  | .fnPtr _ ps r | .externFn ps r => indicesOfAll ps ++ indicesOf r
+  | .fnPtr _ ps r | .externFn _ ps r => indicesOfAll ps ++ indicesOf r
   | _ => []
 termination_by structural t => t
 def CTy.indicesOfAll : List (CTy Tm LT) → List Tm
@@ -282,10 +321,10 @@ def CTy.putIndices : CTy Tm LT → List Tm → CTy Tm LT × List Tm
     let (ps, vs) := putIndicesAll ps vs
     let (r, vs) := putIndices r vs
     (.fnPtr ms ps r, vs)
-  | .externFn ps r, vs =>
+  | .externFn ms ps r, vs =>
     let (ps, vs) := putIndicesAll ps vs
     let (r, vs) := putIndices r vs
-    (.externFn ps r, vs)
+    (.externFn ms ps r, vs)
   | t, vs => (t, vs)
 termination_by structural t => t
 def CTy.putIndicesAll : List (CTy Tm LT) → List Tm → List (CTy Tm LT) × List Tm
@@ -323,12 +362,21 @@ def CTy.mentions (a : String) (tm : Tm → Bool) (lt : LT → Bool) : CTy Tm LT 
   | .const c => c.mentions a
   | .tuple ts .. => mentionsAll a tm lt ts
   | .named _ ts is _ | .assoc _ _ ts is _ => mentionsAll a tm lt ts || is.any tm
-  | .fnPtr _ ps r | .externFn ps r => mentionsAll a tm lt ps || mentions a tm lt r
+  | .fnPtr _ ps r | .externFn _ ps r => mentionsAll a tm lt ps || mentions a tm lt r
   | .param b => a == b
-  | .logical A => lt A
+  | .logical A f => lt A || mentionsForm a tm lt f
   | .any bs ls b => mentionsBinders a tm lt bs || ls.any lt || mentions a tm lt b
   | _ => false
 termination_by structural t => t
+def CTy.mentionsForm (a : String) (tm : Tm → Bool) (lt : LT → Bool) : Form Tm LT → Bool
+  | .plain => false
+  | .snap t | .model t | .self t => mentions a tm lt t
+  | .parts fs => mentionsForms a tm lt fs
+termination_by structural f => f
+def CTy.mentionsForms (a : String) (tm : Tm → Bool) (lt : LT → Bool) : List (Form Tm LT) → Bool
+  | [] => false
+  | f :: fs => mentionsForm a tm lt f || mentionsForms a tm lt fs
+termination_by structural fs => fs
 def CTy.mentionsAll (a : String) (tm : Tm → Bool) (lt : LT → Bool) : List (CTy Tm LT) → Bool
   | [] => false
   | t :: ts => mentions a tm lt t || mentionsAll a tm lt ts
@@ -345,6 +393,9 @@ def CTy.mentionsBounds (a : String) (tm : Tm → Bool) (lt : LT → Bool) :
 termination_by structural bs => bs
 end
 
+def Form.mentions (a : String) (tm : Tm → Bool) (lt : LT → Bool) (f : Form Tm LT) : Bool :=
+  CTy.mentionsForm a tm lt f
+
 /-- A bound with the type parameters in its arguments replaced. -/
 def Bound.subst (b : Bound Tm LT) (types : List (String × CTy Tm LT)) : Bound Tm LT :=
   { b with args := b.args.map (CTy.subst types id id),
@@ -356,9 +407,9 @@ def CTy.unsized : CTy Tm LT → Bool
   | _ => false
 
 def CTy.isLogical : CTy Tm LT → Bool
-  | .logical _ => true
+  | .logical .. => true
   -- a logical trait value type (`core.any.held`)
-  | .any _ _ (.logical _) => true
+  | .any _ _ (.logical ..) => true
   | _ => false
 
 /-- A payload's values in the order of its types `Us`: the runtime values
@@ -620,6 +671,10 @@ structure Decls (Tm LT : Type) where
   the right to use one object that foreign code made, with the duty to end it,
   or a box of an object of Proverb. -/
   owner : CTy Tm LT → Prop := fun _ => False
+  /-- What foreign code gets as a struct of a tag and a union
+  (`foreign.result`): an enum such as `Option` or `Result` over what may be a
+  result itself. -/
+  tagged : CTy Tm LT → Prop := fun _ => False
   /-- A value of the type exists only in checking: a Phantom type
   (`fn.erase.body`, `types.class.phantom`). -/
   erasable : CTy Tm LT → Prop
@@ -631,6 +686,9 @@ structure Decls (Tm LT : Type) where
   /-- A Phantom type (`types.class.phantom`): its
   values have no runtime representation (`erase.phantom`). -/
   phantom : CTy Tm LT → Prop := fun _ => False
+  /-- A type argument, given the logical context, has an exact type
+  (`core.type.exact`). -/
+  exact : List (String × LT) → CTy Tm LT → Prop := fun _ _ => True
   /-- A runtime type with its associated types replaced where they are
   known (`core.check.trait`): what `logic.transport` reads indices from. -/
   norm : CTy Tm LT → CTy Tm LT := id
@@ -851,6 +909,10 @@ structure State (Tm LT : Type) where
   /-- The module of the function being checked (`FnSig.module`), against
   which sealed structs are closed (`perm.struct`). -/
   module : Option String := none
+
+/-- The listed place, which evaluates no index. -/
+def _root_.Proverb.CoreSpec.Listed.resolved (xv : Listed Tm) : RPlace Tm :=
+  ⟨.loc xv.place, xv.fields.map .field⟩
 
 /-- A join point's or loop's signature, with the state at its statement and
 the plain locals that merge as unavailable (`core.check.join`,
@@ -1199,7 +1261,10 @@ def Instantiates (L : List (String × LT)) (typeParams : List (TyParam Tm LT)) (
   (∀ e ∈ ((typeParams.zip f.types).flatMap fun e => e.1.bounds.map fun b => (e.2, b)).zip (f.ownEvidence typeParams),
     D.proves e.2 e.1.1 (K.substBound σ e.1.2)) ∧
   -- a parameter bounded `Phantom` takes a Phantom type (`types.class.phantom`)
-  (∀ e ∈ typeParams.zip f.types, e.1.phantom = true → D.phantom e.2)
+  (∀ e ∈ typeParams.zip f.types, e.1.phantom = true → D.phantom e.2) ∧
+  -- a type parameter brings the exact type of its argument
+  -- (`core.type.exact`)
+  (∀ T ∈ f.types, D.exact L T)
 
 mutual
 /-- `p` names the resolved place `rp`, of type `T` with content `c`
@@ -1243,6 +1308,8 @@ inductive PlaceOk : State Tm LT → Place Tm LT → RPlace Tm → CTy Tm LT → 
 
 /-- `core.check.move`, `core.check.copy`, `core.check.literal`,
 `core.check.fn-address`: `o` has type `T` and value `t`, and leaves `S'`. A
+C-ABI function that takes a right has no address, since foreign code passes
+none. A
 place whose type is a permission type is never moved, and a place inside a
 whole value is not either: `Writes` moves out only a local or a field of an
 open place. -/
@@ -1261,12 +1328,13 @@ inductive OperandOk : State Tm LT → Operand Tm LT → CTy Tm LT → Tm → Sta
       OperandOk S (.param n) (.int D.usize false true) (K.constParam n) S
   | fnAddr {S g types indices es sig R σ} :
       D.sig (.fn g) es = some sig → sig.erased = false → sig.needs = [] → sig.gives = [] →
-      sig.ret = .owned R →
+      sig.ret = .owned R → (sig.cAbi = true → ∀ q ∈ sig.params, ¬ D.lendable q.2.2) →
       Instantiates K D S.logic sig.typeParams sig.generic ⟨.fn g, types, indices, es⟩ σ →
       ClosedArgs K S sig ⟨.fn g, types, indices, es⟩ →
       OperandOk S (.fnAddr g types indices es)
         (if sig.cAbi then
-          .externFn (sig.params.map fun q => K.substTy σ q.2.2) (K.substTy σ R)
+          .externFn (sig.params.map fun q => q.2.1) (sig.params.map fun q => K.substTy σ q.2.2)
+            (K.substTy σ R)
         else
           .fnPtr (sig.params.map fun q => q.2.1) (sig.params.map fun q => K.substTy σ q.2.2)
             (K.substTy σ R))

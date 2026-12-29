@@ -1,5 +1,9 @@
 // The origin of blocks that lie in a value: the implementation of
 // inline.prvb.
+
+// No allocator: the type that names the bytes that lie in a value.
+struct Inline {}
+
 logic fn origin() -> AllocId {
-    AllocId::named(1)
+    AllocId::of<Inline>()
 }

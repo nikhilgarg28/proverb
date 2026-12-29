@@ -5,8 +5,7 @@ open Lean Proverb.ProofKernel
 prelude names admitted by ProofKernel.expression; no source declaration is
 added unchecked. -/
 def main : IO Unit := do
-  initSearchPath (← findSysroot)
-  let env ← importModules #[{module := `Init}] {}
+  let env ← Proverb.ProofKernel.initial
   let input ← IO.getStdin
   let output ← IO.getStdout
   repeat

@@ -7,14 +7,16 @@
 //! index of a `Value::Call` or `Operand::Function` is an index into
 //! `callees`.
 
+use proverb_core::chapter13::lookup::declared;
 use proverb_core::chapter13::{self as c, Arg as CArg, Callee, Const, FnResult, Mode as CMode, Ty};
-use proverb_core::intern::FxMap;
+use proverb_core::intern::{FxMap, Name};
 
+pub(crate) mod result;
 mod shared;
 
 use super::limits::limits;
-use super::ty::{EvSubst, RTy, Subst, bind};
-use super::{Cx, Instance, InstanceKey, trait_decl, unsupported};
+use super::ty::{EvSubst, RTy, RTyKind, Subst, bind};
+use super::{Cx, Instance, InstanceKey, Key, trait_decl, unsupported};
 use crate::ir::*;
 use crate::{IntegerValue, Result};
 pub(crate) use shared::{Constraints, byte_ptr, thunk_abi};
@@ -39,18 +41,30 @@ impl Lowered {
     }
 }
 
+/// A table at a concrete type, with the type's evidence for the table's
+/// trait (`core.check.evidence`).
+pub(crate) type TableAt = (super::Table, Ty, Vec<c::Ev>);
+
 /// Ordered local indices for one instance. Relocation reads these tables
 /// without changing them. Only the function needs a writable copy.
 #[derive(PartialEq, Eq)]
 pub(crate) struct LocalSlots {
     /// Computed once by the lowering worker and retained across live relinks.
     pub(crate) generated_symbol: Option<[u8; 32]>,
+    /// The name of the generic import that it is an instance of
+    /// ([`crate::Program::imported_instances`]).
+    pub(crate) imported: Option<String>,
     pub(crate) data: Vec<Data>,
     pub(crate) types: Vec<RTy>,
     pub(crate) callees: Vec<Instance>,
-    /// The member tables it refers to, by trait and concrete type, each
-    /// with the type's evidence for its trait (`core.check.evidence`).
-    pub(crate) tables: Vec<(super::Table, Ty, Vec<c::Ev>)>,
+    /// The member tables it refers to.
+    pub(crate) tables: Vec<TableAt>,
+    /// What tells the concrete type of each of `tables` apart, computed by
+    /// the lowering worker too.
+    pub(crate) receivers: Vec<super::ClosedType>,
+    /// The members it calls through a table given at run time, each once:
+    /// the trait and the entry's position.
+    pub(crate) members: Vec<(Name, usize)>,
 }
 
 /// What a name stands for.
@@ -60,13 +74,37 @@ enum Bind {
     Place(Place, Ty),
     /// A borrowed tuple: one place per component, none for a logical one.
     Split(Vec<Option<Place>>, Ty),
-    /// A nested shared tuple. Its leaves remain separate addresses.
+    /// A nested borrowed tuple. Its leaves remain separate addresses.
     Group(Vec<Bind>, Ty),
     /// Something of a logical type.
     Erased(Ty),
     /// In a shared body, a place of a type that mentions a type parameter:
     /// the local holding its address (`shared`).
     Dyn(LocalId, Ty),
+}
+
+/// The leaves of a nested borrowed tuple, each beside the part of `whole`, a
+/// value of the same type in one place, that belongs to it.
+fn group_leaves(parts: &[Bind], whole: &Place) -> Vec<(Place, Place)> {
+    let mut leaves = vec![];
+    let runtime = parts.iter().filter(|b| !matches!(b, Bind::Erased(_)));
+    for (i, b) in runtime.enumerate() {
+        let from = whole.clone().then(Proj::Field(i));
+        match b {
+            Bind::Group(bs, _) => leaves.extend(group_leaves(bs, &from)),
+            Bind::Place(p, _) => leaves.push((p.clone(), from)),
+            // `read_group` and `lend_places` refuse any other leaf
+            _ => {}
+        }
+    }
+    leaves
+}
+
+fn lend(mode: CMode, p: Place) -> Arg {
+    match mode {
+        CMode::Mut => Arg::Mutable(p),
+        _ => Arg::Shared(p),
+    }
 }
 
 impl Bind {
@@ -87,11 +125,15 @@ const FULL: Proj = Proj::Payload {
     field: 0,
 };
 
+/// The parts of tuples that a call wrote to a copy: each part's own place, and
+/// where its new value is.
+type Copied = Vec<(Place, Place)>;
+
 /// A place of the core, lowered.
 enum PlaceL {
     Whole(Place, Ty),
     Split(Vec<Option<Place>>, Ty),
-    /// A nested shared tuple. Its leaves remain separate addresses.
+    /// A nested borrowed tuple. Its leaves remain separate addresses.
     Group(Vec<Bind>, Ty),
     /// The payload of a variant: the enum's place, the variant, its payload.
     Payload(Place, usize, Vec<Ty>),
@@ -115,7 +157,7 @@ struct Fx<'a, 'p> {
     types: Vec<RTy>,
     type_ids: FxMap<RTy, usize>,
     callees: Vec<Instance>,
-    callee_ids: FxMap<InstanceKey, usize>,
+    callee_ids: FxMap<Key, usize>,
     names: FxMap<String, Bind>,
     labels: FxMap<String, usize>,
     next_label: usize,
@@ -131,7 +173,8 @@ struct Fx<'a, 'p> {
     params: Vec<c::TyParam>,
     evs: EvSubst,
     data: Vec<Data>,
-    tables: Vec<(super::Table, Ty, Vec<c::Ev>)>,
+    tables: Vec<TableAt>,
+    members: Vec<(Name, usize)>,
 }
 
 fn tuple_index(f: &str) -> Result<usize> {
@@ -154,7 +197,7 @@ impl Fx<'_, '_> {
         if let Some(id) = self.type_ids.get(&t) {
             return TypeId(*id);
         }
-        self.types.push(t.clone());
+        self.types.push(t);
         self.type_ids.insert(t, self.types.len() - 1);
         TypeId(self.types.len() - 1)
     }
@@ -198,25 +241,45 @@ impl Fx<'_, '_> {
                 "a primitive operation used as a function value",
             ));
         }
-        let rts = types
-            .iter()
-            .map(|t| self.rty(t))
-            .collect::<Result<Vec<_>>>()?;
+        let (arguments, chosen) = self.cx.instance_at(&types, &evidence)?;
         let key = InstanceKey::Function {
-            name: name.to_string(),
-            arguments: rts,
+            name: name.into(),
+            arguments,
+            chosen,
         };
-        if let Some(id) = self.callee_ids.get(&key) {
-            return Ok(*id);
+        Ok(self.callee_id(name, types, evidence, key))
+    }
+
+    /// The number of a callee, which the first call of it gives.
+    fn callee_id(
+        &mut self,
+        name: &str,
+        types: Vec<Ty>,
+        evidence: Vec<c::Ev>,
+        key: impl Into<Key>,
+    ) -> usize {
+        let (key, callees) = (key.into(), &mut self.callees);
+        *self.callee_ids.entry(key).or_insert_with(|| {
+            callees.push(Instance::new(name, types, evidence, key));
+            callees.len() - 1
+        })
+    }
+
+    /// The function that foreign code calls for the `extern fn` or the
+    /// imported function `name` of the signature `sig`.
+    fn foreign_callee(
+        &mut self,
+        name: &str,
+        sig: &c::FnSig,
+        types: Vec<Ty>,
+        evidence: Vec<c::Ev>,
+    ) -> Result<usize> {
+        if self.cx.body(name).is_none() || !result::converts(self.cx, sig)? {
+            return self.callee(name, types, evidence);
         }
-        self.callees.push(Instance {
-            name: name.to_string(),
-            types,
-            key: key.clone(),
-            evidence,
-        });
-        self.callee_ids.insert(key, self.callees.len() - 1);
-        Ok(self.callees.len() - 1)
+        let (arguments, chosen) = self.cx.instance_at(&types, &evidence)?;
+        let key = result::key(name, arguments, chosen);
+        Ok(self.callee_id(name, types, evidence, key))
     }
 
     // ---- places and operands ----
@@ -263,7 +326,7 @@ impl Fx<'_, '_> {
                     // A `str` place is its bytes as a slice; the static
                     // stores them as an array.
                     Some(value) => {
-                        let tmp = self.temp(RTy::Str);
+                        let tmp = self.temp(RTy::str());
                         self.emit(Stmt::Assign(
                             Place::local(tmp),
                             Value::Range(
@@ -324,9 +387,7 @@ impl Fx<'_, '_> {
                     let j = tuple_index(f)?;
                     self.dyn_payload_field(l, &t, v, j)?
                 }
-                PlaceL::Erased(_) => PlaceL::Erased(Ty::Logical {
-                    ty: c::LogicalTy::None,
-                }),
+                PlaceL::Erased(_) => PlaceL::Erased(Ty::logical(c::LogicalTy::None)),
             },
             c::Place::Elem { p, index, .. } => {
                 let base = self.place(p)?;
@@ -369,9 +430,9 @@ impl Fx<'_, '_> {
                 let (slice, rt) = match &t {
                     Ty::Array { elem, .. } | Ty::Slice { elem } => (
                         Ty::Slice { elem: elem.clone() },
-                        RTy::Slice(Box::new(self.rty(elem)?)),
+                        RTy::slice(self.rty(elem)?),
                     ),
-                    Ty::Str => (Ty::Str, RTy::Str),
+                    Ty::Str => (Ty::Str, RTy::str()),
                     _ => return Err(unsupported("a range of a value that is not an array")),
                 };
                 let lo = self.index(lo)?;
@@ -511,7 +572,7 @@ impl Fx<'_, '_> {
                         .flatten()
                         .map(|p| Operand::Read(p.clone()))
                         .collect();
-                    let tmp = self.temp(rt.clone());
+                    let tmp = self.temp(rt);
                     let sid = self.type_id(rt).0;
                     self.emit(Stmt::Assign(Place::local(tmp), Value::Struct(sid, ops)));
                     Some(Operand::Read(Place::local(tmp)))
@@ -530,10 +591,7 @@ impl Fx<'_, '_> {
                 // The program's type table holds every integer type an
                 // operand has, even one no local has.
                 if let Const::Int { width, signed, .. } = c {
-                    self.type_id(RTy::Int {
-                        bits: *width,
-                        signed: *signed,
-                    });
+                    self.type_id(RTy::int(*width, *signed));
                 }
                 Some(constant(c)?)
             }
@@ -546,7 +604,11 @@ impl Fx<'_, '_> {
             } => {
                 let types = types.iter().map(|t| self.close(t)).collect();
                 let evidence = evidence.iter().map(|e| self.close_evidence(e)).collect();
-                Some(Operand::Function(self.callee(g, types, evidence)?))
+                let sig = self.read_sig(g);
+                Some(match sig.filter(|sig| sig.c_abi) {
+                    Some(sig) => Operand::ForeignFn(self.foreign_callee(g, &sig, types, evidence)?),
+                    None => Operand::Function(self.callee(g, types, evidence)?),
+                })
             }
         })
     }
@@ -596,7 +658,131 @@ impl Fx<'_, '_> {
         Ok(out)
     }
 
-    // A by-value read of a shared tuple reconstructs its nested value.
+    /// The arguments of a call of `g`, whose signature is `sig` at the call,
+    /// and what to write back after it.
+    fn call_args(&mut self, g: &str, sig: &c::FnSig, args: &[CArg]) -> Result<(Vec<Arg>, Copied)> {
+        let mut back = vec![];
+        if !sig.c_abi {
+            return Ok((self.args(&sig.params, args)?, back));
+        }
+        let declared = self.read_sig(g);
+        let declared = declared.ok_or_else(|| unsupported("a C function with no signature"))?;
+        if sig.params.len() != args.len() {
+            return Err(unsupported("a call with the wrong number of arguments"));
+        }
+        let mut out = vec![];
+        for (((_, (mode, t)), (_, (_, d))), a) in sig.params.iter().zip(&declared.params).zip(args)
+        {
+            if one_address(*mode, d) {
+                self.address_arg(*mode, t, a, &mut out, &mut back)?;
+            } else {
+                self.arg(*mode, t, a, &mut out)?;
+            }
+        }
+        Ok((out, back))
+    }
+
+    /// The function that calls through a pointer of the closed `extern fn` type
+    /// `t`.
+    fn foreign_call(&mut self, t: &Ty) -> Result<usize> {
+        let key = InstanceKey::ForeignCall(self.cx.closed_type(t, &[])?);
+        Ok(self.callee_id(super::FOREIGN_CALL, vec![t.clone()], vec![], key))
+    }
+
+    /// The value of a call that gives a `t`, after which each place of `back`
+    /// gets what the call left in the tuple that stood for it
+    /// ([`Fx::joined`]).
+    fn written_back(&mut self, call: Value, t: RTy, back: Copied) -> Value {
+        if back.is_empty() {
+            return call;
+        }
+        let value = Place::local(self.temp(t));
+        self.emit(Stmt::Assign(value.clone(), call));
+        for (to, p) in back {
+            self.emit(Stmt::Assign(to, Value::Use(Operand::Read(p))));
+        }
+        Value::Use(Operand::Read(value))
+    }
+
+    /// Lend one place by the one address that a C function takes for it
+    /// ([`one_address`]). A tuple whose parts lie apart is copied for the call.
+    fn address_arg(
+        &mut self,
+        mode: CMode,
+        t: &Ty,
+        a: &CArg,
+        out: &mut Vec<Arg>,
+        back: &mut Copied,
+    ) -> Result<()> {
+        let lent = match a {
+            CArg::Shr { p } | CArg::Mut { p } => match self.place(p)? {
+                PlaceL::Whole(path, pt) if self.rty(&pt)?.is_runtime() => path,
+                PlaceL::Whole(..) | PlaceL::Erased(_) => self.empty_place(),
+                PlaceL::Split(parts, _) => {
+                    self.joined(mode, t, parts.into_iter().flatten().collect(), back)?
+                }
+                PlaceL::Group(bs, _) => match self.read_group(&bs, t)? {
+                    Some(Operand::Read(p)) => p,
+                    _ => self.empty_place(),
+                },
+                _ => return Err(unsupported("lending a part of a value to C")),
+            },
+            CArg::Group { ps, .. } | CArg::Shrs { ps } | CArg::Muts { ps } => {
+                let mut parts = vec![];
+                for p in ps {
+                    match self.place(p)? {
+                        PlaceL::Whole(path, pt) => {
+                            if self.rty(&pt)?.is_runtime() {
+                                parts.push(path);
+                            }
+                        }
+                        PlaceL::Erased(_) => {}
+                        _ => return Err(unsupported("lending parts of a value to C")),
+                    }
+                }
+                self.joined(mode, t, parts, back)?
+            }
+            CArg::Val { .. } => return Err(unsupported("a value where C takes an address")),
+        };
+        out.push(match mode {
+            CMode::Mut => Arg::Mutable(lent),
+            _ => Arg::Shared(lent),
+        });
+        Ok(())
+    }
+
+    /// A place of no bytes, for a value that does not exist at run time.
+    fn empty_place(&mut self) -> Place {
+        let place = Place::local(self.temp(RTy::unit()));
+        self.emit(Stmt::Assign(place.clone(), Value::Use(Operand::Unit)));
+        place
+    }
+
+    /// A tuple of the type `t` with the values of `parts`, which go back to
+    /// their places after a call that may write them.
+    fn joined(
+        &mut self,
+        mode: CMode,
+        t: &Ty,
+        parts: Vec<Place>,
+        back: &mut Copied,
+    ) -> Result<Place> {
+        let rt = self.rty(t)?;
+        if rt == RTy::unit() || !rt.is_runtime() {
+            return Ok(self.empty_place());
+        }
+        let tuple = Place::local(self.temp(rt.clone()));
+        let sid = self.type_id(rt).0;
+        let values = parts.iter().cloned().map(Operand::Read).collect();
+        self.emit(Stmt::Assign(tuple.clone(), Value::Struct(sid, values)));
+        if mode == CMode::Mut {
+            let fields = parts.into_iter().enumerate();
+            back.extend(fields.map(|(i, p)| (p, tuple.clone().then(Proj::Field(i)))));
+        }
+        Ok(tuple)
+    }
+
+    // A by-value read of a borrowed tuple reconstructs its nested value.
     // Forwarding a loan instead passes the original leaf addresses.
     fn read_group(&mut self, parts: &[Bind], t: &Ty) -> Result<Option<Operand>> {
         let rt = self.rty(t)?;
@@ -609,33 +795,35 @@ impl Fx<'_, '_> {
                 Bind::Place(p, _) => ops.push(Operand::Read(p.clone())),
                 Bind::Group(bs, ty) => ops.extend(self.read_group(bs, ty)?),
                 Bind::Erased(_) => {}
-                _ => return Err(unsupported("a non-concrete shared tuple leaf")),
+                _ => return Err(unsupported("a non-concrete leaf of a borrowed tuple")),
             }
         }
-        let tmp = self.temp(rt.clone());
+        let tmp = self.temp(rt);
         let sid = self.type_id(rt).0;
         self.emit(Stmt::Assign(Place::local(tmp), Value::Struct(sid, ops)));
         Ok(Some(Operand::Read(Place::local(tmp))))
     }
 
-    fn shared_places(&mut self, place: PlaceL, out: &mut Vec<Arg>) -> Result<()> {
+    /// The arguments that lend `place` in `mode`. A tuple is lent as its
+    /// parts, however deep they lie: parts of one place, or places apart.
+    fn lend_places(&mut self, mode: CMode, place: PlaceL, out: &mut Vec<Arg>) -> Result<()> {
         match place {
             PlaceL::Erased(_) => {}
             PlaceL::Group(bs, _) => {
                 for b in bs {
-                    self.shared_places(b.as_place(), out)?;
+                    self.lend_places(mode, b.as_place(), out)?;
                 }
             }
             PlaceL::Split(ps, Ty::Tuple { elems, .. }) => {
                 if elems.is_empty() {
                     // A forwarded unit parameter has no incoming slot.
-                    let place = Place::local(self.temp(RTy::Tuple(vec![])));
+                    let place = Place::local(self.temp(RTy::unit()));
                     self.emit(Stmt::Assign(place.clone(), Value::Use(Operand::Unit)));
-                    out.push(Arg::Shared(place));
+                    out.push(lend(mode, place));
                 }
                 for (p, t) in ps.into_iter().zip(elems) {
                     if let Some(p) = p {
-                        self.shared_places(PlaceL::Whole(p, t), out)?;
+                        self.lend_places(mode, PlaceL::Whole(p, t), out)?;
                     }
                 }
             }
@@ -643,7 +831,8 @@ impl Fx<'_, '_> {
                 let mut i = 0;
                 for t in elems {
                     if self.rty(&t)?.is_runtime() {
-                        self.shared_places(
+                        self.lend_places(
+                            mode,
                             PlaceL::Whole(path.clone().then(Proj::Field(i)), t),
                             out,
                         )?;
@@ -653,88 +842,39 @@ impl Fx<'_, '_> {
             }
             PlaceL::Whole(p, t) => {
                 if self.rty(&t)?.is_runtime() {
-                    out.push(Arg::Shared(p));
+                    out.push(lend(mode, p));
                 }
             }
-            _ => return Err(unsupported("a non-concrete shared tuple leaf")),
+            _ => return Err(unsupported("a non-concrete leaf of a borrowed tuple")),
         }
         Ok(())
     }
 
     fn arg(&mut self, mode: CMode, t: &Ty, a: &CArg, out: &mut Vec<Arg>) -> Result<()> {
-        let lend = |p: Place| match mode {
-            CMode::Mut => Arg::Mutable(p),
-            _ => Arg::Shared(p),
-        };
         match (mode, a) {
             (CMode::Val, CArg::Val { o }) => {
                 if let Some(o) = self.operand(o)? {
                     out.push(Arg::Value(o));
                 }
             }
-            (CMode::Shr, CArg::Group { ps, .. } | CArg::Shrs { ps }) => {
+            (CMode::Shr, CArg::Group { ps, .. } | CArg::Shrs { ps })
+            | (CMode::Mut, CArg::Muts { ps }) => {
                 for p in ps {
                     let place = self.place(p)?;
-                    self.shared_places(place, out)?;
-                }
-            }
-            (CMode::Shr, CArg::Shr { p }) if matches!(t,Ty::Tuple{elems,..} if !elems.is_empty()) =>
-            {
-                let place = self.place(p)?;
-                self.shared_places(place, out)?;
-            }
-            (CMode::Mut, CArg::Muts { ps }) => {
-                let Ty::Tuple { elems, .. } = t else {
-                    return Err(unsupported("a tuple of places for a parameter not a tuple"));
-                };
-                for (p, et) in ps.iter().zip(elems) {
-                    if !self.rty(et)?.is_runtime() {
-                        continue;
-                    }
-                    let PlaceL::Whole(path, _) = self.place(p)? else {
-                        return Err(unsupported("a part of a tuple of places that is not whole"));
-                    };
-                    out.push(lend(path));
+                    self.lend_places(mode, place, out)?;
                 }
             }
             (CMode::Shr | CMode::Mut, CArg::Shr { p } | CArg::Mut { p }) => {
-                let place = self.place(p)?;
-                match (t, place) {
-                    (_, PlaceL::Erased(_)) => {}
-                    (Ty::Tuple { elems, .. }, PlaceL::Whole(path, _)) => {
-                        let rts = elems
-                            .iter()
-                            .map(|t| self.rty(t))
-                            .collect::<Result<Vec<_>>>()?;
-                        for (i, rt) in rts.iter().enumerate() {
-                            if rt.is_runtime() {
-                                let at = path.clone().then(Proj::Field(runtime_position(&rts, i)));
-                                out.push(lend(at.clone()));
-                            }
-                        }
-                    }
-                    (Ty::Tuple { .. }, PlaceL::Split(parts, _)) => {
-                        for p in parts.iter().flatten() {
-                            out.push(lend(p.clone()));
-                        }
-                    }
-                    (_, PlaceL::Whole(path, pt)) => {
-                        if self.rty(&pt)?.is_runtime() {
-                            out.push(lend(path.clone()));
-                        }
-                    }
-                    (
-                        _,
-                        PlaceL::Group(..)
-                        | PlaceL::Split(..)
-                        | PlaceL::Payload(..)
-                        | PlaceL::DynPayload(..),
-                    ) => {
-                        return Err(unsupported("lending a split place or a payload"));
+                match (t, self.place(p)?) {
+                    // the empty tuple has no part to lend
+                    (Ty::Tuple { elems, .. }, _) if elems.is_empty() => {}
+                    (_, PlaceL::Payload(..) | PlaceL::DynPayload(..)) => {
+                        return Err(unsupported("lending a payload"));
                     }
                     (_, PlaceL::Dyn(..)) => {
                         return Err(unsupported("lending a place of a generic type"));
                     }
+                    (_, place) => self.lend_places(mode, place, out)?,
                 }
             }
             _ => {
@@ -747,9 +887,9 @@ impl Fx<'_, '_> {
     }
 
     /// The target is the `abort` intrinsic (`Intrinsic::Abort`).
-    fn aborts(&self, f: &c::Target) -> bool {
+    fn aborts(&mut self, f: &c::Target) -> bool {
         matches!(&f.callee, Callee::Fn { g }
-            if self.cx.signature(g).is_some_and(|s| s.intrinsic == Some(c::Intrinsic::Abort)))
+            if self.read_sig(g).is_some_and(|s| s.intrinsic == Some(c::Intrinsic::Abort)))
     }
 
     /// The call's value, or nothing for a call of an erased function.
@@ -799,7 +939,17 @@ impl Fx<'_, '_> {
                 Operand::AlignOf(id)
             })));
         }
-        let args = self.args(&sig.params, args)?;
+        let (args, back) = self.call_args(&g, &sig, args)?;
+        if !back.is_empty() {
+            let result = result_rty(self.cx, &sig.ret)?;
+            let value = self.temp(result);
+            let call = Value::Call(self.callee(&g, types, evs)?, args);
+            self.emit(Stmt::Assign(Place::local(value), call));
+            for (to, from) in back {
+                self.emit(Stmt::Assign(to, Value::Use(Operand::Read(from))));
+            }
+            return Ok(Some(Value::Use(Operand::Read(Place::local(value)))));
+        }
         if let Some(i) = sig.intrinsic {
             let ins: Vec<Ty> = sig.params.iter().map(|q| q.1.1.clone()).collect();
             return self.intrinsic(i, &ins, &sig.ret, args).map(Some);
@@ -839,18 +989,8 @@ impl Fx<'_, '_> {
 
     /// The instance of the drop glue of the closed type `t`.
     fn glue(&mut self, t: &Ty) -> Result<usize> {
-        let key = InstanceKey::Glue(self.rty(t)?);
-        if let Some(id) = self.callee_ids.get(&key) {
-            return Ok(*id);
-        }
-        self.callees.push(Instance {
-            name: crate::chapter13::GLUE.to_string(),
-            types: vec![t.clone()],
-            key: key.clone(),
-            evidence: vec![],
-        });
-        self.callee_ids.insert(key, self.callees.len() - 1);
-        Ok(self.callees.len() - 1)
+        let key = InstanceKey::Glue(self.cx.closed_type(t, &[])?);
+        Ok(self.callee_id(super::GLUE, vec![t.clone()], vec![], key))
     }
 
     /// The glue's work on the value at `p`, of the closed type `t` that has
@@ -859,9 +999,9 @@ impl Fx<'_, '_> {
     /// element that has cleanup, in order; for an enum, that of the fields of
     /// the variant it holds.
     fn glue_body(&mut self, p: Place, t: &Ty) -> Result<StmtId> {
-        let unit = self.type_id(RTy::Tuple(vec![]));
+        let unit = self.type_id(RTy::unit());
         let call = |fx: &mut Self, f: usize, q: Place| {
-            let u = fx.new_local(&format!("$u{}", fx.locals.len()), fx.types[unit.0].clone());
+            let u = fx.new_local(&format!("$u{}", fx.locals.len()), fx.types[unit.0]);
             fx.emit(Stmt::Assign(
                 Place::local(u),
                 Value::Call(f, vec![Arg::Mutable(q)]),
@@ -895,7 +1035,7 @@ impl Fx<'_, '_> {
             let word_const = |v: u64| cx.usize_const(v);
             let i = self.temp(word);
             let init = self.emit(Stmt::Assign(Place::local(i), Value::Use(word_const(0))));
-            let done = self.temp(RTy::Bool);
+            let done = self.temp(RTy::bool());
             let test = self.emit(Stmt::Assign(
                 Place::local(done),
                 Value::Prim(
@@ -932,7 +1072,7 @@ impl Fx<'_, '_> {
             Ty::Any { body, .. } => {
                 parts(self, &p, std::slice::from_ref(body.as_ref()), &Proj::Field)?
             }
-            Ty::Named { .. } if self.cx.structs.contains_key(named(t)) => {
+            Ty::Named { .. } if declared(&self.cx.p.structs, named(t)).is_some() => {
                 let fs: Vec<Ty> = self.cx.struct_fields(t)?.into_iter().map(|f| f.1).collect();
                 parts(self, &p, &fs, &Proj::Field)?
             }
@@ -985,18 +1125,15 @@ impl Fx<'_, '_> {
         else {
             return Err(unsupported("a primitive operation with the wrong operands"));
         };
-        let unsigned = RTy::Int {
-            bits: w,
-            signed: false,
-        };
+        let unsigned = RTy::int(w, false);
         let u32c = |n: u32| Operand::U32(n);
         // `o` as the unsigned integer of its bits.
         let bits_of = |fx: &mut Self, o: Operand| -> Operand {
             if !signed {
                 return o;
             }
-            let to = fx.type_id(unsigned.clone());
-            let t = fx.temp(unsigned.clone());
+            let to = fx.type_id(unsigned);
+            let t = fx.temp(unsigned);
             fx.emit(Stmt::Assign(
                 Place::local(t),
                 Value::Convert(Overflow::Wrapping, o, to),
@@ -1008,9 +1145,9 @@ impl Fx<'_, '_> {
             if !signed {
                 return v;
             }
-            let t = fx.temp(unsigned.clone());
+            let t = fx.temp(unsigned);
             fx.emit(Stmt::Assign(Place::local(t), v));
-            let to = fx.type_id(RTy::Int { bits: w, signed });
+            let to = fx.type_id(RTy::int(w, signed));
             Value::Convert(Overflow::Wrapping, Operand::Read(Place::local(t)), to)
         };
         let tmp = |fx: &mut Self, rt: RTy, v: Value| -> Operand {
@@ -1018,44 +1155,37 @@ impl Fx<'_, '_> {
             fx.emit(Stmt::Assign(Place::local(t), v));
             Operand::Read(Place::local(t))
         };
-        let u8t = RTy::Int {
-            bits: 8,
-            signed: false,
-        };
+        let u8t = RTy::int(8, false);
         // The bytes of the unsigned `u`, least significant first.
         let to_bytes = |fx: &mut Self, u: Operand| -> Vec<Operand> {
-            let to = fx.type_id(u8t.clone());
+            let to = fx.type_id(u8t);
             (0..w / 8)
                 .map(|k| {
                     let s = tmp(
                         fx,
-                        unsigned.clone(),
+                        unsigned,
                         Value::Prim(Op::Shr, Overflow::Wrapping, u.clone(), u32c(8 * k)),
                     );
-                    tmp(fx, u8t.clone(), Value::Convert(Overflow::Wrapping, s, to))
+                    tmp(fx, u8t, Value::Convert(Overflow::Wrapping, s, to))
                 })
                 .collect()
         };
         // The unsigned value whose bytes, least significant first, are `bs`.
         let from_bytes = |fx: &mut Self, bs: Vec<Operand>| -> Value {
-            let to = fx.type_id(unsigned.clone());
+            let to = fx.type_id(unsigned);
             let mut acc: Option<Operand> = None;
             for (k, b) in bs.into_iter().enumerate() {
-                let t = tmp(
-                    fx,
-                    unsigned.clone(),
-                    Value::Convert(Overflow::Wrapping, b, to),
-                );
+                let t = tmp(fx, unsigned, Value::Convert(Overflow::Wrapping, b, to));
                 let s = tmp(
                     fx,
-                    unsigned.clone(),
+                    unsigned,
                     Value::Prim(Op::Shl, Overflow::Wrapping, t, u32c(8 * k as u32)),
                 );
                 acc = Some(match acc {
                     None => s,
                     Some(a) => tmp(
                         fx,
-                        unsigned.clone(),
+                        unsigned,
                         Value::Prim(Op::BitOr, Overflow::Checked, a, s),
                     ),
                 });
@@ -1072,14 +1202,7 @@ impl Fx<'_, '_> {
                 match op {
                     c::BitsOp::CountOnes => Value::Count(CountOp::Ones, u),
                     c::BitsOp::CountZeros => {
-                        let n = tmp(
-                            self,
-                            RTy::Int {
-                                bits: 32,
-                                signed: false,
-                            },
-                            Value::Count(CountOp::Ones, u),
-                        );
+                        let n = tmp(self, RTy::int(32, false), Value::Count(CountOp::Ones, u));
                         Value::Prim(Op::Sub, Overflow::Proved, u32c(w), n)
                     }
                     c::BitsOp::LeadingZeros => Value::Count(CountOp::LeadingZeros, u),
@@ -1088,15 +1211,12 @@ impl Fx<'_, '_> {
                         let n = operands
                             .next()
                             .ok_or_else(|| unsupported("a rotation with no count"))?;
-                        let u32t = RTy::Int {
-                            bits: 32,
-                            signed: false,
-                        };
+                        let u32t = RTy::int(32, false);
                         // `k = n % W` and `W - k`; shifts are exact, so a
                         // shift by `W` gives zero.
                         let k = tmp(
                             self,
-                            u32t.clone(),
+                            u32t,
                             Value::Prim(Op::Mod, Overflow::Wrapping, n, u32c(w)),
                         );
                         let j = tmp(
@@ -1111,12 +1231,12 @@ impl Fx<'_, '_> {
                         };
                         let x = tmp(
                             self,
-                            unsigned.clone(),
+                            unsigned,
                             Value::Prim(first, Overflow::Wrapping, u.clone(), k),
                         );
                         let y = tmp(
                             self,
-                            unsigned.clone(),
+                            unsigned,
                             Value::Prim(second, Overflow::Wrapping, u, j),
                         );
                         of_bits(self, Value::Prim(Op::BitOr, Overflow::Checked, x, y))
@@ -1140,7 +1260,7 @@ impl Fx<'_, '_> {
                 }
                 c::BytesOp::FromLe | c::BytesOp::FromBe => {
                     // The array in a temporary, read byte by byte.
-                    let arr = RTy::Array(Box::new(u8t.clone()), u64::from(w / 8));
+                    let arr = RTy::array(u8t, u64::from(w / 8));
                     let t = self.temp(arr);
                     self.emit(Stmt::Assign(Place::local(t), Value::Use(a)));
                     let mut bs: Vec<Operand> = (0..u64::from(w / 8))
@@ -1234,7 +1354,7 @@ impl Fx<'_, '_> {
             self.emit(Stmt::Assign(mark, Value::Use(Operand::Bool(false))));
             return Ok(Value::Use(Operand::Unit));
         }
-        let free = Place::local(self.temp(RTy::Bool));
+        let free = Place::local(self.temp(RTy::bool()));
         self.emit(Stmt::Assign(
             free.clone(),
             Value::Not(Operand::Read(mark.clone())),
@@ -1268,7 +1388,7 @@ impl Fx<'_, '_> {
             let [Arg::Mutable(place)] = args else {
                 return self.bare_block(ret, Value::EmptyPtr);
             };
-            let whole = RTy::Ptr(Box::new(self.rty(ty)?));
+            let whole = RTy::ptr(self.rty(ty)?);
             let whole = Place::local(self.temp(whole));
             self.emit(Stmt::Assign(whole.clone(), Value::Address(place.clone())));
             let bytes = self.type_id(shared::byte_ptr());
@@ -1342,15 +1462,15 @@ impl Fx<'_, '_> {
                     Place::local(p),
                     Value::TryAlloc(n.clone(), al.clone()),
                 ));
-                let failed = self.temp(RTy::Bool);
+                let failed = self.temp(RTy::bool());
                 let read = |id| Operand::Read(Place::local(id));
                 self.emit(Stmt::Assign(Place::local(failed), Value::IsNull(read(p))));
                 let rt = self.rty(tuple)?;
-                let data = self.temp(rt.clone());
+                let data = self.temp(rt);
                 let payload = Value::Struct(self.type_id(rt).0, vec![read(p)]);
                 self.emit(Stmt::Assign(Place::local(data), payload));
                 let rt = self.rty(ty)?;
-                let result = self.temp(rt.clone());
+                let result = self.temp(rt);
                 let option = self.type_id(rt).0;
                 let failure = self.emit(Stmt::Assign(
                     Place::local(result),
@@ -1431,9 +1551,10 @@ impl Fx<'_, '_> {
                 mode: c::OpMode::Overflowing
             }
         );
-        let (value_ty, pair) = match (overflowing, result_rty(self.cx, ret)?) {
-            (false, rt) => (rt, None),
-            (true, RTy::Tuple(ts)) if ts.len() == 2 => (ts[0].clone(), Some(RTy::Tuple(ts))),
+        let rt = result_rty(self.cx, ret)?;
+        let (value_ty, pair) = match (overflowing, &*rt) {
+            (false, _) => (rt, None),
+            (true, RTyKind::Tuple(ts)) if ts.len() == 2 => (ts[0], Some(rt)),
             (true, _) => {
                 return Err(unsupported(
                     "an overflowing operation without a pair result",
@@ -1445,7 +1566,7 @@ impl Fx<'_, '_> {
             (_, true) => Overflow::Flag,
             _ => Overflow::Wrapping,
         };
-        let to = self.type_id(value_ty.clone());
+        let to = self.type_id(value_ty);
         let op = |flag: bool| -> Result<Value> {
             Ok(match (i, operands.as_slice()) {
                 (c::Intrinsic::Arith { op, mode: m }, [a, b]) => {
@@ -1499,7 +1620,7 @@ impl Fx<'_, '_> {
         let (value, flag) = (op(false)?, op(true)?);
         let v = self.temp(value_ty);
         self.emit(Stmt::Assign(Place::local(v), value));
-        let f = self.temp(RTy::Bool);
+        let f = self.temp(RTy::bool());
         self.emit(Stmt::Assign(Place::local(f), flag));
         Ok(Value::Struct(
             self.type_id(pair).0,
@@ -1518,16 +1639,16 @@ impl Fx<'_, '_> {
     /// Phantom values).
     fn zero(&mut self, t: &Ty) -> Result<Option<Value>> {
         let rt = self.rty(t)?;
-        Ok(match &rt {
-            RTy::Erased => None,
-            RTy::Tuple(ts) if ts.is_empty() => Some(Value::Use(Operand::Unit)),
-            RTy::Tuple(_) => {
+        Ok(match &*rt {
+            RTyKind::Erased => None,
+            RTyKind::Tuple(ts) if ts.is_empty() => Some(Value::Use(Operand::Unit)),
+            RTyKind::Tuple(_) => {
                 let Ty::Tuple { elems, .. } = t else {
                     return Err(unsupported("an erased call with a runtime result"));
                 };
                 Some(Value::Struct(self.type_id(rt).0, self.zero_parts(elems)?))
             }
-            RTy::Named { .. } if self.cx.structs.contains_key(named(t)) => {
+            RTyKind::Named { .. } if declared(&self.cx.p.structs, named(t)).is_some() => {
                 let fields: Vec<Ty> = self.cx.struct_fields(t)?.into_iter().map(|f| f.1).collect();
                 Some(Value::Struct(self.type_id(rt).0, self.zero_parts(&fields)?))
             }
@@ -1577,6 +1698,23 @@ impl Fx<'_, '_> {
                     },
                     _ => return Err(unsupported("a call through a constant")),
                 };
+                if let Ty::ExternFn { modes, params, ret } = &pt {
+                    if params.len() != args.len() {
+                        return Err(unsupported("a call with the wrong number of arguments"));
+                    }
+                    let mut out = vec![Arg::Value(fp)];
+                    let mut back = vec![];
+                    for ((mode, t), a) in modes.iter().zip(params).zip(args) {
+                        if address_behind(self.cx, *mode, t)? {
+                            self.address_arg(*mode, t, a, &mut out, &mut back)?;
+                        } else {
+                            self.arg(*mode, t, a, &mut out)?;
+                        }
+                    }
+                    let call = Value::Call(self.foreign_call(&pt)?, out);
+                    let ret = self.rty(ret)?;
+                    return Ok(Some(self.written_back(call, ret, back)));
+                }
                 let Ty::FnPtr { modes, params, .. } = &pt else {
                     return Err(unsupported("a call through a value not a function pointer"));
                 };
@@ -1625,7 +1763,7 @@ impl Fx<'_, '_> {
                 let rt = self.rty(t)?;
                 // a dependent tuple's logical components are in its type
                 // but not among its operands
-                if matches!(&rt, RTy::Tuple(ts) if ts.is_empty()) {
+                if rt == RTy::unit() {
                     Some(Value::Use(Operand::Unit))
                 } else {
                     let ops = self.operands(elems)?;
@@ -1677,12 +1815,12 @@ impl Fx<'_, '_> {
                     PlaceL::Split(parts, pt) => {
                         let rt = self.rty(&pt)?;
                         // the unit value has no cells to exchange
-                        if matches!(&rt, RTy::Tuple(ts) if ts.is_empty()) {
+                        if rt == RTy::unit() {
                             return Ok(Some(Value::Use(Operand::Unit)));
                         }
-                        let sid = self.type_id(rt.clone()).0;
+                        let sid = self.type_id(rt).0;
                         let ins: Vec<Place> = parts.iter().flatten().cloned().collect();
-                        let old = self.temp(rt.clone());
+                        let old = self.temp(rt);
                         let ops = ins.iter().map(|q| Operand::Read(q.clone())).collect();
                         self.emit(Stmt::Assign(Place::local(old), Value::Struct(sid, ops)));
                         if let Some(o) = o {
@@ -1696,6 +1834,18 @@ impl Fx<'_, '_> {
                             }
                         }
                         Some(Value::Use(Operand::Read(Place::local(old))))
+                    }
+                    PlaceL::Group(parts, pt) => {
+                        let old = self.read_group(&parts, &pt)?;
+                        if let Some(o) = o {
+                            let rt = self.rty(&pt)?;
+                            let tmp = self.temp(rt);
+                            self.emit(Stmt::Assign(Place::local(tmp), Value::Use(o)));
+                            for (leaf, from) in group_leaves(&parts, &Place::local(tmp)) {
+                                self.emit(Stmt::Assign(leaf, Value::Use(Operand::Read(from))));
+                            }
+                        }
+                        old.map(Value::Use)
                     }
                     PlaceL::Erased(_) => None,
                     _ => return Err(unsupported("replacing a place that is not whole")),
@@ -1712,8 +1862,7 @@ impl Fx<'_, '_> {
         }
         let (t, write) = match &dest {
             PlaceL::Whole(path, t) => (t.clone(), Some(path.clone())),
-            PlaceL::Group(..) => return Err(unsupported("writing a shared tuple")),
-            PlaceL::Split(_, t) | PlaceL::Erased(t) => (t.clone(), None),
+            PlaceL::Group(_, t) | PlaceL::Split(_, t) | PlaceL::Erased(t) => (t.clone(), None),
             PlaceL::Payload(..) | PlaceL::DynPayload(..) => {
                 return Err(unsupported("writing a whole payload"));
             }
@@ -1741,6 +1890,15 @@ impl Fx<'_, '_> {
                         Value::Use(Operand::Read(Place::local(tmp).field(i))),
                     ));
                     out.push(id);
+                }
+            }
+            (PlaceL::Group(parts, t), None) => {
+                let rt = self.rty(&t)?;
+                let tmp = self.temp(rt);
+                out.push(self.emit(Stmt::Assign(Place::local(tmp), value)));
+                for (leaf, from) in group_leaves(&parts, &Place::local(tmp)) {
+                    let from = Value::Use(Operand::Read(from));
+                    out.push(self.emit(Stmt::Assign(leaf, from)));
                 }
             }
             (_, None) => {
@@ -2048,7 +2206,10 @@ impl Fx<'_, '_> {
         let FnResult::Places { components } = &sig.ret else {
             return Err(unsupported("a hold of a call that yields no place"));
         };
-        let args = self.args(&sig.params, args)?;
+        let (args, back) = self.call_args(&g, &sig, args)?;
+        if !back.is_empty() {
+            return Err(unsupported("a borrow from a copy of a tuple"));
+        }
         let rt = result_rty(self.cx, &sig.ret)?;
         let tmp = self.temp(rt);
         // `via`, `via_mut` (RFC 0107 `ptr.borrow`): the place is at the pointer.
@@ -2108,10 +2269,10 @@ impl Fx<'_, '_> {
             _ => {
                 let types = ptrs
                     .iter()
-                    .map(|p| self.types[self.locals[p.0].ty.0].clone())
+                    .map(|p| self.types[self.locals[p.0].ty.0])
                     .collect();
-                let rt = RTy::Tuple(types);
-                let sid = self.type_id(rt.clone()).0;
+                let rt = RTy::tuple(types);
+                let sid = self.type_id(rt).0;
                 let tmp = self.temp(rt);
                 let ops = ptrs.iter().map(read).collect();
                 self.emit(Stmt::Assign(Place::local(tmp), Value::Struct(sid, ops)));
@@ -2133,7 +2294,7 @@ impl Fx<'_, '_> {
                     let (ty, value) = if self.cx.descriptor(&t)? {
                         (rt, Value::Use(Operand::Read(path)))
                     } else {
-                        (RTy::Ptr(Box::new(rt)), Value::Address(path))
+                        (RTy::ptr(rt), Value::Address(path))
                     };
                     let tmp = self.temp(ty);
                     self.emit(Stmt::Assign(Place::local(tmp), value));
@@ -2447,25 +2608,21 @@ pub(crate) fn close_sig_ev_over(
 /// place, or the place's descriptor if it has one (`Cx::descriptor`).
 pub(crate) fn result_rty(cx: &Cx<'_>, r: &FnResult) -> Result<RTy> {
     Ok(match r {
-        FnResult::Owned { ty } => match cx.rty(ty)? {
-            RTy::Erased => RTy::unit(),
-            t => t,
-        },
+        FnResult::Owned { ty } => {
+            let rt = cx.rty(ty)?;
+            if rt.is_runtime() { rt } else { RTy::unit() }
+        }
         FnResult::Places { components } => {
             let mut ptrs = vec![];
             for (_, t) in components {
                 let rt = cx.rty(t)?;
                 if rt.is_runtime() {
-                    ptrs.push(if cx.descriptor(t)? {
-                        rt
-                    } else {
-                        RTy::Ptr(Box::new(rt))
-                    });
+                    ptrs.push(if cx.descriptor(t)? { rt } else { RTy::ptr(rt) });
                 }
             }
             match ptrs.len() {
                 1 => ptrs.pop().unwrap(),
-                _ => RTy::Tuple(ptrs),
+                _ => RTy::tuple(ptrs),
             }
         }
     })
@@ -2510,11 +2667,18 @@ impl<'a, 'p> Fx<'a, 'p> {
             params: vec![],
             evs: EvSubst::new(),
             tables: vec![],
+            members: vec![],
             data: vec![],
         }
     }
 
-    fn group_param(&mut self, x: &str, t: &Ty, params: &mut Vec<Param>) -> Result<Bind> {
+    fn group_param(
+        &mut self,
+        x: &str,
+        mode: CMode,
+        t: &Ty,
+        params: &mut Vec<Param>,
+    ) -> Result<Bind> {
         let rt = self.rty(t)?;
         if !rt.is_runtime() {
             return Ok(Bind::Erased(t.clone()));
@@ -2524,14 +2688,14 @@ impl<'a, 'p> Fx<'a, 'p> {
         {
             let mut parts = vec![];
             for (i, et) in elems.iter().enumerate() {
-                parts.push(self.group_param(&format!("{x}.{i}"), et, params)?);
+                parts.push(self.group_param(&format!("{x}.{i}"), mode, et, params)?);
             }
             return Ok(Bind::Group(parts, t.clone()));
         }
         let local = self.new_local(x, rt);
         params.push(Param {
             local,
-            mode: super::link::mode(CMode::Shr),
+            mode: super::link::mode(mode),
             limits: None,
         });
         Ok(Bind::Place(Place::local(local), t.clone()))
@@ -2548,12 +2712,12 @@ impl<'a, 'p> Fx<'a, 'p> {
         }
         let ir_mode = super::link::mode(mode);
         match (mode, t) {
-            (CMode::Shr, Ty::Tuple { elems, .. })
+            (CMode::Shr | CMode::Mut, Ty::Tuple { elems, .. })
                 if elems
                     .iter()
                     .any(|e| matches!(e,Ty::Tuple{elems,..} if !elems.is_empty())) =>
             {
-                let b = self.group_param(x, t, params)?;
+                let b = self.group_param(x, mode, t, params)?;
                 self.names.insert(x.to_string(), b);
             }
             (CMode::Shr | CMode::Mut, Ty::Tuple { elems, .. }) => {
@@ -2589,6 +2753,46 @@ impl<'a, 'p> Fx<'a, 'p> {
         Ok(())
     }
 
+    /// A parameter that foreign code passes as one address ([`one_address`]).
+    fn address_param(
+        &mut self,
+        x: &str,
+        mode: CMode,
+        t: &Ty,
+        params: &mut Vec<Param>,
+    ) -> Result<()> {
+        let rt = self.rty(t)?;
+        let runs = rt.is_runtime();
+        let local = self.new_local(x, if runs { rt } else { RTy::unit() });
+        params.push(Param {
+            local,
+            mode: super::link::mode(mode),
+            limits: None,
+        });
+        let bind = match runs {
+            true => Bind::Place(Place::local(local), t.clone()),
+            false => Bind::Erased(t.clone()),
+        };
+        self.names.insert(x.to_string(), bind);
+        Ok(())
+    }
+
+    /// The parameters of a function of the signature `closed`, which is
+    /// `declared` at the type arguments here.
+    fn param_of(
+        &mut self,
+        declared: &c::FnSig,
+        closed: &c::FnSig,
+        i: usize,
+        params: &mut Vec<Param>,
+    ) -> Result<()> {
+        let (x, (mode, t)) = &closed.params[i];
+        if declared.c_abi && one_address(*mode, &declared.params[i].1.1) {
+            return self.address_param(x, *mode, t, params);
+        }
+        self.param(x, *mode, t, params)
+    }
+
     /// The lowered function.
     fn finish(
         self,
@@ -2611,9 +2815,12 @@ impl<'a, 'p> Fx<'a, 'p> {
             },
             slots: LocalSlots {
                 generated_symbol: None,
+                imported: None,
                 types: self.types,
                 callees: self.callees,
                 tables: self.tables,
+                receivers: vec![],
+                members: self.members,
                 data: self.data,
             },
         }
@@ -2622,24 +2829,29 @@ impl<'a, 'p> Fx<'a, 'p> {
 
 /// The name of a function at type arguments.
 pub(crate) fn instance_name(inst: &Instance) -> String {
-    let types = inst.key.displayed_arguments();
+    let (types, chosen) = inst.key.displayed_arguments();
     if types.is_empty() {
-        inst.name.clone()
+        inst.name.to_string()
     } else {
-        let args: Vec<String> = types.iter().map(|t| t.to_string()).collect();
-        format!("{}<{}>", inst.name, args.join(", "))
+        let shown = std::fmt::from_fn(|f| super::ty::arguments(f, types, chosen));
+        format!("{}<{shown}>", inst.name)
     }
 }
 
 /// Lower one instance: the work item. `shared` says to compile a generic
 /// function at its type arguments as an adapter to its shared body.
 pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowered> {
-    match &inst.key {
+    match &*inst.key {
         InstanceKey::Shared(_) => return shared::lower_shared(cx, inst),
         InstanceKey::Thunk {
             r#trait, member, ..
         } => return shared::lower_thunk(cx, inst, r#trait, member),
+        InstanceKey::Uncalled { r#trait, member } => {
+            return shared::lower_uncalled(cx, inst, r#trait, member);
+        }
         InstanceKey::Glue(_) => return lower_glue(cx, inst),
+        InstanceKey::CResult { .. } => return result::lower(cx, inst),
+        InstanceKey::ForeignCall(_) => return lower_foreign_call(cx, inst),
         InstanceKey::RecordDrop(_) => return lower_record_drop(cx, inst),
         InstanceKey::SharedNamedGlue(..) | InstanceKey::SharedTupleGlue(_) => {
             return shared::lower_shared_glue(cx, inst);
@@ -2660,41 +2872,94 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
     fx.evs = evs;
     let mut params = vec![];
     let limits = limits(cx.st, &sig.needs);
-    for (x, (mode, t)) in &closed.params {
+    for (i, (x, (mode, t))) in closed.params.iter().enumerate() {
         let first = params.len();
-        fx.param(x, *mode, t, &mut params)?;
+        fx.param_of(&sig, &closed, i, &mut params)?;
         if *mode == CMode::Val
             && let Some((_, limits)) = limits.iter().find(|(y, _)| y == x)
-            && let RTy::Int {
+            && let RTyKind::Int {
                 bits,
                 signed: false,
             }
-            | RTy::Size {
+            | RTyKind::Size {
                 bits,
                 signed: false,
-            } = cx.rty(t)?
+            } = *cx.rty(t)?
         {
             params[first].limits = limits.within(IntegerValue::unsigned_max(bits));
         }
     }
     let result_rt = result_rty(cx, &closed.ret)?;
     let result = fx.type_id(result_rt);
-    let body = match cx.body(inst.name.as_str()) {
+    let body = match cx.body(&inst.name) {
         Some(b) => Some(fx.block(&b)?),
-        None => match fx.foreign_binding(&inst.name, &closed, &params)? {
-            Some(body) => Some(body),
-            None => match fx.range_binding(&inst.name, &closed, &params, result)? {
-                Some(body) => Some(body),
-                None => fx.lifetime_binding(&inst.name, &closed, &params, result)?,
-            },
+        None => match fx.range_binding(&inst.name, &closed, &params, result)? {
+            Some(b) => Some(b),
+            None if let Some(body) = fx.foreign_binding(&inst.name, &closed, &params)? => {
+                Some(body)
+            }
+            None if let Some(body) = fx.text_binding(&inst.name, &closed, &params)? => Some(body),
+            None => fx.lifetime_binding(&inst.name, &closed, &params, result)?,
         },
     };
-    let linkage = if sig.c_abi {
+    // foreign code calls the function that converts the result
+    let converted = body.is_some() && result::converts(cx, &sig)?;
+    let linkage = if sig.c_abi && !converted {
         crate::Linkage::C
     } else {
         crate::Linkage::Internal
     };
-    Ok(fx.finish(instance_name(inst), linkage, params, result, body))
+    let imported = sig.c_abi && body.is_none() && !inst.types.is_empty();
+    let mut lowered = fx.finish(instance_name(inst), linkage, params, result, body);
+    lowered.slots.imported = imported.then(|| inst.name.to_string());
+    Ok(lowered)
+}
+
+/// The function that calls through a pointer of an `extern fn` type: it takes
+/// the address, then what the pointer's type takes.
+fn lower_foreign_call(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
+    let [t @ Ty::ExternFn { modes, params, ret }] = &inst.types[..] else {
+        return Err(unsupported("a call through a value not a function pointer"));
+    };
+    let mut by_value = modes.iter().zip(params).filter(|(m, _)| **m == CMode::Val);
+    if by_value.any(|(_, t)| matches!(t, Ty::Float { .. })) || matches!(**ret, Ty::Float { .. }) {
+        return Err(unsupported("a call that passes a float with the C ABI"));
+    }
+    let mut fx = Fx::new(cx, vec![]);
+    let mut taken = vec![];
+    fx.param("$function", CMode::Val, t, &mut taken)?;
+    for (i, (mode, t)) in modes.iter().zip(params).enumerate() {
+        let x = format!("${i}");
+        if address_behind(cx, *mode, t)? {
+            fx.address_param(&x, *mode, t, &mut taken)?;
+        } else {
+            fx.param(&x, *mode, t, &mut taken)?;
+        }
+    }
+    let result = cx.rty(ret)?;
+    let result = fx.type_id(result);
+    Ok(fx.finish(
+        instance_name(inst),
+        crate::Linkage::Through,
+        taken,
+        result,
+        None,
+    ))
+}
+
+/// Whether a pointer of an `extern fn` type passes a parameter of the type `t`
+/// as one address (`foreign.callback.type`): it does for whatever lies behind
+/// `&` and `&mut`, but not for a slice or a text, which has a length too.
+fn address_behind(cx: &Cx<'_>, mode: CMode, t: &Ty) -> Result<bool> {
+    Ok(mode != CMode::Val && !cx.descriptor(t)?)
+}
+
+/// Whether a C function takes one address for a parameter of the declared type
+/// `t`, whatever that type is at a call (`foreign.callback`): behind `&` and
+/// `&mut`, one of a type parameter, which may have no bytes, or a tuple, of which
+/// a function of Proverb takes the address of each part.
+fn one_address(mode: CMode, t: &Ty) -> bool {
+    mode != CMode::Val && matches!(t, Ty::Param { .. } | Ty::Tuple { .. })
 }
 
 // The trusted, bodyless `range_slice` and `range_slice_mut` of
@@ -2727,7 +2992,7 @@ impl Fx<'_, '_> {
         else {
             return Err(unsupported("a range of cells of another form"));
         };
-        let pointer = RTy::Ptr(Box::new(self.rty(elem)?));
+        let pointer = RTy::ptr(self.rty(elem)?);
         if *mutable != exclusive
             || self.types[self.locals[cells.local.0].ty.0] != pointer
             || self.types[result.0] != self.rty(target)?
@@ -2769,6 +3034,7 @@ impl Fx<'_, '_> {
         const BEGIN_MUT: &str = "std::lifetime::begin_mutable";
         const END_MUT: &str = "std::lifetime::end_mutable";
         const DEREF_MUT: &str = "$ref_mut.deref_mut";
+        const READ_MUT: &str = "$ref_mut.deref";
         const FREEZE: &str = "$ref_mut.freeze";
         if self.lend_view(name)? {
             // `Lend::lend` and `LendMut::lend_mut`: the held place itself,
@@ -2778,12 +3044,12 @@ impl Fx<'_, '_> {
             };
             let start = self.stmts.len();
             let held = &sig.params[0].1.1;
-            let view = Place::local(self.temp(self.types[result.0].clone()));
+            let view = Place::local(self.temp(self.types[result.0]));
             let value = if self.cx.descriptor(held)? {
                 // the same descriptor, inside the view
                 Value::Struct(result.0, vec![Operand::Read(Place::local(param.local))])
             } else {
-                let pointer = RTy::Ptr(Box::new(self.rty(held)?));
+                let pointer = RTy::ptr(self.rty(held)?);
                 let ptr = Place::local(self.temp(pointer));
                 self.emit(Stmt::Assign(
                     ptr.clone(),
@@ -2798,8 +3064,10 @@ impl Fx<'_, '_> {
                 (start..self.stmts.len()).map(StmtId).collect(),
             ))));
         }
-        let exclusive = matches!(name, BEGIN_MUT | END_MUT | DEREF_MUT | FREEZE);
-        let deref = matches!(name, DEREF | DEREF_MUT);
+        // Whether the reference is a `RefMut`. One held by `&` yields a
+        // read-only place.
+        let exclusive = matches!(name, BEGIN_MUT | END_MUT | DEREF_MUT | READ_MUT | FREEZE);
+        let deref = matches!(name, DEREF | DEREF_MUT | READ_MUT);
         if !exclusive && !matches!(name, BEGIN | END | READ | DEREF) {
             return Ok(None);
         }
@@ -2810,7 +3078,7 @@ impl Fx<'_, '_> {
                 let [(mutable, ty)] = components.as_slice() else {
                     return Err(invalid());
                 };
-                if *mutable != exclusive {
+                if *mutable != (name == DEREF_MUT) {
                     return Err(invalid());
                 }
                 ty
@@ -2851,7 +3119,10 @@ impl Fx<'_, '_> {
                 }
                 (reference, *input, true)
             }
-            (DEREF_MUT, [(CMode::Mut, input), (CMode::Shr, a)]) if alive(a) => {
+            (DEREF_MUT, [(CMode::Mut, input), (CMode::Shr, a)])
+            | (READ_MUT, [(CMode::Shr, input), (CMode::Shr, a)])
+                if alive(a) =>
+            {
                 (*input, output, false)
             }
             (FREEZE, [(CMode::Val, input)]) => {
@@ -2887,7 +3158,7 @@ impl Fx<'_, '_> {
         let pointer = if descriptor {
             self.rty(pointee)?
         } else {
-            RTy::Ptr(Box::new(self.rty(pointee)?))
+            RTy::ptr(self.rty(pointee)?)
         };
         let mut fields = vec![];
         for (_, ty) in self.cx.struct_fields(reference)? {
@@ -2922,7 +3193,7 @@ impl Fx<'_, '_> {
             };
             self.emit(Stmt::Assign(ptr.clone(), address));
             let ref_rt = self.rty(reference)?;
-            let ref_id = self.type_id(ref_rt.clone());
+            let ref_id = self.type_id(ref_rt);
             let r = Place::local(self.temp(ref_rt));
             self.emit(Stmt::Assign(
                 r.clone(),
@@ -2979,7 +3250,7 @@ impl Fx<'_, '_> {
         {
             return Err(invalid());
         }
-        let pointer = RTy::Ptr(Box::new(self.rty(target)?));
+        let pointer = RTy::ptr(self.rty(target)?);
         let mut fields = vec![];
         for (_, ty) in self.cx.struct_fields(own)? {
             let field = self.rty(&ty)?;
@@ -2994,6 +3265,65 @@ impl Fx<'_, '_> {
         // and the object itself is not read.
         let held = Place::local(param.local);
         Ok(Some(self.emit(Stmt::Return(Operand::Read(held)))))
+    }
+}
+
+// The trusted, bodyless views between std's `CStr` and its bytes
+// (`foreign.borrow.text`). At run time a text is the address of its first byte.
+impl Fx<'_, '_> {
+    fn text_binding(
+        &mut self,
+        name: &str,
+        sig: &c::FnSig,
+        params: &[Param],
+    ) -> Result<Option<StmtId>> {
+        let to_text = match name {
+            "$c.str.from_bytes" => true,
+            "$c.str.first_bytes" => false,
+            _ => return Ok(None),
+        };
+        let invalid = || unsupported("invalid view of a C string");
+        let FnResult::Places { components } = &sig.ret else {
+            return Err(invalid());
+        };
+        let [(false, target)] = components.as_slice() else {
+            return Err(invalid());
+        };
+        let start = self.stmts.len();
+        let bytes = shared::byte_ptr();
+        let held = |p: &Param| Place::local(p.local);
+        let value = match (to_text, params) {
+            // a text has a byte, its zero
+            (true, [slice]) => {
+                let first = Place::local(self.temp(bytes));
+                let place = held(slice).element(Index::Literal(0));
+                self.emit(Stmt::Assign(first.clone(), Value::Address(place)));
+                let pointer = RTy::ptr(self.rty(target)?);
+                let to = self.type_id(pointer.clone());
+                let text = Place::local(self.temp(pointer));
+                let cast = Value::PointerCast(Operand::Read(first), to);
+                self.emit(Stmt::Assign(text.clone(), cast));
+                text
+            }
+            (false, [text, count]) if self.cx.descriptor(target)? => {
+                let whole = RTy::ptr(self.types[self.locals[text.local.0].ty.0]);
+                let address = Place::local(self.temp(whole));
+                self.emit(Stmt::Assign(address.clone(), Value::Address(held(text))));
+                let to = self.type_id(bytes.clone());
+                let first = Place::local(self.temp(bytes));
+                let cast = Value::PointerCast(Operand::Read(address), to);
+                self.emit(Stmt::Assign(first.clone(), cast));
+                let slice = Place::local(self.temp(self.rty(target)?));
+                let range = Value::Range(first, Index::Literal(0), Index::Local(count.local));
+                self.emit(Stmt::Assign(slice.clone(), range));
+                slice
+            }
+            _ => return Err(invalid()),
+        };
+        self.emit(Stmt::Return(Operand::Read(value)));
+        Ok(Some(self.emit(Stmt::Block(
+            (start..self.stmts.len()).map(StmtId).collect(),
+        ))))
     }
 }
 
@@ -3052,7 +3382,7 @@ impl Fx<'_, '_> {
 /// The drop glue of a concrete type: `fn(x: &mut T)`, its body
 /// [`Fx::glue_body`] followed by a return.
 fn lower_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
-    let [t] = inst.types.as_slice() else {
+    let [t] = &*inst.types else {
         return Err(unsupported("drop glue of other than one type"));
     };
     let mut fx = Fx::new(cx, vec![]);
@@ -3063,7 +3393,7 @@ fn lower_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         mode: super::link::mode(CMode::Mut),
         limits: None,
     }];
-    let result = fx.type_id(RTy::Tuple(vec![]));
+    let result = fx.type_id(RTy::unit());
     let work = fx.glue_body(Place::local(x), t)?;
     let ret = fx.emit(Stmt::Return(Operand::Unit));
     let body = fx.emit(Stmt::Block(vec![work, ret]));
@@ -3091,12 +3421,12 @@ fn lower_record_drop(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
             limits: None,
         })
         .collect();
-    let result = fx.type_id(RTy::Tuple(vec![]));
-    if let [t] = inst.types.as_slice() {
+    let result = fx.type_id(RTy::unit());
+    if let [t] = &*inst.types {
         let rt = fx.rty(t)?;
         let p = fx.typed_pointer(x, rt);
         let glue = fx.glue(t)?;
-        let u = fx.temp(RTy::Tuple(vec![]));
+        let u = fx.temp(RTy::unit());
         fx.emit(Stmt::Assign(
             Place::local(u),
             Value::Call(glue, vec![Arg::Mutable(Place::local(p).deref())]),
@@ -3157,7 +3487,13 @@ fn system_reservation_branches_once_and_keeps_only_the_pointer() {
         &mut st,
         "memory-runs-a-store-into-a-block-aligned-for-less-is-stuck.accept.json",
     );
-    let cx = Cx::new(&st, &p, proverb_target::Target::LITTLE_64, None).unwrap();
+    let cx = Cx::new(
+        &st,
+        &p,
+        proverb_target::Target::LITTLE_64,
+        Default::default(),
+    )
+    .unwrap();
     let mut fx = Fx::new(&cx, vec![]);
     let ptr = Ty::Ptr {
         target: Box::new(Ty::Int {
@@ -3166,9 +3502,7 @@ fn system_reservation_branches_once_and_keeps_only_the_pointer() {
             size: false,
         }),
     };
-    let ghost = Ty::Logical {
-        ty: c::LogicalTy::None,
-    };
+    let ghost = Ty::logical(c::LogicalTy::None);
     let data = Ty::Tuple {
         elems: vec![
             ghost.clone(),

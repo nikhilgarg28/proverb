@@ -434,11 +434,7 @@ impl<'a> Emit<'a> {
     /// type with them, each in the term table.
     pub(super) fn with_indices(&mut self, syntax: Node<'a>, id: t::TyId) -> R<t::TyId> {
         let uses = &self.resolved.files[self.file.0 as usize].uses;
-        let names = |tok: u32| {
-            uses.binary_search_by_key(&tok, |u| u.at)
-                .ok()
-                .map(|i| uses[i].def)
-        };
+        let names = |tok: u32| uses.def(tok);
         let Some(blocks) = crate::check::index_terms(syntax, &names) else {
             return Ok(id);
         };

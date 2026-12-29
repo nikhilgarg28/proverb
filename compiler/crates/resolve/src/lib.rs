@@ -15,11 +15,18 @@ pub mod codes;
 mod comparison_derives;
 mod exposure;
 mod image;
+mod inputs;
+pub use inputs::{CrateInput, Inputs};
+mod uses;
+pub use uses::Uses;
 mod imports;
 pub mod names;
 pub mod organization;
 pub mod package;
+pub mod positions;
 mod resolve;
+mod session;
+pub use session::{BodyRevision, DeclarationEpoch, Declarations, Displacement, ResolutionSession};
 mod source;
 mod specs;
 
@@ -27,17 +34,18 @@ pub use package::{
     File, FileId, Item, ItemId, ItemKind, Module, ModuleId, PackageId, PackageSource, Vis, World,
     erase_attr, lang_attr, open_declaration,
 };
+/// Later stages share it.
+pub use proverb_work::map_items as in_parallel;
 pub use resolve::{Def, Local, LocalKind, Use, to_come};
 
+use proverb_syntax::hash::FastSet;
 use proverb_syntax::{Diagnostic, Parsed, Span};
-use std::collections::HashSet;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::OnceLock;
 
 /// Source nodes for an assumption in its lexically enclosing marked function.
 /// These identify source syntax only. Core must still check the proposition
 /// and admit the proof at the corresponding point in the checked body.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AssumptionSite {
     pub expression: u32,
     pub declaration: u32,
@@ -45,7 +53,7 @@ pub struct AssumptionSite {
 }
 
 /// What resolution found in one file.
-#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
 pub struct FileNames {
     /// Function declaration nodes inside blocks, in source order. Resolution
     /// already visits them; signature collection need not walk bodies again.
@@ -53,21 +61,22 @@ pub struct FileNames {
     pub owned_assumptions: Vec<AssumptionSite>,
     /// Trusted C declarations that still need a supported runtime binding.
     pub trusted_c_imports: Vec<u32>,
-    block_traits: Vec<(Span, HashSet<ItemId>)>,
+    block_traits: Vec<(Span, FastSet<ItemId>)>,
     signature_uses: Vec<exposure::SignatureUse>,
     public_impls: Vec<exposure::Implementation>,
     foreign_methods: Vec<u32>,
     /// each name used, in the order of the text
-    pub uses: Vec<Use>,
+    pub uses: Uses,
     /// the file's errors, syntax errors included, in the order of the text
     pub diags: Vec<Diagnostic>,
     /// the names a glob of the module would have supplied, by glob: they
     /// are named in the glob's error
     glob_names: Vec<(usize, String)>,
-    /// the module-level import entries the file used, by leaf (U1)
-    used_imports: Vec<usize>,
+    /// the module-level import entries the file used (U1): the node that
+    /// used each, and its leaf, in no set order
+    used_imports: Vec<(u32, usize)>,
     /// each name found through a module-level import: its token and the
-    /// import's leaf (`mod.spec.closed`)
+    /// import's leaf (`mod.spec.closed`), in no set order
     import_uses: Vec<(u32, usize)>,
     /// the file's block-level trait imports nothing named
     trait_imports: Vec<TraitImport>,
@@ -76,7 +85,7 @@ pub struct FileNames {
 /// An import of a trait that no name used (U1): it is used if a method call
 /// in its scope goes through the trait, which only type checking knows.
 /// Otherwise its warning is reported.
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct TraitImport {
     pub file: FileId,
     /// the block it is imported in; none for a module-level import, whose
@@ -87,6 +96,8 @@ pub struct TraitImport {
 }
 
 pub struct Resolved {
+    epoch: Option<DeclarationEpoch>,
+    revision: Option<BodyRevision>,
     pub world: World,
     /// one per file of `world.files`
     pub files: Vec<FileNames>,
@@ -94,40 +105,15 @@ pub struct Resolved {
     pub trait_imports: Vec<TraitImport>,
 }
 
-/// Run `work(i)` for each `i` below `n` on `threads` threads (0: as many
-/// as the machine has) and give the results in order. Later stages share
-/// it.
-pub fn in_parallel<T: Send>(n: usize, threads: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
-    let next = AtomicUsize::new(0);
-    let done: Vec<Mutex<Option<T>>> = (0..n).map(|_| Mutex::new(None)).collect();
-    let run = || {
-        loop {
-            let i = next.fetch_add(1, Ordering::Relaxed);
-            if i >= n {
-                break;
-            }
-            *done[i].lock().unwrap_or_else(|p| p.into_inner()) = Some(work(i));
-        }
-    };
-    let threads = match threads {
-        0 => std::thread::available_parallelism().map_or(1, |t| t.get()),
-        t => t,
+impl Resolved {
+    /// Module import leaves retained and resolved in the last import pass.
+    pub fn import_work(&self) -> (usize, usize) {
+        let imports = &self.world.imports;
+        (
+            imports.places.len() - imports.resolved_leaves,
+            imports.resolved_leaves,
+        )
     }
-    .min(n)
-    .max(1);
-    std::thread::scope(|scope| {
-        for _ in 1..threads {
-            scope.spawn(run);
-        }
-        run();
-    });
-    done.into_iter()
-        .map(|slot| {
-            slot.into_inner()
-                .unwrap_or_else(|p| p.into_inner())
-                .expect("every index was taken")
-        })
-        .collect()
 }
 
 /// Parse every file of the packages, in the order of the sources. The
@@ -173,13 +159,14 @@ pub fn resolve_parsed(
     parsed: Vec<Parsed>,
     threads: usize,
 ) -> Resolved {
-    resolve_world(World::new(sources, parsed), threads, None)
+    resolve_world(World::new(sources, parsed), threads, None, None)
 }
 
 /// The standard library resolved alone, to start each program from: its
 /// modules, files and items keep their ids in every program, since the
 /// library is loaded first and resolves the same whatever is beside it.
 pub struct StdPrefix {
+    identity: std::sync::Arc<()>,
     resolved: Resolved,
     target: proverb_target::Target,
 }
@@ -220,7 +207,21 @@ impl StdPrefix {
         // nor its files' imports of a trait no name used, which type
         // checking would report
         resolved.trait_imports.retain(|t| t.within.is_some());
-        StdPrefix { resolved, target }
+        StdPrefix {
+            identity: std::sync::Arc::new(()),
+            resolved,
+            target,
+        }
+    }
+
+    /// Resolved token uses in the checked image and rows materialized
+    /// so far, including demand from client resolutions sharing the prefix.
+    pub fn use_image_work(&self) -> (usize, usize) {
+        self.resolved
+            .files
+            .iter()
+            .map(|f| f.uses.image_work())
+            .fold((0, 0), |(n, m), (rows, read)| (n + rows, m + read))
     }
 
     pub fn resolved(&self) -> &Resolved {
@@ -247,7 +248,7 @@ pub fn resolve_beside(
     );
     let mut world = std.resolved.world.clone();
     world.extend(sources, parsed, Vec::new());
-    resolve_world(world, threads, Some(&std.resolved))
+    resolve_world(world, threads, Some(&std.resolved), None)
 }
 
 /// `resolve_organized` for packages, none of them the standard library,
@@ -261,6 +262,19 @@ pub fn resolve_organized_beside(
     edges: Vec<CrateEdges>,
     threads: usize,
 ) -> Resolved {
+    resolve_after(std, sources, parsed, organization, edges, threads, None)
+}
+
+/// `resolve_organized_beside`, with each item numbered as `last` numbers it.
+fn resolve_after(
+    std: &StdPrefix,
+    sources: Vec<PackageSource>,
+    parsed: Vec<Parsed>,
+    organization: Vec<Option<organization::ModuleInput>>,
+    edges: Vec<CrateEdges>,
+    threads: usize,
+    last: Option<&World>,
+) -> Resolved {
     assert!(
         sources.iter().all(|s| !s.standard),
         "the library is the prefix"
@@ -268,12 +282,12 @@ pub fn resolve_organized_beside(
     let mut world = std.resolved.world.clone();
     world.extend(sources, parsed, organization);
     world.set_crate_edges(edges);
-    resolve_world(world, threads, Some(&std.resolved))
+    resolve_world(world, threads, Some(&std.resolved), last)
 }
 
 /// Direct manifest aliases of a crate. The Boolean carries public exposure
 /// authorization for this edge, independently of source visibility.
-#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone, PartialEq, Eq)]
 pub struct CrateEdges {
     pub library: bool,
     pub aliases: std::collections::BTreeMap<String, (PackageId, bool)>,
@@ -289,40 +303,55 @@ pub fn resolve_organized(
 ) -> Resolved {
     let mut world = World::with_organizations(sources, parsed, organization);
     world.set_crate_edges(edges);
-    resolve_world(world, threads, None)
+    resolve_world(world, threads, None, None)
 }
 
-fn resolve_world(mut world: World, threads: usize, prefix: Option<&Resolved>) -> Resolved {
+fn resolve_world(
+    mut world: World,
+    threads: usize,
+    prefix: Option<&Resolved>,
+    last: Option<&World>,
+) -> Resolved {
     // what the prefix's files and modules already have
     let (done_files, done_modules) =
         prefix.map_or((0, 0), |p| (p.world.files.len(), p.world.modules.len()));
     // An organized derive can name an imported trait (including an alias).
     // Resolve the written imports before expansion. The final index below
     // includes the aliases introduced by the derived implementations.
+    // Each index extends the one the prefix resolved.
+    let previous = std::mem::take(&mut world.imports);
     if !world.organized_modules.is_empty()
         && world.files[done_files..]
             .iter()
             .any(|f| f.text.contains("derive"))
     {
-        world.imports = imports::ImportIndex::build(&world).0;
+        world.imports = previous.clone().extend(&world, done_files).0;
     }
     comparison_derives::expand(&mut world, done_files);
-    let import_files = if world.organized_modules.is_empty() {
-        Vec::new()
+    if let Some(last) = last {
+        world.number_as(last, prefix.map_or(0, |p| p.world.items.len()));
+    }
+    world.imports = Default::default();
+    let done_leaves = previous.places.len();
+    let (import_files, notes) = if world.organized_modules.is_empty() {
+        world.imports = previous;
+        Default::default()
     } else {
-        let (imports, files) = imports::ImportIndex::build(&world);
+        let (imports, files, notes) = previous.extend(&world, done_files);
         world.imports = imports;
-        files
+        (files, notes)
     };
     let across = resolve::across_files(&world, done_modules);
+    let spaces: Box<_> = (0..world.items.len()).map(|_| OnceLock::new()).collect();
     let mut files: Vec<FileNames> = in_parallel(world.files.len(), threads, |i| match prefix {
         Some(p) if i < done_files => p.files[i].clone(),
-        _ => resolve::file(&world, FileId(i as u32)),
+        _ => resolve::file(&world, FileId(i as u32), Some(&spaces)),
     });
-    // Prefix files already include their import uses and diagnostics.
-    for (output, imports) in files.iter_mut().zip(import_files).skip(done_files) {
-        output.uses.extend(imports.uses);
-        output.uses.sort_by_key(|use_| use_.at);
+    for (output, imports) in files.iter_mut().skip(done_files).zip(import_files) {
+        let uses = output.uses.edit();
+        uses.extend(&imports.uses);
+        uses.sort_by_key(|use_| use_.at);
+        output.used_imports.extend(imports.used_imports);
         output.diags.extend(imports.diags);
     }
     for (file, d) in across {
@@ -346,14 +375,17 @@ fn resolve_world(mut world: World, threads: usize, prefix: Option<&Resolved>) ->
     exposure::report(&world, &mut files);
     specs::report(&world, &mut files, done_files);
     // U1: each module-level entry that nothing used, read or named
-    let mut used = std::mem::take(&mut world.imports.read);
-    for f in &files {
-        for &origin in &f.used_imports {
-            used[origin] = true;
+    let mut used = vec![false; notes.len()];
+    let own = |leaf: usize| leaf.checked_sub(done_leaves);
+    for &(_, leaf) in files[done_files..].iter().flat_map(|f| &f.used_imports) {
+        if let Some(leaf) = own(leaf) {
+            used[leaf] = true;
         }
     }
+    let watched = &mut world.imports.watched;
+    watched.resize(done_leaves, false);
+    watched.extend(notes.iter().map(|note| note.is_some()));
     let mut trait_imports = Vec::new();
-    let notes = std::mem::take(&mut world.imports.notes);
     for (note, used) in notes.into_iter().zip(used) {
         if let Some(note) = note.filter(|n| !used && !world.beside_std(n.file)) {
             let diags = &mut files[note.file.0 as usize].diags;
@@ -371,10 +403,28 @@ fn resolve_world(mut world: World, threads: usize, prefix: Option<&Resolved>) ->
         trait_imports.splice(0..0, p.trait_imports.iter().cloned());
     }
     Resolved {
+        epoch: None,
+        revision: None,
         world,
         files,
         trait_imports,
     }
+}
+
+/// Parse the files of a bundled library in parallel, largest first. The set
+/// is fixed, and every file of it belongs to the module tree.
+fn parse_embedded(files: &[(String, String)]) -> Vec<Parsed> {
+    let mut order: Vec<_> = (0..files.len()).collect();
+    order.sort_unstable_by_key(|&i| std::cmp::Reverse(files[i].1.len()));
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+    let mut parsed: Vec<_> = in_parallel(order.len(), workers, |i| {
+        proverb_syntax::parse_module(&files[order[i]].1)
+    })
+    .into_iter()
+    .zip(order)
+    .collect();
+    parsed.sort_unstable_by_key(|&(_, i)| i);
+    parsed.into_iter().map(|(parsed, _)| parsed).collect()
 }
 
 pub fn organized_foundation() -> organization::OrganizedCrate {
@@ -384,14 +434,16 @@ pub fn organized_foundation() -> organization::OrganizedCrate {
 fn embedded_foundation() -> &'static organization::OrganizedCrate {
     static CRATE: std::sync::OnceLock<organization::OrganizedCrate> = std::sync::OnceLock::new();
     CRATE.get_or_init(|| {
-        let files = proverb_std::FOUNDATION_FILES
+        let files: Vec<_> = proverb_std::FOUNDATION_FILES
             .iter()
             .map(|(path, text)| (path.to_string(), text.to_string()))
             .collect();
+        let parsed = parse_embedded(&files);
         organization::read_embedded_standard(
             "foundation",
             "foundation".into(),
             files,
+            parsed,
             &Default::default(),
         )
         .expect("the compiler embeds a complete foundation module tree")
@@ -416,10 +468,12 @@ fn embedded_standard(target: proverb_target::Target) -> &'static organization::O
             .map(|(path, text)| (path.to_string(), text.to_string()))
             .collect();
         proverb_std::specialize(&mut files, target);
+        let parsed = parse_embedded(&files);
         organization::read_embedded_standard(
             "std",
             "std".into(),
             files,
+            parsed,
             &organization::standard_configuration(false),
         )
         .expect("the compiler embeds a complete standard module tree")
@@ -457,12 +511,12 @@ pub fn configured_standard_at(
             .to_string_lossy()
             .replace('\\', "/");
         if matches!(relative.as_str(), "prim.prvb" | "ffi.prvb") {
-            let mut selected = [(relative, text.clone())];
+            let mut selected = [(relative, text.to_string())];
             proverb_std::specialize(&mut selected, target);
             let [(_, replacement)] = selected;
-            if replacement != *text {
+            if replacement != text.as_str() {
                 *parsed = proverb_syntax::parse_module(&replacement);
-                *text = replacement;
+                *text = replacement.into();
             }
         }
     }
@@ -533,7 +587,7 @@ impl Resolved {
         &self,
         file: FileId,
         within: Span,
-        mut visit: impl FnMut(Option<Span>, &HashSet<ItemId>),
+        mut visit: impl FnMut(Option<Span>, &FastSet<ItemId>),
     ) {
         let module = self.world.file(file).module;
         if let Some(traits) = self.world.imports.method_traits.get(&module) {
@@ -547,7 +601,7 @@ impl Resolved {
     }
 
     /// The traits a module's own imports bring into scope for methods.
-    pub fn module_traits(&self, module: ModuleId) -> Option<&HashSet<ItemId>> {
+    pub fn module_traits(&self, module: ModuleId) -> Option<&FastSet<ItemId>> {
         self.world.imports.method_traits.get(&module)
     }
 

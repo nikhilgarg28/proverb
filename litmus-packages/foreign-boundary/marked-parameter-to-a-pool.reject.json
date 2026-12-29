@@ -1,6 +1,7 @@
 {
   "question": "Is a parameter that is marked `?Send` rejected as the context of a callback?",
   "spec": [
+    "foreign.thread.current",
     "types.class.send",
     "foreign.thread.other"
   ],

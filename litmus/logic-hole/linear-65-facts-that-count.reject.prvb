@@ -1,0 +1,32 @@
+//~ question: Does `linear` stop at a goal that reaches 65 facts which all count?
+//~ spec: logic.hole.linear.facts
+//~ rfc: 0165
+
+// Each bounds `y` from below, and the denied goal bounds it from above.
+logic fn far(
+    x: Nat, y: Nat,
+    h0: @(x + 0 <= y), h1: @(x + 1 <= y), h2: @(x + 2 <= y),
+    h3: @(x + 3 <= y), h4: @(x + 4 <= y), h5: @(x + 5 <= y),
+    h6: @(x + 6 <= y), h7: @(x + 7 <= y), h8: @(x + 8 <= y),
+    h9: @(x + 9 <= y), h10: @(x + 10 <= y), h11: @(x + 11 <= y),
+    h12: @(x + 12 <= y), h13: @(x + 13 <= y), h14: @(x + 14 <= y),
+    h15: @(x + 15 <= y), h16: @(x + 16 <= y), h17: @(x + 17 <= y),
+    h18: @(x + 18 <= y), h19: @(x + 19 <= y), h20: @(x + 20 <= y),
+    h21: @(x + 21 <= y), h22: @(x + 22 <= y), h23: @(x + 23 <= y),
+    h24: @(x + 24 <= y), h25: @(x + 25 <= y), h26: @(x + 26 <= y),
+    h27: @(x + 27 <= y), h28: @(x + 28 <= y), h29: @(x + 29 <= y),
+    h30: @(x + 30 <= y), h31: @(x + 31 <= y), h32: @(x + 32 <= y),
+    h33: @(x + 33 <= y), h34: @(x + 34 <= y), h35: @(x + 35 <= y),
+    h36: @(x + 36 <= y), h37: @(x + 37 <= y), h38: @(x + 38 <= y),
+    h39: @(x + 39 <= y), h40: @(x + 40 <= y), h41: @(x + 41 <= y),
+    h42: @(x + 42 <= y), h43: @(x + 43 <= y), h44: @(x + 44 <= y),
+    h45: @(x + 45 <= y), h46: @(x + 46 <= y), h47: @(x + 47 <= y),
+    h48: @(x + 48 <= y), h49: @(x + 49 <= y), h50: @(x + 50 <= y),
+    h51: @(x + 51 <= y), h52: @(x + 52 <= y), h53: @(x + 53 <= y),
+    h54: @(x + 54 <= y), h55: @(x + 55 <= y), h56: @(x + 56 <= y),
+    h57: @(x + 57 <= y), h58: @(x + 58 <= y), h59: @(x + 59 <= y),
+    h60: @(x + 60 <= y), h61: @(x + 61 <= y), h62: @(x + 62 <= y),
+    h63: @(x + 63 <= y), h64: @(x + 64 <= y),
+) -> @(x + x + 90 < y + y) { _ } //~ error[P0312]: no fact in scope proves
+
+fn main() {}

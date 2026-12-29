@@ -123,7 +123,10 @@ impl CStr {
 r[foreign.borrow.result]
 A crossing function may return a borrow. `-> &T`, `-> &mut T` and `-> &CStr` are one
 pointer that is not null. `-> &[T]`, `-> &mut [T]` and `-> &str` are a struct of the
-pointer and the length, in this order.
+pointer and the length, in this order. The generated header declares that struct
+(`foreign.names`), so only a defined `extern fn` and an `extern fn` pointer return one. In the
+declaration of an imported function such a result is an error: no struct of its header is known
+to be this one.
 
 A defined `extern fn` returns one under the rules of any accessor (`fn.accessor`). A
 declaration has no body to check, so its signature decides:
@@ -221,12 +224,15 @@ can end every `Foreign` of this `T`, whichever function made it.
 
 ```proverb
 impl<T> Foreign<T> {
-    pub logic fn value(self: Snap<Self>) -> Snap<T>;
-    pub fn get(&self) -> (e: &T) gives(@(snap!(e) === self.value()));
+    pub logic fn value(self) -> ModelOf<T>;
+    pub fn get(&self) -> (e: &T) gives(@(e === self.value()));
     pub fn get_mut(&mut self) -> (e: &mut T)
-        gives(@(snap!(e) === self.value()), @(final!(self).value() === snap!(final!(e))));
+        gives(@(e === self.value()), @(final!(self).value() === final!(e)));
 }
 ```
+
+`value()` is the model of the object, so `v.value().len` is the `len` that a contract
+names on a borrow `&list` from `v.get()`. The model of a `Foreign` is that of its object.
 
 r[foreign.own.cross]
 `Foreign<T>` and `Box<T, A>` cross as one pointer that is not null, and `Option` of
@@ -245,7 +251,9 @@ A crossing function may return `Option<T>` or `Result<T, E>`, where `T` and `E` 
 `foreign.own.cross`), C sees a struct: a `uint8_t tag`, which is the variant's
 position in its declaration, then a union with one member for each payload that is
 not `()`. So `Some` and `Ok` are 0, and `None` and `Err` are 1. The members are
-`some`, `ok` and `err`. Without such a payload there is no union.
+`some`, `ok` and `err`. Without such a payload there is no union. The generated header declares
+the struct (`foreign.names`), so in the declaration of an imported function a result that needs one
+is an error. Such a function returns a struct or an enum of its header, or one nullable pointer.
 
 The value is converted at the call. Nothing is promised about how `Option` and
 `Result` lie in memory otherwise, so in a crossing signature they stand nowhere
@@ -268,6 +276,10 @@ or as the argument of `Box`, in the function's parameters and in those of its
 `const void *` for `&`. The argument for one is any type but that of a foreign
 object. It crosses as an address also when the type is `Phantom`; that address is
 not null, and nothing may be read or written through it.
+
+C sees nothing of a permission or a logical type. A type parameter that only such
+types name, as in `fn pool_put<S: Charter, l: Asset<S>, x: S>(s: Share<S, l, x>)`,
+may stand anywhere in them and have any bound.
 
 ```proverb
 import c "sort.h" {
@@ -308,7 +320,7 @@ An `extern fn` pointer type may have a `needs` block. It lists roots, as
 with the logical parameters of the declaration around the type. Where such a type is
 expected, the name of a function gives its address under the conditions of
 `fn.pointer.from`, except that the function may need the listed rights, and nothing
-else. After the result type of a function, a `needs` block is the function's; a
+else. A call through such a pointer passes the entries as `fn.pointer.call` says. After the result type of a function, a `needs` block is the function's; a
 pointer type there that has one of its own is in parentheses.
 
 ## Rights
@@ -320,10 +332,11 @@ function, a shared borrow of each root listed with `&` exists for the length of 
 and each root listed by value is a new one, which belongs to that call. The function may
 keep it after it returns, as for a thread that it starts. A
 call from Proverb code is an ordinary call and discharges the block as any does.
-A root by `&mut`, any other permission, and a proof are errors.
-
 The block may also borrow the `Current` of the thread that runs the call, with `&`
-(`foreign.thread.current`). A function that is exported by name may have logical parameters
+(`foreign.thread.current`), and `Suspend` with `&mut` (`perm.suspend`). A root by `&mut`, any
+other permission, and a proof are errors.
+
+A function that is exported by name may have logical parameters
 of the type `ThreadId`, in angle brackets, and no others. Each occurs in the type of a
 parameter or in that `Current`, so that a call says which thread it is.
 
@@ -339,7 +352,8 @@ A Proverb function that an imported function calls, through a pointer or by name
 counts as part of what the imported function does. So a trusted declaration
 lists every root that such a function needs ([trust.import.roots](18-proposed-fungible-contracts.md)),
 by value if the function takes it by value,
-and the `Current` of its thread if one needs it there.
+the `Current` of its thread if one needs it there, and `&mut Suspend` if one lists it. It lists
+`&Host` for what it does by itself (`trust.import.roots.direct`), not for what such a function does.
 It is an error if the type of a parameter lists a root, as
 `f: extern fn(&u32) needs(&Abort)` does, at any depth, that the declaration does not
 list in that mode or by value. It may list another permission. If the declaration has that in its own `needs`
@@ -374,7 +388,8 @@ extern fn tick<id: Nat, t: ThreadId>(c: &mut Count, of: &timer<id, t>)
 ## Threads
 
 r[foreign.thread]
-Proverb code starts no thread, but the code around it may run it on several. What code
+Proverb code runs on threads that it starts itself (`thread.start`) and on those of the code around
+it. What code
 has with `&`, a value or a right, may be in use on other threads at the same time. What
 it has with `&mut` or by value is in use nowhere else, except that a root never excludes
 anyone: others may have the same one. Checked code is safe under this on whatever thread
@@ -392,18 +407,11 @@ function for which that is false asks for more:
 - for the `Current` of a thread, if it has to run on that one.
 
 r[foreign.thread.current]
-`std::thread::Current<t>` is the right to do what has to be done on thread `t`, a logical
-value of the type `std::thread::ThreadId`. Of two values of this type nothing is known,
-not even whether they are equal. `Current<t>` is a sealed permission (`perm.struct`). It is
-`Phantom` and `Fungible`, and not `Copy`, `Discard` or `Send` (`types.class.send`).
-
-Each thread has one `Current`, for a `t` that no other thread has while the program runs.
-What is entered from outside checked code borrows it: `main`, a test entry and a defined
-`extern fn` may have a logical parameter `t: ThreadId` and the entry `&Current<t>` in the
-`needs` block. `t` is then the thread that runs the call. A `Current` comes to exist in no
-other way, so it is only ever lent, with `&`. A parameter, a result or an entry of a
-`needs` or `gives` block that has one by value or with `&mut` is an error, in a trusted
-declaration too.
+[`Current<t>`](134-proposed-threads.md) (`thread.current`) is the right to do what has to be done
+on thread `t`. A defined `extern fn` borrows that of the thread that runs the call, and C sees
+nothing of it: foreign code promises to be on that thread (`foreign.caller`). So a function that
+only holds or reads an object which is tied to a thread runs anywhere, and one that uses what is
+tied borrows the `Current`.
 
 ```proverb
 use std::ffi::Foreign;
@@ -423,28 +431,6 @@ pub extern fn editor_draw<t: ThreadId>(e: &mut Editor<t>) needs(&Current<t>) {  
     window_draw(&mut e.view.get_mut());
 }
 ```
-
-r[types.class.send]
-`Send` is the class of types whose values and loans may be used on every thread. Every
-type has it but `Current<t>`, a type with a part that lacks it, which is a field, a payload, a
-component or an element, and the type of a closure that captures a value without it, also
-by borrow. The compiler works this out for each instantiation, and no declaration states
-it. `Snap<T>` and `ModelOf<T>` have it for every `T`.
-
-A type parameter, an associated type and the `Self` of a trait have `Send` unless they are
-marked `?Send`, as in `T: ?Send`, `type Needs: ?Send` and `trait Fungible: ?Send`. Only a
-marked one can stand for a type without `Send`, and a marked one counts as such a type.
-Beside the mark, a bound or a supertrait whose own `Self` is not marked is an error. A
-hidden type of a trait value has no mark and always has `Send`.
-
-A parameter of a closure type, such as `f: |u32|`, takes any closure and counts as lacking
-`Send`. A permission that a closure borrows when it is called (`fn.closure.move.needs`) is
-part of its `Needs` and not a capture.
-
-The standard library marks the parameters of `Snap` and `ModelOf`, the associated types
-that say which permissions a closure, an iterator, an index or an allocator needs, and
-`Self` in `Fungible`, in `Model` and in the traits through which closure parameters are
-called.
 
 r[foreign.thread.other]
 An imported function may call Proverb functions on other threads, with what it was given
@@ -612,12 +598,9 @@ whatever its signature is. The function:
   `foreign.frame.shared` allows. Where the type of an object has a thread as an argument,
   the object is one that can be used there;
 - waits for nothing, such as a lock, a time or input, unless its `needs` block lists
-  `&mut Suspend`, and holds a lock while it waits only if that lists `&Deadlock` too.
-  RFC 0150 defines `Suspend` and RFC 0134 `Deadlock`, and this promise applies once they
-  do. Called in a fiber, a function that lists `&mut Suspend` and no `Current` runs on a
-  helper thread, so all that its declaration takes and gives has `Send`, and otherwise the
-  declaration is an error. A lock that a function holds briefly, and never while it waits,
-  is not waiting: `malloc` may take its own;
+  `&mut Suspend`, with what follows for the types it names (`suspend.foreign`), and holds a
+  lock while it waits only if that lists `&Deadlock` too (`perm.root.deadlock`). A lock that a
+  function holds briefly, and never while it waits, is not waiting: `malloc` may take its own;
 - keeps no pointer into what it is lent after it returns, except in a borrowed
   result or as `foreign.frame.kept` allows. What a borrowed result covers is live,
   and nothing changes it while the result is in use;
@@ -789,31 +772,17 @@ of `use` goes and an item may be
 import      = `import` name string `{` (item | `..`)* `}`   -- mod.import
 ```
 
-without a visibility. In `syntax.type`, the function pointer type becomes
-
-```
-`extern`? `fn` `(` list(type) `)` (`->` type)? needs?       -- foreign.callback.pointer
-```
-
-where `needs` is allowed only after `extern fn`. In `syntax.item`, `struct` may have
+without a visibility. In `syntax.type`, a type of an `extern fn` pointer may end in a `needs`
+block, as that of an `fn` pointer may in a contract (RFC 0135), and `fn.pointer` no longer says that
+it has none. In `syntax.item`, `struct` may have
 `trusted string` before it, after the visibility, as `fn` may (`foreign.thread.object`).
-`?Send` may stand wherever `?Discard` may, but not in the bound of a binder of `Any`, and
-in the list of bounds after the name of a trait (`types.class.send`).
-
-`mod.std.builtin`: `Send` joins the names declared in `std::marker`, and `Current` and
-`ThreadId` are declared in `std::thread`. `mod.prelude`: `Send` joins the names of
-`std::marker`. `core.check.generic`: "Its Copy and Discard guarantees" becomes "Its Copy,
-Discard and Send guarantees". In `gen.any.construct` and `core.any.construct`, each type
-witness also has `Send`. `elab.capture.environment` declares `Shared: ?Discard + ?Send` and
-`Excl: ?Discard + ?Send`.
 
 `trust.abi`: "Every input and result type qualifies as an extern type under the
 rules below (unit is allowed only as a void result)" becomes "Every parameter and
 result has a form of `foreign.value` to `foreign.result`".
 
 `trust.base`: "the trusted C declarations the program imports" gains ", with the
-frame of each, what foreign callers promise (`foreign.caller`), and that an entry is lent
-the `Current` of no thread but its own (`foreign.thread.current`)".
+frame of each, and what foreign callers promise (`foreign.caller`)".
 
 `trust.import.check` gains "with the allowances of `foreign.borrow.header`".
 
@@ -846,14 +815,23 @@ export" becomes "satisfies `trust.abi.definition`", and "Calling a callback requ
 no permission or proof from C" becomes "What C promises when it calls one is in
 `foreign.caller`".
 
+`trust.abi.call` becomes: "A value of an `extern fn` type is called as one of an `fn`
+type is ([fn.pointer.call](04-functions.md)), in any function. That it behaves as its
+type says is promised where Proverb code got it: by the caller of an exported function
+(`foreign.caller`), or by the trusted declaration of an import (`foreign.frame`). The
+address of a defined `extern fn` needs no promise". `core.check.call-pointer`: "There is
+no call through a value of an `extern fn` type" becomes "A value of an
+`extern fn(M1 T1, .., Mn Tn) -> R` is called in the same way".
+
 `trust.abi.foreign`: "Generic functions, traits and contracts do not cross the
 boundary" gains ", except as `foreign.callback` says for type parameters".
 
 `fn.pointer.from` and `fn.pointer.extern` gain the `needs` block of
 `foreign.callback.pointer`. `core.check.fn-address`: "`g` has no `needs`" gains ", or is
-an `extern fn` whose `needs` holds roots and borrows of roots and sealed permissions that the
-pointer type lists", and "or `extern fn(T, ..) -> T`" becomes "or
-`extern fn(M T, ..) -> T needs(M R, ..)`".
+an `extern fn` whose `needs` holds roots and borrows of roots and sealed permissions", and "or
+`extern fn(T, ..) -> T`" becomes "or `extern fn(M T, ..) -> T`, where the entries of its `needs`
+block are the last parameters". No function is made in between, as RFC 0135 has it for an `fn`
+pointer: the entries erase, so the address is that of `g` itself.
 
 `erase.phantom`: "A reference to a `Phantom` value passed as a parameter or a `needs`
 entry erases too" gains ", except one whose declared type in a crossing function is a
@@ -867,23 +845,13 @@ further content that no field shows."
 
 `fn.entry.roots`: "A root permission comes to exist in no other way" gains "; a
 defined `extern fn` that foreign code calls has the roots, and the shared borrows of
-roots, that foreign code is trusted to give and to lend (`foreign.roots`)". "Its `needs` block may hold root
-permissions, by value, each at most once, and nothing else" gains ", except that it may
-borrow the `Current` of its thread (`foreign.thread.current`)".
-`test.permissions` gains: "It also lends the `Current` of the thread that runs the test".
-
-`mach.model`: "Memory is sequential: one thread, no atomics" gains: ". The calls of a
-program that several threads enter share this memory. That each call may be judged as if
-it ran alone is what `foreign.thread` and `foreign.caller` promise".
+roots, that foreign code is trusted to give and to lend (`foreign.roots`)".
 
 `env.birth` gains: "A trusted declaration in any module may give a `Foreign<T>`
 (`foreign.own`) in its results or `gives`, since only foreign code knows that it made an
-object. The result of an imported function may be a `Box`, or an `Option` of one, since the
+object. It may lend a `CStr`, which claims that text is there (`foreign.borrow.text`). The
+result of an imported function may be a `Box`, or an `Option` of one, since the
 function gives back one that it was given (`foreign.frame`)".
-
-`static.mut.globals` gains: "`acquire` and `release` are each one atomic step. If several
-threads acquire a static at once, one of them gets it, and what a thread wrote before a
-`release` is visible to the thread whose `acquire` follows".
 
 `pkg.native.providers`: "The exact provider/declaration encoding is deferred in
 package-formats" becomes "Its encoding is `pkg.native.link`".

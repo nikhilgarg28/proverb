@@ -15,10 +15,10 @@ fn fail(code: proverb_syntax::Code, name: &str, span: Span, why: String) -> Diag
     );
     if code == codes::FOREIGN_TYPE {
         d.note("extern type declarations are validated even when private or unused")
-            .help("remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types")
+            .help("remove `extern`, or use a nonempty Copy and Discard struct, or an enum with `#[repr(u8)]`, whose fields are plain values")
     } else {
         d.note("the rule applies to every defined extern function; no validation checks are inserted")
-            .help("C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function")
+            .help("C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, `&CStr`, `extern fn` pointers, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function")
     }
 }
 pub(crate) struct Values<'a> {
@@ -85,8 +85,34 @@ impl<'a> Values<'a> {
     fn value(&mut self, t: Ty) -> Result<(), String> {
         match self.sigs.interner.global_kind(t) {
             Kind::Adt(id, _) => self.adt(id),
+            Kind::FnPtr(..) => self.handed(t).and_then(|()| self.scalar(t)),
             _ => self.scalar(t),
         }
+    }
+    /// Work out the extern layouts that a function pointer's own type hands over
+    /// by value or in a slice, before `crosses_unnamed` asks for them.
+    fn handed(&mut self, t: Ty) -> Result<(), String> {
+        let sigs = self.sigs;
+        match sigs.interner.global_kind(t) {
+            Kind::Adt(id, args) if self.reader.resolved().world.is_lang(id, "option") => {
+                self.handed(sigs.interner.global_list(args)[0])
+            }
+            Kind::Adt(id, _) if sigs.adts.get(&id).is_some_and(|d| d.foreign) => self.adt(id),
+            Kind::Lent(lent, _) if let Kind::Slice(e) = sigs.interner.global_kind(lent) => {
+                self.handed(e)
+            }
+            Kind::FnPtr(params, ret, true) => {
+                let mut parts = sigs.interner.global_list(params).iter().chain([&ret]);
+                parts.try_for_each(|part| self.handed(*part))
+            }
+            _ => Ok(()),
+        }
+    }
+    fn phantom(&self, t: Ty) -> bool {
+        let Kind::Adt(id, _) = self.sigs.interner.global_kind(t) else {
+            return false;
+        };
+        self.sigs.adts.get(&id).is_some_and(|d| d.phantom)
     }
     /// Standard C has no 128-bit integer. A pointer is an address and no
     /// right, whatever it points to.
@@ -94,11 +120,68 @@ impl<'a> Values<'a> {
         match self.sigs.interner.global_kind(t) {
             Kind::Int(i) if i.bits(self.sigs.target) <= 64 => Ok(()),
             Kind::Float(_) | Kind::Bool | Kind::Char | Kind::Std(Std::Ptr, _) => Ok(()),
+            Kind::FnPtr(_, _, true) => self.crosses_unnamed(Mode::Val, t),
+            // a right beside a value (`foreign.result.right`)
+            Kind::Tuple(parts)
+                if let Some(right) = (self.sigs.interner.global_list(parts).iter())
+                    .find(|part| self.phantom(**part)) =>
+            {
+                Err(format!("foreign code cannot hold `{}`", self.show(*right)))
+            }
             _ => Err(format!("`{}` cannot cross to foreign code", self.show(t))),
         }
     }
     fn show(&self, t: Ty) -> String {
         crate::show(&self.reader, self.sigs, &[], t)
+    }
+    /// What a callback takes or returns, where C has a `void *` for a borrow, a
+    /// `Box` or a `Foreign`, whatever it points to (`foreign.callback.type`).
+    fn crosses_unnamed(&self, mode: Mode, t: Ty) -> Result<(), String> {
+        let interner = &self.sigs.interner;
+        let held = match interner.global_kind(t) {
+            Kind::Adt(id, args)
+                if mode == Mode::Val && self.reader.resolved().world.is_lang(id, "option") =>
+            {
+                interner.global_list(args)[0]
+            }
+            _ => t,
+        };
+        match (mode, interner.global_kind(held)) {
+            // an address and nothing of what lies there
+            (Mode::Val, Kind::Adt(id, _)) if Some(id) == self.sigs.box_adt => return Ok(()),
+            (Mode::Val, Kind::FnPtr(params, ret, true)) => {
+                for &p in interner.global_list(params) {
+                    let (mode, p) = match interner.global_kind(p) {
+                        Kind::Lent(p, true) => (Mode::Mut, p),
+                        Kind::Lent(p, false) => (Mode::Shr, p),
+                        _ => (Mode::Val, p),
+                    };
+                    self.crosses_unnamed(mode, p)?;
+                }
+                return match self.unit(ret) {
+                    true => Ok(()),
+                    false => self.crosses_unnamed(Mode::Val, ret),
+                };
+            }
+            (Mode::Val, Kind::Param(_)) => {
+                return Err("a type parameter crosses only behind a pointer".into());
+            }
+            (Mode::Shr | Mode::Mut, Kind::Param(_) | Kind::Tuple(_) | Kind::Array(..)) => {
+                return Ok(());
+            }
+            (Mode::Shr | Mode::Mut, Kind::Adt(id, _))
+                if !self.c_text(t)
+                    && self
+                        .sigs
+                        .adts
+                        .get(&id)
+                        .is_some_and(|d| !d.phantom && !d.logical && d.kind != AdtKind::Union) =>
+            {
+                return Ok(());
+            }
+            _ => {}
+        }
+        self.crosses(mode, t)
     }
     /// What crosses in a mode, as a parameter (`foreign.borrow`) or a result
     /// (`foreign.borrow.result`), and `foreign.value.phantom` in every mode.
@@ -115,6 +198,8 @@ impl<'a> Values<'a> {
             ));
         }
         match (mode, kind) {
+            // text as C writes it (`foreign.borrow.text`)
+            (Mode::Mut, _) if self.c_text(t) => Err("a `CStr` crosses only behind `&`".into()),
             // one pointer, null for `None`
             (Mode::Val, Kind::Adt(id, args))
                 if self.reader.resolved().world.is_lang(id, "option")
@@ -123,23 +208,27 @@ impl<'a> Values<'a> {
             {
                 self.crosses(mode, *held)
             }
-            (Mode::Val, Kind::Adt(id, _)) if self.reader.resolved().world.is_lang(id, "option") => {
-                Err(format!(
-                    "`{}` is not one pointer in C: an `Option` crosses where it holds a `Ptr`, a `Box` or a `Foreign`",
-                    self.show(t)
-                ))
-            }
+            // nothing is said about how one lies in memory (`foreign.result`)
+            (_, Kind::Adt(id, _)) if self.tagged(id).is_some() => Err(format!(
+                "`{}` crosses only as a result, and only an `Option` of a `Ptr`, a `Box` or a `Foreign` is one pointer in C",
+                self.show(t)
+            )),
             // the pointer that it holds (`foreign.own.cross`)
             (Mode::Val, Kind::Adt(id, args)) if Some(id) == self.sigs.box_adt => {
                 self.boxed(interner.global_list(args)[0])
             }
-            (Mode::Val, Kind::Adt(id, _)) => match self.sigs.adts.get(&id) {
+            (Mode::Val, Kind::Adt(id, args)) => match self.sigs.adts.get(&id) {
                 Some(d) if object(d) => Err(format!(
                     "`{}` crosses only behind a pointer: it is not declared `extern`",
                     d.name
                 )),
                 // the pointer that it holds (`foreign.own.cross`)
-                _ if Some(id) == self.sigs.foreign_adt => Ok(()),
+                _ if Some(id) == self.sigs.foreign_adt => {
+                    match self.c_text(interner.global_list(args)[0]) {
+                        true => Err("a `CStr` crosses only behind `&`".into()),
+                        false => Ok(()),
+                    }
+                }
                 _ => self.cached_adt(id),
             },
             (Mode::Val, _) => self.cached_value(t),
@@ -161,10 +250,56 @@ impl<'a> Values<'a> {
             _ => self.cached_value(t),
         }
     }
+    /// std's `CStr`.
+    fn c_text(&self, t: Ty) -> bool {
+        c_text(self.reader.resolved(), self.sigs, t)
+    }
+    /// What crosses as a result: also an `Option` or a `Result` that is not one
+    /// pointer, as a struct (`foreign.result`).
+    fn returns(&self, mode: Mode, t: Ty) -> Result<(), String> {
+        if mode == Mode::Val
+            && let Some(payloads) = self.as_struct(t)
+        {
+            return payloads
+                .into_iter()
+                .filter(|(_, held)| !self.unit(*held))
+                .try_for_each(|(_, held)| self.returns(mode, held));
+        }
+        self.crosses(mode, t)
+    }
+    fn unit(&self, t: Ty) -> bool {
+        let interner = &self.sigs.interner;
+        matches!(interner.global_kind(t), Kind::Tuple(l) if interner.global_list(l).is_empty())
+    }
+    /// The names of an enum whose value foreign code gets as a struct: its own
+    /// and those of the members, one for each type argument.
+    fn tagged(&self, id: ItemId) -> Option<(&'static str, &'static [&'static str])> {
+        let world = &self.reader.resolved().world;
+        if world.is_lang(id, "option") {
+            Some(("Option", &["some"]))
+        } else if world.is_lang(id, "result") {
+            Some(("Result", &["ok", "err"]))
+        } else {
+            None
+        }
+    }
+    /// The payloads of `t`, each with its member's name, if foreign code gets a
+    /// struct of a tag and a union for a result of this type (`foreign.result`).
+    fn as_struct(&self, t: Ty) -> Option<Vec<(&'static str, Ty)>> {
+        let Kind::Adt(id, args) = self.sigs.interner.global_kind(t) else {
+            return None;
+        };
+        let (name, members) = self.tagged(id)?;
+        let args = self.sigs.interner.global_list(args);
+        if name == "Option" && self.pointer(args[0]) {
+            return None;
+        }
+        Some(members.iter().copied().zip(args.iter().copied()).collect())
+    }
     /// A type of which one pointer that is not null is all that runs.
     fn pointer(&self, t: Ty) -> bool {
         match self.sigs.interner.global_kind(t) {
-            Kind::Std(Std::Ptr, _) => true,
+            Kind::Std(Std::Ptr, _) | Kind::FnPtr(_, _, true) => true,
             Kind::Adt(id, _) => [self.sigs.foreign_adt, self.sigs.box_adt].contains(&Some(id)),
             _ => false,
         }
@@ -181,20 +316,58 @@ impl<'a> Values<'a> {
             _ => self.cached_value(t),
         }
     }
+    /// A type that has a name of its own in C: a plain value or an object.
+    fn named(&self, t: Ty) -> bool {
+        self.boxed(t).is_ok()
+    }
     /// What the generated header calls a plain value's type inside a longer
     /// name, and what tells it from another type of that name
     /// (`foreign.names`).
     fn c_name(&self, t: Ty) -> (String, String) {
-        match self.sigs.interner.global_kind(t) {
+        let join = |name: &str, parts: &[Ty]| {
+            let mut out = (name.to_string(), name.to_string());
+            for part in parts {
+                let (name, which) = self.c_name(*part);
+                out.0.push_str(&format!("_{name}"));
+                out.1.push_str(&format!("_{which}"));
+            }
+            out
+        };
+        // C sees a `void *` where the target has no C type
+        let behind = |name: &str, target, named| match named {
+            true => join(name, &[target]),
+            false => (format!("{name}_void"), format!("{name}_void")),
+        };
+        let interner = &self.sigs.interner;
+        match interner.global_kind(t) {
+            _ if self.unit(t) => ("unit".into(), "unit".into()),
+            Kind::Adt(id, args) if let Some((name, _)) = self.tagged(id) => {
+                join(name, interner.global_list(args))
+            }
+            Kind::Adt(id, args) if Some(id) == self.sigs.foreign_adt => {
+                join("Foreign", interner.global_list(args))
+            }
+            // the allocator is no part of the name, so two of them clash
+            Kind::Adt(id, args) if Some(id) == self.sigs.box_adt => {
+                let args = interner.global_list(args);
+                let (name, which) = behind("Box", args[0], self.named(args[0]));
+                (name, format!("{which} {}", join("", &args[1..]).1))
+            }
             Kind::Std(Std::Ptr, args) => {
-                let target = self.sigs.interner.global_list(args)[0];
-                // C sees a `void *` where the target has no C type
-                let (name, which) = if self.cached_value(target).is_ok() {
-                    self.c_name(target)
-                } else {
-                    ("void".into(), "void".into())
-                };
-                (format!("Ptr_{name}"), format!("Ptr_{which}"))
+                let target = interner.global_list(args)[0];
+                behind("Ptr", target, self.cached_value(target).is_ok())
+            }
+            Kind::FnPtr(params, ret, _) => {
+                let mut parts = interner.global_list(params).to_vec();
+                parts.push(ret);
+                join("Fn", &parts)
+            }
+            Kind::Lent(lent, exclusive) => {
+                let mode = if exclusive { Mode::Mut } else { Mode::Shr };
+                self.view(mode, lent).unwrap_or_else(|| {
+                    let name = if exclusive { "RefMut" } else { "Ref" };
+                    behind(name, lent, self.named(lent))
+                })
             }
             Kind::Adt(id, _) => {
                 let name = self.sigs.adts.get(&id).map_or("", |d| &d.name);
@@ -220,7 +393,8 @@ impl<'a> Values<'a> {
             _ => None,
         }
     }
-    /// `foreign.roots`: foreign code lends the entries of `needs`.
+    /// `foreign.roots`: foreign code lends an entry of `needs`, or the call
+    /// brings a new one.
     fn right(&self, mode: Mode, t: Ty) -> Result<(), String> {
         let root = matches!(self.sigs.interner.global_kind(t), Kind::Adt(id, _)
             if roots(&self.reader, self.sigs).any(|(root, _)| root == id));
@@ -230,8 +404,10 @@ impl<'a> Values<'a> {
                 self.show(t)
             ));
         }
-        if mode != Mode::Shr {
-            return Err("a defined extern function borrows a root with `&`".into());
+        if mode == Mode::Mut {
+            return Err(
+                "a defined extern function borrows a root with `&`, or takes one by value".into(),
+            );
         }
         Ok(())
     }
@@ -249,14 +425,29 @@ impl<'a> Values<'a> {
             if !d.foreign {
                 return Err(undeclared(&d.name));
             }
-            if d.kind != AdtKind::Struct {
-                return Err("extern enum and union representations are not supported yet".into());
+            if d.kind == AdtKind::Union {
+                return Err("a union has no form that crosses".into());
             }
             if !d.generics.is_empty() || d.logical {
                 return Err("extern types cannot be generic or logical".into());
             }
             if !d.copy || d.not_discard {
-                return Err("extern structs must be Copy and Discard".into());
+                return Err("extern types must be Copy and Discard".into());
+            }
+            if d.kind == AdtKind::Enum {
+                if d.tag.is_none() {
+                    return Err(
+                        "an `extern enum` names the type of its tag with `repr`, as in `#[repr(u8)]`"
+                            .into(),
+                    );
+                }
+                for v in &d.variants {
+                    for t in &v.payload {
+                        self.value(*t)
+                            .map_err(|why| format!("variant `{}`: {why}", v.name))?;
+                    }
+                }
+                return Ok(());
             }
             if d.fields.is_empty() {
                 return Err("empty extern layouts are not supported yet".into());
@@ -325,20 +516,27 @@ pub(crate) fn function(reader: &Reader<'_>, values: &Values<'_>, f: &FnSig) -> O
                 "logical functions have no runtime C ABI".into(),
             ));
         }
-        if let Some(first) = f.generics.first() {
-            return Err((
-                keyword.span(),
-                match first.kind {
-                    GenericKind::Logical => "an exported function has no logical parameters",
-                    _ => "an exported function has no type parameters",
-                }
-                .into(),
-            ));
+        // only a function that C knows by name has a signature in the header
+        let exported = decl
+            .child(K::Vis)
+            .is_some_and(|v| v.child(K::LParen).is_none());
+        for g in &f.generics {
+            let why = match g.kind {
+                GenericKind::Logical => "an exported function has no logical parameters",
+                GenericKind::Type if !exported => continue,
+                GenericKind::Const if !exported => "an extern function has no const parameters",
+                _ => "an exported function has no type parameters",
+            };
+            return Err((keyword.span(), why.into()));
         }
+        let crosses = |mode, t| match exported {
+            true => values.crosses(mode, t),
+            false => values.crosses_unnamed(mode, t),
+        };
         let mut lent = vec![];
         for need in &f.needs {
             let entry = need.permission.map(|i| &f.contract_tys[i]);
-            let Some(entry) = entry.filter(|_| !need.conditional) else {
+            let Some(entry) = entry else {
                 return Err((
                     need.span,
                     "foreign code cannot give a proof, so test the condition in the body".into(),
@@ -367,16 +565,14 @@ pub(crate) fn function(reader: &Reader<'_>, values: &Values<'_>, f: &FnSig) -> O
                     "extern receiver has no concrete admitted type".into(),
                 ));
             };
-            values
-                .crosses(mode, sigs.impls[owner.0 as usize].self_ty)
+            crosses(mode, sigs.impls[owner.0 as usize].self_ty)
                 .map_err(|why| (keyword.span(), format!("receiver: {why}")))?;
         }
         for a in &f.params {
-            values
-                .crosses(a.mode, a.ty)
+            crosses(a.mode, a.ty)
                 .map_err(|why| (a.span, format!("parameter `{}`: {why}", a.name)))?;
         }
-        let unit = matches!(sigs.interner.global_kind(f.ret), Kind::Tuple(l) if sigs.interner.global_list(l).is_empty());
+        let unit = values.unit(f.ret);
         if !f.ret_places.is_empty() {
             return Err((
                 f.ret_span.unwrap_or(f.name_span),
@@ -384,8 +580,11 @@ pub(crate) fn function(reader: &Reader<'_>, values: &Values<'_>, f: &FnSig) -> O
             ));
         }
         if !unit || f.ret_mode != Mode::Val {
-            values
-                .crosses(f.ret_mode, f.ret)
+            let returned = match values.as_struct(f.ret) {
+                Some(_) => values.returns(f.ret_mode, f.ret),
+                None => crosses(f.ret_mode, f.ret),
+            };
+            returned
                 .map_err(|why| (f.ret_span.unwrap_or(f.name_span), format!("result: {why}")))?;
         }
         Ok(())
@@ -413,7 +612,7 @@ pub(crate) fn types(reader: &Reader<'_>, values: &Values<'_>) -> Vec<(FileId, Di
             ));
         }
     }
-    for item in &reader.resolved().world.items {
+    for (_, item) in reader.resolved().world.items.iter() {
         if matches!(
             item.kind,
             proverb_resolve::ItemKind::Perm | proverb_resolve::ItemKind::Prop
@@ -458,9 +657,28 @@ pub(crate) fn types(reader: &Reader<'_>, values: &Values<'_>) -> Vec<(FileId, Di
     out
 }
 
-/// The names that the generated header gives to borrowed results.
+/// Whether `t` is std's `CStr`, text that C calls a `const char *`
+/// (`foreign.borrow.text`).
+pub fn c_text(resolved: &proverb_resolve::Resolved, sigs: &Sigs, t: Ty) -> bool {
+    matches!(sigs.interner.global_kind(t), Kind::Adt(id, _) if resolved.world.is_lang(id, "c.str"))
+}
+
+/// The struct that the generated header declares for an `Option` or a `Result`
+/// (`foreign.result`).
+pub struct ResultStruct {
+    pub name: String,
+    /// The members of the union: the name and the type of each payload that
+    /// is not `()`.
+    pub members: Vec<(&'static str, Ty)>,
+}
+
+/// The names that the generated header gives to results.
 pub struct ViewNames<'a>(Values<'a>);
 impl<'a> ViewNames<'a> {
+    /// Whether `t` is std's `CStr`.
+    pub fn c_text(&self, t: Ty) -> bool {
+        self.0.c_text(t)
+    }
     pub fn new(resolved: &'a proverb_resolve::Resolved, sigs: &'a Sigs) -> Self {
         Self(Values::new(Reader::new(resolved), sigs))
     }
@@ -468,6 +686,29 @@ impl<'a> ViewNames<'a> {
     /// slice or text.
     pub fn result(&self, f: &FnSig) -> Option<String> {
         self.0.view(f.ret_mode, f.ret).map(|(name, _)| name)
+    }
+    /// The name of a public `extern enum` without payloads, which is its tag in
+    /// C (`foreign.value.enum`).
+    pub fn tag(&self, t: Ty) -> Option<&str> {
+        let Kind::Adt(id, _) = self.0.sigs.interner.global_kind(t) else {
+            return None;
+        };
+        let d = self.0.sigs.adts.get(&id)?;
+        let public = || {
+            let item = self.0.reader.resolved().world.item(id);
+            item.vis == proverb_resolve::Vis::Public
+        };
+        let tag = d.foreign && d.tag.is_some() && d.variants.iter().all(|v| v.payload.is_empty());
+        (tag && public()).then_some(&d.name)
+    }
+    /// The struct of a tag and a union, where C gets one for a `t` by value.
+    pub fn as_struct(&self, t: Ty) -> Option<ResultStruct> {
+        let mut members = self.0.as_struct(t)?;
+        members.retain(|(_, held)| !self.0.unit(*held));
+        Some(ResultStruct {
+            name: self.0.c_name(t).0,
+            members,
+        })
     }
 }
 
@@ -506,17 +747,25 @@ fn names(reader: &Reader<'_>, values: &Values<'_>) -> Vec<(FileId, Diagnostic)> 
             .help("rename one of them"),
         ));
     };
-    for (n, item) in world.items.iter().enumerate() {
-        let id = ItemId(n as u32);
+    for (id, item) in world.items.iter() {
         if item.vis != proverb_resolve::Vis::Public
             || reader.node(item.file, item.node).child(K::Extern).is_none()
         {
             continue;
         }
-        let own = format!("{}#{n}", item.name);
+        let own = format!("{}#{}", item.name, id.0);
         match item.kind {
             proverb_resolve::ItemKind::Struct | proverb_resolve::ItemKind::Type => {
                 take(item.file, item.name_span, &item.name, &own, true, true);
+            }
+            proverb_resolve::ItemKind::Enum => {
+                take(item.file, item.name_span, &item.name, &own, true, true);
+                let variants = sigs.adts.get(&id).map_or(&[][..], |d| &d.variants);
+                for v in variants {
+                    let constant = format!("{}_{}", item.name, v.name);
+                    let which = format!("{own}_{}", v.name);
+                    take(item.file, item.name_span, &constant, &which, false, true);
+                }
             }
             proverb_resolve::ItemKind::Fn => {
                 take(item.file, item.name_span, &item.name, &own, false, false);
@@ -525,11 +774,19 @@ fn names(reader: &Reader<'_>, values: &Values<'_>) -> Vec<(FileId, Diagnostic)> 
                 };
                 let f = &sigs.fns[f.0 as usize];
                 let result = (f.ret_mode, f.ret, f.ret_span.unwrap_or(f.name_span));
-                for (mode, ty, span) in f
-                    .params
-                    .iter()
-                    .map(|p| (p.mode, p.ty, p.span))
-                    .chain([result])
+                let mut held = vec![];
+                let mut todo = vec![result.1];
+                while let Some(ty) = todo.pop() {
+                    let of = values.as_struct(ty).filter(|_| result.0 == Mode::Val);
+                    let Some(of) = of else {
+                        held.push((result.0, ty, result.2));
+                        continue;
+                    };
+                    let (name, which) = values.c_name(ty);
+                    take(item.file, result.2, &name, &which, true, true);
+                    todo.extend(of.iter().rev().map(|(_, ty)| *ty));
+                }
+                for (mode, ty, span) in f.params.iter().map(|p| (p.mode, p.ty, p.span)).chain(held)
                 {
                     let ty = match sigs.interner.global_kind(ty) {
                         Kind::Adt(id, args) if world.is_lang(id, "option") => {
@@ -578,8 +835,8 @@ pub(crate) fn trusted_roots(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Di
     });
     let mut errors = vec![];
     let mut held = FastMap::default();
-    for f in &sigs.fns {
-        if sigs.done(f.file) || start == Some((f.file, f.node)) {
+    for f in sigs.pending_functions() {
+        if start == Some((f.file, f.node)) {
             continue;
         }
         let decl = reader.node(f.file, f.node);
@@ -633,7 +890,7 @@ pub(crate) fn trusted_roots(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Di
 /// its signature must lend something with `&mut` (`foreign.borrow.result`).
 pub(crate) fn exclusive_results(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut errors = vec![];
-    for f in &sigs.fns {
+    for f in sigs.fns.iter() {
         if sigs.done(f.file) || f.ret_mode != Mode::Mut && !f.ret_places.contains(&Mode::Mut) {
             continue;
         }
@@ -664,6 +921,120 @@ pub(crate) fn exclusive_results(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId
         }
     }
     errors
+}
+
+/// A type parameter of an imported function (`foreign.callback`): C sees a
+/// `void *`, so it stands only behind a pointer and has no bound. One that only
+/// permissions and logical types name has nothing in C.
+pub(crate) fn imported_parameters(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+    let mut errors = vec![];
+    for f in sigs.fns.iter() {
+        let of_types = |g: &&crate::items::Generic| g.kind != GenericKind::Logical;
+        if f.logic || sigs.done(f.file) || !f.generics.iter().any(|g| of_types(&g)) {
+            continue;
+        }
+        if !crate::objects::imported(reader.node(f.file, f.node)) {
+            continue;
+        }
+        let mut fail = |span, why: &str, help: &str| {
+            let text = format!("`{}` cannot be a C function", f.name);
+            let d = Diagnostic::new(codes::FOREIGN_ENTRY, text, span, why);
+            errors.push((f.file, d.help(help.to_string())));
+        };
+        let lent = f.needs.iter().filter_map(|q| q.permission);
+        let signature = f.params.iter().map(|p| p.ty).chain([f.ret]);
+        let signature = signature.chain(lent.clone().map(|i| f.contract_tys[i].ty));
+        let signature: Vec<Ty> = signature.collect();
+        for (i, g) in f.generics.iter().enumerate().filter(|(_, g)| of_types(g)) {
+            if g.kind == GenericKind::Const {
+                let at = reader.node(f.file, g.decl).span();
+                let help = "write the number in the declaration";
+                fail(at, "C has no parameter for a constant", help);
+            }
+            let i = Some(i as u32);
+            if !signature.iter().any(|&t| mentions_parameter(sigs, t, i)) {
+                continue;
+            }
+            for &bound in &g.bound_nodes {
+                let bound = reader.node(f.file, bound);
+                if bound.child(K::Question).is_none() {
+                    let help = "remove the bound, and ask for it where the callback is defined";
+                    fail(bound.span(), "C cannot use a bound", help);
+                }
+            }
+        }
+        for p in &f.params {
+            if !behind_pointers(sigs, p.mode, p.ty) {
+                fail(
+                    p.span,
+                    "a type parameter crosses only behind a pointer",
+                    "take it behind `&` or `&mut`, or in a `Box`",
+                );
+            }
+        }
+        let named = |t: Ty| mentions_parameter(sigs, t, None);
+        if named(f.ret) || lent.clone().any(|i| named(f.contract_tys[i].ty)) {
+            fail(
+                f.ret_span.unwrap_or(f.name_span),
+                "a type parameter stands only in the types of the parameters",
+                "take it behind `&` or `&mut`, or in a `Box`",
+            );
+        }
+    }
+    errors
+}
+
+/// Whether each type parameter in the type of a parameter is what `&`, `&mut`
+/// or a `Box` points to, also in the type of a callback.
+fn behind_pointers(sigs: &Sigs, mode: Mode, t: Ty) -> bool {
+    let types = &sigs.interner;
+    if !mentions_parameter(sigs, t, None) {
+        return true;
+    }
+    match types.global_kind(t) {
+        Kind::Param(_) if mode != Mode::Val => true,
+        Kind::Adt(id, args) if Some(id) == sigs.box_adt && mode == Mode::Val => {
+            let args = types.global_list(args);
+            let held = matches!(types.global_kind(args[0]), Kind::Param(_));
+            args.iter()
+                .skip(usize::from(held))
+                .all(|&t| !mentions_parameter(sigs, t, None))
+        }
+        Kind::Adt(_, args) if mode == Mode::Val && types.global_list(args).len() == 1 => {
+            behind_pointers(sigs, mode, types.global_list(args)[0])
+                && !matches!(
+                    types.global_kind(types.global_list(args)[0]),
+                    Kind::Param(_)
+                )
+        }
+        Kind::FnPtr(params, ret, true) if mode == Mode::Val => {
+            !mentions_parameter(sigs, ret, None)
+                && types.global_list(params).iter().all(|&p| {
+                    let (mode, p) = match types.global_kind(p) {
+                        Kind::Lent(p, true) => (Mode::Mut, p),
+                        Kind::Lent(p, false) => (Mode::Shr, p),
+                        _ => (Mode::Val, p),
+                    };
+                    behind_pointers(sigs, mode, p)
+                })
+        }
+        _ => false,
+    }
+}
+
+/// Whether what C sees of `t` names the type parameter `which`, or any.
+fn mentions_parameter(sigs: &Sigs, t: Ty, which: Option<u32>) -> bool {
+    let types = &sigs.interner;
+    let named = |t| mentions_parameter(sigs, t, which);
+    let any = |l| types.global_list(l).iter().any(|&t| named(t));
+    match types.global_kind(t) {
+        Kind::Param(i) => which.is_none_or(|which| which == i),
+        Kind::Adt(id, _) if (sigs.adts.get(&id)).is_some_and(|d| d.phantom || d.logical) => false,
+        Kind::Adt(_, l) | Kind::Std(_, l) | Kind::Tuple(l) => any(l),
+        Kind::Array(t, _) | Kind::Slice(t) | Kind::Lent(t, _) => named(t),
+        Kind::FnPtr(l, t, _) => any(l) || named(t),
+        _ => false,
+    }
 }
 
 /// Only inline fields carry authority. Follow the actual field types,

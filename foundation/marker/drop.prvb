@@ -82,7 +82,7 @@ pub logic fn id_eq_sound(a: TypeId, b: TypeId, h: @(id_eq(a, b) === true)) -> @(
 // Equal keys compare equal.
 pub logic fn id_eq_of(a: TypeId, b: TypeId, e: @(a === b)) -> @(id_eq(a, b) === true) {
     let found = id_eq_refl(b);
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // Different keys compare unequal.

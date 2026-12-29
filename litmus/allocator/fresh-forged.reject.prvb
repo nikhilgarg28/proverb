@@ -5,7 +5,7 @@
 use foundation::corp::{AllocId, Fresh};
 use foundation::mem::Loc;
 
-fn forge<a: Loc>() -> Fresh<a, 64, 8, {AllocId::named(0)}> {
+fn forge<a: Loc>() -> Fresh<a, 64, 8, {AllocId::of<Malloc>()}> {
     Fresh { _seal: () } //~ error[P0204]: `_seal`
 }
 

@@ -1,0 +1,18 @@
+{
+  "question": "May an unmarked type parameter be a vector in an arena?",
+  "spec": [
+    "mem.containers.drop",
+    "values.drop.discard"
+  ],
+  "rfc": "0049",
+  "issue": "issues/drop-needs-and-gives.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::alloc::{Arena, ArenaKey, Malloc};\n\nfn first<T>(a: T, b: T) -> T { a }\npub fn client<k: ArenaKey>(v: Vec<u8, Arena<k, Malloc>>, w: Vec<u8, Arena<k, Malloc>>) -> Vec<u8, Arena<k, Malloc>>\n    needs(&mut Arena<k, Malloc>) { first(v, w) }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "is not `Discard`"
+  }
+}

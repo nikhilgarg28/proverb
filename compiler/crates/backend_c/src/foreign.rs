@@ -1,16 +1,8 @@
 //! Foreign wrappers contain only ABI adaptation, never synthesized validation.
 use super::*;
+use proverb_codegen::{c_beside as beside, c_pointer as pointer};
 use std::collections::BTreeSet;
 
-/// `ty *`, without a space between two stars.
-fn pointer(ty: &str) -> String {
-    beside(ty, "*")
-}
-/// `name` declared with type `ty`, or a star: a star stands at the name.
-fn beside(ty: &str, name: &str) -> String {
-    let space = if ty.ends_with('*') { "" } else { " " };
-    format!("{ty}{space}{name}")
-}
 fn abi_type(p: &Program, t: TypeId) -> String {
     match p.types[t.0] {
         Type::U32 | Type::Char => "uint32_t".into(),
@@ -18,10 +10,16 @@ fn abi_type(p: &Program, t: TypeId) -> String {
             format!("{}int{bits}_t", if signed { "" } else { "u" })
         }
         Type::Bool => "bool".into(),
+        Type::ForeignFn => "pv_foreign".into(),
         Type::Unit => "void".into(),
-        Type::Pointer(to) if crosses(p, to) => pointer(&abi_type(p, to)),
+        Type::Pointer(to) if crosses(p, to) => pointer(&abi_type(p, to), true),
         // C does not see what it points to
         Type::Pointer(_) => "void *".into(),
+        Type::Enum(e) => match (&p.enums[e].linkage, p.enums[e].tag) {
+            (Linkage::Export(n), _) => n.clone(),
+            (_, Some(tag)) if !p.has_payload(e) => abi_type(p, tag),
+            _ => c_type(t),
+        },
         Type::Struct(s) => {
             if let Linkage::Export(n) = &p.structs[s].linkage {
                 n.clone()
@@ -37,17 +35,85 @@ pub(super) fn declared_type(p: &Program, t: TypeId, declares: &CType) -> String 
     match (&p.types[t.0], declares) {
         (Type::Integer { signed: true, .. }, CType::Size) => "ptrdiff_t".into(),
         (_, CType::Size) => "size_t".into(),
-        (Type::Pointer(to), CType::Pointer(of)) => pointer(&declared_type(p, *to, of)),
+        (Type::Pointer(to), CType::Pointer(of)) => pointer(&declared_type(p, *to, of), true),
+        (_, CType::Tag(name) | CType::Function(name)) => name.clone(),
         (_, CType::Object(name)) => format!("struct {name}"),
+        (_, CType::Result(of)) => of.name.clone(),
         _ => abi_type(p, t),
+    }
+}
+/// The type of the field `i` of the struct or enum `owner`.
+pub(super) fn field_type(
+    p: &Program,
+    header: Option<&Header>,
+    owner: &str,
+    i: usize,
+    t: TypeId,
+) -> String {
+    match header.and_then(|h| h.fields.get(owner)?.get(i)) {
+        None | Some(CType::Plain) => c_type(t),
+        Some(of) => declared_type(p, t, of),
+    }
+}
+/// How the header defines an `extern enum` with payloads: as a struct of its tag
+/// and a union, which has a member for each variant that has a payload. One
+/// without payloads is its tag, which `type_aliases` names.
+pub(super) fn tagged_enum(p: &Program, id: usize, header: &Header, out: &mut String) {
+    let d = &p.enums[id];
+    let (Some(tag), true) = (d.tag, p.has_payload(id)) else {
+        return;
+    };
+    writeln!(
+        out,
+        "struct pv_e{id} {{\n  {} tag;\n  union {{",
+        abi_type(p, tag)
+    )
+    .unwrap();
+    let mut at = 0;
+    for v in &d.variants {
+        let fields: Vec<_> = v
+            .fields
+            .iter()
+            .enumerate()
+            .map(|(i, t)| field_type(p, Some(header), &d.name, at + i, *t))
+            .collect();
+        at += fields.len();
+        let member = proverb_codegen::c_member(&v.name);
+        match &fields[..] {
+            [] => (),
+            [one] => writeln!(out, "    {};", beside(one, &member)).unwrap(),
+            _ => {
+                out.push_str("    struct {");
+                for (i, ty) in fields.iter().enumerate() {
+                    write!(out, " {};", beside(ty, &format!("_{i}"))).unwrap();
+                }
+                writeln!(out, " }} {member};").unwrap();
+            }
+        }
+    }
+    out.push_str("  };\n};\n");
+}
+/// The tags of the published enums, by the names of their variants
+/// (`foreign.names`).
+fn tags(p: &Program, out: &mut String) {
+    for d in &p.enums {
+        let Linkage::Export(name) = &d.linkage else {
+            continue;
+        };
+        let tags = d.variants.iter().enumerate();
+        let tags: Vec<_> = tags
+            .map(|(i, v)| format!("{name}_{} = {i}", v.name))
+            .collect();
+        writeln!(out, "enum {{ {} }};", tags.join(", ")).unwrap();
     }
 }
 /// A type that has a C type of its own in the header.
 fn crosses(p: &Program, t: TypeId) -> bool {
     match p.types[t.0] {
-        Type::U32 | Type::Bool | Type::Char | Type::Pointer(_) => true,
+        Type::U32 | Type::Bool | Type::Char | Type::Pointer(_) | Type::ForeignFn => true,
         Type::Integer { bits, .. } => bits <= 64,
         Type::Struct(s) => !p.structs[s].linkage.is_internal(),
+        Type::Enum(e) => !p.enums[e].linkage.is_internal(),
         _ => false,
     }
 }
@@ -91,16 +157,14 @@ fn declared_names(p: &Program, f: &Function, symbol: &str) -> Vec<String> {
 }
 /// A C pointer to what a borrow covers, `const` for a shared one.
 fn borrow(p: &Program, exclusive: bool, ty: TypeId, of: &CType) -> String {
-    let lent = if exclusive { "" } else { "const " };
-    match (&p.types[ty.0], of) {
-        // `const` after a pointer type is the pointer's own
-        (Type::Pointer(_), _) => format!("{} {lent}*", declared_type(p, ty, of)),
-        (_, CType::Text) => format!("{lent}char *"),
-        (_, CType::Object(name)) => format!("{lent}struct {name} *"),
-        _ if crosses(p, ty) => format!("{lent}{} *", declared_type(p, ty, of)),
+    let to = match of {
+        CType::Text => "char".into(),
+        CType::Object(name) => format!("struct {name}"),
+        _ if crosses(p, ty) => declared_type(p, ty, of),
         // in the definition, an object has its own layout
-        _ => format!("{lent}{} *", c_type(ty)),
-    }
+        _ => c_type(ty),
+    };
+    pointer(&to, exclusive)
 }
 /// The C result. The definition returns a slice as a `pv_view`, which is laid
 /// out as the struct that the header names (`foreign.borrow.result`).
@@ -142,21 +206,18 @@ fn signature(
             let exclusive = a.mode == Mode::Mutable;
             match p.types[ty.0] {
                 Type::Slice(element) => {
-                    format!("{}{x}, size_t {x}_len", borrow(p, exclusive, element, of))
+                    let ptr = beside(&borrow(p, exclusive, element, of), x);
+                    format!("{ptr}, size_t {x}_len")
                 }
-                _ => format!("{}{x}", borrow(p, exclusive, ty, of)),
+                _ => beside(&borrow(p, exclusive, ty, of), x),
             }
         })
         .collect::<Vec<_>>();
-    format!(
-        "{}({})",
-        beside(&result(p, f, declared), name),
-        if args.is_empty() {
-            "void".into()
-        } else {
-            args.join(", ")
-        }
-    )
+    let args = match args.is_empty() {
+        true => "void".into(),
+        false => args.join(", "),
+    };
+    beside(&result(p, f, declared), &format!("{name}({args})"))
 }
 /// The elements of a slice that is empty where they are null: neither side of a
 /// foreign call sees null (`foreign.borrow.empty`).
@@ -168,7 +229,7 @@ fn not_null(element: TypeId, elements: &str) -> String {
 /// imported function, whose locals hold Proverb's arguments, passes for it.
 fn import_parameters(p: &Program, f: &Function) -> Vec<(String, String)> {
     let mut out = vec![];
-    for a in &f.params {
+    for a in f.c_params() {
         let (ty, x) = (f.locals[a.local.0].ty, local(a));
         match (a.mode, &p.types[ty.0]) {
             (Mode::Value, _) if p.zero_sized(ty) => (),
@@ -186,7 +247,8 @@ fn import_parameters(p: &Program, f: &Function) -> Vec<(String, String)> {
                 ));
                 out.push(("size_t".into(), format!("{x}->len")));
             }
-            _ if p.zero_sized(ty) => (),
+            // no local holds the address of a place without bytes
+            _ if p.zero_sized(ty) => out.push(("void *".into(), "PV_NO_BYTES".into())),
             _ => out.push((format!("{} *", c_type(ty)), x)),
         }
     }
@@ -213,6 +275,17 @@ pub(super) fn passed(p: &Program, f: &Function) -> String {
         .collect();
     args.join(", ")
 }
+pub(super) fn enum_aliases(p: &Program, out: &mut String) {
+    for (id, d) in p.enums.iter().enumerate() {
+        if let (Linkage::Export(name), Some(tag)) = (&d.linkage, d.tag) {
+            let of = match p.has_payload(id) {
+                true => format!("struct pv_e{id}"),
+                false => abi_type(p, tag),
+            };
+            writeln!(out, "typedef {of} {name};").unwrap();
+        }
+    }
+}
 pub(super) fn type_aliases(p: &Program, out: &mut String) {
     for (id, d) in p.structs.iter().enumerate() {
         if let Linkage::Export(name) = &d.linkage {
@@ -222,30 +295,80 @@ pub(super) fn type_aliases(p: &Program, out: &mut String) {
 }
 pub(super) fn published_aliases(p: &Program, out: &mut String) {
     for (name, ty) in &p.type_exports {
-        writeln!(out, "typedef {} {name};", {
-            let ty = ty.expect("backend validated alias target");
-            match p.header.aliases.get(name) {
-                Some(CType::Plain) | None => c_type(ty),
-                Some(of) => declared_type(p, ty, of),
-            }
-        })
-        .unwrap();
+        let ty = ty.expect("backend validated alias target");
+        let of = match p.header.aliases.get(name) {
+            Some(CType::Plain) | None => c_type(ty),
+            Some(of) => declared_type(p, ty, of),
+        };
+        writeln!(out, "typedef {};", beside(&of, name)).unwrap();
     }
 }
-pub(super) fn definitions(prepared: &proverb_codegen::Prepared<'_>, out: &mut String) {
+/// What the generated C calls a function where foreign code gets its address.
+pub(crate) fn foreign_name(p: &Program, id: usize) -> String {
+    let f = &p.functions[id];
+    match &f.linkage {
+        Linkage::Export(name) if f.body.is_some() => name.clone(),
+        _ if f.body.is_some() => format!("pv_c{id}"),
+        _ => format!("pv_x{id}"),
+    }
+}
+/// A struct as large as a borrowed slice that foreign code gets as a result.
+fn view_type(p: &Program, f: &Function, declared: &mut bool, out: &mut String) {
+    if matches!(p.types[f.result.0], Type::Slice(_)) && !std::mem::replace(declared, true) {
+        out.push_str("typedef struct { const void *ptr; size_t len; } pv_view;\n");
+    }
+}
+/// Declare the functions whose address foreign code gets, before the bodies
+/// that give it.
+pub(super) fn addresses(
+    prepared: &proverb_codegen::Prepared<'_>,
+    views: &mut bool,
+    out: &mut String,
+) {
     let p = prepared.program();
-    let mut views = false;
+    let mut given = BTreeSet::new();
+    for id in prepared.emitted_functions() {
+        proverb_codegen::references(&p.functions[id], |r| {
+            if let proverb_codegen::Reference::ForeignFn(id) = r {
+                given.insert(id);
+            }
+        });
+    }
+    for id in given {
+        let f = &p.functions[id];
+        let name = foreign_name(p, id);
+        if f.body.is_none() {
+            let symbol = prepared.foreign_symbol(id);
+            writeln!(out, "extern {} PV_SYMBOL({symbol});", imported(p, f, &name)).unwrap();
+            continue;
+        }
+        view_type(p, f, views, out);
+        let prefix = if matches!(f.linkage, Linkage::Export(_)) {
+            ""
+        } else {
+            "static inline "
+        };
+        let names: Vec<_> = f.params.iter().map(local).collect();
+        writeln!(out, "{prefix}{};", signature(p, f, &name, &names, None)).unwrap();
+    }
+}
+pub(super) fn definitions(
+    prepared: &proverb_codegen::Prepared<'_>,
+    views: &mut bool,
+    out: &mut String,
+) {
+    let p = prepared.program();
     for (id, f) in p.functions.iter().enumerate() {
         if !prepared.emits(id) || f.body.is_none() || f.linkage.is_internal() {
             continue;
         }
-        let (prefix, name) = match &f.linkage {
-            Linkage::Export(n) => ("", n.clone()),
-            _ => ("static inline ", format!("pv_c{id}")),
+        let name = foreign_name(p, id);
+        let prefix = if matches!(f.linkage, Linkage::Export(_)) {
+            ""
+        } else {
+            "static inline "
         };
-        if matches!(p.types[f.result.0], Type::Slice(_)) && !std::mem::replace(&mut views, true) {
-            out.push_str("typedef struct { const void *ptr; size_t len; } pv_view;\n");
-        }
+        view_type(p, f, views, out);
         let names: Vec<_> = f.params.iter().map(local).collect();
         writeln!(out, "{prefix}{} {{", signature(p, f, &name, &names, None)).unwrap();
         for (a, x) in f.params.iter().zip(&names) {
@@ -332,6 +455,11 @@ fn mark(p: &Program, t: TypeId, used: &mut [bool]) {
                 mark(p, f.ty, used);
             }
         }
+        Type::Enum(e) => {
+            for t in p.enums[e].variants.iter().flat_map(|v| &v.fields) {
+                mark(p, *t, used);
+            }
+        }
         Type::Pointer(to) if crosses(p, to) => mark(p, to, used),
         _ => {}
     }
@@ -342,19 +470,107 @@ fn mark_borrowed(p: &Program, t: TypeId, used: &mut [bool]) {
         mark(p, t, used);
     }
 }
+/// The payloads in the struct that C gets for an `Option` or a `Result`, each
+/// as C sees it (`foreign.result`).
+fn payloads(p: &Program, t: TypeId) -> Vec<TypeId> {
+    let Type::Struct(s) = p.types[t.0] else {
+        return vec![];
+    };
+    let [_, payload] = &p.structs[s].fields[..] else {
+        return vec![];
+    };
+    let Type::Enum(e) = p.types[payload.ty.0] else {
+        return vec![];
+    };
+    let variants = p.enums[e].variants.iter();
+    variants
+        .flat_map(|v| &v.fields)
+        .map(|held| p.c_value(*held).1)
+        .collect()
+}
+/// The types that the header needs for a result.
+fn mark_result(p: &Program, t: TypeId, of: &CType, used: &mut [bool]) {
+    match (&p.types[t.0], of) {
+        (_, CType::Result(of)) => {
+            for (held, (_, of)) in payloads(p, t).into_iter().zip(&of.members) {
+                mark_result(p, held, of, used);
+            }
+        }
+        (Type::Unit, _) => (),
+        (Type::Slice(element), _) => mark(p, *element, used),
+        (Type::Pointer(to), _) => mark_borrowed(p, *to, used),
+        _ => mark(p, t, used),
+    }
+}
+/// Declare a type of the header that is laid out by what its name says. The
+/// header of another package may define it too, unless the name contains a type
+/// that is not `built_in` (`foreign.names`).
+fn view(name: &str, fields: &str, built_in: bool, out: &mut String) {
+    let view = format!("typedef struct {name} {{ {fields} }} {name};");
+    if built_in {
+        let guard = format!("PROVERB_{name}");
+        writeln!(out, "#ifndef {guard}\n#define {guard}\n{view}\n#endif").unwrap();
+    } else {
+        writeln!(out, "{view}").unwrap();
+    }
+}
+/// Declare the struct that C gets for an `Option` or a `Result`, after those
+/// that it contains. It is known by its name: one name is one type
+/// (`foreign.names`).
+fn result_struct<'p>(
+    p: &Program,
+    t: TypeId,
+    of: &'p CType,
+    known: &mut BTreeSet<&'p str>,
+    out: &mut String,
+) {
+    let CType::Result(of) = of else {
+        return;
+    };
+    let held = payloads(p, t);
+    for (t, (_, of)) in held.iter().zip(&of.members) {
+        result_struct(p, *t, of, known, out);
+    }
+    if !known.insert(&of.name) {
+        return;
+    }
+    let mut fields = "uint8_t tag;".to_string();
+    if !held.is_empty() {
+        fields.push_str(" union {");
+        for (t, (name, of)) in held.iter().zip(&of.members) {
+            write!(fields, " {};", beside(&declared_type(p, *t, of), name)).unwrap();
+        }
+        fields.push_str(" };");
+    }
+    view(&of.name, &fields, built_in_result(p, t, of), out);
+}
+fn built_in_result(p: &Program, t: TypeId, of: &CResult) -> bool {
+    payloads(p, t)
+        .into_iter()
+        .zip(&of.members)
+        .all(|(t, (_, of))| match of {
+            CType::Result(of) => built_in_result(p, t, of),
+            CType::Tag(_) => false,
+            // its parameters may have any type
+            CType::Function(_) => false,
+            _ => of.objects().is_empty() && built_in(p, t),
+        })
+}
 /// Whether a type's C name contains built-in types only (`foreign.names`).
 fn built_in(p: &Program, t: TypeId) -> bool {
     match p.types[t.0] {
-        Type::Struct(_) => false,
+        Type::Struct(_) | Type::Enum(_) => false,
         Type::Pointer(to) => !crosses(p, to) || built_in(p, to),
         _ => true,
     }
 }
 /// The objects that exported functions borrow or give away, which C declares and
-/// never defines, and the structs that hold a borrowed slice as a result.
+/// never defines, and the structs that hold a borrowed slice, an `Option` or a
+/// `Result` as a result.
 fn borrowed_types(p: &Program, out: &mut String) {
     let mut objects = BTreeSet::new();
     let mut views = BTreeSet::new();
+    let mut results = BTreeSet::new();
     for f in &p.functions {
         let Linkage::Export(name) = &f.linkage else {
             continue;
@@ -363,24 +579,19 @@ fn borrowed_types(p: &Program, out: &mut String) {
             continue;
         };
         for of in s.params.iter().map(|a| &a.of).chain([&s.result.of]) {
-            if let Some(name) = of.object()
-                && objects.insert(name)
-            {
-                writeln!(out, "struct {name};").unwrap();
+            for name in of.objects() {
+                if objects.insert(name) {
+                    writeln!(out, "struct {name};").unwrap();
+                }
             }
         }
+        result_struct(p, f.result, &s.result.of, &mut results, out);
         if let (Type::Slice(element), Some(view)) = (&p.types[f.result.0], &s.result.view)
             && views.insert(view)
         {
             let ptr = borrow(p, s.result.mode == Mode::Mutable, *element, &s.result.of);
-            let view = format!("typedef struct {view} {{ {ptr}ptr; size_t len; }} {view};");
-            if built_in(p, *element) {
-                // the header of another package may define it too
-                let guard = format!("PROVERB_{}", s.result.view.as_deref().unwrap_or_default());
-                writeln!(out, "#ifndef {guard}\n#define {guard}\n{view}\n#endif").unwrap();
-            } else {
-                writeln!(out, "{view}").unwrap();
-            }
+            let fields = format!("{}; size_t len;", beside(&ptr, "ptr"));
+            self::view(view, &fields, built_in(p, *element), out);
         }
     }
 }
@@ -400,7 +611,11 @@ fn tag(p: &Program) -> Option<u64> {
             }
         }
     }
-    for (name, _) in &p.type_exports {
+    let enums = p.enums.iter().filter_map(|d| match &d.linkage {
+        Linkage::Export(name) => Some(name),
+        _ => None,
+    });
+    for name in p.type_exports.iter().map(|(name, _)| name).chain(enums) {
         any = true;
         for b in name.bytes().chain([0]) {
             hash = (hash ^ u64::from(b)).wrapping_mul(0x100000001b3);
@@ -444,6 +659,37 @@ pub fn namespace_types(p: &Program, text: &str) -> String {
     }
     out
 }
+/// What every caller promises (`foreign.caller`, 5 and 6), said once.
+const CALLERS: &str = "\
+/* Nothing checks a call from C. The comment above a function says what its
+ * caller promises. Every caller also promises that:
+ * - this holds against every thread, and what another thread did to the
+ *   arguments before the call is complete and visible;
+ * - a call stays on one thread until it returns, is not made from a signal
+ *   handler, and its thread is not cancelled before that;
+ * - the library stays loaded while one of its functions or threads runs, and
+ *   until each thread that called it has ended;
+ * - after `fork`, the child calls no function of this library before it runs
+ *   another program.
+ */
+";
+/// What a caller of one function promises, above its prototype
+/// (`foreign.report`).
+fn promises(declared: Option<&ExportSignature>, names: &[String], out: &mut String) {
+    let Some(d) = declared.filter(|d| !d.promises.is_empty()) else {
+        return;
+    };
+    out.push_str("/* The caller promises:\n");
+    for p in &d.promises {
+        // a type of the source may hold a comment
+        let says = p.says.replace("*/", "* /");
+        match p.of {
+            Some(at) => writeln!(out, " * - `{}` {says}.", names[at]).unwrap(),
+            None => writeln!(out, " * - {says}").unwrap(),
+        }
+    }
+    out.push_str(" */\n");
+}
 /// A standalone C header: named functions, published type aliases, and their
 /// complete layout dependencies. No bodies or private function declarations.
 pub fn header(p: &Program) -> Result<String> {
@@ -452,13 +698,14 @@ pub fn header(p: &Program) -> Result<String> {
 pub fn header_prepared(interface: proverb_codegen::Interface<'_>) -> Result<String> {
     let p = interface.program();
     let mut used = vec![false; p.types.len()];
-    for (s, d) in p.structs.iter().enumerate() {
-        if matches!(d.linkage, Linkage::Export(_)) {
-            for (i, t) in p.types.iter().enumerate() {
-                if *t == Type::Struct(s) {
-                    mark(p, TypeId(i), &mut used);
-                }
-            }
+    for (i, t) in p.types.iter().enumerate() {
+        let linkage = match t {
+            Type::Struct(s) => &p.structs[*s].linkage,
+            Type::Enum(e) => &p.enums[*e].linkage,
+            _ => continue,
+        };
+        if matches!(linkage, Linkage::Export(_)) {
+            mark(p, TypeId(i), &mut used);
         }
     }
     for f in &p.functions {
@@ -471,13 +718,12 @@ pub fn header_prepared(interface: proverb_codegen::Interface<'_>) -> Result<Stri
                     _ => mark(p, p.c_value(ty).1, &mut used),
                 }
             }
-            let (_, seen) = p.c_value(f.result);
-            match p.types[seen.0] {
-                Type::Unit => (),
-                Type::Slice(element) => mark(p, element, &mut used),
-                Type::Pointer(to) => mark_borrowed(p, to, &mut used),
-                _ => mark(p, seen, &mut used),
+            let of = match &f.linkage {
+                Linkage::Export(name) => p.header.functions.get(name),
+                _ => None,
             }
+            .map_or(&CType::Plain, |s| &s.result.of);
+            mark_result(p, p.c_value(f.result).1, of, &mut used);
         }
     }
     for (_, ty) in &p.type_exports {
@@ -495,18 +741,23 @@ pub fn header_prepared(interface: proverb_codegen::Interface<'_>) -> Result<Stri
             writeln!(out, "typedef struct pv_s{s} pv_s{s};").unwrap();
         }
     }
+    // the type of a function pointer in a field may name any of them
+    enum_aliases(p, &mut out);
+    type_aliases(p, &mut out);
+    tags(p, &mut out);
     for (i, selected) in used.iter().enumerate() {
         if *selected {
-            writeln!(
-                out,
-                "typedef {} {};",
-                match p.types[i] {
-                    Type::Pointer(to) if !crosses(p, to) => "void *".into(),
-                    _ => representation(p, TypeId(i)),
+            let of = match p.types[i] {
+                Type::Pointer(to) if !crosses(p, to) => "void *".into(),
+                Type::Enum(e) => match (p.enums[e].tag, p.has_payload(e)) {
+                    (Some(tag), false) => abi_type(p, tag),
+                    _ => format!("struct pv_e{e}"),
                 },
-                c_type(TypeId(i))
-            )
-            .unwrap();
+                // where a declaration has no place for the signature
+                Type::ForeignFn => "void (*)(void)".into(),
+                _ => representation(p, TypeId(i)),
+            };
+            writeln!(out, "typedef {};", beside(&of, &c_type(TypeId(i)))).unwrap();
         }
     }
     let mut state = vec![0; p.types.len()];
@@ -515,19 +766,21 @@ pub fn header_prepared(interface: proverb_codegen::Interface<'_>) -> Result<Stri
             declaration(p, TypeId(i), Some(&p.header), &mut state, &mut out)?;
         }
     }
-    type_aliases(p, &mut out);
     published_aliases(p, &mut out);
     borrowed_types(p, &mut out);
+    if p.functions
+        .iter()
+        .any(|f| matches!(f.linkage, Linkage::Export(_)))
+    {
+        out.push_str(CALLERS);
+    }
     out.push_str("#ifdef __cplusplus\nextern \"C\" {\n#endif\n");
     for f in &p.functions {
         if let Linkage::Export(name) = &f.linkage {
             let names = declared_names(p, f, name);
-            writeln!(
-                out,
-                "{};",
-                signature(p, f, name, &names, p.header.functions.get(name))
-            )
-            .unwrap();
+            let declared = p.header.functions.get(name);
+            promises(declared, &names, &mut out);
+            writeln!(out, "{};", signature(p, f, name, &names, declared)).unwrap();
         }
     }
     out.push_str("#ifdef __cplusplus\n}\n#endif\n#endif\n");

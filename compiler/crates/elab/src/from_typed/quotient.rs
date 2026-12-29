@@ -2,10 +2,10 @@
 //! written (owner decision of 2026-12-10: `%` acts as a call whose `gives`
 //! carry the facts; no rule yet).
 
-use super::term::{any, each, has_loose, tm};
+use super::term::{any, args_of, each, has_loose, plain_parts, tm};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::kernel as k;
-use proverb_core::chapter13::terms::{Terms, View, mk};
+use proverb_core::chapter13::terms::{Terms, TmIds, View, mk};
 use proverb_store::terms::Store;
 
 type Tm = c::Tm;
@@ -23,10 +23,7 @@ pub(super) fn divides(st: &Store, t: Tm) -> bool {
 pub(super) fn quotients(st: &Store, t: Tm) -> Vec<(Tm, Tm)> {
     let mut out = vec![];
     each(st, t, parts, &mut |t| {
-        if let View::App { f, a: m } = st.tm_view(t)
-            && let View::App { f: op, a } = st.tm_view(f)
-            && let View::Const { name, .. } = st.tm_view(op)
-            && matches!(st.name(name), "Nat.mod" | "Nat.div")
+        if let Some([a, m]) = args_of(st, t, "Nat.mod").or_else(|| args_of(st, t, "Nat.div"))
             && [a, m].into_iter().all(|t| operand(st, t))
             && !out.contains(&(a, m))
         {
@@ -38,13 +35,11 @@ pub(super) fn quotients(st: &Store, t: Tm) -> Vec<(Tm, Tm)> {
 }
 
 /// The parts a quotient is looked for in.
-fn parts(st: &Store, t: Tm) -> Vec<Tm> {
+fn parts(st: &Store, t: Tm) -> TmIds {
     match st.tm_view(t) {
-        View::App { f, a } => vec![f, a],
-        View::Lam { domain, body } | View::Pi { domain, body } => vec![domain, body],
-        View::LetE { ty, value, body } => vec![ty, value, body],
-        View::Field { t, .. } | View::IsBool { t, .. } => vec![t],
-        _ => vec![],
+        View::LetE { ty, value, body } => TmIds::from_slice(&[ty, value, body]),
+        View::Field { t, .. } | View::IsBool { t, .. } => TmIds::from_slice(&[t]),
+        _ => plain_parts(st, t),
     }
 }
 
@@ -77,7 +72,7 @@ fn operand(st: &Store, t: Tm) -> bool {
 /// `Nat.mod_lt` and `Nat.div_mod_eq`.
 pub(super) fn gives(st: &mut Store, a: Tm, m: Tm) -> [(Tm, Tm); 2] {
     let positive = match st.tm_view(m) {
-        View::Nat { n } => st.name(n).bytes().any(|b| b != b'0'),
+        View::Nat { n } => st.digits(n).bytes().any(|b| b != b'0'),
         _ => false,
     };
     facts(st, a, m, positive)
@@ -105,6 +100,16 @@ pub(super) fn of_operation(st: &mut Store, op: c::ArithOp, a: Tm, m: Tm, nonzero
     let positive = mk::apps(st, positive, [m, nonzero]);
     let rest = k::nat_op(st, "Nat.mod", a, m);
     (k::nat_lt(st, rest, m), mk::app(st, proof, positive))
+}
+
+/// What the run-time `a & b` gives: the one fact `a & b <= a && a & b <= b`,
+/// as its proposition and proof.
+pub(super) fn of_and(st: &mut Store, a: Tm, b: Tm) -> (Tm, Tm) {
+    let both = k::nat_op(st, "Nat.land", a, b);
+    let [left, right] = [a, b].map(|side| k::nat_le(st, both, side));
+    let proof =
+        tm!(st, ["And.intro" left right ["Nat.land_le_left" a b] ["Nat.land_le_right" a b]]);
+    (tm!(st, ["And" left right]), proof)
 }
 
 fn facts(st: &mut Store, a: Tm, m: Tm, positive: bool) -> [(Tm, Tm); 2] {

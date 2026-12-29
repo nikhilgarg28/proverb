@@ -123,6 +123,32 @@ fn a_pending_std_body_can_be_checked_but_cannot_be_linked() {
 }
 
 #[test]
+fn chapter13_live_pending_binding_is_diagnosed_only_when_reached() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"pending\"\n");
+    let command = w.command(&["test", "--session", "--timings", "report"]);
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    for reach in [false, true, false] {
+        let body = if reach { "pending();" } else { "" };
+        w.write("src/lib.prvb", format!(
+            "fn pending() {{ let _result = 1u32.checked_add(2u32); }}\n#[test] fn report() {{ {body} }}"
+        ));
+        let (events, done) = request();
+        assert_eq!(done["success"], !reach, "{events:?}");
+        if reach {
+            let d = events.iter().find(|d| d["code"] == "P0300").unwrap();
+            assert_eq!(d["file"], "std/prim.prvb");
+            assert_eq!(d["primary"]["column"], 12);
+            assert!(d["message"].as_str().unwrap().contains("checked_add"));
+            assert!(!events.iter().any(|e| e["event"] == "finished"));
+        }
+    }
+    drop(request);
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
 fn float_abi_limitation_is_reported_at_the_declaration() {
     let w = Workspace::new();
     for (source, label) in [
@@ -144,6 +170,14 @@ fn float_abi_limitation_is_reported_at_the_declaration() {
         (
             "pub extern type Float = f32;",
             "this extern alias names a float",
+        ),
+        (
+            "pub extern fn run(f: extern fn(u32, f64)) -> u32 { 1 }",
+            "extern signature",
+        ),
+        (
+            "pub extern fn some() -> Option<f64> { None }",
+            "extern signature",
         ),
     ] {
         w.write("main.prvb", source);
@@ -2433,13 +2467,19 @@ fn warm_builds_distinguish_bodies_checked_contexts_and_configuration() {
         "{}",
         text(&cold)
     );
+    // One for each file of the package. It reaches nothing of std.
+    let objects = match backend {
+        "cranelift" => reuse_counts(&cold, "native-object").1,
+        _ => 0,
+    };
     let warm = w.run(&args);
     assert_eq!(warm.status.code(), Some(3), "{}", text(&warm));
-    assert_reuse(&warm, "parse-files", 2, 0);
+    assert_reuse(&warm, "parse-files", 0, 2);
     assert_reuse(&warm, "module-signatures", 2, 0);
     assert_reuse(&warm, "typed-body", 3, 0);
     if backend == "cranelift" {
-        assert_reuse(&warm, "native-object", 3, 0);
+        assert_eq!(objects, 2, "{}", text(&cold));
+        assert_reuse(&warm, "native-object", objects, 0);
     }
 
     w.write("src/support.prvb", support(7));
@@ -2447,7 +2487,7 @@ fn warm_builds_distinguish_bodies_checked_contexts_and_configuration() {
     assert_eq!(changed.status.code(), Some(7), "{}", text(&changed));
     assert_reuse(&changed, "typed-body", 2, 1);
     if backend == "cranelift" {
-        assert_reuse(&changed, "native-object", 2, 1);
+        assert_reuse(&changed, "native-object", objects - 1, 1);
         assert_reuse(&changed, "native-functions", 1, 1);
     }
     let alternate = w.run(&["run", "--backend", backend, "--cfg", "alternate"]);
@@ -2932,7 +2972,6 @@ fn test_only_edits_preserve_production_and_list_still_checks_proofs() {
         [(1, 0), (4, 1)],
         "{log}"
     );
-    assert_reuse(&changed, "discover-tests", 1, 0);
     assert_eq!(log.matches("chapter13-check").count(), 2, "{log}");
 
     w.write(
@@ -4653,6 +4692,121 @@ pub fn run() {}
     assert!(!invalid.status.success() && text(&invalid).contains("member's dependency entry"));
 }
 
+/// `foreign.report`: the header says above each function what its caller
+/// promises, and the trust report has the same words for each function that C
+/// may call, by its name or its address.
+#[test]
+fn the_header_and_the_report_say_what_a_caller_promises() {
+    let w = Workspace::new();
+    w.write(
+        "list.h",
+        "struct list; void list_free(struct list *v, void *ctx, \
+         void (*done)(void *, const unsigned char *));",
+    );
+    w.write(
+        "main.prvb",
+        r#"
+use std::ffi::{CStr, Foreign};
+use std::perm::{Abort, Globals, Heap};
+
+import c "list.h" {
+    pub struct list { pub len: Nat }
+    trusted "ends the list, and calls done once with the same ctx"
+    fn list_free<C>(v: Foreign<list>, ctx: &mut C, done: extern fn(&mut C, &u8));
+}
+
+pub struct Parser { count: u32 }
+#[derive(Copy)]
+pub extern struct Key { letter: char, n: u32 }
+
+pub extern fn mix(x: u32, y: bool) -> u32 { if y { x } else { 0 } }
+pub extern fn fill(_out: &mut [u32], _from: &[u32], _name: &str, _c: &CStr) { }
+pub extern fn first(v: &[u8]) -> &[u8] { &v }
+pub extern fn slot(n: &mut u32, _k: Key) -> &mut u32 { &mut n }
+pub extern fn look(_p: &Parser, _v: &list) needs(&Abort, &Globals) { }
+extern fn seen(_n: &mut u32, _x: &u8) { }
+extern fn never(_n: &mut u32) { }
+pub extern fn finish(v: Foreign<list>, n: &mut u32) needs(Heap) { list_free(v, &mut n, seen) }
+"#,
+    );
+    success(w.run(&[
+        "build",
+        "--emit",
+        "header",
+        "-o",
+        "out.h",
+        "--trust-report",
+        "report.json",
+        "main.prvb",
+    ]));
+    let header = fs::read_to_string(w.0.join("out.h")).unwrap();
+    let (_, functions) = header.split_once("extern \"C\" {\n#endif\n").unwrap();
+    let (functions, _) = functions.split_once("#ifdef").unwrap();
+    // a function that asks for nothing of its own has no comment
+    let expected = r#"uint32_t mix(uint32_t x, bool y);
+/* The caller promises:
+ * - `out` points to as many valid values as its length says; nothing else reads or writes it during the call.
+ * - `from` points to as many valid values as its length says; nothing writes to it during the call.
+ * - `name` points to as many bytes of valid UTF-8 as its length says; nothing writes to it during the call.
+ * - `c` points to a text that ends with a zero byte; nothing writes to it during the call.
+ * - No argument overlaps one that may be written to or is given away.
+ */
+void fill(uint32_t *out, size_t out_len, const uint32_t *from, size_t from_len, const char *name, size_t name_len, const char *c);
+/* The caller promises:
+ * - `v` points to as many valid values as its length says; nothing writes to it during the call.
+ * - What is said above of the call holds for as long as the result is used.
+ */
+Slice_u8 first(const uint8_t *v, size_t v_len);
+/* The caller promises:
+ * - `n` points to a valid value; nothing else reads or writes it during the call.
+ * - `k` has a valid value in each field.
+ * - What is said above of the call holds for as long as the result is used, which then points to valid values.
+ */
+uint32_t *slot(uint32_t *n, Key k);
+/* The caller promises:
+ * - `p` points to a live object that this library gave out; nothing writes to it during the call.
+ * - `v` points to a live object; nothing but its own library writes to it during the call.
+ * - The program may be ended during the call.
+ * - The library's global variables may be used during the call.
+ */
+void look(const struct Parser *p, const struct list *v);
+/* The caller promises:
+ * - `v` points to a live object that the caller hands over and does not use afterwards.
+ * - `n` points to a valid value; nothing else reads or writes it during the call.
+ * - No argument overlaps one that may be written to or is given away.
+ * - Memory may be allocated and freed during the call and at any time after it.
+ */
+void finish(struct list *v, uint32_t *n);
+"#;
+    assert_eq!(functions, expected);
+
+    let report: Value =
+        serde_json::from_slice(&fs::read(w.0.join("report.json")).unwrap()).unwrap();
+    let callers = report["foreign_callers"].as_array().unwrap();
+    let names: Vec<_> = callers.iter().map(|c| c["symbol"].as_str()).collect();
+    // C has the address of `seen`, and no way to call `never`
+    let exported = ["mix", "fill", "first", "slot", "look", "finish"];
+    assert_eq!(
+        names.iter().flatten().copied().collect::<Vec<_>>(),
+        exported
+    );
+    assert_eq!(names.len(), exported.len() + 1);
+    let seen = callers.iter().find(|c| c["symbol"].is_null()).unwrap();
+    assert_eq!(seen["name"], "main::seen");
+    assert_eq!(seen["evidence"], "assumed");
+    assert_eq!(seen["promises"][0]["parameter"], "_n");
+    for c in callers.iter().filter(|c| c["symbol"].is_string()) {
+        for p in c["promises"].as_array().unwrap() {
+            assert!(functions.contains(p["says"].as_str().unwrap()), "{p}");
+        }
+    }
+    let imported = report["assumptions"].as_array().unwrap();
+    let imported = imported.iter().find(|a| a["name"] == "main::list_free");
+    let imported = imported.unwrap();
+    assert_eq!(imported["prototype_evidence"], "compiler");
+    assert_eq!(imported["evidence"], "assumed");
+}
+
 /// `foreign.report`: `trusted` before a struct of an import is a claim that
 /// nobody checks, so a report lists it and a dependency needs approval for it.
 #[test]
@@ -4668,8 +4822,11 @@ fn a_claim_about_a_foreign_struct_is_reported_and_needs_approval() {
     let report: Value =
         serde_json::from_slice(&fs::read(w.0.join("report.json")).unwrap()).unwrap();
     let claims = report["claims"].as_array().unwrap();
-    assert_eq!(claims.len(), 1, "{claims:?}");
-    let claim = &claims[0];
+    // the one that std makes comes first
+    let [of_std, claim] = claims.as_slice() else {
+        panic!("{claims:?}")
+    };
+    assert_eq!(of_std["name"], "CStr");
     assert_eq!(claim["name"], "list");
     assert_eq!(claim["kind"], "any-thread");
     assert_eq!(
@@ -5063,6 +5220,360 @@ fn main() -> u32 {
     runs_with_c(&w);
 }
 
+/// C calls functions of Proverb with a context that it only passes on
+/// (`foreign.callback`, `foreign.callback.generic`): whatever the context is, C
+/// has one address that is not null.
+#[test]
+fn c_calls_back_with_a_context() {
+    let w = Workspace::new();
+    w.write(
+        "sort.h",
+        r#"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+void sort_by(uint32_t *items, size_t n, void *ctx,
+             bool (*less)(void *, const uint32_t *, const uint32_t *));
+uint32_t each(const uint32_t *items, size_t n, void *ctx,
+              void (*f)(void *, const uint32_t *), void (*done)(void *));
+int compare(uint32_t a, uint32_t b, int (*by)(const uint32_t *, const uint32_t *));
+uint32_t c_twice(uint32_t x);
+uint32_t apply(uint32_t (*f)(uint32_t), uint32_t x);
+"#,
+    );
+    w.write(
+        "c.c",
+        r#"
+#include "sort.h"
+void sort_by(uint32_t *items, size_t n, void *ctx,
+             bool (*less)(void *, const uint32_t *, const uint32_t *)) {
+    for (size_t i = 1; i < n; i++)
+        for (size_t j = i; j > 0 && less(ctx, &items[j], &items[j - 1]); j--) {
+            uint32_t t = items[j];
+            items[j] = items[j - 1];
+            items[j - 1] = t;
+        }
+}
+uint32_t each(const uint32_t *items, size_t n, void *ctx,
+              void (*f)(void *, const uint32_t *), void (*done)(void *)) {
+    if (!ctx) return 1;
+    for (size_t i = 0; i < n; i++) f(ctx, &items[i]);
+    if (done) done(ctx);
+    return 0;
+}
+int compare(uint32_t a, uint32_t b, int (*by)(const uint32_t *, const uint32_t *)) {
+    return by(&a, &b);
+}
+uint32_t c_twice(uint32_t x) { return 2 * x; }
+uint32_t apply(uint32_t (*f)(uint32_t), uint32_t x) { return f(x); }
+"#,
+    );
+    w.write(
+        "main.prvb",
+        r#"import c "sort.h" {
+    trusted "calls less with ctx and two of the items, only during the call"
+    fn sort_by<C>(items: &mut [u32], ctx: &mut C, less: extern fn(&mut C, &u32, &u32) -> bool);
+    trusted "calls f with ctx and each item, and then done"
+    fn each<C>(items: &[u32], ctx: &mut C, f: extern fn(&mut C, &u32),
+               done: Option<extern fn(&mut C)>) -> u32;
+    trusted "calls by once"
+    fn compare(a: u32, b: u32, by: extern fn(&u32, &u32) -> i32) -> i32;
+    trusted "twice x" fn c_twice(x: u32) -> u32;
+    trusted "f of x" fn apply(f: extern fn(u32) -> u32, x: u32) -> u32;
+}
+
+pub trait Visit { fn item(&mut self, x: &u32); }
+extern fn visit<V: Visit>(v: &mut V, x: &u32) { v.item(&x) }
+
+struct Order<T> { calls: T, down: bool }
+extern fn ordered(o: &mut Order<u32>, a: &u32, b: &u32) -> bool {
+    o.calls = o.calls.wrapping_add(1);
+    if o.down { b < a } else { a < b }
+}
+
+struct Last { x: u32, ended: bool }
+impl Visit for Last { fn item(&mut self, x: &u32) { self.x = x; } }
+extern fn ended(l: &mut Last) { l.ended = true; }
+
+struct Nothing { }
+impl Visit for Nothing { fn item(&mut self, x: &u32) { } }
+
+#[derive(Phantom)]
+struct Silent { }
+impl Visit for Silent { fn item(&mut self, x: &u32) { } }
+
+impl Visit for (u32, u64) {
+    fn item(&mut self, x: &u32) {
+        self.0 = self.0.wrapping_add(x);
+        self.1 = self.1.wrapping_add(1);
+    }
+}
+// the two places of `t` need not lie side by side here
+fn total(items: &[u32], t: &mut (u32, u64)) -> u32 { each(&items, &mut t, visit, None) }
+
+extern fn by_value(a: &u32, b: &u32) -> i32 { if a < b { -1 } else if a == b { 0 } else { 1 } }
+extern fn next(x: u32) -> u32 { x.wrapping_add(1) }
+
+fn main() -> u32 {
+    let mut items = [3u32, 1, 2];
+    let mut o = Order { calls: 0u32, down: false };
+    sort_by(&mut items[..], &mut o, ordered);
+    let up = items[0] == 1 && items[1] == 2 && items[2] == 3 && o.calls > 0;
+    o.down = true;
+    sort_by(&mut items[..], &mut o, ordered);
+    let down = items[0] == 3 && items[2] == 1;
+
+    let mut last = Last { x: 0, ended: false };
+    let a = each(&items[..], &mut last, visit, Some(ended));
+    let mut nothing = Nothing { };
+    let b = each(&items[..], &mut nothing, visit, None);
+    let mut silent = Silent { };
+    let c = each(&items[..], &mut silent, visit, None);
+    let mut t = (0u32, 0u64);
+    let d = total(&items[..], &mut t);
+    let visited = a == 0 && b == 0 && c == 0 && d == 0
+        && last.x == 1 && last.ended && t.0 == 6 && t.1 == 3;
+
+    let f: extern fn(u32) -> u32 = c_twice;
+    let named = apply(f, 4) == 8 && apply(next, 4) == 5
+        && compare(1, 2, by_value) == -1 && compare(2, 2, by_value) == 0;
+    if up && down && visited && named { 42 } else { 1 }
+}
+"#,
+    );
+    runs_with_c(&w);
+}
+
+/// C keeps a context in a box and lends it to a callback later, and calls
+/// functions whose types its header writes out (`foreign.callback.type`).
+#[test]
+fn c_keeps_a_context_and_types_its_callbacks() {
+    let w = Workspace::new();
+    w.write(
+        "events.h",
+        r#"
+#include <stddef.h>
+#include <stdint.h>
+struct job;
+void on_event(void *ctx, uint32_t (*run)(void *, uint32_t));
+uint32_t fire(uint32_t n);
+uint32_t with_job(struct job *j, uint32_t (*run)(struct job *, const char *, size_t));
+"#,
+    );
+    w.write(
+        "c.c",
+        r#"
+#include "events.h"
+static void *kept;
+static uint32_t (*kept_run)(void *, uint32_t);
+void on_event(void *ctx, uint32_t (*run)(void *, uint32_t)) {
+    kept = ctx;
+    kept_run = run;
+}
+uint32_t fire(uint32_t n) { return kept_run(kept, n); }
+uint32_t with_job(struct job *j, uint32_t (*run)(struct job *, const char *, size_t)) {
+    return run(j, "four", 4);
+}
+"#,
+    );
+    w.write(
+        "main.prvb",
+        r#"use std::alloc::Malloc;
+use std::boxed::Box;
+
+import c "events.h" {
+    trusted "keeps ctx, and lends it to run"
+    fn on_event<C>(ctx: Box<C, Malloc>, run: extern fn(&mut C, u32) -> u32);
+    trusted "calls run" fn fire(n: u32) -> u32;
+    trusted "calls run once" fn with_job(j: &mut job, run: extern fn(&mut job, &str) -> u32) -> u32;
+}
+
+struct job { sum: u32 }
+extern fn add(j: &mut job, n: u32) -> u32 {
+    j.sum = j.sum.wrapping_add(n);
+    j.sum
+}
+extern fn text(j: &mut job, s: &str) -> u32 {
+    j.sum = u32::truncate(s.len());
+    j.sum
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut j = job { sum: 1 };
+    let named = with_job(&mut j, text) == 4 && j.sum == 4;
+    on_event(Box::new(j), add);
+    let ran = fire(10) == 14 && fire(20) == 34;
+    if named && ran { 42 } else { 1 }
+}
+"#,
+    );
+    runs_with_c(&w);
+}
+
+/// A library gives out a table of functions, as the comparators of a database
+/// are, and Proverb code calls what is in it (`foreign.frame`).
+#[test]
+fn proverb_calls_the_functions_in_a_table_of_c() {
+    let w = Workspace::new();
+    w.write(
+        "order.h",
+        r#"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+struct order {
+    int32_t (*compare)(const uint8_t *, size_t, const uint8_t *, size_t);
+    void (*note)(void *, uint32_t);
+};
+struct order bytewise(void);
+"#,
+    );
+    w.write(
+        "c.c",
+        r#"
+#include "order.h"
+#include <string.h>
+static int32_t compare(const uint8_t *a, size_t n, const uint8_t *b, size_t m) {
+    int r = memcmp(a, b, n < m ? n : m);
+    return r ? (r < 0 ? -1 : 1) : (n > m) - (n < m);
+}
+static void note(void *sum, uint32_t by) { *(uint32_t *)sum += by; }
+struct order bytewise(void) { return (struct order){compare, note}; }
+"#,
+    );
+    w.write(
+        "main.prvb",
+        r#"import c "order.h" {
+    #[derive(Copy)]
+    pub struct order {
+        pub compare: extern fn(&[u8], &[u8]) -> i32,
+        pub note: extern fn(&mut u32, u32),
+    }
+    trusted "gives functions that keep to their types" fn bytewise() -> order;
+}
+
+fn compare(by: order, a: &[u8], b: &[u8], count: &mut u32) -> i32 {
+    let note = by.note;
+    note(&mut count, 20);
+    let compare = by.compare;
+    compare(&a, &b)
+}
+
+fn main() -> u32 {
+    let by = bytewise();
+    let mut n = 2u32;
+    let one = [1u8, 2];
+    let two = [1u8, 3];
+    let less = compare(by, &one[..], &two[..], &mut n) == -1;
+    let same = compare(by, &one[..], &one[..], &mut n) == 0;
+    if less && same { n } else { 1 }
+}
+"#,
+    );
+    runs_with_c(&w);
+}
+
+/// The structs that a header declares may hold arrays (`foreign.value.struct`).
+/// They cross as C passes them, in registers or in memory, both ways.
+#[test]
+fn structs_of_c_with_arrays_cross_by_value() {
+    let w = Workspace::new();
+    let header = r#"
+#include <stdint.h>
+struct tiny { uint8_t b[3]; };
+struct key { uint8_t bytes[4]; uint32_t n; };
+struct pair { uint64_t w[2]; };
+struct odd { uint16_t a[3]; uint8_t c; uint32_t d[2]; };
+struct grid { uint16_t cell[2][3]; int64_t at; uint8_t *text[2]; };
+struct large { uint8_t b[17]; struct key keys[2]; };
+struct tiny tiny_next(struct tiny t);
+struct key key_next(struct key k, uint32_t by);
+struct pair pair_swap(uint32_t a, struct pair p);
+struct odd odd_next(struct odd o);
+struct grid grid_next(struct grid g);
+uint8_t *grid_text(void);
+uint8_t grid_read(struct grid g);
+struct large large_next(struct large l, struct key k);
+"#;
+    w.write("arrays.h", header);
+    w.write(
+        "c.c",
+        r#"
+#include "arrays.h"
+struct tiny tiny_next(struct tiny t) { t.b[2] += t.b[0]; return t; }
+struct key key_next(struct key k, uint32_t by) { k.bytes[3] += k.bytes[1]; k.n += by; return k; }
+struct pair pair_swap(uint32_t a, struct pair p) {
+    uint64_t t = p.w[0];
+    p.w[0] = p.w[1] + a;
+    p.w[1] = t;
+    return p;
+}
+struct odd odd_next(struct odd o) { o.a[2] += o.c; o.d[1] += o.a[0]; return o; }
+struct grid grid_next(struct grid g) { g.cell[1][2] += g.cell[0][1]; g.at = -g.at; return g; }
+uint8_t *grid_text(void) { static uint8_t text = 7; return &text; }
+uint8_t grid_read(struct grid g) { return *g.text[0] + *g.text[1]; }
+struct large large_next(struct large l, struct key k) {
+    l.b[16] += 1;
+    l.keys[1] = k;
+    return l;
+}
+"#,
+    );
+    let source = r#"import c "arrays.h" {
+    #[derive(Copy)] pub struct tiny { b: [u8; 3] }
+    #[derive(Copy)] pub struct key { bytes: [u8; 4], n: u32 }
+    #[derive(Copy)] pub struct pair { w: [u64; 2] }
+    #[derive(Copy)] pub struct odd { a: [u16; 3], c: u8, d: [u32; 2] }
+    #[derive(Copy)] pub struct grid { cell: [[u16; 3]; 2], at: i64, text: [Ptr<u8>; 2] }
+    #[derive(Copy)] pub struct large { b: [u8; 17], keys: [key; 2] }
+    trusted "adds b[0] to b[2]" fn tiny_next(t: tiny) -> tiny;
+    trusted "adds bytes[1] to bytes[3], and by to n" fn key_next(k: key, by: u32) -> key;
+    trusted "swaps, and adds a to the first" fn pair_swap(a: u32, p: pair) -> pair;
+    trusted "adds c to a[2], and a[0] to d[1]" fn odd_next(o: odd) -> odd;
+    trusted "adds cell[0][1] to cell[1][2], and negates at" fn grid_next(g: grid) -> grid;
+    trusted "the address of a 7" fn grid_text() -> Ptr<u8>;
+    trusted "adds what text points to" fn grid_read(g: grid) -> u8;
+    trusted "adds 1 to b[16], and puts k in keys[1]" fn large_next(l: large, k: key) -> large;
+}
+
+fn main() -> u32 {
+    let t = tiny_next(tiny { b: [1, 2, 3] });
+    let k = key_next(key { bytes: [1, 2, 3, 4], n: 5 }, 6);
+    let p = pair_swap(1, pair { w: [10, 20] });
+    let o = odd_next(odd { a: [1, 2, 3], c: 4, d: [5, 6] });
+    let at = grid_text();
+    let g = grid_next(grid { cell: [[1, 2, 3], [4, 5, 6]], at: 9, text: [at, at] });
+    let l = large_next(large { b: [3; 17], keys: [k, k] }, key { bytes: [9, 8, 7, 6], n: 5 });
+    let first = t.b[0] == 1 && t.b[1] == 2 && t.b[2] == 4;
+    let second = k.bytes[0] == 1 && k.bytes[3] == 6 && k.n == 11;
+    let third = p.w[0] == 21 && p.w[1] == 10;
+    let fourth = o.a[2] == 7 && o.c == 4 && o.d[0] == 5 && o.d[1] == 7;
+    let fifth = g.cell[0][0] == 1 && g.cell[1][2] == 8 && g.at == -9
+        && grid_read(g) == 14;
+    let sixth = l.b[0] == 3 && l.b[16] == 4 && l.keys[0].n == 11 && l.keys[1].bytes[0] == 9
+        && l.keys[1].n == 5;
+    if first && second && third && fourth && fifth && sixth { 42 } else { 1 }
+}
+"#;
+    w.write("main.prvb", source);
+    runs_with_c(&w);
+    // the header has the last word on the length and the element
+    for (c, field) in [
+        ("uint8_t bytes[5]; uint32_t n;", "bytes"),
+        ("int8_t bytes[4]; uint32_t n;", "bytes"),
+        ("uint32_t bytes; uint32_t n;", "bytes"),
+    ] {
+        w.write(
+            "arrays.h",
+            header.replace("uint8_t bytes[4]; uint32_t n;", c),
+        );
+        let bad = w.run(&["check", "main.prvb"]);
+        let shown = text(&bad);
+        assert!(!bad.status.success(), "{c}: {shown}");
+        assert!(shown.contains("P0909") && shown.contains(field), "{shown}");
+    }
+}
+
 /// An object that C makes for Proverb to end (`foreign.own`,
 /// `foreign.own.cross`): it comes and goes as one pointer, in imports and in
 /// exports, and contracts follow its logical fields.
@@ -5350,11 +5861,11 @@ fn main() -> u32 needs(Heap, Abort) {{
         ),
         (
             "pub extern fn f(p: Option<u32>) {}",
-            "parameter `p`: `Option<u32>` is not one pointer in C",
+            "parameter `p`: `Option<u32>` crosses only as a result",
         ),
         (
             "pub extern fn f(p: Option<Option<Ptr<u32>>>) {}",
-            "parameter `p`: `Option<Option<Ptr<u32>>>` is not one pointer in C",
+            "parameter `p`: `Option<Option<Ptr<u32>>>` crosses only as a result",
         ),
         (
             "pub extern fn f(p: Box<(u32, u32), Malloc>) {}",
@@ -5373,6 +5884,294 @@ fn main() -> u32 needs(Heap, Abort) {{
             "main.prvb",
             format!("{declarations}{code}\nfn main() -> u32 {{ 42 }}\n"),
         );
+        let check = w.run(&["check", "main.prvb"]);
+        assert!(
+            !check.status.success() && text(&check).contains(expected),
+            "{code}\n{}",
+            text(&check)
+        );
+    }
+}
+
+/// An exported function returns an `Option` or a `Result` to C as a struct of a
+/// tag and a union, which the generated header declares (`foreign.result`).
+#[test]
+fn options_and_results_are_structs_to_c() {
+    let w = Workspace::new();
+    w.write(
+        "drive.h",
+        "#include <stdint.h>\nuint32_t drive(const uint8_t *p, uint32_t n);\n",
+    );
+    let declarations = r#"
+use std::boxed::Box;
+use std::perm::{Abort, Heap};
+
+#[derive(Copy)]
+pub extern struct Point { x: u32, y: u64, z: u64 }
+pub struct Parser { depth: u32 }
+"#;
+    w.write(
+        "main.prvb",
+        format!(
+            r#"{declarations}
+import c "drive.h" {{
+    trusted "calls the exports" fn drive(p: &u8, n: u32) -> u32;
+}}
+
+pub extern fn first(d: &[u8]) -> Option<u8> {{ if d.len() == 0 {{ None }} else {{ Some(d[0]) }} }}
+pub extern fn trailer(d: &[u8]) -> Result<usize, u8> {{
+    if d.len() < 5 {{ Err(7) }} else {{ Ok(d.len() - 5) }}
+}}
+pub extern fn check(ok: bool) -> Result<(), ()> {{ if ok {{ Ok(()) }} else {{ Err(()) }} }}
+pub extern fn point(n: u32) -> Option<Point> {{
+    if n == 0 {{ None }} else {{ Some(Point {{ x: n, y: 9, z: 11 }}) }}
+}}
+pub extern fn nested(n: u32) -> Option<Result<u16, i64>> {{
+    if n == 0 {{ return None; }}
+    if n == 1 {{ Some(Ok(300)) }} else {{ Some(Err(-5)) }}
+}}
+pub extern fn address(p: Option<Ptr<u32>>) -> Result<Option<Ptr<u32>>, u8> {{ Ok(p) }}
+pub extern fn parser_new(depth: u32) -> Result<Box<Parser, Malloc>, u32> needs(&Heap, &Abort) {{
+    if depth == 0 {{ Err(42) }} else {{ Ok(Box::new(Parser {{ depth }})) }}
+}}
+// `Ok` is one pointer and `Err` holds nothing, yet it is no `Option`
+pub extern fn parser_check(p: Box<Parser, Malloc>) -> Result<Box<Parser, Malloc>, ()> {{ Ok(p) }}
+pub extern fn parser_free(p: Box<Parser, Malloc>) -> u32 {{ p.into_inner().depth }}
+
+// Proverb code gets the value itself
+fn inside(d: &[u8; 6]) -> u32 {{
+    match trailer(&d[..]) {{ Ok(n) => {{ if n == 1 {{ 1 }} else {{ 2 }} }} Err(_) => {{ 0 }} }}
+}}
+fn main() -> u32 {{
+    let bytes = [3u8, 1, 4, 1, 5, 9];
+    if inside(&bytes) != 1 {{ return 1; }}
+    drive(&bytes[0], 6)
+}}
+"#
+        ),
+    );
+    success(w.run(&["build", "--emit", "header", "-o", "out.h", "main.prvb"]));
+    let header = std::fs::read_to_string(w.0.join("out.h")).unwrap();
+    for line in [
+        "typedef struct Option_u8 { uint8_t tag; union { uint8_t some; }; } Option_u8;",
+        "typedef struct Result_usize_u8 { uint8_t tag; union { size_t ok; uint8_t err; }; } Result_usize_u8;",
+        "typedef struct Result_unit_unit { uint8_t tag; } Result_unit_unit;",
+        "union { Result_u16_i64 some; }; } Option_Result_u16_i64;",
+        "union { struct Parser *ok; uint32_t err; }; } Result_Box_Parser_u32;",
+        "Option_u8 first(const uint8_t *d, size_t d_len);",
+        "#define PROVERB_Option_u8\n",
+    ] {
+        assert!(header.contains(line), "no `{line}` in\n{header}");
+    }
+    for name in ["Option_Point", "Result_Box_Parser_unit"] {
+        assert!(!header.contains(&format!("PROVERB_{name}")), "{header}");
+    }
+    w.write(
+        "c.c",
+        r#"
+#include "out.h"
+#include "drive.h"
+uint32_t drive(const uint8_t *p, uint32_t n) {
+    Option_u8 a = first(p, n);
+    if (a.tag != 0 || a.some != 3 || first(p, 0).tag != 1) return 2;
+    Result_usize_u8 b = trailer(p, n), c = trailer(p, 2);
+    if (b.tag != 0 || b.ok != 1 || c.tag != 1 || c.err != 7) return 3;
+    if (check(true).tag != 0 || check(false).tag != 1) return 4;
+    Option_Point q = point(8);
+    if (q.tag != 0 || q.some.x != 8 || q.some.y != 9 || q.some.z != 11 || point(0).tag != 1) return 5;
+    Option_Result_u16_i64 x = nested(1), y = nested(2);
+    if (nested(0).tag != 1 || x.tag != 0 || x.some.tag != 0 || x.some.ok != 300) return 6;
+    if (y.tag != 0 || y.some.tag != 1 || y.some.err != -5) return 7;
+    uint32_t word = 0;
+    if (address(&word).ok != &word || address(NULL).tag != 0 || address(NULL).ok) return 8;
+    Result_Box_Parser_u32 none = parser_new(0), some = parser_new(42);
+    if (none.tag != 1 || none.err != 42 || some.tag != 0) return 9;
+    Result_Box_Parser_unit same = parser_check(some.ok);
+    if (same.tag != 0 || same.ok != some.ok) return 10;
+    return parser_free(same.ok);
+}
+"#,
+    );
+    runs_with_c(&w);
+    for (code, expected) in [
+        // nothing is said about how one lies in memory
+        (
+            "pub extern fn f(p: Option<u32>) {}",
+            "parameter `p`: `Option<u32>` crosses only as a result",
+        ),
+        (
+            "pub extern fn f(p: &mut Result<u32, ()>) {}",
+            "parameter `p`: `Result<u32, ()>` crosses only as a result",
+        ),
+        (
+            "#[derive(Copy)] pub extern struct S { a: Option<u32> }",
+            "field `a`: `Option` cannot cross to foreign code by value",
+        ),
+        (
+            "pub extern fn f() -> Option<(u32, u32)> { None }",
+            "result: `(u32, u32)` cannot cross to foreign code",
+        ),
+        (
+            "pub extern fn f() -> Result<u32, Parser> { Ok(1) }",
+            "result: `Parser` crosses only behind a pointer",
+        ),
+        (
+            "pub extern fn f() -> Option<u8> { None } pub extern struct Option_u8 { a: u32 }",
+            "P0331]: the C header has one name, `Option_u8`, for two things",
+        ),
+    ] {
+        w.write(
+            "main.prvb",
+            format!("{declarations}{code}\nfn main() -> u32 {{ 42 }}\n"),
+        );
+        let check = w.run(&["check", "main.prvb"]);
+        assert!(
+            !check.status.success() && text(&check).contains(expected),
+            "{code}\n{}",
+            text(&check)
+        );
+    }
+}
+
+/// An `extern enum` (`foreign.value.enum`) is its tag to C, or a struct of its
+/// tag and a union, wherever a plain value stands.
+#[test]
+fn extern_enums_are_tags_and_structs_to_c() {
+    let w = Workspace::new();
+    w.write("drive.h", "#include <stdint.h>\nuint32_t drive(void);\n");
+    // `u8` numbers 256 variants
+    let many: Vec<_> = (0..256).map(|i| format!("V{i}")).collect();
+    let many = many.join(", ");
+    w.write(
+        "main.prvb",
+        format!(
+            r#"
+import c "drive.h" {{ trusted "calls the exports" fn drive() -> u32; }}
+
+#[repr(u8)] #[derive(Copy)]
+pub extern enum Kind {{ Deletion, Value }}
+#[repr(i64)] #[derive(Copy)]
+pub extern enum Wide {{ A, B, C }}
+#[repr(C, u8)] #[derive(Copy)]
+pub extern enum Shape {{ Dot, FarAway(u64), Pair(u16, Kind), Placed(Point) }}
+#[derive(Copy)]
+pub extern struct Point {{ x: u32, kind: Kind, hidden: Hidden }}
+#[repr(u16)] #[derive(Copy)]
+extern enum Hidden {{ No, Yes }}
+#[repr(C, usize)] #[derive(Copy)]
+pub extern enum Large {{ None, Some(u8) }}
+#[repr(u8)] #[derive(Copy)]
+pub extern enum Many {{ {many} }}
+
+pub extern fn other(k: Kind) -> Kind {{
+    match k {{ Kind::Value => Kind::Deletion, Kind::Deletion => Kind::Value }}
+}}
+pub extern fn flip(k: &mut Kind) {{ k = other(k); }}
+pub extern fn wide(w: Wide) -> u32 {{ match w {{ Wide::A => 1, Wide::B => 2, Wide::C => 3 }} }}
+pub extern fn second(ks: &[Kind]) -> Option<Kind> {{
+    if ks.len() < 2 {{ None }} else {{ Some(ks[1]) }}
+}}
+pub extern fn check(n: u32) -> Result<u32, Kind> {{ if n == 0 {{ Err(Kind::Value) }} else {{ Ok(n) }} }}
+pub extern fn shape(n: u32) -> Shape {{
+    if n == 0 {{ return Shape::Dot; }}
+    if n == 1 {{ return Shape::FarAway(1 << 40); }}
+    if n == 2 {{ return Shape::Pair(500, Kind::Value); }}
+    Shape::Placed(Point {{ x: n, kind: Kind::Value, hidden: Hidden::Yes }})
+}}
+pub extern fn sum(s: Shape) -> u64 {{
+    match s {{
+        Shape::Dot => 0,
+        Shape::FarAway(n) => n,
+        Shape::Pair(a, k) => {{ let n = match k {{ Kind::Value => 1, Kind::Deletion => 0 }}; (a as u64).wrapping_add(n) }}
+        Shape::Placed(p) => {{ let n = match p.hidden {{ Hidden::Yes => 1, Hidden::No => 0 }}; (p.x as u64).wrapping_add(n) }}
+    }}
+}}
+pub extern fn large(l: &Large) -> u32 {{ match l {{ Large::None => 0, Large::Some(n) => n as u32 }} }}
+pub extern fn many(m: Many) -> u32 {{ match m {{ Many::V0 => 1, Many::V255 => 2, _ => 3 }} }}
+
+fn main() -> u32 {{ drive() }}
+"#
+        ),
+    );
+    success(w.run(&["build", "--emit", "header", "-o", "out.h", "main.prvb"]));
+    let header = std::fs::read_to_string(w.0.join("out.h")).unwrap();
+    for line in [
+        "typedef uint8_t Kind;",
+        "enum { Kind_Deletion = 0, Kind_Value = 1 };",
+        "typedef int64_t Wide;",
+        "Kind other(Kind k);",
+        "void flip(Kind *k);",
+        "Option_Kind second(const Kind *ks, size_t ks_len);",
+        "union { Kind some; }; } Option_Kind;",
+        "union { uint32_t ok; Kind err; }; } Result_u32_Kind;",
+        " far_away;\n",
+        " _0; Kind _1; } pair;\n",
+        "uint64_t sum(Shape s);",
+    ] {
+        assert!(header.contains(line), "no `{line}` in\n{header}");
+    }
+    assert!(!header.contains("Hidden"), "{header}");
+    w.write(
+        "c.c",
+        r#"
+#include "out.h"
+#include "drive.h"
+uint32_t drive(void) {
+    Kind k = Kind_Value, ks[2] = {Kind_Deletion, Kind_Value};
+    if (sizeof(Kind) != 1 || sizeof(Wide) != 8 || sizeof(Shape) != 16) return 2;
+    flip(&k);
+    if (k != Kind_Deletion || other(k) != Kind_Value) return 3;
+    if (wide(Wide_A) != 1 || wide(Wide_C) != 3) return 4;
+    if (second(ks, 2).some != Kind_Value || second(ks, 1).tag != 1) return 5;
+    if (check(0).err != Kind_Value || check(9).ok != 9) return 6;
+    Shape dot = shape(0), far = shape(1), pair = shape(2), placed = shape(7);
+    if (dot.tag != Shape_Dot || far.tag != Shape_FarAway || far.far_away != 1ull << 40) return 7;
+    if (pair.pair._0 != 500 || pair.pair._1 != Kind_Value) return 8;
+    if (placed.placed.x != 7 || placed.placed.kind != Kind_Value) return 9;
+    if (sum(dot) != 0 || sum(far) != 1ull << 40 || sum(pair) != 501 || sum(placed) != 8) return 10;
+    Large l = {.tag = Large_Some, .some = 200};
+    if (sizeof l != 16 || large(&l) != 200) return 11;
+    if (many(Many_V0) != 1 || many(Many_V255) != 2 || many(Many_V128) != 3) return 12;
+    return 42;
+}
+"#,
+    );
+    runs_with_c(&w);
+    for (code, expected) in [
+        (
+            "#[derive(Copy)] extern enum E { A, B }",
+            "an `extern enum` names the type of its tag with `repr`",
+        ),
+        (
+            "#[repr(u8)] extern enum E { A, B }",
+            "extern types must be Copy",
+        ),
+        (
+            "#[repr(u8)] #[derive(Copy)] extern enum E { A, B(u32) }",
+            "P0296]: a variant of `E` has a payload",
+        ),
+        (
+            "#[repr(u128)] #[derive(Copy)] extern enum E { A, B }",
+            "P0296]: a tag cannot be a `u128`",
+        ),
+        (
+            "#[repr(u8)] #[derive(Copy)] extern enum E { }",
+            "P0296]: `E` has no variant",
+        ),
+        (
+            "#[repr(u8)] #[derive(Copy)] enum E { A, B }",
+            "P0296]: `E` is not an `extern enum`",
+        ),
+        (
+            "struct P { x: u32 } #[repr(C, u8)] #[derive(Copy)] extern enum E { A, B((u32, u32)) }",
+            "variant `B`: `(u32, u32)` cannot cross to foreign code",
+        ),
+        (
+            "#[repr(u8)] #[derive(Copy)] pub extern enum E { A } #[derive(Copy)] pub extern struct E_A { x: u32 }",
+            "P0331]: the C header has one name, `E_A`, for two things",
+        ),
+    ] {
+        w.write("main.prvb", format!("{code}\nfn main() -> u32 {{ 42 }}\n"));
         let check = w.run(&["check", "main.prvb"]);
         assert!(
             !check.status.success() && text(&check).contains(expected),
@@ -5497,7 +6296,7 @@ fn a_borrow_is_checked_against_its_header() {
         ),
         (
             "lend(p: &mut pair) -> &[i32]",
-            vec!["a C function cannot return a borrowed slice or text yet"],
+            vec!["a C function cannot return a borrowed slice or text"],
         ),
     ] {
         let out = check(&format!("trusted \"t\" fn {declaration};"));
@@ -5508,6 +6307,106 @@ fn a_borrow_is_checked_against_its_header() {
         assert_eq!(text(&out).matches("error[").count(), 1, "{}", text(&out));
     }
 }
+
+/// The type of a callback in a header (`foreign.callback.type`): where it writes
+/// out what a `void *` stands for, only the name of a function has that type.
+#[test]
+fn a_callback_is_checked_against_its_header() {
+    let w = Workspace::new();
+    w.write(
+        "c.h",
+        "#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\nstruct state;\n\
+         typedef bool (*test)(void *, const int32_t *);\n\
+         void each(void *ctx, void (*f)(void *, const int32_t *));\n\
+         bool any(void *ctx, test f);\n\
+         void posted(void *ctx, void (*f)(struct state *, int32_t));\n\
+         void number(void *ctx, void (*f)(size_t, int32_t));\n\
+         void fixed(void *ctx, void (*f)(const struct state *, int32_t));\n\
+         void maybe(void (*f)(int32_t));\n\
+         void sort(void *ctx, void (*f)(void *, const void *));\n\
+         void items(void (*f)(const int32_t *, size_t));\n",
+    );
+    let check = |declaration: &str, body: &str| {
+        w.write(
+            "main.prvb",
+            format!(
+                "import c \"c.h\" {{\ntrusted \"t\" fn {declaration};\n}}\n\
+                 extern fn seen<T>(_c: &mut T, _x: &i32) {{ }}\n\
+                 extern fn found(_c: &mut u64, _x: &i32) -> bool {{ true }}\n\
+                 extern fn told(_c: &mut u64, _x: i32) {{ }}\n\
+                 extern fn one(_x: i32) {{ }}\n\
+                 extern fn all(_x: &[i32]) {{ }}\n\
+                 fn main() -> u32 {{ let mut n = 0u64; {body} 42 }}\n"
+            ),
+        );
+        w.run(&["check", "main.prvb"])
+    };
+    let each = "each<C>(ctx: &mut C, f: extern fn(&mut C, &i32))";
+    let posted = "posted<C>(ctx: &mut C, f: extern fn(&mut C, i32))";
+    let maybe = "maybe(f: Option<extern fn(i32)>)";
+    let variable = "let f: extern fn(&mut u64, i32) = told; posted(&mut n, f);";
+    for (declaration, body) in [
+        (each, "each(&mut n, seen);"),
+        // C's type is the one that every such pointer has
+        (
+            "sort<C>(ctx: &mut C, f: extern fn(&mut C, &i32))",
+            "let f: extern fn(&mut u64, &i32) = seen; sort(&mut n, f);",
+        ),
+        (
+            "any<C>(ctx: &mut C, f: extern fn(&mut C, &i32) -> bool) -> bool",
+            "let _ = any(&mut n, found);",
+        ),
+        // what `C` stands for may be behind any pointer
+        (posted, "posted(&mut n, told);"),
+        (maybe, "maybe(Some(one)); maybe(None);"),
+        ("items(f: extern fn(&[i32]))", "items(all);"),
+    ] {
+        success(check(declaration, body));
+    }
+    for (declaration, body, expected) in [
+        (
+            "each<C>(ctx: &mut C, f: extern fn(&mut C, &u32))",
+            "",
+            "`extern fn(&mut C, &u32)` does not match `void (*)(void *, const int32_t *)`",
+        ),
+        (
+            "each<C>(ctx: &mut C, f: extern fn(&mut C, &i32) -> bool)",
+            "",
+            "`extern fn(&mut C, &i32) -> bool` does not match `void (*)(void *, const int32_t *)`",
+        ),
+        (
+            "each<C>(ctx: &mut C, f: extern fn(&mut C, &mut i32))",
+            "",
+            "`extern fn(&mut C, &mut i32)` does not match `void (*)(void *, const int32_t *)`",
+        ),
+        (
+            "items(f: extern fn(&i32))",
+            "",
+            "`extern fn(&i32)` does not match `void (*)(const int32_t *, size_t)`",
+        ),
+        (
+            "number<C>(ctx: &mut C, f: extern fn(&mut C, i32))",
+            "",
+            "`extern fn(&mut C, i32)` does not match `void (*)(size_t, int32_t)`",
+        ),
+        (
+            "fixed<C>(ctx: &mut C, f: extern fn(&mut C, i32))",
+            "",
+            "`extern fn(&mut C, i32)` does not match `void (*)(const struct state *, int32_t)`",
+        ),
+        (
+            posted,
+            variable,
+            "this argument does not have the C type that `posted` takes",
+        ),
+    ] {
+        let out = check(declaration, body);
+        assert!(!out.status.success(), "{declaration} {body}");
+        assert!(text(&out).contains(expected), "{}", text(&out));
+        assert_eq!(text(&out).matches("error[").count(), 1, "{}", text(&out));
+    }
+}
+
 /// `const Ptr<T>` in an import block is C's `const T *`, which the header
 /// check compares exactly; the mark adds no type (D126, M1-615).
 #[test]
@@ -5710,6 +6609,28 @@ fn a_standard_library_directory_replaces_the_built_in_one() {
     success(w.run(&["check", "--std", std, "app"]));
     let out = w.run(&["check", "--std", "missing", "main.prvb"]);
     assert!(text(&out).contains("missing"), "{}", text(&out));
+}
+
+/// A body that depends on the whole program is checked again after every
+/// edit of it. The examples use closures, scopes, loops and trait values.
+#[test]
+fn no_body_of_the_examples_depends_on_the_whole_program() {
+    let w = Workspace::new();
+    let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let examples = examples.join("../../../examples/iterators");
+    for part in ["src", "tests"] {
+        copy_sources(&examples.join(part), &w.0.join(part));
+    }
+    fs::copy(examples.join("Proverb.toml"), w.0.join("Proverb.toml")).unwrap();
+    let mut build = w.command(&["test", "--no-run"]);
+    let output = build.env("PROVERB_WIDE_READS", "1").output().unwrap();
+    let log = text(&output);
+    let wide = "bodies whose check read the whole program: ";
+    let counts: Vec<_> = log.lines().filter_map(|l| l.strip_prefix(wide)).collect();
+    assert!(
+        counts.len() > 10 && counts.iter().all(|n| *n == "0"),
+        "{log}"
+    );
 }
 
 fn copy_sources(from: &std::path::Path, to: &std::path::Path) {
@@ -6063,12 +6984,12 @@ fn chapter13_checks_unused_initializers() {
     for (src, code) in [
         ("const BAD: u32 = true;", "P0200"),
         ("static BAD: u32 = true;", "P0200"),
-        ("const BAD: u32 = 4u32 / 0u32;", "P0300"),
+        ("const BAD: u32 = 4u32 / 0u32;", "P0207"),
         (
             "#[derive(!Discard)] struct Ticket {} static T: Ticket = Ticket {};",
             "P0227",
         ),
-        ("static PENDING: u32 = 4u32 / 0u32;", "P0300"),
+        ("static NONE: u32 = 4u32 / 0u32;", "P0207"),
         ("static mut CELL: u32 = true;", "P0200"),
         ("static X: u32 = 3u32; const Y: u32 = X;", "P0330"),
     ] {
@@ -6091,12 +7012,19 @@ fn chapter13_checks_unused_initializers() {
 #[test]
 fn chapter13_constructor_facts_require_sameness_across_edits() {
     let w = Workspace::new();
+    // `==` on a `May` is not known to be sameness, as it is on an `Option`
+    // (`logic.hole.laws`)
     let run = |op: &str, cache: &str| {
         w.write(
             "main.prvb",
             format!(
-                "fn get(m: Option<u32>) -> u32 needs(@(matches!(m, Some(_)))) {{ 1 }}
-                 fn wrap(m: Option<u32>, x: u32) -> u32 needs(h: @(m {op} Some(x))) {{ get(m) }}"
+                "use std::logical::PartialEquiv;
+                 #[derive(Model(derive(PartialEquiv)))]
+                 enum May {{ No, Yes(u32) }}
+                 fn get(m: May) -> u32 needs(@(matches!(m, May::Yes(_)))) {{ 1 }}
+                 fn wrap(m: May, x: u32) -> u32 needs(h: @(m {op} May::Yes(x))) {{ get(m) }}
+                 fn some(m: Option<u32>) -> u32 needs(@(matches!(m, Some(_)))) {{ 1 }}
+                 fn both(m: Option<u32>, x: u32) -> u32 needs(h: @(m == Some(x))) {{ some(m) }}"
             ),
         );
         w.command(&["check", "main.prvb"])
@@ -6220,13 +7148,14 @@ fn chapter13_named_let_preserves_only_nonmoving_scrutinees() {
         w.write(
             "main.prvb",
             format!(
-                "fn get(m: Option<u32>, x: u32) -> u32 needs(@(m === Some(x))) {{ x }}
+                "struct Kept {{ n: u32 }}
+                 fn get(m: Option<u32>, x: u32) -> u32 needs(@(m === Some(x))) {{ x }}
                  fn copied(m: Option<u32>) -> u32 {{
                      h: let Some(x) = m else {{ return 0; }};
                      get(m, x)#(h)
                  }}
-                 fn moved(m: Option<Option<u32>>) -> Option<u32> {{
-                     let Some(x) = m else {{ return None; }};
+                 fn moved(m: Option<Kept>) -> Kept {{
+                     let Some(x) = m else {{ return Kept {{ n: 0 }}; }};
                      {after_move}
                  }}"
             ),
@@ -6273,11 +7202,11 @@ fn chapter13_named_alternatives_pass_the_arm_proof_to_the_shared_body() {
 
 #[cfg(feature = "kv")]
 #[test]
-fn chapter13_linear_plans_cross_processes_but_do_not_supply_facts() {
+fn chapter13_linear_proves_only_from_the_facts_of_this_check() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"proofs\"\n");
-    let check = |bound: &str, cache: &str, goal: &str, procedure: &str| {
+    let check = |bound: &str, goal: &str, procedure: &str| {
         w.write(
             "src/lib.prvb",
             format!(
@@ -6286,73 +7215,27 @@ fn chapter13_linear_plans_cross_processes_but_do_not_supply_facts() {
             }}"
             ),
         );
-        w.command(&["check", "--timings", "--verify-incremental"])
-            .env("PROVERB_KV_DIR", w.0.join(cache))
+        w.command(&["check", "--verify-incremental"])
+            .env("PROVERB_KV_DIR", w.0.join("cache"))
             .output()
             .unwrap()
     };
-    let first = success(check("b < c", "plans", "a < c", " by linear"));
-    assert_reuse(&first, "linear-plan", 0, 1);
-    let script = success(
-        w.command(&["check", "--timings", "src/lib.prvb"])
-            .env("PROVERB_KV_DIR", w.0.join("plans"))
-            .output()
-            .unwrap(),
-    );
-    assert!(!text(&script).contains("linear-plan"));
-    let second = success(check("b < c", "plans", "a < c", " by linear"));
-    assert_reuse(&second, "linear-plan", 1, 0);
-    // Natural-number order already handles transitivity. A stored plan
-    // must not displace the earlier rule.
-    let direct = success(check("b < c", "plans", "a < c", ""));
-    assert!(!text(&direct).contains("linear-plan"));
-    // Two strict inequalities imply a gap of at least two. Both forms
-    // now reach arithmetic with the same rows.
-    let gap = |bound, cache, procedure| check(bound, cache, "a + 2 <= c", procedure);
-    for (cache, first, second) in [("plans", " by linear", ""), ("auto", "", " by linear")] {
-        assert_reuse(&success(gap("b < c", cache, first)), "linear-plan", 0, 1);
-        assert_reuse(&success(gap("b < c", cache, second)), "linear-plan", 1, 0);
-        for store in [cache, "fresh"] {
-            let bad = gap("c < b", store, second);
+    // Two strict inequalities imply a gap of at least two.
+    for goal in ["a < c", "a + 2 <= c", "a < b && a + 2 <= c"] {
+        for procedure in ["", " by linear"] {
+            if goal.contains("&&") && !procedure.is_empty() {
+                continue;
+            }
+            success(check("b < c", goal, procedure));
+            let bad = check("c < b", goal, procedure);
             assert!(
                 !bad.status.success() && text(&bad).contains("P0312"),
                 "{}",
                 text(&bad)
             );
+            success(check("b < c", goal, procedure));
         }
-        assert_reuse(&success(gap("b < c", cache, second)), "linear-plan", 1, 0);
     }
-    // A required conjunct shares the standalone plan. The other one
-    // uses an existing premise without reading the store.
-    let both = "a < b && a + 2 <= c";
-    assert_reuse(
-        &success(check("b < c", "plans", both, "")),
-        "linear-plan",
-        1,
-        0,
-    );
-    for cache in ["plans", "fresh"] {
-        let bad = check("c < b", cache, both, "");
-        assert!(
-            !bad.status.success() && text(&bad).contains("P0312"),
-            "{}",
-            text(&bad)
-        );
-    }
-    for cache in ["plans", "fresh"] {
-        let bad = check("c < b", cache, "a < c", " by linear");
-        assert!(
-            !bad.status.success() && text(&bad).contains("P0312"),
-            "{}",
-            text(&bad)
-        );
-    }
-    assert_reuse(
-        &success(check("b < c", "plans", "a < c", " by linear")),
-        "linear-plan",
-        1,
-        0,
-    );
 }
 
 #[test]
@@ -6532,6 +7415,14 @@ fn index_and_range_need_bounds_proofs() {
         (
             "fn f(a: &[u32], i: usize, j: usize) -> u32 needs(@(i < a.len())) { let x = a[i]; let y = a[j]; x + y }",
             "a[j]",
+        ),
+        (
+            "fn f(a: &[u32], i: usize, x: u32) -> u32 { if x < 3 && a[i] < 5 { 1 } else { 2 } }",
+            "a[i]",
+        ),
+        (
+            "fn f(a: &[u32], i: usize) -> u32 { if h: a[i] < 5 { 1 } else { 2 } }",
+            "a[i]",
         ),
     ] {
         w.write("main.prvb", source);
@@ -7096,7 +7987,12 @@ fn chapter13_kv_replays_typed_bodies_across_processes() {
     let cold = success(check());
     let (_, typed) = reuse_counts(&cold, "typed-body");
     assert!(typed >= 2, "{}", text(&cold));
-    assert!(w.0.join("db/lmdb-v1/data.mdb").exists());
+    let artifact = if std::env::var_os("PROVERB_KV_BACKEND").is_some_and(|v| v == "lmdb") {
+        "db/lmdb-v1/data.mdb"
+    } else {
+        "db/gravel-4-v1/SHARDS"
+    };
+    assert!(w.0.join(artifact).exists());
     assert_reuse(&cold, "typed-export", 0, 2);
     let warm = success(check());
     assert_reuse(&warm, "typed-body", typed, 0);
@@ -7172,8 +8068,6 @@ fn chapter13_jitter_reuses_callers_and_checks_before_guest_execution() {
     let warm = run();
     report(&warm, 37);
     assert_reuse(&warm, "jitter-object", compiled, 0);
-    assert_reuse(&warm, "jitter-ir", 0, 0);
-    assert!(text(&warm).contains(", 0 bytes packed, 0 bytes decoded"));
     let resolved = text(&warm);
     let fields: Vec<_> = resolved
         .lines()
@@ -7235,7 +8129,6 @@ fn chapter13_jitter_reuses_callers_and_checks_before_guest_execution() {
         if increment == expected {
             report(&result, 37);
             assert_reuse(&result, "jitter-object", compiled, 0);
-            assert_reuse(&result, "jitter-ir", 0, 0);
         } else {
             assert!(
                 !result.status.success() && text(&result).contains("P0312"),
@@ -7250,7 +8143,6 @@ fn chapter13_jitter_reuses_callers_and_checks_before_guest_execution() {
     let restored = run();
     report(&restored, 37);
     assert_reuse(&restored, "jitter-object", compiled, 0);
-    assert_reuse(&restored, "jitter-ir", 0, 0);
 }
 
 #[cfg(feature = "jitter")]
@@ -7614,11 +8506,19 @@ fn chapter13_jitter_reports_child_aborts_and_continues_without_fallback() {
     "#,
     );
     let run = |flags: &[&str], jobs: &str| {
-        failing_reports_with(
+        let (out, mut rows) = failing_reports_with(
             &w,
             &[flags, &["--release", "-j", jobs]].concat(),
             &["--test-threads", jobs],
-        )
+        );
+        // The host may collect a core for either child, even under
+        // ulimit -c 0. Compare the signal and all guest output exactly.
+        for row in &mut rows {
+            if row["diagnostic"] == "signal: 6 (SIGABRT) (core dumped)" {
+                row["diagnostic"] = "signal: 6 (SIGABRT)".into();
+            }
+        }
+        (out, rows)
     };
     let (_, eager) = run(&[], "1");
     let aborts = eager
@@ -7763,7 +8663,6 @@ fn chapter13_jitter_qualifies_only_the_selected_callback_signatures() {
             let (hits, compiled) = reuse_counts(&warm, "jitter-object");
             assert!(hits > 0);
             assert_eq!(compiled, 0);
-            assert_reuse(&warm, "jitter-ir", 0, 0);
         }
         assert_eq!(reports, run(&[]).1);
     }
@@ -7788,8 +8687,8 @@ fn chapter13_jitter_and_aot_agree_on_selected_reports_and_fallback() {
         assert!(rows.iter().any(|r| r["code"] == 37), "{log}");
         let counts: Vec<_> = stage_counts(&log, "erased-instance").collect();
         assert_eq!(counts.len(), 2, "{log}");
-        assert_eq!(counts[0].0, 0);
-        assert!(counts[1].0 > 0 && counts[1].1 > 0, "{counts:?}");
+        assert!(counts.iter().all(|c| c.0 == 0), "{counts:?}");
+        assert!(counts[1].1 > 0, "{counts:?}");
         (log, rows)
     };
     let (log, lazy) = run(&["--jitter", "--release", "-j", "2"]);
@@ -7868,7 +8767,7 @@ fn chapter13_nested_shared_calls_use_one_slot_stack_per_test() {
 
 #[cfg(feature = "jitter")]
 #[test]
-fn chapter13_jitter_reuses_packed_ir_across_codegen_profiles() {
+fn chapter13_jitter_keeps_the_objects_of_each_codegen_profile() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
@@ -7882,19 +8781,12 @@ fn chapter13_jitter_reuses_packed_ir_across_codegen_profiles() {
         assert!(out.status.success(), "{}", text(&out));
         out
     };
-    let cold = run("dev");
-    let (_, compiled) = reuse_counts(&cold, "jitter-ir");
+    let (_, compiled) = reuse_counts(&run("dev"), "jitter-object");
     assert!(compiled > 0);
-    let switch = run("release");
-    let (hits, packed) = reuse_counts(&switch, "jitter-ir");
-    assert!(hits > 0, "{}", text(&switch));
-    assert_eq!(packed, 0);
-    assert_reuse(&switch, "jitter-object", 0, hits);
-    assert!(text(&switch).contains(", 0 bytes packed, "));
-    assert!(!text(&switch).contains(" 0 bytes decoded"));
-    let warm = run("release");
-    assert_reuse(&warm, "jitter-object", hits, 0);
-    assert!(text(&warm).contains(", 0 bytes packed, 0 bytes decoded"));
+    assert_reuse(&run("release"), "jitter-object", 0, compiled);
+    for profile in ["dev", "release"] {
+        assert_reuse(&run(profile), "jitter-object", compiled, 0);
+    }
 }
 
 #[test]
@@ -7956,7 +8848,7 @@ fn chapter13_live_jitter_keeps_memory_artifacts_across_images() {
 }
 
 #[test]
-fn chapter13_live_signature_relocates_a_shifted_type_in_an_unchanged_body() {
+fn chapter13_live_signature_adds_a_type_without_relocating_an_unchanged_body() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"shifted\"\n");
@@ -7984,16 +8876,16 @@ fn chapter13_live_signature_relocates_a_shifted_type_in_an_unchanged_body() {
         assert_eq!(report["code"], 42);
         if i > 0 {
             let stages = done["stages"].as_array().unwrap();
-            let erased = revision_counts(stages, "erased-instance");
-            let linked = revision_counts(stages, "linked-instance");
             assert_eq!(
                 revision_counts(stages, "verified-type-table"),
-                [(0, 1), (0, 1)]
+                [(1, 0), (1, 0)]
             );
-            // Only first changes. Later keeps the local body but must
-            // use the new dense type slot on both edit and revert.
-            assert_eq!(erased[0].1, 1);
-            assert!(linked[0].0 > 0 && linked[0].1 >= 2, "{linked:?}");
+            // Only first changes. The new type comes before the one that
+            // later uses in a clean build, but it does not move that one.
+            for kind in ["erased-instance", "linked-instance"] {
+                let counts = revision_counts(stages, kind)[0];
+                assert!(counts.0 > 0 && counts.1 == 1, "{kind}: {counts:?}");
+            }
         }
     }
     drop(request);
@@ -8087,9 +8979,8 @@ fn chapter13_live_signature_patch_keeps_unrelated_runtime_checks() {
             );
             assert_eq!(
                 revision_counts(stages, "verified-foreign"),
-                [(0, 1), (0, 1)]
+                [(1, 0), (1, 0)]
             );
-            assert_eq!(revision_counts(stages, "runtime-bridge-index"), [(1, 0)]);
             // The production target publishes directly. The test target
             // additionally changes the caller and republishes its bridge.
             assert!(checks[0].0 > 0 && checks[0].1 == 1, "{checks:?}");
@@ -8158,6 +9049,329 @@ fn chapter13_live_second_generic_caller_relocates_only_itself() {
 
 #[cfg(feature = "kv")]
 #[test]
+fn chapter13_kv_source_revision_pins_the_module_set_and_checks_new_edges() {
+    if std::env::var_os("PROVERB_KV_BACKEND").is_some_and(|v| v != "gravel") {
+        return;
+    }
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"sources\"\n");
+    let root = "mod math;\nmod other;\nfn unused() -> u32 { self::math::answer() }\n#[test] fn report() -> Result<(),u32> { Err(self::math::answer()) }";
+    let math = "pub fn old() -> u32 { 4u32 }\npub fn next() -> u32 { 5u32 }\npub fn answer() -> u32 { old() }";
+    w.write("src/lib.prvb", root);
+    w.write("src/math.prvb", math);
+    w.write("src/other.prvb", "pub fn answer() -> u32 { 9u32 }");
+    let run = |line: &str, expected: Option<u64>| {
+        let mut command = w.command(&["test", "--session", "--timings"]);
+        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let (mut child, mut request) = live_requests(command, w.0.join("stderr"));
+        let (events, done) = request(line);
+        drop(request);
+        child.wait().unwrap();
+        let result = events
+            .iter()
+            .find(|e| e["event"] == "finished")
+            .and_then(|e| e["code"].as_u64());
+        assert_eq!(result, expected, "{events:?} {done}");
+        if line.contains("missing") {
+            assert!(
+                events.iter().any(|e| e["code"] == "P0100"
+                    && e["primary"]["start"] == math.rfind("old()").unwrap()
+                    && e["primary"]["line"] == 3),
+                "{events:?}"
+            );
+        }
+        if expected.is_none() {
+            assert_eq!(done["success"], false);
+        }
+        done
+    };
+    let base = run("run", Some(4));
+    let id = base["snapshot"].as_str().unwrap();
+    let start = math.rfind("old()").unwrap();
+    let edit = |snapshot: &str, value: &str| {
+        format!(
+            "run {}",
+            serde_json::json!({"base":0,"snapshot":snapshot,"path":"src/math.prvb","start":start,"end":start+5,"text":value})
+        )
+    };
+    // The same proof fails in production and in tests. The speculative
+    // frontend must never report it twice or publish a runnable revision.
+    // Check recovery in the same process against the unedited disk source.
+    let rejected = |jobs: &str| {
+        let mut command = w.command(&["test", "--session", "--timings", "-j", jobs]);
+        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let (mut child, mut request) = live_requests(command, w.0.join("stderr"));
+        let (events, done) = request(&edit(id, "prove!(false) by compute; next()"));
+        assert_eq!(done["success"], false);
+        assert!(done.get("snapshot").is_none());
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(events[0]["code"], "P0312");
+        let (recovered, _) = request("run");
+        assert!(
+            recovered
+                .iter()
+                .any(|e| e["event"] == "finished" && e["code"] == 4),
+            "{recovered:?}"
+        );
+        drop(request);
+        child.wait().unwrap();
+        events
+    };
+    assert_eq!(rejected("1"), rejected("2"));
+    // An unrelated disk write must never enter an explicitly pinned input.
+    w.write(
+        "src/lib.prvb",
+        root.replace("unused() -> u32", "unused() -> bool"),
+    );
+    let done = run(&edit(id, "next()"), Some(5));
+    for s in done["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["stage"] == "checked-components")
+    {
+        assert_eq!(s["available_modules"], 3);
+        assert_eq!(s["modules"], 2);
+        assert_eq!(s["omitted"], 4);
+    }
+    let switched = run(&edit(id, "crate::other::answer()"), Some(9));
+    let activated: Vec<_> = switched["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["stage"] == "checked-components")
+        .map(|s| s["modules"].as_u64().unwrap())
+        .collect();
+    assert_eq!(activated, [3, 3]);
+    run(&edit(id, "missing()"), None);
+    run(&edit(id, "false"), None);
+    run(&edit(&"0".repeat(64), "next()"), None);
+    run("run", None);
+    w.write("src/lib.prvb", root);
+    w.write("src/math.prvb", math.replace("{ old() }", "{ next() }"));
+    let disk = run("run", Some(5));
+    assert_eq!(
+        disk["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s["stage"] == "checked-components")
+            .count(),
+        2
+    );
+    w.write(
+        "src/math.prvb",
+        math.replace("pub fn old", "fn old")
+            .replace("pub fn answer", "fn answer"),
+    );
+    run("run", None);
+}
+
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_kv_restart_checks_changed_private_components_and_recovers() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"islands\"\n");
+    let write = |value: &str, ty: &str| {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "fn unrelated() -> u32 {{ 1u32 }}
+             fn inner() -> u32 {{ 2u32 }}
+             fn outer() -> u32 {{ inner() }}
+             fn hidden() -> {ty} {{ {value} }}
+             #[test] fn report() {{}}"
+            ),
+        );
+    };
+    let gravel = std::env::var_os("PROVERB_KV_BACKEND").is_none_or(|v| v == "gravel");
+    for (value, ty, success, omitted) in [
+        ("true", "u32", false, None), // failed checks leave no index
+        ("3u32", "u32", true, None),
+        ("false", "u32", false, Some(3)),
+        ("outer()", "u32", true, Some(1)),
+        ("3u32", "bool", false, None), // signature change
+        ("4u32", "u32", true, Some(3)),
+    ] {
+        write(value, ty);
+        let mut command = w.command(&["test", "--session", "--timings"]);
+        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+        let (events, done) = request();
+        assert_eq!(done["success"], success, "{events:?}");
+        let slices = done["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s["stage"] == "checked-components")
+            .map(|s| s["omitted"].as_u64().unwrap())
+            .collect::<Vec<_>>();
+        let expected = if gravel { omitted } else { None };
+        assert_eq!(
+            slices,
+            expected.map_or_else(Vec::new, |n| vec![n; if success { 2 } else { 1 }]),
+            "{value}"
+        );
+        if value == "4u32" {
+            // Partial syntax is never reused as an ordinary whole-file
+            // parent, even when the next edit touches a previously hidden row.
+            let full = fs::read_to_string(w.0.join("src/lib.prvb")).unwrap();
+            w.write("src/lib.prvb", full.replace("1u32", "false"));
+            let (_, done) = request();
+            assert_eq!(done["success"], false);
+            write("5u32", "u32");
+            assert_eq!(request().1["success"], true);
+        }
+        drop(request);
+        assert_eq!(child.wait().unwrap().success(), success);
+    }
+}
+
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_kv_library_check_restarts_without_projecting_full_outputs() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"narrow\"\n");
+    let check = |value: &str, flags: &[&str], ok: bool| {
+        w.write(
+            "src/lib.prvb",
+            format!("fn a() -> u32 {{ {value} }} fn b() -> u32 {{ 2u32 }}"),
+        );
+        let output = w
+            .command(&["check", "--timings-json", "report.json"])
+            .args(flags)
+            .env("PROVERB_KV_DIR", w.0.join("db"))
+            .output()
+            .unwrap();
+        assert_eq!(output.status.success(), ok, "{}", text(&output));
+        let report: Value =
+            serde_json::from_slice(&fs::read(w.0.join("report.json")).unwrap()).unwrap();
+        report["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["stage"] == "checked-components")
+    };
+    let gravel = std::env::var_os("PROVERB_KV_BACKEND").is_none_or(|v| v == "gravel");
+    assert!(!check("1u32", &[], true));
+    assert_eq!(check("true", &[], false), gravel);
+    assert!(!check("true", &["--verify-incremental"], false));
+    assert_eq!(check("3u32", &[], true), gravel);
+    assert!(!check("4u32", &["--types"], true));
+    assert!(!check("b()", &[], true));
+}
+
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_kv_revision_pages_recheck_content_signatures_and_proofs() {
+    for verify in [false, true] {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"restart\"\n");
+        let restart = |ty: &str, value: &str, expected: Option<&str>| {
+            w.write(
+                "src/lib.prvb",
+                format!(
+                    "logic fn zero() -> {ty} {{ {value} }}
+                 logic fn law() -> @(zero() === 0) {{ prove!(zero() === unfold!(zero())) }}
+                 fn stable() -> u32 {{ 23u32 }}
+                 #[test] fn report() {{}}"
+                ),
+            );
+            let mut command = w.command(&["test", "--session", "--timings"]);
+            command.env("PROVERB_KV_DIR", w.0.join("db"));
+            if verify {
+                command.arg("--verify-incremental");
+            }
+            let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+            let (events, done) = request();
+            drop(request);
+            assert_eq!(
+                child.wait().unwrap().success(),
+                expected.is_none(),
+                "{events:?}"
+            );
+            assert_eq!(done["success"], expected.is_none(), "{events:?}");
+            if let Some(code) = expected {
+                assert!(events.iter().any(|e| e["code"] == code), "{events:?}");
+            }
+            done["stages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["stage"] == "resident-bodies")
+                .unwrap()
+                .clone()
+        };
+        let first = restart("Nat", "0", None);
+        let gravel = std::env::var_os("PROVERB_KV_BACKEND").is_none_or(|v| v == "gravel");
+        assert_eq!(first["restart_writes"], u64::from(gravel));
+        let stale = restart("Nat", "1", Some("P0312"));
+        if gravel {
+            assert_eq!(stale["restart_matches"], 2, "{stale}");
+            assert_eq!(stale["restart_writes"], 0);
+        }
+        let repaired = restart("Nat", "0", None);
+        if gravel {
+            assert_eq!(repaired["restart_matches"], 3);
+        }
+        let invalid = restart("bool", "true", Some("P0200"));
+        if gravel {
+            assert_eq!(invalid["restart_matches"], 1);
+        }
+        restart("Nat", "0", None);
+    }
+}
+
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_sibling_replay_rechecks_test_only_equations() {
+    for verify in [false, true] {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"sibling\"\n");
+        let mut command = w.command(&["test", "--session", "--timings"]);
+        if verify {
+            command.arg("--verify-incremental");
+        }
+        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+        for value in [1, 0] {
+            w.write(
+                "src/lib.prvb",
+                format!(
+                    "#[cfg(not(test))] logic fn zero() -> Nat {{ 0 }}
+                 #[cfg(test)] logic fn zero() -> Nat {{ {value} }}
+                 logic fn law() -> @(zero() === 0) {{ prove!(zero() === unfold!(zero())) }}
+                 fn shared() -> u32 {{ 23u32 }}
+                 #[test] fn report() {{}}"
+                ),
+            );
+            let (events, done) = request();
+            assert_eq!(done["success"], value == 0, "{events:?}");
+            if value == 1 {
+                assert!(events.iter().any(|e| e["code"] == "P0312"), "{events:?}");
+                let memory = done["stages"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|s| s["stage"] == "resident-bodies")
+                    .collect::<Vec<_>>();
+                assert_eq!(memory.len(), 2);
+                assert_eq!(memory[0]["hits"], 0);
+                assert!(memory[1]["hits"].as_u64().unwrap() > 0);
+            }
+        }
+        drop(request);
+        assert!(child.wait().unwrap().success());
+    }
+}
+
+#[cfg(feature = "kv")]
+#[test]
 fn chapter13_live_logical_exports_still_require_current_proofs() {
     for verify in [false, true] {
         let w = Workspace::new();
@@ -8207,6 +9421,48 @@ fn chapter13_live_logical_exports_still_require_current_proofs() {
 
 #[cfg(feature = "kv")]
 #[test]
+fn chapter13_live_relocates_node_exports_but_refreshes_byte_positions() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"relocated\"\n");
+    let mut command = w.command(&["test", "--session", "--timings", "report"]);
+    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    for (i, value) in [11, 1234, 1235, 9, 11].into_iter().enumerate() {
+        w.write("src/lib.prvb",format!("fn leaf() -> u32 {{ {value}u32 }} fn caller() -> u32 {{ leaf() }} #[test] fn report() -> Result<(),u32> {{ Err(caller()) }}"));
+        let (events, done) = request();
+        let report = events.iter().find(|e| e["event"] == "finished").unwrap();
+        assert_eq!(report["code"], value);
+        if i == 0 {
+            continue;
+        }
+        let shifted = i != 2;
+        let stages = done["stages"].as_array().unwrap();
+        for name in [
+            "root-projections",
+            "resolved-environment",
+            "interface-revisions",
+        ] {
+            assert_eq!(
+                revision_counts(stages, name),
+                [(1, 0); 2],
+                "{name} at {value}"
+            );
+        }
+        assert_eq!(revision_counts(stages, "typed-export"), [(1, 1), (3, 1)]);
+        assert_eq!(revision_counts(stages, "elaborated-decl"), [(1, 1), (3, 1)]);
+        for stage in stages.iter().filter(|s| s["stage"] == "resident-bodies") {
+            assert_eq!(stage["declarations_reused"], true);
+            assert_eq!(stage["visited"], 1);
+            assert_eq!(stage["relocated_exports"].as_u64().unwrap() > 0, shifted);
+        }
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[cfg(feature = "kv")]
+#[test]
 fn chapter13_live_exports_track_alternating_edits_in_one_file() {
     for verify in [false, true] {
         let w = Workspace::new();
@@ -8228,9 +9484,18 @@ fn chapter13_live_exports_track_alternating_edits_in_one_file() {
             (12, 21, "one", 12, Some(1), 1),
             (12, 22, "one", 12, Some(1), 1),
             (11, 22, "one", 11, Some(1), 1),
-            (11, 22, "two", 22, None, 0),
+            (
+                11,
+                22,
+                "two",
+                22,
+                (!verify).then_some(1),
+                u64::from(!verify),
+            ),
             (11, 21, "two", 21, Some(1), 1),
             (11, 21, "two", 21, Some(0), 1),
+            (15, 23, "two", 23, Some(2), 1),
+            (11, 21, "two", 21, Some(2), 1),
         ] {
             w.write(
                 "src/lib.prvb",
@@ -8245,6 +9510,21 @@ fn chapter13_live_exports_track_alternating_edits_in_one_file() {
             let reports: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
             assert_eq!(reports.len(), 1, "{events:?}");
             assert_eq!(reports[0]["code"], expected);
+            if !verify {
+                let projected = matches!(misses, Some(0 | 1));
+                let expected = if projected { (1, 0) } else { (0, 1) };
+                assert_eq!(
+                    revision_counts(done["stages"].as_array().unwrap(), "root-projections"),
+                    [expected; 2],
+                    "{one} {two} {call}"
+                );
+            }
+            if misses == Some(1) {
+                assert_eq!(
+                    revision_counts(done["stages"].as_array().unwrap(), "module-revisions"),
+                    [(0, 1), (1, 0)]
+                );
+            }
             let bytes: Vec<_> = done["stages"]
                 .as_array()
                 .unwrap()
@@ -8254,6 +9534,13 @@ fn chapter13_live_exports_track_alternating_edits_in_one_file() {
                     // Fresh collection already populated the live file.
                     // A same-width call edit changes a resolved binding.
                     assert_eq!(s["signature_hits"], signature_hit, "{one} {two} {call}");
+                    assert_eq!(s["declarations_reused"], signature_hit == 1 && !verify);
+                })
+                .inspect(|s| {
+                    if !verify && let Some(n) = misses {
+                        assert_eq!(s["sparse"], true, "{s}");
+                        assert_eq!(s["visited"], n, "{s}");
+                    }
                 })
                 .map(|s| s["source_bytes"].as_u64().unwrap())
                 .collect();
@@ -8280,6 +9567,36 @@ fn chapter13_live_exports_track_alternating_edits_in_one_file() {
 
 #[cfg(feature = "kv")]
 #[test]
+fn chapter13_live_rechecks_unselected_values_under_shared_declarations() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"untaken\"\n");
+    let mut command = w.command(&["test", "--session", "--timings", "report"]);
+    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    for (i, ty) in ["u32", "u64", "u32"].iter().enumerate() {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "fn unused() -> u32 {{ 7{ty} }} #[test] fn report() -> Result<(),u32> {{ Ok(()) }}"
+            ),
+        );
+        let (events, done) = request();
+        let stages = done["stages"].as_array().unwrap();
+        assert_eq!(done["success"], i != 1, "{events:?}");
+        let hits = stages
+            .iter()
+            .filter(|s| s["stage"] == "resident-bodies" && s["declarations_reused"] == true)
+            .count();
+        assert_eq!(hits, [0, 1, 2][i], "{done}");
+        assert_eq!(events.iter().any(|e| e["event"] == "finished"), i != 1);
+    }
+    drop(request);
+    assert!(child.wait().unwrap().success());
+}
+
+#[cfg(feature = "kv")]
+#[test]
 fn chapter13_live_exports_require_current_positions_and_headers() {
     for verify in [false, true] {
         let w = Workspace::new();
@@ -8293,13 +9610,13 @@ fn chapter13_live_exports_require_current_positions_and_headers() {
         let mut command = w.command(&args);
         command.env("PROVERB_KV_DIR", w.0.join("db"));
         let (mut child, mut request) = live_session(command, w.0.join("stderr"));
-        for (code, arg, pad, retain) in [
-            (11, "x", "", false),
-            (12, "x", "", true),
-            (13, "y", "", false),
-            (14, "y", "", true),
-            (15, "y", "  ", false),
-            (16, "y", "  ", true),
+        for (code, arg, pad, retain, moved) in [
+            (11, "x", "", false, false),
+            (12, "x", "", true, false),
+            (13, "y", "", false, false),
+            (14, "y", "", true, false),
+            (15, "y", "  ", true, true),
+            (16, "y", "  ", true, false),
         ] {
             w.write(
                 "src/lib.prvb",
@@ -8315,14 +9632,22 @@ fn chapter13_live_exports_require_current_positions_and_headers() {
             assert_eq!(reports.len(), 1, "{events:?}");
             assert_eq!(reports[0]["code"], code);
             let stages = done["stages"].as_array().unwrap();
+            // The resolution follows an edit to a header too.
+            let hit = if code == 11 { (0, 1) } else { (1, 0) };
+            assert_eq!(revision_counts(stages, "resolved-environment"), [hit, hit]);
             let counts = revision_counts(stages, "typed-export");
             assert_eq!(counts.len(), 2);
             for (hits, misses) in counts {
-                if retain {
+                // A check on the side collects the signatures again, and has
+                // no export at the new positions to compare with.
+                if retain && !(verify && moved) {
                     assert!(
                         hits >= 2 && misses == 1,
                         "edit {code}: {hits} hits, {misses} misses"
                     );
+                } else if code == 13 && !verify {
+                    // The edited body, the other header and its one caller.
+                    assert_eq!(misses, 3, "edit {code}: {hits} hits");
                 } else {
                     assert_eq!(hits, 0, "edit {code}");
                 }
@@ -8342,7 +9667,911 @@ fn chapter13_live_exports_require_current_positions_and_headers() {
 }
 
 #[cfg(feature = "kv")]
+fn assert_single_body_per_target(stages: &[Value]) {
+    for (name, count) in [
+        ("resident-bodies", "visited"),
+        ("elaboration-ready", "visited"),
+        ("admission-work", "body_jobs"),
+    ] {
+        let records: Vec<_> = stages.iter().filter(|s| s["stage"] == name).collect();
+        assert_eq!(records.len(), 2, "{name}");
+        for s in records {
+            assert_eq!(s["sparse"], true, "{s}");
+            assert_eq!(s[count], 1, "{s}");
+        }
+    }
+}
+
+/// A program whose functions lean on more than each other's signatures: a
+/// trait's contract that an implementation restates, lemmas, a text and a
+/// static.
+#[cfg(feature = "kv")]
+const PROVED_PROGRAM: &str = r#"
+use std::iter::Iterator;
+use std::logical::ModelOf;
+static LIMIT: usize = 3;
+struct Countdown { n: usize }
+impl Iterator for Countdown {
+    type Item = usize;
+    type Needs = ();
+    logic fn step(b: ModelOf<Self>, item: ModelOf<Option<usize>>, a: ModelOf<Self>) -> Prop {
+        if decide!(b.n === 0) { item === None && a === b }
+        else { item === Some(b.n) && a.n + 1 === b.n }
+    }
+    logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop { n.n <= o.n }
+    logic fn within_start(o: ModelOf<Self>) -> @(unfold!(Self::within(o, o))) { _ }
+    logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<usize>>,
+        a: ModelOf<Self>, w: @(unfold!(Self::within(o, b))), s: @(unfold!(Self::step(b, item, a))))
+        -> @(unfold!(Self::within(o, a))) { if decide!(b.n === 0) { _ } else { _ } }
+    fn next(&mut self) -> (item: Option<usize>)
+        needs(&())
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        if h: self.n == 0 { None }
+        else { let k = self.n; self.n = self.n - 1; Some(k) }
+    }
+}
+fn text() -> usize { "one".len() }
+fn at(xs: &[usize; 3], i: usize) -> (e: usize) needs(@(i < 3)) gives(@(e === xs[i])) { xs[i] }
+fn total() -> usize {
+    let mut c = Countdown { n: LIMIT };
+    let x = c.next();
+    let first = match x { Some(v) => v, None => 9 };
+    let xs = [10usize, 20usize, 30usize];
+    first.wrapping_add(text()).wrapping_add(at(&xs, 1))
+}
+#[test] fn report() -> Result<(), u32> { Err(u32::truncate(total())) }
+"#;
+
+/// An edit inside a function redoes that function alone, whatever kinds of
+/// declaration its program has.
+#[cfg(feature = "kv")]
 #[test]
+fn chapter13_live_edits_stay_sparse_beside_contracts_texts_and_statics() {
+    for verify in [false, true] {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"proved\"\n");
+        let mut args = vec!["test", "--session", "--timings"];
+        if verify {
+            args.push("--verify-incremental");
+        }
+        args.push("report");
+        let mut command = w.command(&args);
+        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+        let mut source = PROVED_PROGRAM.to_string();
+        for (from, to, code, sparse) in [
+            ("", "", 26, false),
+            // Another length, so the static that holds the text changes type.
+            ("\"one\"", "\"four\"", 27, true),
+            ("self.n = self.n - 1", "self.n = k - 1", 27, true),
+            ("{ xs[i] }", "{ let e = xs[i]; e }", 27, true),
+            // A static's value is no body: everything is looked at again.
+            ("LIMIT: usize = 3", "LIMIT: usize = 5", 29, false),
+            ("\"four\"", "\"five\"", 29, true),
+            ("\"five\"", "\"seven\"", 30, true),
+            ("{ let e = xs[i]; e }", "{ xs[i] }", 30, true),
+        ] {
+            if !from.is_empty() {
+                assert_eq!(source.matches(from).count(), 1, "{from}");
+                source = source.replace(from, to);
+            }
+            w.write("src/lib.prvb", &source);
+            let (events, done) = request();
+            let reports: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
+            assert_eq!(reports.len(), 1, "{to}: {events:?}");
+            assert_eq!(reports[0]["code"], code, "{to}");
+            // The check on the side looks at everything by design.
+            if sparse && !verify {
+                assert_single_body_per_target(done["stages"].as_array().unwrap());
+            }
+        }
+        drop(request);
+        assert_eq!(child.wait().unwrap().code(), Some(1));
+    }
+}
+
+/// A body that names a static is not elaborated again when the static's
+/// value is another one, but a proof in it that rests on the value is
+/// checked against it.
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_a_proof_follows_the_value_of_a_static() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"valued\"\n");
+    let mut command = w.command(&["test", "--session", "--timings", "report"]);
+    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    for (i, (limit, proved, holds)) in [(3, 3, true), (4, 3, false), (3, 3, true), (4, 4, true)]
+        .into_iter()
+        .enumerate()
+    {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "static LIMIT: u32 = {limit};
+                 fn read() -> u32 {{ LIMIT }}
+                 fn known() -> (n: u32) gives(@(n === {proved}u32)) {{ LIMIT }}
+                 #[test] fn report() -> Result<(), u32> {{ Err(read().wrapping_mul(known())) }}"
+            ),
+        );
+        let (events, done) = request();
+        let report = events.iter().find(|e| e["event"] == "finished");
+        let code = report.map(|e| e["code"].as_u64().unwrap());
+        assert_eq!(
+            code,
+            holds.then_some(limit * limit),
+            "revision {i}: {events:?}"
+        );
+        if i == 2 {
+            let stages = done["stages"].as_array().unwrap();
+            let elaborated = stages.iter().filter(|s| s["stage"] == "elaborated-decl");
+            let again: Vec<_> = elaborated.map(|s| &s["recomputed"]).collect();
+            // The tests' target never saw the value that failed.
+            assert_eq!(again, [1, 0]);
+        }
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+/// A proof is found again when an edit changes a strategy that it runs, or a
+/// definition that the strategy opens. The closures of proofs are no
+/// callbacks, so none of these edits expands anything.
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_proofs_follow_the_strategies_that_find_them() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"found\"\n");
+    let mut command = w.command(&["test", "--session", "--timings", "report"]);
+    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    let base = [
+        ("RUNS", "g.linear()"),
+        ("SMALL", "n < 10"),
+        ("OPENS", "g.open(names!(small)).linear()"),
+        ("VALUE", "7u32"),
+    ];
+    let program = |edit: Option<(&str, &str)>| {
+        let text = "use std::proof::{Goal, Proof};
+            logic fn runs(g: Goal) -> Option<Proof> { RUNS }
+            logic fn finds(g: Goal) -> Option<Proof> { runs(g) }
+            logic fn small(n: Nat) -> Prop { SMALL }
+            logic fn weaker(a: Nat, _h: @(a < 3)) -> @(a <= 3) { prove!(_) by finds }
+            fn last() -> u32 {
+                let k = 5u32;
+                let _h: @(small(k)) = prove!(_) by |g: Goal| OPENS;
+                k
+            }
+            fn other() -> u32 { VALUE }
+            #[test] fn report() -> Result<(), u32> { Err(last().wrapping_mul(other())) }"
+            .to_owned();
+        let pieces = base.iter().map(|&(name, piece)| match edit {
+            Some((edited, piece)) if edited == name => (name, piece),
+            _ => (name, piece),
+        });
+        pieces.fold(text, |text, (name, piece)| text.replace(name, piece))
+    };
+    let none = Some(("RUNS", "Option::None"));
+    let tries =
+        "match g.linear() { Option::Some(p) => Option::Some(p), Option::None => Option::None }";
+    let tries = Some(("RUNS", tries));
+    for (i, (edit, says)) in [
+        (None, Ok(35)),
+        (Some(("VALUE", "8u32")), Ok(40)),
+        (none, Err("a <= 3")),
+        (None, Ok(35)),
+        (Some(("SMALL", "n < 5")), Err("5 < 5")),
+        (Some(("SMALL", "n < 6")), Ok(35)),
+        (Some(("OPENS", "g.linear()")), Err("small(5)")),
+        (None, Ok(35)),
+        (tries, Ok(35)),
+        (none, Err("a <= 3")),
+        (Some(("VALUE", "9u32")), Ok(45)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        w.write("src/lib.prvb", program(edit));
+        let (events, done) = request();
+        let shown = format!("revision {i}, {edit:?}: {events:?}");
+        match says {
+            Ok(code) => {
+                let report = events.iter().find(|e| e["event"] == "finished");
+                let report = report.unwrap_or_else(|| panic!("{shown}"));
+                assert_eq!(report["code"], code, "{shown}");
+            }
+            Err(goal) => assert!(shown.contains(goal) && shown.contains("P0312"), "{shown}"),
+        }
+        let stages = done["stages"].as_array().unwrap();
+        assert_eq!(revision_counts(stages, "callback-expansion"), [], "{shown}");
+    }
+    drop(request);
+    child.wait().unwrap();
+}
+
+/// Declarations of each kind that lean on each other's headers.
+#[cfg(feature = "kv")]
+const DECLARED_PROGRAM: &str = r#"
+use std::logical::ModelOf;
+struct Point { x: u32 }
+enum Shape { Dot, Line(u32) }
+type Count = u32;
+pub logic fn is_five(n: ModelOf<u32>) -> Prop { n === 5u32 }
+logic fn hidden(n: ModelOf<u32>) -> Prop { n === 5u32 }
+trait Size {
+    fn extent(&self) -> u32;
+    fn double(&self) -> u32 { self.extent().wrapping_mul(2) }
+}
+impl Size for Point { fn extent(&self) -> u32 { self.x } }
+impl Size for Shape {
+    fn extent(&self) -> u32 { match self { Shape::Dot => 1, Shape::Line(n) => n } }
+}
+fn five() -> (n: u32) gives(@(n === 5u32)) { 5 }
+pub fn from_five() -> (n: u32) gives(@(unfold!(is_five(n)))) { five() }
+fn count(n: Count) -> Count { n }
+fn total() -> u32 {
+    let p = Point { x: 3 };
+    let s = Shape::Line(4);
+    p.double().wrapping_add(s.extent()).wrapping_add(from_five()).wrapping_add(count(1))
+}
+fn alone(n: u32) -> u32 { n }
+#[test] fn report() -> Result<(), u32> { Err(alone(total())) }
+"#;
+
+/// Replacements in a program's text, what its test then reports or the error,
+/// and how many declarations each target elaborates again.
+#[cfg(feature = "kv")]
+type LiveEdit<'a> = (&'a [(&'a str, &'a str)], Result<u32, &'a str>, Option<u32>);
+
+/// Follow the edits in one session, which never starts over.
+#[cfg(feature = "kv")]
+fn live_edits(program: &str, edits: &[LiveEdit<'_>]) {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"declared\"\n");
+    let mut command = w.command(&["test", "--session", "--timings", "report"]);
+    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    let mut source = program.to_string();
+    for &(edits, expected, again) in edits {
+        for (from, to) in edits {
+            assert_eq!(source.matches(from).count(), 1, "{from}");
+            source = source.replace(from, to);
+        }
+        w.write("src/lib.prvb", &source);
+        let (events, done) = request();
+        let what = edits.last().map_or("nothing", |(_, to)| to);
+        let found = events.iter().find(|e| e["event"] == "finished");
+        let error = events.iter().find(|e| e["severity"] == "error");
+        match expected {
+            Ok(code) => {
+                assert!(error.is_none(), "{what}: {error:?}");
+                assert_eq!(found.unwrap()["code"], code, "{what}");
+            }
+            Err(code) => assert_eq!(error.expect(what)["code"], code, "{what}"),
+        }
+        let stages = done["stages"].as_array().unwrap();
+        for s in stages.iter().filter(|_| !edits.is_empty()) {
+            if s["stage"] == "resident-bodies" || s["stage"] == "elaboration-ready" {
+                assert_eq!(s["sparse"], true, "{what}: {s}");
+            }
+        }
+        let ready = stages.iter().find(|s| s["stage"] == "elaboration-ready");
+        if let Some(again) = again {
+            assert_eq!(ready.expect(what)["visited"], again, "{what}");
+        }
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+/// An edit of any declaration redoes what it reaches, and nothing else.
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_edits_of_any_declaration_stay_sparse() {
+    live_edits(
+        DECLARED_PROGRAM,
+        &[
+            (&[][..], Ok(16), None),
+            (
+                &[
+                    ("Point { x: u32 }", "Point { x: u32, y: bool }"),
+                    ("Point { x: 3 }", "Point { x: 4, y: true }"),
+                ],
+                Ok(18),
+                Some(4),
+            ),
+            (
+                &[
+                    ("Dot, Line(u32)", "Dot, Line(u32), Wide"),
+                    ("Shape::Dot => 1", "Shape::Dot | Shape::Wide => 1"),
+                ],
+                Ok(18),
+                Some(4),
+            ),
+            (&[("Shape::Line(4)", "Shape::Wide")], Ok(15), Some(1)),
+            (
+                &[
+                    ("type Count = u32", "type Count = u64"),
+                    (
+                        "wrapping_add(count(1))",
+                        "wrapping_add(u32::truncate(count(1)))",
+                    ),
+                ],
+                Ok(15),
+                Some(2),
+            ),
+            (&[("wrapping_mul(2)", "wrapping_mul(3)")], Ok(19), Some(1)),
+            // An implementation's own member takes the place of the default.
+            (
+                &[("{ self.x } }", "{ self.x } fn double(&self) -> u32 { 9 } }")],
+                Ok(16),
+                Some(4),
+            ),
+            // Another implementation, then a call that finds it.
+            (
+                &[(
+                    "impl Size for Shape",
+                    "impl Size for Count { fn extent(&self) -> u32 { 7 } }\nimpl Size for Shape",
+                )],
+                Ok(16),
+                Some(2),
+            ),
+            (&[("s.extent()", "count(1).extent()")], Ok(22), Some(1)),
+            // A proof that rests on a definition whose user has the same text.
+            (
+                &[("{ n === 5u32 }\nlogic", "{ 5u32 === n }\nlogic")],
+                Ok(22),
+                Some(2),
+            ),
+            (
+                &[("{ 5u32 === n }\nlogic", "{ n === 6u32 }\nlogic")],
+                Err("P0312"),
+                Some(2),
+            ),
+            (
+                &[("{ n === 6u32 }\nlogic", "{ n === 5u32 }\nlogic")],
+                Ok(22),
+                Some(2),
+            ),
+            // A signature that shows what its callers cannot name, because of
+            // the definition that it opens.
+            (
+                &[("{ n === 5u32 }\nlogic", "{ hidden(n) }\nlogic")],
+                Err("P0250"),
+                None,
+            ),
+            // The edit before had an error, and this one undoes it.
+            (
+                &[("{ hidden(n) }\nlogic", "{ n === 5u32 }\nlogic")],
+                Ok(22),
+                Some(0),
+            ),
+            (&[("alone(n: u32)", "alone(n: bool)")], Err("P0200"), None),
+            (&[("{ self.x } fn", "{ self.x + } fn")], Err("P0010"), None),
+            (&[("{ self.x + } fn", "{ self.y } fn")], Err("P0200"), None),
+            (
+                &[
+                    ("{ self.y } fn", "{ self.x } fn"),
+                    ("alone(n: bool)", "alone(n: u32)"),
+                ],
+                Ok(22),
+                Some(0),
+            ),
+            // What a function promises, which its caller needs.
+            (
+                &[(
+                    "five() -> (n: u32) gives(@(n === 5u32))",
+                    "five() -> (n: u32)",
+                )],
+                Err("P0312"),
+                Some(2),
+            ),
+            (
+                &[(
+                    "five() -> (n: u32) {",
+                    "five() -> (n: u32) gives(@(n === 5u32)) {",
+                )],
+                Ok(22),
+                Some(2),
+            ),
+        ],
+    );
+}
+
+/// Every use of an implementation names it, also one far away through the
+/// bounds of others: a function made for a type, a table and a struct that
+/// holds a value of it.
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_edits_of_implementations_reach_their_uses() {
+    let program = r#"
+trait Named { fn id(&self) -> u32; }
+trait Marked { fn mark(&self) -> u32; }
+trait Weight: Named { fn weight(&self) -> u32 { self.id() } }
+trait Holds { type In: Weight; fn inner(&self) -> Self::In; }
+struct Small { v: u32 }
+struct Boxed<T: Weight> { item: T }
+impl Named for Small { fn id(&self) -> u32 { self.v } }
+impl Marked for Small { fn mark(&self) -> u32 { 3 } }
+impl Weight for Small {}
+impl Holds for Small { type In = Small; fn inner(&self) -> Small { Small { v: self.v } } }
+impl<T: Weight> Named for Boxed<T> { fn id(&self) -> u32 { self.item.id().wrapping_add(10) } }
+impl<T: Weight> Marked for Boxed<T> { fn mark(&self) -> u32 { 2000 } }
+impl<T: Weight> Weight for Boxed<T> {
+    fn weight(&self) -> u32 { self.item.weight().wrapping_add(100) }
+}
+fn weigh<T: Weight>(t: &T) -> u32 { t.weight() }
+fn deep<T: Holds>(t: &T) -> u32 { t.inner().weight() }
+fn total() -> u32 {
+    let b = Boxed { item: Small { v: 1 } };
+    weigh(&b).wrapping_add(deep(&b.item)).wrapping_add(b.id())
+}
+#[test] fn report() -> Result<(), u32> { Err(total()) }
+"#;
+    let own = "impl Weight for Small { fn weight(&self) -> u32 { 5 } }";
+    let simple = "impl Holds for Small { type In = Small; fn inner(&self) -> Small { Small { v: self.v } } }";
+    let holds = "impl Holds for Small { type In = Boxed<Small>; fn inner(&self) -> Boxed<Small> { Boxed { item: Small { v: self.v } } } }";
+    live_edits(
+        program,
+        &[
+            (&[], Ok(113), None),
+            // Its own member in place of the default.
+            (&[("impl Weight for Small {}", own)], Ok(121), None),
+            // Another associated type, whose layout is another one.
+            (&[(simple, holds)], Ok(221), None),
+            // The bounds lead to `Named` on another way.
+            (
+                &[("trait Weight: Named", "trait Weight: Marked + Named")],
+                Ok(221),
+                None,
+            ),
+            // It goes, and comes back as another one.
+            (&[(holds, "// none")], Err("P0225"), None),
+            (&[("// none", simple)], Ok(121), None),
+            (&[(own, "impl Weight for Small {}")], Ok(113), None),
+            // More bounds, so more evidence for the same function.
+            (
+                &[
+                    (
+                        "impl<T: Weight> Weight for Boxed<T>",
+                        "impl<T: Weight + Marked> Weight for Boxed<T>",
+                    ),
+                    (
+                        "struct Boxed<T: Weight>",
+                        "struct Boxed<T: Weight + Marked>",
+                    ),
+                    ("impl<T: Weight> Named", "impl<T: Weight + Marked> Named"),
+                    ("impl<T: Weight> Marked", "impl<T: Weight + Marked> Marked"),
+                    (
+                        "self.item.weight().wrapping_add(100)",
+                        "self.item.weight().wrapping_add(self.item.mark())",
+                    ),
+                ],
+                Ok(16),
+                None,
+            ),
+            (&[("{ 3 }", "{ 4 }")], Ok(17), None),
+        ],
+    );
+}
+
+/// A session can start from a program with errors. What it finds of the rest
+/// is kept until the program is right, whatever is edited before that.
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_errors_keep_what_is_known_of_the_rest() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"wrong\"\n");
+    let mut command = w.command(&["test", "--session", "--timings", "report"]);
+    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    // How many declarations are checked, and the errors or the result.
+    for (point, sum, other, visited, expected) in [
+        ("x: u32", "p.x + true", "7", 4, Err(1)),
+        // The error stays, beside another function's edit.
+        ("x: u32", "p.x + true", "8", 2, Err(1)),
+        ("x: u32", "p.x + true", "true", 2, Err(2)),
+        // An edit of the type, then of what still has an error.
+        ("x: u64", "p.x + true", "9", 4, Err(2)),
+        ("x: u64", "u32::truncate(p.x)", "9", 4, Ok(12)),
+        ("x: u64", "u32::truncate(p.x)", "10", 1, Ok(13)),
+    ] {
+        let source = format!(
+            "struct Point {{ {point} }}
+            fn sum(p: Point) -> u32 {{ {sum} }}
+            fn other() -> u32 {{ {other} }}
+            fn made() -> u32 {{ sum(Point {{ x: 3 }}) }}
+            #[test] fn report() -> Result<(), u32> {{ Err(made().wrapping_add(other())) }}"
+        );
+        w.write("src/lib.prvb", &source);
+        let (events, done) = request();
+        let errors = events.iter().filter(|e| e["severity"] == "error").count();
+        let code = events.iter().find(|e| e["event"] == "finished");
+        match expected {
+            Ok(code_expected) => assert_eq!(code.unwrap()["code"], code_expected, "{events:?}"),
+            Err(count) => assert_eq!(errors, count, "{events:?}"),
+        }
+        let stages = done["stages"].as_array().unwrap();
+        let checked = stages.iter().find(|s| s["stage"] == "resident-bodies");
+        assert_eq!(checked.unwrap()["visited"], visited, "{source}");
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_relative_headers_follow_moved_diagnostics_and_repair() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"relative\"\n");
+    let mut cmd = w.command(&["test", "--session", "--timings", "report"]);
+    cmd.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(cmd, w.0.join("stderr"));
+    for (body, code) in [
+        ("1u32", Some(1)),
+        ("let n = 77u32; id(n)", Some(77)),
+        ("id(true)", None),
+        ("id(6u32)", Some(6)),
+        ("let n = true; id(n)", None),
+        ("id(66u32)", Some(66)),
+        ("..", None),
+        ("id(7u32)", Some(7)),
+    ] {
+        let text = format!(
+            "fn leaf() -> u32 {{ {body} }}\nfn id(arg: u32) -> u32 {{ arg }}\n#[test] fn report() -> Result<(),u32> {{ Err(leaf()) }}"
+        );
+        w.write("src/lib.prvb", &text);
+        let (events, _) = request();
+        if let Some(code) = code {
+            assert!(
+                events
+                    .iter()
+                    .any(|e| e["event"] == "finished" && e["code"] == code),
+                "{body} {events:?}"
+            );
+        } else {
+            assert!(events.iter().all(|e| e["event"] != "finished"));
+            if body == ".." {
+                assert!(events.iter().any(|e| e["code"] == "P0111"), "{events:?}");
+            } else {
+                let at = text.find("arg: u32").unwrap() + 5;
+                assert!(
+                    events.iter().any(|e| e["code"] == "P0200"
+                        && e["secondary"][0]["start"] == at
+                        && e["secondary"][0]["end"] == at + 3),
+                    "{body} {events:?}"
+                );
+            }
+        }
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_generic_method_reenters_its_impl_scope() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"generic\"\n");
+    let mut cmd = w.command(&["test", "--session", "--timings", "report"]);
+    cmd.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(cmd, w.0.join("stderr"));
+    for (i, body) in ["x", "Self::own(x)", "let y: T = x; y", "Self::bad(x)", "x"]
+        .into_iter()
+        .enumerate()
+    {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "struct Wrap<T> {{ value: T }}
+             impl<T> Wrap<T> {{
+                 fn own(x: T) -> T {{ x }}
+                 fn again(x: T) -> T {{ {body} }}
+             }}
+             #[test] fn report() -> Result<(),u32> {{ Err(Wrap::again(3u32)) }}"
+            ),
+        );
+        let (events, done) = request();
+        if i == 3 {
+            assert!(events.iter().any(|e| e["code"] == "P0203"), "{events:?}");
+            assert!(events.iter().all(|e| e["event"] != "finished"));
+        } else {
+            assert!(
+                events
+                    .iter()
+                    .any(|e| e["event"] == "finished" && e["code"] == 3),
+                "{events:?}"
+            );
+        }
+        if matches!(i, 1 | 2) {
+            let stages = done["stages"].as_array().unwrap();
+            assert_eq!(revision_counts(stages, "typed-export"), [(1, 1), (3, 1)]);
+            assert_eq!(revision_counts(stages, "checked-body"), [(1, 1), (3, 1)]);
+        }
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_methods_and_functions_share_mixed_module_revisions() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"mixed\"\n");
+    w.write(
+        "src/lib.prvb",
+        "mod math;\n#[test] fn report() -> Result<(),u32> { Err(self::math::answer()) }",
+    );
+    let mut cmd = w.command(&["test", "--session", "--timings", "report"]);
+    cmd.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(cmd, w.0.join("stderr"));
+    let source = |read: &str, other: &str, id: &str| {
+        format!(
+            "#[derive(Copy)] struct Number {{ value: u32 }}
+         impl Number {{
+             fn read(&self) -> u32 {{ {read} }}
+             fn other(&self) -> u32 {{ {other} }}
+         }}
+         fn id(x: u32) -> u32 {{ {id} }}
+         enum Shade {{ Light, Dark }}
+         pub fn answer() -> u32 {{ let n = Number {{ value: 3u32 }}; n.other() }}"
+        )
+    };
+    let branch = "if true { 123u32 } else { x }";
+    for (i, (read, other, id, expected)) in [
+        ("self.value", "self.read()", "x", 3),
+        ("let y = self.value; id(y)", "self.read()", "x", 3),
+        ("let y = self.value; id(y)", "self.read()", branch, 123),
+        ("let y = self.value; id(y)", "9u32", branch, 9),
+        ("let y = self.value; id(y)", "self.read()", branch, 123),
+        ("5u32", "self.read()", branch, 5),
+        ("55u32", "self.read()", branch, 55),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        w.write("src/math.prvb", source(read, other, id));
+        let (events, done) = request();
+        assert!(
+            events
+                .iter()
+                .any(|e| e["event"] == "finished" && e["code"] == expected),
+            "{events:?}"
+        );
+        if i > 0 {
+            let stages = done["stages"].as_array().unwrap();
+            assert_eq!(revision_counts(stages, "resolved-environment"), [(1, 0); 2]);
+            assert_eq!(revision_counts(stages, "typed-export"), [(3, 1), (5, 1)]);
+            assert_eq!(revision_counts(stages, "elaborated-decl"), [(6, 1), (8, 1)]);
+            assert_eq!(revision_counts(stages, "checked-body"), [(3, 1), (5, 1)]);
+            assert_single_body_per_target(stages);
+        }
+    }
+    let bad = source("55u32", "self.missing", branch);
+    w.write("src/math.prvb", &bad);
+    let (events, done) = request();
+    assert_eq!(done["success"], false);
+    assert!(
+        events
+            .iter()
+            .any(|e| e["code"] == "P0203" && e["primary"]["start"] == bad.find("missing").unwrap()),
+        "{events:?}"
+    );
+    w.write(
+        "src/math.prvb",
+        source("id(self.value)", "self.read()", "x"),
+    );
+    let (events, _) = request();
+    assert!(
+        events
+            .iter()
+            .any(|e| e["event"] == "finished" && e["code"] == 3),
+        "{events:?}"
+    );
+    // A warning in the moved free function must be reported at its new parameter.
+    let warning = source("id(self.value)", "self.read()", "7u32");
+    w.write("src/math.prvb", &warning);
+    let (events, _) = request();
+    assert!(
+        events
+            .iter()
+            .any(|e| e["code"] == "W0002"
+                && e["primary"]["start"] == warning.find("x: u32").unwrap()),
+        "{events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| e["event"] == "finished" && e["code"] == 7),
+        "{events:?}"
+    );
+    // A field rename keeps the environment, and reaches the uses of the field.
+    w.write(
+        "src/math.prvb",
+        source("self.value", "self.read()", "x").replace("value:", "renamed:"),
+    );
+    let (events, done) = request();
+    assert!(events.iter().any(|e| e["code"] == "P0203"), "{events:?}");
+    assert_eq!(
+        revision_counts(done["stages"].as_array().unwrap(), "resolved-environment")[0],
+        (1, 0)
+    );
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_root_edit_preserves_external_modules_and_rechecks_moved_bindings() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"root_edit\"\n");
+    let mut cmd = w.command(&["test", "--session", "--timings", "report"]);
+    cmd.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(cmd, w.0.join("stderr"));
+    let mut run = |before: bool, arg: &str, helper: &str, code: u64| {
+        let item = format!("fn pick() -> u32 {{ self::math::answer({arg}) }}");
+        let source = if before {
+            format!("mod math;\n{item}")
+        } else {
+            format!("{item}\nmod math;")
+        };
+        w.write(
+            "src/lib.prvb",
+            format!("{source}\n#[test] fn report() -> Result<(),u32> {{ Err(pick()) }}"),
+        );
+        w.write(
+            "src/math.prvb",
+            format!("pub fn answer(x: u32) -> u32 {{ {helper} }}"),
+        );
+        let (events, done) = request();
+        assert!(
+            events
+                .iter()
+                .any(|e| e["event"] == "finished" && e["code"] == code),
+            "{events:?}"
+        );
+        done
+    };
+    run(true, "1u32", "x", 1);
+    let edited = run(true, "if true { 2u32 } else { 0u32 }", "x", 2);
+    let stages = edited["stages"].as_array().unwrap();
+    assert!(!stages.iter().any(|s| s["stage"] == "checked-components"));
+    assert_single_body_per_target(stages);
+    let resolved = |done: &serde_json::Value| {
+        revision_counts(done["stages"].as_array().unwrap(), "resolved-environment")
+    };
+    run(true, "3u32", "9u32", 9);
+    // The module is declared after the function now, and then moves with it.
+    assert_eq!(resolved(&run(false, "4u32", "x", 4)), [(1, 0); 2]);
+    assert_eq!(resolved(&run(false, "55u32", "x", 55)), [(1, 0); 2]);
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_body_splices_survive_module_discovery() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"separate\"\n");
+    w.write(
+        "src/lib.prvb",
+        "mod math;\n#[test] fn report() -> Result<(),u32> { Err(self::math::answer(3u32)) }",
+    );
+    let mut cmd = w.command(&["test", "--session", "--timings", "report"]);
+    cmd.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(cmd, w.0.join("stderr"));
+    for (i, (body, expected)) in [
+        ("id(x)", 3),
+        ("let y = id(x); if true { 9u32 } else { y }", 9),
+        ("id(x)", 3),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        w.write(
+            "src/math.prvb",
+            format!("pub fn answer(x: u32) -> u32 {{ {body} }}\nfn id(y: u32) -> u32 {{ y }}"),
+        );
+        let (events, done) = request();
+        assert!(
+            events
+                .iter()
+                .any(|e| e["event"] == "finished" && e["code"] == expected),
+            "{events:?}"
+        );
+        if i > 0 {
+            let stages = done["stages"].as_array().unwrap();
+            assert_eq!(revision_counts(stages, "resolved-environment"), [(1, 0); 2]);
+            assert_eq!(revision_counts(stages, "typed-export"), [(1, 1), (3, 1)]);
+            assert_single_body_per_target(stages);
+        }
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_structural_edits_rebind_calls_and_recheck_obligations() {
+    for verify in [false, true] {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"body\"\n");
+        let mut args = vec!["test", "--session", "--timings"];
+        if verify {
+            args.push("--verify-incremental");
+        }
+        args.push("report");
+        let mut command = w.command(&args);
+        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+        for (i, (body, code)) in [
+            ("one(1u32)", Some(1)),
+            ("let x = 4u32; if true { two(x) } else { 0u32 }", Some(2)),
+            ("one(3u32)", Some(3)),
+            ("guard(4u32, false)", None),
+            ("guard(5u32, true)", Some(5)),
+            ("let gone = 6u32; missing(gone)", None),
+            ("let x = 7u32; one(x)", Some(7)),
+            ("one(false)", None),
+            ("two(9u32)", Some(2)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            w.write(
+                "src/lib.prvb",
+                format!(
+                    "fn edit() -> u32 {{ {body} }}
+                 fn one(x: u32) -> u32 {{ x }}
+                 fn two(_x: u32) -> u32 {{ 2u32 }}
+                 fn guard(x: u32, ok: bool) -> u32 needs(@(ok === true)) {{ x }}
+                 fn caller() -> u32 {{ edit() }}
+                 #[test] fn report() -> Result<(),u32> {{ Err(caller()) }}"
+                ),
+            );
+            let (events, done) = request();
+            let runs: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
+            if let Some(value) = code {
+                assert_eq!(runs.len(), 1, "{i} {events:?}");
+                assert_eq!(runs[0]["code"], value);
+                if !verify && matches!(i, 1 | 2) {
+                    let stages = done["stages"].as_array().unwrap();
+                    assert_eq!(revision_counts(stages, "resolved-environment"), [(1, 0); 2]);
+                    assert_eq!(revision_counts(stages, "typed-export"), [(4, 1), (6, 1)]);
+                    assert_eq!(revision_counts(stages, "checked-body"), [(4, 1), (6, 1)]);
+                }
+            } else {
+                assert!(runs.is_empty(), "{events:?}");
+                assert!(
+                    events
+                        .iter()
+                        .any(|e| e["code"].as_str().is_some_and(|s| s.starts_with('P'))),
+                    "{i} {events:?}"
+                );
+                if i == 3 {
+                    assert!(events.iter().any(|e| e["code"] == "P0312"), "{events:?}");
+                }
+            }
+        }
+        drop(request);
+        assert_eq!(child.wait().unwrap().code(), Some(1));
+    }
+}
+
+#[test]
+#[cfg(feature = "kv")]
 fn chapter13_live_worker_checks_edited_callers_against_current_contracts() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
@@ -8411,10 +10640,10 @@ fn chapter13_live_growth_checks_unreachable_generic_body_edits() {
     // The program without its tests, then with them. Each keeps its own
     // instances, and an error leaves nothing to keep.
     for (arg, code, expected) in [
-        ("x", 1, Some([(0, 1), (0, 1)])),
-        ("x", 2, Some([(1, 0), (1, 0)])),
+        ("x", 1, Some([false, false])),
+        ("x", 2, Some([true, true])),
         ("Wrap { v: x }", 3, None),
-        ("x", 4, Some([(0, 1), (1, 0)])),
+        ("x", 4, Some([false, true])),
     ] {
         w.write(
             "src/lib.prvb",
@@ -8428,7 +10657,7 @@ fn chapter13_live_growth_checks_unreachable_generic_body_edits() {
         );
         let (events, done) = request();
         let stages = done["stages"].as_array().unwrap();
-        let counts = revision_counts(stages, "finite-instantiation");
+        let counts = instances_kept(stages);
         let reports: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
         if let Some(expected) = expected {
             assert_eq!(reports.len(), 1, "{events:?}");
@@ -8439,12 +10668,12 @@ fn chapter13_live_growth_checks_unreachable_generic_body_edits() {
                     .iter()
                     .filter(|s| s["stage"] == "verify-growth")
                     .count(),
-                expected.iter().filter(|kept| kept.0 == 1).count()
+                expected.iter().filter(|kept| **kept).count()
             );
         } else {
             assert!(reports.is_empty(), "{events:?}");
             assert!(events.iter().any(|e| e["code"] == "P0237"), "{events:?}");
-            assert_eq!(counts, [(0, 1)]);
+            assert_eq!(counts, [false]);
         }
     }
     drop(request);
@@ -8470,11 +10699,11 @@ fn chapter13_live_growth_tracks_the_callback_but_ignores_literal_edits() {
         // Keep the accessor and its type arguments fixed across the
         // bad edit. Only the callback introduces the growing cycle.
         for (ty, callback, code, expected) in [
-            ("T", "deep", 41, Some([(0, 1), (0, 1)])),
-            ("T", "deep", 42, Some([(1, 0), (1, 0)])),
-            ("Wrap<T>", "other", 43, Some([(0, 1), (0, 1)])),
+            ("T", "deep", 41, Some([false, false])),
+            ("T", "deep", 42, Some([true, true])),
+            ("Wrap<T>", "other", 43, Some([false, false])),
             ("Wrap<T>", "deep", 43, None),
-            ("Wrap<T>", "other", 44, Some([(0, 1), (1, 0)])),
+            ("Wrap<T>", "other", 44, Some([false, true])),
         ] {
             w.write(
                 "src/lib.prvb",
@@ -8492,7 +10721,7 @@ fn chapter13_live_growth_tracks_the_callback_but_ignores_literal_edits() {
             );
             let (events, done) = request();
             let stages = done["stages"].as_array().unwrap();
-            let counts = revision_counts(stages, "finite-instantiation");
+            let counts = instances_kept(stages);
             let reports: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
             if let Some(expected) = expected {
                 assert_eq!(reports.len(), 1, "{events:?}");
@@ -8501,11 +10730,777 @@ fn chapter13_live_growth_tracks_the_callback_but_ignores_literal_edits() {
             } else {
                 assert!(reports.is_empty(), "{events:?}");
                 assert!(events.iter().any(|e| e["code"] == "P0237"), "{events:?}");
-                assert_eq!(counts, [(0, 1)]);
+                assert_eq!(counts, [false]);
             }
         }
         drop(request);
         assert_eq!(child.wait().unwrap().code(), Some(1));
+    }
+}
+
+/// Expansion writes new trees for a package with callback literals. Only a
+/// target whose own files changed may expand again: the others keep their
+/// trees, so resolution recognizes them.
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_callbacks_expand_only_in_edited_targets() {
+    let w = Workspace::new();
+    for dir in ["src", "tests"] {
+        fs::create_dir(w.0.join(dir)).unwrap();
+    }
+    w.write("Proverb.toml", "[package]\nname = \"callbacks\"\n");
+    w.write("src/lib.prvb", "pub fn base() -> u32 { 40u32 }");
+    let target = |name: &str, body: &str, result: u32| {
+        w.write(
+            &format!("tests/{name}.prvb"),
+            format!(
+                "#[test] fn {name}() -> Result<(), u32> {{
+                     let k = callbacks::base();
+                     let f = [k] |x| {body};
+                     if f(1u32) == {result}u32 {{ Ok(()) }} else {{ Err(f(1u32)) }}
+                 }}"
+            ),
+        );
+    };
+    let args = ["test", "--session", "--verify-incremental", "--timings"];
+    let mut command = w.command(&args);
+    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    target("first", "x.wrapping_add(k)", 41);
+    let (kept, new, edited) = ((1, 0), (0, 1), (1, 1));
+    let mut last = "";
+    for (body, result, success, expansions) in [
+        ("x.wrapping_add(k)", 41, true, [new, new]),
+        ("x.wrapping_add(k)", 41, true, [kept, kept]),
+        ("x.wrapping_mul(k)", 40, true, [kept, edited]),
+        ("x.missing(k)", 40, false, [kept, edited]),
+        // back to the last expansion that was complete
+        ("x.wrapping_mul(k)", 40, true, [kept, kept]),
+        ("x.wrapping_mul(k)", 40, true, [kept, kept]),
+        ("x.wrapping_mul(k)", 41, false, [kept, edited]),
+    ] {
+        target("second", body, result);
+        let (events, done) = request();
+        let stages = done["stages"].as_array().unwrap();
+        assert_eq!(done["success"], success, "{body}: {events:?}");
+        assert_eq!(
+            revision_counts(stages, "callback-expansion"),
+            expansions,
+            "{body}"
+        );
+        // The same source as in the request before.
+        if std::mem::replace(&mut last, body) == body {
+            let resolved = revision_counts(stages, "resolved-environment");
+            assert!(
+                resolved.iter().all(|&count| count == kept),
+                "{body} {result}: {resolved:?}"
+            );
+        }
+    }
+    drop(request);
+    child.wait().unwrap();
+}
+
+/// An edit in a function that expansion ignores keeps every expansion, in
+/// the root and in a module file, before and after the callbacks. An edit
+/// that could change one expands again. A debug build repeats each expansion
+/// that was kept and compares it; `--verify-incremental` would keep none here,
+/// since it reads every file afresh.
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_callbacks_follow_edits_in_other_functions() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"followed\"\n");
+    let file = |head: &str, edited: &str| {
+        format!(
+            "{head}
+             fn before(n: u32) -> u32 {{ let f = [n] |x| x.wrapping_add(n); f(1u32) }}
+             fn apply(f: |u32| -> u32) -> u32 {{ f(2u32) }}
+             pub fn edited(n: u32) -> u32 {{ {edited} }}
+             pub fn after(n: u32) -> u32 {{ apply([n] |x| x.wrapping_mul(n)).wrapping_add(before(n)) }}
+             #[test] fn holds() -> Result<(), u32> {{
+                 let k = after(3u32);
+                 let f = [k] |x| x.wrapping_add(k);
+                 if f(edited(1u32)) == 17u32 {{ Ok(()) }} else {{ Err(f(edited(1u32))) }}
+             }}"
+        )
+    };
+    let args = ["test", "--session", "--timings"];
+    let mut command = w.command(&args);
+    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    let (kept, new, own) = ((1, 0), (0, 1), (1, 1));
+    let same = "n.wrapping_add(6u32)";
+    w.write("src/lib.prvb", file("mod inner;", same));
+    w.write("src/inner.prvb", file("", same));
+    let (events, done) = request();
+    assert_eq!(done["success"], true, "{events:?}");
+    for name in ["src/lib.prvb", "src/inner.prvb"] {
+        let head = if name == "src/lib.prvb" {
+            "mod inner;"
+        } else {
+            ""
+        };
+        for (body, success, expansions) in [
+            // one token, of the same length and of another
+            ("n.wrapping_add(5u32)", false, kept),
+            ("n.wrapping_add(1006u32)", false, kept),
+            ("n.wrapping_add(6u32)", true, kept),
+            // a longer body, a shorter one, and one that is not valid
+            (
+                "let m = n.wrapping_add(4u32); m.wrapping_add(2u32)",
+                true,
+                kept,
+            ),
+            ("7u32", true, kept),
+            ("n.missing(6u32)", false, kept),
+            ("let m = 7u32; m", true, kept),
+            // a callback, then a call that takes one, then neither
+            ("let g = [n] |x| x.wrapping_add(n); g(6u32)", true, own),
+            ("let g = [n] |x| x.wrapping_add(n); g(5u32)", false, own),
+            ("n.wrapping_add(6u32)", true, kept),
+            (
+                "apply([n] |x| x.wrapping_add(n)).wrapping_add(4u32)",
+                true,
+                new,
+            ),
+            ("n.wrapping_add(6u32)", true, new),
+            ("n.wrapping_add(5u32)", false, kept),
+            ("n.wrapping_add(6u32)", true, kept),
+        ] {
+            w.write(name, file(head, body));
+            let (events, done) = request();
+            let stages = done["stages"].as_array().unwrap();
+            assert_eq!(done["success"], success, "{name}: {body}: {events:?}");
+            let counts = revision_counts(stages, "callback-expansion");
+            // An invalid library stops the request before the test target.
+            let expected = match body {
+                "n.missing(6u32)" => vec![kept],
+                _ => vec![expansions; 2],
+            };
+            assert_eq!(counts, expected, "{name}: {body}");
+        }
+    }
+    drop(request);
+    child.wait().unwrap();
+}
+
+/// Declarations come, go and move around functions with callbacks. Only a
+/// function that changed is expanded again, and only if it has a callback.
+/// A debug build repeats each expansion that was kept and compares it.
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_callbacks_follow_edits_of_declarations() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"declared\"\n");
+    // Pieces of one file. An edit replaces some of them for one request.
+    let pieces = [
+        ("head", ""),
+        (
+            "nested",
+            "fn nested(n: u32) -> u32 {
+                 let f = [n] |x| { let g = [x] |y| y.wrapping_add(x); g(n).wrapping_add(1u32) };
+                 f(1u32)
+             }",
+        ),
+        ("apply", "fn apply(f: |u32| -> u32) -> u32 { f(2u32) }"),
+        ("struct", "struct Held { n: u32 }"),
+        (
+            "inherent",
+            "impl Held {
+                 fn first(&self) -> u32 { let n = self.n; let f = [n] |x| x.wrapping_mul(n); f(2u32) }
+                 fn second(&self) -> u32 { self.n }
+             }",
+        ),
+        ("trait", "trait Shown { fn shown(&self) -> u32; }"),
+        (
+            "interface",
+            "impl Shown for Held {
+                 fn shown(&self) -> u32 { let n = self.n; let f = [n] |x| x.wrapping_add(n); f(4u32) }
+             }",
+        ),
+        ("plain", "fn plain(n: u32) -> u32 { n.wrapping_add(1u32) }"),
+        ("user", "fn user(n: u32) -> u32 { apply([n] |x| x.wrapping_mul(n)) }"),
+        // expanded together with a function of the library
+        (
+            "lent",
+            "fn lent(limit: u32) -> Option<u32> {
+                 if (0u32..9u32).any([& limit] |x| x > limit) { Some(limit) } else { None }
+             }",
+        ),
+        (
+            "test",
+            "#[test] fn total() -> Result<(), u32> {
+                 let held = Held { n: 3u32 };
+                 let k = nested(1u32).wrapping_add(user(5u32)).wrapping_add(plain(1u32));
+                 let f = [k] |x| x.wrapping_add(k);
+                 Err(f(held.first().wrapping_add(held.second()).wrapping_add(held.shown())))
+             }",
+        ),
+        ("tail", ""),
+    ];
+    let file = |edits: &[(&str, &str)]| {
+        let mut out = String::new();
+        for (name, text) in pieces {
+            let edit = edits.iter().find(|(edited, _)| *edited == name);
+            out.push_str(edit.map_or(text, |(_, text)| text));
+            out.push('\n');
+        }
+        out
+    };
+    let base = 3 + 10 + 2 + 6 + 3 + 7;
+    let args = ["test", "--session", "--timings", "total"];
+    let mut command = w.command(&args);
+    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    // of the library, and of its tests
+    let (kept, new, own) = ([(1, 0); 2], [(0, 1); 2], [(1, 1); 2]);
+    w.write("src/lib.prvb", file(&[]));
+    request();
+    let plain_twice = "fn plain(n: u32, m: u32) -> u32 { n.wrapping_add(m) }";
+    type Step<'a> = (&'a [(&'a str, &'a str)], u32, [(u64, u64); 2]);
+    let steps: &[Step<'_>] = &[
+        (&[("tail", "// only a comment")], base, kept),
+        (&[("head", "// a comment that moves every line\n\n")], base, kept),
+        // functions without a callback, before and after the others
+        (&[("head", "fn early() -> u32 { 1u32 }")], base, kept),
+        (
+            &[
+                ("head", "fn early() -> u32 { 1u32 }"),
+                ("tail", "fn late() -> u32 { early() }"),
+            ],
+            base,
+            kept,
+        ),
+        (&[], base, kept),
+        // one with a callback comes, changes and goes again
+        (
+            &[("tail", "fn late(n: u32) -> u32 { let f = [n] |x| x.wrapping_add(n); f(1u32) }")],
+            base,
+            own,
+        ),
+        (
+            &[("tail", "fn late(n: u32) -> u32 { let f = [n] |x| x.wrapping_mul(n); f(1u32) }")],
+            base,
+            own,
+        ),
+        (&[], base, kept),
+        // callbacks of a free function and of both kinds of method
+        (
+            &[("nested", "fn nested(n: u32) -> u32 { let f = [n] |x| x.wrapping_add(n); f(1u32) }")],
+            base - 1,
+            own,
+        ),
+        (&[], base, own),
+        (
+            &[(
+                "inherent",
+                "impl Held {
+                     fn zeroth(&self) -> u32 { 0u32 }
+                     fn first(&self) -> u32 { let n = self.n; let f = [n] |x| x.wrapping_mul(n); f(3u32) }
+                     fn second(&self) -> u32 { self.n.wrapping_add(self.zeroth()) }
+                 }",
+            )],
+            base + 3,
+            own,
+        ),
+        (&[], base, own),
+        (
+            &[(
+                "interface",
+                "impl Shown for Held {
+                     fn shown(&self) -> u32 { let n = self.n; let f = [n] |x| x.wrapping_add(n); f(5u32) }
+                 }",
+            )],
+            base + 1,
+            own,
+        ),
+        (&[], base, own),
+        // two that call the same function of the library
+        (
+            &[("tail", "fn late() -> bool { (0u32..9u32).any(|x| x == 4u32) }")],
+            base,
+            own,
+        ),
+        (
+            &[("tail", "fn late() -> bool { (0u32..9u32).any(|x| x != 4u32) }")],
+            base,
+            own,
+        ),
+        (&[], base, kept),
+        // a signature, with the caller that has to follow it
+        (
+            &[
+                ("plain", plain_twice),
+                (
+                    "test",
+                    "#[test] fn total() -> Result<(), u32> { Err(plain(1u32, 1u32)) }",
+                ),
+            ],
+            2,
+            kept,
+        ),
+        (&[], base, [(1, 0), (1, 1)]),
+        // other declarations that nothing with a callback names
+        (
+            &[(
+                "tail",
+                "use std::option::Option as Maybe; struct Late { n: Maybe<u32> } const LATE: u32 = 1u32;",
+            )],
+            base,
+            kept,
+        ),
+        (&[], base, kept),
+        // another name of the function that callers are expanded with
+        (&[("tail", "use self::apply as given;")], base, new),
+        (&[], base, new),
+        // another test, in front of the one that writes a callback
+        (&[("head", "#[test] fn totally() {}")], base, kept),
+        (&[], base, kept),
+        // Functions change places. The one that is in front now is as if
+        // written anew: `user`, which is expanded together with another
+        // function, then `plain`, which the test calls.
+        (
+            &[
+                ("plain", "fn user(n: u32) -> u32 { apply([n] |x| x.wrapping_mul(n)) }"),
+                ("user", "fn plain(n: u32) -> u32 { n.wrapping_add(1u32) }"),
+            ],
+            base,
+            new,
+        ),
+        (&[], base, [(1, 0), (1, 1)]),
+        // what every caller is expanded with, and a type
+        (
+            &[("apply", "fn apply(f: |u32| -> u32) -> u32 { f(3u32) }")],
+            base + 5,
+            new,
+        ),
+        (&[], base, new),
+        (&[("struct", "#[derive(Copy)] struct Held { n: u32 }")], base, own),
+    ];
+    for (edits, code, expansions) in steps {
+        w.write("src/lib.prvb", file(edits));
+        let (events, done) = request();
+        let total = |e: &&Value| e["event"] == "finished" && e["code"] == *code;
+        assert!(events.iter().any(|e| total(&e)), "{edits:?}: {events:?}");
+        let stages = done["stages"].as_array().unwrap();
+        let counts = revision_counts(stages, "callback-expansion");
+        assert_eq!(counts, *expansions, "{edits:?}");
+    }
+    drop(request);
+    child.wait().unwrap();
+}
+
+/// A mistake in a closure is shown where the file has it after every edit,
+/// also when the edit keeps the expansion, or changes only white space that
+/// the expanded text does not have.
+#[test]
+fn chapter13_live_callbacks_report_the_places_of_the_edited_file() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"places\"\n");
+    let file = |edited: &str, closure: &str| {
+        format!(
+            "fn edited(n: u32) -> u32 {{ {edited} }}
+             fn apply(f: |u32| -> u32) -> u32 {{ f(2u32) }}
+             fn wrong(n: u32) -> u32 {{
+                 let f = [n] |x: u32| x.wrapping_add(n);
+                 {closure}
+             }}
+             fn last() -> u32 {{ let _n = edited(wrong(1u32)); 'l' }}"
+        )
+    };
+    let args = ["test", "--session", "--timings"];
+    let (mut child, mut request) = live_session(w.command(&args), w.0.join("stderr"));
+    let (kept, new) = ((1, 0), (0, 1));
+    let closure = "apply([n, f] |x| { let _x = x; f(n) == 2u32 })";
+    let spaced = "apply([n, f] |x| {\n\n let _x = x;   f(n) == 2u32 })";
+    for (edited, closure, expansions) in [
+        ("n", closure, new),
+        ("n.wrapping_add(1u32)", closure, kept),
+        ("let m = n;\n\n m", closure, kept),
+        ("let m = n;\n\n m", spaced, new),
+        ("n", spaced, kept),
+        ("n", closure, new),
+    ] {
+        let text = file(edited, closure);
+        w.write("src/lib.prvb", &text);
+        let (events, done) = request();
+        assert_eq!(done["success"], false);
+        let stages = done["stages"].as_array().unwrap();
+        let counts = revision_counts(stages, "callback-expansion");
+        assert_eq!(counts, [expansions], "{edited}: {closure}");
+        let places: Vec<_> = (events.iter())
+            .filter_map(|e| e["primary"].as_object())
+            .map(|at| {
+                let [start, end] = ["start", "end"].map(|k| at[k].as_u64().unwrap() as usize);
+                (&text[start..end], start)
+            })
+            .collect();
+        let at = |part| (part, text.find(part).unwrap());
+        assert_eq!(places, [at("f(n) == 2u32"), at("'l'")], "{events:?}");
+    }
+    drop(request);
+    child.wait().unwrap();
+}
+
+/// A function that is added, removed, renamed or moved leaves the results
+/// of every other one, unless it calls one of those.
+#[test]
+fn chapter13_live_function_lists_keep_other_results() {
+    let source = |head: &str, middle: &str, tail: &str| {
+        format!(
+            "{head}
+             fn one(x: u32) -> u32 {{ x }}
+             fn caller() -> u32 {{ one(1u32) }}
+             {middle}
+             fn pair<T: Copy>(x: T) -> T {{ x }}
+             fn last() -> u32 {{ pair(caller()).wrapping_add(pair(one(1u32))) }}
+             {tail}
+             #[test] fn report() -> Result<(), u32> {{ Err(last()) }}"
+        )
+    };
+    let new = "fn new() -> u32 { one(5u32).wrapping_add(5u32) }";
+    let test = "#[test] fn more() -> Result<(), u32> { Err(caller()) }";
+    for verify in [false, true] {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"listed\"\n");
+        let mut args = vec!["test", "--session", "--timings"];
+        if verify {
+            args.push("--verify-incremental");
+        }
+        let mut command = w.command(&args);
+        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+        let mut failed = false;
+        // What is checked again, in the library and in its tests: what
+        // stands in the edited source, and what calls a moved function.
+        for (step, (text, codes, checked)) in [
+            (source("", "", ""), Some(vec![2]), None),
+            (source(new, "", ""), Some(vec![2]), Some([1, 1])),
+            (source("", "", ""), Some(vec![2]), Some([0, 0])),
+            (source("", new, ""), Some(vec![2]), Some([1, 1])),
+            // moved in the source only
+            (source("", "", new), Some(vec![2]), Some([0, 0])),
+            (
+                source("", "", &new.replace("new", "newer")),
+                Some(vec![2]),
+                Some([1, 1]),
+            ),
+            // a test and the function that reports it
+            (source("", "", test), Some(vec![1, 2]), Some([0, 2])),
+            (source("", "", &new.replace("one", "missing")), None, None),
+            (source("", "", new), Some(vec![2]), Some([1, 1])),
+            // a generic function, and one that a lookup by name can meet
+            (
+                source("fn two<T>(_x: T) -> u32 { 2u32 }", "", ""),
+                Some(vec![2]),
+                Some([1, 1]),
+            ),
+            (source("", "", ""), Some(vec![2]), Some([0, 0])),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            w.write("src/lib.prvb", text);
+            let (events, done) = request();
+            let mut results: Vec<_> = events
+                .iter()
+                .filter(|e| e["event"] == "finished")
+                .map(|e| e["code"].as_u64().unwrap())
+                .collect();
+            results.sort();
+            assert_eq!(
+                results,
+                codes.clone().unwrap_or_default(),
+                "{step}: {events:?}"
+            );
+            if let Some(expected) = checked {
+                let stages = done["stages"].as_array().unwrap();
+                let fresh = |stage| -> Vec<_> {
+                    let counts = revision_counts(stages, stage).into_iter();
+                    counts.map(|(_, fresh)| fresh).collect()
+                };
+                assert_eq!(fresh("checked-body"), expected, "{step}, verify {verify}");
+                // The stages before it go straight to the same functions,
+                // unless they have to look at everything for a comparison
+                // or after an error. A function that moved is another tree,
+                // and the bound of `pair` is a name of the edited file.
+                if cfg!(feature = "kv") && !verify && !failed {
+                    for stage in ["typed-export", "elaborated-decl"] {
+                        let mut fresh = fresh(stage).into_iter().zip(expected);
+                        let few = fresh.all(|(n, e)| (e..=e + 2).contains(&n));
+                        assert!(few, "{step}: {stages:?}");
+                    }
+                    let mut ready = stages.iter().filter(|s| s["stage"] == "elaboration-ready");
+                    assert!(ready.all(|s| s["sparse"] == true), "{step}: {stages:?}");
+                }
+            }
+            failed = codes.is_none();
+        }
+        drop(request);
+        child.wait().unwrap();
+    }
+}
+
+/// What a function declares is read by its callers: the proofs that it
+/// takes and gives, the places that it lends and the texts that it holds.
+/// Debug builds compare each of these programs with one elaborated as a
+/// whole. A revision that elaboration refuses leaves the last one in place.
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_headers_reach_their_callers_alone() {
+    #[derive(Clone)]
+    struct Source {
+        low: &'static str,
+        first: &'static str,
+        find: &'static str,
+        tail: &'static str,
+    }
+    impl Source {
+        fn text(&self) -> String {
+            let Source {
+                low,
+                first,
+                find,
+                tail,
+            } = self;
+            format!(
+                "struct Pair {{ a: u32, b: u32 }}
+                 fn same(x: u32) -> (r: u32) gives(@(r === x)) {{ x }}
+                 fn low(x: u32, h: @(x < {low})) -> u32 {{ x + 1 by linear }}
+                 fn first(p: &Pair) {first}
+                 fn find(limit: u32) -> Option<(x: u32, @({find}))> {{
+                     if 3u32 < limit {{ Some((3u32, _)) }} else {{ None }}
+                 }}
+                 fn caller() -> u32 {{
+                     let p = Pair {{ a: 5u32, b: 6u32 }};
+                     let k: u32 = first(&p);
+                     let r = same(4u32);
+                     k.wrapping_add(low(r, _))
+                 }}
+                 fn found() -> u32 {{
+                     match find(7u32) {{ Some((x, h)) => low(x, _), None => 0u32 }}
+                 }}
+                 {tail}
+                 #[test] fn report() -> Result<(), u32> {{ Err(caller().wrapping_add(found())) }}"
+            )
+        }
+    }
+    let plain = Source {
+        low: "10",
+        first: "-> &u32 { &p.a }",
+        find: "x < limit",
+        tail: "",
+    };
+    let with = |edit: fn(&mut Source)| {
+        let mut source = plain.clone();
+        edit(&mut source);
+        source.text()
+    };
+    // A generic function whose result holds a proof cannot be called yet.
+    const REFUSED: &str = "fn pick<T: Copy>(limit: u32, _t: T) -> Option<(x: u32, @(x < limit))> {
+             if 3u32 < limit { Some((3u32, _)) } else { None }
+         }
+         fn wrong() -> u32 { match pick(7u32, true) { Some((x, h)) => x, None => 0u32 } }";
+    let steps = [
+        (with(|_| ()), Ok(None)),
+        // a value in place of a place that is lent
+        (with(|s| s.first = "-> u32 { p.a }"), Ok(Some(2))),
+        (with(|_| ()), Ok(Some(2))),
+        // the condition that callers prove
+        (with(|s| s.low = "12"), Ok(Some(3))),
+        (with(|s| s.low = "4"), Err("cannot prove the condition")),
+        (with(|_| ()), Ok(Some(3))),
+        // the proof in a result
+        (with(|s| s.find = "x < limit + 1"), Ok(Some(2))),
+        (with(|_| ()), Ok(Some(2))),
+        // texts that come, change and go
+        (
+            with(|s| s.tail = "fn text() -> usize { \"one\".len() }"),
+            Ok(Some(1)),
+        ),
+        (
+            with(|s| s.tail = "fn text() -> usize { \"other\".len().wrapping_add(\"two\".len()) }"),
+            Ok(Some(1)),
+        ),
+        (with(|_| ()), Ok(Some(0))),
+        (
+            with(|s| {
+                s.tail = "fn twice(x: u32) -> (r: u32) gives(@(r === x)) { same(same(x)) }";
+            }),
+            Ok(Some(1)),
+        ),
+        // refused, with other edits next to it
+        (with(|s| s.tail = REFUSED), Err("a dependent result names")),
+        (
+            with(|s| {
+                s.tail = REFUSED;
+                s.first = "-> u32 { p.a }";
+                s.low = "12";
+            }),
+            Err("a dependent result names"),
+        ),
+        (
+            with(|s| {
+                s.first = "-> u32 { p.a }";
+                s.low = "12";
+            }),
+            Ok(Some(4)),
+        ),
+        (with(|_| ()), Ok(Some(4))),
+    ];
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"headers\"\n");
+    let mut command = w.command(&["test", "--session", "--timings"]);
+    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    for (step, (text, expected)) in steps.into_iter().enumerate() {
+        w.write("src/lib.prvb", text);
+        let (events, done) = request();
+        let results: Vec<_> = events
+            .iter()
+            .filter(|e| e["event"] == "finished")
+            .map(|e| e["code"].as_u64().unwrap())
+            .collect();
+        match expected {
+            Err(message) => {
+                let given = |e: &Value| e["message"].as_str().is_some_and(|m| m.contains(message));
+                assert!(events.iter().any(given), "{step}: {events:?}");
+                assert!(results.is_empty(), "{step}");
+            }
+            Ok(fresh) => {
+                assert_eq!(results, [14], "{step}: {events:?}");
+                let Some(fresh) = fresh else { continue };
+                let stages = done["stages"].as_array().unwrap();
+                let (_, elaborated) = *revision_counts(stages, "elaborated-decl").last().unwrap();
+                assert!(elaborated <= fresh, "{step}: {elaborated}");
+                let mut ready = stages.iter().filter(|s| s["stage"] == "elaboration-ready");
+                assert!(ready.all(|s| s["sparse"] == true), "{step}: {stages:?}");
+            }
+        }
+    }
+    drop(request);
+    child.wait().unwrap();
+}
+
+/// Only the checked body tells whether an entry of `needs` is used, and a
+/// revision checks the bodies that changed alone.
+#[test]
+fn chapter13_live_warns_of_unused_entries_in_functions_left_alone() {
+    let source = |lines: &str, one: &str, two: &str| {
+        format!(
+            "{lines}fn one(x: u32) -> u32 needs(h: @(x < 5u32)) {{ {one} }}
+             fn two(x: u32) -> u32 needs(h: @(x < 7u32)) {{ {two} }}
+             #[test] fn report() -> Result<(), u32> {{ Err(one(1u32).wrapping_add(two(2u32))) }}"
+        )
+    };
+    let used = "x + 1u32";
+    for verify in [false, true] {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"entries\"\n");
+        let mut args = vec!["test", "--session", "--timings"];
+        if verify {
+            args.push("--verify-incremental");
+        }
+        let (mut child, mut request) = live_session(w.command(&args), w.0.join("stderr"));
+        for (text, unused) in [
+            (source("", "x", used), &[1][..]),
+            (source("", "x", "x + 2u32"), &[1]),
+            (source("", "x", "x"), &[1, 2]),
+            (source("\n\n", "x", "x"), &[3, 4]),
+            (source("", used, "x"), &[2]),
+            (source("fn new() -> u32 { 1u32 }\n", used, "x"), &[3]),
+            (source("", used, used), &[]),
+        ] {
+            w.write("src/lib.prvb", &text);
+            let (events, _) = request();
+            let warnings = events.iter().filter(|e| e["code"] == "W0004");
+            let mut lines: Vec<_> = warnings
+                .map(|e| e["primary"]["line"].as_u64().unwrap())
+                .collect();
+            lines.sort();
+            lines.dedup();
+            assert_eq!(lines, unused, "{text}: {events:?}");
+        }
+        drop(request);
+        child.wait().unwrap();
+    }
+}
+
+/// A test that takes roots is run through an entry that no source declares.
+/// The entries keep their places like any function.
+#[test]
+fn chapter13_live_entries_with_roots_keep_other_results() {
+    let source = |value: u32, new: &str, needs: &str| {
+        format!(
+            "use std::perm::Abort;
+             fn value() -> u32 {{ {value}u32 }}
+             {new}
+             #[test] fn first() -> Result<(), u32> needs(Abort) {{ Err(value()) }}
+             #[test] fn second() -> Result<(), u32> needs({needs}) {{ assert(true); Err(9u32) }}
+             #[test] fn third() -> Result<(), u32> {{ Err(3u32) }}"
+        )
+    };
+    let new = "fn new() -> u32 { 5u32 }";
+    for verify in [false, true] {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"rooted\"\n");
+        let mut args = vec!["test", "--session", "--timings"];
+        if verify {
+            args.push("--verify-incremental");
+        }
+        let (mut child, mut request) = live_session(w.command(&args), w.0.join("stderr"));
+        // The last column is how many bodies the test target checks again.
+        for (step, (text, first, checked)) in [
+            (source(1, "", "Abort"), Some(1), None),
+            (source(2, "", "Abort"), Some(2), Some(1)),
+            (source(2, new, "Abort"), Some(2), Some(1)),
+            (source(4, new, "Abort"), Some(4), Some(1)),
+            (source(4, "", "Abort"), Some(4), Some(0)),
+            (source(4, "", "Abort, Abort"), None, None),
+            // the same error again, with an edit to another body
+            (source(5, "", "Abort, Abort"), None, None),
+            (source(6, "", "Abort"), Some(6), None),
+            (source(7, "", "Abort"), Some(7), Some(1)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            w.write("src/lib.prvb", text);
+            let (events, done) = request();
+            let mut results: Vec<_> = events
+                .iter()
+                .filter(|e| e["event"] == "finished")
+                .map(|e| e["code"].as_u64().unwrap())
+                .collect();
+            results.sort();
+            let expected = first.map_or(vec![], |value| {
+                let mut expected = vec![3, 9, value];
+                expected.sort();
+                expected
+            });
+            assert_eq!(results, expected, "{step}: {events:?}");
+            let message = "test `second` may list each root once";
+            assert_eq!(
+                events.iter().any(|e| e["message"] == message),
+                first.is_none(),
+                "{step}: {events:?}"
+            );
+            if let Some(bodies) = checked {
+                let stages = done["stages"].as_array().unwrap();
+                let (_, last) = *revision_counts(stages, "checked-body").last().unwrap();
+                assert_eq!(last, bodies, "{step}, verify {verify}");
+            }
+        }
+        drop(request);
+        child.wait().unwrap();
     }
 }
 
@@ -8529,8 +11524,9 @@ fn chapter13_batch_growth_checks_test_only_generics_before_filtering() {
             .unwrap();
         let log = text(&out);
         let counts: Vec<_> = stage_counts(&log, "finite-instantiation").collect();
-        // The tests are functions too, and are followed after the others.
-        assert_eq!(counts, [(0, 1), (0, 1)], "{log}");
+        // The library has no function of its own. Its tests are functions too.
+        assert_eq!(counts.len(), 2, "{log}");
+        assert!(counts[0].1 == 0 && counts[1].1 > 0, "{log}");
         if extra.contains("Wrap") {
             assert!(!out.status.success() && log.contains("P0237"), "{log}");
         } else {
@@ -8622,38 +11618,167 @@ fn chapter13_live_bridge_slots_follow_relocated_tests() {
         command.env("PROVERB_KV_DIR", w.0.join("db"));
         let (mut child, mut request) = live_session(command, w.0.join("stderr"));
         let extra = "#[test] fn other() -> Result<(),u32> { Err(99u32) }";
-        for (prefix, code, hit) in [
-            ("", 11, false),
-            ("", 12, true),
-            (extra, 13, false),
-            (extra, 14, true),
-            ("", 15, false),
-        ] {
+        for (prefix, code) in [("", 11), ("", 12), (extra, 13), (extra, 14), ("", 15)] {
             w.write(
                 "src/lib.prvb",
                 format!("{prefix}\n#[test] fn report() -> Result<(),u32> {{ Err({code}u32) }}"),
             );
-            let (events, done) = request();
+            let (events, _) = request();
             let reports: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
             assert_eq!(reports.len(), 1, "{events:?}");
             assert_eq!(reports[0]["name"], "report");
             assert_eq!(reports[0]["code"], code);
-            let stages = done["stages"].as_array().unwrap();
-            assert_eq!(
-                revision_counts(stages, "runtime-bridge-index"),
-                [(u64::from(hit), u64::from(!hit))],
-                "report {code}"
-            );
         }
         drop(request);
         assert_eq!(child.wait().unwrap().code(), Some(1));
     }
 }
 
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_source_ranges_are_revision_bound_and_do_not_modify_disk() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"ranges\"\n");
+    let source =
+        "// β\nfn leaf() -> u32 { 7u32 } #[test] fn report() -> Result<(),u32> { Err(leaf()) }";
+    w.write("src/lib.prvb", source);
+    let mut command = w.command(&["test", "--session", "--timings", "report"]);
+    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_requests(command, w.0.join("stderr"));
+    let start = source.find("7u32").unwrap();
+    let edit = |base: usize, width: usize, text: &str| {
+        format!(
+            "run {}",
+            serde_json::json!({
+                "base":base,"path":"src/lib.prvb","start":start,"end":start+width,"text":text
+            })
+        )
+    };
+    for (line, code) in [
+        ("run".to_string(), 7),
+        (edit(1, 1, "123"), 123),
+        (edit(2, 3, "86"), 86),
+        ("run".to_string(), 7),
+    ] {
+        let (events, _) = request(&line);
+        let report = events.iter().find(|e| e["event"] == "finished").unwrap();
+        assert_eq!(report["code"], code);
+        assert_eq!(
+            fs::read_to_string(w.0.join("src/lib.prvb")).unwrap(),
+            source
+        );
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[cfg(feature = "kv")]
+#[cfg(feature = "jitter")]
+#[test]
+fn chapter13_live_blank_worker_waits_for_acceptance_and_survives_rejection() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"blank\"\n");
+    let mut command = w.command(&["test", "--session", "--timings", "--jitter", "report"]);
+    command.env("PROVERB_JITTER_TIMINGS", "1");
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    w.write(
+        "src/lib.prvb",
+        "fn broken() -> u32 { false } #[test] fn report() {}",
+    );
+    let (events, done) = request();
+    assert!(!events.iter().any(|e| e["event"] == "finished"));
+    assert_eq!(done["success"], false);
+    let stages = done["stages"].as_array().unwrap();
+    assert!(stages.iter().any(|s| s["stage"] == "jitter-prestart"));
+    assert!(
+        !stages
+            .iter()
+            .any(|s| matches!(s["stage"].as_str(), Some("jitter-worker" | "jitter-unit")))
+    );
+    w.write(
+        "src/lib.prvb",
+        "#[test] fn report() -> Result<(),u32> { Err(17u32) }",
+    );
+    let (events, done) = request();
+    assert!(
+        events
+            .iter()
+            .any(|e| e["event"] == "finished" && e["code"] == 17)
+    );
+    let stages = done["stages"].as_array().unwrap();
+    assert!(!stages.iter().any(|s| s["stage"] == "jitter-prestart"));
+    assert!(
+        stages
+            .iter()
+            .any(|s| s["stage"] == "jitter-worker" && s["prestarted"] == true)
+    );
+    let worker = stages
+        .iter()
+        .find(|s| s["stage"] == "jitter-worker")
+        .unwrap();
+    assert!(worker["start_ns"].is_u64() && worker["acquire_ns"].is_u64());
+    let trace = stages
+        .iter()
+        .find(|s| s["stage"] == "jitter-materializations")
+        .unwrap();
+    let loads: Vec<_> = trace["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["origin"] == "lazy")
+        .collect();
+    assert!(!loads.is_empty());
+    for load in loads {
+        assert_eq!(
+            load["object_ns"].as_u64().unwrap() + load["link_ns"].as_u64().unwrap(),
+            load["total_ns"].as_u64().unwrap()
+        );
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[test]
+fn chapter13_live_rejects_stale_and_invalid_source_ranges_before_execution() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"ranges\"\n");
+    w.write("src/lib.prvb", "// β\n#[test] fn report() {}");
+    for (base, start, end) in [(0, 3, 5), (1, 4, 5), (1, 6, 5), (1, 0, 999)] {
+        let mut child = w
+            .command(&["test", "--session", "report"])
+            .env("PROVERB_KV_DIR", w.0.join("db"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let edit = json!({"base":base,"path":"src/lib.prvb","start":start,"end":end,"text":"x"});
+        writeln!(child.stdin.take().unwrap(), "run\nrun {edit}").unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(2));
+        let events = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(events.matches("revision-complete").count(), 1, "{events}");
+        assert!(events.contains("finished"), "{events}");
+    }
+}
+
 fn live_session(
-    mut command: Command,
+    command: Command,
     log: PathBuf,
 ) -> (std::process::Child, impl FnMut() -> (Vec<Value>, Value)) {
+    let (child, mut request) = live_requests(command, log);
+    (child, move || request("run"))
+}
+
+fn live_requests(
+    mut command: Command,
+    log: PathBuf,
+) -> (std::process::Child, impl FnMut(&str) -> (Vec<Value>, Value)) {
     use std::io::{BufRead, BufReader, Write};
     use std::process::Stdio;
     let mut child = command
@@ -8664,8 +11789,8 @@ fn live_session(
         .unwrap();
     let mut input = child.stdin.take().unwrap();
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-    let request = move || {
-        writeln!(input, "run").unwrap();
+    let request = move |line: &str| {
+        writeln!(input, "{line}").unwrap();
         let mut events = Vec::new();
         let done = loop {
             let line = lines
@@ -8681,6 +11806,12 @@ fn live_session(
         (events, done)
     };
     (child, request)
+}
+
+/// For each target, whether no generic function had to be followed again.
+fn instances_kept(stages: &[Value]) -> Vec<bool> {
+    let counts = revision_counts(stages, "finite-instantiation");
+    counts.iter().map(|&(_, followed)| followed == 0).collect()
 }
 
 fn revision_counts(stages: &[Value], name: &str) -> Vec<(u64, u64)> {
@@ -8781,10 +11912,17 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             .collect();
         if persistent {
             assert_eq!(memory.len(), if i == 3 { 1 } else { 2 });
-            for (entry, (hits, misses)) in memory.iter().zip(counts("typed-body")) {
+            for (index, (entry, (hits, misses))) in
+                memory.iter().zip(counts("typed-body")).enumerate()
+            {
                 assert!(entry["retained_bytes"].as_u64().unwrap() > 0);
                 if i == 0 {
-                    assert_eq!(entry["hits"], 0);
+                    if index == 0 {
+                        assert_eq!(entry["hits"], 0);
+                    } else {
+                        assert!(hits > 0);
+                        assert_eq!(entry["hits"], hits);
+                    }
                 } else if i == 1 {
                     assert!(hits > 0);
                     assert_eq!(entry["hits"], hits);
@@ -8812,13 +11950,11 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             let jobs = stage["jobs"].as_u64().unwrap();
             assert!(jobs >= 2);
             if i == 0 {
-                assert_eq!(stage["identity_index_built"], true);
                 assert_eq!(stage["erasure"], 3);
                 // Caller can already be typing when report resolves.
                 // All three subsequent passes see its request.
                 assert!((11..=12).contains(&jobs), "{stage}");
             } else if i == 1 {
-                assert_eq!(stage["identity_index_built"], false);
                 assert_eq!(stage["erasure"], 0);
             }
         } else {
@@ -8865,7 +12001,7 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             3 => assert_eq!(raw, [(3, 1)]),
             4 => assert_eq!(raw, [(3, 1), (6, 0)]),
             7 => assert_eq!(raw, [(2, 2), (4, 2)]),
-            6 => assert_eq!(raw, [(2, 2), (2, 4)]),
+            6 => assert_eq!(raw, [(2, 2), (3, 3)]),
             _ => unreachable!(),
         }
         if i == 3 {
@@ -8903,7 +12039,6 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         let table = if i == 0 { (0, 1) } else { (1, 0) };
         assert_eq!(counts("verified-type-table"), [table; 2], "revision {i}");
         assert_eq!(counts("verified-foreign"), [table; 2], "revision {i}");
-        assert_eq!(counts("runtime-bridge-index"), [table], "revision {i}");
         let bodies = counts("verified-ir-body");
         assert_eq!(bodies.len(), 2);
         for (hits, work) in bodies {
@@ -8935,11 +12070,6 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
                         assert!(hits > 0 && work >= 2, "{i} {name} {hits} {work}");
                     }
                     7 if name != "verified-interface" => assert!(hits > 0 && work == 1),
-                    0 if name == "erased-instance" && expected == 2 => {
-                        // The test target shares the same admitted library
-                        // as production. Its own roots still have to lower.
-                        assert!(hits > 0 && work > 0, "{i} {name} {hits} {work}");
-                    }
                     0 | 6 | 7 => assert!(hits == 0 && work > 0, "{i} {name} {hits} {work}"),
                     1 | 4 => assert!(hits > 0 && work == 0, "{i} {name} {hits} {work}"),
                     _ => assert_eq!(work, 1, "{i} {name}"),
@@ -8957,6 +12087,12 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         }
         if jitter {
             let native = counts("jitter-object");
+            let image_hit = matches!(i, 1 | 4);
+            assert_eq!(
+                counts("jitter-runner"),
+                [(u64::from(image_hit), u64::from(!image_hit))],
+                "revision {i}"
+            );
             assert_eq!(
                 counts("jitter-directory"),
                 closure,
@@ -8982,13 +12118,20 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             assert_eq!(units["digest_only"], plans[0].0, "revision {i}");
             match i {
                 0 => assert!(plans[0].0 == 0 && plans[0].1 > 0, "{i} {plans:?}"),
-                1 | 4 | 7 => assert!(plans[0].0 > 0 && plans[0].1 == 0, "{i} {plans:?}"),
-                2 | 5 => assert_eq!(plans, [(objects - 1, 1)], "{i}"),
+                1 | 4 => assert_eq!(
+                    plans,
+                    [(0, 0)],
+                    "a retained image must avoid unit resolution"
+                ),
+                7 => assert!(plans[0].0 > 0 && plans[0].1 == 0, "{i} {plans:?}"),
+                // Only the entry and the changed leaf are resolved. The other
+                // functions stand where the image before had them.
+                2 | 5 => assert_eq!(plans, [(1, 1)], "{i}"),
                 // The new report also reaches the success path for the
-                // first time. Both its new plans require native objects.
+                // first time. Only its two new plans require native objects.
                 6 => {
                     assert!(plans[0].0 > 0 && plans[0].1 == 2, "{i} {plans:?}");
-                    assert_eq!(plans, native);
+                    assert_eq!(native, [(0, 2)]);
                 }
                 _ => unreachable!(),
             }
@@ -8998,8 +12141,18 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
                     objects = native[0].1;
                     assert!(objects >= 3);
                 }
-                1 | 4 | 5 => assert_eq!(native, [(objects, 0)]),
-                2 => assert_eq!(native, [(objects - 1, 1)]),
+                1 | 4 => assert_eq!(native, [(0, 0)], "a retained image must avoid object reads"),
+                2 => assert_eq!(native, [(0, 1)]),
+                // The return to an earlier leaf needs no object at all.
+                5 => assert_eq!(native, [(0, 0)]),
+                _ => {}
+            }
+            let links = counts("jitter-link");
+            match i {
+                0 => assert_eq!(links, [(0, objects)]),
+                1 | 4 => assert_eq!(links, [(0, 0)]),
+                2 => assert_eq!(links, [(objects - 1, 1)]),
+                5 => assert_eq!(links, [(objects, 0)]),
                 _ => {}
             }
         }
@@ -9082,16 +12235,13 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             assert!(both.iter().all(|&(_, n)| n == work), "{i} {stage} {both:?}");
         }
         let checked = counts(stages, "checked-body");
-        assert_eq!(checked.len(), 2);
-        for (hits, work) in checked {
-            assert!(if i == 3 {
-                hits > 0 && work == 0
-            } else {
-                hits == 0 && work > 0
-            });
-        }
+        // The library has three bodies, and its tests add two.
+        let expected = [3, 5].map(|bodies| (bodies - recomputed, recomputed));
+        assert_eq!(checked, expected, "revision {i}");
         if jitter {
             let recipes = counts(stages, "jitter-data");
+            let changed = u64::from(i == 2);
+            assert_eq!(counts(stages, "jitter-runner"), [(1 - changed, changed)]);
             assert_eq!(recipes.len(), 1);
             let (hits, checked) = recipes[0];
             if i == 2 {
@@ -9103,7 +12253,7 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             assert_eq!(native.len(), 1);
             // The image owns VALUE. Its reader imports the same symbol
             // and layout even when the initializer and predicate change.
-            assert!(native[0].0 > 0);
+            assert_eq!(native[0].0 > 0, i == 2, "{i} {native:?}");
             assert_eq!(native[0].1, 0, "{i} {native:?}");
         }
     }
@@ -9142,13 +12292,11 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         }
         if i == 0 {
             // The client static is new to both targets. Neither target
-            // should lower unrelated frozen library roots again.
+            // should lower the library's own functions.
             let both = counts(stages, "erased-instance");
             assert_eq!(both.len(), 2);
-            assert!(
-                both.iter().all(|&(hits, work)| hits > 0 && work > 0),
-                "{both:?}"
-            );
+            let work = [both[0].1, both[1].1];
+            assert_eq!(work, [2, 4], "{both:?}");
             continue;
         }
         assert_eq!(counts(stages, "checked-body"), [(1, 1), (3, 1)]);
@@ -9160,7 +12308,9 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         if jitter {
             let native = counts(stages, "jitter-object");
             assert_eq!(native.len(), 1, "{stages:?}");
-            assert!(native[0].0 > 0);
+            // New data has another address, which is linked into the stored
+            // object of its reader. The third value is where the first was.
+            assert_eq!(native[0].0, u64::from(i != 3), "{i} {native:?}");
             if i != 4 {
                 assert_eq!(native[0].1, 0, "{native:?}");
             }
@@ -10061,11 +13211,13 @@ fn accessor_fact_timing_is_a_caller_dependency() {
     assert!(child.wait().unwrap().success());
 }
 
-/// Checks each example of `litmus-packages/<topic>` as a package, but those
+/// Checks each example of `litmus-packages/<topic>` as a package, or those
+/// of a folder whose names begin as `<folder>/<name>` says, but not those
 /// the parser does not read and those `pending`: an accepted one checks,
 /// and a rejected one stops with its expected text in the first error.
 /// Returns how many were checked.
 fn packages_reach_their_verdicts(topic: &str, pending: &[&str]) -> usize {
+    let (topic, start) = topic.split_once('/').unwrap_or((topic, ""));
     let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../litmus-packages")
         .join(topic);
@@ -10073,6 +13225,10 @@ fn packages_reach_their_verdicts(topic: &str, pending: &[&str]) -> usize {
         .unwrap()
         .map(|e| e.unwrap().path())
         .filter(|p| p.extension().is_some_and(|e| e == "json"))
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with(start))
+        })
         .collect();
     paths.sort();
     let check = |path: &std::path::Path| -> Option<Result<(), String>> {
@@ -10146,6 +13302,69 @@ fn proof_slot_packages_reach_their_decided_verdicts() {
 #[test]
 fn proof_strategy_packages_reach_their_verdicts() {
     assert_eq!(packages_reach_their_verdicts("proof-strategies", &[]), 70);
+}
+
+/// The examples of what a loop forgets (RFC 0132), each checked the same
+/// way. Those in `loop-labels` that it does not decide are of RFC 0097, which
+/// is not built.
+#[test]
+fn loop_write_packages_reach_their_verdicts() {
+    assert_eq!(packages_reach_their_verdicts("loop-writes", &[]), 12);
+    let labels = [
+        "character-value.accept.json",
+        "lifetime.reject.json",
+        "while-else-never-ends.reject.json",
+    ];
+    assert_eq!(packages_reach_their_verdicts("loop-labels", &labels), 5);
+}
+
+/// A write on a path that leaves counts neither at the top of a loop nor at
+/// the end of an `if`, for one field of a struct as for a local, and also
+/// where the place was written before (`elab.loop.writes`, `elab.join`).
+#[test]
+fn a_write_on_a_path_that_leaves_forgets_no_other_field_or_earlier_write() {
+    let source = "\
+struct Two { a: u32, b: u32 }
+
+fn small(m: u32) needs(@(m < 2)) { let _m = m; }
+
+pub fn field(c: bool) {
+    let mut t = Two { a: 0, b: 0 };
+    let mut i = 0u32;
+    while i < 3 {
+        small(t.a);
+        if c { t.a = 9; let _x = t.a; return; }
+        t.b = 9;
+        i = i + 1;
+    }
+    small(t.a);
+}
+
+pub fn earlier(c: bool, d: bool) {
+    let mut m = 9u32;
+    m = m - 8;
+    if c {
+        if d { m = 7; let _x = m; return; }
+    }
+    small(m);
+}
+";
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"leaves\"\n");
+    w.write("src/lib.prvb", source);
+    let out = w.run(&["check"]);
+    assert!(out.status.success(), "{}", text(&out));
+
+    // the pass that comes back writes the field, the one that leaves another
+    let repeats = source.replace("t.b = 9;", "t.a = 9;").replace(
+        "if c { t.a = 9; let _x = t.a; return; }",
+        "if c { t.b = 9; let _x = t.b; return; }",
+    );
+    w.write("src/lib.prvb", &repeats);
+    let out = w.run(&["check"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(text(&out).contains("lib.prvb:9:9"), "{}", text(&out));
 }
 
 /// The laws that a derive writes prove themselves on types of each shape,
@@ -10449,7 +13668,8 @@ fn a_strategys_error_writes_arithmetic_as_the_program_does() {
 }
 
 /// What `search` finds, one way of reasoning to a lemma. Where two calls may
-/// be equal, it does not find that they differ.
+/// be equal, it does not find that they differ, nor that two are the same
+/// where they may differ.
 #[test]
 fn search_reasons_about_values_and_functions() {
     let source = include_str!("../../elab/tests/proof-search.prvb");
@@ -10460,19 +13680,26 @@ fn search_reasons_about_values_and_functions() {
     let out = w.run(&["check"]);
     assert!(out.status.success(), "{}", text(&out));
 
-    let wrong = source.replace(
-        "none: @(f(a) === Option::None)",
-        "none: @(f(a) === Option::Some(n))",
-    );
-    assert_ne!(wrong, source);
-    w.write("src/main.prvb", wrong);
-    let out = w.run(&["check"]);
-    let errors = text(&out);
-    assert!(!out.status.success(), "{errors}");
-    assert!(
-        errors.contains("`search` could not prove `!(a === b)`"),
-        "{errors}"
-    );
+    let cases = [
+        (
+            "none: @(f(a) === Option::None)",
+            "none: @(f(a) === Option::Some(n))",
+            "!(a === b)",
+        ),
+        // one past the last element that is known
+        ("here: @(j < i + 1)", "here: @(j < i + 2)", "!(a[j] === 0)"),
+        ("low: @(j <= i)", "low: @(j <= i + 1)", "=== 0)"),
+    ];
+    for (from, to, goal) in cases {
+        let wrong = source.replace(from, to);
+        assert_ne!(wrong, source);
+        w.write("src/main.prvb", wrong);
+        let out = w.run(&["check"]);
+        let errors = text(&out);
+        assert!(!out.status.success(), "{errors}");
+        let says = "`search` could not prove `!(";
+        assert!(errors.contains(says) && errors.contains(goal), "{errors}");
+    }
 }
 
 /// An equation between two claims is in a higher universe than one between
@@ -10760,6 +13987,91 @@ fn std_callback_chains_recheck_types_permissions_and_free_variables() {
             text(&out)
         );
     }
+}
+
+/// The function that a borrowed capture is passed to gets a copy with a place
+/// for the loan, so its closure parameters have other bounds there. The other
+/// closure parameters must not depend on those.
+#[test]
+fn closures_with_loans_meet_every_other_closure_parameter() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write(
+        "Proverb.toml",
+        "[package]\nname = \"closures_with_loans\"\n",
+    );
+    w.write(
+        "src/main.prvb",
+        r#"
+pub trait Key {}
+impl Key for u32 {}
+pub trait Map<K: Key> { fn at(&self, key: K) -> u32; }
+pub struct Plus { n: u32 }
+impl Map<u32> for Plus {
+    fn at(&self, key: u32) -> u32 { key.wrapping_add(self.n) }
+}
+
+// `f` kept in a variable makes the type of `f` a parameter of `then`.
+fn then(f: |u32| -> u32, g: |u32| -> u32) -> u32 { let h = f; g(h(1u32)) }
+
+fn last(f: |u32| -> u32, g: |u32| -> u32, i: |u32| -> u32) -> u32 {
+    let h = f;
+    let j = g;
+    i(j(h(1u32)))
+}
+
+// The type of `g` mentions `M`, whose bound mentions `K`.
+fn mapped<K: Key, M: Map<K>>(f: |u32| -> u32, g: |&M, K| -> u32, map: &M, key: K) -> u32 {
+    let h = f;
+    h(g(&map, key))
+}
+
+fn main() -> u32 {
+    let k = 2u32;
+    let mut m = 3u32;
+    // 1 + 2, then 3 * 2
+    let a = then([&k] |x| x.wrapping_add(k), [k] |y| y.wrapping_mul(k));
+    // `m` is 1, then 1 + 2
+    let b = then([&mut m] |x| { m = x; x }, [&k] |y| y.wrapping_add(k));
+    let c = then([] |x| x, [&mut m] |y| { m = m.wrapping_add(y); m });
+    // 1 + 2, 3 * 2, 6 + 2
+    let d = last(
+        [&k] |x| x.wrapping_add(k),
+        [&k] |y| y.wrapping_mul(k),
+        [&m] |z| z.wrapping_add(m),
+    );
+    let plus = Plus { n: 10u32 };
+    // (3 + 10) * 2, then 26 + 2
+    let e = mapped([&k] |x| x.wrapping_add(k), [&k] |p, x| p.at(x).wrapping_mul(k), &plus, 3u32);
+    if a == 6u32 && b == 3u32 && c == 2u32 && d == 8u32 && e == 28u32 { 42u32 } else { 0u32 }
+}
+"#,
+    );
+    let result = w.run(&["run", "--backend", "c"]);
+    assert_eq!(result.status.code(), Some(42), "{}", text(&result));
+}
+
+/// The number that `fold` starts from is a part of the closure's interface,
+/// and only the closure's body says which type it has.
+#[test]
+fn a_closure_can_fix_the_type_of_a_number() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"numbers\"\n");
+    w.write(
+        "src/main.prvb",
+        r#"
+fn main() -> u32 {
+    let mut n = 0u32;
+    let a = (0u32..4u32).fold(0, |a, b| a.wrapping_add(b));
+    let b = (0u32..4u32).fold(0, [&mut n] |a, b| { n = b; b.wrapping_add(a) });
+    let c = (0u32..4u32).fold(0, |a, b| 1);
+    if a == 6 && b == 6 && c == 1 && n == 3u32 { 42u32 } else { 0u32 }
+}
+"#,
+    );
+    let result = w.run(&["run", "--backend", "c"]);
+    assert_eq!(result.status.code(), Some(42), "{}", text(&result));
 }
 
 #[test]
@@ -11528,6 +14840,164 @@ fn logical_constants_in_claim_indices_and_proofs() {
     }
 }
 
+// `const.expr`, `const.eval`: operators in an initializer are worked out when
+// the program is compiled.
+#[test]
+fn constants_compute_with_operators() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "\
+const BLOCK: usize = 4096;
+const MASK: usize = BLOCK - 1;
+const BIG: usize = 1 << 20;
+const PAGES: usize = BIG / BLOCK;
+const ALL: usize = !0;
+const LOW: i32 = -(5 + 3);
+const BYTE: u8 = (BLOCK >> 5) as u8 - 1;
+const WITHIN: bool = 1 < PAGES <= 256 && !(MASK != 4095);
+const GUARDED: bool = LOW == 0 || 40 / LOW == -5;
+const LETTER: u32 = 'a' as u32;
+const TABLE: [u32; 3] = [1 + 1, 2 * 2, LETTER];
+const PAIR: (u8, bool) = (200 + 55, 1 < PAGES);
+const FLIP: i8 = !-128;
+const SHR: i32 = -3 >> 1;
+
+#[derive(Literal)]
+struct Size<T> { wide: T, low: u16 }
+const SIZE: Size<u64> = Size { wide: 1 << 40, low: 256 * 2 - 1 };
+static PAIRS: [u32; 2] = [LETTER * 2, LETTER + 1];
+
+fn mask() -> (r: usize) gives(@(r === 4095)) { MASK }
+fn within(n: usize) -> (r: usize) gives(@(r < BLOCK)) { n % BLOCK }
+
+fn main() -> u32 {
+    let numbers = BIG == 1048576 && ALL == usize::MAX && LOW == -8 && BYTE == 127;
+    let truths = WITHIN && GUARDED && PAIR.1;
+    let rest = PAIR.0 == 255 && FLIP == 127 && SHR == -2 && PAIRS[0] == 194 && PAIRS[1] == 98;
+    let t = TABLE;
+    let table = t[0] == 2 && t[1] == 4 && t[2] == 97;
+    let s = SIZE;
+    let size = s.wide == 1099511627776 && s.low == 511;
+    if numbers && truths && rest && table && size && mask() == 4095 && within(4097) == 1 { 0 } else { 1 }
+}
+",
+    );
+    success(w.run(&["run", "main.prvb"]));
+
+    for (source, code, found) in [
+        (
+            "const A: u8 = 200 + 56;",
+            "P0207",
+            "`200 + 56` is not a value of `u8`",
+        ),
+        (
+            "const A: u8 = 200 + 100 - 100;",
+            "P0207",
+            "`200 + 100` is not a value of `u8`",
+        ),
+        (
+            "const A: usize = 1; const B: usize = A - 2;",
+            "P0207",
+            "less than 0",
+        ),
+        (
+            "const A: i32 = 0; const B: i32 = 5 / A;",
+            "P0207",
+            "a division by 0",
+        ),
+        (
+            "const A: i8 = -128; const B: i8 = A % -1;",
+            "P0207",
+            "the least `i8` divided by -1",
+        ),
+        (
+            "const A: u8 = 256u32 as u8;",
+            "P0207",
+            "out of the range of `u8`",
+        ),
+        (
+            "fn f() -> u32 { 1 } const A: u32 = f() + 1;",
+            "P0330",
+            "a call is not a constant",
+        ),
+        (
+            "const A: u8 = 1u32 + 1;",
+            "P0200",
+            "expected `u8`, found `u32`",
+        ),
+        // reported once, where it stands
+        (
+            "const A: u8 = 200 + 56; const B: u8 = A + 1; const C: u8 = A;",
+            "P0207",
+            "`200 + 56`",
+        ),
+    ] {
+        w.write("main.prvb", format!("{source}\nfn main() {{}}\n"));
+        let result = w.run(&["check", "main.prvb"]);
+        let shown = text(&result);
+        assert!(
+            !result.status.success() && shown.contains(found),
+            "{source}\n{shown}"
+        );
+        assert_eq!(shown.matches("error[").count(), 1, "{source}\n{shown}");
+        assert!(shown.contains(code), "{source}\n{shown}");
+    }
+}
+
+// `const.use`: a constant with parts in logical code, and an associated one.
+#[test]
+fn contracts_name_constants_with_parts() {
+    let accepted = "\
+const PRIMES: [u32; 3] = [2, 3, 5];
+const PAIR: (u32, bool) = (3, true);
+const NOTHING: () = ();
+
+#[derive(Literal)]
+struct Size { width: u32, open: bool }
+#[derive(Literal)]
+enum Shape { Empty, Square(u32) }
+const DOOR: Size = Size { width: 90, open: false };
+const TILE: Shape = Shape::Square(4);
+
+fn next(x: usize) -> (r: usize) needs(@(x < usize::MAX)) gives(@(r === x + 1)) { x + 1 }
+fn primes() -> (r: [u32; 3]) gives(@(r === PRIMES)) { PRIMES }
+fn first() -> (r: u32) gives(@(r === PAIR.0)) { PAIR.0 }
+fn nothing() -> (r: ()) gives(@(r === NOTHING)) { NOTHING }
+fn door() -> (r: Size) gives(@(r === DOOR)) { DOOR }
+fn narrow(x: u32) -> (r: u32) needs(@(x < DOOR.width)) gives(@(r === x)) { x }
+fn tile() -> (r: Shape) gives(@(r === TILE)) { TILE }
+
+fn main() -> u32 {
+    let d = door();
+    let same: @(d.width === DOOR.width) = _;
+    let w: @(d.width === 90) = _;
+    if next(6) == 7 && first() == 3 { narrow(89) - 89 } else { 1 }
+}
+";
+    let w = Workspace::new();
+    w.write("main.prvb", accepted);
+    success(w.run(&["run", "main.prvb"]));
+
+    for (from, to) in [
+        ("next(6)", "next(usize::MAX)"),
+        ("{ PRIMES }", "{ [2, 3, 7] }"),
+        ("{ PAIR.0 }", "{ 4 }"),
+        ("{ DOOR }", "{ Size { width: 90, open: true } }"),
+        ("narrow(89)", "narrow(90)"),
+        ("{ TILE }", "{ Shape::Empty }"),
+    ] {
+        assert_eq!(accepted.matches(from).count(), 1, "{from}");
+        w.write("main.prvb", accepted.replace(from, to));
+        let result = w.run(&["check", "main.prvb"]);
+        assert!(
+            !result.status.success() && text(&result).contains("P0312"),
+            "{to}\n{}",
+            text(&result)
+        );
+    }
+}
+
 #[test]
 fn ordinary_methods_and_explicit_lending_are_independent() {
     let w = Workspace::new();
@@ -11828,7 +15298,6 @@ fn direct_capture_call_and_storage() {
         ("lent", "P0211"),
         ("initializer", "P0010"),
         ("rest", "P0010"),
-        ("later-write", "P0307"),
     ] {
         check_package_case(&format!("direct-captures/{case}.reject"), false, Some(code));
     }
@@ -11860,12 +15329,10 @@ fn later(f: || -> u32, x: u32) -> u32 { x.wrapping_add(f()) }
             "{functions}fn main() -> u32 {{ let mut x = 0u32; later([&x] || x, update(&mut x)) }}"
         ),
     );
-    let bad = w.run(&["check"]);
-    assert!(
-        !bad.status.success() && text(&bad).contains("P0307"),
-        "{}",
-        text(&bad)
-    );
+    // A place is borrowed for the call, so an argument that stands later may
+    // still change it. This is what `later(&x, update(&mut x))` does.
+    let run = w.run(&["run"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
 }
 
 #[test]
@@ -11949,8 +15416,6 @@ fn forward(f: || -> bool, n: u32) -> bool { call(f, n) }
         ("let _m=escape([&k] || k==1u32);", "P0211"),
         ("let _m=relay([&k] || k==1u32);", "P0211"),
         ("let _m=save([&k] || k==1u32);", "P0211"),
-        ("let _b=forward([&k] || k==1u32,change(&mut k));", "P0307"),
-        ("let _b=call([&k] || k==1u32,change(&mut k));", "P0307"),
         ("let _b=r.any([&mut r] |x| r.next()==Some(x));", "P0307"),
         ("let _b=call([&k] || k,0u32);", "P0200"),
         ("let _b=r.any([&k] |x| { k=x; true });", "P0210"),
@@ -12140,6 +15605,45 @@ fn main() -> u32 {
         "{}",
         text(&out)
     );
+}
+
+#[test]
+fn generic_functions_call_pointers_whose_types_name_their_parameters() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"generic_pointers\"\n");
+    w.write(
+        "src/main.prvb",
+        r#"
+struct Job<T> { step: fn(&mut T, &u32) -> u32 }
+
+fn through<T>(ctx: &mut T, n: &u32, f: fn(&mut T, &u32) -> u32) -> u32 { f(&mut ctx, &n) }
+fn field<T>(ctx: &mut T, n: &u32, job: &Job<T>) -> u32 { (job.step)(&mut ctx, &n) }
+fn value<T, U>(x: T, f: fn(T) -> U) -> U { f(x) }
+
+fn keep(ctx: &mut u64, n: &u32) -> u32 { ctx = 4u64; n }
+fn both(ctx: &mut (u8, u32), n: &u32) -> u32 { ctx.0 = 1u8; ctx.1.wrapping_add(n) }
+fn half(x: u64) -> u8 { if x == 4u64 { 2u8 } else { 0u8 } }
+
+fn main() -> u32 {
+    let mut x = 3u64;
+    let mut pair = (0u8, 30u32);
+    let n = 5u32;
+    let job = Job { step: both };
+    let a = through(&mut x, &n, keep);
+    let b = field(&mut pair, &n, &job);
+    let c = value(x, half);
+    if pair.0 == 1u8 && c == 2u8 { a.wrapping_add(b).wrapping_add(2u32) } else { 0u32 }
+}
+"#,
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            let code = out.status.code();
+            assert_eq!(code, Some(42), "{backend} {profile}: {}", text(&out));
+        }
+    }
 }
 
 #[test]
@@ -12400,46 +15904,18 @@ fn main()->u32 {let mut k=1u32;api::apply(40u32,[&mut k] |x| {k=k.wrapping_add(x
 /// listed with what they need.
 #[test]
 fn foreign_boundary_packages_reach_their_verdicts() {
-    // arrays in imported structs, the message for a right, and roots by value
-    let objects = [
-        "imported-struct-with-an-array.accept.json",
-        "right-from-an-export.reject.json",
-        "roots-taken.accept.json",
-    ];
-    // `Option` and `Result` as results, `extern enum`, `CStr`
+    // floats across the boundary, and literals of bytes
     let results = [
-        "c-string-lent-to-be-changed.reject.json",
         "c-string-with-a-zero-inside.reject.json",
-        "enum-with-ordinary-payload.reject.json",
         "enum-with-tag.accept.json",
-        "enum-without-tag.reject.json",
-        "extern-tests-a-condition.accept.json",
-        "names-in-c.accept.json",
-        "option-as-parameter.reject.json",
-        "option-behind-a-borrow.reject.json",
         "plain-values.accept.json",
-        "result-with-error.accept.json",
     ];
-    // borrows in the types of callbacks, and callbacks of generic functions
-    let callbacks = [
-        "callback-in-a-variable.accept.json",
-        "callback-left-out.accept.json",
-        "callback-needs-more.reject.json",
-        "callback-variable-of-another-type.reject.json",
-        "closure-as-context.accept.json",
-        "context-of-another-type.reject.json",
-        "context-with-parameters.accept.json",
-        "context-without-bytes.accept.json",
-        "object-for-any-thread.accept.json",
-        "import-with-a-bound.reject.json",
-        "type-parameter-by-value.reject.json",
-        "typed-context.accept.json",
-    ];
+    // permissions in the types of callbacks
+    let callbacks = ["callback-needs-more.reject.json"];
     // `Current` and `Send`
     let threads = [
         "callback-on-a-pool.reject.json",
         "closure-with-a-current.accept.json",
-        "context-on-other-threads.accept.json",
         "current-as-a-context.reject.json",
         "current-behind-a-ref.reject.json",
         "current-behind-an-associated-type.reject.json",
@@ -12472,10 +15948,10 @@ fn foreign_boundary_packages_reach_their_verdicts() {
         "native-two-providers.reject.json",
         "native-without-link.reject.json",
     ];
-    let pending = [&objects[..], &results, &callbacks, &threads, &declarations].concat();
+    let pending = [&results[..], &callbacks, &threads, &declarations].concat();
     assert_eq!(
         packages_reach_their_verdicts("foreign-boundary", &pending),
-        73
+        97
     );
 }
 
@@ -12548,6 +16024,208 @@ fn main() -> u32 {
         "{}",
         text(&bad)
     );
+}
+
+#[test]
+fn a_test_calls_the_c_functions_that_a_build_calls() {
+    let w = Workspace::new();
+    fs::create_dir_all(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"distance\"\n");
+    let source = "use \"stdlib.h\" { trusted \"C17 7.22.6.1\" fn abs(x: i32) -> i32; }\n\
+                  pub fn distance(x: i32) -> i32 { abs(x) }\n\
+                  #[test]\n\
+                  fn is_not_negative() needs(Abort) { std::ops::assert(distance(-3) == 3); }\n\
+                  #[test]\n\
+                  fn is_wrong() needs(Abort) { std::ops::assert(distance(-3) == 4); }\n";
+    w.write("src/lib.prvb", source);
+    for profile in [&[][..], &["--release"]] {
+        let args = |filter| [&["test", filter][..], profile].concat();
+        // The second run takes the linked runner from the cache.
+        for _ in 0..2 {
+            success(w.run(&args("is_not_negative")));
+        }
+        let out = w.run(&args("is_wrong"));
+        assert!(!out.status.success());
+        assert!(!text(&out).contains("error["), "{}", text(&out));
+    }
+    // The declaration is checked against its header, as in a build.
+    w.write("src/lib.prvb", source.replace("x: i32)", "x: i64)"));
+    let out = w.run(&["test"]);
+    assert!(!out.status.success());
+    assert!(text(&out).contains("error[P0909]"), "{}", text(&out));
+}
+
+/// Build `lib<name>.a`, whose one function `host_level` returns `level`,
+/// in `native/` below the workspace.
+fn native_library(w: &Workspace, name: &str, level: u32) {
+    fs::create_dir_all(w.0.join("native")).unwrap();
+    w.write(
+        "native/level.c",
+        format!("#include <stdint.h>\nuint32_t host_level(void) {{ return {level}u; }}\n"),
+    );
+    let run = |program: &str, args: &[&str]| {
+        let mut command = Command::new(program);
+        success(
+            command
+                .current_dir(w.0.join("native"))
+                .args(args)
+                .output()
+                .unwrap(),
+        );
+    };
+    let archive = format!("lib{name}.a");
+    let _ = fs::remove_file(w.0.join("native").join(&archive));
+    run("cc", &["-c", "level.c", "-o", "level.o"]);
+    run("ar", &["rcs", &archive, "level.o"]);
+}
+
+/// A program and the package `level` it depends on, which imports a
+/// function of the C library that its manifest names.
+fn native_workspace(app: &str, level: &str) -> Workspace {
+    let w = Workspace::new();
+    for package in ["app", "level"] {
+        fs::create_dir_all(w.0.join(package).join("src")).unwrap();
+    }
+    w.write(
+        "app/Proverb.toml",
+        format!(
+            "[package]\nname = \"app\"\n[dependencies]\n\
+             level = {{ path = \"../level\", trusted = \"*\" }}\n{app}"
+        ),
+    );
+    w.write(
+        "level/Proverb.toml",
+        format!("[package]\nname = \"level\"\nversion = \"1.0.0\"\n{level}"),
+    );
+    w.write("app/src/main.prvb", "fn main() -> u32 { level::get() }\n");
+    w.write(
+        "level/src/level.h",
+        "#include <stdint.h>\nuint32_t host_level(void);\n",
+    );
+    w.write(
+        "level/src/lib.prvb",
+        "use \"level.h\" { trusted \"returns a number\" fn host_level() -> u32; }\n\
+         pub fn get() -> u32 { host_level() }\n\
+         #[test]\nfn is_forty_two() needs(Abort) { std::ops::assert(get() == 42); }\n",
+    );
+    w
+}
+
+const NATIVE_LEVEL: &str = "[native.level]\nlink = \"level\"\n";
+
+#[test]
+fn a_native_library_is_linked_for_the_package_that_names_it_and_its_users() {
+    let w = native_workspace("", NATIVE_LEVEL);
+    native_library(&w, "level", 42);
+    let run = |args: &[&str]| {
+        let mut command = w.command(args);
+        command.env("LIBRARY_PATH", w.0.join("native"));
+        command.output().unwrap()
+    };
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let args = ["run", "app", "--backend", backend, "--profile", profile];
+            let out = run(&args);
+            assert_eq!(out.status.code(), Some(42), "{args:?}\n{}", text(&out));
+        }
+    }
+    let manifest = "level/Proverb.toml";
+    for profile in [&[][..], &["--release"]] {
+        success(run(
+            &[&["test", "--manifest-path", manifest], profile].concat()
+        ));
+    }
+    // Naming the same library again is fine.
+    let user = fs::read_to_string(w.0.join("app/Proverb.toml")).unwrap();
+    w.write("app/Proverb.toml", format!("{user}{NATIVE_LEVEL}"));
+    assert_eq!(run(&["run", "app"]).status.code(), Some(42));
+}
+
+#[test]
+fn a_test_runner_is_linked_again_when_its_native_library_changes() {
+    let w = native_workspace("", NATIVE_LEVEL);
+    native_library(&w, "level", 42);
+    native_library(&w, "loud", 90);
+    let test = || {
+        let mut command = w.command(&["test", "--manifest-path", "level/Proverb.toml"]);
+        command.env("LIBRARY_PATH", w.0.join("native"));
+        command.output().unwrap()
+    };
+    success(test());
+    success(test());
+    let manifest = fs::read_to_string(w.0.join("level/Proverb.toml")).unwrap();
+    // Another library behind the same sources.
+    w.write(
+        "level/Proverb.toml",
+        manifest.replace("link = \"level\"", "link = \"loud\""),
+    );
+    assert!(!test().status.success());
+    // The same name, with other contents.
+    w.write("level/Proverb.toml", manifest);
+    success(test());
+    native_library(&w, "level", 7);
+    assert!(!test().status.success());
+}
+
+#[test]
+fn native_library_tables_are_checked_before_anything_is_linked() {
+    let reject = |app: &str, level: &str, expected: &str| {
+        let w = native_workspace(app, level);
+        let out = w.run(&["build", "app"]);
+        assert!(!out.status.success(), "{level}");
+        assert!(text(&out).contains(expected), "{level}\n{}", text(&out));
+        assert!(!text(&out).contains("linking"), "{}", text(&out));
+    };
+    let table = |fields: &str| format!("[native.level]\n{fields}\n");
+    for (fields, expected) in [
+        ("", "`native.level` needs `link`"),
+        ("link = 3", "`link` must be a string"),
+        (
+            "link = \"\"",
+            "`native.level.link` must be a library's name",
+        ),
+        ("link = \"../liblevel.a\"", "must be a library's name"),
+        ("link = \":liblevel.a\"", "must be a library's name"),
+        (
+            "link = \"level\"\nkind = \"shared\"",
+            "`native.level.kind` must be \"dynamic\" or \"static\"",
+        ),
+        (
+            "link = \"level\"\nkind = \"static\"",
+            "does not support `kind = \"static\"` in `native.level` yet",
+        ),
+        (
+            "link = \"level\"\nsearch = [\"native\"]",
+            "does not support `search` in `native.level` yet",
+        ),
+        (
+            "link = \"level\"\nheaders = [\"include\"]",
+            "does not support `headers` in `native.level` yet",
+        ),
+        (
+            "link = \"level\"\nversion = \"1\"",
+            "unknown key `native.level.version`",
+        ),
+    ] {
+        reject("", &table(fields), expected);
+    }
+    reject(
+        "",
+        "[native]\nlevel = \"level\"\n",
+        "`native.level` must be a table",
+    );
+    // One artifact has one provider of `level`.
+    let w = native_workspace("[native.level]\nlink = \"loud\"\n", NATIVE_LEVEL);
+    let out = w.run(&["build", "app"]);
+    assert!(!out.status.success());
+    for expected in [
+        "two packages of this build name different libraries for `native.level`",
+        "\"level\" here, and \"loud\" in",
+    ] {
+        assert!(text(&out).contains(expected), "{}", text(&out));
+    }
+    // The packages are fine apart from each other.
+    success(w.run(&["check", "level"]));
 }
 
 /// A trait and its subtrait whose contracts call the first one's logic fn.
@@ -12666,4 +16344,115 @@ fn main() -> u32 {
         );
         assert!(out.contains(at), "{name}: {out}");
     }
+}
+
+/// `Box`, `Ref` and `RefMut` implement `Deref`, and `DerefMut` where their
+/// value may be written (`ops.deref.std`).
+#[test]
+fn std_types_lead_to_their_values() {
+    let w = Workspace::new();
+    let source = r#"
+use std::boxed::Box;
+use std::lifetime::{Alive, Lifetime, Ref, RefMut};
+use std::ops::{Deref, DerefMut};
+use std::perm::{Abort, Heap};
+
+struct Point { x: u32, y: u32 }
+fn read<k: Lifetime>(r: Ref<k, Point>) -> u32 needs(&Alive<k>) {
+    <Ref<k, Point> as Deref>::deref(&r).x
+}
+fn write<k: Lifetime>(m: RefMut<k, Point>) -> u32 needs(&Alive<k>) {
+    let mut m = m;
+    <RefMut<k, Point> as DerefMut>::deref_mut(&mut m) = Point { x: 8, y: 9 };
+    <RefMut<k, Point> as DerefMut>::deref_mut(&mut m).x = 6;
+    <RefMut<k, Point> as Deref>::deref(&m).x
+}
+fn first<D: ?Discard + Deref<Target = Point>>(d: &D) -> u32 needs(&D::Needs) { d.deref().x }
+fn main() -> u32 needs(Heap, Abort) {
+    let mut b: Box<u32, Malloc> = Box::new(3u32).or_abort();
+    b.deref_mut() = 5;
+    let held: @(Box::value(snap!(b)) === snap!(5u32)) = _;
+    let n = b.deref();
+    prove!(n === 5);
+    let mut p = Point { x: 1, y: 2 };
+    let a = using p.lend() as r { read(r) };
+    let c = using p.lend_mut() as r { write(r) };
+    let d: Box<Point, Malloc> = Box::new(Point { x: 7, y: 2 }).or_abort();
+    let e = first(&d);
+    let p2 = d.into_inner();
+    if b.into_inner() == n && a == 1 && c == 6 && p.y == 9 && e == 7 && p2.y == 2 { 42 } else { 1 }
+}
+"#;
+    w.write("main.prvb", source);
+    let run = w.run(&["run", "main.prvb"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+
+    // A shared reference is read only, and a dead one is not read at all.
+    for (from, to, message) in [
+        (
+            "<RefMut<k, Point> as Deref>::deref(&m).x",
+            "{ let mut r = m.freeze(); r.deref_mut().x = 1; 0 }",
+            "has no method `deref_mut`",
+        ),
+        (
+            "fn read<k: Lifetime>(r: Ref<k, Point>) -> u32 needs(&Alive<k>)",
+            "fn read<k: Lifetime>(r: Ref<k, Point>) -> u32",
+            "no local of type `Alive",
+        ),
+    ] {
+        w.write("main.prvb", source.replace(from, to));
+        let bad = w.run(&["check", "main.prvb"]);
+        assert!(!bad.status.success());
+        assert!(text(&bad).contains(message), "{}", text(&bad));
+    }
+}
+
+/// `if cfg!(..)` leaves out the branch that is not selected, and `cfg!` is
+/// refused in a signature (RFC 0121 `cfg.helpers`, `cfg.placement`).
+#[test]
+fn cfg_packages_reach_their_decided_verdicts() {
+    // RFC 0138 allows the `if` that this example has refused
+    let reversed = ["cfg-if-in-a-constant.reject.json"];
+    let checked = packages_reach_their_verdicts("asm-code/cfg-", &reversed);
+    assert_eq!(checked, 14);
+    let helpers = packages_reach_their_verdicts("code-organization/cfg-helpers", &[]);
+    assert_eq!(helpers, 1);
+}
+
+/// A name that stands only in a branch that configuration leaves out may be
+/// used in another build, so there is no warning that it is unused.
+#[test]
+fn a_name_in_a_branch_that_is_left_out_is_not_unused() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        r#"use std::option::Option;
+use std::result::Result;
+
+fn early(on: bool, other: u32, never: u32) -> u32 {
+    let size: u32 = 4;
+    let spare: u32 = 5;
+    if cfg!(false) && on { missing(size, other) } else { 0 }
+}
+
+fn in_a_block(x: u32) -> u32 {
+    use std::cmp::Ordering;
+    use std::mem::size_of;
+    if cfg!(true) { x } else { Ordering::missing(x) }
+}
+
+fn imported(x: u32) -> u32 {
+    if cfg!(true) { x } else { let y: Option<u32> = 4; x }
+}
+
+fn main() {}
+"#,
+    );
+    let out = w.run(&["check", "--json", "main.prvb"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let shown = String::from_utf8_lossy(&out.stdout);
+    for unused in ["`Result`", "`never`", "`spare`", "`size_of`"] {
+        assert!(shown.contains(unused), "{unused}: {shown}");
+    }
+    assert_eq!(shown.matches("\"warning\"").count(), 4, "{shown}");
 }

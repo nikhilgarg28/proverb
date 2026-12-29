@@ -57,6 +57,9 @@ def IMode.name : IMode → String
 which types and instances are identified (`RTy` of the compiler). -/
 inductive RTy where
   | int (bits : Nat) (signed : Bool)
+  /-- `usize` and `isize`: laid out as the integers of the target's width,
+  and types of their own, so that code at one is not code at the other. -/
+  | size (bits : Nat) (signed : Bool)
   | bool
   | char
   | float (w : Nat)
@@ -69,6 +72,8 @@ inductive RTy where
   | package (payload : RTy) (groups : List (List String))
   | named (name : String) (args : List RTy)
   | fnPtr (ps : List (IMode × RTy)) (r : RTy)
+  /-- The address of a function that foreign code calls. -/
+  | externFn (ps : List (IMode × RTy)) (r : RTy)
   | never
   /-- A const argument, which only an application of a declaration holds. -/
   | const (n : Nat)
@@ -82,6 +87,11 @@ inductive RTy where
   pointer (`IOperand.isPointer`) and the records of `n` type arguments
   (issues/witness-table-dictionaries.md, R1). -/
   | record (n : Nat)
+  /-- What foreign code gets for a result of an enum such as `Option`
+  (`foreign.result`): a tag of one byte, then the payloads. -/
+  | cResult (t : RTy)
+  /-- The union of the payloads that such a result has. -/
+  | cPayload (t : RTy)
   deriving BEq, Inhabited
 
 def RTy.isRuntime : RTy → Bool
@@ -90,6 +100,7 @@ def RTy.isRuntime : RTy → Bool
 
 partial def RTy.show : RTy → String
   | .int b s => (if s then "i" else "u") ++ toString b
+  | .size _ s => if s then "isize" else "usize"
   | .bool => "bool"
   | .char => "char"
   | .float w => s!"f{w}"
@@ -103,15 +114,20 @@ partial def RTy.show : RTy → String
     "Any<|" ++ ", ".intercalate (groups.map ("+".intercalate ·)) ++ "| " ++ payload.show ++ ">"
   | .named n [] => n
   | .named n as => n ++ "<" ++ ", ".intercalate (as.map RTy.show) ++ ">"
-  | .fnPtr ps r =>
-    let p := fun (m, t) => (match m with
-      | .value => "" | .shared => "&" | .mutable => "&mut ") ++ RTy.show t
-    "fn(" ++ ", ".intercalate (ps.map p) ++ ") -> " ++ r.show
+  | .fnPtr ps r => "fn" ++ showSig ps r
+  | .externFn ps r => "extern fn" ++ showSig ps r
   | .never => "!"
   | .const n => toString n
   | .erased => "_"
   | .table t => s!"table {t}"
   | .record n => s!"record {n}"
+  | .cResult t => s!"result {t.show}"
+  | .cPayload t => s!"payload {t.show}"
+where
+  showSig (ps : List (IMode × RTy)) (r : RTy) : String :=
+    let p := fun (m, t) => (match m with
+      | .value => "" | .shared => "&" | .mutable => "&mut ") ++ RTy.show t
+    "(" ++ ", ".intercalate (ps.map p) ++ ") -> " ++ r.show
 
 def unsupported (what : String) : String := s!"the compiler does not support {what} yet"
 
@@ -141,7 +157,7 @@ def packageGroups (P : Kernel.Program) (bs : List (List (String × List Kernel.T
 
 /-- The runtime type of a closed, normalized core type. -/
 partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
-  | .int w s _ => pure (.int w s)
+  | .int w s size => pure (if size then .size w s else .int w s)
   | .bool => pure .bool
   | .char => pure .char
   | .float w => pure (.float w)
@@ -162,16 +178,67 @@ partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
       return rt
     else throw (unsupported "a named type that is not a struct or an enum")
   | .fnPtr ms ps r => return .fnPtr ((ms.map IMode.ofMode).zip (← ps.mapM (rty P))) (← rty P r)
-  | .externFn .. => throw (unsupported "a C function pointer")
+  | .externFn ms ps r => return .externFn ((ms.map IMode.ofMode).zip (← ps.mapM (rty P))) (← rty P r)
   | .assoc .. => throw (unsupported "an associated type with no implementation")
   | .never => pure .never
   | .param _ => throw (unsupported "an unsubstituted type parameter")
-  | .logical _ | .any _ _ (.logical _) => pure .erased
+  | .logical .. | .any _ _ (.logical ..) => pure .erased
   | .any bs _ body => return .package (← rty P body) (← packageGroups P bs)
+
+/-- Whether a runtime type leaves out a type that has no value at run time,
+at any depth: then distinct core types have it. -/
+partial def RTy.hides : RTy → Bool
+  | .erased => true
+  | .ptr t | .array t _ | .slice t | .package t _ => t.hides
+  | .tuple ts .. | .named _ ts => ts.any RTy.hides
+  | .fnPtr ps r => ps.any (·.2.hides) || r.hides
+  | _ => false
+
+def instanceName (g : String) (keys : List RTy) (chosen : List String := []) : String :=
+  if keys.isEmpty then g else
+    let by' := if chosen.isEmpty then "" else "; " ++ ", ".intercalate chosen
+    g ++ "<" ++ ", ".intercalate (keys.map RTy.show) ++ by' ++ ">"
+
+mutual
+
+/-- The implementations that tell apart the instances of one definition at
+closed types `ts`, with the evidence `es` for its bounds there. The runtime
+types do, unless one of them leaves out a type: an implementation chosen for
+that type may still run. What a body does depends on such a type only
+through evidence: its own, and that which a type it names carries
+(`core.check.evidence`). -/
+partial def chosen (P : Kernel.Program) (ts : List Kernel.Ty) (es : List Kernel.Ev) :
+    Except String (List String) := do
+  if !(← ts.mapM (rty P)).any RTy.hides then return []
+  return (← ts.mapM (chosenIn P)).flatten ++ (← es.filterMapM (chosenBy P))
+
+/-- The implementations in the evidence that the type `t` carries. -/
+partial def chosenIn (P : Kernel.Program) (t : Kernel.Ty) : Except String (List String) := do
+  match t with
+  | .ptr u | .array u _ | .slice u | .any _ _ u => chosen P [u] []
+  | .tuple ts .. => chosen P ts []
+  | .fnPtr _ ps r => chosen P (ps ++ [r]) []
+  | .named _ ts _ es => chosen P ts es
+  | _ => pure []
+
+/-- The implementation `e` names, at its types. -/
+partial def chosenBy (P : Kernel.Program) (e : Kernel.Ev) : Except String (Option String) := do
+  match e with
+  | .impl name ts _ reqs =>
+    pure (some (instanceName name (← ts.mapM (rty P)) (← chosen P ts reqs)))
+  | .bound .. => pure none
+
+end
+
+/-- The name of `g` at closed types, which tells its instances apart. -/
+def closedName (P : Kernel.Program) (g : String) (ts : List Kernel.Ty) (es : List Kernel.Ev := []) :
+    Except String String := do
+  pure (instanceName g (← ts.mapM (rty P)) (← chosen P ts es))
 
 /-- The core type of a runtime type: what is needed to lay it out. -/
 partial def RTy.toTy : RTy → Kernel.Ty
   | .int b s => .int b s false
+  | .size b s => .int b s true
   | .bool => .bool
   | .char => .char
   | .float w => .float w
@@ -183,12 +250,16 @@ partial def RTy.toTy : RTy → Kernel.Ty
   | .package payload groups =>
     .any (groups.map fun g => (g.map (·, []), false)) [] payload.toTy
   | .named n as => .named n (as.map RTy.toTy) [] []
-  | .fnPtr ps r => .fnPtr (ps.map fun p => match p.1 with
-      | .value => .val | .shared => .shr | .mutable => .mut) (ps.map (·.2.toTy)) r.toTy
+  | .fnPtr ps r => .fnPtr (modes ps) (ps.map (·.2.toTy)) r.toTy
+  | .externFn ps r => .externFn (modes ps) (ps.map (·.2.toTy)) r.toTy
   | .never => .never
   | .const n => .const (.lit n)
-  | .erased => .logical .none
-  | .table _ | .record _ => panic! "a member table or a record is no type argument"
+  | .erased => .logical .none .plain
+  | .table _ | .record _ | .cResult _ | .cPayload _ =>
+    panic! "no type argument is a type that only erasure makes"
+where
+  modes (ps : List (IMode × RTy)) : List Mode := ps.map fun p => match p.1 with
+    | .value => .val | .shared => .shr | .mutable => .mut
 
 /-! ## The IR, as trees -/
 
@@ -205,6 +276,9 @@ inductive IType where
   | array (t : IType) (n : Nat)
   | slice (t : IType)
   | fnPtr (ps : List (IMode × IType)) (r : IType)
+  /-- The address of a function that foreign code calls (`fn.pointer.extern`).
+  It is only passed on, so nothing depends on its signature. -/
+  | foreignFn
   deriving BEq, Inhabited
 
 inductive Index where
@@ -236,6 +310,8 @@ structure IPlace where
 inductive IOperand where
   | read (p : IPlace)
   | function (name : String)
+  /-- The address by which foreign code calls the function. -/
+  | foreignFn (name : String)
   | u32 (n : Nat)
   | integer (bits : Nat) (signed : Bool) (value : Int)
   | bool (b : Bool)
@@ -356,6 +432,8 @@ inductive IStmt where
 structure IFunction where
   name : String
   cAbi : Bool
+  /-- It has no body and is what the address in its first parameter is of. -/
+  through : Bool := false
   params : List (Nat × IMode)
   /-- The least and the greatest value that `needs` allows a parameter, by
   its local, where they are fewer than all of its type's. -/
@@ -375,6 +453,9 @@ structure IProgram where
   enums : List (String × List (String × List IType))
   /-- The enums that store no tag: the unions (`types.union`), by name. -/
   untagged : List String := []
+  /-- The integers that store the tags of the `extern enum`s
+  (`layout.repr.tag`), by the name of the enum. -/
+  tags : List (String × IType) := []
   /-- The structs declared with an alignment (`layout.repr.align`), by name:
   a power of two, in bytes. -/
   aligned : List (String × Nat) := []
@@ -435,6 +516,13 @@ inductive Kind where
   `types[0]`, its arguments type parameters: the drop entry of the records a
   shared body makes for its dynamic types (`lowerSharedGlue`). -/
   | sharedGlue
+  /-- What foreign code calls for an exported function whose result C sees as
+  a struct (`foreign.result`). -/
+  | cResult
+  /-- The call through a pointer of the `extern fn` type `types[0]`: a function
+  without a body that takes the address and then the arguments, and calls what is
+  there with the C ABI. -/
+  | foreignCall
   deriving BEq, Inhabited
 
 /-- A static a lowered function refers to by the key the linker makes it
@@ -447,10 +535,20 @@ inductive Table where
   | record
   deriving BEq, Inhabited
 
-/-- The name of the static of `k` at the runtime type `rt`. -/
-def Table.staticName : Table → RTy → String
-  | .members b, rt => s!"{Print.bound b} table for {rt.show}"
-  | .record, rt => s!"record for {rt.show}"
+/-- `t`, and the implementations that tell it apart from the types of its
+runtime type (`chosen`), with the evidence `es` for a trait. -/
+def shownAt (P : Kernel.Program) (t : Kernel.Ty) (es : List Kernel.Ev) : Except String String := do
+  let by' ← chosen P [t] es
+  pure ((← rty P t).show ++ if by'.isEmpty then "" else "; " ++ ", ".intercalate by')
+
+/-- The name of the static of `k` at the closed type `t`, with the type's
+evidence for a member table's trait. -/
+def Table.staticName (P : Kernel.Program) (k : Table) (t : Kernel.Ty) (es : List Kernel.Ev) :
+    Except String String := do
+  let of ← shownAt P t es
+  pure <| match k with
+    | .members b => s!"{Print.bound b} table for {of}"
+    | .record => s!"record for {of}"
 
 /-- The name of the drop entry of the records of types with no cleanup. -/
 def recordDropNone : String := "$drop.none"
@@ -535,7 +633,8 @@ structure Instance where
   kind : Kind := .inst
   /-- The evidence for the bounds of its type parameters at `types`
   (`core.check.evidence`); for a member table's entry, the receiver's
-  evidence for the trait. Canonical, so the key leaves it out. -/
+  evidence for the trait. The key names it where the types do not decide it
+  (`chosen`). -/
   evidence : List Kernel.Ev := []
 
 /-- An enum that is one pointer and has no tag at some type arguments. -/
@@ -685,16 +784,12 @@ def newLocal (name : String) (t : RTy) : FxM Nat := do
 def temp (t : RTy) : FxM Nat := do
   newLocal s!"$t{(← get).locals.size}" t
 
-def instanceName (g : String) (keys : List RTy) : String :=
-  if keys.isEmpty then g else g ++ "<" ++ ", ".intercalate (keys.map RTy.show) ++ ">"
-
 /-- The instance of a function at type arguments. A primitive operation has
 none: its calls are machine operations (`intrinsic`). -/
 def callee (g : String) (types : List Kernel.Ty) (evidence : List Kernel.Ev := []) : FxM String := do
   if (P.fns.lookup g).any (·.intrinsic.isSome) then
     throw (EraseError.of (unsupported "a primitive operation used as a function value"))
-  let keys ← types.mapM (rtyM P)
-  let key := instanceName g keys
+  let key ← liftM (closedName P g types evidence)
   let fx ← get
   if !(fx.callees.any (·.key == key)) then
     set { fx with callees := fx.callees.push { name := g, types, key, evidence } }
@@ -748,6 +843,51 @@ def enumVariants (t : Kernel.Ty) : Except String (List (String × List Kernel.Ty
     | none => .error (unsupported "a variant of a value that is not an enum")
   | _ => .error (unsupported "a variant of a value that is not an enum")
 
+/-- Foreign code gets a struct for a value of `t`: an enum such as `Option`
+(`Kernel.isTagged`) that is not itself one pointer that may be null
+(`foreign.result`). -/
+def isCStruct (t : RTy) : Except String Bool := do
+  let .named n _ := t | pure false
+  if !(P.enums.any fun e => e.name == n && Kernel.isTagged e) then return false
+  let isPointer : Kernel.Ty → Bool
+    | .ptr _ | .externFn .. => true
+    | .named n .. => P.structs.any fun s =>
+        s.name == n && (Kernel.ownsForeign s || Kernel.ownsObject P s)
+    | _ => false
+  match ← enumVariants P t.toTy with
+  | [(_, []), (_, [held])] | [(_, [held]), (_, [])] => pure (!isPointer held)
+  | [_, _] => pure true
+  | _ => pure false
+
+/-- The payloads that C sees, each with the name of its variant: all but `()`. -/
+def cPayloads (t : RTy) : Except String (List (String × RTy)) := do
+  let mut out := []
+  for (v, ts) in ← enumVariants P t.toTy do
+    for held in ts do
+      let held ← rty P held
+      if held.isRuntime && held != .tuple [] then out := out ++ [(v, held)]
+  pure out
+
+/-- The type in which C sees a payload. -/
+def cSeen (held : RTy) : Except String RTy := do
+  pure (if ← isCStruct P held then .cResult held else held)
+
+/-- Foreign code calls a function that converts the result of one of this
+signature. -/
+def convertsResult (sig : FnSig KTm KTy) : Except String Bool := do
+  match sig.ret with
+  | .owned t => if sig.cAbi then isCStruct P (← rty P t) else pure false
+  | _ => pure false
+
+/-- What the name of the function that foreign code calls has behind the name
+of the function that it calls (`Kind.cResult`). -/
+def cResultSuffix : String := "<result>"
+
+/-- The name of every call through a pointer to foreign code
+(`Kind.foreignCall`); `$` keeps it apart from source names, and its type
+argument tells the instances apart. -/
+def foreignCallName : String := "$call"
+
 def runtimePosition (rts : List RTy) (i : Nat) : Nat :=
   (rts.take i).countP RTy.isRuntime
 
@@ -767,7 +907,7 @@ def cleanup (t : Kernel.Ty) : FxM Bool := do
 
 /-- The instance of the drop glue of the closed type `t`. -/
 def glue (t : Kernel.Ty) : FxM String := do
-  let key := instanceName glueName [← rtyM P t]
+  let key ← liftM (closedName P glueName [t])
   let fx ← get
   if !(fx.callees.any (·.key == key)) then
     set { fx with callees := fx.callees.push { name := glueName, types := [t], key, kind := .glue } }
@@ -862,14 +1002,18 @@ partial def anyComponent (test : Kernel.Ty → Bool) (t : Kernel.Ty) : Bool :=
   test t || match t with
   | .ptr u | .array u _ | .slice u => anyComponent test u
   | .tuple ts .. | .named _ ts _ _ | .assoc _ _ ts _ _ => ts.any (anyComponent test)
-  | .fnPtr _ ps r | .externFn ps r => ps.any (anyComponent test) || anyComponent test r
+  | .fnPtr _ ps r | .externFn _ ps r => ps.any (anyComponent test) || anyComponent test r
   | _ => false
 
 /-- Whether a type mentions a type parameter. -/
 def mentionsParam : Kernel.Ty → Bool :=
   anyComponent fun | .param _ => true | _ => false
 
-/-- A key for a type, up to its indices (which do not change a layout). -/
+mutual
+
+/-- A key for a type, up to its indices (which do not change a layout). A
+logical type has one key: the evidence a type carries tells apart those at
+which it behaves differently. -/
 partial def tyKey : Kernel.Ty → String
   | .int w s _ => s!"int {w} {s}"
   | .bool => "bool"
@@ -882,18 +1026,26 @@ partial def tyKey : Kernel.Ty → String
   | .slice t => s!"slice ({tyKey t})"
   | .str => "str"
   | .tuple ts .. => "tuple (" ++ ", ".intercalate (ts.map tyKey) ++ ")"
-  | .named n ts _ _ => s!"named {n} (" ++ ", ".intercalate (ts.map tyKey) ++ ")"
+  | .named n ts _ es =>
+    s!"named {n} (" ++ ", ".intercalate (ts.map tyKey) ++ ") (" ++ ", ".intercalate (es.map evKey) ++ ")"
   | .fnPtr _ ps r => "fn (" ++ ", ".intercalate (ps.map tyKey) ++ s!") {tyKey r}"
-  | .externFn ps r => "extern (" ++ ", ".intercalate (ps.map tyKey) ++ s!") {tyKey r}"
+  | .externFn _ ps r => "extern (" ++ ", ".intercalate (ps.map tyKey) ++ s!") {tyKey r}"
   | .assoc I n ts _ _ => s!"assoc {I} {n} (" ++ ", ".intercalate (ts.map tyKey) ++ ")"
   | .never => "never"
   | .param n => s!"param {n}"
-  | .logical _ => "logical"
+  | .logical .. => "logical"
   | .any bs ls body =>
     let b := bs.map fun (bounds, m) => s!"{m} (" ++ ", ".intercalate (bounds.map fun (I, as) =>
       I ++ " (" ++ ", ".intercalate (as.map tyKey) ++ ")") ++ ")"
     s!"any ({", ".intercalate b}) {ls.length} ({tyKey body})"
 
+/-- A key for evidence, up to indices. -/
+partial def evKey : Kernel.Ev → String
+  | .impl n ts _ rs =>
+    s!"impl {n} (" ++ ", ".intercalate (ts.map tyKey) ++ ") (" ++ ", ".intercalate (rs.map evKey) ++ ")"
+  | .bound t k via => s!"bound ({tyKey t}) {k} {via}"
+
+end
 
 def bytePtr : RTy := .ptr (.int 8 false)
 
@@ -919,6 +1071,35 @@ def boundAt (b : Kernel.Bound) (params : List Kernel.TyParam) (s : List (String 
 first path of supertraits to it (`core.check.evidence`). -/
 def broughtEv (p : Kernel.TyParam) (es : List Kernel.Ev) (b : Kernel.Bound) : Option Kernel.Ev :=
   P.broughtEv p es fun c => c.trait == b.trait && c.args.map (normTy P) == b.args
+
+/-- Whether a place of this type, or of a part of this tuple of places, is held
+as a descriptor. -/
+partial def hasDescriptor (t : Kernel.Ty) : Bool :=
+  match t with
+  | .tuple ts .. => ts.any hasDescriptor
+  | t => match descriptor P t with
+    | .ok has => has
+    | .error _ => true
+
+/-- Whether a shared body can have `types` for `params`, whose bounds they meet
+by `evidence` (the compiler's `Cx::fits_shared`). It holds a place of its
+parameter's type, or of an associated type of one, as one address, so a type
+whose places have a descriptor is not given to one. -/
+def fitsShared (params : List Kernel.TyParam) (types : List Kernel.Ty)
+    (evidence : List Kernel.Ev) : Bool :=
+  if types.any (hasDescriptor P) then false
+  else match bindTypes' params types with
+    | .error _ => false
+    | .ok s =>
+      let evs := evidenceFor params evidence
+      (params.zip types).all fun (p, t) => (boundRefs P p).all fun b =>
+        match traitDecl P b.trait with
+        | .error _ => false
+        | .ok d =>
+          let e := broughtEv P p ((evs.lookup p.name).getD []) b
+          let b := boundAt P b params s evs
+          d.maybeLinearAssocs.all fun a =>
+            !hasDescriptor P (normTy P (.assoc b.trait a (t :: b.args) [] e.toList))
 
 /-- The types a trait's `Self` and parameters take at a member table's or a
 member call's receiver and arguments, `ts` (receiver first). -/
@@ -992,7 +1173,7 @@ def takeType : (depth size : Nat) → Kernel.Ty → Option Nat
     let parts := match t with
       | .ptr t | .array t _ | .slice t | .any _ _ t => [t]
       | .tuple ts .. | .named _ ts _ _ | .assoc _ _ ts _ _ => ts
-      | .fnPtr _ ps r | .externFn ps r => r :: ps
+      | .fnPtr _ ps r | .externFn _ ps r => r :: ps
       | _ => []
     parts.foldlM (takeType d) n
 
@@ -1012,7 +1193,7 @@ partial def misaligned (t : Kernel.Ty) (seen : List Kernel.Ty := []) : Bool :=
   match t with
   | .ptr t | .array t _ | .slice t | .any _ _ t => made [t]
   | .tuple ts .. => made ts
-  | .fnPtr _ ps r | .externFn ps r => made (r :: ps)
+  | .fnPtr _ ps r | .externFn _ ps r => made (r :: ps)
   | .named _ args _ _ =>
     !seen.contains t && !tooLarge args &&
       ((P.alignNumber t).any (!Kernel.isAlignment ·) || made args ||
@@ -1091,12 +1272,46 @@ def hasAccessorTable (sig : FnSig KTm KTy) : Bool :=
     | .ok members => members.any fun m => (m.2.ret matches .places _)
     | .error _ => false
 
+/-- The statements of a body, each with all that follow it. -/
+partial def statements (s : Stmt KTm KTy) : List (Stmt KTm KTy) :=
+  s :: match s with
+  | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .bind _ _ s | .holdCall _ _ _ _ _ _ s
+  | .enter _ _ _ _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ s
+  | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s | .release _ _ s
+  | .openAny _ _ _ _ s => statements s
+  | .case _ _ arms => arms.flatMap fun a => statements a.2.2
+  | .casePlace _ _ _ arms => arms.flatMap fun a => statements a.2
+  | .join _ _ _ b s | .loop _ _ _ _ _ _ b s => statements b ++ statements s
+  | .jump .. | .continue .. | .break .. | .ret .. | .retPlaces .. | .absurd .. => []
+
+/-- The local that a place is in, if it is in one. -/
+def placeLocal : Place KTm KTy → Option String
+  | .loc x => some x
+  | .stat _ => none
+  | .field p _ | .elem p _ _ | .range p _ _ _ | .payload p _ | .anyPayload p => placeLocal p
+
+/-- Whether the body calls a pointer that is, or lies in, a local whose type
+mentions a type parameter. What the pointer points to takes its arguments as
+their own types say, and a shared body knows only an address for them. -/
+def callsDynamicPointer (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Bool :=
+  let ss := statements body
+  let types := sig.params.map (fun (x, _, t) => (x, t)) ++
+    ss.filterMap fun | .var x t _ => some (x, t) | _ => none
+  ss.any fun
+    | .assign _ (.callPtr (.copy p) _) _ | .assign _ (.callPtr (.move p) _) _ =>
+      (placeLocal p).any fun x =>
+        let types := types.filter (·.1 == x)
+        -- the type of a borrowed place is not written
+        types.isEmpty || types.any (mentionsParam ·.2)
+    | _ => false
+
 /-- A Closed type parameter requires specialization in every profile
 (`gen.any.compile`), and so does a const parameter: a shared body is not
-given its value. A declaration without a body has only its declared
+given its value. A C-ABI function is specialized always. A declaration without a body has only its declared
 ABI, so there is no shared definition to call. A body that writes a type
 which is refused (`rty`) is specialized too, since a shared one need not
-lay it out. Intrinsics lower directly.
+lay it out, and so is one that calls a pointer of a type it does not know
+(`callsDynamicPointer`). Intrinsics lower directly.
 Propagate these constraints and missing member tables to a fixed point
 along calls that would need the callee's shared body, those that ending a
 value of a type the function writes makes included. -/
@@ -1111,11 +1326,14 @@ partial def forcedSpecialize : List String :=
     if more.isEmpty then forced else go (forced ++ more)
   let required := P.fns.filterMap fun (n, sig) =>
     if sig.erased || sig.intrinsic.isSome || sig.typeParams.isEmpty then none
-    else if hasAccessorTable P sig || returnsDescriptor P sig.ret ||
+    -- foreign code gives no witnesses (`foreign.callback.generic`)
+    else if sig.cAbi || hasAccessorTable P sig || returnsDescriptor P sig.ret ||
         sig.typeParams.any (fun p => p.const || sig.closed.contains p.name) then some n
     else match P.bodies.lookup n with
       | none => some n
-      | some b => if (sigTys sig ++ stmtTys b).any (misaligned P) then some n else none
+      | some b =>
+        if (sigTys sig ++ stmtTys b).any (misaligned P) || callsDynamicPointer sig b then some n
+        else none
   go required
 
 /-- The structs and enums of the program, as they are first met. -/
@@ -1124,6 +1342,8 @@ structure Reg where
   enums : List (String × List (String × List IType)) := []
   /-- The unions among `enums`. -/
   untagged : List String := []
+  /-- The types of the declared tags among `enums`. -/
+  tags : List (String × IType) := []
   /-- The declared alignments among `structs`. -/
   aligned : List (String × Nat) := []
   /-- The `StaticMut`s among `structs`. -/
@@ -1152,8 +1372,8 @@ mutual
 /-- The IR type of a runtime type; none for a logical one. -/
 partial def itype : RTy → RM (Option IType)
   | .erased => pure none
-  | .int 32 false => pure (some .u32)
-  | .int b s => pure (some (.int b s))
+  | .int 32 false | .size 32 false => pure (some .u32)
+  | .int b s | .size b s => pure (some (.int b s))
   | .bool => pure (some .bool)
   | .char => pure (some .char)
   | .float w => pure (some (.float w))
@@ -1162,6 +1382,7 @@ partial def itype : RTy → RM (Option IType)
   | .array e n => return some (.array (← needed (← itype e)) n)
   | .slice e => return some (.slice (← needed (← itype e)))
   | .str => pure (some (.slice (.int 8 false)))
+  | .externFn .. => pure (some .foreignFn)
   | .fnPtr ps r => do
     let mut params := []
     for (m, p) in ps do
@@ -1229,6 +1450,9 @@ partial def itype : RTy → RM (Option IType)
         modify fun r => { r with enums := r.enums ++ [(name, [])] }
         if P.enums.any (fun d => d.name == n && d.union) then
           modify fun r => { r with untagged := r.untagged ++ [name] }
+        if let some tag := (P.enums.find? (·.name == n)).bind (·.tag) then
+          let tag ← needed (← itype (← liftM (rty P tag)))
+          modify fun r => { r with tags := r.tags ++ [(name, tag)] }
         let vs ← liftM (enumVariants P ty)
         let mut variants := []
         for (v, payload) in vs do
@@ -1239,6 +1463,24 @@ partial def itype : RTy → RM (Option IType)
         modify fun r => { r with enums := r.enums.map fun e =>
           if e.1 == name then (name, variants) else e }
       pure (some (.enum name))
+  | t@(.cResult of) => do
+    let name := t.show
+    if !((← get).structs.any (·.1 == name)) then
+      modify fun r => { r with structs := r.structs ++ [(name, [])] }
+      let payload ← if (← liftM (cPayloads P of)).isEmpty then pure [] else
+        pure [("payload", ← needed (← itype (.cPayload of)))]
+      setStruct name (("tag", .int 8 false) :: payload)
+    pure (some (.struct name))
+  | t@(.cPayload of) => do
+    let name := t.show
+    if !((← get).enums.any (·.1 == name)) then
+      modify fun r => { r with enums := r.enums ++ [(name, [])], untagged := r.untagged ++ [name] }
+      let mut variants := []
+      for (v, held) in ← liftM (cPayloads P of) do
+        variants := variants ++ [(v, [← needed (← itype (← liftM (cSeen P held)))])]
+      modify fun r => { r with enums := r.enums.map fun e =>
+        if e.1 == name then (name, variants) else e }
+    pure (some (.enum name))
   | t@(.table I) => do
     let name := t.show
     if !((← get).structs.any (·.1 == name)) then
@@ -1558,11 +1800,32 @@ def sharedCallee (g : String) : FxM String := do
     set { fx with callees := fx.callees.push { name := g, types := [], key, kind := .shared } }
   pure key
 
+/-- The function that converts the result of the instance `key` of `g` for
+foreign code, as a callee. -/
+def cResultCallee (key g : String) (types : List Kernel.Ty) (evidence : List Kernel.Ev) :
+    FxM String := do
+  let key := key ++ cResultSuffix
+  let fx ← get
+  if !(fx.callees.any (·.key == key)) then
+    let inst : Instance := { name := g, types, key, kind := .cResult, evidence }
+    set { fx with callees := fx.callees.push inst }
+  pure key
+
+/-- The function that calls through a pointer of the concrete type `t`, as a
+callee. -/
+def foreignCallee (t : Kernel.Ty) : FxM String := do
+  let key := instanceName foreignCallName [← rtyM P t]
+  let fx ← get
+  if !(fx.callees.any (·.key == key)) then
+    let inst : Instance := { name := foreignCallName, types := [t], key, kind := .foreignCall }
+    set { fx with callees := fx.callees.push inst }
+  pure key
+
 /-- The index of the static of `k` at the concrete type `t` among the
 function's, added when new. -/
 def addTable (k : Table) (t : Kernel.Ty) (evidence : List Kernel.Ev := []) : FxM Unit := do
   let fx ← get
-  if !(fx.tables.any fun (j, u, _) => j == k && tyKey u == tyKey t) then
+  if !(fx.tables.any fun (j, u, es) => j == k && tyKey u == tyKey t && es.map evKey == evidence.map evKey) then
     set { fx with tables := fx.tables.push (k, t, evidence) }
 
 /-- The drop entry of every record of a type with no cleanup. -/
@@ -1632,8 +1895,7 @@ def entryTable (b : Kernel.Bound) (u : Kernel.Ty) (e : Option Kernel.Ev := none)
       if (← isDyn u) || (← b.args.anyM isDyn) then
         throw (EraseError.of (unsupported "a bound at a type argument that is not a parameter"))
       addTable (.members b) u e.toList
-      let rt ← rtyM P u
-      pure (IValue.address ⟨.static ((Table.members b).staticName rt), []⟩)
+      pure (IValue.address ⟨.static (← liftM ((Table.members b).staticName P u e.toList)), []⟩)
   entryByteCast P v (.table b.trait)
 
 /-- The drop entry of the record of the dynamic type `t`, not a type
@@ -1676,8 +1938,7 @@ partial def record (t : Kernel.Ty) : FxM IOperand := do
   if let some o := (← sh).built.lookup (tyKey t) then return o
   let o ← if !(← isDyn t) then do
       addTable .record t
-      let rt ← rtyM P t
-      entryByteCast P (.address ⟨.static (Table.record.staticName rt), []⟩) (.record 0)
+      entryByteCast P (.address ⟨.static (← liftM (Table.record.staticName P t [])), []⟩) (.record 0)
     else do
       let (size, align) ← witness P t
       let all := match t with
@@ -1868,6 +2129,18 @@ def Bind.toPlace : Bind → PlaceL
   | .erased t => .erased t
   | .dyn l t => .dyn l t
 
+/-- The leaves of a nested borrowed tuple, each beside the part of `whole`, a
+value of the same type in one place, that belongs to it. -/
+partial def groupLeaves (bs : List Bind) (whole : IPlace) : List (IPlace × IPlace) :=
+  let runtime := bs.filter fun b => !(b matches .erased _)
+  runtime.zipIdx.flatMap fun (b, i) =>
+    let field : IPlace := { whole with path := whole.path ++ [.field i] }
+    match b with
+    | .group children _ => groupLeaves children field
+    | .place p _ => [(p.ir, field)]
+    -- `readGroup` and `lendPlaces` refuse any other leaf
+    | _ => []
+
 partial def readGroup (bs : List Bind) (t : Kernel.Ty) : LM (Option IOperand) := do
   let rt ← liftE (rty P t)
   if !rt.isRuntime then return none
@@ -1878,7 +2151,7 @@ partial def readGroup (bs : List Bind) (t : Kernel.Ty) : LM (Option IOperand) :=
     | .group children ty =>
       if let some o ← readGroup children ty then ops := ops ++ [o]
     | .erased _ => pure ()
-    | _ => throwE (unsupported "a non-concrete shared tuple leaf")
+    | _ => throwE (unsupported "a non-concrete leaf of a borrowed tuple")
   let tmp ← liftM (temp rt)
   emit (.assign ⟨tmp, []⟩ (.struct rt.show ops))
   pure (some (.read ⟨tmp, []⟩))
@@ -1926,7 +2199,7 @@ partial def place : Place KTm KTy → LM PlaceL
         pure (.whole (path.then (.payload v (runtimePosition rts i))) ti)
       else pure (.erased ti)
     | .dynPayload l t v => do dynPayloadField P l t v (← liftE (tupleIndex f))
-    | .erased _ => pure (.erased (.logical .none))
+    | .erased _ => pure (.erased (.logical .none .plain))
   | .elem p index _ => do
     let base ← place p
     if let .dyn l (.array e _) := base then
@@ -2032,7 +2305,12 @@ partial def operand : Operand KTm KTy → LM (Option IOperand)
   | .fnAddr g types _ es => do
     let types ← types.mapM fun t => liftM (closeTy P t)
     let es ← es.mapM fun e => liftM (closeEv P e)
-    pure (some (.function (← liftM (callee P g types es))))
+    let some sig := (runtimeSig P g).filter (·.cAbi)
+      | return some (.function (← liftM (callee P g types es)))
+    let key ← liftM (callee P g types es)
+    -- foreign code calls the function that converts the result, if any
+    if (P.bodyOf g).isNone || !(← liftE (convertsResult P sig)) then return some (.foreignFn key)
+    pure (some (.foreignFn (← liftM (cResultCallee key g types es))))
 
 partial def operands (os : List (Operand KTm KTy)) : LM (List IOperand) := do
   let mut out := []
@@ -2159,31 +2437,35 @@ def resolve (f : Target KTm KTy) :
   let some (g, types, evs, params, ret, _) ← targetEv P f | pure none
   pure (some (← liftM (callee P g types evs), params, ret))
 
-/-- A shared group is passed as its original leaf addresses, in order. -/
-partial def sharedPlaces : PlaceL → LM (List IArg)
+def lend (mode : Mode) (p : IPlace) : IArg :=
+  if mode == .mut then .mutable p else .shared p
+
+/-- The arguments that lend a place in `mode`. A tuple is lent as its parts,
+however deep they lie: parts of one place, or places apart. -/
+partial def lendPlaces (mode : Mode) : PlaceL → LM (List IArg)
   | .erased _ => pure []
-  | .group bs _ => do return (← bs.mapM fun b => sharedPlaces b.toPlace).flatten
+  | .group bs _ => do return (← bs.mapM fun b => lendPlaces mode b.toPlace).flatten
   | .split ps (.tuple ts ..) => do
     if ts.isEmpty then
       let tmp ← liftM (temp (.tuple []))
       emit (.assign ⟨tmp, []⟩ (.use .unit))
-      return [.shared ⟨tmp, []⟩]
+      return [lend mode ⟨tmp, []⟩]
     let mut out := []
     for (op, t) in ps.zip ts do
-      if let some p := op then out := out ++ (← sharedPlaces (.whole p t))
+      if let some p := op then out := out ++ (← lendPlaces mode (.whole p t))
     return out
   | .whole path (.tuple (t :: ts) ..) => do
     let mut i := 0
     let mut out := []
     for ty in t :: ts do
       if (← liftE (rty P ty)).isRuntime then
-        out := out ++ (← sharedPlaces (.whole (path.then (.field i)) ty))
+        out := out ++ (← lendPlaces mode (.whole (path.then (.field i)) ty))
         i := i + 1
     return out
   | .whole p t => do
-    if (← liftE (rty P t)).isRuntime then return [.shared p.ir]
+    if (← liftE (rty P t)).isRuntime then return [lend mode p.ir]
     return []
-  | _ => throwE (unsupported "a non-concrete shared tuple leaf")
+  | _ => throwE (unsupported "a non-concrete leaf of a borrowed tuple")
 
 def arg (mode : Mode) (t : Kernel.Ty) : Arg KTm KTy → LM (List IArg)
   | .val o => do
@@ -2193,36 +2475,73 @@ def arg (mode : Mode) (t : Kernel.Ty) : Arg KTm KTy → LM (List IArg)
     | none => pure []
   | .group ps .. | .shrs ps => do
     if mode != .shr then throwE (unsupported "a shared group in another mode")
-    return (← ps.mapM fun p => do sharedPlaces P (← place P p)).flatten
+    return (← ps.mapM fun p => do lendPlaces P mode (← place P p)).flatten
   | .muts ps => do
-    if mode == .val then throwE (unsupported "an argument of another mode than its parameter")
-    let lend := fun p => if mode == .mut then IArg.mutable p else IArg.shared p
-    let .tuple elems .. := t | throwE (unsupported "a tuple of places for a parameter not a tuple")
-    let mut out := []
-    for (p, et) in ps.zip elems do
-      if !(← liftE (rty P et)).isRuntime then continue
-      let .whole path _ ← place P p
-        | throwE (unsupported "a part of a tuple of places that is not whole")
-      out := out ++ [lend path.ir]
-    pure out
+    if mode != .mut then throwE (unsupported "an argument of another mode than its parameter")
+    return (← ps.mapM fun p => do lendPlaces P mode (← place P p)).flatten
   | .shr p | .mut p => do
     if mode == .val then throwE (unsupported "an argument of another mode than its parameter")
-    let lend := fun p => if mode == .mut then IArg.mutable p else IArg.shared p
-    if mode == .shr then
-      if let .tuple (_ :: _) .. := t then return ← sharedPlaces P (← place P p)
     match t, ← place P p with
-    | _, .erased _ => pure []
-    | .tuple elems .., .whole path _ => do
-      let rts ← elems.mapM fun t => liftE (rty P t)
-      let mut out := []
-      for (rt, i) in rts.zipIdx do
-        if rt.isRuntime then out := out ++ [lend (path.then (.field (runtimePosition rts i))).ir]
-      pure out
-    | .tuple _ .., .split parts _ => pure ((parts.filterMap id).map fun p => lend p.ir)
-    | _, .whole path pt => do
-      if (← liftE (rty P pt)).isRuntime then pure [lend path.ir] else pure []
+    -- the empty tuple has no part to lend
+    | .tuple [] .., _ => pure []
+    | _, .payload .. | _, .dynPayload .. => throwE (unsupported "lending a payload")
     | _, .dyn .. => throwE (unsupported "lending a place of a generic type")
-    | _, _ => throwE (unsupported "lending a split place or a payload")
+    | _, place => lendPlaces P mode place
+
+/-- Whether a C function takes one address for a parameter of the declared
+type, whatever that is at a call (`foreign.callback`): behind `&` and `&mut`, one
+of a type parameter, which may have no bytes, or a tuple, of which a function of
+Proverb takes the address of each part. -/
+def oneAddress (m : Mode) (t : Kernel.Ty) : Bool :=
+  m != .val && (t matches .param _ | .tuple ..)
+
+/-- Whether a pointer of an `extern fn` type passes a parameter of the type `t`
+as one address (`foreign.callback.type`): it does for whatever lies behind `&`
+and `&mut`, but not for a slice or a text, which has a length too. -/
+def addressBehind (m : Mode) (t : Kernel.Ty) : Except String Bool := do
+  pure (m != .val && !(← descriptor P t))
+
+/-- A place of no bytes, for a value that does not exist at run time. -/
+def emptyPlace : LM IPlace := do
+  let tmp ← liftM (temp (.tuple []))
+  emit (.assign ⟨tmp, []⟩ (.use .unit))
+  return ⟨tmp, []⟩
+
+/-- A tuple of the type `t` with the values of `parts`, and what goes back to
+them after a call that may write it. -/
+def joined (m : Mode) (t : Kernel.Ty) (parts : List IPlace) : LM (IPlace × List (IPlace × IPlace)) := do
+  let rt ← liftE (rty P t)
+  if rt == .tuple [] || !rt.isRuntime then return (← emptyPlace, [])
+  let tmp ← liftM (temp rt)
+  emit (.assign ⟨tmp, []⟩ (.struct rt.show (parts.map .read)))
+  let back := if m == .mut then parts.zipIdx.map fun (p, i) => (p, ⟨tmp, [.field i]⟩) else []
+  return (⟨tmp, []⟩, back)
+
+/-- Lend one place by the one address that a C function takes for it
+(`oneAddress`). A tuple whose parts lie apart is copied for the call. -/
+def addressArg (m : Mode) (t : Kernel.Ty) (a : Arg KTm KTy) : LM (IArg × List (IPlace × IPlace)) := do
+  let lend := fun p => if m == .mut then IArg.mutable p else IArg.shared p
+  let (p, back) ← match a with
+    | .val _ => throwE (unsupported "a value where C takes an address")
+    | .shr p | .mut p => do
+      match ← place P p with
+      | .whole path pt => do
+        if (← liftE (rty P pt)).isRuntime then pure (path.ir, []) else pure (← emptyPlace, [])
+      | .erased _ => pure (← emptyPlace, [])
+      | .split parts _ => joined P m t ((parts.filterMap id).map (·.ir))
+      | .group bs _ => match ← readGroup P bs t with
+        | some (.read p) => pure (p, [])
+        | _ => pure (← emptyPlace, [])
+      | _ => throwE (unsupported "lending a part of a value to C")
+    | .group ps .. | .shrs ps | .muts ps => do
+      let mut parts := []
+      for p in ps do
+        match ← place P p with
+        | .whole path pt => if (← liftE (rty P pt)).isRuntime then parts := parts ++ [path.ir]
+        | .erased _ => pure ()
+        | _ => throwE (unsupported "lending parts of a value to C")
+      joined P m t parts
+  return (lend p, back)
 
 def args (params : List (String × Mode × Kernel.Ty)) (as : List (Arg KTm KTy)) :
     LM (List IArg) := do
@@ -2232,6 +2551,49 @@ def args (params : List (String × Mode × Kernel.Ty)) (as : List (Arg KTm KTy))
   for ((_, m, t), a) in params.zip as do
     out := out ++ (← arg P m t a)
   pure out
+
+/-- The arguments of a call of `g`, with the parameters `params` at the call,
+and what to write back after it. -/
+def callArgs (g : String) (params : List (String × Mode × Kernel.Ty)) (as : List (Arg KTm KTy)) :
+    LM (List IArg × List (IPlace × IPlace)) := do
+  let some sig := (runtimeSig P g).filter (·.cAbi) | return (← args P params as, [])
+  if params.length != as.length then
+    throwE (unsupported "a call with the wrong number of arguments")
+  let mut out := []
+  let mut back := []
+  for (((_, m, t), _, _, d), a) in (params.zip sig.params).zip as do
+    if oneAddress m d then
+      let (a, b) ← addressArg P m t a
+      out := out ++ [a]
+      back := back ++ b
+    else out := out ++ (← arg P m t a)
+  pure (out, back)
+
+/-- The value of a call that gives a `t`, after which each place of `back` gets
+what the call left in the tuple that stood for it (`joined`). -/
+def writtenBack (call : IValue) (t : RTy) (back : List (IPlace × IPlace)) : LM IValue := do
+  if back.isEmpty then return call
+  let value ← liftM (temp t)
+  emit (.assign ⟨value, []⟩ call)
+  for (to, p) in back do emit (.assign to (.use (.read p)))
+  pure (.use (.read ⟨value, []⟩))
+
+/-- The arguments of a call through a pointer of an `extern fn` type, and what to
+write back after it. Whatever lies behind `&` and `&mut` crosses as one address,
+but for a slice or a text. -/
+def pointerArgs (params : List (Mode × Kernel.Ty)) (as : List (Arg KTm KTy)) :
+    LM (List IArg × List (IPlace × IPlace)) := do
+  if params.length != as.length then
+    throwE (unsupported "a call with the wrong number of arguments")
+  let mut out := []
+  let mut back := []
+  for ((m, t), a) in params.zip as do
+    if ← liftE (addressBehind P m t) then
+      let (a, b) ← addressArg P m t a
+      out := out ++ [a]
+      back := back ++ b
+    else out := out ++ (← arg P m t a)
+  pure (out, back)
 
 /-- A total operation on an integer's bits or bytes (`ops.int.bit-methods`,
 `ops.int.rotate`, `ops.int.bytes`), on the unsigned value of the same bits:
@@ -2630,9 +2992,8 @@ def sharedArg (mode : Mode) (t : Kernel.Ty) (a : Arg KTm KTy) : LM (List IArg) :
 def staticTable (k : Table) (t : Kernel.Ty) (pointee : RTy) (e : Option Kernel.Ev := none) :
     LM IOperand := do
   liftM (addTable k t e.toList)
-  let rt ← liftE (rty P t)
   let tmp ← liftM (temp (.ptr pointee))
-  emit (.assign ⟨tmp, []⟩ (.address ⟨.static (k.staticName rt), []⟩))
+  emit (.assign ⟨tmp, []⟩ (.address ⟨.static (← liftE (k.staticName P t e.toList)), []⟩))
   pure (.read ⟨tmp, []⟩)
 
 def tableAddress (b : Kernel.Bound) (t : Kernel.Ty) (e : Option Kernel.Ev := none) : LM IOperand :=
@@ -2935,9 +3296,10 @@ def call (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM (Option IValue) := 
       if !rt.isRuntime then return some (.use (← liftM (wordC (if op == .sizeOf then 0 else 1))))
       let it ← liftM (typeOf P rt)
       return some (.use (if op == .sizeOf then .sizeOf it else .alignOf it))
-  let as ← args P params as
+  let (as, back) ← callArgs P g params as
   if let some i := i then return some (← intrinsic P i (params.map (·.2.2)) ret as)
-  pure (some (.call (← liftM (callee P g types evs)) as))
+  let result := IValue.call (← liftM (callee P g types evs)) as
+  pure (some (← writtenBack result (← liftE (resultRty P ret)) back))
 
 /-- The one value of a type whose values exist only in checking. -/
 def zero (t : Kernel.Ty) : LM (Option IValue) := do
@@ -2973,10 +3335,15 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
         | .whole _ t => pure t
         | _ => throwE (unsupported "a call through a split place")
       | _ => throwE (unsupported "a call through a constant")
-    let .fnPtr modes params _ := pt
-      | throwE (unsupported "a call through a value not a function pointer")
-    let ps := (modes.zip params).map fun (m, t) => ("", m, t)
-    pure (some (.callPtr fp (← args P ps as)))
+    match pt with
+    | .fnPtr modes params _ =>
+      let ps := (modes.zip params).map fun (m, t) => ("", m, t)
+      pure (some (.callPtr fp (← args P ps as)))
+    | .externFn modes params ret => do
+      let (as, back) ← pointerArgs P (modes.zip params) as
+      let call := IValue.call (← liftM (foreignCallee P pt)) (.value fp :: as)
+      pure (some (← writtenBack call (← liftE (rty P ret)) back))
+    | _ => throwE (unsupported "a call through a value not a function pointer")
   | .struct ty fields _ => do
     let ty ← liftM (closeTy P ty)
     let decl ← liftE (structFields P ty)
@@ -3041,6 +3408,14 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
         for (part, i) in ins.zipIdx do
           emit (.assign part.ir (.use (.read ⟨tmp, [.field i]⟩)))
       pure (some (.use (.read ⟨old, []⟩)))
+    | .group bs pt => do
+      let some old ← readGroup P bs pt | pure none
+      if let some v := v then
+        let tmp ← liftM (temp (← liftE (rty P pt)))
+        emit (.assign ⟨tmp, []⟩ (.use v))
+        for (leaf, field) in groupLeaves bs ⟨tmp, []⟩ do
+          emit (.assign leaf (.use (.read field)))
+      pure (some (.use old))
     | .erased _ => pure none
     | _ => throwE (unsupported "replacing a place that is not whole")
   | .anyMk T ws _ evs o =>
@@ -3137,8 +3512,7 @@ def assign (p : Place KTm KTy) (r : RVal KTm KTy) : LM Unit := do
   let dest ← place P p
   if let .dyn l t := dest then return ← assignDyn P l t r
   let t ← match dest with
-    | .group .. => throwE (unsupported "writing a shared tuple")
-    | .whole _ t | .split _ t | .erased t => pure t
+    | .group _ t | .whole _ t | .split _ t | .erased t => pure t
     | .payload .. | .dynPayload .. => throwE (unsupported "writing a whole payload")
     | .dyn .. => throwE "erasure: handled above"
   let some v ← value P r t | pure ()
@@ -3150,6 +3524,11 @@ def assign (p : Place KTm KTy) (r : RVal KTm KTy) : LM Unit := do
     emit (.assign ⟨tmp, []⟩ v)
     for (part, i) in (parts.filterMap id).zipIdx do
       emit (.assign part.ir (.use (.read ⟨tmp, [.field i]⟩)))
+  | .group bs t => do
+    let tmp ← liftM (temp (← liftE (rty P t)))
+    emit (.assign ⟨tmp, []⟩ v)
+    for (leaf, field) in groupLeaves bs ⟨tmp, []⟩ do
+      emit (.assign leaf (.use (.read field)))
   | _ => do
     let tmp ← liftM (temp (.tuple []))
     emit (.assign ⟨tmp, []⟩ v)
@@ -3256,7 +3635,8 @@ def holdCall (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM Un
   if ← holdShared P x f as then return
   let some (g, _, params, ret, i) ← target P f | throwE (unsupported "an erased accessor")
   let .places comps := ret | throwE (unsupported "a hold of a call that yields no place")
-  let as ← args P params as
+  let (as, back) ← callArgs P g params as
+  unless back.isEmpty do throwE (unsupported "a borrow from a copy of a tuple")
   let rt ← liftE (resultRty P ret)
   let tmp ← liftM (temp rt)
   -- `via`, `via_mut` (RFC 0082 `place.via`): the place is at the pointer.
@@ -3586,6 +3966,9 @@ end
 structure Lowered where
   name : String
   cAbi : Bool
+  /-- It has no body and is what the address in its first parameter is of
+  (`Kind.foreignCall`). -/
+  through : Bool := false
   params : List (Nat × IMode)
   limits : List (Nat × Nat × Nat) := []
   result : RTy
@@ -3598,23 +3981,23 @@ structure Lowered where
   /-- Runtime types named only by a size, an alignment or a cast. -/
   used : List RTy := []
 
-partial def groupParam (x : String) (t : Kernel.Ty) : FxM (Bind × List (Nat × IMode)) := do
+partial def groupParam (x : String) (m : Mode) (t : Kernel.Ty) : FxM (Bind × List (Nat × IMode)) := do
   let rt ← rtyM P t
   if !rt.isRuntime then return (.erased t, [])
   if let .tuple (first :: rest) .. := t then
     let mut parts := []
     let mut out := []
     for (et, i) in (first :: rest).zipIdx do
-      let (b, ps) ← groupParam s!"{x}.{i}" et
+      let (b, ps) ← groupParam s!"{x}.{i}" m et
       parts := parts ++ [b]
       out := out ++ ps
     return (.group parts t, out)
   let l ← newLocal x rt
-  return (.place ⟨l, []⟩ t, [(l, IMode.ofMode .shr)])
+  return (.place ⟨l, []⟩ t, [(l, IMode.ofMode m)])
 
-partial def groupArgs : Bind → List IArg
-  | .group bs _ => bs.flatMap groupArgs
-  | .place p _ => [.shared p.ir]
+partial def groupArgs (m : Mode) : Bind → List IArg
+  | .group bs _ => bs.flatMap (groupArgs m)
+  | .place p _ => [lend m p.ir]
   | _ => []
 
 /-- The IR parameters of core parameter `x` of a concrete type, `x` bound
@@ -3627,8 +4010,8 @@ def bindParam (x : String) (m : Mode) (t : Kernel.Ty) : FxM (List (Nat × IMode)
     return []
   match m, t with
   | .shr, .tuple elems .. | .mut, .tuple elems .. => do
-    if m == .shr && elems.any (fun e => match e with | .tuple (_ :: _) .. => true | _ => false) then
-      let (b, args) ← groupParam P x t
+    if elems.any (fun e => match e with | .tuple (_ :: _) .. => true | _ => false) then
+      let (b, args) ← groupParam P x m t
       modify fun fx => { fx with names := (x, b) :: fx.names }
       return args
     let mut out := []
@@ -3647,6 +4030,21 @@ def bindParam (x : String) (m : Mode) (t : Kernel.Ty) : FxM (List (Nat × IMode)
     modify fun fx => { fx with names := (x, .place ⟨l, []⟩ t) :: fx.names }
     pure [(l, IMode.ofMode m)]
 
+/-- A parameter that crosses as one address. -/
+def bindAddress (x : String) (m : Mode) (t : Kernel.Ty) : FxM (List (Nat × IMode)) := do
+  let rt ← rtyM P t
+  let l ← newLocal x (if rt.isRuntime then rt else .tuple [])
+  let bound := if rt.isRuntime then Bind.place ⟨l, []⟩ t else .erased t
+  modify fun fx => { fx with names := (x, bound) :: fx.names }
+  pure [(l, IMode.ofMode m)]
+
+/-- [`bindParam`] of a function whose declaration gives the parameter the type
+`declared`. One that foreign code calls gets one address for a parameter for
+which `oneAddress` says so. -/
+def bindDeclared (cAbi : Bool) (declared : Kernel.Ty) (x : String) (m : Mode) (t : Kernel.Ty) :
+    FxM (List (Nat × IMode)) := do
+  if cAbi && oneAddress m declared then bindAddress P x m t else bindParam P x m t
+
 /-- The arguments that pass on parameter `x` of a concrete type as it came. -/
 def paramArg (x : String) (m : Mode) : FxM (List IArg) := do
   let lend := fun (p : Path) => match m with
@@ -3655,7 +4053,7 @@ def paramArg (x : String) (m : Mode) : FxM (List IArg) := do
     | .mut => IArg.mutable p.ir
   match (← get).names.lookup x with
   | some (.place p _) => pure [lend p]
-  | some (b@(.group ..)) => pure (groupArgs b)
+  | some (b@(.group ..)) => pure (groupArgs m b)
   | some (.split parts _) => pure ((parts.filterMap id).map lend)
   | some (.erased _) => pure []
   | _ => throw (EraseError.of (unsupported "a parameter not bound"))
@@ -3688,7 +4086,7 @@ partial def narrow (x : String) (limits : Nat × Nat) (fact : KTm) : Nat × Nat 
 /-- The least and the greatest value that `needs` allows the parameter `x`,
 where they are some of its type's values but not all. -/
 def paramLimits (sig : FnSig KTm KTy) (x : String) (t : RTy) : Option (Nat × Nat) := do
-  let .int w false := t | none
+  let some w := (match t with | .int w false | .size w false => some w | _ => none) | none
   -- A `needs` that takes the name again hides the parameter.
   if sig.needs.any (·.name == x) then none
   let all := (0, 2 ^ w - 1)
@@ -3712,8 +4110,8 @@ def lowerSpecialized (word : Nat) (inst : Instance) : Except EraseError Lowered 
   let go : FxM (List (Nat × IMode) × List (Nat × Nat × Nat) × RTy × Option IStmt) := do
     let mut out := []
     let mut limits := []
-    for (x, m, t) in params do
-      let ps ← bindParam P x m t
+    for ((x, m, t), _, _, declared) in params.zip sig.params do
+      let ps ← bindDeclared P sig.cAbi declared x m t
       if let ([(l, .value)], some (least, most)) := (ps, paramLimits sig x (← rtyM P t)) then
         limits := limits ++ [(l, least, most)]
       out := out ++ ps
@@ -3724,7 +4122,75 @@ def lowerSpecialized (word : Nat) (inst : Instance) : Except EraseError Lowered 
     pure (out, limits, result, body)
   let ((ps, limits, result, body), fx) ← go.run { types := s, word, params := sig.typeParams, evidence := evs }
   let name := if inst.types.isEmpty then inst.name else inst.key
-  pure { finish fx name sig.cAbi ps result body with limits }
+  -- foreign code calls the function that converts the result
+  let cAbi := sig.cAbi && !(body.isSome && (← convertsResult P sig))
+  pure { finish fx name cAbi ps result body with limits }
+
+/-- Move the value of the enum `t` into the struct that C sees: the
+statements and the struct. Bytes of the union that the variant doesn't use stay
+unset, as they do in C. -/
+partial def convertResult (value : Nat) (t : RTy) : FxM (List IStmt × Nat) := do
+  let out ← temp (.cResult t)
+  let mut arms := []
+  let mut member := 0
+  for ((_, ts), v) in (← liftM (enumVariants P t.toTy)).zipIdx do
+    let mut arm := [IStmt.assign ⟨out, [.field 0]⟩ (.use (.integer 8 false v))]
+    let mut binds := []
+    for held in ts do
+      let held ← rtyM P held
+      if !held.isRuntime then continue
+      let mut x ← temp held
+      binds := binds ++ [x]
+      if held == .tuple [] then continue
+      if ← liftM (isCStruct P held) then
+        let (inner, y) ← convertResult x held
+        arm := arm ++ inner
+        x := y
+      arm := arm ++ [.assign ⟨out, [.field 1]⟩
+        (.enum (RTy.cPayload t).show member [.read ⟨x, []⟩])]
+      member := member + 1
+    arms := arms ++ [(v, binds, .block arm)]
+  pure ([.case (.read ⟨value, []⟩) arms], out)
+
+/-- The function that foreign code calls for one that returns such a value: it
+calls that one with the same arguments, and converts what it returns. -/
+def lowerCResult (word : Nat) (inst : Instance) : Except EraseError Lowered := do
+  let some sig := runtimeSig P inst.name
+    | .error (EraseError.of (unsupported "a call of a function the program does not declare"))
+  let s ← bindTypes sig.typeParams inst.types
+  let evs := evidenceFor sig.typeParams inst.evidence
+  let (closed, ret) := closeSigEv P sig sig.typeParams s evs
+  let go : FxM (List (Nat × IMode) × RTy × IStmt) := do
+    let mut params := []
+    for ((x, m, t), _, _, declared) in closed.zip sig.params do
+      params := params ++ (← bindDeclared P sig.cAbi declared x m t)
+    let args := params.map fun (l, m) => match m with
+      | .value => IArg.value (.read ⟨l, []⟩)
+      | .shared => .shared ⟨l, []⟩
+      | .mutable => .mutable ⟨l, []⟩
+    let result ← liftM (resultRty P ret)
+    let value ← temp result
+    let g ← callee P inst.name inst.types inst.evidence
+    let (ss, out) ← convertResult P value result
+    pure (params, .cResult result,
+      .block ([.assign ⟨value, []⟩ (.call g args)] ++ ss ++ [.ret (.read ⟨out, []⟩)]))
+  let ((ps, result, body), fx) ← go.run { types := s, word, params := sig.typeParams, evidence := evs }
+  let name := if inst.types.isEmpty then inst.name ++ cResultSuffix else inst.key
+  pure (finish fx name true ps result (some body))
+
+/-- The function that calls through a pointer of an `extern fn` type: it takes
+the address, then what the pointer's type takes. -/
+def lowerForeignCall (word : Nat) (inst : Instance) : Except EraseError Lowered := do
+  let [t@(.externFn modes params ret)] := inst.types
+    | .error (EraseError.of (unsupported "a call through a value not a function pointer"))
+  let go : FxM (List (Nat × IMode) × RTy) := do
+    let mut out ← bindParam P "$function" .val t
+    for ((m, t), i) in (modes.zip params).zipIdx do
+      let x := s!"${i}"
+      out := out ++ (← if ← liftM (addressBehind P m t) then bindAddress P x m t else bindParam P x m t)
+    pure (out, ← rtyM P ret)
+  let ((ps, result), fx) ← go.run { types := [], word }
+  pure { finish fx inst.key true ps result none with through := true }
 
 /-- The shared body of a generic function: its type parameters stay
 parameters, each given by witnesses and member tables at run time. -/
@@ -3850,7 +4316,8 @@ def lowerAdapter (word : Nat) (inst : Instance) : Except EraseError Lowered := d
           byteAddress P ptr
         | some (.erased _) => noBytes P
         | some (.group bs t) => do
-          let some (.read p) ← readGroup P bs t | throwE (unsupported "a shared tuple without storage")
+          let some (.read p) ← readGroup P bs t | throwE (unsupported "a borrowed tuple without storage")
+          if m == .mut then putBack := putBack ++ groupLeaves bs p
           let ptr ← addressOf p (← liftE (rty P ct))
           byteAddress P ptr
         -- A lent tuple arrives one place per component; the shared body
@@ -4039,14 +4506,11 @@ def lowerThunk (word : Nat) (inst : Instance) (I : String) (member : Nat) : Exce
         | .shr => .shared q
         | .mut => .mutable q
       -- a lent tuple is lent one component at a time (`bindParam`)
-      match mode, rt, ct with
-      | .shr, _, .tuple (_ :: _) .. =>
-        args := args ++ (← sharedPlaces P (.whole ⟨p.root, p.path⟩ ct))
-      | .shr, .tuple rts .., .tuple _ .. | .mut, .tuple rts .., .tuple _ .. =>
-        for (r, i) in rts.zipIdx do
-          if r.isRuntime then
-            args := args ++ [lend { p with path := p.path ++ [.field (runtimePosition rts i)] }]
-      | _, _, _ => args := args ++ [lend p]
+      match mode, ct with
+      | .shr, .tuple elems .. | .mut, .tuple elems .. =>
+        if !elems.isEmpty then
+          args := args ++ (← lendPlaces P mode (.whole ⟨p.root, p.path⟩ ct))
+      | _, _ => args := args ++ [lend p]
     let .owned ret := sig.ret | throwE (unsupported "a trait member that returns places, through a bound")
     let value ← match intr with
       | some i => intrinsic P i (implParams.map (·.2.2)) implRet args
@@ -4106,8 +4570,12 @@ def lower (inst : Instance) (policy : Specialization) (forced : List String) (wo
   | .glue => lowerGlue P word inst
   | .recordDrop => lowerRecordDrop P word inst
   | .sharedGlue => lowerSharedGlue P word inst
+  | .cResult => lowerCResult P word inst
+  | .foreignCall => lowerForeignCall P word inst
   | .inst =>
-    if !inst.types.isEmpty && policy.shares P forced inst.name then lowerAdapter P word inst
+    let fits := (runtimeSig P inst.name).any fun sig =>
+      fitsShared P (sig.typeParams.take inst.types.length) inst.types inst.evidence
+    if !inst.types.isEmpty && fits && policy.shares P forced inst.name then lowerAdapter P word inst
     else lowerSpecialized P word inst
 
 end
@@ -4117,10 +4585,10 @@ end
 /-- The drop entry of the record of the concrete type `t`, of runtime type
 `rt`: its drop glue, or the entry that does nothing when `t` has no
 cleanup. -/
-def recordDropInst (P : Kernel.Program) (t : Kernel.Ty) (rt : RTy) : Instance :=
+def recordDropInst (P : Kernel.Program) (t : Kernel.Ty) (rt : RTy) : Except String Instance := do
   if rt.isRuntime && !isPlain P t then
-    { name := recordDropName, types := [t], key := instanceName recordDropName [rt], kind := .recordDrop }
-  else { name := recordDropNone, types := [], key := recordDropNone, kind := .recordDrop }
+    pure { name := recordDropName, types := [t], key := ← closedName P recordDropName [t], kind := .recordDrop }
+  else pure { name := recordDropNone, types := [], key := recordDropNone, kind := .recordDrop }
 
 
 /-- Every runtime function with no type parameters, and every instance
@@ -4134,6 +4602,8 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
     if sig.erased || sig.intrinsic.isSome || !sig.typeParams.isEmpty then continue
     if queue.any (·.key == name) then throw (EraseError.of (unsupported "two functions of one name"))
     queue := queue.push { name, types := [], key := name }
+    if (P.bodyOf name).isSome && (← convertsResult P sig) then
+      queue := queue.push { name, types := [], key := name ++ cResultSuffix, kind := .cResult }
   let forced := forcedSpecialize P
   let mut next := 0
   let mut lowered : Array Lowered := #[]
@@ -4151,19 +4621,19 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
         if !(queue.any (·.key == c.key)) then queue := queue.push c
       for (k, t, evs) in l.tables do
         let rt ← rty P t
-        let name := k.staticName rt
+        let name ← k.staticName P t evs
         if tables.any (·.1 == name) then continue
         let b ← match k with
           | .members b => pure b
           | .record =>
-            let inst := recordDropInst P t rt
+            let inst ← recordDropInst P t rt
             if !(queue.any (·.key == inst.key)) then queue := queue.push inst
             tables := tables.push (name, k, t, evs, [inst.key])
             continue
         let I := b.trait
         let mut entries := []
         for ((m, _), k) in (← runtimeMembers P I).zipIdx do
-          let key := s!"{Print.bound b}.{m}<{rt.show}><thunk>"
+          let key := s!"{Print.bound b}.{m}<{← shownAt P t evs}><thunk>"
           if !(queue.any (·.key == key)) then
             queue := queue.push
               { name := s!"{Print.bound b}.{m}", types := t :: b.args, key, kind := .thunk I k, evidence := evs }
@@ -4171,7 +4641,7 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
         -- The drop entry of each associated type's record.
         for a in (← traitDecl P I).assocs do
           let aty := normTy P (.assoc I a (t :: b.args) [] evs)
-          let inst := recordDropInst P aty (← rty P aty)
+          let inst ← recordDropInst P aty (← rty P aty)
           if !(queue.any (·.key == inst.key)) then queue := queue.push inst
           entries := entries ++ [inst.key]
         tables := tables.push (name, k, t, evs, entries)
@@ -4185,7 +4655,7 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
       let result ← needed (← itype P l.result)
       let locals ← l.locals.mapM fun (n, t) => do pure (n, ← needed (← itype P t))
       for t in l.used do let _ ← itype P t
-      pure { name := l.name, cAbi := l.cAbi, params := l.params, limits := l.limits, result, locals, body := l.body }
+      pure { name := l.name, cAbi := l.cAbi, through := l.through, params := l.params, limits := l.limits, result, locals, body := l.body }
     let (f, r) ← conv.run reg
     reg := r
     functions := functions ++ [f]
@@ -4230,7 +4700,8 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
     statics := statics ++ [(name, ty, init)]
   let byName {α : Type} (xs : List (String × α)) := xs.toArray.qsort (·.1 < ·.1) |>.toList
   pure { word, scalarAlign := P.scalarAlign, statics, structs := byName reg.structs, enums := byName reg.enums
-         untagged := reg.untagged.toArray.qsort (· < ·) |>.toList, aligned := byName reg.aligned
+         untagged := reg.untagged.toArray.qsort (· < ·) |>.toList, tags := byName reg.tags
+         aligned := byName reg.aligned
          shared := reg.shared.toArray.qsort (· < ·) |>.toList
          functions := functions.toArray.qsort (·.name < ·.name) |>.toList }
 
@@ -4251,6 +4722,7 @@ partial def IType.json : IType → Json
   | .enum n => tagged "enum" (toJson n)
   | .array t n => tagged "array" (arr [t.json, toJson n])
   | .slice t => tagged "slice" t.json
+  | .foreignFn => "foreignFn"
   | .fnPtr ps r => tagged "fnPtr" (arr [arr (ps.map fun (m, t) => arr [toJson m.name, t.json]), r.json])
 
 def Index.json : Index → Json
@@ -4271,6 +4743,7 @@ def IPlace.json (p : IPlace) : Json :=
 def IOperand.json : IOperand → Json
   | .read p => tagged "read" p.json
   | .function n => tagged "function" (toJson n)
+  | .foreignFn n => tagged "foreignFn" (toJson n)
   | .u32 n => tagged "u32" (toJson n)
   | .integer b s v => tagged "integer" (arr [toJson b, toJson s, toJson (toString v)])
   | .bool b => tagged "bool" (toJson b)
@@ -4355,10 +4828,11 @@ def IProgram.json (p : IProgram) : Json :=
     ("enums", arr (p.enums.map fun (n, vs) =>
       arr [toJson n, arr (vs.map fun (v, ts) => arr [toJson v, arr (ts.map IType.json)])])),
     ("untagged", arr (p.untagged.map toJson)),
+    ("tags", arr (p.tags.map fun (n, t) => arr [toJson n, t.json])),
     ("aligned", arr (p.aligned.map fun (n, a) => arr [toJson n, toJson a])),
     ("shared", arr (p.shared.map toJson)),
     ("functions", arr (p.functions.map fun f => Json.mkObj [
-      ("name", toJson f.name), ("cAbi", toJson f.cAbi),
+      ("name", toJson f.name), ("cAbi", toJson f.cAbi), ("through", toJson f.through),
       ("params", arr (f.params.map fun (l, m) => arr ([toJson l, toJson m.name] ++
         match f.limits.lookup l with
         | some (least, most) => [toJson (toString least), toJson (toString most)]

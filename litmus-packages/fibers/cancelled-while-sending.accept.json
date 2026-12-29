@@ -1,0 +1,14 @@
+{
+  "question": "If a fiber is cancelled while it sends, does it have the message back?",
+  "spec": [
+    "cancel.report",
+    "cancel.request"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Receiver, Sender, Stop};\n\n#[derive(!Discard)]\npub struct Job { id: u32 }\nfn save(j: Job) { let Job { id: _ } = j; }\n\nfn forward(inbox: &mut Receiver<Job>, out: &Sender<Job>) -> Result<(), Stop> needs(&mut Suspend) {\n    loop {\n        let job = inbox.recv()?;\n        if let Err(back) = out.send(job) {\n            let why = back.why();\n            save(back.into_value());\n            return Err(why);\n        }\n    }\n}\n"
+  }
+}

@@ -107,8 +107,13 @@ pub fn elaborate(
     print: bool,
 ) -> Result<()> {
     let mut timings = crate::timings::Timings::new();
-    let Loaded { core, metadata } =
-        crate::pipeline::load(options, &mut timings, &mut vec![], package)?;
+    let Loaded { core, metadata } = crate::pipeline::load(
+        options,
+        &mut timings,
+        &mut vec![],
+        package,
+        crate::pipeline::Consumer::Complete,
+    )?;
     let Chapter13 {
         mut store,
         mut program,
@@ -140,7 +145,13 @@ pub fn elaborate(
             program: program
                 .declarations_after(prefix)
                 .ok_or_else(|| invalid("the checked prefix changed"))?
-                .without_snapshots(prefix.definitions.last().map(|d| d.name.as_str())),
+                .without_snapshots(
+                    prefix
+                        .definitions
+                        .iter()
+                        .next_back()
+                        .map(|d| d.name.as_str()),
+                ),
         };
         let json = with_store(&mut store, || serde_json::to_string(&output)).map_err(invalid)?;
         println!("{json}");

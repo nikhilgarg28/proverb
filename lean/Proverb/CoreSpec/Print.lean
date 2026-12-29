@@ -146,11 +146,12 @@ partial def ty : CTy KTm KTy → String
   | .tuple ts .. => "(" ++ commas (ts.map ty) ++ ")"
   | .named n args is _ => n ++ generics (args.map ty) (is.map term)
   | .fnPtr ms ps r => "fn(" ++ commas ((ms.zip ps).map fun (m, p) => mode m ++ ty p) ++ ") -> " ++ ty r
-  | .externFn ps r => "extern fn(" ++ commas (ps.map ty) ++ ") -> " ++ ty r
+  | .externFn ms ps r =>
+    "extern fn(" ++ commas ((ms.zip ps).map fun (m, p) => mode m ++ ty p) ++ ") -> " ++ ty r
   | .assoc i n args is _ => i ++ "::" ++ n ++ generics (args.map ty) (is.map term)
   | .never => "!"
   | .param n => n
-  | .logical A => kty A
+  | .logical A _ => kty A
   -- `Any<|S: I.., a: A..| T>`, binders printed by their position names
   -- (`core.any.type`): `%any0.i` for a type binder, `%anyl0.j` for a logical
   -- one, counted from this trait value outward.
@@ -261,7 +262,7 @@ when nothing is listed. -/
 def listed : List (Listed KTm) → String
   | [] => ""
   | xs => "[" ++ commas (xs.map fun xv =>
-      xv.place ++ " -> " ++ xv.var ++ (match xv.value with | none => "" | some t => " := " ++ term t)) ++ "]"
+      xv.shown ++ " -> " ++ xv.var ++ (match xv.value with | none => "" | some t => " := " ++ term t)) ++ "]"
 
 def params (ps : List (String × KTy)) : String :=
   "(" ++ commas (ps.map fun (y, A) => y ++ ": " ++ kty A) ++ ")"
@@ -415,7 +416,7 @@ def structDecl (s : Kernel.StructDecl) : String :=
 
 def enumDecl (e : Kernel.EnumDecl) : String :=
   (if e.plain then "#[plain]\n" else "") ++ (if e.linear then "#[linear]\n" else "") ++ (if e.copy then "#[copy]\n" else "")
-    ++ dropAttr e.drop ++ "enum " ++ e.name ++ generics (e.typeParams.map tyParam) [] ++ " { "
+    ++ (e.tag.elim "" fun t => s!"#[repr(C, {ty t})]\n") ++ dropAttr e.drop ++ "enum " ++ e.name ++ generics (e.typeParams.map tyParam) [] ++ " { "
     ++ commas (e.variants.map fun (v, ts) => match ts with
       | [] => v
       | _ => v ++ "(" ++ commas (ts.map ty) ++ ")") ++ " }\n"

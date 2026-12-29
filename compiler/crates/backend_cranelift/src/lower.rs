@@ -154,11 +154,20 @@ impl Lower<'_, '_> {
             self.copy(ptr, value.value, self.shared.layouts[value.ty.0].size);
         }
     }
-    /// The variant of the enum of type `ty` at `ptr`, as an `i32`.
+    /// The type of the tag that the enum of type `ty` stores.
+    fn tag(&self, ty: TypeId) -> types::Type {
+        let Type::Enum(e) = self.shared.p.types[ty.0] else {
+            unreachable!("verified enum")
+        };
+        types::Type::int(self.shared.p.tag_bits(e) as u16).expect("verified tag")
+    }
+    /// The variant of the enum of type `ty` at `ptr`, as wide as its tag, or
+    /// an `i32` if it has none.
     fn variant(&mut self, ptr: ir::Value, ty: TypeId) -> ir::Value {
         let flags = MemFlagsData::new();
         let Some(null) = self.shared.layouts[ty.0].null else {
-            return self.b.ins().load(types::I32, flags, ptr, 0);
+            let tag = self.tag(ty);
+            return self.b.ins().load(tag, flags, ptr, 0);
         };
         let pointer = self.b.ins().load(types::I64, flags, ptr, 0);
         let is_null = self.b.ins().icmp_imm_u(IntCC::Equal, pointer, 0);
@@ -189,6 +198,8 @@ impl Lower<'_, '_> {
                         self.shared.p.project(ty, proj).unwrap(),
                     )
                 }
+                // the first field of the struct that the enum is in C
+                Proj::Tag => (base, self.shared.p.project(ty, proj).unwrap()),
                 Proj::Payload { variant, field } => {
                     let offset = self.shared.layouts[ty.0].variants[variant][field];
                     (
@@ -215,8 +226,8 @@ impl Lower<'_, '_> {
         )
     }
     fn static_address(&mut self, id: usize) -> ir::Value {
-        match self.shared.statics[id] {
-            Some((id, colocated)) => self.data_address(id, colocated),
+        match self.shared.statics.get(id) {
+            Some(&(id, colocated)) => self.data_address(id, colocated),
             None => self.no_bytes(),
         }
     }
@@ -650,9 +661,16 @@ impl Lower<'_, '_> {
             Operand::Function(id) => {
                 let f = &self.shared.p.functions[id];
                 let ty = self.type_id(f.pointer_type());
-                let r = self.reference(self.shared.functions[id].as_ref().unwrap());
+                let r = self.reference(self.shared.functions.get(id).unwrap());
                 Value {
                     ty,
+                    value: self.b.ins().func_addr(types::I64, r),
+                }
+            }
+            Operand::ForeignFn(id) => {
+                let r = self.reference(&self.shared.foreign[&id]);
+                Value {
+                    ty: self.type_id(Type::ForeignFn),
                     value: self.b.ins().func_addr(types::I64, r),
                 }
             }
@@ -813,8 +831,31 @@ impl Lower<'_, '_> {
             .collect())
     }
     fn call(&mut self, decl: &Decl, result: TypeId, values: &[Value]) -> Result<Value> {
+        self.call_with(&decl.abi, result, values, |l, args| l.raw_call(decl, args))
+    }
+    /// The function at an address.
+    fn call_address(
+        &mut self,
+        address: ir::Value,
+        abi: Abi,
+        result: TypeId,
+        values: &[Value],
+    ) -> Result<Value> {
+        let sig = self.b.func.import_signature(abi.sig.clone());
+        self.call_with(&abi, result, values, |l, args| {
+            let call = l.b.ins().call_indirect(sig, address, args);
+            l.b.inst_results(call).to_vec()
+        })
+    }
+    fn call_with(
+        &mut self,
+        abi: &Abi,
+        result: TypeId,
+        values: &[Value],
+        call: impl FnOnce(&mut Self, &[ir::Value]) -> Vec<ir::Value>,
+    ) -> Result<Value> {
         let mut args = Vec::new();
-        let out = if decl.abi.sret {
+        let out = if abi.sret {
             Some(self.stack(result)?)
         } else {
             None
@@ -822,7 +863,7 @@ impl Lower<'_, '_> {
         if let Some(ptr) = out {
             args.push(ptr);
         }
-        for (value, pass) in values.iter().zip(&decl.abi.args) {
+        for (value, pass) in values.iter().zip(&abi.args) {
             match pass {
                 Pass::Scalar(_) | Pass::Pointer => args.push(value.value),
                 Pass::Chunks(n) => args.extend(self.chunks(*value, *n)?),
@@ -831,8 +872,8 @@ impl Lower<'_, '_> {
                 Pass::Void => (),
             }
         }
-        let returned = self.raw_call(decl, &args);
-        let value = match decl.abi.result {
+        let returned = call(self, &args);
+        let value = match abi.result {
             Pass::Pointer => self.load(out.unwrap(), result),
             Pass::Scalar(_) => Value {
                 ty: result,
@@ -1208,7 +1249,7 @@ impl Lower<'_, '_> {
                     })
                     .collect::<Vec<_>>();
                 self.call(
-                    self.shared.functions[*id].as_ref().unwrap(),
+                    self.shared.functions.get(*id).unwrap(),
                     self.shared.p.functions[*id].result,
                     &values,
                 )?
@@ -1231,7 +1272,8 @@ impl Lower<'_, '_> {
                 // a union stores no tag (`types.union`), and the zeroed
                 // pointer of a nullable enum is already null
                 if !self.shared.p.enums[*e].untagged && self.shared.layouts[ty.0].null.is_none() {
-                    let tag = self.b.ins().iconst(types::I32, *variant as i64);
+                    let bits = self.tag(ty);
+                    let tag = self.b.ins().iconst(bits, *variant as i64);
                     self.b.ins().store(MemFlagsData::new(), tag, ptr, 0);
                 }
                 for (i, field) in fields.iter().enumerate() {
@@ -1554,8 +1596,40 @@ impl Lower<'_, '_> {
         }
         Ok(true)
     }
+    /// What C gives for these parameters, as a value of the result's type. C
+    /// takes and gives the part of a value that it sees.
+    fn foreign_call(
+        &mut self,
+        args: &[Value],
+        call: impl FnOnce(&mut Self, TypeId, &[Value]) -> Result<Value>,
+    ) -> Result<Value> {
+        let p = self.shared.p;
+        let args = args
+            .iter()
+            .zip(self.f.c_params())
+            .map(|(&arg, param)| match param.mode {
+                Mode::Value => self.as_c(arg),
+                _ => arg,
+            })
+            .collect::<Vec<_>>();
+        let (path, seen) = p.c_value(self.f.result);
+        let value = call(self, seen, &args)?;
+        if path.is_empty() {
+            return Ok(value);
+        }
+        let ptr = self.stack(self.f.result)?;
+        self.store(ptr, value);
+        Ok(self.load(ptr, self.f.result))
+    }
     fn trusted(&mut self, id: usize) -> Result<()> {
         let args = self.arguments();
+        if self.f.through().is_some() {
+            let abi = Abi::c(self.shared.p, self.f, self.shared.layouts)?;
+            let value = self.foreign_call(&args[1..], |l, result, values| {
+                l.call_address(args[0].value, abi, result, values)
+            })?;
+            return self.return_(value);
+        }
         let value = match &self.shared.bindings[&self.f.name] {
             Binding::AllocU32 => {
                 let size = self.b.ins().iconst(types::I64, 4);
@@ -1605,25 +1679,9 @@ impl Lower<'_, '_> {
                 self.operand(&Operand::Unit)
             }
             Binding::External(_) => {
-                let p = self.shared.p;
-                let args = args
-                    .iter()
-                    .zip(&self.f.params)
-                    .map(|(&arg, param)| match param.mode {
-                        Mode::Value => self.as_c(arg),
-                        _ => arg,
-                    })
-                    .collect::<Vec<_>>();
-                let decl = &self.shared.imports.expect("AOT runtime").external[&id];
-                let (path, seen) = p.c_value(self.f.result);
-                let value = self.call(decl, seen, &args)?;
-                if path.is_empty() {
-                    value
-                } else {
-                    let ptr = self.stack(self.f.result)?;
-                    self.store(ptr, value);
-                    self.load(ptr, self.f.result)
-                }
+                let shared = self.shared;
+                let decl = &shared.imports.expect("AOT runtime").external[&id];
+                self.foreign_call(&args, |l, result, values| l.call(decl, result, values))?
             }
         };
         self.return_(value)
@@ -1729,7 +1787,7 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
         }
         Kind::Trusted(id) => lower.trusted(id)?,
         Kind::Report(id) => {
-            let result = lower.call(shared.functions[id].as_ref().unwrap(), f.result, &[])?;
+            let result = lower.call(shared.functions.get(id).unwrap(), f.result, &[])?;
             let failed = lower
                 .b
                 .ins()
@@ -1745,7 +1803,7 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
             lower.b.ins().return_(&[word]);
         }
         Kind::Entry(id) => {
-            let value = lower.call(shared.functions[id].as_ref().unwrap(), f.result, &[])?;
+            let value = lower.call(shared.functions.get(id).unwrap(), f.result, &[])?;
             let status = if shared.p.types[f.result.0] == Type::Unit {
                 lower.b.ins().iconst(types::I32, 0)
             } else {
@@ -1756,7 +1814,7 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
         }
         Kind::Export(id) => {
             let args = lower.arguments();
-            let value = lower.call(shared.functions[id].as_ref().unwrap(), f.result, &args)?;
+            let value = lower.call(shared.functions.get(id).unwrap(), f.result, &args)?;
             let value = lower.as_c(value);
             lower.return_(value)?;
         }

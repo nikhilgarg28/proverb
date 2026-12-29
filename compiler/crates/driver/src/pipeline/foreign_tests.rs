@@ -17,7 +17,8 @@ fn compile(src: &str, workers: usize) -> Program {
         target,
         workers,
         |resolved, sigs| {
-            super::foreign_interface(resolved, sigs, false)
+            let all = vec![true; resolved.world.files.len()];
+            super::foreign_interface(resolved, sigs, &all, false)
                 .unwrap_or_else(|e| panic!("{}", e.message))
         },
         |checked, _, foreign| {
@@ -339,7 +340,7 @@ int main(int argc, char **argv) {
             "Point *same(Point *p);",
             "void at_least(const uint8_t *t, size_t t_len, size_t n);",
             "  size_t start;\n  ptrdiff_t shift;",
-            "  size_t * next;",
+            "  size_t *next;",
             "typedef size_t Count;",
             "size_t *sizes(size_t *n, const size_t *all, size_t all_len, ptrdiff_t by, ptrdiff_t **at, uint64_t w);",
             "typedef struct Slice_usize { const size_t *ptr; size_t len; } Slice_usize;",
@@ -367,6 +368,152 @@ int main(int argc, char **argv) {
                 "header",
                 true,
             );
+        }
+    }
+}
+
+/// Functions that C hands over (`foreign.callback.type`), and calls to them.
+const HANDED: &str = r#"
+pub struct Thing { x: u32 }
+#[derive(Copy)]
+pub extern struct Small { a: u8, b: u32 }
+#[derive(Copy)]
+pub extern struct Large { a: u64, b: u64, c: u32 }
+pub struct Empty {}
+#[derive(Copy)]
+pub extern struct Order { less: extern fn(u32, u32) -> bool }
+
+pub extern fn smaller(a: u32, b: u32, less: extern fn(u32, u32) -> bool) -> u32 {
+    if less(a, b) { a } else { b }
+}
+pub extern fn least(o: Order, a: u32, b: u32, c: u32) -> u32 {
+    let less = o.less;
+    let d = if less(a, b) { a } else { b };
+    if less(d, c) { d } else { c }
+}
+pub extern fn lend(n: &mut u32, f: extern fn(&mut u32, &u32, i8) -> i16) -> i16 {
+    let more = 5u32;
+    f(&mut n, &more, -3)
+}
+pub extern fn texts(all: &[u16], name: &str, f: extern fn(&[u16], &str) -> usize) -> usize {
+    f(&all, &name)
+}
+pub extern fn values(s: Small, l: Large, f: extern fn(u8, Small, Large, char) -> Large) -> Large {
+    f(200, s, l, 'x')
+}
+pub extern fn small(s: Small, f: extern fn(Small) -> Small) -> Small { f(s) }
+pub extern fn nothing(f: extern fn()) { f() }
+extern fn on_empty(_e: &mut Empty, x: u32) -> u32 { x }
+fn run(f: extern fn(&mut Empty, u32) -> u32, x: u32) -> u32 { let mut e = Empty {}; f(&mut e, x) }
+pub extern fn own(x: u32) -> u32 { run(on_empty, x) }
+fn times<C>(ctx: &mut C, n: u32, f: extern fn(&mut C, u32) -> u32) -> u32 {
+    let mut i = 0u32;
+    let mut last = 0u32;
+    while i < n { last = f(&mut ctx, i); i = i.wrapping_add(1); }
+    last
+}
+pub extern fn count(n: &mut u32, f: extern fn(&mut u32, u32) -> u32) -> u32 { times(&mut n, 3, f) }
+"#;
+
+#[test]
+fn c_callers_hand_over_functions() {
+    let ir = compile(HANDED, 1);
+    for backend in ["c", "cranelift", "llvm"] {
+        let build = Build::new();
+        if backend == "c" {
+            build.library(&ir);
+        } else {
+            build.native_library(&ir, backend == "llvm");
+        }
+        build.caller(
+            r#"#include "library.h"
+#include <string.h>
+static bool less(uint32_t a, uint32_t b) { return a < b; }
+static bool more(uint32_t a, uint32_t b) { return a > b; }
+static int16_t add(void *n, const void *by, int8_t x) { *(uint32_t *)n += *(const uint32_t *)by; return (int16_t)(x * 100); }
+static size_t text(const uint16_t *all, size_t n, const char *name, size_t len) {
+  return all && name && n == 2 && all[1] == 7 && len == 3 && !memcmp(name, "abc", 3) ? 11 : n + len;
+}
+static Large large(uint8_t k, Small s, Large l, uint32_t c) {
+  return (Large){l.a + k, l.b + s.b + s.a, l.c + c};
+}
+static Small turn(Small s) { return (Small){(uint8_t)(s.a + 1), s.b * 2}; }
+static int called;
+static void call(void) { called++; }
+static uint32_t each(void *ctx, uint32_t i) { uint32_t *n = ctx; *n += i + 1; return *n; }
+int main(void) {
+  if (smaller(3, 4, less) != 3 || smaller(3, 4, more) != 4) return 1;
+  if (least((Order){less}, 5, 2, 9) != 2 || least((Order){more}, 5, 2, 9) != 9) return 2;
+  uint32_t n = 1;
+  if (lend(&n, add) != -300 || n != 6) return 3;
+  const uint16_t all[] = {6, 7};
+  if (texts(all, 2, "abc", 3, text) != 11 || texts(NULL, 0, NULL, 0, text) != 0) return 4;
+  Large l = values((Small){1, 2}, (Large){1000, 2000, 3}, large);
+  if (l.a != 1200 || l.b != 2003 || l.c != 123) return 5;
+  Small s = small((Small){255, 21}, turn);
+  if (s.a != 0 || s.b != 42) return 6;
+  nothing(call);
+  if (called != 1 || own(77) != 77) return 7;
+  if (count(&n, each) != 12 || n != 12) return 8;
+  return 0;
+}
+"#,
+        );
+        let header = fs::read_to_string(build.0.join("library.h")).unwrap();
+        for line in [
+            "uint32_t smaller(uint32_t a, uint32_t b, bool (*less)(uint32_t, uint32_t));",
+            "int16_t lend(uint32_t *n, int16_t (*f)(void *, const void *, int8_t));",
+            "size_t (*f)(const uint16_t *, size_t, const char *, size_t));",
+            "void nothing(void (*f)(void));",
+            "  bool (*less)(uint32_t, uint32_t);",
+        ] {
+            assert!(header.contains(line), "{line}\n{header}");
+        }
+    }
+}
+
+/// Text as C writes it (`foreign.borrow.text`): one pointer to its first byte.
+const C_TEXT: &str = r#"
+use std::ffi::{CStr, c_string};
+
+fn size(b: &[u8]) -> usize { b.len() }
+fn first(b: &[u8]) -> u8 { if b.len() > 0 { b[0] } else { 1 } }
+
+// counts the zero too
+pub extern fn text_size(s: &CStr) -> usize { size(&s.to_bytes()) }
+pub extern fn text_first(s: &CStr) -> u8 { first(&s.to_bytes()) }
+pub extern fn text_same(s: &CStr) -> &CStr { s }
+pub extern fn text_again(s: &CStr) -> &CStr { CStr::from_bytes(&s.to_bytes()) }
+"#;
+
+#[test]
+fn c_strings_cross_as_one_pointer() {
+    let ir = compile(C_TEXT, 1);
+    for backend in ["c", "cranelift", "llvm"] {
+        let build = Build::new();
+        if backend != "c" {
+            build.native_library(&ir, backend == "llvm");
+        } else {
+            build.library(&ir);
+        }
+        build.caller(
+            r#"#include "library.h"
+int main(void) {
+  // not UTF-8, and more after the zero
+  const char text[] = "a\xff\0rest";
+  if (text_size(text) != 3 || text_size("") != 1) return 1;
+  if (text_first(text) != 'a' || text_first("") != 0) return 2;
+  if (text_same(text) != text || text_again(text) != text) return 3;
+  return 0;
+}
+"#,
+        );
+        let header = fs::read_to_string(build.0.join("library.h")).unwrap();
+        for line in [
+            "size_t text_size(const char *s);",
+            "const char *text_same(const char *s);",
+        ] {
+            assert!(header.contains(line), "{line}\n{header}");
         }
     }
 }
@@ -515,6 +662,8 @@ pub extern fn mode_new() -> Box<Mode, Malloc> needs(&Heap, &Abort) { Box::new(Mo
 pub extern fn mode_free(m: Box<Mode, Malloc>) -> u64 {
     match m.into_inner() { Mode::Fast => { 0 } Mode::Slow(n) => { n } }
 }
+fn put(x: u32) -> Box<Point, Malloc> needs(own: Heap, &Abort) { Box::new(Point { x, y: 2 }) }
+pub extern fn point_put(x: u32) -> Box<Point, Malloc> needs(Heap, &Abort) { put(x) }
 pub extern fn same_address(p: Option<Ptr<Point>>) -> Option<Ptr<Point>> { p }
 pub extern fn has_address(p: Option<Ptr<u8>>) -> bool {
     match p { Some(_) => { true } None => { false } }
@@ -546,6 +695,9 @@ int main(void) {
   if (same_address(at) != at || same_address(NULL)) return 6;
   if (point_free(at) != 6) return 7;
   if (mode_free(mode_new()) != 3) return 8;
+  // each call has a `Heap` of its own
+  Point *one = point_put(1), *two = point_put(2);
+  if (one->x != 1 || two->y != 2 || point_free(one) + point_free(two) != 3) return 10;
   uint8_t byte = 0;
   if (!has_address(&byte) || has_address(NULL)) return 9;
   return 0;
@@ -560,6 +712,7 @@ int main(void) {
             "struct Parser *parser_try(bool ok);",
             "uint32_t parser_drop(struct Parser *p);",
             "Point *point_new(uint32_t x);",
+            "Point *point_put(uint32_t x);",
             "uint64_t mode_free(struct Mode *m);",
             "Point *same_address(Point *p);",
         ] {
@@ -748,6 +901,7 @@ fn publication_is_validated_by_the_backend_not_the_core_checker() {
         linkage: Linkage::C,
         variants: vec![],
         untagged: false,
+        tag: None,
     });
     assert_backend_rejects_publication(&p);
     let mut p = base.clone();
@@ -869,7 +1023,7 @@ pub extern fn answer() -> u32 { if wide() == 18446744073709551616u128 { 42 } els
     for private in ["pv_i128", "pv_u128", "PROVERB_FORCE_PORTABLE_INT128"] {
         assert!(!header.contains(private), "{header}");
     }
-    let c = proverb_backend_c::emit(&ir, &proverb_backend_c::Options::default()).unwrap();
+    let c = proverb_backend_c::emit(&ir, &proverb_backend_c::Options::model_memory()).unwrap();
     let c = format!(
         r#"
 #undef __SIZEOF_INT128__
@@ -888,7 +1042,7 @@ int main(void) {{ puts(answer() == 42 ? "correct" : "incorrect"); return 0; }}
         .unwrap();
     wide.body = None;
     wide.statements.clear();
-    let mut options = proverb_backend_c::Options::default();
+    let mut options = proverb_backend_c::Options::model_memory();
     options.bindings.insert(
         "example::wide".into(),
         proverb_backend_c::Binding::External("host_wide".into()),

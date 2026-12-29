@@ -214,8 +214,8 @@ impl<'p> Follow<'p> {
                 let s = types.sym(&format!("fn {modes:?}"));
                 (Head::Fn(s), self.signature(params, ret, names))
             }
-            Ty::ExternFn { params, ret } => {
-                let s = types.sym("extern fn");
+            Ty::ExternFn { modes, params, ret } => {
+                let s = types.sym(&format!("extern fn {modes:?}"));
                 (Head::Fn(s), self.signature(params, ret, names))
             }
             Ty::Any {
@@ -290,12 +290,14 @@ impl<'p> Follow<'p> {
         self.params(&sig.type_params, &Names::of(&sig.type_params))
     }
 
-    /// What the body of `name` asks for, whether or not it can run.
-    pub(super) fn body(&mut self, name: &str, params: &'p [TyParam], body: &'p Stmt) -> Body {
+    /// What the body number `at`, of `name`, asks for, whether or not it can
+    /// run.
+    pub(super) fn body(&mut self, name: &str, params: &'p [TyParam], at: usize) -> Body {
+        let p = self.p;
         let mut names = Names::of(params);
         let mut out = Body::default();
         let mut seen: FxSet<Need> = FxSet::default();
-        asks(body, |ask, _| match ask {
+        p.bodies.asks(at, |ask| match ask {
             Ask::Opens { ty, types } => {
                 let ty = self.ty(ty, &names);
                 let unknown = types
@@ -373,6 +375,7 @@ impl<'p> Follow<'p> {
                 ty: self.ty(ty, names),
                 types: self.list(types, names),
             },
+            InstanceUse::Lends(..) | InstanceUse::Pointer(..) => return None,
         })
     }
 
@@ -621,13 +624,23 @@ impl Callable {
 /// A direct or dispatched call, a function address that asks for an instance
 /// even if the resulting pointer is never invoked, or a trait value of a type
 /// with the types that it hides.
+#[derive(Debug)]
 pub enum InstanceUse<'a> {
     Call(&'a c::Target),
     Address(&'a str, &'a [Ty]),
     TraitValue(&'a Ty, &'a [Ty]),
+    /// The arguments of a call that are tuples of places
+    /// (`values.place.tuple`), by position; no target for a call through a
+    /// pointer. They need no instance.
+    Lends(Option<&'a c::Target>, Vec<usize>),
+    /// A call through a pointer held in the local, if it is in one, with
+    /// the types that the body declares the local with: none for a
+    /// parameter, or for a borrowed place. It needs no instance.
+    Pointer(Option<&'a str>, Vec<&'a Ty>),
 }
 
-enum Ask<'a> {
+/// What the check reads of a body, in order.
+pub(crate) enum Ask<'a> {
     Opens { ty: &'a Ty, types: &'a [String] },
     Needs(InstanceUse<'a>),
 }
@@ -643,11 +656,63 @@ pub fn instance_uses<'a>(body: &'a Stmt, mut visit: impl FnMut(InstanceUse<'a>, 
     });
 }
 
-fn asks<'a>(body: &'a Stmt, mut visit: impl FnMut(Ask<'a>, &[u32])) {
+/// The local that a place is in, if it is in one.
+fn local_of(p: &c::Place) -> Option<&str> {
+    use c::Place as P;
+    match p {
+        P::Loc { x } => Some(x),
+        P::Stat { .. } => None,
+        P::Field { p, .. }
+        | P::Elem { p, .. }
+        | P::Range { p, .. }
+        | P::Payload { p, .. }
+        | P::AnyPayload { p } => local_of(p),
+    }
+}
+
+/// The types that a body declares a local with.
+fn declared_types<'a>(body: &'a Stmt, local: Option<&str>) -> Vec<&'a Ty> {
+    let mut types = vec![];
+    erase::statements(body, |s, _| match s {
+        Stmt::Var { x, ty, .. } if local == Some(x) => types.push(ty),
+        _ => {}
+    });
+    types
+}
+
+pub(crate) fn asks<'a>(body: &'a Stmt, mut visit: impl FnMut(Ask<'a>, &[u32])) {
     erase::statements(body, |s, path| {
         let mut needs = |u| visit(Ask::Needs(u), path);
         if let Some(target) = erase::target(s) {
             needs(InstanceUse::Call(target));
+        }
+        if let Stmt::HoldCall { args, .. }
+        | Stmt::Assign {
+            r: RVal::Call { args, .. } | RVal::CallPtr { args, .. },
+            ..
+        } = s
+        {
+            use c::Arg::{Group, Muts, Shrs};
+            let parts: Vec<_> = (args.iter().enumerate())
+                .filter_map(|(i, a)| {
+                    matches!(a, Shrs { .. } | Muts { .. } | Group { .. }).then_some(i)
+                })
+                .collect();
+            if !parts.is_empty() {
+                needs(InstanceUse::Lends(erase::target(s), parts));
+            }
+        }
+        if let Stmt::Assign {
+            r:
+                RVal::CallPtr {
+                    o: Operand::Copy { p } | Operand::Move { p },
+                    ..
+                },
+            ..
+        } = s
+        {
+            let local = local_of(p);
+            needs(InstanceUse::Pointer(local, declared_types(body, local)));
         }
         if let Stmt::Assign {
             r: RVal::AnyMk { ty, witnesses, .. },

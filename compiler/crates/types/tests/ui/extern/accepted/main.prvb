@@ -19,6 +19,7 @@ pub(pkg) extern fn borrowed(x: &u32, y: &mut Pair) { y.x = x; }
 extern fn slices(text: &str, bytes: &[u8], pairs: &mut [Pair]) -> char { 'a' }
 extern fn address(at: Ptr<u128>) -> Ptr<u128> { at }
 extern fn roots() needs(&Abort, &Heap) { }
+extern fn roots_of_its_own() needs(Heap, &Abort) { }
 pub struct Table { first: u32, inner: Inner }
 pub struct Inner { depth: u16 }
 pub enum State { Idle, Busy(u32) }

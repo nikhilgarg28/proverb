@@ -1,4 +1,4 @@
-use std::ffi::Foreign;
+use std::ffi::{CStr, Foreign};
 
 import c "list.h" {
     pub struct list;
@@ -60,3 +60,13 @@ fn twice(_a: &Foreign<Foreign<list>>) {}
 fn behind(_a: &Foreign<Ptr<list>>) {}
 
 fn any<T>(_a: &Foreign<T>) {}
+
+pub extern fn text(x: &CStr) -> &CStr {
+    x
+}
+
+pub extern fn text_to_change(_x: &mut CStr) {}
+
+pub extern fn text_to_end() -> Foreign<CStr> {
+    text_to_end()
+}

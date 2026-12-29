@@ -44,9 +44,10 @@ proverb-testkit = { path = "../testkit" }
 
 [features]
 kv = ["dep:jitter-store", "dep:tokio"]
-jitter = ["kv", "dep:jitter", "dep:anyhow", "dep:async-trait"]
+jitter = ["kv", "dep:jitter", "dep:anyhow"]
 
 [dependencies.jitter-store]
+features = ["gravel"]
 path = "../../../jitter/store"
 optional = true
 
@@ -63,6 +64,7 @@ optional = true
 version = "1"
 optional = true
 
-[dependencies.async-trait]
-version = "0.1"
-optional = true
+[target.'cfg(target_os = "linux")'.dependencies]
+rayon-core = "1"
+blake3 = { version = "1", features = ["mmap", "rayon"] }
+rustix = { version = "1", features = ["event", "process", "time"] }

@@ -60,6 +60,7 @@ pub extern fn filter_builder_new() -> Box<FilterBlockBuilder, Malloc> needs(&Hea
             offsets: Vec::new(),
         },
     )
+        .or_abort()
 }
 
 pub extern fn filter_builder_free(b: Box<FilterBlockBuilder, Malloc>) {
@@ -71,13 +72,13 @@ pub extern fn filter_builder_free(b: Box<FilterBlockBuilder, Malloc>) {
 }
 
 fn generate(b: &mut FilterBlockBuilder, policy: &filter_policy) needs(&Heap, &Abort) {
-    b.offsets.push(u32::truncate(cxx_string_size(&b.filters.get())));
+    b.offsets.push(u32::truncate(cxx_string_size(&b.filters.get()))).or_abort();
     if b.starts.len() == 0 {
         // no key, so an empty filter
         return;
     }
     // so that every key ends where the next one starts
-    b.starts.push(b.keys.len());
+    b.starts.push(b.keys.len()).or_abort();
     filter_policy_create(
         &policy,
         &b.keys.as_slice(),
@@ -102,7 +103,7 @@ pub extern fn filter_builder_start_block(
 }
 
 pub extern fn filter_builder_add(b: &mut FilterBlockBuilder, key: &[u8]) needs(&Heap, &Abort) {
-    b.starts.push(b.keys.len());
+    b.starts.push(b.keys.len()).or_abort();
     if b.keys.extend_from_slice(&key).is_err() {
         abort();
     }

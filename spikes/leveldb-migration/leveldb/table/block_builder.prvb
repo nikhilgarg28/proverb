@@ -33,16 +33,16 @@ fn append(to: &mut Vec<u8, Malloc>, from: &[u8]) needs(&Heap, &Abort) {
 fn put_varint32(to: &mut Vec<u8, Malloc>, v: u32) needs(&Heap, &Abort) {
     let mut rest = v;
     while rest >= 128 {
-        to.push(u8::truncate(rest) | 128);
+        to.push(u8::truncate(rest) | 128).or_abort();
         rest = rest >> 7;
     }
-    to.push(u8::truncate(rest));
+    to.push(u8::truncate(rest)).or_abort();
 }
 
 pub extern fn block_builder_new(interval: usize) -> Box<BlockBuilder, Malloc> needs(&Heap, &Abort) {
     let mut restarts: Vec<u32, Malloc> = Vec::new();
     // the first entry starts at 0 and is written in full
-    restarts.push(0);
+    restarts.push(0).or_abort();
     Box::new(
         BlockBuilder {
             interval: interval,
@@ -52,6 +52,7 @@ pub extern fn block_builder_new(interval: usize) -> Box<BlockBuilder, Malloc> ne
             last_key: Vec::new(),
         },
     )
+        .or_abort()
 }
 
 pub extern fn block_builder_free(b: Box<BlockBuilder, Malloc>) {
@@ -64,7 +65,7 @@ pub extern fn block_builder_free(b: Box<BlockBuilder, Malloc>) {
 pub extern fn block_builder_reset(b: &mut BlockBuilder) needs(&Heap, &Abort) {
     b.buffer.clear();
     b.restarts.clear();
-    b.restarts.push(0);
+    b.restarts.push(0).or_abort();
     b.counter = 0;
     b.last_key.clear();
 }
@@ -85,7 +86,7 @@ pub extern fn block_builder_add(b: &mut BlockBuilder, key: &[u8], value: &[u8])
 {
     if b.counter >= b.interval {
         // a restart point: the entry shares nothing with the one before
-        b.restarts.push(u32::truncate(b.buffer.len()));
+        b.restarts.push(u32::truncate(b.buffer.len())).or_abort();
         b.counter = 0;
         b.last_key.clear();
     }
@@ -110,10 +111,10 @@ pub extern fn block_builder_is_empty(b: &BlockBuilder) -> bool {
 }
 
 fn put_fixed32(to: &mut Vec<u8, Malloc>, v: u32) needs(&Heap, &Abort) {
-    to.push(u8::truncate(v));
-    to.push(u8::truncate(v >> 8));
-    to.push(u8::truncate(v >> 16));
-    to.push(u8::truncate(v >> 24));
+    to.push(u8::truncate(v)).or_abort();
+    to.push(u8::truncate(v >> 8)).or_abort();
+    to.push(u8::truncate(v >> 16)).or_abort();
+    to.push(u8::truncate(v >> 24)).or_abort();
 }
 
 /// Ends the block with its restart points. Its bytes stay valid until the

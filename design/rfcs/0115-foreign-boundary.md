@@ -30,10 +30,11 @@ It also changes how foreign code is named. `use` is for Proverb modules only,
 and declarations of foreign code are written `import c "header.h" { .. }`, with
 the language always given.
 
-Nothing in this RFC has been built, but its export half has been tried on seven
-real packages in five languages ([below](#what-was-tried-on-real-programs)). The
-owner made the choices I1 to I12 in the issue on 2026-12-23; I2 keeps what was
-decided on 2026-11-30.
+Most of this RFC is built in draft pull requests on top of its own, from 725 on, and
+its export half has been tried on seven real packages in five languages
+([below](#what-was-tried-on-real-programs)). The owner made the choices I1 to I12 in
+the issue on 2026-12-23, and I13 to I15 since then; I2 keeps what was decided on
+2026-11-30.
 
 ## Motivation
 
@@ -79,7 +80,7 @@ pub extern fn block_read(file: &[u8], at: usize, out: &mut [u8])
 pub struct Parser { .. }                               // no layout is promised
 pub extern fn parser_new() -> Box<Parser, Malloc> needs(&Heap, &Abort) { .. }
 pub extern fn parser_feed(p: &mut Parser, text: &[u8]) needs(&Abort) { .. }
-pub extern fn parser_free(p: Box<Parser, Malloc>) { p.into_inner(); }
+pub extern fn parser_free(p: Box<Parser, Malloc>) { let _ = p.into_inner(); }
 ```
 
 ```c
@@ -407,6 +408,19 @@ fn order(items: &mut [u32], ranks: &mut Ranks) { sort_by(&mut items, &mut ranks,
 - **Contexts that foreign code keeps** are owned: `ctx: Box<C, Malloc>`, with
   callbacks that take `&mut C` and a last one that takes the `Box` back.
 
+- **Functions that foreign code hands over.** Proverb code calls one as it calls any
+  function pointer, in ordinary code:
+
+  ```proverb
+  pub extern fn smaller(a: u32, b: u32, less: extern fn(u32, u32) -> bool) -> u32 {
+      if less(a, b) { a } else { b }
+  }
+  ```
+
+  That `less` behaves as its type says is one of the promises of the foreign caller, and
+  the header and the trust report list it. `trust.abi.call` asked for a `trusted`
+  function around each such call, whose reason could only repeat the promise.
+
 What the foreign function does with a callback is part of its trusted
 declaration, since only its author knows. The frame below says what it may
 always do.
@@ -571,15 +585,11 @@ pool_run(4, &editor, count)        // the workers carry the window, and cannot d
 pool_run(4, &current, draw)           // error: `Current<t>` is not `Send`
 ```
 
-So there is a class `Send` after all (`types.class.send`). It asks what Rust's asks, whether
-another thread may use this, and gets the answer no for one type only, the right itself.
-A window, a pointer and a counted reference are `Send`, since whoever wants to touch what
-is behind them has to have the right as well. Every type parameter is `Send` unless it is
-marked `?Send`, as `Sized` works in Rust, so ordinary code never writes it. The mark is
-needed where a trait names the permissions that its implementations ask for, as
-`type Needs` of an iterator does, and in the traits behind closure parameters. That is
-about 30 places in the standard library, 17 of them in traits that differ only in the
-number and modes of a closure's parameters.
+So there is a class `Send` after all. This RFC first defined it, and RFC 0134 has it now, with
+`Current<t>` itself (`types.class.send`, `thread.current`). It asks what Rust's asks, whether
+another thread may use this. The answer is no for the right and for what holds one, and yes for a
+window, since whoever wants to touch it has to have the right as well. Every type parameter has
+`Send` unless it is marked `?Send`, as `Sized` works in Rust, so ordinary code never writes it.
 
 **A foreign object is tied to its thread unless its declaration says otherwise.** For
 `struct window;` the compiler adds the parameter `t`, and `&Current<t>` to each function
@@ -632,7 +642,7 @@ Why this is enough for proofs that know one thread: a checked body touches only 
 has a right to, and the rights of two calls that run at once have nothing in common, or
 share what neither changes. So neither can tell that the other runs. This is the
 argument of concurrent separation logic. The Lean model has one thread and does not
-prove it yet, so `assumed.foreign-callers` states it until RFC 0082's third phase.
+prove it yet, so `assumed.foreign-callers` states it until the model has RFC 0134's threads.
 
 ### What a trusted declaration promises (`foreign.frame`)
 
@@ -660,8 +670,8 @@ RFC adds. An imported function:
   a function that borrows `&mut Suspend` and no `Current` names only types with `Send`;
 - lends Proverb code on another thread no `Current` but that of the thread;
 - waits for nothing, such as a lock, a time or input, unless it borrows `&mut Suspend`,
-  and holds a lock while it waits only if it borrows `&Deadlock` too. RFC 0150 defines
-  `Suspend` and RFC 0134 `Deadlock`, and this line applies once they do. A lock held
+  and holds a lock while it waits only if it borrows `&Deadlock` too. These permissions are
+  those of RFCs 0150 and 0134. A lock held
   briefly, and never while waiting, is not waiting, so `malloc` may take its own;
 - returns, on the thread that called it, or ends the program and borrows `&Abort`. It
   does not unwind into Proverb code, and no `longjmp` skips a Proverb function. Nor does
@@ -819,14 +829,14 @@ functions with variable arguments.
 | `foreign.borrow` | `litmus-packages/foreign-boundary/slices.accept.json`, `litmus-packages/foreign-boundary/option-behind-a-borrow.reject.json`, `litmus-packages/foreign-boundary/slice-of-objects.reject.json` |
 | `foreign.borrow.empty` | `litmus-packages/foreign-boundary/empty-slice.accept.json` |
 | `foreign.borrow.text` | `litmus-packages/foreign-boundary/c-string.accept.json`, `litmus-packages/foreign-boundary/c-string-lent-to-be-changed.reject.json`, `litmus-packages/foreign-boundary/c-string-with-a-zero-inside.reject.json` |
-| `foreign.borrow.result` | `litmus-packages/foreign-boundary/borrowed-result.accept.json`, `litmus-packages/foreign-boundary/c-string.accept.json`, `litmus-packages/foreign-boundary/mutable-borrowed-result.accept.json`, `litmus-packages/foreign-boundary/result-that-always-lives.accept.json`, `litmus-packages/foreign-boundary/borrowed-result-in-use.reject.json`, `litmus-packages/foreign-boundary/exclusive-result-of-a-shared-loan.reject.json` |
+| `foreign.borrow.result` | `litmus-packages/foreign-boundary/borrowed-result.accept.json`, `litmus-packages/foreign-boundary/c-string.accept.json`, `litmus-packages/foreign-boundary/mutable-borrowed-result.accept.json`, `litmus-packages/foreign-boundary/result-that-always-lives.accept.json`, `litmus-packages/foreign-boundary/borrowed-result-in-use.reject.json`, `litmus-packages/foreign-boundary/exclusive-result-of-a-shared-loan.reject.json`, `litmus-packages/foreign-boundary/import-returns-a-slice.reject.json` |
 | `foreign.borrow.header` | `litmus-packages/foreign-boundary/header-bytes-as-void.accept.json`, `litmus-packages/foreign-boundary/header-without-const.accept.json`, `litmus-packages/foreign-boundary/header-items-as-void.reject.json`, `litmus-packages/foreign-boundary/header-length-as-int.reject.json`, `litmus-packages/foreign-boundary/header-write-through-const.reject.json` |
 | `foreign.object` | `litmus-packages/foreign-boundary/callback-with-a-permission.accept.json`, `litmus-packages/foreign-boundary/context-with-parameters.accept.json`, `litmus-packages/foreign-boundary/foreign-object.accept.json`, `litmus-packages/foreign-boundary/object-that-keeps-another.accept.json`, `litmus-packages/foreign-boundary/proverb-object.accept.json`, `litmus-packages/foreign-boundary/proverb-object-by-value.reject.json`, `litmus-packages/foreign-boundary/proverb-object-with-parameter.reject.json` |
 | `foreign.object.foreign` | `litmus-packages/foreign-boundary/foreign-object-behind-borrows.accept.json`, `litmus-packages/foreign-boundary/foreign-object-as-type-argument.reject.json`, `litmus-packages/foreign-boundary/foreign-object-built-in-a-proof.reject.json`, `litmus-packages/foreign-boundary/foreign-object-built.reject.json`, `litmus-packages/foreign-boundary/foreign-object-by-value.reject.json`, `litmus-packages/foreign-boundary/foreign-objects-exchanged.reject.json`, `litmus-packages/foreign-boundary/foreign-in-generic-code.reject.json`, `litmus-packages/foreign-boundary/trait-for-a-foreign-object.reject.json` |
 | `foreign.object.fields` | `litmus-packages/foreign-boundary/foreign-fields-in-contracts.accept.json`, `litmus-packages/foreign-boundary/foreign-object.accept.json`, `litmus-packages/foreign-boundary/foreign-field-changed.reject.json`, `litmus-packages/foreign-boundary/foreign-field-holds-a-function.reject.json`, `litmus-packages/foreign-boundary/foreign-field-holds-a-proof.reject.json`, `litmus-packages/foreign-boundary/foreign-fields-after-a-call.reject.json`, `litmus-packages/foreign-boundary/foreign-fields-mixed.reject.json`, `litmus-packages/foreign-boundary/foreign-object-built-in-a-proof.reject.json`, `litmus-packages/foreign-boundary/foreign-object-taken-apart.reject.json` |
 | `foreign.own` | `litmus-packages/foreign-boundary/foreign-object.accept.json`, `litmus-packages/foreign-boundary/foreign-in-a-borrow.accept.json`, `litmus-packages/foreign-boundary/foreign-of-plain-data.accept.json`, `litmus-packages/foreign-boundary/several-owners.accept.json`, `litmus-packages/foreign-boundary/foreign-built.reject.json`, `litmus-packages/foreign-boundary/foreign-forgotten.reject.json`, `litmus-packages/foreign-boundary/foreign-of-a-proverb-object.reject.json`, `litmus-packages/foreign-boundary/foreign-used-after-its-end.reject.json` |
 | `foreign.own.cross` | `litmus-packages/foreign-boundary/box-may-be-null.accept.json`, `litmus-packages/foreign-boundary/kept-context.accept.json`, `litmus-packages/foreign-boundary/proverb-object.accept.json`, `litmus-packages/foreign-boundary/box-after-it-was-given.reject.json` |
-| `foreign.result` | `litmus-packages/foreign-boundary/names-in-c.accept.json`, `litmus-packages/foreign-boundary/result-with-error.accept.json`, `litmus-packages/foreign-boundary/option-as-parameter.reject.json`, `litmus-packages/foreign-boundary/option-behind-a-borrow.reject.json` |
+| `foreign.result` | `litmus-packages/foreign-boundary/names-in-c.accept.json`, `litmus-packages/foreign-boundary/result-with-error.accept.json`, `litmus-packages/foreign-boundary/option-as-parameter.reject.json`, `litmus-packages/foreign-boundary/option-behind-a-borrow.reject.json`, `litmus-packages/foreign-boundary/import-returns-a-result.reject.json` |
 | `foreign.result.right` | `litmus-packages/foreign-boundary/object-that-keeps-another.accept.json`, `litmus-packages/foreign-boundary/right-beside-a-result.accept.json`, `litmus-packages/foreign-boundary/right-from-an-export.reject.json` |
 | `foreign.callback` | `litmus-packages/foreign-boundary/context-on-other-threads.accept.json`, `litmus-packages/foreign-boundary/context-with-parameters.accept.json`, `litmus-packages/foreign-boundary/context-without-bytes.accept.json`, `litmus-packages/foreign-boundary/kept-context.accept.json`, `litmus-packages/foreign-boundary/typed-context.accept.json`, `litmus-packages/foreign-boundary/context-of-another-type.reject.json`, `litmus-packages/foreign-boundary/import-with-a-bound.reject.json`, `litmus-packages/foreign-boundary/type-parameter-by-value.reject.json` |
 | `foreign.callback.generic` | `litmus-packages/foreign-boundary/closure-as-context.accept.json`, `litmus-packages/foreign-boundary/context-without-bytes.accept.json`, `litmus-packages/foreign-boundary/exported-generic.reject.json` |
@@ -835,12 +845,11 @@ functions with variable arguments.
 | `foreign.roots` | `litmus-packages/foreign-boundary/callback-with-a-permission.accept.json`, `litmus-packages/foreign-boundary/roots-lent.accept.json`, `litmus-packages/foreign-boundary/roots-taken.accept.json`, `litmus-packages/foreign-boundary/exported-index.reject.json`, `litmus-packages/foreign-boundary/exported-thread-that-nothing-names.reject.json`, `litmus-packages/foreign-boundary/extern-asks-for-a-proof.reject.json`, `litmus-packages/foreign-boundary/lent-root-from-proverb.reject.json`, `litmus-packages/foreign-boundary/other-right-in-needs.reject.json`, `litmus-packages/foreign-boundary/root-by-exclusive-borrow.reject.json`, `litmus-packages/foreign-boundary/two-threads-at-once.reject.json` |
 | `foreign.roots.import` | `litmus-packages/foreign-boundary/callback-with-a-permission.accept.json`, `litmus-packages/foreign-boundary/callback-with-a-root.accept.json`, `litmus-packages/foreign-boundary/import-that-calls-back.accept.json`, `litmus-packages/foreign-boundary/posted-to-its-thread.accept.json`, `litmus-packages/foreign-boundary/callback-root-not-borrowed.reject.json`, `litmus-packages/foreign-boundary/callback-takes-what-is-lent.reject.json` |
 | `foreign.thread` | `litmus-packages/foreign-boundary/library-state.accept.json`, `litmus-packages/foreign-boundary/object-for-any-thread.accept.json`, `litmus-packages/foreign-boundary/library-state-shared.reject.json` |
-| `foreign.thread.current` | `litmus-packages/foreign-boundary/window-on-its-thread.accept.json`, `litmus-packages/foreign-boundary/current-given-back.reject.json`, `litmus-packages/foreign-boundary/current-lent-to-be-changed.reject.json`, `litmus-packages/foreign-boundary/current-taken.reject.json`, `litmus-packages/foreign-boundary/two-threads-at-once.reject.json`, `litmus-packages/foreign-boundary/window-on-another-thread.reject.json`, `litmus-packages/foreign-boundary/window-without-its-thread.reject.json` |
-| `types.class.send` | `litmus-packages/foreign-boundary/closure-with-a-current.accept.json`, `litmus-packages/foreign-boundary/current-to-marked-code.accept.json`, `litmus-packages/foreign-boundary/permission-of-a-job.accept.json`, `litmus-packages/foreign-boundary/current-as-a-context.reject.json`, `litmus-packages/foreign-boundary/current-behind-a-ref.reject.json`, `litmus-packages/foreign-boundary/current-behind-an-associated-type.reject.json`, `litmus-packages/foreign-boundary/current-to-generic-code.reject.json`, `litmus-packages/foreign-boundary/mark-beside-an-unmarked-trait.reject.json`, `litmus-packages/foreign-boundary/marked-parameter-to-a-pool.reject.json` |
+| `foreign.thread.current` | `litmus-packages/foreign-boundary/closure-with-a-current.accept.json`, `litmus-packages/foreign-boundary/current-to-marked-code.accept.json`, `litmus-packages/foreign-boundary/permission-of-a-job.accept.json`, `litmus-packages/foreign-boundary/window-on-its-thread.accept.json`, `litmus-packages/foreign-boundary/current-as-a-context.reject.json`, `litmus-packages/foreign-boundary/current-behind-an-associated-type.reject.json`, `litmus-packages/foreign-boundary/current-given-back.reject.json`, `litmus-packages/foreign-boundary/current-lent-to-be-changed.reject.json`, `litmus-packages/foreign-boundary/current-taken.reject.json`, `litmus-packages/foreign-boundary/current-to-generic-code.reject.json`, `litmus-packages/foreign-boundary/mark-beside-an-unmarked-trait.reject.json`, `litmus-packages/foreign-boundary/marked-parameter-to-a-pool.reject.json`, `litmus-packages/foreign-boundary/two-threads-at-once.reject.json`, `litmus-packages/foreign-boundary/window-on-another-thread.reject.json`, `litmus-packages/foreign-boundary/window-without-its-thread.reject.json` |
 | `foreign.thread.other` | `litmus-packages/foreign-boundary/context-on-other-threads.accept.json`, `litmus-packages/foreign-boundary/loan-used-by-workers.accept.json`, `litmus-packages/foreign-boundary/window-carried-by-workers.accept.json`, `litmus-packages/foreign-boundary/current-as-a-context.reject.json`, `litmus-packages/foreign-boundary/marked-parameter-to-a-pool.reject.json`, `litmus-packages/foreign-boundary/window-used-by-workers.reject.json` |
 | `foreign.thread.object` | `litmus-packages/foreign-boundary/callbacks-in-a-struct.accept.json`, `litmus-packages/foreign-boundary/function-with-its-own-rules.accept.json`, `litmus-packages/foreign-boundary/object-for-any-thread.accept.json`, `litmus-packages/foreign-boundary/foreign-of-plain-data.accept.json`, `litmus-packages/foreign-boundary/posted-to-its-thread.accept.json`, `litmus-packages/foreign-boundary/struct-that-names-a-tied-object.accept.json`, `litmus-packages/foreign-boundary/window-carried-by-workers.accept.json`, `litmus-packages/foreign-boundary/window-on-its-thread.accept.json`, `litmus-packages/foreign-boundary/any-thread-claimed-for-a-proverb-type.reject.json`, `litmus-packages/foreign-boundary/callback-on-a-pool.reject.json`, `litmus-packages/foreign-boundary/foreign-of-plain-data-without-a-claim.reject.json`, `litmus-packages/foreign-boundary/thread-named-by-a-callback-alone.reject.json`, `litmus-packages/foreign-boundary/tied-object-without-its-thread.reject.json`, `litmus-packages/foreign-boundary/window-on-another-thread.reject.json`, `litmus-packages/foreign-boundary/window-without-its-thread.reject.json` |
 | `foreign.names` | `litmus-packages/foreign-boundary/names-in-c.accept.json`, `litmus-packages/foreign-boundary/names-collide.reject.json` |
-| `foreign.caller` | `litmus-packages/foreign-boundary/empty-slice.accept.json`, `litmus-packages/foreign-boundary/extern-tests-a-condition.accept.json`, `litmus-packages/foreign-boundary/mutable-borrowed-result.accept.json`, `litmus-packages/foreign-boundary/extern-asks-for-a-proof.reject.json` |
+| `foreign.caller` | `litmus-packages/foreign-boundary/function-from-a-caller.accept.json`, `litmus-packages/foreign-boundary/empty-slice.accept.json`, `litmus-packages/foreign-boundary/extern-tests-a-condition.accept.json`, `litmus-packages/foreign-boundary/mutable-borrowed-result.accept.json`, `litmus-packages/foreign-boundary/extern-asks-for-a-proof.reject.json` |
 | `foreign.frame` | `litmus-packages/foreign-boundary/object-that-keeps-another.accept.json`, `litmus-packages/foreign-boundary/state-as-an-object.accept.json` |
 | `foreign.frame.shared` | `litmus-packages/foreign-boundary/several-owners.accept.json` |
 | `foreign.frame.kept` | `litmus-packages/foreign-boundary/object-that-keeps-another.accept.json`, `litmus-packages/foreign-boundary/pointer-kept-until-a-change.accept.json`, `litmus-packages/foreign-boundary/callback-runs-its-loop.reject.json`, `litmus-packages/foreign-boundary/object-ended-while-kept.reject.json`, `litmus-packages/foreign-boundary/pointer-kept-over-a-change.reject.json` |
@@ -856,14 +865,13 @@ reject no program, since the compiler cannot see a promise broken in C.
 The rules these amend are listed at the end of
 [the proposed chapter](../../spec/115-proposed-foreign-boundary.md) with their new
 words: `mod.use.c`, `mod.use.reserved`, `text.lit.bare`, `syntax.lex.names`, `syntax.item`,
-`syntax.type`, `mod.std.builtin`, `mod.prelude`, `trust.abi`, `trust.base`,
-`types.param.type`, `types.logical.snapshot`, `types.logical.model.structural`, `trust.import.check`, `trust.import.struct`,
-`trust.import.all-trusted`, `trust.abi.definition`, `trust.abi.values`,
-`trust.abi.type`, `trust.abi.checks`, `trust.abi.callback`, `trust.abi.foreign`,
-`fn.pointer.from`, `fn.pointer.extern`, `gen.any.construct`, `core.any.construct`,
-`elab.capture.environment`, `core.check.generic`,
-`core.check.fn-address`, `erase.phantom`, `fn.entry.roots`, `test.permissions`,
-`mach.model`, `env.birth`, `static.mut.globals`, `pkg.native.providers` and `core.check.foreign`. They keep their text until the owner decides.
+`syntax.type`, `trust.abi`, `trust.base`, `types.param.type`, `types.logical.snapshot`,
+`types.logical.model.structural`, `trust.import.check`, `trust.import.struct`,
+`trust.import.all-trusted`, `trust.abi.definition`, `trust.abi.values`, `trust.abi.type`,
+`trust.abi.checks`, `trust.abi.callback`, `trust.abi.call`, `trust.abi.foreign`,
+`fn.pointer`, `fn.pointer.from`, `fn.pointer.extern`, `core.check.fn-address`,
+`core.check.call-pointer`, `erase.phantom`, `fn.entry.roots`, `env.birth`,
+`pkg.native.providers` and `core.check.foreign`. They keep their text until the owner decides.
 
 ## Decided examples this changes
 
@@ -877,21 +885,22 @@ They stay as they are until the owner decides.
 | `litmus/conservative-extern/extern-enum.reject.prvb` | stays rejected, for a missing `repr`; its error text changes |
 | `litmus/conservative-extern/needs-proof.reject.prvb` | stays rejected; its error text, "no nonempty needs block", changes |
 | `litmus-packages/fn-entry/extern-cannot-request-root.reject.json` | becomes accepted: an exported function may take `Abort` by value |
+| `litmus/trust-abi/extern-fn-call-untrusted.reject.prvb` | becomes accepted: ordinary code may call an `extern fn` value |
 | each of the 16 other examples with a C block | the spelling only |
 
 ## Interactions
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | `Foreign<T>` and `CStr` in `std::ffi`. Imported structs may have logical fields and parameters and are unsized. `extern fn` pointer types may list borrowed rights. `Current<t>` and `ThreadId` in `std::thread`, and a class `Send` that every type but `Current<t>` has. |
+| Types and interfaces | `Foreign<T>` and `CStr` in `std::ffi`. Imported structs may have logical fields and parameters and are unsized. `extern fn` pointer types may list borrowed rights. Tied objects use `Current<t>`, `ThreadId` and `Send` of RFC 0134. |
 | Contracts, logic and proofs | Contracts on imports speak of a foreign object's logical fields as of any value's. No new form of proof. |
 | Ownership and permissions | Loans across the boundary are ordinary loans. `Foreign` is linear. No permission crosses except roots and, to a callback, what the import borrows. |
 | Erasure and runtime behavior | Logical fields and rights erase. `Option` and `Result` are converted at a crossing call. Nothing is checked at run time. |
 | Modules, compilation and caching | `use` no longer takes a header. A provider's output is cached by the block, the foreign compiler and its inputs (`pkg.build-task.inputs`), so an edit elsewhere builds no foreign code. |
 | C interoperability | This RFC. |
 | Diagnostics | The old spelling of a C block, and a block without a language, are P0017 with a fix-it. A type that cannot cross is reported at the parameter, with the form that can. |
-| Threads | `Current<t>` is the way that `spec/12-deferred.md` asks for to keep a type on its thread. The threads design builds on it: a function that starts one takes what is `Send`, and lends the new thread a `Current` of its own. Nothing here lets Proverb start one. A fiber that may go on on another thread is lent no `Current`. |
-| Trust model and Lean model | Two trusted types are added, `Foreign` and `Current`, and claims that a foreign object is tied to no thread. `assumed.foreign-callers` states the five promises, and `assumed.c-contracts` the frame. Core's check of a foreign entry admits the new forms. |
+| Threads and fibers | RFC 0134 has `Current<t>`, `Send` and the threads that Proverb starts, and RFC 0150 says where a call that waits runs when a fiber makes it (`suspend.foreign`). This RFC says which foreign objects and functions are tied to a thread. |
+| Trust model and Lean model | One trusted type is added, `Foreign`, and claims that a foreign object is tied to no thread. `assumed.foreign-callers` states the five promises, and `assumed.c-contracts` the frame. Core's check of a foreign entry admits the new forms. |
 
 RFC 0090 lets C give and take whole blocks of raw memory, with the allocator
 that frees them in the type. This RFC does not touch that. RFC 0060 sets the
@@ -1006,7 +1015,7 @@ foreign function does, or lists what a program trusts.
 
 ## Unresolved questions
 
-I1 to I13 are in [the issue](../../issues/foreign-boundary.md). The owner has answered
+I1 to I15 are in [the issue](../../issues/foreign-boundary.md). The owner has answered
 them all. None waits.
 
 **What has been run.** No compiler reads this syntax. The accepted examples were
@@ -1064,6 +1073,10 @@ worth a proof in Lean when it is built.
 - A foreign object that keeps a pointer into Proverb's memory, as Rust's
   `Regex::find_iter` does. It needs `Ref<k, T>` to cross. About 13% of the functions
   of the Rust crates that were read return a borrow, though not all of this kind.
+- An imported function that returns a slice, or an `Option` or `Result` that is not one nullable
+  pointer. Its header has a struct of its own for that, or a pointer and an output parameter, and
+  the binding turns either into the Proverb type. A provider for C++ or Rust, which generates the
+  C side, can use the structs of `foreign.names`.
 - A type parameter in the result of an import, as in `HashMap::remove`.
 - A callback that a library calls on a thread of its own and that needs the `Current` of
   that thread, as one does that opens a window there. Its pointer type would have to name

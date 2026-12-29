@@ -255,6 +255,17 @@ pub struct Give {
     pub ty: TyId,
 }
 
+/// An entry that the block, `if`, `match` or `using` at `form` hands on
+/// (`fn.contract.tail`): the local `local`, in scope where the form stands,
+/// takes what each path through the form gives.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PassedOn {
+    pub form: NodeId,
+    pub local: LocalId,
+    /// The local of the [`Give`] of the last call on each path.
+    pub from: Vec<LocalId>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct FnAttrs {
     /// Generated definition of a structural model comparison. This is
@@ -336,6 +347,10 @@ pub struct FnDecl {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub logical_results: Vec<LocalId>,
     pub gives: Vec<Give>,
+    /// What the blocks and the forms with branches of the body hand on, in
+    /// the order of the forms' nodes (`fn.contract.tail`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub passed_on: Vec<PassedOn>,
     /// A logic fn's measure, `#[decreases(e)]` (`logic.fn.total`): a
     /// `Nat` or `Int` over its parameters that each recursive call makes
     /// smaller.
@@ -417,6 +432,9 @@ pub struct StructDecl {
 pub struct EnumDecl {
     pub type_params: Vec<TyParam>,
     pub variants: Vec<(String, Vec<FieldDecl>)>,
+    /// The type of an `extern enum`'s tag (`layout.repr.tag`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<IntTy>,
     pub logical: bool,
     /// Declared `Copy`, as for a struct.
     #[serde(default)]
@@ -933,9 +951,16 @@ pub enum ExprKind {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         needs: Vec<Entry>,
     },
+    /// A call through a function pointer (`fn.pointer.call`).
     CallPtr {
         f: Box<Expr>,
         args: Vec<Expr>,
+        /// One per entry of the pointer type's `needs`, in order.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        needs: Vec<Entry>,
+        /// What the type's `gives` lists, as `Callee::outputs`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        outputs: Vec<(usize, Give)>,
     },
     /// `value by h` or `value by (h, ..)` (`logic.transport`, RFC 0080):
     /// `value`, moved, at a type whose logical arguments differ from its
@@ -1515,6 +1540,17 @@ pub enum Ty {
         modes: Vec<Mode>,
         params: Vec<TyId>,
         ret: TyId,
+        /// The entries of its `needs`, and of its `gives`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        needs: Vec<(Mode, TyId)>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        gives: Vec<TyId>,
+    },
+    /// `extern fn(P1, .., Pn) -> R` (`fn.pointer.extern`)
+    ExternFn {
+        modes: Vec<Mode>,
+        params: Vec<TyId>,
+        ret: TyId,
     },
     Closure(PathId),
     // Logical types.
@@ -1617,6 +1653,7 @@ mod tests {
             terms: vec![],
             type_impls: vec![],
             kind: DeclKind::Fn(FnDecl {
+                passed_on: vec![],
                 wheres: vec![],
                 type_params: vec![],
                 generic: vec![],

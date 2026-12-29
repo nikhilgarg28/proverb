@@ -1,6 +1,7 @@
 {
   "question": "May a trait let its implementations ask for a `Current`?",
   "spec": [
+    "foreign.thread.current",
     "types.class.send"
   ],
   "rfc": "0115",

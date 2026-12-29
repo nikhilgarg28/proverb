@@ -1,5 +1,8 @@
 //! Fixed and generated comparison requests. These construct candidate terms;
 //! they confer no authority on the kernel's environment.
+mod linear;
+pub use linear::damaged as damaged_certificates;
+
 use super::{CheckedLogicEnv, Ctor, Definition, Inductive, Request, Term, prelude};
 fn c(n: &str) -> Term {
     cu(n, vec![])
@@ -1474,6 +1477,9 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         "PSigma.snd",
         "Prop.classical",
         "Prop.classical.law",
+        "Lin.ok",
+        "Lin.Holds",
+        "Lin.holds",
     ] {
         let levels = vec![1; prelude::arity(primitive).unwrap()];
         add(
@@ -1608,6 +1614,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     }
     out.extend(inductive_requests());
     out.extend(proposition_requests());
+    out.extend(linear::requests(generated / 4));
     out
 }
 

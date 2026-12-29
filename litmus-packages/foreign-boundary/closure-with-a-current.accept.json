@@ -1,6 +1,7 @@
 {
   "question": "May a closure that is called at once use the `Current` around it?",
   "spec": [
+    "foreign.thread.current",
     "types.class.send"
   ],
   "rfc": "0115",

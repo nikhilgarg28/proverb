@@ -172,12 +172,12 @@ partial def size (P : Kernel.Program) : Kernel.Ty → Except Stop Nat
   | .int .. | .bool | .char | .float _ | .ptr _ | .fnPtr .. | .externFn .. => pure 1
   | .array T (Len.lit n) => return n * (← size P T)
   | .tuple Ts .. => Ts.foldlM (fun n T => return n + (← size P T)) 0
-  | .never | .logical _ => pure 0
+  | .never | .logical .. => pure 0
   -- One cell for the witnesses, then the body (`core.any.dyn`). The body
   -- meets `gen.any.layout`, so its size does not depend on the witnesses and
   -- is computed with the binders left abstract: a binder held inline in it
   -- has no layout and is stuck.
-  | .any _ _ (.logical _) => pure 0
+  | .any _ _ (.logical ..) => pure 0
   | .any _ _ body => return 1 + (← size P body)
   | T@(.named n _ _ _) => do
     if let some vs := variantsOf P T then
@@ -257,22 +257,25 @@ partial def bytesOf (P : Kernel.Program) : Kernel.Ty → Except Stop (Nat × Nat
     let (s, a) ← bytesOf P T
     pure (n * s, if n * s == 0 then 1 else a)
   | .tuple Ts .. => bytesTuple P Ts
-  | .never | .logical _ => pure (0, 1)
+  | .never | .logical .. => pure (0, 1)
   | T@(.named n _ _ _) => do
     if let some vs := variantsOf P T then
       let ls ← vs.mapM fun v => bytesTuple P v.2
+      let declared := (P.enums.find? (·.name == n)).bind (·.tag)
       -- one pointer or nothing: the pointer, null for nothing
       if let ([a, b], [x, y]) := (vs, ls) then
-        if !(P.enums.any fun d => d.name == n && d.union) then
+        if declared.isNone && !(P.enums.any fun d => d.name == n && d.union) then
           if (y.1 == 0 && (← isPointer P a.2)) || (x.1 == 0 && (← isPointer P b.2)) then
             return (P.usize / 8, P.usize / 8)
       let size := ls.foldl (fun k l => max k l.1) 0
       let align := ls.foldl (fun k l => max k l.2) 1
       if P.enums.any (fun d => d.name == n && d.union) then
         return (alignUp size align, align)
-      if size == 0 then return (4, 4)
-      let start := alignUp 4 align
-      let al := max 4 align
+      -- an `extern enum` names the type of its tag (`layout.repr.tag`)
+      let (tag, tagAlign) ← declared.elim (pure (4, 4)) (bytesOf P)
+      if size == 0 then return (tag, tagAlign)
+      let start := alignUp tag align
+      let al := max tagAlign align
       return (alignUp (start + size) al, al)
     match fieldsOf P T with
     | some fs =>
@@ -318,7 +321,7 @@ partial def decodes (P : Kernel.Program) : Kernel.Ty → List Cell → Except St
   | .char, .char _ :: rest | .ptr _, .ptr .. :: rest => pure (true, rest)
   | .fnPtr .., .fn .. :: rest | .externFn .., .fn .. :: rest => pure (true, rest)
   | .never, _ => pure (false, [])
-  | .logical _, cs => pure (true, cs)
+  | .logical .., cs => pure (true, cs)
   | .array T (Len.lit n), cs => do
     let mut rest := cs
     for _ in [0:n] do
@@ -361,7 +364,7 @@ partial def filled (P : Kernel.Program) (b : Nat) : Kernel.Ty → Except Stop (L
     let c := (repeatByte b 32 false).toNat
     pure [if c < 0xD800 ∨ (0xDFFF < c ∧ c < 0x110000) then .char c else .empty]
   | .ptr _ | .fnPtr .. | .externFn .. => pure [.empty]
-  | .never | .logical _ => pure []
+  | .never | .logical .. => pure []
   | .array T (Len.lit n) => do
     let one ← filled P b T
     pure ((List.range n).flatMap fun _ => one)
@@ -931,7 +934,7 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
   -- `core.any.dyn`: the opened type names are bound to the witnesses in the
   -- frame, as a call binds its type arguments; `pack` has no effect.
   -- `core.any.held`: opening a logical trait value has no run-time effect.
-  | .openAny _ (.any _ _ (.logical _)) _ _ body => exec P fr body
+  | .openAny _ (.any _ _ (.logical ..)) _ _ body => exec P fr body
   | .openAny p _ names _ body => do
     let .at l (.any bs _ _) _ ← place P fr p | stuck "an open of a value that is not a trait value"
     let [.types Cs es] ← readCells l 1 | stuck "a trait value with no witnesses"

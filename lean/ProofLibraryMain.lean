@@ -6,8 +6,7 @@ as `cargo xtask diff-library` writes them, checked by Lean's kernel. -/
 def main (args : List String) : IO UInt32 := do
   let [terms, declarations] := args
     | IO.eprintln "usage: proof-library <terms> <declarations>"; return 2
-  initSearchPath (← findSysroot)
-  let initial ← importModules #[{module := `Init}] {}
+  let initial ← Proverb.ProofKernel.initial
   let bytes ← IO.FS.readBinFile terms
   let text ← IO.FS.readFile declarations
   let result := do

@@ -8,12 +8,12 @@ fn nested() {
     let mut outer: Vec<Vec<u32, Malloc>, Malloc> = Vec::new();
 
     let mut inner: Vec<u32, Malloc> = Vec::new();
-    inner.push(1);
-    inner.push(2);
+    inner.push(1).or_abort();
+    inner.push(2).or_abort();
     // `inner` is a whole local place. It is the home of Held<Vec<u32, Malloc>>:
     // the Block for its buffer and the Range over its two cells.
 
-    outer.push(inner);
+    outer.push(inner).or_abort();
     // `inner` is moved-out. Its holdings are now in the cell outer.buf[0],
     // put there by `init` inside push. `outer` holds a Block for its own
     // buffer and a Range<Vec<u32, Malloc>> over one cell. That Range is the right to
@@ -26,7 +26,7 @@ fn nested() {
 
     {
         let row = &mut outer[0];
-        row.push(3);
+        row.push(3).or_abort();
         // `row` is the cell. The inner vector's Block and Range are borrowed
         // from the cell for this block; push may replace them when it grows
         // the buffer, and the new ones are in the cell when the block ends.
@@ -38,7 +38,7 @@ fn nested() {
     // uninitialized and holds nothing.
     prove!(back.len() == 3);
 
-    outer.push(back);
+    outer.push(back).or_abort();
     // Back in a cell.
 }
 // `outer` goes out of scope. Vec<T, Malloc> implements Drop:

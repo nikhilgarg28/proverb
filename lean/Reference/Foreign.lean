@@ -2,13 +2,18 @@ import Reference.Types
 
 /-! Foreign interfaces, from `trust.abi.definition`, `trust.abi.type`,
 `trust.abi.checks`, and `foreign.value`, `foreign.borrow`,
-`foreign.borrow.result`, `foreign.object`, `foreign.names` and `foreign.roots`
-for what crosses in a defined extern function. Admission
+`foreign.borrow.result`, `foreign.object`, `foreign.callback`, `foreign.names`
+and `foreign.roots` for what crosses in a defined extern function. Admission
 examines complete source types, before logical components can be erased.
 This reference computes a verdict and source location; it inserts no checks.
 -/
 namespace Reference.Types
 open Reference
+
+/-- The item is declared in an `import` block. -/
+def isImported (f : SFile) (n : Nat) : Bool :=
+  (f.nodes 0).any fun block => f.kind block == "ForeignBlock" &&
+    ((f.child block "ItemList").map f.nodes).any (·.contains n)
 
 private def bound (f : SFile) (n : Nat) (name : String) (negative : Bool := false) : Bool :=
   if name == "Logical" && !negative && f.isPermRecord n then true else
@@ -17,25 +22,6 @@ private def bound (f : SFile) (n : Nat) (name : String) (negative : Bool := fals
   | some b => (f.nodes b).any fun bd =>
       f.has bd "Bang" == negative && !f.has bd "Question" &&
       (f.nodes bd).any fun t => f.text t == name
-
-/-- Fuel rejects recursive by-value layouts; all other nominal occurrences
-must explicitly request extern representation. Aliases have been resolved.
-Standard C has no 128-bit integer. -/
-def externValue (w : World) : Nat → Ty → Bool
-  | 0, _ => false
-  | _ + 1, .int name => !name.endsWith "128"
-  | _ + 1, .float _ | _ + 1, .bool | _ + 1, .char | _ + 1, .ptr _ => true
-  | fuel + 1, .adt key _ => match w.adts[key]? with
-    | none => false
-    | some a =>
-      let f := w.files[a.file]!.src
-      f.has a.node "Extern" && a.kind == "StructItem" && a.generics.isEmpty &&
-      a.copy && !bound f a.node "Discard" true && !bound f a.node "Logical" &&
-      !a.fields.isEmpty && a.fields.all (fun field =>
-        !field.logical && externValue w fuel field.ty)
-  | _, _ => false
-
-private def value (w : World) (t : Ty) : Bool := externValue w (w.adts.size + 1) t
 
 /-- A declared struct or enum without parameters that has neither a C layout
 nor a class that leaves nothing at run time. C sees its name alone. -/
@@ -51,6 +37,77 @@ private def object (w : World) (key : String) : Option Adt := do
 end it (`foreign.own`). -/
 def ownsForeign (w : World) (key : String) : Bool := isLang w (.item key) "foreign"
 
+/-- std's `CStr`, text as C writes it, which crosses only behind `&`
+(`foreign.borrow.text`). -/
+private def cText (w : World) : Ty → Bool
+  | .adt key _ => isLang w (.item key) "c.str"
+  | _ => false
+
+/-- A `Foreign` of anything but a text, which nobody ends (`foreign.own.cross`). -/
+private def heldForeign (w : World) (key : String) (args : List Ty) : Bool :=
+  ownsForeign w key && !args.any (cText w)
+
+/-- The mode and the type of a parameter in a function pointer's type. -/
+private def lentParam : Ty → Mode × Ty
+  | .lent t true => (.mut, t)
+  | .lent t false => (.shr, t)
+  | t => (.val, t)
+
+mutual
+/-- Fuel rejects recursive by-value layouts; all other nominal occurrences
+must explicitly request extern representation. Aliases have been resolved.
+Standard C has no 128-bit integer. -/
+partial def externValue (w : World) : Nat → Ty → Bool
+  | 0, _ => false
+  | _ + 1, .int name => !name.endsWith "128"
+  | _ + 1, .float _ | _ + 1, .bool | _ + 1, .char | _ + 1, .ptr _ => true
+  | fuel + 1, .fnPtr ps r true => crossesUnnamed w fuel .val (.fnPtr ps r true)
+  | fuel + 1, .adt key _ => match w.adts[key]? with
+    | none => false
+    | some a =>
+      let f := w.files[a.file]!.src
+      f.has a.node "Extern" && a.generics.isEmpty &&
+      a.copy && !bound f a.node "Discard" true && !bound f a.node "Logical" &&
+      match a.kind with
+      | "StructItem" => !a.fields.isEmpty && a.fields.all (fun field =>
+          !field.logical && externValue w fuel field.ty)
+      -- `foreign.value.enum`
+      | "EnumItem" =>
+        let (si, decl) := w.structSpecs.getD (a.file, a.node) (a.file, a.node)
+        (w.files[si]!.src.declaredTag decl).isSome &&
+          a.variants.all (·.2.all (externValue w fuel))
+      | _ => false
+  | _, _ => false
+
+/-- What a callback takes or returns: C has a `void *` for a borrow, a `Box`
+and a `Foreign`, whatever each points to (`foreign.callback.type`). -/
+partial def crossesUnnamed (w : World) (fuel : Nat) (mode : Mode) (t : Ty) : Bool :=
+  let held := match mode, t with
+    | .val, .adt key [u] =>
+      let pointer := match u with
+        | .ptr _ | .fnPtr _ _ true => true
+        | .adt k args => isLang w (.item k) "box" || heldForeign w k args
+        | _ => false
+      if pointer && isLang w (.item key) "option" then u else t
+    | _, _ => t
+  match mode, held with
+  | .val, .fnPtr ps r true =>
+    (ps.all fun p => crossesUnnamed w fuel (lentParam p).1 (lentParam p).2) &&
+      (r == unit || crossesUnnamed w fuel .val r)
+  | .val, .adt key args => isLang w (.item key) "box" || heldForeign w key args ||
+      externValue w fuel held
+  | .val, _ => externValue w fuel held
+  | .shr, .str => true
+  | _, .slice u => externValue w fuel u
+  | _, .param _ | _, .tuple _ | _, .array .. => true
+  | _, .adt key _ => (mode == .shr || !cText w t) && (w.adts[key]?).any fun a =>
+      a.kind != "UnionItem" && !hasClass w a.file a.node "Phantom" &&
+      !hasClass w a.file a.node "Logical"
+  | _, _ => externValue w fuel t
+end
+
+private def value (w : World) (t : Ty) : Bool := externValue w (w.adts.size + 1) t
+
 /-- std's `Box` of a plain value or of an object, which C holds as one pointer
 (`foreign.own.cross`). -/
 private def boxedObject (w : World) (key : String) : List Ty → Bool
@@ -63,10 +120,11 @@ private def boxedObject (w : World) (key : String) : List Ty → Bool
 either or of an address, null for `None` (`foreign.value`,
 `foreign.own.cross`). -/
 private def pointer (w : World) : Ty → Bool
-  | .adt key args => ownsForeign w key || boxedObject w key args ||
+  | .adt key args => heldForeign w key args || boxedObject w key args ||
       isLang w (.item key) "option" && match args with
       | [.ptr _] => true
-      | [.adt key args] => ownsForeign w key || boxedObject w key args
+      | [.fnPtr ps r true] => value w (.fnPtr ps r true)
+      | [.adt key args] => heldForeign w key args || boxedObject w key args
       | _ => false
   | _ => false
 
@@ -77,17 +135,20 @@ private def crosses (w : World) : Mode → Ty → Bool
   | .val, t => pointer w t || value w t
   | .shr, .str => true
   | _, .slice t => value w t
+  | .mut, .adt key args => !cText w (.adt key args) &&
+      (value w (.adt key args) || (args.isEmpty && (object w key).isSome))
   | _, .adt key args => value w (.adt key args) || (args.isEmpty && (object w key).isSome)
   | _, t => value w t
 
-/-- An entry of `needs` that foreign code can lend: a root, with `&`. -/
+/-- An entry of `needs` in a defined extern function: a root, lent with `&` or, by
+value, brought by the call (`foreign.roots`). -/
 private def lentRoot (w : World) (s : FnSig) (item : Nat) : Option Ty := do
   let f := w.files[s.file]!.src
   if f.has item "If" then none
   let t ← (f.nodes item).find? (fun t => isType (f.kind t))
   let (mode, ty) := modeTy w { file := s.file, generics := s.generics, selfTy := s.owner } t
   let .adt key [] := ty | none
-  if mode == .shr && ["root.abort", "root.heap", "root.globals"].any (isLang w (.item key))
+  if mode != .mut && ["root.abort", "root.heap", "root.globals"].any (isLang w (.item key))
     then some ty else none
 
 /-- First obstruction in a defined extern signature, in declaration order.
@@ -96,7 +157,10 @@ def externFunctionError (w : World) (s : FnSig) : Option Nat := Id.run do
   let f := w.files[s.file]!.src
   let some kw := f.child s.node "Extern" | return none
   if !f.has s.node "Block" then return none
-  if s.logic || !s.generics.isEmpty then return some kw
+  -- only a function that C knows by name has a signature in the header
+  let exported := visibility f s.node == 3
+  if s.logic || s.generics.any (fun g => exported || g.kind != .type) then return some kw
+  let crosses := if exported then crosses w else crossesUnnamed w (w.adts.size + 1)
   for kind in ["Needs", "Gives"] do
     if let some contract := f.child s.node kind then
       if f.has contract "Elided" then return some contract
@@ -111,14 +175,14 @@ def externFunctionError (w : World) (s : FnSig) : Option Nat := Id.run do
     if (f.nodes gives).any (fun n => f.kind n == "ContractItem" && !f.has n "ProofType") then
       return some gives
   if let some (mode, _) := s.receiver then
-    if !crosses w mode (s.owner.getD .unknown) then return some kw
+    if !crosses mode (s.owner.getD .unknown) then return some kw
   let ps := ((f.child s.node "Params").map f.nodes).getD #[]
   for p in s.params do
-    if !crosses w p.mode p.ty then
+    if !crosses p.mode p.ty then
       let param := ps.find? (fun n => f.child n "Ident" == some p.decl)
       let ty := param.bind fun n => (f.nodes n).find? (fun t => isType (f.kind t))
       return some (ty.getD p.decl)
-  if !s.retPlaces.isEmpty || !(s.retMode == .val && s.ret == unit) && !crosses w s.retMode s.ret then
+  if !s.retPlaces.isEmpty || !(s.retMode == .val && s.ret == unit) && !crosses s.retMode s.ret then
     let ret := (f.child s.node "Ret").bind fun n =>
       (f.child n "NamedRet").orElse fun _ => (f.nodes n).find? (fun t => isType (f.kind t))
     return some (ret.getD kw)
@@ -140,6 +204,53 @@ def exclusiveResultError (w : World) (s : FnSig) : Option Nat := do
   let ret := (f.child s.node "Ret").bind fun n =>
     (f.child n "NamedRet").orElse fun _ => (f.nodes n).find? (fun t => isType (f.kind t))
   return ret.getD s.node
+
+/-- What C sees of the type names the type parameter `which`, or any: it sees
+nothing of a permission or a logical type. -/
+private partial def namesParam (w : World) (which : Option Nat := none) : Ty → Bool
+  | .param i => which.all (· == i)
+  | .adt key ts => !((w.adts[key]?).any fun a => hasClass w a.file a.node "Phantom" ||
+      hasClass w a.file a.node "Logical") && ts.any (namesParam w which)
+  | .tuple ts => ts.any (namesParam w which)
+  | .array t _ | .slice t | .ptr t | .lent t _ => namesParam w which t
+  | .fnPtr ps r _ => ps.any (namesParam w which) || namesParam w which r
+  | _ => false
+
+/-- Each type parameter in the type of a parameter is what `&`, `&mut` or a
+`Box` points to, also in the type of a callback. -/
+private partial def behindPointers (w : World) : Mode → Ty → Bool
+  | .val, .adt key (t :: ts) =>
+    if !namesParam w none (.adt key (t :: ts)) then true
+    else if isLang w (.item key) "box" then
+      ((t matches .param _) || !namesParam w none t) && !ts.any (namesParam w)
+    else if ts.isEmpty then !(t matches .param _) && behindPointers w .val t
+    else !(t :: ts).any (namesParam w)
+  | .val, .fnPtr ps r true => !namesParam w none r &&
+      ps.all fun p => behindPointers w (lentParam p).1 (lentParam p).2
+  | .val, t => !namesParam w none t
+  | _, .param _ => true
+  | _, t => !namesParam w none t
+
+/-- `foreign.callback`: a type parameter of an imported function stands only
+behind a pointer and has no bound but `?Discard`, unless C sees nothing of it. -/
+def importedParameterErrors (w : World) (s : FnSig) : Array Nat := Id.run do
+  let f := w.files[s.file]!.src
+  if s.logic || s.generics.all (·.kind == .logical) || !isImported f s.node then return #[]
+  let needs := ((f.child s.node "Needs").map f.nodes).getD #[]
+  let lent := needs.filterMap fun item => if f.kind item != "ContractItem" then none else
+    ((f.nodes item).find? fun t => isType (f.kind t)).map fun t =>
+      (modeTy w { file := s.file, generics := s.generics, selfTy := s.owner } t).2
+  let mut out := #[]
+  for (g, i) in s.generics.zipIdx do
+    if g.kind == .logical then continue
+    if g.kind == .const then out := out.push g.decl
+    if !((s.params.map (·.ty) ++ lent).push s.ret).any (namesParam w (some i)) then continue
+    out := out ++ g.boundNodes.filter fun b => !f.has b "Question"
+  for p in s.params do
+    if !behindPointers w p.mode p.ty then out := out.push p.decl
+  if namesParam w none s.ret || lent.any (namesParam w) then
+    out := out.push (((f.child s.node "Ret").orElse fun _ => f.child s.node "Ident").getD s.node)
+  return out
 
 /-- The object of foreign code that a type holds where a value stands
 (`foreign.object.foreign`): itself or a part. A place of a type may be
@@ -170,7 +281,7 @@ def mayStandForObject (w : World) (s : FnSig) (i : Nat) : Bool :=
 partial def isPlain (w : World) : Ty → Bool
   | .int _ | .float _ | .bool | .char | .ptr _ => true
   | .tuple ts => ts.all (isPlain w)
-  | .array t _ => isPlain w t
+  | .array t _ | .slice t => isPlain w t
   | .adt key _ => (w.adts[key]?).any fun a => w.files[a.file]!.src.has a.node "Extern"
   | _ => false
 
@@ -283,8 +394,26 @@ private partial def cName (w : World) : Ty → String × String
   | .ptr t =>
     let (name, which) := if value w t then cName w t else ("void", "void")
     (s!"Ptr_{name}", s!"Ptr_{which}")
-  | .adt key _ => (((w.adts[key]?).map (·.name)).getD "", key)
-  | _ => ("", "")
+  | .adt key args =>
+    if isLang w (.item key) "box" then
+      let (name, which) := behind "Box" (args.headD unit)
+      (name, args.tail.foldl (fun s t => s ++ " " ++ (cName w t).2) which)
+    else if ownsForeign w key then behind "Foreign" (args.headD unit)
+    else if isLang w (.item key) "option" then many "Option" args
+    else (((w.adts[key]?).map (·.name)).getD "", key)
+  | .fnPtr ps r _ => many "Fn" (ps ++ [r])
+  | .lent .str false => ("Str", "Str")
+  | .lent (.slice t) exclusive => many (if exclusive then "SliceMut" else "Slice") [t]
+  | .lent t exclusive => behind (if exclusive then "RefMut" else "Ref") t
+  | t => if t == unit then ("unit", "unit") else ("", "")
+where
+  many (name : String) (ts : List Ty) : String × String :=
+    ts.foldl (fun (n, k) t => let (m, j) := cName w t; (s!"{n}_{m}", s!"{k}_{j}")) (name, name)
+  behind (name : String) (t : Ty) : String × String :=
+    let named := value w t || match t with
+      | .adt key [] => (object w key).isSome
+      | _ => false
+    if named then many name [t] else (s!"{name}_void", s!"{name}_void")
 
 /-- `foreign.names`: the declarations whose name the C header already gives to
 something else. A type has its tag; one with a layout, and a function, has an
@@ -304,6 +433,11 @@ def externNameErrors (w : World) : Array (Nat × Nat) := Id.run do
       let mut taken : Array (Nat × String × String × Bool × Bool) := #[]
       match f.kind n with
       | "StructItem" | "TypeItem" => taken := taken.push (ident, f.text ident, keyOf w.files[fi]! n, true, true)
+      | "EnumItem" =>
+        let key := keyOf w.files[fi]! n
+        taken := taken.push (ident, f.text ident, key, true, true)
+        for (variant, _) in ((w.adts[key]?).map (·.variants)).getD #[] do
+          taken := taken.push (ident, s!"{f.text ident}_{variant}", s!"{key}_{variant}", false, true)
       | "FnItem" =>
         taken := taken.push (ident, f.text ident, own, false, true)
         let some s := w.fns.find? (fun s => s.file == fi && s.node == n) | continue
@@ -384,15 +518,14 @@ def foreignPermissions (w : World) (sc : TyScope) (s : FnSig) : Array Nat := Id.
     (w.lang.get? "start").any (w.fnOf[·]?.any fun i => w.fns[i]!.node == s.node && w.fns[i]!.file == s.file)
   then return #[]
   let roots := ["root.abort", "root.heap", "root.globals"]
-  let given := holdsSealed w s.file ("mem.fresh" :: "share" :: "foreign" :: roots) []
+  let given := holdsSealed w s.file ("mem.fresh" :: "share" :: "foreign" :: "c.str" :: roots) []
   let changed := holdsSealed w s.file ("share" :: roots) []
   let name := (f.child s.node "Ident").getD s.node
   let written := (f.child s.node "Ret").bind fun n =>
     (f.child n "NamedRet").orElse fun _ => (f.nodes n).find? (isType <| f.kind ·)
   let mut out := #[]
   -- an imported function gives back a `Box` that it was given (`foreign.frame`)
-  let imported := (f.nodes 0).any fun block => f.kind block == "ForeignBlock" &&
-    ((f.child block "ItemList").map f.nodes).any (·.contains s.node)
+  let imported := isImported f s.node
   let box : Ty → Bool
     | .adt key _ => isLang w (.item key) "box"
     | _ => false

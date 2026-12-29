@@ -42,6 +42,7 @@ impl Canon<'_> {
             Type::Enum(e) => tagged("enum", json!(self.p.enums[*e].name)),
             Type::Array(t, n) => tagged("array", json!([self.ty(*t), n])),
             Type::Slice(t) => tagged("slice", self.ty(*t)),
+            Type::ForeignFn => json!("foreignFn"),
             Type::FnPtr(ps, r) => tagged(
                 "fnPtr",
                 json!([
@@ -105,6 +106,7 @@ impl Canon<'_> {
                 Proj::Field(f) => tagged("field", json!(f)),
                 Proj::Element(i) => tagged("element", Self::index(i)),
                 Proj::Payload { variant, field } => tagged("payload", json!([variant, field])),
+                Proj::Tag => unreachable!("no body reads a tag as a place"),
             })
             .collect::<Vec<_>>();
         Ok(json!({ key: root, "path": path }))
@@ -114,6 +116,7 @@ impl Canon<'_> {
         Ok(match *o {
             Operand::Read(ref p) => tagged("read", self.place(p)?),
             Operand::Function(f) => tagged("function", json!(self.p.functions[f].name)),
+            Operand::ForeignFn(f) => tagged("foreignFn", json!(self.p.functions[f].name)),
             Operand::U32(n) => tagged("u32", json!(n)),
             Operand::Integer {
                 bits,
@@ -324,7 +327,8 @@ impl Canon<'_> {
                 f.name.as_str(),
                 json!({
                     "name": f.name,
-                    "cAbi": matches!(f.linkage, proverb_erase::Linkage::C),
+                    "cAbi": matches!(f.linkage, proverb_erase::Linkage::C | proverb_erase::Linkage::Through),
+                    "through": f.linkage == proverb_erase::Linkage::Through,
                     "params": f.params.iter().map(param).collect::<Vec<_>>(),
                     "result": self.ty(f.result),
                     "locals": f.locals.iter().map(|l| json!([l.name, self.ty(l.ty)])).collect::<Vec<_>>(),
@@ -341,6 +345,11 @@ impl Canon<'_> {
             .map(|e| e.name.as_str())
             .collect();
         untagged.sort_unstable();
+        // the integers that store the tags of the `extern enum`s, by name
+        let mut tags: Vec<(&str, J)> = (self.p.enums.iter())
+            .filter_map(|e| Some((e.name.as_str(), self.ty(e.tag?))))
+            .collect();
+        tags.sort_unstable_by_key(|(name, _)| *name);
         // the declared alignments, by the name of the struct
         let mut aligned: Vec<(&str, u64)> = (self.p.structs.iter())
             .filter_map(|s| Some((s.name.as_str(), s.align?)))
@@ -357,6 +366,7 @@ impl Canon<'_> {
             "structs": structs.into_values().collect::<Vec<_>>(),
             "enums": enums.into_values().collect::<Vec<_>>(),
             "untagged": untagged,
+            "tags": tags,
             "aligned": aligned,
             "shared": shared,
             "functions": functions.into_values().collect::<Vec<_>>(),
@@ -548,7 +558,7 @@ impl Objects {
             let plan = request
                 .plan()
                 .ok_or_else(|| format!("cannot localize {name}"))?;
-            let unit = plan.unpack(&plan.pack()?)?;
+            let unit = plan.unit();
             for backend in &self.backends {
                 let out = backend
                     .emit_unit(&unit, false)
@@ -648,7 +658,7 @@ mod tests {
             serde_json::to_vec(&empty).unwrap(),
         )
         .unwrap();
-        let ir = json!({"enums":[], "functions":[], "statics":[], "structs":[], "untagged":[], "aligned":[], "shared":[]});
+        let ir = json!({"enums":[], "functions":[], "statics":[], "structs":[], "untagged":[], "tags":[], "aligned":[], "shared":[]});
         let answer =
             |name: &str| json!({"name":name, "erased":ir, "shared":ir, "threshold":ir}).to_string();
         for name in ["first", "second"] {

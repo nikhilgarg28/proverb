@@ -37,6 +37,7 @@ fn representation(p: &Program, ty: TypeId) -> String {
         Type::Enum(i) => format!("pv_e{i}"),
         Type::Array(_, _) | Type::Slice(_) => format!("struct pv_a{}", ty.0),
         Type::FnPtr(..) => unreachable!("function pointer typedef has its own declarator"),
+        Type::ForeignFn => "pv_foreign".into(),
         // Pointee types are interned before pointers, so aliases keep even
         // deep reference chains linear in size.
         Type::Pointer(t) => format!("{} *", c_type(t)),
@@ -79,14 +80,12 @@ fn declaration(
                 .enumerate()
                 .filter(|(_, f)| !p.zero_sized(f.ty))
             {
-                let ty = match header.and_then(|h| h.fields.get(&d.name)?.get(i)) {
-                    None | Some(CType::Plain) => c_type(f.ty),
-                    Some(of) => foreign::declared_type(p, f.ty, of),
-                };
+                let ty = foreign::field_type(p, header, &d.name, i, f.ty);
                 if let Some(n) = align.take() {
                     write!(out, "  _Alignas({ty}) _Alignas({n})").unwrap();
                 }
-                writeln!(out, "  {ty} {};", field_name(p, id, i)).unwrap();
+                let field = proverb_codegen::c_beside(&ty, &field_name(p, id, i));
+                writeln!(out, "  {field};").unwrap();
             }
             out.push_str("};\n");
         }
@@ -97,11 +96,16 @@ fn declaration(
                     declaration(p, *t, header, state, out)?;
                 }
             }
+            if let Some(header) = header {
+                foreign::tagged_enum(p, id, header, out);
+                state[ty.0] = 2;
+                return Ok(());
+            }
             writeln!(out, "struct pv_e{id} {{").unwrap();
             // a union stores no tag (`types.union`), nor does an enum
             // stored as a nullable pointer
             if !d.untagged && p.nullable(id).is_none() {
-                out.push_str("  uint32_t tag;\n");
+                writeln!(out, "  uint{}_t tag;", p.tag_bits(id)).unwrap();
             }
             if d.variants
                 .iter()
@@ -150,6 +154,7 @@ fn declaration(
         | Type::Integer { .. }
         | Type::Bool
         | Type::Char
+        | Type::ForeignFn
         | Type::Float(_)
         | Type::Unit => (),
     }
@@ -209,11 +214,37 @@ fn signature_uses_wide_integer(p: &Program, f: &Function) -> bool {
             | Type::Integer { .. }
             | Type::Bool
             | Type::Char
+            | Type::ForeignFn
             | Type::Float(_)
             | Type::Unit => (),
         }
     }
     false
+}
+
+/// The body of a function that calls the C function `callee` with its own
+/// arguments. C takes and gives the part of a value that it sees.
+fn foreign_call(p: &Program, f: &Function, callee: &str) -> String {
+    let args = foreign::passed(p, f);
+    if p.zero_sized(f.result) {
+        return format!("  {callee}({args});\n  return;\n");
+    }
+    format!(
+        "  {} r;\n  {} = {callee}({args});\n  return r;\n",
+        c_type(f.result),
+        within(p, "r".into(), f.result, &p.c_value(f.result).0)
+    )
+}
+
+/// A function that calls the address in its first parameter with the others.
+fn through(p: &Program, id: usize, address: &Param) -> String {
+    let f = &p.functions[id];
+    let ty = foreign::imported(p, f, "(*)");
+    format!(
+        "static inline {} {{\n{}}}\n",
+        prototype(p, f, &c_function(id)),
+        foreign_call(p, f, &format!("(({ty})pv_l{})", address.local.0))
+    )
 }
 
 fn trusted(p: &Program, id: usize, binding: &Binding, has_wide_integer: bool) -> Result<String> {
@@ -252,21 +283,7 @@ fn trusted(p: &Program, id: usize, binding: &Binding, has_wide_integer: bool) ->
             arg(1)
         )
         .unwrap(),
-        Binding::External(_) => {
-            // C takes and gives the part of a value that it sees.
-            let args = foreign::passed(p, f);
-            if p.zero_sized(f.result) {
-                writeln!(out, "  pv_x{id}({args});\n  return;").unwrap();
-            } else {
-                writeln!(
-                    out,
-                    "  {} r;\n  {} = pv_x{id}({args});\n  return r;",
-                    c_type(f.result),
-                    within(p, "r".into(), f.result, &p.c_value(f.result).0)
-                )
-                .unwrap();
-            }
-        }
+        Binding::External(_) => out.push_str(&foreign_call(p, f, &format!("pv_x{id}"))),
     }
     out.push_str("}\n");
     Ok(out)
@@ -369,6 +386,7 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
         declaration(p, TypeId(i), None, &mut state, &mut out)?;
     }
     layout_assertions(p, &mut out)?;
+    foreign::enum_aliases(p, &mut out);
     foreign::type_aliases(p, &mut out);
     foreign::published_aliases(p, &mut out);
     for (id, f) in p.functions.iter().enumerate() {
@@ -420,12 +438,22 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
         let fixed = if p.writes_static(s) { "" } else { "const " };
         writeln!(out, "static {fixed}{} pv_static{i} = {init};", c_type(s.ty)).unwrap();
     }
+    let mut views = false;
+    foreign::addresses(prepared, &mut views, &mut out);
     let bodies = map_items(p.functions.len(), options.threads, |id| {
         let f = &p.functions[id];
         if !prepared.emits(id) {
             Ok(String::new())
         } else if f.body.is_some() {
             Ok(emit::function(p, id))
+        } else if let Some(address) = f.through() {
+            if has_wide_integer && signature_uses_wide_integer(p, f) {
+                return Err(format!(
+                    "{}: a C function cannot use a private 128-bit integer representation",
+                    f.name
+                ));
+            }
+            Ok(through(p, id, address))
         } else {
             let binding = options
                 .bindings
@@ -437,7 +465,7 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
     for body in bodies {
         out.push_str(&body?);
     }
-    foreign::definitions(prepared, &mut out);
+    foreign::definitions(prepared, &mut views, &mut out);
     Ok(namespace_types(p, &out))
 }
 
@@ -508,6 +536,7 @@ fn within(p: &Program, mut out: String, mut ty: TypeId, path: &[Proj]) -> String
         out = match (proj, &p.types[ty.0]) {
             (Proj::Field(f), Type::Struct(s)) => format!("{out}.{}", field_name(p, *s, f)),
             (Proj::Payload { variant, field }, _) => format!("({out}).payload.v{variant}.f{field}"),
+            (Proj::Tag, _) => format!("({out}).tag"),
             _ => unreachable!("verified place"),
         };
         ty = p.project(ty, proj).expect("verified place");
@@ -532,6 +561,7 @@ const RUNTIME: &str = r#"/* Generated from checked Proverb core. Internal C11 re
 #include <stdio.h>
 #include <string.h>
 typedef void pv_unit;
+typedef void (*pv_foreign)(void);
 #if defined(__clang__) || defined(__GNUC__)
 # define PV_UNREACHABLE() __builtin_unreachable()
 #elif defined(_MSC_VER)

@@ -62,7 +62,7 @@ pub const STATIC_WRITTEN: Code = Code(228);
 /// Logical code cannot call runtime functions, including erased ones (`logic.fn`).
 pub const RUNTIME_CALL_IN_LOGIC: Code = Code(230);
 /// a C function called with nothing `trusted` to vouch for it
-/// (`trust.abi.call`)
+/// (`trust.import.all-trusted`)
 pub const UNTRUSTED_FOREIGN: Code = Code(231);
 /// `by` after an operation that owes no proof (`ops.by.ops`)
 pub const NO_PROOF_SLOT: Code = Code(323);
@@ -131,6 +131,8 @@ pub const HOLE_NOT_PROOF: Code = Code(270);
 pub const UNDETERMINED_PARAMETER: Code = Code(281);
 /// `gen.infer.known`: a type that nothing in the function fixes
 pub const UNDETERMINED_TYPE: Code = Code(334);
+/// `ops.statement.value`: a statement whose value nothing uses
+pub const IGNORED_VALUE: Code = Code(289);
 /// A `Drop` implementation that is not for its type at the type's own
 /// parameters with exactly its bounds (`core.check.drop-def`)
 pub const DROP_HEAD: Code = Code(259);
@@ -235,6 +237,7 @@ pub const ALL: &[Code] = &[
     HOLE_NOT_PROOF,
     UNDETERMINED_PARAMETER,
     UNDETERMINED_TYPE,
+    IGNORED_VALUE,
     DROP_HEAD,
     INVALID_AMBIENT,
     ENDLESS_SEARCH,
