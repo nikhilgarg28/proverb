@@ -159,7 +159,7 @@ fn pending_std_warnings_follow_reachable_calls_and_current_source_positions() {
     check(3, &args);
     check(3, &args);
     check(3, &["check", "main.prvb", "--json", "--executable"]);
-    w.write("main.prvb", &format!("// moved\n{program}"));
+    w.write("main.prvb", format!("// moved\n{program}"));
     check(4, &["check", "main.prvb", "--json", "--verify-incremental"]);
     let denied = w.run(&["check", "main.prvb", "--deny-warnings"]);
     assert!(!denied.status.success() && text(&denied).contains("W0007"));
@@ -3197,7 +3197,7 @@ fn flip(x: &mut bool) -> bool { x = !x; x }
     let (mut child, mut request) = live_session(command, w.0.join("log"));
     let (cold, _) = request();
     assert!(cold.iter().any(|r| r["assertion"]["line"] == 3), "{cold:?}");
-    w.write("src/lib.prvb", &format!("// shifted\n{source}"));
+    w.write("src/lib.prvb", format!("// shifted\n{source}"));
     let (warm, revision) = request();
     assert!(warm.iter().any(|r| r["assertion"]["line"] == 4), "{warm:?}");
     let counts = revision_counts(revision["stages"].as_array().unwrap(), "erased-instance");
@@ -3211,7 +3211,7 @@ fn flip(x: &mut bool) -> bool { x = !x; x }
     #[cfg(feature = "jitter")]
     reports(&["--jitter", "--release"], 4, "assert(!c)");
     let changed = source.replace("check_branch(true, 4u32)", "check_branch(false, 4u32)");
-    w.write("src/lib.prvb", &changed);
+    w.write("src/lib.prvb", changed);
     reports(&[], 5, "assert(c)");
     reports(&["--release"], 5, "assert(c)");
     #[cfg(feature = "jitter")]
