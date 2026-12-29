@@ -166,17 +166,18 @@ def arrivingShapes (w : World) (s : Flow T L) (edges : At (Flow T L)) :=
 def valuesOpenJoin : Rule (SourceInput T L) SourceAnswer where
   id := "values.open.join"
   applies input := match input.node with
-    | .join .. => true
+    | .join _ edges => (arrivingShapes input.world input.old.flow edges).isSome
     | .place x _ => input.old.joined.contains x && moved input.old.flow x
     | _ => false
   says input := match input.node with
     | .place .. => {checks := [("place availability", false)]}
-    | .join _ edges =>
-      let shapes := (arrivingShapes input.world input.old.flow edges).getD [] |>.map
-        fun (x,p,xs) => (x,ArrivalMerge.merge p xs)
-      {checks := [("join agreement", shapes.all fun (_,r) => r.isOk)]
-       answers := [("unavailable locals", .unavailable (shapes.filterMap fun (x,r) =>
-         match r with | .ok (some .moved) => some x | _ => none))]}
+    | .join _ edges => match arrivingShapes input.world input.old.flow edges with
+      | none => {}
+      | some locals =>
+        let shapes := locals.map fun (x,p,xs) => (x,ArrivalMerge.merge p xs)
+        {checks := [("join agreement", shapes.all fun (_,r) => r.isOk)]
+         answers := [("unavailable locals", .unavailable (shapes.filterMap fun (x,r) =>
+           match r with | .ok (some .moved) => some x | _ => none))]}
     | _ => {}
 
 -- spec: values.modes.bare

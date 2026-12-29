@@ -248,7 +248,8 @@ def typeAtom (w : World) (env : Names) (p : String) (a : Atom) : Build Ty := do
   match a with
   | .unit | .bool _ => typeAnswer p here "expression type"
   | .negativeUnsigned .. =>
-    typeAnswer p here "expression type" ["signed negation"]
+    typeCheck p here ["signed negation"]
+    RuleSite.modelError .typing p "unsigned negation permitted"
   | .num .. => typeAnswer p here "expression type" ["literal fits"]
   | .localVar _ | .field .. =>
     if (atomType w env a).isNone then .blocked (atType p "values.place") "binding resolution"
