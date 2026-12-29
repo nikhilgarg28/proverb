@@ -809,6 +809,64 @@ mod tests {
     }
 
     #[test]
+    fn the_first_error_in_source_order_is_reported() {
+        let target = proverb_target::Target::host();
+        let std = StdPrefix::new(target, 1);
+        let prefix = TypesPrefix::new(&std, 1);
+        let source = "fn a() -> u32 { 1u32 }\nstruct S { n: u32 }\n\
+            fn b() -> u32 { 2u32 }\nstruct T { n: u32 }";
+        let sources = PackageSource::from_example(source);
+        let parsed = parse_all(&sources, 1);
+        let resolved = resolve_beside(&std, sources, parsed, 1);
+        let (checked, _) = check_for_export(&prefix, &resolved, 1, target, None);
+        let trees = proverb_types::typed_out::into_trees(&resolved, checked);
+        let decls: Vec<_> = trees.into_iter().map(|(_, d)| d.unwrap()).collect();
+        assert_eq!(decls.len(), 4);
+        let functions: Vec<bool> = decls
+            .iter()
+            .map(|d| matches!(d.kind, t::DeclKind::Fn(_)))
+            .collect();
+        let failed = |what: &'static str| super::super::unsupported::<()>(t::NodeId(0), what);
+        // which declarations fail, and whether the body does
+        for (bad, threads) in (0..32).flat_map(|bad| [(bad, 1), (bad, 3)]) {
+            let mut st = c::new_store();
+            let env = Env::of(&mut st, 64, &decls);
+            let mut seen = vec![];
+            let got = deliver(
+                &mut st,
+                &mut seen,
+                &env,
+                &decls,
+                threads,
+                None,
+                None,
+                |seen: &mut Vec<usize>, i, _| {
+                    seen.push(i);
+                    match bad >> i & 1 {
+                        0 => Ok(()),
+                        _ => failed(["0", "1", "2", "3"][i]),
+                    }
+                },
+                |st, seen, rest| {
+                    // what is not a function is here already
+                    assert!(seen.iter().all(|&i| !functions[i]));
+                    if bad >> 4 == 1 {
+                        return failed("body");
+                    }
+                    rest(st, seen)
+                },
+            );
+            let first = (0..4).find(|i| bad >> i & 1 == 1).map(|i| i.to_string());
+            let first = first.or((bad >> 4 == 1).then(|| "body".into()));
+            assert_eq!(got.err().map(|e| e.construct.to_string()), first);
+            if bad == 0 {
+                seen.sort();
+                assert_eq!(seen, [0, 1, 2, 3]);
+            }
+        }
+    }
+
+    #[test]
     fn building_the_environment_does_not_elaborate_runtime_functions() {
         let target = proverb_target::Target::host();
         let std = StdPrefix::new(target, 1);
