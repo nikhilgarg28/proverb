@@ -48,3 +48,20 @@ checks the full slice for arbitrary bytes and indices, the empty length,
 a subrange using `take_index` and `drop_index`, and an unchanged read.
 It rejects a bound one past the end, a wrong byte, reuse after a write
 and a read of an empty repeat. The same cache checks the original again.
+
+### 2026-12-29, PR #973
+
+A captured list can hide the repeat from the existing length shortcut.
+Reflexivity could prove `length(xs) === N` by counting all N elements.
+Use the checked `List.length_replicate` proof first for either order
+of that equation. For an index bound, transport the exact fact at N
+when present. The shortcut checks its proof against the original goal.
+It never asks search to solve a second goal.
+
+`a_captured_repeat_uses_the_length_lemma_before_computation` inspects
+the proof of both equations and the bound. Bypassing the shortcut
+failed that test even though the equation remained provable. The test
+also removes the bound and changes the count. Passing a bound at N
+directly to `repeated_at` can still make conversion count the list.
+State the length once and use the same bound at `length(xs)` for the
+read and the lemma to avoid that cost.

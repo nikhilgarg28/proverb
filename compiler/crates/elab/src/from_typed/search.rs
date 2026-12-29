@@ -342,6 +342,39 @@ fn check(
     check_aside(k, st, l, a, failure)
 }
 
+/// A repetition's length, or an index bound stated at that length.
+/// Require the exact bound in scope. Do not restart search on a new goal.
+fn repeated_bound(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+) -> Option<Tm> {
+    let proof = if let Some([lo, len]) = args_of(st, goal, "Nat.le") {
+        let e = super::arrays::repeated_length(k, st, l, len)?;
+        let at = tm!(st, ["Nat.le" lo (e.v)]);
+        let p = by_a_fact(st, l, at)?;
+        let body = tm!(st, ["Nat.le" lo {1}]);
+        e.transport(st, body, p)
+    } else {
+        let [ty, a, b] = args_of(st, goal, "Eq")?;
+        if !is_const(st, ty, "Nat") {
+            return None;
+        }
+        let (len, n, reverse) = match (st.tm_view(a), st.tm_view(b)) {
+            (View::App { .. }, View::Nat { .. }) => (a, b, false),
+            (View::Nat { .. }, View::App { .. }) => (b, a, true),
+            _ => return None,
+        };
+        let e = super::arrays::repeated_length(k, st, l, len)?;
+        if e.v != n {
+            return None;
+        }
+        if reverse { e.back(st).h } else { e.h }
+    };
+    has_type(k, st, l, proof, &prop(goal)).then_some(proof)
+}
+
 /// Whether `goal` compares two numbers.
 fn compares(st: &Store, goal: Tm) -> bool {
     match head_const(st, goal) {
@@ -366,7 +399,7 @@ fn comparison(
     if !compares(st, goal) {
         return None;
     }
-    if let Some(p) = reflexivity(k, st, l, goal) {
+    if let Some(p) = repeated_bound(k, st, l, goal).or_else(|| reflexivity(k, st, l, goal)) {
         return Some(p);
     }
     match super::linear::prove(k, st, l, goal) {
@@ -7208,6 +7241,45 @@ mod comparison_tests {
         assert!(order_le(&k, st, &l, z, x).is_none());
         l.push((format!("{END_FACT}h"), prop(st, &konst("True"))));
         assert!(order_le(&k, st, &visible(&l), x, z).is_none());
+    }
+
+    #[test]
+    fn a_captured_repeat_uses_the_length_lemma_before_computation() {
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, c::prelude());
+        let nat = super::konst(st, "Nat");
+        let [x, xs, j] = ["x", "xs", "j"].map(|name| mk::var(st, name));
+        let n = mk::nat(st, 24);
+        let list = tm!(st, ["List" nat]);
+        let value = tm!(st, ["List.replicate" nat n x]);
+        let len = tm!(st, ["List.length" nat xs]);
+        let known = tm!(st, ["List.length_replicate" nat n x]);
+        let captured = c::LogicalTy::Defined {
+            r#type: super::prop(list).into(),
+            value,
+        };
+        let mut scope = vec![
+            ("x".into(), super::prop(nat)),
+            ("xs".into(), captured),
+            ("j".into(), super::prop(nat)),
+        ];
+        let bound = tm!(st, ["Nat.le" j n]);
+        scope.push(("b".into(), super::prop(bound)));
+        let length = tm!(st, ["Eq" @[1] nat len n]);
+        let reverse = tm!(st, ["Eq" @[1] nat n len]);
+        let read = tm!(st, ["Nat.le" j len]);
+        for goal in [length, reverse, read] {
+            let target = super::prop(goal);
+            let proof = solve_id(1, &k, st, &scope, &target).unwrap();
+            k.check(st, &scope, &proof, &target).unwrap();
+            // Reflexivity could prove the same fact by counting the entire list.
+            assert!(occurs(st, known, proof));
+        }
+        scope.pop();
+        assert_eq!(repeated_bound(&k, st, &scope, read), None);
+        let wrong = mk::nat(st, 25);
+        let goal = tm!(st, ["Eq" @[1] nat len wrong]);
+        assert_eq!(repeated_bound(&k, st, &scope, goal), None);
     }
 
     #[test]
