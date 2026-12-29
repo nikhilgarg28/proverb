@@ -9001,7 +9001,11 @@ impl Types<'_> {
             };
             let standing = &args[i];
             let goal = c::tree::eq(ty.clone(), found[k].clone(), standing.clone());
-            let h = self.hole(node, goal, "", s)?;
+            // This obligation compares the inferred values. An opening
+            // inside a proof argument justified that proof alone. It
+            // cannot also justify a different middle term at the call
+            // (logic.unfold.scope). Keep ordinary facts available.
+            let h = s.under_each(&[], |s| self.hole(node, goal, "", s))?;
             let close = |t: &c::TmTree| close_binders(t, n);
             let Some(body) =
                 super::trees::abstract_term(&close(&motive), &c::TmTree::Var { x: AT.into() }, 1)
