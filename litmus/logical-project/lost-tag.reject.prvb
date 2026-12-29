@@ -1,0 +1,26 @@
+//~ question: Can a view forget an independent tag?
+//~ spec: logic.project
+//~ rfc: 0186
+//~ if-run: No runtime effect. Wrappers with different tags would be equated.
+use std::logical::{List, Project, congr, trans, sym};
+
+#[derive(Logical)]
+pub struct Wrapper {
+    data: List<Nat>,
+    tag: Nat,
+}
+
+impl Project for Wrapper {
+    type Target = List<Nat>;
+
+    logic fn view(self) -> List<Nat> {
+        self.data
+    }
+
+    logic fn injective(a: Wrapper, b: Wrapper, same: @(a.view() === b.view())) -> @(a === b) {
+        let left: @(a.view() === a.data) = prove!(a.view() === unfold!(a.view()));
+        let right: @(b.view() === b.data) = prove!(b.view() === unfold!(b.view()));
+        let fields: @(a.data === b.data) = trans(sym(left), trans(same, right));
+        congr(fields, |xs: List<Nat>| Wrapper { data: xs, tag: 0 }) //~ error[P0312]: this proof could not be checked against the declared result
+    }
+}

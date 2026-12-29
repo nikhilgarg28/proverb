@@ -1,0 +1,8 @@
+//~ question: Does one known target supply a list argument?
+//~ spec: logic.project.use
+//~ rfc: 0186
+use std::logical::{Project, List, length};
+
+logic fn count<X: Project<Target = List<Nat>>>(x: X) -> Nat {
+    length(x)
+}

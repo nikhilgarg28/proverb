@@ -1,0 +1,9 @@
+//~ question: Does an implicit view stop at the first target?
+//~ spec: logic.project.use
+//~ rfc: 0186
+//~ if-run: No runtime effect. The call would silently apply two views.
+use std::logical::{Project, List, length};
+
+logic fn count<Y: Project<Target = List<Nat>>, X: Project<Target = Y>>(x: X) -> Nat {
+    length(x) //~ error[P0200]: expected a list
+}
