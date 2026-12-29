@@ -37,11 +37,9 @@ impl<'t> Telescope<'t> {
         if self.loose == 0 {
             return t.clone();
         }
-        let args: Vec<&TmTree> = args[args.len() - self.loose..]
-            .iter()
-            .map(Borrow::borrow)
-            .collect();
-        instantiate_all(t, &args)
+        // A domain often names just one argument. Borrow its prefix
+        // directly instead of copying all preceding arguments for each one.
+        instantiate_all(t, &args[args.len() - self.loose..])
     }
 
     /// The next binder's domain and body, as they stand in `rest`. A type

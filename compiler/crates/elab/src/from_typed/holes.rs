@@ -546,10 +546,13 @@ pub(super) fn instantiate(t: &c::TmTree, v: &c::TmTree) -> c::TmTree {
 /// The body `t` of `vs.len()` binders with their variables replaced by
 /// `vs`, the outermost binder's first: [`instantiate`] for each binder in
 /// turn, in one pass over `t`.
-pub(super) fn instantiate_all(t: &c::TmTree, vs: &[&c::TmTree]) -> c::TmTree {
+pub(super) fn instantiate_all<A: std::borrow::Borrow<c::TmTree>>(
+    t: &c::TmTree,
+    vs: &[A],
+) -> c::TmTree {
     let n = vs.len() as u32;
     map_free(t, 0, &|j, d| match j.checked_sub(n) {
-        None => shift(vs[(n - 1 - j) as usize], d),
+        None => shift(vs[(n - 1 - j) as usize].borrow(), d),
         Some(j) => c::TmTree::Bound { i: j + d },
     })
 }

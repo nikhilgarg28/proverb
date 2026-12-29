@@ -8808,7 +8808,23 @@ impl Types<'_> {
             };
             found.push((x, v));
         }
-        let at = |t: c::TmTree| if found.is_empty() { t } else { t.subst(&found) };
+        // On wide signatures each individual term mentions only a few
+        // of the parameters. Avoid scanning the whole substitution at
+        // every variable. The placeholder names are unique per call.
+        let index = (found.len() > 8).then(|| {
+            found
+                .iter()
+                .map(|(x, v)| (x.as_str(), v))
+                .collect::<proverb_store::fx::FxMap<_, _>>()
+        });
+        let at = |t: c::TmTree| match &index {
+            Some(index) => t.map(0, &mut |part, _| match part {
+                c::TmTree::Var { x } => t_::Part::Is(index.get(x.as_str()).copied().cloned()),
+                _ => t_::Part::Within,
+            }),
+            None if found.is_empty() => t,
+            None => t.subst(&found),
+        };
         let result = match open {
             true => ty.result(&lowered).map(at),
             false => None,

@@ -790,6 +790,7 @@ fn complete_holes(
     a: &c::LogicalTy,
 ) -> Result<Vec<(u32, Tm)>, Option<Why>> {
     let mut fills: Vec<(u32, Tm)> = vec![];
+    let holes = t.holes(st);
     if let (View::LetE { ty, value, body }, Some(want)) = (st.tm_view(t), prop_of(a))
         && st.tm_view(body) == (View::Bound { i: 0 })
         && c::terms::hole(st, value).is_none()
@@ -799,23 +800,36 @@ fn complete_holes(
         // the arguments first, with their actual captured propositions.
         let mut solved = FxMap::default();
         captured_arguments(k, st, l, value, &mut solved);
+        let arguments = value.holes(st);
         if has_holes(st, ty) {
-            let of_call: FxMap<_, _> = value.holes(st).into_iter().collect();
+            let of_call: FxMap<_, _> = arguments.iter().map(|&(id, _)| (id, ())).collect();
             let slot = |st: &Store, term, _| match st.tm_view(term) {
                 View::Hole { id } if of_call.contains_key(&id) => Some(id),
                 _ => None,
             };
             first_order_match(st, ty, want, &slot, &mut solved);
+            // An unresolved logical parameter shared with the result
+            // must never fall through to the search for a proof.
+            if ty
+                .holes(st)
+                .iter()
+                .any(|(id, _)| of_call.contains_key(id) && !solved.contains_key(id))
+            {
+                return Err(None);
+            }
         }
         // Keep the order of the holes in the term, independent of map order.
-        for (id, _) in value.holes(st) {
+        let complete = holes.iter().all(|(id, _)| solved.contains_key(id));
+        for (id, _) in arguments {
             if let Some(term) = solved.remove(&id) {
                 fills.push((id, term));
             }
         }
+        if complete {
+            return Ok(fills);
+        }
     }
     proofs(search, k, st, l, t, 0, &mut fills)?;
-    let holes = t.holes(st);
     let unfilled = |fills: &[(u32, Tm)]| holes.iter().any(|(i, _)| fills.iter().all(|f| f.0 != *i));
     if unfilled(&fills) {
         let part = t.fill(st, &fills);
