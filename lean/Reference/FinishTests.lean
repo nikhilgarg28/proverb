@@ -2,6 +2,7 @@ import Reference.FinishBaseline
 import Reference.FinishThirdReview
 import Reference.FinishFourthReview
 import Reference.FinishFifthReview
+import Reference.FinishValidityTests
 
 namespace Reference.Shared.Sample
 set_option maxHeartbeats 1200000
