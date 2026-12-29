@@ -35,6 +35,7 @@ import Proverb.CoreSpec.Shares
 import Proverb.CoreSpec.Pointers
 import Proverb.CoreSpec.Integers
 import Proverb.CoreSpec.Lists
+import Proverb.CoreSpec.Exact
 import Proverb.CoreSpec.KernelLitmus
 import Proverb.CoreSpec.PrimRunLitmus
 import Proverb.CoreSpec.Fuzz
@@ -66,7 +67,7 @@ end Export
 
 /-- The prelude every exported program is checked against. -/
 def Export.base (env : Lean.Environment) : CoreSpec.Kernel.Program :=
-  CoreSpec.Kernel.Lists.withLists (CoreSpec.Kernel.Integers.withIntegers (CoreSpec.Kernel.Pointers.withPointers (CoreSpec.Kernel.Shares.withWitnesses (CoreSpec.Kernel.Shares.withCharters (CoreSpec.Kernel.Shares.withTypeIds {env})))))
+  CoreSpec.Kernel.Exact.withExactTypes (CoreSpec.Kernel.Lists.withLists (CoreSpec.Kernel.Integers.withIntegers (CoreSpec.Kernel.Pointers.withPointers (CoreSpec.Kernel.Shares.withWitnesses (CoreSpec.Kernel.Shares.withCharters (CoreSpec.Kernel.Shares.withTypeIds {env}))))))
 
 def main (args : List String) : IO UInt32 := do
   match args with

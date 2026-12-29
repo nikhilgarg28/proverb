@@ -2,10 +2,7 @@
 //! constructing every signature. Ordinary Core and client rows stay dense.
 use super::{FnSig, Ty, bodies::References, exactly, terms};
 use crate::layered::LayeredVec;
-use proverb_store::{
-    Bytes,
-    terms::{Frozen, Store},
-};
+use proverb_store::{Bytes, terms::Store};
 use serde::{Deserialize, Serialize};
 use std::{
     ops::Range,
@@ -22,7 +19,7 @@ struct Entry {
 }
 struct Image {
     bytes: Bytes,
-    store: Arc<Frozen>,
+    store: Arc<Store>,
     rows: Vec<Entry>,
     admission: Vec<usize>,
 }
@@ -30,7 +27,7 @@ impl Image {
     fn get(&self, i: usize) -> &Named {
         let r = &self.rows[i];
         r.value.get_or_init(|| {
-            let mut st = Store::over(self.store.clone());
+            let mut st = Store::over_sealed(self.store.clone());
             let sig = terms::with_ids(&mut st, || {
                 postcard::from_bytes(&self.bytes[r.range.clone()])
             })
@@ -100,9 +97,9 @@ impl Signatures {
 
     /// Only for the checked, compiler-stamped sysroot, after validating the
     /// checksum covering names, projections and payloads together. The same
-    /// frozen store validates numeric ids at indexing and on demand.
-    pub fn read_image(bytes: &Bytes, range: Range<usize>, store: &Arc<Frozen>) -> Option<Self> {
-        let mut st = Store::over(store.clone());
+    /// store validates numeric ids at indexing and on demand.
+    pub fn read_image(bytes: &Bytes, range: Range<usize>, store: &Arc<Store>) -> Option<Self> {
+        let mut st = Store::over_sealed(store.clone());
         terms::with_ids(&mut st, || {
             let end = range.end;
             let (count, mut input) = postcard::take_from_bytes::<usize>(bytes.get(range)?).ok()?;
@@ -459,10 +456,8 @@ mod tests {
             module: None,
         }
     }
-    fn frozen(st: &Store) -> Arc<Frozen> {
-        let bytes = Bytes::from(st.write());
-        let len = bytes.len();
-        Arc::new(Frozen::open(bytes, 0..len).unwrap())
+    fn stored(st: &Store) -> Arc<Store> {
+        Arc::new(Store::read(&st.write()).unwrap())
     }
     fn encode(st: &mut Store, rows: &Signatures) -> Bytes {
         Bytes::from(terms::with_ids(st, || rows.write_image().unwrap()))
@@ -483,8 +478,8 @@ mod tests {
         )]
         .into();
         let bytes = encode(&mut st, &table);
-        assert!(Signatures::read_image(&bytes, 0..bytes.len(), &frozen(&Store::new())).is_none());
-        let base = frozen(&st);
+        assert!(Signatures::read_image(&bytes, 0..bytes.len(), &stored(&Store::new())).is_none());
+        let base = stored(&st);
         assert!(Signatures::read_image(&bytes, 0..bytes.len() - 1, &base).is_none());
         let image = Signatures::read_image(&bytes, 0..bytes.len(), &base).unwrap();
         assert_eq!(image.names().collect::<Vec<_>>(), ["f"]);
@@ -514,7 +509,7 @@ mod tests {
         let mut plain = Store::new();
         let bytes = encode(&mut plain, &dense.fns);
         let mut mapped = Program {
-            fns: Signatures::read_image(&bytes, 0..bytes.len(), &frozen(&plain)).unwrap(),
+            fns: Signatures::read_image(&bytes, 0..bytes.len(), &stored(&plain)).unwrap(),
             ..Default::default()
         };
         let expected = check_program(&mut st, &dense).unwrap_err();

@@ -1,0 +1,13 @@
+//~ question: May a `Maybe` of a linear type be lost, since `Maybe` is declared `Copy`?
+//~ spec: types.class.copy.param
+//~ rfc: 0162
+
+#[derive(!Discard)]
+struct Ticket { id: u32 }
+
+#[derive(Copy)]
+enum Maybe<T: ?Discard> { Just(T), Nothing }
+
+fn lose(m: Maybe<Ticket>) { } //~ error[P0311]: `m` is linear and is lost
+
+fn main() {}

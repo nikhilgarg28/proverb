@@ -14,6 +14,7 @@ use std::sync::Arc;
 struct Rest {
     held_inline: finite::HeldInline,
     reached: send::Table,
+    #[serde(serialize_with = "record::sorted_set")]
     invalid_associated_traits: std::collections::HashSet<ItemId>,
     short_heads: associated::HeadIndex,
     identities: identity::Index,
@@ -210,4 +211,18 @@ fn typed_image_keeps_ids_and_reads_only_requested_functions() {
     assert_eq!(copy.len(), n + 1);
     assert_eq!(copy[n].name, client[n].name);
     assert_eq!(decoded.function_image_work(), (n, n));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A table with a random hash has an order of its own, in one process
+    /// too, and what is stored may not differ from run to run.
+    #[test]
+    fn the_same_library_gives_the_same_bytes() {
+        let std = StdPrefix::organized(proverb_target::Target::host(), 0);
+        let bytes = |threads| TypesPrefix::new(&std, threads).encode_library().unwrap();
+        assert!(bytes(1) == bytes(0));
+    }
 }

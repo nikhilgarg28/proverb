@@ -1,0 +1,73 @@
+#[plain]
+struct Pair { a: bool, b: bool }
+
+#[plain]
+struct Tag<; a: Nat> { b: bool }
+
+struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
+
+#[plain]
+struct Abort { _seal: () }
+
+#[plain]
+struct Tok { _seal: () }
+
+#[linear]
+struct LinTok { _seal: () }
+
+enum Opt { None, Some(bool) }
+
+trait Flag {
+    interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
+    type Out;
+    fn get(x: &Self) -> (result: val bool);
+}
+
+trait Strict {
+    interface := fun _: Sort 1 => Bool;
+}
+
+impl Flag for bool {
+    witness := Bool.true;
+    type Out = @a261c67d;
+    get = bool_get;
+}
+
+impl<T, I: Flag<Out = (_: Eq.{2} ExactType (T::exact PUnit.{1}) (T::exact PUnit.{1})) -> Nat>> Strict for (I, T) {
+    witness := Bool.true;
+}
+
+fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
+
+fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
+
+fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn takes_true<; p: True>() -> (result: val bool);
+
+fn fresh_tag() -> (result: val Tag<; k>; k: Nat);
+
+#[intrinsic(abort)]
+fn abort(_: &Abort) -> (result: val !);
+
+#[erased]
+fn pass(t: Tok) -> (result: val Tok);
+
+fn bool_get(x: &bool) -> (result: val bool) {
+    return (true)
+}
+
+fn own<U: Strict>() -> (result: val bool) {
+    return (true)
+}
+
+fn main() -> (result: val bool) {
+    var r: bool;
+    r := own<(bool, Ptr<bool>)>();
+    return (copy r)
+}
+
+@3042354d := fun _: Sort 1 => ExactType.Apply (ExactType.Name 8) (ExactType.Name 3)
+@819cfd31 := @3042354d PUnit.{1}
+@77813b46 := Eq.{2} ExactType @819cfd31 @819cfd31
+@a261c67d := (_: @77813b46) -> Nat

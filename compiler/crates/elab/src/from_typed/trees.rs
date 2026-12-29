@@ -10,6 +10,7 @@
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::tree::apps;
 use proverb_store::terms::Store;
+use std::sync::Arc;
 
 /// The proposition `t`, as a logical type.
 pub(super) fn prop(st: &mut Store, t: &c::TmTree) -> c::LogicalTy {
@@ -95,8 +96,8 @@ pub(super) fn applied(f: &c::TmTree, mut args: Vec<c::TmTree>) -> c::TmTree {
 pub(super) fn unapplied(mut t: c::TmTree) -> (c::TmTree, Vec<c::TmTree>) {
     let mut args = vec![];
     while let c::TmTree::App { f, a } = t {
-        args.push(*a);
-        t = *f;
+        args.push(Arc::unwrap_or_clone(a));
+        t = Arc::unwrap_or_clone(f);
     }
     args.reverse();
     (t, args)
@@ -137,10 +138,10 @@ pub(super) fn transport_at(
                to: c::TmTree,
                h: c::TmTree| {
         let motive = c::TmTree::Lam {
-            domain: Box::new(ty.clone()),
-            body: Box::new(c::TmTree::Lam {
-                domain: Box::new(motive_eq),
-                body: Box::new(motive_body),
+            domain: Arc::new(ty.clone()),
+            body: Arc::new(c::TmTree::Lam {
+                domain: Arc::new(motive_eq),
+                body: Arc::new(motive_body),
             }),
         };
         apps(
@@ -190,13 +191,13 @@ pub(super) fn forward_at(
     p: c::TmTree,
 ) -> c::TmTree {
     let motive = c::TmTree::Lam {
-        domain: Box::new(ty.clone()),
-        body: Box::new(c::TmTree::Lam {
-            domain: Box::new(apps(
+        domain: Arc::new(ty.clone()),
+        body: Arc::new(c::TmTree::Lam {
+            domain: Arc::new(apps(
                 c::tree::c("Eq", &[level]),
                 [ty.clone(), t.clone(), c::TmTree::Bound { i: 0 }],
             )),
-            body: Box::new(body),
+            body: Arc::new(body),
         }),
     };
     apps(

@@ -1,0 +1,7 @@
+//~ question: Does an unsigned `x & y` tell the code after it that the result is at most each operand?
+//~ rfc: 0156
+//~ spec: ops.result-facts
+
+fn slot(xs: &[u32; 16], h: u32) -> u32 { xs[(h & 15) as usize] }
+fn ring(xs: &[u32], h: usize) -> u32 needs(@(xs.len() > 0)) { xs[h & (xs.len() - 1)] }
+fn both(x: u32, y: u32) -> (r: u32) gives(@(r <= x && r <= y)) { x & y }

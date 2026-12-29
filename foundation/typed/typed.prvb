@@ -281,9 +281,11 @@ pub logic fn same(a: Loc, b: Loc) -> bool {
     }
 }
 
-// A semantic record carries the snapshot type, the snapshot itself and
-// the copy flag. The payload is private to the proof kernel. Rec lives
-// above the types it can hold, so it cannot itself be a payload.
+// A semantic record says of which type it is (`mach.type`), and carries the
+// snapshot, the copy flag and the width. Two types can have one snapshot
+// type, and a record of the one is no record of the other. The type and the
+// payload are private to the proof kernel. Rec lives above the types it can
+// hold, so it cannot itself be a payload.
 #[derive(Logical, Copy)]
 #[attr(Lang { item: "typed.record" })]
 pub struct Rec {
@@ -295,19 +297,25 @@ pub struct Rec {
 // The footprint of an old record is needed even when the next write has
 // a different type. Only this module may supply the width to the constructor.
 #[attr(Lang { item: "typed.record.mk" })]
-logic fn pack_record<T: ?Send + Logical + Copy>(v: T, copyable: bool, width: Nat) -> Rec {
+logic fn pack_record<T: ?Discard + ?Send>(v: Snap<T>, copyable: bool, width: Nat) -> Rec {
     ..
 }
 
 pub logic fn rec_of<T: ?Discard + ?Send>(v: Snap<T>, copyable: bool) -> Rec {
-    pack_record<Snap<T>>(v, copyable, layout_size<T>())
+    pack_record<T>(v, copyable, layout_size<T>())
+}
+
+// The type that the record of a place for atomic steps on a `T` is of. It is
+// private and nothing makes a value of it.
+struct AtomicPlace<T: Typed> {
+    _seal: (),
 }
 
 // A place that atomic steps use has a record that names its type and not its
 // value, which only a step can learn (`mach.atomic.step`). No value of a
 // program has this record, so no plain access of the place has a proof.
 pub logic fn atomic_rec<T: Typed>() -> Rec {
-    pack_record<TypeId>(typeid<T>(), false, layout_size<T>())
+    pack_record<AtomicPlace<T>>(snap!(AtomicPlace { _seal: () }), false, layout_size<T>())
 }
 
 // What atomic steps read and write: a number, or a pointer.
