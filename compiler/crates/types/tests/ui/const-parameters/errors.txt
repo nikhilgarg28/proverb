@@ -79,7 +79,7 @@ error[P0201]: `Buf` takes 1 generic argument, and 2 are given
 38 | fn two(_a: Buf<1, 2>) {}
    |               ^^^^^^ 2 here
 
-error[P0295]: a const argument in the head of an implementation is a const parameter
+error[P0295]: an implementation cannot be for one value of a const parameter
   --> app/main.prvb:41:6
    |
 41 | impl Buf<4> { fn four(&self) {} }
@@ -88,7 +88,7 @@ error[P0295]: a const argument in the head of an implementation is a const param
    = an implementation is for every value of a type's const parameters, so that which functions a type has never depends on a number
 help: give the implementation one const parameter for each, as in `impl<const N: usize> Buf<N>`
 
-error[P0295]: a const argument in the head of an implementation is a const parameter
+error[P0295]: an implementation cannot be for one value of a const parameter
   --> app/main.prvb:42:15
    |
 42 | impl Name for Pair<4, 5> { fn name(&self) -> usize { 0 } }
