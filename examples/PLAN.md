@@ -270,6 +270,36 @@ rejection with 512 aliases took 191 ms of CPU time instead of
 5,439 ms. With one successful hole per binding, the same stage still
 showed roughly quadratic growth on both revisions.
 
+I repeated the full five-package run after that fix at `575473356`.
+These are eight alternating pairs against `6537054ed` with the same
+flags, one worker pinned to a CPU, and the same reuse counts. The
+first two rows show median paired percentage changes. The last three
+give median paired differences in elapsed ms at individual stages.
+
+| Measure | Fresh | Unchanged | One edit per package |
+|---|---:|---:|---:|
+| CPU | +1.62% | +1.54% | −3.09% |
+| Elapsed | +0.92% | −1.75% | −4.97% |
+| CPU range in ms | −1,110 to +1,528 | −1,786 to +1,630 | −1,455 to +373 |
+| Type checking | +7.48 | +0.13 | +1.25 |
+| `chapter13-frontend` | −59.59 | −35.69 | −7.08 |
+| `chapter13-check` | −86.35 | −1.58 | −251.99 |
+
+The nine proof omissions failed at their intended goals again. Each
+of the five mutations verified and failed its independent client test.
+The [binding comparison](allocators/compare_bindings.py) also rejected
+the old error location on main. It checks the location on the second
+compiler as well as the verdict.
+
+To isolate the change to search, I also compared `575473356` with
+`a3231ae9c` directly over eight more alternating pairs. The CPU changes
+were −2.97%, +1.17% and +4.17% in the same order. For edits the paired
+differences ranged from −3,070 to +1,834 ms. Median elapsed changes for
+the edit were +2.54 ms in `chapter13-frontend`, where the change runs,
+and +295 ms in `chapter13-check`. The latter also moved by −188 ms
+on fresh checks. These runs do not establish a consistent change in
+the cost of checking valid programs.
+
 ### One proof supplying many arguments
 
 I used a single proposition `Binding(x0, …, xN)` over natural numbers
