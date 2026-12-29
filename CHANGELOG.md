@@ -5,6 +5,11 @@ only the current rules; the history lives here.
 
 ## 2026-12-29
 
+### The permissions of threads and fibers need no import (RFC 0192, accepted)
+
+- `Spawn`, `Suspend`, `Deadlock` and `Schedule` are used without an import, like `Abort`, `Heap` and `Globals`
+  (`mod.prelude`).
+
 ### One boundary for every other language (RFC 0115, accepted, being built)
 
 - Foreign declarations are written `import c "header.h" { .. }`, and `use` is for Proverb modules only (`mod.import`).

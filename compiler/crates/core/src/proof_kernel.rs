@@ -2779,8 +2779,7 @@ impl CheckedLogicEnv {
     /// with the store they were filled under is forgotten
     /// ([`Self::with_store`]).
     fn own(&mut self) {
-        let here = self.kernel.store.layers();
-        if here.eq(self.kernel.lineage.iter().copied()) {
+        if self.kernel.store.catch_up(&mut self.kernel.lineage) {
             return;
         }
         let here = self.kernel.store.lineage();

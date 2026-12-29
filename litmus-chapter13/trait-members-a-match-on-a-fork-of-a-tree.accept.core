@@ -57,13 +57,10 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn main(x: &Bush, h: &Held<Bush>) -> (result: val bool; p0: Eq.{1} (PSigma.{1, 0} Nat u8.fits) cases Bush::Fork(h, h) : (fun _: Snap(Bush) => PSigma.{1, 0} Nat u8.fits) {fun _: PSigma.{1, 0} Nat u8.fits => #0, @0c159cdd} @3fb85459) {
-    return (true; Eq.refl.{1} (PSigma.{1, 0} Nat u8.fits) cases Bush::Fork(h, h) : (fun _: Snap(Bush) => PSigma.{1, 0} Nat u8.fits) {fun _: PSigma.{1, 0} Nat u8.fits => #0, @0c159cdd})
+fn main(x: &Bush, h: &Held<Bush>) -> (result: val bool; p0: Eq.{1} (PSigma.{1, 0} Nat u8.fits) cases Bush::Fork(h, h) : (fun _: Snap(Bush) => PSigma.{1, 0} Nat u8.fits) {fun _: PSigma.{1, 0} Nat u8.fits => #0, @935b17d1} @46f7d690) {
+    return (true; Eq.refl.{1} (PSigma.{1, 0} Nat u8.fits) cases Bush::Fork(h, h) : (fun _: Snap(Bush) => PSigma.{1, 0} Nat u8.fits) {fun _: PSigma.{1, 0} Nat u8.fits => #0, @935b17d1})
 }
 
-@dba93da2 := fun _: Nat.le 9 (Nat.add 9 #0) => Nat.le.step 9 (Nat.add 9 #1) #0
-@0f06667f := fun _: Nat => @dba93da2
-@27065029 := Nat.rec.{0} (fun _: Nat => Nat.le 9 (Nat.add 9 #0)) (Nat.le.refl 9) @0f06667f 246
-@3fb85459 := PSigma.mk.{1, 0} Nat u8.fits 9 @27065029
-@4be324db := fun _: Snap(Held<Snap(Bush)>) => @3fb85459
-@0c159cdd := fun _: Snap(Held<Snap(Bush)>) => @4be324db
+@46f7d690 := PSigma.mk.{1, 0} Nat u8.fits 9 (Nat.ble.sound 9 255 (Eq.refl.{1} Bool Bool.true))
+@1902f44d := fun _: Snap(Held<Snap(Bush)>) => @46f7d690
+@935b17d1 := fun _: Snap(Held<Snap(Bush)>) => @1902f44d

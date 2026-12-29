@@ -16,11 +16,14 @@ use super::{Failure, Reports, Result, emit};
 use crate::build_options::Options;
 use crate::package_graph::Reachable;
 use proverb_resolve::organization::{FileInput, Rows};
-use proverb_resolve::{Def, FileId, ItemId, ItemKind, ModuleId, Resolved, Uses};
+use proverb_resolve::{BodyRevision, Def, FileId, ItemId, ItemKind, ModuleId, Resolved, Uses};
 use proverb_syntax::hash::{FastMap, FastSet};
 use proverb_syntax::{Diagnostic, Kind, Node, Tree};
 use proverb_types::MadeCalls;
 use std::sync::Arc;
+
+/// The warnings about imports that only the tests use, each with its file.
+pub(crate) type Unused = Vec<(usize, Diagnostic)>;
 
 /// A test build whose names are resolved.
 pub(crate) struct TestBuild {
@@ -70,7 +73,7 @@ impl TestBuild {
         without: Option<&Rows>,
         kept: &mut Kept,
         threads: usize,
-    ) -> Option<Vec<(usize, Diagnostic)>> {
+    ) -> Option<Unused> {
         let found = self.compare(without, kept, threads);
         if cfg!(debug_assertions) {
             let mut fresh = Kept::default();
@@ -87,14 +90,23 @@ impl TestBuild {
         found
     }
 
-    fn compare(
-        &self,
-        without: Option<&Rows>,
-        kept: &mut Kept,
-        threads: usize,
-    ) -> Option<Vec<(usize, Diagnostic)>> {
+    fn compare(&self, without: Option<&Rows>, kept: &mut Kept, threads: usize) -> Option<Unused> {
         let first = self.resolved.world.files.len() - self.files;
-        kept.follow(self, first, &others(&self.source, without)?, threads);
+        let same_files = kept.follow(self, first, &others(&self.source, without)?, threads);
+        let revision = self.resolved.body_revision();
+        if let (Some((of, answer)), Some(now)) = (&kept.answer, revision)
+            && same_files
+            && of.same(now)
+        {
+            return answer.clone();
+        }
+        let answer = self.unused_without(first, kept, threads);
+        kept.answer = revision.cloned().map(|of| (of, answer.clone()));
+        answer
+    }
+
+    /// The answer of [`Self::only_adds_to`], from what the files say.
+    fn unused_without(&self, first: usize, kept: &Kept, threads: usize) -> Option<Unused> {
         let files: Option<Vec<_>> = kept.files.iter().map(|file| file.says.as_deref()).collect();
         let build = Files {
             resolved: &self.resolved,
@@ -174,6 +186,8 @@ fn others(tests: &Rows, without: Option<&Rows>) -> Option<Vec<Other>> {
 #[derive(Default)]
 pub(crate) struct Kept {
     files: Vec<KeptFile>,
+    /// What the comparison found, and the names that it was of.
+    answer: Option<(BodyRevision, Option<Unused>)>,
     /// How many of them were as before, and how many were looked at.
     pub(crate) compared: (usize, usize),
 }
@@ -218,7 +232,14 @@ impl Revision {
 }
 
 impl Kept {
-    fn follow(&mut self, build: &TestBuild, first: usize, others: &[Other], threads: usize) {
+    /// Look again at the files that are not as before. Whether all are.
+    fn follow(
+        &mut self,
+        build: &TestBuild,
+        first: usize,
+        others: &[Other],
+        threads: usize,
+    ) -> bool {
         let revision = |(slot, other): (usize, &Other)| {
             let file = first + slot;
             Revision {
@@ -231,6 +252,7 @@ impl Kept {
                 uses: build.resolved.files[file].uses.clone(),
             }
         };
+        let mut same = self.files.len() == others.len();
         self.files.truncate(others.len());
         let mut changed = Vec::new();
         for (slot, of) in others.iter().enumerate().map(revision).enumerate() {
@@ -239,6 +261,7 @@ impl Kept {
                 _ => changed.push((slot, of)),
             }
         }
+        same &= changed.is_empty();
         self.compared = (others.len() - changed.len(), changed.len());
         let says = proverb_work::map_items(changed.len(), threads, |i| {
             FileSays::new(&changed[i].1, &build.resolved).map(Arc::new)
@@ -250,6 +273,7 @@ impl Kept {
                 None => self.files.push(file),
             }
         }
+        same
     }
 }
 

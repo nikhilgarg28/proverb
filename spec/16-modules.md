@@ -298,6 +298,8 @@ when its build lands:
 | `Some` | `std::any` | 0066 |
 | `Or`, `Exists` | `std::logical` | 0070 |
 | `Send` | `std::marker` | 0134 |
+| `Spawn`, `Suspend`, `Deadlock` | `std::thread` | 0134 |
+| `Schedule` | `std::fiber` | 0150 |
 
 A declaration or import of the module, with one of these
 names hides it. Every other name of `std` is imported. Built-in bang forms
