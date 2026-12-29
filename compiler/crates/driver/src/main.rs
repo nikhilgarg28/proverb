@@ -13,6 +13,7 @@ mod manifest;
 mod native;
 mod package_graph;
 mod pipeline;
+mod proof_timings;
 mod restart;
 mod sysroot;
 mod testing;

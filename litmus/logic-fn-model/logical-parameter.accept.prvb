@@ -1,0 +1,4 @@
+//~ question: Can a pure logical function use a Logical parameter by value without a Copy bound?
+//~ spec: logic.fn.model
+
+logic fn identity<A: Logical>(value: A) -> A { value }

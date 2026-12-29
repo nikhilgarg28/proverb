@@ -30,6 +30,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::error::{Unfound, Why};
+use proverb_store::fx::FxMap;
 use proverb_store::terms::Store;
 use proverb_typed as t;
 
@@ -173,6 +174,8 @@ pub struct GiveCounts {
     /// What the place an accessor yields wraps, where it states so.
     #[serde(default)]
     wraps: Option<Wraps>,
+    #[serde(default)]
+    conjunctions: Vec<Option<entries::Conjunction>>,
 }
 
 /// An accessor's entry `@(view.f === p)`: the field `f` of the place it
@@ -1071,6 +1074,9 @@ pub struct LogicalAdt {
     /// of a runtime struct or enum takes, each before the argument's model
     /// type. Empty for a logical one.
     pub snapshots: BTreeSet<usize>,
+    /// Logical struct fields whose recursor returns evidence in Prop.
+    /// Empty for a structure without proofs and for runtime models.
+    pub proofs: Vec<bool>,
     pub ctors: Vec<LogicalCtor>,
 }
 
@@ -1802,6 +1808,14 @@ impl Env {
                     env.perms.insert(path.to_string());
                 }
                 t::DeclKind::Prop(p) => {
+                    if !p.type_params.is_empty() {
+                        env.logic_generics
+                            .insert(path.to_string(), logic_generics(d, &p.type_params));
+                        let runtime = runtime_type_params(&p.type_params);
+                        if !runtime.is_empty() {
+                            env.runtime_params.insert(path.to_string(), runtime);
+                        }
+                    }
                     if d.lang.as_deref() == Some("exists") {
                         env.exists = Some(path.to_string());
                     }
@@ -1851,8 +1865,14 @@ impl Env {
                 t::DeclKind::Struct(s) => {
                     aggregates.push(d);
                     if s.logical {
-                        env.logical_adts
-                            .insert(path.to_string(), LogicalAdt::of(path, &s.type_params));
+                        let mut adt = LogicalAdt::of(path, &s.type_params);
+                        for (i, field) in s.fields.iter().enumerate() {
+                            if matches!(d.ty(field.ty), t::Ty::Proof(_)) {
+                                adt.proofs.resize(i + 1, false);
+                                adt.proofs[i] = true;
+                            }
+                        }
+                        env.logical_adts.insert(path.to_string(), adt);
                     } else {
                         inputs.structs.insert(path, &s.type_params);
                         // a struct's indices key its type, outside its
@@ -2433,6 +2453,7 @@ impl Env {
                     results: f.logical_results.len(),
                     open: 0,
                     wraps: wraps(d, f),
+                    conjunctions: entries::Conjunction::outputs(d, f),
                 },
             );
         }
@@ -2645,6 +2666,38 @@ fn text_place(name: &str, value: &str) -> c::StaticDecl {
         ty: c::Ty::Str,
         mutable: false,
         init: c::Datum::str(value),
+    }
+}
+
+/// A byte string backs a shared slice with an immutable array. Keep
+/// arbitrary bytes distinct from text even if the UTF-8 happens to agree.
+fn byte_place(name: &str, bytes: &[u8]) -> c::StaticDecl {
+    let elem = c::Ty::Int {
+        width: 8,
+        signed: false,
+        size: false,
+    };
+    let xs = bytes
+        .iter()
+        .map(|&b| c::Datum::Const {
+            c: c::Const::Int {
+                value: c::Integer::new(false, b.into()).expect("a byte fits"),
+                width: 8,
+                signed: false,
+                size: false,
+            },
+        })
+        .collect();
+    c::StaticDecl {
+        name: name.to_owned(),
+        ty: c::Ty::Array {
+            elem: Box::new(elem),
+            len: c::Len::Lit {
+                n: bytes.len() as u64,
+            },
+        },
+        mutable: false,
+        init: c::Datum::Array { xs },
     }
 }
 
@@ -3238,8 +3291,8 @@ pub struct ElabFn {
     /// The primitive operations the body calls, by name, with their
     /// signatures (`core.check.prim`).
     pub prims: BTreeMap<String, c::FnSig>,
-    /// Keep text places with their body so replay restores their initializers.
-    pub strings: BTreeMap<String, String>,
+    /// Keep literal places with their body so replay restores their initializers.
+    pub strings: BTreeMap<String, c::StaticDecl>,
     /// The proofs its contract leaves to the search (`elab.hole`), found
     /// once the logic fns it may unfold are admitted.
     pub sig_holes: Vec<holes::Hole>,
@@ -3418,6 +3471,7 @@ fn elaborate_with_reads(
                             bounds: body.bounds,
                             ranges: body.ranges,
                             strategies: body.strategies,
+                            proof_inputs: body.proof_inputs,
                             returned: body.returned,
                             guarantees: body.guarantees,
                         },
@@ -4122,12 +4176,25 @@ fn hides_a_parameter(
     if i.type_params.is_empty() {
         return Ok(false);
     }
+    // An array length or a const argument also fixes a parameter. Missing
+    // it here emits only a logical witness for a marker implementation,
+    // leaving Core without the implementation named by a caller's evidence.
+    let has_consts = i.type_params.iter().any(|q| q.r#const);
     let mut shown = vec![];
-    c::kernel::ty_params_of(carrier, &mut shown);
+    let mut record = |ty: &c::Ty| {
+        c::kernel::ty_params_of(ty, &mut shown);
+        if has_consts {
+            c::kernel::const_params_of(ty, &mut shown);
+        }
+    };
+    record(carrier);
     for a in &tr.args {
-        c::kernel::ty_params_of(&tys.ty(st, node, *a)?, &mut shown);
+        record(&tys.ty(st, node, *a)?);
     }
-    Ok(i.type_params.iter().any(|q| !shown.contains(&q.name)))
+    shown.sort_unstable();
+    Ok(i.type_params
+        .iter()
+        .any(|q| shown.binary_search(&q.name).is_err()))
 }
 
 /// The interface's hidden associated type for the snapshot type of the
@@ -4927,7 +4994,10 @@ enum Written {
 }
 
 impl ProofSite {
-    fn error(&self, file: u32) -> (SourceError, t::NodeId) {
+    fn error(&self, file: u32, why: &str) -> (SourceError, t::NodeId) {
+        if why.ends_with(proverb_core::proof_kernel::WRONG_PROOF) {
+            return (wrong_argument(file), self.node);
+        }
         let help = match self.written {
             Written::Prove => {
                 "Check that the proof after `by` proves the proposition inside `prove`."
@@ -5053,10 +5123,10 @@ impl FnOrigins {
     }
 
     /// The error of the proof written at `node` for a stated proposition.
-    pub(crate) fn stated_proof(&self, node: t::NodeId) -> Option<SourceError> {
+    pub(crate) fn stated_proof(&self, node: t::NodeId, why: &str) -> Option<SourceError> {
         let mut sites = self.proof_sites.as_ref()?.iter();
         let site = sites.find(|s| s.node == node)?;
-        Some(site.error(self.file).0)
+        Some(site.error(self.file, why).0)
     }
 
     /// The stated proposition that `failed`, a `let` the proof checker
@@ -5064,6 +5134,7 @@ impl FnOrigins {
     pub(crate) fn failed_annotation(
         &self,
         failed: &proverb_core::proof_kernel::Term,
+        why: &str,
     ) -> Option<(SourceError, t::NodeId)> {
         let proverb_core::proof_kernel::Term::LetE { r#type, value, .. } = failed else {
             return None;
@@ -5077,7 +5148,7 @@ impl FnOrigins {
         let site = matching.next()?;
         matching
             .all(|other| other.node == site.node)
-            .then(|| site.error(self.file))
+            .then(|| site.error(self.file, why))
     }
 
     /// Point at the submitted proof without guessing which premise was missing.
@@ -5666,7 +5737,15 @@ fn late_inductives(p: &c::Program, open: &Open<'_>, library: &c::Program) -> BTr
     let uses: Vec<(&str, BTreeSet<&str>)> = p
         .inductives
         .iter()
-        .map(|i| (i.name.as_str(), owned(inductive_uses(i), &types)))
+        .map(|i| {
+            // A definition such as List.length shares its prefix with a
+            // type, but is admitted separately from the constructors.
+            let (mut deps, rest): (BTreeSet<_>, _) = inductive_uses(i)
+                .into_iter()
+                .partition(|name| defined.contains(*name));
+            deps.extend(owned(rest, &types));
+            (i.name.as_str(), deps)
+        })
         .collect();
     // definitions follow a snapshot type
     let snaps: Vec<String> = p.snaps.iter().map(|d| d.type_name()).collect();
@@ -6040,10 +6119,14 @@ fn fill_value(
     };
     let value = filled.map_err(|e| {
         if let holes::Unfilled::Unproved { l, .. } = &e
-            && let Some(failed) = holes::misstated(k.view(), st, env.type_decls(), l)
-            && let Some(error) = sources.failed_annotation(name, &failed)
+            && let Some((failed, why)) = holes::misstated(k.view(), st, env.type_decls(), l)
         {
-            return error;
+            if let Some(error) = sources.failed_binding(name, &failed, &why) {
+                return error;
+            }
+            if why.ends_with(proverb_core::proof_kernel::WRONG_PROOF) {
+                return wrong_proof(wrong_argument(*file), *decl);
+            }
         }
         let form = "a logic fn whose proofs stand under this form";
         unfilled(e, *file, node, &def.holes, form)
@@ -6533,14 +6616,15 @@ impl Sources<'_> {
         self.origins.iter().find(|o| o.name == name)
     }
 
-    fn failed_annotation(
+    fn failed_binding(
         &self,
         name: &str,
         failed: &proverb_core::proof_kernel::Term,
+        why: &str,
     ) -> Option<Unsupported> {
         self.origin(name)?
-            .failed_annotation(failed)
-            .map(|(e, node)| wrong_proof(e, node))
+            .failed_annotation(failed, why)
+            .map(|(error, node)| wrong_proof(error, node))
     }
 
     /// The proof checker rejected a definition of the logic fn `name`,
@@ -6557,7 +6641,7 @@ impl Sources<'_> {
         use proverb_core::proof_kernel::{FailedBinding, WRONG_PROOF, WRONG_RESULT};
         let c::kernel::Unadmitted { decl, why, binding } = error;
         if let Some(FailedBinding::Leading(_, term) | FailedBinding::Nested(term)) = &binding
-            && let Some(error) = self.failed_annotation(name, term)
+            && let Some(error) = self.failed_binding(name, term, &why)
         {
             return error;
         }
@@ -6570,15 +6654,7 @@ impl Sources<'_> {
         if let Some((file, node)) = at
             && (why.ends_with(WRONG_PROOF) || why.ends_with(WRONG_RESULT))
         {
-            let error = SourceError {
-                file,
-                code: 312,
-                message: SourceMessage::Plain(
-                    "a proof in this definition does not prove the proposition it is passed for",
-                ),
-                help: "Check each proof passed to a call against the proposition its parameter states.".into(),
-            };
-            return wrong_proof(error, node);
+            return wrong_proof(wrong_argument(file), node);
         }
         Unsupported {
             node: at.map_or(t::NodeId(0), |a| a.1),
@@ -6588,6 +6664,20 @@ impl Sources<'_> {
             file: at.map(|a| a.0),
             diagnostic: None,
         }
+    }
+}
+
+/// A call has a wrong proof argument, even if the result it promises
+/// matches the surrounding annotation.
+fn wrong_argument(file: u32) -> SourceError {
+    SourceError {
+        file,
+        code: 312,
+        message: SourceMessage::Plain(
+            "a proof in this definition does not prove the proposition it is passed for",
+        ),
+        help: "Check each proof passed to a call against the proposition its parameter states."
+            .into(),
     }
 }
 
@@ -7758,7 +7848,7 @@ impl Types<'_> {
             t::Lit::Char(scalar) => c::Const::Char { scalar: *scalar },
             t::Lit::Unit => c::Const::Unit,
             t::Lit::Float(_) => return unsupported(e.node, "a floating-point literal"),
-            t::Lit::Str(_) => return unsupported(e.node, "a string literal"),
+            t::Lit::Str(_) | t::Lit::Bytes(_) => return unsupported(e.node, "a string literal"),
         })
     }
 
@@ -7856,8 +7946,9 @@ impl Types<'_> {
                 }
                 f.type_params.iter().skip(own).any(|q| q.name == a)
             }
-            // a declared proposition's are the kernel's parameters
-            t::DeclKind::Prop(_) => true,
+            // A proposition takes a run-time parameter's model and
+            // snapshot separately, just like a generic logic function.
+            t::DeclKind::Prop(p) => p.type_params.iter().any(|q| q.name == a && q.logical),
             t::DeclKind::Struct(s) => s.logical,
             t::DeclKind::Enum(e) => e.logical,
             // a permission step is a logic fn: its type parameters are
@@ -9262,6 +9353,25 @@ pub struct Origin {
     pub children: Vec<Vec<Origin>>,
 }
 
+/// The written part of a proof binding that an error in the lowered
+/// statement would otherwise report at its pattern. Keep source identities,
+/// never a copy of the term or byte positions from a previous revision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProofInput {
+    Hole {
+        id: u32,
+        at: t::NodeId,
+        goal: t::NodeId,
+        left: Option<t::NodeId>,
+    },
+    Application {
+        binding: t::NodeId,
+        at: t::NodeId,
+        goal: t::NodeId,
+        given: t::NodeId,
+    },
+}
+
 /// The origins of a body: one per statement of its chain.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Origins {
@@ -9270,8 +9380,10 @@ pub struct Origins {
     /// The ranges whose bounds are stated as facts, each fact's statement
     /// having the range as its node.
     pub ranges: Vec<t::NodeId>,
-    /// Where the strategy that fills a hole is written.
+    /// Where a strategy or a proof argument left to the default
+    /// strategy is written. The latter can be part of a larger term.
     pub strategies: BTreeMap<u32, t::NodeId>,
+    pub(crate) proof_inputs: Vec<ProofInput>,
     /// The holes of written proofs a return compares with the declared
     /// result along the rewrites in force (`logic.rewrite.compare`).
     pub returned: BTreeSet<u32>,
@@ -9282,6 +9394,19 @@ pub struct Origins {
 }
 
 impl Origins {
+    /// Proof requests with precise source sites. A generated request
+    /// without one still belongs to the containing function.
+    pub fn proof_nodes(&self) -> impl Iterator<Item = (u32, t::NodeId)> + '_ {
+        self.bounds
+            .iter()
+            .chain(&self.strategies)
+            .map(|(&i, &node)| (i, node))
+            .chain(self.proof_inputs.iter().filter_map(|input| match *input {
+                ProofInput::Hole { id, at, .. } => Some((id, at)),
+                ProofInput::Application { .. } => None,
+            }))
+    }
+
     /// The node of the statement a core error's path names: `[n]` is the
     /// `n`th statement of the chain, `[n, i, ..]` the rest of the path in
     /// the `i`th chain statement `n` holds.
@@ -9289,7 +9414,8 @@ impl Origins {
         self.origin_at(path).map(|o| o.node)
     }
 
-    pub(crate) fn value_at(&self, path: &[u32]) -> Option<t::NodeId> {
+    /// The source expression producing the value, before its enclosing assignment.
+    pub fn value_at(&self, path: &[u32]) -> Option<t::NodeId> {
         self.origin_at(path).map(|o| o.value)
     }
 
@@ -10419,13 +10545,19 @@ struct Body<'a> {
     match_depths: Vec<usize>,
     /// The primitive operations called, by name.
     prims: BTreeMap<String, c::FnSig>,
-    strings: BTreeMap<String, String>,
+    strings: BTreeMap<String, c::StaticDecl>,
     /// The locals of the function's logic (`contract_locals`), then the
     /// proofs its body names.
     contract: Vec<t::LocalId>,
     /// The proposition each named proof of the body was bound with,
     /// captured where it is written (`logic.capture`).
-    stated: Vec<(t::TermId, c::TmTree)>,
+    stated: FxMap<t::TermId, c::TmTree>,
+    /// Written binders of named guarantees whose actual statement is filled later.
+    conjunctions: FxMap<t::LocalId, entries::Conjunction>,
+    /// Runtime places keep their names. Logical names can change at a
+    /// join but are never read through Now. Build this index only when
+    /// capturing a proposition that actually reads places.
+    capture_types: Option<FxMap<String, t::TyId>>,
     /// The kept bindings in scope.
     kept: BTreeMap<t::LocalId, Declared>,
     /// What each proof of a kept binding rests on, by its name.
@@ -10453,6 +10585,7 @@ struct Body<'a> {
     ranges: Vec<t::NodeId>,
     /// Where the strategy that fills a hole is written.
     strategies: BTreeMap<u32, t::NodeId>,
+    proof_inputs: Vec<ProofInput>,
     /// The written-proof holes a return compares with the result.
     returned: BTreeSet<u32>,
     /// The holes of the `gives` proved at the exits of a try block.
@@ -10770,8 +10903,8 @@ impl<'a> Body<'a> {
     /// The proposition `p` of a proof's type: the one a name was bound
     /// with where it was written (`logic.capture`), else `p` read here.
     fn read_stated(&mut self, p: t::TermId) -> R<Read> {
-        match self.stated.iter().find(|(q, _)| *q == p) {
-            Some((_, prop)) => Ok(Read {
+        match self.stated.get(&p) {
+            Some(prop) => Ok(Read {
                 term: prop.clone(),
                 openings: vec![],
                 needs: vec![],
@@ -11288,13 +11421,16 @@ impl<'a> Body<'a> {
             prims: BTreeMap::new(),
             strings: BTreeMap::new(),
             contract,
-            stated: vec![],
+            stated: FxMap::default(),
+            conjunctions: FxMap::default(),
+            capture_types: None,
             drop_self,
             next_id: 0,
             last_write: 0,
             bounds: BTreeMap::new(),
             ranges: vec![],
             strategies: BTreeMap::new(),
+            proof_inputs: Vec::new(),
             returned: BTreeSet::new(),
             guarantees: BTreeSet::new(),
             aliases: BTreeMap::new(),
@@ -14658,6 +14794,12 @@ impl<'a> Body<'a> {
                     if restated || !self.name_held_proof(&x, e)? {
                         self.fact(x, e, Some(*written))?;
                     }
+                    if !restated
+                        && !self.conjunctions.is_empty()
+                        && let Some(shape) = entries::Conjunction::after(e, &self.conjunctions)
+                    {
+                        self.conjunctions.insert(*local, shape);
+                    }
                     self.declared_by_proof(*local)?;
                     self.keep(*local);
                 }
@@ -16753,8 +16895,22 @@ impl<'a> Body<'a> {
                 let x = format!("{owner}::$str${}", blake3::hash(value.as_bytes()));
                 self.strings
                     .entry(x.clone())
-                    .or_insert_with(|| value.clone());
+                    .or_insert_with_key(|name| text_place(name, value));
                 Ok(c::Place::Stat { x })
+            }
+            // text.lit.bare: the full range of an immutable [u8; N].
+            K::Lit(t::Lit::Bytes(bytes)) => {
+                let owner = self.tys.path(self.tys.d.path);
+                let x = format!("{owner}::$bytes${}", blake3::hash(bytes));
+                self.strings
+                    .entry(x.clone())
+                    .or_insert_with_key(|name| byte_place(name, bytes));
+                Ok(c::Place::Range {
+                    p: Box::new(c::Place::Stat { x }),
+                    lo: Box::new(self.index_constant(0)),
+                    hi: Box::new(self.index_constant(bytes.len() as u64)),
+                    proof: self.bounds_slot(e.node, None)?,
+                })
             }
             K::Static(p) => Ok(c::Place::Stat {
                 x: self.tys.path(*p),
@@ -17303,6 +17459,15 @@ impl<'a> Body<'a> {
 
     /// A hole that is left at `node`, for the strategy written there.
     fn hole_at(&mut self, node: t::NodeId) -> R<c::TmTree> {
+        self.hole_for(node, None, None)
+    }
+
+    fn hole_for(
+        &mut self,
+        node: t::NodeId,
+        goal: Option<&c::TmTree>,
+        source: Option<&t::Expr>,
+    ) -> R<c::TmTree> {
         let id = self.next();
         if self.tys.d.strategy(node).is_none() {
             return Ok(c::TmTree::Hole { id });
@@ -17310,8 +17475,8 @@ impl<'a> Body<'a> {
         let parts = self.alias_parts();
         let mut s = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
         s.parts = parts;
-        s.stated = &self.stated;
-        let hole = self.tys.hole_at(id, node, &mut s)?;
+        s.stated = Some(&self.stated);
+        let hole = self.tys.strategy_hole(id, node, &mut s, goal, source)?;
         let (next, strategies) = s.numbered();
         self.numbered(next, strategies);
         Ok(hole)
@@ -18143,7 +18308,7 @@ impl<'a> Body<'a> {
         let mut scope = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
         scope.parts = parts;
         scope.entry = self.entry_params();
-        scope.stated = &self.stated;
+        scope.stated = Some(&self.stated);
         let mut proof = self.tys.lambda(params, body, &mut scope)?;
         self.next_id = scope.next_id.unwrap_or(self.next_id);
         for i in 0..params.len() {
@@ -18225,7 +18390,7 @@ impl<'a> Body<'a> {
             let t::Ty::Proof(p) = self.tys.d.ty(self.f_local_ty(local)) else {
                 return unsupported(pat.node, "a part of a proof of this type");
             };
-            self.stated.push((*p, prop.clone()));
+            self.stated.entry(*p).or_insert_with(|| prop.clone());
             let x = self.local(local);
             self.let_fact(x.clone(), &prop, &value);
             if self.level > 0 {
@@ -18269,7 +18434,34 @@ impl<'a> Body<'a> {
             && !matches!(self.tys.d.term(*p).kind, t::ExprKind::Hole)
         {
             let prop = self.logic_term(self.tys.d.term(*p))?;
-            let hole = self.hole_at(e.node)?;
+            let hole = self.hole_for(e.node, Some(&prop), Some(self.tys.d.term(*p)))?;
+            if let c::TmTree::Hole { id } = &hole {
+                let goal = self.tys.d.term(*p);
+                // For an equality about an immutable local, show where the
+                // value came from. Never label an earlier version as current.
+                let left = match &goal.kind {
+                    t::ExprKind::LogicOp {
+                        op: t::LogicOp::StrictEq | t::LogicOp::Eq,
+                        args,
+                    } => args.first(),
+                    _ => None,
+                }
+                .and_then(|e| {
+                    logic::named_local(match &e.kind {
+                        t::ExprKind::Model(v) | t::ExprKind::Snap(v) => v,
+                        _ => e,
+                    })
+                })
+                .map(|x| &self.locals[x.0 as usize])
+                .filter(|l| !l.mutable)
+                .map(|l| l.node);
+                self.proof_inputs.push(ProofInput::Hole {
+                    id: *id,
+                    at: e.node,
+                    goal: goal.node,
+                    left,
+                });
+            }
             self.let_fact(x, &prop, &hole);
             return Ok(());
         }
@@ -18279,6 +18471,33 @@ impl<'a> Body<'a> {
         {
             let prop = self.logic_term(self.tys.d.term(*p))?;
             let value = self.logic_with_goal(e, Some(prop.clone()))?.0;
+            // For a single forwarded proof there is just one application to
+            // check. With statements or branches, don't guess which failed.
+            let mut tail = e;
+            loop {
+                tail = match &tail.kind {
+                    t::ExprKind::Lambda { body, .. } => body,
+                    t::ExprKind::Block(t::Block {
+                        stmts,
+                        tail: Some(tail),
+                        ..
+                    }) if stmts.is_empty() => tail,
+                    _ => break,
+                };
+            }
+            if let t::ExprKind::ApplyProof { proof, .. } = &tail.kind
+                && let Some(local) = logic::named_local(proof)
+                && let t::Ty::Proof(q) = self.tys.d.ty(self.f_local_ty(local))
+                && !matches!(self.tys.d.term(*q).kind, t::ExprKind::Hole)
+                && !matches!(self.tys.d.term(*p).kind, t::ExprKind::Hole)
+            {
+                self.proof_inputs.push(ProofInput::Application {
+                    binding: self.at,
+                    at: tail.node,
+                    goal: self.tys.d.term(*p).node,
+                    given: self.tys.d.term(*q).node,
+                });
+            }
             self.let_fact(x, &prop, &value);
             return Ok(());
         }
@@ -18300,8 +18519,10 @@ impl<'a> Body<'a> {
                 };
                 let value = match known {
                     Some(proof) => proof,
-                    None if opened.is_empty() => self.hole_at(e.node)?,
-                    None => holes::written(prop.clone(), self.hole_at(e.node)?),
+                    None if opened.is_empty() => self.hole_for(e.node, Some(&prop), Some(p))?,
+                    None => {
+                        holes::written(prop.clone(), self.hole_for(e.node, Some(&prop), Some(p))?)
+                    }
                 };
                 (prop, value, opened)
             }
@@ -18343,7 +18564,7 @@ impl<'a> Body<'a> {
                     }
                     // another name of a proof a call bound: it proves what
                     // that proof does, which the checker reads there
-                    _ if open && !self.stated.iter().any(|(q, _)| q == p) => {
+                    _ if open && !self.stated.contains_key(p) => {
                         let id = self.next_id;
                         self.next_id += 1;
                         c::TmTree::Hole { id }
@@ -18366,15 +18587,23 @@ impl<'a> Body<'a> {
                 .unwrap_or(value);
             self.let_fact(x, &expected, &proof);
         } else {
-            // a binding whose proposition the typed tree left open, as a
-            // lemma's result: what it proves is the one found here, for
-            // the uses of its name (`logic.capture`)
+            // A projected guarantee can still refer to live runtime
+            // values. Record the proposition at the point of the
+            // binding, before the values may be overwritten.
             if let Some(written) = written
                 && let t::Ty::Proof(p) = self.tys.d.ty(written)
                 && matches!(self.tys.d.term(*p).kind, t::ExprKind::Hole)
-                && !reads_now(&prop)
             {
-                self.stated.push((*p, prop.clone()));
+                if !reads_now(&prop) {
+                    self.stated.entry(*p).or_insert_with(|| prop.clone());
+                } else if (matches!(prop, c::TmTree::Pi { .. })
+                    || self.tys.returns_proposition_argument(e))
+                    && let Some(bound) = self.captured_now(&prop, e.node)?
+                {
+                    self.stated
+                        .entry(*p)
+                        .or_insert_with(|| replace_now(&prop, &bound));
+                }
             }
             self.let_fact(x, &prop, &value);
         }
@@ -18735,7 +18964,9 @@ impl<'a> Body<'a> {
         s.parts = parts;
         s.entry = self.entry_params();
         s.prerequisites = Some(vec![]);
-        s.stated = &self.stated;
+        s.in_match = !self.match_depths.is_empty();
+        s.conjunctions = Some(&self.conjunctions);
+        s.stated = Some(&self.stated);
         let mut term = read(&self.tys, &mut s)?;
         let openings = mem::take(&mut s.openings);
         let needs = s.prerequisites.take().unwrap_or_default().into_iter();
@@ -18746,8 +18977,14 @@ impl<'a> Body<'a> {
             proof: c::TmTree::Hole { id },
         });
         let needs = needs.collect();
+        let heads = mem::take(&mut s.heads);
         let (next, strategies) = s.numbered();
         self.numbered(next, strategies);
+        for (name, source) in heads {
+            let (_, proof) = self.written_hole_id(&source);
+            let statement = self.hole();
+            self.let_known(name, statement, proof);
+        }
         holes::set_apart(&mut term, own, &mut self.next_id);
         Ok(Read {
             term,
@@ -19412,6 +19649,11 @@ impl<'a> Body<'a> {
                             );
                         };
                         *name = self.local(g.local);
+                        if let Some(Some(shape)) = counts.conjunctions.get(*slot)
+                            && !self.locals[g.local.0 as usize].mutable
+                        {
+                            self.conjunctions.insert(g.local, *shape);
+                        }
                         self.contract.push(g.local);
                     }
                 }
@@ -19935,7 +20177,7 @@ impl<'a> Body<'a> {
             | K::Field { .. }
             | K::Deref { .. }
             | K::Static(_)
-            | K::Lit(t::Lit::Str(_)) => (self.place(scrutinee)?, false),
+            | K::Lit(t::Lit::Str(_) | t::Lit::Bytes(_)) => (self.place(scrutinee)?, false),
             // A slice borrow is a place. Hold evaluates both endpoints
             // when it creates the slice, before either local can change.
             K::IndexRange { .. } => (self.place(scrutinee)?, false),
@@ -21670,9 +21912,9 @@ impl<'a> Body<'a> {
         // The typed tree has one type for the name, a proof of the condition,
         // also in the branch where it proves that the condition is false.
         if let t::Ty::Proof(p) = self.tys.d.ty(self.f_local_ty(h)) {
-            self.stated.retain(|(q, _)| q != p);
+            self.stated.remove(p);
             if captured != r#type || !holds {
-                self.stated.push((*p, captured.clone()));
+                self.stated.insert(*p, captured.clone());
             }
         }
         Ok((r#type, captured))
@@ -21713,22 +21955,25 @@ impl<'a> Body<'a> {
     /// The names [`Self::capture_now`] gives the current values that `t`
     /// reads, by number: none where one is of no local of the body and of no
     /// operand held in a temporary.
-    fn captured_now(&mut self, t: &c::TmTree, at: t::NodeId) -> R<Option<Vec<(u32, String)>>> {
+    fn captured_now(&mut self, t: &c::TmTree, at: t::NodeId) -> R<Option<FxMap<u32, String>>> {
         let mut nows = vec![];
         collect_now(t, &mut nows);
-        let mut bound: Vec<(u32, String)> = vec![];
+        let mut bound = FxMap::default();
         for (id, x) in nows {
-            if bound.iter().any(|(i, _)| *i == id) {
+            if bound.contains_key(&id) {
                 continue;
             }
-            let local = self.names.iter().position(|n| *n == x);
-            let Some(ty) = local
-                .map(|l| self.locals[l].ty)
-                .or_else(|| self.operand_temps.get(&x).copied())
-            else {
+            let types = self.capture_types.get_or_insert_with(|| {
+                self.names
+                    .iter()
+                    .cloned()
+                    .zip(self.locals.iter().map(|l| l.ty))
+                    .collect()
+            });
+            let Some(&ty) = types.get(&x).or_else(|| self.operand_temps.get(&x)) else {
                 return Ok(None);
             };
-            bound.push((id, self.capture(id, &x, ty, at)?));
+            bound.insert(id, self.capture(id, &x, ty, at)?);
         }
         Ok(Some(bound))
     }
@@ -22461,12 +22706,9 @@ fn reads_now(t: &c::TmTree) -> bool {
 }
 
 /// `t` with each current value bound in `bound` read by its name.
-fn replace_now(t: &c::TmTree, bound: &[(u32, String)]) -> c::TmTree {
+fn replace_now(t: &c::TmTree, bound: &FxMap<u32, String>) -> c::TmTree {
     map_now(t, &mut |id, _| {
-        bound
-            .iter()
-            .find(|(i, _)| *i == id)
-            .map(|(_, v)| c::TmTree::Var { x: v.clone() })
+        bound.get(&id).map(|v| c::TmTree::Var { x: v.clone() })
     })
 }
 

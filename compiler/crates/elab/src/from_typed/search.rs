@@ -263,8 +263,21 @@ impl FactSearch {
         if let Some(fact) = self.split_needed(id, k, st, l, a) {
             return Some(Why::Note(split_advice(st, fact, names).into()));
         }
-        let why = stopped(id, k, st, l, a)?;
-        why.by_its_size_or_form().then(|| note(&why))
+        if super::holes::is_written(id) {
+            return None;
+        }
+        if let Some(why) = stopped(id, k, st, l, a)
+            && why.by_its_size_or_form()
+        {
+            return Some(note(&why));
+        }
+        quantified_advice(st, l, prop_of(a)?, |x| {
+            names
+                .iter()
+                .find(|(y, _)| x == y)
+                .map(|(_, label)| label.clone())
+        })
+        .map(|msg| Why::Note(msg.into()))
     }
 
     /// The proof of `a` for the hole `id`, which `hole` is with its
@@ -282,7 +295,7 @@ impl FactSearch {
             return written(id, k, st, l, a).ok_or(None);
         }
         if let View::App { .. } = st.tm_view(hole) {
-            return super::strategy::prove(self, k, st, l, hole, a).map_err(Some);
+            return super::strategy::prove(self, k, st, l, hole, a, None).map_err(Some);
         }
         self.check(k, st, l, a).ok_or(None)
     }
@@ -329,6 +342,39 @@ fn check(
     check_aside(k, st, l, a, failure)
 }
 
+/// A repetition's length, or an index bound stated at that length.
+/// Require the exact bound in scope. Do not restart search on a new goal.
+fn repeated_bound(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+) -> Option<Tm> {
+    let proof = if let Some([lo, len]) = args_of(st, goal, "Nat.le") {
+        let e = super::arrays::repeated_length(k, st, l, len)?;
+        let at = tm!(st, ["Nat.le" lo (e.v)]);
+        let p = by_a_fact(st, l, at)?;
+        let body = tm!(st, ["Nat.le" lo {1}]);
+        e.transport(st, body, p)
+    } else {
+        let [ty, a, b] = args_of(st, goal, "Eq")?;
+        if !is_const(st, ty, "Nat") {
+            return None;
+        }
+        let (len, n, reverse) = match (st.tm_view(a), st.tm_view(b)) {
+            (View::App { .. }, View::Nat { .. }) => (a, b, false),
+            (View::Nat { .. }, View::App { .. }) => (b, a, true),
+            _ => return None,
+        };
+        let e = super::arrays::repeated_length(k, st, l, len)?;
+        if e.v != n {
+            return None;
+        }
+        if reverse { e.back(st).h } else { e.h }
+    };
+    has_type(k, st, l, proof, &prop(goal)).then_some(proof)
+}
+
 /// Whether `goal` compares two numbers.
 fn compares(st: &Store, goal: Tm) -> bool {
     match head_const(st, goal) {
@@ -353,7 +399,7 @@ fn comparison(
     if !compares(st, goal) {
         return None;
     }
-    if let Some(p) = reflexivity(k, st, l, goal) {
+    if let Some(p) = repeated_bound(k, st, l, goal).or_else(|| reflexivity(k, st, l, goal)) {
         return Some(p);
     }
     match super::linear::prove(k, st, l, goal) {
@@ -499,6 +545,102 @@ fn continued(
     let e = known_constructors(k, st, l, 0, &[])
         .into_iter()
         .find(|e| e.t == branch)?;
+    at_constructor(k, st, l, given, h, e)
+}
+
+/// A written proof used as a function in a match arm, distinct from
+/// the continuation fact of `?`. This prefix cannot be a source name.
+pub(super) const APPLIED: &str = "$apply.";
+
+pub(super) const CONJUNCTION: &str = "$and.";
+
+/// Like Types::conjunction_argument, but working on the checked proof
+/// of an inferred binding. Do not touch a written implication, even one
+/// whose premise equals the left conjunct. The only removable argument
+/// is the extra one introduced by guarded_operand.
+fn conjunction(st: &mut Store, l: &[(String, c::LogicalTy)], source: &str) -> Option<(Tm, Tm)> {
+    let (arity, h) = source.split_once('.')?;
+    let arity: usize = arity.parse().ok()?;
+    let given = prop_of(c::kernel::lookup(l.iter(), h)?)?;
+    let proof = mk::var(st, h);
+    let [p, rhs] = args_of(st, given, "And")?;
+    let Some((guard, body)) = pi(st, rhs) else {
+        return Some((given, proof));
+    };
+    if guard != p {
+        return Some((given, proof));
+    }
+    let mut rest = body;
+    for _ in 0..arity {
+        let Some((_, next)) = pi(st, rest) else {
+            return Some((given, proof));
+        };
+        rest = next;
+    }
+    if pi(st, rest).is_some() {
+        return Some((given, proof));
+    }
+    let first = tm!(st, ["And.left" p rhs proof]);
+    let second = tm!(st, ["And.right" p rhs proof first]);
+    let q = instantiate(st, body, first);
+    Some((
+        tm!(st, ["And" p q]),
+        tm!(st, ["And.intro" p q first second]),
+    ))
+}
+
+/// Recover one named proof's outer binder. The proof may already
+/// take arguments. Otherwise transport it once, using only an equation
+/// about the value inspected by its outer match (`ops.match.facts`).
+/// No other proof, even of the desired goal, may stand in for `h`.
+fn applied(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    h: &str,
+) -> Option<(Tm, Tm)> {
+    let given = prop_of(c::kernel::lookup(l.iter(), h)?)?;
+    if pi(st, given).is_some() {
+        return Some((given, mk::var(st, h)));
+    }
+    let target = match st.tm_view(given) {
+        View::Cases { t, .. } => t,
+        View::App { args, .. } if is_rec(st, given) => {
+            let major = *st.args_items(args).last()?;
+            modeled(st, major).unwrap_or(major)
+        }
+        _ => return None,
+    };
+    let e = l.iter().rev().find_map(|(name, ty)| {
+        let [ty, x, y] = eq_parts(st, prop_of(ty)?)?;
+        let other = if x == target {
+            y
+        } else if y == target {
+            x
+        } else {
+            return None;
+        };
+        if !case_pattern(k, st, other) || occurs(st, target, other) {
+            return None;
+        }
+        let e = Along::new(ty, x, y, mk::var(st, name));
+        Some(if target == x { e } else { e.back(st) })
+    })?;
+    let (prop, proof) = at_constructor(k, st, l, given, h, e)?;
+    pi(st, prop)?;
+    Some((prop, proof))
+}
+
+/// Move `h` along the selected constructor equation with a checked
+/// equality eliminator and compute the resulting statement.
+fn at_constructor(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    given: Tm,
+    h: &str,
+    e: Along,
+) -> Option<(Tm, Tm)> {
     let body = abstract_term(st, given, e.t, 1)?;
     let prop = rewrite_term(st, given, e.t, e.v)?;
     let h = mk::var(st, h);
@@ -619,7 +761,7 @@ impl c::check::Search for FactSearch {
         let kernel = context.kernel;
         let l = visible(l);
         if let Some(request) = context.request {
-            let proof = super::strategy::prove(self, kernel, st, &l, request, a);
+            let proof = super::strategy::prove(self, kernel, st, &l, request, a, Some(&context));
             return proof.map_err(Some);
         }
         let found = solve_id(id, kernel, st, &l, a);
@@ -670,7 +812,8 @@ impl c::check::Search for FactSearch {
         {
             let goal = prop(ty);
             let proof =
-                super::strategy::prove(self, context.kernel, st, &l, hole, &goal).map_err(Some)?;
+                super::strategy::prove(self, context.kernel, st, &l, hole, &goal, Some(&context))
+                    .map_err(Some)?;
             return match context.kernel.has_type(st, &l, &proof, &goal) {
                 true => Ok(vec![(id, proof)]),
                 false => Err(None),
@@ -689,7 +832,14 @@ impl c::check::Search for FactSearch {
         let l = visible(l);
         match st.tm_view(*value) {
             View::Hole { id } if super::holes::is_written(id) => {
-                let (prop, proof) = continued(context.kernel, st, &l, written_name(id, &l)?)?;
+                let name = written_name(id, &l)?;
+                let (prop, proof) = match name.strip_prefix(APPLIED) {
+                    Some(h) => applied(context.kernel, st, &l, h),
+                    None => match name.strip_prefix(CONJUNCTION) {
+                        Some(source) => conjunction(st, &l, source),
+                        None => continued(context.kernel, st, &l, name),
+                    },
+                }?;
                 Some((prop, vec![(id, proof)]))
             }
             _ if c::terms::hole(st, *value).is_some() => None,
@@ -743,30 +893,52 @@ fn complete_holes(
     a: &c::LogicalTy,
 ) -> Result<Vec<(u32, Tm)>, Option<Why>> {
     let mut fills: Vec<(u32, Tm)> = vec![];
-    if let (View::LetE { ty, value, body }, Some(want)) = (st.tm_view(t), prop_of(a))
+    let holes = t.holes(st);
+    if let View::LetE { ty, value, body } = st.tm_view(t)
         && st.tm_view(body) == (View::Bound { i: 0 })
         && c::terms::hole(st, value).is_none()
-        && has_holes(st, ty)
+        && has_holes(st, value)
     {
-        let name = |id: u32| format!("?hole{id}");
-        let of_call = value.holes(st);
-        let metas: Vec<u32> = ty
-            .holes(st)
-            .into_iter()
-            .map(|(i, _)| i)
-            .filter(|i| of_call.iter().any(|(j, _)| j == i))
-            .collect();
-        let as_vars: Vec<(u32, Tm)> = metas.iter().map(|i| (*i, mk::var(st, &name(*i)))).collect();
-        let pattern = ty.fill(st, &as_vars);
-        let mut solved: Vec<(String, Option<Tm>)> =
-            metas.iter().map(|i| (name(*i), None)).collect();
-        first_order_match(st, pattern, want, &mut solved);
-        for (i, (_, v)) in metas.iter().zip(solved) {
-            fills.push((*i, v.ok_or(None)?));
+        // A result may say nothing about some of its parameters. Read
+        // the arguments first, with their actual captured propositions.
+        let mut solved = FxMap::default();
+        if !captured_arguments(k, st, l, value, &mut solved) {
+            return Err(None);
+        }
+        let arguments = value.holes(st);
+        if has_holes(st, ty) {
+            let of_call: FxMap<_, _> = arguments.iter().map(|&(id, _)| (id, ())).collect();
+            let slot = |st: &Store, term, _| match st.tm_view(term) {
+                View::Hole { id } if of_call.contains_key(&id) => Some(id),
+                _ => None,
+            };
+            // For an inferred binding, stated() has no expected result.
+            // Its proof arguments can still determine every missing slot.
+            if let Some(want) = prop_of(a) {
+                first_order_match(st, ty, want, &slot, &mut solved);
+            }
+            // An unresolved logical parameter shared with the result
+            // must never fall through to the search for a proof.
+            if ty
+                .holes(st)
+                .iter()
+                .any(|(id, _)| of_call.contains_key(id) && !solved.contains_key(id))
+            {
+                return Err(None);
+            }
+        }
+        // Keep the order of the holes in the term, independent of map order.
+        let complete = holes.iter().all(|(id, _)| solved.contains_key(id));
+        for (id, _) in arguments {
+            if let Some(term) = solved.remove(&id) {
+                fills.push((id, term));
+            }
+        }
+        if complete {
+            return Ok(fills);
         }
     }
     proofs(search, k, st, l, t, 0, &mut fills)?;
-    let holes = t.holes(st);
     let unfilled = |fills: &[(u32, Tm)]| holes.iter().any(|(i, _)| fills.iter().all(|f| f.0 != *i));
     if unfilled(&fills) {
         let part = t.fill(st, &fills);
@@ -778,45 +950,140 @@ fn complete_holes(
     Ok(fills)
 }
 
-/// First-order matching of `pattern` with `t`: each unsolved name of
-/// `solved` that `pattern` meets is the term of `t` there, where that term
-/// names no binder around it. No unfolding, and a part that does not match
-/// solves nothing.
-fn first_order_match(st: &mut Store, pattern: Tm, t: Tm, solved: &mut [(String, Option<Tm>)]) {
+/// Runtime calls put their evidence into the current context. A bare
+/// logical argument of a call marked by `call_at` can be a binder in a
+/// later proof parameter even if it does not occur in the result. Read
+/// each domain once, with its indices pointing into the preceding actuals.
+/// Do not instantiate the remaining telescope or revisit the caller's code.
+pub(super) fn captured_arguments(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    value: Tm,
+    solved: &mut FxMap<u32, Tm>,
+) -> bool {
+    let View::App { f, args } = st.tm_view(value) else {
+        return true;
+    };
+    let args = st.args_items(args);
+    if !args
+        .iter()
+        .any(|&a| matches!(st.tm_view(a), View::Hole { .. }))
+    {
+        return true;
+    }
+    let Some((mut ty, _)) = k.type_of(st, l, &f) else {
+        return true;
+    };
+    // A type parameter must come from an argument, never from the
+    // result annotation. Logical values still have their usual fallback.
+    let mut types = Vec::new();
+    let locals: FxMap<_, _> = l.iter().map(|(name, ty)| (name.as_str(), ty)).collect();
+    for (j, &arg) in args.iter().enumerate() {
+        let Some((domain, body)) = pi(st, ty) else {
+            break;
+        };
+        ty = body;
+        if let View::Hole { id } = st.tm_view(arg) {
+            if matches!(st.tm_view(domain), View::Sort { u: 1.. }) {
+                types.push(id);
+            }
+            continue;
+        }
+        let (head, actuals) = match st.tm_view(arg) {
+            View::App { f, args } if matches!(st.tm_view(f), View::Var { .. }) => {
+                (f, st.args_items(args))
+            }
+            _ => (arg, TmIds::new()),
+        };
+        let View::Var { x } = st.tm_view(head) else {
+            continue;
+        };
+        let Some(mut given) = locals.get(st.name(x)).and_then(|ty| prop_of(ty)) else {
+            continue;
+        };
+        if !actuals.is_empty() {
+            // Peel the binders once, then substitute into just the body.
+            // A candidate mentioning a premise hole cannot escape.
+            let Some(body) = actuals
+                .iter()
+                .try_fold(given, |t, _| pi(st, t).map(|(_, b)| b))
+            else {
+                continue;
+            };
+            given = c::terms::map_free(st, body, 0, &mut |st, i, depth| match actuals
+                .len()
+                .checked_sub(i as usize + 1)
+            {
+                Some(j) => shift(st, actuals[j], depth),
+                None => mk::bound(st, i - actuals.len() as u32 + depth),
+            });
+        }
+        let slot = |st: &Store, term, depth| {
+            let View::Bound { i } = st.tm_view(term) else {
+                return None;
+            };
+            let index = j.checked_sub(i.checked_sub(depth)? as usize + 1)?;
+            match st.tm_view(args[index]) {
+                View::Hole { id } => Some(id),
+                _ => None,
+            }
+        };
+        first_order_match(st, domain, given, &slot, solved);
+    }
+    types.iter().all(|id| solved.contains_key(id))
+}
+
+/// Read the first candidate at a parameter position. A term containing
+/// a binder from inside the proposition or another hole cannot escape.
+/// The kernel checks the resulting application, including repeated uses.
+fn first_order_match(
+    st: &mut Store,
+    pattern: Tm,
+    t: Tm,
+    slot: &impl Fn(&Store, Tm, u32) -> Option<u32>,
+    solved: &mut FxMap<u32, Tm>,
+) {
     fn go(
         st: &mut Store,
         (pattern, t): (Tm, Tm),
         depth: u32,
-        solved: &mut [(String, Option<Tm>)],
+        slot: &impl Fn(&Store, Tm, u32) -> Option<u32>,
+        solved: &mut FxMap<u32, Tm>,
         seen: &mut FxMap<(Tm, Tm, u32), ()>,
     ) {
-        if !st.info(pattern.0).has_var() || seen.insert((pattern, t, depth), ()).is_some() {
+        let info = st.info(pattern.0);
+        if (!info.has_hole() && info.loose() <= depth)
+            || seen.insert((pattern, t, depth), ()).is_some()
+        {
+            return;
+        }
+        if let Some(id) = slot(st, pattern, depth) {
+            if !has_holes(st, t)
+                && let Some(term) = unshift(st, t, depth)
+            {
+                solved.entry(id).or_insert(term);
+            }
             return;
         }
         match (st.tm_view(pattern), st.tm_view(t)) {
-            (View::Var { x }, _) => {
-                let found = solved.iter_mut().find(|(y, _)| y == st.name(x));
-                if let Some((_, slot @ None)) = found {
-                    *slot = unshift(st, t, depth);
-                }
-            }
             (View::App { .. }, View::App { .. }) => {
                 if let Some((heads, args)) = aligned(st, pattern, t) {
-                    go(st, heads, depth, solved, seen);
+                    go(st, heads, depth, slot, solved, seen);
                     for pair in args {
-                        go(st, pair, depth, solved, seen);
+                        go(st, pair, depth, slot, solved, seen);
                     }
                 }
             }
             (View::Pi { domain: d, body: p }, View::Pi { domain: e, body: q })
             | (View::Lam { domain: d, body: p }, View::Lam { domain: e, body: q }) => {
-                go(st, (d, e), depth, solved, seen);
-                go(st, (p, q), depth + 1, solved, seen);
+                go(st, (d, e), depth, slot, solved, seen);
+                go(st, (p, q), depth + 1, slot, solved, seen);
             }
             _ => {}
         }
     }
-    go(st, (pattern, t), 0, solved, &mut FxMap::default());
+    go(st, (pattern, t), 0, slot, solved, &mut FxMap::default());
 }
 
 /// The proof holes of `t` written under binders (a premise of a
@@ -4898,6 +5165,103 @@ fn split_needed(
 /// (`logic.unreachable.logic`).
 const IMPOSSIBLE: &str = "the facts here contradict each other, so this case can't happen; write `unreachable(_)` for it";
 
+/// A suggestion after a failed proof. Match the conclusion of a
+/// quantified fact against the goal, syntactically, at one named value.
+/// Never use the suggestion as evidence or call search to find premises.
+/// The matching budget is shared by all candidates. Identical subterms
+/// compare by ID. Nothing here unfolds a definition or looks for a proof.
+pub(super) fn quantified_advice(
+    st: &Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+    name: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let mut left = 256usize;
+    let mut todo = vec![];
+    for (x, ty) in l.iter().rev() {
+        let Some(mut conclusion) = prop_of(ty) else {
+            continue;
+        };
+        let mut args = 0;
+        while let View::Pi { body, .. } = st.tm_view(conclusion) {
+            left = left.checked_sub(1)?;
+            args += 1;
+            conclusion = body;
+        }
+        // The first argument must occur in the conclusion. Remaining
+        // arguments are requested, never assumed to be available.
+        if args == 0 || st.info(conclusion.0).loose() != args {
+            continue;
+        }
+        let mut value = None;
+        todo.clear();
+        todo.push((conclusion, goal));
+        let mut ok = true;
+        while let Some((a, b)) = todo.pop() {
+            left = left.checked_sub(1)?;
+            if a == b {
+                continue;
+            }
+            match (st.tm_view(a), st.tm_view(b)) {
+                (View::Bound { i }, View::Var { x: y })
+                    if i + 1 == args && value.is_none_or(|v| v == y) =>
+                {
+                    value = Some(y);
+                }
+                (View::App { f, args: u }, View::App { f: g, args: v })
+                    if f == g && u.len() == v.len() =>
+                {
+                    if u.len() > left.saturating_sub(todo.len()) {
+                        return None;
+                    }
+                    todo.extend(st.args_items(u).into_iter().zip(st.args_items(v)));
+                }
+                (
+                    View::Variant { s, v, values: us },
+                    View::Variant {
+                        s: t,
+                        v: w,
+                        values: vs,
+                    },
+                ) if s == t && v == w => {
+                    let n = st.items(us.list).len() - us.skip as usize;
+                    if n > left.saturating_sub(todo.len()) {
+                        return None;
+                    }
+                    if n != st.items(vs.list).len() - vs.skip as usize {
+                        ok = false;
+                        break;
+                    }
+                    todo.extend(st.tms_items(us).into_iter().zip(st.tms_items(vs)));
+                }
+                _ => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if ok
+            && let Some(y) = value
+            && let Some(value) = name(st.name(y))
+        {
+            let fact = match name(x) {
+                Some(x) => format!("the quantified fact `{x}`"),
+                None if x.starts_with("$b") => "a quantified fact in scope".to_owned(),
+                None => continue,
+            };
+            let rest = match args - 1 {
+                0 => String::new(),
+                1 => " and supply one more argument".into(),
+                n => format!(" and supply {n} more arguments"),
+            };
+            return Some(format!(
+                "the conclusion of {fact} matches here at `{value}`. Apply the fact to `{value}`{rest}"
+            ));
+        }
+    }
+    None
+}
+
 /// What the program can write where [`split_needed`] finds `fact`.
 /// `names` has the program's name of each local that goes by another here.
 fn split_advice(st: &Store, fact: Tm, names: &[(String, String)]) -> String {
@@ -7097,6 +7461,45 @@ mod comparison_tests {
         assert!(order_le(&k, st, &l, z, x).is_none());
         l.push((format!("{END_FACT}h"), prop(st, &konst("True"))));
         assert!(order_le(&k, st, &visible(&l), x, z).is_none());
+    }
+
+    #[test]
+    fn a_captured_repeat_uses_the_length_lemma_before_computation() {
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, c::prelude());
+        let nat = super::konst(st, "Nat");
+        let [x, xs, j] = ["x", "xs", "j"].map(|name| mk::var(st, name));
+        let n = mk::nat(st, 24);
+        let list = tm!(st, ["List" nat]);
+        let value = tm!(st, ["List.replicate" nat n x]);
+        let len = tm!(st, ["List.length" nat xs]);
+        let known = tm!(st, ["List.length_replicate" nat n x]);
+        let captured = c::LogicalTy::Defined {
+            r#type: super::prop(list).into(),
+            value,
+        };
+        let mut scope = vec![
+            ("x".into(), super::prop(nat)),
+            ("xs".into(), captured),
+            ("j".into(), super::prop(nat)),
+        ];
+        let bound = tm!(st, ["Nat.le" j n]);
+        scope.push(("b".into(), super::prop(bound)));
+        let length = tm!(st, ["Eq" @[1] nat len n]);
+        let reverse = tm!(st, ["Eq" @[1] nat n len]);
+        let read = tm!(st, ["Nat.le" j len]);
+        for goal in [length, reverse, read] {
+            let target = super::prop(goal);
+            let proof = solve_id(1, &k, st, &scope, &target).unwrap();
+            k.check(st, &scope, &proof, &target).unwrap();
+            // Reflexivity could prove the same fact by counting the entire list.
+            assert!(occurs(st, known, proof));
+        }
+        scope.pop();
+        assert_eq!(repeated_bound(&k, st, &scope, read), None);
+        let wrong = mk::nat(st, 25);
+        let goal = tm!(st, ["Eq" @[1] nat len wrong]);
+        assert_eq!(repeated_bound(&k, st, &scope, goal), None);
     }
 
     #[test]

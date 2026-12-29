@@ -23,6 +23,7 @@ pub(crate) struct Pending {
     pub impls: Vec<usize>,
     pub adts: Vec<ItemId>,
     pub traits: Vec<ItemId>,
+    pub props: Vec<ItemId>,
 }
 
 impl Pending {
@@ -678,6 +679,7 @@ impl Sigs {
             self.traits.insert(id, tr);
         }
         self.values.extend(values);
+        pending.props = props.iter().map(|(id, _)| *id).collect();
         self.props.extend(props);
         self.interface_fns.extend(part.interface_fns);
         pending.fns = now;

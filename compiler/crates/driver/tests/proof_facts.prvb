@@ -1,0 +1,40 @@
+pub logic fn give<T: Copy + std::logical::ExactEquiv>(first: T, last: T, h: @(first == last)) -> @(
+    first == last
+) {
+    h
+}
+
+pub fn copy(x: u32) -> (r: u32) gives(@(x == r)) {
+    x
+}
+
+pub struct Pair {
+    pub x: Nat,
+    pub y: Nat,
+    pub same: @(x == y),
+}
+
+pub fn all() gives(@(forall |i: Nat| i === i)) {}
+
+pub fn step(x: u32) -> (r: u32) gives(@(x === r)) {
+    x
+}
+
+// An indexed read adds an internal premise to the right conjunct.
+pub fn peek(xs: &[u8]) -> (r: Option<u8>)
+    gives(
+        @(
+            match r {
+                None => true,
+                Some(x) => 0 < xs.len() ==> (0 < xs.len() && xs[0] === x),
+            }
+        ),
+    )
+{
+    if xs.len() == 0 {
+        return None;
+    }
+    let x = xs[0];
+    let _claim: @(0 < xs.len() ==> (0 < xs.len() && xs[0] === x)) = |_lt| _;
+    Some(x)
+}

@@ -1,0 +1,55 @@
+use std::logical::exact;
+use facts::{Pair, copy, give, all};
+
+pub logic fn nested(a: Nat, b: Nat, h: @(b == a)) -> @(b === a) {
+    exact(give(b, a, h))
+}
+
+pub fn returned(original: u32) {
+    let value # (h) = copy(original);
+    let _eq: @(original === value) = exact(h);
+}
+
+pub fn branch(left: u32, right: u32) {
+    if h: left == right {
+        let _eq: @(left === right) = exact(h);
+    }
+}
+
+pub logic fn stored(p: Snap<Pair>, _other: Snap<Pair>) -> @(p.x === p.y) {
+    exact(p.same)
+}
+
+pub fn borrowed(p: &Pair, _other: &Pair) {
+    let _fact: @(p.x === p.y) = exact(p.same);
+}
+
+pub fn applied() {
+    let () # (h) = all();
+    prove!(0 === 0) by std::logical::sym(h(0));
+}
+
+// The result cannot tell trans which intermediate value to use.
+pub fn chain(original: u32, _other: u32) {
+    let _middle # (first) = facts::step(original);
+    let last # (second) = facts::step(_middle);
+    let _endpoints: @(original === last) = std::logical::trans(first, second);
+}
+
+logic fn right<p: Prop, q: Prop>(_both: @(p && q)) -> @q {
+    prove!(q)
+}
+
+// Keep the copy of the byte from the time of the call. Neither the
+// intermediate conjunction nor its right projection has a written type.
+pub fn first(xs: &mut [u8]) needs(@(0 < xs.len())) {
+    let r # (read) = facts::peek(&xs);
+    match r {
+        None => return,
+        Some(x) => {
+            let all = read(_);
+            let hit = right(all);
+            let _ok: @(x === xs[0]) = std::logical::sym<Nat>(hit);
+        },
+    }
+}

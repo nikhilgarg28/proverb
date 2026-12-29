@@ -37,11 +37,9 @@ impl<'t> Telescope<'t> {
         if self.loose == 0 {
             return t.clone();
         }
-        let args: Vec<&TmTree> = args[args.len() - self.loose..]
-            .iter()
-            .map(Borrow::borrow)
-            .collect();
-        instantiate_all(t, &args)
+        // A domain often names just one argument. Borrow its prefix
+        // directly instead of copying all preceding arguments for each one.
+        instantiate_all(t, &args[args.len() - self.loose..])
     }
 
     /// The next binder's domain and body, as they stand in `rest`. A type
@@ -53,6 +51,16 @@ impl<'t> Telescope<'t> {
         }
         match self.rest.as_deref() {
             Some(TmTree::Pi { domain, body }) => Some((domain, body)),
+            _ => None,
+        }
+    }
+
+    /// The next parameter as written, before replacing its references to
+    /// earlier parameters. A caller can inspect the outer form without
+    /// constructing the whole instantiated domain.
+    pub(super) fn declared_domain(&self) -> Option<&TmTree> {
+        match self.rest.as_deref() {
+            Some(TmTree::Pi { domain, .. }) => Some(domain),
             _ => None,
         }
     }

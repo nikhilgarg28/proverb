@@ -11,7 +11,7 @@ use proverb_core::chapter13 as c;
 use proverb_core::chapter13::error::Why;
 use proverb_core::chapter13::terms::{Terms, TmId, View, map_children, mk};
 use proverb_core::chapter13::tree::Part;
-use proverb_core::proof_kernel::{Term, WRONG_ENTRY};
+use proverb_core::proof_kernel::{Term, WRONG_ENTRY, WRONG_PROOF};
 use proverb_core::shared::SharedTm;
 use proverb_store::terms::{PAYLOADS, Store};
 use std::collections::{BTreeMap, BTreeSet};
@@ -546,10 +546,13 @@ pub(super) fn instantiate(t: &c::TmTree, v: &c::TmTree) -> c::TmTree {
 /// The body `t` of `vs.len()` binders with their variables replaced by
 /// `vs`, the outermost binder's first: [`instantiate`] for each binder in
 /// turn, in one pass over `t`.
-pub(super) fn instantiate_all(t: &c::TmTree, vs: &[&c::TmTree]) -> c::TmTree {
+pub(super) fn instantiate_all<A: std::borrow::Borrow<c::TmTree>>(
+    t: &c::TmTree,
+    vs: &[A],
+) -> c::TmTree {
     let n = vs.len() as u32;
     map_free(t, 0, &|j, d| match j.checked_sub(n) {
-        None => shift(vs[(n - 1 - j) as usize], d),
+        None => shift(vs[(n - 1 - j) as usize].borrow(), d),
         Some(j) => c::TmTree::Bound { i: j + d },
     })
 }
@@ -746,6 +749,66 @@ impl<'a, 'p> Walk<'a, 'p> {
         self.open.push(found);
     }
 
+    /// An annotated call inside a proof closure has no expected result
+    /// to match against. Read its named evidence here, where the indices
+    /// of the closure and the bounds justifying a read are in scope.
+    /// Visit applications of locals before matching, once, without
+    /// recursing through the surrounding lemma or looking up its body.
+    fn captured_call(
+        &mut self,
+        st: &mut Store,
+        ty: c::Tm,
+        value: c::Tm,
+    ) -> Result<(c::Tm, c::Tm), Unfilled> {
+        let View::App { f, args } = st.tm_view(value) else {
+            return Ok((ty, value));
+        };
+        let mut args = st.args_items(args);
+        // Skip ordinary annotated calls, including those whose only
+        // holes occur inside arguments. Only a named argument (possibly
+        // bound by this closure) can provide captured evidence.
+        if !args
+            .iter()
+            .any(|&a| matches!(st.tm_view(a), View::Hole { .. }))
+            || !args.iter().any(|&a| {
+                let head = match st.tm_view(a) {
+                    View::App { f, .. } => f,
+                    _ => a,
+                };
+                matches!(st.tm_view(head), View::Var { .. } | View::Bound { .. })
+            })
+        {
+            return Ok((ty, value));
+        }
+        for arg in &mut args {
+            if let View::App { f, .. } = st.tm_view(*arg)
+                && matches!(st.tm_view(f), View::Var { .. } | View::Bound { .. })
+            {
+                *arg = self.term(st, *arg)?;
+            }
+        }
+        let value = mk::apps(st, f, args.iter().copied());
+        let mut solved = Default::default();
+        let named = self.opened(st, value);
+        if !search::captured_arguments(self.k, st, &self.l, named, &mut solved) {
+            return Err(Unfilled::Form);
+        }
+        let mut fills = Vec::new();
+        for a in args {
+            if let View::Hole { id } = st.tm_view(a)
+                && let Some(v) = solved.remove(&id)
+            {
+                let closed = term::under(st, v, &self.names).ok_or(Unfilled::Form)?;
+                fills.push((id, closed));
+            }
+        }
+        let result = (ty.fill(st, &fills), value.fill(st, &fills));
+        if let Some(answers) = &mut self.answers {
+            answers.extend(fills);
+        }
+        Ok(result)
+    }
+
     fn term(&mut self, st: &mut Store, t: c::Tm) -> Result<c::Tm, Unfilled> {
         if !st.info(t.0).has_hole() {
             return Ok(t);
@@ -757,6 +820,14 @@ impl<'a, 'p> Walk<'a, 'p> {
         }
         match st.tm_view(t) {
             View::LetE { ty, value, body } => {
+                let (ty, value) = if self.answers.is_some()
+                    && st.tm_view(body) == (View::Bound { i: 0 })
+                    && st.info(ty.0).has_hole()
+                {
+                    self.captured_call(st, ty, value)?
+                } else {
+                    (ty, value)
+                };
                 let ty = self.term(st, ty)?;
                 let value = self.term(st, value)?;
                 let body = self.under(st, ty, Some(value), body)?;
@@ -855,6 +926,21 @@ impl<'a, 'p> Walk<'a, 'p> {
         {
             return Ok(proof);
         }
+        // A rejected let makes every subsequent kernel query under it
+        // fail. Stop before search or its diagnostics try the same bad
+        // context for many candidates. As with the laws below, consider
+        // only binders opened since the last hole on this path. An
+        // incoming context belongs to the caller of fill_in.
+        let first = self.laws.len().max(self.l.len() - self.names.len());
+        if self.l[first..]
+            .iter()
+            .any(|(_, a)| matches!(a, c::LogicalTy::Defined { .. }))
+            && let Some((at, why)) = self.k.context_error(st, &self.l)
+            && at >= first
+            && (why.ends_with(WRONG_ENTRY) || why.ends_with(WRONG_PROOF))
+        {
+            return Err(None);
+        }
         let mut pairs: Vec<(c::Tm, c::Tm)> = vec![];
         for q in self.open.iter().flatten() {
             if !pairs.contains(q) {
@@ -930,19 +1016,18 @@ impl<'a, 'p> Walk<'a, 'p> {
     }
 }
 
-/// The `let` in a hole's context `l` whose value does not have the type it
-/// states, as the definition writes it. Nothing is proved under such a one.
+/// The `let` that invalidated the context of a later hole, as written,
+/// and whether its value or an argument inside it failed to check.
 pub(super) fn misstated(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     types: c::lower::TypeDecls<'_>,
     l: &[(String, c::LogicalTy)],
-) -> Option<Term> {
-    let (x, why) = k.context_error(st, l)?;
-    if !why.ends_with(WRONG_ENTRY) {
+) -> Option<(Term, String)> {
+    let (at, why) = k.context_error(st, l)?;
+    if !why.ends_with(WRONG_ENTRY) && !why.ends_with(WRONG_PROOF) {
         return None;
     }
-    let at = l.iter().position(|(y, _)| *y == x)?;
     let c::LogicalTy::Defined { r#type, value } = &l[at].1 else {
         return None;
     };
@@ -954,11 +1039,12 @@ pub(super) fn misstated(
         let t = c::kernel::lower_under_at(st, types, &names, t);
         t.ok().map(Box::new)
     };
-    Some(Term::LetE {
+    let failed = Term::LetE {
         r#type: lower(r#type)?,
         value: lower(*value)?,
         body: Box::new(Term::Bound { index: 0 }),
-    })
+    };
+    Some((failed, why))
 }
 
 /// A term before its holes are filled, to compare with what it became
@@ -1031,6 +1117,31 @@ impl Pattern {
 mod tests {
     use super::*;
     use c::tree::{app, bound, lam, pi, var};
+
+    #[test]
+    fn a_bad_definition_stops_the_walk_before_a_later_hole() {
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, c::prelude());
+        let goal = mk::c(st, "True", &[]);
+        let hole = mk::hole(st, 0);
+        let here = mk::bound(st, 0);
+        let tail = mk::let_e(st, goal, hole, here);
+        // Even a literal match for the goal cannot justify searching
+        // under an ill-typed let. The final admission would reject it.
+        for value in ["True.intro", "Nat", "True.intro"] {
+            let value_term = mk::c(st, value, &[]);
+            let body = mk::let_e(st, goal, value_term, tail);
+            let result = fill(&k, st, body, &[]);
+            if value == "Nat" {
+                let Err(Unfilled::Unproved { id: 0, l, .. }) = result else {
+                    panic!("searched past an invalid definition")
+                };
+                assert_eq!(k.context_error(st, &l).unwrap().0, 0);
+            } else {
+                assert!(result.is_ok());
+            }
+        }
+    }
 
     #[test]
     fn a_prefix_is_instantiated_as_its_binders_are_one_by_one() {

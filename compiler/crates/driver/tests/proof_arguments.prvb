@@ -1,0 +1,248 @@
+// Reference calls for RFC 0088. The explicit arguments are the ones
+// the checker should eventually recover from the written evidence.
+use std::logical::{exact, sym, snapshots, congr, Model, List, length, read_at};
+
+logic fn give<T: Copy + std::logical::ExactEquiv>(first: T, last: T, h: @(first == last))
+    -> @(first == last)
+{
+    h
+}
+
+pub logic fn nested(a: Nat, b: Nat, h: @(b == a)) -> @(b === a) {
+    exact<Nat, b, a>(give(b, a, h))
+}
+
+pub logic fn scoped(a: Nat, b: Nat, h: @(a == b)) -> @(a === b) {
+    exact<Nat, a, b>({ h })
+}
+
+pub logic fn written(a: Nat, b: Nat, h: @(a == b)) -> @(a === b) {
+    exact<Nat, a, b>(prove!(a == b) by h)
+}
+
+pub logic fn claim(a: Nat, b: Nat, _h: @(a == b)) -> @(a === b) {
+    exact<Nat, a, b>(prove!(a == b))
+}
+
+fn same(x: u32) -> (r: u32) gives(@(x == r)) { x }
+
+pub fn returned(original: u32) {
+    let copy # (h) = same(original);
+    let _eq: @(original === copy) = exact<Nat>(h);
+}
+
+pub fn branch(left: u32, right: u32) {
+    if h: left == right {
+        let _eq: @(left === right) = exact<Nat>(h);
+    }
+}
+
+fn all() gives(@(forall |i: Nat| i === i)) {}
+
+pub fn applied() {
+    let () # (h) = all();
+    let at_zero: @(0 === 0) = h(0);
+    prove!(0 === 0) by sym(at_zero);
+}
+
+// The proof may use a block-local term. Only arguments in scope at
+// the outer call can appear in that call's substitution.
+pub logic fn local(a: Nat, b: Nat, h: @(a == b)) -> @(a === b) {
+    exact<Nat, a, b>({
+        let t = b;
+        let q: @(a == t) = h;
+        q
+    })
+}
+
+// A runtime struct's model omits proof fields. Use its snapshot when
+// a logical caller needs the evidence as well as the values.
+pub struct Pair {
+    x: Nat,
+    y: Nat,
+    same: @(x == y),
+}
+
+pub logic fn stored(p: Snap<Pair>, _other: Snap<Pair>) -> @(p.x === p.y) {
+    exact<Nat>(p.same)
+}
+
+pub fn borrowed(p: &Pair, _other: &Pair) {
+    let _fact: @(p.x === p.y) = exact<Nat>(p.same);
+}
+
+logic fn right<p: Prop, q: Prop>(_both: @(p && q)) -> @q {
+    prove!(q)
+}
+
+// An explicit implication stays in the result, even when its premise
+// is identical to the left conjunct.
+pub fn implication(x: u32) {
+    let both: @(x === x && (x === x ==> x === x)) = _;
+    let hypothesis = right(both);
+    let _eq: @(x === x) = sym(hypothesis(_));
+}
+
+// Here the only bound for the read is the left conjunct. The result
+// of right is an equality, with no quantified argument.
+pub fn at_first(xs: &[u8], both: @(0 < xs.len() && xs[0] === 0)) {
+    let zero = right(both);
+    let _eq: @(0 === xs[0]) = sym(zero);
+}
+
+// A decoder can guarantee a prefix only in the successful arm. Once
+// the guarantee is stated, both uses of its application must agree.
+fn emit(byte: u8, out: &mut [u8], enabled: bool) -> (r: Option<usize>)
+    needs(@(0 < out.len()))
+    gives(
+        @(0 < final!(out).len()),
+        @(
+            match r {
+                Some(n) => forall |i: Nat|
+                    i < n ==> i < final!(out).len() ==> final!(out)[i] === byte,
+                None => true,
+            }
+        ),
+    )
+{
+    if enabled {
+        let bytes = snapshots(snap!(out));
+        let x = snap!(byte);
+        out[0] = byte;
+        let stored = std::logical::written(bytes, 0, |_u: Snap<u8>| x)(_, _);
+        let _first: @(out[0] === byte) = congr(stored, |v: Snap<u8>| u8::model(v));
+        let _copied: @(forall |i: Nat| i < 1 ==> i < out.len() ==> out[i] === byte) =
+            |i, _lo, _hi| {
+                let _index: @(i === 0) = _;
+                prove!(_) by |g: std::proof::Goal| g.search(names!())
+            };
+        return Some(1usize);
+    } else {
+        return None;
+    }
+}
+
+pub fn match_copy(byte: u8, out: &mut [u8], enabled: bool) needs(@(0 < out.len())) {
+    match emit(byte, &mut out, enabled) {
+        None => {},
+        Some(size) => {
+            let copied: @(forall |i: Nat| i < size ==> i < out.len() ==> out[i] === byte) = _;
+            // The right side needs bounds for indexing. The premise
+            // introduced for those bounds is internal to the conjunction.
+            let both: @(
+                0 < out.len() && forall |i: Nat| i < size ==> i < out.len() ==> out[i] === byte
+            ) = _;
+            let picked = right(both);
+            if 0 < size {
+                let value: @(out[0] === byte) = copied(0, _, _);
+                let _eq: @(byte === out[0]) = sym(value);
+                let _direct: @(byte === out[0]) = sym(copied(0, _, _));
+                let _projected: @(byte === out[0]) = sym(picked(0, _, _));
+            }
+        },
+    }
+}
+
+// The guarantee itself starts with a match. Use the proof named on
+// the call, without first stating the type of the successful prefix.
+pub fn returned_prefix(byte: u8, out: &mut [u8], enabled: bool) needs(@(0 < out.len())) {
+    let result # (_, prefix) = emit(byte, &mut out, enabled);
+    match result {
+        None => return,
+        Some(n) => {
+            if 0 < n {
+                let _selected: @(byte === out[0]) = sym(prefix(0, _, _));
+            }
+        },
+    }
+}
+
+// A result annotation cannot supply a type argument absent from
+// the applied proof. Its explicit form still works in an unrelated arm.
+logic fn arbitrary<T: Logical, p: Prop>(_proof: @p) -> @(forall |x: T| x === x) {
+    |_x| _
+}
+
+pub fn unrelated(choice: Option<usize>) {
+    let () # (identity) = all();
+    match choice {
+        None => { return; },
+        Some(_n) => {
+            let _claim: @(forall |x: Nat| x === x) = arbitrary<Nat>(identity(0));
+        },
+    }
+}
+
+// All three guarantees expose the same left conjunct. The first two
+// need it for a read. The last two have a written premise.
+fn report(xs: &[u8], x: u8)
+    gives(
+        @(0 < xs.len() ==> (0 < xs.len() && xs[0] === xs[0])),
+        @(0 < xs.len() ==> (0 < xs.len() && (0 < xs.len() ==> xs[0] === xs[0]))),
+        @(0 < xs.len() ==> (0 < xs.len() && (0 < xs.len() ==> x === x))),
+    )
+{
+    let _a: @(0 < xs.len() ==> (0 < xs.len() && xs[0] === xs[0])) = |_lt| _;
+    let _b: @(0 < xs.len() ==> (0 < xs.len() && (0 < xs.len() ==> xs[0] === xs[0]))) = |_lt| _;
+    let _c: @(0 < xs.len() ==> (0 < xs.len() && (0 < xs.len() ==> x === x))) = |_lt| _;
+}
+
+pub fn declarations(xs: &mut [u8], x: u8) needs(@(0 < xs.len())) {
+    let () # (read, explicit, plain) = report(&xs, x);
+    let all = read(_);
+    let both = all;
+    let first = right(both);
+    let _same: @(xs[0] === xs[0]) = sym<Nat>(first);
+    let guarded = explicit(_);
+    let second = right(guarded);
+    let _read: @(xs[0] === xs[0]) = sym<Nat>(second(_));
+    let unguarded = plain(_);
+    let third = right(unguarded);
+    let _plain: @(x === x) = sym<Nat>(third(_));
+}
+
+// The proof argument contains a read at an index introduced inside a closure.
+fn peek(xs: &[u8]) -> (r: Option<u8>)
+    gives(
+        @(
+            match r {
+                None => true,
+                Some(x) => 0 < xs.len()
+                    ==> (0 < xs.len() && forall |i: Nat| i < 1 ==> i < xs.len() ==> xs[i] === x),
+            }
+        ),
+    )
+{
+    if xs.len() == 0 {
+        return None;
+    }
+    let x = xs[0];
+    let _ok: @(forall |i: Nat| i < 1 ==> i < xs.len() ==> xs[i] === x) =
+        |i, _h, _b| {
+            let _zero: @(i === 0) = _;
+            prove!(_) by |g: std::proof::Goal| g.search(names!())
+        };
+    let _claim: @(
+        0 < xs.len() ==> (0 < xs.len() && forall |i: Nat| i < 1 ==> i < xs.len() ==> xs[i] === x)
+    ) =
+        |_lt| _;
+    Some(x)
+}
+
+pub prop Byte(xs: List<Snap<u8>>, x: Nat) {
+    Read => {
+        0 < length(xs) && forall |i: Nat| i < 1 ==> x === u8::model(read_at(xs, i, _))
+    }
+}
+
+pub fn first(xs: &mut [u8]) needs(@(0 < xs.len())) {
+    let r # (read) = peek(&xs);
+    match r {
+        None => { return; },
+        Some(x) => {
+            let all = read(_);
+            let hit = right(all);
+            let _ok: @Byte(snapshots(snap!(xs)), x) = Byte::Read @ (_, |i, lo| sym(hit(i, lo, _)));
+        },
+    }
+}
