@@ -1,0 +1,16 @@
+{
+  "question": "Can a logical result expose a witness hidden inside a proof?",
+  "spec": [
+    "logic.proof.member"
+  ],
+  "rfc": "0182",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "prop Present(x: Nat) { At(i: Nat) => { i <= x } }\nimpl<x: Nat> @(Present(x)) {\n    logic fn recover(self) -> Nat {\n        let Present::At(i) @ _bound = self;\n        i\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a match on a proof must produce a proof"
+  }
+}

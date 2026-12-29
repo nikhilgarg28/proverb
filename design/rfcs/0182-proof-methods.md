@@ -1,13 +1,13 @@
 # RFC 0182: Methods on proofs of declared propositions
 
-- **Status:** proposed
+- **Status:** draft
 - **Issue:** issues/proof-methods.md
 - **Supersedes:** none
 - **Depends on:** the proof argument rules of [RFC 0088](0088-proof-argument-inference.md), still proposed
 
 ## Summary
 
-Let a library attach checked lemmas to proofs of a named proposition.
+Let a library attach pure logic functions to proofs of a named proposition.
 A client with evidence `sorted: @(Sorted(xs))` can type `sorted.` to
 discover the available operations. The library writes the proof type
 once. A method call passes the evidence as the first argument of a
@@ -129,6 +129,41 @@ another lemma. In a `spec mod` the author can publish the signature
 ending in `;` and supply the checked body in the matching `impl mod`
 under RFC 0051. A caller needs access only to the public signature.
 
+### A method can return a logical value
+
+A caller with `h: @(Valid(xs, i))` knows which element to read.
+The proof supplies the bound for the read. With the list API proposed
+in [#993](https://github.com/nikhilgarg28/proverb/pull/993), the author
+can write the condition using `xs.len()`. The [standalone
+case](../../litmus-packages/proof-methods/read.accept.json) uses
+`length(xs)` to isolate this feature on the current library.
+
+```proverb-loose
+prop Valid(xs: List<Nat>, i: Nat) {
+    InBounds => { i < xs.len() }
+}
+
+impl<xs: List<Nat>, i: Nat> @(Valid(xs, i)) {
+    logic fn value(self) -> Nat {
+        let Valid::InBounds @ bound = self;
+        read_at(xs, i, bound)
+    }
+}
+```
+
+`h.value()` is an ordinary logical `Nat`. One can use it in another
+bound or compare it to a key. The value comes from `xs` and `i`, both
+already named in the type. The proof contributes only a fact. As with
+a free function, a caller needs an opening or a public lemma to relate
+the opaque call to the exact element.
+
+Consider instead `Present(x)` with an arm `At(i: Nat) => { i <= x }`.
+A method can return `x`. It cannot unpack the proof and return `i`.
+Both 0 and 1 can witness `Present(1)`, and the proofs are equal.
+The existing rule `logic.prop.match.proof` rejects the attempted
+extraction with P0232. A proof-only result rule would also exclude the
+useful read above and would add no protection to this example.
+
 ### What lookup knows
 
 1. Identify the declared proposition from the receiver's stated proof
@@ -169,7 +204,7 @@ captured arguments and the equality still required.
 | Rule | Examples |
 |---|---|
 | `logic.proof.method` | `litmus-packages/proof-methods/uniform.accept.json`, `litmus-packages/proof-methods/uniform.reject.json`, `litmus-packages/proof-methods/owner.accept.json`, `litmus-packages/proof-methods/owner.reject.json` |
-| `logic.proof.member` | `litmus-packages/proof-methods/result.accept.json`, `litmus-packages/proof-methods/result.reject.json`, `litmus-packages/proof-methods/duplicate.accept.json`, `litmus-packages/proof-methods/duplicate.reject.json` |
+| `logic.proof.member` | `litmus-packages/proof-methods/result.accept.json`, `litmus-packages/proof-methods/result.reject.json`, `litmus-packages/proof-methods/index.accept.json`, `litmus-packages/proof-methods/read.accept.json`, `litmus-packages/proof-methods/witness.reject.json`, `litmus-packages/proof-methods/duplicate.accept.json`, `litmus-packages/proof-methods/duplicate.reject.json` |
 | `logic.proof.result` | `litmus/proof-methods/saved.accept.prvb`, `litmus/proof-methods/saved.reject.prvb` |
 | `logic.proof.lookup` | `litmus/proof-methods/head.accept.prvb`, `litmus/proof-methods/head.reject.prvb`, `litmus/proof-methods/fact.accept.prvb`, `litmus/proof-methods/fact.reject.prvb`, `litmus-packages/proof-methods/visibility.accept.json`, `litmus-packages/proof-methods/visibility.reject.json` |
 | `logic.proof.apply` | `litmus/proof-methods/agreement.accept.prvb`, `litmus/proof-methods/agreement.reject.prvb`, `litmus/proof-methods/sorted.accept.prvb`, `litmus/proof-methods/sorted.reject.prvb` |
@@ -179,9 +214,9 @@ captured arguments and the equality still required.
 | Area | Effect |
 |---|---|
 | Types and interfaces | Extend inherent impl targets to uniform proofs. Keep existing type methods, trait lookup and ordinary function arity. |
-| Contracts, logic and proofs | Check a pure lemma. Usual proof irrelevance, witness scope, opacity and termination apply. A method cannot turn a proof match into a value. |
+| Contracts, logic and proofs | Check the corresponding free pure logic function. Usual proof irrelevance, witness scope, opacity and termination apply. A witness may not escape its proof. |
 | Ownership and permissions | No automatic lending, mutable proof receivers or permission steps. |
-| Erasure and runtime behavior | A logical use in a runtime function erases like the equivalent free lemma. |
+| Erasure and runtime behavior | A logical use in a runtime function erases like the equivalent free function. |
 | Modules, compilation and caching | Preserve RFC 0006 ownership and RFC 0073 duplicate checks. Use resolved identities even across aliases. |
 | C interoperability | No ABI change. |
 | Diagnostics | P0203 for a missing member, P0204 for a private one, P0219 for duplicates and the ordinary proof diagnostic for an unsatisfied obligation. |
@@ -213,7 +248,7 @@ a library a name for a checked elimination or composition step.
 ## Unresolved questions
 
 The [decision issue](../../issues/proof-methods.md) records the choices.
-I recommend the explicit uniform header and the narrow result rule.
+I recommend the explicit uniform header and ordinary pure logic results.
 Prototype `Sorted` with the three operations above. Test a subsequence
 lemma and a join with an explicit boundary condition before adding
 special cases for updates or removal. No existing decision is reversed.
@@ -223,8 +258,10 @@ yet check the receiver. Free-function versions of the sorted certificate,
 the endpoint example and the returned fact checked on `6537054ed`.
 Changing the strict comparison to a non-strict one or dropping the
 endpoint equality failed with P0312. A saved proof checked against the
-old value and failed against the replacement with P0200. The package
-fixtures are proposals.
+old value and failed against the replacement with P0200. The free logical read and its exact equation also
+checked. Moving one position failed at the definition, and a constant
+failed at the equation. The hidden witness failed with P0232. The
+package fixtures are proposals.
 
 A build should start with declaration indexing, then check calls and
 captured results, then expose signatures to completion. Compare the
