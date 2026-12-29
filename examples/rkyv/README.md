@@ -46,8 +46,8 @@ model or checking regeneration. This is a source generation step outside
 the compiler. The only derives the compiler sees are built-ins. All the
 generated code, including its proofs, goes through the normal checker.
 
-1. Call `user.save<128>(&mut out[..])` with 128 bytes of scratch capacity
-   for the body. The result is `None` or the exact length to lend. The
+1. Call `user.save<128>(&mut out[..])` with a 128-byte limit on
+   the complete encoded record. The result is `None` or the exact length to lend. The
    example uses backing storage aligned to eight bytes.
 2. Inside `using bytes.lend() as raw`, call `ArchivedUser::load(raw)`.
    Success gives a checked view of each field. For example, `v.id.get()`
@@ -73,14 +73,38 @@ generated code, including its proofs, goes through the normal checker.
 - Variable records accept the same scalar types, `Text`, `Option<T>`,
   `Vec<T, Malloc>` and `Box<T, Malloc>` with scalar `T`. Use
   `#[derive(!Discard)]` for owning types and `#[derive(Copy)]` for
-  option-only and scalar fields. Box and vector contents are stored
-  separately from the directory.
+  option-only and scalar fields. A boxed scalar lives inline in the root.
+  A vector borrows a contiguous tail.
 - The generator accepts a small declaration grammar. Use public structs
   with public fields, in declaration order, in a separate module. The
   optional `Text` import is the one above. Generic declarations, arbitrary
   implementations, recursive types and nested containers are outside this
   subset. The library also provides maps, shared links and a two-variant
   enum for handwritten schemas.
+
+### Generated variable layout
+
+[The layout generator](packed.py) builds a dedicated native-endian root
+for each schema. Scalars, boxed scalars and the tag and value of each
+optional field live inline. A 32-bit CRC of the version, record name and
+ordered field descriptions catches accidental schema mismatches. It
+cannot authenticate data. Each variable tail has two 32-bit byte offsets
+relative to this record. Tails follow the fixed root in descending element
+alignment order. A wider element has a stride divisible by every narrower
+alignment, so this order needs no uninitialized gaps.
+
+The writer checks the complete size, the requested cap and the destination
+before writing anything. It copies the root and each variable tail straight
+to the caller's buffer. The cap allocates no scratch array. The reader
+requires a contiguous run from the end of the root to the end of the
+supplied slice, with valid alignment, element representations and UTF-8.
+An eight-byte-aligned buffer is sufficient for all supported scalars.
+The complete value may occupy up to 4,294,967,295 bytes, subject to the
+caller and target limits.
+
+This changes the generated wire format. For data from the original
+directory writer use `ArchivedUser::load_v1` explicitly. The separate
+RV v1 frame and its public API remain available below.
 
 ## Fixed records
 

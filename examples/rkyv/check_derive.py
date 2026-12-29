@@ -35,8 +35,8 @@ def check_mutations(driver):
              "error[P0312]", "out.id === self.id"),
             ("if self.id != view.id.get()", "if false",
              "error[P0312]", "r.id === self.id"),
-            ("let _ = writer.value(&self.id)?;",
-             "let wrong = 0u64; let _ = writer.value(&wrong)?;",
+            ("id: self.id,",
+             "id: 0,",
              "test owned_round_trip ... FAILED", "test nested_codec ... ok"),
         ]
         for old, new, expected, site in cases:

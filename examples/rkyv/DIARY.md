@@ -338,3 +338,17 @@ fail validation. An aligned empty range at the end is valid.
 The first resolver used `usize::checked_add`. It checked but failed to
 build with P0300 because the body is pending. Testing the remaining space
 before addition handles the 32-bit overflow case without that call.
+
+### Dedicated roots
+
+The old client used a valid RV frame with the wrong field kind to test
+schema rejection. It failed when the generated writer stopped producing
+an RV directory. The legacy test now writes that frame with Writer and
+calls load_v1 on both versions of the input. The compact test changes
+each byte of the schema tag and relative offsets separately, then checks
+a bad boolean and an invalid text payload. The tests also move an intact
+archive, try an unaligned base and require that a short destination or
+small cap fails before changing its sentinel bytes.
+
+The five generated-client tests passed in development and LLVM release.
+The 64-friend User occupies 568 bytes, including its 40-byte root.

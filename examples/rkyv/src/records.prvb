@@ -375,6 +375,11 @@ pub struct Utf8<k: Lifetime> {
 }
 
 impl<k: Lifetime> Utf8<k> {
+    pub fn load(bytes: Ref<k, [u8]>) -> Option<Self> needs(&Alive<k>) {
+        let text = bytes.try_view<str>()?;
+        Some(Utf8 { bytes, text, valid: _ })
+    }
+
     pub fn to_owned(self) -> (s: Text)
         needs(&Alive<k>, &Heap, &Abort)
         gives(@(letters(snap!(s)) === self.bytes))
@@ -390,9 +395,7 @@ impl<k: Lifetime> Utf8<k> {
 
 impl<k: Lifetime> Archive<k> {
     pub fn string(self, slot: Link) -> Option<Utf8<k>> needs(&Alive<k>) {
-        let bytes = self.present(slot, 1)?;
-        let text = bytes.try_view<str>()?;
-        Some(Utf8 { bytes, text, valid: _ })
+        Utf8::load(self.present(slot, 1)?)
     }
 }
 

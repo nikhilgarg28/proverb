@@ -3,8 +3,9 @@ use super::model::{Point, Ticket, User};
 use foundation::mem::{IntoBytes, TryFromBytes};
 use rkyv::codec::{Archive, Serialize, Deserialize};
 use std::proof::Goal;
+use rkyv::relative::{RelPtr, RelSlice};
 use rkyv::api::{open, count};
-use rkyv::records::{Link, Writer, Utf8, copy_vec, copy_box};
+use rkyv::records::{Link, Utf8, copy_vec, copy_box};
 use std::lifetime::{Ref, Lifetime, Alive};
 use std::perm::{Heap, Abort};
 
@@ -95,6 +96,19 @@ impl Deserialize<ArchivedTicket> for Ticket {
     }
 }
 
+#[repr(C)]
+#[derive(Copy, IntoBytes, TryFromBytes)]
+struct UserRoot {
+    id: u64,
+    _schema: u32,
+    name: RelSlice<u8>,
+    friends: RelSlice<u64>,
+    group: u32,
+    score: u16,
+    _has3: bool,
+    _pad: [u8; 5],
+}
+
 #[derive(Copy)]
 pub struct ArchivedUser<k: Lifetime> {
     pub id: Ref<k, u64>,
@@ -115,13 +129,46 @@ impl User {
             ),
         )
     {
-        let mut writer = Writer<5, CAP>::new()?;
-        let _ = writer.value(&self.id)?;
-        let _ = writer.text(&self.name.bytes())?;
-        let _ = writer.vector(&self.friends.as_slice())?;
-        let _ = writer.optional(self.group)?;
-        let _ = writer.boxed(&self.score.get())?;
-        writer.finish(&mut out)
+        let _end = 40usize;
+
+        let _src2 = &rkyv::records::values(&self.friends);
+        let _bytes2 = &_src2.view<[u8]>();
+        let _lo2 = _end;
+        if _bytes2.len() > 4294967295usize - _lo2 {
+            return None;
+        }
+        let _hi2 = _lo2 + _bytes2.len();
+
+        let _src1 = &self.name.bytes();
+        let _bytes1 = &_src1.view<[u8]>();
+        let _lo1 = _hi2;
+        if _bytes1.len() > 4294967295usize - _lo1 {
+            return None;
+        }
+        let _hi1 = _lo1 + _bytes1.len();
+
+        let size = _hi1;
+        if size > CAP || size > out.len() {
+            return None;
+        }
+        let header = UserRoot {
+            id: self.id,
+            _schema: 870852619,
+            name: RelSlice { start: _lo1 as u32, end: _hi1 as u32 },
+            friends: RelSlice { start: _lo2 as u32, end: _hi2 as u32 },
+            group: match self.group {
+                Some(x) => x,
+                None => 0,
+            },
+            score: rkyv::records::unbox(&self.score),
+            _has3: self.group.is_some(),
+            _pad: [0u8; 5],
+        };
+
+        out[0..40].copy_from_slice(&header.view<[u8]>());
+        out[_lo2.._hi2].copy_from_slice(&_bytes2);
+        out[_lo1.._hi1].copy_from_slice(&_bytes1);
+        Some(size)
     }
 
     pub fn release(self) {
@@ -222,6 +269,46 @@ impl User {
 
 impl<k: Lifetime> ArchivedUser<k> {
     pub fn load(bytes: Ref<k, [u8]>) -> Option<Self> needs(&Alive<k>) {
+
+        let ptr: RelPtr<UserRoot> = RelPtr { offset: 0 };
+        let header = ptr.resolve(bytes)?.get();
+        if header._schema != 870852619 {
+            return None;
+        }
+
+        if header.friends.start != 40 {
+            return None;
+        }
+        let _field2 = header.friends.resolve(bytes)?;
+        if header.name.start != header.friends.end {
+            return None;
+        }
+        let _field1 = Utf8::load(header.name.bytes(bytes)?)?;
+        if count(bytes) != header.name.end as usize {
+            return None;
+        }
+        let _ptr0: RelPtr<u64> = RelPtr { offset: 0 };
+        let _field0 = _ptr0.resolve(bytes)?;
+        let _ptr3: RelPtr<u32> = RelPtr { offset: 28 };
+        let _field3 = if header._has3 {
+            Some(_ptr3.resolve(bytes)?)
+        } else {
+            None
+        };
+        let _ptr4: RelPtr<u16> = RelPtr { offset: 32 };
+        let _field4 = _ptr4.resolve(bytes)?;
+        Some(
+            ArchivedUser {
+                id: _field0,
+                name: _field1,
+                friends: _field2,
+                group: _field3,
+                score: _field4,
+            },
+        )
+    }
+
+    pub fn load_v1(bytes: Ref<k, [u8]>) -> Option<Self> needs(&Alive<k>) {
         let frame = open(bytes)?;
         if count(frame.entries) != 5 {
             return None;

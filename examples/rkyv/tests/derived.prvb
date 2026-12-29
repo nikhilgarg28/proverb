@@ -141,11 +141,119 @@ fn bounds_and_absence() needs(Heap, Abort) {
             assert(ArchivedUser::load(raw).is_none());
         }
     }
+    // Each offset is relative to this value, and the final end must be exact.
+    if size != 40 {
+        return assert(false);
+    }
+    out[12] = 39;
+    {
+        let bytes = &out[..40];
+        using bytes.lend() as raw {
+            assert(ArchivedUser::load(raw).is_none());
+        }
+    }
+}
+
+#[test]
+fn legacy_wrong_kind() needs(Abort) {
+    let mut storage = [0u64; 16];
+    let out = &mut storage.view_mut<[u8; 128]>();
+    let Some(mut w) =
+        rkyv::records::Writer<5, 64>::new() else {
+            return assert(false);
+        };
+    let empty: [u8; 0] = [];
+    let ids: [u64; 0] = [];
+    let id = 1u64;
+    let score = 7u16;
+    assert(w.value(&id).is_some());
+    assert(w.text(&empty[..]).is_some());
+    assert(w.vector(&ids[..]).is_some());
+    assert(w.optional<u32>(None).is_some());
+    assert(w.boxed(&score).is_some());
+    let Some(size) =
+        w.finish(&mut out[..]) else {
+            return assert(false);
+        };
+    if size > 128 {
+        return assert(false);
+    }
+    {
+        let bytes = &out[..size];
+        using bytes.lend() as raw {
+            assert(ArchivedUser::load_v1(raw).is_some());
+            assert(ArchivedUser::load(raw).is_none());
+        }
+    }
     // Replace the first slot's kind, preserving a valid generic directory.
     out[13] = 1;
     let bytes = &out[..size];
     using bytes.lend() as raw {
         assert(rkyv::api::open(raw).is_some());
+        assert(ArchivedUser::load_v1(raw).is_none());
+    }
+}
+
+fn rejects(b: &[u8]) needs(&Abort) {
+    using b.lend() as raw {
         assert(ArchivedUser::load(raw).is_none());
     }
+}
+
+#[test]
+fn compact_layout() needs(Heap, Abort) {
+    let title = [65u8, 66];
+    let Some(name) =
+        Text::new(&title[..]) else {
+            std::ops::abort()
+        };
+    let friends = [42u64, 55, 64];
+    let u = User {
+        id: 12345,
+        name,
+        friends: copy_vec(&friends[..]),
+        group: Some(99),
+        score: copy_box(88u16),
+    };
+    let mut storage = [0u64; 16];
+    let out = &mut storage.view_mut<[u8; 128]>();
+    out[..].fill(0xcc);
+    assert(u.save<65>(&mut out[..]).is_none());
+    assert(u.save<66>(&mut out[..65]).is_none());
+    assert(out[0] == 0xcc && out[64] == 0xcc);
+    assert(u.save<66>(&mut out[..]) == Some(66));
+    u.release();
+    assert(out[66] == 0xcc && out[64] == 65 && out[65] == 66);
+    rejects(&out[..67]);
+    rejects(&out[..65]);
+    let mut moved = [0u64; 16];
+    let alt = &mut moved.view_mut<[u8; 128]>();
+    alt[1..67].copy_from_slice(&out[..66]);
+    rejects(&alt[1..67]);
+    alt[0..66].copy_from_slice(&out[..66]);
+    {
+        let bytes = &alt[..66];
+        using bytes.lend() as raw {
+            let Some(view) =
+                ArchivedUser::load(raw) else {
+                    std::ops::abort()
+                };
+            let copy = view.deserialize();
+            check_user(&copy);
+            copy.release();
+        }
+    }
+    let mut i = 8usize;
+    while i < 28 {
+        let before = out[i];
+        out[i] = before.wrapping_add(1);
+        rejects(&out[..66]);
+        out[i] = before;
+        i += 1;
+    }
+    out[34] = 2;
+    rejects(&out[..66]);
+    out[34] = 1;
+    out[64] = 0xff;
+    rejects(&out[..66]);
 }
