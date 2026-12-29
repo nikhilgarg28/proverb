@@ -2,8 +2,12 @@
 //~ spec: logic.snapshot.sequence
 //~ rfc: 0181
 //~ if-run: No runtime effect. This would allow a second implicit projection.
-use std::logical::{len, Project};
+use std::logical::{List, Project};
+
+logic fn count<T: Logical>(xs: List<T>) -> Nat {
+    xs.len()
+}
 
 logic fn twice<X: Project<Target = Snap<[u8]>>>(x: X) -> Nat {
-    len(x) //~ error[P0200]: expected a list
+    count(x) //~ error[P0200]: expected `List<_>`
 }

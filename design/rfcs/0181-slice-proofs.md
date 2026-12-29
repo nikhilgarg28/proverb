@@ -29,7 +29,7 @@ logic fn byte<s: Snap<[u8]>, i: Nat>(h: @(i < s.len())) -> Snap<u8> {
 
 There is one logical list API. Ordinary `List<T>` and the standard
 view of a slice snapshot use the same indexing operation and bound.
-For example, `len(s)` elaborates as `len(snapshots(s))`. The view
+For example, `s.len()` elaborates as `len(snapshots(s))`. The view
 is lossless because the other field is a proof. An arbitrary list
 may exceed the target size limit, so the reverse conversion would
 need evidence. A captured slice retains that evidence. The
@@ -51,16 +51,16 @@ own effect. Here is the whole proof that the resulting page agrees
 with the original over the combined extent.
 
 ```proverb-loose
-use std::logical::{List, length};
+use std::logical::List;
 use std::logical::range_eq::{RangeEq, compose, join};
 
 pub logic fn reassembled<
     before: List<Snap<u32>>, right: List<Snap<u32>>, after: List<Snap<u32>>, cut: Nat
 >(
-    moved: @(RangeEq(before, cut, right, 0, length(right))),
+    moved: @(RangeEq(before, cut, right, 0, right.len())),
     kept: @(RangeEq(before, 0, after, 0, cut)),
-    joined: @(RangeEq(right, 0, after, cut, length(right))),
-) -> @(RangeEq(before, 0, after, 0, cut + length(right))) {
+    joined: @(RangeEq(right, 0, after, cut, right.len())),
+) -> @(RangeEq(before, 0, after, 0, cut + right.len())) {
     join(kept, compose(moved, joined))
 }
 ```
@@ -72,14 +72,14 @@ Call the result of the inner call `restored`.
 * `join(kept, restored)` puts two adjacent proofs side by side. A gap
   in either page invalidates the proof.
 * `at(restored, inside)` proves equality at one rank. If
-  `inside: @(j < length(right))`, the call infers `j`. Both reads
+  `inside: @(j < right.len())`, the call infers `j`. Both reads
   also need physical bounds. These follow from the range limits and
   `inside` once the limits are in scope.
 
 [Chapter 181](../../spec/181-proposed-slice-proofs.md) gives the
-signatures and checked proof bodies. Use `snapshots(snap!(s))` for
-exact element snapshots. For a page contract expressed over key
-models, instantiate the same lemmas with `List<Nat>`. Only the former
+signatures and proof bodies. Use `snap!(s)[i]` for an exact element
+snapshot and `snap!(s).len()` for its bound. For a page contract
+expressed over key models, instantiate the same lemmas with `List<Nat>`. Only the former
 proves exact preservation of the stored keys.
 
 ### Reuse
@@ -101,12 +101,14 @@ own loop invariant. No lemma assumes a copy preserves its source.
 
 ## Interactions
 
-This version depends on [the logical list bounds change](https://github.com/nikhilgarg28/proverb/pull/985)
-for `X: Logical` on the existing list functions. Without it the signatures
-need `X: Logical + Copy`. The view uses [proposed RFC 0186](https://github.com/nikhilgarg28/proverb/pull/989).
+The range proofs use the same `.len()` and `[i]` operations as their
+callers. Both accept `X: Logical` on [the polish branch](https://github.com/nikhilgarg28/proverb/pull/973)
+with [the list receiver implementation](https://github.com/nikhilgarg28/proverb/pull/993).
+[The other list operations](https://github.com/nikhilgarg28/proverb/pull/985)
+still need their redundant `Copy` bounds removed. The view uses [proposed RFC 0186](https://github.com/nikhilgarg28/proverb/pull/989).
 For a closed snapshot `snapshots(s)` replaces the trait call and consumes
-the entire one-step allowance. The ordinary list argument `len(x)`
-cannot take another step when `x` already projects to a snapshot.
+the entire one-step allowance. A function that requires a list cannot take
+another step when its argument already projects to a snapshot.
 
 The library API depends on proof argument inference in
 [proposed RFC 0088](0088-proof-argument-inference.md). The nested call
@@ -163,8 +165,8 @@ impl<X: Logical, a: List<X>, u: Nat, b: List<X>, w: Nat, n: Nat>
     }
 
     pub logic fn at<j: Nat>(self, inside: @(j < n))
-        -> @(read_at(a, u + j, _) === read_at(b, w + j, _))
-        needs(@(u + j < length(a)), @(w + j < length(b)))
+        -> @(a[u + j] === b[w + j])
+        needs(@(u + j < a.len()), @(w + j < b.len()))
     {
         let RangeEq::ByIndex @ (_, _, cells) = self;
         cells(j, inside)

@@ -50,13 +50,13 @@ The constructor and signatures below specify the API. The bodies show
 one implementation. They have no special status in the checker.
 
 ```proverb-loose
-use std::logical::{List, length, read_at, trans};
+use std::logical::{List, trans};
 
 pub prop RangeEq<X: Logical>(a: List<X>, u: Nat, b: List<X>, w: Nat, n: Nat) {
     ByIndex => {
-        u + n <= length(a) && w + n <= length(b)
+        u + n <= a.len() && w + n <= b.len()
             && forall |i: Nat|
-                i < n ==> read_at(a, u + i, _) === read_at(b, w + i, _)
+                i < n ==> a[u + i] === b[w + i]
     }
 }
 
@@ -72,8 +72,8 @@ pub logic fn compose<
     let RangeEq::ByIndex @ (a_fits, _, left) = ab;
     let RangeEq::ByIndex @ (_, c_fits, right) = bc;
     RangeEq::ByIndex @ (a_fits, c_fits, |i: Nat, h: @(i < n)| {
-        let ab_i: @(read_at(a, u + i, _) === read_at(b, w + i, _)) = left(i, h);
-        let bc_i: @(read_at(b, w + i, _) === read_at(c, z + i, _)) = right(i, h);
+        let ab_i: @(a[u + i] === b[w + i]) = left(i, h);
+        let bc_i: @(b[w + i] === c[z + i]) = right(i, h);
         trans(ab_i, bc_i)
     })
 }
@@ -107,8 +107,8 @@ pub logic fn at<
 >(
     same: @(RangeEq(a, u, b, w, n)),
     inside: @(j < n),
-) -> @(read_at(a, u + j, _) === read_at(b, w + j, _))
-    needs(@(u + j < length(a)), @(w + j < length(b)))
+) -> @(a[u + j] === b[w + j])
+    needs(@(u + j < a.len()), @(w + j < b.len()))
 {
     let RangeEq::ByIndex @ (_, _, cells) = same;
     cells(j, inside)
