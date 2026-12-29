@@ -456,6 +456,35 @@ pub extern fn literal(seed: u32) -> u32 {
 }
 ```
 
+## How much of the decoder proof can I omit?
+
+I tried the [inference build](https://github.com/nikhilgarg28/proverb/pull/974)
+on three progressively larger callers.
+
+1. A function promises `forall |i: Nat| i === i` and I name that fact
+   `h` at the call. I can now write `prove!(0 === 0) by sym(h(0))`.
+   Replacing `h(0)` with `h(1)` fails with P0200 even though both
+   equalities are true. The argument has to prove the specific claim.
+2. A writer returns `Option<usize>`. Only `Some(n)` promises that the
+   first `n` bytes were written. Inside the successful arm I can use
+   `sym(copied(0, _, _))` after binding the quantified claim explicitly.
+   Moving the assertion to `None`, writing the wrong byte or modifying
+   the output after the call fails. If I name the entire conditional
+   guarantee `copied` with `#` instead, the inferred call reports P0300.
+   Even with `sym<Nat>` the preceding direct application fails with
+   P0312. The proof of a match still needs a step to expose the proof
+   for this arm.
+3. In `unpack`, I gave `all` the size and copy guarantees together,
+   then tried `let copy = right(all);`. The constructor's proof
+   `|j, h| sym(copy(j, h, _, _))` reports P0300. With `sym<Nat>` the
+   constructor fails at `Payload::Literals` with P0312. The checked
+   implementation keeps the explicit quantified binding.
+
+The second failure would be easy to misdiagnose as a missing type
+argument. I would like the diagnostic to show the proposition at the
+call and the proposition needed inside the arm. A [small regression
+test](https://github.com/nikhilgarg28/proverb/blob/codex/build-proof-arguments/compiler/crates/driver/tests/proof_arguments.prvb)
+keeps that distinction independent of the full decoder.
 ## Timings
 
 In the [shared run](../PROGRAMS.md#measurements), ten fresh checks had a

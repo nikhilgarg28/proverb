@@ -18,7 +18,7 @@ a reference test today without enabling the proposed language rule.
 | Logical list bounds | [`logic.fn.model`](../spec/05-logic.md) | [#973][polish] and [#985][bounds] | Remove redundant `Copy` bounds, including 23 signatures that must match the spec. |
 | Slice snapshots and range proofs | [RFC 0181, #962][slices] | [#971][slice-build] · draft | The [three free calls](ranges/README.md) checked in the tree, LZ4 and allocator. Next, use std and direct snapshot operations in those clients. |
 | Methods on proof receivers | [RFC 0182, #970][methods] | [#972][method-build] · draft | Free-lemma clients in two packages, including loss of a public lemma. Next, check the method form against the same obligations. |
-| Proof argument inference | [Existing RFC 0088, #317][inference] | [Build #974][inference-build] · draft, with small fixes in [#973][polish] | The type checker already matches some written propositions. Resolve the open scope questions once for every call site. |
+| Proof argument inference | [Existing RFC 0088, #317][inference] | [Build #974][inference-build] · draft, with small fixes in [#973][polish] | Nested results, named facts, block tails and proof fields now compose. The conditional decoder case is still open. |
 | Mutable slice lengths | [RFC 0176, #940][len] | [#943][len-build] | [LZ4 retest](lz4/DIARY.md#which-length-proofs-can-go-away) replaced both mutable loop witnesses with one local fact. The signature still needs a bound. Removing the last fact took 187 seconds to fail. |
 
 ## Delivery order
@@ -59,29 +59,34 @@ move that decision and its tests to a feature pair before enabling it.
 
 ### 2. Make proof results compose
 
-[The reference callers in #974][inference-build] check the explicit forms
-and twelve negative cases with incremental verification and recovery.
-The [conditional prefix](https://github.com/nikhilgarg28/proverb/blob/89fa92748/compiler/crates/driver/tests/proof_arguments.prvb#L74)
-already accepts `sym(copied(0, _, _))` once `copied` has a stated type.
-A bad write, the wrong arm or a later write to the output each fail.
-Start with [the existing decisions](../issues/proof-argument-inference.md).
-The owner chose the type checker for matching and a proof obligation
-for disagreement. The current proposal recommends written matching and
-unchanged ordinary arity. Keep those recommendations explicit until
-Q1 and Q3 are decided. Retain explicit arguments as an escape hatch.
+[The draft build][inference-build] now checks the four abbreviated
+forms in the [inventory](PAPERCUTS.md#where-a-proof-gets-its-arguments).
+It looks up bindings by declaration, reads the signature of a selected
+call or field and resolves type bounds. Runtime proofs carry the values
+captured when the facts were established.
 
-| Reproducer | Implementation and exit test |
-|---|---|
-| `exact(give(...))` and `sym(h(0))` | Keep a reference to a callee's instantiated result and to the result of applying a quantified fact. The outer call reads that result. Verify direct and typed controls, the nested form, then the original LZ4 match with an earlier snapshot. Reject the wrong arm or buffer version. |
-| Named `if` and `gives` facts | Associate a fact with its resolved binding and captured versions. Use the same lookup for `needs` and `gives`. Test shadowing, mutations and a lost branch condition. |
-| `exact({ h })` and `exact(prove!(Q))` | Use the block tail or stated claim and check the body separately. Reject escaping locals and false claims. A hole supplies no evidence for inference. |
-| `exact(p.same)` | #973 covers `exact(h)` where `h: @(p.x == p.y)`. Explicit field access already works on snapshots and borrowed pairs. #974 rejects the wrong receiver in both. Infer the same arguments without changing the structural model, and check field visibility. |
+One client exposed a gap that `exact(h)` alone missed. Two calls give
+`original === middle` and `middle === last`. The type of
+`trans(first, second)` only mentions the endpoints. The checker has to
+read the proofs to recover `middle`. A [two-package test](https://github.com/nikhilgarg28/proverb/blob/codex/build-proof-arguments/compiler/crates/driver/tests/proof_arguments.rs)
+now checks the abbreviated call and rejects either a different input to
+the second operation or an intervening write. It also weakens the
+library contract, makes a field private and restores both packages in
+the same cache.
 
-Use one representation for evidence across these cases and receiver
-lookup. It should refer to the original declaration, arguments and
-snapshot versions. Reusing a local must not recursively copy or recheck
-the expression that produced it. Unannotated aliases outside the stated
-sources need a separate decision if they require a new inference rule.
+[Conditional evidence in the decoder](lz4/DIARY.md#how-much-of-the-decoder-proof-can-i-omit)
+remains open. Preserve the positive typed version, wrong-arm and
+wrong-buffer controls while addressing it. A second test needs 16
+distinct logical parameters for a lemma whose result just says `true`.
+Keep scaling checks separate for the number of arguments, chain depth
+and reuse of one named proof. Compare the resulting kernel terms and
+costs against explicit calls.
+
+[The decision record](../issues/proof-argument-inference.md) settles the
+phase for matching and the obligation when two arguments disagree.
+Q1 and Q3 remain open. The draft uses written claims and leaves ordinary
+arity unchanged. Keep explicit arguments available and avoid following
+unannotated initializers recursively.
 
 ### 3. Validate projections, structure equality and lists
 

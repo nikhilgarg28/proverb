@@ -4,7 +4,8 @@ The [delivery plan](PLAN.md) pairs each new feature with its build and
 gives the compile-time checks for both. [PR #973][polish] now
 holds the 14 reports from the [five diaries](PROGRAMS.md#field-notes)
 and six from proof inference. Fifteen of the 20 are marked resolved
-on that branch. Five remain open. Outside those 20, #973 also
+on that branch. [#974][inference-build] resolves four more. The last
+report concerns an applied decoder guarantee. Outside those 20, #973 also
 resolves a spelling difference from the slice RFC and an unused import
 warning from the map experiment. None of the fixes is in the baseline
 [`6537054ed`][base].
@@ -41,27 +42,27 @@ experiments for their original measurements and tests.
 | [Whole-array equality][compare-fixed-arrays] | [The tree's scan test](bplus/DIARY.md#comparing-a-complete-scan-buffer) now compares the entire output in one assertion on [#973][polish]. The proof uses an ordinary loop and `list_equiv_reads`. | A wrong last element fails at runtime. Wrong lengths, element types and a reversed postcondition fail at compile time. A custom relation may ignore a field and both inputs remain usable. |
 | [Which assertion aborted a test][test-assert-locations] | [The LZ4 failure](lz4/DIARY.md#locating-an-assertion-in-a-helper) now shows the executed file, line, column and expression in text and JSON. The runner reuses compiled code when only the line changes. | A direct call to the built-in assertion carries a test-only identifier. Explicit aborts still report the process failure alone. |
 
-## Four inference cases still to address
+## Where a proof gets its arguments
 
 [Proposed RFC 0088](../design/rfcs/0088-proof-argument-inference.md#stated-propositions)
-asks the checker to use a proof's **stated proposition** when resolving
-a logic call. A caller should be able to write `exact(h)` when `h`
-already says what is equal. The four cases below concern where the
-proposition comes from. The [draft build][inference-build] checks
-the explicit calls and negative controls. Inferred calls still need work.
+uses a proof's **stated proposition** to infer omitted arguments. In
+[#974][inference-build] the four cases below work without spelling
+`<Nat, x, y>`. These are separate from the decoder experiment below.
 
-| Argument | Baseline observation | Needed for a fix |
+| Source | Short call | What a wrong implementation would accept |
 |---|---|---|
-| [Lemma result][proof-inference-call-results] | `exact(give(x, y, h))` fails. A typed local works. An untyped alias can fail too. | Instantiate the inner signature before choosing the outer trait implementation. General propagation through aliases is a separate decision. |
-| [Proof expression][proof-inference-proof-expressions] | `exact({ h })` and `exact(prove!(x == y))` fail. | Read the block tail or written goal. Keep block-local terms inside the block. |
-| [Named facts][proof-inference-fact-names] | A name introduced by `if h: ...` or `let y # (h) = give(x)` needs help even though `exact<Nat>(h)` works. | Use the branch condition or instantiated `gives`, with the right snapshot. |
-| [Proof field][proof-inference-proof-fields] | `exact<Nat>(p.same)` works on `p: Snap<Pair>` and a borrowed pair. A plain runtime type in logic uses its structural model, which [omits proof fields](../spec/02-types.md). | [#974][inference-build] checks both explicit calls and rejects a different receiver. Both abbreviated forms still give P0300. |
+| [Lemma result][proof-inference-call-results] | `exact(give(b, a, h))` uses the instantiated signature, even across a package boundary. | Swapping the result to `a === b` without applying symmetry. |
+| [Proof expression][proof-inference-proof-expressions] | `exact({ h })` and `exact(prove!(x == y))` use the block tail or written goal. | Letting a local escape from the block or inferring a claim from a bare hole. |
+| [Named facts][proof-inference-fact-names] | `exact(h)` reads a condition named by `if h:` or a guarantee named by `# (h)`. | Transferring the fact to a value assigned after the call. |
+| [Proof field][proof-inference-proof-fields] | `exact(p.same)` works on a snapshot and a shared borrow. The [structural model](../spec/02-types.md) still omits proofs. | Using the evidence for a second pair, or using a private field in another package. |
 
 ## The related LZ4 case
 
-| Problem | What works today | Status |
-|---|---|---|
-| [Returned proof in a larger expression][returned-proof-after-match] | `h(0)` checks. `sym(h(0))` gives P0300. A typed binding for either `h` or `h(0)` works. So does `sym<Nat, 0, 0>(h(0))`. | The result of applying a quantified proof is needed before filling holes. The #974 prefix control accepts a typed quantified fact in the successful option arm. In [the decoder](lz4/DIARY.md#a-smaller-context-for-the-copy-proof) explicit endpoints still left P0312 on `Payload`. [RFC 0135](../design/rfcs/0135-contracts-as-parameters.md) explains the contract convention. |
+An application of an unconditional guarantee such as `sym(h(0))` works
+on [#974][inference-build]. The [remaining problem][returned-proof-after-match]
+is applying the guarantee in a successful arm without explicitly stating
+the quantified fact there. [The decoder diary](lz4/DIARY.md#how-much-of-the-decoder-proof-can-i-omit)
+separates that case from extracting a conjunct via an untyped alias.
 
 ## Which suggestions can share a solution?
 
@@ -127,16 +128,16 @@ the scope of each build.
 [proof-inner-expression]: https://github.com/nikhilgarg28/proverb/blob/575473356f684d943e783d505a2c90ad6932d481/issues/proof-inner-expression.md
 [prop-logical-trait-bounds]: https://github.com/nikhilgarg28/proverb/blob/575473356f684d943e783d505a2c90ad6932d481/issues/prop-logical-trait-bounds.md
 [repeated-array-contents]: https://github.com/nikhilgarg28/proverb/blob/575473356f684d943e783d505a2c90ad6932d481/issues/repeated-array-contents.md
-[returned-proof-after-match]: https://github.com/nikhilgarg28/proverb/blob/575473356f684d943e783d505a2c90ad6932d481/issues/returned-proof-after-match.md
+[returned-proof-after-match]: https://github.com/nikhilgarg28/proverb/blob/codex/build-proof-arguments/issues/returned-proof-after-match.md
 [strategy-runtime-names]: https://github.com/nikhilgarg28/proverb/blob/575473356f684d943e783d505a2c90ad6932d481/issues/strategy-runtime-names.md
 [test-assert-locations]: https://github.com/nikhilgarg28/proverb/blob/575473356f684d943e783d505a2c90ad6932d481/issues/test-assert-locations.md
 [try-generic-index-bound]: https://github.com/nikhilgarg28/proverb/blob/575473356f684d943e783d505a2c90ad6932d481/issues/try-generic-index-bound.md
 [zero-length-array-repeat]: https://github.com/nikhilgarg28/proverb/blob/575473356f684d943e783d505a2c90ad6932d481/issues/zero-length-array-repeat.md
-[proof-inference-call-results]: https://github.com/nikhilgarg28/proverb/blob/575473356f684d943e783d505a2c90ad6932d481/issues/proof-inference-call-results.md
-[proof-inference-fact-names]: https://github.com/nikhilgarg28/proverb/blob/575473356f684d943e783d505a2c90ad6932d481/issues/proof-inference-fact-names.md
+[proof-inference-call-results]: https://github.com/nikhilgarg28/proverb/blob/codex/build-proof-arguments/issues/proof-inference-call-results.md
+[proof-inference-fact-names]: https://github.com/nikhilgarg28/proverb/blob/codex/build-proof-arguments/issues/proof-inference-fact-names.md
 [proof-inference-named-propositions]: https://github.com/nikhilgarg28/proverb/blob/575473356f684d943e783d505a2c90ad6932d481/issues/proof-inference-named-propositions.md
 [proof-inference-projected-terms]: https://github.com/nikhilgarg28/proverb/blob/575473356f684d943e783d505a2c90ad6932d481/issues/proof-inference-projected-terms.md
-[proof-inference-proof-expressions]: https://github.com/nikhilgarg28/proverb/blob/575473356f684d943e783d505a2c90ad6932d481/issues/proof-inference-proof-expressions.md
-[proof-inference-proof-fields]: https://github.com/nikhilgarg28/proverb/blob/575473356f684d943e783d505a2c90ad6932d481/issues/proof-inference-proof-fields.md
+[proof-inference-proof-expressions]: https://github.com/nikhilgarg28/proverb/blob/codex/build-proof-arguments/issues/proof-inference-proof-expressions.md
+[proof-inference-proof-fields]: https://github.com/nikhilgarg28/proverb/blob/codex/build-proof-arguments/issues/proof-inference-proof-fields.md
 [polish]: https://github.com/nikhilgarg28/proverb/pull/973
 [inference-build]: https://github.com/nikhilgarg28/proverb/pull/974
