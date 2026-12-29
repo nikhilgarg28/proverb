@@ -634,6 +634,13 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         {
             let i = selected.0 as usize;
             let imp = &self.sigs.impls[i];
+            // one for a type in error, which is reported there, stands for no
+            // type, and the others still hold
+            let mut head = std::iter::once(imp.self_ty)
+                .chain(imp.interface_args.iter().flatten().copied());
+            if head.any(|t| in_error(self.store, t)) {
+                continue;
+            }
             let node = self.reader.node(imp.file, imp.node);
             let classes = self.where_classes(imp.file, node, &imp.generics)?;
             if node
@@ -986,6 +993,20 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
         _ => return Err("unrepresented query result".into()),
     };
     Ok(store.mk(kind))
+}
+
+/// Whether a type or one it is made of is one that was reported as an error.
+fn in_error(store: &impl ReadTypes, t: Ty) -> bool {
+    match store.read_kind(t) {
+        Kind::Error => true,
+        Kind::Associated(_, _, l, _) | Kind::Adt(_, l) | Kind::Tuple(l) | Kind::Std(_, l) => {
+            (0..store.read_len(l)).any(|i| in_error(store, store.read_at(l, i)))
+        }
+        Kind::Array(t, _) | Kind::Slice(t) | Kind::Lent(t, _) | Kind::Entry(t, _) => {
+            in_error(store, t)
+        }
+        _ => false,
+    }
 }
 
 /// Query only after metadata and coherence checks. `Unknown` and

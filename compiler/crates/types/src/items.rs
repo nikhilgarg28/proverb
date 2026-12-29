@@ -2201,8 +2201,12 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             .is_some()
         {
             self.missing_arguments(id, &parameters, written, given, list);
+            for (argument, parameter) in args.iter_mut().zip(&parameters).skip(given) {
+                if parameter.default.is_none() {
+                    *argument = self.interner.mk(Kind::Error);
+                }
+            }
         }
-        args.resize_with(wanted, || self.interner.mk(Kind::Unknown));
         let l = self.interner.mk_list(&args);
         let full = self.mk(Kind::Adt(id, l));
         self.note_filled(reference, &parameters, &args, given, full);
