@@ -113,6 +113,7 @@ said! {
         large_types,
         semantic_access,
         semantic_traits,
+        carrier_records,
         decidable,
         unnamed,
     }
@@ -138,6 +139,7 @@ said! {
         during_trait,
         during_trait_mut,
         period_trait,
+        one_thread,
         bound,
         exists,
         opened,
@@ -173,7 +175,7 @@ impl Withdrawn {
 impl Env {
     /// Take back all that the view says under these names, none of which a
     /// library has.
-    pub(super) fn withdraw(&mut self, names: &[String]) -> Withdrawn {
+    pub(super) fn withdraw(&mut self, names: &[t::Name]) -> Withdrawn {
         fn rows<T: Named>(rows: &mut LayeredVec<T>, names: &HashSet<String>) -> Vec<T> {
             let mut out = vec![];
             if !names.is_empty() {
@@ -204,15 +206,15 @@ impl Env {
                 models.insert(model_name(name));
             }
             if said.snap_shapes.is_some() {
-                snaps.insert(name.clone());
+                snaps.insert(name.to_string());
             }
             if said.structs.is_some() {
-                structs.insert(name.clone());
+                structs.insert(name.to_string());
             }
             if said.enums.is_some() {
-                enums.insert(name.clone());
+                enums.insert(name.to_string());
             }
-            (name.clone(), said)
+            (name.to_string(), said)
         });
         Withdrawn {
             said: said.collect(),
