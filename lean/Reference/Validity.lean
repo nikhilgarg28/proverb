@@ -842,6 +842,12 @@ import Reference.Validity.StmtRelay
 import Reference.Validity.StmtFinish
 import Reference.Validity.StmtBlock
 import Reference.Validity.StmtMixed
+import Reference.Validity.JoinFactFresh
+import Reference.Validity.JoinFactPath
+import Reference.Validity.JoinFactMerge
+import Reference.Validity.JoinFactLoop
+import Reference.Validity.JoinFactWhile
+import Reference.Validity.JoinFactExamples
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases

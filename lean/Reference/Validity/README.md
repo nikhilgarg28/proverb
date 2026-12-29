@@ -733,6 +733,33 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Facts on arriving paths
+
+`JoinFactLoop.stage` takes resolved edges and produces either no continuation
+or a table of exact propositions over the join parameters. `JoinFactWhile.through`
+connects a successful lookup to membership in that very table.
+`JoinFactLoop.independent` proves that reordering edges or visiting an edge
+again changes neither the top of a pass as observed by any fact nor the
+final result. There is no assumption about which branches actually run.
+
+* `JoinFactFresh` and `JoinFactPath` relate availability to captured read
+  versions. A condition, pattern or new assignment fact can survive an
+  unrelated write. An overlapping write invalidates it until reestablished.
+  Checked invariants also survive the trip back to the loop top.
+* `JoinFactMerge` intersects just the arriving paths and excludes names out of
+  scope. `JoinFactWhile.every_exit` includes the entire negated condition,
+  accounts for subsequent writes in `else`, and requires agreement from
+  every arriving break. It does no logical inference at a merge.
+* `JoinFactExamples` has all seven cases of `logic.facts.exits`. The range
+  example transports a branch comparison through the copy while the local
+  range statement stays inside the loop.
+
+The inputs already identify targets, names, assignment facts, implicit
+writes, kept proofs and checked postconditions. Constructing those inputs
+from source and using the resulting table to solve a proof goal are
+separate obligations. The broader set of `logic.facts.loop-exit` examples
+includes both.
+
 ### Statement results and deliberate discard
 
 [StmtGate](StmtGate.lean) applies the replacement in accepted chapter

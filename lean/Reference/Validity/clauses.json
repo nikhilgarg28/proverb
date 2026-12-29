@@ -4386,7 +4386,7 @@
     ]
   },
   "elab.join": {
-    "open": "Construct branch paths, parameters, common facts and precise listings for ordinary places, kept bindings, loops and contract entries.",
+    "open": "Construct the paths and emit the actual join parameters. Complete ordinary place listings, kept bindings, loops and contract entries.",
     "parts": [
       {
         "quote": "At a merge after an `if` or `match`, each place written in some branch is listed in the join point",
@@ -4402,6 +4402,21 @@
           "MergedEffect.listed_iff",
           "MergedEffect.at_boundary",
           "MergedCases.joined"
+        ]
+      },
+      {
+        "quote": "A fact that every arriving branch has is a logical parameter too ([logic.facts.exits](05-logic.md)). A fact known in only one branch is not available after the merge.",
+        "scope": "At resolved common identities, compute the exact fact parameters for all live exits and require them on every branch.",
+        "proofs": [
+          "JoinFactMerge.collected",
+          "JoinFactMerge.schedule",
+          "JoinFactLoop.after",
+          "JoinFactLoop.none_left",
+          "JoinFactLoop.independent",
+          "JoinFactWhile.through",
+          "JoinFactWhile.every_exit",
+          "JoinFactExamples.common",
+          "JoinFactExamples.form"
         ]
       }
     ]
@@ -4428,6 +4443,21 @@
           "VersionLoop.repeated",
           "VersionLoop.unwritten",
           "VersionLoop.written_field"
+        ]
+      },
+      {
+        "quote": "A write that no path back passes does not count there, as one followed by a `return`, by a `?` that leaves the loop, or by a `break` of this loop. It does not count either when a loop around this one comes to it again, since the loop is then entered anew.",
+        "scope": "Select just writes on the supplied back edges and prove the effect on all current propositions. A break, abort or return is not itself a path back.",
+        "proofs": [
+          "JoinFactFresh.back",
+          "JoinFactFresh.known",
+          "JoinFactLoop.back_edge",
+          "JoinFactLoop.starts",
+          "JoinFactLoop.versions",
+          "JoinFactLoop.independent",
+          "JoinFactExamples.writes_other",
+          "JoinFactExamples.writes",
+          "JoinFactExamples.back_only"
         ]
       }
     ]
@@ -12479,11 +12509,88 @@
     }
   },
   "logic.facts.exits": {
-    "open": "Cover joins of all arriving paths, writes, loop backs, kept proofs, binder scope and exact proposition identity. Check the seven direct cases.",
+    "complete": "Resolved edge histories give the complete join table over exact propositions in the exit vocabulary. Input effects include implicit writes and checked assignment facts. Entry invariants, established postconditions, binder identities, control targets and their scopes are supplied by the corresponding judgments. No proof search or value-based pruning occurs here.",
     "parts": [
       {
-        "quote": "A fact that a statement inside a block establishes, such as a call's `gives`, ends with that block.",
-        "scope": "At block exit restore the enclosing lexical frame and expose only checked result components. Keys name propositions at their captured versions. The proof checker supplies projections, including those of a returned conjunction.",
+        "quote": "After an `if`, a `match`, a loop or any other construct, a fact is known if every path that arrives there has it: each branch that ends, and each exit of a loop, by its condition, by the end of an iteration or by a `break`. A path that does not arrive, because it returns or aborts, does not count.",
+        "scope": "Every live output contains precisely the visible propositions common to all arriving paths. A join with no such paths has no continuation.",
+        "exhaustive": "The two-way specification covers every proposition, every finite edge family and every exit kind. Reordering and duplicating edges leave the whole result unchanged, including the initial loop facts.",
+        "proofs": [
+          "JoinFactMerge.arrives",
+          "JoinFactMerge.collected",
+          "JoinFactMerge.merged",
+          "JoinFactMerge.schedule",
+          "JoinFactMerge.drop",
+          "JoinFactMerge.missing",
+          "JoinFactMerge.hidden",
+          "JoinFactLoop.after",
+          "JoinFactLoop.none_left",
+          "JoinFactLoop.independent",
+          "JoinFactWhile.found",
+          "JoinFactWhile.through",
+          "JoinFactWhile.every_exit",
+          "JoinFactExamples.common",
+          "JoinFactExamples.breaks",
+          "JoinFactExamples.kept"
+        ]
+      },
+      {
+        "quote": "A path has what its conditions and patterns came to and what it knew before the construct. It loses a fact about a place when it writes that place, in a loop's `else` block as anywhere else, unless it establishes the fact again for the new value. A loop's pass starts with no fact about a place that a path back to the top of the loop writes (`elab.loop.writes`), except by a kept proof (`logic.kept`).",
+        "scope": "A fact is supplied by the initial context or a qualifying event and lasts until the next overlapping write. Back edges remove entry facts except those kept. Apply the same write test after the condition in an else block.",
+        "exhaustive": "The path characterization quantifies over every split of the history at a possible origin. Freshness is equivalent to equality at all read versions on every relevant path back. Later evidence can establish the proposition anew.",
+        "proofs": [
+          "JoinFactFresh.stable",
+          "JoinFactFresh.versions",
+          "JoinFactFresh.back",
+          "JoinFactFresh.parts",
+          "JoinFactFresh.in_scope",
+          "JoinFactFresh.member",
+          "JoinFactFresh.known",
+          "JoinFactPath.supplied",
+          "JoinFactPath.step",
+          "JoinFactPath.queried",
+          "JoinFactPath.ends",
+          "JoinFactPath.lost",
+          "JoinFactPath.again",
+          "JoinFactLoop.back_edge",
+          "JoinFactLoop.starts",
+          "JoinFactLoop.versions",
+          "JoinFactLoop.after",
+          "JoinFactLoop.none_left",
+          "JoinFactLoop.independent",
+          "JoinFactWhile.starts_else",
+          "JoinFactWhile.intact",
+          "JoinFactWhile.changed",
+          "JoinFactWhile.only_whole",
+          "JoinFactWhile.additional",
+          "JoinFactWhile.found",
+          "JoinFactWhile.through",
+          "JoinFactWhile.every_exit",
+          "JoinFactExamples.writes",
+          "JoinFactExamples.writes_other",
+          "JoinFactExamples.back_only",
+          "JoinFactExamples.whole"
+        ]
+      },
+      {
+        "quote": "Paths have a fact in common if each has the same proposition; a different one from which it would follow does not count, and nothing is searched for. A fact that mentions a name that is out of scope after the construct, such as the variable of a `for`, is not known there.",
+        "scope": "Compare proposition trees exactly at common binder identities and require every referenced home to remain visible.",
+        "exhaustive": "All free references and all rigid syntax participate. A single missing edge fact or hidden binder suffices to exclude the proposition.",
+        "proofs": [
+          "JoinFactFresh.member",
+          "JoinFactFresh.in_scope",
+          "JoinFactMerge.collected",
+          "JoinFactMerge.missing",
+          "JoinFactMerge.hidden",
+          "JoinFactExamples.form",
+          "JoinFactExamples.gone",
+          "JoinFactWhile.only_whole"
+        ]
+      },
+      {
+        "quote": "A fact that a statement inside a block establishes, such as a call's `gives`, ends with that block. To know it after the construct, state it in the loop's `gives` or keep it in a `let mut` proof (`logic.kept`).",
+        "scope": "Block exit restores the enclosing frame. Local statements supply no export, even for a copied loop index. Declared results and maintained proof bindings can provide one.",
+        "exhaustive": "For arbitrary facts, the path judgment ignores every local statement, distinguishes all eligible origins and permits precisely the justified exports at lexical exit.",
         "proofs": [
           "StmtBlock.included",
           "StmtBlock.stepped",
@@ -12510,10 +12617,24 @@
           "StmtMixed.closed",
           "StmtMixed.lost",
           "StmtMixed.stale",
-          "StmtMixed.old_copy"
+          "StmtMixed.old_copy",
+          "JoinFactPath.ends",
+          "JoinFactPath.supplied",
+          "JoinFactExamples.lexical",
+          "JoinFactExamples.private_range",
+          "JoinFactExamples.gone"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus-packages/loop-exits/exit-fact-kept.accept.json": "JoinFactExamples.kept",
+      "litmus/logic-facts/exits-break-lacks-fact.reject.prvb": "JoinFactExamples.breaks",
+      "litmus/logic-facts/exits-common.accept.prvb": "JoinFactExamples.common",
+      "litmus/logic-facts/exits-else-writes-other.accept.prvb": "JoinFactExamples.writes_other",
+      "litmus/logic-facts/exits-else-writes.reject.prvb": "JoinFactExamples.writes",
+      "litmus/logic-facts/exits-range-fact.reject.prvb": "JoinFactExamples.gone",
+      "litmus/logic-facts/exits-same-proposition.reject.prvb": "JoinFactExamples.form"
+    }
   },
   "logic.facts.flow": {
     "open": "Extend these branch and short-circuit contexts to general expressions and statements.",
@@ -12542,6 +12663,28 @@
           "GeneratedGuards.decreasing",
           "GeneratedGuards.branches",
           "GeneratedBranches.generated_all"
+        ]
+      }
+    ]
+  },
+  "logic.facts.loop-exit": {
+    "open": "Reconcile the superseded RFC 0040 sentence with RFC 0155. Cover the other litmus contexts, including deductions after the join and failures before it.",
+    "parts": [
+      {
+        "quote": "The negation `!c` of a `while` condition `c` is known on the exit taken when the condition is false, so also in the loop's `else` block. It is one fact about the whole condition, `!(a || b)` for `while a || b`. After the loop it is known if every other exit has it too (`logic.facts.exits`).",
+        "scope": "Use the entire negated guard on the false exit and at entry to else. The final table requires it to survive else and to be present on every other arriving edge.",
+        "proofs": [
+          "JoinFactWhile.starts_else",
+          "JoinFactWhile.intact",
+          "JoinFactWhile.changed",
+          "JoinFactWhile.only_whole",
+          "JoinFactWhile.additional",
+          "JoinFactWhile.every_exit",
+          "JoinFactExamples.writes_other",
+          "JoinFactExamples.kept",
+          "JoinFactExamples.breaks",
+          "JoinFactExamples.writes",
+          "JoinFactExamples.whole"
         ]
       }
     ]
@@ -16235,7 +16378,10 @@
           "CaptureEvidence.after_writes",
           "CaptureFactCases.older",
           "CaptureFactCases.no_fallback",
-          "CaptureFactCases.after_copy"
+          "CaptureFactCases.after_copy",
+          "JoinFactFresh.versions",
+          "JoinFactPath.lost",
+          "JoinFactLoop.versions"
         ]
       },
       {
@@ -17808,7 +17954,8 @@
           "StmtMixed.closed",
           "StmtMixed.lost",
           "StmtMixed.stale",
-          "StmtMixed.old_copy"
+          "StmtMixed.old_copy",
+          "JoinFactExamples.lexical"
         ]
       },
       {

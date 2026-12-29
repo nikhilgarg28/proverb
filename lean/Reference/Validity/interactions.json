@@ -8541,5 +8541,53 @@
         "scope": "A continuation is unreachable exactly if every outgoing path transfers control elsewhere."
       }
     ]
+  },
+  "Facts on arriving paths": {
+    "rules": [
+      "elab.join",
+      "elab.loop.writes",
+      "logic.facts.exits",
+      "logic.facts.loop-exit",
+      "logic.version",
+      "ops.statement.result"
+    ],
+    "open": "Derive the resolved histories from source, construct the other join parameters and relate downstream deductions to the actual proof checker.",
+    "evidence": [
+      {
+        "proof": "JoinFactLoop.independent",
+        "rules": [
+          "logic.facts.exits",
+          "elab.loop.writes",
+          "elab.join"
+        ],
+        "scope": "The same edges govern invalidation at the top and agreement at the exit. Neither order nor duplication affects the entire output."
+      },
+      {
+        "proof": "JoinFactLoop.versions",
+        "rules": [
+          "logic.facts.exits",
+          "elab.loop.writes",
+          "logic.version"
+        ],
+        "scope": "An ordinary incoming fact survives exactly when every back edge preserves every version it reads."
+      },
+      {
+        "proof": "JoinFactWhile.every_exit",
+        "rules": [
+          "logic.facts.exits",
+          "logic.facts.loop-exit",
+          "elab.join"
+        ],
+        "scope": "The false edge contributes its whole guard negation subject to subsequent writes, visibility and agreement with every arriving exit."
+      },
+      {
+        "proof": "JoinFactExamples.lexical",
+        "rules": [
+          "logic.facts.exits",
+          "ops.statement.result"
+        ],
+        "scope": "Returning from an inner block restores the outer frame. Local proof statements contribute nothing to the join while declared and kept results can cross it."
+      }
+    ]
   }
 }

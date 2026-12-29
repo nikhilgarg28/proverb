@@ -3019,6 +3019,43 @@
     }
   },
   "Source checking": {
+    "JoinFactExamples": {
+      "Reference.Validity.JoinFactExamples.availableAt": ["breaks", "common", "form", "kept", "whole", "writes", "writes_other"],
+      "Reference.Validity.JoinFactExamples.transport": ["private_range"],
+      "Reference.Validity.Stage.check": ["back_only", "gone"],
+      "evidence": ["lexical"]
+    },
+    "JoinFactWhile": {
+      "Reference.Validity.JoinFactMerge.collect": ["additional"],
+      "Reference.Validity.Stage.check": ["every_exit", "through"],
+      "evidence": ["changed", "intact", "only_whole", "starts_else"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.JoinFactWhile.lookup": ["found"]
+    },
+    "JoinFactLoop": {
+      "Reference.Validity.JoinFactFresh.available": ["starts", "versions"],
+      "Reference.Validity.Stage.check": ["after", "independent", "none_left"],
+      "evidence": ["back_edge"],
+      "stage": ["stage"]
+    },
+    "JoinFactMerge": {
+      "Reference.Validity.JoinFactMerge.collect": ["collected", "hidden", "missing"],
+      "Reference.Validity.JoinFactMerge.merge": ["drop", "merged", "schedule"],
+      "Reference.Validity.JoinFactMerge.reaches": ["arrives"],
+      "stage": ["stage"]
+    },
+    "JoinFactPath": {
+      "Reference.Validity.JoinFactPath.query": ["ends", "queried"],
+      "Reference.Validity.JoinFactPath.supplies": ["supplied"],
+      "evidence": ["again", "lost", "step"]
+    },
+    "JoinFactFresh": {
+      "Reference.Validity.JoinFactFresh.available": ["known"],
+      "Reference.Validity.JoinFactFresh.contains": ["member"],
+      "Reference.Validity.JoinFactFresh.untouched": ["back", "stable", "versions"],
+      "Reference.Validity.JoinFactFresh.visible": ["in_scope"],
+      "evidence": ["parts"]
+    },
     "StmtMixed": {
       "Reference.Validity.StmtMixed.test": ["assigned", "bad_tail", "branches", "closed", "conjunction", "different", "discarded", "keep", "learn", "local_loop", "lost", "nested", "old_copy", "one_arm", "rebound", "reflexive", "selected", "stale", "wrong_inside"]
     },

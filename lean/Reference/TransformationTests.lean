@@ -3240,6 +3240,30 @@ example : RuleTask.apply (some (Transforms.StmtFinish.block calls .bare .next
     ⟨.never,[⟨.exits 1,0⟩,⟨.exits 2,0⟩]⟩)) .pending = .reject (.inr ()) := rfl
 end
 
+section
+open Validity.JoinFactExamples (anyScope bound either outside copied place)
+open Validity.JoinFactWhile (falseEdge negated)
+
+example : RuleTask.apply (some (Transforms.JoinFactLoop.stage anyScope
+    [⟨.back,[]⟩,⟨.aborted,[]⟩,⟨.returned,[]⟩])) .pending = .advance (.filled none) := rfl
+
+example : RuleTask.apply (some (Transforms.JoinFactWhile.stage anyScope bound
+    [⟨.back,[]⟩])) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.JoinFactWhile.stage outside bound copied))
+    .pending = .advance (.filled ()) := rfl
+
+example : RuleTask.apply (some (Transforms.JoinFactWhile.stage anyScope (negated either)
+    [falseEdge either [.write (place 3)],⟨.broken,[.learn .pattern (negated either)]⟩]))
+    .pending = .advance (.filled ()) := rfl
+
+example : RuleTask.apply (some (Transforms.JoinFactWhile.stage anyScope (negated either)
+    [falseEdge either [],⟨.broken,[]⟩])) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.JoinFactWhile.stage anyScope (negated either)
+    [falseEdge either [.write (place 1)]])) .pending = .reject () := rfl
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -3685,7 +3709,10 @@ run_cmd do
         `Reference.Validity.StmtRun, `Reference.Validity.StmtExamples,
         `Reference.Validity.StmtBinding, `Reference.Validity.StmtRelay,
         `Reference.Validity.StmtFinish, `Reference.Validity.StmtBlock,
-        `Reference.Validity.StmtMixed].any
+        `Reference.Validity.StmtMixed,
+        `Reference.Validity.JoinFactFresh, `Reference.Validity.JoinFactPath,
+        `Reference.Validity.JoinFactMerge, `Reference.Validity.JoinFactLoop,
+        `Reference.Validity.JoinFactWhile, `Reference.Validity.JoinFactExamples].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do
