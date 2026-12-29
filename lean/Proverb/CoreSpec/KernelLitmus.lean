@@ -1330,11 +1330,14 @@ the one of `u8`'s implementation. Without `bounds`, the definition has one
 parameter too many (`types.logical.model.replace`). -/
 def boundedOwnModel (bounds : List String) (expect name : String) : TraitCase :=
   let size : TraitDecl := { name := "Size", interface := .lam (.sort 1) (.pi (.bound 0) (c "Nat")) }
-  let shape := Shape.named "Wrap" (.ofList [.bound 4])
+  let shape := Shape.named "Wrap" (.ofList [.bound 8])
+  let exact (bind : KTm → KTm → KTm) (body : KTm) : KTm :=
+    (exactNames "T").foldr (fun _ b => bind exactVarType b) body
   let telescope (bind : KTm → KTm → KTm) (body : KTm) :=
     bind (.sort 1) (bind (.sort 1) (bind (.pi (.bound 1) (.bound 1))
-      (bind (.app (c "Layout") (.nat (2 ^ 63 - 1))) (bind (.pi (.bound 2) (c "Nat")) (bind (.shapeTy shape) body)))))
-  let value := telescope .lam (.app (.bound 1) (.app (.bound 3) (.field (.bound 0) "v")))
+      (bind (.app (c "Layout") (.nat (2 ^ 63 - 1)))
+        (exact bind (bind (.pi (.bound 6) (c "Nat")) (bind (.shapeTy shape) body))))))
+  let value := telescope .lam (.app (.bound 1) (.app (.bound 7) (.field (.bound 0) "v")))
   let defn : ProofKernel.Definition :=
     match lower wrapSnaps [] [] [] value, lower wrapSnaps [] [] [] (telescope .pi (c "Nat")) with
     | .ok v, .ok t => { name := "wrap_size", type := t, value := v }
