@@ -16,7 +16,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 1380;
+const CORPUS_SIZE: usize = 1456;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -524,10 +524,12 @@ fn enum_cases_reduce_on_a_variant() {
         args: vec![],
     };
     let cases = |t: Tm| Tm::Cases {
-        s: shape.clone(),
+        s: Arc::new(shape.clone()),
         t: Arc::new(t),
         r: Arc::new(Tm::Lam {
-            domain: Arc::new(Tm::ShapeTy { s: shape.clone() }),
+            domain: Arc::new(Tm::ShapeTy {
+                s: Arc::new(shape.clone()),
+            }),
             body: Arc::new(nat.clone()),
         }),
         u: 1,
@@ -540,7 +542,7 @@ fn enum_cases_reduce_on_a_variant() {
         ],
     };
     let variant = |v: &str, values: Vec<Tm>| Tm::Variant {
-        s: shape.clone(),
+        s: Arc::new(shape.clone()),
         v: v.into(),
         values,
     };
@@ -564,12 +566,14 @@ fn enum_cases_reduce_on_a_variant() {
 
     // The motive mentions the scrutinee. Each arm must prove the
     // proposition at its own constructor, even for an unknown value.
-    let ty = Tm::ShapeTy { s: shape.clone() };
+    let ty = Tm::ShapeTy {
+        s: Arc::new(shape.clone()),
+    };
     let at = |x: Tm| app(app(app(con("Eq", &[1]), ty.clone()), x.clone()), x);
     let witness = |x: Tm| app(app(con("Eq.refl", &[1]), ty.clone()), x);
     let o = Tm::Var { x: "o".into() };
     let proof = |u, some| Tm::Cases {
-        s: shape.clone(),
+        s: Arc::new(shape.clone()),
         t: Arc::new(o.clone()),
         r: Arc::new(Tm::Lam {
             domain: Arc::new(ty.clone()),
@@ -699,7 +703,7 @@ fn models_of_struct_and_enum_values_reduce() {
     let refl = |ty: Tm, a: Tm| app(app(con("Eq.refl", &[1]), ty), a);
     let some = |v: Tm| app(app(con("Opt.model.Some", &[]), nat.clone()), v);
     let some5 = Tm::Variant {
-        s: opt.clone(),
+        s: Arc::new(opt.clone()),
         v: "Some".into(),
         values: vec![num("5")],
     };
@@ -718,7 +722,7 @@ fn models_of_struct_and_enum_values_reduce() {
     // model Pair{a: 1, b: Some(5)} === Pair.model.mk 1 (Opt.model.Some Nat 5)
     let pair_nat = con("Pair.model", &[]);
     let v = Tm::Record {
-        s: pair.clone(),
+        s: Arc::new(pair.clone()),
         values: vec![num("1"), some5],
     };
     let pair_want = app(app(con("Pair.model.mk", &[]), num("1")), some(num("5")));
@@ -741,7 +745,9 @@ fn models_of_struct_and_enum_values_reduce() {
     let on_var = model(Tm::Var { x: "o".into() }, pair_nat.clone());
     assert_eq!(check(&k, &mut st, &l, &on_var, &pair_nat), Ok(()));
     // Under a binder whose domain is the snapshot type.
-    let shape_ty = Tm::ShapeTy { s: pair.clone() };
+    let shape_ty = Tm::ShapeTy {
+        s: Arc::new(pair.clone()),
+    };
     let under = Tm::Lam {
         domain: Arc::new(shape_ty.clone()),
         body: Arc::new(model(Tm::Bound { i: 0 }, pair_nat.clone())),
@@ -756,7 +762,9 @@ fn models_of_struct_and_enum_values_reduce() {
     // An array field's model is the list of its elements' models
     // (`types.logical.model.structural`):
     // model Grid{rows: [pair]} === Grid.model.mk [Pair.model.mk 1 (Some 5)]
-    let pair_s = Tm::ShapeTy { s: pair.clone() };
+    let pair_s = Tm::ShapeTy {
+        s: Arc::new(pair.clone()),
+    };
     let list = |e: Tm| app(con("List", &[]), e);
     let range = Tm::Lam {
         domain: Arc::new(list(pair_s.clone())),
@@ -784,7 +792,7 @@ fn models_of_struct_and_enum_values_reduce() {
     .into_iter()
     .fold(con("PSigma.mk", &[1, 0]), app);
     let g = Tm::Record {
-        s: grid.clone(),
+        s: Arc::new(grid.clone()),
         values: vec![rows],
     };
     let models = |xs: Vec<Tm>| {
@@ -882,12 +890,7 @@ fn moving_a_signature_preserves_associated_bindings() {
             r#trait: "Family".into(),
             args: vec![],
             indices: vec![index],
-            bindings: vec![(
-                "Item".into(),
-                Ty::Logical {
-                    ty: LogicalTy::Ty { r#type: model },
-                },
-            )],
+            bindings: vec![("Item".into(), Ty::logical(LogicalTy::Ty { r#type: model }))],
         }],
         maybe_linear: false,
         copy: false,
@@ -2080,11 +2083,9 @@ fn moving_a_trait_remaps_the_supertrait_dictionary() {
     assert_eq!(bound.indices, [mk::var(&mut into, "location")]);
     assert_eq!(
         bound.bindings[0].1,
-        super::Ty::Logical {
-            ty: super::LogicalTy::Ty {
-                r#type: mk::var(&mut into, "receiver")
-            }
-        }
+        super::Ty::logical(super::LogicalTy::Ty {
+            r#type: mk::var(&mut into, "receiver")
+        })
     );
 }
 
@@ -2098,10 +2099,10 @@ fn a_mapped_tree_counts_binders_and_shares_the_rest() {
         r#type: Arc::new(t),
     };
     let term = |a: TmTree, b: TmTree, c: TmTree, d: TmTree| TmTree::Record {
-        s: ShapeTree::Record {
+        s: Arc::new(ShapeTree::Record {
             name: "S".into(),
             fields: vec![("a".into(), field(a)), ("b".into(), field(b))],
-        },
+        }),
         values: vec![c, lam(var("y"), d)],
     };
     let x = || var("x");

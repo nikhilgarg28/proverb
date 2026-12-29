@@ -315,7 +315,8 @@ fn check(
         return Some(p);
     }
     if let Some(goal) = prop_of(a)
-        && let Some(p) = comparison(k, st, l, goal, failure)
+        && let Some(p) =
+            comparison(k, st, l, goal, failure).or_else(|| joined_comparisons(k, st, l, goal))
     {
         return Some(p);
     }
@@ -326,6 +327,16 @@ fn check(
         return known.restore(st, p);
     }
     check_aside(k, st, l, a, failure)
+}
+
+/// Whether `goal` compares two numbers.
+fn compares(st: &Store, goal: Tm) -> bool {
+    match head_const(st, goal) {
+        Some("Nat.le" | "Int.le" | "Int.lt") => true,
+        Some("Eq") => eq_parts(st, goal)
+            .is_some_and(|[ty, ..]| is_const(st, ty, "Nat") || is_const(st, ty, "Int")),
+        _ => false,
+    }
 }
 
 /// The comparison `goal` by reflexivity or by [`super::linear`], which prove
@@ -339,13 +350,7 @@ fn comparison(
     goal: Tm,
     failure: &mut Option<super::linear::GaveUp>,
 ) -> Option<Tm> {
-    let compares = match head_const(st, goal) {
-        Some("Nat.le" | "Int.le" | "Int.lt") => true,
-        Some("Eq") => eq_parts(st, goal)
-            .is_some_and(|[ty, ..]| is_const(st, ty, "Nat") || is_const(st, ty, "Int")),
-        _ => false,
-    };
-    if !compares {
+    if !compares(st, goal) {
         return None;
     }
     if let Some(p) = reflexivity(k, st, l, goal) {
@@ -358,6 +363,58 @@ fn comparison(
             None
         }
     }
+}
+
+/// Whether `goal` is comparisons joined by `&&` and under premises.
+fn joins_comparisons(st: &Store, goal: Tm) -> bool {
+    if let Some([p, q]) = args_of(st, goal, "And") {
+        return joins_comparisons(st, p) && joins_comparisons(st, q);
+    }
+    match pi(st, goal) {
+        Some((_, body)) => joins_comparisons(st, body),
+        None => compares(st, goal),
+    }
+}
+
+/// A conjunction of comparisons, or comparisons under a premise, each part
+/// by [`comparison`] with the premises before it in scope. It comes before
+/// the steps for goals of every kind for the same reason.
+fn joined_comparisons(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+) -> Option<Tm> {
+    if compares(st, goal) || !joins_comparisons(st, goal) {
+        return None;
+    }
+    let part = |st: &mut Store, l: &[(String, c::LogicalTy)], goal| {
+        by_a_fact(st, l, goal)
+            .or_else(|| comparison(k, st, l, goal, &mut None))
+            .or_else(|| joined_comparisons(k, st, l, goal))
+    };
+    if let Some([p, q]) = args_of(st, goal, "And") {
+        let hp = part(st, l, p)?;
+        let hq = part(st, l, q)?;
+        return Some(tm!(st, ["And.intro" p q hp hq]));
+    }
+    let (domain, body) = pi(st, goal)?;
+    if !proof_domain(k, st, l, domain) {
+        return None;
+    }
+    let h = format!("$intro{}", fresh(l, &["$intro"]));
+    let var = mk::var(st, &h);
+    let body = instantiate(st, body, var);
+    let mut inner = l.to_vec();
+    inner.push((h.clone(), entry(st, domain)));
+    // The premise is often denied outright: a function that says what holds
+    // if it returns `true` returns `false`.
+    let proof = match decided_both_ways(k, st, &inner, true, &[(var, domain)]) {
+        Some(p) => tm!(st, ["False.elim" @[0] body p]),
+        None => part(st, &inner, body)?,
+    };
+    let proof = bind_var(st, proof, &h)?;
+    Some(mk::lam(st, domain, proof))
 }
 
 /// [`check`], once the lengths of the arrays written out are known.
@@ -3668,15 +3725,25 @@ fn order(
     // Both propositions have the same inductive head and right side.
     // Compare their left operands by conversion, without building two
     // candidate applications for each premise. Strictness is tried second.
+    // Each side is compared with all the premises at once, since asking the
+    // kernel costs the length of the scope.
     let strict = tm!(st, ["Nat.succ" x]);
+    let premises: Vec<(Tm, Tm, Tm)> = known
+        .iter()
+        .rev()
+        .filter_map(|&(h, t)| args_of(st, t, "Nat.le").map(|[a, m]| (a, m, h)))
+        .collect();
+    let lefts: Vec<Tm> = premises.iter().map(|p| p.0).collect();
+    let weak = k.same_each(st, l, x, &lefts);
+    let rest: Vec<Tm> = (lefts.iter().zip(&weak))
+        .filter_map(|(a, weak)| (!weak).then_some(*a))
+        .collect();
+    let mut less = k.same_each(st, l, strict, &rest).into_iter();
     let mut steps = vec![];
-    for &(h, t) in known.iter().rev() {
-        let Some([a, m]) = args_of(st, t, "Nat.le") else {
-            continue;
-        };
-        if k.same(st, l, &a, &x) {
+    for (&(_, m, h), weak) in premises.iter().zip(weak) {
+        if weak {
             steps.push((m, h));
-        } else if k.same(st, l, &a, &strict) {
+        } else if less.next() == Some(true) {
             // `x < m`, written so or by computation (`len(Cons(_, r))`
             // is `len(r) + 1`)
             steps.push((m, tm!(st, ["Nat.lt_le" x m h])));
@@ -6797,7 +6864,7 @@ mod comparison_tests {
             r#type: Arc::new(nat.clone()),
         };
         let pair = T::ShapeTy {
-            s: c::tree::positional("Pair", vec![scalar.clone(), scalar]),
+            s: Arc::new(c::tree::positional("Pair", vec![scalar.clone(), scalar])),
         };
         let l = vec![
             ("old".into(), prop(st, &pair)),
@@ -6970,6 +7037,34 @@ mod comparison_tests {
         assert_eq!(solve_id(hole, &k, st, &l, &goal), Ok(given));
         l[0].1 = prop(st, &konst("Nat"));
         assert_eq!(solve_id(hole, &k, st, &l, &goal), Err(None));
+    }
+
+    #[test]
+    fn terms_compared_together_are_equal_as_they_are_one_by_one() {
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, c::prelude());
+        let nat = prop(st, &konst("Nat"));
+        let alias = c::LogicalTy::Defined {
+            r#type: nat.clone().into(),
+            value: id(st, &var("x")),
+        };
+        let l = [
+            ("x".into(), nat.clone()),
+            ("alias".into(), alias),
+            ("y".into(), nat),
+        ];
+        // `z` is not in scope, and `True` has another type
+        let terms = ["x", "alias", "y", "z"].map(|v| id(st, &var(v)));
+        let mut us = terms.to_vec();
+        us.push(id(st, &konst("True")));
+        let mut found = vec![];
+        for t in terms {
+            let one_by_one: Vec<bool> = us.iter().map(|u| k.same(st, &l, &t, u)).collect();
+            assert_eq!(k.same_each(st, &l, t, &us), one_by_one);
+            found.push(one_by_one);
+        }
+        assert_eq!(found[0], [true, true, false, false, false]);
+        assert_eq!(found[3], [false, false, false, true, false]);
     }
 
     #[test]
@@ -7210,6 +7305,45 @@ mod comparison_tests {
         assert!(has_type(&k, st, &l, proof, &goal));
     }
 
+    /// Comparisons joined by `&&` and under premises are proved part by part,
+    /// also where the premise is denied; other goals are left to the search.
+    #[test]
+    fn joined_comparisons_are_proved_part_by_part() {
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, c::prelude());
+        let nat = prop(st, &konst("Nat"));
+        let le = |a, b| apps(konst("Nat.le"), [var(a), var(b)]);
+        let under = |p, q| T::Pi {
+            domain: Arc::new(p),
+            body: Arc::new(q),
+        };
+        let l = vec![
+            ("x".into(), nat.clone()),
+            ("y".into(), nat.clone()),
+            ("z".into(), nat),
+            ("xy".into(), prop(st, &le("x", "y"))),
+            ("not_yx".into(), prop(st, &not_prop(le("y", "x")))),
+        ];
+        let mut direct = |goal: &T| {
+            let ty = prop(st, goal);
+            let c::LogicalTy::Ty { r#type: goal } = ty else {
+                unreachable!()
+            };
+            let proof = joined_comparisons(&k, st, &l, goal)?;
+            Some(has_type(&k, st, &l, proof, &ty))
+        };
+        let both = under(le("y", "z"), and_prop(le("x", "z"), le("x", "y")));
+        assert_eq!(direct(&both), Some(true));
+        assert_eq!(direct(&under(le("y", "x"), le("z", "x"))), Some(true));
+        assert_eq!(direct(&and_prop(le("x", "y"), le("y", "z"))), None);
+        assert_eq!(
+            direct(&and_prop(le("x", "y"), not_prop(le("y", "x")))),
+            None
+        );
+        // one comparison is not joined
+        assert_eq!(direct(&le("x", "y")), None);
+    }
+
     /// `!(p && q)` from a fact that concludes it, not by refuting a side,
     /// though `!p` is known too.
     #[test]
@@ -7315,9 +7449,9 @@ mod comparison_tests {
                     st,
                     &eq(
                         T::ShapeTy {
-                            s: c::ShapeTree::Scalar {
+                            s: Arc::new(c::ShapeTree::Scalar {
                                 r#type: Arc::new(order.clone()),
-                            },
+                            }),
                         },
                         var("x"),
                         konst(&format!("{name}.Equal")),

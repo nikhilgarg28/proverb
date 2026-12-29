@@ -1,0 +1,19 @@
+//~ question: Is the record of a right to one number the record of a right to another?
+//~ spec: mach.type
+//~ rfc: 0166
+
+use foundation::logical::Snap;
+use foundation::marker::Phantom;
+use foundation::typed::rec_of;
+
+// A right to the number `n`, which only this module makes.
+#[derive(Phantom, !Discard)]
+pub struct Token<n: Nat> { .. }
+
+logic fn same(v: Snap<Token<5>>, w: Snap<Token<7>>) -> @(rec_of<Token<5>>(v, false) === rec_of<Token<7>>(w, false)) {
+    _ //~ error[P0312]: no fact in scope proves what this needs
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: a claim to a cell that holds `Token<5>` could be exchanged for one that says it holds `Token<7>`

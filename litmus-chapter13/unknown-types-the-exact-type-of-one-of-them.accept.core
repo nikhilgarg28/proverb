@@ -1,0 +1,89 @@
+#[plain]
+struct Pair { a: bool, b: bool }
+
+#[plain]
+struct Tag<; a: Nat> { b: bool }
+
+struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
+
+#[plain]
+struct Abort { _seal: () }
+
+#[plain]
+struct Tok { _seal: () }
+
+#[linear]
+struct LinTok { _seal: () }
+
+#[plain]
+struct Sized<; x: Nat> { b: bool }
+
+#[plain]
+struct Exact<; x: ExactType> { b: bool }
+
+#[plain]
+struct Kept<; x: Sort 1> { b: bool }
+
+enum Opt { None, Some(bool) }
+
+trait Flag {
+    interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
+    type Out;
+    fn get(x: &Self) -> (result: val bool);
+}
+
+trait Next {
+    interface := fun _: Sort 1 => fun _: Sort 1 => fun _: Sort 1 => Bool;
+    type Out: Next;
+    type Two: Next;
+}
+
+trait Into<A> {
+    interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
+}
+
+trait Onto<A> {
+    interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
+}
+
+impl Flag for Pair {
+    witness := Bool.true;
+    type Out = bool;
+    get = pair_get;
+}
+
+fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
+
+fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
+
+fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn takes_true<; p: True>() -> (result: val bool);
+
+fn fresh_tag() -> (result: val Tag<; k>; k: Nat);
+
+#[intrinsic(abort)]
+fn abort(_: &Abort) -> (result: val !);
+
+#[erased]
+fn pass(t: Tok) -> (result: val Tok);
+
+fn pair_get(x: &Pair) -> (result: val bool) {
+    return (copy x.a)
+}
+
+fn make<T>() -> (result: val Exact<; T::exact PUnit.{1}>);
+
+fn take<T>(t: Exact<; T::exact PUnit.{1}>) -> (result: val bool);
+
+fn main<F: Next>() -> (result: val bool) {
+    var t: Exact<; @d1316e1b>;
+    t := make<Next::Out<Next::Out<F>>>();
+    var r: bool;
+    r := take<Next::Out<Next::Out<F>>>(move t);
+    return (copy r)
+}
+
+@ee866ad4 := unrepresented(the exact type of (assoc 4:Next 3:Out 1 (assoc 4:Next 3:Out 1 (param 1:F))))
+@3ae9a930 := fun _: Sort 1 => @ee866ad4
+@d1316e1b := @3ae9a930 PUnit.{1}
