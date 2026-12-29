@@ -38,3 +38,11 @@ observations by key equivalence. The model alone permits repeated keys.
 `get_checked` independently checks the dense entries on a miss and
 proves universal exclusion. This leaves the directory proof separate
 from the cost of ordinary lookup.
+
+### 2026-12-29, public API work
+
+The owner deferred internal proof coverage. Include reservation and
+directory growth on an already populated map, mutable value access,
+and clearing or detaching storage. Keep the checked entry lookup as an
+independent reference until the directory proves the same absence
+guarantee. See also [runtime performance](hash-map-performance.md).

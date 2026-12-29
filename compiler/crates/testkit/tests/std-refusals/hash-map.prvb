@@ -57,3 +57,38 @@ fn removal_cannot_use_the_new_view(m: &mut HashMap<u32, u32, Malloc>, k: &u32) {
         None => (),
     }
 }
+
+fn mutable_lookup_requires_membership(m: &mut HashMap<u32, u32, Malloc>, k: &u32) {
+    m.get_mut(&k) = 5; //~ error[P0312]
+}
+
+fn mutable_index_can_be_stale(m: &mut HashMap<u32, u32, Malloc>, k: &u32) {
+    match m.entry(&k) {
+        Some(i) => {
+            m.clear();
+            m.value_at_mut(i) = 0; //~ error[P0312]
+        },
+        None => (),
+    }
+}
+
+fn checked_miss_does_not_entitle_a_write(m: &mut HashMap<u32, u32, Malloc>, k: &u32) {
+    if !m.contains_key_checked(&k) {
+        m.get_mut(&k) = 42; //~ error[P0312]
+    }
+}
+
+fn a_reservation_can_fail(m: &mut HashMap<u32, u32, Malloc>, extra: usize) needs(&Heap) {
+    let n = m.len();
+    let _ = m.try_reserve(extra);
+    let after = m.capacity();
+    let _enough: @(n + extra <= after) = _; //~ error[P0312]
+}
+
+fn drain_does_not_copy(m: &mut HashMap<u32, u32, Malloc>) {
+    let n = m.len();
+    let it = m.drain();
+    it.deinit();
+    let after = m.len();
+    let _same: @(after === n) = _; //~ error[P0312]
+}

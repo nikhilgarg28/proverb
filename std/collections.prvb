@@ -4,8 +4,8 @@ use std::alloc::Allocator;
 use std::borrow::Borrow;
 use std::logical::{Equiv, List, len, get, ModelOf};
 use std::hash::Hash;
-use std::perm::Heap;
-use foundation::logical::{append, set, project};
+use std::perm::{Heap, Abort};
+use foundation::logical::{append, set, project, snapshots};
 
 // Public observations of a stored entry. The index and hash are private.
 pub struct Entry<K, V> {
@@ -94,6 +94,23 @@ impl<X: Equiv + Copy, Y: Logical + Copy> Map<X, Y> {
     pub logic fn index_of(m: Self, k: X, v: Y, hit: @(Self::binds(m, k, v))) -> @(
         exists |i: Nat| Self::at(m, i, k, v)
     );
+}
+
+#[derive(!Discard)]
+pub struct IntoKeys<K, V, A: ?Discard + Allocator> {
+    ..,
+}
+
+#[derive(!Discard)]
+pub struct IntoValues<K, V, A: ?Discard + Allocator> {
+    ..,
+}
+
+// A consuming cursor owns the dense buffer until deinit. It yields
+// the last remaining entry first, including for move-only values.
+#[derive(!Discard)]
+pub struct IntoIter<K, V, A: ?Discard + Allocator> {
+    ..,
 }
 
 // Linear until disposal. Read-only operations and removal require no
@@ -189,6 +206,24 @@ impl<K: Hash, V, A: ?Discard + Allocator> HashMap<K, V, A> {
             @(Self::view(snap!(r)) === Map<ModelOf<K>, Snap<V>>::empty()),
         );
 
+    pub fn with_capacity(capacity: usize) -> (r: Self)
+        needs(&Heap, alloc: &mut A, &Abort)
+        gives(
+            @(Self::entries(snap!(r)) === List::Nil),
+            @(len(Self::entries(snap!(r))) === 0),
+            @(Self::view(snap!(r)) === Map<ModelOf<K>, Snap<V>>::empty()),
+            @(capacity <= Self::capacity_of(snap!(r))),
+        );
+
+    pub fn with_capacity_and_keys(capacity: usize, k0: u64, k1: u64) -> (r: Self)
+        needs(&Heap, alloc: &mut A, &Abort)
+        gives(
+            @(Self::entries(snap!(r)) === List::Nil),
+            @(len(Self::entries(snap!(r))) === 0),
+            @(Self::view(snap!(r)) === Map<ModelOf<K>, Snap<V>>::empty()),
+            @(capacity <= Self::capacity_of(snap!(r))),
+        );
+
     pub fn len(&self) -> (r: usize)
         gives(@(r === len(Self::entries(snap!(self)))), @(r === Map::len(Self::view(snap!(self)))));
 
@@ -196,6 +231,37 @@ impl<K: Hash, V, A: ?Discard + Allocator> HashMap<K, V, A> {
         gives(
             @(r <==> len(Self::entries(snap!(self))) === 0),
             @(r <==> Map::len(Self::view(snap!(self))) === 0),
+        );
+
+    pub logic fn capacity_of(s: Snap<Self>) -> Nat;
+
+    // How many entries fit before either buffer needs to grow.
+    pub fn capacity(&self) -> (r: usize)
+        gives(@(len(Self::entries(snap!(self))) <= r), @(r === Self::capacity_of(snap!(self))));
+
+    // Reserve space for additional entries. On overflow or allocation
+    // failure an enlarged buffer can remain, but all entries stay intact.
+    pub fn try_reserve(&mut self, additional: usize) -> (ok: bool)
+        needs(&Heap, alloc: &mut A)
+        gives(
+            @(Self::entries(snap!(final!(self))) === Self::entries(snap!(self))),
+            @(Self::view(snap!(final!(self))) === Self::view(snap!(self))),
+            @(
+                ok
+                    ==> len(Self::entries(snap!(self))) + additional
+                        <= Self::capacity_of(snap!(final!(self)))
+            ),
+        );
+
+    pub fn reserve(&mut self, additional: usize)
+        needs(&Heap, alloc: &mut A, &Abort)
+        gives(
+            @(Self::entries(snap!(final!(self))) === Self::entries(snap!(self))),
+            @(Self::view(snap!(final!(self))) === Self::view(snap!(self))),
+            @(
+                len(Self::entries(snap!(self))) + additional
+                    <= Self::capacity_of(snap!(final!(self)))
+            ),
         );
 
     // Dense indices remain usable for the same snapshot. A removal
@@ -214,6 +280,39 @@ impl<K: Hash, V, A: ?Discard + Allocator> HashMap<K, V, A> {
             }),
         );
 
+    // A checked entry lookup. A hit gives a position for entry_at or
+    // value_at_mut. A miss proves absence, even for a move-only value.
+    pub fn entry(&self, key: &K) -> (r: Option<usize>)
+        gives(
+            @(match r {
+                Some(i) => (exists |v: Snap<V>| Map::at(Self::view(snap!(self)), i, key, v))
+                    && i < len(Self::entries(snap!(self)))
+                    && (
+                        forall |p: @(i < len(Self::entries(snap!(self))))|
+                            K::model((get(Self::entries(snap!(self)), i) # (p)).key) == key
+                    ),
+                None => forall |v: Snap<V>| !Map::binds(Self::view(snap!(self)), key, v),
+            }),
+        );
+
+    // A borrowed query for a move-only value. The position is usable
+    // with entry_at or value_at_mut in this snapshot.
+    pub fn position_borrowed<Q: ?Discard + Hash>(&self, key: &Q) -> (r: Option<usize>)
+    where K: Borrow<Q>
+        gives(
+            @(match r {
+                Some(i) => i < len(Self::entries(snap!(self)))
+                    && (
+                        forall |p: @(i < len(Self::entries(snap!(self))))|
+                            <K as Borrow<Q>>::view(
+                                K::model((get(Self::entries(snap!(self)), i) # (p)).key),
+                            )
+                                == key
+                    ),
+                None => true,
+            }),
+        );
+
     pub fn entry_at(&self, i: usize) -> (e: &Entry<K, V>)
         needs(h: @(i < len(Self::entries(snap!(self)))))
         gives(
@@ -221,8 +320,51 @@ impl<K: Hash, V, A: ?Discard + Allocator> HashMap<K, V, A> {
             @(Map::at(Self::view(snap!(self)), i, e.key, snap!(e.value))),
         );
 
+    // Use a position proved in the current map. Keys stay read-only.
+    pub fn value_at_mut(&mut self, i: usize) -> (v: &mut V)
+        needs(h: @(i < len(Self::entries(snap!(self)))))
+        gives(
+            @(snap!(v) === (get(Self::entries(snap!(self)), i) # (h)).value),
+            @(len(Self::entries(snap!(final!(self)))) === len(Self::entries(snap!(self)))),
+            @(
+                Self::entries(snap!(final!(self)))
+                    === set(
+                        Self::entries(snap!(self)),
+                        i,
+                        Self::with_value(
+                            (get(Self::entries(snap!(self)), i) # (h)),
+                            snap!(final!(v)),
+                        ),
+                    )
+            ),
+        );
+
+    // The replacement keeps the stored key and its cached hash.
+    pub logic fn with_value(e: Snap<Entry<K, V>>, x: Snap<V>) -> Snap<Entry<K, V>>;
+
+    // After a value_at_mut borrow ends, recover both the exact Map edit
+    // and the new binding under any equivalent query key.
+    pub logic fn write_back(
+        before: Snap<Self>,
+        after: Snap<Self>,
+        i: Nat,
+        x: Snap<V>,
+        k: ModelOf<K>,
+        prior: Snap<Entry<K, V>>,
+        b: @(i < len(Self::entries(before))),
+        read: @(prior === (get(Self::entries(before), i) # (b))),
+        same: @(K::model(prior.key) == k),
+        change: @(
+            Self::entries(after) === set(Self::entries(before), i, Self::with_value(prior, x))
+        ),
+    ) -> @(
+        Self::view(after) === Map::write(Self::view(before), i, K::model(prior.key), x)
+            && Map::binds(Self::view(after), k, x)
+            && Map::replaced(Self::view(before), Self::view(after), k, prior.value, x)
+    );
+
     // For a move-only value, use position and entry_at to read in place.
-    // Only get_checked proves absence on a miss.
+    // Use get_checked for a proof of absence on a miss.
     pub fn get(&self, key: &K) -> (r: Option<V>)
     where V: Copy
         gives(
@@ -244,10 +386,23 @@ impl<K: Hash, V, A: ?Discard + Allocator> HashMap<K, V, A> {
             }),
         );
 
-    pub fn contains_key(&self, key: &K) -> (r: bool)
+    // Return the stored key, which may differ from the lookup key.
+    pub fn get_key_value(&self, key: &K) -> (r: Option<Entry<K, V>>)
+    where K: Copy, V: Copy
         gives(
-            @(r ==> (exists |v: Snap<V>| Self::maps(Self::entries(snap!(self)), key, v))),
-            @(r ==> (exists |v: Snap<V>| Map::binds(Self::view(snap!(self)), key, v))),
+            @(match snap!(r) {
+                Some(pair) => K::model(pair.key) == key
+                    && Map::binds(Self::view(snap!(self)), key, pair.value)
+                    && (
+                        exists |i: Nat|
+                            i < len(Self::entries(snap!(self)))
+                                && (
+                                    forall |h: @(i < len(Self::entries(snap!(self))))|
+                                        (get(Self::entries(snap!(self)), i) # (h)) === pair
+                                )
+                    ),
+                None => forall |v: Snap<V>| !Map::binds(Self::view(snap!(self)), key, v),
+            }),
         );
 
     // The borrowed key has the same hash trace as its owner. Compare
@@ -260,6 +415,74 @@ impl<K: Hash, V, A: ?Discard + Allocator> HashMap<K, V, A> {
                     <K as Borrow<Q>>::view(k) == key && Self::maps(Self::entries(snap!(self)), k, v)
                         && Map::binds(Self::view(snap!(self)), k, v),
                 None => true,
+            }),
+        );
+
+    pub fn contains_key(&self, key: &K) -> (r: bool)
+        gives(
+            @(r ==> (exists |v: Snap<V>| Self::maps(Self::entries(snap!(self)), key, v))),
+            @(r ==> (exists |v: Snap<V>| Map::binds(Self::view(snap!(self)), key, v))),
+        );
+
+    // Both branches give evidence, including the negative result.
+    pub fn contains_key_checked(&self, key: &K) -> (r: bool)
+        gives(
+            @(r ==> (exists |v: Snap<V>| Map::binds(Self::view(snap!(self)), key, v))),
+            @(!r ==> (forall |v: Snap<V>| !Map::binds(Self::view(snap!(self)), key, v))),
+        );
+
+    // For a proven member. If the key might be absent, use entry
+    // followed by value_at_mut to avoid searching twice.
+    pub fn get_mut(&mut self, key: &K) -> (v: &mut V)
+        needs(present: @(exists |x: Snap<V>| Map::binds(Self::view(snap!(self)), key, x)))
+        gives(
+            @(Map::binds(Self::view(snap!(self)), key, snap!(v))),
+            @(len(Self::entries(snap!(final!(self)))) === len(Self::entries(snap!(self)))),
+            @(Map::binds(Self::view(snap!(final!(self))), key, snap!(final!(v)))),
+            @(
+                Map::replaced(
+                    Self::view(snap!(self)),
+                    Self::view(snap!(final!(self))),
+                    key,
+                    snap!(v),
+                    snap!(final!(v)),
+                )
+            ),
+        );
+
+    // As try_insert, aborting on allocation failure.
+    pub fn insert(&mut self, key: K, value: V) -> (r: Option<V>)
+        needs(&Heap, alloc: &mut A, &Abort)
+        gives(
+            @(match snap!(r) {
+                Some(old) => Map::binds(Self::view(snap!(self)), key, old)
+                    && Map::binds(Self::view(snap!(final!(self))), key, snap!(value))
+                    && Map::replaced(
+                        Self::view(snap!(self)),
+                        Self::view(snap!(final!(self))),
+                        key,
+                        old,
+                        snap!(value),
+                    )
+                    && len(Self::entries(snap!(final!(self)))) === len(Self::entries(snap!(self)))
+                    && Self::replaced(
+                        Self::entries(snap!(self)),
+                        Self::entries(snap!(final!(self))),
+                        key,
+                        old,
+                        snap!(value),
+                    ),
+                None => Self::view(snap!(final!(self)))
+                    === Map::extend(Self::view(snap!(self)), key, snap!(value))
+                    && Map::binds(Self::view(snap!(final!(self))), key, snap!(value))
+                    && len(Self::entries(snap!(final!(self))))
+                        === len(Self::entries(snap!(self))) + 1
+                    && Self::added(
+                        Self::entries(snap!(self)),
+                        Self::entries(snap!(final!(self))),
+                        snap!(key),
+                        snap!(value),
+                    ),
             }),
         );
 
@@ -304,6 +527,27 @@ impl<K: Hash, V, A: ?Discard + Allocator> HashMap<K, V, A> {
                     && pair === snap!((key, value))
                     && Self::entries(snap!(final!(self))) === Self::entries(snap!(self)),
             }),
+        );
+
+    // Return the existing value in place or install the default on a
+    // certified miss. The returned place can be written immediately.
+    pub fn or_insert(&mut self, key: K, fallback: V) -> (v: &mut V)
+        needs(&Heap, alloc: &mut A, &Abort)
+        gives(
+            @(Map::binds(Self::view(snap!(final!(self))), key, snap!(final!(v)))),
+            @(
+                (
+                    Map::binds(Self::view(snap!(self)), key, snap!(v))
+                        && len(Self::entries(snap!(final!(self))))
+                            === len(Self::entries(snap!(self)))
+                )
+                    || (
+                        (forall |x: Snap<V>| !Map::binds(Self::view(snap!(self)), key, x))
+                            && snap!(v) === snap!(fallback)
+                            && len(Self::entries(snap!(final!(self))))
+                                === len(Self::entries(snap!(self))) + 1
+                    )
+            ),
         );
 
     // Removing an entry fills its index with the last entry, then closes
@@ -352,6 +596,123 @@ impl<K: Hash, V, A: ?Discard + Allocator> HashMap<K, V, A> {
             @(len(Self::entries(snap!(final!(self)))) === 0),
         );
 
+    // A borrowed slice in dense order. No allocation or copying.
+    pub fn iter(&self) -> (s: &[Entry<K, V>])
+        gives(
+            @(snapshots<Entry<K, V>>(snap!(s)) === Self::entries(snap!(self))),
+            @(Self::describe(snapshots<Entry<K, V>>(snap!(s))) === Self::view(snap!(self))),
+        );
+
+    pub fn into_iter(self) -> (it: IntoIter<K, V, A>)
+        needs(alloc: &mut A)
+        gives(
+            @(IntoIter::remaining(snap!(it)) === Self::entries(snap!(self))),
+            @(Self::describe(IntoIter::remaining(snap!(it))) === Self::view(snap!(self))),
+        );
+
+    pub fn into_keys(self) -> (it: IntoKeys<K, V, A>)
+        needs(alloc: &mut A)
+        gives(@(IntoKeys::remaining(snap!(it)) === Self::entries(snap!(self))));
+
+    pub fn into_values(self) -> (it: IntoValues<K, V, A>)
+        needs(alloc: &mut A)
+        gives(@(IntoValues::remaining(snap!(it)) === Self::entries(snap!(self))));
+
+    // The cursor takes the dense allocation. The empty map keeps its
+    // directory and hashing mode and may be used before iteration ends.
+    pub fn drain(&mut self) -> (it: IntoIter<K, V, A>)
+        gives(
+            @(IntoIter::remaining(snap!(it)) === Self::entries(snap!(self))),
+            @(Self::describe(IntoIter::remaining(snap!(it))) === Self::view(snap!(self))),
+            @(Self::view(snap!(final!(self))) === Map<ModelOf<K>, Snap<V>>::empty()),
+            @(Self::entries(snap!(final!(self))) === List::Nil),
+            @(len(Self::entries(snap!(final!(self)))) === 0),
+        );
+
     // Release both buffers with the same allocator type used at growth.
+    pub fn deinit(self) needs(alloc: &mut A);
+}
+
+impl<K, V, A: ?Discard + Allocator> IntoIter<K, V, A> {
+    pub logic fn remaining(s: Snap<Self>) -> List<Snap<Entry<K, V>>>;
+
+    pub fn len(&self) -> (n: usize) gives(@(n === len(Self::remaining(snap!(self)))));
+
+    pub fn is_empty(&self) -> (empty: bool)
+        gives(@(empty <==> len(Self::remaining(snap!(self))) === 0));
+
+    pub fn next(&mut self) -> (r: Option<Entry<K, V>>)
+        gives(
+            @(match snap!(r) {
+                Some(e) => Self::remaining(snap!(self))
+                    === append(Self::remaining(snap!(final!(self))), List::Cons(e, List::Nil))
+                    && len(Self::remaining(snap!(self)))
+                        === len(Self::remaining(snap!(final!(self)))) + 1,
+                None => Self::remaining(snap!(self)) === List::Nil
+                    && Self::remaining(snap!(final!(self))) === List::Nil,
+            }),
+        );
+
+    // Discard any unconsumed entries and release the allocation.
+    pub fn deinit(self) needs(alloc: &mut A);
+}
+
+impl<K, V, A: ?Discard + Allocator> IntoKeys<K, V, A> {
+    pub logic fn remaining(s: Snap<Self>) -> List<Snap<Entry<K, V>>>;
+
+    pub fn len(&self) -> (n: usize) gives(@(n === len(Self::remaining(snap!(self)))));
+
+    pub fn is_empty(&self) -> (empty: bool)
+        gives(@(empty <==> len(Self::remaining(snap!(self))) === 0));
+
+    pub fn next(&mut self) -> (r: Option<K>)
+        gives(
+            @(match snap!(r) {
+                Some(x) => len(Self::remaining(snap!(self)))
+                    === len(Self::remaining(snap!(final!(self)))) + 1
+                    && (
+                        exists |e: Snap<Entry<K, V>>|
+                            e.key === x
+                                && Self::remaining(snap!(self))
+                                    === append(
+                                        Self::remaining(snap!(final!(self))),
+                                        List::Cons(e, List::Nil),
+                                    )
+                    ),
+                None => Self::remaining(snap!(self)) === List::Nil
+                    && Self::remaining(snap!(final!(self))) === List::Nil,
+            }),
+        );
+
+    pub fn deinit(self) needs(alloc: &mut A);
+}
+
+impl<K, V, A: ?Discard + Allocator> IntoValues<K, V, A> {
+    pub logic fn remaining(s: Snap<Self>) -> List<Snap<Entry<K, V>>>;
+
+    pub fn len(&self) -> (n: usize) gives(@(n === len(Self::remaining(snap!(self)))));
+
+    pub fn is_empty(&self) -> (empty: bool)
+        gives(@(empty <==> len(Self::remaining(snap!(self))) === 0));
+
+    pub fn next(&mut self) -> (r: Option<V>)
+        gives(
+            @(match snap!(r) {
+                Some(x) => len(Self::remaining(snap!(self)))
+                    === len(Self::remaining(snap!(final!(self)))) + 1
+                    && (
+                        exists |e: Snap<Entry<K, V>>|
+                            e.value === x
+                                && Self::remaining(snap!(self))
+                                    === append(
+                                        Self::remaining(snap!(final!(self))),
+                                        List::Cons(e, List::Nil),
+                                    )
+                    ),
+                None => Self::remaining(snap!(self)) === List::Nil
+                    && Self::remaining(snap!(final!(self))) === List::Nil,
+            }),
+        );
+
     pub fn deinit(self) needs(alloc: &mut A);
 }

@@ -43,6 +43,18 @@ struct Hit {
     slot: usize,
 }
 
+struct IntoKeys<K, V, A: ?Discard + Allocator> {
+    cursor: IntoIter<K, V, A>,
+}
+
+struct IntoValues<K, V, A: ?Discard + Allocator> {
+    cursor: IntoIter<K, V, A>,
+}
+
+struct IntoIter<K, V, A: ?Discard + Allocator> {
+    data: Vec<Entry<K, V>, A>,
+}
+
 struct Change<K, V> {
     old: V,
     new_entry: Snap<Entry<K, V>>,
@@ -602,13 +614,18 @@ impl<K: Hash, V, A: ?Discard + Allocator> HashMap<K, V, A> {
         }
     }
 
-    fn get_borrowed<Q: ?Discard + Hash>(&self, key: &Q) -> (r: Option<V>)
-    where K: Borrow<Q>, V: Copy
+    fn position_borrowed<Q: ?Discard + Hash>(&self, key: &Q) -> (r: Option<usize>)
+    where K: Borrow<Q>
         gives(
-            @(match snap!(r) {
-                Some(v) => exists |k: ModelOf<K>|
-                    <K as Borrow<Q>>::view(k) == key && Self::maps(Self::entries(snap!(self)), k, v)
-                        && Map::binds(Self::view(snap!(self)), k, v),
+            @(match r {
+                Some(i) => i < len(Self::entries(snap!(self)))
+                    && (
+                        forall |p: @(i < len(Self::entries(snap!(self))))|
+                            <K as Borrow<Q>>::view(
+                                K::model((get(Self::entries(snap!(self)), i) # (p)).key),
+                            )
+                                == key
+                    ),
                 None => true,
             }),
         )
@@ -624,7 +641,7 @@ impl<K: Hash, V, A: ?Discard + Allocator> HashMap<K, V, A> {
         let mask = n - 1;
         let mut pos = start(hash, mask);
         let mut left = n;
-        let count = self.entries.len();
+        let count = self.len();
         let tag = fingerprint(hash, mask);
         while pos < n && 0 < left {
             let word = self.slots.at(pos);
@@ -637,107 +654,107 @@ impl<K: Hash, V, A: ?Discard + Allocator> HashMap<K, V, A> {
                     return None;
                 }
                 let i = link - 1;
-                let e = &self.entries.at(i);
+                let e = &self.entry_at(i);
                 let q = &e.key.borrow();
                 if e.hash == hash && q == key {
-                    let h: @(i < len(Vec::elems(snap!(self.entries)))) = _;
-                    let eq: @(snap!(e) === (get(Vec::elems(snap!(self.entries)), i) # (h))) = _;
-                    let value: @(
-                        (get(Vec::elems(snap!(self.entries)), i) # (h)).value === snap!(e.value)
-                    ) =
-                        std::logical::congr(std::logical::sym(eq), |x: Snap<Entry<K, V>>| x.value);
-                    let myself = <ModelOf<K> as Equiv>::refl(model!(e.key));
-                    let same: @(
-                        K::model((get(Vec::elems(snap!(self.entries)), i) # (h)).key) == e.key
-                    ) =
-                        std::logical::subst(
-                            eq,
-                            |x: Snap<Entry<K, V>>| K::model(x.key) == e.key,
-                            myself,
-                        );
-                    let both: @(
-                        forall |p: @(i < len(Vec::elems(snap!(self.entries))))|
-                            K::model((get(Vec::elems(snap!(self.entries)), i) # (p)).key) == e.key
-                                && (get(Vec::elems(snap!(self.entries)), i) # (p)).value
-                                    === snap!(e.value)
-                    ) =
-                        |_p: @(i < len(Vec::elems(snap!(self.entries))))| _;
-                    let hit: @(
-                        exists |j: Nat|
-                            j < len(Vec::elems(snap!(self.entries)))
-                                && (
-                                    forall |h: @(j < len(Vec::elems(snap!(self.entries))))|
-                                        K::model(
-                                            (get(Vec::elems(snap!(self.entries)), j) # (h)).key,
-                                        )
-                                            == e.key
-                                            && (get(Vec::elems(snap!(self.entries)), j) # (h)).value
-                                                === snap!(e.value)
-                                )
-                    ) = Exists::Witness(model!(i)) @ _;
-                    let present: @(
-                        Self::maps(Vec::elems(snap!(self.entries)), e.key, snap!(e.value))
-                    ) = prove!(_) by |g: Goal| g.open(names!(Self::maps)).check();
-                    let view: @(Self::entries(snap!(self)) === Vec::elems(snap!(self.entries))) =
-                        Self::expose(snap!(self));
-                    let found: @(Self::maps(Self::entries(snap!(self)), e.key, snap!(e.value))) =
-                        std::logical::subst(
-                            std::logical::sym(view),
-                            |xs: List<Snap<Entry<K, V>>>| Self::maps(xs, e.key, snap!(e.value)),
-                            present,
-                        );
+                    let b: @(i < len(Self::entries(snap!(self)))) = _;
+                    let read: @(snap!(e) === (get(Self::entries(snap!(self)), i) # (b))) = _;
                     let image: @(q === <K as Borrow<Q>>::view(e.key)) = _;
                     let yes: @(q == key) = _;
-                    let matched: @(<K as Borrow<Q>>::view(e.key) == key) =
+                    let qeq: @(<K as Borrow<Q>>::view(e.key) == key) =
                         std::logical::subst(image, |z: ModelOf<Q>| z == key, yes);
-                    let positioned =
-                        Self::project_at(
-                            Vec::elems(snap!(self.entries)),
-                            model!(i),
-                            model!(e.key),
-                            snap!(e),
-                            h,
-                            eq,
-                            myself,
-                        );
-                    let at =
+                    let match_key: @(
+                        <K as Borrow<Q>>::view(
+                            K::model((get(Self::entries(snap!(self)), i) # (b)).key),
+                        )
+                            == key
+                    ) =
                         subst(
-                            sym(view),
-                            |xs: List<Snap<Entry<K, V>>>| Map::at(
-                                Self::describe(xs),
-                                i,
-                                e.key,
-                                snap!(e.value),
-                            ),
-                            positioned,
+                            read,
+                            |x: Snap<Entry<K, V>>| <K as Borrow<Q>>::view(K::model(x.key)) == key,
+                            qeq,
                         );
-                    let seen =
-                        subst(
-                            sym(Self::view_eq(snap!(self))),
-                            |m: Map<ModelOf<K>, Snap<V>>| Map::at(m, i, e.key, snap!(e.value)),
-                            at,
-                        );
-                    let stored =
-                        Map::binds_at(
-                            Self::view(snap!(self)),
-                            model!(i),
-                            model!(e.key),
-                            snap!(e.value),
-                            seen,
-                        );
-                    let hit_key: @(
-                        exists |k: ModelOf<K>|
-                            <K as Borrow<Q>>::view(k) == key
-                                && Self::maps(Self::entries(snap!(self)), k, snap!(e.value))
-                                && Map::binds(Self::view(snap!(self)), k, snap!(e.value))
-                    ) = Exists::Witness(model!(e.key)) @ _;
-                    return Some(e.value);
+                    let all: @(
+                        forall |p: @(i < len(Self::entries(snap!(self))))|
+                            <K as Borrow<Q>>::view(
+                                K::model((get(Self::entries(snap!(self)), i) # (p)).key),
+                            )
+                                == key
+                    ) =
+                        |_p| _;
+                    return Some(i);
                 }
             }
             pos = (pos + 1) & mask;
             left -= 1;
         }
         None
+    }
+
+    fn get_borrowed<Q: ?Discard + Hash>(&self, key: &Q) -> (r: Option<V>)
+    where K: Borrow<Q>, V: Copy
+        gives(
+            @(match snap!(r) {
+                Some(v) => exists |k: ModelOf<K>|
+                    <K as Borrow<Q>>::view(k) == key && Self::maps(Self::entries(snap!(self)), k, v)
+                        && Map::binds(Self::view(snap!(self)), k, v),
+                None => true,
+            }),
+        )
+    {
+        match self.position_borrowed(&key) {
+            None => None,
+            Some(i) => {
+                let e = &self.entry_at(i);
+                let b: @(i < len(Self::entries(snap!(self)))) = _;
+                let read: @(snap!(e) === (get(Self::entries(snap!(self)), i) # (b))) = _;
+                let all: @(
+                    forall |p: @(i < len(Self::entries(snap!(self))))|
+                        <K as Borrow<Q>>::view(
+                            K::model((get(Self::entries(snap!(self)), i) # (p)).key),
+                        )
+                            == key
+                ) = _;
+                let matching =
+                    subst(
+                        sym(read),
+                        |x: Snap<Entry<K, V>>| <K as Borrow<Q>>::view(K::model(x.key)) == key,
+                        all(b),
+                    );
+                let same = <ModelOf<K> as Equiv>::refl(model!(e.key));
+                let actual = subst(read, |x: Snap<Entry<K, V>>| K::model(x.key) == e.key, same);
+                let law: @(
+                    forall |p: @(i < len(Self::entries(snap!(self))))|
+                        K::model((get(Self::entries(snap!(self)), i) # (p)).key) == e.key
+                ) =
+                    |_p| _;
+                let found =
+                    Self::hit(
+                        Self::entries(snap!(self)),
+                        model!(i),
+                        model!(e.key),
+                        snap!(e),
+                        b,
+                        read,
+                        law,
+                    );
+                let binding =
+                    Map::binds_at(
+                        Self::view(snap!(self)),
+                        model!(i),
+                        model!(e.key),
+                        snap!(e.value),
+                        _,
+                    );
+                let hit: @(
+                    exists |k: ModelOf<K>|
+                        <K as Borrow<Q>>::view(k) == key
+                            && Self::maps(Self::entries(snap!(self)), k, snap!(e.value))
+                            && Map::binds(Self::view(snap!(self)), k, snap!(e.value))
+                ) = Exists::Witness(model!(e.key)) @ _;
+                Some(e.value)
+            },
+        }
     }
 
     logic fn replaced(
@@ -1999,6 +2016,41 @@ impl<X: Equiv + Copy, Y: Logical + Copy> Map<X, Y> {
 }
 
 impl<K: Hash, V, A: ?Discard + Allocator> HashMap<K, V, A> {
+    logic fn last_added(
+        xs: List<Snap<Entry<K, V>>>,
+        ys: List<Snap<Entry<K, V>>>,
+        k: Snap<K>,
+        v: Snap<V>,
+        h: @(Self::added(xs, ys, k, v)),
+        i: Nat,
+        ix: @(i === len(xs)),
+        pos: @(i < len(ys)),
+    ) -> @(
+        (get(ys, i) # (pos)).value === v
+            && (forall |p: @(i < len(ys))| K::model((get(ys, i) # (p)).key) == K::model(k))
+    ) {
+        let rule: @(
+            Self::added(xs, ys, k, v)
+                ==> (
+                    exists |e: Snap<Entry<K, V>>|
+                        e.key === k && e.value === v && ys === append(xs, List::Cons(e, List::Nil))
+                )
+        ) = prove!(_) by |g: Goal| g.open(names!(Self::added)).check();
+        let Exists::Witness(e) @ facts = rule(h);
+        let eq: @(ys === append(xs, List::Cons(e, List::Nil))) = _;
+
+        let found = at_suffix(ys, xs, e, i, eq, pos, ix);
+        let key: @(e.key === k) = _;
+        let value: @(e.value === v) = _;
+        let k0 = trans(congr(found, |z: Snap<Entry<K, V>>| z.key), key);
+        let v0 = trans(congr(found, |z: Snap<Entry<K, V>>| z.value), value);
+        let refl = <ModelOf<K> as Equiv>::refl(K::model(k));
+        let same = subst(sym(k0), |a: Snap<K>| K::model(a) == K::model(k), refl);
+        let law: @(forall |p: @(i < len(ys))| K::model((get(ys, i) # (p)).key) == K::model(k)) =
+            |_p| _;
+        _
+    }
+
     logic fn extended(
         xs: List<Snap<Entry<K, V>>>,
         ys: List<Snap<Entry<K, V>>>,
@@ -2285,7 +2337,130 @@ impl<K: Hash, V, A: ?Discard + Allocator> HashMap<K, V, A> {
             }),
         )
     {
-        match self.get(&key) {
+        match self.entry(&key) {
+            None => None,
+            Some(i) => {
+                let e = &self.entry_at(i);
+                let hit = Self::view_hit(snap!(self), model!(i), model!(key), snap!(e), _, _, _);
+                Some(e.value)
+            },
+        }
+    }
+
+    fn insert(&mut self, key: K, value: V) -> (r: Option<V>)
+        needs(&Heap, alloc: &mut A, &Abort)
+        gives(
+            @(match snap!(r) {
+                Some(old) => Map::binds(Self::view(snap!(self)), key, old)
+                    && Map::binds(Self::view(snap!(final!(self))), key, snap!(value))
+                    && Map::replaced(
+                        Self::view(snap!(self)),
+                        Self::view(snap!(final!(self))),
+                        key,
+                        old,
+                        snap!(value),
+                    )
+                    && len(Self::entries(snap!(final!(self)))) === len(Self::entries(snap!(self)))
+                    && Self::replaced(
+                        Self::entries(snap!(self)),
+                        Self::entries(snap!(final!(self))),
+                        key,
+                        old,
+                        snap!(value),
+                    ),
+                None => Self::view(snap!(final!(self)))
+                    === Map::extend(Self::view(snap!(self)), key, snap!(value))
+                    && Map::binds(Self::view(snap!(final!(self))), key, snap!(value))
+                    && len(Self::entries(snap!(final!(self))))
+                        === len(Self::entries(snap!(self))) + 1
+                    && Self::added(
+                        Self::entries(snap!(self)),
+                        Self::entries(snap!(final!(self))),
+                        snap!(key),
+                        snap!(value),
+                    ),
+
+            }),
+        )
+    {
+        self.try_insert(key, value).or_abort()
+    }
+
+    fn iter(&self) -> (s: &[Entry<K, V>])
+        gives(
+            @(snapshots<Entry<K, V>>(snap!(s)) === Self::entries(snap!(self))),
+            @(Self::describe(snapshots<Entry<K, V>>(snap!(s))) === Self::view(snap!(self))),
+        )
+    {
+        let eq = Self::expose(snap!(self));
+        let view = Self::view_eq(snap!(self));
+        let s = &self.entries.as_slice();
+        let same: @(snapshots<Entry<K, V>>(snap!(s)) === Self::entries(snap!(self))) = _;
+        let all = congr(same, |xs: List<Snap<Entry<K, V>>>| Self::describe(xs));
+        s
+    }
+
+    fn value_at_mut(&mut self, i: usize) -> (v: &mut V)
+        needs(h: @(i < len(Self::entries(snap!(self)))))
+        gives(
+            @(snap!(v) === (get(Self::entries(snap!(self)), i) # (h)).value),
+            @(len(Self::entries(snap!(final!(self)))) === len(Self::entries(snap!(self)))),
+            @(
+                Self::entries(snap!(final!(self)))
+                    === set(
+                        Self::entries(snap!(self)),
+                        i,
+                        Self::with_value(
+                            (get(Self::entries(snap!(self)), i) # (h)),
+                            snap!(final!(v)),
+                        ),
+                    )
+            ),
+        )
+    {
+        let xs = Self::entries(snap!(self));
+        let ys = Vec::elems(snap!(self.entries));
+        let eq: @(xs === ys) = Self::expose(snap!(self));
+        let size: @(len(xs) === len(ys)) = Self::count(snap!(self));
+        let b: @(i < len(xs)) = h;
+        let e = &mut self.entries.at_mut(i);
+        let all: @(forall |p: @(i < len(ys))| snap!(e) === (get(ys, i) # (p))) = |_p| _;
+        let yes =
+            subst(
+                std::logical::sym(eq),
+                |zs: List<Snap<Entry<K, V>>>| forall |p: @(i < len(zs))|
+                    snap!(e) === (get(zs, i) # (p)),
+                all,
+            );
+        let prior = snap!(e);
+        let entry: @(prior === (get(xs, i) # (b))) = yes(b);
+        let initial: @(snap!(e.value) === (get(xs, i) # (b)).value) =
+            congr(entry, |x: Snap<Entry<K, V>>| x.value);
+        e.value
+            # (
+                initial,
+                _,
+                |x: Snap<V>| trans<List<Snap<Entry<K, V>>>>(
+                    _,
+                    congr(entry, |z: Snap<Entry<K, V>>| set(xs, model!(i), Self::with_value(z, x))),
+                ),
+            )
+    }
+
+    fn entry(&self, key: &K) -> (r: Option<usize>)
+        gives(
+            @(match r {
+                Some(i) => (exists |v: Snap<V>| Map::at(Self::view(snap!(self)), i, key, v))
+                    && i < len(Self::entries(snap!(self)))
+                    && (
+                        forall |p: @(i < len(Self::entries(snap!(self))))|
+                            K::model((get(Self::entries(snap!(self)), i) # (p)).key) == key
+                    ),
+                None => forall |v: Snap<V>| !Map::binds(Self::view(snap!(self)), key, v),
+            }),
+        )
+    {
+        match self.position(&key) {
             Some(v) => return Some(v),
             None => (),
         }
@@ -2301,15 +2476,18 @@ impl<K: Hash, V, A: ?Discard + Allocator> HashMap<K, V, A> {
             let same = e.key == key;
             if same {
                 let found = Self::view_at(snap!(self), model!(i), model!(key), snap!(e), _, _, _);
-                let present =
-                    Map::binds_at(
-                        Self::view(snap!(self)),
-                        model!(i),
-                        model!(key),
-                        snap!(e.value),
-                        found,
-                    );
-                return Some(e.value);
+                let located: @(
+                    exists |v: Snap<V>| Map::at(Self::view(snap!(self)), i, key, v)
+                ) = Exists::Witness(snap!(e.value)) @ found;
+                let bound: @(i < len(Self::entries(snap!(self)))) = _;
+                let eq: @(snap!(e) === (get(Self::entries(snap!(self)), i) # (bound))) = _;
+                let stored = subst(eq, |x: Snap<Entry<K, V>>| K::model(x.key) == key, _);
+                let law: @(
+                    forall |p: @(i < len(Self::entries(snap!(self))))|
+                        K::model((get(Self::entries(snap!(self)), i) # (p)).key) == key
+                ) =
+                    |_p| _;
+                return Some(i);
             } else {
                 let different: @(!(e.key == key)) =
                     |_h| {
@@ -2355,5 +2533,715 @@ impl<K: Hash, V, A: ?Discard + Allocator> HashMap<K, V, A> {
                 |j, _b, v| missed(j, _, v),
             );
         None
+    }
+
+    fn get_key_value(&self, key: &K) -> (r: Option<Entry<K, V>>)
+    where K: Copy, V: Copy
+        gives(
+            @(match snap!(r) {
+                Some(pair) => K::model(pair.key) == key
+                    && Map::binds(Self::view(snap!(self)), key, pair.value)
+                    && (
+                        exists |i: Nat|
+                            i < len(Self::entries(snap!(self)))
+                                && (
+                                    forall |h: @(i < len(Self::entries(snap!(self))))|
+                                        (get(Self::entries(snap!(self)), i) # (h)) === pair
+                                )
+                    ),
+                None => forall |v: Snap<V>| !Map::binds(Self::view(snap!(self)), key, v),
+            }),
+        )
+    {
+        match self.entry(&key) {
+            None => None,
+            Some(i) => {
+                let e = &self.entry_at(i);
+                let hit = Self::view_hit(snap!(self), model!(i), model!(key), snap!(e), _, _, _);
+                let bound: @(i < len(Self::entries(snap!(self)))) = _;
+                let eq: @(snap!(e) === (get(Self::entries(snap!(self)), i) # (bound))) = _;
+                let law: @(
+                    forall |p: @(i < len(Self::entries(snap!(self))))|
+                        K::model((get(Self::entries(snap!(self)), i) # (p)).key) == key
+                ) = _;
+                let same =
+                    subst(sym(eq), |x: Snap<Entry<K, V>>| K::model(x.key) == key, law(bound));
+                let both: @(
+                    forall |p: @(i < len(Self::entries(snap!(self))))|
+                        (get(Self::entries(snap!(self)), i) # (p)) === snap!(e)
+                ) =
+                    |_p| sym(eq);
+                let exact: @(
+                    exists |j: Nat|
+                        j < len(Self::entries(snap!(self)))
+                            && (
+                                forall |p: @(j < len(Self::entries(snap!(self))))|
+                                    (get(Self::entries(snap!(self)), j) # (p)) === snap!(e)
+                            )
+                ) = Exists::Witness(model!(i)) @ _;
+                Some(Entry { key: e.key, value: e.value, hash: e.hash })
+            },
+        }
+    }
+
+    logic fn with_value(e: Snap<Entry<K, V>>, x: Snap<V>) -> Snap<Entry<K, V>> {
+        Entry { key: e.key, value: x, hash: e.hash }
+    }
+
+    logic fn write_back(
+        before: Snap<Self>,
+        after: Snap<Self>,
+        i: Nat,
+        x: Snap<V>,
+        k: ModelOf<K>,
+        prior: Snap<Entry<K, V>>,
+        b: @(i < len(Self::entries(before))),
+        read: @(prior === (get(Self::entries(before), i) # (b))),
+        same: @(K::model(prior.key) == k),
+        change: @(
+            Self::entries(after) === set(Self::entries(before), i, Self::with_value(prior, x))
+        ),
+    ) -> @(
+        Self::view(after) === Map::write(Self::view(before), i, K::model(prior.key), x)
+            && Map::binds(Self::view(after), k, x)
+            && Map::replaced(Self::view(before), Self::view(after), k, prior.value, x)
+    ) {
+        let next: Snap<Entry<K, V>> = Self::with_value(prior, x);
+        let old: @(prior.value === prior.value) = _;
+        let changed: @(
+            next.key === prior.key && next.value === x && next.hash === prior.hash
+                && Self::entries(after) === set(Self::entries(before), i, next)
+        ) = prove!(_) by |g: Goal| g.open(names!(Self::with_value)).check();
+        let a = Self::view_eq(before);
+        let c = Self::view_eq(after);
+        let updated =
+            Self::updated_at(
+                Self::entries(before),
+                Self::entries(after),
+                k,
+                prior.value,
+                x,
+                i,
+                b,
+                prior,
+                _,
+                same,
+                old,
+                next,
+                changed,
+            );
+        let result = Self::project_write(Self::entries(before), i, next, b);
+        let write =
+            trans(
+                c,
+                trans(congr(change, |xs: List<Snap<Entry<K, V>>>| Self::describe(xs)), result),
+            );
+        let written =
+            trans(
+                write,
+                congr(
+                    sym(a),
+                    |m: Map<ModelOf<K>, Snap<V>>| Map::write(m, i, K::model(prior.key), x),
+                ),
+            );
+        prove!(_) by |g: Goal| g.open(names!(Self::view)).check()
+    }
+
+    logic fn capacity_of(s: Snap<Self>) -> Nat {
+        let slots = len(Vec::elems(s.slots));
+        let room = foundation::logical::to_nat(slots - slots / 4);
+        let dense = Vec::capacity_of(s.entries);
+        Self::limit(len(Self::entries(s)), room, dense)
+    }
+
+    logic fn limit(n: Nat, room: Nat, dense: Nat) -> Nat {
+        if decide!(room < n) {
+            n
+        } else if decide!(room < dense) {
+            room
+        } else {
+            dense
+        }
+    }
+
+    fn capacity(&self) -> (r: usize)
+        gives(@(len(Self::entries(snap!(self))) <= r), @(r === Self::capacity_of(snap!(self))))
+    {
+        let n = self.len();
+        let slots = self.slots.len();
+        let room = slots - slots / 4;
+        let dense = self.entries.capacity();
+        let size = Self::count(snap!(self));
+        let counted: @(
+            room === len(Vec::elems(snap!(self.slots))) - len(Vec::elems(snap!(self.slots))) / 4
+        ) = _;
+        let tally = len(Vec::elems(snap!(self.slots)));
+        let given = foundation::logical::to_nat(tally - tally / 4);
+        let available: @(given === room) = _;
+        let law =
+            Self::capacity_eq(snap!(self), model!(n), model!(room), model!(dense), _, available, _);
+        if room < n {
+            let capped: @(Self::limit(n, room, dense) === n) = prove!(_)
+                by |g: Goal| g.search(names!(Self::limit));
+            n
+        } else if room < dense {
+            let capped: @(Self::limit(n, room, dense) === room) = prove!(_)
+                by |g: Goal| g.search(names!(Self::limit));
+            room
+        } else {
+            let capped: @(Self::limit(n, room, dense) === dense) = prove!(_)
+                by |g: Goal| g.search(names!(Self::limit));
+            dense
+        }
+    }
+
+    logic fn capacity_eq(
+        s: Snap<Self>,
+        n: Nat,
+        room: Nat,
+        dense: Nat,
+        size: @(len(Self::entries(s)) === n),
+        available: @(
+            foundation::logical::to_nat(len(Vec::elems(s.slots)) - len(Vec::elems(s.slots)) / 4)
+                === room
+        ),
+        space: @(Vec::capacity_of(s.entries) === dense),
+    ) -> @(Self::capacity_of(s) === Self::limit(n, room, dense)) {
+        let tally = len(Vec::elems(s.slots));
+        let given = foundation::logical::to_nat(tally - tally / 4);
+        let a = congr(size, |n0: Nat| Self::limit(n0, given, Vec::capacity_of(s.entries)));
+        let b = congr(available, |r0: Nat| Self::limit(n, r0, Vec::capacity_of(s.entries)));
+        let c = congr(space, |d0: Nat| Self::limit(n, room, d0));
+        trans(a, trans(b, c))
+    }
+
+    // Compute the required directory size before touching either buffer.
+    fn reserve_raw(&mut self, total: usize) -> bool
+        needs(&Heap, alloc: &mut A)
+        gives(@(Vec::elems(snap!(final!(self)).entries) === Vec::elems(snap!(self).entries)))
+    {
+        let current = self.slots.len();
+        let mut target = current;
+        while target - target / 4 < total {
+            if target == 0 {
+                target = 8;
+            } else {
+                match target.checked_mul(2) {
+                    Some(n) => target = n,
+                    None => return false,
+                }
+            }
+        }
+        if !self.entries.try_reserve_total(total) {
+            return false;
+        }
+        if current == target {
+            return true;
+        }
+        rebuild(&mut self.slots, &self.entries, target)
+    }
+
+    fn try_reserve(&mut self, additional: usize) -> (ok: bool)
+        needs(&Heap, alloc: &mut A)
+        gives(
+            @(Self::entries(snap!(final!(self))) === Self::entries(snap!(self))),
+            @(Self::view(snap!(final!(self))) === Self::view(snap!(self))),
+            @(
+                ok
+                    ==> len(Self::entries(snap!(self))) + additional
+                        <= Self::capacity_of(snap!(final!(self)))
+            ),
+        )
+    {
+        let before = snap!(self);
+        let n = self.len();
+        match n.checked_add(additional) {
+            None => false,
+            Some(total) => {
+                let ok = self.reserve_raw(total);
+                let after = snap!(self);
+                let unchanged: @(Vec::elems(after.entries) === Vec::elems(before.entries)) = _;
+                let same: @(Self::entries(after) === Self::entries(before)) =
+                    trans(Self::expose(after), trans(unchanged, sym(Self::expose(before))));
+                let projected = congr(same, |xs: List<Snap<Entry<K, V>>>| Self::describe(xs));
+                let view =
+                    trans(Self::view_eq(after), trans(projected, sym(Self::view_eq(before))));
+                ok && total <= self.capacity()
+            },
+        }
+    }
+
+    fn reserve(&mut self, additional: usize)
+        needs(&Heap, alloc: &mut A, &Abort)
+        gives(
+            @(Self::entries(snap!(final!(self))) === Self::entries(snap!(self))),
+            @(Self::view(snap!(final!(self))) === Self::view(snap!(self))),
+            @(
+                len(Self::entries(snap!(self))) + additional
+                    <= Self::capacity_of(snap!(final!(self)))
+            ),
+        )
+    {
+        if !self.try_reserve(additional) {
+            std::ops::abort()
+        }
+    }
+
+    fn with_capacity(capacity: usize) -> (r: Self)
+        needs(&Heap, alloc: &mut A, &Abort)
+        gives(
+            @(Self::entries(snap!(r)) === List::Nil),
+            @(len(Self::entries(snap!(r))) === 0),
+            @(Self::view(snap!(r)) === Map<ModelOf<K>, Snap<V>>::empty()),
+            @(capacity <= Self::capacity_of(snap!(r))),
+        )
+    {
+        let mut map = Self::new();
+        map.reserve(capacity);
+        let none: @(Self::entries(snap!(map)) === List::Nil) = _;
+        let size = congr(none, |xs: List<Snap<Entry<K, V>>>| len(xs));
+        let enough: @(capacity <= Self::capacity_of(snap!(map))) = _;
+        let nil = len_nil<Snap<Entry<K, V>>>();
+        map
+    }
+
+    fn with_capacity_and_keys(capacity: usize, k0: u64, k1: u64) -> (r: Self)
+        needs(&Heap, alloc: &mut A, &Abort)
+        gives(
+            @(Self::entries(snap!(r)) === List::Nil),
+            @(len(Self::entries(snap!(r))) === 0),
+            @(Self::view(snap!(r)) === Map<ModelOf<K>, Snap<V>>::empty()),
+            @(capacity <= Self::capacity_of(snap!(r))),
+        )
+    {
+        let mut map = Self::with_keys(k0, k1);
+        map.reserve(capacity);
+        let none: @(Self::entries(snap!(map)) === List::Nil) = _;
+        let size = congr(none, |xs: List<Snap<Entry<K, V>>>| len(xs));
+        let enough: @(capacity <= Self::capacity_of(snap!(map))) = _;
+        let nil = len_nil<Snap<Entry<K, V>>>();
+        map
+    }
+
+    fn contains_key_checked(&self, key: &K) -> (r: bool)
+        gives(
+            @(r ==> (exists |v: Snap<V>| Map::binds(Self::view(snap!(self)), key, v))),
+            @(!r ==> (forall |v: Snap<V>| !Map::binds(Self::view(snap!(self)), key, v))),
+        )
+    {
+        match self.entry(&key) {
+            None => false,
+            Some(i) => {
+                let e = &self.entry_at(i);
+                let hit = Self::view_hit(snap!(self), model!(i), model!(key), snap!(e), _, _, _);
+                let present: @(
+                    exists |v: Snap<V>| Map::binds(Self::view(snap!(self)), key, v)
+                ) = Exists::Witness(snap!(e.value)) @ hit;
+                true
+            },
+        }
+    }
+
+    fn get_mut(&mut self, key: &K) -> (v: &mut V)
+        needs(present: @(exists |x: Snap<V>| Map::binds(Self::view(snap!(self)), key, x)))
+        gives(
+            @(Map::binds(Self::view(snap!(self)), key, snap!(v))),
+            @(len(Self::entries(snap!(final!(self)))) === len(Self::entries(snap!(self)))),
+            @(Map::binds(Self::view(snap!(final!(self))), key, snap!(final!(v)))),
+            @(
+                Map::replaced(
+                    Self::view(snap!(self)),
+                    Self::view(snap!(final!(self))),
+                    key,
+                    snap!(v),
+                    snap!(final!(v)),
+                )
+            ),
+        )
+    {
+        match self.entry(&key) {
+            None => {
+                let absent: @(forall |x: Snap<V>| !Map::binds(Self::view(snap!(self)), key, x)) = _;
+                let contradiction = Self::conflict(snap!(self), model!(key), present, absent);
+                unreachable(_)
+            },
+            Some(i) => self.access(i, model!(key)),
+        }
+    }
+
+    fn access(&mut self, i: usize, key: ModelOf<K>) -> (v: &mut V)
+        needs(
+            bound: @(i < len(Self::entries(snap!(self)))),
+            law: @(
+                forall |p: @(i < len(Self::entries(snap!(self))))|
+                    K::model((get(Self::entries(snap!(self)), i) # (p)).key) == key
+            ),
+        )
+        gives(
+            @(snap!(v) === (get(Self::entries(snap!(self)), i) # (bound)).value),
+            @(Map::binds(Self::view(snap!(self)), key, snap!(v))),
+            @(len(Self::entries(snap!(final!(self)))) === len(Self::entries(snap!(self)))),
+            @(Map::binds(Self::view(snap!(final!(self))), key, snap!(final!(v)))),
+            @(
+                Map::replaced(
+                    Self::view(snap!(self)),
+                    Self::view(snap!(final!(self))),
+                    key,
+                    snap!(v),
+                    snap!(final!(v)),
+                )
+            ),
+        )
+    {
+        let before = snap!(self);
+        let prior: Snap<Entry<K, V>> = get(Self::entries(before), i) # (bound);
+        let hit = Self::view_hit(before, model!(i), key, prior, bound, _, _);
+        let read: @(prior === (get(Self::entries(before), i) # (bound))) = _;
+        let law: @(
+            forall |p: @(i < len(Self::entries(before)))|
+                K::model((get(Self::entries(before), i) # (p)).key) == key
+        ) = _;
+        let same: @(K::model(prior.key) == key) =
+            subst(sym(read), |e0: Snap<Entry<K, V>>| K::model(e0.key) == key, law(bound));
+        let v = &mut self.value_at_mut(i) # (bound);
+        let old = snap!(v);
+        let returned: @(old === (get(Self::entries(before), i) # (bound)).value) = _;
+        let observed: @(old === prior.value) =
+            trans(returned, congr(sym(read), |e: Snap<Entry<K, V>>| e.value));
+        let seen: @(Map::binds(Self::view(before), key, old)) =
+            subst(sym(observed), |y: Snap<V>| Map::binds(Self::view(before), key, y), hit);
+        v
+            # (
+                returned,
+                seen,
+                _,
+                |x: Snap<V>| Self::binding(before, model!(i), x, key, prior, bound, read, same, _),
+                |x: Snap<V>| Self::edit(
+                    before,
+                    model!(i),
+                    x,
+                    key,
+                    prior,
+                    old,
+                    observed,
+                    bound,
+                    read,
+                    same,
+                    _,
+                ),
+            )
+    }
+
+    logic fn binding<after: Snap<Self>>(
+        before: Snap<Self>,
+        i: Nat,
+        x: Snap<V>,
+        k: ModelOf<K>,
+        prior: Snap<Entry<K, V>>,
+        b: @(i < len(Self::entries(before))),
+        read: @(prior === (get(Self::entries(before), i) # (b))),
+        same: @(K::model(prior.key) == k),
+        change: @(
+            Self::entries(after) === set(Self::entries(before), i, Self::with_value(prior, x))
+        ),
+    ) -> @(Map::binds(Self::view(after), k, x)) {
+        let facts = Self::write_back(before, after, i, x, k, prior, b, read, same, change);
+        _
+    }
+
+    logic fn edit<after: Snap<Self>>(
+        before: Snap<Self>,
+        i: Nat,
+        x: Snap<V>,
+        k: ModelOf<K>,
+        prior: Snap<Entry<K, V>>,
+        old: Snap<V>,
+        observed: @(old === prior.value),
+        b: @(i < len(Self::entries(before))),
+        read: @(prior === (get(Self::entries(before), i) # (b))),
+        same: @(K::model(prior.key) == k),
+        change: @(
+            Self::entries(after) === set(Self::entries(before), i, Self::with_value(prior, x))
+        ),
+    ) -> @(Map::replaced(Self::view(before), Self::view(after), k, old, x)) {
+        let facts = Self::write_back(before, after, i, x, k, prior, b, read, same, change);
+        subst(
+            sym(observed),
+            |y: Snap<V>| Map::replaced(Self::view(before), Self::view(after), k, y, x),
+            _,
+        )
+    }
+
+    logic fn conflict(
+        s: Snap<Self>,
+        k: ModelOf<K>,
+        present: @(exists |x: Snap<V>| Map::binds(Self::view(s), k, x)),
+        absent: @(forall |x: Snap<V>| !Map::binds(Self::view(s), k, x)),
+    ) -> @(false) {
+        let Exists::Witness(x) @ hit = present;
+        let no = absent(x);
+        unreachable(no(hit))
+    }
+
+    fn into_iter(self) -> (it: IntoIter<K, V, A>)
+        needs(alloc: &mut A)
+        gives(
+            @(IntoIter::remaining(snap!(it)) === Self::entries(snap!(self))),
+            @(Self::describe(IntoIter::remaining(snap!(it))) === Self::view(snap!(self))),
+        )
+    {
+        let before = snap!(self);
+        let HashMap { slots, entries, hashing: _hashing } = self;
+        release(slots);
+        let it = IntoIter { data: entries };
+        let same: @(IntoIter::remaining(snap!(it)) === Self::entries(before)) =
+            sym(Self::expose(before));
+        let view =
+            trans(
+                congr(same, |xs: List<Snap<Entry<K, V>>>| Self::describe(xs)),
+                sym(Self::view_eq(before)),
+            );
+        it
+    }
+
+    fn drain(&mut self) -> (it: IntoIter<K, V, A>)
+        gives(
+            @(IntoIter::remaining(snap!(it)) === Self::entries(snap!(self))),
+            @(Self::describe(IntoIter::remaining(snap!(it))) === Self::view(snap!(self))),
+            @(Self::view(snap!(final!(self))) === Map<ModelOf<K>, Snap<V>>::empty()),
+            @(Self::entries(snap!(final!(self))) === List::Nil),
+            @(len(Self::entries(snap!(final!(self)))) === 0),
+        )
+    {
+        let before = snap!(self);
+        let data = self.entries;
+        self.entries = Vec::new();
+        self.clear();
+        let it = IntoIter { data };
+        let same: @(IntoIter::remaining(snap!(it)) === Self::entries(before)) =
+            sym(Self::expose(before));
+        let view =
+            trans(
+                congr(same, |xs: List<Snap<Entry<K, V>>>| Self::describe(xs)),
+                sym(Self::view_eq(before)),
+            );
+        it
+    }
+
+    fn or_insert(&mut self, key: K, fallback: V) -> (v: &mut V)
+        needs(&Heap, alloc: &mut A, &Abort)
+        gives(
+            @(Map::binds(Self::view(snap!(final!(self))), key, snap!(final!(v)))),
+            @(
+                (
+                    Map::binds(Self::view(snap!(self)), key, snap!(v))
+                        && len(Self::entries(snap!(final!(self))))
+                            === len(Self::entries(snap!(self)))
+                )
+                    || (
+                        (forall |x: Snap<V>| !Map::binds(Self::view(snap!(self)), key, x))
+                            && snap!(v) === snap!(fallback)
+                            && len(Self::entries(snap!(final!(self))))
+                                === len(Self::entries(snap!(self))) + 1
+                    )
+            ),
+        )
+    {
+        let k = model!(key);
+        match self.entry(&key) {
+            Some(i) => self.access(i, k),
+            None => {
+                let before = snap!(self);
+                let original = snap!(key);
+                let initial = snap!(fallback);
+                let i = self.len();
+                let absent: @(forall |x: Snap<V>| !Map::binds(Self::view(before), k, x)) = _;
+                match self.insert(key, fallback) {
+                    Some(old) => {
+                        let no = absent(snap!(old));
+                        unreachable(no(_))
+                    },
+                    None => {
+                        let after = snap!(self);
+                        let b: @(i < len(Self::entries(after))) = _;
+                        let latest =
+                            Self::last_added(
+                                Self::entries(before),
+                                Self::entries(after),
+                                original,
+                                initial,
+                                _,
+                                model!(i),
+                                _,
+                                b,
+                            );
+                        self.access(i, k)
+                    },
+                }
+            },
+        }
+    }
+
+    fn into_keys(self) -> (it: IntoKeys<K, V, A>)
+        needs(alloc: &mut A)
+        gives(@(IntoKeys::remaining(snap!(it)) === Self::entries(snap!(self))))
+    {
+        IntoKeys { cursor: self.into_iter() }
+    }
+
+    fn into_values(self) -> (it: IntoValues<K, V, A>)
+        needs(alloc: &mut A)
+        gives(@(IntoValues::remaining(snap!(it)) === Self::entries(snap!(self))))
+    {
+        IntoValues { cursor: self.into_iter() }
+    }
+}
+
+impl<K, V, A: ?Discard + Allocator> IntoIter<K, V, A> {
+
+    logic fn remaining(s: Snap<Self>) -> List<Snap<Entry<K, V>>> {
+        Vec::elems(s.data)
+    }
+
+    fn len(&self) -> (n: usize) gives(@(n === len(Self::remaining(snap!(self))))) {
+        self.data.len()
+    }
+
+    fn is_empty(&self) -> (empty: bool)
+        gives(@(empty <==> len(Self::remaining(snap!(self))) === 0))
+    {
+        self.len() == 0
+    }
+
+    fn next(&mut self) -> (r: Option<Entry<K, V>>)
+        gives(
+            @(match snap!(r) {
+                Some(e) => Self::remaining(snap!(self))
+                    === append(Self::remaining(snap!(final!(self))), List::Cons(e, List::Nil))
+                    && len(Self::remaining(snap!(self)))
+                        === len(Self::remaining(snap!(final!(self)))) + 1,
+                None => Self::remaining(snap!(self)) === List::Nil
+                    && Self::remaining(snap!(final!(self))) === List::Nil,
+            }),
+        )
+    {
+        self.data.pop()
+    }
+
+    fn deinit(self) needs(alloc: &mut A) {
+        let IntoIter { data } = self;
+        let mut entries = data;
+        entries.clear();
+        entries.deinit();
+    }
+}
+
+impl<K, V, A: ?Discard + Allocator> IntoKeys<K, V, A> {
+    logic fn remaining(s: Snap<Self>) -> List<Snap<Entry<K, V>>> {
+        IntoIter::remaining(s.cursor)
+    }
+
+    fn len(&self) -> (n: usize) gives(@(n === len(Self::remaining(snap!(self))))) {
+        self.cursor.len()
+    }
+
+    fn is_empty(&self) -> (empty: bool)
+        gives(@(empty <==> len(Self::remaining(snap!(self))) === 0))
+    {
+        self.len() == 0
+    }
+
+    fn next(&mut self) -> (r: Option<K>)
+        gives(
+            @(match snap!(r) {
+                Some(x) => len(Self::remaining(snap!(self)))
+                    === len(Self::remaining(snap!(final!(self)))) + 1
+                    && (
+                        exists |e: Snap<Entry<K, V>>|
+                            e.key === x
+                                && Self::remaining(snap!(self))
+                                    === append(
+                                        Self::remaining(snap!(final!(self))),
+                                        List::Cons(e, List::Nil),
+                                    )
+                    ),
+                None => Self::remaining(snap!(self)) === List::Nil
+                    && Self::remaining(snap!(final!(self))) === List::Nil,
+            }),
+        )
+    {
+        let before = Self::remaining(snap!(self));
+        match self.cursor.next() {
+            None => None,
+            Some(e) => {
+                let exact: @(
+                    exists |s: Snap<Entry<K, V>>|
+                        s.key === snap!(e.key)
+                            && before
+                                === append(Self::remaining(snap!(self)), List::Cons(s, List::Nil))
+                ) = Exists::Witness(snap!(e)) @ _;
+                Some(e.key)
+            },
+        }
+    }
+
+    fn deinit(self) needs(alloc: &mut A) {
+        let IntoKeys { cursor } = self;
+        cursor.deinit();
+    }
+}
+
+impl<K, V, A: ?Discard + Allocator> IntoValues<K, V, A> {
+    logic fn remaining(s: Snap<Self>) -> List<Snap<Entry<K, V>>> {
+        IntoIter::remaining(s.cursor)
+    }
+
+    fn len(&self) -> (n: usize) gives(@(n === len(Self::remaining(snap!(self))))) {
+        self.cursor.len()
+    }
+
+    fn is_empty(&self) -> (empty: bool)
+        gives(@(empty <==> len(Self::remaining(snap!(self))) === 0))
+    {
+        self.len() == 0
+    }
+
+    fn next(&mut self) -> (r: Option<V>)
+        gives(
+            @(match snap!(r) {
+                Some(x) => len(Self::remaining(snap!(self)))
+                    === len(Self::remaining(snap!(final!(self)))) + 1
+                    && (
+                        exists |e: Snap<Entry<K, V>>|
+                            e.value === x
+                                && Self::remaining(snap!(self))
+                                    === append(
+                                        Self::remaining(snap!(final!(self))),
+                                        List::Cons(e, List::Nil),
+                                    )
+                    ),
+                None => Self::remaining(snap!(self)) === List::Nil
+                    && Self::remaining(snap!(final!(self))) === List::Nil,
+            }),
+        )
+    {
+        let before = Self::remaining(snap!(self));
+        match self.cursor.next() {
+            None => None,
+            Some(e) => {
+                let exact: @(
+                    exists |s: Snap<Entry<K, V>>|
+                        s.value === snap!(e.value)
+                            && before
+                                === append(Self::remaining(snap!(self)), List::Cons(s, List::Nil))
+                ) = Exists::Witness(snap!(e)) @ _;
+                Some(e.value)
+            },
+        }
+    }
+
+    fn deinit(self) needs(alloc: &mut A) {
+        let IntoValues { cursor } = self;
+        cursor.deinit();
     }
 }
