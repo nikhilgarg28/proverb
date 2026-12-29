@@ -53,6 +53,9 @@ def compare(cases, proverb, xtask, phase, work, jobs):
     # Compiler workers can outlive a driver invocation, so the script
     # targets use a persistent cache outside the temporary export directory.
     env.setdefault("XDG_CACHE_HOME", str(HERE / ".lake" / "shared-verdict-cache"))
+    # Each corpus file is a separate scratch workspace. Release its
+    # compiler process after the verdict so memory scales with --jobs.
+    env["PROVERB_DAEMON_IDLE"] = "0"
     readable = [case for case in cases if case["verdict"] != "unsupported"]
 
     rust_lowered = {}
