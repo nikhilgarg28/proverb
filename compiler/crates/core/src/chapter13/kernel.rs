@@ -817,18 +817,25 @@ pub fn slice_ty(st: &mut Store, width: u32, e: Tm) -> Tm {
 /// `f` applied to each element of `xs : List E`, a `List M`, by the list's
 /// recursor. `E`, `M` and `f` are closed under the binders it adds.
 pub fn list_map(st: &mut Store, e: Tm, m: Tm, f: Tm, xs: Tm) -> Tm {
-    let (le, lm) = (list_ty(st, e), list_ty(st, m));
+    list_map_at(st, [1, 1], e, m, f, xs)
+}
+
+/// Map from `List.{u} E` to `List.{v} M`, with independent element levels.
+pub fn list_map_at(st: &mut Store, [u, v]: [u32; 2], e: Tm, m: Tm, f: Tm, xs: Tm) -> Tm {
+    let list_e = c(st, "List", &[u]);
+    let list_m = c(st, "List", &[v]);
+    let (le, lm) = (app(st, list_e, e), app(st, list_m, m));
     let motive = mk::lam(st, le, lm);
-    let nil = c(st, "List.Nil", &[1]);
+    let nil = c(st, "List.Nil", &[v]);
     let nil = app(st, nil, m);
-    let cons = c(st, "List.Cons", &[1]);
+    let cons = c(st, "List.Cons", &[v]);
     let (b2, b0) = (mk::bound(st, 2), mk::bound(st, 0));
     let fx = app(st, f, b2);
     let step = apps(st, cons, [m, fx, b0]);
     let step = mk::lam(st, lm, step);
     let step = mk::lam(st, le, step);
     let step = mk::lam(st, e, step);
-    let rec = c(st, "List.rec", &[1, 1]);
+    let rec = c(st, "List.rec", &[u, v]);
     apps(st, rec, [e, motive, nil, step, xs])
 }
 

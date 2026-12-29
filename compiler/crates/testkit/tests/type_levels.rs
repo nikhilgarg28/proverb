@@ -436,3 +436,79 @@ fn projection_lemma_has_independent_source_and_target_levels() {
     ) { project_length(xs, f) }",
     );
 }
+
+#[test]
+fn generic_index_bound_survives_modify() {
+    accepted(
+        "use foundation::logical::{List, Nat, length, modify};
+        logic fn f<A: Logical + Copy>(xs: List<A>, i: Nat, x: A, h: @(i < length(xs)))
+            -> @(i < length(modify(xs, i, |_y: A| x))) { _ }",
+    );
+}
+
+#[test]
+fn generic_modify_keeps_length() {
+    accepted(
+        "use foundation::logical::{List, Nat, length, modify};
+        logic fn f<A: Logical + Copy>(xs: List<A>, i: Nat, g: A -> A)
+            -> @(length(modify(xs, i, g)) === length(xs)) { _ }",
+    );
+}
+
+#[test]
+fn generic_splice_keeps_known_length() {
+    accepted(
+        "use foundation::logical::{List, Nat, length, splice_list};
+        logic fn f<A: Logical + Copy>(xs: List<A>, ys: List<A>, h: @(length(xs) === 5))
+            -> @(length(splice_list(xs, 0, 1, ys)) === 5) { _ }",
+    );
+}
+
+#[test]
+fn generic_swapped_tuple_components_are_equal() {
+    accepted(
+        "logic fn f<A: Logical + Copy>(a: A, b: A, h: @((a, b) === (b, a)))
+            -> @(a === b) { _ }",
+    );
+}
+
+#[test]
+fn generic_tuple_second_component_at_nat() {
+    accepted(
+        "use foundation::logical::Nat;
+        logic fn f<A: Logical + Copy>(a: A, b: Nat, c: A, d: Nat, h: @((a, b) === (c, d)))
+            -> @(b === d) { _ }",
+    );
+}
+
+#[test]
+fn generic_tuple_first_of_independent_components() {
+    accepted(
+        "logic fn f<A: Logical + Copy, B: Logical + Copy>(a: A, b: B, c: A, d: B, h: @((a, b) === (c, d)))
+            -> @(a === c) { _ }",
+    );
+}
+
+#[test]
+fn writes_and_tuple_equality_at_record_level() {
+    accepted(
+        "use foundation::typed::Rec;
+        use foundation::logical::{List, Nat, length, modify, splice_list};
+        logic fn edit(xs: List<Rec>, i: Nat, g: Rec -> Rec)
+            -> @(length(modify(xs, i, g)) === length(xs)) { _ }
+        logic fn splice(xs: List<Rec>, ys: List<Rec>, h: @(length(xs) === 5))
+            -> @(length(splice_list(xs, 0, 1, ys)) === 5) { _ }
+        logic fn swap(a: Rec, b: Rec, h: @((a, b) === (b, a))) -> @(a === b) { _ }",
+    );
+}
+
+#[test]
+fn generic_field_read_keeps_the_field_level() {
+    accepted(
+        "#[derive(Logical, Copy)]
+        struct Pair<A: Logical + Copy, B: Logical + Copy> { first: A, second: B }
+        logic fn f<A: Logical + Copy, B: Logical + Copy>(
+            p: Pair<A, B>, q: Pair<A, B>, x: A, h: @(p === q), e: @(p.first === x)
+        ) -> @(q.first === x) { _ }",
+    );
+}
