@@ -402,7 +402,7 @@ def cases : List Case := [
   { name := "a type record whose drop makes a larger one"
     fns := [closedFn "f" [tyParam "T"] (hide "v" anything T [] zero), closedDrop "f" [keep (keep T)]]
     main := go "f" [keep u8], refused := some "keep_drop" },
-  { name := "a trait value opened at a new type each time", lowered := false
+  { name := "a trait value opened at a new type each time"
     fns := [fn "f" [tyParam "T"] (hide "v" anything u8 [] <| opened anything (callGo "f" [wrap hiddenS]))]
     main := go "f" [u8] },
   { name := "a trait value opened around a growing type"

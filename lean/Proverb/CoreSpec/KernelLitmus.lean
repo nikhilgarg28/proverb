@@ -5572,15 +5572,11 @@ def unionCases : List TraitCase :=
           (.ret (.const .unit) [])))) "core.ctx.drop" ]
 
 /-- The accepted programs that erasure cannot lower yet: a struct whose field
-is an associated type of its parameter, a trait value over a pointer to the
-hidden type, and types that lead to themselves at ever larger arguments. -/
+is an associated type of its parameter, and types that lead to themselves at ever larger arguments. -/
 def onlyChecked : List String :=
   ["classes, a field of an associated type with Send",
    "classes, a type that names itself at ever larger types, with Send",
-   "classes, an associated type whose look-up goes on without end, for a parameter marked ?Send",
-   "classes, a trait value's witness with Send",
-   "classes, a trait value's witness without Send, for a binder marked ?Send",
-   "classes, a trait value that hides a type with Send"]
+   "classes, an associated type whose look-up goes on without end, for a parameter marked ?Send"]
 
 /-- Each case as a program of its own: its function is `main`, after the
 declarations of `withDecls`. The base program needs `Shares.withWitnesses`
