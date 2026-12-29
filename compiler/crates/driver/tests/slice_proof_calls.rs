@@ -62,3 +62,78 @@ fn local_range_lemmas_check_both_offsets_and_the_end_of_the_range() {
         );
     }
 }
+
+#[test]
+fn downstream_range_calls_require_a_public_lemma_and_matching_offsets() {
+    let w = Workspace::new();
+    for name in ["facts", "client"] {
+        std::fs::create_dir_all(w.0.join(name).join("src")).unwrap();
+    }
+    w.write("facts/Proverb.toml", "[package]\nname = \"facts\"\n");
+    w.write(
+        "client/Proverb.toml",
+        r#"[package]
+name = "client"
+[dependencies]
+facts = { path = "../facts", public = true }
+"#,
+    );
+    // Use the same proofs as the local control, across a public boundary.
+    let source = include_str!("slice_proof_calls.prvb");
+    let (lib, calls) = source.split_at(source.find("logic fn empty").unwrap());
+    let client = format!(
+        "use std::logical::{{List, length, read_at}};\nuse facts::{{RangeEq, compose, join, at}};\n{calls}"
+    );
+    let check = |lib: &str, app: &str, error: Option<&str>| {
+        w.write("facts/src/lib.prvb", lib);
+        w.write("client/src/lib.prvb", app);
+        let result = w.run(&[
+            "check",
+            "--lib",
+            "--manifest-path",
+            "client/Proverb.toml",
+            "--verify-incremental",
+            "--deny-warnings",
+            "--timings-json",
+            "times.json",
+        ]);
+        let shown = String::from_utf8_lossy(&result.stderr);
+        if let Some(code) = error {
+            assert_eq!(result.status.code(), Some(1), "{shown}");
+            assert!(shown.contains(&format!("error[{code}]")), "{shown}");
+            return;
+        }
+        assert!(result.status.success(), "{shown}");
+    };
+    let recomputed = || {
+        let report: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(w.0.join("times.json")).unwrap()).unwrap();
+        report["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["stage"] == "typed-body")
+            .unwrap()["recomputed"]
+            .as_u64()
+            .unwrap()
+    };
+    check(lib, &client, None);
+    assert!(recomputed() > 1);
+    check(lib, &client, None);
+    assert_eq!(recomputed(), 0);
+    // The signature stays fixed. Only the edited body needs typing.
+    let edited = lib.replace(
+        "cells(j, inside)",
+        "let result = cells(j, inside);\n    result",
+    );
+    check(&edited, &client, None);
+    assert_eq!(recomputed(), 1);
+    let bad = client.replace("bc: @(RangeEq(b, 0,", "bc: @(RangeEq(b, 1,");
+    check(lib, &bad, Some("P0312"));
+    check(
+        &lib.replace("pub logic fn compose<", "logic fn compose<"),
+        &client,
+        Some("P0103"),
+    );
+    check(lib, &client, None);
+}
