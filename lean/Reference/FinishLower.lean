@@ -10,123 +10,182 @@ structure Search (T L : Type) where
   compute : L → Option T
   linear : List (String × L) → L → Option T
 
-def Need.holds (env : String → Nat) : Need → Bool
+inductive Goal (T : Type) where
+  | bound (x : T) (n : Nat)
+  | apart (x y : T)
+  | lt (x y : T)
+
+def Goal.prop (K : Logic T L) : Goal T → L
+  | .bound x n => K.inBounds x (K.lenOf (.lit n))
+  | .apart x y => K.ne x y
+  | .lt x y => K.inBounds x y
+
+def Goal.holds (env : T → Nat) : Goal T → Bool
   | .apart x y => env x != env y
   | .bound x n => env x < n
   | .lt x y => env x < env y
 
--- Witness candidates only. Validate all assumptions AND falsify the goal.
-def counter (ns : List Need) (q : Need) : Bool :=
+-- Countermodels range over the original word parameters. Both the
+-- assumptions and the goal are interpreted on snapshot values. In
+-- particular, copying a binding cannot introduce a free variable.
+def counter (K : Logic T L) (h : Header) (q : Goal T) : Bool :=
+  let val := fun x => K.indexModel 64 (K.var x)
+  let known := fun x => h.params.any fun (name,_,ty) => decide (ty = Ty.word ∧ val name = x)
   let env := match q with
-    | .bound x n => fun y => if y == x then n else 0
+    | .bound x n => fun y => if y = x then n else 0
     | _ => fun _ => 0
-  (match q with | .bound _ n => decide (n < 2^64) | _ => true) &&
-    ns.all (Need.holds env) && !q.holds env
+  let valid := match q with
+    | .bound x n => known x && decide (n < 2^64)
+    | .apart x y | .lt x y => known x && known y
+  valid && !q.holds env && h.needs.all fun a =>
+    Goal.holds env (match a with
+      | .bound x n => .bound (val x) n
+      | .apart x y => .apart (val x) (val y)
+      | .lt x y => .lt (val x) (val y))
+
+def lowerAt (p id : String) := Node.mk .lower p id
+def coreAt (p id : String) := Node.mk .core p id
 
 -- spec: logic.hole logic.hole.fact elab.hole
-inductive Fill (K : Logic T L) (search : Search T L) (ns : List Need)
-    (s : Flow T L) (q : Need) : Except Problem T → Prop
-  | fact : search.fact s.logic (q.prop K) = some t →
-      K.hasType s.logic t (q.prop K) → Fill K search ns s q (.ok t)
-  | compute : search.fact s.logic (q.prop K) = none → search.compute (q.prop K) = some t →
-      K.hasType s.logic t (q.prop K) → Fill K search ns s q (.ok t)
-  | linear : search.fact s.logic (q.prop K) = none → search.compute (q.prop K) = none →
-      search.linear s.logic (q.prop K) = some t → K.hasType s.logic t (q.prop K) →
-      Fill K search ns s q (.ok t)
-  | refuted : search.fact s.logic (q.prop K) = none → search.compute (q.prop K) = none →
-      search.linear s.logic (q.prop K) = none → counter ns q = true →
-      Fill K search ns s q (.error (.reject "elab.hole"))
-  | deferred : search.fact s.logic (q.prop K) = none → search.compute (q.prop K) = none →
-      search.linear s.logic (q.prop K) = none → counter ns q = false →
-      Fill K search ns s q (.error (.gap "linear"))
+def fill (K : Logic T L) (s : Search T L) (h : Header) (flow : Flow T L) (p : String)
+    (q : Goal T) : Build T := do
+  let a := q.prop K
+  let checked := fun (rule : String) t =>
+    Build.evidence (lowerAt p rule) (K.hasType flow.logic t a) (.done t)
+  if let some t := s.fact flow.logic a then return ← checked "logic.hole.fact" t
+  if let some t := s.compute a then return ← checked "logic.hole" t
+  if let some t := s.linear flow.logic a then return ← checked "logic.hole" t
+  if counter K h q then .reject (lowerAt p "elab.hole")
+  else .blocked (lowerAt p "logic.hole") "linear"
 
 abbrev Body := Stmt
 
-def invoke (f : String) (args : List (Arg T L)) (apart : List T) (rest : Body T L)
-    (posts : List String := []) : Body T L :=
-  .var "$tmp" (.tuple []) (.assign (.loc "$tmp")
-    (.call {callee := .fn f} args [] posts apart) (.endE "$tmp" rest))
+-- The Core constructors below build the actual statement at the current
+-- site. The end of the walk independently requires the chapter 13 proof.
+def operand (p : String) (o : Operand T L) : Build (Operand T L) :=
+  match o with
+  | .copy q => Build.act (coreAt p "core.check.copy") (.copy q)
+  | .move q => Build.act (coreAt p "core.check.move") (.move q)
+  | .const c => Build.act (coreAt p "core.check.literal") (.const c)
+  | _ => .blocked (coreAt p "core.syntax.places") "operand"
 
--- spec: values.drop
-inductive Close : List (Cleanup T L) → Body T L → Body T L → Prop
-  | nil : Close [] k k
-  | drop {c : Call T L} : Close cs k out →
-      Close (.drop ⟨.loc x,[]⟩ c :: cs) k (invoke c.target [.val (.move (.loc x))] [] out)
-  | endLocal : Close cs k out → Close (.endLocal x :: cs) k (.endE x out)
+def call (p f : String) (args : List (Arg T L)) (posts : List String) (apart : List T)
+    (rest : Body T L) : Build (Body T L) := do
+  let rhs ← Build.act (coreAt p "core.check.call")
+    (RVal.call {callee := .fn f} args [] posts apart)
+  let endTmp ← Build.act (coreAt p "core.check.end") (Stmt.endE "$tmp" rest)
+  Build.act (coreAt p "core.check.assign") (.var "$tmp" (.tuple []) (.assign (.loc "$tmp") rhs endTmp))
 
--- The join certificate supplies the erased arguments of Checks.join.
-def split (c : String) (_unavailable _moved : List String) (yes no k : Body T L) : Body T L :=
-  .join "$join" [] [] k (.case (.copy (.loc c)) "$arm" [("true", none, yes),("false", none, no)])
+def closeAt (p : String) (cs : List (Cleanup T L)) (k : Body T L) : Build (Body T L) :=
+  cs.foldrM (fun c body => do
+    match c with
+    | .drop ⟨.loc x,[]⟩ chosen =>
+      let v ← Build.act (lowerAt p "values.drop") (Operand.move (.loc x))
+      call p chosen.target [.val (← operand p v)] [] [] body
+    | .endLocal x => Build.act (coreAt p "core.check.end") (.endE x body)
+    | _ => .blocked (lowerAt p "elab.hold") "cleanup") k
 
-def combine (c : String) (j : JoinSummary T L) (a b k : Except Problem (Body T L)) :
-    Except Problem (Body T L) := do
-  return split c j.unavailable j.moved (← a) (← b) (← k)
+def forkBody (site c : String) (l r : Body T L) : Build (Body T L) := do
+  let guard ← operand site (.copy (.loc c))
+  Build.act (coreAt site "core.check.case") (.case guard ("$arm" ++ site) [("true",none,l),("false",none,r)])
 
-def pair (f x i j : String) (posts : List String) (a b d : Except Problem T) (k : Except Problem (Body T L)) :
-    Except Problem (Body T L) := do
-  let elem := fun z h => Arg.mut (.elem (.loc x) (.copy (.loc z)) h)
-  return invoke f [elem i (← a), elem j (← b)] [← d] (← k) posts
+def split (site : String) (j : JoinSummary T L) (arms k : Body T L) : Body T L :=
+  .join ("$join" ++ site) j.listed [] k arms
 
--- spec: elab.table elab.join elab.element values.exclusive.elements
-inductive Lower (K : Logic T L) (search : Search T L) (ns : List Need) :
-    Plan T L → Body T L → Except Problem (Body T L) → Prop
-  | done : Lower K search ns .done k (.ok k)
-  | fault : Lower K search ns (.fault p) k (.error p)
-  | ret : Close cs (.ret o []) out → Lower K search ns (.ret o cs) k (.ok out)
-  | bind : Lower K search ns p k out → Lower K search ns (.bind x ty o p) k
-      (out.map fun r => .var x ty (.assign (.loc x) (.use o) r))
-  | call {c : Call T L} : Lower K search ns p k out →
-      Lower K search ns (.call c o p) k (out.map fun r => invoke c.target [.val o] [] r)
-  | result {c : Call T L} : Close cs (.ret (.copy (.loc "$value")) []) k' →
-      Lower K search ns (.result c o ty cs) k
-        (.ok (.var "$value" ty (.assign (.loc "$value")
-          (.call {callee := .fn c.target} [.val o] [] [] []) k')))
-  | elements {c : Call T L} : Fill K search ns c.before (.bound i n) a →
-      Fill K search ns c.before (.bound j n) b → Fill K search ns c.before (.apart i j) d →
-      Lower K search ns p k out →
-      Lower K search ns (.elements c x i j n p) k (pair c.target x i j c.posts a b d out)
-  | branch {j : JoinSummary T L} {l r : Arrival T L} :
-      j.incoming.lookup "true" = some l → j.incoming.lookup "false" = some r →
-      Close l.cleanup (.jump "$join" []) lk → Close r.cleanup (.jump "$join" []) rk →
-      Lower K search ns a lk left → Lower K search ns b rk right → Lower K search ns p k out →
-      Lower K search ns (.branch c j a b p) k (combine c j left right out)
+def indexTerm (K : Logic T L) (s : Flow T L) (site x : String) : Build T :=
+  let n := lowerAt site "elab.element"
+  match s.lookup x with
+  | some ⟨_,_,.whole t⟩ => Build.act n (K.indexModel 64 t)
+  | _ => .blocked n "unavailable index"
 
--- Each stage consumes the previous stage's witness. The only acceptance
--- constructor requires Core's own judgment for the actual output.
-inductive Core (K : Logic T L) (p : Input) : Except Problem (Body T L) → Status → Prop
-  | checked : FnChecks K (declarations K p.world) (p.header.sig K) b → Core K p (.ok b) none
-  | stopped : Core K p (.error e) (some e)
+def cycle (p : String) (head exit : JoinSummary T L) (b k : Body T L) : Body T L :=
+  .loop ("$loop" ++ p) head.listed [] [] exit.listed [] b k
 
-inductive Pipeline (K : Logic T L) (search : Search T L) (e : Enabled) (p : Input) : Status → Prop
-  | disabled : missing e p = some id' → Pipeline K search e p (some (.gap id'))
-  | typing : missing e p = none → Each (duties p) v → v = some err → Pipeline K search e p (some err)
-  | run : missing e p = none → Each (duties p) v → v = none →
-      Source K p.world p.header (initial K p.header) p.body plan t →
-      Lower K search p.header.needs plan (.ret (.const .unit) []) out →
-      Core K p out r → Pipeline K search e p r
+def transferAt (p : String) (head exit : JoinSummary T L) (q : String) (d : Direction) :
+    Build (Body T L) := do
+  let n := coreAt q "core.check.loop"
+  let label := "$loop" ++ p
+  let (j,out) := match d with
+    | .again => (head,Stmt.continue label [])
+    | .leave => (exit,Stmt.break label [])
+  let some edge := j.incoming.lookup q | return ← .blocked n "loop edge"
+  closeAt q edge.cleanup (← Build.act n out)
 
-theorem missing_unique {K : Logic T L} {search : Search T L} {e : Enabled} {p : Input}
-    (h : missing e p = some tag) (d : Pipeline K search e p r) : r = some (.gap tag) := by
-  cases d with
-  | disabled h' => rw [h] at h'; cases h'; rfl
-  | typing h' | run h' => simp [h] at h'
+def lower (K : Logic T L) (s : Search T L) (h : Header)
+    (edge : String → Direction → Build (Body T L)) (p : String) (k : Body T L) : Plan T L → Build (Body T L)
+  | .done => .done k
+  | .transfer d => edge p d
+  | .loop head exit body next => do
+    let send := transferAt p head exit
+    let fall := p ++ ".fall"
+    let back ← if (head.incoming.lookup fall).isSome then send fall .again else pure k
+    let b ← lower K s h send (p ++ ".body") back body
+    let rest ← lower K s h edge (p ++ ".next") k next
+    Build.act (coreAt p "core.check.loop") (cycle p head exit b rest)
+  | .ret o cs => do
+    let ret ← Build.act (coreAt p "core.check.return") (Stmt.ret (← operand p o) [])
+    closeAt p cs ret
+  | .bind x ty o next => do
+    let op ← operand p o
+    let rest ← lower K s h edge (p ++ ".next") k next
+    Build.act (coreAt p "core.check.assign") (.var x ty (.assign (.loc x) (.use op) rest))
+  | .unpack x body => do
+    let rest ← lower K s h edge p k body
+    Build.act (coreAt p "core.check.unpack") (.unpack (.loc x) rest)
+  | .call c o next => do
+    let op ← operand p o
+    let rest ← lower K s h edge (p ++ ".next") k next
+    call p c.target [.val op] [] [] rest
+  | .result c o ty cs => do
+    let val ← operand p (.copy (.loc "$value"))
+    let ret ← Build.act (coreAt p "core.check.return") (Stmt.ret val [])
+    let rest ← closeAt p cs ret
+    let rhs ← Build.act (coreAt p "core.check.call")
+      (RVal.call {callee := .fn c.target} [.val (← operand p o)] [] [] [])
+    Build.act (coreAt p "core.check.assign") (.var "$value" ty (.assign (.loc "$value") rhs rest))
+  | .elements c x i j n next => do
+    let a ← indexTerm K c.before (p ++ ".left") i
+    let b ← indexTerm K c.before (p ++ ".right") j
+    let first ← fill K s h c.before (p ++ ".left") (.bound a n)
+    let second ← fill K s h c.before (p ++ ".right") (.bound b n)
+    let goal ← Build.act (lowerAt p "values.exclusive.elements") (Goal.apart a b)
+    let d ← fill K s h c.before (p ++ ".apart") goal
+    let left ← Build.act (coreAt (p ++ ".left") "core.check.element")
+      (Arg.mut (.elem (.loc x) (← operand p (.copy (.loc i))) first))
+    let right ← Build.act (coreAt (p ++ ".right") "core.check.element")
+      (Arg.mut (.elem (.loc x) (← operand p (.copy (.loc j))) second))
+    let apart ← Build.act (coreAt p "core.check.apart") [d]
+    let rest ← lower K s h edge (p ++ ".next") k next
+    call p c.target [left,right] c.posts apart rest
+  | .tail c a b => do
+    let l ← lower K s h edge (p ++ ".yes") k a
+    let r ← lower K s h edge (p ++ ".no") k b
+    forkBody p c l r
+  | .branch c j a b next => do
+    let cleanup := fun tag => ((j.incoming.lookup tag).map Arrival.cleanup).getD []
+    let jump ← Build.act (lowerAt p "elab.join") (Stmt.jump ("$join" ++ p) [])
+    let l ← lower K s h edge (p ++ ".yes") (← closeAt p (cleanup "true") jump) a
+    let r ← lower K s h edge (p ++ ".no") (← closeAt p (cleanup "false") jump) b
+    let body ← lower K s h edge (p ++ ".next") k next
+    let arms ← forkBody p c l r
+    Build.act (coreAt p "core.check.join") (split p j arms body)
 
-def withoutRule (tag : String) : Enabled := fun id => id != tag
+def assemble (K : Logic T L) (s : Search T L) (p : Input) : Build (Body T L) := do
+  let typed ← typing p
+  let plan ← source K typed
+  let out ← lower K s typed.header (fun q _ => .blocked (coreAt q "core.check.loop") "outside loop")
+    "body" (.ret (.const .unit) []) plan
+  .evidence (coreAt "body" "core.syntax.functions")
+    (FnChecks K (declarations K typed.world) (typed.header.sig K) out) (.done out)
 
--- Removing ANY duty in the syntax has exactly one possible outcome.
--- This also rules out a second accepting or rejecting derivation.
-theorem remove_one (K : Logic T L) (search : Search T L) {p : Input}
-    (required : d ∈ duties p) :
-    Pipeline K search (withoutRule d.id) p r ↔ r = some (.gap d.id) := by
-  have miss : missing (withoutRule d.id) p = some d.id := by
-    unfold missing
-    cases found : (duties p).find? (fun a => !withoutRule d.id a.id) with
-    | none =>
-      have no := List.find?_eq_none.mp found d required
-      simp [withoutRule] at no
-    | some a =>
-      have same := List.find?_some found
-      simpa [withoutRule] using same
-  exact ⟨missing_unique miss, fun eq => eq.symm ▸ Pipeline.disabled miss⟩
+def program (K : Logic T L) (s : Search T L) (p : Input) : Work (Body T L) :=
+  (assemble K s p).run Work.done
+
+def Pipeline (K : Logic T L) (s : Search T L) (e : Enabled) (p : Input) :=
+  Work.Walk e (program K s p)
+
+theorem exactly_one (K : Logic T L) (s : Search T L) (e : Enabled) (p : Input) :
+    ∃ r, Pipeline K s e p r ∧ ∀ t, Pipeline K s e p t → t = r :=
+  Work.total e _
 
 end Reference.Shared

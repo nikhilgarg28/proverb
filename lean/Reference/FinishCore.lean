@@ -12,24 +12,36 @@ theorem everyCons {α : Type} {P : α → Prop} {x : α} {xs}
 
 -- Keep source choices as explicit arguments during search. Checks.join
 -- erases them, so the tactic cannot supply a more convenient join.
-theorem checkSplit {c us ms yes no k}
-    (entry : Enters K D S [] [] us ms [] (merge S us))
-    (body : Checks K D h J (merge S us) k)
-    (rest : Checks K D h (("$join",{listed := [], params := [], base := S, unavailable := us, moved := ms})::J) S
-      (.case (.copy (.loc c)) "$arm" [("true",none,yes),("false",none,no)])) :
-    Checks K D h J S (split c us ms yes no k) := .join entry body rest
+theorem checkSplit {site arms k} {j : JoinSummary T L}
+    (entry : Enters K D S j.listed [] j.unavailable j.moved [] (enterFlow K S j.listed j.unavailable))
+    (body : Checks K D h J (enterFlow K S j.listed j.unavailable) k)
+    (rest : Checks K D h (("$join" ++ site,{listed := j.listed, params := [], base := S, unavailable := j.unavailable, moved := j.moved})::J) S arms) :
+    Checks K D h J S (split site j arms k) := .join entry body rest
+
+-- spec: core.check.loop
+theorem checkCycle {site b k} {top exit : JoinSummary T L}
+    (first : Arrives K D S {listed := top.listed, params := [], base := S, unavailable := []} [])
+    (entered : Enters K D S top.listed [] [] [] [] (enterFlow K S top.listed []))
+    (leaving : Enters K D S exit.listed [] exit.unavailable exit.moved []
+      (enterFlow K S exit.listed exit.unavailable))
+    (body : Checks K D h
+      (("$loop" ++ site,{listed := top.listed, params := [], base := S, unavailable := []}) ::
+       ("$loop" ++ site ++ ".exit",{listed := exit.listed, params := [], base := S, unavailable := exit.unavailable,moved := exit.moved}) :: J)
+      (enterFlow K S top.listed []) b)
+    (rest : Checks K D h J (enterFlow K S exit.listed exit.unavailable) k) :
+    Checks K D h J S (cycle site top exit b k) := .loop first entered leaving body rest
 
 omit [DecidableEq T] in
 theorem arrayThrough {ty n i} : Through K D (.array ty n) [.elem i] :=
   .elem (t := K.var "") rfl .nil
 
-theorem boolArms {c y yes no}
+theorem boolArms {c y yes no tag}
     (hc : OperandOk K D S (.copy (.loc c)) .bool y S)
     (tags : D.variants .bool = some [("true",[]),("false",[])])
-    (fresh : S.fresh "$arm")
-    (left : Checks K D h J (armState K S S .bool y "$arm" "true" none []) yes)
-    (right : Checks K D h J (armState K S S .bool y "$arm" "false" none []) no) :
-    Checks K D h J S (.case (.copy (.loc c)) "$arm" [("true",none,yes),("false",none,no)]) := by
+    (fresh : S.fresh tag)
+    (left : Checks K D h J (armState K S S .bool y tag "true" none []) yes)
+    (right : Checks K D h J (armState K S S .bool y tag "false" none []) no) :
+    Checks K D h J S (.case (.copy (.loc c)) tag [("true",none,yes),("false",none,no)]) := by
   apply Checks.case hc tags rfl fresh
   · intro a ha; simp at ha; rcases ha with rfl | rfl <;> simp
   · intro a ha Us h
@@ -53,6 +65,8 @@ macro "opProof" : tactic => `(tactic| first
   | exact OperandOk.const (ConstOk.signed (by decide) (by decide) (by decide))
   | exact OperandOk.copy (PlaceOk.loc rfl) rfl rfl (by emptyMem)
   | exact OperandOk.copy (PlaceOk.wholeField (PlaceOk.loc rfl) rfl rfl) rfl rfl (by emptyMem)
+  | exact OperandOk.move (PlaceOk.openField (PlaceOk.loc rfl) rfl) (fun h => nomatch h) rfl rfl
+      ⟨by emptyMem, rfl, trivial⟩ ⟨_, _, _, rfl, rfl, Replace.opened rfl Replace.here, rfl⟩
   | exact OperandOk.move (PlaceOk.loc rfl) (fun h => nomatch h) rfl rfl
       ⟨by emptyMem, rfl, trivial⟩ ⟨_, _, _, rfl, rfl, Replace.here, rfl⟩)
 
@@ -60,6 +74,11 @@ omit [DecidableEq T] in
 theorem wholeClosed (y : T) : (Content.whole y : Content T L).hasAnyOpen = false := by simp [Content.hasAnyOpen]
 omit [DecidableEq T] in
 theorem movedClosed : (Content.moved : Content T L).hasAnyOpen = false := by simp [Content.hasAnyOpen]
+
+omit [DecidableEq T] in
+theorem fieldClosed (x : String) (t : CTy T L) :
+    (Content.opened [(x,t,.moved)] false).hasAnyOpen = false := by
+  simp [Content.hasAnyOpen]
 
 macro "checkReturn" : tactic => `(tactic| (
   apply Checks.ret
@@ -72,14 +91,25 @@ macro "checkReturn" : tactic => `(tactic| (
   · repeat' first | exact ListedWhole.nil | (apply ListedWhole.cons; exact PlaceOk.loc rfl; exact True.intro)
   · eachMember (first | exact fun _ => Discardable.moved | exact fun _ => Discardable.plain rfl
                       | exact fun q => nomatch q)
-  · eachMember (first | exact movedClosed | exact wholeClosed _)
+  · eachMember (first | exact movedClosed | exact wholeClosed _ | exact fieldClosed _ _)
   · first | exact fun _ => ⟨_, _, _, _, rfl, rfl, Or.inl ⟨_, rfl⟩⟩ | exact fun q => nomatch q
   · rfl
   · exact JumpArgsOk.nil
   · emptyMem))
 
-macro "oneElement" name:str : tactic => `(tactic| (
-  apply ArgsOk.mut (v := $name)
+theorem freshElement {S2 p rp ty x P t args ps σ σ2 ws used held l}
+    (hp : PlaceOk K D S p rp ty (.whole t)) (hw : S.canWrite K rp)
+    (conv : K.convTy S.logic [] ty (K.substTy σ P)) (ok : LentOk K D S p rp ty l)
+    (fresh : S.fresh ("$elem" ++ toString S.logic.length))
+    (more : let name := "$elem" ++ toString S.logic.length
+            ArgsOk K D (S.addLogic [(name,K.snap l.ty)]) args ps
+              ((σ.bind x t).bind (finalName x) (l.final (K.var name))) S2 σ2 ws used held) :
+    ArgsOk K D S (.mut p::args) ((x,.mut,P)::ps) σ S2 σ2
+      ((l.place,K.var ("$elem" ++ toString S.logic.length))::ws)
+      ((rp,.mut)::used) ((rp,.mut)::held) := .mut hp hw conv ok fresh more
+
+macro "oneElement" : tactic => `(tactic| (
+  apply freshElement
   · apply PlaceOk.elem (PlaceOk.loc rfl) rfl
     · opProof
     · rfl
@@ -116,7 +146,7 @@ macro "callProof" : tactic => `(tactic| (
          · first | exact OperandUses.move (PlaceOk.loc rfl) | exact OperandUses.copy (PlaceOk.loc rfl)
          · rfl
          · exact ArgsOk.nil)
-      | (oneElement "$left"; oneElement "$right"; exact ArgsOk.nil)
+      | (oneElement; oneElement; exact ArgsOk.nil)
     · exact LArgsOk.nil
     · first
       | exact ApartAll.cons ApartFrom.nil ApartAll.nil
@@ -139,24 +169,76 @@ macro "callProof" : tactic => `(tactic| (
   · freshId
   · repeat' first | exact GivesOk.nil | (apply GivesOk.cons; freshId)))
 
+theorem enterAt {ls xs ms} {after : Flow T L}
+    (fresh : (ls.map Listed.var).Nodup)
+    (names : ∀ v ∈ ls.map Listed.var, S.fresh v)
+    (typed : Forall₂ (fun (xv : Listed T) (vA : String × L) =>
+      vA.1 = xv.var ∧ ∃ rp ty c, PlaceOk K D S xv.at rp ty c ∧
+        match xv.value with
+        | none => vA.2 = K.snap ty
+        | some t => K.hasType S.logic t (K.snap ty) ∧ vA.2 = K.defined (K.snap ty) t)
+      ls (listedTypes K S ls))
+    (written : WritesAll K D S (ls.map fun v => (v.resolved,K.var v.var)) after)
+    (ok : ∀ x ∈ xs, (Mergeable D S x ∨ x ∈ ms) ∧ x ∉ ls.map Listed.place)
+    (eq : enterFlow K S ls xs = {after with locals := unlisted [] xs after, logic := S.logic ++ listedTypes K S ls})
+    (holds : after.holds = S.holds)
+    (base : after = {S with locals := after.locals, logic := after.logic}) :
+    Enters K D S ls [] xs ms [] (enterFlow K S ls xs) := by
+  refine ⟨listedTypes K S ls,[],after,by simpa using fresh,by simpa using names,
+    typed,written,ok,by emptyMem,.nil,?_⟩
+  rw [eq]
+  have keep : ∀ {α : Type} (l : List α), l.filter (fun _ => true) = l := by
+    intro α l; exact List.filter_eq_self.mpr (fun _ _ => rfl)
+  have o := congrArg State.opened base
+  have a := congrArg State.openParams base
+  have c := congrArg State.closedVars base
+  have m := congrArg State.module base
+  simp [unlisted,holds,keep]
+  refine ⟨?_,?_,o,a,c,m⟩ <;> symm <;> apply List.filter_eq_self.mpr <;> intro e _ <;> cases e.1.root <;> rfl
+
 macro "enterProof" : tactic => `(tactic| (
-  refine ⟨[], [], _, by decide, by emptyMem, .nil, .nil, ?_, by emptyMem, .nil, rfl⟩
-  eachMember (first
-    | exact ⟨Or.inr (by decide), List.not_mem_nil⟩
-    | exact ⟨Or.inl ⟨_,rfl,rfl,rfl,by emptyMem⟩, List.not_mem_nil⟩)))
+  apply enterAt
+  · decide
+  · eachMember freshId
+  · repeat' first | exact Forall₂.nil
+                  | (apply Forall₂.cons; exact ⟨rfl,_,_,_,PlaceOk.loc rfl,rfl⟩)
+  · repeat' first | exact WritesAll.nil
+                  | (apply WritesAll.cons; exact ⟨_,_,_,rfl,rfl,Replace.here,rfl⟩)
+  · eachMember (first
+      | exact ⟨Or.inr (by decide), by decide⟩
+      | exact ⟨Or.inl ⟨_,rfl,rfl,rfl,by emptyMem⟩, by decide⟩)
+  all_goals rfl))
+
+macro "arriveProof" : tactic => `(tactic| (
+  apply Exists.intro
+  apply And.intro
+  · repeat' first | exact ListedWhole.nil | (apply ListedWhole.cons; exact PlaceOk.loc rfl; exact True.intro)
+  refine ⟨JumpArgsOk.nil, ?_, rfl, ?_, by emptyMem, rfl⟩
+  · eachMember (exact ⟨_,_,rfl,rfl,rfl,rfl,AgreeBut.listed (by decide)⟩)
+  · eachMember (exact ⟨_,rfl,rfl⟩)))
 
 macro "coreSteps" : tactic => `(tactic| (
   refine ⟨(fun h => nomatch h), ?_⟩
   repeat' first
     | checkReturn
-    | (apply checkSplit; enterProof)
+    | (apply checkCycle
+       · arriveProof
+       · enterProof
+       · enterProof)
+    | (apply Checks.break rfl; arriveProof)
+    | (apply Checks.continue rfl; arriveProof)
+    | (apply checkSplit; · enterProof)
     | (apply boolArms
        · opProof
        · rfl
        · freshId)
-    | (apply Checks.jump rfl
-       refine ⟨_, ListedWhole.nil, JumpArgsOk.nil, by emptyMem, rfl, ?_, by emptyMem, rfl⟩
-       eachMember (exact ⟨_,rfl,rfl⟩))
+    | (apply Checks.jump rfl; arriveProof)
+    | (apply Checks.unpack
+       · exact PlaceOk.loc rfl
+       · rfl
+       · exact fun h => h
+       · exact ⟨by emptyMem,rfl,trivial⟩
+       · exact ⟨_,_,_,rfl,rfl,Replace.here,rfl⟩)
     | (apply Checks.var
        · freshId
        · rfl)
@@ -170,45 +252,7 @@ macro "coreSteps" : tactic => `(tactic| (
     | (apply Checks.endE
        · rfl
        · rfl
-       · exact Discardable.plain rfl
+       · first | exact Discardable.plain rfl | exact Discardable.moved
        · emptyMem)))
-
-macro "typeSteps" : tactic => `(tactic| (
-  repeat' first
-    | apply Each.nil
-    | apply Each.later | apply Each.cons
-    | (constructor)
-    | apply Test.fail))
-
-macro "sourceSteps" : tactic => `(tactic| (
-  repeat' first
-    | apply Source.badLet rfl | apply Source.badReturn rfl | apply Source.badCall rfl
-    | apply Source.openField rfl rfl rfl rfl | apply Source.result rfl rfl
-    | apply Read.copy rfl rfl | apply Read.move rfl rfl | apply Read.field rfl rfl rfl
-    | apply Read.unit | apply Read.bool | apply Read.num
-    | (apply Join.agree; rfl; rfl; rfl; rfl; rfl; rfl; enterProof)
-    | apply Source.done | apply Source.ret | apply Source.bind | apply Source.call
-    | apply Source.branch rfl | apply Source.elements rfl rfl rfl rfl))
-
-macro "lowerSteps" : tactic => `(tactic| (
-  repeat' first
-    | apply Fill.fact rfl rfl | apply Fill.compute rfl rfl rfl | apply Fill.linear rfl rfl rfl rfl
-    | apply Fill.refuted rfl rfl rfl rfl | apply Fill.deferred rfl rfl rfl rfl
-    | apply Close.nil | apply Close.drop | apply Close.endLocal
-    | apply Lower.done | apply Lower.fault | apply Lower.ret | apply Lower.bind
-    | apply Lower.result | apply Lower.call | apply Lower.elements | apply Lower.branch rfl rfl))
-
-macro "deriveSlice" : tactic => `(tactic| (
-  first
-    | exact Pipeline.disabled rfl
-    | (apply Pipeline.typing rfl
-       · typeSteps
-       · rfl)
-    | (apply Pipeline.run rfl
-       · typeSteps
-       · rfl
-       · sourceSteps
-       · lowerSteps
-       · first | exact Core.stopped | (apply Core.checked; coreSteps))))
 
 end Reference.Shared

@@ -1,0 +1,197 @@
+import Std
+/-! A finite resumption. A rule returns its updated state to its continuation.
+Only Step can consume a node. No syntactic pass predicts the enabled rules.
+The proof premise lets a stage use an existing judgment without deciding it. -/
+namespace Reference.Shared
+
+abbrev Enabled := String → Bool
+def allRules : Enabled := fun _ => true
+def withoutRule (tag : String) : Enabled := fun id => id != tag
+
+inductive Stage where
+  | typing | source | lower | core
+  deriving DecidableEq, Repr
+
+structure Node where
+  stage : Stage
+  site : String
+  rule : String
+  deriving DecidableEq, Repr
+
+inductive Work (α : Type) where
+  | done (output : α)
+  | advance (atNode : Node) (next : Work α)
+  | evidence (atNode : Node) (required : Prop) (next : Work α)
+  | reject (atNode : Node)
+  | blocked (atNode : Node) (why : String)
+
+-- Compose node-local rules by passing their successors directly. Binding
+-- two pieces does not traverse or copy the first piece's entire trace.
+structure Build (α : Type) where
+  run : {β : Type} → (α → Work β) → Work β
+
+namespace Build
+variable {α β : Type}
+
+def done (a : α) : Build α := ⟨fun k => k a⟩
+instance : Monad Build where
+  pure := done
+  bind w f := ⟨fun k => w.run (fun a => (f a).run k)⟩
+
+def act (n : Node) (v : α) : Build α := ⟨fun k => .advance n (k v)⟩
+def reject (n : Node) : Build α := ⟨fun _ => .reject n⟩
+def blocked (n : Node) (why : String) : Build α := ⟨fun _ => .blocked n why⟩
+def evidence (n : Node) (p : Prop) (b : Build α) : Build α :=
+  ⟨fun k => .evidence n p (b.run k)⟩
+def test (n : Node) (b : Bool) : Build Unit :=
+  if b then act n () else .reject n
+
+end Build
+
+namespace Work
+variable {α : Type}
+inductive Outcome (α : Type) where
+  | accept (value : α)
+  | reject (n : Node)
+  | unspecified (n : Node) (why : String)
+
+-- A blocked rule has no transition. A disabled rule cannot advance OR
+-- reject. Its continuation is irrelevant, even when that contains a fault.
+inductive Step (e : Enabled) : Work α → Except Node (Work α) → Prop
+  | advance : e n.rule = true → Step e (.advance n k) (.ok k)
+  | evidence : e n.rule = true → p → Step e (.evidence n p k) (.ok k)
+  | reject : e n.rule = true → Step e (.reject n) (.error n)
+
+def location : Work α → Option (Node × String)
+  | .done _ => none
+  | .blocked n why => some (n,why)
+  | .advance n _ | .reject n | .evidence n _ _ => some (n,n.rule)
+
+inductive Walk (e : Enabled) : Work α → Outcome α → Prop
+  | done : Walk e (.done a) (.accept a)
+  | next : Step e w (.ok k) → Walk e k out → Walk e w out
+  | reject : Step e w (.error n) → Walk e w (.reject n)
+  | stuck : location w = some (n,why) → (∀ t, ¬ Step e w t) →
+      Walk e w (.unspecified n why)
+
+theorem unspecified_iff {w : Work α} :
+    Walk e w (.unspecified n why) ↔
+      (∃ k, Step e w (.ok k) ∧ Walk e k (.unspecified n why)) ∨
+      (location w = some (n,why) ∧ ∀ t, ¬ Step e w t) := by
+  constructor
+  · intro h
+    cases h with
+    | next a b => exact .inl ⟨_,a,b⟩
+    | stuck a b => exact .inr ⟨a,b⟩
+  · rintro (⟨_,a,b⟩|⟨a,b⟩)
+    · exact .next a b
+    · exact .stuck a b
+
+theorem unique {w : Work α} (a : Walk e w r) (b : Walk e w s) : r = s := by
+  induction a generalizing s with
+  | done =>
+    cases b with
+    | done => rfl
+    | stuck h _ => cases h
+    | next h _ | reject h => cases h
+  | stuck loc no =>
+    cases b with
+    | done => cases loc
+    | next h _ | reject h => exact (no _ h).elim
+    | stuck l _ => cases Option.some.inj (loc.symm.trans l); rfl
+  | reject h =>
+    cases b with
+    | done => cases h
+    | next g _ => cases h; cases g
+    | reject g => cases h; cases g; rfl
+    | stuck _ no => exact (no _ h).elim
+  | next h _ ih =>
+    cases b with
+    | done => cases h
+    | next g b => cases h <;> cases g <;> exact ih b
+    | reject g => cases h <;> cases g
+    | stuck _ no => exact (no _ h).elim
+
+theorem total (e : Enabled) (w : Work α) : ∃ r, Walk e w r ∧ ∀ s, Walk e w s → s = r := by
+  suffices ∃ r, Walk e w r by
+    obtain ⟨_,p⟩ := this
+    exact ⟨_,p,fun _ q => unique q p⟩
+  induction w with
+  | done => exact ⟨_,.done⟩
+  | blocked => exact ⟨_,.stuck rfl (by intro t h; cases h)⟩
+  | reject n =>
+    by_cases en : e n.rule = true
+    · exact ⟨_,.reject (.reject en)⟩
+    · exact ⟨_,.stuck rfl (by intro t h; cases h; contradiction)⟩
+  | advance n k ih =>
+    by_cases en : e n.rule = true
+    · obtain ⟨_,p⟩ := ih; exact ⟨_,.next (.advance en) p⟩
+    · exact ⟨_,.stuck rfl (by intro t h; cases h; contradiction)⟩
+  | evidence n p k ih =>
+    by_cases en : e n.rule = true ∧ p
+    · obtain ⟨_,q⟩ := ih; exact ⟨_,.next (.evidence en.1 en.2) q⟩
+    · exact ⟨_,.stuck rfl (by intro t h; cases h; exact en ⟨by assumption, by assumption⟩)⟩
+
+-- Search support. The list is obtained from executed transitions only.
+-- A blocked node doesn't contribute a rule and neither does an unvisited tail.
+def used : Work α → List String
+  | .done _ | .blocked .. => []
+  | .advance n k | .evidence n _ k => n.rule :: used k
+  | .reject n => [n.rule]
+
+def Ready : Work α → Prop
+  | .done _ | .reject _ | .blocked .. => True
+  | .advance _ k => Ready k
+  | .evidence _ p k => p ∧ Ready k
+
+-- Replay a certified trace with any subset of the rules. Its soundness
+-- requires Ready, so an unsatisfied evidence premise cannot be skipped.
+def replay (e : Enabled) : Work α → Outcome α
+  | .done a => .accept a
+  | .advance n k | .evidence n _ k =>
+    if e n.rule then replay e k else .unspecified n n.rule
+  | .reject n => if e n.rule then .reject n else .unspecified n n.rule
+  | .blocked n why => .unspecified n why
+
+def result (w : Work α) := replay allRules w
+
+theorem derive {w : Work α} (h : Ready w) (e : Enabled) : Walk e w (replay e w) := by
+  induction w with
+  | done => exact .done
+  | blocked => exact .stuck rfl (by intro t s; cases s)
+  | reject n =>
+    rw [replay]; split
+    · exact .reject (.reject ‹_›)
+    · exact .stuck rfl (by intro t s; cases s; contradiction)
+  | advance n k ih =>
+    rw [replay]; split
+    · exact .next (.advance ‹_›) (ih h)
+    · exact .stuck rfl (by intro t s; cases s; contradiction)
+  | evidence n p k ih =>
+    rw [replay]; split
+    · exact .next (.evidence ‹_› h.1) (ih h.2)
+    · exact .stuck rfl (by intro t s; cases s; contradiction)
+
+theorem remove_one {w : Work α} (ok : Ready w) (hit : tag ∈ used w) :
+    ∃ n, n.rule = tag ∧ Walk (withoutRule tag) w (.unspecified n tag) := by
+  induction w with
+  | done | blocked => cases hit
+  | reject n =>
+    have eq : tag = n.rule := List.mem_singleton.mp hit
+    subst tag
+    exact ⟨n,rfl,.stuck rfl (by intro t h; cases h; simp [withoutRule] at *)⟩
+  | advance n k ih =>
+    by_cases eq : tag = n.rule
+    · subst tag
+      exact ⟨n,rfl,.stuck rfl (by intro t h; cases h; simp [withoutRule] at *)⟩
+    obtain ⟨m,r,h⟩ := ih ok ((List.mem_cons.mp hit).resolve_left eq)
+    exact ⟨m,r,.next (.advance (by simp [withoutRule, Ne.symm eq])) h⟩
+  | evidence n p k ih =>
+    by_cases eq : tag = n.rule
+    · subst tag
+      exact ⟨n,rfl,.stuck rfl (by intro t h; cases h; simp [withoutRule] at *)⟩
+    obtain ⟨m,r,h⟩ := ih ok.2 ((List.mem_cons.mp hit).resolve_left eq)
+    exact ⟨m,r,.next (.evidence (by simp [withoutRule, Ne.symm eq]) ok.1) h⟩
+
+end Work
+end Reference.Shared

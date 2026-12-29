@@ -1,4 +1,5 @@
 import Reference.Shared
+import Reference.Walk
 
 namespace Reference.Shared
 open Proverb.CoreSpec
@@ -8,12 +9,6 @@ inductive Problem where
   | gap (why : String)
   deriving DecidableEq, Repr
 
-abbrev Status := Option Problem
-abbrev Enabled := String → Bool
-def allRules : Enabled := fun _ => true
-
--- The walk is independent of rule availability. A missing rule cannot
--- make its own duty disappear. Symbol tables contain resolved binding IDs.
 abbrev Names := List (String × Ty)
 
 def atomType (w : World) (env : Names) : Atom → Option Ty
@@ -31,99 +26,6 @@ def atomType (w : World) (env : Names) : Atom → Option Ty
     let .array t _ ← env.lookup x | none
     return t
 
-inductive Duty where
-  | neg (signed : Bool)
-  | literal (v : Int) (bits : Nat) (signed : Bool)
-  | same (inferred : Option Ty) (expected : Ty)
-  | place (type : Option Ty)
-  | fields (required actual : List String)
-  | copy (w : World) (d : Record)
-  | call (h : Option Header) (args : List (Mode × Option Ty))
-  | ignored (type : Option Ty)
-  | nonTail (type : Option Ty)
-  | element (w : World) (t : Option Ty)
-  | later (feature : String)
-  | require (id : String)
-
-def Duty.id : Duty → String
-  | .neg .. => "ops.int.neg"
-  | .literal .. => "types.literal.range"
-  | .same .. => "types.primitive"
-  | .place .. => "values.place"
-  | .fields .. => "types.struct.literal"
-  | .copy .. => "types.class.copy"
-  | .call .. => "values.modes.call-site"
-  | .ignored .. => "ops.statement.value"
-  | .nonTail .. => "ops.statement.result"
-  | .element .. => "values.element.move"
-  | .later .. => "elab.table"
-  | .require id => id
-
-def atomDuties (w : World) (env : Names) (a : Atom) : List Duty :=
-  match a with
-  | .unit | .bool _ => [.require "core.check.literal"]
-  | .negativeUnsigned n bits => [.neg false, .literal n bits false]
-  | .applied f x => [.call (w.functions.lookup f) [(.val,env.lookup x)], .require "core.check.call", .require "values.modes.bare"]
-  | .num n b s => [.literal n b s, .require "core.check.literal"]
-  | .localVar _ => [.place (atomType w env a), .require "values.modes.bare"]
-  | .field .. =>
-    let t := atomType w env a
-    [.place t, .require "types.struct",
-      .require (if t.any w.copyTy then "core.check.copy" else "values.open.owned")]
-  | .construct t fs =>
-    [.fields (((w.records.lookup t).map Record.fields).getD [] |>.map Prod.fst) (fs.map Prod.fst),
-     .later "aggregate packing"]
-  | .element .. => [.element w (atomType w env a), .later "by-value element"]
-
-def walk (w : World) (r : Ty) (env : Names) : Tree → List Duty
-  | .done => []
-  | .ret a => atomDuties w env a ++ [.same (atomType w env a) r, .require "core.check.return"]
-  | .bind x a k =>
-    atomDuties w env a ++ [.require "values.local", .require "core.check.assign"] ++
-      walk w r ((x,(atomType w env a).getD .unit)::env) k
-  | .call f x k =>
-    [.call (w.functions.lookup f) [(.val,env.lookup x)], .require "values.modes.bare",
-     .require (if (env.lookup x).any w.copyTy then "core.check.copy" else "core.check.move"),
-     .require "core.check.call", .require "core.check.end", .require "core.check.assign"] ++ walk w r env k
-  | .elements f x i j k =>
-    let t := atomType w env (.element x 0)
-    [.same (env.lookup i) Ty.word, .same (env.lookup j) Ty.word,
-     .call (w.functions.lookup f) [(.mut,t),(.mut,t)], .require "types.array",
-     .require "elab.element", .require "values.exclusive.elements", .require "logic.hole",
-     .require "logic.hole.fact", .require "elab.hole", .require "core.check.call.part",
-     .require "core.check.element", .require "core.check.apart", .require "core.check.call", .require "core.check.end", .require "core.check.assign"] ++
-      walk w r env k
-  | .branch c a b k =>
-    [.same (env.lookup c) .bool, .require "values.open.join", .require "elab.join",
-     .require "core.check.case", .require "core.check.join"] ++
-      walk w r env a ++ walk w r env b ++ walk w r env k
-  | .statement a k => atomDuties w env a ++ [.ignored (atomType w env a)] ++ walk w r env k
-  | .pending x t k => .later "deferred initialization" :: walk w r ((x,t)::env) k
-  | .assign _ a k => atomDuties w env a ++ [.later "reassignment"] ++ walk w r env k
-  | .valueIf c a b ignored k =>
-    [.same (env.lookup c) .bool] ++ atomDuties w env a ++ atomDuties w env b ++
-      [if ignored then .later "discarded conditional result" else .nonTail (atomType w env a)] ++
-      walk w r env k
-
--- The fragment admits word comparisons in needs.
-def premiseDuties (env : Names) : Need → List Duty
-  | .bound x _ => [.same (env.lookup x) Ty.word]
-  | .apart x y | .lt x y => [.same (env.lookup x) Ty.word, .same (env.lookup y) Ty.word]
-
-def duties (p : Input) : List Duty :=
-  let env := p.header.params.map fun (x,_,t) => (x,t)
-  p.world.records.flatMap (fun (_, d) =>
-    [Duty.copy p.world d] ++ if d.drop then [.require "values.drop"] else []) ++
-  [.require "elab.table", .require "elab.decides"] ++
-  p.header.needs.flatMap (premiseDuties env) ++ walk p.world p.header.result env p.body
-
-def missing (e : Enabled) (p : Input) :=
-  ((duties p).find? (fun d => !e d.id)).map Duty.id
-
-inductive Test (id : String) : Bool → Status → Prop
-  | pass : Test id true none
-  | fail : Test id false (some (.reject id))
-
 def fits (v : Int) (w : Nat) (s : Bool) : Bool :=
   if s then decide (-(2 ^ (w-1)) ≤ v ∧ v < 2 ^ (w-1)) else decide (0 ≤ v ∧ v < 2 ^ w)
 
@@ -131,36 +33,139 @@ def scalar : Ty → Bool
   | .int .. | .bool | .unit => true
   | _ => false
 
--- Each constructor discharges exactly its Duty.id. Deferred operations
--- name an explicit frontier. A failed tactic never counts as a gap.
-inductive Typing : Duty → Status → Prop
-  | neg : Test "ops.int.neg" s r → Typing (.neg s) r
-  | literal : Test "types.literal.range" (fits v w s) r → Typing (.literal v w s) r
-  | primitive : Test "types.primitive" (decide (t = some u)) r → Typing (.same t u) r
-  | place : Typing (.place (some t)) none
-  | unresolved : Typing (.place none) (some (.gap "binding resolution"))
-  | fields {need actual : List String} : Test "types.struct.literal"
-      (need.length == actual.length && need.all actual.contains && actual.eraseDups.length == actual.length) r →
-      Typing (.fields need actual) r
-  | copy {w : World} {d : Record} :
-      Test "types.class.copy" (!d.copy || (!d.drop && d.fields.all (w.copyTy ·.2))) r →
-      Typing (.copy w d) r
-  | unknown : Typing (.call none args) (some (.gap "callee resolution"))
-  | call {h : Header} : Test "values.modes.call-site"
-      (decide (h.params.map (fun (_,m,t) => (m, some t)) = args)) r → Typing (.call (some h) args) r
-  | ignored : Test "ops.statement.value" (decide (t = some Ty.unit)) r → Typing (.ignored t) r
-  | nonTail : Test "ops.statement.result" (decide (t = some Ty.unit)) r → Typing (.nonTail t) r
-  | element {w : World} {t : Option Ty} :
-      Test "values.element.move" (t.any w.copyTy) r → Typing (.element w t) r
-  | later : Typing (.later feature) (some (.gap feature))
+abbrev Status := Option Problem
+def status : Work.Outcome α → Status
+  | .accept _ => none
+  | .reject n => some (.reject n.rule)
+  | .unspecified _ why => some (.gap why)
 
+-- One structural traversal supplies child continuations to node-local
+-- algebras. A continuation receives its own state, never the sibling's.
+inductive Layer (α : Type u) where
+  | done
+  | ret (a : Atom)
+  | bind (x : String) (a : Atom) (k : α)
+  | call (f x : String) (k : α)
+  | elements (f x i j : String) (k : α)
+  | branch (c : String) (l r k : α)
+  | loop (written : List String) (body next : α)
+  | transfer (way : Direction)
+  | tailIf (c : String) (l r : α)
+  | statement (a : Atom) (k : α)
+  | pending (x : String) (ty : Ty) (k : α)
+  | assign (x : String) (a : Atom) (k : α)
+  | valueIf (c : String) (a b : Atom) (discard : Bool) (k : α)
 
--- Dependencies on later stages do not constitute typing rules.
--- The pipeline checks their availability and requires independent
--- Source, Lower and Core derivations on success.
-inductive Each : List Duty → Status → Prop
-  | nil : Each [] none
-  | later {id : String} : Each ds v → Each (.require id::ds) v
-  | cons {v rest : Status} : Typing d v → Each ds rest → Each (d::ds) (v.or rest)
+-- Only element calls mutate existing bindings in the fragment.
+def Tree.written : Tree → List String
+  | .elements _ x _ _ k => x :: k.written
+  | .branch _ a b k => a.written ++ b.written ++ k.written
+  | .loop a b | .tailIf _ a b => a.written ++ b.written
+  | .assign x _ k => x :: k.written
+  | .bind _ _ k | .call _ _ k | .statement _ k | .pending _ _ k | .valueIf _ _ _ _ k => k.written
+  | .ret _ | .done | .transfer _ => []
+
+def Tree.fold (alg : String → Layer α → α) (p : String) : Tree → α
+  | .transfer d => alg p (.transfer d)
+  | .loop body k => alg p (.loop body.written (body.fold alg (p ++ ".body")) (k.fold alg (p ++ ".next")))
+  | .done => alg p .done
+  | .ret a => alg p (.ret a)
+  | .bind x a k => alg p (.bind x a (k.fold alg (p ++ ".next")))
+  | .call f x k => alg p (.call f x (k.fold alg (p ++ ".next")))
+  | .elements f x i j k => alg p (.elements f x i j (k.fold alg (p ++ ".next")))
+  | .branch c l r k => alg p (.branch c (l.fold alg (p ++ ".yes")) (r.fold alg (p ++ ".no"))
+      (k.fold alg (p ++ ".next")))
+  | .tailIf c l r => alg p (.tailIf c (l.fold alg (p ++ ".yes")) (r.fold alg (p ++ ".no")))
+  | .statement a k => alg p (.statement a (k.fold alg (p ++ ".next")))
+  | .pending x t k => alg p (.pending x t (k.fold alg (p ++ ".next")))
+  | .assign x a k => alg p (.assign x a (k.fold alg (p ++ ".next")))
+  | .valueIf c a b d k => alg p (.valueIf c a b d (k.fold alg (p ++ ".next")))
+
+def atType (p rule : String) := Node.mk .typing p rule
+
+def typeCall (w : World) (p f : String) (args : List (Mode × Option Ty)) : Build Ty :=
+  let node := atType p "values.modes.call-site"
+  match w.functions.lookup f with
+  | none => .blocked node "callee resolution"
+  | some h =>
+    if h.params.map (fun (_,m,t) => (m,some t)) = args then Build.act node h.result
+    else .reject node
+
+def typeAtom (w : World) (env : Names) (p : String) (a : Atom) : Build Ty := do
+  match a with
+  | .unit | .bool _ => pure ()
+  | .negativeUnsigned .. => return ← .reject (atType p "ops.int.neg")
+  | .num n b s => Build.test (atType p "types.literal.range") (fits n b s)
+  | .localVar _ | .field .. =>
+    let n := atType p "values.place"
+    let some t := atomType w env a | return ← .blocked n "binding resolution"
+    return ← Build.act n t
+  | .applied f x => return ← typeCall w p f [(.val,env.lookup x)]
+  | .construct t fs =>
+    let n := atType p "types.struct.literal"
+    let some d := w.records.lookup t | return ← .blocked n "record resolution"
+    let names := fs.map Prod.fst
+    Build.test n (d.fields.length == names.length && d.fields.all (names.contains ·.1) &&
+      names.eraseDups.length == names.length)
+    return ← .blocked (atType p "core.check.pack") "aggregate packing"
+  | .element .. =>
+    Build.test (atType p "values.element.move") ((atomType w env a).any w.copyTy)
+    return ← .blocked (atType p "core.check.element") "by-value element"
+  return ← Build.act (atType p "types.primitive") ((atomType w env a).getD .unit)
+
+abbrev Typing := Names → Build Unit
+
+def typeNode (w : World) (r : Ty) (p : String) (layer : Layer Typing) : Typing := fun env => do
+  let check := fun (t u : Option Ty) => Build.test (atType p "types.primitive") (decide (t = u))
+  match layer with
+  | .transfer _ => pure ()
+  | .loop _ b k => b env; k env
+  | .done => pure ()
+  | .ret a => check (some (← typeAtom w env p a)) (some r)
+  | .bind x a k =>
+    let t ← typeAtom w env p a
+    k (← Build.act (atType p "values.local") ((x,t)::env))
+  | .call f x k =>
+    let result ← typeCall w p f [(.val,env.lookup x)]
+    Build.test (atType p "ops.statement.value") (decide (result = .unit))
+    k env
+  | .elements f x i j k =>
+    check (env.lookup i) (some Ty.word)
+    check (env.lookup j) (some Ty.word)
+    let some (.array t _) := env.lookup x | return ← .reject (atType p "types.array")
+    let elem ← Build.act (atType p "types.array") (some t)
+    let result ← typeCall w p f [(.mut,elem),(.mut,elem)]
+    Build.test (atType p "ops.statement.value") (decide (result = .unit))
+    k env
+  | .branch c l b k =>
+    check (env.lookup c) (some .bool)
+    l env; b env; k env
+  | .tailIf c l b =>
+    check (env.lookup c) (some .bool)
+    l env; b env
+  | .statement a k =>
+    Build.test (atType p "ops.statement.value") (decide ((← typeAtom w env p a) = .unit))
+    k env
+  | .pending .. => .blocked (atType p "values.local") "deferred initialization"
+  | .assign .. => .blocked (atType p "values.local") "reassignment"
+  | .valueIf c a b ignored k =>
+    check (env.lookup c) (some .bool)
+    let left ← typeAtom w env (p ++ ".yes") a
+    check (some left) (some (← typeAtom w env (p ++ ".no") b))
+    if ignored then return ← .blocked (atType p "elab.join.value") "discarded conditional result"
+    Build.test (atType p "ops.statement.result") (decide (left = .unit))
+    k env
+
+def typing (p : Input) : Build Input := do
+  let env := p.header.params.map fun (x,_,t) => (x,t)
+  for (x,d) in p.world.records do
+    Build.test (atType x "types.class.copy") (!d.copy || (!d.drop && d.fields.all (p.world.copyTy ·.2)))
+  for q in p.header.needs do
+    let word := fun x => decide (env.lookup x = some Ty.word)
+    Build.test (atType "needs" "types.primitive") (match q with
+      | .bound x _ => word x
+      | .apart x y | .lt x y => word x && word y)
+  p.body.fold (typeNode p.world p.header.result) "body" env
+  return p
 
 end Reference.Shared

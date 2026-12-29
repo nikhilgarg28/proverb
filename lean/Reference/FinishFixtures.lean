@@ -10,6 +10,7 @@ deriving instance Lean.ToExpr for Mode
 deriving instance Lean.ToExpr for Ty
 deriving instance Lean.ToExpr for Need
 deriving instance Lean.ToExpr for Atom
+deriving instance Lean.ToExpr for Direction
 deriving instance Lean.ToExpr for Tree
 deriving instance Lean.ToExpr for Record
 deriving instance Lean.ToExpr for Header
@@ -104,6 +105,15 @@ def mutArg : Parser (String × String) := do
 -- Only a function block has an implicit unit return. A branch falls through.
 partial def block (result : Ty) (outer : Bool) : Parser Tree := do
   if ← eat "}" then return if outer then .ret .unit else .done
+  if ← eat "loop" then
+    want "{"
+    let b ← block result false
+    return .loop b (← block result outer)
+  if (← peek) == "break" || (← peek) == "continue" then
+    let way := if (← pop) == "break" then Direction.leave else Direction.again
+    discard (eat ";")
+    want "}"
+    return .transfer way
   if ← eat "if" then
     let x ← pop
     want "{"
@@ -112,6 +122,7 @@ partial def block (result : Ty) (outer : Bool) : Parser Tree := do
       want "}"; want "else"; want "{"
       let b ← atom result
       want "}"
+      if outer && (← eat "}") then return .tailIf x (.ret a) (.ret b)
       return .valueIf x a b false (← block result outer)
     let yes ← block result false
     let no ← if ← eat "else" then do want "{"; block result false else pure Tree.done
@@ -167,6 +178,33 @@ def need (cs : List (String × Nat)) : Parser Need := do
   if let some n := cs.lookup y then return .bound x n
   return .lt x y
 
+abbrev Bindings := List (String × String)
+
+-- Resolve the initializer before introducing the new binder.
+def resolve (p : String) (layer : Layer (Bindings → Tree)) (env : Bindings) : Tree :=
+  let name := fun x => (env.lookup x).getD x
+  let fresh := fun x => if (env.lookup x).isSome then "$local." ++ p else x
+  let use : Atom → Atom := fun a => match a with
+    | .localVar x => .localVar (name x)
+    | .field x f => .field (name x) f
+    | .applied f x => .applied f (name x)
+    | .element x i => .element (name x) i
+    | _ => a
+  match layer with
+  | .transfer d => .transfer d
+  | .loop _ b k => .loop (b env) (k env)
+  | .done => .done
+  | .ret a => .ret (use a)
+  | .bind x a k => .bind (fresh x) (use a) (k ((x,fresh x)::env))
+  | .pending x t k => .pending (fresh x) t (k ((x,fresh x)::env))
+  | .assign x a k => .assign (name x) (use a) (k env)
+  | .statement a k => .statement (use a) (k env)
+  | .call f x k => .call f (name x) (k env)
+  | .elements f x i j k => .elements f (name x) (name i) (name j) (k env)
+  | .branch c a b k => .branch (name c) (a env) (b env) (k env)
+  | .tailIf c a b => .tailIf (name c) (a env) (b env)
+  | .valueIf c a b d k => .valueIf (name c) (use a) (use b) d (k env)
+
 def parse (cs : List (String × Nat)) : Parser (List Input) := do
   let mut w : World := {}
   let mut fs : List (String × Header × Tree) := []
@@ -218,7 +256,7 @@ def parse (cs : List (String × Nat)) : Parser (List Input) := do
     | t => throw s!"unsupported item {t}"
   if fs.isEmpty then throw "no functions"
   w := {w with functions := (fs.map fun (x,h,_) => (x,h)) ++ w.functions}
-  return fs.reverse.map fun (_,h,b) => ⟨w,h,b⟩
+  return fs.reverse.map fun (_,h,b) => ⟨w,h,b.fold resolve "body" (h.params.map fun t => (t.1,t.1))⟩
 
 def read (text : String) : Except String (List Input) := do
   let code := String.intercalate " " ((text.splitOn "\n").map fun s => ((s.splitOn "//").headD "").trimAscii.toString)

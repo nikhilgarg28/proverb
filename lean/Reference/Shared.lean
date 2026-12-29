@@ -40,6 +40,10 @@ inductive Atom where
   | construct (name : String) (fields : List (String × Int))
   deriving Repr
 
+inductive Direction where
+  | again | leave
+  deriving DecidableEq, Repr
+
 inductive Tree where
   | done
   | ret (a : Atom)
@@ -47,6 +51,9 @@ inductive Tree where
   | call (fn arg : String) (next : Tree)
   | elements (fn base i j : String) (next : Tree)
   | branch (cond : String) (yes no next : Tree)
+  | loop (body next : Tree)
+  | transfer (way : Direction)
+  | tailIf (cond : String) (yes no : Tree)
   | statement (a : Atom) (next : Tree)
   | pending (x : String) (ty : Ty) (next : Tree)
   | assign (x : String) (a : Atom) (next : Tree)
@@ -112,6 +119,7 @@ structure JoinSummary (T L : Type) where
   incoming : At (Arrival T L)
   unavailable : List String
   moved : List String
+  listed : List (Listed T) := []
   facts : List (String × Origin T)
   entry : Flow T L
 
@@ -165,9 +173,23 @@ def World.fields (w : World) : CTy T L → Option (List (String × CTy T L))
 
 def glue (t : String) := "$drop." ++ t
 
+-- A field's destructor makes its enclosing record non-plain, even
+-- without an explicit Drop method. Acyclic resolved records have at
+-- most records.length levels of containment.
+def World.cleanupAt (w : World) : Nat → String → Bool
+  | 0, _ => false
+  | depth+1, x => (w.records.lookup x).any fun d =>
+      d.drop || d.fields.any fun (_,ty) => match ty with
+        | .record f => w.cleanupAt depth f
+        | _ => false
+
+def World.cleanup (w : World) : CTy T L → Bool
+  | .named x [] [] [] => w.cleanupAt w.records.length x
+  | _ => false
+
 def World.glueSigs (w : World) : List (String × Header) :=
-  w.records.filterMap fun (x,d) =>
-    if d.drop then some (glue x, {params := [("$owned", .val, .record x)]}) else none
+  w.records.filterMap fun (x,_) =>
+    if w.cleanupAt w.records.length x then some (glue x, {params := [("$owned", .val, .record x)]}) else none
 
 def declarations (K : Logic T L) (w : World) : Decls T L where
   sig
@@ -178,8 +200,8 @@ def declarations (K : Logic T L) (w : World) : Decls T L where
   implements _ _ := False
   proves _ _ _ := False
   copy t := w.copies t = true
-  plain t := w.hasDrop t = false
-  droppable t := w.hasDrop t = true
+  plain t := w.cleanup t = false
+  droppable t := w.cleanup t = true
   dropImpl := w.hasDrop
   fields := w.fields
   dependedOn _ _ := False

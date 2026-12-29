@@ -1,31 +1,84 @@
 import Reference.FinishCore
 import Reference.FinishFixtures
-
 namespace Reference.Shared.Sample
-set_option maxHeartbeats 700000
-set_option maxRecDepth 5000
 
--- A file verdict requires a derivation for every body, including helpers.
-inductive File (e : Enabled) : List Input → Status → Prop
-  | nil : File e [] none
-  | cons {v rest : Status} : Pipeline logic search e p v → File e ps rest →
-      File e (p :: ps) (v.or rest)
+set_option maxHeartbeats 1200000
+set_option maxRecDepth 8000
 
-def Verdict (ps : List Input) (r : Status) := ∃ v, File allRules ps v ∧ v = r
+abbrev task (p : Input) := program logic search p
+
+def File : List Input → Prop
+  | [] => True
+  | p::ps => (task p).Ready ∧ File ps
+
+def verdict (ps : List Input) : Status :=
+  ps.findSome? fun p => status (task p).result
+
+def Verdict (ps : List Input) (r : Status) := File ps ∧ verdict ps = r
+
+-- Use kernel reduction for long chains of continuations. Generate only
+-- introductions and reflexivity here. The kernel checks those terms,
+-- and coreSteps still has to construct the entire chapter 13 derivation.
+open Lean Meta Elab Tactic in
+elab "nextEvidence" : tactic => withMainContext do
+  let g ← getMainGoal
+  let type ← instantiateMVars (← g.getType)
+  if type.isAppOf ``Proverb.CoreSpec.FnChecks then failure
+  let .ok t := Kernel.whnf (← getEnv) (← getLCtx) type | throwError "cannot reduce rule evidence"
+  if let some (_,lhs,rhs) := t.eq? then
+    let .ok true := Kernel.isDefEq (← getEnv) (← getLCtx) lhs rhs
+      | throwError "hole evidence does not check"
+    g.assign (← mkEqRefl lhs)
+    replaceMainGoal []
+  else if t.isConstOf ``True then
+    g.assign (mkConst ``True.intro)
+    replaceMainGoal []
+  else
+    unless t.isAppOfArity ``And 2 do throwError "unexpected obligation {t.getAppFn}"
+    let a := t.appFn!.appArg!
+    let b := t.appArg!
+    let x ← mkFreshExprSyntheticOpaqueMVar a
+    let y ← mkFreshExprSyntheticOpaqueMVar b
+    g.assign (mkApp4 (mkConst ``And.intro) a b x y)
+    replaceMainGoal [x.mvarId!,y.mvarId!]
 
 macro "deriveFile" : tactic => `(tactic| (
-  apply Exists.intro
   apply And.intro
-  · repeat first | apply File.nil | (apply File.cons; solve | deriveSlice)
-  · rfl))
+  · repeat' first | nextEvidence | coreSteps
+  · decide +kernel))
 
 structure Case where
   inputs : List Input
   status : Status
   checked : Verdict inputs status
 
-macro "witness " name:ident " from " ps:term " expect " v:term : command =>
-  `(def $name : Case := ⟨$ps, $v, by deriveFile⟩)
+macro "witness " name:ident " from " ps:term " expect " v:term : command => do
+  let input := Lean.mkIdent (name.getId ++ `inputs)
+  `(section
+    def $input := $ps
+    def $name : Case := ⟨$input, $v, by deriveFile⟩
+    end)
+
+
+theorem File.ready {p : Input} {ps : List Input} (h : File ps) (m : p ∈ ps) :
+    (task p).Ready := by
+  induction ps with
+  | nil => cases m
+  | cons a as ih =>
+    rw [File] at h
+    rcases List.mem_cons.mp m with rfl | t
+    · exact h.1
+    · exact ih h.2 t
+
+theorem Case.derivation (c : Case) (m : p ∈ c.inputs) :
+    Pipeline logic search allRules p (task p).result :=
+  Work.derive (File.ready c.checked.1 m) allRules
+
+theorem Case.knockout (c : Case) (m : p ∈ c.inputs) (hit : tag ∈ (task p).used) :
+    ∃ n, n.rule = tag ∧ Pipeline logic search (withoutRule tag) p (.unspecified n tag) ∧
+      ∀ r, Pipeline logic search (withoutRule tag) p r → r = .unspecified n tag := by
+  obtain ⟨n,eq,w⟩ := Work.remove_one (File.ready c.checked.1 m) hit
+  exact ⟨n,eq,w,fun _ q => Work.unique q w⟩
 
 -- The three files on #1004 and the seven edits in the review.
 witness original from fixture% "finish/ok.prvb"
@@ -91,27 +144,81 @@ witness dropField from fixture% "../../litmus/values-open/drop-type-field-moved.
 witness identity from fixture% "../../litmus/logic-facts/helper-identity-statement-proofs.accept.prvb"
     expect none
 
-def corpus := [original, missingApart, afterMove, symmetric, reversed, missingBound,
+def baseline := [original, missingApart, afterMove, symmetric, reversed, missingBound,
   ordered, otherwise, unconditional, beforeMove, tooWide, boundaries,
   plainRead, plainUnused, missingField, aggregate, pointerWidth, nonTail,
   discardIf, ignored, laterBinding, minusZero, shadow, inferred,
   beforeAssign, twice, assigned, arrayMove, dropField, identity]
 
+
+-- The 18 files supplied verbatim in the second review of #1004.
+witness review_twice from fixture% "finish/review/twice.prvb" expect none
+witness review_nested from fixture% "finish/review/nested.prvb" expect none
+witness review_swap_in_arm from fixture% "finish/review/swap_in_arm.prvb" expect none
+witness review_armlet from fixture% "finish/review/armlet.prvb" expect none
+witness review_alias from fixture% "finish/review/alias.prvb" expect none
+witness review_same from fixture% "finish/review/same.prvb" expect (some (.reject "values.exclusive"))
+witness review_two_ifs from fixture% "finish/review/two_ifs.prvb" expect none
+witness review_both from fixture% "finish/review/both.prvb" expect none
+witness review_moved_local from fixture% "finish/review/moved_local.prvb" expect none
+witness review_double_move from fixture% "finish/review/double_move.prvb" expect (some (.reject "values.modes.bare"))
+witness review_let_after from fixture% "finish/review/let_after.prvb" expect (some (.reject "values.open.join"))
+witness review_shadow from fixture% "finish/review/shadow.prvb" expect none
+witness review_fieldret from fixture% "finish/review/fieldret.prvb" expect none
+witness review_fieldlet from fixture% "finish/review/fieldlet.prvb" expect none
+witness review_discard_call from fixture% "finish/review/discard_call.prvb" expect (some (.reject "ops.statement.value"))
+witness review_tailif from fixture% "finish/review/tailif.prvb" expect none
+witness review_twodrops from fixture% "finish/review/twodrops.prvb" expect none
+witness review_fielddrop from fixture% "finish/review/fielddrop.prvb" expect none
+
+-- Combinations at branch and loop boundaries.
+witness joins_nested_swap from fixture% "finish/joins/nested_swap.prvb" expect none
+witness joins_both_lets from fixture% "finish/joins/both_lets.prvb" expect none
+witness joins_different from fixture% "finish/joins/different.prvb" expect none
+witness joins_alias_same from fixture% "finish/joins/alias_same.prvb" expect (some (.reject "values.exclusive"))
+witness joins_loop_write from fixture% "finish/joins/loop_write.prvb" expect none
+witness joins_loop_read from fixture% "finish/joins/loop_read.prvb" expect (some (.reject "values.open.join"))
+witness joins_loop_bad_back from fixture% "finish/joins/loop_bad_back.prvb" expect (some (.reject "core.check.loop"))
+witness joins_loop_break from fixture% "finish/joins/loop_break.prvb" expect none
+
+def review := [review_twice, review_nested, review_swap_in_arm, review_armlet, review_alias, review_same,
+  review_two_ifs, review_both, review_moved_local, review_double_move, review_let_after,
+  review_shadow, review_fieldret, review_fieldlet, review_discard_call, review_tailif,
+  review_twodrops, review_fielddrop]
+def joins := [joins_nested_swap, joins_both_lets, joins_different, joins_alias_same,
+  joins_loop_write, joins_loop_read, joins_loop_bad_back, joins_loop_break]
+def corpus := baseline ++ review ++ joins
+
 def decided := corpus.filter fun c => match c.status with
   | some (.gap _) => false
   | _ => true
 
-def ids (cases : List Case) :=
-  ((cases.flatMap Case.inputs).flatMap fun p => (duties p).map Duty.id).eraseDups
+def traces (cases : List Case) := (cases.flatMap Case.inputs).map fun p => (task p).used
+def ids (cases : List Case) := (traces cases).flatten.eraseDups
 
--- Try every ID against a file that actually got a verdict. The theorem
--- remove_one supplies existence and uniqueness for each affected body.
-def knockout (tag : String) : Bool :=
-  decided.any fun c => c.inputs.any fun p =>
-    (missing allRules p).isNone && missing (withoutRule tag) p == some tag
+-- Every rule seen in the suite has a decided body to which Case.knockout
+-- applies. No separate syntax inventory is consulted by the pipeline.
+#guard corpus.length == 56
+#guard decided.length == 49
+#guard (corpus.filter (fun c => c.status.isNone)).length == 30
+#guard (ids corpus).all (fun id => id ∈ ids decided)
+#guard (ids corpus).length == 41
+#guard (corpus.flatMap Case.inputs).length == 116
 
-#guard corpus.length == 30
-#guard decided.length == 23
-#guard (ids corpus).all knockout
-#guard (ids corpus).length == 37
+-- Disable each rule on every decided body. Check the first point of
+-- failure, and retain the verdict when the body did not use that rule.
+def exercise (p : Input) (tags : List String) : Bool :=
+  let w := task p
+  tags.all fun id =>
+    let r := w.replay (withoutRule id)
+    if id ∈ w.used then
+      match r with
+      | .unspecified n why => n.rule == id && why == id
+      | _ => false
+    else decide (status r = status w.result)
+
+#guard (decided.flatMap Case.inputs).all (exercise · (ids corpus))
+#print axioms corpus
+#print axioms Case.knockout
+#print axioms exactly_one
 end Reference.Shared.Sample
