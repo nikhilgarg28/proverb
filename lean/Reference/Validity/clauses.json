@@ -2413,18 +2413,169 @@
     ]
   },
   "core.check.join": {
-    "open": "Prove formation, logical parameters and jumps, dependent fields, whole and unavailable states, opened shapes and loop exits for general joins.",
     "parts": [
       {
+        "quote": "A join point `join J[p1 -> v1, ..](y: A, ..) = s1 in s2` declares, for each place its predecessors may have written, a logical variable naming that place's content at the join, and then its logical parameters, whose types may mention those variables.",
+        "scope": "Give each listed place a fresh name of its snapshot type. Admit parameter templates in the extended context from left to right. Separate pairwise disjointness of source lists from the unsolved question for arbitrary handwritten headers.",
+        "proofs": [
+          "JoinHead.declared",
+          "JoinHead.scoping",
+          "JoinHead.realizable",
+          "JoinHead.ordered",
+          "JoinHead.formed",
+          "JoinHead.table",
+          "JoinSeparation.separate",
+          "JoinSeparation.from_source",
+          "JoinSeparation.alone",
+          "JoinSeparation.fresh_at",
+          "JoinSeparation.same_root",
+          "JoinSeparation.overlap_question",
+          "JoinTargetCases.bad_scope"
+        ]
+      },
+      {
+        "quote": "A listed place is a local `x` or a field below one, `x.f` or `x.f.g`. A field that the type of a sibling mentions is not listed, nor one below it, as neither is written on its own ([core.check.call.part](#checking-statements)): the struct at that level is listed instead.",
+        "scope": "Only local and field paths that have a snapshot type and avoid every sibling-dependent prefix may bind a content. A containing record can itself qualify where one of its fields cannot.",
+        "exhaustive": "For resolved selectors, formation is equivalent to having a layout entry and avoiding every forbidden prefix. A source root selected above a forbidden prefix is checked at its own level.",
+        "proofs": [
+          "JoinCoupling.roots",
+          "JoinCoupling.separated",
+          "JoinCoupling.exact_root",
+          "JoinCoupling.one",
+          "JoinCoupling.preserved",
+          "JoinCoupling.permitted",
+          "JoinCoupling.scheduled",
+          "JoinTargetCases.dependency"
+        ]
+      },
+      {
         "quote": "`s1` is checked with every listed place whole at its variable and every other place as at the `join` statement.",
-        "scope": "Give both sides of every listed Merged fresh observations and leave unrelated observations unchanged.",
+        "scope": "Give the body the inferred shape, formal names and a symbolic read. A field update patches enclosing structures while a covered descendant projects from the new root. The body receives no actual jump arguments.",
+        "exhaustive": "On a disjoint declaration the read is determined for every path. Two checks with the same header and shapes give the same interface. Composition requires the body judgment in that interface.",
         "proofs": [
           "MergedEffect.refreshed",
           "MergedEffect.at_boundary",
-          "MergedCases.joined"
+          "MergedCases.joined",
+          "JoinView.no_above",
+          "JoinView.no_below",
+          "JoinView.quiet",
+          "JoinView.equal_suffix",
+          "JoinView.observed",
+          "JoinView.fresh",
+          "JoinView.untouched",
+          "JoinResume.independent",
+          "JoinResume.no_extras",
+          "JoinResume.joined"
+        ]
+      },
+      {
+        "quote": "A `jump J(t..)` requires each listed place to be whole, binds its variable to the place's current content, and checks `t..` against the parameter types.",
+        "scope": "Read every listed content. Instantiate each parameter using the actual contents and earlier arguments. Check exactly one argument at each resulting type, threading the residual state in order.",
+        "exhaustive": "A jump succeeds exactly for a frame-preserving store with all contents and a complete dependent argument derivation. Even a single absent argument prevents acceptance of the group.",
+        "proofs": [
+          "JoinSubstitute.instantiated",
+          "JoinSubstitute.scope",
+          "JoinSubstitute.sound_position",
+          "JoinArguments.cons",
+          "JoinArguments.passed",
+          "JoinArguments.size",
+          "JoinArguments.at_index",
+          "JoinJump.whole",
+          "JoinJump.current",
+          "JoinJump.present",
+          "JoinJump.admitted",
+          "JoinJump.checked_at",
+          "JoinJump.unavailable",
+          "JoinJump.preserved",
+          "JoinBoundary.accepted",
+          "JoinBoundary.witnesses",
+          "JoinBoundary.per_jump",
+          "JoinBoundary.uniform",
+          "JoinBoundary.reorder",
+          "JoinBoundary.excluded"
+        ]
+      },
+      {
+        "quote": "The states of all places must agree across the jumps to one join point: this is [values.open.join](03-values-and-places.md), including its exception for an owned, unborrowed plain local that merges as unavailable. Such a local supplies no content variable or fact and cannot be one of the join's listed whole places until initialized on every path.",
+        "scope": "Infer the agreement table over incoming paths after cleanup. Only the free plain local may merge a mixed whole and moved state as unavailable. Neither a whole content nor a fact may read such a local.",
+        "exhaustive": "All reaching edges use one inferred table. Every listed root requires a whole local. The read interface separates unreachable, missing, opened and whole states. A reinitialization permits access again.",
+        "proofs": [
+          "JoinState.available",
+          "JoinState.legal",
+          "JoinState.flexible",
+          "JoinState.resolved",
+          "JoinState.at_entry",
+          "JoinState.no_partial",
+          "JoinState.agrees",
+          "JoinChecked.checked",
+          "JoinChecked.signature",
+          "JoinChecked.jump",
+          "JoinChecked.required",
+          "JoinChecked.unlisted",
+          "JoinChecked.absent",
+          "JoinCases.reinitialize",
+          "JoinCases.unused",
+          "JoinCases.read_missing",
+          "JoinCases.parts",
+          "JoinCases.no_variable",
+          "JoinCases.restricted"
+        ]
+      },
+      {
+        "quote": "A local that every jump leaves partly moved in one shape (the same fields opened, moved-out in the same places and whole in the same places) enters `s1` in that shape, each whole component at a fresh logical variable of its snapshot type, about which nothing is known; a loop's exit takes no such shape (`core.check.loop`). The checker finds the shape from the jumps, as it finds the locals that merge as unavailable, so the statement does not write it.",
+        "scope": "All jumps must agree on the complete shape tree. For opened locals give each remaining whole component an independent symbolic name at its own type. Infer the tree from the jumps. No partly moved shape leaves a loop.",
+        "exhaustive": "The classification and row derivations cover every local and predecessor. A whole component has no old value or equality premise. A missing component cannot be read.",
+        "proofs": [
+          "JoinRows.classified",
+          "JoinRows.whole",
+          "JoinRows.fits",
+          "JoinRows.inferred",
+          "JoinRows.no_content",
+          "JoinRows.labeled",
+          "JoinRows.remaining",
+          "JoinPiece.at_path",
+          "JoinPiece.component",
+          "JoinPiece.distinct",
+          "JoinPiece.arbitrary",
+          "JoinPiece.no_old",
+          "JoinCases.parts",
+          "JoinState.no_partial"
+        ]
+      },
+      {
+        "quote": "Where fields of a local are listed and not the local itself, the local has the same type and access at each jump as at the `join` statement, and each of its fields that is not listed holds there what it held at the statement. A field with a listed field below it is compared in the same way, field by field. So in `s1` an unlisted field has its content from the statement, and the facts about it still hold.",
+        "scope": "Type and access stay fixed. Compare content at the first untouched paths descending through a partially replaced record. An untouched sibling still has its original symbolic term.",
+        "exhaustive": "The frame judgment tests every observed path in the complete inventory. A listed prefix replaces its subtree. With a listed descendant it checks the first untouched siblings instead of requiring equality of the changed parent.",
+        "proofs": [
+          "JoinRegion.prefix_iff",
+          "JoinRegion.covered",
+          "JoinRegion.self",
+          "JoinRegion.trans",
+          "JoinRegion.shorter",
+          "JoinRegion.split",
+          "JoinRegion.ordered",
+          "JoinFrame.changed",
+          "JoinFrame.frontier",
+          "JoinFrame.kept",
+          "JoinFrame.compatibility",
+          "JoinFrame.agreed",
+          "JoinFrame.omitted",
+          "JoinFrame.replacement",
+          "JoinLoopCases.unwritten",
+          "JoinLoopCases.written",
+          "JoinLoopCases.wrong_field",
+          "JoinTargetCases.independent_sibling"
         ]
       }
-    ]
+    ],
+    "open": "Assume a complete resolved layout and place inventory with coherent projections, one name per local, known dependency paths and each predecessor after required cleanup. The ordinary term checker is a stage threading the remaining context. Header well-formedness for duplicate and overlapping places in handwritten Core remains open. Signature disjointness follows separately for lists generated in unique declaration order.",
+    "witnesses": {
+      "litmus/core-semantics/plain-join-read.reject.prvb": "JoinCases.read_missing",
+      "litmus/core-semantics/plain-join-reinitialize.accept.prvb": "JoinCases.reinitialize",
+      "litmus/core-semantics/plain-join-unused.accept.prvb": "JoinCases.unused",
+      "litmus/logic-facts/unwritten-field.accept.prvb": "JoinLoopCases.unwritten",
+      "litmus/logic-facts/unwritten-field.reject.prvb": "JoinLoopCases.written"
+    }
   },
   "core.check.len": {
     "open": "Prove the connection to content, unsigned length types, proof parameters, const evaluation and emission of length reads in the checker.",
@@ -2494,17 +2645,168 @@
     ]
   },
   "core.check.loop": {
-    "open": "Prove loop signatures, entry and continue checks, parameters, invariants, unlisted fields, and all break and exit obligations.",
+    "complete": "For a loop with resolved label and two unambiguous join signatures, check the entry, body, all addressed transfers and the continuation. As for ordinary jumps, assume a complete layout and frame, coherent incoming stores and actual transfers after cleanup. Ordinary term and statement checking are supplied as stages. The separate formation question about duplicate or overlapping places belongs to core.check.join.",
     "parts": [
       {
+        "quote": "A loop is a join point that its own body may jump to. On entry and at each `continue L(t..)`, the listed places are whole and the arguments are checked against the parameter types at the places' current contents.",
+        "scope": "Route each transfer to its own label. The head accepts the entry and every continue against the same signature. Instantiate logical types at each jump separately. An outer transfer is unchanged by an inner loop.",
+        "exhaustive": "For every supplied body transfer, label and direction select exactly the intended group. Entry and each addressed back edge must pass the entire jump judgment, including arity and argument order.",
+        "proofs": [
+          "JoinSubstitute.instantiated",
+          "JoinSubstitute.scope",
+          "JoinSubstitute.sound_position",
+          "JoinArguments.cons",
+          "JoinArguments.passed",
+          "JoinArguments.size",
+          "JoinArguments.at_index",
+          "JoinJump.whole",
+          "JoinJump.current",
+          "JoinJump.present",
+          "JoinJump.admitted",
+          "JoinJump.checked_at",
+          "JoinJump.unavailable",
+          "JoinJump.preserved",
+          "JoinHead.declared",
+          "JoinHead.scoping",
+          "JoinHead.realizable",
+          "JoinHead.ordered",
+          "JoinHead.formed",
+          "JoinHead.table",
+          "JoinBoundary.accepted",
+          "JoinBoundary.witnesses",
+          "JoinBoundary.per_jump",
+          "JoinBoundary.uniform",
+          "JoinBoundary.reorder",
+          "JoinBoundary.excluded",
+          "JoinChecked.checked",
+          "JoinChecked.signature",
+          "JoinChecked.jump",
+          "JoinChecked.required",
+          "JoinChecked.unlisted",
+          "JoinChecked.absent",
+          "JoinLoop.arrives",
+          "JoinLoop.outer",
+          "JoinLoop.loop_iff",
+          "JoinLoop.entry",
+          "JoinLoop.back",
+          "JoinLoop.leaving",
+          "JoinLoop.through_inner",
+          "JoinLoop.common",
+          "JoinLoopCases.all_continues",
+          "JoinLoopCases.outer_transfer",
+          "JoinTargetCases.bad_scope"
+        ]
+      },
+      {
         "quote": "The body is checked with fresh variables for the listed places and with the parameters in `L`. Nothing else about a listed place is known at the top of the body.",
-        "scope": "At a loop boundary with a write to a Merged, forget both sides before assuming any parameters.",
+        "scope": "Check the body in the symbolic view derived on entry. The same view is obtained with all back edges, including any opened component names. The body has no access through this view to incoming witness terms.",
+        "exhaustive": "The body stage generates the actual transfers. Stability of the context under all successful back edges proves that the entry-first construction is equivalent to the joint validity judgment.",
         "proofs": [
           "MergedEffect.refreshed",
-          "MergedEffect.at_boundary"
+          "MergedEffect.at_boundary",
+          "JoinView.no_above",
+          "JoinView.no_below",
+          "JoinView.quiet",
+          "JoinView.equal_suffix",
+          "JoinView.observed",
+          "JoinView.fresh",
+          "JoinView.untouched",
+          "JoinState.available",
+          "JoinState.legal",
+          "JoinState.flexible",
+          "JoinState.resolved",
+          "JoinState.at_entry",
+          "JoinState.no_partial",
+          "JoinState.agrees",
+          "JoinRows.classified",
+          "JoinRows.whole",
+          "JoinRows.fits",
+          "JoinRows.inferred",
+          "JoinRows.no_content",
+          "JoinRows.labeled",
+          "JoinRows.remaining",
+          "JoinResume.independent",
+          "JoinResume.no_extras",
+          "JoinSynthesis.fixed",
+          "JoinSynthesis.stable",
+          "JoinSynthesis.built",
+          "JoinSynthesis.pending_exact",
+          "JoinCases.parts",
+          "JoinCases.no_variable",
+          "JoinCases.restricted"
+        ]
+      },
+      {
+        "quote": "A field that is not listed holds at each `continue` what it held on entry, as at any join point.",
+        "scope": "Check unlisted fields, including the siblings of nested listed paths, against the fixed frame. Deduce freshness at every listed root and old contents at each disjoint path for a disjoint signature.",
+        "exhaustive": "The field and frame properties apply to every continue by membership. Unwritten and written projections give opposite proof outcomes even when a written value happens to be unchanged.",
+        "proofs": [
+          "JoinRegion.prefix_iff",
+          "JoinRegion.covered",
+          "JoinRegion.self",
+          "JoinRegion.trans",
+          "JoinRegion.shorter",
+          "JoinRegion.split",
+          "JoinRegion.ordered",
+          "JoinFrame.changed",
+          "JoinFrame.frontier",
+          "JoinFrame.kept",
+          "JoinFrame.compatibility",
+          "JoinFrame.agreed",
+          "JoinFrame.omitted",
+          "JoinFrame.replacement",
+          "JoinCoupling.roots",
+          "JoinCoupling.separated",
+          "JoinCoupling.exact_root",
+          "JoinCoupling.one",
+          "JoinCoupling.preserved",
+          "JoinCoupling.permitted",
+          "JoinCoupling.scheduled",
+          "JoinTargetCases.dependency",
+          "JoinTargetCases.independent_sibling",
+          "JoinTargetCases.bad_scope",
+          "JoinSeparation.separate",
+          "JoinSeparation.from_source",
+          "JoinSeparation.alone",
+          "JoinSeparation.fresh_at",
+          "JoinSeparation.same_root",
+          "JoinSeparation.overlap_question",
+          "JoinLoopCases.wrong_field",
+          "JoinLoopCases.unwritten",
+          "JoinLoopCases.written"
+        ]
+      },
+      {
+        "quote": "The loop's exit is a join point with its own signature. `break L(t..)` requires the exit's listed places to be whole, binds their variables to the current contents, and checks `t..` against the exit's parameter types.",
+        "scope": "Use a separate exit frame and fresh variables. Every break targeting the loop must supply every parameter at the instantiated type. No partly moved state crosses the exit.",
+        "exhaustive": "Every individual break supplies a derivation for each exit position. Missing, stale, extra or ill-typed arguments fail the same jump judgment as at the head.",
+        "proofs": [
+          "JoinLoop.loop_iff",
+          "JoinLoop.leaving",
+          "JoinLoop.common",
+          "JoinState.no_partial",
+          "JoinCases.parts",
+          "JoinLoopCases.all_breaks"
+        ]
+      },
+      {
+        "quote": "The statement after the loop is checked knowing only the exit's parameters. A fact that holds at one `break` and not at another is not available after the loop unless every `break` passes it.",
+        "scope": "Pass only the symbolic exit interface to the continuation. Arguments may differ across breaks. A fact requires evidence at the corresponding position on every break.",
+        "exhaustive": "Every parameter exposed by the exit is declared and supported on every arriving edge. The continuation never sees the individual witness table or the body result.",
+        "proofs": [
+          "JoinResume.no_extras",
+          "JoinResume.independent",
+          "JoinSynthesis.built",
+          "JoinLoop.common",
+          "JoinBoundary.uniform",
+          "JoinLoopCases.all_breaks"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus/logic-facts/unwritten-field.accept.prvb": "JoinLoopCases.unwritten",
+      "litmus/logic-facts/unwritten-field.reject.prvb": "JoinLoopCases.written"
+    }
   },
   "core.check.merged": {
     "complete": "RFC 0049 specifies a Core rule over resolved places and ordinary argument premises. Use terminal observations of any well-formed layout, with ordinary paths partitioned after their required separation evidence. Track typed sides, every write kind, counted roots, argument trees and final snapshots. Eight litmus witnesses start at those Core premises. Ordinary place typing, discharge by name or type and the source class rules are separate obligations.",
@@ -4386,7 +4688,7 @@
     ]
   },
   "elab.join": {
-    "open": "Construct the paths and emit the actual join parameters. Complete ordinary place listings, kept bindings, loops and contract entries.",
+    "open": "Complete the parameter plan for kept entries and facts, filtered by availability, and connect source paths to the resulting signature and arguments. Review preservation of outer siblings when a nested dependency forces listing the whole local. See the companion design question.",
     "parts": [
       {
         "quote": "At a merge after an `if` or `match`, each place written in some branch is listed in the join point",
@@ -4417,6 +4719,62 @@
           "JoinFactWhile.every_exit",
           "JoinFactExamples.common",
           "JoinFactExamples.form"
+        ]
+      },
+      {
+        "quote": "A loop lists in the same way each place that its body writes.",
+        "scope": "Apply the path distinction in accepted RFC 0132. Back paths contribute at the head. Paths back and paths out contribute at the exit. Transfers elsewhere contribute to neither.",
+        "exhaustive": "The list contains exactly the maximal regions of writes on applicable written paths within the resolved declaration inventory. Path order and repetition do not affect it.",
+        "proofs": [
+          "JoinReach.counted",
+          "JoinReach.on_path",
+          "JoinReach.evidence",
+          "JoinReach.listed",
+          "JoinReach.schedule",
+          "JoinReach.away",
+          "JoinReach.at_exit",
+          "JoinReach.exits"
+        ]
+      },
+      {
+        "quote": "A write to a field lists that field and not the local it is part of: `x.f` for a write to `x.f`, to an element of `x.f` or to the payload of its variant. A field below another listed one is not listed itself. The local `x` is listed where a branch writes all of it, where it is not whole at the statement, and where the type of a sibling mentions a field on the way to the one written. So a field that no branch writes keeps its value and what is known of it.",
+        "scope": "Truncate writes at elements, ranges, payloads and Merged places. Ascend to the local on a whole write, non-whole entry or dependent prefix. Remove covered descendants, in declaration order. Compare the two possible roots for a nested dependent update before crediting preservation of the outer sibling.",
+        "proofs": [
+          "JoinRegion.prefix_iff",
+          "JoinRegion.covered",
+          "JoinRegion.self",
+          "JoinRegion.trans",
+          "JoinRegion.shorter",
+          "JoinRegion.split",
+          "JoinRegion.ordered",
+          "JoinCover.root",
+          "JoinCover.exists_above",
+          "JoinCover.unique",
+          "JoinCover.disjoint",
+          "JoinCover.emitted",
+          "JoinCover.every",
+          "JoinCover.independent",
+          "JoinTarget.path",
+          "JoinTarget.dependency",
+          "JoinTarget.targeted",
+          "JoinTarget.ancestor",
+          "JoinTarget.projected",
+          "JoinTarget.listed",
+          "JoinTarget.captured",
+          "JoinCoupling.roots",
+          "JoinCoupling.separated",
+          "JoinCoupling.exact_root",
+          "JoinCoupling.one",
+          "JoinCoupling.preserved",
+          "JoinCoupling.permitted",
+          "JoinCoupling.scheduled",
+          "JoinLoopCases.unwritten",
+          "JoinLoopCases.written",
+          "JoinTargetCases.truncated",
+          "JoinTargetCases.prefix_order",
+          "JoinTargetCases.dependency",
+          "JoinTargetCases.independent_sibling",
+          "JoinSeparation.from_source"
         ]
       }
     ]
@@ -17564,7 +17922,9 @@
           "VersionLoop.reorder",
           "VersionLoop.repeated",
           "VersionLoop.unwritten",
-          "VersionLoop.written_field"
+          "VersionLoop.written_field",
+          "JoinLoopCases.unwritten",
+          "JoinLoopCases.written"
         ]
       }
     ]
@@ -27096,7 +27456,8 @@
           "ArrivalExamples.partial_record",
           "ArrivalExamples.stack_full",
           "ArrivalExamples.stack_missing",
-          "ArrivalExamples.generic_enum"
+          "ArrivalExamples.generic_enum",
+          "JoinState.agrees"
         ]
       },
       {
@@ -27118,7 +27479,10 @@
           "ArrivalExamples.after_jump",
           "JoinValueAvailable.both",
           "JoinValueAvailable.whole",
-          "JoinValueAvailable.unavailable"
+          "JoinValueAvailable.unavailable",
+          "JoinCases.reinitialize",
+          "JoinCases.unused",
+          "JoinCases.read_missing"
         ]
       },
       {

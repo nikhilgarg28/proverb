@@ -140,6 +140,115 @@
     }
   },
   "Core checking": {
+    "JoinSeparation": {
+      "Reference.Validity.JoinSeparation.free": ["from_source", "overlap_question", "separate"],
+      "Reference.Validity.JoinView.observe": ["fresh_at", "same_root"],
+      "evidence": ["alone"]
+    },
+    "JoinLoopCases": {
+      "Reference.Validity.JoinLoop.loop": ["all_continues"],
+      "Reference.Validity.JoinLoopCases.exits": ["all_breaks"],
+      "Reference.Validity.JoinLoopCases.outOfInner": ["outer_transfer"],
+      "Reference.Validity.JoinLoopCases.sweep": ["unwritten", "written", "wrong_field"],
+      "stage": ["body", "expect", "retains"]
+    },
+    "JoinCases": {
+      "Reference.Validity.JoinCases.after": ["read_missing", "reinitialize", "unused"],
+      "Reference.Validity.JoinCases.readAt": ["parts"],
+      "Reference.Validity.JoinChecked.run": ["no_variable", "restricted"],
+      "stage": ["check", "use"]
+    },
+    "JoinSynthesis": {
+      "Reference.Validity.JoinResume.view": ["stable"],
+      "evidence": ["fixed", "pending_exact"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.JoinSynthesis.build": ["built"]
+    },
+    "JoinResume": {
+      "Reference.Validity.JoinResume.view": ["independent", "no_extras"],
+      "stage": ["atJoin", "continueWith"],
+      "verdict Reference.Validity.Stage.check": ["joined"]
+    },
+    "JoinPiece": {
+      "Reference.Validity.JoinPiece.fresh": ["component", "no_old"],
+      "Reference.Validity.JoinPiece.node": ["at_path"],
+      "evidence": ["arbitrary", "distinct"]
+    },
+    "JoinLoop": {
+      "Reference.Validity.JoinLoop.addressed": ["arrives", "outer", "through_inner"],
+      "evidence": ["back", "common", "entry", "leaving"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.JoinLoop.loop": ["loop_iff"]
+    },
+    "JoinChecked": {
+      "evidence": ["absent", "jump", "required", "signature", "unlisted"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.JoinChecked.run": ["checked"]
+    },
+    "JoinRows": {
+      "Reference.Validity.JoinRows.compatible": ["fits"],
+      "Reference.Validity.JoinRows.present": ["whole"],
+      "Reference.Validity.JoinRows.scope": ["remaining"],
+      "evidence": ["labeled", "no_content"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.JoinRows.classify": ["classified"],
+      "verdict Reference.Validity.JoinRows.infer": ["inferred"]
+    },
+    "JoinState": {
+      "Reference.Validity.JoinState.atHome": ["available"],
+      "Reference.Validity.JoinState.flex": ["flexible"],
+      "Reference.Validity.JoinState.permitted": ["legal"],
+      "evidence": ["agrees", "at_entry", "no_partial"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.JoinState.resolve": ["resolved"]
+    },
+    "JoinView": {
+      "Reference.Validity.JoinView.observe": ["fresh", "observed", "untouched"],
+      "evidence": ["equal_suffix", "no_above", "no_below", "quiet"],
+      "stage": ["stage"]
+    },
+    "JoinBoundary": {
+      "Reference.Validity.JoinBoundary.accept": ["excluded"],
+      "evidence": ["per_jump", "reorder", "uniform", "witnesses"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.JoinBoundary.accept": ["accepted"]
+    },
+    "JoinHead": {
+      "Reference.Validity.JoinHead.inScope": ["scoping"],
+      "Reference.Validity.JoinHead.well": ["ordered"],
+      "evidence": ["realizable", "table"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.JoinHead.declare": ["declared"],
+      "verdict Reference.Validity.JoinHead.form": ["formed"]
+    },
+    "JoinJump": {
+      "Reference.Validity.JoinJump.jump": ["unavailable"],
+      "evidence": ["checked_at", "current", "present", "preserved"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.JoinJump.jump": ["admitted"],
+      "verdict Reference.Validity.JoinJump.read": ["whole"]
+    },
+    "JoinArguments": {
+      "evidence": ["at_index", "size"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.JoinArguments.pass": ["cons", "passed"]
+    },
+    "JoinSubstitute": {
+      "Reference.Validity.JoinSubstitute.instantiate": ["instantiated"],
+      "evidence": ["scope", "sound_position"]
+    },
+    "JoinFrame": {
+      "Reference.Validity.JoinFrame.agrees": ["agreed", "omitted"],
+      "Reference.Validity.JoinFrame.border": ["frontier"],
+      "Reference.Validity.JoinFrame.compatible": ["compatibility"],
+      "Reference.Validity.JoinFrame.keeps": ["kept", "replacement"],
+      "Reference.Validity.JoinFrame.touched": ["changed"]
+    },
+    "JoinRegion": {
+      "Reference.Validity.JoinRegion.covers": ["covered"],
+      "Reference.Validity.JoinRegion.starts": ["prefix_iff"],
+      "evidence": ["ordered", "self", "shorter", "split", "trans"]
+    },
     "EntryIssue": {
       "Reference.Validity.Stage.check": ["possible"],
       "evidence": ["entitled", "exact_grant", "exactly_once", "no_authority", "provenance"],
@@ -999,6 +1108,36 @@
     }
   },
   "Elaboration": {
+    "JoinReach": {
+      "Reference.Validity.JoinReach.counts": ["counted"],
+      "Reference.Validity.JoinReach.places": ["away", "exits", "listed", "schedule"],
+      "Reference.Validity.JoinReach.writes": ["evidence", "on_path"],
+      "evidence": ["at_exit"]
+    },
+    "JoinTargetCases": {
+      "Reference.Validity.JoinHead.form": ["bad_scope"],
+      "Reference.Validity.JoinTarget.listing": ["dependency", "prefix_order", "truncated"],
+      "Reference.Validity.JoinView.observe": ["independent_sibling"]
+    },
+    "JoinCoupling": {
+      "Reference.Validity.JoinTarget.listing": ["one", "roots", "scheduled"],
+      "Reference.Validity.JoinView.observe": ["exact_root", "preserved"],
+      "evidence": ["permitted", "separated"]
+    },
+    "JoinTarget": {
+      "Reference.Validity.JoinTarget.fields": ["path"],
+      "Reference.Validity.JoinTarget.independent": ["dependency"],
+      "Reference.Validity.JoinTarget.listing": ["captured", "listed"],
+      "Reference.Validity.JoinTarget.region": ["ancestor", "targeted"],
+      "evidence": ["projected"],
+      "stage": ["stage"]
+    },
+    "JoinCover": {
+      "Reference.Validity.JoinCover.emit": ["emitted", "every", "independent"],
+      "Reference.Validity.JoinCover.selected": ["root"],
+      "evidence": ["disjoint", "exists_above", "unique"],
+      "stage": ["stage"]
+    },
     "TailGate": {
       "Reference.Validity.TailGate.audit": ["audited", "available", "disputed"],
       "Reference.Validity.TailGate.inScope": ["scoped_iff"],

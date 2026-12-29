@@ -9115,5 +9115,64 @@
         "scope": "A candidate from branch entries binds exactly as the whole list at a block exit. Unreachable output is distinct from an empty list."
       }
     ]
+  },
+  "Core signatures and the source write list": {
+    "rules": [
+      "core.check.join",
+      "core.check.loop",
+      "elab.join",
+      "logic.version",
+      "values.open.join"
+    ],
+    "open": "Resolve handwritten overlap and the effective root of nested dependent updates. Connect all source parameters and argument witnesses to the Core continuation judgment.",
+    "evidence": [
+      {
+        "proof": "JoinCoupling.exact_root",
+        "rules": [
+          "elab.join",
+          "core.check.join",
+          "core.check.loop"
+        ],
+        "scope": "Every listed source root reads through its own fresh variable in the Core view."
+      },
+      {
+        "proof": "JoinSeparation.from_source",
+        "rules": [
+          "elab.join",
+          "core.check.join",
+          "core.check.loop"
+        ],
+        "scope": "The computed list satisfies the disjointness premise for both kinds of Core header."
+      },
+      {
+        "proof": "JoinState.agrees",
+        "rules": [
+          "core.check.join",
+          "core.check.loop",
+          "values.open.join"
+        ],
+        "scope": "The Core state judgment satisfies the post-cleanup arrival policy. A loop top is stricter than a plain merge or loop exit."
+      },
+      {
+        "proof": "JoinLoopCases.unwritten",
+        "rules": [
+          "elab.join",
+          "core.check.join",
+          "core.check.loop",
+          "logic.version"
+        ],
+        "scope": "A loop and ordinary join both retain a disjoint field and its old proof."
+      },
+      {
+        "proof": "JoinLoopCases.written",
+        "rules": [
+          "elab.join",
+          "core.check.join",
+          "core.check.loop",
+          "logic.version"
+        ],
+        "scope": "A touched field has a fresh version at either kind of join even when the final value is equal."
+      }
+    ]
   }
 }

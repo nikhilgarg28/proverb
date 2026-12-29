@@ -3483,6 +3483,25 @@ example : RuleTask.apply (some (Transforms.TailBody.stage
     .pending = .advance (.filled [.checkReturn 7 (some [1])]) := rfl
 end
 
+section
+open Validity.JoinCases (check root x y decl gone start layout)
+
+example : RuleTask.apply (some (Transforms.JoinTarget.stage [root,x,y]
+    [⟨0,true,[.field 0 []]⟩])) .pending = .advance (.filled [x]) := rfl
+
+example : RuleTask.apply (some (Transforms.JoinHead.stage layout
+    ⟨[x],[.ref (.content 1)]⟩)) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.JoinState.stage .exit ⟨.freeLocal,.plain⟩
+    [.whole,.moved])) .pending = .advance (.filled (some .moved)) := rfl
+
+example : RuleTask.apply (some (Transforms.JoinState.stage .top ⟨.freeLocal,.plain⟩
+    [.whole,.moved])) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.JoinLoop.stage check ⟨1,decl [],decl []⟩
+    ⟨start,[⟨1,.again,gone⟩]⟩)) .pending = .reject () := rfl
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -3976,7 +3995,19 @@ run_cmd do
         `Reference.Validity.TailBody, `Reference.Validity.TailBind,
         `Reference.Validity.TailPipeline, `Reference.Validity.TailFact,
         `Reference.Validity.TailCases, `Reference.Validity.TailDisputes,
-        `Reference.Validity.TailControls, `Reference.Validity.TailGate].any
+        `Reference.Validity.TailControls, `Reference.Validity.TailGate,
+        `Reference.Validity.JoinRegion, `Reference.Validity.JoinCover,
+        `Reference.Validity.JoinTarget, `Reference.Validity.JoinFrame,
+        `Reference.Validity.JoinSubstitute, `Reference.Validity.JoinArguments,
+        `Reference.Validity.JoinJump, `Reference.Validity.JoinHead,
+        `Reference.Validity.JoinBoundary, `Reference.Validity.JoinView,
+        `Reference.Validity.JoinState, `Reference.Validity.JoinRows,
+        `Reference.Validity.JoinChecked, `Reference.Validity.JoinLoop,
+        `Reference.Validity.JoinPiece, `Reference.Validity.JoinResume,
+        `Reference.Validity.JoinSynthesis, `Reference.Validity.JoinCoupling,
+        `Reference.Validity.JoinCases, `Reference.Validity.JoinLoopCases,
+        `Reference.Validity.JoinTargetCases, `Reference.Validity.JoinSeparation,
+        `Reference.Validity.JoinReach].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

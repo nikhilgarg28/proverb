@@ -733,6 +733,61 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Core joins and loop headers
+
+[Chapter 13](../../../spec/13-core.md) gives a join two kinds of
+parameters. Each listed place names content. Each logical parameter has a
+type that may read those names. A jump supplies the contents and arguments
+at *that jump*. The continuation sees the names and types alone.
+
+* [JoinRegion](JoinRegion.lean), [JoinCover](JoinCover.lean),
+  [JoinTarget](JoinTarget.lean) and [JoinReach](JoinReach.lean) compute the
+  list from resolved write paths. Exclude paths that do not reach this
+  point. Use back paths for the loop top and include exit paths after the
+  loop. Stop at an element, range, variant payload or Merged boundary.
+  Emit the outermost requested regions in declaration order.
+  [JoinCoupling](JoinCoupling.lean) and [JoinSeparation](JoinSeparation.lean)
+  prove that each emitted root gets its own name and no two overlap.
+* [JoinHead](JoinHead.lean) checks snapshot types, dependent prefixes and
+  scope. [JoinSubstitute](JoinSubstitute.lean), [JoinArguments](JoinArguments.lean)
+  and [JoinJump](JoinJump.lean) read whole contents and check exactly the
+  declared arguments from left to right. A later type can read an earlier
+  argument. [JoinBoundary](JoinBoundary.lean) requires all jumps to pass.
+  [JoinFrame](JoinFrame.lean) compares type and access, then compares
+  untouched fields at the first unaffected paths in the record tree.
+* [JoinState](JoinState.lean), [JoinRows](JoinRows.lean) and
+  [JoinChecked](JoinChecked.lean) infer the shape for each local from the
+  incoming edges. Cleanup has already run. A remaining split between whole
+  and moved is legal only for an owned unborrowed plain local, and never
+  at the loop top. Identical opened shapes may meet at a join. A loop exit
+  excludes them. [JoinPiece](JoinPiece.lean) gives a remaining whole piece
+  a fresh symbol indexed by its path and snapshot type.
+* [JoinView](JoinView.lean) and [JoinResume](JoinResume.lean) describe what
+  the continuation can observe. A read below a listed place projects from
+  the fresh name. A read above listed fields sees replacements in the old
+  record. An untouched sibling retains its old term.
+  [JoinLoop](JoinLoop.lean) checks the entry and every continue against
+  the header and every break against the exit. Transfers targeting an
+  enclosing loop remain pending. [JoinSynthesis](JoinSynthesis.lean)
+  checks the body once on entry and uses its actual transfers. The proof
+  shows that closing the loop preserves the interface used for that check.
+
+[JoinCases](JoinCases.lean), [JoinLoopCases](JoinLoopCases.lean) and
+[JoinTargetCases](JoinTargetCases.lean) include all five linked join
+examples and both loop examples at their resolved boundaries. They also
+exercise bad argument positions, unavailable reads, nested transfers and
+an assignment that happens to restore a field's old value. Its old proof
+still cannot justify the current version.
+
+Inputs assume unique resolved names and labels, an exhaustive place
+inventory, coherent projections, known field dependencies and all reaching
+edges with ordinary cleanup applied. Ordinary term and statement judgments
+are stage parameters. No executable checker is a premise. The loop rule
+uses two unambiguous signatures. Handwritten [overlap](https://github.com/nikhilgarg28/proverb/blob/grounding-design/issues/join-overlapping-places.md)
+remains a formation question for the join rule. The source listing for a
+[nested dependency](https://github.com/nikhilgarg28/proverb/blob/grounding-design/issues/join-nested-dependent-field.md)
+still needs a decision about the effective write and preserved outer fields.
+
 ### Contracts at block and branch exits
 
 [RFC 0135](../../../design/rfcs/0135-contracts-as-parameters.md)
