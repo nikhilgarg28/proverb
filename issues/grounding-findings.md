@@ -47,6 +47,7 @@ one another.
 | `core.check.join`, `core.check.loop` | A handwritten signature lists both `p` and `p.x`, or lists `p.x` twice. Two independent names can stand for the same read. Source lists are disjoint. | [Reject overlap or define related binders](join-overlapping-places.md). |
 | `elab.join`, `core.check.join`, `logic.version` | The type of `p.inner.data` mentions `p.inner.count`. Listing `p.inner` preserves the old term for `p.y`. Listing the whole local gives it a fresh projection. | [Which write reaches the join and how does the old fact survive?](join-nested-dependent-field.md) |
 | `life.types`, `types.static`, `types.param.type`, `types.slice`, `text.str` | Chapter 10 permits `Ref<k, [u8]>`. The closed list of exceptions to P0263 excludes that very argument. The same issue affects references to text and mutable slices. | [Which declarations admit unsized referents?](unsized-reference-arguments.md) |
+| `core.check.element`, `core.check.len` | Unsigned 64-bit endpoints 0 and 3 fit numerically on a 32-bit target. The executable range judgment restricts the type width. The declarative one omits this guard. | [Which operand types are admissible in Core?](core-index-widths.md) |
 
 ## Example conflicts
 
@@ -115,6 +116,9 @@ They are separate from the owner's decisions.
 | `text.search`, `text.slice`, `text.boundary` | The logical definition of `occurs` compares a byte interval with `encode_utf8(c)`, a byte sequence. Reading this as the source text slicing operation would require proving the very boundaries `occurs_bounds` promises. The byte reading derives both boundaries from the match, including at non-ASCII characters. | [Definition](../spec/15-text.md#boundaries), [proof](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/lean/Reference/Validity/TextFind.lean). |
 | `text.search`, `syntax.expr` | RFC 0028 corrects the printed dot quantifiers to bars. The two attributed examples check that spelling only. Keep separate evidence for the earliest match, failure and the two legal slices of the line. | [Grammar revision](../spec/30-proposed-surface-grammar.md#revised-rules), [bar example](../litmus-packages/surface-grammar/quantifier-spelling.accept.json), [dot rejection](../litmus-packages/surface-grammar/quantifier-dot.reject.json). |
 | `text.compare`, `gen.std` | Equality, ordering and the hash trace observe the original bytes. The rule inherits byte-slice event framing. It does not choose a framing or require unequal strings to have distinct traces. | [Comparison](../spec/15-text.md#boundaries), [trait contracts](../spec/07-generics.md). |
+| `core.check.element`, `core.check.case`, `core.check.call.part` | Permission to branch by borrow still requires an enum. A slice range itself cannot satisfy that premise. The direct element place cannot be unpacked even if a dependent field would require opening. A separately held name is checked under the hold rules. | [Core cases, holds and projections](../spec/13-core.md). |
+| `values.element.move`, `mach.assign`, `core.check.replace`, `elab.element` | The comment in the positive assignment case says the old element drops first. The accepted rule installs the replacement first. Core replace also evaluates the operand before its index operands. The older source question about when to evaluate index expressions remains distinct from the order of storage and destruction. | [Example](../litmus/values-element/assign-element.accept.prvb), [owner decision](../design/decisions/assignment-installs-then-drops.md), [Core operand order](../design/rfcs/0067-replace-in-place.md), [older source question](indexed-assignment-evaluation-order.md). |
+| `core.check.call.part`, `core.check.element` | An old fact alone cannot restrict the fresh variable. The unchanged sibling still projects to its old term. Re-reading a symbolic update may need a list theorem even when the indices match. Different terms do not prove different values. | [Content terms](../design/rfcs/0106-whole-array-loans.md), [history proof](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/lean/Reference/Validity/PartHistory.lean). |
 
 ## Implementation findings
 
@@ -217,3 +221,9 @@ specific reading from an open question and from positive joint evidence.
 Recorded the distinction between comparing a logical byte interval and
 slicing text in source, the corrected quantifier spelling and the scope
 of the comparison rule. No decided program or expected outcome changed.
+
+### 2026-12-29, Core sequence operands
+
+Recorded the endpoint type discrepancy, the intersections with case and
+unpack, and the stale assignment comment. Kept expression evaluation,
+Core operand evaluation and destruction order separate.
