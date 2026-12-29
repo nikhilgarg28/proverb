@@ -162,7 +162,7 @@ After [#973](https://github.com/nikhilgarg28/proverb/pull/973) supplied
 `checked_add`, I tried a different method with a pending implementation.
 
 ```proverb
-fn helper() { let _answer = 2u32.checked_sub(1u32); }
+fn helper() { let _answer = 2i32.checked_sub(1i32); }
 fn main() { helper(); }
 ```
 
@@ -173,6 +173,35 @@ still checks even with warnings denied. I can keep experimenting with
 a signature and find out as soon as the executable would need its body.
 The driver tests also move the call between lines, check JSON after
 the edit and confirm that `build` still rejects the reachable case.
+
+### Which length proofs can go away?
+
+I tried [RFC 0176's implementation at `24a5f198d`](https://github.com/nikhilgarg28/proverb/pull/943)
+against `6537054ed`. A store loop with `n <= buf.len()` and `while i < n`
+no longer needed a manually carried length proof. Changing the guard
+to `i <= n` still failed at `buf[i]` on both compilers. A caller could
+also recover the length after a mutable call with no length guarantee.
+
+For the real [overlapping copy](src/lib.prvb#L77-L160), delete
+`let mut same: @(capacity === output.len()) = _;` and its assignment
+inside **only** `expand`. Run `proverb check --lib --threads 1` here.
+On main the isolated loop failed at `output[at - distance]`. On #943
+both the isolated loop and the library checked. Replacing
+`output[at] = byte` with `output[at] = 0` still failed with P0200.
+I could remove two lines of bookkeeping and keep the byte-level claim.
+
+Two other edits had different outcomes.
+
+- Delete the first result of `expand`'s `gives` and the corresponding
+  proof in its return and caller. Both drivers reported P0312 **in the
+  next guarantee** at `final!(output)[j]`. The read needs an in-bounds
+  proof while checking the signature, before the body or caller can
+  benefit from the length fact.
+- Delete the decoder's `same` and its assignments. With or without
+  the copy loop change, the single-worker debug driver on #943
+  exceeded a 130 CPU-second limit. The copy-only edit finished in
+  27 seconds of wall time on the same shared machine. The decoder
+  result remains unknown. I kept both loop witnesses in the example.
 
 ### Runtime and checking cost
 

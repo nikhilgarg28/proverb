@@ -16,7 +16,7 @@ a reference test today without enabling the proposed language rule.
 | Slice snapshots and range proofs | [RFC 0181, #962][slices] | [#971][slice-build] · draft | A locally checked split and merge and four rejection tests. Next, use the same client with std and direct snapshot operations. |
 | Methods on proof receivers | [RFC 0182, #970][methods] | [#972][method-build] · draft | Free-lemma clients and three rejection tests. Next, check the method form against the same obligations. |
 | Proof argument inference | [Existing RFC 0088, #317][inference] | [Build #974][inference-build] · draft, with small fixes in [#973][polish] | The type checker already matches some written propositions. Resolve the open scope questions once for every call site. |
-| Mutable slice lengths | [RFC 0176, #940][len] | [#943][len-build] | Existing work. Retest LZ4 when available. |
+| Mutable slice lengths | [RFC 0176, #940][len] | [#943][len-build] | [LZ4 retest](lz4/DIARY.md#which-length-proofs-can-go-away) removed the copy loop witness. The contract still needs the bound. The decoder timed out. |
 
 The two new features can be reviewed independently. The range lemmas
 are useful as free functions. The proof methods can be tried on a local
@@ -35,9 +35,10 @@ checked field selections in named proof arguments. The byte string fix
 uses immutable arrays for shared byte slices, including embedded zeroes
 and bytes above 127. The [hash map witness](hashmap/DIARY.md#packaging-the-probe-witness)
 now checks with the same private helpers as the existential version.
-Keep successful, rejected and runtime controls together. Before merging,
-reconcile the unsigned implementation with [#893][numeric], retaining
-signed overflow coverage and the pending-body tests.
+Keep successful, rejected and runtime controls together. The six unsigned
+`checked_add` bodies now match [#893][numeric] at `c29de3327`. Keep one
+copy when combining the PRs. Signed overflow still has separate tests.
+The pending-body tests use signed `checked_sub`.
 
 For remaining work, use the following queues. Group these tasks in the relevant PR. If a fix needs a new semantic rule,
 move that decision and its tests to a feature pair before enabling it.
