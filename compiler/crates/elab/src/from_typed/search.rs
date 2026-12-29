@@ -5784,7 +5784,7 @@ fn same_constructor(
     })
 }
 
-/// One level of extensionality for a logical structure (RFC 0185).
+/// One level of extensionality for a proof-carrying logical structure (RFC 0188).
 /// Use only equations already present. No calls back into search.
 fn structure_from_fields(
     k: &c::kernel::Kernel<'_>,
@@ -5866,7 +5866,9 @@ fn structure_from_fields(
         xs.push(a);
         ys.push(b);
     }
-    if facts.iter().all(Option::is_none) {
+    // RFC 0104 leaves equality of plain records to the programmer.
+    // Only transport data when there is a certificate to carry along.
+    if !evidence.contains(&true) || facts.iter().all(Option::is_none) {
         return None;
     }
     // Equality to the constructor for every well-typed set of

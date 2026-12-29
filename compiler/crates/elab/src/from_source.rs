@@ -943,19 +943,28 @@ mod tests {
     }
 
     #[test]
+    fn extensionality_leaves_plain_records_alone() {
+        check_logical_definition(
+            "#[derive(Logical)] struct Pair { a: Nat, b: Nat }
+             logic fn same(p: Pair, q: Pair, h: @(p.a === q.a), k: @(p.b === q.b)) -> @(p === q) { _ }",
+            false,
+        );
+    }
+
+    #[test]
     fn extensionality_width_limit() {
         for n in [16, 17] {
-            let fields = (0..n)
+            let fields = (0..(n - 1))
                 .map(|i| format!("v{i}: Nat"))
                 .collect::<Vec<_>>()
                 .join(", ");
-            let facts = (0..n)
+            let facts = (0..(n - 1))
                 .map(|i| format!("h{i}: @(a.v{i} === b.v{i})"))
                 .collect::<Vec<_>>()
                 .join(", ");
             check_logical_definition(
                 &format!(
-                    "#[derive(Logical)] struct Row {{ {fields} }}
+                    "#[derive(Logical)] struct Row {{ {fields}, positive: @(0 < v0) }}
                 logic fn equal(a: Row, b: Row, {facts}) -> @(a === b) {{ _ }}"
                 ),
                 n == 16,
