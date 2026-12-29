@@ -1,5 +1,6 @@
-use foundation::bytes::Block;
+use foundation::bytes::{Addr, Block};
 use foundation::corp::{
+    Access,
     Corp,
     View,
     alone,
@@ -11,6 +12,8 @@ use foundation::corp::{
     exchanges_by,
     keeps,
     keeps_of,
+    may,
+    may_of,
     reads,
     stores,
     takes,
@@ -74,6 +77,8 @@ use foundation::typed::{
     Word,
     atomic_rec,
     block_aligned,
+    covers,
+    covers_is,
     hits_inside,
     keep_record,
     keep_record_missed,
@@ -87,63 +92,69 @@ use foundation::typed::{
     same,
     same_other,
     same_refl,
+    span_some,
     store_hits,
 };
 use std::sync::blocks::{inside, inside_in, inside_out, no_recs, no_recs_at};
 use std::sync::handles::{
-    bare_state,
-    claims_join,
-    lie,
-    end_first as over_first,
-    end_second as over_second,
-    fresh,
-    newborn,
-    nowhere,
-    full_state,
-    weak_place_state,
-    weak_full_state,
-    shell_same,
-    over_first_state,
-    over_state,
-    start_first,
-    start_second,
-    store,
-    take as take_out,
-    vacant,
     Info,
     Lying,
     Many,
     Part,
+    at_counts,
     at_first,
     at_second,
+    bare_state,
     blank,
     changes,
     changes_at,
     choose_no,
     choose_yes,
     claims,
+    claims_join,
+    end_first as over_first,
+    end_second as over_second,
     first_of,
+    fresh,
+    full_state,
+    is_at_counts,
     learn,
     learned,
+    lie,
+    may_step,
     mix,
     mix_assoc,
     mix_blank,
     mix_comm,
-    owner_state,
-    owner_weak_state,
-    weak_first_state,
-    weak_state,
     moves,
     moves_at,
+    newborn,
+    not_at_counts,
     not_blank,
     not_then,
+    nowhere,
     on,
+    over_first_state,
+    over_state,
+    owner_state,
+    owner_weak_state,
     part,
+    part_allows,
     second,
     shell,
+    shell_same,
     sole,
     sole_state,
+    start_first,
+    start_second,
     state,
+    store,
+    take as take_out,
+    vacant,
+    weak_first_state,
+    weak_full_state,
+    weak_place_state,
+    weak_state,
 };
 use std::sync::counted::{
     Counted,
@@ -3970,6 +3981,7 @@ pub logic fn put_plain<T: ?Discard + ?Send>(
     rm: @(fit_in<T>(x, a)),
     cl: @(free_at(x.recs, a, layout_size<T>())),
     kp: @(keeps<Counted>(one(a.addr().blk, q), a, cp)),
+    mw: @(may<Counted>(one(a.addr().blk, p), a, layout_size<T>(), Access::Write)),
 ) -> @(stores<Counted, T>(one(a.addr().blk, p), a, w, cp, one(a.addr().blk, q))) {
     stores_by<Counted, T>(
         one(a.addr().blk, p),
@@ -3977,6 +3989,7 @@ pub logic fn put_plain<T: ?Discard + ?Send>(
         w,
         cp,
         one(a.addr().blk, q),
+        mw,
         kp,
         |v: View| |rest: Parts| |k: @(all_keep(v, merge(one(a.addr().blk, p), rest)))| put_books<T>(
             v,
@@ -4010,6 +4023,7 @@ pub logic fn take_plain<T: ?Discard + ?Send>(
     to: @(one_out(x.recs, a) === g),
     rm: @(fit_in<T>(x, a)),
     at: @((x.recs)(a) === Option::Some(rec_of<T>(w, cp))),
+    mw: @(may<Counted>(one(a.addr().blk, p), a, layout_size<T>(), Access::Write)),
 ) -> @(takes<Counted, T>(one(a.addr().blk, p), a, w, cp, one(a.addr().blk, q))) {
     takes_by<Counted, T>(
         one(a.addr().blk, p),
@@ -4017,6 +4031,7 @@ pub logic fn take_plain<T: ?Discard + ?Send>(
         w,
         cp,
         one(a.addr().blk, q),
+        mw,
         |v: View| |rest: Parts| |k: @(all_keep(v, merge(one(a.addr().blk, p), rest)))| out_books<T>(
             v,
             a,
@@ -4052,6 +4067,7 @@ pub logic fn begin_count(
     cl: @(free_at(x.recs, a, layout_size<usize>())),
     lies: @(lies_at(a, w, one(a.addr().blk, d))),
     no: @(!claims(d)),
+    mw: @(may<Counted>(one(a.addr().blk, p), a, layout_size<usize>(), Access::Write)),
 ) -> @(
     begins<Counted, usize>(one(a.addr().blk, p), a, w, one(a.addr().blk, d), one(a.addr().blk, y))
 ) {
@@ -4062,6 +4078,7 @@ pub logic fn begin_count(
         w,
         one(i, d),
         one(i, y),
+        mw,
         lies,
         bare_may<Counted>(one(i, d), free_of(i, d, no)),
         |v: View| |rest: Parts| |k: @(all_keep(v, merge(one(i, p), rest)))| {
@@ -5152,6 +5169,7 @@ pub logic fn value_in<T: ?Discard + ?Send>(
         spot_room<T>(k, x, s, wd, m, al, _),
         fr,
         keeps_bare(valued(k), spot(k), cp, _, _),
+        alone_may(0, x, spot(k), layout_size<T>(), _),
     )
 }
 
@@ -5203,6 +5221,7 @@ pub logic fn mark_in<M: ?Discard + ?Send>(
         tag_room<M>(k, valued(k), s, z, m, al, _),
         fr,
         keeps_bare(tagged(k), tag(k), cp, _, _),
+        alone_may(0, valued(k), tag(k), layout_size<M>(), _),
     )
 }
 
@@ -5317,6 +5336,7 @@ pub logic fn second_in(
         fr,
         lies,
         second_bare(1, half(k)),
+        alone_may(0, tagged(k), second(k.start), layout_size<usize>(), _),
     )
 }
 
@@ -5374,6 +5394,7 @@ pub logic fn first_in(k: Plan, w: Word, n: @(shown(1, w)), s: @(sane(k))) -> @(
         fr,
         lies,
         first_bare(1, lent(k)),
+        alone_may(0, half(k), k.start, layout_size<usize>(), _),
     )
 }
 
@@ -5420,6 +5441,7 @@ pub logic fn value_taken<T: ?Discard + ?Send>(
         to,
         spot_room<T>(k, lent(k), s, wd, m, al, _),
         at,
+        value_may(k, lent(k), layout_size<T>(), s, _),
     )
 }
 
@@ -5688,6 +5710,7 @@ pub logic fn second_end(
         own(k, sole(2, left(k))),
         second(k.start),
         |_w: Word| |_d: Parts| own(k, sole(2, above(k))),
+        alone_may(2, left(k), second(k.start), layout_size<usize>(), _),
         |w: Word| |d: Parts| |v: View| |rest: Parts| |b: @(lies_at(second(k.start), w, d))| |
             h: @(all_keep(v, merge(merge(own(k, sole(2, left(k))), d), rest))),
         | {
@@ -5859,6 +5882,7 @@ pub logic fn first_end(k: Plan, s: @(sane(k))) -> @(
         own(k, sole(2, above(k))),
         k.start,
         |_w: Word| |_d: Parts| own(k, sole(2, cleared(k))),
+        alone_may(2, above(k), k.start, layout_size<usize>(), _),
         |w: Word| |d: Parts| |v: View| |rest: Parts| |b: @(lies_at(k.start, w, d))| |
             h: @(all_keep(v, merge(merge(own(k, sole(2, above(k))), d), rest))),
         | {
@@ -5971,6 +5995,7 @@ pub logic fn mark_taken<M: ?Discard + ?Send>(
         to,
         tag_room<M>(k, cleared(k), s, z, m, al, _),
         at,
+        alone_may(2, cleared(k), tag(k), layout_size<M>(), _),
     )
 }
 
@@ -6186,12 +6211,19 @@ logic fn shaped_some(b: Option<Block>, x: Info, s: @(shaped(b, x))) -> @(
 }
 
 // So its counts take atomic steps,
-pub logic fn steps_here(p: Part, x: Info, l: Loc, s: @(sees(p, x, l, atomic_rec<usize>()))) -> @(
+pub logic fn steps_here(
+    p: Part,
+    x: Info,
+    l: Loc,
+    s: @(sees(p, x, l, atomic_rec<usize>())),
+    u: @(to_count(p, l)),
+) -> @(
     steps_at<Counted, usize>(one(l.addr().blk, p), l)
 ) {
     steps_at_of<Counted, usize>(
         one(l.addr().blk, p),
         l,
+        count_may(p, l, u),
         |v: View| |rest: Parts| |k: @(all_keep(v, merge(one(l.addr().blk, p), rest)))| {
             let g = seen_by(p, x, l, atomic_rec<usize>(), s, v, rest, k);
             let m = shaped_some((v.blocks)(l.addr().blk), x, _);
@@ -6209,12 +6241,14 @@ pub logic fn reads_here<T: ?Discard + ?Send>(
     cp: bool,
     s: @(sees(p, x, l, rec_of<T>(w, cp))),
     f: @(fit_in<T>(x, l)),
+    mr: @(may<Counted>(one(l.addr().blk, p), l, layout_size<T>(), Access::Read)),
 ) -> @(reads<Counted, T>(one(l.addr().blk, p), l, w, cp)) {
     reads_by<Counted, T>(
         one(l.addr().blk, p),
         l,
         w,
         cp,
+        mr,
         |v: View| |rest: Parts| |k: @(all_keep(v, merge(one(l.addr().blk, p), rest)))| {
             let g = seen_by(p, x, l, rec_of<T>(w, cp), s, v, rest, k);
             let r = room_from<T>((v.blocks)(l.addr().blk), x, l, _, f);
@@ -6851,4 +6885,208 @@ logic fn second_off(
     let b: @(1 * layout_size<usize>() === layout_size<usize>()) = _;
     let z: @(layout_size<usize>() === 0) = _;
     u(z)
+}
+
+// ---- Which accesses each claim needs, and that it allows them (`corp.apart`). ----
+
+// A claim to one block allows what its part there does.
+logic fn one_may(
+    p: Part,
+    l: Loc,
+    size: Nat,
+    c: Access,
+    h: @(
+        forall |b: Addr|
+            size !== 0 ==> covers(l.addr(), size, b) === true ==> part_allows(p, b, c)
+    ),
+) -> @(may<Counted>(one(l.addr().blk, p), l, size, c)) {
+    may_of<Counted>(
+        one(l.addr().blk, p),
+        l,
+        size,
+        c,
+        |_v: View| |_rest: Parts| |b: Addr| |_k| |some: @(size !== 0)| |
+            in_: @(covers(l.addr(), size, b) === true),
+        | {
+            let e: @(l.addr().blk === b.blk) = {
+                let w = covers_is(l.addr(), size, b, in_);
+                _
+            };
+            let here: @((one(l.addr().blk, p).at)(b.blk) === p) =
+                subst(e, |i: Nat| (one(l.addr().blk, p).at)(i) === p, one_same(l.addr().blk, p));
+            let given: @(<Counted as Corp>::allows(one(l.addr().blk, p), b, c)) =
+                subst(sym(here), |z: Part| part_allows(z, b, c), h(b)(some)(in_));
+            given
+        },
+    )
+}
+
+// Who has the block alone may write all of it.
+logic fn alone_may(n: Nat, j: Info, l: Loc, size: Nat, no: @(n !== 1)) -> @(
+    may<Counted>(one(l.addr().blk, sole(n, j)), l, size, Access::Write)
+) {
+    one_may(
+        sole(n, j),
+        l,
+        size,
+        Access::Write,
+        |b: Addr| |_s: @(size !== 0)| |_i: @(covers(l.addr(), size, b) === true)| {
+            let w: @(n === 1 ==> !at_counts(j.strong, b)) = |y: @(n === 1)| unreachable(_);
+            let given: @(part_allows(sole(n, j), b, Access::Write)) = w;
+            given
+        },
+    )
+}
+
+// The value lies behind the counts.
+logic fn off_counts(k: Plan, size: Nat, b: Addr, s: @(sane(k)), i: @(
+    covers(spot(k).addr(), size, b) === true
+)) -> @(!at_counts(k.start, b)) {
+    let w: @(unfold!(sane(k))) = s;
+    let o = offs(k, s);
+    let v = covers_is(spot(k).addr(), size, b, i);
+    let far: @(layout_size<usize>() + layout_size<usize>() <= b.off) = _;
+    let sp = span_some(layout_size<usize>(), _);
+    not_at_counts(
+        k.start,
+        b,
+        |l: @(covers(k.start.addr(), layout_size<usize>(), b) === true)| {
+            let c = covers_is(k.start.addr(), layout_size<usize>(), b, l);
+            unreachable(_)
+        },
+        |l: @(covers(second(k.start).addr(), layout_size<usize>(), b) === true)| {
+            let c = covers_is(second(k.start).addr(), layout_size<usize>(), b, l);
+            unreachable(_)
+        },
+    )
+}
+
+// Who has the value alone may write it, and the owners may read it.
+logic fn value_may(k: Plan, j: Info, size: Nat, s: @(sane(k)), e: @(k.start === j.strong)) -> @(
+    may<Counted>(one(spot(k).addr().blk, sole(1, j)), spot(k), size, Access::Write)
+) {
+    one_may(
+        sole(1, j),
+        spot(k),
+        size,
+        Access::Write,
+        |b: Addr| |_s: @(size !== 0)| |i: @(covers(spot(k).addr(), size, b) === true)| {
+            let f = subst(e, |z: Loc| !at_counts(z, b), off_counts(k, size, b, s, i));
+            let w: @(1 === 1 ==> !at_counts(j.strong, b)) = |_y: @(1 === 1)| f;
+            let given: @(part_allows(sole(1, j), b, Access::Write)) = w;
+            given
+        },
+    )
+}
+
+pub logic fn owner_may(k: Plan, j: Info, size: Nat, s: @(sane(k)), e: @(k.start === j.strong)) -> @(
+    may<Counted>(one(spot(k).addr().blk, owner(j)), spot(k), size, Access::Read)
+) {
+    one_may(
+        owner(j),
+        spot(k),
+        size,
+        Access::Read,
+        |b: Addr| |_s: @(size !== 0)| |i: @(covers(spot(k).addr(), size, b) === true)| {
+            let f = subst(e, |z: Loc| !at_counts(z, b), off_counts(k, size, b, s, i));
+            let given: @(part_allows(owner(j), b, Access::Read)) = f;
+            given
+        },
+    )
+}
+
+// Is `l` a count of the block that `p` is a handle to?
+logic fn count_of(c: Many, l: Loc) -> Prop {
+    match c {
+        Many::Some(_n, j) => l === j.strong || l === second(j.strong),
+        _ => true === false,
+    }
+}
+
+pub logic fn to_count(p: Part, l: Loc) -> Prop {
+    count_of(p.owners, l) || count_of(p.weaks, l)
+}
+
+pub logic fn owner_to(j: Info, l: Loc, h: @(l === j.strong || l === second(j.strong))) -> @(
+    to_count(owner(j), l)
+) {
+    let c: @(count_of(Many::Some(0, j), l)) = h;
+    let w: @(count_of(Many::Some(0, j), l) || count_of(Many::None, l)) = Or::Left @ c;
+    let given: @(to_count(owner(j), l)) = w;
+    given
+}
+
+pub logic fn weak_to(j: Info, l: Loc, h: @(l === j.strong || l === second(j.strong))) -> @(
+    to_count(weak(j), l)
+) {
+    let c: @(count_of(Many::Some(0, j), l)) = h;
+    let w: @(count_of(Many::None, l) || count_of(Many::Some(0, j), l)) = Or::Right @ c;
+    let given: @(to_count(weak(j), l)) = w;
+    given
+}
+
+logic fn count_covers(s: Loc, l: Loc, b: Addr, u: @(l === s || l === second(s)), i: @(
+    covers(l.addr(), layout_size<usize>(), b) === true
+)) -> @(at_counts(s, b)) {
+    match u {
+        Or::Left @ e => {
+            let h: @(covers(s.addr(), layout_size<usize>(), b) === true) =
+                subst(e, |z: Loc| covers(z.addr(), layout_size<usize>(), b) === true, i);
+            is_at_counts(s, b, _)
+        },
+        Or::Right @ e => {
+            let h: @(covers(second(s).addr(), layout_size<usize>(), b) === true) =
+                subst(e, |z: Loc| covers(z.addr(), layout_size<usize>(), b) === true, i);
+            is_at_counts(s, b, _)
+        },
+    }
+}
+
+logic fn count_steps(c: Many, l: Loc, b: Addr, u: @(count_of(c, l)), i: @(
+    covers(l.addr(), layout_size<usize>(), b) === true
+)) -> @(may_step(c, b)) {
+    match c {
+        Many::None => {
+            let no: @(true === false) = u;
+            unreachable(_)
+        },
+        Many::Clash => {
+            let no: @(true === false) = u;
+            unreachable(_)
+        },
+        Many::Some(_n, j) => {
+            let two: @(l === j.strong || l === second(j.strong)) = u;
+            count_covers(j.strong, l, b, two, i)
+        },
+    }
+}
+
+logic fn count_may(p: Part, l: Loc, u: @(to_count(p, l))) -> @(
+    may<Counted>(one(l.addr().blk, p), l, layout_size<usize>(), Access::Atomic)
+) {
+    one_may(
+        p,
+        l,
+        layout_size<usize>(),
+        Access::Atomic,
+        |b: Addr| |_s: @(layout_size<usize>() !== 0)| |
+            i: @(covers(l.addr(), layout_size<usize>(), b) === true),
+        | {
+            let two: @(count_of(p.owners, l) || count_of(p.weaks, l)) = u;
+            match two {
+                Or::Left @ e => {
+                    let h = count_steps(p.owners, l, b, e, i);
+                    let w: @(may_step(p.owners, b) || may_step(p.weaks, b)) = Or::Left @ h;
+                    let given: @(part_allows(p, b, Access::Atomic)) = w;
+                    given
+                },
+                Or::Right @ e => {
+                    let h = count_steps(p.weaks, l, b, e, i);
+                    let w: @(may_step(p.owners, b) || may_step(p.weaks, b)) = Or::Right @ h;
+                    let given: @(part_allows(p, b, Access::Atomic)) = w;
+                    given
+                },
+            }
+        },
+    )
 }
